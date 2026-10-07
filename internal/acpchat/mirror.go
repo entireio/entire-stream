@@ -344,63 +344,65 @@ func (m *mirror) listen(sessionID string, out chan<- remotePrompt) {
 		}
 		m.mu.Unlock()
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.url, nil)
-	if err != nil {
-		m.mu.Unlock()
-		m.warn(fmt.Sprintf("[mirror] session stream: %v (prompts from other participants won't reach this chat)", err))
-		return
-	}
-	req.Header.Set("Accept", "text/event-stream")
-	req.Header.Set("Authorization", "Bearer "+m.token)
-	req.Header.Set(headerConnectionID, m.connID)
-	req.Header.Set(headerSessionID, sessionID)
+	connID, token, client := m.connID, m.token, m.stream
 	m.mu.Unlock()
+	newReq := func() (*http.Request, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.url, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Accept", "text/event-stream")
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set(headerConnectionID, connID)
+		req.Header.Set(headerSessionID, sessionID)
+		return req, nil
+	}
 
 	opened := make(chan error, 1)
 	go func() {
-		resp, err := m.stream.Do(req)
-		if err == nil && resp.StatusCode != http.StatusOK {
-			resp.Body.Close()
-			err = fmt.Errorf("GET %s: %s", m.url, resp.Status)
-		}
-		if err != nil {
-			opened <- err
-			return
-		}
-		setOpen(true)
-		opened <- nil
-		defer setOpen(false)
-		defer resp.Body.Close()
 		// Relayed prompts wait in an unbounded queue, so a full out (a
-		// long turn) never holds up the answers read below.
+		// long turn) never holds up the answers read from the stream.
 		queue := forwardPrompts(ctx, out)
-		sc := bufio.NewScanner(resp.Body)
-		sc.Buffer(nil, 16<<20)
-		for sc.Scan() {
-			data, ok := strings.CutPrefix(sc.Text(), "data: ")
-			if !ok {
+		backoff := streamRetryMin
+		for attempt := 0; ; attempt++ {
+			req, err := newReq()
+			var resp *http.Response
+			if err == nil {
+				resp, err = client.Do(req)
+			}
+			if err == nil && resp.StatusCode != http.StatusOK {
+				resp.Body.Close()
+				err = fmt.Errorf("GET %s: %s", m.url, resp.Status)
+			}
+			switch {
+			case attempt == 0:
+				opened <- err // listen reports a first failure
+				if err != nil {
+					return
+				}
+			case err != nil:
+				if !sleepCtx(ctx, backoff) {
+					return
+				}
+				backoff = min(backoff*2, streamRetryMax)
 				continue
+			default:
+				m.warn("[mirror] session stream reconnected")
 			}
-			var msg struct {
-				ID     json.RawMessage `json:"id"`
-				Method string          `json:"method"`
-				Params json.RawMessage `json:"params"`
+			backoff = streamRetryMin
+			setOpen(true)
+			why := m.readStream(resp.Body, sessionID, queue)
+			resp.Body.Close()
+			setOpen(false)
+			if ctx.Err() != nil {
+				return // left on purpose: session switch or close
 			}
-			if json.Unmarshal([]byte(data), &msg) != nil || len(msg.ID) == 0 {
-				continue
+			// It broke: say so (prompts and permission answers from others
+			// stop meanwhile) and reconnect until it is back.
+			m.warn(fmt.Sprintf("[mirror] session stream to the debug server ended (%s); reconnecting", why))
+			if !sleepCtx(ctx, backoff) {
+				return
 			}
-			// Answers to permission questions this chat offered.
-			var sid string
-			if msg.Method == "" && json.Unmarshal(msg.ID, &sid) == nil {
-				m.deliverAnswer(sid, json.RawMessage(data))
-				continue
-			}
-			// Otherwise only relayed prompts matter: the agent, not the
-			// stream, is this chat's source of updates.
-			if msg.Method != "session/prompt" {
-				continue
-			}
-			queue(remotePrompt{ID: msg.ID, Params: msg.Params, SessionID: sessionID})
 		}
 	}()
 	select {
@@ -476,4 +478,61 @@ func (m *mirror) close(ctx context.Context) error {
 func mustJSON(v any) json.RawMessage {
 	b, _ := json.Marshal(v)
 	return b
+}
+
+// Reconnect backoff for a broken session stream. Variables so tests can
+// shorten them.
+var (
+	streamRetryMin = time.Second
+	streamRetryMax = 10 * time.Second
+)
+
+// sleepCtx waits d, reporting false if ctx ended first.
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// readStream reads one session stream until it ends: answers to offered
+// permission questions are delivered, relayed prompts queued. It returns
+// why the stream ended.
+func (m *mirror) readStream(body io.Reader, sessionID string, queue func(remotePrompt)) string {
+	sc := bufio.NewScanner(body)
+	sc.Buffer(nil, 16<<20)
+	for sc.Scan() {
+		data, ok := strings.CutPrefix(sc.Text(), "data: ")
+		if !ok {
+			continue
+		}
+		var msg struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
+		}
+		if json.Unmarshal([]byte(data), &msg) != nil || len(msg.ID) == 0 {
+			continue
+		}
+		// Answers to permission questions this chat offered.
+		var sid string
+		if msg.Method == "" && json.Unmarshal(msg.ID, &sid) == nil {
+			m.deliverAnswer(sid, json.RawMessage(data))
+			continue
+		}
+		// Otherwise only relayed prompts matter: the agent, not the
+		// stream, is this chat's source of updates.
+		if msg.Method != "session/prompt" {
+			continue
+		}
+		queue(remotePrompt{ID: msg.ID, Params: msg.Params, SessionID: sessionID})
+	}
+	if err := sc.Err(); err != nil {
+		return err.Error()
+	}
+	return "closed by the server"
 }
