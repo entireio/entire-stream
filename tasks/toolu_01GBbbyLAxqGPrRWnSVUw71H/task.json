@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01GBbbyLAxqGPrRWnSVUw71H",
+  "agent_id": "a84afeabf11e6af67",
+  "subagent_type": "general-purpose",
+  "task_description": "Fix acp-chat client review findings",
+  "token_usage": {
+    "input_tokens": 148,
+    "cache_creation_tokens": 186373,
+    "cache_read_tokens": 10986514,
+    "output_tokens": 21531,
+    "api_call_count": 74
+  },
+  "started_at": "2026-10-07T14:08:09.128848-07:00",
+  "completed_at": "2026-10-07T14:26:40.730028-07:00"
+}
