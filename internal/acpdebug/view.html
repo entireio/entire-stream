@@ -364,7 +364,7 @@ body.logtab #logview { display: flex; }
       return;
     }
     var d = el('div', 'turnend' + (dim ? ' dim' : ''), full);
-    push(d, sid);
+    push(d);
     st.ends[k] = { node: d, placeholder: !!placeholder };
     st.lastItem = 'marker';
   }
@@ -423,16 +423,22 @@ body.logtab #logview { display: flex; }
   function appendKeepScroll(node) { convo.appendChild(node); }
   function withScroll(fn) { fn(); }
   // Content nodes go before the trailing marker so it stays last.
-  function push(node, sid) {
-    delete st.ends[endKey(sid)];
+  function push(node) {
     if (st.marker && st.marker.parentNode === convo) convo.insertBefore(node, st.marker);
     else convo.appendChild(node);
   }
-  function addLine(cls, text, tag, sid) {
+  // Conversation content (bubbles, tools, thinking, plans, permission
+  // questions) ends a session's idle state; status lines do not, so they
+  // never make the next idle poll add a second turn-end marker.
+  function pushContent(node, sid) {
+    delete st.ends[endKey(sid)];
+    push(node);
+  }
+  function addLine(cls, text, tag) {
     var d = el('div', 'line ' + cls);
     if (tag) d.appendChild(el('span', 'tag', tag));
     d.appendChild(document.createTextNode(text));
-    push(d, sid);
+    push(d);
     return d;
   }
   function textOf(c) {
@@ -457,7 +463,7 @@ body.logtab #logview { display: flex; }
       b.appendChild(b.body);
       st.bubble = b; st.bubbleKind = key; st.bubbleMsg = msgId || null;
       if (kind === 'user' && st.lastItem === 'agent' && !st.ends[endKey(sid)]) turnEnd('turn ended', true, '', sid, true);
-      push(b, sid);
+      pushContent(b, sid);
       st.lastItem = kind === 'user' ? 'user' : 'agent';
     }
     st.bubble.body.appendData(text);
@@ -573,7 +579,7 @@ body.logtab #logview { display: flex; }
     if (!rec) {
       rec = st.perms[key] = { sid: sid, toolCallId: toolCallId, title: toolCallId || '?', options: [], state: 'pending', rid: null, sent: false };
       rec.node = el('div', 'line perm');
-      push(rec.node, sid);
+      pushContent(rec.node, sid);
       st.lastItem = 'agent';
     }
     return rec;
@@ -724,7 +730,7 @@ body.logtab #logview { display: flex; }
           body.appendChild(body.node);
           d.appendChild(body);
           st.think = body;
-          push(d, sid);
+          pushContent(d, sid);
           st.lastItem = 'agent';
         }
         st.think.node.appendData(textOf(u.content));
@@ -735,7 +741,7 @@ body.logtab #logview { display: flex; }
         var t = st.tools[key];
         if (!t) {
           t = st.tools[key] = { id: u.toolCallId, tag: tagFor(sid), node: el('details', 'line tool') };
-          push(t.node, sid);
+          pushContent(t.node, sid);
           st.lastItem = 'agent';
         }
         if (u.title) t.title = u.title;
@@ -761,7 +767,7 @@ body.logtab #logview { display: flex; }
         if (ptag) pl.insertBefore(el('div', 'tag', ptag), pl.firstChild);
         var old = st.plans[sid || ''];
         if (old && old.parentNode === convo) convo.replaceChild(pl, old);
-        else { push(pl, sid); st.lastItem = 'agent'; }
+        else { pushContent(pl, sid); st.lastItem = 'agent'; }
         st.plans[sid || ''] = pl;
         break;
       }
@@ -794,7 +800,7 @@ body.logtab #logview { display: flex; }
       }
       case 'state_update':
         if (u.state === 'idle') turnEnd('waiting for input' + (u.stopReason ? ' (' + u.stopReason + ')' : ''), false, tagFor(sid), sid);
-        else addLine('dim', 'state: ' + (u.state || '?'), tagFor(sid), sid);
+        else addLine('dim', 'state: ' + (u.state || '?'), tagFor(sid));
         break;
       default:
         addLine('dim', String(kind || 'unknown update'), tagFor(sid));
