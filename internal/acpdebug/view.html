@@ -253,6 +253,7 @@ body.logtab #logview { display: flex; }
       }
       renderList();
       renderMarker();
+      renderFoot();
       refreshConn();
       renderComposer();
     }).catch(function () {
@@ -274,7 +275,7 @@ body.logtab #logview { display: flex; }
   function resetConvo() {
     while (convo.firstChild) convo.removeChild(convo.firstChild);
     while (foot.firstChild) foot.removeChild(foot.firstChild);
-    st = { title: '', lastMarker: false, lastItem: '', plans: {}, bubble: null, bubbleKind: null, bubbleMsg: null, think: null, tools: {}, perms: {}, plan: null, marker: null, agent: '', usage: {} };
+    st = { title: '', ends: {}, lastItem: '', plans: {}, bubble: null, bubbleKind: null, bubbleMsg: null, think: null, tools: {}, perms: {}, plan: null, marker: null, agent: '', usage: {} };
     st.agentEl = el('span', '');
     st.usageEl = el('span', '');
     st.costEl = el('span', '');
@@ -347,10 +348,24 @@ body.logtab #logview { display: flex; }
     if (s && s.cwd) bits.push(s.cwd);
     headEl.appendChild(el('div', 'o', bits.join(' · ')));
   }
-  function turnEnd(text, dim, tag) {
-    var d = el('div', 'turnend' + (dim ? ' dim' : ''), '◆ ' + text + (tag ? ' · ' + tag : ''));
-    push(d);
-    st.lastMarker = true;
+  // Turn-end markers are kept per session (root and each subagent), so one
+  // session's marker never hides another's. A placeholder (the poll saw the
+  // session idle, or a new prompt began) is replaced by an explicit turn-end
+  // event that arrives after it, which carries the stop reason and tokens.
+  function endKey(sid) { return !sid || sid === selected ? '' : String(sid); }
+  function turnEnd(text, dim, tag, sid, placeholder) {
+    var k = endKey(sid), cur = st.ends[k];
+    var full = '◆ ' + text + (tag ? ' · ' + tag : '');
+    if (cur) {
+      if (!cur.placeholder || placeholder) return; // already marked
+      cur.node.textContent = full;
+      cur.node.className = 'turnend' + (dim ? ' dim' : '');
+      cur.placeholder = false;
+      return;
+    }
+    var d = el('div', 'turnend' + (dim ? ' dim' : ''), full);
+    push(d, sid);
+    st.ends[k] = { node: d, placeholder: !!placeholder };
     st.lastItem = 'marker';
   }
   function selectedStatus() {
@@ -362,7 +377,7 @@ body.logtab #logview { display: flex; }
     if (st.marker && st.marker.parentNode) st.marker.parentNode.removeChild(st.marker);
     renderHead();
     var s = selectedStatus();
-    if (s === 'idle' && !st.lastMarker && convo.firstChild) turnEnd('waiting for input');
+    if (s === 'idle' && !st.ends[''] && convo.firstChild) turnEnd('waiting for input', false, '', '', true);
     var text = s === 'active' ? 'working…' : '';
     if (!text) { st.marker = null; return; }
     st.marker = el('div', '', text);
@@ -408,16 +423,16 @@ body.logtab #logview { display: flex; }
   function appendKeepScroll(node) { convo.appendChild(node); }
   function withScroll(fn) { fn(); }
   // Content nodes go before the trailing marker so it stays last.
-  function push(node) {
-    st.lastMarker = false;
+  function push(node, sid) {
+    delete st.ends[endKey(sid)];
     if (st.marker && st.marker.parentNode === convo) convo.insertBefore(node, st.marker);
     else convo.appendChild(node);
   }
-  function addLine(cls, text, tag) {
+  function addLine(cls, text, tag, sid) {
     var d = el('div', 'line ' + cls);
     if (tag) d.appendChild(el('span', 'tag', tag));
     d.appendChild(document.createTextNode(text));
-    push(d);
+    push(d, sid);
     return d;
   }
   function textOf(c) {
@@ -441,8 +456,8 @@ body.logtab #logview { display: flex; }
       b.body = document.createTextNode('');
       b.appendChild(b.body);
       st.bubble = b; st.bubbleKind = key; st.bubbleMsg = msgId || null;
-      if (kind === 'user' && st.lastItem === 'agent' && !st.lastMarker) turnEnd('turn ended', true);
-      push(b);
+      if (kind === 'user' && st.lastItem === 'agent' && !st.ends[endKey(sid)]) turnEnd('turn ended', true, '', sid, true);
+      push(b, sid);
       st.lastItem = kind === 'user' ? 'user' : 'agent';
     }
     st.bubble.body.appendData(text);
@@ -534,7 +549,10 @@ body.logtab #logview { display: flex; }
     }
     if (u.model) ctx = u.model + (ctx ? ' · ' + ctx : '');
     st.usageEl.textContent = ctx;
-    st.costEl.textContent = (u.tokens ? 'tokens ' + num(u.tokens) + (u.cost ? ' · ' : '') : '') +
+    // The server sums the session's turn usage; it is the footer's total.
+    var ss = selectedSession();
+    var total = ss && ss.tokens && typeof ss.tokens.totalTokens === 'number' ? ss.tokens.totalTokens : 0;
+    st.costEl.textContent = (total ? 'tokens ' + num(total) + (u.cost ? ' · ' : '') : '') +
       (u.cost && typeof u.cost.amount === 'number' ? 'cost ' + u.cost.amount.toFixed(4) + ' ' + (u.cost.currency || '') : '');
     var lim = [];
     var win = u.rateLimit && u.rateLimit.unifiedWindows;
@@ -555,7 +573,7 @@ body.logtab #logview { display: flex; }
     if (!rec) {
       rec = st.perms[key] = { sid: sid, toolCallId: toolCallId, title: toolCallId || '?', options: [], state: 'pending', rid: null, sent: false };
       rec.node = el('div', 'line perm');
-      push(rec.node);
+      push(rec.node, sid);
       st.lastItem = 'agent';
     }
     return rec;
@@ -667,17 +685,14 @@ body.logtab #logview { display: flex; }
     if (te) {
       // Explicit turn end: close open blocks so the next prompt starts a new bubble.
       st.bubble = null; st.bubbleKind = null; st.think = null;
-      if (!st.lastMarker && convo.firstChild) {
-        var why = te.stopReason ? String(te.stopReason) : '';
-        if (te.error && te.error.message) why += (why ? ': ' : '') + te.error.message;
-        var tok = '';
-        var use = te.response && te.response.usage;
-        if (use && typeof use.totalTokens === 'number') {
-          tok = ' · ' + num(use.totalTokens) + ' tokens (in ' + num(use.inputTokens || 0) + ', out ' + num(use.outputTokens || 0) + ', cached ' + num((use.cachedReadTokens || 0) + (use.cachedWriteTokens || 0)) + ')';
-          if (!sid || sid === selected) { st.usage.tokens = (st.usage.tokens || 0) + use.totalTokens; renderFoot(); }
-        }
-        turnEnd('waiting for input' + (why ? ' (' + why + ')' : '') + tok, false, tagFor(sid));
+      var why = te.stopReason ? String(te.stopReason) : '';
+      if (te.error && te.error.message) why += (why ? ': ' : '') + te.error.message;
+      var tok = '';
+      var use = te.response && te.response.usage;
+      if (use && typeof use.totalTokens === 'number') {
+        tok = ' · ' + num(use.totalTokens) + ' tokens (in ' + num(use.inputTokens || 0) + ', out ' + num(use.outputTokens || 0) + ', cached ' + num((use.cachedReadTokens || 0) + (use.cachedWriteTokens || 0)) + ')';
       }
+      turnEnd('waiting for input' + (why ? ' (' + why + ')' : '') + tok, false, tagFor(sid), sid);
     }
   }
 
@@ -709,7 +724,7 @@ body.logtab #logview { display: flex; }
           body.appendChild(body.node);
           d.appendChild(body);
           st.think = body;
-          push(d);
+          push(d, sid);
           st.lastItem = 'agent';
         }
         st.think.node.appendData(textOf(u.content));
@@ -720,7 +735,7 @@ body.logtab #logview { display: flex; }
         var t = st.tools[key];
         if (!t) {
           t = st.tools[key] = { id: u.toolCallId, tag: tagFor(sid), node: el('details', 'line tool') };
-          push(t.node);
+          push(t.node, sid);
           st.lastItem = 'agent';
         }
         if (u.title) t.title = u.title;
@@ -746,7 +761,7 @@ body.logtab #logview { display: flex; }
         if (ptag) pl.insertBefore(el('div', 'tag', ptag), pl.firstChild);
         var old = st.plans[sid || ''];
         if (old && old.parentNode === convo) convo.replaceChild(pl, old);
-        else { push(pl); st.lastItem = 'agent'; }
+        else { push(pl, sid); st.lastItem = 'agent'; }
         st.plans[sid || ''] = pl;
         break;
       }
@@ -778,8 +793,8 @@ body.logtab #logview { display: flex; }
         break;
       }
       case 'state_update':
-        if (u.state === 'idle') turnEnd('waiting for input' + (u.stopReason ? ' (' + u.stopReason + ')' : ''));
-        else addLine('dim', 'state: ' + (u.state || '?'), tagFor(sid));
+        if (u.state === 'idle') turnEnd('waiting for input' + (u.stopReason ? ' (' + u.stopReason + ')' : ''), false, tagFor(sid), sid);
+        else addLine('dim', 'state: ' + (u.state || '?'), tagFor(sid), sid);
         break;
       default:
         addLine('dim', String(kind || 'unknown update'), tagFor(sid));
