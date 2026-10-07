@@ -3322,3 +3322,23 @@ you can do both review and agnet stest
 <summary>Monitor event: "real-agent test progress (driver steps, errors)"</summary>
 <event>22:38:43 scroll {"gap":513,"jump":true} {"gap":0,"jump":false}</event>
 </task-notification>
+
+---
+
+<task-notification>
+<task-id>bzd89gxy4</task-id>
+<tool-use-id>toolu_015zQ7utnabMcYPupxYjft9K</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-peytonmontei-dev-entire-devenv-entireio-entire-stream/d1a45cbd-80bb-4c0e-9b3e-451d679f478b/tasks/bzd89gxy4.output</output-file>
+<status>completed</status>
+<summary>Background command "Rerun the real-agent session test" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bxqm0lbh5</task-id>
+<summary>Monitor event: "real-agent test progress (driver steps, errors)"</summary>
+<event>"scrollUp": {
+"scrollBack": {
+"turnEnds": 3,</event>
+</task-notification>
