@@ -349,3 +349,37 @@ func TestPrettySummaryStaysOneLine(t *testing.T) {
 	}
 	mustContain(t, got, `notification x\x1b[2J`)
 }
+
+const mcpMsg = `{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/x","mcpServers":[` +
+	`{"name":"s","type":"http","url":"https://x","headers":[{"name":"Authorization","value":"Bearer SECRET123"}],` +
+	`"env":[{"name":"OPENAI_API_KEY","value":"sk-SECRET"}],"api_key":"KEYSECRET","extra":{"Token":["TOKSECRET"]}}],` +
+	`"rawInput":{"value":"keep"}}}`
+
+func TestPrettyRedactsMCPSecrets(t *testing.T) {
+	for _, full := range []bool{false, true} {
+		var out syncBuffer
+		l := &logger{out: &out, full: full}
+		l.log(entry{Dir: dirIn, HTTP: "POST", Msg: json.RawMessage(mcpMsg)})
+		got := out.String()
+		mustContain(t, got, `[redacted]`, `"name": "Authorization"`, `"value": "keep"`, `"cwd": "/x"`)
+		mustNotContain(t, got, "SECRET123", "sk-SECRET", "KEYSECRET", "TOKSECRET")
+		if l.stored[1] == nil || string(l.stored[1]) != mcpMsg {
+			t.Fatal("store must keep the original bytes")
+		}
+	}
+}
+
+func TestRedactionKeepsFieldOrderAndJSONLIntact(t *testing.T) {
+	got, _ := displayJSON(json.RawMessage(mcpMsg), false)
+	want := `{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/x","mcpServers":[` +
+		`{"name":"s","type":"http","url":"https://x","headers":[{"name":"Authorization","value":"[redacted]"}],` +
+		`"env":[{"name":"OPENAI_API_KEY","value":"[redacted]"}],"api_key":"[redacted]","extra":{"Token":"[redacted]"}}],` +
+		`"rawInput":{"value":"keep"}}}`
+	if string(got) != want {
+		t.Fatalf("got\n%s\nwant\n%s", got, want)
+	}
+	var out, jsonl syncBuffer
+	l := &logger{out: &out, jsonl: &jsonl}
+	l.log(entry{Dir: dirIn, HTTP: "POST", Msg: json.RawMessage(mcpMsg)})
+	mustContain(t, jsonl.String(), "SECRET123", "sk-SECRET")
+}

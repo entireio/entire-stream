@@ -84,15 +84,18 @@ func New(opts Options) *Server {
 // SSE streams so their handlers return. Call it before
 // http.Server.Shutdown, which otherwise waits for streams to end on their own.
 // Streams opened after Close end immediately, and pending disconnect watches
-// are cancelled. It is safe to call more than once.
+// become no-ops. It is safe to call more than once.
 func (s *Server) Close() {
-	s.closeOnce.Do(func() { close(s.done) })
-	s.log.events("", s.trk.finalSummaries())
-	s.reg.closeAll()
+	s.closeOnce.Do(func() {
+		close(s.done)
+		s.log.events("", s.trk.finalSummaries())
+		s.reg.closeAll()
+	})
 }
 
 // DebugHandler serves GET /debug/sessions (tracked session state) and
-// GET /debug/messages/{seq} (a logged message in full, by its #seq).
+// GET /debug/messages/{seq} (a logged message in full, by its #seq). Its
+// routes are absolute: mount it at "/debug/", not under a stripped prefix.
 func (s *Server) DebugHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /debug/sessions", func(w http.ResponseWriter, _ *http.Request) {
@@ -221,6 +224,9 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 		if sessID != "" {
 			e.Session = s.trk.label(sessID)
 		}
+		// Forwarding happens before the entry is logged (the forwarded count
+		// goes in it), so a viewer may receive a message just before its #seq
+		// line is printed. Harmless: the log is only for humans.
 		if n := s.forward(targets, raw); n > 0 {
 			e.Events = append(e.Events, fmt.Sprintf("%s forwarded live to %d participant(s)", markResume, n))
 		}
@@ -417,7 +423,7 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
 	flusher.Flush()
 
 	end := func(why string) {
-		s.log.log(entry{Time: time.Now(), Dir: dirIn, HTTP: "GET", Conn: connID, Session: sessID, Note: scope + " stream ended: " + why})
+		s.log.log(entry{Time: time.Now(), Dir: dirIn, HTTP: "GET", Conn: connID, Session: s.trk.label(sessID), Note: scope + " stream ended: " + why})
 	}
 	// writeFailed ends the stream; on a connection stream it also starts the
 	// disconnect watch, as a vanished client would otherwise go unreported.

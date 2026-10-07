@@ -28,6 +28,9 @@ Debug endpoints:
 - `GET /debug/sessions`: tracked state of every session (JSON)
 - `GET /debug/messages/{seq}`: the exact original bytes of log entry `#seq`
 
+`DebugHandler` routes are absolute (`/debug/sessions`, `/debug/messages/{seq}`),
+so mount it at `/debug/`.
+
 Log markers: `●` info, `◆` waiting for input, `↻` resume/replay/forward,
 `✗` failure, `⚠` warning, `■` session ended (followed by a summary).
 
@@ -39,6 +42,21 @@ cut at 16 MiB and old messages are evicted (then 404). Identity labels come
 from unverified JWT claims (display only), are sanitized, and raw credentials
 are never logged. Ownership changes are flagged, never enforced. State is in
 memory only.
+
+Secrets: the JSONL file and `/debug/messages` contain full message bodies,
+including any secrets clients put in them (e.g. MCP server headers or env).
+Only the pretty log redacts them: values under `params.mcpServers[*].headers`,
+`.env`, and keys named like authorization, api key, token, secret or password
+print as `[redacted]`.
+
+There is no auth and the server never rejects a request, so while it runs any
+local web page can POST to it. Only run it when needed.
+
+Agent-side clients (e.g. `entire stream` as the agent): the stub answers
+`session/prompt` immediately with `end_turn`, so agent output that follows
+opens an extra "agent output without a prompt" turn unless the client sends
+its own turn-end signal. A writer that only POSTs and never opens its session
+stream receives no relayed messages.
 
 Limits: stream queue 256 msgs / 64 MiB; history 10 000 msgs / 64 MiB per
 session; stored messages 10 000 / 256 MiB; POST body 16 MiB; batch 1 000;

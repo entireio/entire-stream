@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -217,10 +218,7 @@ func pretty(e entry, compact, full bool) string {
 		fmt.Fprintf(&b, "%s%s\n", indent, oneLine(ev))
 	}
 	if len(e.Msg) > 0 && !compact {
-		body, cut := e.Msg, 0
-		if !full {
-			body, cut = abbreviateJSON(e.Msg)
-		}
+		body, cut := displayJSON(e.Msg, !full)
 		var buf bytes.Buffer
 		if json.Indent(&buf, body, indent, "  ") == nil {
 			fmt.Fprintf(&b, "%s%s\n", indent, buf.String())
@@ -239,40 +237,100 @@ func pretty(e entry, compact, full bool) string {
 }
 
 // abbreviateJSON shortens long string values for display, preserving field
-// order, numbers and everything else. It returns the message unchanged (and
-// 0) if nothing is long or the message doesn't parse.
+// order, numbers and everything else, and redacts MCP secrets (see
+// displayJSON). It returns the message unchanged (and 0) if nothing is long
+// or secret or the message doesn't parse.
 func abbreviateJSON(raw json.RawMessage) (json.RawMessage, int) {
-	if len(raw) <= longString {
+	return displayJSON(raw, true)
+}
+
+const redacted = "[redacted]"
+
+// secretKey matches object keys whose values are redacted inside
+// params.mcpServers entries.
+var secretKey = regexp.MustCompile(`(?i)authorization|api[-_]?key|token|secret|password`)
+
+// redactPath reports whether the value at path (object keys from the root;
+// "[]" for array elements) is a secret in a message's MCP server list:
+// headers[*].value / env[*].value, or any value under a secret-looking key.
+func redactPath(path []string) bool {
+	if len(path) < 4 || path[0] != "params" || path[1] != "mcpServers" || path[2] != "[]" {
+		return false
+	}
+	last := path[len(path)-1]
+	if last != "[]" && secretKey.MatchString(last) {
+		return true
+	}
+	return len(path) == 6 && (path[3] == "headers" || path[3] == "env") && path[4] == "[]" && last == "value"
+}
+
+// displayJSON prepares a message body for the pretty log: it replaces secret
+// values with "[redacted]" and, if shorten, shortens long strings (cut
+// counts those). Field order, numbers and the rest are preserved. If neither
+// applies, or the message doesn't parse, it returns raw and 0.
+func displayJSON(raw json.RawMessage, shorten bool) (json.RawMessage, int) {
+	if !(shorten && len(raw) > longString) && !bytes.Contains(raw, []byte("mcpServers")) {
 		return raw, 0
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	type frame struct {
 		object bool
-		n      int // keys + values (objects) or elements (arrays) written
+		n      int    // keys + values (objects) or elements (arrays) written
+		key    string // the object's current key
 	}
 	var (
-		out   bytes.Buffer
-		stack []frame
-		cut   int
-		done  bool // the first top-level value has closed
+		out      bytes.Buffer
+		stack    []frame
+		cut      int
+		changed  bool
+		done     bool // the first top-level value has closed
+		skipping int  // depth inside a redacted subtree; its tokens are dropped
 	)
+	path := func() []string {
+		p := make([]string, len(stack))
+		for i, f := range stack {
+			if f.object {
+				p[i] = f.key
+			} else {
+				p[i] = "[]"
+			}
+		}
+		return p
+	}
+	advance := func() {
+		if len(stack) > 0 {
+			stack[len(stack)-1].n++
+		} else {
+			done = true
+		}
+	}
 	for {
 		tok, err := dec.Token()
 		if err == io.EOF {
 			break
 		}
-		if err != nil || done { // malformed, or more than one top-level value
+		if err != nil || (done && skipping == 0) { // malformed, or more than one top-level value
 			return raw, 0
 		}
-		if d, ok := tok.(json.Delim); ok && (d == '}' || d == ']') {
+		d, isDelim := tok.(json.Delim)
+		if skipping > 0 {
+			if isDelim {
+				if d == '{' || d == '[' {
+					skipping++
+				} else {
+					skipping--
+				}
+			}
+			if skipping == 0 {
+				advance()
+			}
+			continue
+		}
+		if isDelim && (d == '}' || d == ']') {
 			out.WriteByte(byte(d))
 			stack = stack[:len(stack)-1]
-			if len(stack) > 0 {
-				stack[len(stack)-1].n++
-			} else {
-				done = true
-			}
+			advance()
 			continue
 		}
 		isKey := false
@@ -286,15 +344,28 @@ func abbreviateJSON(raw json.RawMessage) (json.RawMessage, int) {
 			}
 			isKey = f.object && f.n%2 == 0
 		}
+		if !isKey && redactPath(path()) {
+			out.Write(quote(redacted))
+			changed = true
+			if isDelim {
+				skipping = 1
+			} else {
+				advance()
+			}
+			continue
+		}
 		switch v := tok.(type) {
 		case json.Delim:
 			out.WriteByte(byte(v))
 			stack = append(stack, frame{object: v == '{'})
 			continue // the parent's count advances when this closes
 		case string:
-			if !isKey && len(v) > longString {
+			if isKey {
+				stack[len(stack)-1].key = v
+			} else if shorten && len(v) > longString {
 				v = abbreviate(v)
 				cut++
+				changed = true
 			}
 			out.Write(quote(v))
 		case json.Number:
@@ -304,13 +375,9 @@ func abbreviateJSON(raw json.RawMessage) (json.RawMessage, int) {
 		case nil:
 			out.WriteString("null")
 		}
-		if len(stack) > 0 {
-			stack[len(stack)-1].n++
-		} else {
-			done = true
-		}
+		advance()
 	}
-	if cut == 0 {
+	if !changed {
 		return raw, 0
 	}
 	return out.Bytes(), cut

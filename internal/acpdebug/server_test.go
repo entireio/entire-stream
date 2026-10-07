@@ -863,7 +863,7 @@ func TestGetAfterCloseReturnsPromptly(t *testing.T) {
 
 func TestCloseCancelsPendingDisconnectWatch(t *testing.T) {
 	h := newHarness(t)
-	h.srv.grace = 150 * time.Millisecond
+	h.srv.grace = 300 * time.Millisecond
 	conn := h.initialize()
 	ctx, cancel := context.WithCancel(context.Background())
 	st := h.openStream(ctx, conn, "")
@@ -873,7 +873,7 @@ func TestCloseCancelsPendingDisconnectWatch(t *testing.T) {
 	waitLog(t, h, "connection stream ended: client went away")
 	h.srv.Close()
 	before := h.out.String()
-	time.Sleep(400 * time.Millisecond)
+	time.Sleep(900 * time.Millisecond) // three grace periods
 	if after := h.out.String(); after != before {
 		t.Fatalf("log changed after Close:\n%s", strings.TrimPrefix(after, before))
 	}
@@ -988,7 +988,7 @@ func TestStreamByteBudgetDropsAndRecovers(t *testing.T) {
 
 func TestDisconnectSparesClientWithSessionStreamAttached(t *testing.T) {
 	h := newHarness(t)
-	h.srv.grace = 50 * time.Millisecond
+	h.srv.grace = 200 * time.Millisecond
 	conn := h.initialize()
 	ctx, cancel := context.WithCancel(context.Background())
 	connStream := h.openStream(ctx, conn, "")
@@ -998,7 +998,7 @@ func TestDisconnectSparesClientWithSessionStreamAttached(t *testing.T) {
 	sessStream := h.openStream(context.Background(), conn, sess)
 	cancel()
 	waitLog(t, h, "connection stream ended: client went away")
-	time.Sleep(300 * time.Millisecond)
+	time.Sleep(800 * time.Millisecond) // several grace periods
 	mustNotContain(t, h.out.String(), "without DELETE")
 	if _, ok := h.srv.reg.lookup(conn); !ok {
 		t.Fatal("connection removed while a session stream is attached")
@@ -1014,7 +1014,7 @@ func TestDisconnectSparesClientWithSessionStreamAttached(t *testing.T) {
 
 func TestDisconnectSparesClientThatKeepsPosting(t *testing.T) {
 	h := newHarness(t)
-	h.srv.grace = 100 * time.Millisecond
+	h.srv.grace = 400 * time.Millisecond // far above the 10 ms posting interval
 	conn := h.initialize()
 	ctx, cancel := context.WithCancel(context.Background())
 	st := h.openStream(ctx, conn, "")
@@ -1022,7 +1022,7 @@ func TestDisconnectSparesClientThatKeepsPosting(t *testing.T) {
 	next(t, st)
 	cancel()
 	waitLog(t, h, "connection stream ended: client went away")
-	for end := time.Now().Add(350 * time.Millisecond); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(1200 * time.Millisecond); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
 		h.postJSON(map[string]string{headerConnectionID: conn}, `{"jsonrpc":"2.0","method":"x"}`)
 	}
 	mustNotContain(t, h.out.String(), "without DELETE")
@@ -1031,4 +1031,52 @@ func TestDisconnectSparesClientThatKeepsPosting(t *testing.T) {
 	}
 	// Once it goes quiet, it is reported and removed as before.
 	waitLog(t, h, "without DELETE")
+}
+
+func TestMCPSecretsRedactedOnlyInPrettyLog(t *testing.T) {
+	h := newHarness(t)
+	h.postJSON(nil, `{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/x","mcpServers":[{"name":"s","headers":[{"name":"Authorization","value":"Bearer SECRET123"}],"env":[{"name":"OPENAI_API_KEY","value":"sk-SECRET"}]}]}}`)
+	mustContain(t, h.out.String(), "[redacted]")
+	mustNotContain(t, h.out.String(), "SECRET123", "sk-SECRET")
+	mustContain(t, h.jsonl.String(), "SECRET123", "sk-SECRET")
+	rec := httptest.NewRecorder()
+	h.srv.DebugHandler().ServeHTTP(rec, httptest.NewRequest("GET", "/debug/messages/1", nil))
+	mustContain(t, rec.Body.String(), "SECRET123", "sk-SECRET")
+}
+
+func TestCloseTwiceDoesNotRepeatSummaries(t *testing.T) {
+	h := newHarness(t)
+	conn := h.initialize()
+	h.postJSON(map[string]string{headerConnectionID: conn}, `{"jsonrpc":"2.0","id":1,"method":"session/new","params":{}}`)
+	h.srv.Close()
+	n := strings.Count(h.out.String(), "at shutdown")
+	if n == 0 {
+		t.Fatalf("no shutdown summary:\n%s", h.out.String())
+	}
+	h.srv.Close()
+	if m := strings.Count(h.out.String(), "at shutdown"); m != n {
+		t.Fatalf("second Close repeated summaries: %d -> %d", n, m)
+	}
+}
+
+func TestStreamEndLogUsesSessionLabel(t *testing.T) {
+	h := newHarness(t)
+	conn := h.initialize()
+	hdr := map[string]string{headerConnectionID: conn, headerSessionID: "p1"}
+	h.postJSON(hdr, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"p1","update":{"sessionUpdate":"subagent_spawned","subagentSessionId":"k1","name":"K","task":"t"}}}`)
+	ctx, cancel := context.WithCancel(context.Background())
+	h.openStream(ctx, conn, "k1")
+	waitLog(t, h, "open session stream")
+	cancel()
+	waitLog(t, h, "session stream ended: client went away")
+	ls := strings.Split(h.out.String(), "\n")
+	for i, l := range ls {
+		if strings.Contains(l, "session stream ended") {
+			if !strings.Contains(ls[i-1], "sess=p1 › k1") {
+				t.Fatalf("stream-end header lacks the session label: %s", ls[i-1])
+			}
+			return
+		}
+	}
+	t.Fatal("no stream-end entry")
 }
