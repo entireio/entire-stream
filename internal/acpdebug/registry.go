@@ -153,6 +153,19 @@ func (r *registry) lookup(id string) (*connection, bool) {
 	return c, ok
 }
 
+// reading reports whether a reader is attached to the stream right now.
+func (r *registry) reading(c *connection, key string) bool {
+	r.mu.Lock()
+	s, ok := c.streams[key]
+	r.mu.Unlock()
+	if !ok {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.attached
+}
+
 // opened reports whether the client ever opened this stream, without
 // creating it.
 func (r *registry) opened(c *connection, key string) bool {

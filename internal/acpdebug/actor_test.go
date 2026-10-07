@@ -28,7 +28,11 @@ func TestSenderRole(t *testing.T) {
 		{`{"jsonrpc":"2.0","id":"perm-1","result":{"outcome":{"outcome":"selected","optionId":"a"}}}`, roleClient},
 		{upd(`{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"q"}}`), roleClient},
 		{upd(`{"sessionUpdate":"session_info_update","_meta":{"entire":{"turnEnd":{"stopReason":"end_turn"}}}}`), roleClient},
-		// Unknown: errors answer either side.
+		{`{"jsonrpc":"2.0","id":1,"method":"elicitation/create","params":{}}`, roleAgent},
+		{`{"jsonrpc":"2.0","method":"elicitation/complete","params":{}}`, roleAgent},
+		// Unknown: errors answer either side; some methods go both ways.
+		{`{"jsonrpc":"2.0","method":"$/cancel_request","params":{}}`, ""},
+		{`{"jsonrpc":"2.0","method":"mcp/message","params":{}}`, ""},
 		{`{"jsonrpc":"2.0","id":3,"error":{"code":-1,"message":"x"}}`, ""},
 	}
 	for _, tc := range cases {

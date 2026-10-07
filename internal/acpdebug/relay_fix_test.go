@@ -1,0 +1,242 @@
+package acpdebug
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
+
+// relaySetup is a driver (acp-chat) with its session stream open on s1 and a
+// viewer (alice) watching s1 on her own stream.
+type relaySetup struct {
+	h                      *harness
+	driver, alice          string
+	driverHdr, aliceHdr    map[string]string
+	driverStream, aliceSSE <-chan string
+	cancelDriver           context.CancelFunc
+}
+
+func newRelaySetup(t *testing.T, ctx context.Context) *relaySetup {
+	t.Helper()
+	h := newHarness(t)
+	rs := &relaySetup{h: h}
+	rs.driver = h.initializeDriver()
+	rs.driverHdr = map[string]string{headerConnectionID: rs.driver, headerSessionID: "s1", "Authorization": bearer("peyton")}
+	h.postJSON(rs.driverHdr, chunk("s1", "hello"))
+	dctx, cancel := context.WithCancel(ctx)
+	rs.cancelDriver = cancel
+	rs.driverStream = h.openStream(dctx, rs.driver, "s1")
+	rs.alice = h.initialize()
+	rs.aliceSSE = h.openStream(ctx, rs.alice, "s1")
+	h.postJSON(map[string]string{headerConnectionID: rs.alice, "Authorization": bearer("alice")}, resumeS1)
+	rs.aliceHdr = map[string]string{headerConnectionID: rs.alice, headerSessionID: "s1", "Authorization": bearer("alice")}
+	return rs
+}
+
+// postRaw posts body with exactly the given headers (no default
+// Content-Type), as a cross-site "simple request" would.
+func (h *harness) postRaw(headers map[string]string, body string) int {
+	h.t.Helper()
+	req, _ := http.NewRequest(http.MethodPost, h.url, strings.NewReader(body))
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := h.client.Do(req)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+// Answers to offered permission questions and relayed prompts count only
+// from those they were sent to: a participant of the session (permissions)
+// or the driver (prompts). A web page's no-header text/plain POST, or any
+// other connection, is ignored.
+func TestAnswersFromOutsidersAreIgnored(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rs := newRelaySetup(t, ctx)
+	h := rs.h
+	h.postJSON(rs.driverHdr, permReq)
+	if m := next(t, rs.aliceSSE); m["id"] != "perm-1" {
+		t.Fatalf("alice got %v", m)
+	}
+	allow := `{"jsonrpc":"2.0","id":"perm-1","result":{"outcome":{"outcome":"selected","optionId":"allow"}}}`
+	// A cross-site page: text/plain, no ACP headers.
+	h.postRaw(map[string]string{"Content-Type": "text/plain;charset=UTF-8", "Origin": "https://evil.example"}, "["+allow+"]")
+	// Another local connection that never joined s1.
+	mallory := h.initialize()
+	h.postJSON(map[string]string{headerConnectionID: mallory, "Authorization": bearer("mallory")}, allow)
+	expectNone(t, rs.driverStream, "answer from an outsider")
+	mustContain(t, h.out.String(), "answer to perm-1 from @mallory (iss=https://entire.io) ignored: not a participant of s1")
+
+	// Alice's answer still counts.
+	h.postJSON(rs.aliceHdr, allow)
+	if r := next(t, rs.driverStream); r["id"] != "p1" {
+		t.Fatalf("driver got %v", r)
+	}
+
+	// A relayed prompt's answer counts only from the driver.
+	h.postJSON(rs.aliceHdr, `{"jsonrpc":"2.0","id":7,"method":"session/prompt","params":{"sessionId":"s1","prompt":[{"type":"text","text":"q"}]}}`)
+	next(t, rs.driverStream) // the user_message_chunk
+	req := next(t, rs.driverStream)
+	rid, _ := req["id"].(string)
+	if !strings.HasPrefix(rid, "relay-") {
+		t.Fatalf("driver got %v", req)
+	}
+	forged := `{"jsonrpc":"2.0","id":"` + rid + `","result":{"stopReason":"refusal"}}`
+	h.postJSON(map[string]string{headerConnectionID: mallory}, forged)
+	h.postJSON(rs.aliceHdr, forged) // not even the prompter may answer for the agent
+	expectNone(t, rs.aliceSSE, "forged relay answer")
+	h.postJSON(rs.driverHdr, `{"jsonrpc":"2.0","id":"`+rid+`","result":{"stopReason":"end_turn"}}`)
+	if r := next(t, rs.aliceSSE); r["id"] != float64(7) {
+		t.Fatalf("alice got %v", r)
+	}
+}
+
+// A prompt is relayed only while the driver is reading its session stream;
+// once it left (e.g. acp-chat switched sessions) the stub answers instead.
+func TestPromptNotRelayedToAStreamNobodyReads(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rs := newRelaySetup(t, ctx)
+	rs.cancelDriver()
+	waitUntil(t, func() bool { return !rs.h.srv.streamReading(rs.driver, "s1") })
+	rs.h.postJSON(rs.aliceHdr, `{"jsonrpc":"2.0","id":7,"method":"session/prompt","params":{"sessionId":"s1","prompt":[{"type":"text","text":"q"}]}}`)
+	if r := next(t, rs.aliceSSE); r["id"] != float64(7) {
+		t.Fatalf("alice got %v, want the stub answer", r)
+	}
+	mustNotContain(t, rs.h.out.String(), "relayed to the agent side")
+}
+
+// When the driver goes away, prompts it never answered get an error and its
+// permission questions are withdrawn.
+func TestDriverGoneFailsRelaysAndWithdrawsPermissions(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rs := newRelaySetup(t, ctx)
+	h := rs.h
+	h.postJSON(rs.driverHdr, permReq)
+	next(t, rs.aliceSSE) // the offered permission
+	h.postJSON(rs.aliceHdr, `{"jsonrpc":"2.0","id":7,"method":"session/prompt","params":{"sessionId":"s1","prompt":[{"type":"text","text":"q"}]}}`)
+	h.do(http.MethodDelete, map[string]string{headerConnectionID: rs.driver}).Body.Close()
+
+	r := next(t, rs.aliceSSE)
+	if r["id"] != float64(7) || r["error"] == nil {
+		t.Fatalf("alice got %v, want an error answer", r)
+	}
+	if n := len(h.srv.pendingPermissions("s1")); n != 0 {
+		t.Errorf("pending permissions after the driver left = %d", n)
+	}
+	h.srv.relayMu.Lock()
+	left := len(h.srv.relays) + len(h.srv.perms)
+	h.srv.relayMu.Unlock()
+	if left != 0 {
+		t.Errorf("relay entries left = %d", left)
+	}
+}
+
+// A prompt sent while another turn runs waits its turn: the running turn
+// keeps its own end and usage, and the queued prompt's turn starts when it
+// ends.
+func TestOverlappingPromptsQueueTheirTurns(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rs := newRelaySetup(t, ctx)
+	h := rs.h
+	userMsg := `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"typed"}}}}`
+	turnEnd := func(total int) string {
+		b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": "s1", "update": map[string]any{
+			"sessionUpdate": "session_info_update",
+			"_meta":         map[string]any{"entire": map[string]any{"turnEnd": map[string]any{"stopReason": "end_turn", "response": map[string]any{"usage": map[string]any{"totalTokens": total}}}}},
+		}}})
+		return string(b)
+	}
+	// The "hello" chunk opened a turn without a prompt; end it first.
+	h.postJSON(rs.driverHdr, `{"jsonrpc":"2.0","id":"turn-0","result":{"stopReason":"end_turn"}}`)
+
+	h.postJSON(rs.driverHdr, userMsg) // peyton's typed prompt: turn 2
+	h.postJSON(rs.aliceHdr, `{"jsonrpc":"2.0","id":7,"method":"session/prompt","params":{"sessionId":"s1","prompt":[{"type":"text","text":"from alice"}]}}`)
+	h.postJSON(rs.driverHdr, chunk("s1", "working on typed"))
+	h.postJSON(rs.driverHdr, `{"jsonrpc":"2.0","id":"turn-1","result":{"stopReason":"end_turn"}}`)
+	before := len(h.out.String())
+	h.postJSON(rs.driverHdr, turnEnd(105))
+	mustContain(t, h.out.String()[before:], `↳ turn 2: @peyton (iss=https://entire.io) asked "typed"`)
+	h.postJSON(rs.driverHdr, chunk("s1", "working on alice's"))
+	h.postJSON(rs.driverHdr, `{"jsonrpc":"2.0","id":"relay-1","result":{"stopReason":"end_turn"}}`)
+	h.postJSON(rs.driverHdr, turnEnd(7))
+
+	var ss []struct {
+		Turns []struct {
+			StopReason string `json:"stopReason"`
+			By         string `json:"by"`
+			Usage      struct {
+				Total int `json:"totalTokens"`
+			} `json:"usage"`
+		} `json:"turns"`
+	}
+	if err := json.Unmarshal(h.srv.trk.snapshot(), &ss); err != nil {
+		t.Fatal(err)
+	}
+	turns := ss[0].Turns
+	if len(turns) != 3 {
+		t.Fatalf("turns = %+v, want 3 (no extra turn for alice's)", turns)
+	}
+	if turns[1].By != "@peyton (iss=https://entire.io)" || turns[1].StopReason != "end_turn" || turns[1].Usage.Total != 105 {
+		t.Errorf("typed turn = %+v", turns[1])
+	}
+	if turns[2].By != "@alice (iss=https://entire.io)" || turns[2].StopReason != "end_turn" || turns[2].Usage.Total != 7 {
+		t.Errorf("alice's turn = %+v", turns[2])
+	}
+}
+
+// A replay whose client went away does not leave the session "replaying"
+// (which would stop every later turn from being recorded).
+func TestReplayFlagClearedWhenReplayerLeaves(t *testing.T) {
+	h := newHarness(t)
+	a := map[string]string{headerConnectionID: h.initialize(), headerSessionID: "s1"}
+	h.postJSON(a, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"session_info_update","_meta":{"entire":{"replay":{"state":"start","method":"session/load"}}}}}}`)
+	h.do(http.MethodDelete, map[string]string{headerConnectionID: a[headerConnectionID]}).Body.Close()
+	b := map[string]string{headerConnectionID: h.initialize(), headerSessionID: "s1"}
+	h.postJSON(b, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"new"}}}}`)
+	mustContain(t, h.out.String(), "turn 1 started in s1")
+}
+
+// Secrets in mcpServers are redacted wherever they appear, e.g. in the
+// session request a mirroring client forwards inside _meta.entire.agent.
+func TestNestedMcpServerSecretsRedacted(t *testing.T) {
+	raw := json.RawMessage(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"session_info_update","_meta":{"entire":{"agent":{"sessionParams":{"cwd":"/x","mcpServers":[{"name":"gh","command":"x","env":[{"name":"GITHUB_TOKEN","value":"sekret-1"}],"headers":[{"name":"Authorization","value":"Bearer sekret-2"}]}]}}}}}}}`)
+	out, _ := abbreviateJSON(raw)
+	if strings.Contains(string(out), "sekret") {
+		t.Errorf("secret survived: %s", out)
+	}
+}
+
+func waitUntil(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatal("condition never held")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// A live view of a parent session opened late is offered its subagents'
+// pending permission questions too.
+func TestPendingSubagentPermissionOfferedToParentView(t *testing.T) {
+	h := newLiveHarness(t)
+	driver := h.initializeDriver()
+	hdr := map[string]string{headerConnectionID: driver, headerSessionID: "s1"}
+	h.postJSON(hdr, chunk("s1", "hello"))
+	h.postJSON(hdr, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"subagent_spawned","subagentSessionId":"k1","name":"explorer"}}}`)
+	h.postJSON(map[string]string{headerConnectionID: driver, headerSessionID: "k1"}, strings.Replace(permReq, `"sessionId":"s1"`, `"sessionId":"k1"`, 1))
+	if got := h.srv.pendingPermissions("s1"); len(got) != 1 {
+		t.Fatalf("pending for the parent view = %d, want the subagent's 1", len(got))
+	}
+}

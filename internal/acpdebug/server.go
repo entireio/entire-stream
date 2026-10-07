@@ -77,9 +77,10 @@ type Server struct {
 // relayed is a session/prompt handed to a session's driver, awaiting the
 // driver's answer for the participant that sent it.
 type relayed struct {
-	conn string          // the requester's connection
-	id   json.RawMessage // the requester's request id
-	sess string
+	driver string          // relayed prompts: the connection asked to answer
+	conn   string          // the requester's connection
+	id     json.RawMessage // the requester's request id
+	sess   string
 
 	toolCallID string          // permission requests: the tool call asked about
 	request    json.RawMessage // permission requests: the offered request, for late viewers
@@ -259,7 +260,7 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 		}
 		// Which turn it belongs to; usage and turn-end lines also say who
 		// prompted it and what they asked.
-		if n, by, prompt, open := s.trk.turnContext(sessID); n > 0 {
+		if n, by, prompt, open := s.trk.turnContext(sessID, endsTurn(m)); n > 0 {
 			if open || senderRole(m) == roleAgent {
 				e.Turn = n
 			}
@@ -311,6 +312,9 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 			if ev := s.withdrawDecided(c, sessID, m); ev != "" {
 				e.Events = append(e.Events, ev)
 			}
+		}
+		if m.Method == "session/close" && sessID != "" {
+			e.Events = append(e.Events, s.dropRelays("", sessID, "session closed")...)
 		}
 		relayed := false
 		switch {
@@ -489,6 +493,17 @@ func permissionDecisionNote(m message, c call) string {
 	}
 }
 
+// endsTurn reports whether m is a turn's end: the agent's prompt result or
+// a turn-end event (its details belong to the turn that just ended).
+func endsTurn(m message) bool {
+	return endsOrMeasuresTurn(m) && !isUsageUpdate(m)
+}
+
+func isUsageUpdate(m message) bool {
+	_, u, ok := parseUpdate(m.Params)
+	return ok && u.Kind == "usage_update"
+}
+
 // endsOrMeasuresTurn reports whether m reports on a turn as a whole: its
 // usage, the agent's prompt result, or a turn-end event.
 func endsOrMeasuresTurn(m message) bool {
@@ -522,14 +537,16 @@ func (s *Server) relayPrompt(c call, sessID string, m message, e *entry) string 
 	if drv == "" {
 		return ""
 	}
+	// Only while the driver reads the session stream right now: one that
+	// left it (e.g. acp-chat switched sessions) would never see the prompt.
 	conn, ok := s.reg.lookup(drv)
-	if !ok || !conn.relay.Load() || !s.reg.opened(conn, sessID) {
+	if !ok || !conn.relay.Load() || !s.reg.reading(conn, sessID) {
 		return ""
 	}
 	s.relayMu.Lock()
 	s.relayN++
 	rid := fmt.Sprintf("relay-%d", s.relayN)
-	s.relays[rid] = relayed{conn: c.Conn, id: m.ID, sess: sessID}
+	s.relays[rid] = relayed{driver: drv, conn: c.Conn, id: m.ID, sess: sessID}
 	s.relayMu.Unlock()
 	req, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": rid, "method": "session/prompt", "params": withFrom(m.Params, c.Who.Label)})
 	if !s.reg.push(conn, sessID, req) {
@@ -553,14 +570,25 @@ func (s *Server) routeRelayAnswer(c call, m message) string {
 	}
 	s.relayMu.Lock()
 	r, ok := s.relays[rid]
-	delete(s.relays, rid)
 	perm, isPerm := s.perms[rid]
-	delete(s.perms, rid) // the first answer wins
 	s.relayMu.Unlock()
-	if isPerm {
+	switch {
+	case isPerm:
+		// Only those the question was offered to may answer it: anyone
+		// else (another local client, or a web page's blind POST) is
+		// ignored and the question stays open.
+		if !s.isParticipant(perm.sess, perm.conn, c.Conn) {
+			return fmt.Sprintf("%s answer to %s from %s ignored: not a participant of %s", markWarn, rid, firstNonEmpty(c.Who.Label, "anonymous"), perm.sess)
+		}
+		if !s.claim(s.perms, rid) {
+			return "" // answered meanwhile: the first answer wins
+		}
 		return s.routePermissionAnswer(c, rid, perm, m)
-	}
-	if !ok {
+	case !ok:
+		return ""
+	case c.Conn != r.driver:
+		return fmt.Sprintf("%s answer to %s from %s ignored: only the agent side on %s answers it", markWarn, rid, firstNonEmpty(c.Who.Label, "anonymous"), r.driver)
+	case !s.claim(s.relays, rid):
 		return ""
 	}
 	conn, ok := s.reg.lookup(r.conn)
@@ -605,6 +633,69 @@ func (s *Server) offerPermission(c call, sessID string, m message, raw []byte, e
 	n := s.forward(s.trk.participants(sessID, c.Conn), req)
 	e.Events = append(e.Events, fmt.Sprintf("%s permission request %s offered to %d participant(s) as %s; the first answer goes back to %s", markResume, m.ID, n, rid, c.Conn))
 	return true
+}
+
+// isParticipant reports whether conn takes part in the session (a viewer or
+// writer of it or an ancestor), other than the requester.
+func (s *Server) isParticipant(sess, requester, conn string) bool {
+	if conn == "" || conn == requester {
+		return false
+	}
+	for _, t := range s.trk.participants(sess, requester) {
+		if t.Conn == conn {
+			return true
+		}
+	}
+	return false
+}
+
+// claim removes rid from m, reporting whether it was still there.
+func (s *Server) claim(m map[string]relayed, rid string) bool {
+	s.relayMu.Lock()
+	defer s.relayMu.Unlock()
+	if _, ok := m[rid]; !ok {
+		return false
+	}
+	delete(m, rid)
+	return true
+}
+
+// dropRelays ends what is pending on conn's behalf, or for sess: relayed
+// prompts its driver will never answer get an error answer, so their
+// prompters stop waiting, and its permission questions are withdrawn.
+func (s *Server) dropRelays(conn, sess, why string) events {
+	s.relayMu.Lock()
+	var failed []relayed
+	var ev events
+	for rid, r := range s.relays {
+		if (conn != "" && r.driver == conn) || (sess != "" && r.sess == sess) {
+			delete(s.relays, rid)
+			failed = append(failed, r)
+			ev.add(markWarn, "relayed prompt %s for %s failed: %s", rid, r.conn, why)
+		}
+	}
+	for rid, r := range s.perms {
+		if (conn != "" && r.conn == conn) || (sess != "" && r.sess == sess) {
+			delete(s.perms, rid)
+			ev.add(markInfo, "permission request %s withdrawn: %s", rid, why)
+		}
+	}
+	s.relayMu.Unlock()
+	sort.Strings(ev)
+	for _, r := range failed {
+		if pc, ok := s.reg.lookup(r.conn); ok {
+			b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": r.id,
+				"error": map[string]any{"code": -32002, "message": "the agent side went away before answering: " + why}})
+			s.push(pc, r.sess, r.id, b, nil)
+		}
+	}
+	return ev
+}
+
+// streamReading reports whether connID reads its stream for key right now.
+func (s *Server) streamReading(connID, key string) bool {
+	c, ok := s.reg.lookup(connID)
+	return ok && s.reg.reading(c, key)
 }
 
 // routePermissionAnswer sends the first answer to an offered permission
@@ -666,17 +757,23 @@ func (s *Server) withdrawDecided(c call, sessID string, m message) string {
 // for a session, oldest first, for a viewer that just attached.
 func (s *Server) pendingPermissions(sessID string) [][]byte {
 	s.relayMu.Lock()
-	defer s.relayMu.Unlock()
-	var rids []string
+	all := make(map[string]relayed, len(s.perms))
 	for rid, r := range s.perms {
-		if r.sess == sessID {
+		all[rid] = r
+	}
+	s.relayMu.Unlock()
+	// Filtered outside relayMu, so it is never held with the tracker lock.
+	var rids []string
+	for rid, r := range all {
+		// Its subagents' questions too: live, they reach a parent's viewers.
+		if s.trk.within(r.sess, sessID) {
 			rids = append(rids, rid)
 		}
 	}
 	sort.Slice(rids, func(i, j int) bool { return relayNum(rids[i]) < relayNum(rids[j]) })
 	out := make([][]byte, 0, len(rids))
 	for _, rid := range rids {
-		out = append(out, s.perms[rid].request)
+		out = append(out, all[rid].request)
 	}
 	return out
 }
@@ -865,7 +962,7 @@ func (s *Server) watchDisconnect(c *connection) {
 			return
 		}
 		if s.reg.removeIfIdle(c) {
-			s.log.events(c.id, s.trk.connStreamGone(c.id))
+			s.log.events(c.id, append(s.trk.connStreamGone(c.id), s.dropRelays(c.id, "", "its client disconnected")...))
 		}
 	}
 	time.AfterFunc(s.grace, check)
@@ -878,7 +975,7 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 		note += " (unknown; RFD says 404)"
 	}
 	e := s.inbound(r, nil, "", note)
-	e.Events = s.trk.connDeleted(connID)
+	e.Events = append(s.trk.connDeleted(connID), s.dropRelays(connID, "", "its client sent DELETE")...)
 	s.log.log(e)
 	w.WriteHeader(http.StatusAccepted)
 }

@@ -14,10 +14,14 @@ const (
 // client.
 var agentMethods = map[string]bool{
 	"session/update": true, "session/request_permission": true,
+	"elicitation/create": true, "elicitation/complete": true,
 	"fs/read_text_file": true, "fs/write_text_file": true,
 	"terminal/create": true, "terminal/output": true, "terminal/release": true,
 	"terminal/wait_for_exit": true, "terminal/kill": true,
 }
+
+// bothWays are methods either side may send.
+var bothWays = map[string]bool{"$/cancel_request": true, "mcp/message": true}
 
 // senderRole returns the ACP party that said m: the agent for its
 // session/update content, its requests and its prompt results (a result
@@ -35,6 +39,8 @@ func senderRole(m message) string {
 		return roleAgent
 	case agentMethods[m.Method], m.Method == "_entire/agent_message":
 		return roleAgent
+	case bothWays[m.Method]:
+		return ""
 	case m.Method != "":
 		return roleClient
 	case len(m.Error) > 0:

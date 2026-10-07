@@ -146,7 +146,12 @@ type session struct {
 	historyBytes int
 	// replaying is set between a mirroring client's replay start and end
 	// events (session/load history): those updates are history, not turns.
+	// replayConn set it; its leaving, or anyone else prompting, clears it.
 	replaying  bool
+	replayConn string
+	// queued are prompts sent while a turn was running; each starts its
+	// turn when the one before ends (agents run prompts one at a time).
+	queued     []turn
 	histWarned bool
 	// expiredWarned records identity keys already warned about for an
 	// expired credential, so the warning fires once per session and identity.
@@ -417,6 +422,7 @@ func (t *tracker) observeForward(c call, m message, raw []byte, sessID string) (
 			Prompt []json.RawMessage `json:"prompt"`
 		}
 		_ = json.Unmarshal(m.Params, &p)
+		stopStaleReplayLocked(s, c.Conn)
 		t.promptTurnLocked(s, c.Who.Label, promptText(p.Prompt), &ev)
 	case "session/cancel":
 		s := t.lookup(sessID, c, m.Method, &ev)
@@ -470,6 +476,7 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 		// A client's echo of its own prompt (acp-chat mirrors typed prompts
 		// this way): that person prompted the turn.
 		text := promptText([]json.RawMessage{u.Content})
+		stopStaleReplayLocked(s, c.Conn)
 		if !s.turnOpen() {
 			t.promptTurnLocked(s, c.Who.Label, text, ev)
 		} else if last := &s.Turns[len(s.Turns)-1]; last.By == c.Who.Label && !s.replaying {
@@ -559,6 +566,7 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 		}
 		if json.Unmarshal(u.Meta["entire"], &x) == nil && x.Replay != nil {
 			s.replaying = x.Replay.State == "start"
+			s.replayConn = c.Conn
 		}
 		if json.Unmarshal(u.Meta["entire"], &x) == nil && x.AgentExit != nil {
 			s.Failures++
@@ -694,12 +702,42 @@ func (t *tracker) toolStatusLocked(s *session, id string, tc *toolCall, ev *even
 	}
 }
 
-// promptTurnLocked starts a turn prompted by who, asking text.
+// stopStaleReplayLocked ends a replay that someone other than the replaying
+// client is talking over: its client went away without an end event.
+func stopStaleReplayLocked(s *session, conn string) {
+	if s.replaying && conn != s.replayConn {
+		s.replaying = false
+	}
+}
+
+// startQueuedLocked starts the turn of the oldest queued prompt, if any.
+func (t *tracker) startQueuedLocked(s *session, ev *events) {
+	if len(s.queued) == 0 || s.turnOpen() || s.closedOrEnded() {
+		return
+	}
+	q := s.queued[0]
+	s.queued = s.queued[1:]
+	why := "queued prompt from " + q.By
+	if q.Prompt != "" {
+		why += fmt.Sprintf(": %q", q.Prompt)
+	}
+	t.turnStartedLocked(s, why, ev)
+	last := &s.Turns[len(s.Turns)-1]
+	last.By, last.Prompt = q.By, q.Prompt
+}
+
+// promptTurnLocked starts a turn prompted by who, asking text, or queues it
+// while another turn runs.
 func (t *tracker) promptTurnLocked(s *session, who, text string, ev *events) {
 	if s.replaying {
 		return
 	}
 	text = shorten(text, promptPreviewLen)
+	if s.turnOpen() {
+		s.queued = append(s.queued, turn{By: who, Prompt: text})
+		ev.add(markInfo, "prompt from %s queued in %s: turn %d is still running", who, s.ID, len(s.Turns))
+		return
+	}
 	why := "prompt from " + who
 	if text != "" {
 		why += fmt.Sprintf(": %q", text)
@@ -712,15 +750,25 @@ func (t *tracker) promptTurnLocked(s *session, who, text string, ev *events) {
 
 // turnContext returns the session's current (or last) turn: its number,
 // who prompted it and what they asked; n is 0 when there is none.
-func (t *tracker) turnContext(sessID string) (n int, by, prompt string, open bool) {
+// With ended, it is the last turn that has ended instead (a turn end's
+// details arrive after a queued prompt may have started the next turn).
+func (t *tracker) turnContext(sessID string, ended bool) (n int, by, prompt string, open bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	s, ok := t.sessions[sessID]
 	if !ok || len(s.Turns) == 0 {
 		return 0, "", "", false
 	}
-	last := s.Turns[len(s.Turns)-1]
-	return len(s.Turns), last.By, last.Prompt, s.turnOpen()
+	i := len(s.Turns) - 1
+	if ended {
+		for i >= 0 && s.Turns[i].StopReason == "" {
+			i--
+		}
+		if i < 0 {
+			return 0, "", "", false
+		}
+	}
+	return i + 1, s.Turns[i].By, s.Turns[i].Prompt, s.turnOpen()
 }
 
 // decider names who decided a permission question, as a mirroring client
@@ -822,6 +870,7 @@ func (t *tracker) turnEndedLocked(s *session, stopReason string, ev *events) {
 		s.Status = statusIdle
 		ev.add(markIdle, "turn %d ended (%s), %s waiting for input", n, stopReason, s.ID)
 	}
+	t.startQueuedLocked(s, ev)
 }
 
 // unfinishedToolsLocked warns about tool calls still pending/in progress.
@@ -859,6 +908,11 @@ func (t *tracker) endLocked(s *session, status, why string, ev *events) {
 func (t *tracker) connDeleted(conn string) events {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	for _, s := range t.sessions {
+		if s.replaying && s.replayConn == conn {
+			s.replaying = false // its replay will never end
+		}
+	}
 	t.deleted[conn] = true
 	var ev events
 	for _, id := range t.order {
@@ -899,6 +953,11 @@ func (t *tracker) viewerGone(conn string) events {
 func (t *tracker) connStreamGone(conn string) events {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	for _, s := range t.sessions {
+		if s.replaying && s.replayConn == conn {
+			s.replaying = false // its replay will never end
+		}
+	}
 	var ev events
 	if t.deleted[conn] {
 		return ev
@@ -916,6 +975,26 @@ func (t *tracker) connStreamGone(conn string) events {
 }
 
 // isChildOf reports whether child is a known subagent session of parent.
+// within reports whether id is root or one of its descendants (subagents,
+// their subagents, ...): a parent's viewers see those sessions too.
+func (t *tracker) within(id, root string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	seen := map[string]bool{}
+	for id != "" && !seen[id] {
+		if id == root {
+			return true
+		}
+		seen[id] = true
+		s, ok := t.sessions[id]
+		if !ok {
+			return false
+		}
+		id = s.Parent
+	}
+	return false
+}
+
 func (t *tracker) isChildOf(child, parent string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -1006,7 +1085,15 @@ func (t *tracker) recordUsageLocked(s *session, entire json.RawMessage) {
 	if json.Unmarshal(e.TurnEnd.Response.Usage, &u) != nil {
 		return
 	}
-	last := &s.Turns[len(s.Turns)-1]
+	// The turn that just ended: a queued prompt's turn may already run.
+	i := len(s.Turns) - 1
+	for i >= 0 && s.Turns[i].StopReason == "" {
+		i--
+	}
+	if i < 0 {
+		return
+	}
+	last := &s.Turns[i]
 	if last.Usage != nil {
 		return // already counted (a repeated turn end)
 	}

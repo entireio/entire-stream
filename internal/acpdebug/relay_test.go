@@ -32,6 +32,8 @@ func TestPromptRelayedToDriver(t *testing.T) {
 	driver := h.initializeDriver()
 	driverHdr := map[string]string{headerConnectionID: driver, headerSessionID: "s1", "Authorization": bearer("peyton")}
 	h.postJSON(driverHdr, chunk("s1", "hello"))
+	// That output opened a turn without a prompt; end it, as acp-chat would.
+	h.postJSON(driverHdr, `{"jsonrpc":"2.0","id":"turn-0","result":{"stopReason":"end_turn"}}`)
 	driverStream := h.openStream(ctx, driver, "s1")
 
 	alice := h.initialize()
