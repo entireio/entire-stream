@@ -862,7 +862,10 @@ func (t *tracker) replayLocked(root *session) [][]byte {
 		visited[s.ID] = true
 		all = append(all, s.history...)
 		for _, ch := range s.Subagents {
-			if cs, ok := t.sessions[ch.SessionID]; ok {
+			// Follow only children that still point back: a re-parented
+			// subagent stays in its old parent's Subagents list, but live
+			// forwarding (targetsLocked) follows Parent, and replay must match.
+			if cs, ok := t.sessions[ch.SessionID]; ok && cs.Parent == s.ID {
 				walk(cs)
 			}
 		}

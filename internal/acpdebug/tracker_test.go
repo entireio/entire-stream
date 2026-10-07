@@ -1014,3 +1014,32 @@ func TestReplayWithChildThenLiveChildIsExactlyOnce(t *testing.T) {
 		t.Fatalf("live targets = %+v", fwd)
 	}
 }
+
+// Replay follows the current parent links, like live forwarding: a subagent
+// re-parented from a to b is replayed under b, not under its old parent.
+func TestReplayFollowsReparentedSubagent(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: alice}
+	tr.created("a", "/r", c)
+	tr.created("b", "/r", c)
+	feed(tr, c, "a", `{"sessionUpdate":"subagent_spawned","subagentSessionId":"k","name":"k"}`)
+	feed(tr, c, "k", txtU("k-1"))
+	feed(tr, c, "b", `{"sessionUpdate":"subagent_spawned","subagentSessionId":"k","name":"k"}`)
+	feed(tr, c, "k", txtU("k-2"))
+
+	histA, _ := tr.attachViewer("a", call{Conn: "va", Who: bob}, true)
+	for _, s := range replayTexts(histA) {
+		if strings.HasPrefix(s, "k-") {
+			t.Fatalf("old parent a still replays k: %q", replayTexts(histA))
+		}
+	}
+	histB, _ := tr.attachViewer("b", call{Conn: "vb", Who: bob}, true)
+	if got := replayTexts(histB); !reflect.DeepEqual(got, []string{"k-1", "", "k-2"}) { // k-1 predates b's spawn marker
+		t.Fatalf("b replay = %q", got)
+	}
+	// Live: a new k update goes to b's viewer only, matching the replay.
+	fwd := observeUpd(tr, c, "k", txtU("k-3"))
+	if len(fwd) != 1 || fwd[0].Conn != "vb" {
+		t.Fatalf("live targets = %+v, want only vb", fwd)
+	}
+}
