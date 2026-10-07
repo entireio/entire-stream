@@ -522,6 +522,7 @@ body.logtab #logview { display: flex; }
     }
   }
 
+  function num(n) { return Number(n).toLocaleString('en-US'); }
   function renderFoot() {
     var u = st.usage;
     st.agentEl.textContent = st.agent;
@@ -532,7 +533,8 @@ body.logtab #logview { display: flex; }
     }
     if (u.model) ctx = u.model + (ctx ? ' · ' + ctx : '');
     st.usageEl.textContent = ctx;
-    st.costEl.textContent = u.cost && typeof u.cost.amount === 'number' ? 'cost ' + u.cost.amount.toFixed(4) + ' ' + (u.cost.currency || '') : '';
+    st.costEl.textContent = (u.tokens ? 'tokens ' + num(u.tokens) + (u.cost ? ' · ' : '') : '') +
+      (u.cost && typeof u.cost.amount === 'number' ? 'cost ' + u.cost.amount.toFixed(4) + ' ' + (u.cost.currency || '') : '');
     var lim = [];
     var win = u.rateLimit && u.rateLimit.unifiedWindows;
     if (win && typeof win === 'object') {
@@ -645,7 +647,13 @@ body.logtab #logview { display: flex; }
       if (!st.lastMarker && convo.firstChild) {
         var why = te.stopReason ? String(te.stopReason) : '';
         if (te.error && te.error.message) why += (why ? ': ' : '') + te.error.message;
-        turnEnd('waiting for input' + (why ? ' (' + why + ')' : ''), false, tagFor(sid));
+        var tok = '';
+        var use = te.response && te.response.usage;
+        if (use && typeof use.totalTokens === 'number') {
+          tok = ' · ' + num(use.totalTokens) + ' tokens (in ' + num(use.inputTokens || 0) + ', out ' + num(use.outputTokens || 0) + ', cached ' + num((use.cachedReadTokens || 0) + (use.cachedWriteTokens || 0)) + ')';
+          if (!sid || sid === selected) { st.usage.tokens = (st.usage.tokens || 0) + use.totalTokens; renderFoot(); }
+        }
+        turnEnd('waiting for input' + (why ? ' (' + why + ')' : '') + tok, false, tagFor(sid));
       }
     }
   }

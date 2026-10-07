@@ -87,3 +87,40 @@ func TestSubagentUpdatesNameTheParentsAgent(t *testing.T) {
 	h.postJSON(hdr, chunk("k1", "from child"))
 	mustContain(t, h.out.String()[before:], "who=agent claude-agent-acp 1 via=")
 }
+
+const turnEndWithUsage = `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"session_info_update","_meta":{"entire":{"turnEnd":{"stopReason":"end_turn","response":{"stopReason":"end_turn","usage":{"inputTokens":10,"outputTokens":2249,"cachedReadTokens":177236,"cachedWriteTokens":34260,"totalTokens":213755}}}}}}}}`
+
+// The agent's per-turn token usage (in the prompt response a mirroring
+// client forwards with its turn end) is kept on the turn and totalled.
+func TestTurnUsageRecordedAndTotalled(t *testing.T) {
+	h := newHarness(t)
+	hdr := map[string]string{headerConnectionID: h.initialize(), headerSessionID: "s1"}
+	for i := 0; i < 2; i++ {
+		h.postJSON(hdr, chunk("s1", "work"))
+		h.postJSON(hdr, `{"jsonrpc":"2.0","id":"turn-x","result":{"stopReason":"end_turn"}}`)
+		h.postJSON(hdr, turnEndWithUsage)
+	}
+	mustContain(t, h.out.String(), "turn end (end_turn) tokens: total 213755 (in 10, out 2249, cache read 177236, cache write 34260)")
+	var ss []struct {
+		Turns []struct {
+			Usage struct {
+				TotalTokens int `json:"totalTokens"`
+			} `json:"usage"`
+		} `json:"turns"`
+		Tokens struct {
+			Total      int `json:"totalTokens"`
+			Output     int `json:"outputTokens"`
+			CachedRead int `json:"cachedReadTokens"`
+		} `json:"tokens"`
+	}
+	if err := json.Unmarshal(h.srv.trk.snapshot(), &ss); err != nil || len(ss) != 1 {
+		t.Fatalf("sessions: %v", err)
+	}
+	s := ss[0]
+	if len(s.Turns) != 2 || s.Turns[0].Usage.TotalTokens != 213755 || s.Turns[1].Usage.TotalTokens != 213755 {
+		t.Errorf("turns = %+v", s.Turns)
+	}
+	if s.Tokens.Total != 2*213755 || s.Tokens.Output != 2*2249 || s.Tokens.CachedRead != 2*177236 {
+		t.Errorf("tokens = %+v", s.Tokens)
+	}
+}

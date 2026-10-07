@@ -62,8 +62,9 @@ type toolCall struct {
 }
 
 type turn struct {
-	StartedAt  time.Time `json:"startedAt"`
-	StopReason string    `json:"stopReason,omitempty"`
+	StartedAt  time.Time       `json:"startedAt"`
+	StopReason string          `json:"stopReason,omitempty"`
+	Usage      json.RawMessage `json:"usage,omitempty"` // the agent's token usage for the turn, as reported
 }
 
 type child struct {
@@ -80,6 +81,7 @@ type session struct {
 	Name       string               `json:"name,omitempty"`
 	Title      string               `json:"title,omitempty"`
 	Agent      string               `json:"agent,omitempty"` // agentInfo name and version, from a mirroring client's _meta.entire.agent
+	Tokens     tokenUsage           `json:"tokens"`          // sum of the turns' usage
 	Cwd        string               `json:"cwd,omitempty"`
 	Status     string               `json:"status"`
 	Owner      identity             `json:"owner"`
@@ -486,6 +488,7 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 			ai := e.Agent.Initialize.AgentInfo
 			s.Agent = strings.TrimSpace(sanitizeClaim(ai.Name) + " " + sanitizeClaim(ai.Version))
 		}
+		t.recordUsageLocked(s, u.Meta["entire"])
 	case "available_commands_update":
 		s.Commands = s.Commands[:0]
 		for _, cmd := range u.AvailableCommands {
@@ -830,6 +833,36 @@ func (t *tracker) promptUpdates(sessID string, c call, params json.RawMessage) (
 	fwd := t.targetsLocked(sessID, c.Conn)
 	s.Forwarded += len(fwd) * len(raws)
 	return raws, fwd, ev
+}
+
+// recordUsageLocked keeps the token usage a turn-end event carries (the
+// agent's prompt response) on the turn that just ended, and adds it to the
+// session's totals.
+func (t *tracker) recordUsageLocked(s *session, entire json.RawMessage) {
+	var e struct {
+		TurnEnd *struct {
+			Response struct {
+				Usage json.RawMessage `json:"usage"`
+			} `json:"response"`
+		} `json:"turnEnd"`
+	}
+	if json.Unmarshal(entire, &e) != nil || e.TurnEnd == nil || len(e.TurnEnd.Response.Usage) == 0 || len(s.Turns) == 0 {
+		return
+	}
+	var u tokenUsage
+	if json.Unmarshal(e.TurnEnd.Response.Usage, &u) != nil {
+		return
+	}
+	last := &s.Turns[len(s.Turns)-1]
+	if last.Usage != nil {
+		return // already counted (a repeated turn end)
+	}
+	last.Usage = append(json.RawMessage(nil), e.TurnEnd.Response.Usage...)
+	s.Tokens.Input += u.Input
+	s.Tokens.Output += u.Output
+	s.Tokens.CachedRead += u.CachedRead
+	s.Tokens.CachedWrite += u.CachedWrite
+	s.Tokens.Total += u.Total
 }
 
 // agentLabel names the agent speaking in a session for the log: "agent",

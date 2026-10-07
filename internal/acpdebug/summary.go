@@ -261,6 +261,10 @@ func describeEntire(raw json.RawMessage) []string {
 				Models struct {
 					CurrentModelID string `json:"currentModelId"`
 				} `json:"models"`
+				ConfigOptions []struct {
+					ID           string          `json:"id"`
+					CurrentValue json.RawMessage `json:"currentValue"`
+				} `json:"configOptions"`
 			} `json:"session"`
 		} `json:"agent"`
 		Permission *struct {
@@ -284,6 +288,9 @@ func describeEntire(raw json.RawMessage) []string {
 		TurnEnd *struct {
 			StopReason string          `json:"stopReason"`
 			Error      json.RawMessage `json:"error"`
+			Response   struct {
+				Usage *tokenUsage `json:"usage"`
+			} `json:"response"`
 		} `json:"turnEnd"`
 	}
 	if len(raw) == 0 || json.Unmarshal(raw, &e) != nil {
@@ -292,11 +299,25 @@ func describeEntire(raw json.RawMessage) []string {
 	var out []string
 	if a := e.Agent; a != nil {
 		s := strings.TrimSpace("agent " + preview(a.Initialize.AgentInfo.Name) + " " + preview(a.Initialize.AgentInfo.Version))
-		if m := a.Session.Modes.CurrentModeID; m != "" {
-			s += " mode=" + preview(m)
+		// Session settings: config options when the agent has them (mode,
+		// model, effort, ...), else the older modes/models fields.
+		settings := map[string]string{}
+		for _, o := range a.Session.ConfigOptions {
+			var v any
+			if json.Unmarshal(o.CurrentValue, &v) == nil && o.ID != "" {
+				settings[o.ID] = fmt.Sprint(v)
+			}
 		}
-		if m := a.Session.Models.CurrentModelID; m != "" {
-			s += " model=" + preview(m)
+		if _, ok := settings["mode"]; !ok && a.Session.Modes.CurrentModeID != "" {
+			settings["mode"] = a.Session.Modes.CurrentModeID
+		}
+		if _, ok := settings["model"]; !ok && a.Session.Models.CurrentModelID != "" {
+			settings["model"] = a.Session.Models.CurrentModelID
+		}
+		for _, k := range []string{"mode", "model", "effort", "fast"} {
+			if v, ok := settings[k]; ok {
+				s += " " + k + "=" + preview(v)
+			}
 		}
 		out = append(out, s)
 	}
@@ -318,15 +339,33 @@ func describeEntire(raw json.RawMessage) []string {
 		out = append(out, "cancel requested by "+preview(c.By))
 	}
 	if t := e.TurnEnd; t != nil {
+		var s string
 		if len(t.Error) > 0 {
-			out = append(out, fmt.Sprintf("turn end (%s: %s)", preview(t.StopReason), errorText(t.Error)))
+			s = fmt.Sprintf("turn end (%s: %s)", preview(t.StopReason), errorText(t.Error))
 		} else if t.StopReason != "" {
-			out = append(out, fmt.Sprintf("turn end (%s)", preview(t.StopReason)))
+			s = fmt.Sprintf("turn end (%s)", preview(t.StopReason))
 		} else {
-			out = append(out, "turn end")
+			s = "turn end"
 		}
+		if u := t.Response.Usage; u != nil {
+			s += " tokens: " + u.String()
+		}
+		out = append(out, s)
 	}
 	return out
+}
+
+// tokenUsage is ACP's per-turn usage in a prompt response.
+type tokenUsage struct {
+	Input       int64 `json:"inputTokens"`
+	Output      int64 `json:"outputTokens"`
+	CachedRead  int64 `json:"cachedReadTokens"`
+	CachedWrite int64 `json:"cachedWriteTokens"`
+	Total       int64 `json:"totalTokens"`
+}
+
+func (u tokenUsage) String() string {
+	return fmt.Sprintf("total %d (in %d, out %d, cache read %d, cache write %d)", u.Total, u.Input, u.Output, u.CachedRead, u.CachedWrite)
 }
 
 func describeToolCall(u update) string {
