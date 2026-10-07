@@ -422,7 +422,7 @@ func (t *tracker) observeForward(c call, m message, raw []byte, sessID string) (
 			Prompt []json.RawMessage `json:"prompt"`
 		}
 		_ = json.Unmarshal(m.Params, &p)
-		stopStaleReplayLocked(s, c.Conn)
+		t.stopStaleReplayLocked(s, c.Conn, &ev)
 		t.promptTurnLocked(s, c.Who.Label, promptText(p.Prompt), &ev)
 	case "session/cancel":
 		s := t.lookup(sessID, c, m.Method, &ev)
@@ -476,7 +476,7 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 		// A client's echo of its own prompt (acp-chat mirrors typed prompts
 		// this way): that person prompted the turn.
 		text := promptText([]json.RawMessage{u.Content})
-		stopStaleReplayLocked(s, c.Conn)
+		t.stopStaleReplayLocked(s, c.Conn, ev)
 		if !s.turnOpen() {
 			t.promptTurnLocked(s, c.Who.Label, text, ev)
 		} else if last := &s.Turns[len(s.Turns)-1]; last.By == c.Who.Label && !s.replaying {
@@ -567,6 +567,7 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 		if json.Unmarshal(u.Meta["entire"], &x) == nil && x.Replay != nil {
 			s.replaying = x.Replay.State == "start"
 			s.replayConn = c.Conn
+			t.startQueuedLocked(s, ev) // a prompt queued during the replay
 		}
 		if json.Unmarshal(u.Meta["entire"], &x) == nil && x.AgentExit != nil {
 			s.Failures++
@@ -704,9 +705,10 @@ func (t *tracker) toolStatusLocked(s *session, id string, tc *toolCall, ev *even
 
 // stopStaleReplayLocked ends a replay that someone other than the replaying
 // client is talking over: its client went away without an end event.
-func stopStaleReplayLocked(s *session, conn string) {
+func (t *tracker) stopStaleReplayLocked(s *session, conn string, ev *events) {
 	if s.replaying && conn != s.replayConn {
 		s.replaying = false
+		t.startQueuedLocked(s, ev)
 	}
 }
 
@@ -777,8 +779,10 @@ func (t *tracker) ancestors(id string) []string {
 }
 
 // startQueuedLocked starts the turn of the oldest queued prompt, if any.
+// During a replay it waits: replayed history starts no turns, and the
+// queued prompt starts when the replay ends.
 func (t *tracker) startQueuedLocked(s *session, ev *events) {
-	if len(s.queued) == 0 || s.turnOpen() || s.closedOrEnded() {
+	if len(s.queued) == 0 || s.turnOpen() || s.closedOrEnded() || s.replaying {
 		return
 	}
 	q := s.queued[0]
@@ -974,13 +978,14 @@ func (t *tracker) endLocked(s *session, status, why string, ev *events) {
 func (t *tracker) connDeleted(conn string) events {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	t.deleted[conn] = true
+	var ev events
 	for _, s := range t.sessions {
 		if s.replaying && s.replayConn == conn {
 			s.replaying = false // its replay will never end
+			t.startQueuedLocked(s, &ev)
 		}
 	}
-	t.deleted[conn] = true
-	var ev events
 	for _, id := range t.order {
 		s := t.sessions[id]
 		if label, ok := s.Viewers[conn]; ok {
@@ -1019,12 +1024,13 @@ func (t *tracker) viewerGone(conn string) events {
 func (t *tracker) connStreamGone(conn string) events {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	var ev events
 	for _, s := range t.sessions {
 		if s.replaying && s.replayConn == conn {
 			s.replaying = false // its replay will never end
+			t.startQueuedLocked(s, &ev)
 		}
 	}
-	var ev events
 	if t.deleted[conn] {
 		return ev
 	}

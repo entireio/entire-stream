@@ -404,3 +404,30 @@ func TestRelayToAStreamThatJustEndedIsNotLeft(t *testing.T) {
 		t.Errorf("relays left = %d", left)
 	}
 }
+
+// A queued prompt whose turn would start during a history replay waits for
+// the replay to end: it is not dropped, and the ended turn keeps its own
+// sender and prompt.
+func TestQueuedPromptWaitsOutAReplay(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rs := newRelaySetup(t, ctx)
+	h := rs.h
+	h.postJSON(rs.driverHdr, `{"jsonrpc":"2.0","id":"turn-0","result":{"stopReason":"end_turn"}}`)
+	h.postJSON(rs.driverHdr, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"typed"}}}}`)
+	h.postJSON(rs.aliceHdr, alicePrompt) // queued behind "typed"
+	replay := func(state string) string {
+		return `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"session_info_update","_meta":{"entire":{"replay":{"state":"` + state + `","method":"session/load"}}}}}}`
+	}
+	h.postJSON(rs.driverHdr, replay("start"))
+	h.postJSON(rs.driverHdr, `{"jsonrpc":"2.0","id":"turn-1","result":{"stopReason":"end_turn"}}`)
+	_, turns := turnsOf(t, h)
+	if len(turns) != 2 || turns[1].By != "@peyton (iss=https://entire.io)" {
+		t.Fatalf("during the replay: turns %+v (the ended turn must keep its sender)", turns)
+	}
+	h.postJSON(rs.driverHdr, replay("end"))
+	status, turns := turnsOf(t, h)
+	if status != "active" || len(turns) != 3 || turns[2].By != "@alice (iss=https://entire.io)" {
+		t.Fatalf("after the replay: status %s turns %+v, want alice's queued turn running", status, turns)
+	}
+}
