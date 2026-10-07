@@ -336,3 +336,16 @@ func TestConcurrentLogEntriesStayWhole(t *testing.T) {
 		t.Fatalf("distinct seqs = %d", len(seen))
 	}
 }
+
+// The summary line is built from client-controlled fields (e.g. the method);
+// it must not carry raw escape sequences either.
+func TestPrettySummaryStaysOneLine(t *testing.T) {
+	var out syncBuffer
+	l := &logger{out: &out}
+	l.log(entry{Dir: dirIn, HTTP: "POST", Msg: json.RawMessage(`{"jsonrpc":"2.0","method":"x\u001b[2J"}`)})
+	got := out.String()
+	if strings.ContainsRune(got, 0x1b) {
+		t.Fatalf("raw ESC in log:\n%q", got)
+	}
+	mustContain(t, got, `notification x\x1b[2J`)
+}
