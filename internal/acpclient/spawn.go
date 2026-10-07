@@ -8,7 +8,9 @@ import (
 
 // Spawn starts an agent subprocess and returns a Conn over its stdio. The
 // agent's stderr is passed through to ours. Close the Conn to end the agent
-// (its stdin reaches EOF); the caller should then Wait on the returned Cmd.
+// (its stdin reaches EOF). The caller must not call cmd.Wait until
+// <-conn.Done() has fired, because Wait closes the stdout pipe and
+// StdoutPipe requires reads to finish first. Cancelling ctx kills the process.
 func Spawn(ctx context.Context, h Handler, name string, args ...string) (*Conn, *exec.Cmd, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Stderr = os.Stderr

@@ -50,6 +50,7 @@ func TestSpawnFakeAgent(t *testing.T) {
 	if err := c.Close(); err != nil {
 		t.Fatal(err)
 	}
+	wait(t, c.Done(), "read loop to end") // required before cmd.Wait
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
 	select {

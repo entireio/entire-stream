@@ -10,7 +10,11 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 )
+
+// ErrClosed is the Conn.Err value after Close was called.
+var ErrClosed = errors.New("acpclient: connection closed")
 
 // maxLineSize is the largest single message the read loop accepts.
 const maxLineSize = 16 << 20
@@ -29,10 +33,12 @@ func (e *RPCError) Error() string {
 // Handler receives messages initiated by the agent.
 type Handler interface {
 	// Notification is called in order on the read goroutine, so it should
-	// return quickly.
+	// return quickly and must not call Conn.Call synchronously (the response
+	// could never be read: deadlock).
 	Notification(method string, params json.RawMessage)
 	// Request is called in its own goroutine and may block. The returned
-	// result (or error) is sent back to the agent.
+	// result (or error) is sent back to the agent. It gets no context and may
+	// outlive Close; callers must unblock their own handlers on shutdown.
 	Request(method string, params json.RawMessage) (result any, err *RPCError)
 }
 
@@ -42,8 +48,8 @@ type Conn struct {
 	w io.Writer
 	h Handler
 
-	writeMu sync.Mutex // serializes writes and guards closed
-	closed  bool
+	writeMu sync.Mutex // serializes writes
+	closed  atomic.Bool
 
 	mu      sync.Mutex // guards nextID and pending
 	nextID  int64
@@ -52,6 +58,7 @@ type Conn struct {
 	done      chan struct{}
 	closeOnce sync.Once
 	closeErr  error
+	termErr   error // why the read loop ended; valid once done is closed
 }
 
 type response struct {
@@ -79,14 +86,27 @@ func New(r io.Reader, w io.Writer, h Handler) *Conn {
 // Done is closed when the read loop ends (EOF or Close).
 func (c *Conn) Done() <-chan struct{} { return c.done }
 
+// Err reports why the connection ended: nil while it is running, io.EOF if
+// the agent closed its output, ErrClosed after Close, or the read error (for
+// example bufio.ErrTooLong for an oversized line). It is valid once Done is
+// closed.
+func (c *Conn) Err() error {
+	select {
+	case <-c.done:
+		return c.termErr
+	default:
+		return nil
+	}
+}
+
 // Close stops the connection, failing pending calls. It closes the reader and
 // writer when they implement io.Closer, which also ends an agent subprocess
 // via stdin EOF. It is safe to call more than once.
 func (c *Conn) Close() error {
 	c.closeOnce.Do(func() {
-		c.writeMu.Lock()
-		c.closed = true
-		c.writeMu.Unlock()
+		// Set the flag without holding writeMu: a write blocked on a stuck
+		// agent holds it, and closing w is what unblocks that write.
+		c.closed.Store(true)
 		var errs []error
 		if cl, ok := c.w.(io.Closer); ok {
 			errs = append(errs, cl.Close())
@@ -102,6 +122,9 @@ func (c *Conn) Close() error {
 // Call sends a request and waits for its response, unmarshaling the result
 // into result when it is non-nil. An error response is returned as *RPCError.
 func (c *Conn) Call(ctx context.Context, method string, params, result any) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	c.nextID++
 	id := fmt.Sprint(c.nextID)
@@ -121,20 +144,30 @@ func (c *Conn) Call(ctx context.Context, method string, params, result any) erro
 	}
 	select {
 	case resp := <-ch:
-		if resp.err != nil {
-			return resp.err
-		}
-		if result != nil && len(resp.result) > 0 {
-			return json.Unmarshal(resp.result, result)
-		}
-		return nil
+		return finish(resp, result)
 	case <-ctx.Done():
 		forget()
 		return ctx.Err()
 	case <-c.done:
 		forget()
-		return errors.New("acpclient: connection closed")
+		// The response may have been delivered just before done closed.
+		select {
+		case resp := <-ch:
+			return finish(resp, result)
+		default:
+		}
+		return fmt.Errorf("acpclient: connection closed: %w", c.termErr)
 	}
+}
+
+func finish(resp response, result any) error {
+	if resp.err != nil {
+		return resp.err
+	}
+	if result != nil && len(resp.result) > 0 {
+		return json.Unmarshal(resp.result, result)
+	}
+	return nil
 }
 
 // Notify sends a notification, which has no response.
@@ -151,15 +184,14 @@ func (c *Conn) write(v any) error {
 	b = append(b, '\n')
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	if c.closed {
-		return errors.New("acpclient: connection closed")
+	if c.closed.Load() {
+		return ErrClosed
 	}
 	_, err = c.w.Write(b)
 	return err
 }
 
 func (c *Conn) readLoop() {
-	defer close(c.done)
 	sc := bufio.NewScanner(c.r)
 	sc.Buffer(make([]byte, 0, 64*1024), maxLineSize)
 	for sc.Scan() {
@@ -176,6 +208,16 @@ func (c *Conn) readLoop() {
 			c.h.Notification(m.Method, m.Params)
 		}
 	}
+	switch err := sc.Err(); {
+	case c.closed.Load():
+		c.termErr = ErrClosed
+	case err != nil:
+		c.termErr = err
+		_ = c.Close() // stop the writer too; stdout is no longer drained
+	default:
+		c.termErr = io.EOF
+	}
+	close(c.done)
 }
 
 func (c *Conn) deliver(m message) {

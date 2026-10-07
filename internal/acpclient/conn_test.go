@@ -362,3 +362,145 @@ func TestMessagesAreSingleLines(t *testing.T) {
 		t.Fatalf("bad notification: %v", m)
 	}
 }
+
+// blockingWriter blocks in Write until Close, signalling when a write starts.
+type blockingWriter struct {
+	entered chan struct{}
+	closed  chan struct{}
+	once    sync.Once
+}
+
+func newBlockingWriter() *blockingWriter {
+	return &blockingWriter{entered: make(chan struct{}, 8), closed: make(chan struct{})}
+}
+
+func (b *blockingWriter) Write([]byte) (int, error) {
+	b.entered <- struct{}{}
+	<-b.closed
+	return 0, io.ErrClosedPipe
+}
+
+func (b *blockingWriter) Close() error {
+	b.once.Do(func() { close(b.closed) })
+	return nil
+}
+
+func TestCloseUnblocksBlockedWrite(t *testing.T) {
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	w := newBlockingWriter()
+	c := New(pr, w, newRecorder())
+	call := asyncCall(c, context.Background(), "x", nil, nil)
+	wait(t, w.entered, "write to start")
+
+	closed := make(chan struct{})
+	go func() { _ = c.Close(); close(closed) }()
+	wait(t, closed, "Close to return")
+	if err := recvErr(t, call); err == nil {
+		t.Fatal("blocked call should fail")
+	}
+	wait(t, c.Done(), "Done")
+}
+
+func TestErrReportsTermination(t *testing.T) {
+	c, a := newPair(t, newRecorder())
+	if c.Err() != nil {
+		t.Fatalf("Err before termination: %v", c.Err())
+	}
+	_ = a.cw.Close()
+	wait(t, c.Done(), "Done")
+	if !errors.Is(c.Err(), io.EOF) {
+		t.Fatalf("Err after EOF = %v", c.Err())
+	}
+
+	c2, _ := newPair(t, newRecorder())
+	_ = c2.Close()
+	wait(t, c2.Done(), "Done")
+	if !errors.Is(c2.Err(), ErrClosed) {
+		t.Fatalf("Err after Close = %v", c2.Err())
+	}
+}
+
+func TestOversizedLineFailsConnection(t *testing.T) {
+	c, a := newPair(t, newRecorder())
+	done := asyncCall(c, context.Background(), "x", nil, nil)
+	a.readLine()
+	go func() { _, _ = io.WriteString(a.w, strings.Repeat("a", 17<<20)+"\n") }()
+
+	err := recvErr(t, done)
+	if !errors.Is(err, bufio.ErrTooLong) {
+		t.Fatalf("call error = %v", err)
+	}
+	wait(t, c.Done(), "Done")
+	if !errors.Is(c.Err(), bufio.ErrTooLong) {
+		t.Fatalf("Err = %v", c.Err())
+	}
+	// The connection closed itself: the agent's stdin sees EOF.
+	if _, err := a.in.ReadString('\n'); err == nil {
+		t.Fatal("expected agent stdin to be closed")
+	}
+}
+
+// respondThenEOFWriter answers the first request with a result, then EOF, and
+// returns only once the connection's read loop has ended, so Call reaches its
+// select with both the response and done ready.
+type respondThenEOFWriter struct {
+	pw   *io.PipeWriter
+	done func() <-chan struct{}
+}
+
+func (w *respondThenEOFWriter) Write(p []byte) (int, error) {
+	if _, err := io.WriteString(w.pw, `{"jsonrpc":"2.0","id":1,"result":42}`+"\n"); err != nil {
+		return 0, err
+	}
+	_ = w.pw.Close()
+	<-w.done()
+	return len(p), nil
+}
+
+func TestCallPrefersDeliveredResponseOverDone(t *testing.T) {
+	for i := 0; i < 50; i++ {
+		pr, pw := io.Pipe()
+		var c *Conn
+		w := &respondThenEOFWriter{pw: pw, done: func() <-chan struct{} { return c.Done() }}
+		c = New(pr, w, newRecorder())
+		var got int
+		if err := c.Call(context.Background(), "x", nil, &got); err != nil || got != 42 {
+			t.Fatalf("iteration %d: got %d, err %v", i, got, err)
+		}
+	}
+}
+
+func TestCallIDsIncrease(t *testing.T) {
+	c, a := newPair(t, newRecorder())
+	var ids []int
+	for range 3 {
+		done := asyncCall(c, context.Background(), "x", nil, nil)
+		m := a.readLine()
+		var id int
+		if err := json.Unmarshal(m["id"], &id); err != nil {
+			t.Fatalf("id not a number: %s", m["id"])
+		}
+		ids = append(ids, id)
+		a.send(fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"result":null}`, id))
+		if err := recvErr(t, done); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !(ids[0] < ids[1] && ids[1] < ids[2]) {
+		t.Fatalf("ids not increasing: %v", ids)
+	}
+}
+
+func TestCallWithCancelledContextWritesNothing(t *testing.T) {
+	c, a := newPair(t, newRecorder())
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := c.Call(ctx, "x", nil, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("got %v", err)
+	}
+	go func() { _ = c.Notify("marker", nil) }()
+	if m := a.readLine(); string(m["method"]) != `"marker"` {
+		t.Fatalf("a request was written: %v", m)
+	}
+}
