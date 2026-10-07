@@ -162,6 +162,9 @@ func shutdownAgent(conn *acpclient.Conn, cmd *exec.Cmd, killAgent context.Cancel
 	case <-time.After(shutdownTimeout):
 		killed = true
 		killAgent()
+		// Also when the agent itself already exited but a child it left
+		// holds its pipes: the group outlives the agent's own process.
+		acpclient.KillGroup(cmd)
 		werr = <-exited
 	}
 	var ee *exec.ExitError

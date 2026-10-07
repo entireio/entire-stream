@@ -8,10 +8,45 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 )
+
+// lockedBuf is a goroutine-safe io.Writer that is not an *os.File, so
+// os/exec copies the agent's stderr into it from a goroutine.
+type lockedBuf struct {
+	mu sync.Mutex
+	b  []byte
+}
+
+func (l *lockedBuf) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.b = append(l.b, p...)
+	return len(p), nil
+}
+
+// An agent that leaves a child holding its stderr does not make Wait hang.
+func TestWaitReturnsWhenChildHoldsStderr(t *testing.T) {
+	c, cmd, err := SpawnStderr(context.Background(), newRecorder(), &lockedBuf{}, "sh", "-c", "sleep 20 & cat >/dev/null")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { KillGroup(cmd) })
+	_ = c.Close()
+	waited := make(chan error, 1)
+	go func() {
+		<-c.Done()
+		waited <- cmd.Wait()
+	}()
+	select {
+	case <-waited:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Wait still blocked 5s after the agent exited")
+	}
+}
 
 // A child that outlives the agent process itself is still killed by KillGroup.
 func TestKillGroupKillsOrphanedChildren(t *testing.T) {
