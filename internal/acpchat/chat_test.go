@@ -1105,3 +1105,101 @@ func TestRelayedPromptRunsOnAgent(t *testing.T) {
 		t.Errorf("relayed prompt appears %d times in history, want 1", n)
 	}
 }
+
+// With --ask, the agent's permission question is also offered to the
+// session's other participants (the browser view); the first answer wins.
+func TestPermissionAnsweredByAnotherParticipant(t *testing.T) {
+	_, ts := newDebug(t)
+	a := &fakeAgent{permission: true}
+	a.t = t
+	out := &safeBuf{}
+	inR, inW := io.Pipe()
+	chat := New(Options{In: inR, Out: out, Handle: "peyton", Ask: true, Server: ts.URL + "/acp"})
+	conn := startAgent(t, a, chat)
+	ctx, cancel := context.WithTimeout(context.Background(), waitLimit)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- chat.Run(ctx, conn) }()
+	waitCh(t, out.waitFor("type a prompt"))
+
+	post := func(connID, sess, body string) *http.Response {
+		req, _ := http.NewRequest("POST", ts.URL+"/acp", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+demoToken("alice"))
+		if connID != "" {
+			req.Header.Set("Acp-Connection-Id", connID)
+		}
+		if sess != "" {
+			req.Header.Set("Acp-Session-Id", sess)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp
+	}
+	alice := post("", "", `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1}}`).Header.Get("Acp-Connection-Id")
+	sreq, _ := http.NewRequestWithContext(ctx, "GET", ts.URL+"/acp", nil)
+	sreq.Header.Set("Accept", "text/event-stream")
+	sreq.Header.Set("Acp-Connection-Id", alice)
+	sreq.Header.Set("Acp-Session-Id", "s1")
+	sse, err := http.DefaultClient.Do(sreq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sse.Body.Close()
+	post(alice, "", `{"jsonrpc":"2.0","id":1,"method":"session/resume","params":{"sessionId":"s1","cwd":"/","mcpServers":[]}}`)
+
+	if _, err := io.WriteString(inW, "go\n"); err != nil {
+		t.Fatal(err)
+	}
+	// Alice is offered the question and rejects it.
+	sc := bufio.NewScanner(sse.Body)
+	sc.Buffer(nil, 1<<20)
+	var rid string
+	for rid == "" && sc.Scan() {
+		data, ok := strings.CutPrefix(sc.Text(), "data: ")
+		if !ok {
+			continue
+		}
+		var m struct {
+			ID     string `json:"id"`
+			Method string `json:"method"`
+			Params struct {
+				ToolCall struct {
+					Title string `json:"title"`
+				} `json:"toolCall"`
+			} `json:"params"`
+		}
+		if json.Unmarshal([]byte(data), &m) == nil && m.Method == "session/request_permission" {
+			if m.Params.ToolCall.Title != "Run A" {
+				t.Fatalf("offered %s", data)
+			}
+			rid = m.ID
+		}
+	}
+	if rid == "" {
+		t.Fatal("alice was never offered the permission request")
+	}
+	post(alice, "s1", fmt.Sprintf(`{"jsonrpc":"2.0","id":%q,"result":{"outcome":{"outcome":"selected","optionId":"rej"}}}`, rid))
+
+	select {
+	case got := <-a.got:
+		if string(got) != `{"outcome":{"optionId":"rej","outcome":"selected"}}` {
+			t.Errorf("agent got %s", got)
+		}
+	case <-time.After(waitLimit):
+		t.Fatal("agent never got the answer")
+	}
+	waitCh(t, out.waitFor("answered by @alice (iss=acp-chat): Reject"))
+	waitCh(t, out.waitFor("◆ end_turn"))
+	inW.Close()
+	if err := <-done; err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	evs := entireEvents(t, ts, "s1", "permission")
+	if len(evs) != 2 || evs[1]["by"] != "@alice (iss=acp-chat)" || evs[1]["optionId"] != "rej" {
+		t.Errorf("permission events = %v", evs)
+	}
+}

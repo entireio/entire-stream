@@ -26,7 +26,9 @@ Browser — open <http://127.0.0.1:8787/debug/view>: sessions on the left, the
 selected conversation on the right, updating live. Type in the box under the
 conversation to message the session as someone else (set the name next to
 it): the debug server relays your prompt to `acp-chat`, which runs it on the
-agent just like a typed one and shows it as `@name (iss=debug-view): …`. Click a tool
+agent just like a typed one and shows it as `@name (iss=debug-view): …`.
+With `acp-chat --ask`, permission questions also appear in the browser as
+buttons: answer there or with y/n in the terminal, whichever comes first. Click a tool
 call to see its input and output; the footer shows the agent, model, context,
 cost and rate limits. The "Debug log" tab shows the server's log (what the
 terminal prints) live, filtered to the selected session unless you untick it;
@@ -118,8 +120,8 @@ print as `[redacted]`.
 There is no auth and the server never rejects a request, so while it runs any
 local web page can POST to it. Only run it when needed.
 
-Prompt relay: a client that drives the agent can advertise
-`clientCapabilities._meta.entire.promptRelay: true` at `initialize` (acp-chat
+Relay: a client that drives the agent can advertise
+`clientCapabilities._meta.entire.relay: true` at `initialize` (acp-chat
 does). Then a `session/prompt` another participant sends to one of its
 sessions is not answered by the stub: once that client has opened the
 session stream, the server sends it the prompt as a request (id `relay-N`,
@@ -127,6 +129,12 @@ sender in `params._meta.entire.from`) and routes its answer back to the
 sender under the original id. The relayed prompt is recorded as a
 `user_message_chunk` tagged with `_meta.entire.from`. If the driver goes away
 before answering, the sender gets no answer.
+
+Its `session/request_permission` requests are not stub-answered either: the
+server offers them to the session's other participants (id `perm-N`; a live
+view opened later is offered them too) and routes the first answer back,
+with who answered in `result._meta.entire.from`. Later answers are dropped,
+and the offer is withdrawn once the client mirrors its own decision.
 
 Agent-side clients without prompt relay: the stub answers
 `session/prompt` immediately with `end_turn`, so agent output that follows

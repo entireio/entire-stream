@@ -334,8 +334,15 @@ func (c *Chat) mirroredPermission(params json.RawMessage) any {
 	}
 	_ = json.Unmarshal(p.ToolCall, &tc)
 	c.mirror.event(p.SessionID, "permission", map[string]any{"state": "pending", "toolCall": p.ToolCall, "options": p.Options})
+	// With --ask, others in the session (the browser view) may answer too.
+	var remote <-chan json.RawMessage
+	if c.opts.Ask && len(p.Options) > 0 {
+		var done func()
+		remote, done = c.mirror.offerPermission(p.SessionID, params)
+		defer done()
+	}
 
-	result, by := c.permission(p)
+	result, by := c.permission(p, remote)
 	ev := map[string]any{"toolCallId": tc.ToolCallID, "by": by, "state": "cancelled"}
 	if id := dig(result, "outcome", "optionId"); id != "" {
 		ev["state"], ev["optionId"] = "selected", id
@@ -347,6 +354,43 @@ func (c *Chat) mirroredPermission(params json.RawMessage) any {
 	}
 	c.mirror.event(p.SessionID, "permission", ev)
 	return result
+}
+
+// remoteDecision reads another participant's answer to an offered
+// permission request: the outcome (only options the agent offered count),
+// who answered, and a label for the terminal.
+func remoteDecision(p permRequest, msg json.RawMessage) (result map[string]any, who, label string, ok bool) {
+	var r struct {
+		Result struct {
+			Outcome struct {
+				Outcome  string `json:"outcome"`
+				OptionID string `json:"optionId"`
+			} `json:"outcome"`
+			Meta struct {
+				Entire struct {
+					From string `json:"from"`
+				} `json:"entire"`
+			} `json:"_meta"`
+		} `json:"result"`
+	}
+	if json.Unmarshal(msg, &r) != nil {
+		return nil, "", "", false
+	}
+	who = r.Result.Meta.Entire.From
+	if who == "" {
+		who = "another participant"
+	}
+	switch r.Result.Outcome.Outcome {
+	case "cancelled":
+		return cancelledOutcome(), who, "cancelled", true
+	case "selected":
+		for _, o := range p.Options {
+			if o.ID == r.Result.Outcome.OptionID {
+				return selected(o.ID), who, o.Name, true
+			}
+		}
+	}
+	return nil, "", "", false
 }
 
 // dig returns the string at the end of a chain of nested maps, or "".
@@ -363,9 +407,10 @@ func dig(v any, keys ...string) string {
 }
 
 // permission decides a permission request and reports who decided: "auto"
-// (no --ask), "user" (typed answer) or "cancel" (cancelled turn, closed input
-// or connection, or an unusable request).
-func (c *Chat) permission(p permRequest) (result map[string]any, by string) {
+// (no --ask), "user" (typed answer), "cancel" (cancelled turn, closed input
+// or connection, or an unusable request), or the identity label of another
+// participant whose answer arrived on remote first.
+func (c *Chat) permission(p permRequest, remote <-chan json.RawMessage) (result map[string]any, by string) {
 	if len(p.Options) == 0 {
 		return cancelledOutcome(), "cancel"
 	}
@@ -403,6 +448,9 @@ func (c *Chat) permission(p permRequest) (result map[string]any, by string) {
 	for _, o := range p.Options {
 		c.r.line(fmt.Sprintf("    - %s (%s)", o.Name, o.Kind))
 	}
+	if remote != nil {
+		c.r.line("    (or answer in the browser view)")
+	}
 	for {
 		// A cancelled turn wins over any typed-ahead input.
 		select {
@@ -419,6 +467,15 @@ func (c *Chat) permission(p permRequest) (result map[string]any, by string) {
 			return cancelledOutcome(), "cancel"
 		case <-connDone:
 			return cancelledOutcome(), "cancel"
+		case msg := <-remote:
+			if res, who, label, ok := remoteDecision(p, msg); ok {
+				c.r.breakPrompt()
+				c.r.line(fmt.Sprintf("  ✓ answered by %s: %s", who, label))
+				return res, who
+			}
+			c.r.breakPrompt()
+			c.r.line("  ! unusable answer from the browser view; answer here")
+			remote = nil
 		case l, ok := <-c.lines:
 			if !ok {
 				return cancelledOutcome(), "cancel"

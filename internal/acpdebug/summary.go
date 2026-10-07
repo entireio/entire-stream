@@ -270,10 +270,13 @@ func describeEntire(raw json.RawMessage) []string {
 				ToolCallID string `json:"toolCallId"`
 				Title      string `json:"title"`
 			} `json:"toolCall"`
-			Options []json.RawMessage `json:"options"`
-			Name    string            `json:"name"`
-			Kind    string            `json:"kind"`
-			By      string            `json:"by"`
+			Options []struct {
+				Name string `json:"name"`
+				Kind string `json:"kind"`
+			} `json:"options"`
+			Name string `json:"name"`
+			Kind string `json:"kind"`
+			By   string `json:"by"`
 		} `json:"permission"`
 		Cancel *struct {
 			By string `json:"by"`
@@ -300,7 +303,11 @@ func describeEntire(raw json.RawMessage) []string {
 	if p := e.Permission; p != nil {
 		switch p.State {
 		case "pending":
-			out = append(out, fmt.Sprintf("permission requested: %s %q (%d options)", preview(p.ToolCall.ToolCallID), preview(p.ToolCall.Title), len(p.Options)))
+			opts := make([]string, 0, len(p.Options))
+			for _, o := range p.Options {
+				opts = append(opts, fmt.Sprintf("%q (%s)", preview(o.Name), preview(o.Kind)))
+			}
+			out = append(out, fmt.Sprintf("permission requested: %s %q options: %s", preview(p.ToolCall.ToolCallID), preview(p.ToolCall.Title), strings.Join(opts, ", ")))
 		case "selected":
 			out = append(out, fmt.Sprintf("permission %s → %q (%s) by %s", preview(p.ToolCallID), preview(p.Name), preview(p.Kind), preview(p.By)))
 		default:

@@ -81,6 +81,14 @@ func (s *Server) handleLive(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Permission requests still waiting for an answer, so a page opened
+	// mid-question can answer it.
+	for _, msg := range s.pendingPermissions(id) {
+		if _, err := w.Write(sseData(msg)); err != nil {
+			reason = "write failed: " + err.Error()
+			return
+		}
+	}
 	flusher.Flush()
 
 	ping := time.NewTicker(s.keepalive)

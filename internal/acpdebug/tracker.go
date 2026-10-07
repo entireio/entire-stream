@@ -817,6 +817,13 @@ func (t *tracker) promptUpdates(sessID string, c call, params json.RawMessage) (
 	return raws, fwd, ev
 }
 
+// participants returns who should see what sender sends to the session.
+func (t *tracker) participants(sessID, sender string) []target {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.targetsLocked(sessID, sender)
+}
+
 // driver returns the connection that drives the session's agent (its home
 // connection, a writer), unless that is sender or the session is over.
 func (t *tracker) driver(sessID, sender string) string {

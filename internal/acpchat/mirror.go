@@ -36,6 +36,10 @@ type mirror struct {
 	disabled   bool
 	turn       int
 	stopListen context.CancelFunc
+
+	amu     sync.Mutex                      // guards answers and permN
+	answers map[string]chan json.RawMessage // offered permission requests awaiting an answer, by id
+	permN   int
 }
 
 // remotePrompt is a session/prompt the debug server relayed from another
@@ -119,8 +123,9 @@ func (m *mirror) init(ctx context.Context) {
 		"params": map[string]any{
 			"protocolVersion": 1,
 			"clientInfo":      map[string]any{"name": "acp-chat", "version": "0"},
-			// This chat runs prompts that other participants send to the session.
-			"clientCapabilities": map[string]any{"_meta": map[string]any{"entire": map[string]any{"promptRelay": true}}},
+			// This chat runs prompts, and takes permission answers, that other
+			// participants send to the session.
+			"clientCapabilities": map[string]any{"_meta": map[string]any{"entire": map[string]any{"relay": true}}},
 		},
 	})
 	if err == nil && h.Get(headerConnectionID) == "" {
@@ -198,6 +203,51 @@ func (m *mirror) turnEnd(sessionID string, replyID json.RawMessage, end map[stri
 	m.event(sessionID, "turnEnd", end)
 }
 
+// offerPermission sends the agent's permission request to the debug server,
+// which offers it to the session's other participants. The first answer
+// (the whole JSON-RPC response) arrives on the returned channel; call done
+// when the question is settled. It returns a nil channel when the mirror
+// cannot receive answers (disabled, or no session stream).
+func (m *mirror) offerPermission(sessionID string, params json.RawMessage) (<-chan json.RawMessage, func()) {
+	if m == nil {
+		return nil, func() {}
+	}
+	m.mu.Lock()
+	listening := m.ready && !m.disabled && m.stopListen != nil
+	m.mu.Unlock()
+	if !listening {
+		return nil, func() {}
+	}
+	m.amu.Lock()
+	m.permN++
+	id := fmt.Sprintf("perm-%d", m.permN)
+	ch := make(chan json.RawMessage, 1)
+	if m.answers == nil {
+		m.answers = map[string]chan json.RawMessage{}
+	}
+	m.answers[id] = ch
+	m.amu.Unlock()
+	done := func() {
+		m.amu.Lock()
+		delete(m.answers, id)
+		m.amu.Unlock()
+	}
+	m.post(sessionID, map[string]any{"jsonrpc": "2.0", "id": id, "method": "session/request_permission", "params": params})
+	return ch, done
+}
+
+// deliverAnswer hands a response from the session stream to the offered
+// permission request it answers, if one is waiting.
+func (m *mirror) deliverAnswer(id string, msg json.RawMessage) {
+	m.amu.Lock()
+	ch, ok := m.answers[id]
+	delete(m.answers, id)
+	m.amu.Unlock()
+	if ok {
+		ch <- msg
+	}
+}
+
 // listen opens the session stream so the debug server can relay prompts
 // from other participants to this chat; each relayed session/prompt request
 // goes to out. It returns once the stream is open (or failed to open), so
@@ -249,9 +299,18 @@ func (m *mirror) listen(sessionID string, out chan<- remotePrompt) {
 				Method string          `json:"method"`
 				Params json.RawMessage `json:"params"`
 			}
-			// Only relayed prompts matter here: the agent, not the stream, is
-			// this chat's source of updates.
-			if json.Unmarshal([]byte(data), &msg) != nil || msg.Method != "session/prompt" || len(msg.ID) == 0 {
+			if json.Unmarshal([]byte(data), &msg) != nil || len(msg.ID) == 0 {
+				continue
+			}
+			// Answers to permission questions this chat offered.
+			var sid string
+			if msg.Method == "" && json.Unmarshal(msg.ID, &sid) == nil {
+				m.deliverAnswer(sid, json.RawMessage(data))
+				continue
+			}
+			// Otherwise only relayed prompts matter: the agent, not the
+			// stream, is this chat's source of updates.
+			if msg.Method != "session/prompt" {
 				continue
 			}
 			select {

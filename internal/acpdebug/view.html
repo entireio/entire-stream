@@ -67,6 +67,12 @@ details.tool:not(.has) > summary::-webkit-details-marker { display: none; }
 .io pre { margin: 2px 0; padding: 6px 8px; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; font: 12px/1.4 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow-y: auto; color: var(--fg); }
 .perm { color: var(--warn); }
 .perm.done { color: var(--dim); }
+.perm .opts { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 2px 14px; }
+.perm .opts button { font: inherit; font-size: 12px; color: var(--fg); background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+.perm .opts button.allow { border-color: var(--ok); }
+.perm .opts button.reject { border-color: var(--bad); }
+.perm .opts button:disabled { opacity: .5; cursor: default; }
+.perm .opts span { font-size: 12px; color: var(--dim); }
 .plan { margin: 6px 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; }
 .plan div { font-size: 13px; }
 .tag { font-size: 11px; color: var(--dim); border: 1px solid var(--border); border-radius: 6px; padding: 0 5px; margin-right: 6px; }
@@ -293,6 +299,7 @@ body.logtab #logview { display: flex; }
       if (es !== mine) return;
       try { liveConn = JSON.parse(ev.data).conn || null; } catch (e) { liveConn = null; }
       renderComposer();
+      for (var k in st.perms) if (st.perms[k].state === 'pending') paintPerm(st.perms[k]);
     });
     mine.onopen = function () { if (es !== mine) return; resetConvo(); stream = 'live'; refreshConn(); renderMarker(); };
     mine.onerror = function () {
@@ -314,7 +321,9 @@ body.logtab #logview { display: flex; }
       if (es !== mine) return;
       try {
         var msg = JSON.parse(ev.data);
-        if (msg && msg.error && String(msg.id || '').indexOf('view-') === 0) {
+        if (msg && msg.method === 'session/request_permission' && msg.id != null) {
+          permOffered(msg);
+        } else if (msg && msg.error && String(msg.id || '').indexOf('view-') === 0) {
           addLine('line', '✗ your prompt failed: ' + (msg.error.message || 'error') + (msg.error.code != null ? ' (' + msg.error.code + ')' : ''));
         } else {
           handle(msg);
@@ -534,6 +543,75 @@ body.logtab #logview { display: flex; }
     st.limitEl.textContent = lim.length ? 'limits: ' + lim.join(', ') : '';
   }
 
+  // Permission questions: the mirrored _meta.entire.permission events say
+  // what was asked and decided; an offered session/request_permission (from
+  // a relay client such as acp-chat --ask) makes the options answerable here.
+  function permRec(sid, toolCallId) {
+    var key = (sid || '') + '|' + toolCallId;
+    var rec = st.perms[key];
+    if (!rec) {
+      rec = st.perms[key] = { sid: sid, toolCallId: toolCallId, title: toolCallId || '?', options: [], state: 'pending', rid: null, sent: false };
+      rec.node = el('div', 'line perm');
+      push(rec.node);
+      st.lastItem = 'agent';
+    }
+    return rec;
+  }
+  function paintPerm(rec) {
+    var n = rec.node;
+    while (n.firstChild) n.removeChild(n.firstChild);
+    var tag = tagFor(rec.sid);
+    if (tag) n.appendChild(el('span', 'tag', tag));
+    var pending = rec.state === 'pending';
+    n.className = 'line perm' + (pending ? '' : ' done');
+    var text = '? permission: ' + rec.title;
+    if (pending) text += rec.rid ? ' — answer here or in the terminal' : ' — waiting…';
+    else if (rec.state === 'selected') text += ' → ' + (rec.choice || '?') + (rec.kind ? ' (' + rec.kind + ')' : '') + ' by ' + rec.by;
+    else text += ' → ' + rec.state + ' by ' + (rec.by || '?');
+    n.appendChild(document.createTextNode(text));
+    if (!pending || !rec.options.length) return;
+    var opts = el('div', 'opts');
+    rec.options.forEach(function (o) {
+      if (!rec.rid) { opts.appendChild(el('span', '', (o.name || o.optionId) + ' (' + (o.kind || '?') + ')')); return; }
+      var k = String(o.kind || '');
+      var b = el('button', k.indexOf('allow') === 0 ? 'allow' : k.indexOf('reject') === 0 ? 'reject' : '', o.name || o.optionId);
+      b.type = 'button';
+      b.title = k;
+      b.disabled = rec.sent || !liveConn;
+      b.addEventListener('click', function () { answerPerm(rec, o.optionId); });
+      opts.appendChild(b);
+    });
+    n.appendChild(opts);
+  }
+  // An offered request: remember its id so the options become buttons.
+  function permOffered(msg) {
+    var p = msg.params || {};
+    var tc = p.toolCall || {};
+    var rec = permRec(p.sessionId, tc.toolCallId || '');
+    if (rec.state !== 'pending') return; // decided already (replayed order)
+    rec.rid = msg.id;
+    if (tc.title) rec.title = tc.title;
+    if (p.options) rec.options = p.options;
+    paintPerm(rec);
+  }
+  function answerPerm(rec, optionId) {
+    if (rec.sent || !liveConn) return;
+    rec.sent = true;
+    paintPerm(rec);
+    var name = whoEl.value.trim() || 'browser';
+    fetch('/acp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Acp-Connection-Id': liveConn, 'Acp-Session-Id': rec.sid || selected, 'Authorization': 'Bearer ' + demoToken(name) },
+      body: JSON.stringify({ jsonrpc: '2.0', id: rec.rid, result: { outcome: { outcome: 'selected', optionId: optionId } } })
+    }).then(function (r) {
+      if (r.status !== 202) throw new Error('HTTP ' + r.status);
+    }).catch(function (e) {
+      rec.sent = false;
+      paintPerm(rec);
+      addLine('line', '✗ could not answer: ' + e.message);
+    });
+  }
+
   // _meta.entire events a mirroring client adds to session_info_update.
   function entireEvent(e, sid) {
     if (e.agent) {
@@ -549,20 +627,12 @@ body.logtab #logview { display: flex; }
       var p = e.permission;
       st.bubble = null; st.bubbleKind = null; st.think = null;
       var tc = p.toolCall || {};
-      var id = (sid || '') + '|' + (tc.toolCallId || p.toolCallId || '');
-      var rec = st.perms[id];
-      if (!rec) {
-        rec = st.perms[id] = { title: tc.title || p.toolCallId || '?', n: (p.options || []).length, node: null };
-        rec.node = addLine('perm', '', tagFor(sid));
-        st.lastItem = 'agent';
-      }
+      var rec = permRec(sid, tc.toolCallId || p.toolCallId || '');
       if (tc.title) rec.title = tc.title;
-      var text;
-      if (p.state === 'pending') text = '? permission: ' + rec.title + ' (' + rec.n + ' options) — waiting…';
-      else if (p.state === 'selected') text = '? permission: ' + rec.title + ' → ' + (p.name || p.optionId || '?') + (p.kind ? ' (' + p.kind + ')' : '') + ' by ' + (p.by || '?');
-      else text = '? permission: ' + rec.title + ' → ' + (p.state || '?') + ' by ' + (p.by || '?');
-      rec.node.className = 'line perm' + (p.state === 'pending' ? '' : ' done');
-      rec.node.lastChild.data = text;
+      if (p.options) rec.options = p.options;
+      rec.state = p.state || '?';
+      if (p.state !== 'pending') { rec.choice = p.name || p.optionId || ''; rec.kind = p.kind || ''; rec.by = p.by || '?'; }
+      paintPerm(rec);
     }
     if (e.cancel) {
       st.bubble = null; st.bubbleKind = null; st.think = null;

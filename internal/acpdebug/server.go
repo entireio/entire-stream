@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -70,14 +71,18 @@ type Server struct {
 	relayMu sync.Mutex
 	relayN  int
 	relays  map[string]relayed // pending relayed prompts, by relay id
+	perms   map[string]relayed // pending offered permission requests, by relay id
 }
 
 // relayed is a session/prompt handed to a session's driver, awaiting the
 // driver's answer for the participant that sent it.
 type relayed struct {
-	conn string          // the prompter's connection
-	id   json.RawMessage // the prompter's request id
+	conn string          // the requester's connection
+	id   json.RawMessage // the requester's request id
 	sess string
+
+	toolCallID string          // permission requests: the tool call asked about
+	request    json.RawMessage // permission requests: the offered request, for late viewers
 }
 
 // New returns a Server.
@@ -90,6 +95,7 @@ func New(opts Options) *Server {
 		keepalive: defaultKeepalive,
 		done:      make(chan struct{}),
 		relays:    map[string]relayed{},
+		perms:     map[string]relayed{},
 	}
 }
 
@@ -267,16 +273,24 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if m.Method == "" && len(m.ID) > 0 {
-			if ev := s.routeRelayAnswer(m); ev != "" {
+			if ev := s.routeRelayAnswer(c, m); ev != "" {
 				e.Events = append(e.Events, ev)
 			}
 		}
-		relayedTo := ""
-		if m.Method == "session/prompt" && m.isRequest() && c.Conn != "" {
-			relayedTo = s.relayPrompt(c, sessID, m, &e)
+		if m.Method == "session/update" {
+			if ev := s.withdrawDecided(c, sessID, m); ev != "" {
+				e.Events = append(e.Events, ev)
+			}
+		}
+		relayed := false
+		switch {
+		case m.Method == "session/prompt" && m.isRequest() && c.Conn != "":
+			relayed = s.relayPrompt(c, sessID, m, &e) != ""
+		case m.Method == "session/request_permission" && m.isRequest() && c.Conn != "":
+			relayed = s.offerPermission(c, sessID, m, raw, &e)
 		}
 		s.log.log(e)
-		if m.isRequest() && c.Conn != "" && relayedTo == "" {
+		if m.isRequest() && c.Conn != "" && !relayed {
 			s.reply(c, sessID, m)
 		}
 	}
@@ -310,13 +324,13 @@ func (s *Server) initialize(w http.ResponseWriter, c call, m message) {
 		ClientCapabilities struct {
 			Meta struct {
 				Entire struct {
-					PromptRelay bool `json:"promptRelay"`
+					Relay bool `json:"relay"`
 				} `json:"entire"`
 			} `json:"_meta"`
 		} `json:"clientCapabilities"`
 	}
 	_ = json.Unmarshal(m.Params, &p)
-	conn.promptRelay.Store(p.ClientCapabilities.Meta.Entire.PromptRelay)
+	conn.relay.Store(p.ClientCapabilities.Meta.Entire.Relay)
 
 	resp := response(m.ID, map[string]any{
 		"protocolVersion": protocolVersion,
@@ -336,8 +350,8 @@ func (s *Server) initialize(w http.ResponseWriter, c call, m message) {
 
 	client := strings.TrimSpace(p.ClientInfo.Name + " " + p.ClientInfo.Version)
 	ev := events{markInfo + fmt.Sprintf(" connection %s opened by %s (client: %s)", conn.id, c.Who.Label, firstNonEmpty(client, "no clientInfo"))}
-	if conn.promptRelay.Load() {
-		ev.add(markInfo, "%s runs prompts relayed from other participants (promptRelay)", conn.id)
+	if conn.relay.Load() {
+		ev.add(markInfo, "%s runs prompts relayed from other participants and offers them its permission requests (relay)", conn.id)
 	}
 	if c.Who.Expired {
 		ev.add(markWarn, "credential for %s is expired", c.Who.Label)
@@ -393,7 +407,7 @@ func (s *Server) reply(c call, sessID string, m message) {
 }
 
 // relayPrompt hands a session/prompt from a participant to the session's
-// driver (the agent-side client that advertised promptRelay and opened its
+// driver (the agent-side client that advertised relay and opened its
 // session stream), as a request with a server-assigned id. The driver runs
 // it on the agent and answers; routeRelayAnswer passes that answer back.
 // It returns the driver's connection, or "" when there is none and the stub
@@ -404,7 +418,7 @@ func (s *Server) relayPrompt(c call, sessID string, m message, e *entry) string 
 		return ""
 	}
 	conn, ok := s.reg.lookup(drv)
-	if !ok || !conn.promptRelay.Load() || !s.reg.opened(conn, sessID) {
+	if !ok || !conn.relay.Load() || !s.reg.opened(conn, sessID) {
 		return ""
 	}
 	s.relayMu.Lock()
@@ -427,7 +441,7 @@ func (s *Server) relayPrompt(c call, sessID string, m message, e *entry) string 
 // routeRelayAnswer passes a driver's answer to a relayed prompt back to the
 // participant that sent it, under its original id. It returns a log event,
 // or "" if m does not answer a relayed prompt.
-func (s *Server) routeRelayAnswer(m message) string {
+func (s *Server) routeRelayAnswer(c call, m message) string {
 	var rid string
 	if json.Unmarshal(m.ID, &rid) != nil {
 		return ""
@@ -435,7 +449,12 @@ func (s *Server) routeRelayAnswer(m message) string {
 	s.relayMu.Lock()
 	r, ok := s.relays[rid]
 	delete(s.relays, rid)
+	perm, isPerm := s.perms[rid]
+	delete(s.perms, rid) // the first answer wins
 	s.relayMu.Unlock()
+	if isPerm {
+		return s.routePermissionAnswer(c, rid, perm, m)
+	}
 	if !ok {
 		return ""
 	}
@@ -452,6 +471,114 @@ func (s *Server) routeRelayAnswer(m message) string {
 	b, _ := json.Marshal(resp)
 	s.push(conn, r.sess, r.id, b, nil)
 	return fmt.Sprintf("%s answer to %s routed to %s as id=%s", markResume, rid, r.conn, r.id)
+}
+
+// offerPermission offers a session/request_permission from a relay client
+// (acp-chat, which asks its agent's permission questions here as well as
+// in its terminal) to the session's other participants, as a request with
+// a server-assigned id. The first answer is routed back to the client;
+// viewers that open later are offered it too, until it is answered or the
+// client mirrors its own decision. It reports false for clients that did
+// not advertise relay, which keep the stub answer.
+func (s *Server) offerPermission(c call, sessID string, m message, raw []byte, e *entry) bool {
+	conn, ok := s.reg.lookup(c.Conn)
+	if sessID == "" || !ok || !conn.relay.Load() {
+		return false
+	}
+	var p struct {
+		ToolCall struct {
+			ToolCallID string `json:"toolCallId"`
+		} `json:"toolCall"`
+	}
+	_ = json.Unmarshal(m.Params, &p)
+	s.relayMu.Lock()
+	s.relayN++
+	rid := fmt.Sprintf("perm-%d", s.relayN)
+	req, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": rid, "method": "session/request_permission", "params": m.Params})
+	s.perms[rid] = relayed{conn: c.Conn, id: m.ID, sess: sessID, toolCallID: p.ToolCall.ToolCallID, request: req}
+	s.relayMu.Unlock()
+	n := s.forward(s.trk.participants(sessID, c.Conn), req)
+	e.Events = append(e.Events, fmt.Sprintf("%s permission request %s offered to %d participant(s) as %s; the first answer goes back to %s", markResume, m.ID, n, rid, c.Conn))
+	return true
+}
+
+// routePermissionAnswer sends the first answer to an offered permission
+// request back to the client that asked, under its own id, with who
+// answered in result._meta.entire.from.
+func (s *Server) routePermissionAnswer(c call, rid string, r relayed, m message) string {
+	conn, ok := s.reg.lookup(r.conn)
+	if !ok {
+		return fmt.Sprintf("%s answer to %s dropped: the requester's connection %s is gone", markWarn, rid, r.conn)
+	}
+	resp := map[string]any{"jsonrpc": "2.0", "id": r.id}
+	if len(m.Error) > 0 {
+		resp["error"] = m.Error
+	} else {
+		resp["result"] = withFrom(m.Result, c.Who.Label)
+	}
+	b, _ := json.Marshal(resp)
+	s.push(conn, r.sess, r.id, b, nil)
+	return fmt.Sprintf("%s answer to %s from %s routed to %s as id=%s", markResume, rid, c.Who.Label, r.conn, r.id)
+}
+
+// withdrawDecided withdraws offered permission requests the requester has
+// decided itself, which it reports by mirroring a _meta.entire.permission
+// event that is no longer pending.
+func (s *Server) withdrawDecided(c call, sessID string, m message) string {
+	sid, u, ok := parseUpdate(m.Params)
+	if !ok || u.Kind != "session_info_update" || len(u.Meta["entire"]) == 0 {
+		return ""
+	}
+	if sid != "" {
+		sessID = sid
+	}
+	var ev struct {
+		Permission *struct {
+			State      string `json:"state"`
+			ToolCallID string `json:"toolCallId"`
+		} `json:"permission"`
+	}
+	if json.Unmarshal(u.Meta["entire"], &ev) != nil || ev.Permission == nil || ev.Permission.State == "pending" {
+		return ""
+	}
+	s.relayMu.Lock()
+	defer s.relayMu.Unlock()
+	var gone []string
+	for rid, r := range s.perms {
+		if r.conn == c.Conn && r.sess == sessID && r.toolCallID == ev.Permission.ToolCallID {
+			delete(s.perms, rid)
+			gone = append(gone, rid)
+		}
+	}
+	if len(gone) == 0 {
+		return ""
+	}
+	sort.Strings(gone)
+	return fmt.Sprintf("%s permission request(s) %s withdrawn: decided by the requester", markInfo, strings.Join(gone, ", "))
+}
+
+// pendingPermissions returns the offered, unanswered permission requests
+// for a session, oldest first, for a viewer that just attached.
+func (s *Server) pendingPermissions(sessID string) [][]byte {
+	s.relayMu.Lock()
+	defer s.relayMu.Unlock()
+	var rids []string
+	for rid, r := range s.perms {
+		if r.sess == sessID {
+			rids = append(rids, rid)
+		}
+	}
+	sort.Slice(rids, func(i, j int) bool { return relayNum(rids[i]) < relayNum(rids[j]) })
+	out := make([][]byte, 0, len(rids))
+	for _, rid := range rids {
+		out = append(out, s.perms[rid].request)
+	}
+	return out
+}
+
+func relayNum(rid string) int {
+	n, _ := strconv.Atoi(rid[strings.LastIndexByte(rid, '-')+1:])
+	return n
 }
 
 // withFrom adds _meta.entire.from (who sent the prompt) to session/prompt
