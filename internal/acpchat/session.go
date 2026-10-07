@@ -1,0 +1,315 @@
+package acpchat
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/entireio/entire-stream/internal/acpclient"
+)
+
+// configOption is one of the agent's session settings (ACP config options:
+// mode, model, effort, ...).
+type configOption struct {
+	ID           string          `json:"id"`
+	Name         string          `json:"name"`
+	CurrentValue json.RawMessage `json:"currentValue"`
+	Options      []struct {
+		Value json.RawMessage `json:"value"`
+		Name  string          `json:"name"`
+	} `json:"options"`
+}
+
+func rawString(v json.RawMessage) string {
+	var s string
+	if json.Unmarshal(v, &s) == nil {
+		return s
+	}
+	return strings.TrimSpace(string(v))
+}
+
+func (o configOption) current() string { return rawString(o.CurrentValue) }
+
+func (o configOption) choices() []string {
+	out := make([]string, 0, len(o.Options))
+	for _, c := range o.Options {
+		out = append(out, rawString(c.Value))
+	}
+	return out
+}
+
+// setConfig replaces the known settings with those in a session result or
+// config_option_update, if it carries any.
+func (c *Chat) setConfig(raw json.RawMessage) {
+	var r struct {
+		ConfigOptions *[]configOption `json:"configOptions"`
+	}
+	if json.Unmarshal(raw, &r) != nil || r.ConfigOptions == nil {
+		return
+	}
+	c.mu.Lock()
+	c.config = *r.ConfigOptions
+	c.mu.Unlock()
+}
+
+func (c *Chat) configByID(id string) (configOption, bool, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, o := range c.config {
+		if o.ID == id {
+			return o, true, true
+		}
+	}
+	return configOption{}, false, len(c.config) > 0
+}
+
+func (c *Chat) currentSession() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.sessionID
+}
+
+// openSession starts (session/new), loads (session/load: the agent replays
+// the history first) or resumes (session/resume) a session, mirrors the
+// request and the agent's answer, and makes it the chat's session.
+func (c *Chat) openSession(ctx context.Context, conn *acpclient.Conn, method, id, cwd string) error {
+	params := map[string]any{"cwd": cwd, "mcpServers": []any{}}
+	if id != "" {
+		params["sessionId"] = id
+	}
+	switch method {
+	case "session/load":
+		c.r.line(fmt.Sprintf("acp-chat: loading session %s (cwd %s); the agent replays its history:", id, cwd))
+		// Marked, so viewers and the debug server know these updates are
+		// history, not new turns.
+		c.mirror.event(id, "replay", map[string]any{"state": "start", "method": method})
+		c.setReplaying(true)
+	case "session/resume":
+		c.r.line(fmt.Sprintf("acp-chat: resuming session %s (cwd %s)", id, cwd))
+	}
+	var res json.RawMessage
+	err := conn.Call(ctx, method, params, &res)
+	if method == "session/load" {
+		c.setReplaying(false)
+		c.mirror.event(id, "replay", map[string]any{"state": "end", "method": method})
+		c.r.line("acp-chat: ── end of history ──")
+	}
+	if err != nil {
+		c.mirror.agentError(method, err, c.stderr())
+		return fmt.Errorf("agent %s: %w", method, err)
+	}
+	if id == "" {
+		var s struct {
+			SessionID string `json:"sessionId"`
+		}
+		_ = json.Unmarshal(res, &s)
+		id = s.SessionID
+	}
+	c.mu.Lock()
+	c.sessionID = id
+	init, initParams := c.agentInit, c.initParams
+	c.mu.Unlock()
+	c.setConfig(res)
+	// The agent's own answers (name, capabilities, modes, settings) never
+	// appear in its update stream, so mirror them, with what was asked.
+	c.mirror.event(id, "agent", map[string]any{
+		"initialize": init, "initializeParams": initParams,
+		"session": res, "sessionMethod": method, "sessionParams": params,
+	})
+	switch method {
+	case "session/resume":
+		c.r.line(fmt.Sprintf("acp-chat: resumed session %s (history not shown; /load replays it)", id))
+	case "session/new":
+		c.r.line(fmt.Sprintf("acp-chat: session %s (cwd %s)", id, cwd))
+	}
+	// Open (or move) the session stream so prompts and permission answers
+	// sent from elsewhere (the browser view) reach this chat.
+	c.mirror.listen(id, c.remote)
+	return nil
+}
+
+func (c *Chat) setReplaying(v bool) {
+	c.mu.Lock()
+	c.replaying = v
+	c.mu.Unlock()
+}
+
+func (c *Chat) isReplaying() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.replaying
+}
+
+// clientRequest sends a control request to the agent and mirrors it (with
+// the answer) as a clientRequest event, so the debug log shows it.
+func (c *Chat) clientRequest(ctx context.Context, conn *acpclient.Conn, method string, params map[string]any) (json.RawMessage, error) {
+	var res json.RawMessage
+	err := conn.Call(ctx, method, params, &res)
+	ev := map[string]any{"method": method, "params": params}
+	if err != nil {
+		ev["error"] = map[string]any{"message": err.Error()}
+	} else {
+		ev["result"] = res
+	}
+	c.mirror.event(c.currentSession(), "clientRequest", ev)
+	return res, err
+}
+
+const commandHelp = `acp-chat commands:
+  /sessions [all]        list the agent's sessions here (or everywhere)
+  /resume ID, /load ID   switch to a session (load replays its history)
+  /config                show the session's settings
+  /mode, /model, /effort, /fast VALUE   change a setting
+  /set ID VALUE          change any setting
+  /quit                  exit
+other /commands go to the agent`
+
+// command runs an acp-chat command. It reports false for lines that are not
+// one (including the agent's own slash commands), which go to the agent.
+func (c *Chat) command(ctx context.Context, conn *acpclient.Conn, line string) (handled bool, err error) {
+	f := strings.Fields(line)
+	if len(f) == 0 || !strings.HasPrefix(f[0], "/") {
+		return false, nil
+	}
+	switch name, args := f[0], f[1:]; name {
+	case "/help":
+		for _, l := range strings.Split(commandHelp, "\n") {
+			c.r.line(l)
+		}
+	case "/sessions":
+		c.listSessions(ctx, conn, len(args) == 1 && args[0] == "all")
+	case "/resume", "/load":
+		if len(args) != 1 {
+			c.r.line("  usage: " + name + " SESSION_ID")
+			return true, nil
+		}
+		cwd := c.cwd
+		c.mu.Lock()
+		if listed, ok := c.listed[args[0]]; ok && listed != "" {
+			cwd = listed
+		}
+		c.mu.Unlock()
+		if err := c.openSession(ctx, conn, "session/"+strings.TrimPrefix(name, "/"), args[0], cwd); err != nil {
+			c.r.line("  ! " + err.Error())
+		}
+	case "/config":
+		c.showConfig()
+	case "/mode", "/model", "/effort", "/fast":
+		if len(args) != 1 {
+			c.r.line("  usage: " + name + " VALUE")
+			return true, nil
+		}
+		c.setOption(ctx, conn, strings.TrimPrefix(name, "/"), args[0])
+	case "/set":
+		if len(args) != 2 {
+			c.r.line("  usage: /set ID VALUE")
+			return true, nil
+		}
+		c.setOption(ctx, conn, args[0], args[1])
+	default:
+		return false, nil
+	}
+	return true, nil
+}
+
+// sessionsShown caps how many sessions /sessions prints.
+const sessionsShown = 20
+
+func (c *Chat) listSessions(ctx context.Context, conn *acpclient.Conn, all bool) {
+	params := map[string]any{"cwd": c.cwd}
+	if all {
+		params = map[string]any{}
+	}
+	res, err := c.clientRequest(ctx, conn, "session/list", params)
+	if err != nil {
+		c.r.line("  ! session/list: " + err.Error())
+		return
+	}
+	var r struct {
+		Sessions []struct {
+			SessionID string `json:"sessionId"`
+			Cwd       string `json:"cwd"`
+			Title     string `json:"title"`
+			UpdatedAt string `json:"updatedAt"`
+		} `json:"sessions"`
+	}
+	_ = json.Unmarshal(res, &r)
+	if len(r.Sessions) == 0 {
+		c.r.line("  (no sessions)")
+		return
+	}
+	c.mu.Lock()
+	if c.listed == nil {
+		c.listed = map[string]string{}
+	}
+	for _, s := range r.Sessions {
+		c.listed[s.SessionID] = s.Cwd
+	}
+	c.mu.Unlock()
+	for i, s := range r.Sessions {
+		if i == sessionsShown {
+			c.r.line(fmt.Sprintf("  … %d more", len(r.Sessions)-sessionsShown))
+			break
+		}
+		title := []rune(s.Title)
+		if len(title) > 60 {
+			title = append(title[:59], '…')
+		}
+		line := fmt.Sprintf("  %s  %s  %s", s.SessionID, s.UpdatedAt, string(title))
+		if all {
+			line += "  " + s.Cwd
+		}
+		c.r.line(line)
+	}
+}
+
+func (c *Chat) showConfig() {
+	c.mu.Lock()
+	opts := append([]configOption(nil), c.config...)
+	c.mu.Unlock()
+	if len(opts) == 0 {
+		c.r.line("  (the agent reports no settings)")
+		return
+	}
+	for _, o := range opts {
+		c.r.line(fmt.Sprintf("  %s = %s (%s)", o.ID, o.current(), strings.Join(o.choices(), ", ")))
+	}
+}
+
+// setOption changes a setting with session/set_config_option, checking the
+// value against the agent's choices first; an agent without config options
+// can still change its mode with session/set_mode.
+func (c *Chat) setOption(ctx context.Context, conn *acpclient.Conn, id, value string) {
+	sid := c.currentSession()
+	opt, ok, hasConfig := c.configByID(id)
+	if !hasConfig && id == "mode" {
+		if _, err := c.clientRequest(ctx, conn, "session/set_mode", map[string]any{"sessionId": sid, "modeId": value}); err != nil {
+			c.r.line("  ! session/set_mode: " + err.Error())
+			return
+		}
+		c.r.line("  ⚙ mode → " + value)
+		return
+	}
+	if !ok {
+		c.r.line(fmt.Sprintf("  ! the agent has no %q setting (see /config)", id))
+		return
+	}
+	if ch := opt.choices(); len(ch) > 0 {
+		found := false
+		for _, v := range ch {
+			found = found || v == value
+		}
+		if !found {
+			c.r.line(fmt.Sprintf("  ! unknown %s %q (choices: %s)", id, value, strings.Join(ch, ", ")))
+			return
+		}
+	}
+	res, err := c.clientRequest(ctx, conn, "session/set_config_option", map[string]any{"sessionId": sid, "configId": id, "value": value})
+	if err != nil {
+		c.r.line("  ! session/set_config_option: " + err.Error())
+		return
+	}
+	c.setConfig(res)
+	c.r.line(fmt.Sprintf("  ⚙ %s → %s", id, value))
+}

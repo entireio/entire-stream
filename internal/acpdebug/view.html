@@ -636,6 +636,19 @@ body.logtab #logview { display: flex; }
       if (p.state !== 'pending') { rec.choice = p.name || p.optionId || ''; rec.kind = p.kind || ''; rec.by = p.by || '?'; }
       paintPerm(rec);
     }
+    if (e.replay) {
+      st.bubble = null; st.bubbleKind = null; st.think = null;
+      addLine('dim', e.replay.state === 'start' ? '↻ history replayed by the agent (' + (e.replay.method || 'session/load') + ') ──' : '── end of replayed history', tagFor(sid));
+    }
+    if (e.clientRequest) {
+      var cr = e.clientRequest, pr = cr.params || {};
+      var what = pr.configId ? ' ' + pr.configId + ' → ' + pr.value : pr.modeId ? ' mode → ' + pr.modeId : '';
+      addLine('dim', '⚙ ' + (cr.method || '?') + what + (cr.error ? ' failed: ' + (cr.error.message || '') : ''), tagFor(sid));
+    }
+    if (e.agentExit) {
+      st.bubble = null; st.bubbleKind = null; st.think = null;
+      addLine('line', '✗ agent exited: ' + (e.agentExit.error || '?'), tagFor(sid));
+    }
     if (e.cancel) {
       st.bubble = null; st.bubbleKind = null; st.think = null;
       addLine('dim', '⊘ cancel requested' + (e.cancel.by ? ' by ' + e.cancel.by : ''), tagFor(sid));

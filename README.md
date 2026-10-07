@@ -39,15 +39,36 @@ The agent's update stream doesn't carry everything a viewer needs, so
 `acp-chat` also mirrors these as `session_info_update` with `_meta.entire.*`
 (v1-compatible; the debug log summarizes each one):
 
-- `agent`: the agent's `initialize` and `session/new` results (name, version,
-  capabilities, modes, models), sent first
+- `agent`: the agent's `initialize` and session results (name, version,
+  capabilities, settings) with the requests acp-chat sent
+  (`sessionMethod`, `sessionParams`: the debug server takes the session's
+  cwd from them), sent first
+- `replay`: `start` and `end` around the history `session/load` replays, so
+  it is not counted as new turns
+- `clientRequest`: other requests acp-chat sent the agent (`session/list`,
+  `session/set_config_option`, `session/set_mode`) and their answers
+- `agentExit`: the agent process ended, with the error and the end of its
+  stderr (the running turn ends with an error)
 - `permission`: each permission request (`state: "pending"`, the tool call and
   options), then its decision (`selected` or `cancelled`, the option, and `by`:
   `auto`, `user` or `cancel`)
 - `cancel`: a cancel request, with who sent it
-- `turnEnd`: the stop reason, plus the agent's prompt response or the
-  JSON-RPC `error` if the prompt failed, so viewers can show "waiting for
-  input"
+- `turnEnd`: the stop reason, plus the agent's prompt response (with its
+  token `usage`) or the JSON-RPC `error` if the prompt failed, so viewers
+  can show "waiting for input"
+
+Two notifications cover what has no session or no other channel:
+`_entire/agent_error` (a failed `initialize` or session request, with the
+end of the agent's stderr) and `_entire/agent_message` (any other agent
+message, e.g. an extension notification, with acp-chat's answer).
+`/debug/sessions` keeps each turn's token `usage` and the session's
+`tokens` totals.
+
+In the chat, `/help` lists commands: `/sessions [all]` lists the agent's
+sessions (here, or everywhere), `/resume ID` and `/load ID` switch to one,
+`/config` shows the session's settings, `/mode`, `/model`, `/effort`,
+`/fast VALUE` and `/set ID VALUE` change them (`session/set_config_option`).
+Other `/commands` go to the agent.
 
 `acp-chat` options:
 
@@ -59,6 +80,9 @@ The agent's update stream doesn't carry everything a viewer needs, so
 - `--ask`: confirm each permission with y/n. A line typed while the agent is
   working may be taken as the next answer.
 - `--as HANDLE`: the identity the debug server shows (default `$USER`).
+- `--resume ID` / `--load ID`: open an existing agent session instead of a
+  new one (`session/resume`, or `session/load`, which replays its history).
+  Pass the session's directory with `--cwd`.
 - `--server URL`: the debug server's `/acp` URL; `--server ""` disables
   mirroring.
 

@@ -289,9 +289,12 @@ func (m *mirror) listen(sessionID string, out chan<- remotePrompt) {
 		return
 	}
 	m.mu.Lock()
-	if !m.ready || m.disabled || m.stopListen != nil {
+	if !m.ready || m.disabled {
 		m.mu.Unlock()
 		return
+	}
+	if m.stopListen != nil { // switching sessions: leave the old stream
+		m.stopListen()
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m.stopListen = cancel

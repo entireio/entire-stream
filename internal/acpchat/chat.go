@@ -25,6 +25,9 @@ type Options struct {
 	// Stderr, if set, returns the end of the agent's stderr, included when
 	// a failure is mirrored.
 	Stderr func() string
+	// Resume or Load, if set, opens that agent session (session/resume, or
+	// session/load which replays its history) instead of a new one.
+	Resume, Load string
 }
 
 // Chat is a terminal chat with one ACP agent session. It implements
@@ -44,6 +47,13 @@ type Chat struct {
 	sessionID string
 	turnState *turnState // non-nil while a prompt is running
 	exitOnce  sync.Once  // the agent's exit is reported once
+
+	cwd        string            // absolute working directory
+	agentInit  json.RawMessage   // the agent's initialize result
+	initParams map[string]any    // what acp-chat sent in initialize
+	config     []configOption    // the session's settings, as the agent last reported them
+	listed     map[string]string // session id -> cwd, from the last /sessions
+	replaying  bool              // a session/load is replaying history
 }
 
 // turnState is the cancellation state of one prompt turn.
@@ -87,7 +97,7 @@ func (c *Chat) Run(ctx context.Context, conn *acpclient.Conn) error {
 		return err
 	}
 	c.mu.Lock()
-	c.conn, c.ctx = conn, ctx
+	c.conn, c.ctx, c.cwd = conn, ctx, cwd
 	c.mu.Unlock()
 	if c.mirror != nil {
 		c.mirror.init(ctx)
@@ -103,26 +113,9 @@ func (c *Chat) Run(ctx context.Context, conn *acpclient.Conn) error {
 		c.mirror.agentError("initialize", err, c.stderr())
 		return fmt.Errorf("agent initialize: %w", err)
 	}
-	sessionMethod := "session/new"
-	sessionParams := map[string]any{"cwd": cwd, "mcpServers": []any{}}
-	var newRes json.RawMessage
-	if err := conn.Call(ctx, sessionMethod, sessionParams, &newRes); err != nil {
-		c.mirror.agentError(sessionMethod, err, c.stderr())
-		return fmt.Errorf("agent %s: %w", sessionMethod, err)
-	}
-	var sess struct {
-		SessionID string `json:"sessionId"`
-	}
-	_ = json.Unmarshal(newRes, &sess)
 	c.mu.Lock()
-	c.sessionID = sess.SessionID
+	c.agentInit, c.initParams = init, initParams
 	c.mu.Unlock()
-	// The agent's own answers (name, capabilities, modes, models) never appear
-	// in its update stream, so mirror them before anything else.
-	c.mirror.event(sess.SessionID, "agent", map[string]any{
-		"initialize": init, "initializeParams": initParams,
-		"session": newRes, "sessionMethod": sessionMethod, "sessionParams": sessionParams,
-	})
 	var info struct {
 		AgentInfo struct {
 			Name    string `json:"name"`
@@ -132,11 +125,17 @@ func (c *Chat) Run(ctx context.Context, conn *acpclient.Conn) error {
 	if json.Unmarshal(init, &info) == nil && info.AgentInfo.Name != "" {
 		c.r.line(strings.TrimSpace(fmt.Sprintf("acp-chat: agent %s %s", info.AgentInfo.Name, info.AgentInfo.Version)))
 	}
-	c.r.line(fmt.Sprintf("acp-chat: session %s (cwd %s)", sess.SessionID, cwd))
-	// Open the session stream so prompts sent from elsewhere (the browser
-	// view) are relayed here and run on the agent like typed ones.
-	c.mirror.listen(sess.SessionID, c.remote)
-	c.r.line("acp-chat: type a prompt, /quit to exit")
+	method, id := "session/new", ""
+	switch {
+	case c.opts.Load != "":
+		method, id = "session/load", c.opts.Load
+	case c.opts.Resume != "":
+		method, id = "session/resume", c.opts.Resume
+	}
+	if err := c.openSession(ctx, conn, method, id, cwd); err != nil {
+		return err
+	}
+	c.r.line("acp-chat: type a prompt, /help for commands, /quit to exit")
 
 	for {
 		c.r.prompt("you: ")
@@ -150,14 +149,14 @@ func (c *Chat) Run(ctx context.Context, conn *acpclient.Conn) error {
 			}
 			line = l
 		case rp := <-c.remote:
-			if err := c.remoteTurn(ctx, conn, sess.SessionID, rp); err != nil {
+			if err := c.remoteTurn(ctx, conn, c.currentSession(), rp); err != nil {
 				return err
 			}
 			continue
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-conn.Done():
-			return c.agentGone(sess.SessionID, conn)
+			return c.agentGone(c.currentSession(), conn)
 		}
 		switch strings.TrimSpace(line) {
 		case "":
@@ -165,9 +164,15 @@ func (c *Chat) Run(ctx context.Context, conn *acpclient.Conn) error {
 		case "/quit":
 			return nil
 		}
-		c.mirror.userMessage(sess.SessionID, line)
+		if handled, err := c.command(ctx, conn, strings.TrimSpace(line)); err != nil {
+			return err
+		} else if handled {
+			continue
+		}
+		sid := c.currentSession()
+		c.mirror.userMessage(sid, line)
 		prompt := []any{map[string]any{"type": "text", "text": line}}
-		if err := c.turn(ctx, conn, sess.SessionID, prompt, nil); err != nil {
+		if err := c.turn(ctx, conn, sid, prompt, nil); err != nil {
 			return err
 		}
 	}
@@ -314,6 +319,7 @@ func (c *Chat) Notification(method string, params json.RawMessage) {
 	// debug server's job is to see exactly what the agent sent.
 	if json.Unmarshal(params, &p) == nil {
 		c.r.update(p.updateParams)
+		c.noteUpdate(p.updateParams, params)
 	} else {
 		var sid struct {
 			SessionID string `json:"sessionId"`
@@ -322,6 +328,45 @@ func (c *Chat) Notification(method string, params json.RawMessage) {
 		p.SessionID = sid.SessionID
 	}
 	c.mirror.update(p.SessionID, params)
+}
+
+// noteUpdate keeps settings current from the agent's own updates, and shows
+// the user's side of a replayed history.
+func (c *Chat) noteUpdate(p updateParams, params json.RawMessage) {
+	switch p.Update.Kind {
+	case "user_message_chunk":
+		if c.isReplaying() {
+			var t struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			}
+			if json.Unmarshal(p.Update.Content, &t) == nil && t.Type == "text" {
+				c.r.line("you: " + t.Text)
+			}
+		}
+	case "config_option_update":
+		var u struct {
+			Update json.RawMessage `json:"update"`
+		}
+		_ = json.Unmarshal(params, &u)
+		c.setConfig(u.Update)
+	case "current_mode_update":
+		var u struct {
+			Update struct {
+				CurrentModeID string `json:"currentModeId"`
+			} `json:"update"`
+		}
+		if json.Unmarshal(params, &u) == nil && u.Update.CurrentModeID != "" {
+			c.r.line("  ⚙ mode → " + u.Update.CurrentModeID + " (by the agent)")
+			c.mu.Lock()
+			for i := range c.config {
+				if c.config[i].ID == "mode" {
+					c.config[i].CurrentValue, _ = json.Marshal(u.Update.CurrentModeID)
+				}
+			}
+			c.mu.Unlock()
+		}
+	}
 }
 
 // Request implements acpclient.Handler.

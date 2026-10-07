@@ -293,6 +293,19 @@ func describeEntire(raw json.RawMessage) []string {
 			Error  string `json:"error"`
 			Stderr string `json:"stderr"`
 		} `json:"agentExit"`
+		Replay *struct {
+			State  string `json:"state"`
+			Method string `json:"method"`
+		} `json:"replay"`
+		ClientRequest *struct {
+			Method string `json:"method"`
+			Params struct {
+				ConfigID string `json:"configId"`
+				Value    any    `json:"value"`
+				ModeID   string `json:"modeId"`
+			} `json:"params"`
+			Error json.RawMessage `json:"error"`
+		} `json:"clientRequest"`
 		TurnEnd *struct {
 			StopReason string          `json:"stopReason"`
 			Error      json.RawMessage `json:"error"`
@@ -345,6 +358,28 @@ func describeEntire(raw json.RawMessage) []string {
 	}
 	if c := e.Cancel; c != nil {
 		out = append(out, "cancel requested by "+preview(c.By))
+	}
+	if r := e.Replay; r != nil {
+		if r.State == "start" {
+			out = append(out, "history replay starts ("+preview(r.Method)+"): the updates that follow are history")
+		} else {
+			out = append(out, "history replay ends ("+preview(r.Method)+")")
+		}
+	}
+	if r := e.ClientRequest; r != nil {
+		s := "client request " + preview(r.Method)
+		switch {
+		case r.Params.ConfigID != "":
+			s += fmt.Sprintf(" %s=%v", preview(r.Params.ConfigID), r.Params.Value)
+		case r.Params.ModeID != "":
+			s += " mode=" + preview(r.Params.ModeID)
+		}
+		if len(r.Error) > 0 {
+			s += ": failed: " + errorText(r.Error)
+		} else {
+			s += ": ok"
+		}
+		out = append(out, s)
 	}
 	if x := e.AgentExit; x != nil {
 		s := "agent exited: " + preview(x.Error)

@@ -35,10 +35,16 @@ func realMain() int {
 	cwd := flag.String("cwd", "", "agent working directory (default: a new temp directory, removed on exit)")
 	handle := flag.String("as", defaultHandle(), "handle to chat as")
 	ask := flag.Bool("ask", false, "ask before granting agent permission requests")
+	resume := flag.String("resume", "", "resume this agent session (session/resume) instead of starting one; see /sessions")
+	load := flag.String("load", "", "load this agent session (session/load: the agent replays its history) instead of starting one")
 	flag.Parse()
 	if flag.NArg() > 0 {
 		fmt.Fprintf(os.Stderr, "unexpected arguments: %v\n", flag.Args())
 		flag.Usage()
+		return 2
+	}
+	if *resume != "" && *load != "" {
+		fmt.Fprintln(os.Stderr, "acp-chat: use --resume or --load, not both")
 		return 2
 	}
 	argv := strings.Fields(*agent)
@@ -59,6 +65,7 @@ func realMain() int {
 
 	return run(argv, acpchat.Options{
 		In: os.Stdin, Out: os.Stdout, Server: *server, Cwd: *cwd, Handle: *handle, Ask: *ask,
+		Resume: *resume, Load: *load,
 	})
 }
 

@@ -108,7 +108,10 @@ type session struct {
 
 	history      []histEntry
 	historyBytes int
-	histWarned   bool
+	// replaying is set between a mirroring client's replay start and end
+	// events (session/load history): those updates are history, not turns.
+	replaying  bool
+	histWarned bool
 	// expiredWarned records identity keys already warned about for an
 	// expired credential, so the warning fires once per session and identity.
 	expiredWarned map[string]bool
@@ -504,6 +507,12 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 			AgentExit *struct {
 				Error string `json:"error"`
 			} `json:"agentExit"`
+			Replay *struct {
+				State string `json:"state"`
+			} `json:"replay"`
+		}
+		if json.Unmarshal(u.Meta["entire"], &x) == nil && x.Replay != nil {
+			s.replaying = x.Replay.State == "start"
 		}
 		if json.Unmarshal(u.Meta["entire"], &x) == nil && x.AgentExit != nil {
 			s.Failures++
@@ -640,6 +649,9 @@ func (t *tracker) toolStatusLocked(s *session, id string, tc *toolCall, ev *even
 }
 
 func (t *tracker) turnStartedLocked(s *session, why string, ev *events) {
+	if s.replaying {
+		return // replayed history (session/load), not a new turn
+	}
 	s.Turns = append(s.Turns, turn{StartedAt: t.now()})
 	// closed/ended stay terminal until load/resume; the turn is still recorded.
 	if !s.closedOrEnded() {

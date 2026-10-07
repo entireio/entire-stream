@@ -68,6 +68,22 @@ func (s *safeBuf) waitFor(sub string) <-chan struct{} {
 	return ch
 }
 
+// agentCall is one request a fake agent received.
+type agentCall struct {
+	Method string
+	Params json.RawMessage
+}
+
+// fakeConfig is the fake agent's config options with effort set to e.
+func fakeConfig(effort string) []any {
+	return []any{
+		map[string]any{"id": "mode", "name": "Mode", "type": "select", "currentValue": "default",
+			"options": []any{map[string]any{"value": "default", "name": "Manual"}, map[string]any{"value": "plan", "name": "Plan"}}},
+		map[string]any{"id": "effort", "name": "Effort", "type": "select", "currentValue": effort,
+			"options": []any{map[string]any{"value": "low", "name": "Low"}, map[string]any{"value": "high", "name": "High"}}},
+	}
+}
+
 // fakeAgent is a scripted ACP agent on the far end of a pipe pair.
 type fakeAgent struct {
 	t           *testing.T
@@ -85,6 +101,8 @@ type fakeAgent struct {
 	extNotify   bool             // send an extension notification during the prompt
 	newErr      bool             // fail session/new
 	dieOnPrompt bool             // exit (close stdout) in the middle of a prompt
+	noConfig    bool             // no configOptions in session results (older agents)
+	calls       chan agentCall   // every request the agent received, if set
 	realShapes  bool             // tool calls shaped like claude-agent-acp's (content/locations arrays)
 	extra       []map[string]any // extra updates sent before the reply
 
@@ -146,6 +164,9 @@ func (a *fakeAgent) serve(r io.Reader) {
 		}
 		var method string
 		_ = json.Unmarshal(m["method"], &method)
+		if a.calls != nil && method != "" && len(m["id"]) > 0 {
+			a.calls <- agentCall{method, m["params"]}
+		}
 		switch method {
 		case "initialize":
 			a.reply(m["id"], map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": true},
@@ -155,8 +176,38 @@ func (a *fakeAgent) serve(r io.Reader) {
 				a.send(map[string]any{"jsonrpc": "2.0", "id": m["id"], "error": map[string]any{"code": -32000, "message": "Authentication required"}})
 				continue
 			}
-			a.reply(m["id"], map[string]any{"sessionId": "s1",
-				"modes": map[string]any{"currentModeId": "default", "availableModes": []any{map[string]any{"id": "default", "name": "Default"}}}})
+			res := map[string]any{"sessionId": "s1",
+				"modes": map[string]any{"currentModeId": "default", "availableModes": []any{map[string]any{"id": "default", "name": "Default"}}}}
+			if !a.noConfig {
+				res["configOptions"] = fakeConfig("high")
+			}
+			a.reply(m["id"], res)
+		case "session/list":
+			a.reply(m["id"], map[string]any{"sessions": []any{
+				map[string]any{"sessionId": "old1", "cwd": "/work/old", "title": "Old chat", "updatedAt": "2026-10-06T10:00:00Z"}}})
+		case "session/load":
+			// History first, then the answer, as ACP's session/load says.
+			var p struct {
+				SessionID string `json:"sessionId"`
+			}
+			_ = json.Unmarshal(m["params"], &p)
+			for _, u := range []map[string]any{
+				{"sessionUpdate": "user_message_chunk", "content": map[string]any{"type": "text", "text": "earlier question"}},
+				{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "earlier answer"}},
+			} {
+				a.send(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": p.SessionID, "update": u}})
+			}
+			a.reply(m["id"], map[string]any{"configOptions": fakeConfig("high")})
+		case "session/resume":
+			a.reply(m["id"], map[string]any{"configOptions": fakeConfig("high")})
+		case "session/set_config_option":
+			var p struct {
+				Value string `json:"value"`
+			}
+			_ = json.Unmarshal(m["params"], &p)
+			a.reply(m["id"], map[string]any{"configOptions": fakeConfig(p.Value)})
+		case "session/set_mode":
+			a.reply(m["id"], map[string]any{})
 		case "session/prompt":
 			if a.texts != nil {
 				var p struct {
@@ -1324,5 +1375,152 @@ func mustLog(t *testing.T, log *safeBuf, want ...string) {
 			t.Fatalf("debug log missing %q:\n%s", missing, log.String())
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// collect drains the calls a fake agent received so far.
+func collect(ch chan agentCall) []agentCall {
+	var out []agentCall
+	for {
+		select {
+		case c := <-ch:
+			out = append(out, c)
+		default:
+			return out
+		}
+	}
+}
+
+func callFor(t *testing.T, calls []agentCall, method string) agentCall {
+	t.Helper()
+	for _, c := range calls {
+		if c.Method == method {
+			return c
+		}
+	}
+	t.Fatalf("agent never got %s; got %v", method, calls)
+	return agentCall{}
+}
+
+// --load replays the session's history through the agent; the replay is
+// marked, so the debug server does not count it as new turns.
+func TestLoadReplaysHistory(t *testing.T) {
+	_, ts := newDebug(t)
+	a := &fakeAgent{calls: make(chan agentCall, 64)}
+	_, out, err := run(t, a, Options{In: strings.NewReader("/quit\n"), Server: ts.URL + "/acp", Load: "old1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := callFor(t, collect(a.calls), "session/load")
+	if !strings.Contains(string(c.Params), `"sessionId":"old1"`) {
+		t.Errorf("load params = %s", c.Params)
+	}
+	for _, w := range []string{"loading session old1", "agent: earlier answer", "end of history"} {
+		if !strings.Contains(out.String(), w) {
+			t.Errorf("output missing %q:\n%s", w, out.String())
+		}
+	}
+	kinds := replayKinds(t, ts, "old1")
+	if strings.Join(kinds, ",") != "session_info_update,user_message_chunk,agent_message_chunk,session_info_update,session_info_update" {
+		t.Errorf("history = %v (want replay start, the two messages, replay end, agent info)", kinds)
+	}
+	if evs := entireEvents(t, ts, "old1", "replay"); len(evs) != 2 || evs[0]["state"] != "start" || evs[1]["state"] != "end" {
+		t.Errorf("replay events = %v", evs)
+	}
+	for _, s := range sessions(t, ts) {
+		if s.SessionID == "old1" && len(s.Turns) != 0 {
+			t.Errorf("replayed history counted as turns: %+v", s.Turns)
+		}
+	}
+}
+
+// --resume reattaches to the session without replay; prompts go to it.
+func TestResumeFlag(t *testing.T) {
+	a := &fakeAgent{calls: make(chan agentCall, 64)}
+	_, out, err := run(t, a, Options{In: strings.NewReader("hi\n/quit\n"), Resume: "old1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := collect(a.calls)
+	callFor(t, calls, "session/resume")
+	if p := callFor(t, calls, "session/prompt"); !strings.Contains(string(p.Params), `"sessionId":"old1"`) {
+		t.Errorf("prompt went to %s", p.Params)
+	}
+	if !strings.Contains(out.String(), "resumed session old1") {
+		t.Errorf("output:\n%s", out.String())
+	}
+}
+
+// /sessions lists the agent's sessions; /resume switches to one mid-chat.
+func TestSessionsCommandAndSwitch(t *testing.T) {
+	_, ts := newDebug(t)
+	a := &fakeAgent{calls: make(chan agentCall, 64)}
+	_, out, err := run(t, a, Options{In: strings.NewReader("/sessions\n/resume old1\nhi\n/quit\n"), Server: ts.URL + "/acp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "old1") || !strings.Contains(out.String(), "Old chat") {
+		t.Errorf("session list missing:\n%s", out.String())
+	}
+	calls := collect(a.calls)
+	callFor(t, calls, "session/list")
+	if p := callFor(t, calls, "session/prompt"); !strings.Contains(string(p.Params), `"sessionId":"old1"`) {
+		t.Errorf("prompt after /resume went to %s", p.Params)
+	}
+	// The resume used the listed session's cwd, and the debug server saw
+	// the list request.
+	if r := callFor(t, calls, "session/resume"); !strings.Contains(string(r.Params), `"cwd":"/work/old"`) {
+		t.Errorf("resume params = %s", r.Params)
+	}
+	if evs := entireEvents(t, ts, "s1", "clientRequest"); len(evs) == 0 || evs[0]["method"] != "session/list" {
+		t.Errorf("clientRequest events = %v", evs)
+	}
+}
+
+// /config shows settings; /effort and friends change them through the
+// agent, checking values against its choices.
+func TestConfigCommands(t *testing.T) {
+	_, ts := newDebug(t)
+	a := &fakeAgent{calls: make(chan agentCall, 64)}
+	_, out, err := run(t, a, Options{In: strings.NewReader("/config\n/effort low\n/effort bogus\n/config\n/quit\n"), Server: ts.URL + "/acp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := out.String()
+	for _, w := range []string{"effort = high (low, high)", "effort → low", `unknown effort "bogus" (choices: low, high)`, "effort = low (low, high)"} {
+		if !strings.Contains(o, w) {
+			t.Errorf("output missing %q:\n%s", w, o)
+		}
+	}
+	sets := 0
+	for _, c := range collect(a.calls) {
+		if c.Method == "session/set_config_option" {
+			sets++
+			if !strings.Contains(string(c.Params), `"configId":"effort"`) || !strings.Contains(string(c.Params), `"value":"low"`) {
+				t.Errorf("set params = %s", c.Params)
+			}
+		}
+	}
+	if sets != 1 {
+		t.Errorf("set_config_option calls = %d, want 1 (bogus is rejected locally)", sets)
+	}
+	evs := entireEvents(t, ts, "s1", "clientRequest")
+	if len(evs) != 1 || evs[0]["method"] != "session/set_config_option" {
+		t.Errorf("clientRequest events = %v", evs)
+	}
+}
+
+// Without config options, /mode falls back to session/set_mode.
+func TestModeFallsBackToSetMode(t *testing.T) {
+	a := &fakeAgent{calls: make(chan agentCall, 64), noConfig: true}
+	_, out, err := run(t, a, Options{In: strings.NewReader("/mode plan\n/quit\n")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := callFor(t, collect(a.calls), "session/set_mode"); !strings.Contains(string(c.Params), `"modeId":"plan"`) {
+		t.Errorf("set_mode params = %s", c.Params)
+	}
+	if !strings.Contains(out.String(), "mode → plan") {
+		t.Errorf("output:\n%s", out.String())
 	}
 }
