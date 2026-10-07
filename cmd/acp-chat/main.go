@@ -100,8 +100,10 @@ func run(argv []string, opts acpchat.Options) int {
 	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
 	go func() {
 		var last time.Time
-		for range sigs {
-			if !last.IsZero() && time.Since(last) < quitWindow {
+		for sig := range sigs {
+			// SIGTERM asks us to stop: quit at once. Ctrl-C (SIGINT)
+			// cancels the turn; a second press within quitWindow quits.
+			if sig == syscall.SIGTERM || (!last.IsZero() && time.Since(last) < quitWindow) {
 				interrupted.Store(true)
 				quit()
 				return
