@@ -86,6 +86,9 @@ type session struct {
 	Forwarded  int                  `json:"forwarded"`
 
 	history [][]byte
+	// expiredWarned records identity keys already warned about for an
+	// expired credential, so the warning fires once per session and identity.
+	expiredWarned map[string]bool
 }
 
 func (s *session) turnOpen() bool {
@@ -129,7 +132,7 @@ func (t *tracker) newSession(id string, c call) *session {
 		ID: id, Status: statusIdle, Owner: c.Who, OwnerConn: c.Conn, Conn: c.Conn,
 		Callers: map[string]string{c.Who.Key: c.Who.Label}, Viewers: map[string]string{}, Writers: map[string]string{c.Conn: c.Who.Label}, CreatedAt: now, UpdatedAt: now,
 		Updates: map[string]int{}, Tools: map[string]*toolCall{}, ToolNames: map[string]int{},
-		Skills: map[string]int{}, Meta: map[string]int{}, Protocols: map[string]int{},
+		Skills: map[string]int{}, Meta: map[string]int{}, Protocols: map[string]int{}, expiredWarned: map[string]bool{},
 	}
 	t.sessions[id] = s
 	t.order = append(t.order, id)
@@ -162,7 +165,8 @@ func (t *tracker) touch(s *session, c call, verb string, ev *events) {
 	if c.Proto != "" {
 		s.Protocols[c.Proto]++
 	}
-	if c.Who.Expired {
+	if c.Who.Expired && !s.expiredWarned[c.Who.Key] {
+		s.expiredWarned[c.Who.Key] = true
 		s.Warnings++
 		ev.add(markWarn, "credential for %s is expired", c.Who.Label)
 	}
@@ -236,7 +240,9 @@ func (t *tracker) observeForward(c call, m message, raw []byte, sessID string) (
 	if m.Method == "" {
 		if len(m.Error) > 0 {
 			ev.add(markFailure, "error response id=%s: %s", m.ID, errorText(m.Error))
-			if s, ok := t.sessions[sessID]; ok {
+			if sessID != "" {
+				s := t.lookup(sessID, c, "error response", &ev)
+				t.touch(s, c, "answered", &ev)
 				s.Failures++
 			}
 			return ev, nil
@@ -244,8 +250,12 @@ func (t *tracker) observeForward(c call, m message, raw []byte, sessID string) (
 		var r struct {
 			StopReason string `json:"stopReason"`
 		}
-		if json.Unmarshal(m.Result, &r) == nil && r.StopReason != "" && sessID != "" {
-			t.turnEndedLocked(t.lookup(sessID, c, "prompt response", &ev), r.StopReason, &ev)
+		if sessID != "" {
+			s := t.lookup(sessID, c, "response", &ev)
+			t.touch(s, c, "answered", &ev)
+			if json.Unmarshal(m.Result, &r) == nil && r.StopReason != "" {
+				t.turnEndedLocked(s, r.StopReason, &ev)
+			}
 		}
 		return ev, nil
 	}
@@ -277,7 +287,8 @@ func (t *tracker) observeForward(c call, m message, raw []byte, sessID string) (
 			s = t.newSession(sessID, c)
 			s.Warnings++
 			ev.add(markWarn, "%s of unknown session %s (a real agent would error)", m.Method, sessID)
-			return ev, nil
+			// Loading never makes a writer; viewers join via attachViewer.
+			delete(s.Writers, c.Conn)
 		}
 		if s.closedOrEnded() {
 			ev.add(markResume, "session %s %s after it %s", sessID, verb, s.Status)
@@ -293,6 +304,10 @@ func (t *tracker) observeForward(c call, m message, raw []byte, sessID string) (
 	case "session/prompt":
 		s := t.lookup(sessID, c, m.Method, &ev)
 		t.touch(s, c, "prompted", &ev)
+		if s.closedOrEnded() {
+			s.Warnings++
+			ev.add(markWarn, "prompt for %s session %s", s.Status, s.ID)
+		}
 		writerLocked(s, c)
 		t.turnStartedLocked(s, "prompt from "+c.Who.Label, &ev)
 	case "session/cancel":
@@ -306,9 +321,8 @@ func (t *tracker) observeForward(c call, m message, raw []byte, sessID string) (
 			s.Forwarded += len(fwd)
 		}
 	default:
-		if s, ok := t.sessions[sessID]; ok {
-			t.touch(s, c, "addressed", &ev)
-		}
+		s := t.lookup(sessID, c, m.Method, &ev)
+		t.touch(s, c, "addressed", &ev)
 	}
 	return ev, fwd
 }
@@ -444,6 +458,9 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 // Loading or resuming does not make a writer: viewers join only through
 // attachViewer, which keeps replay and live forwarding exactly-once.
 func writerLocked(s *session, c call) {
+	if s.closedOrEnded() {
+		return
+	}
 	if _, viewer := s.Viewers[c.Conn]; c.Conn != "" && !viewer {
 		s.Writers[c.Conn] = c.Who.Label
 	}
@@ -475,7 +492,10 @@ func (t *tracker) toolStatusLocked(s *session, id string, tc *toolCall, ev *even
 
 func (t *tracker) turnStartedLocked(s *session, why string, ev *events) {
 	s.Turns = append(s.Turns, turn{StartedAt: t.now()})
-	s.Status = statusActive
+	// closed/ended stay terminal until load/resume; the turn is still recorded.
+	if !s.closedOrEnded() {
+		s.Status = statusActive
+	}
 	ev.add(markInfo, "turn %d started in %s (%s)", len(s.Turns), s.ID, why)
 }
 
@@ -769,6 +789,14 @@ func (t *tracker) summaryLocked(s *session) events {
 	}
 	sort.Strings(callers)
 	line("callers: %s  protocols: %s", strings.Join(callers, ", "), countList(s.Protocols))
+	if len(s.Viewers) > 0 {
+		viewers := make([]string, 0, len(s.Viewers))
+		for _, l := range s.Viewers {
+			viewers = append(viewers, l)
+		}
+		sort.Strings(viewers)
+		line("viewers: %s", strings.Join(viewers, ", "))
+	}
 	if s.Forwarded > 0 {
 		line("forwarded to viewers: %d message(s)", s.Forwarded)
 	}

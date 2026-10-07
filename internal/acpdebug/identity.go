@@ -20,7 +20,7 @@ type identity struct {
 	Key string `json:"key"`
 	// Label is what the log shows, e.g. "@peyton" or "token#1a2b3c".
 	Label   string `json:"label"`
-	Expired bool   `json:"expired,omitempty"`
+	Expired bool   `json:"expired"`
 }
 
 var anonymous = identity{Key: "anonymous", Label: "anonymous"}

@@ -230,3 +230,423 @@ func TestSubagentStateWithoutIDIsWarnedNotTracked(t *testing.T) {
 		t.Fatal("created a session with an empty ID")
 	}
 }
+
+// --- closed/ended sessions are terminal until load/resume ---
+
+func statusOf(tr *tracker, id string) string {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	return tr.sessions[id].Status
+}
+
+func snapOf(tr *tracker, id string) session {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	return *tr.sessions[id]
+}
+
+func closeSession(tr *tracker, c call, id string) string {
+	m, raw := req(99, "session/close", fmt.Sprintf(`{"sessionId":%q}`, id))
+	return strings.Join(tr.observe(c, m, raw, id), "\n")
+}
+
+const userChunk = `{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"late"}}`
+
+func TestClosedSessionStaysClosedOnLateTraffic(t *testing.T) {
+	c := call{Conn: "c1", Who: alice}
+	tr := newTestTracker()
+	tr.created("s1", "/r", c)
+	mustContain(t, closeSession(tr, c, "s1"), "■ session s1 closed: closed by @alice")
+
+	mustContain(t, feed(tr, c, "s1", userChunk), "⚠ update for closed session s1")
+	if got := statusOf(tr, "s1"); got != statusClosed {
+		t.Fatalf("status after late chunk = %s", got)
+	}
+	feed(tr, c, "s1", `{"sessionUpdate":"state_update","state":"running"}`)
+	if got := statusOf(tr, "s1"); got != statusClosed {
+		t.Fatalf("status after non-idle state_update = %s", got)
+	}
+	// The conn is then deleted: no second ■ and no second summary.
+	got := strings.Join(tr.connDeleted("c1"), "\n")
+	mustNotContain(t, got, "■", "owner @alice")
+	if ev := tr.finalSummaries(); len(ev) != 0 {
+		t.Fatalf("closed session summarized at shutdown: %v", ev)
+	}
+}
+
+func TestPromptAfterCloseWarnsAndKeepsStatus(t *testing.T) {
+	for _, end := range []string{statusClosed, statusEnded} {
+		t.Run(end, func(t *testing.T) {
+			c := call{Conn: "c1", Who: alice}
+			tr := newTestTracker()
+			tr.created("s1", "/r", c)
+			if end == statusClosed {
+				closeSession(tr, c, "s1")
+			} else {
+				tr.connDeleted("c1")
+			}
+			before := snapOf(tr, "s1").Warnings
+			m, raw := req(3, "session/prompt", `{"sessionId":"s1","prompt":[]}`)
+			got := strings.Join(tr.observe(c, m, raw, "s1"), "\n")
+			mustContain(t, got, "⚠ prompt for "+end+" session s1")
+			s := snapOf(tr, "s1")
+			if s.Status != end || s.Warnings != before+1 {
+				t.Fatalf("status=%s warnings %d->%d", s.Status, before, s.Warnings)
+			}
+			if len(s.Turns) != 1 {
+				t.Fatalf("turn not recorded: %d", len(s.Turns))
+			}
+			if _, w := s.Writers["c1"]; w {
+				t.Fatal("prompt re-added a writer to an ended session")
+			}
+		})
+	}
+}
+
+func TestUpdateToEndedSessionDoesNotReAddWriter(t *testing.T) {
+	tr := newTestTracker()
+	tr.created("s1", "/r", call{Conn: "c1", Who: alice})
+	closeSession(tr, call{Conn: "c1", Who: alice}, "s1")
+	feed(tr, call{Conn: "c2", Who: alice}, "s1", userChunk)
+	if w := snapOf(tr, "s1").Writers; len(w) != 0 {
+		t.Fatalf("writers = %v", w)
+	}
+}
+
+func TestDefaultMethodCreatesAndTouchesSession(t *testing.T) {
+	tr := newTestTracker()
+	m, raw := req(4, "session/set_mode", `{"sessionId":"s1","modeId":"x"}`)
+	got := strings.Join(tr.observe(call{Conn: "c1", Who: alice, Proto: "HTTP/2.0"}, m, raw, "s1"), "\n")
+	mustContain(t, got, "● session s1 first seen via")
+	s := snapOf(tr, "s1")
+	if s.Protocols["HTTP/2.0"] != 1 {
+		t.Fatalf("protocols = %v", s.Protocols)
+	}
+	// A different identity addressing it later gets the ownership warning.
+	m, raw = req(5, "session/set_mode", `{"sessionId":"s1"}`)
+	mustContain(t, strings.Join(tr.observe(call{Conn: "c2", Who: bob}, m, raw, "s1"), "\n"),
+		"⚠ session s1 addressed by @bob on c2 (owner @alice, created on c1)")
+}
+
+func TestPostedResponsesTouchTheirSession(t *testing.T) {
+	tr := newTestTracker()
+	tr.created("s1", "/r", call{Conn: "c1", Who: alice})
+	var m message
+	raw := []byte(`{"jsonrpc":"2.0","id":2,"result":{"stopReason":"end_turn"}}`)
+	_ = json.Unmarshal(raw, &m)
+	got := strings.Join(tr.observe(call{Conn: "c2", Who: bob, Proto: "HTTP/1.1"}, m, raw, "s1"), "\n")
+	mustContain(t, got, "⚠ session s1", "by @bob on c2 (owner @alice, created on c1)")
+	if p := snapOf(tr, "s1").Protocols["HTTP/1.1"]; p != 1 {
+		t.Fatalf("protocol not recorded: %d", p)
+	}
+
+	// A result without a stopReason still touches the session.
+	raw = []byte(`{"jsonrpc":"2.0","id":3,"result":{}}`)
+	_ = json.Unmarshal(raw, &m)
+	tr.observe(call{Conn: "c2", Who: bob, Proto: "HTTP/1.1"}, m, raw, "s1")
+	if p := snapOf(tr, "s1").Protocols["HTTP/1.1"]; p != 2 {
+		t.Fatalf("protocol count = %d", p)
+	}
+
+	// Error responses touch and count a failure.
+	tr2 := newTestTracker()
+	tr2.created("s1", "/r", call{Conn: "c1", Who: alice})
+	raw = []byte(`{"jsonrpc":"2.0","id":7,"error":{"code":-32603,"message":"boom"}}`)
+	_ = json.Unmarshal(raw, &m)
+	got = strings.Join(tr2.observe(call{Conn: "c2", Who: bob}, m, raw, "s1"), "\n")
+	mustContain(t, got, "✗ error response id=7: -32603 boom", "by @bob on c2")
+	if s := snapOf(tr2, "s1"); s.Failures != 1 || s.Warnings != 1 {
+		t.Fatalf("failures=%d warnings=%d", s.Failures, s.Warnings)
+	}
+}
+
+func TestLoadOfUnknownSessionDoesNotMakeAWriter(t *testing.T) {
+	tr := newTestTracker()
+	m, raw := req(5, "session/load", `{"sessionId":"ghost"}`)
+	got := strings.Join(tr.observe(call{Conn: "c1", Who: alice, Proto: "HTTP/1.1"}, m, raw, "ghost"), "\n")
+	mustContain(t, got, "⚠ session/load of unknown session ghost (a real agent would error)")
+	mustNotContain(t, got, "owner @alice, created")
+	s := snapOf(tr, "ghost")
+	if s.Owner.Key != alice.Key || len(s.Writers) != 0 || s.Protocols["HTTP/1.1"] != 1 || s.Warnings != 1 {
+		t.Fatalf("owner=%v writers=%v protocols=%v warnings=%d", s.Owner, s.Writers, s.Protocols, s.Warnings)
+	}
+}
+
+func TestExpiredCredentialWarnsOncePerSessionAndIdentity(t *testing.T) {
+	tr := newTestTracker()
+	exp := identity{Key: "iss|old", Label: "@old", Expired: true}
+	c := call{Conn: "c1", Who: exp}
+	chunk := `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"a"}}`
+	mustContain(t, feed(tr, c, "s1", chunk), "⚠ credential for @old is expired")
+	mustNotContain(t, feed(tr, c, "s1", chunk), "expired")
+	// A different session warns again.
+	mustContain(t, feed(tr, c, "s2", chunk), "⚠ credential for @old is expired")
+	if w := snapOf(tr, "s1").Warnings; w != 1 {
+		t.Fatalf("warnings = %d", w)
+	}
+}
+
+func TestIdentityExpiredAlwaysInJSON(t *testing.T) {
+	b, _ := json.Marshal(alice)
+	mustContain(t, string(b), `"expired":false`)
+}
+
+// --- viewers, targets, forwarding ---
+
+func targetMap(ts []target) map[string]target {
+	m := map[string]target{}
+	for _, x := range ts {
+		m[x.Conn] = x
+	}
+	return m
+}
+
+func observeUpd(tr *tracker, c call, sess, u string) []target {
+	m, raw := upd(sess, u)
+	_, fwd := tr.observeForward(c, m, raw, sess)
+	return fwd
+}
+
+const textChunk = `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"x"}}`
+
+func TestViewerTargetsAndExclusions(t *testing.T) {
+	tr := newTestTracker()
+	tr.created("s1", "/r", call{Conn: "c1", Who: alice}) // c1 is a writer
+	tr.attachViewer("s1", call{Conn: "c2", Who: bob}, false)
+
+	got := targetMap(observeUpd(tr, call{Conn: "c1", Who: alice}, "s1", textChunk))
+	if len(got) != 1 || !got["c2"].Always || got["c2"].Key != "s1" {
+		t.Fatalf("targets from writer = %+v", got)
+	}
+	got = targetMap(observeUpd(tr, call{Conn: "c2", Who: bob}, "s1", textChunk))
+	if len(got) != 1 || got["c1"].Always || got["c1"].Key != "s1" {
+		t.Fatalf("targets from viewer = %+v", got)
+	}
+	if f := snapOf(tr, "s1").Forwarded; f != 2 {
+		t.Fatalf("forwarded = %d", f)
+	}
+}
+
+func TestAncestorParticipantsReceiveChildUpdates(t *testing.T) {
+	tr := newTestTracker()
+	tr.created("p1", "/r", call{Conn: "c1", Who: alice})
+	tr.attachViewer("p1", call{Conn: "c3", Who: bob}, false)
+	feed(tr, call{Conn: "c1", Who: alice}, "p1", `{"sessionUpdate":"subagent_spawned","subagentSessionId":"k1","name":"n"}`)
+
+	got := targetMap(observeUpd(tr, call{Conn: "c9", Who: alice}, "k1", textChunk))
+	if got["c3"].Key != "p1" || !got["c3"].Always {
+		t.Fatalf("ancestor viewer target = %+v", got["c3"])
+	}
+	if got["c1"].Key != "k1" && got["c1"].Key != "p1" {
+		t.Fatalf("writer target = %+v", got["c1"])
+	}
+	if _, self := got["c9"]; self {
+		t.Fatal("sender targeted")
+	}
+}
+
+func TestReplayAndLiveAreExactlyOnce(t *testing.T) {
+	tr := newTestTracker()
+	tr.created("s1", "/r", call{Conn: "c1", Who: alice})
+	if fwd := observeUpd(tr, call{Conn: "c1", Who: alice}, "s1", textChunk); len(fwd) != 0 {
+		t.Fatalf("targets before attach = %+v", fwd)
+	}
+	hist, ev := tr.attachViewer("s1", call{Conn: "c2", Who: bob}, true)
+	mustContain(t, strings.Join(ev, "\n"), "● @bob watching s1 on c2 (live updates forwarded)")
+	if len(hist) != 1 {
+		t.Fatalf("replay = %d", len(hist))
+	}
+	fwd := observeUpd(tr, call{Conn: "c1", Who: alice}, "s1", textChunk)
+	if len(fwd) != 1 || fwd[0].Conn != "c2" {
+		t.Fatalf("targets after attach = %+v", fwd)
+	}
+	if h := tr.history("s1"); len(h) != 2 {
+		t.Fatalf("history = %d", len(h))
+	}
+	// Re-attaching does not duplicate the viewer event.
+	_, ev = tr.attachViewer("s1", call{Conn: "c2", Who: bob}, false)
+	if len(ev) != 0 {
+		t.Fatalf("re-attach events = %v", ev)
+	}
+}
+
+func TestPromptUpdatesRecordAndForward(t *testing.T) {
+	tr := newTestTracker()
+	tr.created("s1", "/r", call{Conn: "c1", Who: alice})
+	tr.attachViewer("s1", call{Conn: "c2", Who: bob}, false)
+	raws, fwd := tr.promptUpdates("s1", call{Conn: "c1", Who: alice},
+		json.RawMessage(`{"sessionId":"s1","prompt":[{"type":"text","text":"a"},{"type":"text","text":"b"}]}`))
+	if len(raws) != 2 || len(fwd) != 1 || fwd[0].Conn != "c2" {
+		t.Fatalf("raws=%d fwd=%+v", len(raws), fwd)
+	}
+	for _, r := range raws {
+		mustContain(t, string(r), `"sessionUpdate":"user_message_chunk"`, `"sessionId":"s1"`)
+	}
+	if h := tr.history("s1"); len(h) != 2 || string(h[0]) != string(raws[0]) {
+		t.Fatalf("history = %q", h)
+	}
+	if f := snapOf(tr, "s1").Forwarded; f != 2 {
+		t.Fatalf("forwarded = %d", f)
+	}
+	if r, f := tr.promptUpdates("s1", call{Conn: "c1"}, json.RawMessage(`{"prompt":[]}`)); r != nil || f != nil {
+		t.Fatal("empty prompt produced updates")
+	}
+}
+
+func TestCloseClearsParticipantsAndDeleteRemovesViewer(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: alice}
+	tr.created("s1", "/r", c)
+	tr.attachViewer("s1", call{Conn: "c2", Who: bob}, false)
+	closeSession(tr, c, "s1")
+	if s := snapOf(tr, "s1"); len(s.Viewers) != 0 || len(s.Writers) != 0 {
+		t.Fatalf("viewers=%v writers=%v", s.Viewers, s.Writers)
+	}
+
+	tr = newTestTracker()
+	tr.created("s1", "/r", c)
+	tr.attachViewer("s1", call{Conn: "c2", Who: bob}, false)
+	mustContain(t, strings.Join(tr.connDeleted("c2"), "\n"), "● @bob stopped watching s1 (connection deleted)")
+	if v := snapOf(tr, "s1").Viewers; len(v) != 0 {
+		t.Fatalf("viewers = %v", v)
+	}
+}
+
+// --- remaining lifecycle coverage ---
+
+func TestCancelAuthenticateAndPromptEvents(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: alice}
+	tr.created("s1", "/r", c)
+	m, raw := req(1, "authenticate", `{"methodId":"oauth"}`)
+	mustContain(t, strings.Join(tr.observe(c, m, raw, ""), "\n"), "● authenticate method=oauth by @alice")
+	m, raw = req(2, "session/prompt", `{"sessionId":"s1","prompt":[]}`)
+	mustContain(t, strings.Join(tr.observe(c, m, raw, "s1"), "\n"), "● turn 1 started in s1 (prompt from @alice)")
+	if statusOf(tr, "s1") != statusActive {
+		t.Fatal("prompt did not activate the session")
+	}
+	m, raw = req(3, "session/cancel", `{"sessionId":"s1"}`)
+	mustContain(t, strings.Join(tr.observe(c, m, raw, "s1"), "\n"), "● cancel requested for s1 by @alice")
+}
+
+func TestLoadOfClosedSessionReturnsToIdle(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: alice}
+	tr.created("s1", "/r", c)
+	closeSession(tr, c, "s1")
+	m, raw := req(5, "session/load", `{"sessionId":"s1"}`)
+	mustContain(t, strings.Join(tr.observe(c, m, raw, "s1"), "\n"), "↻ session s1 loaded after it closed")
+	if statusOf(tr, "s1") != statusIdle {
+		t.Fatalf("status = %s", statusOf(tr, "s1"))
+	}
+}
+
+func TestDisconnectedReturnsToIdleOnNewConnection(t *testing.T) {
+	tr := newTestTracker()
+	tr.created("s1", "/r", call{Conn: "c1", Who: alice})
+	tr.connStreamGone("c1", false)
+	if statusOf(tr, "s1") != statusDisconnected {
+		t.Fatal("not disconnected")
+	}
+	m, raw := req(5, "session/resume", `{"sessionId":"s1"}`)
+	tr.observe(call{Conn: "c2", Who: alice}, m, raw, "s1")
+	if statusOf(tr, "s1") != statusIdle {
+		t.Fatalf("status = %s", statusOf(tr, "s1"))
+	}
+}
+
+func TestUnparsableUpdateWarns(t *testing.T) {
+	tr := newTestTracker()
+	raw := []byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1"}}`)
+	var m message
+	_ = json.Unmarshal(raw, &m)
+	mustContain(t, strings.Join(tr.observe(call{Conn: "c1", Who: alice}, m, raw, "s1"), "\n"),
+		"⚠ session/update without a parsable update object")
+	if w := snapOf(tr, "s1").Warnings; w != 1 {
+		t.Fatalf("warnings = %d", w)
+	}
+}
+
+func TestHistoryIsCappedAndMaxMessageRecorded(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: alice}
+	for i := 0; i < historyLimit+5; i++ {
+		m, raw := upd("s1", textChunk)
+		tr.observe(c, m, raw, "s1")
+	}
+	if n := len(tr.history("s1")); n != historyLimit {
+		t.Fatalf("history = %d", n)
+	}
+	_, raw := upd("s1", textChunk)
+	if s := snapOf(tr, "s1"); s.MaxMessage != len(raw) || s.Updates["agent_message_chunk"] != historyLimit+5 {
+		t.Fatalf("max=%d (want %d) updates=%v", s.MaxMessage, len(raw), s.Updates)
+	}
+}
+
+func TestSnapshotHasSpecFields(t *testing.T) {
+	tr := newTestTracker()
+	tr.created("s1", "/r", call{Conn: "c1", Who: alice})
+	var all []map[string]json.RawMessage
+	if err := json.Unmarshal(tr.snapshot(), &all); err != nil || len(all) != 1 {
+		t.Fatalf("snapshot: %v %d", err, len(all))
+	}
+	for _, k := range []string{"sessionId", "status", "owner", "ownerConn", "conn", "callers", "viewers", "writers",
+		"createdAt", "updatedAt", "turns", "updates", "toolCalls", "toolNames", "skills", "subagents",
+		"metaNamespaces", "protocols", "warnings", "failures", "maxMessageBytes", "forwarded"} {
+		if _, ok := all[0][k]; !ok {
+			t.Errorf("snapshot missing %q", k)
+		}
+	}
+	var owner map[string]any
+	_ = json.Unmarshal(all[0]["owner"], &owner)
+	for _, k := range []string{"key", "label", "expired"} {
+		if _, ok := owner[k]; !ok {
+			t.Errorf("owner missing %q", k)
+		}
+	}
+}
+
+func TestMoreFailuresAndUnfinishedAtClose(t *testing.T) {
+	c := call{Conn: "c1", Who: alice}
+	for name, tc := range map[string]struct{ u, want string }{
+		"subagent disconnected": {`{"sessionUpdate":"subagent_state_update","subagentSessionId":"k1","state":"disconnected"}`, "✗ subagent k1 disconnected"},
+		"max_tokens":            {`{"sessionUpdate":"state_update","state":"idle","stopReason":"max_tokens"}`, "✗ turn 1 in s1 stopped: max_tokens"},
+		"max_turn_requests":     {`{"sessionUpdate":"state_update","state":"idle","stopReason":"max_turn_requests"}`, "✗ turn 1 in s1 stopped: max_turn_requests"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tr := newTestTracker()
+			mustContain(t, feed(tr, c, "s1", tc.u), tc.want)
+			if f := snapOf(tr, "s1").Failures; f != 1 {
+				t.Fatalf("failures = %d", f)
+			}
+		})
+	}
+	tr := newTestTracker()
+	feed(tr, c, "s1", `{"sessionUpdate":"tool_call","toolCallId":"t1","title":"x","status":"in_progress"}`)
+	mustContain(t, closeSession(tr, c, "s1"), "⚠ session closed with unfinished tool calls: t1(in_progress)")
+	// cancelled is not a failure.
+	tr = newTestTracker()
+	feed(tr, c, "s1", `{"sessionUpdate":"state_update","state":"idle","stopReason":"cancelled"}`)
+	if f := snapOf(tr, "s1").Failures; f != 0 {
+		t.Fatalf("cancelled counted as failure")
+	}
+}
+
+func TestCloseSummaryCoverage(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: alice, Proto: "HTTP/1.1"}
+	tr.created("s1", "/r", c)
+	tr.attachViewer("s1", call{Conn: "c3", Who: bob}, false)
+	tr.attachViewer("s1", call{Conn: "c2", Who: identity{Key: "k", Label: "@aaron"}}, false)
+	feed(tr, c, "s1", `{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"plan"},{"name":"fix"}]}`)
+	feed(tr, c, "s1", `{"sessionUpdate":"tool_call","toolCallId":"t1","name":"Bash","status":"completed"}`)
+	feed(tr, c, "s1", `{"sessionUpdate":"tool_call","toolCallId":"t2","name":"Read","status":"failed"}`)
+	feed(tr, c, "s1", `{"sessionUpdate":"tool_call","toolCallId":"t3","name":"Edit","status":"completed"}`)
+	got := closeSession(tr, c, "s1")
+	mustContain(t, got, "■ session s1 closed: closed by @alice",
+		"    owner @alice", "commands: /plan /fix",
+		"callers: @alice  protocols: HTTP/1.1=",
+		"forwarded to viewers: 8 message(s)",
+		"tool calls: 3 (completed 2, failed 1, unfinished 0)",
+		"viewers: @aaron, @bob")
+}
