@@ -1,0 +1,18 @@
+{
+  "tool_use_id": "toolu_01SXrq8wFWT5uMHE9jX1mgJf",
+  "agent_id": "aa2581f83dfa6ccad",
+  "subagent_type": "general-purpose",
+  "task_description": "Adversarial review: acp-chat client",
+  "files": [
+    "internal/acpchat/zz_adv_test.go"
+  ],
+  "token_usage": {
+    "input_tokens": 34,
+    "cache_creation_tokens": 109534,
+    "cache_read_tokens": 1655392,
+    "output_tokens": 12056,
+    "api_call_count": 17
+  },
+  "started_at": "2026-10-07T13:49:06.169721-07:00",
+  "completed_at": "2026-10-07T13:55:22.161753-07:00"
+}

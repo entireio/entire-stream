@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_012cMVP7k77rxdvYNqYKx9Wa",
+  "agent_id": "a87581f3f40824d6a",
+  "subagent_type": "general-purpose",
+  "task_description": "Adversarial review: ACP accuracy and viewer",
+  "token_usage": {
+    "input_tokens": 134,
+    "cache_creation_tokens": 177579,
+    "cache_read_tokens": 8751666,
+    "output_tokens": 898,
+    "api_call_count": 67
+  },
+  "started_at": "2026-10-07T13:49:06.170912-07:00",
+  "completed_at": "2026-10-07T14:00:27.468549-07:00"
+}
