@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_0138tJ6NY6AF6inYdNjryF3G",
+  "agent_id": "ada789d2334ad61e4",
+  "subagent_type": "general-purpose",
+  "task_description": "Security score 166f548 run B",
+  "token_usage": {
+    "input_tokens": 10,
+    "cache_creation_tokens": 55269,
+    "cache_read_tokens": 193058,
+    "output_tokens": 52,
+    "api_call_count": 5
+  },
+  "started_at": "2026-10-07T16:52:03.847633-07:00",
+  "completed_at": "2026-10-07T16:52:27.384186-07:00"
+}
