@@ -373,3 +373,34 @@ func TestQueuedPromptIsMarked(t *testing.T) {
 		t.Fatalf("idle session, yet marked queued: %v", m)
 	}
 }
+
+// A driver that stops reading between the "is it reading" check and the
+// relay being stored leaves no relay behind: the prompt gets the stub's
+// answer instead.
+func TestRelayToAStreamThatJustEndedIsNotLeft(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rs := newRelaySetup(t, ctx)
+	h := rs.h
+	h.postJSON(rs.driverHdr, `{"jsonrpc":"2.0","id":"turn-0","result":{"stopReason":"end_turn"}}`)
+	relayCheckedHook = func() {
+		// A session switch: the driver moves to s2's stream and stays
+		// connected, so no disconnect cleanup will come for s1's relays.
+		h.openStream(ctx, rs.driver, "s2")
+		waitUntil(t, func() bool { return h.srv.streamReading(rs.driver, "s2") })
+		rs.cancelDriver()
+		waitUntil(t, func() bool { return !h.srv.streamReading(rs.driver, "s1") })
+	}
+	defer func() { relayCheckedHook = nil }()
+	h.postJSON(rs.aliceHdr, alicePrompt)
+	if r := next(t, rs.aliceSSE); r["id"] != float64(7) {
+		t.Fatalf("alice got %v", r)
+	}
+	expectNone(t, rs.aliceSSE, "a second answer")
+	h.srv.relayMu.Lock()
+	left := len(h.srv.relays)
+	h.srv.relayMu.Unlock()
+	if left != 0 {
+		t.Errorf("relays left = %d", left)
+	}
+}

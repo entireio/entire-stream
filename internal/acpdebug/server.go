@@ -558,6 +558,9 @@ func (s *Server) relayPrompt(c call, sessID string, m message, e *entry) string 
 	if !ok || !conn.relay.Load() || !s.reg.reading(conn, sessID) {
 		return ""
 	}
+	if relayCheckedHook != nil {
+		relayCheckedHook()
+	}
 	s.relayMu.Lock()
 	s.relayN++
 	rid := fmt.Sprintf("relay-%d", s.relayN)
@@ -576,9 +579,23 @@ func (s *Server) relayPrompt(c call, sessID string, m message, e *entry) string 
 		e.Events = append(e.Events, fmt.Sprintf("%s could not relay prompt to the agent side on %s: stream buffer full; answering with the stub", markWarn, drv))
 		return ""
 	}
+	// The driver may have stopped reading since the check above, after its
+	// stream's cleanup ran: then nobody would answer, or remove, this relay.
+	if !s.reg.reading(conn, sessID) {
+		if !s.claim(s.relays, rid) {
+			return drv // the cleanup took it and sent the prompter an error
+		}
+		e.Events = append(e.Events, fmt.Sprintf("%s %s stopped reading its session stream; answering with the stub", markWarn, drv))
+		return ""
+	}
 	e.Events = append(e.Events, fmt.Sprintf("%s prompt from %s (id=%s) relayed to the agent side on %s as %s", markResume, c.Who.Label, m.ID, drv, rid))
 	return drv
 }
+
+// relayCheckedHook, if set (tests only), runs between checking that the
+// driver reads its stream and storing the relay: the driver may stop
+// reading there, after its stream's cleanup could see the relay.
+var relayCheckedHook func()
 
 // routeRelayAnswer passes a driver's answer to a relayed prompt back to the
 // participant that sent it, under its original id. It returns a log event,
