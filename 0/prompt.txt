@@ -1671,3 +1671,11 @@ show me how to run it locally when you're done
   
   **Concerns:** none significant. `displayJSON` now parses any message containing "mcpServers" even when it is short. Redaction applies only under `params.mcpServers`, as specified.
 </agent-message>
+
+---
+
+how do i do it where i test the messages
+
+---
+
+how do i do it where i type the messages, like i want to see what it loks like when i type and the agent responds in real time
