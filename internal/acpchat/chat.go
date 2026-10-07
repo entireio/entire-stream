@@ -88,7 +88,7 @@ func (c *Chat) Run(ctx context.Context, conn *acpclient.Conn) error {
 		c.mirror.init(ctx)
 	}
 
-	var init struct{}
+	var init json.RawMessage
 	if err := conn.Call(ctx, "initialize", map[string]any{
 		"protocolVersion":    1,
 		"clientCapabilities": map[string]any{},
@@ -96,15 +96,29 @@ func (c *Chat) Run(ctx context.Context, conn *acpclient.Conn) error {
 	}, &init); err != nil {
 		return fmt.Errorf("agent initialize: %w", err)
 	}
+	var newRes json.RawMessage
+	if err := conn.Call(ctx, "session/new", map[string]any{"cwd": cwd, "mcpServers": []any{}}, &newRes); err != nil {
+		return fmt.Errorf("agent session/new: %w", err)
+	}
 	var sess struct {
 		SessionID string `json:"sessionId"`
 	}
-	if err := conn.Call(ctx, "session/new", map[string]any{"cwd": cwd, "mcpServers": []any{}}, &sess); err != nil {
-		return fmt.Errorf("agent session/new: %w", err)
-	}
+	_ = json.Unmarshal(newRes, &sess)
 	c.mu.Lock()
 	c.sessionID = sess.SessionID
 	c.mu.Unlock()
+	// The agent's own answers (name, capabilities, modes, models) never appear
+	// in its update stream, so mirror them before anything else.
+	c.mirror.event(sess.SessionID, "agent", map[string]any{"initialize": init, "session": newRes})
+	var info struct {
+		AgentInfo struct {
+			Name    string `json:"name"`
+			Version string `json:"version"`
+		} `json:"agentInfo"`
+	}
+	if json.Unmarshal(init, &info) == nil && info.AgentInfo.Name != "" {
+		c.r.line(strings.TrimSpace(fmt.Sprintf("acp-chat: agent %s %s", info.AgentInfo.Name, info.AgentInfo.Version)))
+	}
 	c.r.line(fmt.Sprintf("acp-chat: session %s (cwd %s)", sess.SessionID, cwd))
 	c.r.line("acp-chat: type a prompt, /quit to exit")
 
@@ -148,26 +162,34 @@ func (c *Chat) turn(ctx context.Context, conn *acpclient.Conn, sid, text string)
 	}()
 
 	c.mirror.userMessage(sid, text)
-	var res struct {
-		StopReason string `json:"stopReason"`
-	}
+	var raw json.RawMessage
 	err := conn.Call(ctx, "session/prompt", map[string]any{
 		"sessionId": sid,
 		"prompt":    []any{map[string]any{"type": "text", "text": text}},
-	}, &res)
+	}, &raw)
+	var res struct {
+		StopReason string `json:"stopReason"`
+	}
+	_ = json.Unmarshal(raw, &res)
+	end := map[string]any{}
 	var rpcErr *acpclient.RPCError
 	switch {
 	case ctx.Err() != nil:
 		_ = conn.Notify("session/cancel", map[string]any{"sessionId": sid})
-		c.mirror.turnEnd(sid, "cancelled")
+		c.mirror.turnEnd(sid, map[string]any{"stopReason": "cancelled"})
 		return ctx.Err()
 	case errors.As(err, &rpcErr):
 		c.r.line(fmt.Sprintf("  ! prompt failed: %v", rpcErr))
 		res.StopReason = "error"
+		end["error"] = rpcErr
 	case err != nil:
 		return fmt.Errorf("session/prompt: %w", err)
+	default:
+		// Keep anything else the agent returned (usage, _meta).
+		end["response"] = raw
 	}
-	c.mirror.turnEnd(sid, res.StopReason)
+	end["stopReason"] = res.StopReason
+	c.mirror.turnEnd(sid, end)
 	c.r.line(fmt.Sprintf("  ◆ %s — waiting for input", res.StopReason))
 	return nil
 }
@@ -183,6 +205,7 @@ func (c *Chat) Cancel() {
 	}
 	ts.once.Do(func() { close(ts.cancelled) })
 	_ = conn.Notify("session/cancel", map[string]any{"sessionId": sid})
+	c.mirror.event(sid, "cancel", map[string]any{"by": c.opts.Handle})
 }
 
 // Close ends the mirror connection. Call it after the agent process exited.
@@ -217,7 +240,7 @@ func (c *Chat) Notification(method string, params json.RawMessage) {
 // Request implements acpclient.Handler.
 func (c *Chat) Request(method string, params json.RawMessage) (any, *acpclient.RPCError) {
 	if method == "session/request_permission" {
-		return c.permission(params), nil
+		return c.mirroredPermission(params), nil
 	}
 	return nil, &acpclient.RPCError{Code: -32601, Message: "not supported by acp-chat"}
 }
@@ -248,24 +271,70 @@ func pick(opts []permOption, kinds ...string) (permOption, bool) {
 	return permOption{}, false
 }
 
-func (c *Chat) permission(params json.RawMessage) any {
-	var p struct {
-		ToolCall struct {
-			Title string `json:"title"`
-		} `json:"toolCall"`
-		Options []permOption `json:"options"`
+// permRequest is the part of session/request_permission params acp-chat reads.
+type permRequest struct {
+	SessionID string          `json:"sessionId"`
+	ToolCall  json.RawMessage `json:"toolCall"`
+	Options   []permOption    `json:"options"`
+}
+
+// mirroredPermission answers a permission request and mirrors the request
+// and the decision (what was chosen, and whether acp-chat or the user chose).
+func (c *Chat) mirroredPermission(params json.RawMessage) any {
+	var p permRequest
+	_ = json.Unmarshal(params, &p)
+	var tc struct {
+		ToolCallID string `json:"toolCallId"`
 	}
-	if json.Unmarshal(params, &p) != nil || len(p.Options) == 0 {
-		return cancelledOutcome()
+	_ = json.Unmarshal(p.ToolCall, &tc)
+	c.mirror.event(p.SessionID, "permission", map[string]any{"state": "pending", "toolCall": p.ToolCall, "options": p.Options})
+
+	result, by := c.permission(p)
+	ev := map[string]any{"toolCallId": tc.ToolCallID, "by": by, "state": "cancelled"}
+	if id := dig(result, "outcome", "optionId"); id != "" {
+		ev["state"], ev["optionId"] = "selected", id
+		for _, o := range p.Options {
+			if o.ID == id {
+				ev["name"], ev["kind"] = o.Name, o.Kind
+			}
+		}
 	}
-	title := p.ToolCall.Title
+	c.mirror.event(p.SessionID, "permission", ev)
+	return result
+}
+
+// dig returns the string at the end of a chain of nested maps, or "".
+func dig(v any, keys ...string) string {
+	for _, k := range keys {
+		m, ok := v.(map[string]any)
+		if !ok {
+			return ""
+		}
+		v = m[k]
+	}
+	s, _ := v.(string)
+	return s
+}
+
+// permission decides a permission request and reports who decided: "auto"
+// (no --ask), "user" (typed answer) or "cancel" (cancelled turn, closed input
+// or connection, or an unusable request).
+func (c *Chat) permission(p permRequest) (result map[string]any, by string) {
+	if len(p.Options) == 0 {
+		return cancelledOutcome(), "cancel"
+	}
+	var tc struct {
+		Title string `json:"title"`
+	}
+	_ = json.Unmarshal(p.ToolCall, &tc)
+	title := tc.Title
 	if !c.opts.Ask {
 		o, ok := pick(p.Options, "allow_once")
 		if !ok {
 			o = p.Options[0]
 		}
 		c.r.line(fmt.Sprintf("  ? permission for %q → auto-approved (%s)", title, o.Name))
-		return selected(o.ID)
+		return selected(o.ID), "auto"
 	}
 
 	c.askMu.Lock()
@@ -292,21 +361,21 @@ func (c *Chat) permission(params json.RawMessage) any {
 		// A cancelled turn wins over any typed-ahead input.
 		select {
 		case <-cancelled:
-			return cancelledOutcome()
+			return cancelledOutcome(), "cancel"
 		default:
 		}
 		c.r.prompt("  allow? [y/n]: ")
 		select {
 		case <-cancelled:
 			c.r.line("")
-			return cancelledOutcome()
+			return cancelledOutcome(), "cancel"
 		case <-ctxDone:
-			return cancelledOutcome()
+			return cancelledOutcome(), "cancel"
 		case <-connDone:
-			return cancelledOutcome()
+			return cancelledOutcome(), "cancel"
 		case l, ok := <-c.lines:
 			if !ok {
-				return cancelledOutcome()
+				return cancelledOutcome(), "cancel"
 			}
 			switch strings.ToLower(strings.TrimSpace(l)) {
 			case "y", "yes":
@@ -314,12 +383,12 @@ func (c *Chat) permission(params json.RawMessage) any {
 				if !ok {
 					o = p.Options[0]
 				}
-				return selected(o.ID)
+				return selected(o.ID), "user"
 			case "n", "no":
 				if o, ok := pick(p.Options, "reject_once", "reject_always"); ok {
-					return selected(o.ID)
+					return selected(o.ID), "user"
 				}
-				return cancelledOutcome()
+				return cancelledOutcome(), "user"
 			default:
 				c.r.line(fmt.Sprintf("  answer y or n (got %q)", l))
 			}

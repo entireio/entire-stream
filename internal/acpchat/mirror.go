@@ -151,9 +151,23 @@ func (m *mirror) userMessage(sessionID, text string) {
 	}))
 }
 
+// event mirrors something the agent's update stream does not carry (a turn
+// end, a permission decision, the agent's own info) as a session_info_update
+// with _meta.entire.<name>. Only session/update messages reach viewers, and
+// unknown sessionUpdate kinds break v1 SDKs, so this is the v1-safe channel.
+func (m *mirror) event(sessionID, name string, v any) {
+	m.update(sessionID, mustJSON(map[string]any{
+		"sessionId": sessionID,
+		"update": map[string]any{
+			"sessionUpdate": "session_info_update",
+			"_meta":         map[string]any{"entire": map[string]any{name: v}},
+		},
+	}))
+}
+
 // turnEnd mirrors the end of a prompt turn as a JSON-RPC response followed by a
-// turn-end session_info_update.
-func (m *mirror) turnEnd(sessionID, stopReason string) {
+// turnEnd event. end holds stopReason and, when the prompt failed, error.
+func (m *mirror) turnEnd(sessionID string, end map[string]any) {
 	if m == nil {
 		return
 	}
@@ -161,16 +175,9 @@ func (m *mirror) turnEnd(sessionID, stopReason string) {
 	m.turn++
 	id := fmt.Sprintf("turn-%d", m.turn)
 	m.mu.Unlock()
-	m.post(sessionID, map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": stopReason}})
-	// Viewers don't see responses, so also announce the turn end as a v1
-	// session_info_update (unknown sessionUpdate kinds break v1 SDKs).
-	m.update(sessionID, mustJSON(map[string]any{
-		"sessionId": sessionID,
-		"update": map[string]any{
-			"sessionUpdate": "session_info_update",
-			"_meta":         map[string]any{"entire": map[string]any{"turnEnd": map[string]any{"stopReason": stopReason}}},
-		},
-	}))
+	m.post(sessionID, map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": end["stopReason"]}})
+	// Viewers don't see responses, so also announce the turn end as an event.
+	m.event(sessionID, "turnEnd", end)
 }
 
 // close ends the mirror connection; a no-op when it never started or failed.

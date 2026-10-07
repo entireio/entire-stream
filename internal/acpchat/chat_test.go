@@ -144,9 +144,11 @@ func (a *fakeAgent) serve(r io.Reader) {
 		_ = json.Unmarshal(m["method"], &method)
 		switch method {
 		case "initialize":
-			a.reply(m["id"], map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{}})
+			a.reply(m["id"], map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": true},
+				"agentInfo": map[string]any{"name": "fake-agent", "version": "1.2"}})
 		case "session/new":
-			a.reply(m["id"], map[string]any{"sessionId": "s1"})
+			a.reply(m["id"], map[string]any{"sessionId": "s1",
+				"modes": map[string]any{"currentModeId": "default", "availableModes": []any{map[string]any{"id": "default", "name": "Default"}}}})
 		case "session/prompt":
 			go a.prompt(m["id"])
 		case "session/cancel":
@@ -726,9 +728,9 @@ func TestRealToolCallShapesRenderAndMirror(t *testing.T) {
 	_ = chat.Close(context.Background())
 }
 
-// replayKinds loads sid on a fresh debug connection and returns the replayed
-// session updates (kind, and turnEnd stopReason when present) in order.
-func replayKinds(t *testing.T, ts *httptest.Server, sid string) []string {
+// replayUpdates loads sid on a fresh debug connection and returns the
+// replayed session updates in order.
+func replayUpdates(t *testing.T, ts *httptest.Server, sid string) []json.RawMessage {
 	t.Helper()
 	post := func(connID, body string) *http.Response {
 		req, _ := http.NewRequest("POST", ts.URL+"/acp", strings.NewReader(body))
@@ -757,8 +759,9 @@ func replayKinds(t *testing.T, ts *httptest.Server, sid string) []string {
 	defer sse.Body.Close()
 	post(connID, fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"session/load","params":{"sessionId":%q,"cwd":"/","mcpServers":[]}}`, sid)).Body.Close()
 
-	var got []string
+	var got []json.RawMessage
 	sc := bufio.NewScanner(sse.Body)
+	sc.Buffer(nil, 1<<20)
 	for sc.Scan() {
 		data, ok := strings.CutPrefix(sc.Text(), "data: ")
 		if !ok {
@@ -767,16 +770,7 @@ func replayKinds(t *testing.T, ts *httptest.Server, sid string) []string {
 		var m struct {
 			ID     *int `json:"id"`
 			Params struct {
-				Update struct {
-					Kind string `json:"sessionUpdate"`
-					Meta struct {
-						Entire struct {
-							TurnEnd *struct {
-								StopReason string `json:"stopReason"`
-							} `json:"turnEnd"`
-						} `json:"entire"`
-					} `json:"_meta"`
-				} `json:"update"`
+				Update json.RawMessage `json:"update"`
 			} `json:"params"`
 		}
 		if json.Unmarshal([]byte(data), &m) != nil {
@@ -785,8 +779,32 @@ func replayKinds(t *testing.T, ts *httptest.Server, sid string) []string {
 		if m.ID != nil && *m.ID == 1 {
 			break
 		}
-		k := m.Params.Update.Kind
-		if te := m.Params.Update.Meta.Entire.TurnEnd; te != nil {
+		if m.Params.Update != nil {
+			got = append(got, m.Params.Update)
+		}
+	}
+	return got
+}
+
+// replayKinds is replayUpdates as kinds, with ":turnEnd=<stopReason>" added
+// to turn-end events.
+func replayKinds(t *testing.T, ts *httptest.Server, sid string) []string {
+	t.Helper()
+	var got []string
+	for _, raw := range replayUpdates(t, ts, sid) {
+		var u struct {
+			Kind string `json:"sessionUpdate"`
+			Meta struct {
+				Entire struct {
+					TurnEnd *struct {
+						StopReason string `json:"stopReason"`
+					} `json:"turnEnd"`
+				} `json:"entire"`
+			} `json:"_meta"`
+		}
+		_ = json.Unmarshal(raw, &u)
+		k := u.Kind
+		if te := u.Meta.Entire.TurnEnd; te != nil {
 			k += ":turnEnd=" + te.StopReason
 		}
 		if k != "" {
@@ -794,6 +812,37 @@ func replayKinds(t *testing.T, ts *httptest.Server, sid string) []string {
 		}
 	}
 	return got
+}
+
+// entireEvents returns the replayed _meta.entire events named name, in order.
+func entireEvents(t *testing.T, ts *httptest.Server, sid, name string) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	for _, raw := range replayUpdates(t, ts, sid) {
+		var u struct {
+			Kind string `json:"sessionUpdate"`
+			Meta struct {
+				Entire map[string]map[string]any `json:"entire"`
+			} `json:"_meta"`
+		}
+		_ = json.Unmarshal(raw, &u)
+		if ev, ok := u.Meta.Entire[name]; ok && u.Kind == "session_info_update" {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
+// field walks nested JSON objects by key.
+func field(v any, keys ...string) any {
+	for _, k := range keys {
+		m, ok := v.(map[string]any)
+		if !ok {
+			return nil
+		}
+		v = m[k]
+	}
+	return v
 }
 
 func TestTurnEndUpdateMirrored(t *testing.T) {
@@ -838,5 +887,108 @@ func TestFailedPromptMirrorsErrorTurnEndUpdate(t *testing.T) {
 	}
 	if ends != 2 {
 		t.Errorf("turnEnd=error updates = %d, want 2", ends)
+	}
+}
+
+func TestFailedPromptMirrorsErrorDetails(t *testing.T) {
+	_, ts := newDebug(t)
+	if _, _, err := run(t, &fakeAgent{promptErr: true}, Options{In: strings.NewReader("a\n/quit\n"), Server: ts.URL + "/acp"}); err != nil {
+		t.Fatal(err)
+	}
+	ends := entireEvents(t, ts, "s1", "turnEnd")
+	if len(ends) != 1 {
+		t.Fatalf("turnEnd events = %v", ends)
+	}
+	if field(ends[0], "error", "message") != "boom" || field(ends[0], "error", "code") != float64(-32000) {
+		t.Errorf("turnEnd = %v, want error boom/-32000", ends[0])
+	}
+}
+
+func TestAgentInfoMirrored(t *testing.T) {
+	_, ts := newDebug(t)
+	_, out, err := run(t, &fakeAgent{}, Options{In: strings.NewReader("go\n/quit\n"), Server: ts.URL + "/acp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "agent fake-agent 1.2") {
+		t.Errorf("banner missing agent name:\n%s", out.String())
+	}
+	kinds := replayKinds(t, ts, "s1")
+	if len(kinds) == 0 || kinds[0] != "session_info_update" {
+		t.Fatalf("agent info should be the first update, got %v", kinds)
+	}
+	evs := entireEvents(t, ts, "s1", "agent")
+	if len(evs) != 1 {
+		t.Fatalf("agent events = %v", evs)
+	}
+	if field(evs[0], "initialize", "agentInfo", "name") != "fake-agent" {
+		t.Errorf("initialize not mirrored: %v", evs[0])
+	}
+	if field(evs[0], "session", "modes", "currentModeId") != "default" {
+		t.Errorf("session/new result not mirrored: %v", evs[0])
+	}
+}
+
+func TestPermissionMirrored(t *testing.T) {
+	for _, tc := range []struct {
+		name, in, option, by string
+		ask                  bool
+	}{
+		{"auto", "", "allow", "auto", false},
+		{"ask-yes", "y\n", "allow", "user", true},
+		{"ask-no", "n\n", "rej", "user", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, ts := newDebug(t)
+			a := &fakeAgent{permission: true}
+			if _, _, err := run(t, a, Options{Ask: tc.ask, In: strings.NewReader("go\n" + tc.in + "/quit\n"), Server: ts.URL + "/acp"}); err != nil {
+				t.Fatal(err)
+			}
+			evs := entireEvents(t, ts, "s1", "permission")
+			if len(evs) != 2 {
+				t.Fatalf("permission events = %v", evs)
+			}
+			req, res := evs[0], evs[1]
+			if req["state"] != "pending" || field(req, "toolCall", "title") != "Run A" || field(req, "toolCall", "toolCallId") != "t2" {
+				t.Errorf("request event = %v", req)
+			}
+			if opts, _ := req["options"].([]any); len(opts) != 3 {
+				t.Errorf("request options = %v", req["options"])
+			}
+			if res["state"] != "selected" || res["optionId"] != tc.option || res["by"] != tc.by || res["toolCallId"] != "t2" {
+				t.Errorf("decision event = %v, want option %s by %s", res, tc.option, tc.by)
+			}
+		})
+	}
+}
+
+func TestCancelMirrorsPermissionAndCancelEvents(t *testing.T) {
+	_, ts := newDebug(t)
+	a := &fakeAgent{permission: true}
+	a.t = t
+	out := &safeBuf{}
+	inR, inW := io.Pipe()
+	chat := New(Options{In: inR, Out: out, Handle: "tester", Ask: true, Server: ts.URL + "/acp"})
+	conn := startAgent(t, a, chat)
+	ctx, cancel := context.WithTimeout(context.Background(), waitLimit)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- chat.Run(ctx, conn) }()
+	if _, err := io.WriteString(inW, "go\n"); err != nil {
+		t.Fatal(err)
+	}
+	waitCh(t, out.waitFor("allow? [y/n]"))
+	chat.Cancel()
+	waitCh(t, out.waitFor("◆ cancelled"))
+	inW.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if evs := entireEvents(t, ts, "s1", "cancel"); len(evs) != 1 {
+		t.Errorf("cancel events = %v", evs)
+	}
+	evs := entireEvents(t, ts, "s1", "permission")
+	if len(evs) != 2 || evs[1]["state"] != "cancelled" || evs[1]["by"] != "cancel" {
+		t.Errorf("permission events = %v", evs)
 	}
 }

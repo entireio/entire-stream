@@ -41,18 +41,22 @@ var knownUpdates = map[string]bool{
 
 // update is the union of the session/update fields the summaries use.
 type update struct {
-	Kind              string            `json:"sessionUpdate"`
-	Content           json.RawMessage   `json:"content"`
-	ToolCallID        string            `json:"toolCallId"`
-	Name              string            `json:"name"`
-	Title             string            `json:"title"`
-	ToolKind          string            `json:"kind"`
-	Status            string            `json:"status"`
-	State             string            `json:"state"`
-	StopReason        string            `json:"stopReason"`
-	Entries           []json.RawMessage `json:"entries"`
-	Used              *int64            `json:"used"`
-	Size              *int64            `json:"size"`
+	Kind       string            `json:"sessionUpdate"`
+	Content    json.RawMessage   `json:"content"`
+	ToolCallID string            `json:"toolCallId"`
+	Name       string            `json:"name"`
+	Title      string            `json:"title"`
+	ToolKind   string            `json:"kind"`
+	Status     string            `json:"status"`
+	State      string            `json:"state"`
+	StopReason string            `json:"stopReason"`
+	Entries    []json.RawMessage `json:"entries"`
+	Used       *int64            `json:"used"`
+	Size       *int64            `json:"size"`
+	Cost       *struct {
+		Amount   float64 `json:"amount"`
+		Currency string  `json:"currency"`
+	} `json:"cost"`
 	Locations         []json.RawMessage `json:"locations"`
 	RawInput          json.RawMessage   `json:"rawInput"`
 	RawOutput         json.RawMessage   `json:"rawOutput"`
@@ -185,7 +189,11 @@ func describeUpdate(u update) string {
 		return fmt.Sprintf("plan: %d entries", len(u.Entries))
 	case "usage_update":
 		if u.Used != nil && u.Size != nil {
-			return fmt.Sprintf("usage_update: %d/%d", *u.Used, *u.Size)
+			s := fmt.Sprintf("usage_update: %d/%d", *u.Used, *u.Size)
+			if u.Cost != nil {
+				s += fmt.Sprintf(" cost %.4f %s", u.Cost.Amount, preview(u.Cost.Currency))
+			}
+			return s
 		}
 	case "state_update":
 		if u.StopReason != "" {
@@ -206,8 +214,13 @@ func describeUpdate(u update) string {
 			return "current_mode_update: " + u.CurrentModeID
 		}
 	case "session_info_update":
+		var parts []string
 		if u.Title != "" {
-			return fmt.Sprintf("session_info_update: title %q", preview(u.Title))
+			parts = append(parts, fmt.Sprintf("title %q", preview(u.Title)))
+		}
+		parts = append(parts, describeEntire(u.Meta["entire"])...)
+		if len(parts) > 0 {
+			return "session_info_update: " + strings.Join(parts, "; ")
 		}
 	case "subagent_spawned":
 		return fmt.Sprintf("subagent_spawned: %s %q task=%q", u.SubagentSessionID, u.Name, preview(u.Task))
@@ -227,6 +240,86 @@ func describeUpdate(u update) string {
 		return fmt.Sprintf("notice [%s]: %s", firstNonEmpty(u.Severity, "info"), preview(firstNonEmpty(u.Title, u.Description)))
 	}
 	return preview(u.Kind)
+}
+
+// describeEntire summarizes the _meta.entire events a mirroring client adds
+// to session_info_update: the agent's own info, permission requests and
+// decisions, cancel requests and turn ends.
+func describeEntire(raw json.RawMessage) []string {
+	var e struct {
+		Agent *struct {
+			Initialize struct {
+				AgentInfo struct {
+					Name    string `json:"name"`
+					Version string `json:"version"`
+				} `json:"agentInfo"`
+			} `json:"initialize"`
+			Session struct {
+				Modes struct {
+					CurrentModeID string `json:"currentModeId"`
+				} `json:"modes"`
+				Models struct {
+					CurrentModelID string `json:"currentModelId"`
+				} `json:"models"`
+			} `json:"session"`
+		} `json:"agent"`
+		Permission *struct {
+			State      string `json:"state"`
+			ToolCallID string `json:"toolCallId"`
+			ToolCall   struct {
+				ToolCallID string `json:"toolCallId"`
+				Title      string `json:"title"`
+			} `json:"toolCall"`
+			Options []json.RawMessage `json:"options"`
+			Name    string            `json:"name"`
+			Kind    string            `json:"kind"`
+			By      string            `json:"by"`
+		} `json:"permission"`
+		Cancel *struct {
+			By string `json:"by"`
+		} `json:"cancel"`
+		TurnEnd *struct {
+			StopReason string          `json:"stopReason"`
+			Error      json.RawMessage `json:"error"`
+		} `json:"turnEnd"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &e) != nil {
+		return nil
+	}
+	var out []string
+	if a := e.Agent; a != nil {
+		s := strings.TrimSpace("agent " + preview(a.Initialize.AgentInfo.Name) + " " + preview(a.Initialize.AgentInfo.Version))
+		if m := a.Session.Modes.CurrentModeID; m != "" {
+			s += " mode=" + preview(m)
+		}
+		if m := a.Session.Models.CurrentModelID; m != "" {
+			s += " model=" + preview(m)
+		}
+		out = append(out, s)
+	}
+	if p := e.Permission; p != nil {
+		switch p.State {
+		case "pending":
+			out = append(out, fmt.Sprintf("permission requested: %s %q (%d options)", preview(p.ToolCall.ToolCallID), preview(p.ToolCall.Title), len(p.Options)))
+		case "selected":
+			out = append(out, fmt.Sprintf("permission %s → %q (%s) by %s", preview(p.ToolCallID), preview(p.Name), preview(p.Kind), preview(p.By)))
+		default:
+			out = append(out, fmt.Sprintf("permission %s → %s by %s", preview(p.ToolCallID), preview(p.State), preview(p.By)))
+		}
+	}
+	if c := e.Cancel; c != nil {
+		out = append(out, "cancel requested by "+preview(c.By))
+	}
+	if t := e.TurnEnd; t != nil {
+		if len(t.Error) > 0 {
+			out = append(out, fmt.Sprintf("turn end (%s: %s)", preview(t.StopReason), errorText(t.Error)))
+		} else if t.StopReason != "" {
+			out = append(out, fmt.Sprintf("turn end (%s)", preview(t.StopReason)))
+		} else {
+			out = append(out, "turn end")
+		}
+	}
+	return out
 }
 
 func describeToolCall(u update) string {
