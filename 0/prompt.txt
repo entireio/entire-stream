@@ -1,0 +1,5 @@
+wait for the reviewer then show me the spec
+
+---
+
+proceed, but we dont have to commit hte spec fyi
