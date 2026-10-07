@@ -1,0 +1,34 @@
+{
+  "cli_version": "0.11.4-nightly.202610050640.3299a0f9d",
+  "checkpoint_id": "01M4ACST96D8HWV9ZBHGPVJCV9",
+  "strategy": "manual-commit",
+  "branch": "peyton/ent-2785-local-debug-acp-server-for-testing",
+  "checkpoints_count": 2,
+  "files_touched": [
+    "cmd/acp-debug-server/main.go",
+    "internal/acpdebug/server.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 806,
+    "cache_creation_tokens": 1161119,
+    "cache_read_tokens": 151825930,
+    "output_tokens": 422002,
+    "api_call_count": 345,
+    "subagent_tokens": {
+      "input_tokens": 70,
+      "cache_creation_tokens": 187787,
+      "cache_read_tokens": 1960155,
+      "output_tokens": 1821,
+      "api_call_count": 33
+    }
+  }
+}
