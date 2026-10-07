@@ -792,7 +792,7 @@ func (t *tracker) history(sessID string) [][]byte {
 
 type sessionInfo struct {
 	SessionID string `json:"sessionId"`
-	Cwd       string `json:"cwd,omitempty"`
+	Cwd       string `json:"cwd"` // required by ACP's SessionInfo; empty when unknown
 	Title     string `json:"title,omitempty"`
 	UpdatedAt string `json:"updatedAt"`
 }

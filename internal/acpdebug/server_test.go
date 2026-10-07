@@ -1080,3 +1080,25 @@ func TestStreamEndLogUsesSessionLabel(t *testing.T) {
 	}
 	t.Fatal("no stream-end entry")
 }
+
+// ACP's SessionInfo requires cwd; the official Python SDK silently drops
+// list entries without it. A session first seen via session/update has no
+// known cwd, so the field must still be present (empty).
+func TestSessionListAlwaysIncludesCwd(t *testing.T) {
+	h := newHarness(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	agent := h.initialize()
+	h.postJSON(map[string]string{headerConnectionID: agent, headerSessionID: "s1"},
+		`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hi"}}}}`)
+	viewer := h.initialize()
+	st := h.openStream(ctx, viewer, "")
+	h.postJSON(map[string]string{headerConnectionID: viewer}, `{"jsonrpc":"2.0","id":1,"method":"session/list","params":{}}`)
+	list := next(t, st)["result"].(map[string]any)["sessions"].([]any)
+	if len(list) != 1 {
+		t.Fatalf("sessions = %v", list)
+	}
+	if cwd, ok := list[0].(map[string]any)["cwd"]; !ok || cwd != "" {
+		t.Fatalf("cwd = %v (present=%v), want present and empty", cwd, ok)
+	}
+}
