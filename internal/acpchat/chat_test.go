@@ -82,6 +82,8 @@ type fakeAgent struct {
 	promptErr  bool          // answer session/prompt with an RPC error
 	hold       chan struct{} // if set, the first prompt waits for it to close
 	fsRead     bool
+	realShapes bool             // tool calls shaped like claude-agent-acp's (content/locations arrays)
+	extra      []map[string]any // extra updates sent before the reply
 
 	nprompt atomic.Int32
 	mu      sync.Mutex
@@ -185,13 +187,26 @@ func (a *fakeAgent) prompt(id json.RawMessage) {
 		a.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": c}})
 	}
 	tool := map[string]any{"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Read file", "status": "pending"}
+	if a.realShapes {
+		tool["content"] = []any{}
+		tool["locations"] = []any{}
+		tool["rawInput"] = map[string]any{}
+		tool["kind"] = "edit"
+	}
 	if a.toolMeta {
 		tool["_meta"] = map[string]any{"claudeCode": map[string]any{"toolName": "Read"}}
 	} else {
 		tool["name"] = "read_file"
 	}
 	a.update(tool)
-	a.update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed"})
+	done := map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed"}
+	if a.realShapes {
+		done["content"] = []any{map[string]any{"type": "diff", "path": "/x", "oldText": nil, "newText": "hi"}}
+	}
+	a.update(done)
+	for _, u := range a.extra {
+		a.update(u)
+	}
 	stop := "end_turn"
 	n := int(a.nprompt.Add(1))
 	if n == 1 && a.hold != nil {
@@ -686,4 +701,27 @@ func TestContextCancelMidTurnMirrorsCancelledTurn(t *testing.T) {
 	if len(ss) != 1 || len(ss[0].Turns) != 1 || ss[0].Turns[0].StopReason != "cancelled" {
 		t.Errorf("sessions = %+v", ss)
 	}
+}
+
+// claude-agent-acp sends tool calls whose content is an array (and other
+// shapes the renderer doesn't model). They must still render, and every
+// update must reach the debug server even if the renderer can't parse it.
+func TestRealToolCallShapesRenderAndMirror(t *testing.T) {
+	_, ts := newDebug(t)
+	a := &fakeAgent{chunks: []string{"ok"}, realShapes: true,
+		extra: []map[string]any{{"sessionUpdate": "agent_message_chunk", "content": 5}}}
+	chat, out, err := run(t, a, Options{In: strings.NewReader("go\n/quit\n"), Server: ts.URL + "/acp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"⚙ Read file [pending]", "⚙ Read file completed"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("output missing %q:\n%s", want, out.String())
+		}
+	}
+	ss := sessions(t, ts)
+	if len(ss) != 1 || ss[0].Updates["tool_call"] != 1 || ss[0].Updates["tool_call_update"] != 1 || ss[0].Updates["agent_message_chunk"] != 2 {
+		t.Fatalf("mirrored updates = %+v", ss)
+	}
+	_ = chat.Close(context.Background())
 }

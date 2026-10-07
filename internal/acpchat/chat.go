@@ -200,10 +200,17 @@ func (c *Chat) Notification(method string, params json.RawMessage) {
 		SessionID string `json:"sessionId"`
 		updateParams
 	}
-	if json.Unmarshal(params, &p) != nil {
-		return
+	// Render what we understand; mirror every update regardless, since the
+	// debug server's job is to see exactly what the agent sent.
+	if json.Unmarshal(params, &p) == nil {
+		c.r.update(p.updateParams)
+	} else {
+		var sid struct {
+			SessionID string `json:"sessionId"`
+		}
+		_ = json.Unmarshal(params, &sid)
+		p.SessionID = sid.SessionID
 	}
-	c.r.update(p.updateParams)
 	c.mirror.update(p.SessionID, params)
 }
 

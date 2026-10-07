@@ -1,6 +1,7 @@
 package acpchat
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"sync"
@@ -59,10 +60,9 @@ type updateParams struct {
 		ToolCallID string `json:"toolCallId"`
 		Title      string `json:"title"`
 		Status     string `json:"status"`
-		Content    struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-		} `json:"content"`
+		// Content is an object for message chunks but an array for tool
+		// calls, so it is decoded only where it is used.
+		Content json.RawMessage `json:"content"`
 		Entries []struct {
 			Content string `json:"content"`
 			Status  string `json:"status"`
@@ -75,8 +75,12 @@ func (r *renderer) update(p updateParams) {
 	u := p.Update
 	switch u.Kind {
 	case "agent_message_chunk":
-		if u.Content.Type == "text" {
-			r.agentText(u.Content.Text)
+		var c struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(u.Content, &c) == nil && c.Type == "text" {
+			r.agentText(c.Text)
 		}
 	case "tool_call":
 		r.setTitle(u.ToolCallID, u.Title)
