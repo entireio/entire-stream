@@ -254,6 +254,7 @@ body.logtab #logview { display: flex; }
       renderList();
       renderMarker();
       renderFoot();
+      relabelOwner();
       refreshConn();
       renderComposer();
     }).catch(function () {
@@ -452,13 +453,17 @@ body.logtab #logview { display: flex; }
   function tagFor(sid) { return sid && sid !== selected ? 'subagent ' + labelFor(sid) : ''; }
 
   function chunk(kind, who, text, sid, msgId) {
-    var key = kind + '|' + (sid || '') + '|' + who;
+    // who == null: the session's owner, whose name the session list may not
+    // know yet; relabelOwner() fills it in once a poll does.
+    var byOwner = who == null;
+    var key = kind + '|' + (sid || '') + '|' + (byOwner ? '\u0000owner' : who);
     // A new messageId starts a new message even when the kind is unchanged.
     if (!st.bubble || st.bubbleKind !== key || (msgId && st.bubbleMsg && msgId !== st.bubbleMsg)) {
       var b = el('div', 'bubble' + (kind === 'user' ? ' you' : ''));
-      var w = el('span', 'who', who);
-      var t = tagFor(sid);
-      if (t) w.textContent = who + ' · ' + t;
+      var w = el('span', 'who');
+      w.dataset.tag = tagFor(sid);
+      if (byOwner) { w.dataset.owner = '1'; w.textContent = whoText(ownerLabel() || 'User', w); }
+      else w.textContent = whoText(who, w);
       b.appendChild(w);
       b.body = document.createTextNode('');
       b.appendChild(b.body);
@@ -468,6 +473,21 @@ body.logtab #logview { display: flex; }
       st.lastItem = kind === 'user' ? 'user' : 'agent';
     }
     st.bubble.body.appendData(text);
+  }
+
+  function whoText(who, w) { return who + (w.dataset.tag ? ' · ' + w.dataset.tag : ''); }
+  function ownerLabel() {
+    var s = selectedSession();
+    return (s && s.owner && s.owner.label) || '';
+  }
+  function relabelOwner() {
+    var label = ownerLabel();
+    if (!label) return;
+    var ws = convo.querySelectorAll('.who[data-owner]');
+    for (var i = 0; i < ws.length; i++) {
+      var want = whoText(label, ws[i]);
+      if (ws[i].textContent !== want) ws[i].textContent = want;
+    }
   }
 
   function diffSummary(content) {
@@ -734,8 +754,7 @@ body.logtab #logview { display: flex; }
         // Prompts relayed by the server name their sender; others come from
         // the session's own client, i.e. its owner.
         var from = u._meta && u._meta.entire && u._meta.entire.from;
-        var owner = selectedSession() && selectedSession().owner;
-        chunk('user', String(from || (owner && owner.label) || 'User'), textOf(u.content), sid);
+        chunk('user', from ? String(from) : null, textOf(u.content), sid, u.messageId);
         break;
       }
       case 'agent_message_chunk': chunk('agent', 'Agent', textOf(u.content), sid, u.messageId); break;
