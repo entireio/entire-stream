@@ -39,7 +39,8 @@ const longString = 400
 
 // logger writes a human-readable log and, optionally, a JSONL record per
 // entry. Each entry is written with one Write under a mutex so concurrent
-// handlers never interleave.
+// handlers never interleave. Write errors are intentionally ignored: this is
+// a debug tool and a broken log sink must not take the server down.
 type logger struct {
 	mu      sync.Mutex
 	out     io.Writer
@@ -47,12 +48,44 @@ type logger struct {
 	compact bool
 	full    bool // never abbreviate message bodies
 
-	seq    int
-	stored map[int]json.RawMessage // last storedMessages messages, by seq
+	seq         int
+	stored      map[int]json.RawMessage // recent messages, by seq
+	order       []int                   // seqs in stored, oldest first
+	storedBytes int                     // total size of stored messages
 }
 
-// storedMessages bounds how many full messages /debug/messages can serve.
-const storedMessages = 10_000
+// Bounds on what /debug/messages can serve: at most storedMessages messages
+// and storedBytesLimit bytes in total, evicting oldest first. Variables so
+// tests can lower them.
+var (
+	storedMessages   = 10_000
+	storedBytesLimit = 256 << 20
+)
+
+// store keeps m under seq, evicting the oldest messages to stay within both
+// bounds. A single message larger than storedBytesLimit is not stored at all
+// (and evicts nothing): keeping it would flush every other message for one
+// that cannot fit anyway; the JSONL log still has it. Caller holds l.mu.
+func (l *logger) store(seq int, m json.RawMessage) {
+	if len(m) > storedBytesLimit {
+		return
+	}
+	for len(l.order) > 0 && (len(l.order) >= storedMessages || l.storedBytes+len(m) > storedBytesLimit) {
+		old := l.order[0]
+		l.order = l.order[1:]
+		l.storedBytes -= len(l.stored[old])
+		delete(l.stored, old)
+	}
+	if storedMessages <= 0 {
+		return
+	}
+	if l.stored == nil {
+		l.stored = map[int]json.RawMessage{}
+	}
+	l.stored[seq] = m
+	l.order = append(l.order, seq)
+	l.storedBytes += len(m)
+}
 
 func (l *logger) log(e entry) {
 	l.mu.Lock()
@@ -60,19 +93,34 @@ func (l *logger) log(e entry) {
 	if len(e.Msg) > 0 {
 		l.seq++
 		e.Seq = l.seq
-		if l.stored == nil {
-			l.stored = map[int]json.RawMessage{}
-		}
-		l.stored[e.Seq] = e.Msg
-		delete(l.stored, e.Seq-storedMessages)
+		l.store(e.Seq, e.Msg)
 	}
 	if l.out != nil {
 		io.WriteString(l.out, pretty(e, l.compact, l.full))
 	}
 	if l.jsonl != nil {
-		b, _ := json.Marshal(e)
-		l.jsonl.Write(append(b, '\n'))
+		l.jsonl.Write(append(marshalEntry(e), '\n'))
 	}
+}
+
+// marshalEntry encodes e as one JSON record. If that fails (an invalid Msg is
+// the only way), the message bytes move to Raw so the record is never lost.
+func marshalEntry(e entry) []byte {
+	b, err := json.Marshal(e)
+	if err == nil {
+		return b
+	}
+	e.Raw = string(e.Msg)
+	e.Msg = nil
+	if e.Note != "" {
+		e.Note += "; "
+	}
+	e.Note += "invalid JSON message moved to raw"
+	b, err = json.Marshal(e)
+	if err != nil { // unreachable: every remaining field is plain data
+		return []byte(fmt.Sprintf(`{"note":%q}`, err.Error()))
+	}
+	return b
 }
 
 // message returns a stored message by sequence number.
@@ -92,42 +140,81 @@ func (l *logger) events(conn string, ev events) {
 
 const indent = "             "
 
+// oneLine escapes characters that could break or spoof a log line: C0/C1
+// control characters, DEL and the Unicode line/paragraph separators. Printable
+// text, including quotes and non-ASCII letters, is unchanged.
+func oneLine(s string) string {
+	clean := true
+	for _, r := range s {
+		if needsEscape(r) {
+			clean = false
+			break
+		}
+	}
+	if clean {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case !needsEscape(r):
+			b.WriteRune(r)
+		case r < 0x100:
+			fmt.Fprintf(&b, `\x%02x`, r)
+		default:
+			fmt.Fprintf(&b, `\u%04x`, r)
+		}
+	}
+	return b.String()
+}
+
+func needsEscape(r rune) bool {
+	return r < 0x20 || (r >= 0x7f && r <= 0x9f) || r == 0x2028 || r == 0x2029
+}
+
 func pretty(e entry, compact, full bool) string {
 	var b strings.Builder
 	arrow := "←"
 	if e.Dir == dirOut {
 		arrow = "→"
 	}
-	fmt.Fprintf(&b, "%s %s %-4s", e.Time.Format("15:04:05.000"), arrow, e.HTTP)
+	fmt.Fprintf(&b, "%s %s %-4s", e.Time.Format("15:04:05.000"), arrow, oneLine(e.HTTP))
 	if e.Seq > 0 {
 		fmt.Fprintf(&b, " #%d", e.Seq)
 	}
 	if e.Conn != "" {
-		fmt.Fprintf(&b, " conn=%s", e.Conn)
+		fmt.Fprintf(&b, " conn=%s", oneLine(e.Conn))
 	}
 	if e.Session != "" {
-		fmt.Fprintf(&b, " sess=%s", e.Session)
+		fmt.Fprintf(&b, " sess=%s", oneLine(e.Session))
 	}
 	if e.Who != "" {
-		fmt.Fprintf(&b, " who=%s", e.Who)
+		fmt.Fprintf(&b, " who=%s", oneLine(e.Who))
 	}
 	if e.Proto != "" {
-		fmt.Fprintf(&b, " (%s)", e.Proto)
+		fmt.Fprintf(&b, " (%s)", oneLine(e.Proto))
 	}
+	header := strings.TrimRight(b.String(), " ") // HTTP is padded; drop it if nothing follows
+	b.Reset()
+	b.WriteString(header)
 	b.WriteString("\n")
 	if len(e.Msg) > 0 {
 		var m message
 		_ = json.Unmarshal(e.Msg, &m)
-		fmt.Fprintf(&b, "%s%s\n", indent, summarize(m))
+		fmt.Fprintf(&b, "%s%s\n", indent, oneLine(summarize(m)))
 	}
 	if e.Raw != "" {
-		fmt.Fprintf(&b, "%snon-JSON body: %q\n", indent, abbreviate(e.Raw))
+		raw := e.Raw
+		if !full {
+			raw = abbreviate(raw)
+		}
+		fmt.Fprintf(&b, "%snon-JSON body: %q\n", indent, raw)
 	}
 	if e.Note != "" {
-		fmt.Fprintf(&b, "%s%s\n", indent, e.Note)
+		fmt.Fprintf(&b, "%s%s\n", indent, oneLine(e.Note))
 	}
 	for _, ev := range e.Events {
-		fmt.Fprintf(&b, "%s%s\n", indent, ev)
+		fmt.Fprintf(&b, "%s%s\n", indent, oneLine(ev))
 	}
 	if len(e.Msg) > 0 && !compact {
 		body, cut := e.Msg, 0
@@ -137,6 +224,12 @@ func pretty(e entry, compact, full bool) string {
 		var buf bytes.Buffer
 		if json.Indent(&buf, body, indent, "  ") == nil {
 			fmt.Fprintf(&b, "%s%s\n", indent, buf.String())
+		} else { // not valid JSON: show what we have rather than nothing
+			raw := string(e.Msg)
+			if !full {
+				raw = abbreviate(raw)
+			}
+			fmt.Fprintf(&b, "%sinvalid JSON body: %q\n", indent, raw)
 		}
 		if cut > 0 {
 			fmt.Fprintf(&b, "%s(%d long string(s) abbreviated; full message: GET /debug/messages/%d, or run with --full)\n", indent, cut, e.Seq)
@@ -162,13 +255,14 @@ func abbreviateJSON(raw json.RawMessage) (json.RawMessage, int) {
 		out   bytes.Buffer
 		stack []frame
 		cut   int
+		done  bool // the first top-level value has closed
 	)
 	for {
 		tok, err := dec.Token()
 		if err == io.EOF {
 			break
 		}
-		if err != nil {
+		if err != nil || done { // malformed, or more than one top-level value
 			return raw, 0
 		}
 		if d, ok := tok.(json.Delim); ok && (d == '}' || d == ']') {
@@ -176,6 +270,8 @@ func abbreviateJSON(raw json.RawMessage) (json.RawMessage, int) {
 			stack = stack[:len(stack)-1]
 			if len(stack) > 0 {
 				stack[len(stack)-1].n++
+			} else {
+				done = true
 			}
 			continue
 		}
@@ -210,6 +306,8 @@ func abbreviateJSON(raw json.RawMessage) (json.RawMessage, int) {
 		}
 		if len(stack) > 0 {
 			stack[len(stack)-1].n++
+		} else {
+			done = true
 		}
 	}
 	if cut == 0 {
