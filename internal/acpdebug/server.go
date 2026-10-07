@@ -1,0 +1,454 @@
+// Package acpdebug implements a local debug server for the ACP Streamable
+// HTTP transport (https://agentclientprotocol.com/rfds/streamable-http-websocket-transport).
+//
+// It logs every message it receives, tracks each session's lifecycle (turns,
+// tool calls, subagents, resumes, who made each call) and replies just enough
+// for a spec-following client to run initialize → session/new →
+// session/prompt, and to load, resume, list and close sessions. It never
+// rejects a request: spec violations are logged as notes instead, since the
+// point is to see what a client actually sends.
+package acpdebug
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	headerConnectionID = "Acp-Connection-Id"
+	headerSessionID    = "Acp-Session-Id"
+	maxBodyBytes       = 16 << 20
+	// protocolVersion is the ACP version the stub agent claims. Per the spec
+	// the agent answers with its latest version when it doesn't support the
+	// client's, so always answering 1 is correct.
+	protocolVersion = 1
+	// keepaliveInterval paces SSE comment lines so a vanished client surfaces
+	// as a write error instead of a stream held open forever.
+	keepaliveInterval = 15 * time.Second
+	// disconnectGrace is how long after a connection stream closes we wait
+	// for a DELETE or reconnect before calling the client disconnected.
+	disconnectGrace = 2 * time.Second
+)
+
+// Options configures a Server.
+type Options struct {
+	// Out receives the human-readable log. Nil disables it.
+	Out io.Writer
+	// JSONL, if set, receives one JSON record per logged event.
+	JSONL io.Writer
+	// Compact omits message bodies from the human-readable log.
+	Compact bool
+	// Full prints message bodies unabbreviated (by default long strings are
+	// shortened; the full message stays available at /debug/messages/{seq}).
+	Full bool
+}
+
+// Server is an http.Handler for the ACP endpoint. Mount it at the endpoint
+// path (conventionally /acp), and DebugHandler at /debug/sessions.
+type Server struct {
+	reg   *registry
+	log   *logger
+	trk   *tracker
+	grace time.Duration
+}
+
+// New returns a Server.
+func New(opts Options) *Server {
+	return &Server{
+		reg:   newRegistry(),
+		log:   &logger{out: opts.Out, jsonl: opts.JSONL, compact: opts.Compact, full: opts.Full},
+		trk:   newTracker(time.Now),
+		grace: disconnectGrace,
+	}
+}
+
+// Close prints a summary of every session still live, then ends all open
+// SSE streams so their handlers return. Call it before
+// http.Server.Shutdown, which otherwise waits for streams to end on their own.
+func (s *Server) Close() {
+	s.log.events("", s.trk.finalSummaries())
+	s.reg.closeAll()
+}
+
+// DebugHandler serves GET /debug/sessions (tracked session state) and
+// GET /debug/messages/{seq} (a logged message in full, by its #seq).
+func (s *Server) DebugHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /debug/sessions", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write(s.trk.snapshot())
+	})
+	mux.HandleFunc("GET /debug/messages/{seq}", func(w http.ResponseWriter, r *http.Request) {
+		seq, err := strconv.Atoi(r.PathValue("seq"))
+		msg, ok := s.log.message(seq)
+		if err != nil || !ok {
+			http.Error(w, "no stored message with that #seq", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write(msg)
+	})
+	return mux
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodPost:
+		s.handlePost(w, r)
+	case http.MethodGet:
+		s.handleGet(w, r)
+	case http.MethodDelete:
+		s.handleDelete(w, r)
+	default:
+		s.log.log(s.inbound(r, nil, "", "unsupported method "+r.Method))
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
+func (s *Server) callOf(r *http.Request) call {
+	return call{Conn: r.Header.Get(headerConnectionID), Who: identify(r, time.Now()), Proto: r.Proto}
+}
+
+// inbound builds the log entry for a request.
+func (s *Server) inbound(r *http.Request, msg json.RawMessage, raw, note string) entry {
+	return entry{
+		Time:    time.Now(),
+		Dir:     dirIn,
+		HTTP:    r.Method,
+		Proto:   r.Proto,
+		Conn:    r.Header.Get(headerConnectionID),
+		Session: r.Header.Get(headerSessionID),
+		Who:     identify(r, time.Now()).Label,
+		Msg:     msg,
+		Raw:     raw,
+		Note:    note,
+	}
+}
+
+func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes+1))
+	if err != nil {
+		s.log.log(s.inbound(r, nil, "", "reading body: "+err.Error()))
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	var notes []string
+	if len(body) > maxBodyBytes {
+		body = body[:maxBodyBytes]
+		notes = append(notes, "body truncated at 16 MiB")
+	}
+	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		notes = append(notes, fmt.Sprintf("spec: Content-Type should be application/json, got %q", ct))
+	}
+	if !json.Valid(body) {
+		s.log.log(s.inbound(r, nil, string(body), strings.Join(notes, "; ")))
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+
+	var batch []json.RawMessage
+	if strings.HasPrefix(strings.TrimSpace(string(body)), "[") {
+		_ = json.Unmarshal(body, &batch)
+		notes = append(notes, fmt.Sprintf("spec: batch of %d (RFD says 501); handling each", len(batch)))
+	} else {
+		batch = []json.RawMessage{body}
+	}
+
+	c := s.callOf(r)
+	if len(batch) == 1 {
+		var m message
+		_ = json.Unmarshal(batch[0], &m)
+		if m.Method == "initialize" {
+			s.log.log(s.inbound(r, batch[0], "", strings.Join(notes, "; ")))
+			s.initialize(w, c, m)
+			return
+		}
+	}
+
+	if c.Conn == "" {
+		notes = append(notes, "spec: missing "+headerConnectionID)
+	} else if _, known := s.reg.get(c.Conn); !known {
+		notes = append(notes, "spec: unknown "+headerConnectionID+" (RFD says 404); accepting")
+	}
+	if len(batch) > 1 {
+		s.log.log(s.inbound(r, nil, "", strings.Join(notes, "; ")))
+		notes = nil
+	}
+	w.WriteHeader(http.StatusAccepted)
+
+	for _, raw := range batch {
+		var m message
+		_ = json.Unmarshal(raw, &m)
+		sessID, mismatch := sessionOf(r, m)
+		e := s.inbound(r, raw, "", strings.Join(notes, "; "))
+		// A subagent's updates may travel on its parent's session stream.
+		if mismatch != "" && !s.trk.isChildOf(sessID, r.Header.Get(headerSessionID)) {
+			e.Events = append(e.Events, markWarn+" "+mismatch)
+		}
+		ev, targets := s.trk.observeForward(c, m, raw, sessID)
+		e.Events = append(e.Events, ev...)
+		if sessID != "" {
+			e.Session = s.trk.label(sessID)
+		}
+		if n := s.forward(targets, raw); n > 0 {
+			e.Events = append(e.Events, fmt.Sprintf("%s forwarded live to %d participant(s)", markResume, n))
+		}
+		if m.Method == "session/prompt" {
+			raws, targets, pev := s.trk.promptUpdates(sessID, c, m.Params)
+			e.Events = append(e.Events, pev...)
+			n := 0
+			for _, r := range raws {
+				n = max(n, s.forward(targets, r))
+			}
+			if len(raws) > 0 {
+				e.Events = append(e.Events, fmt.Sprintf("%s prompt from %s recorded and relayed to %d participant(s) as user_message_chunk", markResume, c.Who.Label, n))
+			}
+		}
+		s.log.log(e)
+		if m.isRequest() && c.Conn != "" {
+			s.reply(c, sessID, m)
+		}
+	}
+}
+
+// sessionOf returns the session a message addresses: params.sessionId, else
+// the Acp-Session-Id header. It reports a mismatch between the two.
+func sessionOf(r *http.Request, m message) (id, mismatch string) {
+	header := r.Header.Get(headerSessionID)
+	var p struct {
+		SessionID string `json:"sessionId"`
+	}
+	_ = json.Unmarshal(m.Params, &p)
+	switch {
+	case p.SessionID == "":
+		return header, ""
+	case header != "" && header != p.SessionID:
+		return p.SessionID, fmt.Sprintf("%s header %q disagrees with params.sessionId %q", headerSessionID, header, p.SessionID)
+	}
+	return p.SessionID, ""
+}
+
+func (s *Server) initialize(w http.ResponseWriter, c call, m message) {
+	conn := s.reg.create()
+	c.Conn = conn.id
+	var p struct {
+		ClientInfo struct {
+			Name    string `json:"name"`
+			Version string `json:"version"`
+		} `json:"clientInfo"`
+	}
+	_ = json.Unmarshal(m.Params, &p)
+
+	resp := response(m.ID, map[string]any{
+		"protocolVersion": protocolVersion,
+		"agentCapabilities": map[string]any{
+			"loadSession": true,
+			"sessionCapabilities": map[string]any{
+				"resume": map[string]any{}, "close": map[string]any{}, "list": map[string]any{},
+			},
+		},
+		"agentInfo":    map[string]any{"name": "acp-debug-server", "version": "0.1.0"},
+		"authMethods":  []any{},
+		"connectionId": conn.id,
+	})
+	w.Header().Set(headerConnectionID, conn.id)
+	w.Header().Set("Content-Type", "application/json")
+	w.Write(resp)
+
+	client := strings.TrimSpace(p.ClientInfo.Name + " " + p.ClientInfo.Version)
+	ev := events{markInfo + fmt.Sprintf(" connection %s opened by %s (client: %s)", conn.id, c.Who.Label, firstNonEmpty(client, "no clientInfo"))}
+	if c.Who.Expired {
+		ev.add(markWarn, "credential for %s is expired", c.Who.Label)
+	}
+	s.log.log(entry{Time: time.Now(), Dir: dirOut, HTTP: "200", Conn: conn.id, Who: c.Who.Label, Events: ev, Msg: resp})
+}
+
+// reply sends a stub response for a request. Responses to session/new,
+// session/load, session/resume and session/list go on the connection stream
+// (the client may not have a session stream yet); everything else goes on
+// the session stream when there is a session.
+func (s *Server) reply(c call, sessID string, m message) {
+	conn, _ := s.reg.get(c.Conn)
+	var result any = map[string]any{}
+	var ev events
+	key := sessID
+	switch m.Method {
+	case "session/new":
+		var p struct {
+			Cwd string `json:"cwd"`
+		}
+		_ = json.Unmarshal(m.Params, &p)
+		sessID = newID("sess")
+		result = map[string]any{"sessionId": sessID}
+		key = connectionStream
+		ev = s.trk.created(sessID, p.Cwd, c)
+	case "session/load":
+		key = connectionStream
+		history, attached := s.trk.attachViewer(sessID, c, true)
+		for _, h := range history {
+			s.push(conn, key, nil, h, nil)
+		}
+		ev = append(attached, fmt.Sprintf("%s replayed %d session/update messages for %s", markResume, len(history), sessID))
+	case "session/resume":
+		key = connectionStream
+		_, ev = s.trk.attachViewer(sessID, c, false)
+	case "session/list":
+		key = connectionStream
+		var p struct {
+			Cwd string `json:"cwd"`
+		}
+		_ = json.Unmarshal(m.Params, &p)
+		result = map[string]any{"sessions": s.trk.list(p.Cwd)}
+	case "session/prompt":
+		result = map[string]any{"stopReason": "end_turn"}
+		ev = s.trk.turnEnded(sessID, "end_turn", c)
+	}
+	s.push(conn, key, m.ID, response(m.ID, result), ev)
+}
+
+// forward pushes a session/update to each participant's session stream and
+// returns how many it reached. Writers that never opened that stream (e.g.
+// an agent-side client that only POSTs) are skipped.
+func (s *Server) forward(targets []target, raw []byte) int {
+	n := 0
+	for _, t := range targets {
+		conn, ok := s.reg.lookup(t.Conn)
+		if !ok || (!t.Always && !s.reg.opened(conn, t.Key)) {
+			continue
+		}
+		if s.reg.push(conn, t.Key, raw) {
+			n++
+		} else {
+			s.log.events(t.Conn, events{fmt.Sprintf("%s dropped live update for viewer %s: stream %q buffer full", markWarn, t.Conn, t.Key)})
+		}
+	}
+	return n
+}
+
+// push queues msg on a stream and logs it (replayed history is not logged
+// again, only counted).
+func (s *Server) push(conn *connection, key string, id json.RawMessage, msg []byte, ev events) {
+	if !s.reg.push(conn, key, msg) {
+		s.log.events(conn.id, events{fmt.Sprintf("%s dropped outbound message for stream %q: buffer full (client never opened it?)", markWarn, key)})
+		return
+	}
+	if id == nil && ev == nil {
+		return
+	}
+	e := entry{Time: time.Now(), Dir: dirOut, HTTP: "SSE", Conn: conn.id, Events: ev, Msg: msg}
+	if key != connectionStream {
+		e.Session = s.trk.label(key)
+	}
+	s.log.log(e)
+}
+
+func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
+	connID := r.Header.Get(headerConnectionID)
+	sessID := r.Header.Get(headerSessionID)
+	var notes []string
+	if !strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
+		notes = append(notes, "spec: Accept should include text/event-stream")
+	}
+	if connID == "" {
+		notes = append(notes, "spec: missing "+headerConnectionID+"; cannot route a stream")
+		s.log.log(s.inbound(r, nil, "", strings.Join(notes, "; ")))
+		http.Error(w, "missing "+headerConnectionID, http.StatusBadRequest)
+		return
+	}
+	c, known := s.reg.get(connID)
+	if !known {
+		notes = append(notes, "spec: unknown "+headerConnectionID+" (RFD says 404); accepting")
+	}
+	st := s.reg.stream(c, sessID)
+	kicked, replaced := st.attach()
+	defer st.release(kicked)
+	if replaced {
+		notes = append(notes, "replaced an existing reader for this stream")
+	}
+	scope := "connection"
+	if sessID != "" {
+		scope = "session"
+	}
+	e := s.inbound(r, nil, "", strings.Join(append([]string{"open " + scope + " stream"}, notes...), "; "))
+	if sessID != "" {
+		e.Session = s.trk.label(sessID)
+	}
+	s.log.log(e)
+
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	flusher.Flush()
+
+	end := func(why string) {
+		s.log.log(entry{Time: time.Now(), Dir: dirIn, HTTP: "GET", Conn: connID, Session: sessID, Note: scope + " stream ended: " + why})
+	}
+	ping := time.NewTicker(keepaliveInterval)
+	defer ping.Stop()
+	for {
+		select {
+		case <-ping.C:
+			if _, err := io.WriteString(w, ": ping\n\n"); err != nil {
+				end("write failed: " + err.Error())
+				return
+			}
+			flusher.Flush()
+		case msg := <-st.queue:
+			if _, err := fmt.Fprintf(w, "data: %s\n\n", msg); err != nil {
+				end("write failed: " + err.Error())
+				return
+			}
+			flusher.Flush()
+		case <-kicked:
+			end("replaced by a newer reader")
+			return
+		case <-c.closed:
+			end("connection closed")
+			return
+		case <-r.Context().Done():
+			end("client went away")
+			if sessID == "" {
+				s.watchDisconnect(c, st)
+			}
+			return
+		}
+	}
+}
+
+// watchDisconnect checks, after a grace period, whether a client whose
+// connection stream dropped ever came back or sent DELETE.
+func (s *Server) watchDisconnect(c *connection, st *stream) {
+	time.AfterFunc(s.grace, func() {
+		st.mu.Lock()
+		reconnected := st.attached
+		st.mu.Unlock()
+		s.log.events(c.id, s.trk.connStreamGone(c.id, reconnected))
+	})
+}
+
+func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
+	connID := r.Header.Get(headerConnectionID)
+	note := "terminate connection"
+	if !s.reg.remove(connID) {
+		note += " (unknown; RFD says 404)"
+	}
+	e := s.inbound(r, nil, "", note)
+	e.Events = s.trk.connDeleted(connID)
+	s.log.log(e)
+	w.WriteHeader(http.StatusAccepted)
+}
+
+func response(id json.RawMessage, result any) []byte {
+	b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
+	return b
+}
