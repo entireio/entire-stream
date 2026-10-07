@@ -246,7 +246,7 @@ func (c *Chat) nextLine(ctx context.Context, conn *acpclient.Conn) (line string,
 			}
 			return l.text, true, nil
 		case rp := <-c.remote:
-			if err := c.remoteTurn(ctx, conn, c.currentSession(), rp); err != nil {
+			if err := c.remoteTurn(ctx, conn, rp); err != nil {
 				return "", false, err
 			}
 		case <-ctx.Done():
@@ -259,11 +259,13 @@ func (c *Chat) nextLine(ctx context.Context, conn *acpclient.Conn) (line string,
 
 // remoteTurn runs a prompt another participant sent (relayed by the debug
 // server) and answers it under the relay id. The server already recorded
-// the prompt, so it is not mirrored again.
-func (c *Chat) remoteTurn(ctx context.Context, conn *acpclient.Conn, sid string, rp remotePrompt) error {
+// the prompt, so it is not mirrored again. A prompt for a session the chat
+// has since switched away from is refused, not run on the current one.
+func (c *Chat) remoteTurn(ctx context.Context, conn *acpclient.Conn, rp remotePrompt) error {
 	var p struct {
-		Prompt []json.RawMessage `json:"prompt"`
-		Meta   struct {
+		SessionID string            `json:"sessionId"`
+		Prompt    []json.RawMessage `json:"prompt"`
+		Meta      struct {
 			Entire struct {
 				From string `json:"from"`
 			} `json:"entire"`
@@ -287,6 +289,15 @@ func (c *Chat) remoteTurn(ctx context.Context, conn *acpclient.Conn, sid string,
 		from = "another participant"
 	}
 	c.r.breakPrompt()
+	sid := c.currentSession()
+	if target := rp.SessionID; target != sid || (p.SessionID != "" && p.SessionID != sid) {
+		if target == "" {
+			target = p.SessionID
+		}
+		c.mirror.refusePrompt(target, rp.ID, -32002, "acp-chat switched to another session")
+		c.r.line(fmt.Sprintf("  ! prompt from %s for session %s not run: this chat is on session %s now", from, target, sid))
+		return nil
+	}
 	c.r.line(fmt.Sprintf("%s: %s", from, strings.Join(texts, " ")))
 	return c.turn(ctx, conn, sid, p.Prompt, rp.ID)
 }

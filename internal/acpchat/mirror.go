@@ -48,8 +48,9 @@ type mirror struct {
 // remotePrompt is a session/prompt the debug server relayed from another
 // participant (e.g. the browser view) for this chat to run on the agent.
 type remotePrompt struct {
-	ID     json.RawMessage
-	Params json.RawMessage
+	ID        json.RawMessage
+	Params    json.RawMessage
+	SessionID string // the session whose stream relayed it
 }
 
 func newMirror(url, handle string, warn func(string)) *mirror {
@@ -235,6 +236,12 @@ func (m *mirror) turnEnd(sessionID string, replyID json.RawMessage, end map[stri
 	m.event(sessionID, "turnEnd", end)
 }
 
+// refusePrompt answers a relayed prompt with a JSON-RPC error, in the
+// session it was relayed for.
+func (m *mirror) refusePrompt(sessionID string, id json.RawMessage, code int, msg string) {
+	m.post(sessionID, map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": code, "message": msg}})
+}
+
 // offerPermission sends the agent's permission request to the debug server,
 // which offers it to the session's other participants. The first answer
 // (the whole JSON-RPC response) arrives on the returned channel; call done
@@ -349,7 +356,7 @@ func (m *mirror) listen(sessionID string, out chan<- remotePrompt) {
 				continue
 			}
 			select {
-			case out <- remotePrompt{ID: msg.ID, Params: msg.Params}:
+			case out <- remotePrompt{ID: msg.ID, Params: msg.Params, SessionID: sessionID}:
 			case <-ctx.Done():
 				return
 			}
