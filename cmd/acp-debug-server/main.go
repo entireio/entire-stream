@@ -1,0 +1,68 @@
+// Command acp-debug-server is a local ACP Streamable HTTP endpoint that logs
+// everything it receives. Point an ACP client (e.g. entire stream) at
+// http://<addr>/acp.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/entireio/entire-stream/internal/acpdebug"
+)
+
+func main() {
+	addr := flag.String("addr", "127.0.0.1:8787", "listen address (use :0 for a random port)")
+	jsonlPath := flag.String("jsonl", "", "also write one JSON record per message to this file")
+	compact := flag.Bool("compact", false, "omit message bodies from the log (summaries and events only)")
+	full := flag.Bool("full", false, "print message bodies unabbreviated")
+	flag.Parse()
+
+	opts := acpdebug.Options{Out: os.Stdout, Compact: *compact, Full: *full}
+	if *jsonlPath != "" {
+		f, err := os.Create(*jsonlPath)
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer f.Close()
+		opts.JSONL = f
+	}
+
+	srv := acpdebug.New(opts)
+	mux := http.NewServeMux()
+	mux.Handle("/acp", srv)
+	mux.Handle("/debug/", srv.DebugHandler())
+
+	var protocols http.Protocols
+	protocols.SetHTTP1(true)
+	protocols.SetUnencryptedHTTP2(true) // the RFD requires HTTP/2; h2c locally
+	hs := &http.Server{Handler: mux, Protocols: &protocols, ReadHeaderTimeout: 10 * time.Second}
+
+	ln, err := net.Listen("tcp", *addr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("acp-debug-server listening on http://%s/acp (HTTP/1.1 + h2c); debug: http://%s/debug/sessions, /debug/messages/{#}\n", ln.Addr(), ln.Addr())
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		srv.Close()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = hs.Shutdown(shutdownCtx)
+	}()
+
+	if err := hs.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Fatal(err)
+	}
+}
