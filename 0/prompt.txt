@@ -3370,3 +3370,7 @@ there are findings on the trail
 <summary>Monitor event: "real-agent test progress (driver steps, errors)"</summary>
 <event>[Monitor expired after 15m with 6 events delivered. Re-arm it if you still need the watch.]</event>
 </task-notification>
+
+---
+
+another finding - you should just check this for fresh findings, it should be in your claude.md file
