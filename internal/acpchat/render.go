@@ -33,7 +33,7 @@ func (r *renderer) line(s string) {
 		fmt.Fprintln(r.out)
 		r.agentOpen = false
 	}
-	fmt.Fprintln(r.out, s)
+	fmt.Fprintln(r.out, termText(s))
 }
 
 // agentText streams a chunk of the agent's reply.
@@ -44,7 +44,7 @@ func (r *renderer) agentText(s string) {
 		fmt.Fprint(r.out, "agent: ")
 		r.agentOpen = true
 	}
-	fmt.Fprint(r.out, s)
+	fmt.Fprint(r.out, termText(s))
 }
 
 // prompt prints the input prompt without a trailing newline.
@@ -55,7 +55,7 @@ func (r *renderer) prompt(s string) {
 		fmt.Fprintln(r.out)
 		r.agentOpen = false
 	}
-	fmt.Fprint(r.out, s)
+	fmt.Fprint(r.out, termText(s))
 	r.promptOpen = true
 }
 
@@ -76,6 +76,34 @@ func (r *renderer) breakPrompt() {
 		fmt.Fprintln(r.out)
 		r.promptOpen = false
 	}
+}
+
+// termText is termSafe for multi-line text: newlines and tabs stay, every
+// other control character is shown escaped. Everything the renderer prints
+// goes through it, so no agent reply, tool title, plan entry or name can
+// drive the terminal.
+func termText(s string) string {
+	if !strings.ContainsFunc(s, needsTermEscape) {
+		return s
+	}
+	var b strings.Builder
+	for len(s) > 0 {
+		i := strings.IndexAny(s, "\n\t")
+		if i < 0 {
+			b.WriteString(termSafe(s))
+			break
+		}
+		b.WriteString(termSafe(s[:i]))
+		b.WriteByte(s[i])
+		s = s[i+1:]
+	}
+	return b.String()
+}
+
+// needsTermEscape reports whether r is a control character termText escapes
+// (or one of the newlines and tabs it keeps, which termSafe would change).
+func needsTermEscape(r rune) bool {
+	return r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) || r == utf8.RuneError
 }
 
 // termSafe makes text from elsewhere (other participants, the agent's

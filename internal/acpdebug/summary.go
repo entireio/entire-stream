@@ -385,7 +385,7 @@ func describeEntire(raw json.RawMessage) []string {
 		s := "client request " + preview(r.Method)
 		switch {
 		case r.Params.ConfigID != "":
-			s += fmt.Sprintf(" %s=%v", preview(r.Params.ConfigID), r.Params.Value)
+			s += fmt.Sprintf(" %s=%s", preview(r.Params.ConfigID), preview(fmt.Sprint(r.Params.Value)))
 		case r.Params.ModeID != "":
 			s += " mode=" + preview(r.Params.ModeID)
 		}

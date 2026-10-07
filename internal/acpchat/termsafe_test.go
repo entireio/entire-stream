@@ -62,3 +62,23 @@ func TestRemoteTextIsTerminalSafe(t *testing.T) {
 		}
 	}
 }
+
+// Everything the renderer prints is safe for the terminal, the agent's own
+// replies, tool titles and names included, while multi-line replies keep
+// their newlines.
+func TestRendererNeutralizesAgentControlSequences(t *testing.T) {
+	var out strings.Builder
+	r := newRenderer(&out)
+	r.agentText("line one\n\tline two \x1b[2J\x1b]0;pwned\x07")
+	r.line("  ⚙ tool \x1b[31mred\x1b[0m [pending]")
+	r.prompt("you\x9b: ")
+	got := out.String()
+	if strings.ContainsAny(got, "\x1b\x07\x9b") {
+		t.Fatalf("raw control characters reached the terminal: %q", got)
+	}
+	for _, want := range []string{"line one\n\tline two", `\x1b[2J`, `\x1b]0;pwned\x07`, `\x1b[31mred`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("output %q missing %q", got, want)
+		}
+	}
+}

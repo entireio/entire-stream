@@ -46,14 +46,7 @@ func main() {
 	mux.Handle("/acp", srv)
 	mux.Handle("/debug/", srv.DebugHandler())
 
-	var protocols http.Protocols
-	protocols.SetHTTP1(true)
-	protocols.SetUnencryptedHTTP2(true) // the RFD requires HTTP/2; h2c locally
-	// No ReadHeaderTimeout: on an h2c (prior-knowledge HTTP/2) connection Go
-	// keeps it as a deadline for the whole connection, so every SSE stream
-	// on it dies that long after the connection opened. The server is local
-	// (loopback by default), where slow-header clients are no concern.
-	hs := &http.Server{Handler: mux, Protocols: &protocols}
+	hs := newHTTPServer(mux, headerTimeout)
 
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
@@ -86,4 +79,29 @@ func main() {
 		log.Fatal(err)
 	}
 	<-shutdownDone // let Shutdown finish draining before the deferred JSONL close
+}
+
+// headerTimeout bounds how long a client may take to send request headers.
+const headerTimeout = 10 * time.Second
+
+// newHTTPServer serves h over HTTP/1.1 and unencrypted HTTP/2 (h2c), which
+// the RFD requires. Slow request headers are cut off after headerTimeout.
+// On an h2c connection Go keeps that header deadline for the whole
+// connection, which would end every SSE stream on it headerTimeout after
+// connecting; so once a connection is active its read deadline is cleared.
+// HTTP/1.1 sets the header deadline again before each request.
+func newHTTPServer(h http.Handler, headerTimeout time.Duration) *http.Server {
+	var protocols http.Protocols
+	protocols.SetHTTP1(true)
+	protocols.SetUnencryptedHTTP2(true)
+	return &http.Server{
+		Handler:           h,
+		Protocols:         &protocols,
+		ReadHeaderTimeout: headerTimeout,
+		ConnState: func(c net.Conn, st http.ConnState) {
+			if st == http.StateActive {
+				_ = c.SetReadDeadline(time.Time{})
+			}
+		},
+	}
 }

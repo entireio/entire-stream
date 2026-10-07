@@ -21,6 +21,9 @@ go run ./cmd/acp-chat
 Type a prompt and press Enter; the reply, tool calls and plans stream in, and
 every update is mirrored to the debug server (a stand-in for `entire stream`).
 Ctrl-C cancels the running turn; Ctrl-C twice within 2 s, or `/quit`, exits.
+(macOS and Linux: the agent runs in its own process group, which is killed
+on exit. Elsewhere only the agent process itself is, so an agent started
+through a wrapper such as `npx` may outlive acp-chat.)
 
 Browser — open <http://127.0.0.1:8787/debug/view>: sessions on the left, the
 selected conversation on the right, updating live. Type in the box under the
