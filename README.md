@@ -122,7 +122,8 @@ Debug endpoints:
 `/debug/log`, `/debug/sessions`, `/debug/messages/{seq}`), so mount it at
 `/debug/`.
 
-`who=` is the ACP party that said a message. The agent's messages (its
+`who=` is the ACP party that said a message (for a user message, its
+author: the person, even when the agent echoes it). The agent's messages (its
 `session/update` content, its requests such as `session/request_permission`,
 and its prompt results) read `who=agent <name> <version>` (from the
 mirrored `agentInfo`) with `via=` the authenticated client that posted them,
@@ -174,14 +175,19 @@ sessions is not answered by the stub: once that client has opened the
 session stream, the server sends it the prompt as a request (id `relay-N`,
 sender in `params._meta.entire.from`) and routes its answer back to the
 sender under the original id. The relayed prompt is recorded as a
-`user_message_chunk` tagged with `_meta.entire.from`. If the driver goes away
-before answering, the sender gets no answer.
+`user_message_chunk` tagged with `_meta.entire.from`. Prompts are relayed only
+while the client reads its session stream (after it switched sessions, the
+stub answers), and only that client's answer counts. If it goes away (DELETE,
+disconnect) or the session closes first, the sender gets an error answer. A
+prompt sent while a turn runs is queued: its turn starts when that one ends.
 
 Its `session/request_permission` requests are not stub-answered either: the
 server offers them to the session's other participants (id `perm-N`; a live
 view opened later is offered them too) and routes the first answer back,
-with who answered in `result._meta.entire.from`. Later answers are dropped,
-and the offer is withdrawn once the client mirrors its own decision.
+with who answered in `result._meta.entire.from`. Only participants of the
+session may answer (anyone else, including a web page's blind POST, is
+logged and ignored); later answers are dropped, and the offer is withdrawn
+once the client mirrors its own decision or goes away.
 
 Agent-side clients without prompt relay: the stub answers
 `session/prompt` immediately with `end_turn`, so agent output that follows
