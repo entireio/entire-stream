@@ -70,20 +70,23 @@ func (s *safeBuf) waitFor(sub string) <-chan struct{} {
 
 // fakeAgent is a scripted ACP agent on the far end of a pipe pair.
 type fakeAgent struct {
-	t          *testing.T
-	w          io.Writer
-	wmu        sync.Mutex
-	chunks     []string
-	toolMeta   bool // name tool via _meta.claudeCode.toolName instead of name
-	permission bool
-	permCount  int           // concurrent permission requests per prompt (default 1)
-	permFrom   int           // first prompt (1-based) that asks permission (default 1)
-	noReject   bool          // omit reject options
-	promptErr  bool          // answer session/prompt with an RPC error
-	hold       chan struct{} // if set, the first prompt waits for it to close
-	fsRead     bool
-	realShapes bool             // tool calls shaped like claude-agent-acp's (content/locations arrays)
-	extra      []map[string]any // extra updates sent before the reply
+	t           *testing.T
+	w           io.Writer
+	wmu         sync.Mutex
+	chunks      []string
+	toolMeta    bool // name tool via _meta.claudeCode.toolName instead of name
+	permission  bool
+	permCount   int           // concurrent permission requests per prompt (default 1)
+	permFrom    int           // first prompt (1-based) that asks permission (default 1)
+	noReject    bool          // omit reject options
+	promptErr   bool          // answer session/prompt with an RPC error
+	hold        chan struct{} // if set, the first prompt waits for it to close
+	fsRead      bool
+	extNotify   bool             // send an extension notification during the prompt
+	newErr      bool             // fail session/new
+	dieOnPrompt bool             // exit (close stdout) in the middle of a prompt
+	realShapes  bool             // tool calls shaped like claude-agent-acp's (content/locations arrays)
+	extra       []map[string]any // extra updates sent before the reply
 
 	nprompt atomic.Int32
 	texts   chan string // first text block of each session/prompt, if set
@@ -148,6 +151,10 @@ func (a *fakeAgent) serve(r io.Reader) {
 			a.reply(m["id"], map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": true},
 				"agentInfo": map[string]any{"name": "fake-agent", "version": "1.2"}})
 		case "session/new":
+			if a.newErr {
+				a.send(map[string]any{"jsonrpc": "2.0", "id": m["id"], "error": map[string]any{"code": -32000, "message": "Authentication required"}})
+				continue
+			}
 			a.reply(m["id"], map[string]any{"sessionId": "s1",
 				"modes": map[string]any{"currentModeId": "default", "availableModes": []any{map[string]any{"id": "default", "name": "Default"}}}})
 		case "session/prompt":
@@ -197,6 +204,14 @@ func (a *fakeAgent) awaitAny() json.RawMessage {
 }
 
 func (a *fakeAgent) prompt(id json.RawMessage) {
+	if a.dieOnPrompt {
+		a.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "about to crash"}})
+		a.w.(io.Closer).Close()
+		return
+	}
+	if a.extNotify {
+		a.send(map[string]any{"jsonrpc": "2.0", "method": "_claude/thinking_budget", "params": map[string]any{"sessionId": "s1", "budget": 42}})
+	}
 	for _, c := range a.chunks {
 		a.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": c}})
 	}
@@ -292,13 +307,21 @@ func run(t *testing.T, a *fakeAgent, o Options) (*Chat, *safeBuf, error) {
 
 func newDebug(t *testing.T) (*acpdebug.Server, *httptest.Server) {
 	t.Helper()
-	srv := acpdebug.New(acpdebug.Options{Out: io.Discard})
+	srv, ts, _ := newDebugLog(t)
+	return srv, ts
+}
+
+// newDebugLog is newDebug that also returns the server's pretty log.
+func newDebugLog(t *testing.T) (*acpdebug.Server, *httptest.Server, *safeBuf) {
+	t.Helper()
+	log := &safeBuf{}
+	srv := acpdebug.New(acpdebug.Options{Out: log})
 	mux := http.NewServeMux()
 	mux.Handle("/acp", srv)
 	mux.Handle("/debug/", srv.DebugHandler())
 	ts := httptest.NewServer(mux)
 	t.Cleanup(func() { srv.Close(); ts.Close() })
-	return srv, ts
+	return srv, ts, log
 }
 
 type debugSession struct {
@@ -936,6 +959,9 @@ func TestAgentInfoMirrored(t *testing.T) {
 	if field(evs[0], "initialize", "agentInfo", "name") != "fake-agent" {
 		t.Errorf("initialize not mirrored: %v", evs[0])
 	}
+	if field(evs[0], "sessionMethod") != "session/new" || field(evs[0], "sessionParams", "cwd") == nil || field(evs[0], "sessionParams", "cwd") == "" {
+		t.Errorf("session/new request not mirrored: %v", evs[0])
+	}
 	if field(evs[0], "session", "modes", "currentModeId") != "default" {
 		t.Errorf("session/new result not mirrored: %v", evs[0])
 	}
@@ -1201,5 +1227,102 @@ func TestPermissionAnsweredByAnotherParticipant(t *testing.T) {
 	evs := entireEvents(t, ts, "s1", "permission")
 	if len(evs) != 2 || evs[1]["by"] != "@alice (iss=acp-chat)" || evs[1]["optionId"] != "rej" {
 		t.Errorf("permission events = %v", evs)
+	}
+}
+
+// The debug server learns the session's working directory from the
+// mirrored session/new request.
+func TestSessionCwdMirrored(t *testing.T) {
+	_, ts := newDebug(t)
+	dir := t.TempDir()
+	if _, _, err := run(t, &fakeAgent{}, Options{In: strings.NewReader("/quit\n"), Server: ts.URL + "/acp", Cwd: dir}); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.Get(ts.URL + "/debug/sessions")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var ss []struct {
+		Cwd string `json:"cwd"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&ss)
+	if len(ss) != 1 || ss[0].Cwd != dir {
+		t.Errorf("sessions = %+v, want cwd %s", ss, dir)
+	}
+}
+
+// A failed handshake reaches the debug server (there is no session yet),
+// with the agent's recent stderr.
+func TestStartupFailureMirrored(t *testing.T) {
+	_, ts, log := newDebugLog(t)
+	stderr := &StderrTail{}
+	fmt.Fprintln(stderr, "noise")
+	fmt.Fprintln(stderr, "Error: not logged in")
+	_, _, err := run(t, &fakeAgent{newErr: true}, Options{In: strings.NewReader(""), Server: ts.URL + "/acp", Stderr: stderr.String})
+	if err == nil || !strings.Contains(err.Error(), "Authentication required") {
+		t.Fatalf("Run err = %v", err)
+	}
+	mustLog(t, log, "agent failed at session/new: -32000 Authentication required", "Error: not logged in")
+}
+
+// An agent that dies mid-turn ends the turn with an error and reports the
+// exit, so the debug server does not show the turn as still running.
+func TestAgentExitMidTurnMirrored(t *testing.T) {
+	_, ts, log := newDebugLog(t)
+	_, _, err := run(t, &fakeAgent{dieOnPrompt: true}, Options{In: strings.NewReader("go\n"), Server: ts.URL + "/acp"})
+	if err == nil {
+		t.Fatal("Run should fail when the agent exits")
+	}
+	ends := entireEvents(t, ts, "s1", "turnEnd")
+	if len(ends) != 1 || ends[0]["stopReason"] != "error" || field(ends[0], "error", "message") == nil {
+		t.Errorf("turnEnd events = %v", ends)
+	}
+	if len(entireEvents(t, ts, "s1", "agentExit")) != 1 {
+		t.Error("no agentExit event")
+	}
+	mustLog(t, log, "agent exited:")
+}
+
+// Agent messages other than session/update and permission requests are
+// forwarded too, with acp-chat's answer to agent requests.
+func TestOtherAgentMessagesMirrored(t *testing.T) {
+	_, ts, log := newDebugLog(t)
+	if _, _, err := run(t, &fakeAgent{extNotify: true, fsRead: true}, Options{In: strings.NewReader("go\n/quit\n"), Server: ts.URL + "/acp"}); err != nil {
+		t.Fatal(err)
+	}
+	mustLog(t, log, "who=agent fake-agent 1.2", "agent sent _claude/thinking_budget", "agent sent fs/read_text_file, answered -32601 not supported by acp-chat")
+}
+
+func TestStderrTailKeepsTheEnd(t *testing.T) {
+	var tl StderrTail
+	for i := 0; i < 2000; i++ {
+		fmt.Fprintf(&tl, "line %d\n", i)
+	}
+	got := tl.String()
+	if len(got) > stderrTailSize || !strings.HasSuffix(got, "line 1999\n") || strings.Contains(got, "line 1\n") {
+		t.Errorf("tail = %d bytes, ends %q", len(got), got[len(got)-20:])
+	}
+}
+
+// mustLog waits for the debug server's log to contain every string.
+func mustLog(t *testing.T, log *safeBuf, want ...string) {
+	t.Helper()
+	deadline := time.Now().Add(waitLimit)
+	for {
+		missing := ""
+		for _, w := range want {
+			if !strings.Contains(log.String(), w) {
+				missing = w
+				break
+			}
+		}
+		if missing == "" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("debug log missing %q:\n%s", missing, log.String())
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }

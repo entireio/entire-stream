@@ -386,6 +386,9 @@ func (t *tracker) observeForward(c call, m message, raw []byte, sessID string) (
 			s.Forwarded += len(fwd)
 		}
 	default:
+		if sessID == "" {
+			break // connection-level (e.g. _entire/agent_error): no session to track
+		}
 		s := t.lookup(sessID, c, m.Method, &ev)
 		t.touch(s, c, "addressed", &ev)
 	}
@@ -482,13 +485,30 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 						Version string `json:"version"`
 					} `json:"agentInfo"`
 				} `json:"initialize"`
+				SessionParams struct {
+					Cwd string `json:"cwd"`
+				} `json:"sessionParams"`
 			} `json:"agent"`
 		}
 		if json.Unmarshal(u.Meta["entire"], &e) == nil && e.Agent != nil {
 			ai := e.Agent.Initialize.AgentInfo
 			s.Agent = strings.TrimSpace(sanitizeClaim(ai.Name) + " " + sanitizeClaim(ai.Version))
+			// The session/new (or load/resume) request the client sent its
+			// agent: the session's working directory.
+			if cwd := e.Agent.SessionParams.Cwd; cwd != "" {
+				s.Cwd = cwd
+			}
 		}
 		t.recordUsageLocked(s, u.Meta["entire"])
+		var x struct {
+			AgentExit *struct {
+				Error string `json:"error"`
+			} `json:"agentExit"`
+		}
+		if json.Unmarshal(u.Meta["entire"], &x) == nil && x.AgentExit != nil {
+			s.Failures++
+			ev.add(markFailure, "agent for %s exited: %s", s.ID, oneLine(x.AgentExit.Error))
+		}
 	case "available_commands_update":
 		s.Commands = s.Commands[:0]
 		for _, cmd := range u.AvailableCommands {

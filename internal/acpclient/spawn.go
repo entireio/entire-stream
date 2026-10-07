@@ -2,6 +2,7 @@ package acpclient
 
 import (
 	"context"
+	"io"
 	"os"
 	"os/exec"
 )
@@ -14,9 +15,14 @@ import (
 // process group (so terminal Ctrl-C does not reach it) and cancelling ctx kills
 // the whole group.
 func Spawn(ctx context.Context, h Handler, name string, args ...string) (*Conn, *exec.Cmd, error) {
+	return SpawnStderr(ctx, h, os.Stderr, name, args...)
+}
+
+// SpawnStderr is Spawn with the agent's stderr going to stderr.
+func SpawnStderr(ctx context.Context, h Handler, stderr io.Writer, name string, args ...string) (*Conn, *exec.Cmd, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	isolate(cmd)
-	cmd.Stderr = os.Stderr
+	cmd.Stderr = stderr
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, nil, err

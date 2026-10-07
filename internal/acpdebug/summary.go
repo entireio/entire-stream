@@ -130,6 +130,10 @@ func summarize(m message) string {
 	switch {
 	case m.Method == "session/update":
 		return "session/update " + summarizeUpdate(m.Params)
+	case m.Method == "_entire/agent_error":
+		return describeAgentError(m.Params)
+	case m.Method == "_entire/agent_message":
+		return describeAgentMessage(m.Params)
 	case m.isRequest():
 		return fmt.Sprintf("request %s id=%s", preview(m.Method), m.ID)
 	case m.Method != "":
@@ -285,6 +289,10 @@ func describeEntire(raw json.RawMessage) []string {
 		Cancel *struct {
 			By string `json:"by"`
 		} `json:"cancel"`
+		AgentExit *struct {
+			Error  string `json:"error"`
+			Stderr string `json:"stderr"`
+		} `json:"agentExit"`
 		TurnEnd *struct {
 			StopReason string          `json:"stopReason"`
 			Error      json.RawMessage `json:"error"`
@@ -338,6 +346,13 @@ func describeEntire(raw json.RawMessage) []string {
 	if c := e.Cancel; c != nil {
 		out = append(out, "cancel requested by "+preview(c.By))
 	}
+	if x := e.AgentExit; x != nil {
+		s := "agent exited: " + preview(x.Error)
+		if l := lastLine(x.Stderr); l != "" {
+			s += " (stderr: " + preview(l) + ")"
+		}
+		out = append(out, s)
+	}
 	if t := e.TurnEnd; t != nil {
 		var s string
 		if len(t.Error) > 0 {
@@ -353,6 +368,46 @@ func describeEntire(raw json.RawMessage) []string {
 		out = append(out, s)
 	}
 	return out
+}
+
+// describeAgentError summarizes a mirroring client's report of a failed
+// handshake step, with the last line the agent printed to stderr.
+func describeAgentError(params json.RawMessage) string {
+	var p struct {
+		Stage  string          `json:"stage"`
+		Error  json.RawMessage `json:"error"`
+		Stderr string          `json:"stderr"`
+	}
+	_ = json.Unmarshal(params, &p)
+	s := fmt.Sprintf("agent failed at %s: %s", preview(firstNonEmpty(p.Stage, "?")), errorText(p.Error))
+	if l := lastLine(p.Stderr); l != "" {
+		s += " (stderr: " + preview(l) + ")"
+	}
+	return s
+}
+
+// describeAgentMessage summarizes an agent message a mirroring client
+// forwarded because no other channel carries it, and its answer.
+func describeAgentMessage(params json.RawMessage) string {
+	var p struct {
+		Message struct {
+			Method string `json:"method"`
+		} `json:"message"`
+		Reply struct {
+			Error json.RawMessage `json:"error"`
+		} `json:"reply"`
+	}
+	_ = json.Unmarshal(params, &p)
+	s := "agent sent " + preview(firstNonEmpty(p.Message.Method, "?"))
+	if len(p.Reply.Error) > 0 {
+		s += ", answered " + errorText(p.Reply.Error)
+	}
+	return s
+}
+
+func lastLine(s string) string {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
 }
 
 // tokenUsage is ACP's per-turn usage in a prompt response.

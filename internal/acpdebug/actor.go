@@ -33,7 +33,7 @@ func senderRole(m message) string {
 			return roleClient
 		}
 		return roleAgent
-	case agentMethods[m.Method]:
+	case agentMethods[m.Method], m.Method == "_entire/agent_message":
 		return roleAgent
 	case m.Method != "":
 		return roleClient

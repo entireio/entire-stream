@@ -8,12 +8,15 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/entireio/entire-stream/internal/acpclient"
 )
 
 const (
@@ -182,6 +185,35 @@ func (m *mirror) event(sessionID, name string, v any) {
 			"_meta":         map[string]any{"entire": map[string]any{name: v}},
 		},
 	}))
+}
+
+// agentError reports a failed handshake step (initialize, session/new, ...):
+// there is no session yet, so it is a connection-level _entire/agent_error
+// notification, with the end of the agent's stderr.
+func (m *mirror) agentError(stage string, err error, stderr string) {
+	e := map[string]any{"message": err.Error()}
+	var rpcErr *acpclient.RPCError
+	if errors.As(err, &rpcErr) {
+		e = map[string]any{"code": rpcErr.Code, "message": rpcErr.Message}
+	}
+	m.post("", map[string]any{"jsonrpc": "2.0", "method": "_entire/agent_error",
+		"params": map[string]any{"stage": stage, "error": e, "stderr": stderr}})
+}
+
+// agentMessage forwards an agent message the debug server has no other
+// channel for (an extension notification, an fs/ or terminal/ request), as
+// an _entire/agent_message notification; reply is acp-chat's error answer
+// to a request, if any.
+func (m *mirror) agentMessage(method string, params json.RawMessage, reply *acpclient.RPCError) {
+	var p struct {
+		SessionID string `json:"sessionId"`
+	}
+	_ = json.Unmarshal(params, &p)
+	body := map[string]any{"sessionId": p.SessionID, "message": map[string]any{"method": method, "params": params}}
+	if reply != nil {
+		body["reply"] = map[string]any{"error": reply}
+	}
+	m.post(p.SessionID, map[string]any{"jsonrpc": "2.0", "method": "_entire/agent_message", "params": body})
 }
 
 // turnEnd mirrors the end of a prompt turn as a JSON-RPC response followed by a

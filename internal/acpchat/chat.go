@@ -22,6 +22,9 @@ type Options struct {
 	Cwd    string    // working dir for session/new; made absolute with filepath.Abs
 	Handle string    // identity shown by the debug server
 	Ask    bool      // confirm permissions on In instead of auto-approving
+	// Stderr, if set, returns the end of the agent's stderr, included when
+	// a failure is mirrored.
+	Stderr func() string
 }
 
 // Chat is a terminal chat with one ACP agent session. It implements
@@ -40,6 +43,7 @@ type Chat struct {
 	conn      *acpclient.Conn
 	sessionID string
 	turnState *turnState // non-nil while a prompt is running
+	exitOnce  sync.Once  // the agent's exit is reported once
 }
 
 // turnState is the cancellation state of one prompt turn.
@@ -89,17 +93,22 @@ func (c *Chat) Run(ctx context.Context, conn *acpclient.Conn) error {
 		c.mirror.init(ctx)
 	}
 
-	var init json.RawMessage
-	if err := conn.Call(ctx, "initialize", map[string]any{
+	initParams := map[string]any{
 		"protocolVersion":    1,
 		"clientCapabilities": map[string]any{},
 		"clientInfo":         map[string]any{"name": "acp-chat", "version": "0"},
-	}, &init); err != nil {
+	}
+	var init json.RawMessage
+	if err := conn.Call(ctx, "initialize", initParams, &init); err != nil {
+		c.mirror.agentError("initialize", err, c.stderr())
 		return fmt.Errorf("agent initialize: %w", err)
 	}
+	sessionMethod := "session/new"
+	sessionParams := map[string]any{"cwd": cwd, "mcpServers": []any{}}
 	var newRes json.RawMessage
-	if err := conn.Call(ctx, "session/new", map[string]any{"cwd": cwd, "mcpServers": []any{}}, &newRes); err != nil {
-		return fmt.Errorf("agent session/new: %w", err)
+	if err := conn.Call(ctx, sessionMethod, sessionParams, &newRes); err != nil {
+		c.mirror.agentError(sessionMethod, err, c.stderr())
+		return fmt.Errorf("agent %s: %w", sessionMethod, err)
 	}
 	var sess struct {
 		SessionID string `json:"sessionId"`
@@ -110,7 +119,10 @@ func (c *Chat) Run(ctx context.Context, conn *acpclient.Conn) error {
 	c.mu.Unlock()
 	// The agent's own answers (name, capabilities, modes, models) never appear
 	// in its update stream, so mirror them before anything else.
-	c.mirror.event(sess.SessionID, "agent", map[string]any{"initialize": init, "session": newRes})
+	c.mirror.event(sess.SessionID, "agent", map[string]any{
+		"initialize": init, "initializeParams": initParams,
+		"session": newRes, "sessionMethod": sessionMethod, "sessionParams": sessionParams,
+	})
 	var info struct {
 		AgentInfo struct {
 			Name    string `json:"name"`
@@ -145,7 +157,7 @@ func (c *Chat) Run(ctx context.Context, conn *acpclient.Conn) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-conn.Done():
-			return fmt.Errorf("agent connection closed: %w", conn.Err())
+			return c.agentGone(sess.SessionID, conn)
 		}
 		switch strings.TrimSpace(line) {
 		case "":
@@ -229,6 +241,16 @@ func (c *Chat) turn(ctx context.Context, conn *acpclient.Conn, sid string, promp
 		res.StopReason = "error"
 		end["error"] = rpcErr
 	case err != nil:
+		// The agent went away mid-turn: end the turn, so viewers do not
+		// show it as still running, and report the exit.
+		c.mirror.turnEnd(sid, replyID, map[string]any{"stopReason": "error", "error": map[string]any{"message": err.Error()}})
+		if gone := conn.Done(); gone != nil {
+			select {
+			case <-gone:
+				return c.agentGone(sid, conn)
+			default:
+			}
+		}
 		return fmt.Errorf("session/prompt: %w", err)
 	default:
 		// Keep anything else the agent returned (usage, _meta).
@@ -238,6 +260,22 @@ func (c *Chat) turn(ctx context.Context, conn *acpclient.Conn, sid string, promp
 	c.mirror.turnEnd(sid, replyID, end)
 	c.r.line(fmt.Sprintf("  ◆ %s — waiting for input", res.StopReason))
 	return nil
+}
+
+// agentGone reports the agent's exit (once) and returns Run's error.
+func (c *Chat) agentGone(sid string, conn *acpclient.Conn) error {
+	err := fmt.Errorf("agent connection closed: %w", conn.Err())
+	c.exitOnce.Do(func() {
+		c.mirror.event(sid, "agentExit", map[string]any{"error": err.Error(), "stderr": c.stderr()})
+	})
+	return err
+}
+
+func (c *Chat) stderr() string {
+	if c.opts.Stderr == nil {
+		return ""
+	}
+	return c.opts.Stderr()
 }
 
 // Cancel cancels the running prompt, if any: it sends session/cancel and
@@ -263,6 +301,9 @@ func (c *Chat) Close(ctx context.Context) error {
 // synchronously, so the debug server sees them in agent order.
 func (c *Chat) Notification(method string, params json.RawMessage) {
 	if method != "session/update" {
+		// Not a session/update (e.g. an extension notification): forward
+		// it as it is, so nothing the agent says is lost.
+		c.mirror.agentMessage(method, params, nil)
 		return
 	}
 	var p struct {
@@ -288,7 +329,9 @@ func (c *Chat) Request(method string, params json.RawMessage) (any, *acpclient.R
 	if method == "session/request_permission" {
 		return c.mirroredPermission(params), nil
 	}
-	return nil, &acpclient.RPCError{Code: -32601, Message: "not supported by acp-chat"}
+	rpcErr := &acpclient.RPCError{Code: -32601, Message: "not supported by acp-chat"}
+	c.mirror.agentMessage(method, params, rpcErr)
+	return nil, rpcErr
 }
 
 type permOption struct {
