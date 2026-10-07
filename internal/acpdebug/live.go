@@ -99,7 +99,8 @@ func (s *Server) handleLive(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 		case msg := <-st.queue:
 			st.taken(msg)
-			if _, err := w.Write(sseData(msg)); err != nil {
+			// Queue items are already SSE-framed.
+			if _, err := w.Write(msg); err != nil {
 				reason = fmt.Sprintf("write failed: %v", err)
 				return
 			}
