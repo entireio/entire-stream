@@ -43,6 +43,12 @@ func TestViewServesPage(t *testing.T) {
 	if cc := resp.Header.Get("Cache-Control"); cc != "no-store" {
 		t.Errorf("cache-control %q", cc)
 	}
+	csp := resp.Header.Get("Content-Security-Policy")
+	for _, want := range []string{"default-src 'self'", "script-src 'unsafe-inline'", "connect-src 'self'"} {
+		if !strings.Contains(csp, want) {
+			t.Errorf("CSP %q missing %q", csp, want)
+		}
+	}
 	for _, want := range []string{"EventSource", "/debug/live", "/debug/sessions", "encodeURIComponent"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page missing %q", want)
