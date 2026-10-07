@@ -32,12 +32,19 @@ type Chat struct {
 	mirror *mirror     // nil when mirroring is disabled
 	lines  chan string // the only consumer of In; closed at EOF
 
+	askMu sync.Mutex // one --ask permission prompt at a time
+
 	mu        sync.Mutex
+	ctx       context.Context
 	conn      *acpclient.Conn
 	sessionID string
-	prompting bool
-	cancelled chan struct{} // closed by Cancel; fresh per turn
-	cancelOne sync.Once
+	turnState *turnState // non-nil while a prompt is running
+}
+
+// turnState is the cancellation state of one prompt turn.
+type turnState struct {
+	cancelled chan struct{} // closed by Cancel
+	once      sync.Once
 }
 
 // New returns a Chat and starts the single goroutine that reads o.In.
@@ -75,7 +82,7 @@ func (c *Chat) Run(ctx context.Context, conn *acpclient.Conn) error {
 		return err
 	}
 	c.mu.Lock()
-	c.conn = conn
+	c.conn, c.ctx = conn, ctx
 	c.mu.Unlock()
 	if c.mirror != nil {
 		c.mirror.init(ctx)
@@ -130,12 +137,17 @@ func (c *Chat) Run(ctx context.Context, conn *acpclient.Conn) error {
 
 // turn mirrors and sends one prompt and reports how it ended.
 func (c *Chat) turn(ctx context.Context, conn *acpclient.Conn, sid, text string) error {
-	c.mirror.userMessage(sid, text)
+	ts := &turnState{cancelled: make(chan struct{})}
 	c.mu.Lock()
-	c.prompting = true
-	c.cancelled = make(chan struct{})
-	c.cancelOne = sync.Once{}
+	c.turnState = ts
 	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		c.turnState = nil
+		c.mu.Unlock()
+	}()
+
+	c.mirror.userMessage(sid, text)
 	var res struct {
 		StopReason string `json:"stopReason"`
 	}
@@ -143,14 +155,15 @@ func (c *Chat) turn(ctx context.Context, conn *acpclient.Conn, sid, text string)
 		"sessionId": sid,
 		"prompt":    []any{map[string]any{"type": "text", "text": text}},
 	}, &res)
-	c.mu.Lock()
-	c.prompting = false
-	c.mu.Unlock()
 	var rpcErr *acpclient.RPCError
 	switch {
+	case ctx.Err() != nil:
+		_ = conn.Notify("session/cancel", map[string]any{"sessionId": sid})
+		c.mirror.turnEnd(sid, "cancelled")
+		return ctx.Err()
 	case errors.As(err, &rpcErr):
 		c.r.line(fmt.Sprintf("  ! prompt failed: %v", rpcErr))
-		return nil
+		res.StopReason = "error"
 	case err != nil:
 		return fmt.Errorf("session/prompt: %w", err)
 	}
@@ -160,16 +173,15 @@ func (c *Chat) turn(ctx context.Context, conn *acpclient.Conn, sid, text string)
 }
 
 // Cancel cancels the running prompt, if any: it sends session/cancel and
-// answers a pending --ask permission request with "cancelled".
+// answers pending --ask permission requests with "cancelled".
 func (c *Chat) Cancel() {
 	c.mu.Lock()
-	if !c.prompting {
-		c.mu.Unlock()
+	ts, conn, sid := c.turnState, c.conn, c.sessionID
+	c.mu.Unlock()
+	if ts == nil || conn == nil {
 		return
 	}
-	conn, sid, ch := c.conn, c.sessionID, c.cancelled
-	c.cancelOne.Do(func() { close(ch) })
-	c.mu.Unlock()
+	ts.once.Do(func() { close(ts.cancelled) })
 	_ = conn.Notify("session/cancel", map[string]any{"sessionId": sid})
 }
 
@@ -191,8 +203,8 @@ func (c *Chat) Notification(method string, params json.RawMessage) {
 	if json.Unmarshal(params, &p) != nil {
 		return
 	}
-	c.mirror.update(p.SessionID, params)
 	c.r.update(p.updateParams)
+	c.mirror.update(p.SessionID, params)
 }
 
 // Request implements acpclient.Handler.
@@ -249,18 +261,41 @@ func (c *Chat) permission(params json.RawMessage) any {
 		return selected(o.ID)
 	}
 
+	c.askMu.Lock()
+	defer c.askMu.Unlock()
 	c.mu.Lock()
-	cancelled := c.cancelled
+	var cancelled <-chan struct{} // nil (never fires) when no turn is running
+	if c.turnState != nil {
+		cancelled = c.turnState.cancelled
+	}
+	var ctxDone, connDone <-chan struct{}
+	if c.ctx != nil {
+		ctxDone = c.ctx.Done()
+	}
+	if c.conn != nil {
+		connDone = c.conn.Done()
+	}
 	c.mu.Unlock()
+
 	c.r.line(fmt.Sprintf("  ? permission for %q", title))
 	for _, o := range p.Options {
 		c.r.line(fmt.Sprintf("    - %s (%s)", o.Name, o.Kind))
 	}
 	for {
+		// A cancelled turn wins over any typed-ahead input.
+		select {
+		case <-cancelled:
+			return cancelledOutcome()
+		default:
+		}
 		c.r.prompt("  allow? [y/n]: ")
 		select {
-		case <-cancelled: // nil channel (no turn yet) never fires
+		case <-cancelled:
 			c.r.line("")
+			return cancelledOutcome()
+		case <-ctxDone:
+			return cancelledOutcome()
+		case <-connDone:
 			return cancelledOutcome()
 		case l, ok := <-c.lines:
 			if !ok {
@@ -278,6 +313,8 @@ func (c *Chat) permission(params json.RawMessage) any {
 					return selected(o.ID)
 				}
 				return cancelledOutcome()
+			default:
+				c.r.line(fmt.Sprintf("  answer y or n (got %q)", l))
 			}
 		}
 	}

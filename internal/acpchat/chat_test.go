@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -75,7 +76,16 @@ type fakeAgent struct {
 	chunks     []string
 	toolMeta   bool // name tool via _meta.claudeCode.toolName instead of name
 	permission bool
+	permCount  int           // concurrent permission requests per prompt (default 1)
+	permFrom   int           // first prompt (1-based) that asks permission (default 1)
+	noReject   bool          // omit reject options
+	promptErr  bool          // answer session/prompt with an RPC error
+	hold       chan struct{} // if set, the first prompt waits for it to close
 	fsRead     bool
+
+	nprompt atomic.Int32
+	mu      sync.Mutex
+	byID    map[string]json.RawMessage // permission/fs responses by request id
 
 	resp   chan map[string]json.RawMessage // responses to agent requests
 	got    chan json.RawMessage            // permission/fs response payloads seen
@@ -90,7 +100,7 @@ func startAgent(t *testing.T, a *fakeAgent, h acpclient.Handler) *acpclient.Conn
 	ar, cw := io.Pipe() // client -> agent
 	a.w = aw
 	a.resp = make(chan map[string]json.RawMessage, 8)
-	a.got = make(chan json.RawMessage, 8)
+	a.got = make(chan json.RawMessage, 16)
 	a.cancel = make(chan struct{})
 	if a.chunks == nil {
 		a.chunks = []string{"Hi", " there"}
@@ -145,20 +155,25 @@ func (a *fakeAgent) serve(r io.Reader) {
 	}
 }
 
-func (a *fakeAgent) await(id string) json.RawMessage {
+// awaitAny waits for one client response to an agent request, records it by
+// id, and returns its result (or error) payload.
+func (a *fakeAgent) awaitAny() json.RawMessage {
 	select {
 	case m := <-a.resp:
-		var got string
-		_ = json.Unmarshal(m["id"], &got)
-		if got != id {
-			a.t.Errorf("response id = %s, want %s", m["id"], id)
+		var id string
+		_ = json.Unmarshal(m["id"], &id)
+		payload, ok := m["error"]
+		if !ok {
+			payload = m["result"]
 		}
-		if e, ok := m["error"]; ok {
-			a.got <- e
-			return e
+		a.mu.Lock()
+		if a.byID == nil {
+			a.byID = map[string]json.RawMessage{}
 		}
-		a.got <- m["result"]
-		return m["result"]
+		a.byID[id] = payload
+		a.mu.Unlock()
+		a.got <- payload
+		return payload
 	case <-time.After(waitLimit):
 		a.t.Error("fake agent: timed out waiting for client response")
 		return nil
@@ -178,25 +193,53 @@ func (a *fakeAgent) prompt(id json.RawMessage) {
 	a.update(tool)
 	a.update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed"})
 	stop := "end_turn"
-	if a.permission {
-		a.send(map[string]any{"jsonrpc": "2.0", "id": "perm1", "method": "session/request_permission",
-			"params": map[string]any{
-				"sessionId": "s1",
-				"toolCall":  map[string]any{"toolCallId": "t2", "title": "Run ls"},
-				"options": []map[string]any{
-					{"optionId": "rej", "name": "Reject", "kind": "reject_once"},
-					{"optionId": "always", "name": "Always", "kind": "allow_always"},
-					{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
-				},
-			}})
-		if strings.Contains(string(a.await("perm1")), `"cancelled"`) {
-			stop = "cancelled"
+	n := int(a.nprompt.Add(1))
+	if n == 1 && a.hold != nil {
+		select {
+		case <-a.hold:
+		case <-time.After(waitLimit):
+			a.t.Error("fake agent: hold timed out")
+		}
+	}
+	if a.promptErr {
+		a.send(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": -32000, "message": "boom"}})
+		return
+	}
+	from := a.permFrom
+	if from == 0 {
+		from = 1
+	}
+	if a.permission && n >= from {
+		count := a.permCount
+		if count == 0 {
+			count = 1
+		}
+		opts := []map[string]any{
+			{"optionId": "rej", "name": "Reject", "kind": "reject_once"},
+			{"optionId": "always", "name": "Always", "kind": "allow_always"},
+			{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+		}
+		if a.noReject {
+			opts = opts[1:]
+		}
+		for i := 0; i < count; i++ {
+			a.send(map[string]any{"jsonrpc": "2.0", "id": fmt.Sprintf("perm%d", i+1), "method": "session/request_permission",
+				"params": map[string]any{
+					"sessionId": "s1",
+					"toolCall":  map[string]any{"toolCallId": fmt.Sprintf("t%d", i+2), "title": "Run " + string(rune('A'+i))},
+					"options":   opts,
+				}})
+		}
+		for i := 0; i < count; i++ {
+			if strings.Contains(string(a.awaitAny()), `"cancelled"`) {
+				stop = "cancelled"
+			}
 		}
 	}
 	if a.fsRead {
 		a.send(map[string]any{"jsonrpc": "2.0", "id": "fs1", "method": "fs/read_text_file",
 			"params": map[string]any{"sessionId": "s1", "path": "/x"}})
-		a.await("fs1")
+		a.awaitAny()
 	}
 	a.reply(id, map[string]any{"stopReason": stop})
 }
@@ -385,7 +428,7 @@ func TestPermissionAutoApprove(t *testing.T) {
 	if got := string(<-a.got); got != `{"outcome":{"optionId":"allow","outcome":"selected"}}` {
 		t.Errorf("response = %s", got)
 	}
-	if !strings.Contains(out.String(), `? permission for "Run ls" → auto-approved (Allow)`) {
+	if !strings.Contains(out.String(), `? permission for "Run A" → auto-approved (Allow)`) {
 		t.Errorf("output:\n%s", out.String())
 	}
 }
@@ -493,5 +536,154 @@ func TestRunFailsOnAgentHandshakeError(t *testing.T) {
 	defer cancel()
 	if err := chat.Run(ctx, conn); err == nil {
 		t.Error("Run succeeded against a dead agent")
+	}
+}
+
+// failedPromptChat runs two prompts that the agent rejects with an RPC error.
+func TestFailedPromptClosesMirroredTurn(t *testing.T) {
+	_, ts := newDebug(t)
+	_, out, err := run(t, &fakeAgent{promptErr: true}, Options{In: strings.NewReader("a\nb\n/quit\n"), Server: ts.URL + "/acp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ss := sessions(t, ts)
+	if len(ss) != 1 || len(ss[0].Turns) != 2 {
+		t.Fatalf("sessions = %+v", ss)
+	}
+	for _, turn := range ss[0].Turns {
+		if turn.StopReason != "error" {
+			t.Errorf("stopReason = %q, want error", turn.StopReason)
+		}
+	}
+	if ss[0].Status != "idle" {
+		t.Errorf("status = %q, want idle", ss[0].Status)
+	}
+	if !strings.Contains(out.String(), "◆ error — waiting for input") {
+		t.Errorf("output:\n%s", out.String())
+	}
+}
+
+func TestConcurrentAskPermissionsAreSerialized(t *testing.T) {
+	a := &fakeAgent{permission: true, permCount: 2}
+	a.t = t
+	out := &safeBuf{}
+	inR, inW := io.Pipe()
+	chat := New(Options{In: inR, Out: out, Handle: "tester", Ask: true})
+	conn := startAgent(t, a, chat)
+	ctx, cancel := context.WithTimeout(context.Background(), waitLimit)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- chat.Run(ctx, conn) }()
+
+	io.WriteString(inW, "go\n")
+	waitCh(t, out.waitFor("allow? [y/n]"))
+	s := out.String()
+	first, firstTitle, second, secondTitle := "perm1", "Run A", "perm2", "Run B"
+	if strings.Contains(s, `permission for "Run B"`) && !strings.Contains(s, `permission for "Run A"`) {
+		first, firstTitle, second, secondTitle = second, secondTitle, first, firstTitle
+	}
+	if strings.Contains(s, secondTitle) {
+		t.Fatalf("second prompt shown before the first was answered:\n%s", s)
+	}
+	io.WriteString(inW, "y\n")
+	waitCh(t, out.waitFor(secondTitle))
+	io.WriteString(inW, "n\n")
+	waitCh(t, out.waitFor("◆ end_turn"))
+	inW.Close()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	_ = firstTitle
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if got := string(a.byID[first]); got != `{"outcome":{"optionId":"allow","outcome":"selected"}}` {
+		t.Errorf("first (%s) = %s", first, got)
+	}
+	if got := string(a.byID[second]); got != `{"outcome":{"optionId":"rej","outcome":"selected"}}` {
+		t.Errorf("second (%s) = %s", second, got)
+	}
+}
+
+func TestAskInvalidAnswerKeepsWaiting(t *testing.T) {
+	a := &fakeAgent{permission: true}
+	_, out, err := run(t, a, Options{Ask: true, In: strings.NewReader("go\nmaybe\ny\n/quit\n")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), `  answer y or n (got "maybe")`) {
+		t.Errorf("no hint:\n%s", out.String())
+	}
+	if got := string(<-a.got); got != `{"outcome":{"optionId":"allow","outcome":"selected"}}` {
+		t.Errorf("response = %s", got)
+	}
+}
+
+func TestAskNoRejectOptionCancels(t *testing.T) {
+	a := &fakeAgent{permission: true, noReject: true}
+	if _, _, err := run(t, a, Options{Ask: true, In: strings.NewReader("go\nn\n/quit\n")}); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(<-a.got); got != `{"outcome":{"outcome":"cancelled"}}` {
+		t.Errorf("response = %s", got)
+	}
+}
+
+func TestCancelDoesNotAffectNextTurn(t *testing.T) {
+	hold := make(chan struct{})
+	a := &fakeAgent{permission: true, permFrom: 2, hold: hold}
+	a.t = t
+	out := &safeBuf{}
+	inR, inW := io.Pipe()
+	chat := New(Options{In: inR, Out: out, Handle: "tester", Ask: true})
+	conn := startAgent(t, a, chat)
+	ctx, cancel := context.WithTimeout(context.Background(), waitLimit)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- chat.Run(ctx, conn) }()
+
+	io.WriteString(inW, "one\n")
+	waitCh(t, out.waitFor("⚙ Read file completed"))
+	chat.Cancel()
+	waitCh(t, a.cancel)
+	close(hold)
+	waitCh(t, out.waitFor("◆ end_turn"))
+	io.WriteString(inW, "two\n")
+	waitCh(t, out.waitFor("allow? [y/n]"))
+	io.WriteString(inW, "y\n")
+	select {
+	case got := <-a.got:
+		if string(got) != `{"outcome":{"optionId":"allow","outcome":"selected"}}` {
+			t.Errorf("turn-2 permission = %s", got)
+		}
+	case <-time.After(waitLimit):
+		t.Fatal("no permission response")
+	}
+	inW.Close()
+	if err := <-done; err != nil {
+		t.Errorf("Run: %v", err)
+	}
+}
+
+func TestContextCancelMidTurnMirrorsCancelledTurn(t *testing.T) {
+	_, ts := newDebug(t)
+	hold := make(chan struct{})
+	a := &fakeAgent{hold: hold}
+	a.t = t
+	out := &safeBuf{}
+	chat := New(Options{In: strings.NewReader("go\n"), Out: out, Handle: "tester", Server: ts.URL + "/acp"})
+	conn := startAgent(t, a, chat)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- chat.Run(ctx, conn) }()
+	waitCh(t, out.waitFor("⚙ Read file completed"))
+	cancel()
+	if err := <-done; err == nil {
+		t.Error("Run returned nil after ctx cancel")
+	}
+	waitCh(t, a.cancel)
+	close(hold)
+	ss := sessions(t, ts)
+	if len(ss) != 1 || len(ss[0].Turns) != 1 || ss[0].Turns[0].StopReason != "cancelled" {
+		t.Errorf("sessions = %+v", ss)
 	}
 }
