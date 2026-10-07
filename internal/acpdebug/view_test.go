@@ -44,10 +44,13 @@ func TestViewServesPage(t *testing.T) {
 		t.Errorf("cache-control %q", cc)
 	}
 	csp := resp.Header.Get("Content-Security-Policy")
-	for _, want := range []string{"default-src 'self'", "script-src 'unsafe-inline'", "connect-src 'self'"} {
+	for _, want := range []string{"default-src 'self'", "script-src 'unsafe-inline'", "connect-src 'self'", "frame-ancestors 'none'"} {
 		if !strings.Contains(csp, want) {
 			t.Errorf("CSP %q missing %q", csp, want)
 		}
+	}
+	if xfo := resp.Header.Get("X-Frame-Options"); xfo != "DENY" {
+		t.Errorf("X-Frame-Options %q, want DENY", xfo)
 	}
 	for _, want := range []string{"EventSource", "/debug/live", "/debug/log", "/debug/messages/", "/debug/sessions", "encodeURIComponent"} {
 		if !strings.Contains(body, want) {
