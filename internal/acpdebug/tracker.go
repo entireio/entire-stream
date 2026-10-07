@@ -79,6 +79,7 @@ type session struct {
 	Parent     string               `json:"parent,omitempty"`
 	Name       string               `json:"name,omitempty"`
 	Title      string               `json:"title,omitempty"`
+	Agent      string               `json:"agent,omitempty"` // agentInfo name and version, from a mirroring client's _meta.entire.agent
 	Cwd        string               `json:"cwd,omitempty"`
 	Status     string               `json:"status"`
 	Owner      identity             `json:"owner"`
@@ -471,6 +472,20 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 		if u.Title != "" {
 			s.Title = u.Title
 		}
+		var e struct {
+			Agent *struct {
+				Initialize struct {
+					AgentInfo struct {
+						Name    string `json:"name"`
+						Version string `json:"version"`
+					} `json:"agentInfo"`
+				} `json:"initialize"`
+			} `json:"agent"`
+		}
+		if json.Unmarshal(u.Meta["entire"], &e) == nil && e.Agent != nil {
+			ai := e.Agent.Initialize.AgentInfo
+			s.Agent = strings.TrimSpace(sanitizeClaim(ai.Name) + " " + sanitizeClaim(ai.Version))
+		}
 	case "available_commands_update":
 		s.Commands = s.Commands[:0]
 		for _, cmd := range u.AvailableCommands {
@@ -815,6 +830,26 @@ func (t *tracker) promptUpdates(sessID string, c call, params json.RawMessage) (
 	fwd := t.targetsLocked(sessID, c.Conn)
 	s.Forwarded += len(fwd) * len(raws)
 	return raws, fwd, ev
+}
+
+// agentLabel names the agent speaking in a session for the log: "agent",
+// plus its name and version once known (a subagent speaks as its root's).
+func (t *tracker) agentLabel(sessID string) string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	seen := map[string]bool{}
+	for id := sessID; id != "" && !seen[id]; {
+		seen[id] = true
+		s, ok := t.sessions[id]
+		if !ok {
+			break
+		}
+		if s.Agent != "" {
+			return roleAgent + " " + s.Agent
+		}
+		id = s.Parent
+	}
+	return roleAgent
 }
 
 // participants returns who should see what sender sends to the session.

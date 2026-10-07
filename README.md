@@ -98,6 +98,15 @@ Debug endpoints:
 `/debug/log`, `/debug/sessions`, `/debug/messages/{seq}`), so mount it at
 `/debug/`.
 
+`who=` is the ACP party that said a message. The agent's messages (its
+`session/update` content, its requests such as `session/request_permission`,
+and its prompt results) read `who=agent <name> <version>` (from the
+mirrored `agentInfo`) with `via=` the authenticated client that posted them,
+since a client mirroring its agent (acp-chat) posts them under its own
+credential. Everything else, including a person's prompts, answers and a
+mirroring client's `_meta.entire` notes, reads `who=` that client's
+identity. Ownership warnings always use the authenticated identity.
+
 Log markers: `●` info, `◆` waiting for input, `↻` resume/replay/forward,
 `✗` failure, `⚠` warning, `■` session ended (followed by a summary).
 

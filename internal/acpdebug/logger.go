@@ -27,7 +27,8 @@ type entry struct {
 	Proto   string          `json:"proto,omitempty"`
 	Conn    string          `json:"conn,omitempty"`
 	Session string          `json:"session,omitempty"`
-	Who     string          `json:"who,omitempty"`
+	Who     string          `json:"who,omitempty"` // the ACP party that said it
+	Via     string          `json:"via,omitempty"` // the authenticated client that posted it, when not Who
 	Note    string          `json:"note,omitempty"`
 	Events  []string        `json:"events,omitempty"`
 	Msg     json.RawMessage `json:"msg,omitempty"`
@@ -225,6 +226,9 @@ func prettyParts(e entry, full bool) (head, body string) {
 	}
 	if e.Who != "" {
 		fmt.Fprintf(&b, " who=%s", oneLine(e.Who))
+	}
+	if e.Via != "" {
+		fmt.Fprintf(&b, " via=%s", oneLine(e.Via))
 	}
 	if e.Proto != "" {
 		fmt.Fprintf(&b, " (%s)", oneLine(e.Proto))

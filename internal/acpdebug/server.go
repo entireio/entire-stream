@@ -252,6 +252,11 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 		}
 		ev, targets := s.trk.observeForward(c, m, raw, sessID)
 		e.Events = append(e.Events, ev...)
+		// Name the ACP party that said it: what the agent says is posted by
+		// the client mirroring it, under that client's credential.
+		if senderRole(m) == roleAgent {
+			e.Who, e.Via = s.trk.agentLabel(sessID), c.Who.Label
+		}
 		if sessID != "" {
 			e.Session = s.trk.label(sessID)
 		}
