@@ -3507,3 +3507,7 @@ yes it idd, went from 18,20,23 to 68
 ---
 
 no, leave the prompt but it seems doubtful its noise when it was steady before
+
+---
+
+yes
