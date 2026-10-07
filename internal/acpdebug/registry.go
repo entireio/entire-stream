@@ -72,6 +72,12 @@ type connection struct {
 	closed  chan struct{}
 
 	lastSeen atomic.Int64 // unix nanos of the last request naming this connection
+
+	// relay is set at initialize when the client advertised
+	// clientCapabilities._meta.entire.relay: it runs session/prompt requests
+	// relayed from other participants, and its session/request_permission
+	// requests are offered to them instead of answered by the stub.
+	relay atomic.Bool
 }
 
 func (c *connection) touch() { c.lastSeen.Store(time.Now().UnixNano()) }
@@ -145,6 +151,19 @@ func (r *registry) lookup(id string) (*connection, bool) {
 	defer r.mu.Unlock()
 	c, ok := r.conns[id]
 	return c, ok
+}
+
+// reading reports whether a reader is attached to the stream right now.
+func (r *registry) reading(c *connection, key string) bool {
+	r.mu.Lock()
+	s, ok := c.streams[key]
+	r.mu.Unlock()
+	if !ok {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.attached
 }
 
 // opened reports whether the client ever opened this stream, without

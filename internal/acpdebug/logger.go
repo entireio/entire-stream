@@ -27,7 +27,9 @@ type entry struct {
 	Proto   string          `json:"proto,omitempty"`
 	Conn    string          `json:"conn,omitempty"`
 	Session string          `json:"session,omitempty"`
-	Who     string          `json:"who,omitempty"`
+	Who     string          `json:"who,omitempty"`  // the ACP party that said it
+	Via     string          `json:"via,omitempty"`  // the authenticated client that posted it, when not Who
+	Turn    int             `json:"turn,omitempty"` // the session turn an agent message belongs to
 	Note    string          `json:"note,omitempty"`
 	Events  []string        `json:"events,omitempty"`
 	Msg     json.RawMessage `json:"msg,omitempty"`
@@ -51,7 +53,8 @@ type logger struct {
 	out     io.Writer
 	jsonl   io.Writer
 	compact bool
-	full    bool // never abbreviate message bodies
+	full    bool  // never abbreviate message bodies
+	tail    *tail // recent lines for GET /debug/log; nil disables
 
 	seq         int
 	stored      map[int]json.RawMessage // recent messages, by seq
@@ -100,10 +103,10 @@ func (l *logger) log(e entry) {
 		l.store(e.Seq, e.Msg)
 		l.mu.Unlock()
 	}
-	var text string
+	var head, body string
 	var record []byte
-	if l.out != nil {
-		text = pretty(e, l.compact, l.full)
+	if l.out != nil || l.tail != nil {
+		head, body = prettyParts(e, l.full)
 	}
 	if l.jsonl != nil {
 		record = append(marshalEntry(e), '\n')
@@ -111,10 +114,18 @@ func (l *logger) log(e entry) {
 	l.wmu.Lock()
 	defer l.wmu.Unlock()
 	if l.out != nil {
+		text := head
+		if !l.compact {
+			text += body
+		}
 		io.WriteString(l.out, text)
 	}
 	if l.jsonl != nil {
 		l.jsonl.Write(record)
+	}
+	// Under wmu, so log views see lines in the terminal's order.
+	if l.tail != nil {
+		l.tail.add(logLine{Seq: e.Seq, Session: e.Session, Text: head, Body: body})
 	}
 }
 
@@ -188,6 +199,17 @@ func needsEscape(r rune) bool {
 }
 
 func pretty(e entry, compact, full bool) string {
+	head, body := prettyParts(e, full)
+	if compact {
+		return head
+	}
+	return head + body
+}
+
+// prettyParts formats e as the pretty log does: head is the --compact form
+// (header, summary, notes, events) and body the indented message body that
+// follows it otherwise.
+func prettyParts(e entry, full bool) (head, body string) {
 	var b strings.Builder
 	arrow := "←"
 	if e.Dir == dirOut {
@@ -203,8 +225,14 @@ func pretty(e entry, compact, full bool) string {
 	if e.Session != "" {
 		fmt.Fprintf(&b, " sess=%s", oneLine(e.Session))
 	}
+	if e.Turn > 0 {
+		fmt.Fprintf(&b, " turn=%d", e.Turn)
+	}
 	if e.Who != "" {
 		fmt.Fprintf(&b, " who=%s", oneLine(e.Who))
+	}
+	if e.Via != "" {
+		fmt.Fprintf(&b, " via=%s", oneLine(e.Via))
 	}
 	if e.Proto != "" {
 		fmt.Fprintf(&b, " (%s)", oneLine(e.Proto))
@@ -231,7 +259,9 @@ func pretty(e entry, compact, full bool) string {
 	for _, ev := range e.Events {
 		fmt.Fprintf(&b, "%s%s\n", indent, oneLine(ev))
 	}
-	if len(e.Msg) > 0 && !compact {
+	head = b.String()
+	b.Reset()
+	if len(e.Msg) > 0 {
 		body, cut := displayJSON(e.Msg, !full)
 		var buf bytes.Buffer
 		if json.Indent(&buf, body, indent, "  ") == nil {
@@ -247,27 +277,35 @@ func pretty(e entry, compact, full bool) string {
 			fmt.Fprintf(&b, "%s(%d long string(s) abbreviated; full message: GET /debug/messages/%d, or run with --full)\n", indent, cut, e.Seq)
 		}
 	}
-	return b.String()
+	return head, b.String()
 }
 
 const redacted = "[redacted]"
 
 // secretKey matches object keys whose values are redacted inside
-// params.mcpServers entries.
+// mcpServers entries.
 var secretKey = regexp.MustCompile(`(?i)authorization|api[-_]?key|token|secret|password`)
 
 // redactPath reports whether the value at path (object keys from the root;
-// "[]" for array elements) is a secret in a message's MCP server list:
-// headers[*].value / env[*].value, or any value under a secret-looking key.
+// "[]" for array elements) is a secret in an MCP server list, wherever the
+// list appears (params.mcpServers, or a session request a mirroring client
+// forwards inside _meta): headers[*].value / env[*].value, or any value
+// under a secret-looking key.
 func redactPath(path []string) bool {
-	if len(path) < 4 || path[0] != "params" || path[1] != "mcpServers" || path[2] != "[]" {
-		return false
+	for i := 0; i+2 < len(path); i++ {
+		if path[i] != "mcpServers" || path[i+1] != "[]" {
+			continue
+		}
+		rest := path[i+2:] // inside one server entry
+		last := rest[len(rest)-1]
+		if last != "[]" && secretKey.MatchString(last) {
+			return true
+		}
+		if len(rest) == 3 && (rest[0] == "headers" || rest[0] == "env") && rest[1] == "[]" && last == "value" {
+			return true
+		}
 	}
-	last := path[len(path)-1]
-	if last != "[]" && secretKey.MatchString(last) {
-		return true
-	}
-	return len(path) == 6 && (path[3] == "headers" || path[3] == "env") && path[4] == "[]" && last == "value"
+	return false
 }
 
 // displayJSON prepares a message body for the pretty log: it replaces secret

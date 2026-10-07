@@ -46,10 +46,7 @@ func main() {
 	mux.Handle("/acp", srv)
 	mux.Handle("/debug/", srv.DebugHandler())
 
-	var protocols http.Protocols
-	protocols.SetHTTP1(true)
-	protocols.SetUnencryptedHTTP2(true) // the RFD requires HTTP/2; h2c locally
-	hs := &http.Server{Handler: mux, Protocols: &protocols, ReadHeaderTimeout: 10 * time.Second}
+	hs := newHTTPServer(mux, headerTimeout)
 
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
@@ -62,7 +59,7 @@ func main() {
 	} else {
 		fmt.Fprintf(os.Stderr, "acp-debug-server: WARNING: listening on %s, which is reachable beyond this machine; anyone who can connect can read logged messages, including MCP secrets, via /debug/messages\n", ln.Addr())
 	}
-	fmt.Printf("acp-debug-server listening on http://%s/acp (HTTP/1.1 + h2c); debug: http://%s/debug/sessions, /debug/messages/{#}\n", ln.Addr(), ln.Addr())
+	fmt.Printf("acp-debug-server listening on http://%s/acp (HTTP/1.1 + h2c); debug: http://%s/debug/view, /debug/sessions, /debug/messages/{#}\n", ln.Addr(), ln.Addr())
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -82,4 +79,29 @@ func main() {
 		log.Fatal(err)
 	}
 	<-shutdownDone // let Shutdown finish draining before the deferred JSONL close
+}
+
+// headerTimeout bounds how long a client may take to send request headers.
+const headerTimeout = 10 * time.Second
+
+// newHTTPServer serves h over HTTP/1.1 and unencrypted HTTP/2 (h2c), which
+// the RFD requires. Slow request headers are cut off after headerTimeout.
+// On an h2c connection Go keeps that header deadline for the whole
+// connection, which would end every SSE stream on it headerTimeout after
+// connecting; so once a connection is active its read deadline is cleared.
+// HTTP/1.1 sets the header deadline again before each request.
+func newHTTPServer(h http.Handler, headerTimeout time.Duration) *http.Server {
+	var protocols http.Protocols
+	protocols.SetHTTP1(true)
+	protocols.SetUnencryptedHTTP2(true)
+	return &http.Server{
+		Handler:           h,
+		Protocols:         &protocols,
+		ReadHeaderTimeout: headerTimeout,
+		ConnState: func(c net.Conn, st http.ConnState) {
+			if st == http.StateActive {
+				_ = c.SetReadDeadline(time.Time{})
+			}
+		},
+	}
 }

@@ -41,18 +41,22 @@ var knownUpdates = map[string]bool{
 
 // update is the union of the session/update fields the summaries use.
 type update struct {
-	Kind              string            `json:"sessionUpdate"`
-	Content           json.RawMessage   `json:"content"`
-	ToolCallID        string            `json:"toolCallId"`
-	Name              string            `json:"name"`
-	Title             string            `json:"title"`
-	ToolKind          string            `json:"kind"`
-	Status            string            `json:"status"`
-	State             string            `json:"state"`
-	StopReason        string            `json:"stopReason"`
-	Entries           []json.RawMessage `json:"entries"`
-	Used              *int64            `json:"used"`
-	Size              *int64            `json:"size"`
+	Kind       string            `json:"sessionUpdate"`
+	Content    json.RawMessage   `json:"content"`
+	ToolCallID string            `json:"toolCallId"`
+	Name       string            `json:"name"`
+	Title      string            `json:"title"`
+	ToolKind   string            `json:"kind"`
+	Status     string            `json:"status"`
+	State      string            `json:"state"`
+	StopReason string            `json:"stopReason"`
+	Entries    []json.RawMessage `json:"entries"`
+	Used       *int64            `json:"used"`
+	Size       *int64            `json:"size"`
+	Cost       *struct {
+		Amount   float64 `json:"amount"`
+		Currency string  `json:"currency"`
+	} `json:"cost"`
 	Locations         []json.RawMessage `json:"locations"`
 	RawInput          json.RawMessage   `json:"rawInput"`
 	RawOutput         json.RawMessage   `json:"rawOutput"`
@@ -126,6 +130,12 @@ func summarize(m message) string {
 	switch {
 	case m.Method == "session/update":
 		return "session/update " + summarizeUpdate(m.Params)
+	case m.Method == "_entire/agent_error":
+		return describeAgentError(m.Params)
+	case m.Method == "_entire/agent_message":
+		return describeAgentMessage(m.Params)
+	case m.Method == "session/request_permission" && m.isRequest():
+		return fmt.Sprintf("request session/request_permission id=%s: %s", m.ID, describePermissionAsk(m.Params))
 	case m.isRequest():
 		return fmt.Sprintf("request %s id=%s", preview(m.Method), m.ID)
 	case m.Method != "":
@@ -133,6 +143,19 @@ func summarize(m message) string {
 	case len(m.Error) > 0:
 		return fmt.Sprintf("error response id=%s: %s", m.ID, errorText(m.Error))
 	case len(m.Result) > 0:
+		var r struct {
+			Outcome *struct {
+				Outcome  string `json:"outcome"`
+				OptionID string `json:"optionId"`
+			} `json:"outcome"`
+		}
+		if json.Unmarshal(m.Result, &r) == nil && r.Outcome != nil {
+			// The answer to a session/request_permission.
+			if r.Outcome.Outcome == "selected" {
+				return fmt.Sprintf("response id=%s: selected option %q", m.ID, preview(r.Outcome.OptionID))
+			}
+			return fmt.Sprintf("response id=%s: %s", m.ID, preview(r.Outcome.Outcome))
+		}
 		return fmt.Sprintf("response id=%s", m.ID)
 	default:
 		return "unrecognized JSON-RPC message"
@@ -185,7 +208,11 @@ func describeUpdate(u update) string {
 		return fmt.Sprintf("plan: %d entries", len(u.Entries))
 	case "usage_update":
 		if u.Used != nil && u.Size != nil {
-			return fmt.Sprintf("usage_update: %d/%d", *u.Used, *u.Size)
+			s := fmt.Sprintf("usage_update: %d/%d", *u.Used, *u.Size)
+			if u.Cost != nil {
+				s += fmt.Sprintf(" cost %.4f %s", u.Cost.Amount, preview(u.Cost.Currency))
+			}
+			return s
 		}
 	case "state_update":
 		if u.StopReason != "" {
@@ -206,8 +233,13 @@ func describeUpdate(u update) string {
 			return "current_mode_update: " + u.CurrentModeID
 		}
 	case "session_info_update":
+		var parts []string
 		if u.Title != "" {
-			return fmt.Sprintf("session_info_update: title %q", preview(u.Title))
+			parts = append(parts, fmt.Sprintf("title %q", preview(u.Title)))
+		}
+		parts = append(parts, describeEntire(u.Meta["entire"])...)
+		if len(parts) > 0 {
+			return "session_info_update: " + strings.Join(parts, "; ")
 		}
 	case "subagent_spawned":
 		return fmt.Sprintf("subagent_spawned: %s %q task=%q", u.SubagentSessionID, u.Name, preview(u.Task))
@@ -227,6 +259,238 @@ func describeUpdate(u update) string {
 		return fmt.Sprintf("notice [%s]: %s", firstNonEmpty(u.Severity, "info"), preview(firstNonEmpty(u.Title, u.Description)))
 	}
 	return preview(u.Kind)
+}
+
+// describeEntire summarizes the _meta.entire events a mirroring client adds
+// to session_info_update: the agent's own info, permission requests and
+// decisions, cancel requests and turn ends.
+func describeEntire(raw json.RawMessage) []string {
+	var e struct {
+		Agent *struct {
+			Initialize struct {
+				AgentInfo struct {
+					Name    string `json:"name"`
+					Version string `json:"version"`
+				} `json:"agentInfo"`
+			} `json:"initialize"`
+			Session struct {
+				Modes struct {
+					CurrentModeID string `json:"currentModeId"`
+				} `json:"modes"`
+				Models struct {
+					CurrentModelID string `json:"currentModelId"`
+				} `json:"models"`
+				ConfigOptions []struct {
+					ID           string          `json:"id"`
+					CurrentValue json.RawMessage `json:"currentValue"`
+				} `json:"configOptions"`
+			} `json:"session"`
+		} `json:"agent"`
+		Permission *struct {
+			State      string `json:"state"`
+			ToolCallID string `json:"toolCallId"`
+			ToolCall   struct {
+				ToolCallID string `json:"toolCallId"`
+				Title      string `json:"title"`
+			} `json:"toolCall"`
+			Options []struct {
+				Name string `json:"name"`
+				Kind string `json:"kind"`
+			} `json:"options"`
+			Name string `json:"name"`
+			Kind string `json:"kind"`
+			By   string `json:"by"`
+		} `json:"permission"`
+		Cancel *struct {
+			By string `json:"by"`
+		} `json:"cancel"`
+		AgentExit *struct {
+			Error  string `json:"error"`
+			Stderr string `json:"stderr"`
+		} `json:"agentExit"`
+		Replay *struct {
+			State  string `json:"state"`
+			Method string `json:"method"`
+		} `json:"replay"`
+		ClientRequest *struct {
+			Method string `json:"method"`
+			Params struct {
+				ConfigID string `json:"configId"`
+				Value    any    `json:"value"`
+				ModeID   string `json:"modeId"`
+			} `json:"params"`
+			Error json.RawMessage `json:"error"`
+		} `json:"clientRequest"`
+		TurnEnd *struct {
+			StopReason string          `json:"stopReason"`
+			Error      json.RawMessage `json:"error"`
+			Response   struct {
+				Usage *tokenUsage `json:"usage"`
+			} `json:"response"`
+		} `json:"turnEnd"`
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &e) != nil {
+		return nil
+	}
+	var out []string
+	if a := e.Agent; a != nil {
+		s := strings.TrimSpace("agent " + preview(a.Initialize.AgentInfo.Name) + " " + preview(a.Initialize.AgentInfo.Version))
+		// Session settings: config options when the agent has them (mode,
+		// model, effort, ...), else the older modes/models fields.
+		settings := map[string]string{}
+		for _, o := range a.Session.ConfigOptions {
+			var v any
+			if json.Unmarshal(o.CurrentValue, &v) == nil && o.ID != "" {
+				settings[o.ID] = fmt.Sprint(v)
+			}
+		}
+		if _, ok := settings["mode"]; !ok && a.Session.Modes.CurrentModeID != "" {
+			settings["mode"] = a.Session.Modes.CurrentModeID
+		}
+		if _, ok := settings["model"]; !ok && a.Session.Models.CurrentModelID != "" {
+			settings["model"] = a.Session.Models.CurrentModelID
+		}
+		for _, k := range []string{"mode", "model", "effort", "fast"} {
+			if v, ok := settings[k]; ok {
+				s += " " + k + "=" + preview(v)
+			}
+		}
+		out = append(out, s)
+	}
+	if p := e.Permission; p != nil {
+		switch p.State {
+		case "pending":
+			opts := make([]string, 0, len(p.Options))
+			for _, o := range p.Options {
+				opts = append(opts, fmt.Sprintf("%q (%s)", preview(o.Name), preview(o.Kind)))
+			}
+			out = append(out, fmt.Sprintf("permission requested: %s %q options: %s", preview(p.ToolCall.ToolCallID), preview(p.ToolCall.Title), strings.Join(opts, ", ")))
+		case "selected":
+			out = append(out, fmt.Sprintf("permission %s → %q (%s) by %s", preview(p.ToolCallID), preview(p.Name), preview(p.Kind), preview(p.By)))
+		default:
+			out = append(out, fmt.Sprintf("permission %s → %s by %s", preview(p.ToolCallID), preview(p.State), preview(p.By)))
+		}
+	}
+	if c := e.Cancel; c != nil {
+		out = append(out, "cancel requested by "+preview(c.By))
+	}
+	if r := e.Replay; r != nil {
+		if r.State == "start" {
+			out = append(out, "history replay starts ("+preview(r.Method)+"): the updates that follow are history")
+		} else {
+			out = append(out, "history replay ends ("+preview(r.Method)+")")
+		}
+	}
+	if r := e.ClientRequest; r != nil {
+		s := "client request " + preview(r.Method)
+		switch {
+		case r.Params.ConfigID != "":
+			s += fmt.Sprintf(" %s=%s", preview(r.Params.ConfigID), preview(fmt.Sprint(r.Params.Value)))
+		case r.Params.ModeID != "":
+			s += " mode=" + preview(r.Params.ModeID)
+		}
+		if len(r.Error) > 0 {
+			s += ": failed: " + errorText(r.Error)
+		} else {
+			s += ": ok"
+		}
+		out = append(out, s)
+	}
+	if x := e.AgentExit; x != nil {
+		s := "agent exited: " + preview(x.Error)
+		if l := lastLine(x.Stderr); l != "" {
+			s += " (stderr: " + preview(l) + ")"
+		}
+		out = append(out, s)
+	}
+	if t := e.TurnEnd; t != nil {
+		var s string
+		if len(t.Error) > 0 {
+			s = fmt.Sprintf("turn end (%s: %s)", preview(t.StopReason), errorText(t.Error))
+		} else if t.StopReason != "" {
+			s = fmt.Sprintf("turn end (%s)", preview(t.StopReason))
+		} else {
+			s = "turn end"
+		}
+		if u := t.Response.Usage; u != nil {
+			s += " tokens: " + u.String()
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// describePermissionAsk summarizes what a permission request asks: the
+// tool call's title and the options.
+func describePermissionAsk(params json.RawMessage) string {
+	var p struct {
+		ToolCall struct {
+			Title string `json:"title"`
+		} `json:"toolCall"`
+		Options []struct {
+			Name string `json:"name"`
+			Kind string `json:"kind"`
+		} `json:"options"`
+	}
+	_ = json.Unmarshal(params, &p)
+	opts := make([]string, 0, len(p.Options))
+	for _, o := range p.Options {
+		opts = append(opts, fmt.Sprintf("%q (%s)", preview(o.Name), preview(o.Kind)))
+	}
+	return fmt.Sprintf("%q options: %s", preview(p.ToolCall.Title), strings.Join(opts, ", "))
+}
+
+// describeAgentError summarizes a mirroring client's report of a failed
+// handshake step, with the last line the agent printed to stderr.
+func describeAgentError(params json.RawMessage) string {
+	var p struct {
+		Stage  string          `json:"stage"`
+		Error  json.RawMessage `json:"error"`
+		Stderr string          `json:"stderr"`
+	}
+	_ = json.Unmarshal(params, &p)
+	s := fmt.Sprintf("agent failed at %s: %s", preview(firstNonEmpty(p.Stage, "?")), errorText(p.Error))
+	if l := lastLine(p.Stderr); l != "" {
+		s += " (stderr: " + preview(l) + ")"
+	}
+	return s
+}
+
+// describeAgentMessage summarizes an agent message a mirroring client
+// forwarded because no other channel carries it, and its answer.
+func describeAgentMessage(params json.RawMessage) string {
+	var p struct {
+		Message struct {
+			Method string `json:"method"`
+		} `json:"message"`
+		Reply struct {
+			Error json.RawMessage `json:"error"`
+		} `json:"reply"`
+	}
+	_ = json.Unmarshal(params, &p)
+	s := "agent sent " + preview(firstNonEmpty(p.Message.Method, "?"))
+	if len(p.Reply.Error) > 0 {
+		s += ", answered " + errorText(p.Reply.Error)
+	}
+	return s
+}
+
+func lastLine(s string) string {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
+}
+
+// tokenUsage is ACP's per-turn usage in a prompt response.
+type tokenUsage struct {
+	Input       int64 `json:"inputTokens"`
+	Output      int64 `json:"outputTokens"`
+	CachedRead  int64 `json:"cachedReadTokens"`
+	CachedWrite int64 `json:"cachedWriteTokens"`
+	Total       int64 `json:"totalTokens"`
+}
+
+func (u tokenUsage) String() string {
+	return fmt.Sprintf("total %d (in %d, out %d, cache read %d, cache write %d)", u.Total, u.Input, u.Output, u.CachedRead, u.CachedWrite)
 }
 
 func describeToolCall(u update) string {

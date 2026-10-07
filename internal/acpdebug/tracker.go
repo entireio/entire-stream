@@ -44,6 +44,13 @@ var (
 	historyBytesLimit = 64 << 20
 )
 
+// histEntry is one stored session/update. seq is tracker-wide and strictly
+// increasing, so histories of related sessions can be merged in arrival order.
+type histEntry struct {
+	seq uint64
+	raw []byte
+}
+
 type toolCall struct {
 	Name   string `json:"name,omitempty"`
 	Title  string `json:"title,omitempty"`
@@ -51,12 +58,49 @@ type toolCall struct {
 	// Abandoned is set when the turn or session ended while the call was
 	// still pending/in_progress.
 	Abandoned bool `json:"abandoned,omitempty"`
-	turn      int  // turn the call belongs to; calls made between turns belong to the next one
+	// Permission is how a permission question about the call was decided
+	// (option, kind, and who decided), from the client's mirrored decision.
+	Permission string `json:"permission,omitempty"`
+	turn       int    // turn the call belongs to; calls made between turns belong to the next one
 }
 
 type turn struct {
-	StartedAt  time.Time `json:"startedAt"`
-	StopReason string    `json:"stopReason,omitempty"`
+	StartedAt  time.Time       `json:"startedAt"`
+	StopReason string          `json:"stopReason,omitempty"`
+	Usage      json.RawMessage `json:"usage,omitempty"`  // the agent's token usage for the turn, as reported
+	By         string          `json:"by,omitempty"`     // who prompted it
+	Prompt     string          `json:"prompt,omitempty"` // what they asked (text, shortened)
+}
+
+// promptPreviewLen bounds the prompt text kept on a turn.
+const promptPreviewLen = 120
+
+// shorten keeps s on one line and at most n runes.
+func shorten(s string, n int) string {
+	s = strings.Join(strings.Fields(oneLine(s)), " ")
+	if r := []rune(s); len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return s
+}
+
+// promptText returns the text of a prompt's content blocks.
+func promptText(blocks []json.RawMessage) string {
+	var parts []string
+	for _, b := range blocks {
+		var c struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(b, &c) == nil {
+			if c.Type == "text" {
+				parts = append(parts, c.Text)
+			} else if c.Type != "" {
+				parts = append(parts, "<"+c.Type+">")
+			}
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 type child struct {
@@ -72,6 +116,8 @@ type session struct {
 	Parent     string               `json:"parent,omitempty"`
 	Name       string               `json:"name,omitempty"`
 	Title      string               `json:"title,omitempty"`
+	Agent      string               `json:"agent,omitempty"` // agentInfo name and version, from a mirroring client's _meta.entire.agent
+	Tokens     tokenUsage           `json:"tokens"`          // sum of the turns' usage
 	Cwd        string               `json:"cwd,omitempty"`
 	Status     string               `json:"status"`
 	Owner      identity             `json:"owner"`
@@ -96,9 +142,20 @@ type session struct {
 	MaxMessage int                  `json:"maxMessageBytes"`
 	Forwarded  int                  `json:"forwarded"`
 
-	history      [][]byte
+	history      []histEntry
 	historyBytes int
-	histWarned   bool
+	// replaying is set between a mirroring client's replay start and end
+	// events (session/load history): those updates are history, not turns.
+	// replayConn set it; its leaving, or anyone else prompting, clears it.
+	replaying  bool
+	replayConn string
+	// replayDup: the replaying session already had history here, so the
+	// replayed updates are copies, logged but not recorded or forwarded.
+	replayDup bool
+	// queued are prompts sent while a turn was running; each starts its
+	// turn when the one before ends (agents run prompts one at a time).
+	queued     []turn
+	histWarned bool
 	// expiredWarned records identity keys already warned about for an
 	// expired credential, so the warning fires once per session and identity.
 	expiredWarned map[string]bool
@@ -120,6 +177,7 @@ type tracker struct {
 	sessions map[string]*session
 	order    []string
 	deleted  map[string]bool // connection IDs that sent DELETE
+	histSeq  uint64          // last history sequence number handed out
 }
 
 func newTracker(now func() time.Time) *tracker {
@@ -257,7 +315,8 @@ func (t *tracker) recordHistoryLocked(s *session, raw []byte, ev *events) {
 	// After the first refusal nothing more is stored, so a replay is a clean
 	// prefix of the session rather than one with holes in it.
 	if !s.histWarned && len(s.history) < historyLimit && s.historyBytes+len(raw) <= historyBytesLimit {
-		s.history = append(s.history, raw)
+		t.histSeq++
+		s.history = append(s.history, histEntry{seq: t.histSeq, raw: raw})
 		s.historyBytes += len(raw)
 		return
 	}
@@ -362,25 +421,36 @@ func (t *tracker) observeForward(c call, m message, raw []byte, sessID string) (
 			ev.add(markWarn, "prompt for %s session %s", s.Status, s.ID)
 		}
 		writerLocked(s, c)
-		t.turnStartedLocked(s, "prompt from "+c.Who.Label, &ev)
+		var p struct {
+			Prompt []json.RawMessage `json:"prompt"`
+		}
+		_ = json.Unmarshal(m.Params, &p)
+		t.stopStaleReplayLocked(s, c.Conn, &ev)
+		t.promptTurnLocked(s, c.Who.Label, promptText(p.Prompt), &ev)
 	case "session/cancel":
 		s := t.lookup(sessID, c, m.Method, &ev)
 		t.touch(s, c, "cancelled", &ev)
 		ev.add(markInfo, "cancel requested for %s by %s", sessID, c.Who.Label)
 	case "session/update":
-		t.observeUpdate(c, m, raw, sessID, &ev)
-		fwd = t.targetsLocked(sessID, c.Conn)
+		if t.observeUpdate(c, m, raw, sessID, &ev) {
+			fwd = t.targetsLocked(sessID, c.Conn)
+		}
 		if s, ok := t.sessions[sessID]; ok {
 			s.Forwarded += len(fwd)
 		}
 	default:
+		if sessID == "" {
+			break // connection-level (e.g. _entire/agent_error): no session to track
+		}
 		s := t.lookup(sessID, c, m.Method, &ev)
 		t.touch(s, c, "addressed", &ev)
 	}
 	return ev, fwd
 }
 
-func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev *events) {
+// It reports whether the update should be forwarded to participants: not
+// a replayed copy of history they already have.
+func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev *events) bool {
 	_, u, ok := parseUpdate(m.Params)
 	s := t.lookup(sessID, c, "session/update", ev)
 	t.touch(s, c, "updated", ev)
@@ -388,7 +458,35 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 	if !ok {
 		s.Warnings++
 		ev.add(markWarn, "session/update without a parsable update object")
-		return
+		return true
+	}
+	// A history replay (session/load) the mirroring client brackets with
+	// replay start/end markers. Replayed updates are history, not new
+	// activity: they never start or end turns or change tool state. If this
+	// server already tracked the session, they are copies and only logged.
+	if state := replayState(u); state != "" {
+		if state == "start" {
+			s.replaying, s.replayConn, s.replayDup = true, c.Conn, len(s.history) > 0
+			if s.replayDup {
+				ev.add(markResume, "replay of %s: already tracked here, so the replayed updates are logged but not recorded or forwarded again", s.ID)
+			}
+		} else {
+			s.replaying, s.replayDup = false, false
+		}
+		t.recordHistoryLocked(s, append([]byte(nil), raw...), ev)
+		s.Updates[u.Kind]++
+		if state != "start" {
+			t.startQueuedLocked(s, ev) // a prompt queued during the replay
+		}
+		return true
+	}
+	if s.replaying && c.Conn == s.replayConn {
+		if s.replayDup {
+			return false
+		}
+		t.recordHistoryLocked(s, append([]byte(nil), raw...), ev)
+		s.Updates[u.Kind]++
+		return true
 	}
 	if s.closedOrEnded() {
 		s.Warnings++
@@ -409,8 +507,14 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 
 	switch u.Kind {
 	case "user_message_chunk", "user_message":
+		// A client's echo of its own prompt (acp-chat mirrors typed prompts
+		// this way): that person prompted the turn.
+		text := promptText([]json.RawMessage{u.Content})
+		t.stopStaleReplayLocked(s, c.Conn, ev)
 		if !s.turnOpen() {
-			t.turnStartedLocked(s, "user message", ev)
+			t.promptTurnLocked(s, c.Who.Label, text, ev)
+		} else if last := &s.Turns[len(s.Turns)-1]; last.By == c.Who.Label && !s.replaying {
+			last.Prompt = shorten(last.Prompt+text, promptPreviewLen) // a prompt in several chunks
 		}
 	case "agent_message_chunk", "agent_thought_chunk", "agent_message":
 		if !s.turnOpen() {
@@ -461,6 +565,40 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 	case "session_info_update":
 		if u.Title != "" {
 			s.Title = u.Title
+		}
+		var e struct {
+			Agent *struct {
+				Initialize struct {
+					AgentInfo struct {
+						Name    string `json:"name"`
+						Version string `json:"version"`
+					} `json:"agentInfo"`
+				} `json:"initialize"`
+				SessionParams struct {
+					Cwd string `json:"cwd"`
+				} `json:"sessionParams"`
+			} `json:"agent"`
+		}
+		if json.Unmarshal(u.Meta["entire"], &e) == nil && e.Agent != nil {
+			ai := e.Agent.Initialize.AgentInfo
+			s.Agent = strings.TrimSpace(sanitizeClaim(ai.Name) + " " + sanitizeClaim(ai.Version))
+			// The session/new (or load/resume) request the client sent its
+			// agent: the session's working directory.
+			if cwd := e.Agent.SessionParams.Cwd; cwd != "" {
+				s.Cwd = cwd
+			}
+		}
+		t.recordUsageLocked(s, u.Meta["entire"])
+		t.recordPermissionLocked(s, c, u.Meta["entire"])
+		var x struct {
+			AgentExit *struct {
+				Error string `json:"error"`
+			} `json:"agentExit"`
+		}
+
+		if json.Unmarshal(u.Meta["entire"], &x) == nil && x.AgentExit != nil {
+			s.Failures++
+			ev.add(markFailure, "agent for %s exited: %s", s.ID, oneLine(x.AgentExit.Error))
 		}
 	case "available_commands_update":
 		s.Commands = s.Commands[:0]
@@ -522,6 +660,7 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 			ev.add(markFailure, "notice: %s", preview(firstNonEmpty(u.Title, u.Description)))
 		}
 	}
+	return true
 }
 
 // subagentRunning lists subagent states that mean it is still working; any
@@ -592,7 +731,194 @@ func (t *tracker) toolStatusLocked(s *session, id string, tc *toolCall, ev *even
 	}
 }
 
+// stopStaleReplayLocked ends a replay that someone other than the replaying
+// client is talking over: its client went away without an end event.
+func (t *tracker) stopStaleReplayLocked(s *session, conn string, ev *events) {
+	if s.replaying && conn != s.replayConn {
+		s.replaying = false
+		t.startQueuedLocked(s, ev)
+	}
+}
+
+// promptAbandoned settles a prompt that will not run (refused, or never
+// answered): it leaves the queue if still queued, or, if its turn is the one
+// running, that turn ends with reason. It reports what it did, or "".
+func (t *tracker) promptAbandoned(sessID, by, prompt, reason string) string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	s, ok := t.sessions[sessID]
+	if !ok {
+		return ""
+	}
+	if t.dequeueLocked(s, by, prompt) {
+		return fmt.Sprintf("%s queued prompt from %s dropped from %s", markInfo, by, sessID)
+	}
+	if s.turnOpen() {
+		if last := s.Turns[len(s.Turns)-1]; last.By == by && last.Prompt == prompt {
+			var ev events
+			t.turnEndedLocked(s, reason, &ev)
+			return strings.Join(ev, "; ")
+		}
+	}
+	return ""
+}
+
+// dequeueLocked removes the first queued prompt from by asking prompt.
+func (t *tracker) dequeueLocked(s *session, by, prompt string) bool {
+	for i, q := range s.queued {
+		if q.By == by && q.Prompt == prompt {
+			s.queued = append(s.queued[:i], s.queued[i+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
+// stubAnswered records the stub's end_turn answer to a prompt: a prompt
+// queued behind a running turn is dropped (the running turn is not its
+// own); otherwise its turn ends.
+func (t *tracker) stubAnswered(sessID, by, prompt string, c call) events {
+	t.mu.Lock()
+	s, ok := t.sessions[sessID]
+	if ok && t.dequeueLocked(s, by, prompt) {
+		t.mu.Unlock()
+		return events{fmt.Sprintf("%s stub answered the queued prompt from %s; the running turn continues", markInfo, by)}
+	}
+	t.mu.Unlock()
+	return t.turnEnded(sessID, "end_turn", c)
+}
+
+// ancestors returns id and its parents, nearest first.
+func (t *tracker) ancestors(id string) []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var out []string
+	seen := map[string]bool{}
+	for id != "" && !seen[id] {
+		seen[id] = true
+		out = append(out, id)
+		s, ok := t.sessions[id]
+		if !ok {
+			break
+		}
+		id = s.Parent
+	}
+	return out
+}
+
+// startQueuedLocked starts the turn of the oldest queued prompt, if any.
+// During a replay it waits: replayed history starts no turns, and the
+// queued prompt starts when the replay ends.
+func (t *tracker) startQueuedLocked(s *session, ev *events) {
+	if len(s.queued) == 0 || s.turnOpen() || s.closedOrEnded() || s.replaying {
+		return
+	}
+	q := s.queued[0]
+	s.queued = s.queued[1:]
+	why := "queued prompt from " + q.By
+	if q.Prompt != "" {
+		why += fmt.Sprintf(": %q", q.Prompt)
+	}
+	t.turnStartedLocked(s, why, ev)
+	last := &s.Turns[len(s.Turns)-1]
+	last.By, last.Prompt = q.By, q.Prompt
+}
+
+// promptTurnLocked starts a turn prompted by who, asking text, or queues it
+// while another turn runs.
+func (t *tracker) promptTurnLocked(s *session, who, text string, ev *events) {
+	if s.replaying {
+		return
+	}
+	text = shorten(text, promptPreviewLen)
+	if s.turnOpen() {
+		s.queued = append(s.queued, turn{By: who, Prompt: text})
+		ev.add(markInfo, "prompt from %s queued in %s: turn %d is still running", who, s.ID, len(s.Turns))
+		return
+	}
+	why := "prompt from " + who
+	if text != "" {
+		why += fmt.Sprintf(": %q", text)
+	}
+	t.turnStartedLocked(s, why, ev)
+	if last := &s.Turns[len(s.Turns)-1]; last.By == "" {
+		last.By, last.Prompt = who, text
+	}
+}
+
+// turnContext returns the session's current (or last) turn: its number,
+// who prompted it and what they asked; n is 0 when there is none.
+// With ended, it is the last turn that has ended instead (a turn end's
+// details arrive after a queued prompt may have started the next turn).
+func (t *tracker) turnContext(sessID string, ended bool) (n int, by, prompt string, open bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	s, ok := t.sessions[sessID]
+	if !ok || len(s.Turns) == 0 {
+		return 0, "", "", false
+	}
+	i := len(s.Turns) - 1
+	if ended {
+		for i >= 0 && s.Turns[i].StopReason == "" {
+			i--
+		}
+		if i < 0 {
+			return 0, "", "", false
+		}
+	}
+	return i + 1, s.Turns[i].By, s.Turns[i].Prompt, s.turnOpen()
+}
+
+// decider names who decided a permission question, as a mirroring client
+// reports it in _meta.entire.permission.by: "user" (typed at the client),
+// "auto" (the client approved it unasked) or "cancel" refer to the client
+// that posted the decision; anything else is already an identity.
+func decider(by string, poster identity) (who, how string) {
+	switch by {
+	case "user":
+		return poster.Label, "answering in the client's terminal"
+	case "auto":
+		return poster.Label, "'s client automatically (no prompt shown)"
+	case "cancel":
+		return poster.Label, "cancelled (turn cancelled or input closed)"
+	}
+	return by, ""
+}
+
+// recordPermissionLocked keeps a mirrored permission decision on its tool call.
+func (t *tracker) recordPermissionLocked(s *session, c call, entire json.RawMessage) {
+	var e struct {
+		Permission *struct {
+			State      string `json:"state"`
+			ToolCallID string `json:"toolCallId"`
+			Name       string `json:"name"`
+			Kind       string `json:"kind"`
+			By         string `json:"by"`
+		} `json:"permission"`
+	}
+	if json.Unmarshal(entire, &e) != nil || e.Permission == nil || e.Permission.State == "pending" {
+		return
+	}
+	p := e.Permission
+	tc, ok := s.Tools[p.ToolCallID]
+	if !ok {
+		return
+	}
+	who, _ := decider(p.By, c.Who)
+	switch {
+	case p.State == "selected" && p.By == "auto":
+		tc.Permission = fmt.Sprintf("%q (%s) auto-approved by %s's client", sanitizeClaim(p.Name), sanitizeClaim(p.Kind), who)
+	case p.State == "selected":
+		tc.Permission = fmt.Sprintf("%q (%s) by %s", sanitizeClaim(p.Name), sanitizeClaim(p.Kind), sanitizeClaim(who))
+	default:
+		tc.Permission = sanitizeClaim(p.State) + " by " + sanitizeClaim(who)
+	}
+}
+
 func (t *tracker) turnStartedLocked(s *session, why string, ev *events) {
+	if s.replaying {
+		return // replayed history (session/load), not a new turn
+	}
 	s.Turns = append(s.Turns, turn{StartedAt: t.now()})
 	// closed/ended stay terminal until load/resume; the turn is still recorded.
 	if !s.closedOrEnded() {
@@ -642,6 +968,7 @@ func (t *tracker) turnEndedLocked(s *session, stopReason string, ev *events) {
 		s.Status = statusIdle
 		ev.add(markIdle, "turn %d ended (%s), %s waiting for input", n, stopReason, s.ID)
 	}
+	t.startQueuedLocked(s, ev)
 }
 
 // unfinishedToolsLocked warns about tool calls still pending/in progress.
@@ -681,6 +1008,12 @@ func (t *tracker) connDeleted(conn string) events {
 	defer t.mu.Unlock()
 	t.deleted[conn] = true
 	var ev events
+	for _, s := range t.sessions {
+		if s.replaying && s.replayConn == conn {
+			s.replaying = false // its replay will never end
+			t.startQueuedLocked(s, &ev)
+		}
+	}
 	for _, id := range t.order {
 		s := t.sessions[id]
 		if label, ok := s.Viewers[conn]; ok {
@@ -695,6 +1028,24 @@ func (t *tracker) connDeleted(conn string) events {
 	return ev
 }
 
+// viewerGone removes a viewer-only connection (a browser live view) from
+// every session. Unlike connDeleted it records nothing in t.deleted, which
+// would otherwise grow by one entry per page open.
+func (t *tracker) viewerGone(conn string) events {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var ev events
+	for _, id := range t.order {
+		s := t.sessions[id]
+		if label, ok := s.Viewers[conn]; ok {
+			delete(s.Viewers, conn)
+			ev.add(markInfo, "%s stopped watching %s", label, id)
+		}
+		delete(s.Writers, conn)
+	}
+	return ev
+}
+
 // connStreamGone is called once a client whose connection stream closed has
 // stayed fully idle for the grace period. Unless it sent DELETE, its sessions
 // are marked disconnected.
@@ -702,6 +1053,12 @@ func (t *tracker) connStreamGone(conn string) events {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	var ev events
+	for _, s := range t.sessions {
+		if s.replaying && s.replayConn == conn {
+			s.replaying = false // its replay will never end
+			t.startQueuedLocked(s, &ev)
+		}
+	}
 	if t.deleted[conn] {
 		return ev
 	}
@@ -718,6 +1075,26 @@ func (t *tracker) connStreamGone(conn string) events {
 }
 
 // isChildOf reports whether child is a known subagent session of parent.
+// within reports whether id is root or one of its descendants (subagents,
+// their subagents, ...): a parent's viewers see those sessions too.
+func (t *tracker) within(id, root string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	seen := map[string]bool{}
+	for id != "" && !seen[id] {
+		if id == root {
+			return true
+		}
+		seen[id] = true
+		s, ok := t.sessions[id]
+		if !ok {
+			return false
+		}
+		id = s.Parent
+	}
+	return false
+}
+
 func (t *tracker) isChildOf(child, parent string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -776,10 +1153,17 @@ func (t *tracker) promptUpdates(sessID string, c call, params json.RawMessage) (
 	}
 	var raws [][]byte
 	var ev events
+	// Queued behind a running turn (observeForward queued it just now):
+	// viewers then show it as waiting, not as the start of a new turn.
+	entire := map[string]any{"from": c.Who.Label}
+	if n := len(s.queued); n > 0 && s.queued[n-1].By == c.Who.Label {
+		entire["queued"] = true
+	}
 	for _, block := range p.Prompt {
 		raw, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{
 			"sessionId": sessID,
-			"update":    map[string]any{"sessionUpdate": "user_message_chunk", "content": block},
+			"update": map[string]any{"sessionUpdate": "user_message_chunk", "content": block,
+				"_meta": map[string]any{"entire": entire}},
 		}})
 		raws = append(raws, raw)
 		t.recordHistoryLocked(s, raw, &ev)
@@ -787,6 +1171,102 @@ func (t *tracker) promptUpdates(sessID string, c call, params json.RawMessage) (
 	fwd := t.targetsLocked(sessID, c.Conn)
 	s.Forwarded += len(fwd) * len(raws)
 	return raws, fwd, ev
+}
+
+// replayState returns a replay marker's state ("start", "end"), or "".
+func replayState(u update) string {
+	if u.Kind != "session_info_update" || len(u.Meta["entire"]) == 0 {
+		return ""
+	}
+	var e struct {
+		Replay *struct {
+			State string `json:"state"`
+		} `json:"replay"`
+	}
+	if json.Unmarshal(u.Meta["entire"], &e) != nil || e.Replay == nil {
+		return ""
+	}
+	return e.Replay.State
+}
+
+// recordUsageLocked keeps the token usage a turn-end event carries (the
+// agent's prompt response) on the turn that just ended, and adds it to the
+// session's totals.
+func (t *tracker) recordUsageLocked(s *session, entire json.RawMessage) {
+	var e struct {
+		TurnEnd *struct {
+			Response struct {
+				Usage json.RawMessage `json:"usage"`
+			} `json:"response"`
+		} `json:"turnEnd"`
+	}
+	if json.Unmarshal(entire, &e) != nil || e.TurnEnd == nil || len(e.TurnEnd.Response.Usage) == 0 || len(s.Turns) == 0 {
+		return
+	}
+	var u tokenUsage
+	if json.Unmarshal(e.TurnEnd.Response.Usage, &u) != nil {
+		return
+	}
+	// The turn that just ended: a queued prompt's turn may already run.
+	i := len(s.Turns) - 1
+	for i >= 0 && s.Turns[i].StopReason == "" {
+		i--
+	}
+	if i < 0 {
+		return
+	}
+	last := &s.Turns[i]
+	if last.Usage != nil {
+		return // already counted (a repeated turn end)
+	}
+	last.Usage = append(json.RawMessage(nil), e.TurnEnd.Response.Usage...)
+	s.Tokens.Input += u.Input
+	s.Tokens.Output += u.Output
+	s.Tokens.CachedRead += u.CachedRead
+	s.Tokens.CachedWrite += u.CachedWrite
+	s.Tokens.Total += u.Total
+}
+
+// agentLabel names the agent speaking in a session for the log: "agent",
+// plus its name and version once known (a subagent speaks as its root's).
+func (t *tracker) agentLabel(sessID string) string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	seen := map[string]bool{}
+	for id := sessID; id != "" && !seen[id]; {
+		seen[id] = true
+		s, ok := t.sessions[id]
+		if !ok {
+			break
+		}
+		if s.Agent != "" {
+			return roleAgent + " " + s.Agent
+		}
+		id = s.Parent
+	}
+	return roleAgent
+}
+
+// participants returns who should see what sender sends to the session.
+func (t *tracker) participants(sessID, sender string) []target {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.targetsLocked(sessID, sender)
+}
+
+// driver returns the connection that drives the session's agent (its home
+// connection, a writer), unless that is sender or the session is over.
+func (t *tracker) driver(sessID, sender string) string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	s, ok := t.sessions[sessID]
+	if !ok || s.closedOrEnded() || s.Conn == "" || s.Conn == sender {
+		return ""
+	}
+	if _, writer := s.Writers[s.Conn]; !writer {
+		return ""
+	}
+	return s.Conn
 }
 
 // attachViewer registers c.Conn as a live viewer of the session and, when
@@ -808,7 +1288,61 @@ func (t *tracker) attachViewer(sessID string, c call, replay bool) ([][]byte, ev
 	if !replay {
 		return nil, ev
 	}
-	return append([][]byte(nil), s.history...), ev
+	hist, dropped := t.replayLocked(s)
+	if dropped > 0 {
+		s.Warnings++
+		ev.add(markWarn, "replay of %s truncated: %d oldest update(s) dropped (merged history with subagents exceeds the replay limit)", sessID, dropped)
+	}
+	return hist, ev
+}
+
+// known reports whether the session exists. Sessions are never deleted, so a
+// true answer stays true.
+func (t *tracker) known(id string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	_, ok := t.sessions[id]
+	return ok
+}
+
+// replayLocked returns the session's history merged with that of all its
+// descendants (subagents, their subagents, ...), ordered by arrival. Live
+// forwarding already sends a descendant's updates to its ancestors' viewers,
+// so replay must cover them too.
+// The merged result is capped like one session's history (historyLimit
+// entries, historyBytesLimit bytes), keeping the most recent updates; dropped
+// reports how many older ones were left out.
+func (t *tracker) replayLocked(root *session) (out [][]byte, dropped int) {
+	var all []histEntry
+	visited := map[string]bool{} // cycles are rejected; stay defensive
+	var walk func(s *session)
+	walk = func(s *session) {
+		if visited[s.ID] {
+			return
+		}
+		visited[s.ID] = true
+		all = append(all, s.history...)
+		for _, ch := range s.Subagents {
+			// Follow only children that still point back: a re-parented
+			// subagent stays in its old parent's Subagents list, but live
+			// forwarding (targetsLocked) follows Parent, and replay must match.
+			if cs, ok := t.sessions[ch.SessionID]; ok && cs.Parent == s.ID {
+				walk(cs)
+			}
+		}
+	}
+	walk(root)
+	sort.Slice(all, func(i, j int) bool { return all[i].seq < all[j].seq })
+	start, size := len(all), 0
+	for start > 0 && len(all)-start < historyLimit && size+len(all[start-1].raw) <= historyBytesLimit {
+		start--
+		size += len(all[start].raw)
+	}
+	out = make([][]byte, 0, len(all)-start)
+	for _, e := range all[start:] {
+		out = append(out, e.raw)
+	}
+	return out, start
 }
 
 type sessionInfo struct {

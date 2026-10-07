@@ -3,6 +3,7 @@ package acpdebug
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -147,7 +148,7 @@ func TestAgentSideTurnLifecycle(t *testing.T) {
 	c := call{Conn: "c1", Who: alice, Proto: "HTTP/1.1"}
 	mustContain(t, feed(tr, c, "s1", `{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"fix it"}}`),
 		"● session s1 first seen via session/update from @alice on c1",
-		"● turn 1 started in s1 (user message)")
+		`● turn 1 started in s1 (prompt from @alice: "fix it")`)
 	feed(tr, c, "s1", `{"sessionUpdate":"tool_call","toolCallId":"t1","title":"go test","status":"pending"}`)
 	feed(tr, c, "s1", `{"sessionUpdate":"tool_call","toolCallId":"t2","title":"read","status":"pending"}`)
 	feed(tr, c, "s1", `{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed"}`)
@@ -945,4 +946,121 @@ func TestDuplicateTurnEndUpgradesUnspecifiedReason(t *testing.T) {
 	if len(s.Turns) != 1 || s.Turns[0].StopReason != "end_turn" {
 		t.Fatalf("turns = %+v", s.Turns)
 	}
+}
+
+func txtU(s string) string {
+	return `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"` + s + `"}}`
+}
+
+// replayTexts extracts the text of each replayed message ("" for non-text).
+func replayTexts(hist [][]byte) []string {
+	var out []string
+	for _, h := range hist {
+		var m struct {
+			Params struct {
+				Update struct {
+					Content struct {
+						Text string `json:"text"`
+					} `json:"content"`
+				} `json:"update"`
+			} `json:"params"`
+		}
+		_ = json.Unmarshal(h, &m)
+		out = append(out, m.Params.Update.Content.Text)
+	}
+	return out
+}
+
+func TestReplayIncludesDescendantsInOrder(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: alice}
+	tr.created("p1", "/r", c)
+	feed(tr, c, "p1", `{"sessionUpdate":"subagent_spawned","subagentSessionId":"k1","name":"k"}`)
+	feed(tr, c, "k1", `{"sessionUpdate":"subagent_spawned","subagentSessionId":"g1","name":"g"}`)
+	feed(tr, c, "p1", txtU("p-a"))
+	feed(tr, c, "k1", txtU("k-a"))
+	feed(tr, c, "p1", txtU("p-b"))
+	feed(tr, c, "g1", txtU("g-a"))
+	feed(tr, c, "k1", txtU("k-b"))
+
+	hist, _ := tr.attachViewer("p1", call{Conn: "c2", Who: bob}, true)
+	want := []string{"", "", "p-a", "k-a", "p-b", "g-a", "k-b"}
+	if got := replayTexts(hist); !reflect.DeepEqual(got, want) {
+		t.Fatalf("p1 replay = %q, want %q", got, want)
+	}
+	hist, _ = tr.attachViewer("k1", call{Conn: "c3", Who: bob}, true)
+	want = []string{"", "k-a", "g-a", "k-b"}
+	if got := replayTexts(hist); !reflect.DeepEqual(got, want) {
+		t.Fatalf("k1 replay = %q, want %q", got, want)
+	}
+	hist, _ = tr.attachViewer("g1", call{Conn: "c4", Who: bob}, true)
+	if got := replayTexts(hist); !reflect.DeepEqual(got, []string{"g-a"}) {
+		t.Fatalf("g1 replay = %q", got)
+	}
+}
+
+func TestReplayWithChildThenLiveChildIsExactlyOnce(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: alice}
+	tr.created("p1", "/r", c)
+	feed(tr, c, "p1", `{"sessionUpdate":"subagent_spawned","subagentSessionId":"k1","name":"k"}`)
+	feed(tr, c, "k1", txtU("before"))
+	hist, _ := tr.attachViewer("p1", call{Conn: "c2", Who: bob}, true)
+	if got := replayTexts(hist); !reflect.DeepEqual(got, []string{"", "before"}) {
+		t.Fatalf("replay = %q", got)
+	}
+	fwd := observeUpd(tr, c, "k1", txtU("after"))
+	if len(fwd) != 1 || fwd[0].Conn != "c2" {
+		t.Fatalf("live targets = %+v", fwd)
+	}
+}
+
+// Replay follows the current parent links, like live forwarding: a subagent
+// re-parented from a to b is replayed under b, not under its old parent.
+func TestReplayFollowsReparentedSubagent(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: alice}
+	tr.created("a", "/r", c)
+	tr.created("b", "/r", c)
+	feed(tr, c, "a", `{"sessionUpdate":"subagent_spawned","subagentSessionId":"k","name":"k"}`)
+	feed(tr, c, "k", txtU("k-1"))
+	feed(tr, c, "b", `{"sessionUpdate":"subagent_spawned","subagentSessionId":"k","name":"k"}`)
+	feed(tr, c, "k", txtU("k-2"))
+
+	histA, _ := tr.attachViewer("a", call{Conn: "va", Who: bob}, true)
+	for _, s := range replayTexts(histA) {
+		if strings.HasPrefix(s, "k-") {
+			t.Fatalf("old parent a still replays k: %q", replayTexts(histA))
+		}
+	}
+	histB, _ := tr.attachViewer("b", call{Conn: "vb", Who: bob}, true)
+	if got := replayTexts(histB); !reflect.DeepEqual(got, []string{"k-1", "", "k-2"}) { // k-1 predates b's spawn marker
+		t.Fatalf("b replay = %q", got)
+	}
+	// Live: a new k update goes to b's viewer only, matching the replay.
+	fwd := observeUpd(tr, c, "k", txtU("k-3"))
+	if len(fwd) != 1 || fwd[0].Conn != "vb" {
+		t.Fatalf("live targets = %+v, want only vb", fwd)
+	}
+}
+
+// The merged replay (session plus subagents) is capped like a single
+// session's history: the most recent updates are kept and one warning says so.
+func TestMergedReplayIsCapped(t *testing.T) {
+	old := historyLimit
+	historyLimit = 3
+	defer func() { historyLimit = old }()
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: alice}
+	tr.created("p1", "/r", c)
+	feed(tr, c, "p1", `{"sessionUpdate":"subagent_spawned","subagentSessionId":"k1","name":"k"}`)
+	feed(tr, c, "p1", txtU("p-a"))
+	feed(tr, c, "k1", txtU("k-a"))
+	feed(tr, c, "k1", txtU("k-b"))
+
+	hist, ev := tr.attachViewer("p1", call{Conn: "v", Who: bob}, true)
+	if got := replayTexts(hist); !reflect.DeepEqual(got, []string{"p-a", "k-a", "k-b"}) {
+		t.Fatalf("replay = %q, want the 3 most recent", got)
+	}
+	mustContain(t, strings.Join(ev, "\n"), "⚠ replay of p1 truncated: 1 oldest update(s) dropped")
 }

@@ -217,7 +217,7 @@ func TestLenientInputs(t *testing.T) {
 		wantNote                string
 	}{
 		{"non-JSON", "application/json", "not json", map[string]string{headerConnectionID: "c"}, `non-JSON body: "not json"`},
-		{"wrong content type", "text/plain", `{"jsonrpc":"2.0","method":"x"}`, map[string]string{headerConnectionID: "c"}, "Content-Type should be application/json"},
+		{"wrong content type", "text/plain", `{"jsonrpc":"2.0","method":"x"}`, map[string]string{headerConnectionID: "c"}, "Content-Type must be application/json (RFD says 415)"},
 		{"missing connection id", "application/json", `{"jsonrpc":"2.0","method":"x"}`, nil, "missing Acp-Connection-Id"},
 		{"unknown connection id", "application/json", `{"jsonrpc":"2.0","method":"x"}`, map[string]string{headerConnectionID: "nope"}, "unknown Acp-Connection-Id"},
 		{"authorization redacted", "application/json", `{"jsonrpc":"2.0","method":"x"}`, map[string]string{headerConnectionID: "c", "Authorization": "Bearer secret-token"}, "who=token#"},
@@ -1123,4 +1123,51 @@ func TestSessionListAlwaysIncludesCwd(t *testing.T) {
 	if cwd, ok := list[0].(map[string]any)["cwd"]; !ok || cwd != "" {
 		t.Fatalf("cwd = %v (present=%v), want present and empty", cwd, ok)
 	}
+}
+
+func TestLoadReplaysSubagentHistory(t *testing.T) {
+	h := newHarness(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	agent := map[string]string{headerConnectionID: h.initialize(), headerSessionID: "p1"}
+	upd := func(sess, u string) {
+		h.postJSON(agent, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"`+sess+`","update":`+u+`}}`)
+	}
+	txt := func(s string) string {
+		return `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"` + s + `"}}`
+	}
+	upd("p1", `{"sessionUpdate":"subagent_spawned","subagentSessionId":"k1","name":"n"}`)
+	upd("k1", txt("child-1"))
+	upd("p1", txt("parent-1"))
+	upd("k1", txt("child-2"))
+
+	viewerConn := h.initialize()
+	st := h.openStream(ctx, viewerConn, "")
+	h.postJSON(map[string]string{headerConnectionID: viewerConn},
+		`{"jsonrpc":"2.0","id":4,"method":"session/load","params":{"sessionId":"p1","cwd":"/repo","mcpServers":[]}}`)
+	for _, want := range []string{"subagent_spawned", "child-1", "parent-1", "child-2"} {
+		if got := textOf(next(t, st)); got != want {
+			t.Fatalf("replay got %q want %q", got, want)
+		}
+	}
+	if m := next(t, st); m["id"] != float64(4) {
+		t.Fatalf("load response: got %v", m)
+	}
+	mustContain(t, h.out.String(), "replayed 4 session/update messages for p1")
+}
+
+// The rules the RFD states that the server notes (and still accepts).
+func TestRFDNotes(t *testing.T) {
+	h := newHarness(t)
+	conn := h.initialize()
+	h.postJSON(map[string]string{headerConnectionID: conn}, chunk("s1", "no session header"))
+	mustContain(t, h.out.String(), "spec: session-scoped POST without "+headerSessionID)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h.openStream(ctx, conn, "nope")
+	waitLog(t, h, "spec: unknown "+headerSessionID+" (RFD says 404); accepting")
+
+	h.do(http.MethodDelete, nil).Body.Close()
+	waitLog(t, h, "spec: missing "+headerConnectionID+" (RFD says 400)")
 }

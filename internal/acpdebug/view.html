@@ -1,0 +1,1032 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ACP debug — live sessions</title>
+<style>
+:root {
+  --bg: #ffffff; --fg: #1c1e21; --dim: #4b5563; --border: #d9dce1; --panel: #f5f6f8;
+  --sel: #e3edff; --you: #e8f0fe; --agent: #f1f3f5; --accent: #2563eb;
+  --ok: #15803d; --warn: #b45309; --bad: #b91c1c;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14161a; --fg: #e5e7eb; --dim: #a3abb8; --border: #2d323b; --panel: #1b1e24;
+    --sel: #23324d; --you: #1f2f4d; --agent: #22262d; --accent: #6ea0ff;
+    --ok: #4ade80; --warn: #fbbf24; --bad: #f87171;
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, sans-serif; display: flex; flex-direction: column; }
+header { display: flex; align-items: center; gap: 12px; padding: 8px 14px; border-bottom: 1px solid var(--border); }
+header h1 { font-size: 15px; margin: 0; flex: 1; }
+#conn { font-size: 12px; color: var(--dim); }
+#conn::before { content: "\25CF "; color: var(--dim); }
+#conn.live { color: var(--ok); } #conn.live::before { color: var(--ok); }
+#conn.retry { color: var(--warn); } #conn.retry::before { color: var(--warn); }
+main { flex: 1; min-height: 0; display: flex; }
+#list { width: 300px; flex: none; overflow-y: auto; border-right: 1px solid var(--border); background: var(--panel); }
+#view { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+#convo { flex: 1; overflow-y: auto; padding: 10px 14px; }
+#foot { border-top: 1px solid var(--border); padding: 6px 14px; font-size: 12px; color: var(--dim); display: flex; gap: 14px; flex-wrap: wrap; }
+.row { display: block; width: 100%; text-align: left; font: inherit; color: inherit; background: none; border: 0; border-bottom: 1px solid var(--border); padding: 7px 10px; cursor: pointer; }
+.row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.row.sub { padding-left: 26px; }
+.row.sel { background: var(--sel); }
+.row .top { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.row .id { font-family: ui-monospace, monospace; font-size: 12px; }
+.row .meta { display: block; font-size: 12px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.badge { font-size: 11px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--border); color: var(--dim); }
+.badge.active { color: var(--accent); border-color: var(--accent); }
+.badge.idle { color: var(--ok); border-color: var(--ok); }
+.badge.disconnected, .badge.ended { color: var(--warn); border-color: var(--warn); }
+.cnt.w { color: var(--warn); } .cnt.f { color: var(--bad); }
+.empty { padding: 14px; color: var(--dim); }
+.bubble { margin: 6px 0; padding: 8px 10px; border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--agent); }
+.bubble.you { background: var(--you); }
+.bubble .who { display: block; font-size: 11px; font-weight: 600; color: var(--dim); margin-bottom: 2px; }
+details.think { margin: 6px 0; color: var(--dim); font-size: 13px; }
+details.think .body { white-space: pre-wrap; overflow-wrap: anywhere; padding: 2px 0 2px 12px; }
+.line { margin: 4px 0; font-size: 13px; overflow-wrap: anywhere; }
+.line.dim { color: var(--dim); font-size: 12px; }
+.tool.completed { color: var(--dim); }
+.tool.failed { color: var(--bad); }
+.turnend.dim { color: var(--dim); }
+.turnend { color: var(--ok); font-size: 13px; margin: 8px 0; }
+#head { padding: 8px 14px; border-bottom: 1px solid var(--border); background: var(--panel); min-height: 38px; }
+#head .t { font-weight: 600; overflow-wrap: anywhere; }
+#head .o { font-size: 12px; color: var(--dim); overflow-wrap: anywhere; }
+.diff { color: var(--dim); font-family: ui-monospace, monospace; font-size: 12px; }
+details.tool > summary { cursor: pointer; }
+details.tool:not(.has) > summary { list-style: none; cursor: default; }
+details.tool:not(.has) > summary::-webkit-details-marker { display: none; }
+.io { margin: 4px 0 6px 14px; }
+.io .k { font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: .04em; margin-top: 4px; }
+.io pre { margin: 2px 0; padding: 6px 8px; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; font: 12px/1.4 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow-y: auto; color: var(--fg); }
+.perm { color: var(--warn); }
+.perm.done { color: var(--dim); }
+.perm .opts { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 2px 14px; }
+.perm .opts button { font: inherit; font-size: 12px; color: var(--fg); background: var(--panel); border: 1px solid var(--border); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+.perm .opts button.allow { border-color: var(--ok); }
+.perm .opts button.reject { border-color: var(--bad); }
+.perm .opts button:disabled { opacity: .5; cursor: default; }
+.perm .opts span { font-size: 12px; color: var(--dim); }
+.plan { margin: 6px 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; }
+.plan div { font-size: 13px; }
+.tag { font-size: 11px; color: var(--dim); border: 1px solid var(--border); border-radius: 6px; padding: 0 5px; margin-right: 6px; }
+#marker { font-size: 12px; color: var(--dim); padding: 4px 0; }
+/* min-height: 0 lets these shrink to the window in the stacked (narrow)
+   layout, so #convo and #logpane scroll instead of the whole page. */
+#view, #logview { position: relative; min-height: 0; }
+#convo, #logpane { overflow-anchor: none; }
+.jump { position: absolute; right: 22px; bottom: 14px; font: inherit; font-size: 12px; color: var(--bg); background: var(--accent); border: 0; border-radius: 14px; padding: 4px 12px; cursor: pointer; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+#view .jump { bottom: 64px; }
+.jump[hidden] { display: none; }
+#composer { display: flex; gap: 8px; padding: 8px 14px; border-top: 1px solid var(--border); align-items: center; }
+#composer input { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
+#composer #msg { flex: 1; min-width: 0; }
+#composer #who { width: 110px; }
+#composer button { font: inherit; color: var(--bg); background: var(--accent); border: 0; border-radius: 6px; padding: 6px 14px; cursor: pointer; }
+#composer button:disabled, #composer input:disabled { opacity: .5; cursor: default; }
+#composer-note { font-size: 11px; color: var(--dim); padding: 0 14px 6px; }
+.tabs { display: flex; gap: 4px; }
+.tabs button { font: inherit; font-size: 13px; color: var(--dim); background: none; border: 1px solid transparent; border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+.tabs button[aria-selected="true"] { color: var(--fg); border-color: var(--border); background: var(--panel); }
+.tabs button:focus-visible { outline: 2px solid var(--accent); }
+#logview { flex: 1; min-width: 0; display: none; flex-direction: column; }
+body.logtab #view { display: none; }
+body.logtab #logview { display: flex; }
+#logbar { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; padding: 6px 14px; border-bottom: 1px solid var(--border); background: var(--panel); font-size: 12px; color: var(--dim); }
+#logbar label { display: flex; gap: 5px; align-items: center; cursor: pointer; }
+#logpane { flex: 1; overflow: auto; padding: 6px 14px; font: 12px/1.45 ui-monospace, monospace; }
+.le { border-bottom: 1px solid var(--border); padding: 3px 0; }
+.le pre { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.le .body { display: none; color: var(--dim); }
+#logpane.bodies .le .body { display: block; }
+.le.warn pre.text { color: var(--warn); }
+.le.bad pre.text { color: var(--bad); }
+.le a { float: right; color: var(--accent); font-size: 11px; margin-left: 8px; }
+@media (max-width: 700px) {
+  main { flex-direction: column; }
+  #list { width: auto; max-height: 35%; border-right: 0; border-bottom: 1px solid var(--border); }
+}
+</style>
+</head>
+<body>
+<header><h1>ACP debug — live sessions</h1>
+  <div class="tabs" role="tablist">
+    <button type="button" role="tab" id="tab-convo" aria-selected="true">Conversation</button>
+    <button type="button" role="tab" id="tab-log" aria-selected="false">Debug log</button>
+  </div>
+  <span id="conn">connecting…</span></header>
+<main>
+  <div id="list"></div>
+  <div id="view"><div id="head"></div><div id="convo"></div>
+    <form id="composer" autocomplete="off">
+      <input id="who" aria-label="your name" placeholder="name" maxlength="40">
+      <input id="msg" aria-label="message" placeholder="Message the agent in this session…">
+      <button type="submit" id="send">Send</button>
+    </form>
+    <div id="composer-note"></div>
+    <div id="foot"></div></div>
+  <div id="logview">
+    <div id="logbar">
+      <label><input type="checkbox" id="log-only" checked> selected session only</label>
+      <label><input type="checkbox" id="log-bodies"> message bodies</label>
+      <span id="log-state"></span>
+    </div>
+    <div id="logpane"></div>
+  </div>
+</main>
+<script>
+(function () {
+  'use strict';
+  var listEl = document.getElementById('list');
+  var convo = document.getElementById('convo');
+  var foot = document.getElementById('foot');
+  var headEl = document.getElementById('head');
+  var connEl = document.getElementById('conn');
+
+  var sessions = [];
+  function hashId() {
+    try { return decodeURIComponent((location.hash || '').replace(/^#/, '')); } catch (e) { return ''; }
+  }
+  var selected = hashId();
+  var labels = {};      // subagent session id -> name
+  var pollOK = true;    // last poll succeeded
+  var stream = 'idle';  // idle | connecting | live | reconnecting | notfound
+  var es = null;
+  var st = null; // per-stream render state
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = String(text);
+    return e;
+  }
+  function refreshConn() {
+    var kind = 'retry', text;
+    if (!pollOK) text = 'server unreachable';
+    else if (stream === 'notfound') text = 'session not found';
+    else if (stream === 'live') { kind = 'live'; text = 'live'; }
+    else if (stream === 'reconnecting') text = 'reconnecting…';
+    else if (stream === 'connecting') text = 'connecting…';
+    else { kind = ''; text = 'no session'; }
+    connEl.className = kind;
+    connEl.textContent = text;
+  }
+  function short(id) { return String(id || '').replace(/^sess_/, '').slice(0, 8); }
+
+  // Name for a subagent session: known name, else the id suffix after its parent's id.
+  function labelFor(sid, parent) {
+    sid = String(sid || '');
+    if (labels[sid]) return labels[sid];
+    for (var i = 0; i < sessions.length; i++) {
+      if (sessions[i].sessionId === sid && sessions[i].name && sessions[i].parent) return sessions[i].name;
+    }
+    var par = parent || selected || '';
+    if (par && sid.indexOf(par + '-') === 0) return sid.slice(par.length + 1);
+    return short(sid);
+  }
+
+  var STATUS = { active: 'working', idle: 'waiting for input' };
+
+  // ---- session list ----
+  function renderList() {
+    var focusId = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.id : null;
+    while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
+    if (!sessions.length) { listEl.appendChild(el('div', 'empty', 'No sessions yet.')); return; }
+    var byParent = {};
+    var ids = {};
+    sessions.forEach(function (s) { ids[s.sessionId] = true; });
+    var roots = [];
+    sessions.forEach(function (s) {
+      if (s.parent && ids[s.parent]) (byParent[s.parent] = byParent[s.parent] || []).push(s);
+      else roots.push(s);
+    });
+    function newest(a, b) { return String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')); }
+    roots.sort(newest);
+    function add(s, sub) {
+      var row = el('button', 'row' + (sub ? ' sub' : '') + (s.sessionId === selected ? ' sel' : ''));
+      row.type = 'button';
+      row.dataset.id = s.sessionId;
+      var top = el('span', 'top');
+      var id = el('span', 'id', s.parent ? labelFor(s.sessionId, s.parent) : short(s.sessionId));
+      id.title = s.sessionId;
+      top.appendChild(id);
+      if (s.owner && s.owner.label) top.appendChild(el('span', '', s.owner.label));
+      var status = s.status || '';
+      top.appendChild(el('span', 'badge ' + status, STATUS[status] || status));
+      if (s.warnings) top.appendChild(el('span', 'cnt w', '⚠ ' + (Array.isArray(s.warnings) ? s.warnings.length : s.warnings)));
+      if (s.failures) top.appendChild(el('span', 'cnt f', '✖ ' + (Array.isArray(s.failures) ? s.failures.length : s.failures)));
+      row.appendChild(top);
+      var meta = s.title || (s.parent ? '' : s.name) || '';
+      if (meta) row.appendChild(el('span', 'meta', meta));
+      row.addEventListener('click', function () { select(s.sessionId); });
+      listEl.appendChild(row);
+      (byParent[s.sessionId] || []).sort(newest).forEach(function (c) { add(c, true); });
+    }
+    roots.forEach(function (s) { add(s, false); });
+    if (focusId) {
+      var all = listEl.querySelectorAll('button.row');
+      for (var i = 0; i < all.length; i++) if (all[i].dataset.id === focusId) { all[i].focus(); break; }
+    }
+  }
+
+  function poll() {
+    var ctl = new AbortController();
+    var timer = setTimeout(function () { ctl.abort(); }, 5000);
+    fetch('/debug/sessions', { signal: ctl.signal }).then(function (r) {
+      if (!r.ok) throw new Error('http ' + r.status);
+      return r.json();
+    }).then(function (data) {
+      clearTimeout(timer);
+      pollOK = true;
+      sessions = Array.isArray(data) ? data : [];
+      if (!selected && sessions.length) {
+        var best = sessions.slice().sort(function (a, b) { return String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')); })[0];
+        select(best.sessionId);
+      } else if (selected && (stream === 'notfound' || !es) && selectedSession()) {
+        openStream();
+      }
+      renderList();
+      renderMarker();
+      renderFoot();
+      relabelOwner();
+      refreshConn();
+      renderComposer();
+    }).catch(function () {
+      clearTimeout(timer);
+      pollOK = false;
+      refreshConn();
+    }).then(function () { setTimeout(poll, 2000); });
+  }
+
+  // ---- selected session ----
+  function select(id) {
+    selected = id;
+    if (logPane) refilterLog(); // declared below; set before any select() runs
+    try { location.hash = '#' + encodeURIComponent(id); } catch (e) { /* ignore */ }
+    renderList();
+    openStream();
+  }
+
+  function resetConvo() {
+    while (convo.firstChild) convo.removeChild(convo.firstChild);
+    while (foot.firstChild) foot.removeChild(foot.firstChild);
+    st = { title: '', ends: {}, lastItem: '', plans: {}, bubble: null, bubbleKind: null, bubbleMsg: null, think: null, tools: {}, perms: {}, plan: null, marker: null, agent: '', usage: {} };
+    st.agentEl = el('span', '');
+    st.usageEl = el('span', '');
+    st.costEl = el('span', '');
+    st.limitEl = el('span', '');
+    [st.agentEl, st.usageEl, st.costEl, st.limitEl].forEach(function (n) { foot.appendChild(n); });
+    renderHead();
+  }
+
+  function openStream() {
+    if (es) { es.close(); es = null; }
+    resetConvo();
+    if (!selected) { stream = 'idle'; refreshConn(); return; }
+    stream = 'connecting';
+    refreshConn();
+    var mine = new EventSource('/debug/live?session=' + encodeURIComponent(selected));
+    es = mine;
+    liveConn = null;
+    renderComposer();
+    // The server names this page's (viewer) connection, so prompts can be
+    // POSTed on it.
+    mine.addEventListener('hello', function (ev) {
+      if (es !== mine) return;
+      try { liveConn = JSON.parse(ev.data).conn || null; } catch (e) { liveConn = null; }
+      renderComposer();
+      repaintPending();
+    });
+    mine.onopen = function () { if (es !== mine) return; resetConvo(); stream = 'live'; refreshConn(); renderMarker(); };
+    mine.onerror = function () {
+      if (es !== mine) return;
+      liveConn = null;
+      renderComposer();
+      repaintPending(); // no connection to answer on: disable the buttons
+      if (mine.readyState === EventSource.CLOSED) {
+        stream = 'notfound';
+        mine.close();
+        es = null;
+        resetConvo();
+        addLine('dim', 'session not found (it may not exist, or the server restarted)');
+      } else {
+        stream = 'reconnecting';
+      }
+      refreshConn();
+    };
+    mine.onmessage = function (ev) {
+      if (es !== mine) return;
+      try {
+        var msg = JSON.parse(ev.data);
+        if (msg && msg.method === 'session/request_permission' && msg.id != null) {
+          permOffered(msg);
+        } else if (msg && msg.error && String(msg.id || '').indexOf('view-') === 0) {
+          addLine('line', '✗ your prompt failed: ' + (msg.error.message || 'error') + (msg.error.code != null ? ' (' + msg.error.code + ')' : ''));
+        } else {
+          handle(msg);
+        }
+      } catch (e) { addLine('dim', 'render error: ' + e.message); }
+    };
+  }
+
+  function selectedSession() {
+    for (var i = 0; i < sessions.length; i++) if (sessions[i].sessionId === selected) return sessions[i];
+    return null;
+  }
+  function renderHead() {
+    while (headEl.firstChild) headEl.removeChild(headEl.firstChild);
+    var s = selectedSession();
+    var title = (st && st.title) || (s && (s.title || s.name)) || '';
+    headEl.appendChild(el('div', 't', title || (selected ? short(selected) : 'No session selected')));
+    var bits = [];
+    if (selected) bits.push(selected);
+    if (s && s.owner && s.owner.label) bits.push(s.owner.label);
+    if (s && s.cwd) bits.push(s.cwd);
+    headEl.appendChild(el('div', 'o', bits.join(' · ')));
+  }
+  // Turn-end markers are kept per session (root and each subagent), so one
+  // session's marker never hides another's. A placeholder (the poll saw the
+  // session idle, or a new prompt began) is replaced by an explicit turn-end
+  // event that arrives after it, which carries the stop reason and tokens.
+  function endKey(sid) { return !sid || sid === selected ? '' : String(sid); }
+  function turnEnd(text, dim, tag, sid, placeholder) {
+    var k = endKey(sid), cur = st.ends[k];
+    var full = '◆ ' + text + (tag ? ' · ' + tag : '');
+    if (cur) {
+      if (!cur.placeholder || placeholder) return; // already marked
+      cur.node.textContent = full;
+      cur.node.className = 'turnend' + (dim ? ' dim' : '');
+      cur.placeholder = false;
+      return;
+    }
+    var d = el('div', 'turnend' + (dim ? ' dim' : ''), full);
+    push(d);
+    st.ends[k] = { node: d, placeholder: !!placeholder };
+    st.lastItem = 'marker';
+  }
+  function selectedStatus() {
+    for (var i = 0; i < sessions.length; i++) if (sessions[i].sessionId === selected) return sessions[i].status;
+    return '';
+  }
+  function renderMarker() {
+    if (!st) return;
+    if (st.marker && st.marker.parentNode) st.marker.parentNode.removeChild(st.marker);
+    renderHead();
+    var s = selectedStatus();
+    if (s === 'idle' && !st.ends[''] && convo.firstChild) turnEnd('waiting for input', false, '', '', true);
+    var text = s === 'active' ? 'working…' : '';
+    if (!text) { st.marker = null; return; }
+    st.marker = el('div', '', text);
+    st.marker.id = 'marker';
+    appendKeepScroll(st.marker);
+  }
+
+  // ---- rendering ----
+  // Follow mode: a pane stays pinned to its newest content until the user
+  // scrolls away from the bottom, and resumes when they scroll back or click
+  // "jump to latest". Any change to the content (new lines, streamed text,
+  // an expanded tool call, toggled bodies) re-pins it while following.
+  function follow(pane, container) {
+    var f = { on: true };
+    var btn = el('button', 'jump', '↓ jump to latest');
+    btn.type = 'button';
+    btn.hidden = true;
+    container.appendChild(btn);
+    var lastTop = 0;
+    f.pin = function () {
+      if (f.on) pane.scrollTop = pane.scrollHeight;
+      lastTop = pane.scrollTop;
+    };
+    // Decide by direction, not just position: while lines stream in, the
+    // bottom keeps moving, so "near the bottom" alone rarely holds when the
+    // user scrolls back down. The page itself only ever scrolls down (pin
+    // records where it left off), so moving up is always the user — checked
+    // first, so a small wheel step up near the bottom is not re-armed.
+    pane.addEventListener('scroll', function () {
+      var top = pane.scrollTop;
+      var gap = pane.scrollHeight - top - pane.clientHeight;
+      if (top < lastTop - 2) f.on = false;
+      else if (gap < 40 || (top > lastTop && gap < 150)) f.on = true;
+      lastTop = top;
+      btn.hidden = f.on;
+    });
+    btn.addEventListener('click', function () { f.on = true; btn.hidden = true; f.pin(); });
+    new MutationObserver(f.pin).observe(pane, { childList: true, subtree: true, characterData: true, attributes: true });
+    if (window.ResizeObserver) new ResizeObserver(f.pin).observe(pane);
+    return f;
+  }
+  var convoFollow = follow(convo, document.getElementById('view'));
+  function appendKeepScroll(node) { convo.appendChild(node); }
+  function withScroll(fn) { fn(); }
+  // Content nodes go before the trailing marker so it stays last.
+  function push(node) {
+    if (st.marker && st.marker.parentNode === convo) convo.insertBefore(node, st.marker);
+    else convo.appendChild(node);
+  }
+  // Conversation content (bubbles, tools, thinking, plans, permission
+  // questions) ends a session's idle state; status lines do not, so they
+  // never make the next idle poll add a second turn-end marker.
+  function pushContent(node, sid) {
+    delete st.ends[endKey(sid)];
+    push(node);
+  }
+  function addLine(cls, text, tag) {
+    var d = el('div', 'line ' + cls);
+    if (tag) d.appendChild(el('span', 'tag', tag));
+    d.appendChild(document.createTextNode(text));
+    push(d);
+    return d;
+  }
+  function textOf(c) {
+    if (!c) return '';
+    if (typeof c === 'string') return c;
+    if (c.type === 'text') return c.text || '';
+    if (c.content) return textOf(c.content);
+    return '';
+  }
+  function tagFor(sid) { return sid && sid !== selected ? 'subagent ' + labelFor(sid) : ''; }
+
+  function chunk(kind, who, text, sid, msgId, queued) {
+    // who == null: the session's owner, whose name the session list may not
+    // know yet; relabelOwner() fills it in once a poll does.
+    var byOwner = who == null;
+    var key = kind + '|' + (sid || '') + '|' + (byOwner ? '\u0000owner' : who);
+    // A new messageId starts a new message even when the kind is unchanged.
+    if (!st.bubble || st.bubbleKind !== key || (msgId && st.bubbleMsg && msgId !== st.bubbleMsg)) {
+      var b = el('div', 'bubble' + (kind === 'user' ? ' you' : ''));
+      var w = el('span', 'who');
+      w.dataset.tag = tagFor(sid);
+      if (byOwner) { w.dataset.owner = '1'; w.textContent = whoText(ownerLabel() || 'User', w); }
+      else w.textContent = whoText(who, w);
+      b.appendChild(w);
+      b.body = document.createTextNode('');
+      b.appendChild(b.body);
+      st.bubble = b; st.bubbleKind = key; st.bubbleMsg = msgId || null;
+      // A prompt queued behind the running turn does not end it.
+      if (queued) w.textContent += ' · queued until this turn ends';
+      else if (kind === 'user' && st.lastItem === 'agent' && !st.ends[endKey(sid)]) turnEnd('turn ended', true, '', sid, true);
+      pushContent(b, sid);
+      st.lastItem = kind === 'user' ? 'user' : 'agent';
+    }
+    st.bubble.body.appendData(text);
+  }
+
+  function whoText(who, w) { return who + (w.dataset.tag ? ' · ' + w.dataset.tag : ''); }
+  function ownerLabel() {
+    var s = selectedSession();
+    return (s && s.owner && s.owner.label) || '';
+  }
+  function relabelOwner() {
+    var label = ownerLabel();
+    if (!label) return;
+    // Decided permissions drawn before the owner was known name it now.
+    for (var k in st.perms) if (st.perms[k].state !== 'pending') paintPerm(st.perms[k]);
+    var ws = convo.querySelectorAll('.who[data-owner]');
+    for (var i = 0; i < ws.length; i++) {
+      var want = whoText(label, ws[i]);
+      if (ws[i].textContent !== want) ws[i].textContent = want;
+    }
+  }
+
+  function diffSummary(content) {
+    var out = [];
+    (content || []).forEach(function (c) {
+      if (c && c.type === 'diff') {
+        var n = c.newText ? String(c.newText).split('\n').length : 0;
+        out.push((c.path || '?') + ' +' + n);
+      }
+    });
+    return out.join(', ');
+  }
+
+  var MAX_IO = 20000; // characters shown per input/output block
+  function clip(text) {
+    text = String(text);
+    return text.length > MAX_IO ? text.slice(0, MAX_IO) + '\n… (' + (text.length - MAX_IO) + ' more characters)' : text;
+  }
+  function pretty(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    try { return JSON.stringify(v, null, 2); } catch (e) { return String(v); }
+  }
+  function isEmpty(v) {
+    if (v == null || v === '') return true;
+    if (typeof v === 'object') { for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k)) return false; return true; }
+    return false;
+  }
+  function diffText(c) {
+    var lines = ['--- ' + (c.path || '?')];
+    if (c.oldText) String(c.oldText).replace(/\n$/, '').split('\n').forEach(function (l) { lines.push('- ' + l); });
+    if (c.newText) String(c.newText).replace(/\n$/, '').split('\n').forEach(function (l) { lines.push('+ ' + l); });
+    return lines.join('\n');
+  }
+  // Tool output as text: content blocks (text, diffs, terminals), else
+  // rawOutput, else the Claude adapter's _meta.claudeCode.toolResponse.
+  function toolOutput(t) {
+    var parts = [];
+    (t.content || []).forEach(function (c) {
+      if (!c) return;
+      if (c.type === 'diff') parts.push(diffText(c));
+      else if (c.type === 'terminal') parts.push('[terminal ' + (c.terminalId || '?') + ']');
+      else { var x = textOf(c); if (x) parts.push(x); }
+    });
+    if (parts.length) return parts.join('\n\n');
+    if (!isEmpty(t.rawOutput)) return pretty(t.rawOutput);
+    if (!isEmpty(t.response)) return pretty(t.response);
+    return '';
+  }
+
+  function toolText(t) {
+    var run = !t.status || t.status === 'pending' || t.status === 'in_progress';
+    return (t.status === 'failed' ? '✗ ' : '⚙ ') + (t.title || t.kind || t.id) + ' · ' + (t.status || 'pending') + (run ? ' …' : '');
+  }
+  function ioBlock(parent, label, text) {
+    if (!text) return;
+    parent.appendChild(el('div', 'k', label));
+    parent.appendChild(el('pre', '', clip(text)));
+  }
+  function paintTool(t) {
+    var input = isEmpty(t.rawInput) ? '' : pretty(t.rawInput);
+    var output = toolOutput(t);
+    t.node.className = 'line tool ' + (t.status || '') + (input || output ? ' has' : '');
+    while (t.node.firstChild) t.node.removeChild(t.node.firstChild);
+    var sum = el('summary', '');
+    if (t.tag) sum.appendChild(el('span', 'tag', t.tag));
+    sum.appendChild(document.createTextNode(toolText(t)));
+    if (t.diff) sum.appendChild(el('div', 'diff', t.diff));
+    t.node.appendChild(sum);
+    if (input || output) {
+      var io = el('div', 'io');
+      ioBlock(io, 'input', input);
+      ioBlock(io, 'output', output);
+      t.node.appendChild(io);
+    }
+  }
+
+  function num(n) { return Number(n).toLocaleString('en-US'); }
+  function renderFoot() {
+    var u = st.usage;
+    st.agentEl.textContent = st.agent;
+    var ctx = '';
+    if (u.used != null) {
+      ctx = 'context ' + u.used + (u.size != null ? ' / ' + u.size : '');
+      if (u.size) ctx += ' (' + Math.round(100 * u.used / u.size) + '%)';
+    }
+    if (u.model) ctx = u.model + (ctx ? ' · ' + ctx : '');
+    st.usageEl.textContent = ctx;
+    // The server sums the session's turn usage; it is the footer's total.
+    var ss = selectedSession();
+    var total = ss && ss.tokens && typeof ss.tokens.totalTokens === 'number' ? ss.tokens.totalTokens : 0;
+    st.costEl.textContent = (total ? 'tokens ' + num(total) + (u.cost ? ' · ' : '') : '') +
+      (u.cost && typeof u.cost.amount === 'number' ? 'cost ' + u.cost.amount.toFixed(4) + ' ' + (u.cost.currency || '') : '');
+    var lim = [];
+    var win = u.rateLimit && u.rateLimit.unifiedWindows;
+    if (win && typeof win === 'object') {
+      Object.keys(win).forEach(function (k) {
+        if (win[k] && typeof win[k].utilization === 'number') lim.push(k.replace('_', ' ') + ' ' + Math.round(100 * win[k].utilization) + '%');
+      });
+    }
+    st.limitEl.textContent = lim.length ? 'limits: ' + lim.join(', ') : '';
+  }
+
+  // Permission questions: the mirrored _meta.entire.permission events say
+  // what was asked and decided; an offered session/request_permission (from
+  // a relay client such as acp-chat --ask) makes the options answerable here.
+  function permRec(sid, toolCallId) {
+    var key = (sid || '') + '|' + toolCallId;
+    var rec = st.perms[key];
+    if (!rec) {
+      rec = st.perms[key] = { sid: sid, toolCallId: toolCallId, title: toolCallId || '?', options: [], state: 'pending', rid: null, sent: false };
+      rec.node = el('div', 'line perm');
+      pushContent(rec.node, sid);
+      st.lastItem = 'agent';
+    }
+    return rec;
+  }
+  function paintPerm(rec) {
+    var n = rec.node;
+    while (n.firstChild) n.removeChild(n.firstChild);
+    var tag = tagFor(rec.sid);
+    if (tag) n.appendChild(el('span', 'tag', tag));
+    var pending = rec.state === 'pending';
+    n.className = 'line perm' + (pending ? '' : ' done');
+    var text = '? permission: ' + rec.title;
+    if (pending) text += rec.rid ? ' — answer here or in the terminal' : ' — waiting…';
+    else if (rec.state === 'selected') text += ' → ' + (rec.choice || '?') + (rec.kind ? ' (' + rec.kind + ')' : '') + ' ' + decidedBy(rec.by);
+    else text += ' → ' + rec.state + ' ' + decidedBy(rec.by);
+    n.appendChild(document.createTextNode(text));
+    if (!pending || !rec.options.length) return;
+    var opts = el('div', 'opts');
+    rec.options.forEach(function (o) {
+      if (!rec.rid) { opts.appendChild(el('span', '', (o.name || o.optionId) + ' (' + (o.kind || '?') + ')')); return; }
+      var k = String(o.kind || '');
+      var b = el('button', k.indexOf('allow') === 0 ? 'allow' : k.indexOf('reject') === 0 ? 'reject' : '', o.name || o.optionId);
+      b.type = 'button';
+      b.title = k;
+      b.disabled = rec.sent || !liveConn;
+      b.addEventListener('click', function () { answerPerm(rec, o.optionId); });
+      opts.appendChild(b);
+    });
+    n.appendChild(opts);
+  }
+  // The client reports its own decisions as "user" (typed at its terminal),
+  // "auto" or "cancel"; name the session's client then.
+  function decidedBy(by) {
+    var s = selectedSession(), owner = (s && s.owner && s.owner.label) || 'the client';
+    if (by === 'user') return 'by ' + owner + ' (in the terminal)';
+    if (by === 'auto') return 'auto-approved by ' + owner + "'s client";
+    if (by === 'cancel') return '(cancelled)';
+    return 'by ' + (by || '?');
+  }
+  // An offered request: remember its id so the options become buttons.
+  function permOffered(msg) {
+    var p = msg.params || {};
+    var tc = p.toolCall || {};
+    var rec = permRec(p.sessionId, tc.toolCallId || '');
+    if (rec.state !== 'pending') return; // decided already (replayed order)
+    rec.rid = msg.id;
+    if (tc.title) rec.title = tc.title;
+    if (p.options) rec.options = p.options;
+    paintPerm(rec);
+  }
+  function repaintPending() {
+    for (var k in st.perms) if (st.perms[k].state === 'pending') paintPerm(st.perms[k]);
+  }
+  function answerPerm(rec, optionId) {
+    if (rec.sent) return;
+    if (!liveConn) {
+      addLine('line', '✗ could not answer: not connected to the server (reconnecting…); try again once live');
+      paintPerm(rec);
+      return;
+    }
+    rec.sent = true;
+    paintPerm(rec);
+    var name = whoEl.value.trim() || 'browser';
+    fetch('/acp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Acp-Connection-Id': liveConn, 'Acp-Session-Id': rec.sid || selected, 'Authorization': 'Bearer ' + demoToken(name) },
+      body: JSON.stringify({ jsonrpc: '2.0', id: rec.rid, result: { outcome: { outcome: 'selected', optionId: optionId } } })
+    }).then(function (r) {
+      if (r.status !== 202) throw new Error('HTTP ' + r.status);
+    }).catch(function (e) {
+      rec.sent = false;
+      paintPerm(rec);
+      addLine('line', '✗ could not answer: ' + e.message);
+    });
+  }
+
+  // _meta.entire events a mirroring client adds to session_info_update.
+  function entireEvent(e, sid) {
+    if (e.agent) {
+      var ai = (e.agent.initialize && e.agent.initialize.agentInfo) || {};
+      var se = e.agent.session || {};
+      var bits = [];
+      if (ai.name) bits.push('agent ' + ai.name + (ai.version ? ' ' + ai.version : ''));
+      // Session settings: config options when the agent has them (mode,
+      // model, effort, fast), else the older modes/models fields.
+      var set = {};
+      if (Array.isArray(se.configOptions)) {
+        se.configOptions.forEach(function (o) {
+          if (o && o.id && o.currentValue != null) set[o.id] = String(o.currentValue);
+        });
+      }
+      if (set.mode == null && se.modes && se.modes.currentModeId) set.mode = se.modes.currentModeId;
+      if (set.model == null && se.models && se.models.currentModelId) set.model = se.models.currentModelId;
+      ['mode', 'model', 'effort', 'fast'].forEach(function (k) { if (set[k] != null) bits.push(k + ' ' + set[k]); });
+      if (!sid || sid === selected) { st.agent = bits.join(' · '); renderFoot(); }
+    }
+    if (e.permission) {
+      var p = e.permission;
+      st.bubble = null; st.bubbleKind = null; st.think = null;
+      var tc = p.toolCall || {};
+      var rec = permRec(sid, tc.toolCallId || p.toolCallId || '');
+      if (tc.title) rec.title = tc.title;
+      if (p.options) rec.options = p.options;
+      rec.state = p.state || '?';
+      if (p.state !== 'pending') { rec.choice = p.name || p.optionId || ''; rec.kind = p.kind || ''; rec.by = p.by || '?'; }
+      paintPerm(rec);
+    }
+    if (e.replay) {
+      st.bubble = null; st.bubbleKind = null; st.think = null;
+      addLine('dim', e.replay.state === 'start' ? '↻ history replayed by the agent (' + (e.replay.method || 'session/load') + ') ──' : '── end of replayed history', tagFor(sid));
+    }
+    if (e.clientRequest) {
+      var cr = e.clientRequest, pr = cr.params || {};
+      var what = pr.configId ? ' ' + pr.configId + ' → ' + pr.value : pr.modeId ? ' mode → ' + pr.modeId : '';
+      addLine('dim', '⚙ ' + (cr.method || '?') + what + (cr.error ? ' failed: ' + (cr.error.message || '') : ''), tagFor(sid));
+    }
+    if (e.agentExit) {
+      st.bubble = null; st.bubbleKind = null; st.think = null;
+      addLine('line', '✗ agent exited: ' + (e.agentExit.error || '?'), tagFor(sid));
+    }
+    if (e.cancel) {
+      st.bubble = null; st.bubbleKind = null; st.think = null;
+      addLine('dim', '⊘ cancel requested' + (e.cancel.by ? ' by ' + e.cancel.by : ''), tagFor(sid));
+    }
+    var te = e.turnEnd;
+    if (te) {
+      // Explicit turn end: close open blocks so the next prompt starts a new bubble.
+      st.bubble = null; st.bubbleKind = null; st.think = null;
+      var why = te.stopReason ? String(te.stopReason) : '';
+      if (te.error && te.error.message) why += (why ? ': ' : '') + te.error.message;
+      var tok = '';
+      var use = te.response && te.response.usage;
+      if (use && typeof use.totalTokens === 'number') {
+        tok = ' · ' + num(use.totalTokens) + ' tokens (in ' + num(use.inputTokens || 0) + ', out ' + num(use.outputTokens || 0) + ', cached ' + num((use.cachedReadTokens || 0) + (use.cachedWriteTokens || 0)) + ')';
+      }
+      turnEnd('waiting for input' + (why ? ' (' + why + ')' : '') + tok, false, tagFor(sid), sid);
+    }
+  }
+
+  function handle(msg) {
+    var p = msg && msg.params;
+    if (!p || !p.update) return;
+    var u = p.update, kind = u.sessionUpdate, sid = p.sessionId;
+    var silent = kind === 'usage_update' || kind === 'available_commands_update' || kind === 'session_info_update';
+    if (!silent) {
+      if (kind !== 'user_message_chunk' && kind !== 'agent_message_chunk') { st.bubble = null; st.bubbleKind = null; }
+      if (kind !== 'agent_thought_chunk') st.think = null;
+    }
+    switch (kind) {
+      case 'user_message_chunk': {
+        // Prompts relayed by the server name their sender; others come from
+        // the session's own client, i.e. its owner.
+        var ent = (u._meta && u._meta.entire) || {};
+        chunk('user', ent.from ? String(ent.from) : null, textOf(u.content), sid, u.messageId, ent.queued === true);
+        break;
+      }
+      case 'agent_message_chunk': chunk('agent', 'Agent', textOf(u.content), sid, u.messageId); break;
+      case 'agent_thought_chunk':
+        if (!st.think) {
+          var d = el('details', 'think');
+          d.appendChild(el('summary', '', 'thinking' + (tagFor(sid) ? ' · ' + tagFor(sid) : '')));
+          var body = el('div', 'body');
+          body.node = document.createTextNode('');
+          body.appendChild(body.node);
+          d.appendChild(body);
+          st.think = body;
+          pushContent(d, sid);
+          st.lastItem = 'agent';
+        }
+        st.think.node.appendData(textOf(u.content));
+        break;
+      case 'tool_call':
+      case 'tool_call_update': {
+        var key = (sid || '') + '|' + u.toolCallId;
+        var t = st.tools[key];
+        if (!t) {
+          t = st.tools[key] = { id: u.toolCallId, tag: tagFor(sid), node: el('details', 'line tool') };
+          pushContent(t.node, sid);
+          st.lastItem = 'agent';
+        }
+        if (u.title) t.title = u.title;
+        if (u.kind && kind === 'tool_call') t.kind = u.kind;
+        if (u.status) t.status = u.status;
+        var ds = diffSummary(u.content);
+        if (ds) t.diff = ds;
+        if (!isEmpty(u.rawInput)) t.rawInput = u.rawInput;
+        if (u.rawOutput != null) t.rawOutput = u.rawOutput;
+        if (Array.isArray(u.content) && u.content.length) t.content = u.content;
+        var cc = u._meta && u._meta.claudeCode;
+        if (cc && cc.toolResponse != null) t.response = cc.toolResponse;
+        withScroll(function () { paintTool(t); });
+        break;
+      }
+      case 'plan_update': // v2; its entries may sit on the update or under plan
+      case 'plan': {
+        var entries = Array.isArray(u.entries) ? u.entries : u.plan && Array.isArray(u.plan.entries) ? u.plan.entries : null;
+        if (!entries) {
+          if (kind !== 'plan') { addLine('dim', String(kind), tagFor(sid)); break; }
+          entries = [];
+        }
+        var pl = el('div', 'plan');
+        entries.forEach(function (e) {
+          if (!e || typeof e !== 'object') return;
+          var mark = e.status === 'completed' ? '☑ ' : e.status === 'in_progress' ? '▶ ' : '☐ ';
+          pl.appendChild(el('div', '', mark + textOf(e.content)));
+        });
+        var ptag = tagFor(sid);
+        if (ptag) pl.insertBefore(el('div', 'tag', ptag), pl.firstChild);
+        var old = st.plans[sid || ''];
+        if (old && old.parentNode === convo) convo.replaceChild(pl, old);
+        else { pushContent(pl, sid); st.lastItem = 'agent'; }
+        st.plans[sid || ''] = pl;
+        break;
+      }
+      case 'subagent_spawned':
+        if (u.name && u.subagentSessionId) labels[u.subagentSessionId] = u.name;
+        addLine('dim', '↳ spawned' + (u.task ? ': ' + u.task : ''), 'subagent ' + labelFor(u.subagentSessionId));
+        break;
+      case 'subagent_state_update':
+        addLine('dim', '↳ ' + (u.state || '?'), 'subagent ' + labelFor(u.subagentSessionId));
+        break;
+      case 'usage_update': {
+        if (sid && sid !== selected) break; // a subagent's context is not the session's
+        var m = u._meta || {};
+        if (u.used != null) st.usage.used = u.used;
+        if (u.size != null) st.usage.size = u.size;
+        if (u.cost) st.usage.cost = u.cost;
+        if (m['_claude/model']) st.usage.model = m['_claude/model'];
+        if (m['_claude/rateLimit']) st.usage.rateLimit = m['_claude/rateLimit'];
+        renderFoot();
+        break;
+      }
+      case 'current_mode_update':
+        addLine('dim', 'mode → ' + (u.currentModeId || '?'), tagFor(sid));
+        break;
+      case 'available_commands_update': break;
+      case 'session_info_update': {
+        if (u._meta && u._meta.entire && typeof u._meta.entire === 'object') entireEvent(u._meta.entire, sid);
+        if (u.title && (!sid || sid === selected)) { st.title = u.title; renderHead(); }
+        break;
+      }
+      case 'state_update':
+        if (u.state === 'idle') turnEnd('waiting for input' + (u.stopReason ? ' (' + u.stopReason + ')' : ''), false, tagFor(sid), sid);
+        else addLine('dim', 'state: ' + (u.state || '?'), tagFor(sid));
+        break;
+      default:
+        addLine('dim', String(kind || 'unknown update'), tagFor(sid));
+    }
+  }
+
+  // ---- composer: prompt the selected session from the browser ----
+  // The page POSTs a real ACP session/prompt on its live-view connection,
+  // with an unsigned demo identity (display only, like acp-chat's). The debug
+  // server relays it to the client driving the agent (acp-chat), which runs it.
+  var liveConn = null;
+  var composer = document.getElementById('composer');
+  var msgEl = document.getElementById('msg');
+  var whoEl = document.getElementById('who');
+  var sendEl = document.getElementById('send');
+  var noteEl = document.getElementById('composer-note');
+  var promptN = 0;
+  var sending = false;
+  whoEl.value = load('acpdebug.name') || 'browser';
+  whoEl.addEventListener('change', function () { store('acpdebug.name', whoEl.value.trim()); });
+
+  function b64url(str) {
+    var bytes = new TextEncoder().encode(str), bin = '';
+    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  function demoToken(name) {
+    return b64url('{"alg":"none"}') + '.' + b64url(JSON.stringify({
+      iss: 'debug-view', sub: 'debug-view-' + name, handle: name, exp: Math.floor(Date.now() / 1000) + 3600
+    })) + '.';
+  }
+  function composerBlock() {
+    var s = selectedSession();
+    if (!selected) return 'Select a session to message it.';
+    if (s && s.parent) return 'Subagent sessions take prompts from their parent; select the parent session.';
+    if (s && (s.status === 'ended' || s.status === 'closed')) return 'This session has ' + s.status + '.';
+    if (!liveConn) return 'Connecting…';
+    return '';
+  }
+  function renderComposer() {
+    var why = composerBlock();
+    var off = !!why || sending;
+    msgEl.disabled = off; sendEl.disabled = off; whoEl.disabled = sending;
+    noteEl.textContent = why || 'Sent as @' + (whoEl.value.trim() || 'browser') + ' (iss=debug-view); the client driving the agent (acp-chat) runs it.';
+  }
+  composer.addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var text = msgEl.value.trim();
+    if (!text || composerBlock() || sending) return;
+    var name = whoEl.value.trim() || 'browser';
+    store('acpdebug.name', name);
+    var sid = selected;
+    sending = true;
+    renderComposer();
+    fetch('/acp', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Acp-Connection-Id': liveConn,
+        'Acp-Session-Id': sid,
+        'Authorization': 'Bearer ' + demoToken(name)
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 'view-' + (++promptN), method: 'session/prompt',
+        params: { sessionId: sid, prompt: [{ type: 'text', text: text }] } })
+    }).then(function (r) {
+      if (r.status !== 202) throw new Error('HTTP ' + r.status);
+      msgEl.value = '';
+      // The server does not echo a sender's own messages back; show it here.
+      if (sid === selected) {
+        st.bubble = null; st.bubbleKind = null; st.think = null;
+        // Sent while the agent is mid-turn (its output since the last turn
+        // end): the server queues it until that turn ends.
+        var busy = st.lastItem === 'agent' && !st.ends[endKey(sid)];
+        chunk('user', '@' + name + ' (iss=debug-view)', text, sid, null, busy);
+      }
+    }).catch(function (e) {
+      addLine('line', '✗ could not send: ' + e.message);
+    }).then(function () {
+      sending = false;
+      renderComposer();
+      msgEl.focus();
+    });
+  });
+
+  // ---- debug log tab: the server's pretty log, as GET /debug/log streams it ----
+  var logPane = document.getElementById('logpane');
+  var logOnly = document.getElementById('log-only');
+  var logBodies = document.getElementById('log-bodies');
+  var logState = document.getElementById('log-state');
+  var tabConvo = document.getElementById('tab-convo');
+  var tabLog = document.getElementById('tab-log');
+  var logES = null;
+  var MAX_LOG = 5000; // entries kept in the page
+  var logCount = 0;
+
+  function store(key, val) { try { localStorage.setItem(key, val); } catch (e) { /* ignore */ } }
+  function load(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
+
+  // A log entry belongs to the selected session if its sess= label (which
+  // names parents first: "parent › child \"name\"") includes it.
+  function inSession(label) {
+    if (!selected) return true;
+    var parts = String(label || '').split(' › ');
+    for (var i = 0; i < parts.length; i++) {
+      if (parts[i] === selected || parts[i].indexOf(selected + ' ') === 0) return true;
+    }
+    return false;
+  }
+  function applyLogFilter(node) { node.hidden = logOnly.checked && !inSession(node.dataset.session); }
+  var logFollow = follow(logPane, document.getElementById('logview'));
+  function refilterLog() {
+    for (var n = logPane.firstChild; n; n = n.nextSibling) applyLogFilter(n);
+  }
+  function addLogLine(l) {
+    var d = el('div', 'le');
+    var text = String(l.text || '');
+    if (text.indexOf('✗') >= 0) d.className += ' bad';
+    else if (text.indexOf('⚠') >= 0) d.className += ' warn';
+    d.dataset.session = l.session || '';
+    if (l.seq) {
+      var a = el('a', '', 'raw #' + l.seq);
+      a.href = '/debug/messages/' + encodeURIComponent(String(l.seq));
+      a.target = '_blank';
+      a.rel = 'noopener';
+      d.appendChild(a);
+    }
+    d.appendChild(el('pre', 'text', text.replace(/\n$/, '')));
+    if (l.body) d.appendChild(el('pre', 'body', String(l.body).replace(/\n$/, '')));
+    applyLogFilter(d);
+    logPane.appendChild(d);
+    logCount++;
+    while (logCount > MAX_LOG && logPane.firstChild) { logPane.removeChild(logPane.firstChild); logCount--; }
+  }
+  function openLog() {
+    if (logES) return;
+    logState.textContent = 'connecting…';
+    var mine = new EventSource('/debug/log');
+    logES = mine;
+    // The server replays its recent lines on every (re)connect.
+    mine.onopen = function () {
+      while (logPane.firstChild) logPane.removeChild(logPane.firstChild);
+      logCount = 0;
+      logState.textContent = 'live';
+    };
+    mine.onerror = function () {
+      logState.textContent = mine.readyState === EventSource.CLOSED ? 'closed' : 'reconnecting…';
+      if (mine.readyState === EventSource.CLOSED) logES = null;
+    };
+    mine.onmessage = function (ev) {
+      try { addLogLine(JSON.parse(ev.data)); } catch (e) { /* skip malformed */ }
+    };
+  }
+  function showTab(name) {
+    var log = name === 'log';
+    document.body.classList.toggle('logtab', log);
+    tabConvo.setAttribute('aria-selected', String(!log));
+    tabLog.setAttribute('aria-selected', String(log));
+    store('acpdebug.tab', name);
+    if (log) { openLog(); refilterLog(); logFollow.pin(); } else convoFollow.pin();
+  }
+  tabConvo.addEventListener('click', function () { showTab('convo'); });
+  tabLog.addEventListener('click', function () { showTab('log'); });
+  logOnly.addEventListener('change', function () { store('acpdebug.logOnly', logOnly.checked ? '1' : '0'); refilterLog(); });
+  logBodies.addEventListener('change', function () { store('acpdebug.logBodies', logBodies.checked ? '1' : '0'); logPane.classList.toggle('bodies', logBodies.checked); });
+  if (load('acpdebug.logOnly') === '0') logOnly.checked = false;
+  if (load('acpdebug.logBodies') === '1') { logBodies.checked = true; logPane.classList.add('bodies'); }
+
+  window.addEventListener('hashchange', function () {
+    var id = hashId();
+    if (id && id !== selected) select(id);
+  });
+
+  resetConvo();
+  refreshConn();
+  if (selected) openStream();
+  if (load('acpdebug.tab') === 'log') showTab('log');
+  poll();
+})();
+</script>
+</body>
+</html>
