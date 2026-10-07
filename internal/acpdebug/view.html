@@ -59,6 +59,14 @@ details.think .body { white-space: pre-wrap; overflow-wrap: anywhere; padding: 2
 #head .t { font-weight: 600; overflow-wrap: anywhere; }
 #head .o { font-size: 12px; color: var(--dim); overflow-wrap: anywhere; }
 .diff { color: var(--dim); font-family: ui-monospace, monospace; font-size: 12px; }
+details.tool > summary { cursor: pointer; }
+details.tool:not(.has) > summary { list-style: none; cursor: default; }
+details.tool:not(.has) > summary::-webkit-details-marker { display: none; }
+.io { margin: 4px 0 6px 14px; }
+.io .k { font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: .04em; margin-top: 4px; }
+.io pre { margin: 2px 0; padding: 6px 8px; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; font: 12px/1.4 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow-y: auto; color: var(--fg); }
+.perm { color: var(--warn); }
+.perm.done { color: var(--dim); }
 .plan { margin: 6px 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; }
 .plan div { font-size: 13px; }
 .tag { font-size: 11px; color: var(--dim); border: 1px solid var(--border); border-radius: 6px; padding: 0 5px; margin-right: 6px; }
@@ -207,9 +215,12 @@ details.think .body { white-space: pre-wrap; overflow-wrap: anywhere; padding: 2
   function resetConvo() {
     while (convo.firstChild) convo.removeChild(convo.firstChild);
     while (foot.firstChild) foot.removeChild(foot.firstChild);
-    st = { title: '', lastMarker: false, lastItem: '', plans: {}, bubble: null, bubbleKind: null, think: null, tools: {}, plan: null, usage: null, marker: null };
-    st.usage = el('span', '');
-    foot.appendChild(st.usage);
+    st = { title: '', lastMarker: false, lastItem: '', plans: {}, bubble: null, bubbleKind: null, bubbleMsg: null, think: null, tools: {}, perms: {}, plan: null, marker: null, agent: '', usage: {} };
+    st.agentEl = el('span', '');
+    st.usageEl = el('span', '');
+    st.costEl = el('span', '');
+    st.limitEl = el('span', '');
+    [st.agentEl, st.usageEl, st.costEl, st.limitEl].forEach(function (n) { foot.appendChild(n); });
     renderHead();
   }
 
@@ -315,9 +326,10 @@ details.think .body { white-space: pre-wrap; overflow-wrap: anywhere; padding: 2
   }
   function tagFor(sid) { return sid && sid !== selected ? 'subagent ' + labelFor(sid) : ''; }
 
-  function chunk(kind, who, text, sid) {
+  function chunk(kind, who, text, sid, msgId) {
     var key = kind + '|' + (sid || '');
-    if (!st.bubble || st.bubbleKind !== key) {
+    // A new messageId starts a new message even when the kind is unchanged.
+    if (!st.bubble || st.bubbleKind !== key || (msgId && st.bubbleMsg && msgId !== st.bubbleMsg)) {
       var b = el('div', 'bubble' + (kind === 'user' ? ' you' : ''));
       var w = el('span', 'who', who);
       var t = tagFor(sid);
@@ -325,7 +337,7 @@ details.think .body { white-space: pre-wrap; overflow-wrap: anywhere; padding: 2
       b.appendChild(w);
       b.body = document.createTextNode('');
       b.appendChild(b.body);
-      st.bubble = b; st.bubbleKind = key;
+      st.bubble = b; st.bubbleKind = key; st.bubbleMsg = msgId || null;
       if (kind === 'user' && st.lastItem === 'agent' && !st.lastMarker) turnEnd('turn ended', true);
       push(b);
       st.lastItem = kind === 'user' ? 'user' : 'agent';
@@ -346,16 +358,135 @@ details.think .body { white-space: pre-wrap; overflow-wrap: anywhere; padding: 2
     return out.join(', ');
   }
 
+  var MAX_IO = 20000; // characters shown per input/output block
+  function clip(text) {
+    text = String(text);
+    return text.length > MAX_IO ? text.slice(0, MAX_IO) + '\n… (' + (text.length - MAX_IO) + ' more characters)' : text;
+  }
+  function pretty(v) {
+    if (v == null) return '';
+    if (typeof v === 'string') return v;
+    try { return JSON.stringify(v, null, 2); } catch (e) { return String(v); }
+  }
+  function isEmpty(v) {
+    if (v == null || v === '') return true;
+    if (typeof v === 'object') { for (var k in v) if (Object.prototype.hasOwnProperty.call(v, k)) return false; return true; }
+    return false;
+  }
+  function diffText(c) {
+    var lines = ['--- ' + (c.path || '?')];
+    if (c.oldText) String(c.oldText).replace(/\n$/, '').split('\n').forEach(function (l) { lines.push('- ' + l); });
+    if (c.newText) String(c.newText).replace(/\n$/, '').split('\n').forEach(function (l) { lines.push('+ ' + l); });
+    return lines.join('\n');
+  }
+  // Tool output as text: content blocks (text, diffs, terminals), else
+  // rawOutput, else the Claude adapter's _meta.claudeCode.toolResponse.
+  function toolOutput(t) {
+    var parts = [];
+    (t.content || []).forEach(function (c) {
+      if (!c) return;
+      if (c.type === 'diff') parts.push(diffText(c));
+      else if (c.type === 'terminal') parts.push('[terminal ' + (c.terminalId || '?') + ']');
+      else { var x = textOf(c); if (x) parts.push(x); }
+    });
+    if (parts.length) return parts.join('\n\n');
+    if (!isEmpty(t.rawOutput)) return pretty(t.rawOutput);
+    if (!isEmpty(t.response)) return pretty(t.response);
+    return '';
+  }
+
   function toolText(t) {
     var run = !t.status || t.status === 'pending' || t.status === 'in_progress';
     return (t.status === 'failed' ? '✗ ' : '⚙ ') + (t.title || t.kind || t.id) + ' · ' + (t.status || 'pending') + (run ? ' …' : '');
   }
+  function ioBlock(parent, label, text) {
+    if (!text) return;
+    parent.appendChild(el('div', 'k', label));
+    parent.appendChild(el('pre', '', clip(text)));
+  }
   function paintTool(t) {
-    t.node.className = 'line tool ' + (t.status || '');
+    var input = isEmpty(t.rawInput) ? '' : pretty(t.rawInput);
+    var output = toolOutput(t);
+    t.node.className = 'line tool ' + (t.status || '') + (input || output ? ' has' : '');
     while (t.node.firstChild) t.node.removeChild(t.node.firstChild);
-    if (t.tag) t.node.appendChild(el('span', 'tag', t.tag));
-    t.node.appendChild(document.createTextNode(toolText(t)));
-    if (t.diff) t.node.appendChild(el('div', 'diff', t.diff));
+    var sum = el('summary', '');
+    if (t.tag) sum.appendChild(el('span', 'tag', t.tag));
+    sum.appendChild(document.createTextNode(toolText(t)));
+    if (t.diff) sum.appendChild(el('div', 'diff', t.diff));
+    t.node.appendChild(sum);
+    if (input || output) {
+      var io = el('div', 'io');
+      ioBlock(io, 'input', input);
+      ioBlock(io, 'output', output);
+      t.node.appendChild(io);
+    }
+  }
+
+  function renderFoot() {
+    var u = st.usage;
+    st.agentEl.textContent = st.agent;
+    var ctx = '';
+    if (u.used != null) {
+      ctx = 'context ' + u.used + (u.size != null ? ' / ' + u.size : '');
+      if (u.size) ctx += ' (' + Math.round(100 * u.used / u.size) + '%)';
+    }
+    if (u.model) ctx = u.model + (ctx ? ' · ' + ctx : '');
+    st.usageEl.textContent = ctx;
+    st.costEl.textContent = u.cost && typeof u.cost.amount === 'number' ? 'cost ' + u.cost.amount.toFixed(4) + ' ' + (u.cost.currency || '') : '';
+    var lim = [];
+    var win = u.rateLimit && u.rateLimit.unifiedWindows;
+    if (win && typeof win === 'object') {
+      Object.keys(win).forEach(function (k) {
+        if (win[k] && typeof win[k].utilization === 'number') lim.push(k.replace('_', ' ') + ' ' + Math.round(100 * win[k].utilization) + '%');
+      });
+    }
+    st.limitEl.textContent = lim.length ? 'limits: ' + lim.join(', ') : '';
+  }
+
+  // _meta.entire events a mirroring client adds to session_info_update.
+  function entireEvent(e, sid) {
+    if (e.agent) {
+      var ai = (e.agent.initialize && e.agent.initialize.agentInfo) || {};
+      var se = e.agent.session || {};
+      var bits = [];
+      if (ai.name) bits.push('agent ' + ai.name + (ai.version ? ' ' + ai.version : ''));
+      if (se.modes && se.modes.currentModeId) bits.push('mode ' + se.modes.currentModeId);
+      if (se.models && se.models.currentModelId) bits.push('model ' + se.models.currentModelId);
+      if (!sid || sid === selected) { st.agent = bits.join(' · '); renderFoot(); }
+    }
+    if (e.permission) {
+      var p = e.permission;
+      st.bubble = null; st.bubbleKind = null; st.think = null;
+      var tc = p.toolCall || {};
+      var id = (sid || '') + '|' + (tc.toolCallId || p.toolCallId || '');
+      var rec = st.perms[id];
+      if (!rec) {
+        rec = st.perms[id] = { title: tc.title || p.toolCallId || '?', n: (p.options || []).length, node: null };
+        rec.node = addLine('perm', '', tagFor(sid));
+        st.lastItem = 'agent';
+      }
+      if (tc.title) rec.title = tc.title;
+      var text;
+      if (p.state === 'pending') text = '? permission: ' + rec.title + ' (' + rec.n + ' options) — waiting…';
+      else if (p.state === 'selected') text = '? permission: ' + rec.title + ' → ' + (p.name || p.optionId || '?') + (p.kind ? ' (' + p.kind + ')' : '') + ' by ' + (p.by || '?');
+      else text = '? permission: ' + rec.title + ' → ' + (p.state || '?') + ' by ' + (p.by || '?');
+      rec.node.className = 'line perm' + (p.state === 'pending' ? '' : ' done');
+      rec.node.lastChild.data = text;
+    }
+    if (e.cancel) {
+      st.bubble = null; st.bubbleKind = null; st.think = null;
+      addLine('dim', '⊘ cancel requested' + (e.cancel.by ? ' by ' + e.cancel.by : ''), tagFor(sid));
+    }
+    var te = e.turnEnd;
+    if (te) {
+      // Explicit turn end: close open blocks so the next prompt starts a new bubble.
+      st.bubble = null; st.bubbleKind = null; st.think = null;
+      if (!st.lastMarker && convo.firstChild) {
+        var why = te.stopReason ? String(te.stopReason) : '';
+        if (te.error && te.error.message) why += (why ? ': ' : '') + te.error.message;
+        turnEnd('waiting for input' + (why ? ' (' + why + ')' : ''), false, tagFor(sid));
+      }
+    }
   }
 
   function handle(msg) {
@@ -369,7 +500,7 @@ details.think .body { white-space: pre-wrap; overflow-wrap: anywhere; padding: 2
     }
     switch (kind) {
       case 'user_message_chunk': chunk('user', 'You', textOf(u.content), sid); break;
-      case 'agent_message_chunk': chunk('agent', 'Agent', textOf(u.content), sid); break;
+      case 'agent_message_chunk': chunk('agent', 'Agent', textOf(u.content), sid, u.messageId); break;
       case 'agent_thought_chunk':
         if (!st.think) {
           var d = el('details', 'think');
@@ -389,7 +520,7 @@ details.think .body { white-space: pre-wrap; overflow-wrap: anywhere; padding: 2
         var key = (sid || '') + '|' + u.toolCallId;
         var t = st.tools[key];
         if (!t) {
-          t = st.tools[key] = { id: u.toolCallId, tag: tagFor(sid), node: el('div', 'line tool') };
+          t = st.tools[key] = { id: u.toolCallId, tag: tagFor(sid), node: el('details', 'line tool') };
           push(t.node);
           st.lastItem = 'agent';
         }
@@ -398,6 +529,11 @@ details.think .body { white-space: pre-wrap; overflow-wrap: anywhere; padding: 2
         if (u.status) t.status = u.status;
         var ds = diffSummary(u.content);
         if (ds) t.diff = ds;
+        if (!isEmpty(u.rawInput)) t.rawInput = u.rawInput;
+        if (u.rawOutput != null) t.rawOutput = u.rawOutput;
+        if (Array.isArray(u.content) && u.content.length) t.content = u.content;
+        var cc = u._meta && u._meta.claudeCode;
+        if (cc && cc.toolResponse != null) t.response = cc.toolResponse;
         withScroll(function () { paintTool(t); });
         break;
       }
@@ -422,19 +558,23 @@ details.think .body { white-space: pre-wrap; overflow-wrap: anywhere; padding: 2
       case 'subagent_state_update':
         addLine('dim', '↳ ' + (u.state || '?'), 'subagent ' + labelFor(u.subagentSessionId));
         break;
-      case 'usage_update':
-        st.usage.textContent = 'context ' + (u.used != null ? u.used : '?') + ' / ' + (u.size != null ? u.size : '?');
+      case 'usage_update': {
+        if (sid && sid !== selected) break; // a subagent's context is not the session's
+        var m = u._meta || {};
+        if (u.used != null) st.usage.used = u.used;
+        if (u.size != null) st.usage.size = u.size;
+        if (u.cost) st.usage.cost = u.cost;
+        if (m['_claude/model']) st.usage.model = m['_claude/model'];
+        if (m['_claude/rateLimit']) st.usage.rateLimit = m['_claude/rateLimit'];
+        renderFoot();
+        break;
+      }
+      case 'current_mode_update':
+        addLine('dim', 'mode → ' + (u.currentModeId || '?'), tagFor(sid));
         break;
       case 'available_commands_update': break;
       case 'session_info_update': {
-        var te = u._meta && u._meta.entire && u._meta.entire.turnEnd;
-        if (te) {
-          // Explicit turn end: close open blocks so the next prompt starts a new bubble.
-          st.bubble = null; st.bubbleKind = null; st.think = null;
-          if (!st.lastMarker && convo.firstChild) {
-            turnEnd('waiting for input' + (te.stopReason ? ' (' + String(te.stopReason) + ')' : ''), false, tagFor(sid));
-          }
-        }
+        if (u._meta && u._meta.entire && typeof u._meta.entire === 'object') entireEvent(u._meta.entire, sid);
         if (u.title && (!sid || sid === selected)) { st.title = u.title; renderHead(); }
         break;
       }

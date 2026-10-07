@@ -23,10 +23,23 @@ every update is mirrored to the debug server (a stand-in for `entire stream`).
 Ctrl-C cancels the running turn; Ctrl-C twice within 2 s, or `/quit`, exits.
 
 Browser — open <http://127.0.0.1:8787/debug/view>: sessions on the left, the
-selected conversation on the right, updating live (read-only). `acp-chat`
-marks each turn end with a `session_info_update` carrying
-`_meta.entire.turnEnd` (v1-compatible) so viewers can show "waiting for
-input".
+selected conversation on the right, updating live (read-only). Click a tool
+call to see its input and output; the footer shows the agent, model, context,
+cost and rate limits.
+
+The agent's update stream doesn't carry everything a viewer needs, so
+`acp-chat` also mirrors these as `session_info_update` with `_meta.entire.*`
+(v1-compatible; the debug log summarizes each one):
+
+- `agent`: the agent's `initialize` and `session/new` results (name, version,
+  capabilities, modes, models), sent first
+- `permission`: each permission request (`state: "pending"`, the tool call and
+  options), then its decision (`selected` or `cancelled`, the option, and `by`:
+  `auto`, `user` or `cancel`)
+- `cancel`: a cancel request, with who sent it
+- `turnEnd`: the stop reason, plus the agent's prompt response or the
+  JSON-RPC `error` if the prompt failed, so viewers can show "waiting for
+  input"
 
 `acp-chat` options:
 
