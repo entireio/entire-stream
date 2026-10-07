@@ -124,3 +124,42 @@ func TestTurnUsageRecordedAndTotalled(t *testing.T) {
 		t.Errorf("tokens = %+v", s.Tokens)
 	}
 }
+
+// Agent lines name the turn they belong to, and the usage and turn-end
+// lines say who prompted it and what they asked.
+func TestAgentLinesNameTheirTurnAndPrompt(t *testing.T) {
+	h := newHarness(t)
+	peyton := map[string]string{headerConnectionID: h.initialize(), headerSessionID: "s1", "Authorization": bearer("peyton")}
+	// A prompt typed in acp-chat arrives as its user_message_chunk.
+	h.postJSON(peyton, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"add another greeting"}}}}`)
+	mustContain(t, h.out.String(), `turn 1 started in s1 (prompt from @peyton (iss=https://entire.io): "add another greeting")`)
+	before := len(h.out.String())
+	h.postJSON(peyton, chunk("s1", "ok"))
+	mustContain(t, h.out.String()[before:], "turn=1")
+	before = len(h.out.String())
+	h.postJSON(peyton, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"usage_update","used":5,"size":10,"_meta":{"_claude/origin":{"kind":"human"}}}}}`)
+	mustContain(t, h.out.String()[before:], "turn=1", `↳ turn 1: @peyton (iss=https://entire.io) asked "add another greeting"`)
+	h.postJSON(peyton, `{"jsonrpc":"2.0","id":"turn-1","result":{"stopReason":"end_turn"}}`)
+
+	// A prompt from another participant.
+	alice := h.initialize()
+	h.postJSON(map[string]string{headerConnectionID: alice, "Authorization": bearer("alice")}, resumeS1)
+	h.postJSON(map[string]string{headerConnectionID: alice, headerSessionID: "s1", "Authorization": bearer("alice")},
+		`{"jsonrpc":"2.0","id":5,"method":"session/prompt","params":{"sessionId":"s1","prompt":[{"type":"text","text":"now in French"}]}}`)
+	before = len(h.out.String())
+	h.postJSON(peyton, turnEndWithUsage)
+	mustContain(t, h.out.String()[before:], `↳ turn 2: @alice (iss=https://entire.io) asked "now in French"`)
+
+	var ss []struct {
+		Turns []struct {
+			By     string `json:"by"`
+			Prompt string `json:"prompt"`
+		} `json:"turns"`
+	}
+	if err := json.Unmarshal(h.srv.trk.snapshot(), &ss); err != nil || len(ss[0].Turns) != 2 {
+		t.Fatalf("sessions: %v %+v", err, ss)
+	}
+	if got := ss[0].Turns[1]; got.By != "@alice (iss=https://entire.io)" || got.Prompt != "now in French" {
+		t.Errorf("turn 2 = %+v", got)
+	}
+}

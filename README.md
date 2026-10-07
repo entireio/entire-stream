@@ -131,6 +131,12 @@ credential. Everything else, including a person's prompts, answers and a
 mirroring client's `_meta.entire` notes, reads `who=` that client's
 identity. Ownership warnings always use the authenticated identity.
 
+Agent lines also carry `turn=N`, and a turn's usage and end lines say who
+prompted it and what they asked (`↳ turn 3: @alice (iss=debug-view) asked
+"…"`); `/debug/sessions` keeps `by` and `prompt` on each turn. (The Claude
+adapter's `_meta._claude/origin` `{"kind":"human"}` on `usage_update` only
+says a person, not a peer session or channel, started the turn.)
+
 Log markers: `●` info, `◆` waiting for input, `↻` resume/replay/forward,
 `✗` failure, `⚠` warning, `■` session ended (followed by a summary).
 

@@ -64,7 +64,40 @@ type toolCall struct {
 type turn struct {
 	StartedAt  time.Time       `json:"startedAt"`
 	StopReason string          `json:"stopReason,omitempty"`
-	Usage      json.RawMessage `json:"usage,omitempty"` // the agent's token usage for the turn, as reported
+	Usage      json.RawMessage `json:"usage,omitempty"`  // the agent's token usage for the turn, as reported
+	By         string          `json:"by,omitempty"`     // who prompted it
+	Prompt     string          `json:"prompt,omitempty"` // what they asked (text, shortened)
+}
+
+// promptPreviewLen bounds the prompt text kept on a turn.
+const promptPreviewLen = 120
+
+// shorten keeps s on one line and at most n runes.
+func shorten(s string, n int) string {
+	s = strings.Join(strings.Fields(oneLine(s)), " ")
+	if r := []rune(s); len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return s
+}
+
+// promptText returns the text of a prompt's content blocks.
+func promptText(blocks []json.RawMessage) string {
+	var parts []string
+	for _, b := range blocks {
+		var c struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(b, &c) == nil {
+			if c.Type == "text" {
+				parts = append(parts, c.Text)
+			} else if c.Type != "" {
+				parts = append(parts, "<"+c.Type+">")
+			}
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 type child struct {
@@ -377,7 +410,11 @@ func (t *tracker) observeForward(c call, m message, raw []byte, sessID string) (
 			ev.add(markWarn, "prompt for %s session %s", s.Status, s.ID)
 		}
 		writerLocked(s, c)
-		t.turnStartedLocked(s, "prompt from "+c.Who.Label, &ev)
+		var p struct {
+			Prompt []json.RawMessage `json:"prompt"`
+		}
+		_ = json.Unmarshal(m.Params, &p)
+		t.promptTurnLocked(s, c.Who.Label, promptText(p.Prompt), &ev)
 	case "session/cancel":
 		s := t.lookup(sessID, c, m.Method, &ev)
 		t.touch(s, c, "cancelled", &ev)
@@ -427,8 +464,13 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 
 	switch u.Kind {
 	case "user_message_chunk", "user_message":
+		// A client's echo of its own prompt (acp-chat mirrors typed prompts
+		// this way): that person prompted the turn.
+		text := promptText([]json.RawMessage{u.Content})
 		if !s.turnOpen() {
-			t.turnStartedLocked(s, "user message", ev)
+			t.promptTurnLocked(s, c.Who.Label, text, ev)
+		} else if last := &s.Turns[len(s.Turns)-1]; last.By == c.Who.Label && !s.replaying {
+			last.Prompt = shorten(last.Prompt+text, promptPreviewLen) // a prompt in several chunks
 		}
 	case "agent_message_chunk", "agent_thought_chunk", "agent_message":
 		if !s.turnOpen() {
@@ -646,6 +688,35 @@ func (t *tracker) toolStatusLocked(s *session, id string, tc *toolCall, ev *even
 		s.Failures++
 		ev.add(markFailure, "tool call %s %s failed", id, firstNonEmpty(tc.Name, tc.Title))
 	}
+}
+
+// promptTurnLocked starts a turn prompted by who, asking text.
+func (t *tracker) promptTurnLocked(s *session, who, text string, ev *events) {
+	if s.replaying {
+		return
+	}
+	text = shorten(text, promptPreviewLen)
+	why := "prompt from " + who
+	if text != "" {
+		why += fmt.Sprintf(": %q", text)
+	}
+	t.turnStartedLocked(s, why, ev)
+	if last := &s.Turns[len(s.Turns)-1]; last.By == "" {
+		last.By, last.Prompt = who, text
+	}
+}
+
+// turnContext returns the session's current (or last) turn: its number,
+// who prompted it and what they asked; n is 0 when there is none.
+func (t *tracker) turnContext(sessID string) (n int, by, prompt string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	s, ok := t.sessions[sessID]
+	if !ok || len(s.Turns) == 0 {
+		return 0, "", ""
+	}
+	last := s.Turns[len(s.Turns)-1]
+	return len(s.Turns), last.By, last.Prompt
 }
 
 func (t *tracker) turnStartedLocked(s *session, why string, ev *events) {

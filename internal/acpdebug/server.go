@@ -257,6 +257,20 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 		if senderRole(m) == roleAgent {
 			e.Who, e.Via = s.trk.agentLabel(sessID), c.Who.Label
 		}
+		// Which turn it belongs to; usage and turn-end lines also say who
+		// prompted it and what they asked.
+		if n, by, prompt := s.trk.turnContext(sessID); n > 0 {
+			if senderRole(m) == roleAgent {
+				e.Turn = n
+			}
+			if by != "" && endsOrMeasuresTurn(m) {
+				line := fmt.Sprintf("↳ turn %d: %s asked", n, by)
+				if prompt != "" {
+					line += fmt.Sprintf(" %q", prompt)
+				}
+				e.Events = append(e.Events, line)
+			}
+		}
 		if sessID != "" {
 			e.Session = s.trk.label(sessID)
 		}
@@ -409,6 +423,28 @@ func (s *Server) reply(c call, sessID string, m message) {
 		ev = s.trk.turnEnded(sessID, "end_turn", c)
 	}
 	s.push(conn, key, m.ID, response(m.ID, result), ev)
+}
+
+// endsOrMeasuresTurn reports whether m reports on a turn as a whole: its
+// usage, the agent's prompt result, or a turn-end event.
+func endsOrMeasuresTurn(m message) bool {
+	if m.Method == "" {
+		var r struct {
+			StopReason *string `json:"stopReason"`
+		}
+		return json.Unmarshal(m.Result, &r) == nil && r.StopReason != nil
+	}
+	_, u, ok := parseUpdate(m.Params)
+	if !ok {
+		return false
+	}
+	if u.Kind == "usage_update" {
+		return true
+	}
+	var e struct {
+		TurnEnd json.RawMessage `json:"turnEnd"`
+	}
+	return u.Kind == "session_info_update" && json.Unmarshal(u.Meta["entire"], &e) == nil && e.TurnEnd != nil
 }
 
 // relayPrompt hands a session/prompt from a participant to the session's

@@ -148,7 +148,7 @@ func TestAgentSideTurnLifecycle(t *testing.T) {
 	c := call{Conn: "c1", Who: alice, Proto: "HTTP/1.1"}
 	mustContain(t, feed(tr, c, "s1", `{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"fix it"}}`),
 		"● session s1 first seen via session/update from @alice on c1",
-		"● turn 1 started in s1 (user message)")
+		`● turn 1 started in s1 (prompt from @alice: "fix it")`)
 	feed(tr, c, "s1", `{"sessionUpdate":"tool_call","toolCallId":"t1","title":"go test","status":"pending"}`)
 	feed(tr, c, "s1", `{"sessionUpdate":"tool_call","toolCallId":"t2","title":"read","status":"pending"}`)
 	feed(tr, c, "s1", `{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed"}`)
