@@ -18,6 +18,7 @@ const stderrSettle = 200 * time.Millisecond
 type StderrTail struct {
 	mu   sync.Mutex
 	buf  []byte
+	cut  bool          // the start of the output was dropped
 	done chan struct{} // closed at EOF of the pipe from Pipe, if any
 }
 
@@ -27,6 +28,7 @@ func (t *StderrTail) Write(p []byte) (int, error) {
 	t.buf = append(t.buf, p...)
 	if over := len(t.buf) - stderrTailSize; over > 0 {
 		t.buf = append(t.buf[:0], t.buf[over:]...)
+		t.cut = true
 	}
 	return len(p), nil
 }
@@ -36,7 +38,7 @@ func (t *StderrTail) String() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	s := string(t.buf)
-	if len(t.buf) == stderrTailSize {
+	if t.cut {
 		for i := 0; i < len(s); i++ {
 			if s[i] == '\n' {
 				return s[i+1:]

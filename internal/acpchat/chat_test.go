@@ -1363,6 +1363,20 @@ func TestStderrTailKeepsTheEnd(t *testing.T) {
 	}
 }
 
+// Output that fits exactly was not cut, so its first line is kept.
+func TestStderrTailExactSizeKeepsFirstLine(t *testing.T) {
+	var tl StderrTail
+	first := "first line\n"
+	fmt.Fprint(&tl, first+strings.Repeat("x", stderrTailSize-len(first)-1)+"\n")
+	if got := tl.String(); !strings.HasPrefix(got, first) || len(got) != stderrTailSize {
+		t.Errorf("tail = %d bytes starting %q", len(got), got[:min(len(got), 20)])
+	}
+	fmt.Fprint(&tl, "more\n") // now cut: the partial first line goes
+	if got := tl.String(); !strings.HasPrefix(got, "xxx") || !strings.HasSuffix(got, "x\nmore\n") {
+		t.Errorf("cut tail = %d bytes starting %q", len(got), got[:min(len(got), 20)])
+	}
+}
+
 // mustLog waits for the debug server's log to contain every string.
 func mustLog(t *testing.T, log *safeBuf, want ...string) {
 	t.Helper()
