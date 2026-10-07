@@ -354,3 +354,22 @@ func TestDriverLeavingTheStreamFailsItsRelays(t *testing.T) {
 		t.Errorf("status %s", status)
 	}
 }
+
+// A prompt queued behind a running turn is recorded with
+// _meta.entire.queued, so viewers do not show it as ending that turn.
+func TestQueuedPromptIsMarked(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rs := newRelaySetup(t, ctx) // the "hello" chunk left a turn running
+	rs.h.postJSON(rs.aliceHdr, alicePrompt)
+	if m := next(t, rs.driverStream); !strings.Contains(mustJSONString(m), `"queued":true`) {
+		t.Fatalf("relayed user message = %v", m)
+	}
+
+	idle := newRelaySetup(t, ctx)
+	idle.h.postJSON(idle.driverHdr, `{"jsonrpc":"2.0","id":"turn-0","result":{"stopReason":"end_turn"}}`)
+	idle.h.postJSON(idle.aliceHdr, alicePrompt)
+	if m := next(t, idle.driverStream); strings.Contains(mustJSONString(m), `"queued"`) {
+		t.Fatalf("idle session, yet marked queued: %v", m)
+	}
+}

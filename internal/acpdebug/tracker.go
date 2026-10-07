@@ -1119,11 +1119,17 @@ func (t *tracker) promptUpdates(sessID string, c call, params json.RawMessage) (
 	}
 	var raws [][]byte
 	var ev events
+	// Queued behind a running turn (observeForward queued it just now):
+	// viewers then show it as waiting, not as the start of a new turn.
+	entire := map[string]any{"from": c.Who.Label}
+	if n := len(s.queued); n > 0 && s.queued[n-1].By == c.Who.Label {
+		entire["queued"] = true
+	}
 	for _, block := range p.Prompt {
 		raw, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{
 			"sessionId": sessID,
 			"update": map[string]any{"sessionUpdate": "user_message_chunk", "content": block,
-				"_meta": map[string]any{"entire": map[string]any{"from": c.Who.Label}}},
+				"_meta": map[string]any{"entire": entire}},
 		}})
 		raws = append(raws, raw)
 		t.recordHistoryLocked(s, raw, &ev)

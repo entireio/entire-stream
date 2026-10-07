@@ -452,7 +452,7 @@ body.logtab #logview { display: flex; }
   }
   function tagFor(sid) { return sid && sid !== selected ? 'subagent ' + labelFor(sid) : ''; }
 
-  function chunk(kind, who, text, sid, msgId) {
+  function chunk(kind, who, text, sid, msgId, queued) {
     // who == null: the session's owner, whose name the session list may not
     // know yet; relabelOwner() fills it in once a poll does.
     var byOwner = who == null;
@@ -468,7 +468,9 @@ body.logtab #logview { display: flex; }
       b.body = document.createTextNode('');
       b.appendChild(b.body);
       st.bubble = b; st.bubbleKind = key; st.bubbleMsg = msgId || null;
-      if (kind === 'user' && st.lastItem === 'agent' && !st.ends[endKey(sid)]) turnEnd('turn ended', true, '', sid, true);
+      // A prompt queued behind the running turn does not end it.
+      if (queued) w.textContent += ' · queued until this turn ends';
+      else if (kind === 'user' && st.lastItem === 'agent' && !st.ends[endKey(sid)]) turnEnd('turn ended', true, '', sid, true);
       pushContent(b, sid);
       st.lastItem = kind === 'user' ? 'user' : 'agent';
     }
@@ -483,6 +485,8 @@ body.logtab #logview { display: flex; }
   function relabelOwner() {
     var label = ownerLabel();
     if (!label) return;
+    // Decided permissions drawn before the owner was known name it now.
+    for (var k in st.perms) if (st.perms[k].state !== 'pending') paintPerm(st.perms[k]);
     var ws = convo.querySelectorAll('.who[data-owner]');
     for (var i = 0; i < ws.length; i++) {
       var want = whoText(label, ws[i]);
@@ -753,8 +757,8 @@ body.logtab #logview { display: flex; }
       case 'user_message_chunk': {
         // Prompts relayed by the server name their sender; others come from
         // the session's own client, i.e. its owner.
-        var from = u._meta && u._meta.entire && u._meta.entire.from;
-        chunk('user', from ? String(from) : null, textOf(u.content), sid, u.messageId);
+        var ent = (u._meta && u._meta.entire) || {};
+        chunk('user', ent.from ? String(ent.from) : null, textOf(u.content), sid, u.messageId, ent.queued === true);
         break;
       }
       case 'agent_message_chunk': chunk('agent', 'Agent', textOf(u.content), sid, u.messageId); break;
@@ -915,7 +919,10 @@ body.logtab #logview { display: flex; }
       // The server does not echo a sender's own messages back; show it here.
       if (sid === selected) {
         st.bubble = null; st.bubbleKind = null; st.think = null;
-        chunk('user', '@' + name + ' (iss=debug-view)', text, sid);
+        // Sent while the agent is mid-turn (its output since the last turn
+        // end): the server queues it until that turn ends.
+        var busy = st.lastItem === 'agent' && !st.ends[endKey(sid)];
+        chunk('user', '@' + name + ' (iss=debug-view)', text, sid, null, busy);
       }
     }).catch(function (e) {
       addLine('line', '✗ could not send: ' + e.message);
