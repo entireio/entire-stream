@@ -50,8 +50,12 @@ details.think { margin: 6px 0; color: var(--dim); font-size: 13px; }
 details.think .body { white-space: pre-wrap; overflow-wrap: anywhere; padding: 2px 0 2px 12px; }
 .line { margin: 4px 0; font-size: 13px; overflow-wrap: anywhere; }
 .line.dim { color: var(--dim); font-size: 12px; }
-.tool .st { color: var(--dim); }
-.tool.completed .st { color: var(--ok); } .tool.failed .st { color: var(--bad); }
+.tool.completed { color: var(--dim); }
+.tool.failed { color: var(--bad); }
+.turnend { color: var(--ok); font-size: 13px; margin: 8px 0; }
+#head { padding: 8px 14px; border-bottom: 1px solid var(--border); background: var(--panel); min-height: 38px; }
+#head .t { font-weight: 600; overflow-wrap: anywhere; }
+#head .o { font-size: 12px; color: var(--dim); overflow-wrap: anywhere; }
 .diff { color: var(--dim); font-family: ui-monospace, monospace; font-size: 12px; }
 .plan { margin: 6px 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: 8px; }
 .plan div { font-size: 13px; }
@@ -67,7 +71,7 @@ details.think .body { white-space: pre-wrap; overflow-wrap: anywhere; padding: 2
 <header><h1>ACP debug — live sessions</h1><span id="conn">connecting…</span></header>
 <main>
   <div id="list"></div>
-  <div id="view"><div id="convo"></div><div id="foot"></div></div>
+  <div id="view"><div id="head"></div><div id="convo"></div><div id="foot"></div></div>
 </main>
 <script>
 (function () {
@@ -75,6 +79,7 @@ details.think .body { white-space: pre-wrap; overflow-wrap: anywhere; padding: 2
   var listEl = document.getElementById('list');
   var convo = document.getElementById('convo');
   var foot = document.getElementById('foot');
+  var headEl = document.getElementById('head');
   var connEl = document.getElementById('conn');
 
   var sessions = [];
@@ -92,7 +97,7 @@ details.think .body { white-space: pre-wrap; overflow-wrap: anywhere; padding: 2
     connEl.className = kind;
     connEl.textContent = text;
   }
-  function short(id) { return String(id || '').slice(0, 8); }
+  function short(id) { return String(id || '').replace(/^sess_/, '').slice(0, 8); }
 
   var STATUS = { active: 'working', idle: 'waiting for input' };
 
@@ -113,7 +118,7 @@ details.think .body { white-space: pre-wrap; overflow-wrap: anywhere; padding: 2
     function add(s, sub) {
       var row = el('div', 'row' + (sub ? ' sub' : '') + (s.sessionId === selected ? ' sel' : ''));
       var top = el('div', 'top');
-      var id = el('span', 'id', short(s.sessionId));
+      var id = el('span', 'id', (s.parent && s.name) ? s.name : short(s.sessionId));
       id.title = s.sessionId;
       top.appendChild(id);
       if (s.owner && s.owner.label) top.appendChild(el('span', '', s.owner.label));
@@ -122,7 +127,7 @@ details.think .body { white-space: pre-wrap; overflow-wrap: anywhere; padding: 2
       if (s.warnings) top.appendChild(el('span', 'cnt w', '⚠ ' + (Array.isArray(s.warnings) ? s.warnings.length : s.warnings)));
       if (s.failures) top.appendChild(el('span', 'cnt f', '✖ ' + (Array.isArray(s.failures) ? s.failures.length : s.failures)));
       row.appendChild(top);
-      var meta = s.title || s.name || '';
+      var meta = s.title || (s.parent ? '' : s.name) || '';
       if (meta) row.appendChild(el('div', 'meta', meta));
       row.addEventListener('click', function () { select(s.sessionId); });
       listEl.appendChild(row);
@@ -154,9 +159,10 @@ details.think .body { white-space: pre-wrap; overflow-wrap: anywhere; padding: 2
   function resetConvo() {
     while (convo.firstChild) convo.removeChild(convo.firstChild);
     while (foot.firstChild) foot.removeChild(foot.firstChild);
-    st = { bubble: null, bubbleKind: null, think: null, tools: {}, plan: null, usage: null, marker: null };
+    st = { title: '', lastMarker: false, bubble: null, bubbleKind: null, think: null, tools: {}, plan: null, usage: null, marker: null };
     st.usage = el('span', '');
     foot.appendChild(st.usage);
+    renderHead();
   }
 
   function openStream() {
@@ -172,6 +178,26 @@ details.think .body { white-space: pre-wrap; overflow-wrap: anywhere; padding: 2
     };
   }
 
+  function selectedSession() {
+    for (var i = 0; i < sessions.length; i++) if (sessions[i].sessionId === selected) return sessions[i];
+    return null;
+  }
+  function renderHead() {
+    while (headEl.firstChild) headEl.removeChild(headEl.firstChild);
+    var s = selectedSession();
+    var title = (st && st.title) || (s && (s.title || s.name)) || '';
+    headEl.appendChild(el('div', 't', title || (selected ? short(selected) : 'No session selected')));
+    var bits = [];
+    if (selected) bits.push(selected);
+    if (s && s.owner && s.owner.label) bits.push(s.owner.label);
+    if (s && s.cwd) bits.push(s.cwd);
+    headEl.appendChild(el('div', 'o', bits.join(' · ')));
+  }
+  function turnEnd(text) {
+    var d = el('div', 'turnend', '◆ ' + text);
+    push(d);
+    st.lastMarker = true;
+  }
   function selectedStatus() {
     for (var i = 0; i < sessions.length; i++) if (sessions[i].sessionId === selected) return sessions[i].status;
     return '';
@@ -179,8 +205,10 @@ details.think .body { white-space: pre-wrap; overflow-wrap: anywhere; padding: 2
   function renderMarker() {
     if (!st) return;
     if (st.marker && st.marker.parentNode) st.marker.parentNode.removeChild(st.marker);
+    renderHead();
     var s = selectedStatus();
-    var text = s === 'idle' ? 'waiting for input' : s === 'active' ? 'working…' : '';
+    if (s === 'idle' && !st.lastMarker && convo.firstChild) turnEnd('waiting for input');
+    var text = s === 'active' ? 'working…' : '';
     if (!text) { st.marker = null; return; }
     st.marker = el('div', '', text);
     st.marker.id = 'marker';
@@ -201,6 +229,7 @@ details.think .body { white-space: pre-wrap; overflow-wrap: anywhere; padding: 2
   }
   // Content nodes go before the trailing marker so it stays last.
   function push(node) {
+    st.lastMarker = false;
     var stick = nearBottom();
     if (st.marker && st.marker.parentNode === convo) convo.insertBefore(node, st.marker);
     else convo.appendChild(node);
@@ -252,7 +281,8 @@ details.think .body { white-space: pre-wrap; overflow-wrap: anywhere; padding: 2
   }
 
   function toolText(t) {
-    return '⚙ ' + (t.title || t.kind || t.id) + ' · ' + (t.status || 'pending');
+    var run = !t.status || t.status === 'pending' || t.status === 'in_progress';
+    return (t.status === 'failed' ? '✗ ' : '⚙ ') + (t.title || t.kind || t.id) + ' · ' + (t.status || 'pending') + (run ? ' …' : '');
   }
   function paintTool(t) {
     t.node.className = 'line tool ' + (t.status || '');
@@ -322,7 +352,11 @@ details.think .body { white-space: pre-wrap; overflow-wrap: anywhere; padding: 2
         break;
       case 'available_commands_update': break;
       case 'session_info_update':
-        if (u.title) addLine('dim', 'title: ' + u.title, tagFor(sid));
+        if (u.title && (!sid || sid === selected)) { st.title = u.title; renderHead(); }
+        break;
+      case 'state_update':
+        if (u.state === 'idle') turnEnd('waiting for input' + (u.stopReason ? ' (' + u.stopReason + ')' : ''));
+        else addLine('dim', 'state: ' + (u.state || '?'), tagFor(sid));
         break;
       default:
         addLine('dim', String(kind || 'unknown update'), tagFor(sid));
