@@ -71,6 +71,11 @@ details.tool:not(.has) > summary::-webkit-details-marker { display: none; }
 .plan div { font-size: 13px; }
 .tag { font-size: 11px; color: var(--dim); border: 1px solid var(--border); border-radius: 6px; padding: 0 5px; margin-right: 6px; }
 #marker { font-size: 12px; color: var(--dim); padding: 4px 0; }
+#view, #logview { position: relative; }
+#convo, #logpane { overflow-anchor: none; }
+.jump { position: absolute; right: 22px; bottom: 14px; font: inherit; font-size: 12px; color: var(--bg); background: var(--accent); border: 0; border-radius: 14px; padding: 4px 12px; cursor: pointer; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+#view .jump { bottom: 64px; }
+.jump[hidden] { display: none; }
 .tabs { display: flex; gap: 4px; }
 .tabs button { font: inherit; font-size: 13px; color: var(--dim); background: none; border: 1px solid transparent; border-radius: 6px; padding: 3px 10px; cursor: pointer; }
 .tabs button[aria-selected="true"] { color: var(--fg); border-color: var(--border); background: var(--panel); }
@@ -322,24 +327,34 @@ body.logtab #logview { display: flex; }
   }
 
   // ---- rendering ----
-  function nearBottom() { return convo.scrollHeight - convo.scrollTop - convo.clientHeight < 60; }
-  function appendKeepScroll(node) {
-    var stick = nearBottom();
-    convo.appendChild(node);
-    if (stick) convo.scrollTop = convo.scrollHeight;
+  // Follow mode: a pane stays pinned to its newest content until the user
+  // scrolls away from the bottom, and resumes when they scroll back or click
+  // "jump to latest". Any change to the content (new lines, streamed text,
+  // an expanded tool call, toggled bodies) re-pins it while following.
+  function follow(pane, container) {
+    var f = { on: true };
+    var btn = el('button', 'jump', '↓ jump to latest');
+    btn.type = 'button';
+    btn.hidden = true;
+    container.appendChild(btn);
+    f.pin = function () { if (f.on) pane.scrollTop = pane.scrollHeight; };
+    pane.addEventListener('scroll', function () {
+      f.on = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 40;
+      btn.hidden = f.on;
+    });
+    btn.addEventListener('click', function () { f.on = true; btn.hidden = true; f.pin(); });
+    new MutationObserver(f.pin).observe(pane, { childList: true, subtree: true, characterData: true, attributes: true });
+    if (window.ResizeObserver) new ResizeObserver(f.pin).observe(pane);
+    return f;
   }
-  function withScroll(fn) {
-    var stick = nearBottom();
-    fn();
-    if (stick) convo.scrollTop = convo.scrollHeight;
-  }
+  var convoFollow = follow(convo, document.getElementById('view'));
+  function appendKeepScroll(node) { convo.appendChild(node); }
+  function withScroll(fn) { fn(); }
   // Content nodes go before the trailing marker so it stays last.
   function push(node) {
     st.lastMarker = false;
-    var stick = nearBottom();
     if (st.marker && st.marker.parentNode === convo) convo.insertBefore(node, st.marker);
     else convo.appendChild(node);
-    if (stick) convo.scrollTop = convo.scrollHeight;
   }
   function addLine(cls, text, tag) {
     var d = el('div', 'line ' + cls);
@@ -373,9 +388,7 @@ body.logtab #logview { display: flex; }
       push(b);
       st.lastItem = kind === 'user' ? 'user' : 'agent';
     }
-    var stick = nearBottom();
     st.bubble.body.appendData(text);
-    if (stick) convo.scrollTop = convo.scrollHeight;
   }
 
   function diffSummary(content) {
@@ -577,7 +590,7 @@ body.logtab #logview { display: flex; }
         var ptag = tagFor(sid);
         if (ptag) pl.insertBefore(el('div', 'tag', ptag), pl.firstChild);
         var old = st.plans[sid || ''];
-        if (old && old.parentNode === convo) { var stk = nearBottom(); convo.replaceChild(pl, old); if (stk) convo.scrollTop = convo.scrollHeight; }
+        if (old && old.parentNode === convo) convo.replaceChild(pl, old);
         else { push(pl); st.lastItem = 'agent'; }
         st.plans[sid || ''] = pl;
         break;
@@ -643,14 +656,11 @@ body.logtab #logview { display: flex; }
     return false;
   }
   function applyLogFilter(node) { node.hidden = logOnly.checked && !inSession(node.dataset.session); }
+  var logFollow = follow(logPane, document.getElementById('logview'));
   function refilterLog() {
-    var stick = logNearBottom();
     for (var n = logPane.firstChild; n; n = n.nextSibling) applyLogFilter(n);
-    if (stick) logPane.scrollTop = logPane.scrollHeight;
   }
-  function logNearBottom() { return logPane.scrollHeight - logPane.scrollTop - logPane.clientHeight < 60; }
   function addLogLine(l) {
-    var stick = logNearBottom();
     var d = el('div', 'le');
     var text = String(l.text || '');
     if (text.indexOf('✗') >= 0) d.className += ' bad';
@@ -669,7 +679,6 @@ body.logtab #logview { display: flex; }
     logPane.appendChild(d);
     logCount++;
     while (logCount > MAX_LOG && logPane.firstChild) { logPane.removeChild(logPane.firstChild); logCount--; }
-    if (stick) logPane.scrollTop = logPane.scrollHeight;
   }
   function openLog() {
     if (logES) return;
@@ -696,7 +705,7 @@ body.logtab #logview { display: flex; }
     tabConvo.setAttribute('aria-selected', String(!log));
     tabLog.setAttribute('aria-selected', String(log));
     store('acpdebug.tab', name);
-    if (log) { openLog(); refilterLog(); logPane.scrollTop = logPane.scrollHeight; }
+    if (log) { openLog(); refilterLog(); logFollow.pin(); } else convoFollow.pin();
   }
   tabConvo.addEventListener('click', function () { showTab('convo'); });
   tabLog.addEventListener('click', function () { showTab('log'); });
