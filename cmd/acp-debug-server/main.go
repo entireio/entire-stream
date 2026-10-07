@@ -62,7 +62,7 @@ func main() {
 	} else {
 		fmt.Fprintf(os.Stderr, "acp-debug-server: WARNING: listening on %s, which is reachable beyond this machine; anyone who can connect can read logged messages, including MCP secrets, via /debug/messages\n", ln.Addr())
 	}
-	fmt.Printf("acp-debug-server listening on http://%s/acp (HTTP/1.1 + h2c); debug: http://%s/debug/sessions, /debug/messages/{#}\n", ln.Addr(), ln.Addr())
+	fmt.Printf("acp-debug-server listening on http://%s/acp (HTTP/1.1 + h2c); debug: http://%s/debug/view, /debug/sessions, /debug/messages/{#}\n", ln.Addr(), ln.Addr())
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
