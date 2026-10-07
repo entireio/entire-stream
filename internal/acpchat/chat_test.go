@@ -106,6 +106,7 @@ type fakeAgent struct {
 	realShapes  bool             // tool calls shaped like claude-agent-acp's (content/locations arrays)
 	extra       []map[string]any // extra updates sent before the reply
 	listTitle   string           // title of the session session/list returns (default "Old chat")
+	configOpts  []any            // config options in every session result, instead of fakeConfig
 
 	nprompt atomic.Int32
 	texts   chan string // first text block of each session/prompt, if set
@@ -179,7 +180,10 @@ func (a *fakeAgent) serve(r io.Reader) {
 			}
 			res := map[string]any{"sessionId": "s1",
 				"modes": map[string]any{"currentModeId": "default", "availableModes": []any{map[string]any{"id": "default", "name": "Default"}}}}
-			if !a.noConfig {
+			switch {
+			case a.configOpts != nil:
+				res["configOptions"] = a.configOpts
+			case !a.noConfig:
 				res["configOptions"] = fakeConfig("high")
 			}
 			a.reply(m["id"], res)
@@ -206,6 +210,10 @@ func (a *fakeAgent) serve(r io.Reader) {
 		case "session/resume":
 			a.reply(m["id"], map[string]any{"configOptions": fakeConfig("high")})
 		case "session/set_config_option":
+			if a.configOpts != nil {
+				a.reply(m["id"], map[string]any{"configOptions": a.configOpts})
+				continue
+			}
 			var p struct {
 				Value string `json:"value"`
 			}
@@ -1533,6 +1541,43 @@ func TestConfigCommands(t *testing.T) {
 	evs := entireEvents(t, ts, "s1", "clientRequest")
 	if len(evs) != 1 || evs[0]["method"] != "session/set_config_option" {
 		t.Errorf("clientRequest events = %v", evs)
+	}
+}
+
+// Select options may come in groups; boolean options are set with a
+// boolean value, as ACP's SetSessionConfigOptionRequest says.
+func TestGroupedAndBooleanConfigOptions(t *testing.T) {
+	a := &fakeAgent{calls: make(chan agentCall, 64), configOpts: []any{
+		map[string]any{"id": "model", "name": "Model", "type": "select", "currentValue": "opus", "options": []any{
+			map[string]any{"group": "anthropic", "name": "Anthropic", "options": []any{
+				map[string]any{"value": "opus", "name": "Opus"}, map[string]any{"value": "sonnet", "name": "Sonnet"}}},
+			map[string]any{"group": "other", "name": "Other", "options": []any{map[string]any{"value": "local", "name": "Local"}}},
+		}},
+		map[string]any{"id": "fast", "name": "Fast", "type": "boolean", "currentValue": false},
+	}}
+	_, out, err := run(t, a, Options{In: strings.NewReader("/config\n/model local\n/model bogus\n/fast on\n/fast maybe\n/set fast false\n/quit\n")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := out.String()
+	for _, w := range []string{"model = opus (opus, sonnet, local)", "fast = false (on, off)", "model → local", `unknown model "bogus"`, "fast → on", `fast is on or off (got "maybe")`, "fast → false"} {
+		if !strings.Contains(o, w) {
+			t.Errorf("output missing %q:\n%s", w, o)
+		}
+	}
+	var sets []string
+	for _, c := range collect(a.calls) {
+		if c.Method == "session/set_config_option" {
+			sets = append(sets, string(c.Params))
+		}
+	}
+	want := []string{
+		`{"configId":"model","sessionId":"s1","value":"local"}`,
+		`{"configId":"fast","sessionId":"s1","type":"boolean","value":true}`,
+		`{"configId":"fast","sessionId":"s1","type":"boolean","value":false}`,
+	}
+	if strings.Join(sets, "\n") != strings.Join(want, "\n") {
+		t.Errorf("set_config_option params:\n%s\nwant:\n%s", strings.Join(sets, "\n"), strings.Join(want, "\n"))
 	}
 }
 

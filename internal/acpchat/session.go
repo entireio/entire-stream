@@ -14,11 +14,17 @@ import (
 type configOption struct {
 	ID           string          `json:"id"`
 	Name         string          `json:"name"`
+	Type         string          `json:"type"` // "select" or "boolean"
 	CurrentValue json.RawMessage `json:"currentValue"`
-	Options      []struct {
-		Value json.RawMessage `json:"value"`
-		Name  string          `json:"name"`
-	} `json:"options"`
+	Options      []configChoice  `json:"options"`
+}
+
+// configChoice is one value of a select option, or a group of them
+// (SessionConfigSelectGroup: no value, its own options).
+type configChoice struct {
+	Value   json.RawMessage `json:"value"`
+	Name    string          `json:"name"`
+	Options []configChoice  `json:"options"`
 }
 
 func rawString(v json.RawMessage) string {
@@ -31,12 +37,35 @@ func rawString(v json.RawMessage) string {
 
 func (o configOption) current() string { return rawString(o.CurrentValue) }
 
+// choices lists the values a setting takes, with groups flattened.
 func (o configOption) choices() []string {
-	out := make([]string, 0, len(o.Options))
-	for _, c := range o.Options {
-		out = append(out, rawString(c.Value))
+	if o.Type == "boolean" {
+		return []string{"on", "off"}
 	}
+	var out []string
+	var add func([]configChoice)
+	add = func(cs []configChoice) {
+		for _, c := range cs {
+			if len(c.Value) == 0 { // a group
+				add(c.Options)
+				continue
+			}
+			out = append(out, rawString(c.Value))
+		}
+	}
+	add(o.Options)
 	return out
+}
+
+// parseBool reads a boolean setting's value as typed.
+func parseBool(s string) (v, ok bool) {
+	switch strings.ToLower(s) {
+	case "on", "true", "yes", "1":
+		return true, true
+	case "off", "false", "no", "0":
+		return false, true
+	}
+	return false, false
 }
 
 // setConfig replaces the known settings with those in a session result or
@@ -295,7 +324,15 @@ func (c *Chat) setOption(ctx context.Context, conn *acpclient.Conn, id, value st
 		c.r.line(fmt.Sprintf("  ! the agent has no %q setting (see /config)", id))
 		return
 	}
-	if ch := opt.choices(); len(ch) > 0 {
+	params := map[string]any{"sessionId": sid, "configId": id, "value": value}
+	if opt.Type == "boolean" {
+		b, ok := parseBool(value)
+		if !ok {
+			c.r.line(fmt.Sprintf("  ! %s is on or off (got %q)", id, value))
+			return
+		}
+		params["type"], params["value"] = "boolean", b
+	} else if ch := opt.choices(); len(ch) > 0 {
 		found := false
 		for _, v := range ch {
 			found = found || v == value
@@ -305,7 +342,7 @@ func (c *Chat) setOption(ctx context.Context, conn *acpclient.Conn, id, value st
 			return
 		}
 	}
-	res, err := c.clientRequest(ctx, conn, "session/set_config_option", map[string]any{"sessionId": sid, "configId": id, "value": value})
+	res, err := c.clientRequest(ctx, conn, "session/set_config_option", params)
 	if err != nil {
 		c.r.line("  ! session/set_config_option: " + err.Error())
 		return
