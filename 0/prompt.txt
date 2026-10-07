@@ -3150,3 +3150,7 @@ yes
 ---
 
 can i rerun the broswer debug?
+
+---
+
+okay restarted, everything seems to be working. Is this ready to merge? do you want to review the linear ticket again to make sure we covered everything and hte acp docs again to agian make sure we're all covered
