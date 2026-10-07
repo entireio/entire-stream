@@ -811,6 +811,15 @@ func (t *tracker) attachViewer(sessID string, c call, replay bool) ([][]byte, ev
 	return append([][]byte(nil), s.history...), ev
 }
 
+// known reports whether the session exists. Sessions are never deleted, so a
+// true answer stays true.
+func (t *tracker) known(id string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	_, ok := t.sessions[id]
+	return ok
+}
+
 type sessionInfo struct {
 	SessionID string `json:"sessionId"`
 	Cwd       string `json:"cwd"` // required by ACP's SessionInfo; empty when unknown

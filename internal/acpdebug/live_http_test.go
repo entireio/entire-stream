@@ -1,0 +1,267 @@
+package acpdebug
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// liveHarness serves the ACP endpoint at / and the debug routes at /debug/.
+type liveHarness struct {
+	*harness
+	debugURL string
+}
+
+func newLiveHarness(t *testing.T) *liveHarness {
+	t.Helper()
+	h := newHarness(t)
+	mux := http.NewServeMux()
+	mux.Handle("/debug/", h.srv.DebugHandler())
+	mux.Handle("/", h.srv)
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+	h.url, h.client = ts.URL, ts.Client()
+	return &liveHarness{harness: h, debugURL: ts.URL + "/debug/live"}
+}
+
+func (h *liveHarness) openLive(ctx context.Context, session string) (<-chan string, *http.Response) {
+	h.t.Helper()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, h.debugURL+"?session="+session, nil)
+	resp, err := h.client.Do(req)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "text/event-stream" {
+		h.t.Fatalf("live status=%d content-type=%q", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	ch := make(chan string, 512)
+	go func() {
+		defer close(ch)
+		defer resp.Body.Close()
+		sc := bufio.NewScanner(resp.Body)
+		sc.Buffer(nil, 1<<20)
+		for sc.Scan() {
+			if d, ok := strings.CutPrefix(sc.Text(), "data: "); ok {
+				ch <- d
+			}
+		}
+	}()
+	return ch, resp
+}
+
+func (h *liveHarness) liveStatus(query string) int {
+	h.t.Helper()
+	resp, err := h.client.Get(h.debugURL + query)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+func (h *liveHarness) connCount() int {
+	h.srv.reg.mu.Lock()
+	defer h.srv.reg.mu.Unlock()
+	return len(h.srv.reg.conns)
+}
+
+func TestLiveRejectsMissingAndUnknownSession(t *testing.T) {
+	h := newLiveHarness(t)
+	if got := h.liveStatus(""); got != http.StatusBadRequest {
+		t.Fatalf("no session: %d", got)
+	}
+	if got := h.liveStatus("?session=nope"); got != http.StatusNotFound {
+		t.Fatalf("unknown session: %d", got)
+	}
+}
+
+func TestLiveReplaysThenStreams(t *testing.T) {
+	h := newLiveHarness(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	agent := map[string]string{headerConnectionID: h.initialize(), headerSessionID: "s1"}
+	h.postJSON(agent, chunk("s1", "a1"))
+	h.postJSON(agent, chunk("s1", "a2"))
+	live, _ := h.openLive(ctx, "s1")
+	for _, want := range []string{"a1", "a2"} {
+		if got := textOf(next(t, live)); got != want {
+			t.Fatalf("replay got %q want %q", got, want)
+		}
+	}
+	h.postJSON(agent, chunk("s1", "b1"))
+	h.postJSON(agent, chunk("s1", "b2"))
+	for _, want := range []string{"b1", "b2"} {
+		if got := textOf(next(t, live)); got != want {
+			t.Fatalf("live got %q want %q", got, want)
+		}
+	}
+	expectSilent(t, live)
+	mustContain(t, h.out.String(), "browser viewer", "open live view of s1")
+}
+
+func TestLiveRacingUpdatesDeliveredExactlyOnce(t *testing.T) {
+	for round := 0; round < 5; round++ {
+		t.Run(fmt.Sprintf("round%d", round), func(t *testing.T) {
+			h := newLiveHarness(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			agent := map[string]string{headerConnectionID: h.initialize(), headerSessionID: "s1"}
+			h.postJSON(agent, chunk("s1", "u0"))
+			const n = 40
+			var wg sync.WaitGroup
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := 1; i < n; i++ {
+					h.postJSON(agent, chunk("s1", fmt.Sprintf("u%d", i)))
+				}
+			}()
+			live, _ := h.openLive(ctx, "s1")
+			wg.Wait()
+			seen := map[string]int{}
+			for len(seen) < n {
+				seen[textOf(next(t, live))]++
+			}
+			expectSilent(t, live)
+			for k, v := range seen {
+				if v != 1 {
+					t.Fatalf("%s delivered %d times", k, v)
+				}
+			}
+		})
+	}
+}
+
+func TestLiveReplaysHistoryLongerThanQueue(t *testing.T) {
+	h := newLiveHarness(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	agent := map[string]string{headerConnectionID: h.initialize(), headerSessionID: "s1"}
+	const n = 300
+	for i := 0; i < n; i++ {
+		h.postJSON(agent, chunk("s1", fmt.Sprintf("u%d", i)))
+	}
+	live, _ := h.openLive(ctx, "s1")
+	for i := 0; i < n; i++ {
+		if got, want := textOf(next(t, live)), fmt.Sprintf("u%d", i); got != want {
+			t.Fatalf("message %d: got %q want %q", i, got, want)
+		}
+	}
+	expectSilent(t, live)
+}
+
+func TestLiveSeesSubagentUpdates(t *testing.T) {
+	h := newLiveHarness(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	agent := map[string]string{headerConnectionID: h.initialize(), headerSessionID: "p1"}
+	h.postJSON(agent, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"p1","update":{"sessionUpdate":"subagent_spawned","subagentSessionId":"k1","name":"helper","task":"t"}}}`)
+	live, _ := h.openLive(ctx, "p1")
+	next(t, live) // replayed spawn
+	h.postJSON(agent, chunk("k1", "from-child"))
+	m := next(t, live)
+	if textOf(m) != "from-child" || m["params"].(map[string]any)["sessionId"] != "k1" {
+		t.Fatalf("got %v", m)
+	}
+}
+
+func TestLiveDisconnectRemovesOnlyTheViewer(t *testing.T) {
+	h := newLiveHarness(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	agentConn := h.initialize()
+	agent := map[string]string{headerConnectionID: agentConn, headerSessionID: "s1"}
+	h.postJSON(agent, chunk("s1", "x"))
+	live, _ := h.openLive(ctx, "s1")
+	next(t, live)
+	if n := h.connCount(); n != 2 {
+		t.Fatalf("connections with viewer = %d, want 2", n)
+	}
+	h.postJSON(agent, chunk("s1", "y"))
+	if got := textOf(next(t, live)); got != "y" {
+		t.Fatalf("got %q", got)
+	}
+
+	cancel()
+	expectClosed(t, live)
+	deadline := time.Now().Add(2 * time.Second)
+	for h.connCount() != 1 {
+		if time.Now().After(deadline) {
+			t.Fatalf("viewer connection not removed: %d", h.connCount())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	waitLog(t, h.harness, "live view of s1 ended")
+
+	h.srv.trk.mu.Lock()
+	s := h.srv.trk.sessions["s1"]
+	status, viewers, before := s.Status, len(s.Viewers), s.Forwarded
+	h.srv.trk.mu.Unlock()
+	if status == statusEnded || status == statusClosed {
+		t.Fatalf("session status = %q after viewer left", status)
+	}
+	if viewers != 0 {
+		t.Fatalf("viewers = %d, want 0", viewers)
+	}
+	h.postJSON(agent, chunk("s1", "z"))
+	h.srv.trk.mu.Lock()
+	after := h.srv.trk.sessions["s1"].Forwarded
+	h.srv.trk.mu.Unlock()
+	if after != before {
+		t.Fatalf("forwarded %d -> %d after viewer left", before, after)
+	}
+}
+
+func TestLiveEndsOnCloseAndRefusedAfter(t *testing.T) {
+	h := newLiveHarness(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	agent := map[string]string{headerConnectionID: h.initialize(), headerSessionID: "s1"}
+	h.postJSON(agent, chunk("s1", "x"))
+	live, _ := h.openLive(ctx, "s1")
+	next(t, live)
+	h.srv.Close()
+	expectClosed(t, live)
+	if got := h.liveStatus("?session=s1"); got != http.StatusServiceUnavailable {
+		t.Fatalf("after Close: %d", got)
+	}
+}
+
+func TestLiveKeepalivePing(t *testing.T) {
+	h := newLiveHarness(t)
+	h.srv.keepalive = 20 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	agent := map[string]string{headerConnectionID: h.initialize(), headerSessionID: "s1"}
+	h.postJSON(agent, chunk("s1", "x"))
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, h.debugURL+"?session=s1", nil)
+	resp, err := h.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	found := make(chan bool, 1)
+	go func() {
+		sc := bufio.NewScanner(resp.Body)
+		for sc.Scan() {
+			if sc.Text() == ": ping" {
+				found <- true
+				return
+			}
+		}
+		found <- false
+	}()
+	select {
+	case ok := <-found:
+		if !ok {
+			t.Fatal("stream ended without a ping")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no : ping comment on an idle live stream")
+	}
+}

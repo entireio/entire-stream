@@ -94,7 +94,8 @@ func (s *Server) Close() {
 }
 
 // DebugHandler serves GET /debug/sessions (tracked session state) and
-// GET /debug/messages/{seq} (a logged message in full, by its #seq). Its
+// GET /debug/messages/{seq} (a logged message in full, by its #seq) and
+// GET /debug/live?session=ID (a browser-friendly SSE stream of one session). Its
 // routes are absolute: mount it at "/debug/", not under a stripped prefix.
 func (s *Server) DebugHandler() http.Handler {
 	mux := http.NewServeMux()
@@ -112,6 +113,7 @@ func (s *Server) DebugHandler() http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		w.Write(msg)
 	})
+	mux.HandleFunc("GET /debug/live", s.handleLive)
 	return mux
 }
 
