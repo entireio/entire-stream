@@ -194,7 +194,7 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 		notes = append(notes, "body truncated at 16 MiB")
 	}
 	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
-		notes = append(notes, fmt.Sprintf("spec: Content-Type should be application/json, got %q", ct))
+		notes = append(notes, fmt.Sprintf("spec: Content-Type must be application/json (RFD says 415), got %q", ct))
 	}
 	if !json.Valid(body) {
 		s.log.log(s.inbound(r, nil, string(body), strings.Join(notes, "; ")))
@@ -246,7 +246,11 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 		var m message
 		_ = json.Unmarshal(raw, &m)
 		sessID, mismatch := sessionOf(r, m)
-		e := s.inboundAs(r, c.Who, raw, "", strings.Join(notes, "; "))
+		msgNotes := notes
+		if sessID != "" && r.Header.Get(headerSessionID) == "" && !connectionLevel[m.Method] {
+			msgNotes = append(append([]string(nil), notes...), "spec: session-scoped POST without "+headerSessionID)
+		}
+		e := s.inboundAs(r, c.Who, raw, "", strings.Join(msgNotes, "; "))
 		// A subagent's updates may travel on its parent's session stream.
 		if mismatch != "" && !s.trk.isChildOf(sessID, r.Header.Get(headerSessionID)) {
 			e.Events = append(e.Events, markWarn+" "+mismatch)
@@ -328,6 +332,12 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 			s.reply(c, sessID, m)
 		}
 	}
+}
+
+// connectionLevel are session methods the RFD routes on the connection, not
+// a session stream: they may name a session without Acp-Session-Id.
+var connectionLevel = map[string]bool{
+	"session/new": true, "session/load": true, "session/resume": true, "session/list": true,
 }
 
 // sessionOf returns the session a message addresses: params.sessionId, else
@@ -847,7 +857,7 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
 	sessID := r.Header.Get(headerSessionID)
 	var notes []string
 	if !strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
-		notes = append(notes, "spec: Accept should include text/event-stream")
+		notes = append(notes, "spec: Accept must include text/event-stream (RFD says 406)")
 	}
 	if connID == "" {
 		notes = append(notes, "spec: missing "+headerConnectionID+"; cannot route a stream")
@@ -858,6 +868,9 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
 	c, known := s.reg.get(connID)
 	if !known {
 		notes = append(notes, "spec: unknown "+headerConnectionID+" (RFD says 404); accepting")
+	}
+	if sessID != "" && !s.trk.known(sessID) {
+		notes = append(notes, "spec: unknown "+headerSessionID+" (RFD says 404); accepting")
 	}
 	flusher, ok := w.(http.Flusher)
 	if !ok {
@@ -971,7 +984,10 @@ func (s *Server) watchDisconnect(c *connection) {
 func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 	connID := r.Header.Get(headerConnectionID)
 	note := "terminate connection"
-	if !s.reg.remove(connID) {
+	switch {
+	case connID == "":
+		note += "; spec: missing " + headerConnectionID + " (RFD says 400)"
+	case !s.reg.remove(connID):
 		note += " (unknown; RFD says 404)"
 	}
 	e := s.inbound(r, nil, "", note)

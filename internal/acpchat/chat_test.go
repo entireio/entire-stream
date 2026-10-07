@@ -383,7 +383,12 @@ func newDebugLog(t *testing.T) (*acpdebug.Server, *httptest.Server, *safeBuf) {
 	mux := http.NewServeMux()
 	mux.Handle("/acp", srv)
 	mux.Handle("/debug/", srv.DebugHandler())
-	ts := httptest.NewServer(mux)
+	// Like acp-debug-server: HTTP/1.1 and HTTP/2 over plain http (h2c).
+	ts := httptest.NewUnstartedServer(mux)
+	ts.Config.Protocols = new(http.Protocols)
+	ts.Config.Protocols.SetHTTP1(true)
+	ts.Config.Protocols.SetUnencryptedHTTP2(true)
+	ts.Start()
 	t.Cleanup(func() { srv.Close(); ts.Close() })
 	return srv, ts, log
 }
@@ -1593,5 +1598,53 @@ func TestModeFallsBackToSetMode(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "mode → plan") {
 		t.Errorf("output:\n%s", out.String())
+	}
+}
+
+// acp-chat talks HTTP/2 to the debug server, as the RFD requires; an
+// HTTP/1.1-only server still works, with a warning.
+func TestMirrorUsesHTTP2AndFallsBack(t *testing.T) {
+	protocols := func(ts *httptest.Server) map[string]int {
+		resp, err := http.Get(ts.URL + "/debug/sessions")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var ss []struct {
+			Protocols map[string]int `json:"protocols"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&ss)
+		if len(ss) != 1 {
+			t.Fatalf("sessions = %+v", ss)
+		}
+		return ss[0].Protocols
+	}
+	_, h2 := newDebug(t)
+	_, out, err := run(t, &fakeAgent{}, Options{In: strings.NewReader("hi\n/quit\n"), Server: h2.URL + "/acp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := protocols(h2); p["HTTP/2.0"] == 0 || p["HTTP/1.1"] != 0 {
+		t.Errorf("protocols = %v, want HTTP/2 only", p)
+	}
+	if strings.Contains(out.String(), "[mirror]") {
+		t.Errorf("unexpected warning:\n%s", out.String())
+	}
+
+	srv := acpdebug.New(acpdebug.Options{Out: io.Discard})
+	mux := http.NewServeMux()
+	mux.Handle("/acp", srv)
+	mux.Handle("/debug/", srv.DebugHandler())
+	h1 := httptest.NewServer(mux) // HTTP/1.1 only
+	t.Cleanup(func() { srv.Close(); h1.Close() })
+	_, out, err = run(t, &fakeAgent{}, Options{In: strings.NewReader("hi\n/quit\n"), Server: h1.URL + "/acp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "does not speak HTTP/2; using HTTP/1.1") {
+		t.Errorf("no fallback warning:\n%s", out.String())
+	}
+	if p := protocols(h1); p["HTTP/1.1"] == 0 {
+		t.Errorf("protocols = %v, want HTTP/1.1", p)
 	}
 }

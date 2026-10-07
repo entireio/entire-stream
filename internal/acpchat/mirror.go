@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +30,7 @@ const (
 type mirror struct {
 	url    string
 	token  string
+	jar    http.CookieJar
 	client *http.Client // bounded: POSTs run on the agent read loop
 	stream *http.Client // unbounded: the session stream stays open
 	warn   func(string)
@@ -56,13 +58,27 @@ type remotePrompt struct {
 }
 
 func newMirror(url, handle string, warn func(string)) *mirror {
-	return &mirror{
-		url:    url,
-		token:  demoToken(handle),
-		client: &http.Client{Timeout: 5 * time.Second},
-		stream: &http.Client{},
-		warn:   warn,
+	m := &mirror{url: url, token: demoToken(handle), warn: warn}
+	m.jar, _ = cookiejar.New(nil)
+	m.client, m.stream = httpClients(true, m.jar)
+	return m
+}
+
+// httpClients returns the mirror's HTTP clients: HTTP/2, also over plain
+// http (h2c with prior knowledge), as the Streamable HTTP RFD requires, or
+// HTTP/1.1 for servers without it. Both keep the server's cookies, which
+// the RFD says clients must return. client is bounded (POSTs run on the
+// agent read loop); stream is not (the session stream stays open).
+func httpClients(h2 bool, jar http.CookieJar) (client, stream *http.Client) {
+	p := new(http.Protocols)
+	p.SetHTTP2(true) // https: negotiated
+	if h2 {
+		p.SetUnencryptedHTTP2(true)
+	} else {
+		p.SetHTTP1(true)
 	}
+	tr := &http.Transport{Protocols: p}
+	return &http.Client{Timeout: 5 * time.Second, Transport: tr, Jar: jar}, &http.Client{Transport: tr, Jar: jar}
 }
 
 // demoToken builds an unsigned JWT (alg none, empty signature) naming handle.
@@ -124,7 +140,7 @@ func (m *mirror) fail(err error) {
 func (m *mirror) init(ctx context.Context) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	h, err := m.do(ctx, http.MethodPost, "", map[string]any{
+	body := map[string]any{
 		"jsonrpc": "2.0", "id": 0, "method": "initialize",
 		"params": map[string]any{
 			"protocolVersion": 1,
@@ -133,7 +149,16 @@ func (m *mirror) init(ctx context.Context) {
 			// participants send to the session.
 			"clientCapabilities": map[string]any{"_meta": map[string]any{"entire": map[string]any{"relay": true}}},
 		},
-	})
+	}
+	h, err := m.do(ctx, http.MethodPost, "", body)
+	if err != nil {
+		// No HTTP/2 there? Try HTTP/1.1 before giving up, and say so.
+		m.client, m.stream = httpClients(false, m.jar)
+		if h1, err1 := m.do(ctx, http.MethodPost, "", body); err1 == nil {
+			h, err = h1, nil
+			m.warn("[mirror] the server does not speak HTTP/2; using HTTP/1.1 (the Streamable HTTP RFD requires HTTP/2)")
+		}
+	}
 	if err == nil && h.Get(headerConnectionID) == "" {
 		err = fmt.Errorf("initialize: no %s header", headerConnectionID)
 	}
