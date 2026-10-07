@@ -209,6 +209,9 @@ func TestIdentifyLabelSanitizesClaims(t *testing.T) {
 		{"long sub", map[string]any{"sub": long}},
 		{"long iss", map[string]any{"iss": long, "sub": "u1"}},
 		{"all long", map[string]any{"iss": long, "sub": long, "handle": long}},
+		{"line separator in handle", map[string]any{"sub": "u1", "handle": "a\u2028b\u2029c"}},
+		{"bidi override in handle", map[string]any{"sub": "u1", "handle": "admin\u202egnp.exe"}},
+		{"zero-width in sub", map[string]any{"sub": "u\u200b1"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -216,8 +219,8 @@ func TestIdentifyLabelSanitizesClaims(t *testing.T) {
 			r.Header.Set("Authorization", "Bearer "+makeJWT(tc.claims))
 			id := identify(r, time.Now())
 			for _, c := range id.Label {
-				if unicode.IsControl(c) {
-					t.Fatalf("control char %q in label %q", c, id.Label)
+				if !unicode.IsPrint(c) {
+					t.Fatalf("non-printable char %q in label %q", c, id.Label)
 				}
 			}
 			if n := len([]rune(id.Label)); n > 220 {

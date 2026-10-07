@@ -14,7 +14,9 @@ import (
 // identity describes who made a request. The raw credential is never kept.
 type identity struct {
 	// Key compares identities: "iss|sub" for a JWT, the fingerprint for an
-	// opaque token, "anonymous" when there is no credential.
+	// opaque token, "anonymous" when there is no credential. JWT claims in it
+	// are raw and unbounded: compare or serialize it, never print it in the
+	// pretty log (print Label).
 	Key string `json:"key"`
 	// Label is what the log shows, e.g. "@peyton" or "token#1a2b3c".
 	Label   string `json:"label"`
@@ -27,14 +29,16 @@ var anonymous = identity{Key: "anonymous", Label: "anonymous"}
 const maxClaimRunes = 64
 
 // sanitizeClaim makes an unverified claim safe to print on one log line:
-// control characters become '?' and the result is capped at maxClaimRunes.
+// non-printable characters (controls, line/paragraph separators, bidi
+// overrides, zero-width and non-ASCII spaces) become '?' and the result is
+// capped at maxClaimRunes.
 func sanitizeClaim(s string) string {
 	out := make([]rune, 0, len(s))
 	for _, c := range s {
 		if len(out) == maxClaimRunes {
 			return string(out) + "…"
 		}
-		if unicode.IsControl(c) {
+		if !unicode.IsPrint(c) {
 			c = '?'
 		}
 		out = append(out, c)
