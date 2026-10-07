@@ -985,3 +985,50 @@ func TestStreamByteBudgetDropsAndRecovers(t *testing.T) {
 	}
 	mustContain(t, h.out.String(), "dropped outbound message", "buffer full")
 }
+
+func TestDisconnectSparesClientWithSessionStreamAttached(t *testing.T) {
+	h := newHarness(t)
+	h.srv.grace = 50 * time.Millisecond
+	conn := h.initialize()
+	ctx, cancel := context.WithCancel(context.Background())
+	connStream := h.openStream(ctx, conn, "")
+	h.postJSON(map[string]string{headerConnectionID: conn}, `{"jsonrpc":"2.0","id":1,"method":"session/new","params":{}}`)
+	m := next(t, connStream)
+	sess := m["result"].(map[string]any)["sessionId"].(string)
+	sessStream := h.openStream(context.Background(), conn, sess)
+	cancel()
+	waitLog(t, h, "connection stream ended: client went away")
+	time.Sleep(300 * time.Millisecond)
+	mustNotContain(t, h.out.String(), "without DELETE")
+	if _, ok := h.srv.reg.lookup(conn); !ok {
+		t.Fatal("connection removed while a session stream is attached")
+	}
+	select {
+	case _, ok := <-sessStream:
+		if !ok {
+			t.Fatal("session stream was closed")
+		}
+	default:
+	}
+}
+
+func TestDisconnectSparesClientThatKeepsPosting(t *testing.T) {
+	h := newHarness(t)
+	h.srv.grace = 100 * time.Millisecond
+	conn := h.initialize()
+	ctx, cancel := context.WithCancel(context.Background())
+	st := h.openStream(ctx, conn, "")
+	h.postJSON(map[string]string{headerConnectionID: conn}, `{"jsonrpc":"2.0","id":1,"method":"session/new","params":{}}`)
+	next(t, st)
+	cancel()
+	waitLog(t, h, "connection stream ended: client went away")
+	for end := time.Now().Add(350 * time.Millisecond); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		h.postJSON(map[string]string{headerConnectionID: conn}, `{"jsonrpc":"2.0","method":"x"}`)
+	}
+	mustNotContain(t, h.out.String(), "without DELETE")
+	if _, ok := h.srv.reg.lookup(conn); !ok {
+		t.Fatal("connection removed while its client was still POSTing")
+	}
+	// Once it goes quiet, it is reported and removed as before.
+	waitLog(t, h, "without DELETE")
+}

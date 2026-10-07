@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 const (
@@ -67,6 +68,15 @@ type connection struct {
 	id      string
 	streams map[string]*stream
 	closed  chan struct{}
+
+	lastSeen atomic.Int64 // unix nanos of the last request naming this connection
+}
+
+func (c *connection) touch() { c.lastSeen.Store(time.Now().UnixNano()) }
+
+// idleFor reports how long since the connection last saw a request.
+func (c *connection) idleFor() time.Duration {
+	return time.Since(time.Unix(0, c.lastSeen.Load()))
 }
 
 // registry tracks connections and their streams. It is the only shared state
@@ -86,7 +96,9 @@ func newRegistry(buf int) *registry {
 // newConn builds a connection; after closeAll it is born closed and not
 // stored, so its readers return at once and nothing leaks.
 func newConn(id string) *connection {
-	return &connection{id: id, streams: map[string]*stream{}, closed: make(chan struct{})}
+	c := &connection{id: id, streams: map[string]*stream{}, closed: make(chan struct{})}
+	c.touch()
+	return c
 }
 
 func newID(prefix string) string {
@@ -113,6 +125,7 @@ func (r *registry) get(id string) (c *connection, known bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if c, ok := r.conns[id]; ok {
+		c.touch()
 		return c, true
 	}
 	c = newConn(id)
@@ -184,6 +197,29 @@ func (r *registry) remove(id string) bool {
 		close(c.closed)
 	}
 	return ok
+}
+
+// removeIfIdle removes c unless it was already removed or any of its streams
+// has a reader attached. It reports whether it removed c.
+func (r *registry) removeIfIdle(c *connection) bool {
+	r.mu.Lock()
+	if r.conns[c.id] != c {
+		r.mu.Unlock()
+		return false
+	}
+	for _, st := range c.streams {
+		st.mu.Lock()
+		attached := st.attached
+		st.mu.Unlock()
+		if attached {
+			r.mu.Unlock()
+			return false
+		}
+	}
+	delete(r.conns, c.id)
+	r.mu.Unlock()
+	close(c.closed)
+	return true
 }
 
 // closeAll ends every open stream; used on shutdown so SSE handlers return.

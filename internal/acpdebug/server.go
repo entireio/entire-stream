@@ -424,7 +424,7 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
 	writeFailed := func(err error) {
 		end("write failed: " + err.Error())
 		if sessID == "" {
-			s.watchDisconnect(c, st)
+			s.watchDisconnect(c)
 		}
 	}
 	ping := time.NewTicker(s.keepalive)
@@ -470,7 +470,7 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			end("client went away")
 			if sessID == "" {
-				s.watchDisconnect(c, st)
+				s.watchDisconnect(c)
 			}
 			return
 		}
@@ -478,23 +478,27 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
 }
 
 // watchDisconnect checks, after a grace period, whether a client whose
-// connection stream dropped ever came back or sent DELETE.
-func (s *Server) watchDisconnect(c *connection, st *stream) {
-	time.AfterFunc(s.grace, func() {
+// connection stream dropped is really gone. A client that still has any
+// stream attached, or that sent a request within the grace window, is left
+// alone (a recent request is re-checked once its window passes); one fully idle is reported and its
+// connection removed.
+func (s *Server) watchDisconnect(c *connection) {
+	var check func()
+	check = func() {
 		select {
 		case <-s.done:
 			return
 		default:
 		}
-		st.mu.Lock()
-		reconnected := st.attached
-		st.mu.Unlock()
-		s.log.events(c.id, s.trk.connStreamGone(c.id, reconnected))
-		// Nobody is coming back: free the connection's streams and queues.
-		if cur, ok := s.reg.lookup(c.id); ok && cur == c && !reconnected {
-			s.reg.remove(c.id)
+		if idle := c.idleFor(); idle < s.grace {
+			time.AfterFunc(s.grace-idle, check)
+			return
 		}
-	})
+		if s.reg.removeIfIdle(c) {
+			s.log.events(c.id, s.trk.connStreamGone(c.id, false))
+		}
+	}
+	time.AfterFunc(s.grace, check)
 }
 
 func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
