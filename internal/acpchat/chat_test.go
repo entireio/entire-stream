@@ -1,0 +1,497 @@
+package acpchat
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/entireio/entire-stream/internal/acpclient"
+	"github.com/entireio/entire-stream/internal/acpdebug"
+)
+
+const waitLimit = 10 * time.Second // failure timeout only
+
+// safeBuf is a goroutine-safe io.Writer that can signal when a substring
+// has been written.
+type safeBuf struct {
+	mu      sync.Mutex
+	b       strings.Builder
+	waiters []waiter
+}
+
+type waiter struct {
+	sub string
+	ch  chan struct{}
+}
+
+func (s *safeBuf) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.b.Write(p)
+	keep := s.waiters[:0]
+	for _, w := range s.waiters {
+		if strings.Contains(s.b.String(), w.sub) {
+			close(w.ch)
+		} else {
+			keep = append(keep, w)
+		}
+	}
+	s.waiters = keep
+	return len(p), nil
+}
+
+func (s *safeBuf) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+// waitFor returns a channel closed once sub has been written.
+func (s *safeBuf) waitFor(sub string) <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ch := make(chan struct{})
+	if strings.Contains(s.b.String(), sub) {
+		close(ch)
+		return ch
+	}
+	s.waiters = append(s.waiters, waiter{sub, ch})
+	return ch
+}
+
+// fakeAgent is a scripted ACP agent on the far end of a pipe pair.
+type fakeAgent struct {
+	t          *testing.T
+	w          io.Writer
+	wmu        sync.Mutex
+	chunks     []string
+	toolMeta   bool // name tool via _meta.claudeCode.toolName instead of name
+	permission bool
+	fsRead     bool
+
+	resp   chan map[string]json.RawMessage // responses to agent requests
+	got    chan json.RawMessage            // permission/fs response payloads seen
+	cancel chan struct{}                   // closed on session/cancel
+	once   sync.Once
+}
+
+// startAgent wires a chat to a fake agent and returns the Conn.
+func startAgent(t *testing.T, a *fakeAgent, h acpclient.Handler) *acpclient.Conn {
+	t.Helper()
+	cr, aw := io.Pipe() // agent -> client
+	ar, cw := io.Pipe() // client -> agent
+	a.w = aw
+	a.resp = make(chan map[string]json.RawMessage, 8)
+	a.got = make(chan json.RawMessage, 8)
+	a.cancel = make(chan struct{})
+	if a.chunks == nil {
+		a.chunks = []string{"Hi", " there"}
+	}
+	go a.serve(ar)
+	conn := acpclient.New(cr, cw, h)
+	t.Cleanup(func() { conn.Close(); aw.Close(); ar.Close() })
+	return conn
+}
+
+func (a *fakeAgent) send(v any) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		a.t.Errorf("marshal: %v", err)
+		return
+	}
+	a.wmu.Lock()
+	defer a.wmu.Unlock()
+	_, _ = a.w.Write(append(b, '\n'))
+}
+
+func (a *fakeAgent) reply(id json.RawMessage, result any) {
+	a.send(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
+}
+
+func (a *fakeAgent) update(u map[string]any) {
+	a.send(map[string]any{"jsonrpc": "2.0", "method": "session/update",
+		"params": map[string]any{"sessionId": "s1", "update": u}})
+}
+
+func (a *fakeAgent) serve(r io.Reader) {
+	sc := bufio.NewScanner(r)
+	for sc.Scan() {
+		var m map[string]json.RawMessage
+		if json.Unmarshal(sc.Bytes(), &m) != nil {
+			continue
+		}
+		var method string
+		_ = json.Unmarshal(m["method"], &method)
+		switch method {
+		case "initialize":
+			a.reply(m["id"], map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{}})
+		case "session/new":
+			a.reply(m["id"], map[string]any{"sessionId": "s1"})
+		case "session/prompt":
+			go a.prompt(m["id"])
+		case "session/cancel":
+			a.once.Do(func() { close(a.cancel) })
+		case "":
+			a.resp <- m
+		}
+	}
+}
+
+func (a *fakeAgent) await(id string) json.RawMessage {
+	select {
+	case m := <-a.resp:
+		var got string
+		_ = json.Unmarshal(m["id"], &got)
+		if got != id {
+			a.t.Errorf("response id = %s, want %s", m["id"], id)
+		}
+		if e, ok := m["error"]; ok {
+			a.got <- e
+			return e
+		}
+		a.got <- m["result"]
+		return m["result"]
+	case <-time.After(waitLimit):
+		a.t.Error("fake agent: timed out waiting for client response")
+		return nil
+	}
+}
+
+func (a *fakeAgent) prompt(id json.RawMessage) {
+	for _, c := range a.chunks {
+		a.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": c}})
+	}
+	tool := map[string]any{"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "Read file", "status": "pending"}
+	if a.toolMeta {
+		tool["_meta"] = map[string]any{"claudeCode": map[string]any{"toolName": "Read"}}
+	} else {
+		tool["name"] = "read_file"
+	}
+	a.update(tool)
+	a.update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed"})
+	stop := "end_turn"
+	if a.permission {
+		a.send(map[string]any{"jsonrpc": "2.0", "id": "perm1", "method": "session/request_permission",
+			"params": map[string]any{
+				"sessionId": "s1",
+				"toolCall":  map[string]any{"toolCallId": "t2", "title": "Run ls"},
+				"options": []map[string]any{
+					{"optionId": "rej", "name": "Reject", "kind": "reject_once"},
+					{"optionId": "always", "name": "Always", "kind": "allow_always"},
+					{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+				},
+			}})
+		if strings.Contains(string(a.await("perm1")), `"cancelled"`) {
+			stop = "cancelled"
+		}
+	}
+	if a.fsRead {
+		a.send(map[string]any{"jsonrpc": "2.0", "id": "fs1", "method": "fs/read_text_file",
+			"params": map[string]any{"sessionId": "s1", "path": "/x"}})
+		a.await("fs1")
+	}
+	a.reply(id, map[string]any{"stopReason": stop})
+}
+
+// run drives a chat against a fake agent with the given input.
+func run(t *testing.T, a *fakeAgent, o Options) (*Chat, *safeBuf, error) {
+	t.Helper()
+	a.t = t
+	out := &safeBuf{}
+	o.Out = out
+	if o.Handle == "" {
+		o.Handle = "tester"
+	}
+	chat := New(o)
+	conn := startAgent(t, a, chat)
+	ctx, cancel := context.WithTimeout(context.Background(), waitLimit)
+	defer cancel()
+	err := chat.Run(ctx, conn)
+	return chat, out, err
+}
+
+func newDebug(t *testing.T) (*acpdebug.Server, *httptest.Server) {
+	t.Helper()
+	srv := acpdebug.New(acpdebug.Options{Out: io.Discard})
+	mux := http.NewServeMux()
+	mux.Handle("/acp", srv)
+	mux.Handle("/debug/", srv.DebugHandler())
+	ts := httptest.NewServer(mux)
+	t.Cleanup(func() { srv.Close(); ts.Close() })
+	return srv, ts
+}
+
+type debugSession struct {
+	SessionID string `json:"sessionId"`
+	Status    string `json:"status"`
+	Owner     struct {
+		Label string `json:"label"`
+	} `json:"owner"`
+	Updates map[string]int `json:"updates"`
+	Turns   []struct {
+		StopReason string `json:"stopReason"`
+	} `json:"turns"`
+	ToolNames map[string]int `json:"toolNames"`
+}
+
+func sessions(t *testing.T, ts *httptest.Server) []debugSession {
+	t.Helper()
+	resp, err := http.Get(ts.URL + "/debug/sessions")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var ss []debugSession
+	if err := json.NewDecoder(resp.Body).Decode(&ss); err != nil {
+		t.Fatal(err)
+	}
+	return ss
+}
+
+func TestChatRendersStreamedReply(t *testing.T) {
+	_, out, err := run(t, &fakeAgent{}, Options{In: strings.NewReader("hello\n/quit\n")})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	s := out.String()
+	for _, want := range []string{"you: ", "agent: Hi there", "⚙ Read file completed", "◆ end_turn — waiting for input"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("output missing %q:\n%s", want, s)
+		}
+	}
+	if !strings.Contains(s, "agent: Hi there\n  ⚙ Read file [pending]\n") {
+		t.Errorf("tool line should start on a fresh line:\n%s", s)
+	}
+}
+
+func TestChatMirrorsToDebugServer(t *testing.T) {
+	_, ts := newDebug(t)
+	chat, _, err := run(t, &fakeAgent{toolMeta: true}, Options{In: strings.NewReader("hello\n/quit\n"), Server: ts.URL + "/acp"})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	ss := sessions(t, ts)
+	if len(ss) != 1 || ss[0].SessionID != "s1" {
+		t.Fatalf("sessions = %+v", ss)
+	}
+	s := ss[0]
+	if s.Owner.Label != "@tester (iss=acp-chat)" {
+		t.Errorf("owner label = %q", s.Owner.Label)
+	}
+	if s.Updates["user_message_chunk"] != 1 || s.Updates["agent_message_chunk"] != 2 {
+		t.Errorf("updates = %v", s.Updates)
+	}
+	if len(s.Turns) != 1 || s.Turns[0].StopReason != "end_turn" {
+		t.Errorf("turns = %+v", s.Turns)
+	}
+	if s.ToolNames["Read"] != 1 {
+		t.Errorf("toolNames = %v", s.ToolNames)
+	}
+	if s.Status != "idle" {
+		t.Errorf("status = %q, want idle", s.Status)
+	}
+	if err := chat.Close(context.Background()); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if got := sessions(t, ts)[0].Status; got != "ended" {
+		t.Errorf("status after Close = %q, want ended", got)
+	}
+}
+
+func TestMirrorKeepsUpdateOrder(t *testing.T) {
+	_, ts := newDebug(t)
+	var chunks []string
+	for i := 0; i < 50; i++ {
+		chunks = append(chunks, fmt.Sprintf("<%02d>", i))
+	}
+	if _, _, err := run(t, &fakeAgent{chunks: chunks}, Options{In: strings.NewReader("go\n/quit\n"), Server: ts.URL + "/acp"}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+
+	post := func(connID, body string) *http.Response {
+		req, _ := http.NewRequest("POST", ts.URL+"/acp", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if connID != "" {
+			req.Header.Set("Acp-Connection-Id", connID)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	r := post("", `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1}}`)
+	connID := r.Header.Get("Acp-Connection-Id")
+	r.Body.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), waitLimit)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", ts.URL+"/acp", nil)
+	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Acp-Connection-Id", connID)
+	sse, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sse.Body.Close()
+	post(connID, `{"jsonrpc":"2.0","id":1,"method":"session/load","params":{"sessionId":"s1","cwd":"/","mcpServers":[]}}`).Body.Close()
+
+	var seen []string
+	sc := bufio.NewScanner(sse.Body)
+	for sc.Scan() {
+		data, ok := strings.CutPrefix(sc.Text(), "data: ")
+		if !ok {
+			continue
+		}
+		var m struct {
+			ID     *int `json:"id"`
+			Params struct {
+				Update struct {
+					Kind    string `json:"sessionUpdate"`
+					Content struct {
+						Text string `json:"text"`
+					} `json:"content"`
+				} `json:"update"`
+			} `json:"params"`
+		}
+		if json.Unmarshal([]byte(data), &m) != nil {
+			continue
+		}
+		if m.ID != nil && *m.ID == 1 {
+			break
+		}
+		if m.Params.Update.Kind == "agent_message_chunk" {
+			seen = append(seen, m.Params.Update.Content.Text)
+		}
+	}
+	if strings.Join(seen, "") != strings.Join(chunks, "") {
+		t.Errorf("replayed chunks out of order or missing: %v", seen)
+	}
+}
+
+func TestPermissionAutoApprove(t *testing.T) {
+	a := &fakeAgent{permission: true}
+	_, out, err := run(t, a, Options{In: strings.NewReader("go\n/quit\n")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(<-a.got); got != `{"outcome":{"optionId":"allow","outcome":"selected"}}` {
+		t.Errorf("response = %s", got)
+	}
+	if !strings.Contains(out.String(), `? permission for "Run ls" → auto-approved (Allow)`) {
+		t.Errorf("output:\n%s", out.String())
+	}
+}
+
+func TestPermissionAsk(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"y", `{"outcome":{"optionId":"allow","outcome":"selected"}}`},
+		{"n", `{"outcome":{"optionId":"rej","outcome":"selected"}}`},
+	} {
+		t.Run(tc.in, func(t *testing.T) {
+			a := &fakeAgent{permission: true}
+			_, _, err := run(t, a, Options{Ask: true, In: strings.NewReader("go\n" + tc.in + "\n/quit\n")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := string(<-a.got); got != tc.want {
+				t.Errorf("response = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCancelAnswersPendingPermission(t *testing.T) {
+	a := &fakeAgent{permission: true}
+	a.t = t
+	out := &safeBuf{}
+	inR, inW := io.Pipe()
+	chat := New(Options{In: inR, Out: out, Handle: "tester", Ask: true})
+	conn := startAgent(t, a, chat)
+	ctx, cancel := context.WithTimeout(context.Background(), waitLimit)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- chat.Run(ctx, conn) }()
+
+	if _, err := io.WriteString(inW, "go\n"); err != nil {
+		t.Fatal(err)
+	}
+	waitCh(t, out.waitFor("allow? [y/n]"))
+	chat.Cancel()
+	waitCh(t, a.cancel)
+	select {
+	case got := <-a.got:
+		if string(got) != `{"outcome":{"outcome":"cancelled"}}` {
+			t.Errorf("response = %s", got)
+		}
+	case <-time.After(waitLimit):
+		t.Fatal("no permission response")
+	}
+	waitCh(t, out.waitFor("◆ cancelled"))
+	inW.Close()
+	if err := <-done; err != nil {
+		t.Errorf("Run: %v", err)
+	}
+}
+
+func waitCh[T any](t *testing.T, ch <-chan T) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(waitLimit):
+		t.Fatal("timed out")
+	}
+}
+
+func TestMirrorDownDoesNotStopChat(t *testing.T) {
+	ts := httptest.NewServer(http.NotFoundHandler())
+	url := ts.URL + "/acp"
+	ts.Close() // port now refuses connections
+	chat, out, err := run(t, &fakeAgent{}, Options{In: strings.NewReader("hello\n/quit\n"), Server: url})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if n := strings.Count(out.String(), "[mirror]"); n != 1 {
+		t.Errorf("mirror warnings = %d, want 1:\n%s", n, out.String())
+	}
+	if !strings.Contains(out.String(), "agent: Hi there") {
+		t.Errorf("chat did not render reply:\n%s", out.String())
+	}
+	if err := chat.Close(context.Background()); err != nil {
+		t.Errorf("Close: %v", err)
+	}
+}
+
+func TestUnsupportedAgentRequest(t *testing.T) {
+	a := &fakeAgent{fsRead: true}
+	if _, _, err := run(t, a, Options{In: strings.NewReader("go\n/quit\n")}); err != nil {
+		t.Fatal(err)
+	}
+	got := string(<-a.got)
+	if !strings.Contains(got, "-32601") || !strings.Contains(got, "not supported by acp-chat") {
+		t.Errorf("error = %s", got)
+	}
+}
+
+func TestRunFailsOnAgentHandshakeError(t *testing.T) {
+	out := &safeBuf{}
+	chat := New(Options{In: strings.NewReader(""), Out: out})
+	cr, aw := io.Pipe()
+	ar, cw := io.Pipe()
+	conn := acpclient.New(cr, cw, chat)
+	defer conn.Close()
+	aw.Close() // agent dies immediately
+	ar.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), waitLimit)
+	defer cancel()
+	if err := chat.Run(ctx, conn); err == nil {
+		t.Error("Run succeeded against a dead agent")
+	}
+}
