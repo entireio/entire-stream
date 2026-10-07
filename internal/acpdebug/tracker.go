@@ -710,6 +710,72 @@ func stopStaleReplayLocked(s *session, conn string) {
 	}
 }
 
+// promptAbandoned settles a prompt that will not run (refused, or never
+// answered): it leaves the queue if still queued, or, if its turn is the one
+// running, that turn ends with reason. It reports what it did, or "".
+func (t *tracker) promptAbandoned(sessID, by, prompt, reason string) string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	s, ok := t.sessions[sessID]
+	if !ok {
+		return ""
+	}
+	if t.dequeueLocked(s, by, prompt) {
+		return fmt.Sprintf("%s queued prompt from %s dropped from %s", markInfo, by, sessID)
+	}
+	if s.turnOpen() {
+		if last := s.Turns[len(s.Turns)-1]; last.By == by && last.Prompt == prompt {
+			var ev events
+			t.turnEndedLocked(s, reason, &ev)
+			return strings.Join(ev, "; ")
+		}
+	}
+	return ""
+}
+
+// dequeueLocked removes the first queued prompt from by asking prompt.
+func (t *tracker) dequeueLocked(s *session, by, prompt string) bool {
+	for i, q := range s.queued {
+		if q.By == by && q.Prompt == prompt {
+			s.queued = append(s.queued[:i], s.queued[i+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
+// stubAnswered records the stub's end_turn answer to a prompt: a prompt
+// queued behind a running turn is dropped (the running turn is not its
+// own); otherwise its turn ends.
+func (t *tracker) stubAnswered(sessID, by, prompt string, c call) events {
+	t.mu.Lock()
+	s, ok := t.sessions[sessID]
+	if ok && t.dequeueLocked(s, by, prompt) {
+		t.mu.Unlock()
+		return events{fmt.Sprintf("%s stub answered the queued prompt from %s; the running turn continues", markInfo, by)}
+	}
+	t.mu.Unlock()
+	return t.turnEnded(sessID, "end_turn", c)
+}
+
+// ancestors returns id and its parents, nearest first.
+func (t *tracker) ancestors(id string) []string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var out []string
+	seen := map[string]bool{}
+	for id != "" && !seen[id] {
+		seen[id] = true
+		out = append(out, id)
+		s, ok := t.sessions[id]
+		if !ok {
+			break
+		}
+		id = s.Parent
+	}
+	return out
+}
+
 // startQueuedLocked starts the turn of the oldest queued prompt, if any.
 func (t *tracker) startQueuedLocked(s *session, ev *events) {
 	if len(s.queued) == 0 || s.turnOpen() || s.closedOrEnded() {

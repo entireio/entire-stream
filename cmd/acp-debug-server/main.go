@@ -49,7 +49,11 @@ func main() {
 	var protocols http.Protocols
 	protocols.SetHTTP1(true)
 	protocols.SetUnencryptedHTTP2(true) // the RFD requires HTTP/2; h2c locally
-	hs := &http.Server{Handler: mux, Protocols: &protocols, ReadHeaderTimeout: 10 * time.Second}
+	// No ReadHeaderTimeout: on an h2c (prior-knowledge HTTP/2) connection Go
+	// keeps it as a deadline for the whole connection, so every SSE stream
+	// on it dies that long after the connection opened. The server is local
+	// (loopback by default), where slow-header clients are no concern.
+	hs := &http.Server{Handler: mux, Protocols: &protocols}
 
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {

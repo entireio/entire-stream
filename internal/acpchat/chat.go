@@ -30,6 +30,11 @@ type Options struct {
 	// Resume or Load, if set, opens that agent session (session/resume, or
 	// session/load which replays its history) instead of a new one.
 	Resume, Load string
+	// Interactive is set when a person types on In (a terminal): a line
+	// typed before a permission question appeared is then a prompt for
+	// later, not its answer, and lines meant for a question someone else
+	// answered are ignored. Piped input answers questions in order.
+	Interactive bool
 }
 
 // Chat is a terminal chat with one ACP agent session. It implements
@@ -81,10 +86,6 @@ type staleWindow struct {
 	until time.Time
 }
 
-// inputBuffer bounds how many lines are read ahead of their consumer.
-// Lines are stamped when read, so reading ahead keeps the stamps accurate.
-const inputBuffer = 64
-
 // defaultStaleGrace is staleGrace's default.
 const defaultStaleGrace = time.Second
 
@@ -96,7 +97,7 @@ type turnState struct {
 
 // New returns a Chat and starts the single goroutine that reads o.In.
 func New(o Options) *Chat {
-	c := &Chat{opts: o, r: newRenderer(o.Out), lines: make(chan inputLine, inputBuffer),
+	c := &Chat{opts: o, r: newRenderer(o.Out), lines: make(chan inputLine),
 		remote: make(chan remotePrompt, 16), staleGrace: defaultStaleGrace}
 	if o.Server != "" {
 		c.mirror = newMirror(o.Server, o.Handle, c.r.line)
@@ -105,8 +106,13 @@ func New(o Options) *Chat {
 	return c
 }
 
+// readInput stamps each line of in as soon as it is read and queues it,
+// however many wait, so a line's stamp says when it was typed, not when a
+// consumer got to it.
 func (c *Chat) readInput(in io.Reader) {
-	defer close(c.lines)
+	read := make(chan inputLine)
+	go c.queueLines(read)
+	defer close(read)
 	if in == nil {
 		return
 	}
@@ -114,10 +120,34 @@ func (c *Chat) readInput(in io.Reader) {
 	for {
 		s, err := br.ReadString('\n')
 		if s != "" || err == nil {
-			c.lines <- inputLine{text: strings.TrimRight(s, "\r\n"), seq: c.inSeq.Add(1), at: time.Now()}
+			read <- inputLine{text: strings.TrimRight(s, "\r\n"), seq: c.inSeq.Add(1), at: time.Now()}
 		}
 		if err != nil {
 			return
+		}
+	}
+}
+
+// queueLines hands lines from read to c.lines in order, holding any number
+// meanwhile, so readInput never waits on a consumer.
+func (c *Chat) queueLines(read <-chan inputLine) {
+	defer close(c.lines)
+	var buf []inputLine
+	for read != nil || len(buf) > 0 {
+		var out chan<- inputLine
+		var next inputLine
+		if len(buf) > 0 {
+			out, next = c.lines, buf[0]
+		}
+		select {
+		case l, ok := <-read:
+			if !ok {
+				read = nil
+				continue
+			}
+			buf = append(buf, l)
+		case out <- next:
+			buf = buf[1:]
 		}
 	}
 }
@@ -140,7 +170,7 @@ func (c *Chat) dropStale(l inputLine) bool {
 	c.mu.Lock()
 	w := c.stale
 	c.mu.Unlock()
-	if w.until.IsZero() || l.seq <= w.after || l.at.After(w.until) {
+	if !c.opts.Interactive || w.until.IsZero() || l.seq <= w.after || l.at.After(w.until) {
 		return false
 	}
 	if strings.TrimSpace(l.text) != "" {
@@ -673,7 +703,7 @@ func (c *Chat) permission(p permRequest, remote <-chan json.RawMessage) (result 
 			if c.dropStale(in) {
 				continue
 			}
-			if in.seq <= shown {
+			if c.opts.Interactive && in.seq <= shown {
 				// Typed before the question appeared: a prompt for later.
 				c.mu.Lock()
 				c.pending = append(c.pending, in)

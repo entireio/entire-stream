@@ -85,7 +85,9 @@ func TestRelayedPromptForOldSessionIsRefused(t *testing.T) {
 	a.t = t
 	out := &safeBuf{}
 	inR, inW := io.Pipe()
-	chat := New(Options{In: inR, Out: out, Handle: "peyton", Ask: true, Server: ts.URL + "/acp"})
+	// Interactive: the /resume typed while the agent works is a command for
+	// later, not the answer to the permission question that follows.
+	chat := New(Options{In: inR, Out: out, Handle: "peyton", Ask: true, Server: ts.URL + "/acp", Interactive: true})
 	conn := startAgent(t, a, chat)
 	ctx, cancel := context.WithTimeout(context.Background(), waitLimit)
 	defer cancel()
@@ -105,7 +107,9 @@ func TestRelayedPromptForOldSessionIsRefused(t *testing.T) {
 	io.WriteString(inW, "y\n")
 
 	answer := alice.response(9)
-	if !strings.Contains(answer, `"code":-32002`) || !strings.Contains(answer, "switched to another session") {
+	// From acp-chat's refusal, or from the debug server, which fails relays
+	// as soon as their driver stops reading the session's stream.
+	if !strings.Contains(answer, `"code":-32002`) || !(strings.Contains(answer, "switched to another session") || strings.Contains(answer, "stopped reading the session stream")) {
 		t.Errorf("alice's answer = %s", answer)
 	}
 	waitCh(t, out.waitFor("not run"))

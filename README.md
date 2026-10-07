@@ -77,8 +77,10 @@ Other `/commands` go to the agent.
 - `--cwd DIR`: the agent's working directory. Default: a fresh temp dir that
   is removed on exit. Tool permissions are auto-approved unless `--ask`, so be
   careful pointing it at a real checkout.
-- `--ask`: confirm each permission with y/n. A line typed while the agent is
-  working may be taken as the next answer.
+- `--ask`: confirm each permission with y/n (or in the browser view). At a
+  terminal, only what you type after a question appears answers it: a line
+  typed earlier stays a prompt for later, and one typed for a question the
+  browser already answered is ignored. Piped input answers questions in order.
 - `--as HANDLE`: the identity the debug server shows (default `$USER`).
 - `--resume ID` / `--load ID`: open an existing agent session instead of a
   new one (`session/resume`, or `session/load`, which replays its history).

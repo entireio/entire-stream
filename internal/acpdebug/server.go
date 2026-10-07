@@ -82,6 +82,7 @@ type relayed struct {
 	id     json.RawMessage // the requester's request id
 	sess   string
 
+	by, prompt string          // relayed prompts: who asked what (to settle its turn)
 	toolCallID string          // permission requests: the tool call asked about
 	request    json.RawMessage // permission requests: the offered request, for late viewers
 }
@@ -445,7 +446,11 @@ func (s *Server) reply(c call, sessID string, m message) {
 		result = map[string]any{"sessions": s.trk.list(p.Cwd)}
 	case "session/prompt":
 		result = map[string]any{"stopReason": "end_turn"}
-		ev = s.trk.turnEnded(sessID, "end_turn", c)
+		var p struct {
+			Prompt []json.RawMessage `json:"prompt"`
+		}
+		_ = json.Unmarshal(m.Params, &p)
+		ev = s.trk.stubAnswered(sessID, c.Who.Label, shorten(promptText(p.Prompt), promptPreviewLen), c)
 	}
 	s.push(conn, key, m.ID, response(m.ID, result), ev)
 }
@@ -556,7 +561,12 @@ func (s *Server) relayPrompt(c call, sessID string, m message, e *entry) string 
 	s.relayMu.Lock()
 	s.relayN++
 	rid := fmt.Sprintf("relay-%d", s.relayN)
-	s.relays[rid] = relayed{driver: drv, conn: c.Conn, id: m.ID, sess: sessID}
+	var p struct {
+		Prompt []json.RawMessage `json:"prompt"`
+	}
+	_ = json.Unmarshal(m.Params, &p)
+	s.relays[rid] = relayed{driver: drv, conn: c.Conn, id: m.ID, sess: sessID,
+		by: c.Who.Label, prompt: shorten(promptText(p.Prompt), promptPreviewLen)}
 	s.relayMu.Unlock()
 	req, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": rid, "method": "session/prompt", "params": withFrom(m.Params, c.Who.Label)})
 	if !s.reg.push(conn, sessID, req) {
@@ -606,14 +616,19 @@ func (s *Server) routeRelayAnswer(c call, m message) string {
 		return fmt.Sprintf("%s answer to %s dropped: the prompter's connection %s is gone", markWarn, rid, r.conn)
 	}
 	resp := map[string]any{"jsonrpc": "2.0", "id": r.id}
+	note := ""
 	if len(m.Error) > 0 {
 		resp["error"] = m.Error
+		// Refused: the prompt never ran, so its turn must not stay open.
+		if ev := s.trk.promptAbandoned(r.sess, r.by, r.prompt, "error"); ev != "" {
+			note = "; " + ev
+		}
 	} else {
 		resp["result"] = m.Result
 	}
 	b, _ := json.Marshal(resp)
 	s.push(conn, r.sess, r.id, b, nil)
-	return fmt.Sprintf("%s answer to %s routed to %s as id=%s", markResume, rid, r.conn, r.id)
+	return fmt.Sprintf("%s answer to %s routed to %s as id=%s%s", markResume, rid, r.conn, r.id, note)
 }
 
 // offerPermission offers a session/request_permission from a relay client
@@ -674,18 +689,28 @@ func (s *Server) claim(m map[string]relayed, rid string) bool {
 // prompts its driver will never answer get an error answer, so their
 // prompters stop waiting, and its permission questions are withdrawn.
 func (s *Server) dropRelays(conn, sess, why string) events {
+	return s.dropRelaysWhere(func(r relayed) bool {
+		return (conn != "" && r.driver == conn) || (sess != "" && r.sess == sess)
+	}, func(r relayed) bool {
+		return (conn != "" && r.conn == conn) || (sess != "" && r.sess == sess)
+	}, why)
+}
+
+// dropRelaysWhere is dropRelays for the relays and permission questions the
+// predicates pick.
+func (s *Server) dropRelaysWhere(relay, perm func(relayed) bool, why string) events {
 	s.relayMu.Lock()
 	var failed []relayed
 	var ev events
 	for rid, r := range s.relays {
-		if (conn != "" && r.driver == conn) || (sess != "" && r.sess == sess) {
+		if relay(r) {
 			delete(s.relays, rid)
 			failed = append(failed, r)
 			ev.add(markWarn, "relayed prompt %s for %s failed: %s", rid, r.conn, why)
 		}
 	}
 	for rid, r := range s.perms {
-		if (conn != "" && r.conn == conn) || (sess != "" && r.sess == sess) {
+		if perm(r) {
 			delete(s.perms, rid)
 			ev.add(markInfo, "permission request %s withdrawn: %s", rid, why)
 		}
@@ -693,6 +718,9 @@ func (s *Server) dropRelays(conn, sess, why string) events {
 	s.relayMu.Unlock()
 	sort.Strings(ev)
 	for _, r := range failed {
+		if e := s.trk.promptAbandoned(r.sess, r.by, r.prompt, "cancelled"); e != "" {
+			ev = append(ev, e)
+		}
 		if pc, ok := s.reg.lookup(r.conn); ok {
 			b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": r.id,
 				"error": map[string]any{"code": -32002, "message": "the agent side went away before answering: " + why}})
@@ -723,7 +751,16 @@ func (s *Server) routePermissionAnswer(c call, rid string, r relayed, m message)
 		resp["result"] = withFrom(m.Result, c.Who.Label)
 	}
 	b, _ := json.Marshal(resp)
-	s.push(conn, r.sess, r.id, b, nil)
+	// On the stream the requester reads: a subagent's question is asked on
+	// the subagent's session, but its client reads the parent's stream.
+	key := r.sess
+	for _, id := range s.trk.ancestors(r.sess) {
+		if s.reg.reading(conn, id) {
+			key = id
+			break
+		}
+	}
+	s.push(conn, key, r.id, b, nil)
 	return fmt.Sprintf("%s answer to %s from %s routed to %s as id=%s", markResume, rid, c.Who.Label, r.conn, r.id)
 }
 
@@ -899,7 +936,14 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
 	flusher.Flush()
 
 	end := func(why string) {
-		s.log.log(entry{Time: time.Now(), Dir: dirIn, HTTP: "GET", Conn: connID, Session: s.trk.label(sessID), Note: scope + " stream ended: " + why})
+		e := entry{Time: time.Now(), Dir: dirIn, HTTP: "GET", Conn: connID, Session: s.trk.label(sessID), Note: scope + " stream ended: " + why}
+		// Prompts relayed to this client on this stream will not be run
+		// (it left the session, e.g. switched to another).
+		if sessID != "" {
+			e.Events = s.dropRelaysWhere(func(r relayed) bool { return r.driver == connID && r.sess == sessID },
+				func(relayed) bool { return false }, "its client stopped reading the session stream")
+		}
+		s.log.log(e)
 	}
 	// writeFailed ends the stream and starts the disconnect watch, as a
 	// vanished client would otherwise go unreported. Any stream starts it,

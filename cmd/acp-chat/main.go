@@ -64,8 +64,15 @@ func realMain() int {
 
 	return run(argv, acpchat.Options{
 		In: os.Stdin, Out: os.Stdout, Server: *server, Cwd: *cwd, Handle: *handle, Ask: *ask,
-		Resume: *resume, Load: *load,
+		Resume: *resume, Load: *load, Interactive: isTerminal(os.Stdin),
 	})
+}
+
+// isTerminal reports whether f is a terminal (a person typing), not a pipe
+// or file.
+func isTerminal(f *os.File) bool {
+	st, err := f.Stat()
+	return err == nil && st.Mode()&os.ModeCharDevice != 0
 }
 
 func defaultHandle() string {

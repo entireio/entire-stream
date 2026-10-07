@@ -148,7 +148,7 @@ func TestTypedAheadPromptIsNotAPermissionAnswer(t *testing.T) {
 	a.t = t
 	out := &safeBuf{}
 	inR, inW := io.Pipe()
-	chat := New(Options{In: inR, Out: out, Handle: "tester", Ask: true})
+	chat := New(Options{In: inR, Out: out, Handle: "tester", Ask: true, Interactive: true})
 	conn := startAgent(t, a, chat)
 	ctx, cancel := context.WithTimeout(context.Background(), waitLimit)
 	defer cancel()
@@ -196,7 +196,7 @@ func TestLateAnswerAfterBrowserWinsIsIgnored(t *testing.T) {
 	a.t = t
 	out := &safeBuf{}
 	inR, inW := io.Pipe()
-	chat := New(Options{In: inR, Out: out, Handle: "peyton", Ask: true, Server: ts.URL + "/acp"})
+	chat := New(Options{In: inR, Out: out, Handle: "peyton", Ask: true, Server: ts.URL + "/acp", Interactive: true})
 	chat.staleGrace = 500 * time.Millisecond
 	conn := startAgent(t, a, chat)
 	ctx, cancel := context.WithTimeout(context.Background(), waitLimit)
@@ -233,4 +233,58 @@ func TestLateAnswerAfterBrowserWinsIsIgnored(t *testing.T) {
 	if got := string(a.byID[agentID[second]]); got != `{"outcome":{"optionId":"rej","outcome":"selected"}}` {
 		t.Errorf("second = %s (the late y answered it)", got)
 	}
+}
+
+// Piped (non-interactive) input answers questions in order, as before:
+// `printf 'go\ny\n' | acp-chat --ask` approves the permission.
+func TestPipedAnswerAnswersTheQuestion(t *testing.T) {
+	a := &fakeAgent{permission: true, calls: make(chan agentCall, 64)}
+	_, _, err := run(t, a, Options{Ask: true, In: strings.NewReader("go\ny\n/quit\n")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(<-a.got); got != `{"outcome":{"optionId":"allow","outcome":"selected"}}` {
+		t.Errorf("answer = %s", got)
+	}
+	prompts := 0
+	for _, c := range collect(a.calls) {
+		if c.Method == "session/prompt" {
+			prompts++
+		}
+	}
+	if prompts != 1 {
+		t.Errorf("prompts sent = %d, want 1 (the y answered the question)", prompts)
+	}
+}
+
+// Many lines typed ahead are all stamped when typed: none is mistaken for
+// the answer to a question shown later.
+func TestLongTypeAheadIsNotTakenAsAnswers(t *testing.T) {
+	a := &fakeAgent{permission: true, hold: make(chan struct{}), calls: make(chan agentCall, 256)}
+	a.t = t
+	out := &safeBuf{}
+	inR, inW := io.Pipe()
+	chat := New(Options{In: inR, Out: out, Handle: "tester", Ask: true, Interactive: true})
+	conn := startAgent(t, a, chat)
+	ctx, cancel := context.WithTimeout(context.Background(), waitLimit)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- chat.Run(ctx, conn) }()
+	io.WriteString(inW, "go\n")
+	waitCh(t, out.waitFor("agent: Hi there"))
+	var paste strings.Builder
+	for i := 1; i <= 80; i++ {
+		fmt.Fprintf(&paste, "p%d\n", i)
+	}
+	io.WriteString(inW, paste.String())
+	time.Sleep(200 * time.Millisecond)
+	close(a.hold) // now the permission question appears
+	waitCh(t, out.waitFor("allow? [y/n]"))
+	io.WriteString(inW, "n\n")
+	waitCh(t, out.waitFor("◆"))
+	if strings.Contains(out.String(), "answer y or n (got \"p") {
+		t.Errorf("a typed-ahead line was taken as an answer:\n%s", out.String())
+	}
+	inW.Close()
+	<-done
 }

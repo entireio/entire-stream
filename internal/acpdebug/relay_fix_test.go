@@ -240,3 +240,117 @@ func TestPendingSubagentPermissionOfferedToParentView(t *testing.T) {
 		t.Fatalf("pending for the parent view = %d, want the subagent's 1", len(got))
 	}
 }
+
+func turnsOf(t *testing.T, h *harness) (status string, turns []struct {
+	StopReason string `json:"stopReason"`
+	By         string `json:"by"`
+}) {
+	t.Helper()
+	var ss []struct {
+		Status string `json:"status"`
+		Turns  []struct {
+			StopReason string `json:"stopReason"`
+			By         string `json:"by"`
+		} `json:"turns"`
+	}
+	if err := json.Unmarshal(h.srv.trk.snapshot(), &ss); err != nil || len(ss) == 0 {
+		t.Fatalf("sessions: %v", err)
+	}
+	return ss[0].Status, ss[0].Turns
+}
+
+const alicePrompt = `{"jsonrpc":"2.0","id":7,"method":"session/prompt","params":{"sessionId":"s1","prompt":[{"type":"text","text":"from alice"}]}}`
+
+// A relayed prompt the driver refuses (an error answer) ends its turn, so
+// the session does not stay "active" and later prompts are not queued
+// behind it.
+func TestRefusedRelayEndsItsTurn(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rs := newRelaySetup(t, ctx)
+	h := rs.h
+	h.postJSON(rs.driverHdr, `{"jsonrpc":"2.0","id":"turn-0","result":{"stopReason":"end_turn"}}`)
+	h.postJSON(rs.aliceHdr, alicePrompt)
+	h.postJSON(rs.driverHdr, `{"jsonrpc":"2.0","id":"relay-1","error":{"code":-32002,"message":"acp-chat switched to another session"}}`)
+	status, turns := turnsOf(t, h)
+	if status != "idle" || len(turns) != 2 || turns[1].StopReason != "error" {
+		t.Fatalf("status %s turns %+v", status, turns)
+	}
+}
+
+// Refused while still queued: the queued prompt is dropped, and nothing
+// starts when the running turn ends.
+func TestRefusedQueuedRelayIsDequeued(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rs := newRelaySetup(t, ctx)
+	h := rs.h
+	h.postJSON(rs.driverHdr, `{"jsonrpc":"2.0","id":"turn-0","result":{"stopReason":"end_turn"}}`)
+	h.postJSON(rs.driverHdr, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"typed"}}}}`)
+	h.postJSON(rs.aliceHdr, alicePrompt)
+	h.postJSON(rs.driverHdr, `{"jsonrpc":"2.0","id":"relay-1","error":{"code":-32002,"message":"no"}}`)
+	h.postJSON(rs.driverHdr, `{"jsonrpc":"2.0","id":"turn-1","result":{"stopReason":"end_turn"}}`)
+	status, turns := turnsOf(t, h)
+	if status != "idle" || len(turns) != 2 {
+		t.Fatalf("status %s turns %+v, want the typed turn last and nothing started", status, turns)
+	}
+}
+
+// The stub's answer to a prompt queued behind a running turn drops that
+// prompt; it does not end the running turn.
+func TestStubAnswerKeepsTheRunningTurn(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rs := newRelaySetup(t, ctx)
+	h := rs.h
+	h.postJSON(rs.driverHdr, `{"jsonrpc":"2.0","id":"turn-0","result":{"stopReason":"end_turn"}}`)
+	rs.cancelDriver() // not reading: prompts get the stub
+	waitUntil(t, func() bool { return !h.srv.streamReading(rs.driver, "s1") })
+	h.postJSON(rs.driverHdr, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"typed"}}}}`)
+	h.postJSON(rs.aliceHdr, alicePrompt)
+	h.postJSON(rs.driverHdr, `{"jsonrpc":"2.0","id":"turn-1","result":{"stopReason":"max_tokens"}}`)
+	_, turns := turnsOf(t, h)
+	if len(turns) != 2 || turns[1].By != "@peyton (iss=https://entire.io)" || turns[1].StopReason != "max_tokens" {
+		t.Fatalf("turns %+v", turns)
+	}
+}
+
+// A subagent's permission question answered from the parent's view
+// reaches the driver on the stream it reads (the parent's).
+func TestSubagentPermissionAnswerReachesDriver(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rs := newRelaySetup(t, ctx)
+	h := rs.h
+	h.postJSON(rs.driverHdr, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"subagent_spawned","subagentSessionId":"k1","name":"explorer"}}}`)
+	next(t, rs.aliceSSE) // the spawn update
+	sub := map[string]string{headerConnectionID: rs.driver, headerSessionID: "k1"}
+	h.postJSON(sub, strings.Replace(permReq, `"sessionId":"s1"`, `"sessionId":"k1"`, 1))
+	if m := next(t, rs.aliceSSE); m["id"] != "perm-1" {
+		t.Fatalf("alice got %v", m)
+	}
+	h.postJSON(rs.aliceHdr, `{"jsonrpc":"2.0","id":"perm-1","result":{"outcome":{"outcome":"selected","optionId":"allow"}}}`)
+	if r := next(t, rs.driverStream); r["id"] != "p1" {
+		t.Fatalf("driver got %v", r)
+	}
+}
+
+// When the driver stops reading a session's stream, relayed prompts it
+// had not answered there fail, so their prompters stop waiting.
+func TestDriverLeavingTheStreamFailsItsRelays(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rs := newRelaySetup(t, ctx)
+	h := rs.h
+	h.postJSON(rs.driverHdr, `{"jsonrpc":"2.0","id":"turn-0","result":{"stopReason":"end_turn"}}`)
+	h.postJSON(rs.aliceHdr, alicePrompt)
+	next(t, rs.driverStream) // user_message_chunk
+	next(t, rs.driverStream) // relay-1
+	rs.cancelDriver()
+	if r := next(t, rs.aliceSSE); r["id"] != float64(7) || r["error"] == nil {
+		t.Fatalf("alice got %v, want an error answer", r)
+	}
+	if status, _ := turnsOf(t, h); status != "idle" {
+		t.Errorf("status %s", status)
+	}
+}
