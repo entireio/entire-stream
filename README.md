@@ -73,4 +73,4 @@ pip install "agent-client-protocol[http]==0.12.1"
 python scripts/interop/client.py              # official ACP Python SDK interop
 ```
 
-`--addr :0` picks a free port and prints it (the host may show as `[::]`).
+`--addr 127.0.0.1:0` picks a free port and prints it. Keep the host part: a bare `:0` listens on every interface, and the debug endpoints (no auth) serve logged messages with MCP secrets unredacted. On loopback the server also rejects requests whose `Host` isn't `localhost` or a loopback address, which blocks DNS-rebinding pages from reading them.

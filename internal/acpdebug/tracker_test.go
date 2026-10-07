@@ -64,7 +64,7 @@ func TestDifferentUserResumeIsFlagged(t *testing.T) {
 	got := strings.Join(tr.observe(call{Conn: "c2", Who: bob}, m, raw, "s1"), "\n")
 	mustContain(t, got,
 		"⚠ session s1 resumed by @bob on c2 (owner @alice, created on c1)",
-		"↻ session s1 resumed on c2 by @bob (was on c1)")
+		"↻ session s1 resumed on c2 by @bob (stays on c1)")
 }
 
 func TestSameUserResumeOnNewConnectionIsNotAWarning(t *testing.T) {
@@ -74,6 +74,62 @@ func TestSameUserResumeOnNewConnectionIsNotAWarning(t *testing.T) {
 	got := strings.Join(tr.observe(call{Conn: "c2", Who: alice}, m, raw, "s1"), "\n")
 	mustContain(t, got, "↻ session s1 loaded on c2 by @alice")
 	mustNotContain(t, got, "⚠")
+}
+
+// A viewer's DELETE must not end the owner's live session; the owner's must.
+func TestViewerDeleteDoesNotEndOwnersSession(t *testing.T) {
+	tr := newTestTracker()
+	tr.created("s1", "/repo", call{Conn: "c1", Who: alice})
+	m, raw := req(5, "session/resume", `{"sessionId":"s1","cwd":"/repo"}`)
+	viewer := call{Conn: "c2", Who: bob}
+	tr.observe(viewer, m, raw, "s1")
+	tr.attachViewer("s1", viewer, false)
+	feed(tr, viewer, "s1", `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"x"}}`)
+
+	got := strings.Join(tr.connDeleted("c2"), "\n")
+	mustContain(t, got, "@bob stopped watching s1")
+	mustNotContain(t, got, "ended")
+	if ev := tr.connStreamGone("c2"); len(ev) != 0 {
+		t.Fatalf("viewer's disconnect touched the owner's session: %v", ev)
+	}
+	mustContain(t, strings.Join(tr.connDeleted("c1"), "\n"), "■ session s1 ended: connection c1 deleted")
+}
+
+// Loading a session whose client is gone is a reconnect: the session moves to
+// the loader's connection, so that connection's DELETE ends it.
+func TestLoadOfDisconnectedSessionRehomesIt(t *testing.T) {
+	tr := newTestTracker()
+	tr.created("s1", "/repo", call{Conn: "c1", Who: alice})
+	tr.connStreamGone("c1")
+	m, raw := req(5, "session/load", `{"sessionId":"s1"}`)
+	mustContain(t, strings.Join(tr.observe(call{Conn: "c2", Who: alice}, m, raw, "s1"), "\n"),
+		"↻ session s1 loaded on c2 by @alice (was on c1)")
+	mustContain(t, strings.Join(tr.connDeleted("c2"), "\n"), "■ session s1 ended: connection c2 deleted")
+}
+
+// A failing reason that replaces "unspecified" on a duplicate turn end is
+// still counted.
+func TestLateFailingStopReasonIsCounted(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: alice}
+	feed(tr, c, "s1", `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"a"}}`)
+	feed(tr, c, "s1", `{"sessionUpdate":"state_update","state":"idle"}`)
+	m, raw := message{ID: json.RawMessage("3"), Result: json.RawMessage(`{"stopReason":"max_tokens"}`)}, []byte(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"max_tokens"}}`)
+	mustContain(t, strings.Join(tr.observe(c, m, raw, "s1"), "\n"), "✗ turn 1 in s1 stopped: max_tokens")
+	if f := tr.sessions["s1"].Failures; f != 1 {
+		t.Fatalf("failures = %d, want 1", f)
+	}
+}
+
+// A subagent that reports it is still running keeps its session open.
+func TestRunningSubagentStateDoesNotEndChild(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: alice}
+	got := feed(tr, c, "p1", `{"sessionUpdate":"subagent_state_update","subagentSessionId":"k1","state":"running"}`)
+	mustContain(t, got, "● subagent k1 running")
+	mustNotContain(t, got, "■")
+	got = feed(tr, c, "p1", `{"sessionUpdate":"subagent_state_update","subagentSessionId":"k1","state":"completed"}`)
+	mustContain(t, got, "■ session k1 ended: subagent completed")
 }
 
 func TestOwnershipWarningOncePerCaller(t *testing.T) {
@@ -191,10 +247,7 @@ func TestConnectionEndings(t *testing.T) {
 	mustContain(t, got, "■ session s1 ended: connection c1 deleted", "owner @alice", "turns: 0")
 	mustNotContain(t, got, "s2")
 
-	if ev := tr.connStreamGone("c2", true); len(ev) != 0 {
-		t.Fatalf("reconnected client flagged: %v", ev)
-	}
-	mustContain(t, strings.Join(tr.connStreamGone("c2", false), "\n"),
+	mustContain(t, strings.Join(tr.connStreamGone("c2"), "\n"),
 		"⚠ session s2: client disconnected from c2 without DELETE")
 	mustContain(t, strings.Join(tr.finalSummaries(), "\n"), "■ session s2 still disconnected at shutdown")
 }
@@ -544,7 +597,7 @@ func TestLoadOfClosedSessionReturnsToIdle(t *testing.T) {
 func TestDisconnectedReturnsToIdleOnNewConnection(t *testing.T) {
 	tr := newTestTracker()
 	tr.created("s1", "/r", call{Conn: "c1", Who: alice})
-	tr.connStreamGone("c1", false)
+	tr.connStreamGone("c1")
 	if statusOf(tr, "s1") != statusDisconnected {
 		t.Fatal("not disconnected")
 	}

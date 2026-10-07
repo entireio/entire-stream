@@ -1012,6 +1012,28 @@ func TestDisconnectSparesClientWithSessionStreamAttached(t *testing.T) {
 	}
 }
 
+// When the session stream outlives the connection stream, its own end must
+// still get the client reported and removed.
+func TestDisconnectReportedWhenSessionStreamEndsLast(t *testing.T) {
+	h := newHarness(t)
+	h.srv.grace = 30 * time.Millisecond
+	conn := h.initialize()
+	connCtx, connCancel := context.WithCancel(context.Background())
+	connStream := h.openStream(connCtx, conn, "")
+	h.postJSON(map[string]string{headerConnectionID: conn}, `{"jsonrpc":"2.0","id":1,"method":"session/new","params":{}}`)
+	m := next(t, connStream)
+	sess := m["result"].(map[string]any)["sessionId"].(string)
+	sessCtx, sessCancel := context.WithCancel(context.Background())
+	h.openStream(sessCtx, conn, sess)
+	waitLog(t, h, "open session stream")
+	connCancel()
+	waitLog(t, h, "connection stream ended: client went away")
+	time.Sleep(150 * time.Millisecond) // the connection stream's watch has run and found it busy
+	mustNotContain(t, h.out.String(), "without DELETE")
+	sessCancel()
+	waitLog(t, h, "without DELETE")
+}
+
 func TestDisconnectSparesClientThatKeepsPosting(t *testing.T) {
 	h := newHarness(t)
 	h.srv.grace = 400 * time.Millisecond // far above the 10 ms posting interval

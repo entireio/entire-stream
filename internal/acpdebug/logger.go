@@ -39,11 +39,15 @@ type entry struct {
 const longString = 400
 
 // logger writes a human-readable log and, optionally, a JSONL record per
-// entry. Each entry is written with one Write under a mutex so concurrent
-// handlers never interleave. Write errors are intentionally ignored: this is
-// a debug tool and a broken log sink must not take the server down.
+// entry. Each entry is written with one Write under wmu so concurrent
+// handlers never interleave; formatting happens before, outside any lock, so
+// one huge message does not stall every other handler. Lines can therefore
+// appear slightly out of #seq order under concurrency. Write errors are
+// intentionally ignored: this is a debug tool and a broken log sink must not
+// take the server down.
 type logger struct {
-	mu      sync.Mutex
+	mu      sync.Mutex // guards seq and the stored messages
+	wmu     sync.Mutex // serializes writes to out and jsonl
 	out     io.Writer
 	jsonl   io.Writer
 	compact bool
@@ -89,18 +93,28 @@ func (l *logger) store(seq int, m json.RawMessage) {
 }
 
 func (l *logger) log(e entry) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
 	if len(e.Msg) > 0 {
+		l.mu.Lock()
 		l.seq++
 		e.Seq = l.seq
 		l.store(e.Seq, e.Msg)
+		l.mu.Unlock()
 	}
+	var text string
+	var record []byte
 	if l.out != nil {
-		io.WriteString(l.out, pretty(e, l.compact, l.full))
+		text = pretty(e, l.compact, l.full)
 	}
 	if l.jsonl != nil {
-		l.jsonl.Write(append(marshalEntry(e), '\n'))
+		record = append(marshalEntry(e), '\n')
+	}
+	l.wmu.Lock()
+	defer l.wmu.Unlock()
+	if l.out != nil {
+		io.WriteString(l.out, text)
+	}
+	if l.jsonl != nil {
+		l.jsonl.Write(record)
 	}
 }
 
@@ -234,14 +248,6 @@ func pretty(e entry, compact, full bool) string {
 		}
 	}
 	return b.String()
-}
-
-// abbreviateJSON shortens long string values for display, preserving field
-// order, numbers and everything else, and redacts MCP secrets (see
-// displayJSON). It returns the message unchanged (and 0) if nothing is long
-// or secret or the message doesn't parse.
-func abbreviateJSON(raw json.RawMessage) (json.RawMessage, int) {
-	return displayJSON(raw, true)
 }
 
 const redacted = "[redacted]"

@@ -70,6 +70,34 @@ func TestLiveUpdatesReachViewerAfterLoad(t *testing.T) {
 	mustContain(t, h.out.String(), "watching s1", "↻ forwarded live to 1 participant(s)")
 }
 
+// A replay longer than a stream's queue must arrive whole, followed by the
+// load reply, even when the client opens its connection stream only after
+// the load.
+func TestLoadReplayLongerThanQueueArrivesWhole(t *testing.T) {
+	h := newHarness(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	agent := map[string]string{headerConnectionID: h.initialize(), headerSessionID: "s1"}
+	const n = 2*defaultStreamBuffer + 10
+	for i := 0; i < n; i++ {
+		h.postJSON(agent, chunk("s1", fmt.Sprint(i)))
+	}
+	viewer := h.initialize()
+	h.postJSON(map[string]string{headerConnectionID: viewer}, `{"jsonrpc":"2.0","id":1,"method":"session/load","params":{"sessionId":"s1","cwd":"/r","mcpServers":[]}}`)
+	connStream := h.openStream(ctx, viewer, "")
+	for i := 0; i < n; i++ {
+		if got := textOf(next(t, connStream)); got != fmt.Sprint(i) {
+			t.Fatalf("replay item %d: got %q", i, got)
+		}
+	}
+	if m := next(t, connStream); m["id"] != float64(1) {
+		t.Fatalf("want the load reply after the replay, got %v", m)
+	}
+	if strings.Contains(h.out.String(), "dropped") {
+		t.Fatalf("unexpected drop in log:\n%s", h.out.String())
+	}
+}
+
 // Updates racing with session/load must reach the viewer exactly once:
 // either in the replay or live.
 func TestLoadRacingUpdatesDeliversEachExactlyOnce(t *testing.T) {

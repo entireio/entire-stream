@@ -20,7 +20,7 @@ import (
 )
 
 func main() {
-	addr := flag.String("addr", "127.0.0.1:8787", "listen address (use :0 for a random port)")
+	addr := flag.String("addr", "127.0.0.1:8787", "listen address (127.0.0.1:0 picks a free port; a non-loopback address exposes logged secrets to the network)")
 	jsonlPath := flag.String("jsonl", "", "also write one JSON record per message to this file")
 	compact := flag.Bool("compact", false, "omit message bodies from the log (summaries and events only)")
 	full := flag.Bool("full", false, "print message bodies unabbreviated")
@@ -54,6 +54,13 @@ func main() {
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
 		log.Fatal(err)
+	}
+	// On loopback, also refuse requests addressed to any other host name, so
+	// a DNS-rebinding web page cannot read the debug endpoints.
+	if tcp, ok := ln.Addr().(*net.TCPAddr); ok && tcp.IP.IsLoopback() {
+		hs.Handler = acpdebug.LoopbackOnly(mux)
+	} else {
+		fmt.Fprintf(os.Stderr, "acp-debug-server: WARNING: listening on %s, which is reachable beyond this machine; anyone who can connect can read logged messages, including MCP secrets, via /debug/messages\n", ln.Addr())
 	}
 	fmt.Printf("acp-debug-server listening on http://%s/acp (HTTP/1.1 + h2c); debug: http://%s/debug/sessions, /debug/messages/{#}\n", ln.Addr(), ln.Addr())
 

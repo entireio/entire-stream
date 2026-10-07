@@ -179,6 +179,12 @@ func (t *tracker) labelSeenLocked(id string, seen map[string]bool) string {
 
 // touch records that caller c addressed session s, flagging ownership and
 // connection changes. verb describes the action, e.g. "resumed".
+//
+// s.Conn is the connection the session lives on: DELETE of it ends the
+// session and its disconnect marks it disconnected. Only a writer moves it.
+// A viewer (a connection that loaded or resumed the session) never does,
+// else a viewer's DELETE would end the owner's live session. Loading or
+// resuming moves it only when the session has no live home (rehomeLocked).
 func (t *tracker) touch(s *session, c call, verb string, ev *events) {
 	s.UpdatedAt = t.now()
 	if c.Proto != "" {
@@ -197,12 +203,20 @@ func (t *tracker) touch(s *session, c call, verb string, ev *events) {
 				s.ID, verb, c.Who.Label, c.Conn, s.Owner.Label, s.OwnerConn)
 		}
 	}
-	if c.Conn != "" && c.Conn != s.Conn {
-		ev.add(markResume, "session %s %s on %s by %s (was on %s)", s.ID, verb, c.Conn, c.Who.Label, s.Conn)
-		s.Conn = c.Conn
-		if s.Status == statusDisconnected {
-			s.Status = statusIdle
-		}
+	if _, viewer := s.Viewers[c.Conn]; !viewer && verb != "loaded" && verb != "resumed" {
+		t.rehomeLocked(s, c, verb, ev)
+	}
+}
+
+// rehomeLocked moves session s onto c's connection.
+func (t *tracker) rehomeLocked(s *session, c call, verb string, ev *events) {
+	if c.Conn == "" || c.Conn == s.Conn {
+		return
+	}
+	ev.add(markResume, "session %s %s on %s by %s (was on %s)", s.ID, verb, c.Conn, c.Who.Label, s.Conn)
+	s.Conn = c.Conn
+	if s.Status == statusDisconnected {
+		s.Status = statusIdle
 	}
 }
 
@@ -235,12 +249,6 @@ type target struct {
 	// Always is set for viewers (loaded/resumed): forward even before their
 	// stream opens. Writers are forwarded to only once they opened it.
 	Always bool
-}
-
-// observe is observeForward without the forwarding targets.
-func (t *tracker) observe(c call, m message, raw []byte, sessID string) events {
-	ev, _ := t.observeForward(c, m, raw, sessID)
-	return ev
 }
 
 // recordHistoryLocked stores raw for session/load replay unless a history
@@ -326,11 +334,20 @@ func (t *tracker) observeForward(c call, m message, raw []byte, sessID string) (
 			// Loading never makes a writer; viewers join via attachViewer.
 			delete(s.Writers, c.Conn)
 		}
+		// A session with no live home (closed, ended, or its client gone) is
+		// taken over by whoever loads it: that is a client reconnecting. A
+		// live one stays where it is and the loader only watches.
+		homeless := s.closedOrEnded() || s.Status == statusDisconnected || t.deleted[s.Conn]
 		if s.closedOrEnded() {
 			ev.add(markResume, "session %s %s after it %s", sessID, verb, s.Status)
 			s.Status = statusIdle
 		}
 		t.touch(s, c, verb, &ev)
+		if homeless {
+			t.rehomeLocked(s, c, verb, &ev)
+		} else if c.Conn != "" && c.Conn != s.Conn {
+			ev.add(markResume, "session %s %s on %s by %s (stays on %s)", sessID, verb, c.Conn, c.Who.Label, s.Conn)
+		}
 	case "session/close":
 		s := t.lookup(sessID, c, m.Method, &ev)
 		t.touch(s, c, "closed", &ev)
@@ -484,7 +501,10 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 		} else {
 			ev.add(markInfo, "subagent %s %s", u.SubagentSessionID, u.State)
 		}
-		// Every subagent state is terminal: close out the child session.
+		if !subagentTerminal(u.State) {
+			break
+		}
+		// Close out the child session.
 		cs := t.sessions[u.SubagentSessionID]
 		if cs.turnOpen() {
 			cs.Turns[len(cs.Turns)-1].StopReason = u.State
@@ -503,6 +523,12 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 		}
 	}
 }
+
+// subagentRunning lists subagent states that mean it is still working; any
+// other state ends the subagent's session.
+var subagentRunning = map[string]bool{"pending": true, "started": true, "running": true, "in_progress": true, "active": true}
+
+func subagentTerminal(state string) bool { return !subagentRunning[state] }
 
 // writerLocked records c as a participant that writes to the session.
 // Loading or resuming does not make a writer: viewers join only through
@@ -592,9 +618,14 @@ func (t *tracker) turnEndedLocked(s *session, stopReason string, ev *events) {
 	if !s.turnOpen() {
 		if len(s.Turns) > 0 {
 			// Duplicate end signal for a turn that already ended: keep its
-			// accounting, but let a real reason replace "unspecified".
-			if last := &s.Turns[len(s.Turns)-1]; last.StopReason == "unspecified" {
+			// accounting, but let a real reason replace "unspecified". That
+			// reason was never counted, so count it now if it is a failure.
+			if last := &s.Turns[len(s.Turns)-1]; last.StopReason == "unspecified" && stopReason != "unspecified" {
 				last.StopReason = stopReason
+				if failedStopReasons[stopReason] {
+					s.Failures++
+					ev.add(markFailure, "turn %d in %s stopped: %s", len(s.Turns), s.ID, stopReason)
+				}
 			}
 			return
 		}
@@ -664,14 +695,14 @@ func (t *tracker) connDeleted(conn string) events {
 	return ev
 }
 
-// connStreamGone is called a grace period after a connection-scoped stream
-// closed. If the client neither sent DELETE nor reconnected, its sessions are
-// marked disconnected.
-func (t *tracker) connStreamGone(conn string, reconnected bool) events {
+// connStreamGone is called once a client whose connection stream closed has
+// stayed fully idle for the grace period. Unless it sent DELETE, its sessions
+// are marked disconnected.
+func (t *tracker) connStreamGone(conn string) events {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	var ev events
-	if t.deleted[conn] || reconnected {
+	if t.deleted[conn] {
 		return ev
 	}
 	for _, id := range t.order {
@@ -778,16 +809,6 @@ func (t *tracker) attachViewer(sessID string, c call, replay bool) ([][]byte, ev
 		return nil, ev
 	}
 	return append([][]byte(nil), s.history...), ev
-}
-
-// history returns the stored session/update messages for replay.
-func (t *tracker) history(sessID string) [][]byte {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if s, ok := t.sessions[sessID]; ok {
-		return append([][]byte(nil), s.history...)
-	}
-	return nil
 }
 
 type sessionInfo struct {

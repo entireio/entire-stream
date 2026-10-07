@@ -24,10 +24,12 @@ const (
 const connectionStream = ""
 
 // stream is one SSE channel (connection-scoped or session-scoped). Messages
-// pushed before a GET attaches are queued and delivered once it does.
+// pushed before a GET attaches are queued and delivered once it does. Queue
+// items are already SSE-framed and may hold several events (a session/load
+// replay is one item), so the reader writes them as they are.
 type stream struct {
 	queue    chan []byte
-	bytes    atomic.Int64 // bytes currently queued
+	bytes    atomic.Int64 // framed bytes currently queued
 	maxBytes int64
 
 	mu       sync.Mutex
@@ -173,16 +175,27 @@ func (r *registry) stream(c *connection, key string) *stream {
 // push queues msg on the stream without blocking. It reports false if the
 // message-count or byte budget is exhausted.
 func (r *registry) push(c *connection, key string, msg []byte) bool {
+	return r.pushAll(c, key, [][]byte{msg})
+}
+
+// pushAll queues msgs as one item, so a long session/load replay takes one
+// slot of the message-count budget instead of overflowing it. The item is
+// delivered whole or not at all.
+func (r *registry) pushAll(c *connection, key string, msgs [][]byte) bool {
+	var item []byte
+	for _, m := range msgs {
+		item = append(item, sseData(m)...)
+	}
 	s := r.stream(c, key)
-	if s.bytes.Add(int64(len(msg))) > s.maxBytes {
-		s.bytes.Add(-int64(len(msg)))
+	if s.bytes.Add(int64(len(item))) > s.maxBytes {
+		s.bytes.Add(-int64(len(item)))
 		return false
 	}
 	select {
-	case s.queue <- msg:
+	case s.queue <- item:
 		return true
 	default:
-		s.bytes.Add(-int64(len(msg)))
+		s.bytes.Add(-int64(len(item)))
 		return false
 	}
 }

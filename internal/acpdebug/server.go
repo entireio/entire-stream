@@ -135,6 +135,12 @@ func (s *Server) callOf(r *http.Request) call {
 
 // inbound builds the log entry for a request.
 func (s *Server) inbound(r *http.Request, msg json.RawMessage, raw, note string) entry {
+	return s.inboundAs(r, identify(r, time.Now()), msg, raw, note)
+}
+
+// inboundAs is inbound for a caller already identified, so a batch decodes
+// the credential once rather than per element.
+func (s *Server) inboundAs(r *http.Request, who identity, msg json.RawMessage, raw, note string) entry {
 	return entry{
 		Time:    time.Now(),
 		Dir:     dirIn,
@@ -142,7 +148,7 @@ func (s *Server) inbound(r *http.Request, msg json.RawMessage, raw, note string)
 		Proto:   r.Proto,
 		Conn:    r.Header.Get(headerConnectionID),
 		Session: r.Header.Get(headerSessionID),
-		Who:     identify(r, time.Now()).Label,
+		Who:     who.Label,
 		Msg:     msg,
 		Raw:     raw,
 		Note:    note,
@@ -171,7 +177,7 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var batch []json.RawMessage
-	if strings.HasPrefix(strings.TrimSpace(string(body)), "[") {
+	if bytes.HasPrefix(bytes.TrimSpace(body), []byte("[")) {
 		_ = json.Unmarshal(body, &batch)
 		if len(batch) == 0 {
 			notes = append(notes, "spec: empty batch")
@@ -193,7 +199,7 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 		var m message
 		_ = json.Unmarshal(batch[0], &m)
 		if m.Method == "initialize" {
-			s.log.log(s.inbound(r, batch[0], "", strings.Join(notes, "; ")))
+			s.log.log(s.inboundAs(r, c.Who, batch[0], "", strings.Join(notes, "; ")))
 			s.initialize(w, c, m)
 			return
 		}
@@ -205,7 +211,7 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 		notes = append(notes, "spec: unknown "+headerConnectionID+" (RFD says 404); accepting")
 	}
 	if len(batch) > 1 {
-		s.log.log(s.inbound(r, nil, "", strings.Join(notes, "; ")))
+		s.log.log(s.inboundAs(r, c.Who, nil, "", strings.Join(notes, "; ")))
 		notes = nil
 	}
 	w.WriteHeader(http.StatusAccepted)
@@ -214,7 +220,7 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 		var m message
 		_ = json.Unmarshal(raw, &m)
 		sessID, mismatch := sessionOf(r, m)
-		e := s.inbound(r, raw, "", strings.Join(notes, "; "))
+		e := s.inboundAs(r, c.Who, raw, "", strings.Join(notes, "; "))
 		// A subagent's updates may travel on its parent's session stream.
 		if mismatch != "" && !s.trk.isChildOf(sessID, r.Header.Get(headerSessionID)) {
 			e.Events = append(e.Events, markWarn+" "+mismatch)
@@ -322,10 +328,14 @@ func (s *Server) reply(c call, sessID string, m message) {
 	case "session/load":
 		key = connectionStream
 		history, attached := s.trk.attachViewer(sessID, c, true)
-		for _, h := range history {
-			s.push(conn, key, nil, h, nil)
+		ev = attached
+		// One queue item for the whole replay: pushed one by one, a history
+		// longer than the stream's queue would overflow it and lose the reply.
+		if len(history) > 0 && !s.reg.pushAll(conn, key, history) {
+			ev.add(markWarn, "replay of %d session/update messages for %s dropped: stream %q byte budget exhausted", len(history), sessID, key)
+		} else {
+			ev.add(markResume, "replayed %d session/update messages for %s", len(history), sessID)
 		}
-		ev = append(attached, fmt.Sprintf("%s replayed %d session/update messages for %s", markResume, len(history), sessID))
 	case "session/resume":
 		key = connectionStream
 		_, ev = s.trk.attachViewer(sessID, c, false)
@@ -425,13 +435,13 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
 	end := func(why string) {
 		s.log.log(entry{Time: time.Now(), Dir: dirIn, HTTP: "GET", Conn: connID, Session: s.trk.label(sessID), Note: scope + " stream ended: " + why})
 	}
-	// writeFailed ends the stream; on a connection stream it also starts the
-	// disconnect watch, as a vanished client would otherwise go unreported.
+	// writeFailed ends the stream and starts the disconnect watch, as a
+	// vanished client would otherwise go unreported. Any stream starts it,
+	// not just the connection stream: whichever of a client's streams ends
+	// last is the one that leaves it fully idle.
 	writeFailed := func(err error) {
 		end("write failed: " + err.Error())
-		if sessID == "" {
-			s.watchDisconnect(c)
-		}
+		s.watchDisconnect(c)
 	}
 	ping := time.NewTicker(s.keepalive)
 	defer ping.Stop()
@@ -457,9 +467,9 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			flusher.Flush()
-		case msg := <-st.queue:
-			st.taken(msg)
-			if _, err := w.Write(sseData(msg)); err != nil {
+		case item := <-st.queue:
+			st.taken(item)
+			if _, err := w.Write(item); err != nil {
 				writeFailed(err)
 				return
 			}
@@ -475,16 +485,14 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-r.Context().Done():
 			end("client went away")
-			if sessID == "" {
-				s.watchDisconnect(c)
-			}
+			s.watchDisconnect(c)
 			return
 		}
 	}
 }
 
 // watchDisconnect checks, after a grace period, whether a client whose
-// connection stream dropped is really gone. A client that still has any
+// stream dropped is really gone. A client that still has any
 // stream attached, or that sent a request within the grace window, is left
 // alone (a recent request is re-checked once its window passes); one fully idle is reported and its
 // connection removed.
@@ -501,7 +509,7 @@ func (s *Server) watchDisconnect(c *connection) {
 			return
 		}
 		if s.reg.removeIfIdle(c) {
-			s.log.events(c.id, s.trk.connStreamGone(c.id, false))
+			s.log.events(c.id, s.trk.connStreamGone(c.id))
 		}
 	}
 	time.AfterFunc(s.grace, check)
