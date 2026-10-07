@@ -3014,3 +3014,7 @@ okay good, can you do adversarial review now
   - **Permission rows** (pending event plus offered request, live and on replay) show exactly one row keyed by toolCallId. A browser answer routes to the mirror, and the decision repaints that same row.
   - **No state leaks across session switches** (perms, usage, footer reset). Reloading does not double-count tokens.
 </agent-message>
+
+---
+
+yes
