@@ -389,12 +389,13 @@ body.logtab #logview { display: flex; }
     // Decide by direction, not just position: while lines stream in, the
     // bottom keeps moving, so "near the bottom" alone rarely holds when the
     // user scrolls back down. The page itself only ever scrolls down (pin
-    // records where it left off), so moving up is always the user.
+    // records where it left off), so moving up is always the user — checked
+    // first, so a small wheel step up near the bottom is not re-armed.
     pane.addEventListener('scroll', function () {
       var top = pane.scrollTop;
       var gap = pane.scrollHeight - top - pane.clientHeight;
-      if (gap < 40 || (top > lastTop && gap < 150)) f.on = true;
-      else if (top < lastTop - 2) f.on = false;
+      if (top < lastTop - 2) f.on = false;
+      else if (gap < 40 || (top > lastTop && gap < 150)) f.on = true;
       lastTop = top;
       btn.hidden = f.on;
     });
