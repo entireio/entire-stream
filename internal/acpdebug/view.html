@@ -300,13 +300,14 @@ body.logtab #logview { display: flex; }
       if (es !== mine) return;
       try { liveConn = JSON.parse(ev.data).conn || null; } catch (e) { liveConn = null; }
       renderComposer();
-      for (var k in st.perms) if (st.perms[k].state === 'pending') paintPerm(st.perms[k]);
+      repaintPending();
     });
     mine.onopen = function () { if (es !== mine) return; resetConvo(); stream = 'live'; refreshConn(); renderMarker(); };
     mine.onerror = function () {
       if (es !== mine) return;
       liveConn = null;
       renderComposer();
+      repaintPending(); // no connection to answer on: disable the buttons
       if (mine.readyState === EventSource.CLOSED) {
         stream = 'notfound';
         mine.close();
@@ -630,8 +631,16 @@ body.logtab #logview { display: flex; }
     if (p.options) rec.options = p.options;
     paintPerm(rec);
   }
+  function repaintPending() {
+    for (var k in st.perms) if (st.perms[k].state === 'pending') paintPerm(st.perms[k]);
+  }
   function answerPerm(rec, optionId) {
-    if (rec.sent || !liveConn) return;
+    if (rec.sent) return;
+    if (!liveConn) {
+      addLine('line', '✗ could not answer: not connected to the server (reconnecting…); try again once live');
+      paintPerm(rec);
+      return;
+    }
     rec.sent = true;
     paintPerm(rec);
     var name = whoEl.value.trim() || 'browser';
