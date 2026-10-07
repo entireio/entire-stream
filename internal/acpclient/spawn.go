@@ -10,9 +10,12 @@ import (
 // agent's stderr is passed through to ours. Close the Conn to end the agent
 // (its stdin reaches EOF). The caller must not call cmd.Wait until
 // <-conn.Done() has fired, because Wait closes the stdout pipe and
-// StdoutPipe requires reads to finish first. Cancelling ctx kills the process.
+// StdoutPipe requires reads to finish first. On unix the agent runs in its own
+// process group (so terminal Ctrl-C does not reach it) and cancelling ctx kills
+// the whole group.
 func Spawn(ctx context.Context, h Handler, name string, args ...string) (*Conn, *exec.Cmd, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
+	isolate(cmd)
 	cmd.Stderr = os.Stderr
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
