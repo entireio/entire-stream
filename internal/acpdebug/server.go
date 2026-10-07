@@ -10,6 +10,7 @@
 package acpdebug
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -27,13 +28,15 @@ const (
 	// the agent answers with its latest version when it doesn't support the
 	// client's, so always answering 1 is correct.
 	protocolVersion = 1
-	// keepaliveInterval paces SSE comment lines so a vanished client surfaces
-	// as a write error instead of a stream held open forever.
-	keepaliveInterval = 15 * time.Second
 	// disconnectGrace is how long after a connection stream closes we wait
 	// for a DELETE or reconnect before calling the client disconnected.
 	disconnectGrace = 2 * time.Second
 )
+
+// keepaliveInterval paces SSE comment lines so a vanished client surfaces
+// as a write error instead of a stream held open forever. A variable so
+// tests can shorten it.
+var keepaliveInterval = 15 * time.Second
 
 // Options configures a Server.
 type Options struct {
@@ -154,6 +157,12 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 	var batch []json.RawMessage
 	if strings.HasPrefix(strings.TrimSpace(string(body)), "[") {
 		_ = json.Unmarshal(body, &batch)
+		if len(batch) == 0 {
+			notes = append(notes, "spec: empty batch")
+			s.log.log(s.inbound(r, nil, string(body), strings.Join(notes, "; ")))
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
 		notes = append(notes, fmt.Sprintf("spec: batch of %d (RFD says 501); handling each", len(batch)))
 	} else {
 		batch = []json.RawMessage{body}
@@ -324,7 +333,7 @@ func (s *Server) forward(targets []target, raw []byte) int {
 		if s.reg.push(conn, t.Key, raw) {
 			n++
 		} else {
-			s.log.events(t.Conn, events{fmt.Sprintf("%s dropped live update for viewer %s: stream %q buffer full", markWarn, t.Conn, t.Key)})
+			s.log.events(t.Conn, events{fmt.Sprintf("%s dropped live update for participant %s: stream %q buffer full", markWarn, t.Conn, t.Key)})
 		}
 	}
 	return n
@@ -393,19 +402,27 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
 	end := func(why string) {
 		s.log.log(entry{Time: time.Now(), Dir: dirIn, HTTP: "GET", Conn: connID, Session: sessID, Note: scope + " stream ended: " + why})
 	}
+	// writeFailed ends the stream; on a connection stream it also starts the
+	// disconnect watch, as a vanished client would otherwise go unreported.
+	writeFailed := func(err error) {
+		end("write failed: " + err.Error())
+		if sessID == "" {
+			s.watchDisconnect(c, st)
+		}
+	}
 	ping := time.NewTicker(keepaliveInterval)
 	defer ping.Stop()
 	for {
 		select {
 		case <-ping.C:
 			if _, err := io.WriteString(w, ": ping\n\n"); err != nil {
-				end("write failed: " + err.Error())
+				writeFailed(err)
 				return
 			}
 			flusher.Flush()
 		case msg := <-st.queue:
-			if _, err := fmt.Fprintf(w, "data: %s\n\n", msg); err != nil {
-				end("write failed: " + err.Error())
+			if _, err := w.Write(sseData(msg)); err != nil {
+				writeFailed(err)
 				return
 			}
 			flusher.Flush()
@@ -451,4 +468,20 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 func response(id json.RawMessage, result any) []byte {
 	b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
 	return b
+}
+
+// sseData frames msg as one SSE event. JSON is compacted to a single line,
+// since a raw newline would end the event early. Anything that isn't JSON
+// gets one data: field per line, as the SSE spec says, so the frame survives.
+func sseData(msg []byte) []byte {
+	var b bytes.Buffer
+	if err := json.Compact(&b, msg); err == nil {
+		return []byte("data: " + b.String() + "\n\n")
+	}
+	b.Reset()
+	for _, line := range strings.Split(strings.ReplaceAll(string(msg), "\r\n", "\n"), "\n") {
+		b.WriteString("data: " + strings.TrimSuffix(line, "\r") + "\n")
+	}
+	b.WriteString("\n")
+	return b.Bytes()
 }

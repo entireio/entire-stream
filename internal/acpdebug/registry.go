@@ -10,7 +10,7 @@ import (
 // attached. Replies are tiny and the debug server only emits stub replies, so
 // overflow means a client never opened its stream; we drop and log instead of
 // blocking the POST handler.
-const streamBuffer = 256
+var streamBuffer = 256
 
 // connectionStream is the key of the connection-scoped stream; session-scoped
 // streams are keyed by their session ID.

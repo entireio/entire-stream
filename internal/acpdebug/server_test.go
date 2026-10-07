@@ -4,9 +4,11 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -489,4 +491,367 @@ func TestExpandAbbreviatedMessage(t *testing.T) {
 	if rec.Code != 404 {
 		t.Fatalf("missing seq status %d", rec.Code)
 	}
+}
+
+// ---- SSE framing ----
+
+const prettyUpdate = `{
+  "jsonrpc": "2.0",
+  "method": "session/update",
+  "params": {
+    "sessionId": "s1",
+    "update": {
+      "sessionUpdate": "agent_message_chunk",
+      "content": {"type": "text", "text": "line one\nline two"}
+    }
+  }
+}`
+
+func TestPrettyPrintedUpdateIsForwardedAsOneSSEEvent(t *testing.T) {
+	h := newHarness(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	agent := map[string]string{headerConnectionID: h.initialize(), headerSessionID: "s1"}
+	h.postJSON(agent, agentChunk("s1", "seed"))
+
+	viewer := h.initialize()
+	conn := h.openStream(ctx, viewer, "")
+	live := h.openStream(ctx, viewer, "s1")
+	h.postJSON(map[string]string{headerConnectionID: viewer}, `{"jsonrpc":"2.0","id":1,"method":"session/load","params":{"sessionId":"s1","cwd":"/r","mcpServers":[]}}`)
+	for m := next(t, conn); m["id"] != float64(1); m = next(t, conn) {
+	}
+
+	h.postJSON(agent, prettyUpdate)
+	got := next(t, live)
+	var want map[string]any
+	if err := json.Unmarshal([]byte(prettyUpdate), &want); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("live update changed:\n got %v\nwant %v", got, want)
+	}
+}
+
+func TestLoadReplayOfPrettyPrintedUpdateIsIntact(t *testing.T) {
+	h := newHarness(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	agent := map[string]string{headerConnectionID: h.initialize(), headerSessionID: "s1"}
+	h.postJSON(agent, prettyUpdate)
+
+	viewer := h.initialize()
+	conn := h.openStream(ctx, viewer, "")
+	h.postJSON(map[string]string{headerConnectionID: viewer}, `{"jsonrpc":"2.0","id":1,"method":"session/load","params":{"sessionId":"s1","cwd":"/r","mcpServers":[]}}`)
+	got := next(t, conn)
+	var want map[string]any
+	_ = json.Unmarshal([]byte(prettyUpdate), &want)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("replayed update changed:\n got %v\nwant %v", got, want)
+	}
+	if m := next(t, conn); m["id"] != float64(1) {
+		t.Fatalf("load response: %v", m)
+	}
+}
+
+func TestSSEDataFraming(t *testing.T) {
+	if got := string(sseData([]byte("{\n  \"a\": 1\n}"))); got != "data: {\"a\":1}\n\n" {
+		t.Fatalf("JSON not compacted: %q", got)
+	}
+	// Not JSON: every line gets its own data: field so the frame stays intact.
+	if got := string(sseData([]byte("one\r\ntwo\nthree"))); got != "data: one\ndata: two\ndata: three\n\n" {
+		t.Fatalf("non-JSON framing: %q", got)
+	}
+}
+
+// ---- logging of odd requests ----
+
+func waitLog(t *testing.T, h *harness, want ...string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		out := h.out.String()
+		missing := ""
+		for _, w := range want {
+			if !strings.Contains(out, w) {
+				missing = w
+				break
+			}
+		}
+		if missing == "" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("log missing %q:\n%s", missing, out)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func expectSilent(t *testing.T, ch <-chan string) {
+	t.Helper()
+	select {
+	case d, ok := <-ch:
+		if ok {
+			t.Fatalf("unexpected message: %s", d)
+		}
+		t.Fatal("stream closed unexpectedly")
+	case <-time.After(150 * time.Millisecond):
+	}
+}
+
+func (h *harness) do(method string, headers map[string]string) *http.Response {
+	h.t.Helper()
+	req, _ := http.NewRequest(method, h.url, nil)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := h.client.Do(req)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp
+}
+
+func TestEmptyBatchIsLoggedAndAccepted(t *testing.T) {
+	h := newHarness(t)
+	conn := h.initialize()
+	if r := h.postJSON(map[string]string{headerConnectionID: conn}, `[]`); r.StatusCode != http.StatusAccepted {
+		t.Fatalf("status = %d, want 202", r.StatusCode)
+	}
+	mustContain(t, h.out.String(), "spec: empty batch")
+}
+
+func TestUnsupportedMethodIs405AndLogged(t *testing.T) {
+	h := newHarness(t)
+	if r := h.do(http.MethodPut, nil); r.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("status = %d, want 405", r.StatusCode)
+	}
+	mustContain(t, h.out.String(), "unsupported method PUT")
+}
+
+func TestGetWithoutConnectionIDIs400AndLogged(t *testing.T) {
+	h := newHarness(t)
+	if r := h.do(http.MethodGet, map[string]string{"Accept": "text/event-stream"}); r.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", r.StatusCode)
+	}
+	mustContain(t, h.out.String(), "missing Acp-Connection-Id; cannot route a stream")
+}
+
+func TestRequestWithoutConnectionIDGetsNoReply(t *testing.T) {
+	h := newHarness(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	other := h.openStream(ctx, h.initialize(), "")
+	h.postJSON(nil, `{"jsonrpc":"2.0","id":1,"method":"session/new","params":{}}`)
+	expectSilent(t, other)
+	mustContain(t, h.out.String(), "missing Acp-Connection-Id")
+}
+
+func TestKeepalivePingArrivesOnIdleStream(t *testing.T) {
+	old := keepaliveInterval
+	keepaliveInterval = 20 * time.Millisecond
+	t.Cleanup(func() { keepaliveInterval = old })
+	h := newHarness(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, h.url, nil)
+	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set(headerConnectionID, h.initialize())
+	resp, err := h.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	found := make(chan bool, 1)
+	go func() {
+		sc := bufio.NewScanner(resp.Body)
+		for sc.Scan() {
+			if sc.Text() == ": ping" {
+				found <- true
+				return
+			}
+		}
+		found <- false
+	}()
+	select {
+	case ok := <-found:
+		if !ok {
+			t.Fatal("stream ended without a ping")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no : ping comment on an idle stream")
+	}
+}
+
+// ---- replies ----
+
+func (h *harness) newSession(conn string, cs <-chan string, cwd string) string {
+	h.t.Helper()
+	h.postJSON(map[string]string{headerConnectionID: conn}, `{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"`+cwd+`","mcpServers":[]}}`)
+	return next(h.t, cs)["result"].(map[string]any)["sessionId"].(string)
+}
+
+func TestSessionResumeRepliesEmptyResultOnConnectionStream(t *testing.T) {
+	h := newHarness(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	conn := h.initialize()
+	cs := h.openStream(ctx, conn, "")
+	sess := h.newSession(conn, cs, "/r")
+	h.postJSON(map[string]string{headerConnectionID: conn}, `{"jsonrpc":"2.0","id":7,"method":"session/resume","params":{"sessionId":"`+sess+`","cwd":"/r"}}`)
+	m := next(t, cs)
+	if m["id"] != float64(7) || len(m["result"].(map[string]any)) != 0 {
+		t.Fatalf("resume reply = %v", m)
+	}
+}
+
+func TestSessionListFiltersByCwd(t *testing.T) {
+	h := newHarness(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	conn := h.initialize()
+	cs := h.openStream(ctx, conn, "")
+	a := h.newSession(conn, cs, "/a")
+	h.newSession(conn, cs, "/b")
+	h.postJSON(map[string]string{headerConnectionID: conn}, `{"jsonrpc":"2.0","id":2,"method":"session/list","params":{"cwd":"/a"}}`)
+	list := next(t, cs)["result"].(map[string]any)["sessions"].([]any)
+	if len(list) != 1 || list[0].(map[string]any)["sessionId"] != a {
+		t.Fatalf("list = %v, want only %s", list, a)
+	}
+}
+
+func TestPromptReplyIsOnSessionStreamNotConnectionStream(t *testing.T) {
+	h := newHarness(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	conn := h.initialize()
+	cs := h.openStream(ctx, conn, "")
+	sess := h.newSession(conn, cs, "/r")
+	ss := h.openStream(ctx, conn, sess)
+	h.postJSON(map[string]string{headerConnectionID: conn, headerSessionID: sess}, `{"jsonrpc":"2.0","id":5,"method":"session/prompt","params":{"sessionId":"`+sess+`","prompt":[]}}`)
+	m := next(t, ss)
+	if m["id"] != float64(5) || m["result"].(map[string]any)["stopReason"] != "end_turn" {
+		t.Fatalf("prompt reply = %v", m)
+	}
+	expectSilent(t, cs)
+}
+
+// ---- consistency warnings ----
+
+func TestSessionIDMismatchWarning(t *testing.T) {
+	h := newHarness(t)
+	conn := h.initialize()
+	h.postJSON(map[string]string{headerConnectionID: conn, headerSessionID: "s1"}, agentChunk("s2", "x"))
+	mustContain(t, h.out.String(), `Acp-Session-Id header "s1" disagrees with params.sessionId "s2"`)
+}
+
+func TestNoMismatchWarningForChildOfHeaderSession(t *testing.T) {
+	h := newHarness(t)
+	conn := h.initialize()
+	hdr := map[string]string{headerConnectionID: conn, headerSessionID: "p1"}
+	h.postJSON(hdr, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"p1","update":{"sessionUpdate":"subagent_spawned","subagentSessionId":"k1","name":"K","task":"t"}}}`)
+	h.postJSON(hdr, agentChunk("k1", "from child"))
+	mustContain(t, h.out.String(), "from child")
+	mustNotContain(t, h.out.String(), "disagrees")
+}
+
+func TestQueueFullDropIsWarned(t *testing.T) {
+	old := streamBuffer
+	streamBuffer = 2
+	t.Cleanup(func() { streamBuffer = old })
+	h := newHarness(t)
+	conn := h.initialize() // its connection stream is never opened
+	for i := 0; i < 3; i++ {
+		h.postJSON(map[string]string{headerConnectionID: conn}, `{"jsonrpc":"2.0","id":1,"method":"session/new","params":{}}`)
+	}
+	mustContain(t, h.out.String(), "dropped outbound message", "buffer full")
+}
+
+func TestDebugMessagesBadSeqIs404(t *testing.T) {
+	h := newHarness(t)
+	for _, path := range []string{"/debug/messages/abc", "/debug/messages/9999"} {
+		rec := httptest.NewRecorder()
+		h.srv.DebugHandler().ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("%s: status %d, want 404", path, rec.Code)
+		}
+	}
+}
+
+func TestCloseLogsSummariesForLiveSessions(t *testing.T) {
+	h := newHarness(t)
+	conn := h.initialize()
+	h.postJSON(map[string]string{headerConnectionID: conn, headerSessionID: "s1"}, agentChunk("s1", "hi"))
+	h.srv.Close()
+	mustContain(t, h.out.String(), "■ session s1 still", "at shutdown")
+}
+
+// ---- stream endings ----
+
+func TestStreamEndReasonsAreLogged(t *testing.T) {
+	h := newHarness(t)
+	ctx, cancel := context.WithCancel(context.Background())
+
+	conn := h.initialize()
+	first := h.openStream(ctx, conn, "")
+	h.openStream(ctx, conn, "")
+	expectClosed(t, first)
+	waitLog(t, h, "replaced an existing reader", "connection stream ended: replaced by a newer reader")
+
+	cancel()
+	waitLog(t, h, "connection stream ended: client went away")
+
+	conn2 := h.initialize()
+	st := h.openStream(context.Background(), conn2, "")
+	h.do(http.MethodDelete, map[string]string{headerConnectionID: conn2})
+	expectClosed(t, st)
+	waitLog(t, h, "connection stream ended: connection closed")
+}
+
+// failWriter is a ResponseWriter whose body writes always fail, like a
+// client that vanished without the request context noticing yet.
+type failWriter struct{ hdr http.Header }
+
+func (f *failWriter) Header() http.Header       { return f.hdr }
+func (f *failWriter) WriteHeader(int)           {}
+func (f *failWriter) Flush()                    {}
+func (f *failWriter) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
+
+func TestWriteFailureOnConnectionStreamReportsDisconnect(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		prep func(s *Server, c *connection)
+	}{
+		{"data write", func(s *Server, c *connection) { s.reg.push(c, connectionStream, []byte(`{}`)) }},
+		{"ping write", func(*Server, *connection) {
+			old := keepaliveInterval
+			keepaliveInterval = time.Millisecond
+			t.Cleanup(func() { keepaliveInterval = old })
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := &syncBuffer{}
+			s := New(Options{Out: out})
+			s.grace = 20 * time.Millisecond
+			c, _ := s.reg.get("c1")
+			s.trk.created("s1", "/r", call{Conn: "c1"})
+			tc.prep(s, c)
+			req := httptest.NewRequest(http.MethodGet, "/acp", nil)
+			req.Header.Set(headerConnectionID, "c1")
+			s.handleGet(&failWriter{hdr: http.Header{}}, req)
+			deadline := time.Now().Add(2 * time.Second)
+			for !strings.Contains(out.String(), "without DELETE") {
+				if time.Now().After(deadline) {
+					t.Fatalf("no disconnect report:\n%s", out.String())
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			mustContain(t, out.String(), "write failed")
+		})
+	}
+}
+
+func agentChunk(sess, text string) string {
+	return `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + sess + `","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"` + text + `"}}}}`
 }
