@@ -664,8 +664,17 @@ body.logtab #logview { display: flex; }
       var se = e.agent.session || {};
       var bits = [];
       if (ai.name) bits.push('agent ' + ai.name + (ai.version ? ' ' + ai.version : ''));
-      if (se.modes && se.modes.currentModeId) bits.push('mode ' + se.modes.currentModeId);
-      if (se.models && se.models.currentModelId) bits.push('model ' + se.models.currentModelId);
+      // Session settings: config options when the agent has them (mode,
+      // model, effort, fast), else the older modes/models fields.
+      var set = {};
+      if (Array.isArray(se.configOptions)) {
+        se.configOptions.forEach(function (o) {
+          if (o && o.id && o.currentValue != null) set[o.id] = String(o.currentValue);
+        });
+      }
+      if (set.mode == null && se.modes && se.modes.currentModeId) set.mode = se.modes.currentModeId;
+      if (set.model == null && se.models && se.models.currentModelId) set.model = se.models.currentModelId;
+      ['mode', 'model', 'effort', 'fast'].forEach(function (k) { if (set[k] != null) bits.push(k + ' ' + set[k]); });
       if (!sid || sid === selected) { st.agent = bits.join(' · '); renderFoot(); }
     }
     if (e.permission) {
