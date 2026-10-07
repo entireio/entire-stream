@@ -3,6 +3,7 @@ package acpchat
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -39,6 +40,40 @@ func waitQueued(t *testing.T, c *Chat, n int) {
 		}
 		time.Sleep(time.Millisecond)
 	}
+}
+
+// Many prompts queued during a long turn don't hold up the answer to a
+// permission question offered meanwhile.
+func TestQueuedPromptsDoNotStallPermissionAnswers(t *testing.T) {
+	_, ts := newDebug(t)
+	hold := make(chan struct{})
+	a := &fakeAgent{permission: true, hold: hold}
+	a.t = t
+	out := &safeBuf{}
+	inR, inW := io.Pipe()
+	defer inW.Close()
+	chat := New(Options{In: inR, Out: out, Handle: "peyton", Ask: true, Server: ts.URL + "/acp"})
+	conn := startAgent(t, a, chat)
+	ctx, cancel := context.WithTimeout(context.Background(), waitLimit)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- chat.Run(ctx, conn) }()
+	waitCh(t, out.waitFor("type a prompt"))
+	alice := joinAs(t, ctx, ts, "alice", "s1")
+
+	io.WriteString(inW, "one\n")
+	waitCh(t, out.waitFor("⚙ Read file completed"))
+	n := cap(chat.remote) + 4
+	for i := 0; i < n; i++ {
+		alice.post("s1", fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"session/prompt","params":{"sessionId":"s1","prompt":[{"type":"text","text":"queued %d"}]}}`, 100+i, i))
+	}
+	waitQueued(t, chat, cap(chat.remote))
+	close(hold)
+	ids := alice.offers(1)
+	alice.post("s1", fmt.Sprintf(`{"jsonrpc":"2.0","id":%q,"result":{"outcome":{"outcome":"selected","optionId":"allow"}}}`, ids["Run A"]))
+	waitCh(t, out.waitFor("answered by @alice"))
+	cancel()
+	<-done
 }
 
 // A prompt relayed for one session is not run on another one the chat

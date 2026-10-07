@@ -346,6 +346,9 @@ func (m *mirror) listen(sessionID string, out chan<- remotePrompt) {
 		opened <- nil
 		defer setOpen(false)
 		defer resp.Body.Close()
+		// Relayed prompts wait in an unbounded queue, so a full out (a
+		// long turn) never holds up the answers read below.
+		queue := forwardPrompts(ctx, out)
 		sc := bufio.NewScanner(resp.Body)
 		sc.Buffer(nil, 16<<20)
 		for sc.Scan() {
@@ -372,11 +375,7 @@ func (m *mirror) listen(sessionID string, out chan<- remotePrompt) {
 			if msg.Method != "session/prompt" {
 				continue
 			}
-			select {
-			case out <- remotePrompt{ID: msg.ID, Params: msg.Params, SessionID: sessionID}:
-			case <-ctx.Done():
-				return
-			}
+			queue(remotePrompt{ID: msg.ID, Params: msg.Params, SessionID: sessionID})
 		}
 	}()
 	select {
@@ -386,6 +385,48 @@ func (m *mirror) listen(sessionID string, out chan<- remotePrompt) {
 		}
 	case <-time.After(5 * time.Second):
 		m.warn("[mirror] session stream did not open within 5s (prompts from other participants may not reach this chat)")
+	}
+}
+
+// forwardPrompts starts a goroutine that hands prompts to out in the order
+// they were queued, until ctx ends, and returns the function that queues
+// one without blocking.
+func forwardPrompts(ctx context.Context, out chan<- remotePrompt) func(remotePrompt) {
+	var (
+		mu    sync.Mutex
+		queue []remotePrompt
+		wake  = make(chan struct{}, 1)
+	)
+	go func() {
+		for {
+			mu.Lock()
+			if len(queue) == 0 {
+				mu.Unlock()
+				select {
+				case <-wake:
+					continue
+				case <-ctx.Done():
+					return
+				}
+			}
+			rp := queue[0]
+			queue = queue[1:]
+			mu.Unlock()
+			select {
+			case out <- rp:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return func(rp remotePrompt) {
+		mu.Lock()
+		queue = append(queue, rp)
+		mu.Unlock()
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
 	}
 }
 
