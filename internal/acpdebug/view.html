@@ -794,11 +794,18 @@ body.logtab #logview { display: flex; }
         withScroll(function () { paintTool(t); });
         break;
       }
+      case 'plan_update': // v2; its entries may sit on the update or under plan
       case 'plan': {
+        var entries = Array.isArray(u.entries) ? u.entries : u.plan && Array.isArray(u.plan.entries) ? u.plan.entries : null;
+        if (!entries) {
+          if (kind !== 'plan') { addLine('dim', String(kind), tagFor(sid)); break; }
+          entries = [];
+        }
         var pl = el('div', 'plan');
-        (u.entries || []).forEach(function (e) {
+        entries.forEach(function (e) {
+          if (!e || typeof e !== 'object') return;
           var mark = e.status === 'completed' ? '☑ ' : e.status === 'in_progress' ? '▶ ' : '☐ ';
-          pl.appendChild(el('div', '', mark + (e.content || '')));
+          pl.appendChild(el('div', '', mark + textOf(e.content)));
         });
         var ptag = tagFor(sid);
         if (ptag) pl.insertBefore(el('div', 'tag', ptag), pl.firstChild);
