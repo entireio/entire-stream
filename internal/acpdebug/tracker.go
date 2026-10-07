@@ -32,15 +32,26 @@ const (
 // failure.
 var failedStopReasons = map[string]bool{"refusal": true, "max_tokens": true, "max_turn_requests": true, "error": true}
 
-// historyLimit caps stored session/update messages per session (for
-// session/load replay) so a long-running --debug server stays bounded.
-const historyLimit = 10_000
+// History caps per session (for session/load replay): at most historyLimit
+// messages and historyBytesLimit bytes, so a --debug server stays bounded.
+// They are variables only so tests can lower them.
+//
+// Everything else grows for the life of the process by design (this is a
+// debug tool): the sessions, order and deleted maps and each session's
+// Callers map are never pruned.
+var (
+	historyLimit      = 10_000
+	historyBytesLimit = 64 << 20
+)
 
 type toolCall struct {
 	Name   string `json:"name,omitempty"`
 	Title  string `json:"title,omitempty"`
-	Status string `json:"status"`
-	turn   int
+	Status string `json:"status"` // last ACP status, never rewritten
+	// Abandoned is set when the turn or session ended while the call was
+	// still pending/in_progress.
+	Abandoned bool `json:"abandoned,omitempty"`
+	turn      int  // turn the call belongs to; calls made between turns belong to the next one
 }
 
 type turn struct {
@@ -85,7 +96,9 @@ type session struct {
 	MaxMessage int                  `json:"maxMessageBytes"`
 	Forwarded  int                  `json:"forwarded"`
 
-	history [][]byte
+	history      [][]byte
+	historyBytes int
+	histWarned   bool
 	// expiredWarned records identity keys already warned about for an
 	// expired credential, so the warning fires once per session and identity.
 	expiredWarned map[string]bool
@@ -107,6 +120,9 @@ type tracker struct {
 	sessions map[string]*session
 	order    []string
 	deleted  map[string]bool // connection IDs that sent DELETE
+	// pending holds events raised where no events can be returned
+	// (promptUpdates); the next observeForward/turnEnded call emits them.
+	pending events
 }
 
 func newTracker(now func() time.Time) *tracker {
@@ -147,11 +163,17 @@ func (t *tracker) label(id string) string {
 }
 
 func (t *tracker) labelLocked(id string) string {
+	return t.labelSeenLocked(id, map[string]bool{})
+}
+
+// labelSeenLocked guards against parent cycles with a visited set.
+func (t *tracker) labelSeenLocked(id string, seen map[string]bool) string {
 	s, ok := t.sessions[id]
-	if !ok || s.Parent == "" {
+	if !ok || s.Parent == "" || seen[id] {
 		return id
 	}
-	l := t.labelLocked(s.Parent) + " › " + id
+	seen[id] = true
+	l := t.labelSeenLocked(s.Parent, seen) + " › " + id
 	if s.Name != "" {
 		l += fmt.Sprintf(" %q", s.Name)
 	}
@@ -224,6 +246,27 @@ func (t *tracker) observe(c call, m message, raw []byte, sessID string) events {
 	return ev
 }
 
+func (t *tracker) drainPendingLocked() events {
+	ev := t.pending
+	t.pending = nil
+	return ev
+}
+
+// recordHistoryLocked stores raw for session/load replay unless a history
+// limit would be exceeded; the first refusal is warned about once.
+func (t *tracker) recordHistoryLocked(s *session, raw []byte, ev *events) {
+	if len(s.history) < historyLimit && s.historyBytes+len(raw) <= historyBytesLimit {
+		s.history = append(s.history, raw)
+		s.historyBytes += len(raw)
+		return
+	}
+	if !s.histWarned {
+		s.histWarned = true
+		s.Warnings++
+		ev.add(markWarn, "history for %s truncated for replay (limit reached)", s.ID)
+	}
+}
+
 // observeForward updates state for one inbound JSON-RPC message (raw is its
 // exact bytes) and returns the lifecycle events it caused, plus the viewer
 // streams a session/update must be forwarded to. sessID is the session the
@@ -233,7 +276,7 @@ func (t *tracker) observe(c call, m message, raw []byte, sessID string) events {
 func (t *tracker) observeForward(c call, m message, raw []byte, sessID string) (events, []target) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	var ev events
+	ev := t.drainPendingLocked()
 
 	// Responses POSTed back by the client side (e.g. an agent-side client
 	// answering session/prompt, or a permission reply).
@@ -344,9 +387,7 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 	if len(raw) > s.MaxMessage {
 		s.MaxMessage = len(raw)
 	}
-	if len(s.history) < historyLimit {
-		s.history = append(s.history, append([]byte(nil), raw...))
-	}
+	t.recordHistoryLocked(s, append([]byte(nil), raw...), ev)
 	s.Updates[u.Kind]++
 	for _, ns := range metaNamespaces(u.Meta) {
 		s.Meta[ns]++
@@ -366,7 +407,12 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 			t.turnStartedLocked(s, "agent output without a prompt", ev)
 		}
 	case "tool_call":
-		tc := &toolCall{Name: u.toolName(), Title: u.Title, Status: firstNonEmpty(u.Status, "pending"), turn: len(s.Turns)}
+		if u.ToolCallID == "" {
+			s.Warnings++
+			ev.add(markWarn, "tool call without toolCallId")
+			break
+		}
+		tc := &toolCall{Name: u.toolName(), Title: u.Title, Status: firstNonEmpty(u.Status, "pending"), turn: toolTurn(s)}
 		s.Tools[u.ToolCallID] = tc
 		if tc.Name != "" {
 			s.ToolNames[tc.Name]++
@@ -377,11 +423,16 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 		}
 		t.toolStatusLocked(s, u.ToolCallID, tc, ev)
 	case "tool_call_update":
+		if u.ToolCallID == "" {
+			s.Warnings++
+			ev.add(markWarn, "tool call without toolCallId")
+			break
+		}
 		tc, known := s.Tools[u.ToolCallID]
 		if !known {
 			s.Warnings++
 			ev.add(markWarn, "tool_call_update for unannounced tool call %s", u.ToolCallID)
-			tc = &toolCall{Name: u.toolName(), Status: "pending", turn: len(s.Turns)}
+			tc = &toolCall{Name: u.toolName(), Status: "pending", turn: toolTurn(s)}
 			s.Tools[u.ToolCallID] = tc
 		}
 		if u.Status != "" {
@@ -414,7 +465,10 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 			break
 		}
 		name := firstNonEmpty(u.Name, u.Title)
-		ch := t.childLocked(s, childID, c)
+		ch := t.childLocked(s, childID, c, ev)
+		if ch == nil {
+			break
+		}
 		if ch.Name == "" && name != "" {
 			ch.Name = name
 			t.sessions[childID].Name = name
@@ -426,7 +480,10 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 			ev.add(markWarn, "subagent_state_update without subagentSessionId")
 			break
 		}
-		ch := t.childLocked(s, u.SubagentSessionID, c)
+		ch := t.childLocked(s, u.SubagentSessionID, c, ev)
+		if ch == nil {
+			break
+		}
 		ch.State = u.State
 		if u.State == "failed" || u.State == "disconnected" {
 			s.Failures++
@@ -466,12 +523,38 @@ func writerLocked(s *session, c call) {
 	}
 }
 
-// childLocked returns the subagent entry, registering the child session.
-func (t *tracker) childLocked(parent *session, childID string, c call) *child {
+// toolTurn is the turn a tool call made now belongs to: the open turn, or
+// the next one when none is open (so calls made before any turn are swept at
+// the first turn end).
+func toolTurn(s *session) int {
+	if s.turnOpen() {
+		return len(s.Turns)
+	}
+	return len(s.Turns) + 1
+}
+
+// childLocked returns the subagent entry, registering the child session. It
+// returns nil (after a counted warning) when linking would make the child its
+// own parent or ancestor, which would create a parent cycle.
+func (t *tracker) childLocked(parent *session, childID string, c call, ev *events) *child {
 	for _, ch := range parent.Subagents {
 		if ch.SessionID == childID {
 			return ch
 		}
+	}
+	seen := map[string]bool{}
+	for id := parent.ID; id != "" && !seen[id]; {
+		if id == childID {
+			parent.Warnings++
+			ev.add(markWarn, "subagent cycle: %s is %s or its ancestor; ignored", childID, parent.ID)
+			return nil
+		}
+		seen[id] = true
+		p, ok := t.sessions[id]
+		if !ok {
+			break
+		}
+		id = p.Parent
 	}
 	ch := &child{SessionID: childID}
 	parent.Subagents = append(parent.Subagents, ch)
@@ -504,14 +587,20 @@ func (t *tracker) turnStartedLocked(s *session, why string, ev *events) {
 func (t *tracker) turnEnded(sessID, stopReason string, c call) events {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	var ev events
+	ev := t.drainPendingLocked()
+	if sessID == "" {
+		return ev
+	}
 	t.turnEndedLocked(t.lookup(sessID, c, "turn end", &ev), stopReason, &ev)
 	return ev
 }
 
 func (t *tracker) turnEndedLocked(s *session, stopReason string, ev *events) {
 	if !s.turnOpen() {
-		s.Turns = append(s.Turns, turn{StartedAt: t.now()})
+		if len(s.Turns) > 0 {
+			return // duplicate end signal for a turn that already ended
+		}
+		s.Turns = append(s.Turns, turn{StartedAt: t.now()}) // end without a start
 	}
 	s.Turns[len(s.Turns)-1].StopReason = stopReason
 	n := len(s.Turns)
@@ -527,13 +616,17 @@ func (t *tracker) turnEndedLocked(s *session, stopReason string, ev *events) {
 }
 
 // unfinishedToolsLocked warns about tool calls still pending/in progress.
-// turn 0 means all turns.
+// A turn end sweeps only that turn's calls; turnN 0 (session end) sweeps all.
+// Abandoned calls are marked and never warned about again.
 func (t *tracker) unfinishedToolsLocked(s *session, when string, turnN int, ev *events) {
 	var open []string
 	for id, tc := range s.Tools {
-		if (turnN == 0 || tc.turn <= turnN) && (tc.Status == "pending" || tc.Status == "in_progress") {
+		if tc.Abandoned || (turnN != 0 && tc.turn != turnN) {
+			continue
+		}
+		if tc.Status == "pending" || tc.Status == "in_progress" {
 			open = append(open, fmt.Sprintf("%s(%s)", id, tc.Status))
-			tc.Status += "→abandoned"
+			tc.Abandoned = true
 		}
 	}
 	if len(open) > 0 {
@@ -608,7 +701,9 @@ func (t *tracker) isChildOf(child, parent string) bool {
 func (t *tracker) targetsLocked(sessID, sender string) []target {
 	var out []target
 	seen := map[string]bool{sender: true}
-	for id := sessID; id != ""; {
+	visited := map[string]bool{} // a parent cycle must never loop
+	for id := sessID; id != "" && !visited[id]; {
+		visited[id] = true
 		s, ok := t.sessions[id]
 		if !ok {
 			break
@@ -641,6 +736,9 @@ func (t *tracker) promptUpdates(sessID string, c call, params json.RawMessage) (
 	if json.Unmarshal(params, &p) != nil || len(p.Prompt) == 0 {
 		return nil, nil
 	}
+	if sessID == "" {
+		return nil, nil
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	s, ok := t.sessions[sessID]
@@ -654,9 +752,7 @@ func (t *tracker) promptUpdates(sessID string, c call, params json.RawMessage) (
 			"update":    map[string]any{"sessionUpdate": "user_message_chunk", "content": block},
 		}})
 		raws = append(raws, raw)
-		if len(s.history) < historyLimit {
-			s.history = append(s.history, raw)
-		}
+		t.recordHistoryLocked(s, raw, &t.pending)
 	}
 	fwd := t.targetsLocked(sessID, c.Conn)
 	s.Forwarded += len(fwd) * len(raws)
@@ -755,7 +851,7 @@ func (t *tracker) summaryLocked(s *session) events {
 	}
 	line("turns: %d %s", len(s.Turns), bracket(strings.Join(reasons, ", ")))
 	line("updates: %s", countList(s.Updates))
-	var done, failed, unfinished int
+	var done, failed, unfinished, abandoned int
 	for _, tc := range s.Tools {
 		switch {
 		case tc.Status == "completed":
@@ -764,9 +860,16 @@ func (t *tracker) summaryLocked(s *session) events {
 			failed++
 		default:
 			unfinished++
+			if tc.Abandoned {
+				abandoned++
+			}
 		}
 	}
-	line("tool calls: %d (completed %d, failed %d, unfinished %d)  tools: %s", len(s.Tools), done, failed, unfinished, countList(s.ToolNames))
+	abandonedNote := ""
+	if abandoned > 0 {
+		abandonedNote = fmt.Sprintf(", abandoned %d", abandoned)
+	}
+	line("tool calls: %d (completed %d, failed %d, unfinished %d%s)  tools: %s", len(s.Tools), done, failed, unfinished, abandonedNote, countList(s.ToolNames))
 	if len(s.Skills) > 0 {
 		line("skills: %s", countList(s.Skills))
 	}

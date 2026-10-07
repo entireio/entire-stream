@@ -650,3 +650,209 @@ func TestCloseSummaryCoverage(t *testing.T) {
 		"tool calls: 3 (completed 2, failed 1, unfinished 0)",
 		"viewers: @aaron, @bob")
 }
+
+// within fails the test instead of hanging when f does not return promptly.
+func within(t *testing.T, f func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() { defer close(done); f() }()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out: parent cycle hang")
+	}
+}
+
+func TestSelfParentSubagentIsRejected(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: alice}
+	within(t, func() {
+		got := feed(tr, c, "A", `{"sessionUpdate":"subagent_spawned","subagentSessionId":"A","name":"me"}`)
+		mustContain(t, got, "⚠ subagent cycle: A is A or its ancestor; ignored")
+		if s := snapOf(tr, "A"); s.Parent != "" || s.Warnings != 1 || len(s.Subagents) != 0 {
+			t.Fatalf("parent=%q warnings=%d subs=%d", s.Parent, s.Warnings, len(s.Subagents))
+		}
+		feed(tr, c, "A", textChunk)
+		_ = tr.label("A")
+	})
+}
+
+func TestMutualParentSubagentIsRejected(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: alice}
+	within(t, func() {
+		feed(tr, c, "A", `{"sessionUpdate":"subagent_spawned","subagentSessionId":"B","name":"b"}`)
+		got := feed(tr, c, "B", `{"sessionUpdate":"subagent_spawned","subagentSessionId":"A","name":"a"}`)
+		mustContain(t, got, "⚠ subagent cycle: A is B or its ancestor; ignored")
+		if a := snapOf(tr, "A"); a.Parent != "" {
+			t.Fatalf("A parent = %q", a.Parent)
+		}
+		if b := snapOf(tr, "B"); b.Parent != "A" || b.Warnings != 1 {
+			t.Fatalf("B parent=%q warnings=%d", b.Parent, b.Warnings)
+		}
+		// Grandchild cycle too: C under B, then A under C.
+		feed(tr, c, "B", `{"sessionUpdate":"subagent_spawned","subagentSessionId":"C"}`)
+		mustContain(t, feed(tr, c, "C", `{"sessionUpdate":"subagent_state_update","subagentSessionId":"A","state":"completed"}`), "subagent cycle")
+		feed(tr, c, "A", textChunk)
+		feed(tr, c, "B", textChunk)
+		if l := tr.label("C"); l != `A › B "b" › C` {
+			t.Fatalf("label = %q", l)
+		}
+	})
+}
+
+func TestTargetsAndLabelSurviveForcedCycle(t *testing.T) {
+	tr := newTestTracker()
+	tr.created("A", "", call{Conn: "c1", Who: alice})
+	tr.created("B", "", call{Conn: "c2", Who: alice})
+	tr.sessions["A"].Parent = "B"
+	tr.sessions["B"].Parent = "A"
+	within(t, func() {
+		tr.mu.Lock()
+		defer tr.mu.Unlock()
+		if got := tr.targetsLocked("A", "x"); len(got) != 0 && len(got) != 2 {
+			t.Fatalf("targets = %v", got)
+		}
+		_ = tr.labelLocked("A")
+	})
+}
+
+func TestDuplicateTurnEndDoesNotCreatePhantomTurn(t *testing.T) {
+	c := call{Conn: "c1", Who: alice}
+	idle := `{"sessionUpdate":"state_update","state":"idle","stopReason":"max_tokens"}`
+	resp := func(tr *tracker) string {
+		var m message
+		raw := []byte(`{"jsonrpc":"2.0","id":2,"result":{"stopReason":"max_tokens"}}`)
+		_ = json.Unmarshal(raw, &m)
+		return strings.Join(tr.observe(c, m, raw, "s1"), "\n")
+	}
+	for name, order := range map[string]func(tr *tracker) (string, string){
+		"idle then response": func(tr *tracker) (string, string) { return feed(tr, c, "s1", idle), resp(tr) },
+		"response then idle": func(tr *tracker) (string, string) { first := resp(tr); return first, feed(tr, c, "s1", idle) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			tr := newTestTracker()
+			feed(tr, c, "s1", `{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"x"}}`)
+			first, second := order(tr)
+			mustContain(t, first, "◆ turn 1 ended (max_tokens)")
+			mustNotContain(t, second, "◆", "✗", "turn 2")
+			if s := snapOf(tr, "s1"); len(s.Turns) != 1 || s.Failures != 1 || s.Turns[0].StopReason != "max_tokens" {
+				t.Fatalf("turns=%v failures=%d", s.Turns, s.Failures)
+			}
+		})
+	}
+	// An end with no turn at all still synthesizes one.
+	tr := newTestTracker()
+	mustContain(t, feed(tr, c, "s1", idle), "◆ turn 1 ended")
+}
+
+func TestHistoryCountLimitWarnsOnce(t *testing.T) {
+	old := historyLimit
+	historyLimit = 3
+	defer func() { historyLimit = old }()
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: alice}
+	var all []string
+	for i := 0; i < 6; i++ {
+		all = append(all, feed(tr, c, "s1", textChunk))
+	}
+	if n := strings.Count(strings.Join(all, "\n"), "⚠ history for s1 truncated for replay (limit reached)"); n != 1 {
+		t.Fatalf("warnings logged = %d", n)
+	}
+	if n := len(tr.history("s1")); n != 3 {
+		t.Fatalf("history = %d", n)
+	}
+	if w := snapOf(tr, "s1").Warnings; w != 1 {
+		t.Fatalf("warnings = %d", w)
+	}
+}
+
+func TestHistoryByteLimitWarnsOnce(t *testing.T) {
+	_, raw := upd("s1", textChunk)
+	old := historyBytesLimit
+	historyBytesLimit = len(raw)*2 + 1
+	defer func() { historyBytesLimit = old }()
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: alice}
+	var all []string
+	for i := 0; i < 5; i++ {
+		all = append(all, feed(tr, c, "s1", textChunk))
+	}
+	if n := strings.Count(strings.Join(all, "\n"), "truncated for replay"); n != 1 {
+		t.Fatalf("warnings logged = %d", n)
+	}
+	if n := len(tr.history("s1")); n != 2 {
+		t.Fatalf("history = %d", n)
+	}
+}
+
+func TestPromptHistoryLimitWarnsOnceOnNextEvent(t *testing.T) {
+	old := historyLimit
+	historyLimit = 1
+	defer func() { historyLimit = old }()
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: alice}
+	tr.created("s1", "", c)
+	raws, _ := tr.promptUpdates("s1", c, json.RawMessage(`{"prompt":[{"type":"text","text":"a"},{"type":"text","text":"b"},{"type":"text","text":"c"}]}`))
+	if len(raws) != 3 || len(tr.history("s1")) != 1 {
+		t.Fatalf("raws=%d history=%d", len(raws), len(tr.history("s1")))
+	}
+	got := feed(tr, c, "s1", textChunk) + feed(tr, c, "s1", textChunk)
+	if n := strings.Count(got, "truncated for replay"); n != 1 {
+		t.Fatalf("warnings logged = %d in %q", n, got)
+	}
+}
+
+func TestToolSweepIsPerTurnAndCoversPreTurnTools(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: alice}
+	idle := `{"sessionUpdate":"state_update","state":"idle","stopReason":"end_turn"}`
+	// Tool announced before any turn belongs to turn 1.
+	feed(tr, c, "s1", `{"sessionUpdate":"tool_call","toolCallId":"pre","title":"x","status":"pending"}`)
+	feed(tr, c, "s1", `{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"x"}}`)
+	feed(tr, c, "s1", `{"sessionUpdate":"tool_call","toolCallId":"t1","title":"x","status":"in_progress"}`)
+	mustContain(t, feed(tr, c, "s1", idle), "⚠ turn 1 ended with unfinished tool calls: pre(pending), t1(in_progress)")
+	feed(tr, c, "s1", `{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"again"}}`)
+	got := feed(tr, c, "s1", idle)
+	mustNotContain(t, got, "unfinished")
+	s := snapOf(tr, "s1")
+	if !s.Tools["t1"].Abandoned || s.Tools["t1"].Status != "in_progress" || s.Warnings != 1 {
+		t.Fatalf("t1=%+v warnings=%d", s.Tools["t1"], s.Warnings)
+	}
+	// A call made between turns is swept at the next turn's end.
+	feed(tr, c, "s1", `{"sessionUpdate":"tool_call","toolCallId":"late","title":"x","status":"pending"}`)
+	feed(tr, c, "s1", `{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"3"}}`)
+	mustContain(t, feed(tr, c, "s1", idle), "turn 3 ended with unfinished tool calls: late(pending)")
+}
+
+func TestAbandonedToolKeepsACPStatusAndIsSummarized(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: alice}
+	feed(tr, c, "s1", `{"sessionUpdate":"tool_call","toolCallId":"t1","status":"in_progress"}`)
+	got := closeSession(tr, c, "s1")
+	mustContain(t, got, "unfinished 1, abandoned 1")
+	b, _ := json.Marshal(snapOf(tr, "s1").Tools["t1"])
+	mustContain(t, string(b), `"status":"in_progress"`, `"abandoned":true`)
+	mustNotContain(t, string(b), "→")
+}
+
+func TestEmptyIDsAreIgnored(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: alice}
+	if ev := tr.turnEnded("", "end_turn", c); len(ev) != 0 {
+		t.Fatalf("events = %v", ev)
+	}
+	if raws, fwd := tr.promptUpdates("", c, json.RawMessage(`{"prompt":[{"type":"text","text":"a"}]}`)); raws != nil || fwd != nil {
+		t.Fatalf("prompt updates for empty session")
+	}
+	if len(tr.sessions) != 0 {
+		t.Fatalf("created sessions: %v", tr.order)
+	}
+	for _, kind := range []string{"tool_call", "tool_call_update"} {
+		got := feed(tr, c, "s1", fmt.Sprintf(`{"sessionUpdate":%q,"status":"pending"}`, kind))
+		mustContain(t, got, "⚠ tool call without toolCallId")
+	}
+	if s := snapOf(tr, "s1"); len(s.Tools) != 0 || s.Warnings != 2 {
+		t.Fatalf("tools=%v warnings=%d", s.Tools, s.Warnings)
+	}
+}
