@@ -1,6 +1,7 @@
 package acpdebug
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -45,7 +46,7 @@ type update struct {
 	ToolCallID        string            `json:"toolCallId"`
 	Name              string            `json:"name"`
 	Title             string            `json:"title"`
-	Kind2             string            `json:"kind"`
+	ToolKind          string            `json:"kind"`
 	Status            string            `json:"status"`
 	State             string            `json:"state"`
 	StopReason        string            `json:"stopReason"`
@@ -125,10 +126,10 @@ func summarize(m message) string {
 	switch {
 	case m.Method == "session/update":
 		return "session/update " + summarizeUpdate(m.Params)
-	case m.Method != "" && len(m.ID) > 0:
-		return fmt.Sprintf("request %s id=%s", m.Method, m.ID)
+	case m.isRequest():
+		return fmt.Sprintf("request %s id=%s", preview(m.Method), m.ID)
 	case m.Method != "":
-		return "notification " + m.Method
+		return "notification " + preview(m.Method)
 	case len(m.Error) > 0:
 		return fmt.Sprintf("error response id=%s: %s", m.ID, errorText(m.Error))
 	case len(m.Result) > 0:
@@ -190,6 +191,9 @@ func describeUpdate(u update) string {
 		if u.StopReason != "" {
 			return fmt.Sprintf("state_update: %s (%s)", u.State, u.StopReason)
 		}
+		if u.State == "" {
+			return "state_update"
+		}
 		return "state_update: " + u.State
 	case "available_commands_update":
 		names := make([]string, 0, len(u.AvailableCommands))
@@ -222,12 +226,12 @@ func describeUpdate(u update) string {
 	case "notice":
 		return fmt.Sprintf("notice [%s]: %s", firstNonEmpty(u.Severity, "info"), preview(firstNonEmpty(u.Title, u.Description)))
 	}
-	return u.Kind
+	return preview(u.Kind)
 }
 
 func describeToolCall(u update) string {
 	var b strings.Builder
-	b.WriteString(u.Kind + ": " + u.ToolCallID)
+	b.WriteString(u.Kind + ": " + preview(u.ToolCallID))
 	if n := u.toolName(); n != "" {
 		b.WriteString(" " + n)
 	}
@@ -240,8 +244,8 @@ func describeToolCall(u update) string {
 	if u.Title != "" {
 		fmt.Fprintf(&b, " %q", preview(u.Title))
 	}
-	if u.Kind2 != "" {
-		b.WriteString(" kind=" + u.Kind2)
+	if u.ToolKind != "" {
+		b.WriteString(" kind=" + u.ToolKind)
 	}
 	if u.Status != "" {
 		b.WriteString(" [" + u.Status + "]")
@@ -287,9 +291,9 @@ func describeToolContent(raw json.RawMessage) string {
 			if it.OldText != nil {
 				old = *it.OldText
 			}
-			parts = append(parts, fmt.Sprintf("diff %s -%d/+%d", it.Path, lineCount(old), lineCount(it.NewText)))
+			parts = append(parts, fmt.Sprintf("diff %s -%d/+%d", preview(it.Path), lineCount(old), lineCount(it.NewText)))
 		case "terminal":
-			parts = append(parts, "terminal "+it.TerminalID)
+			parts = append(parts, "terminal "+preview(it.TerminalID))
 		case "content":
 			parts = append(parts, describeContent(it.Content))
 		default:
@@ -299,8 +303,19 @@ func describeToolContent(raw json.RawMessage) string {
 	return "{" + strings.Join(parts, "; ") + "}"
 }
 
-// describeContent summarizes one ACP content block.
+// describeContent summarizes an ACP content block, or a JSON array of blocks.
 func describeContent(raw json.RawMessage) string {
+	if t := bytes.TrimSpace(raw); len(t) > 0 && t[0] == '[' {
+		var blocks []json.RawMessage
+		if json.Unmarshal(t, &blocks) != nil || len(blocks) == 0 {
+			return "(no content)"
+		}
+		parts := make([]string, 0, len(blocks))
+		for _, b := range blocks {
+			parts = append(parts, describeContent(b))
+		}
+		return strings.Join(parts, "; ")
+	}
 	var c struct {
 		Type     string `json:"type"`
 		Text     string `json:"text"`
