@@ -106,6 +106,7 @@ func run(argv []string, opts acpchat.Options) int {
 	close(sigs)
 
 	shutdownAgent(conn, cmd, killAgent)
+	acpclient.KillGroup(cmd) // children that outlived the agent itself
 
 	closeCtx, closeCancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer closeCancel()
