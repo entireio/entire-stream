@@ -23,7 +23,10 @@ every update is mirrored to the debug server (a stand-in for `entire stream`).
 Ctrl-C cancels the running turn; Ctrl-C twice within 2 s, or `/quit`, exits.
 
 Browser — open <http://127.0.0.1:8787/debug/view>: sessions on the left, the
-selected conversation on the right, updating live (read-only).
+selected conversation on the right, updating live (read-only). `acp-chat`
+marks each turn end with a `session_info_update` carrying
+`_meta.entire.turnEnd` (v1-compatible) so viewers can show "waiting for
+input".
 
 `acp-chat` options:
 

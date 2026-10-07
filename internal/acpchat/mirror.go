@@ -151,7 +151,8 @@ func (m *mirror) userMessage(sessionID, text string) {
 	}))
 }
 
-// turnEnd mirrors the end of a prompt turn as a JSON-RPC response.
+// turnEnd mirrors the end of a prompt turn as a JSON-RPC response followed by a
+// turn-end session_info_update.
 func (m *mirror) turnEnd(sessionID, stopReason string) {
 	if m == nil {
 		return
@@ -161,6 +162,15 @@ func (m *mirror) turnEnd(sessionID, stopReason string) {
 	id := fmt.Sprintf("turn-%d", m.turn)
 	m.mu.Unlock()
 	m.post(sessionID, map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": stopReason}})
+	// Viewers don't see responses, so also announce the turn end as a v1
+	// session_info_update (unknown sessionUpdate kinds break v1 SDKs).
+	m.update(sessionID, mustJSON(map[string]any{
+		"sessionId": sessionID,
+		"update": map[string]any{
+			"sessionUpdate": "session_info_update",
+			"_meta":         map[string]any{"entire": map[string]any{"turnEnd": map[string]any{"stopReason": stopReason}}},
+		},
+	}))
 }
 
 // close ends the mirror connection; a no-op when it never started or failed.

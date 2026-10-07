@@ -256,8 +256,8 @@ details.think .body { white-space: pre-wrap; overflow-wrap: anywhere; padding: 2
     if (s && s.cwd) bits.push(s.cwd);
     headEl.appendChild(el('div', 'o', bits.join(' · ')));
   }
-  function turnEnd(text, dim) {
-    var d = el('div', 'turnend' + (dim ? ' dim' : ''), '◆ ' + text);
+  function turnEnd(text, dim, tag) {
+    var d = el('div', 'turnend' + (dim ? ' dim' : ''), '◆ ' + text + (tag ? ' · ' + tag : ''));
     push(d);
     st.lastMarker = true;
     st.lastItem = 'marker';
@@ -426,9 +426,18 @@ details.think .body { white-space: pre-wrap; overflow-wrap: anywhere; padding: 2
         st.usage.textContent = 'context ' + (u.used != null ? u.used : '?') + ' / ' + (u.size != null ? u.size : '?');
         break;
       case 'available_commands_update': break;
-      case 'session_info_update':
+      case 'session_info_update': {
+        var te = u._meta && u._meta.entire && u._meta.entire.turnEnd;
+        if (te) {
+          // Explicit turn end: close open blocks so the next prompt starts a new bubble.
+          st.bubble = null; st.bubbleKind = null; st.think = null;
+          if (!st.lastMarker && convo.firstChild) {
+            turnEnd('waiting for input' + (te.stopReason ? ' (' + String(te.stopReason) + ')' : ''), false, tagFor(sid));
+          }
+        }
         if (u.title && (!sid || sid === selected)) { st.title = u.title; renderHead(); }
         break;
+      }
       case 'state_update':
         if (u.state === 'idle') turnEnd('waiting for input' + (u.stopReason ? ' (' + u.stopReason + ')' : ''));
         else addLine('dim', 'state: ' + (u.state || '?'), tagFor(sid));

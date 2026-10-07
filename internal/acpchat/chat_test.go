@@ -725,3 +725,118 @@ func TestRealToolCallShapesRenderAndMirror(t *testing.T) {
 	}
 	_ = chat.Close(context.Background())
 }
+
+// replayKinds loads sid on a fresh debug connection and returns the replayed
+// session updates (kind, and turnEnd stopReason when present) in order.
+func replayKinds(t *testing.T, ts *httptest.Server, sid string) []string {
+	t.Helper()
+	post := func(connID, body string) *http.Response {
+		req, _ := http.NewRequest("POST", ts.URL+"/acp", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if connID != "" {
+			req.Header.Set("Acp-Connection-Id", connID)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	r := post("", `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1}}`)
+	connID := r.Header.Get("Acp-Connection-Id")
+	r.Body.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), waitLimit)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", ts.URL+"/acp", nil)
+	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Acp-Connection-Id", connID)
+	sse, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sse.Body.Close()
+	post(connID, fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"session/load","params":{"sessionId":%q,"cwd":"/","mcpServers":[]}}`, sid)).Body.Close()
+
+	var got []string
+	sc := bufio.NewScanner(sse.Body)
+	for sc.Scan() {
+		data, ok := strings.CutPrefix(sc.Text(), "data: ")
+		if !ok {
+			continue
+		}
+		var m struct {
+			ID     *int `json:"id"`
+			Params struct {
+				Update struct {
+					Kind string `json:"sessionUpdate"`
+					Meta struct {
+						Entire struct {
+							TurnEnd *struct {
+								StopReason string `json:"stopReason"`
+							} `json:"turnEnd"`
+						} `json:"entire"`
+					} `json:"_meta"`
+				} `json:"update"`
+			} `json:"params"`
+		}
+		if json.Unmarshal([]byte(data), &m) != nil {
+			continue
+		}
+		if m.ID != nil && *m.ID == 1 {
+			break
+		}
+		k := m.Params.Update.Kind
+		if te := m.Params.Update.Meta.Entire.TurnEnd; te != nil {
+			k += ":turnEnd=" + te.StopReason
+		}
+		if k != "" {
+			got = append(got, k)
+		}
+	}
+	return got
+}
+
+func TestTurnEndUpdateMirrored(t *testing.T) {
+	_, ts := newDebug(t)
+	if _, _, err := run(t, &fakeAgent{chunks: []string{"a", "b"}}, Options{In: strings.NewReader("go\n/quit\n"), Server: ts.URL + "/acp"}); err != nil {
+		t.Fatal(err)
+	}
+	ss := sessions(t, ts)
+	if len(ss) != 1 || len(ss[0].Turns) != 1 || ss[0].Turns[0].StopReason != "end_turn" {
+		t.Fatalf("sessions = %+v", ss)
+	}
+	got := replayKinds(t, ts, ss[0].SessionID)
+	n := len(got)
+	if n == 0 || got[n-1] != "session_info_update:turnEnd=end_turn" {
+		t.Fatalf("replay = %v, want trailing turnEnd=end_turn", got)
+	}
+	seenChunk := false
+	for _, k := range got[:n-1] {
+		if k == "agent_message_chunk" {
+			seenChunk = true
+		}
+	}
+	if !seenChunk {
+		t.Errorf("no agent chunk before turnEnd: %v", got)
+	}
+}
+
+func TestFailedPromptMirrorsErrorTurnEndUpdate(t *testing.T) {
+	_, ts := newDebug(t)
+	if _, _, err := run(t, &fakeAgent{promptErr: true}, Options{In: strings.NewReader("a\nb\n/quit\n"), Server: ts.URL + "/acp"}); err != nil {
+		t.Fatal(err)
+	}
+	ss := sessions(t, ts)
+	if len(ss) != 1 || len(ss[0].Turns) != 2 {
+		t.Fatalf("sessions = %+v", ss)
+	}
+	var ends int
+	for _, k := range replayKinds(t, ts, ss[0].SessionID) {
+		if k == "session_info_update:turnEnd=error" {
+			ends++
+		}
+	}
+	if ends != 2 {
+		t.Errorf("turnEnd=error updates = %d, want 2", ends)
+	}
+}
