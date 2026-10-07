@@ -543,8 +543,7 @@ func TestPermissionAsk(t *testing.T) {
 	} {
 		t.Run(tc.in, func(t *testing.T) {
 			a := &fakeAgent{permission: true}
-			_, _, err := run(t, a, Options{Ask: true, In: strings.NewReader("go\n" + tc.in + "\n/quit\n")})
-			if err != nil {
+			if _, err := askRun(t, a, Options{}, tc.in); err != nil {
 				t.Fatal(err)
 			}
 			if got := string(<-a.got); got != tc.want {
@@ -709,7 +708,7 @@ func TestConcurrentAskPermissionsAreSerialized(t *testing.T) {
 
 func TestAskInvalidAnswerKeepsWaiting(t *testing.T) {
 	a := &fakeAgent{permission: true}
-	_, out, err := run(t, a, Options{Ask: true, In: strings.NewReader("go\nmaybe\ny\n/quit\n")})
+	out, err := askRun(t, a, Options{}, "maybe", "y")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -723,7 +722,7 @@ func TestAskInvalidAnswerKeepsWaiting(t *testing.T) {
 
 func TestAskNoRejectOptionCancels(t *testing.T) {
 	a := &fakeAgent{permission: true, noReject: true}
-	if _, _, err := run(t, a, Options{Ask: true, In: strings.NewReader("go\nn\n/quit\n")}); err != nil {
+	if _, err := askRun(t, a, Options{}, "n"); err != nil {
 		t.Fatal(err)
 	}
 	if got := string(<-a.got); got != `{"outcome":{"outcome":"cancelled"}}` {
@@ -1024,13 +1023,21 @@ func TestPermissionMirrored(t *testing.T) {
 		ask                  bool
 	}{
 		{"auto", "", "allow", "auto", false},
-		{"ask-yes", "y\n", "allow", "user", true},
-		{"ask-no", "n\n", "rej", "user", true},
+		{"ask-yes", "y", "allow", "user", true},
+		{"ask-no", "n", "rej", "user", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, ts := newDebug(t)
 			a := &fakeAgent{permission: true}
-			if _, _, err := run(t, a, Options{Ask: tc.ask, In: strings.NewReader("go\n" + tc.in + "/quit\n"), Server: ts.URL + "/acp"}); err != nil {
+			o := Options{Server: ts.URL + "/acp"}
+			var err error
+			if tc.ask {
+				_, err = askRun(t, a, o, tc.in)
+			} else {
+				o.In = strings.NewReader("go\n/quit\n")
+				_, _, err = run(t, a, o)
+			}
+			if err != nil {
 				t.Fatal(err)
 			}
 			evs := entireEvents(t, ts, "s1", "permission")

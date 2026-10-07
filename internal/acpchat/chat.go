@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/entireio/entire-stream/internal/acpclient"
 )
@@ -36,10 +38,15 @@ type Chat struct {
 	opts   Options
 	r      *renderer
 	mirror *mirror           // nil when mirroring is disabled
-	lines  chan string       // the only consumer of In; closed at EOF
+	lines  chan inputLine    // lines of In, stamped as read; closed at EOF
 	remote chan remotePrompt // prompts other participants sent via the debug server
 
 	askMu sync.Mutex // one --ask permission prompt at a time
+
+	inSeq atomic.Uint64 // lines read from In so far
+	// staleGrace is how long after another participant answered a question
+	// a typed line is still taken as meant for that question, and ignored.
+	staleGrace time.Duration
 
 	mu        sync.Mutex
 	ctx       context.Context
@@ -54,7 +61,32 @@ type Chat struct {
 	config     []configOption    // the session's settings, as the agent last reported them
 	listed     map[string]string // session id -> cwd, from the last /sessions
 	replaying  bool              // a session/load is replaying history
+	pending    []inputLine       // lines typed ahead of a permission question, for Run
+	stale      staleWindow       // lines meant for a question someone else answered
 }
+
+// inputLine is a line of In with when it was read: seq counts lines (1 is
+// the first), at is the time.
+type inputLine struct {
+	text string
+	seq  uint64
+	at   time.Time
+}
+
+// staleWindow covers lines typed for a permission question another
+// participant answered first: read after the question was shown (seq >
+// after) and no later than until.
+type staleWindow struct {
+	after uint64
+	until time.Time
+}
+
+// inputBuffer bounds how many lines are read ahead of their consumer.
+// Lines are stamped when read, so reading ahead keeps the stamps accurate.
+const inputBuffer = 64
+
+// defaultStaleGrace is staleGrace's default.
+const defaultStaleGrace = time.Second
 
 // turnState is the cancellation state of one prompt turn.
 type turnState struct {
@@ -64,7 +96,8 @@ type turnState struct {
 
 // New returns a Chat and starts the single goroutine that reads o.In.
 func New(o Options) *Chat {
-	c := &Chat{opts: o, r: newRenderer(o.Out), lines: make(chan string), remote: make(chan remotePrompt, 16)}
+	c := &Chat{opts: o, r: newRenderer(o.Out), lines: make(chan inputLine, inputBuffer),
+		remote: make(chan remotePrompt, 16), staleGrace: defaultStaleGrace}
 	if o.Server != "" {
 		c.mirror = newMirror(o.Server, o.Handle, c.r.line)
 	}
@@ -81,12 +114,40 @@ func (c *Chat) readInput(in io.Reader) {
 	for {
 		s, err := br.ReadString('\n')
 		if s != "" || err == nil {
-			c.lines <- strings.TrimRight(s, "\r\n")
+			c.lines <- inputLine{text: strings.TrimRight(s, "\r\n"), seq: c.inSeq.Add(1), at: time.Now()}
 		}
 		if err != nil {
 			return
 		}
 	}
+}
+
+// popPending returns the oldest line typed ahead of a permission question.
+func (c *Chat) popPending() (inputLine, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.pending) == 0 {
+		return inputLine{}, false
+	}
+	l := c.pending[0]
+	c.pending = c.pending[1:]
+	return l, true
+}
+
+// dropStale reports whether l was meant for a permission question another
+// participant already answered; such a line is ignored, with a note.
+func (c *Chat) dropStale(l inputLine) bool {
+	c.mu.Lock()
+	w := c.stale
+	c.mu.Unlock()
+	if w.until.IsZero() || l.seq <= w.after || l.at.After(w.until) {
+		return false
+	}
+	if strings.TrimSpace(l.text) != "" {
+		c.r.breakPrompt()
+		c.r.line(fmt.Sprintf("  (ignored %q: already answered in the browser view)", l.text))
+	}
+	return true
 }
 
 // Run performs the mirror and agent handshakes, then reads prompts until
@@ -138,25 +199,9 @@ func (c *Chat) Run(ctx context.Context, conn *acpclient.Conn) error {
 	c.r.line("acp-chat: type a prompt, /help for commands, /quit to exit")
 
 	for {
-		c.r.prompt("you: ")
-		var line string
-		select {
-		case l, ok := <-c.lines:
-			c.r.inputDone()
-			if !ok {
-				c.r.line("")
-				return nil
-			}
-			line = l
-		case rp := <-c.remote:
-			if err := c.remoteTurn(ctx, conn, c.currentSession(), rp); err != nil {
-				return err
-			}
-			continue
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-conn.Done():
-			return c.agentGone(c.currentSession(), conn)
+		line, ok, err := c.nextLine(ctx, conn)
+		if err != nil || !ok {
+			return err
 		}
 		switch strings.TrimSpace(line) {
 		case "":
@@ -174,6 +219,40 @@ func (c *Chat) Run(ctx context.Context, conn *acpclient.Conn) error {
 		prompt := []any{map[string]any{"type": "text", "text": line}}
 		if err := c.turn(ctx, conn, sid, prompt, nil); err != nil {
 			return err
+		}
+	}
+}
+
+// nextLine returns the next line the user typed, running prompts other
+// participants send meanwhile. ok is false at the end of input. A line
+// typed while the agent worked, set aside by a permission question, comes
+// first.
+func (c *Chat) nextLine(ctx context.Context, conn *acpclient.Conn) (line string, ok bool, err error) {
+	for {
+		if l, ok := c.popPending(); ok {
+			c.r.line("you: " + l.text)
+			return l.text, true, nil
+		}
+		c.r.prompt("you: ")
+		select {
+		case l, ok := <-c.lines:
+			c.r.inputDone()
+			if !ok {
+				c.r.line("")
+				return "", false, nil
+			}
+			if c.dropStale(l) {
+				continue
+			}
+			return l.text, true, nil
+		case rp := <-c.remote:
+			if err := c.remoteTurn(ctx, conn, c.currentSession(), rp); err != nil {
+				return "", false, err
+			}
+		case <-ctx.Done():
+			return "", false, ctx.Err()
+		case <-conn.Done():
+			return "", false, c.agentGone(c.currentSession(), conn)
 		}
 	}
 }
@@ -532,6 +611,9 @@ func (c *Chat) permission(p permRequest, remote <-chan json.RawMessage) (result 
 	}
 	c.mu.Unlock()
 
+	// Lines read before the question is shown were not typed as its answer:
+	// they go back to Run as prompts.
+	shown := c.inSeq.Load()
 	c.r.line(fmt.Sprintf("  ? permission for %q", title))
 	for _, o := range p.Options {
 		c.r.line(fmt.Sprintf("    - %s (%s)", o.Name, o.Kind))
@@ -539,6 +621,7 @@ func (c *Chat) permission(p permRequest, remote <-chan json.RawMessage) (result 
 	if remote != nil {
 		c.r.line("    (or answer in the browser view)")
 	}
+	ask := true
 	for {
 		// A cancelled turn wins over any typed-ahead input.
 		select {
@@ -546,7 +629,10 @@ func (c *Chat) permission(p permRequest, remote <-chan json.RawMessage) (result 
 			return cancelledOutcome(), "cancel"
 		default:
 		}
-		c.r.prompt("  allow? [y/n]: ")
+		if ask {
+			c.r.prompt("  allow? [y/n]: ")
+		}
+		ask = true
 		select {
 		case <-cancelled:
 			c.r.line("")
@@ -557,6 +643,11 @@ func (c *Chat) permission(p permRequest, remote <-chan json.RawMessage) (result 
 			return cancelledOutcome(), "cancel"
 		case msg := <-remote:
 			if res, who, label, ok := remoteDecision(p, msg); ok {
+				// What the user types for this question from now on (until
+				// they could see it was answered) is ignored.
+				c.mu.Lock()
+				c.stale = staleWindow{after: shown, until: time.Now().Add(c.staleGrace)}
+				c.mu.Unlock()
 				c.r.breakPrompt()
 				c.r.line(fmt.Sprintf("  ✓ answered by %s: %s", who, label))
 				return res, who
@@ -564,10 +655,23 @@ func (c *Chat) permission(p permRequest, remote <-chan json.RawMessage) (result 
 			c.r.breakPrompt()
 			c.r.line("  ! unusable answer from the browser view; answer here")
 			remote = nil
-		case l, ok := <-c.lines:
+		case in, ok := <-c.lines:
 			if !ok {
 				return cancelledOutcome(), "cancel"
 			}
+			if c.dropStale(in) {
+				continue
+			}
+			if in.seq <= shown {
+				// Typed before the question appeared: a prompt for later.
+				c.mu.Lock()
+				c.pending = append(c.pending, in)
+				c.mu.Unlock()
+				ask = false
+				continue
+			}
+			c.r.inputDone()
+			l := in.text
 			switch strings.ToLower(strings.TrimSpace(l)) {
 			case "y", "yes":
 				o, ok := pick(p.Options, "allow_once", "allow_always")
