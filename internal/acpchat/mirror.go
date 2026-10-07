@@ -3,6 +3,7 @@
 package acpchat
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
@@ -10,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 )
@@ -24,14 +26,23 @@ const (
 type mirror struct {
 	url    string
 	token  string
-	client *http.Client
+	client *http.Client // bounded: POSTs run on the agent read loop
+	stream *http.Client // unbounded: the session stream stays open
 	warn   func(string)
 
-	mu       sync.Mutex // serializes requests so order is preserved
-	connID   string
-	ready    bool
-	disabled bool
-	turn     int
+	mu         sync.Mutex // serializes requests so order is preserved
+	connID     string
+	ready      bool
+	disabled   bool
+	turn       int
+	stopListen context.CancelFunc
+}
+
+// remotePrompt is a session/prompt the debug server relayed from another
+// participant (e.g. the browser view) for this chat to run on the agent.
+type remotePrompt struct {
+	ID     json.RawMessage
+	Params json.RawMessage
 }
 
 func newMirror(url, handle string, warn func(string)) *mirror {
@@ -39,6 +50,7 @@ func newMirror(url, handle string, warn func(string)) *mirror {
 		url:    url,
 		token:  demoToken(handle),
 		client: &http.Client{Timeout: 5 * time.Second},
+		stream: &http.Client{},
 		warn:   warn,
 	}
 }
@@ -107,6 +119,8 @@ func (m *mirror) init(ctx context.Context) {
 		"params": map[string]any{
 			"protocolVersion": 1,
 			"clientInfo":      map[string]any{"name": "acp-chat", "version": "0"},
+			// This chat runs prompts that other participants send to the session.
+			"clientCapabilities": map[string]any{"_meta": map[string]any{"entire": map[string]any{"promptRelay": true}}},
 		},
 	})
 	if err == nil && h.Get(headerConnectionID) == "" {
@@ -167,17 +181,94 @@ func (m *mirror) event(sessionID, name string, v any) {
 
 // turnEnd mirrors the end of a prompt turn as a JSON-RPC response followed by a
 // turnEnd event. end holds stopReason and, when the prompt failed, error.
-func (m *mirror) turnEnd(sessionID string, end map[string]any) {
+// replyID answers a relayed prompt; nil means a turn typed here ("turn-N").
+func (m *mirror) turnEnd(sessionID string, replyID json.RawMessage, end map[string]any) {
+	if m == nil {
+		return
+	}
+	var id any = replyID
+	if replyID == nil {
+		m.mu.Lock()
+		m.turn++
+		id = fmt.Sprintf("turn-%d", m.turn)
+		m.mu.Unlock()
+	}
+	m.post(sessionID, map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": end["stopReason"]}})
+	// Viewers don't see responses, so also announce the turn end as an event.
+	m.event(sessionID, "turnEnd", end)
+}
+
+// listen opens the session stream so the debug server can relay prompts
+// from other participants to this chat; each relayed session/prompt request
+// goes to out. It returns once the stream is open (or failed to open), so
+// relays work as soon as it returns. The stream ends at close.
+func (m *mirror) listen(sessionID string, out chan<- remotePrompt) {
 	if m == nil {
 		return
 	}
 	m.mu.Lock()
-	m.turn++
-	id := fmt.Sprintf("turn-%d", m.turn)
+	if !m.ready || m.disabled || m.stopListen != nil {
+		m.mu.Unlock()
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	m.stopListen = cancel
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.url, nil)
+	if err != nil {
+		m.mu.Unlock()
+		m.warn(fmt.Sprintf("[mirror] session stream: %v (prompts from other participants won't reach this chat)", err))
+		return
+	}
+	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Authorization", "Bearer "+m.token)
+	req.Header.Set(headerConnectionID, m.connID)
+	req.Header.Set(headerSessionID, sessionID)
 	m.mu.Unlock()
-	m.post(sessionID, map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": end["stopReason"]}})
-	// Viewers don't see responses, so also announce the turn end as an event.
-	m.event(sessionID, "turnEnd", end)
+
+	opened := make(chan error, 1)
+	go func() {
+		resp, err := m.stream.Do(req)
+		if err == nil && resp.StatusCode != http.StatusOK {
+			resp.Body.Close()
+			err = fmt.Errorf("GET %s: %s", m.url, resp.Status)
+		}
+		opened <- err
+		if err != nil {
+			return
+		}
+		defer resp.Body.Close()
+		sc := bufio.NewScanner(resp.Body)
+		sc.Buffer(nil, 16<<20)
+		for sc.Scan() {
+			data, ok := strings.CutPrefix(sc.Text(), "data: ")
+			if !ok {
+				continue
+			}
+			var msg struct {
+				ID     json.RawMessage `json:"id"`
+				Method string          `json:"method"`
+				Params json.RawMessage `json:"params"`
+			}
+			// Only relayed prompts matter here: the agent, not the stream, is
+			// this chat's source of updates.
+			if json.Unmarshal([]byte(data), &msg) != nil || msg.Method != "session/prompt" || len(msg.ID) == 0 {
+				continue
+			}
+			select {
+			case out <- remotePrompt{ID: msg.ID, Params: msg.Params}:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	select {
+	case err := <-opened:
+		if err != nil && ctx.Err() == nil {
+			m.warn(fmt.Sprintf("[mirror] session stream: %v (prompts from other participants won't reach this chat)", err))
+		}
+	case <-time.After(5 * time.Second):
+		m.warn("[mirror] session stream did not open within 5s (prompts from other participants may not reach this chat)")
+	}
 }
 
 // close ends the mirror connection; a no-op when it never started or failed.
@@ -187,6 +278,9 @@ func (m *mirror) close(ctx context.Context) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.stopListen != nil {
+		m.stopListen()
+	}
 	if !m.ready || m.disabled {
 		return nil
 	}

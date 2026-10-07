@@ -66,6 +66,18 @@ type Server struct {
 
 	done      chan struct{} // closed by Close
 	closeOnce sync.Once
+
+	relayMu sync.Mutex
+	relayN  int
+	relays  map[string]relayed // pending relayed prompts, by relay id
+}
+
+// relayed is a session/prompt handed to a session's driver, awaiting the
+// driver's answer for the participant that sent it.
+type relayed struct {
+	conn string          // the prompter's connection
+	id   json.RawMessage // the prompter's request id
+	sess string
 }
 
 // New returns a Server.
@@ -77,6 +89,7 @@ func New(opts Options) *Server {
 		grace:     disconnectGrace,
 		keepalive: defaultKeepalive,
 		done:      make(chan struct{}),
+		relays:    map[string]relayed{},
 	}
 }
 
@@ -253,8 +266,17 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 				e.Events = append(e.Events, fmt.Sprintf("%s prompt from %s recorded and relayed to %d participant(s) as user_message_chunk", markResume, c.Who.Label, n))
 			}
 		}
+		if m.Method == "" && len(m.ID) > 0 {
+			if ev := s.routeRelayAnswer(m); ev != "" {
+				e.Events = append(e.Events, ev)
+			}
+		}
+		relayedTo := ""
+		if m.Method == "session/prompt" && m.isRequest() && c.Conn != "" {
+			relayedTo = s.relayPrompt(c, sessID, m, &e)
+		}
 		s.log.log(e)
-		if m.isRequest() && c.Conn != "" {
+		if m.isRequest() && c.Conn != "" && relayedTo == "" {
 			s.reply(c, sessID, m)
 		}
 	}
@@ -285,8 +307,16 @@ func (s *Server) initialize(w http.ResponseWriter, c call, m message) {
 			Name    string `json:"name"`
 			Version string `json:"version"`
 		} `json:"clientInfo"`
+		ClientCapabilities struct {
+			Meta struct {
+				Entire struct {
+					PromptRelay bool `json:"promptRelay"`
+				} `json:"entire"`
+			} `json:"_meta"`
+		} `json:"clientCapabilities"`
 	}
 	_ = json.Unmarshal(m.Params, &p)
+	conn.promptRelay.Store(p.ClientCapabilities.Meta.Entire.PromptRelay)
 
 	resp := response(m.ID, map[string]any{
 		"protocolVersion": protocolVersion,
@@ -306,6 +336,9 @@ func (s *Server) initialize(w http.ResponseWriter, c call, m message) {
 
 	client := strings.TrimSpace(p.ClientInfo.Name + " " + p.ClientInfo.Version)
 	ev := events{markInfo + fmt.Sprintf(" connection %s opened by %s (client: %s)", conn.id, c.Who.Label, firstNonEmpty(client, "no clientInfo"))}
+	if conn.promptRelay.Load() {
+		ev.add(markInfo, "%s runs prompts relayed from other participants (promptRelay)", conn.id)
+	}
 	if c.Who.Expired {
 		ev.add(markWarn, "credential for %s is expired", c.Who.Label)
 	}
@@ -357,6 +390,91 @@ func (s *Server) reply(c call, sessID string, m message) {
 		ev = s.trk.turnEnded(sessID, "end_turn", c)
 	}
 	s.push(conn, key, m.ID, response(m.ID, result), ev)
+}
+
+// relayPrompt hands a session/prompt from a participant to the session's
+// driver (the agent-side client that advertised promptRelay and opened its
+// session stream), as a request with a server-assigned id. The driver runs
+// it on the agent and answers; routeRelayAnswer passes that answer back.
+// It returns the driver's connection, or "" when there is none and the stub
+// should answer instead.
+func (s *Server) relayPrompt(c call, sessID string, m message, e *entry) string {
+	drv := s.trk.driver(sessID, c.Conn)
+	if drv == "" {
+		return ""
+	}
+	conn, ok := s.reg.lookup(drv)
+	if !ok || !conn.promptRelay.Load() || !s.reg.opened(conn, sessID) {
+		return ""
+	}
+	s.relayMu.Lock()
+	s.relayN++
+	rid := fmt.Sprintf("relay-%d", s.relayN)
+	s.relays[rid] = relayed{conn: c.Conn, id: m.ID, sess: sessID}
+	s.relayMu.Unlock()
+	req, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": rid, "method": "session/prompt", "params": withFrom(m.Params, c.Who.Label)})
+	if !s.reg.push(conn, sessID, req) {
+		s.relayMu.Lock()
+		delete(s.relays, rid)
+		s.relayMu.Unlock()
+		e.Events = append(e.Events, fmt.Sprintf("%s could not relay prompt to the agent side on %s: stream buffer full; answering with the stub", markWarn, drv))
+		return ""
+	}
+	e.Events = append(e.Events, fmt.Sprintf("%s prompt from %s (id=%s) relayed to the agent side on %s as %s", markResume, c.Who.Label, m.ID, drv, rid))
+	return drv
+}
+
+// routeRelayAnswer passes a driver's answer to a relayed prompt back to the
+// participant that sent it, under its original id. It returns a log event,
+// or "" if m does not answer a relayed prompt.
+func (s *Server) routeRelayAnswer(m message) string {
+	var rid string
+	if json.Unmarshal(m.ID, &rid) != nil {
+		return ""
+	}
+	s.relayMu.Lock()
+	r, ok := s.relays[rid]
+	delete(s.relays, rid)
+	s.relayMu.Unlock()
+	if !ok {
+		return ""
+	}
+	conn, ok := s.reg.lookup(r.conn)
+	if !ok {
+		return fmt.Sprintf("%s answer to %s dropped: the prompter's connection %s is gone", markWarn, rid, r.conn)
+	}
+	resp := map[string]any{"jsonrpc": "2.0", "id": r.id}
+	if len(m.Error) > 0 {
+		resp["error"] = m.Error
+	} else {
+		resp["result"] = m.Result
+	}
+	b, _ := json.Marshal(resp)
+	s.push(conn, r.sess, r.id, b, nil)
+	return fmt.Sprintf("%s answer to %s routed to %s as id=%s", markResume, rid, r.conn, r.id)
+}
+
+// withFrom adds _meta.entire.from (who sent the prompt) to session/prompt
+// params, keeping everything else.
+func withFrom(params json.RawMessage, from string) json.RawMessage {
+	var p map[string]json.RawMessage
+	if json.Unmarshal(params, &p) != nil || p == nil {
+		return params
+	}
+	var meta, ent map[string]json.RawMessage
+	_ = json.Unmarshal(p["_meta"], &meta)
+	if meta == nil {
+		meta = map[string]json.RawMessage{}
+	}
+	_ = json.Unmarshal(meta["entire"], &ent)
+	if ent == nil {
+		ent = map[string]json.RawMessage{}
+	}
+	ent["from"], _ = json.Marshal(from)
+	meta["entire"], _ = json.Marshal(ent)
+	p["_meta"], _ = json.Marshal(meta)
+	out, _ := json.Marshal(p)
+	return out
 }
 
 // forward pushes a session/update to each participant's session stream and

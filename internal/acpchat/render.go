@@ -13,7 +13,10 @@ type renderer struct {
 	mu        sync.Mutex
 	out       io.Writer
 	agentOpen bool // an "agent: " line is in progress
-	titles    map[string]string
+	// promptOpen: an input prompt ("you: ") is printed and no line was read
+	// yet, so the cursor sits after it.
+	promptOpen bool
+	titles     map[string]string
 }
 
 func newRenderer(out io.Writer) *renderer {
@@ -51,6 +54,26 @@ func (r *renderer) prompt(s string) {
 		r.agentOpen = false
 	}
 	fmt.Fprint(r.out, s)
+	r.promptOpen = true
+}
+
+// inputDone records that the user finished a line (the terminal echoed the
+// newline), so the cursor is at the start of a line again.
+func (r *renderer) inputDone() {
+	r.mu.Lock()
+	r.promptOpen = false
+	r.mu.Unlock()
+}
+
+// breakPrompt ends a pending input prompt's line, so output that arrives
+// while nothing was typed starts on its own line.
+func (r *renderer) breakPrompt() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.promptOpen {
+		fmt.Fprintln(r.out)
+		r.promptOpen = false
+	}
 }
 
 // updateParams is the part of session/update params the renderer reads.

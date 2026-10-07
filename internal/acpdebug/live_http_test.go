@@ -46,9 +46,18 @@ func (h *liveHarness) openLive(ctx context.Context, session string) (<-chan stri
 		defer resp.Body.Close()
 		sc := bufio.NewScanner(resp.Body)
 		sc.Buffer(nil, 1<<20)
+		event := ""
 		for sc.Scan() {
-			if d, ok := strings.CutPrefix(sc.Text(), "data: "); ok {
+			line := sc.Text()
+			if ev, ok := strings.CutPrefix(line, "event: "); ok {
+				event = ev
+				continue
+			}
+			if d, ok := strings.CutPrefix(line, "data: "); ok && event == "" {
 				ch <- d
+			}
+			if line == "" {
+				event = ""
 			}
 		}
 	}()
@@ -382,5 +391,29 @@ func TestLiveRacingParentAndChildUpdatesExactlyOnce(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The live stream starts with a named "hello" event carrying the viewer's
+// connection id, so the page can POST prompts on that connection.
+func TestLiveSendsHelloWithConnection(t *testing.T) {
+	h := newLiveHarness(t)
+	conn := h.initialize()
+	h.postJSON(map[string]string{headerConnectionID: conn, headerSessionID: "s1"}, chunk("s1", "a"))
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, h.debugURL+"?session=s1", nil)
+	resp, err := h.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	sc := bufio.NewScanner(resp.Body)
+	var lines []string
+	for len(lines) < 2 && sc.Scan() {
+		lines = append(lines, sc.Text())
+	}
+	if len(lines) < 2 || lines[0] != "event: hello" || !strings.HasPrefix(lines[1], `data: {"conn":"conn_`) {
+		t.Fatalf("first lines = %q", lines)
 	}
 }

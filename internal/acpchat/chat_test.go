@@ -86,6 +86,7 @@ type fakeAgent struct {
 	extra      []map[string]any // extra updates sent before the reply
 
 	nprompt atomic.Int32
+	texts   chan string // first text block of each session/prompt, if set
 	mu      sync.Mutex
 	byID    map[string]json.RawMessage // permission/fs responses by request id
 
@@ -150,6 +151,17 @@ func (a *fakeAgent) serve(r io.Reader) {
 			a.reply(m["id"], map[string]any{"sessionId": "s1",
 				"modes": map[string]any{"currentModeId": "default", "availableModes": []any{map[string]any{"id": "default", "name": "Default"}}}})
 		case "session/prompt":
+			if a.texts != nil {
+				var p struct {
+					Prompt []struct {
+						Text string `json:"text"`
+					} `json:"prompt"`
+				}
+				_ = json.Unmarshal(m["params"], &p)
+				if len(p.Prompt) > 0 {
+					a.texts <- p.Prompt[0].Text
+				}
+			}
 			go a.prompt(m["id"])
 		case "session/cancel":
 			a.once.Do(func() { close(a.cancel) })
@@ -990,5 +1002,106 @@ func TestCancelMirrorsPermissionAndCancelEvents(t *testing.T) {
 	evs := entireEvents(t, ts, "s1", "permission")
 	if len(evs) != 2 || evs[1]["state"] != "cancelled" || evs[1]["by"] != "cancel" {
 		t.Errorf("permission events = %v", evs)
+	}
+}
+
+// A prompt another participant sends to the session (as the browser view
+// does) is relayed by the debug server to acp-chat, run on the agent, and
+// answered back to that participant.
+func TestRelayedPromptRunsOnAgent(t *testing.T) {
+	_, ts := newDebug(t)
+	a := &fakeAgent{texts: make(chan string, 4)}
+	a.t = t
+	out := &safeBuf{}
+	inR, inW := io.Pipe()
+	chat := New(Options{In: inR, Out: out, Handle: "peyton", Server: ts.URL + "/acp"})
+	conn := startAgent(t, a, chat)
+	ctx, cancel := context.WithTimeout(context.Background(), waitLimit)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- chat.Run(ctx, conn) }()
+	waitCh(t, out.waitFor("type a prompt"))
+
+	// Alice: a second participant on her own connection.
+	post := func(connID, sess, body string) *http.Response {
+		req, _ := http.NewRequest("POST", ts.URL+"/acp", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+demoToken("alice"))
+		if connID != "" {
+			req.Header.Set("Acp-Connection-Id", connID)
+		}
+		if sess != "" {
+			req.Header.Set("Acp-Session-Id", sess)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp
+	}
+	alice := post("", "", `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1}}`).Header.Get("Acp-Connection-Id")
+	sreq, _ := http.NewRequestWithContext(ctx, "GET", ts.URL+"/acp", nil)
+	sreq.Header.Set("Accept", "text/event-stream")
+	sreq.Header.Set("Acp-Connection-Id", alice)
+	sreq.Header.Set("Acp-Session-Id", "s1")
+	sse, err := http.DefaultClient.Do(sreq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sse.Body.Close()
+	post(alice, "", `{"jsonrpc":"2.0","id":1,"method":"session/resume","params":{"sessionId":"s1","cwd":"/","mcpServers":[]}}`)
+	post(alice, "s1", `{"jsonrpc":"2.0","id":9,"method":"session/prompt","params":{"sessionId":"s1","prompt":[{"type":"text","text":"from alice"}]}}`)
+
+	select {
+	case got := <-a.texts:
+		if got != "from alice" {
+			t.Fatalf("agent got prompt %q", got)
+		}
+	case <-time.After(waitLimit):
+		t.Fatal("relayed prompt never reached the agent")
+	}
+	waitCh(t, out.waitFor("@alice (iss=acp-chat): from alice"))
+
+	// Alice gets the agent's answer under her own id.
+	sc := bufio.NewScanner(sse.Body)
+	sc.Buffer(nil, 1<<20)
+	answered := false
+	for !answered && sc.Scan() {
+		data, ok := strings.CutPrefix(sc.Text(), "data: ")
+		if !ok {
+			continue
+		}
+		var m struct {
+			ID     *int `json:"id"`
+			Result struct {
+				StopReason string `json:"stopReason"`
+			} `json:"result"`
+		}
+		if json.Unmarshal([]byte(data), &m) == nil && m.ID != nil && *m.ID == 9 {
+			if m.Result.StopReason != "end_turn" {
+				t.Fatalf("alice's answer = %s", data)
+			}
+			answered = true
+		}
+	}
+	if !answered {
+		t.Fatal("alice never got an answer")
+	}
+	waitCh(t, out.waitFor("◆ end_turn"))
+	inW.Close()
+	if err := <-done; err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	// The relayed prompt is in history once, from the server, not mirrored
+	// again by acp-chat.
+	n := 0
+	for _, raw := range replayUpdates(t, ts, "s1") {
+		if strings.Contains(string(raw), "from alice") {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("relayed prompt appears %d times in history, want 1", n)
 	}
 }

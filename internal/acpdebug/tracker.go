@@ -806,7 +806,8 @@ func (t *tracker) promptUpdates(sessID string, c call, params json.RawMessage) (
 	for _, block := range p.Prompt {
 		raw, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{
 			"sessionId": sessID,
-			"update":    map[string]any{"sessionUpdate": "user_message_chunk", "content": block},
+			"update": map[string]any{"sessionUpdate": "user_message_chunk", "content": block,
+				"_meta": map[string]any{"entire": map[string]any{"from": c.Who.Label}}},
 		}})
 		raws = append(raws, raw)
 		t.recordHistoryLocked(s, raw, &ev)
@@ -814,6 +815,21 @@ func (t *tracker) promptUpdates(sessID string, c call, params json.RawMessage) (
 	fwd := t.targetsLocked(sessID, c.Conn)
 	s.Forwarded += len(fwd) * len(raws)
 	return raws, fwd, ev
+}
+
+// driver returns the connection that drives the session's agent (its home
+// connection, a writer), unless that is sender or the session is over.
+func (t *tracker) driver(sessID, sender string) string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	s, ok := t.sessions[sessID]
+	if !ok || s.closedOrEnded() || s.Conn == "" || s.Conn == sender {
+		return ""
+	}
+	if _, writer := s.Writers[s.Conn]; !writer {
+		return ""
+	}
+	return s.Conn
 }
 
 // attachViewer registers c.Conn as a live viewer of the session and, when

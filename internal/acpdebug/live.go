@@ -1,6 +1,7 @@
 package acpdebug
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -64,6 +65,13 @@ func (s *Server) handleLive(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(http.StatusOK)
+	// A named event, which the page's onmessage ignores: the connection id,
+	// so the page can POST its own prompts on this (viewer) connection.
+	hello, _ := json.Marshal(map[string]string{"conn": c.id})
+	if _, err := fmt.Fprintf(w, "event: hello\ndata: %s\n\n", hello); err != nil {
+		reason = "write failed: " + err.Error()
+		return
+	}
 	flusher.Flush()
 	// History goes straight to the response: the stream's queue is bounded
 	// and would drop a long replay.

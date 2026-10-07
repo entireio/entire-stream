@@ -76,6 +76,13 @@ details.tool:not(.has) > summary::-webkit-details-marker { display: none; }
 .jump { position: absolute; right: 22px; bottom: 14px; font: inherit; font-size: 12px; color: var(--bg); background: var(--accent); border: 0; border-radius: 14px; padding: 4px 12px; cursor: pointer; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
 #view .jump { bottom: 64px; }
 .jump[hidden] { display: none; }
+#composer { display: flex; gap: 8px; padding: 8px 14px; border-top: 1px solid var(--border); align-items: center; }
+#composer input { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
+#composer #msg { flex: 1; min-width: 0; }
+#composer #who { width: 110px; }
+#composer button { font: inherit; color: var(--bg); background: var(--accent); border: 0; border-radius: 6px; padding: 6px 14px; cursor: pointer; }
+#composer button:disabled, #composer input:disabled { opacity: .5; cursor: default; }
+#composer-note { font-size: 11px; color: var(--dim); padding: 0 14px 6px; }
 .tabs { display: flex; gap: 4px; }
 .tabs button { font: inherit; font-size: 13px; color: var(--dim); background: none; border: 1px solid transparent; border-radius: 6px; padding: 3px 10px; cursor: pointer; }
 .tabs button[aria-selected="true"] { color: var(--fg); border-color: var(--border); background: var(--panel); }
@@ -108,7 +115,14 @@ body.logtab #logview { display: flex; }
   <span id="conn">connecting…</span></header>
 <main>
   <div id="list"></div>
-  <div id="view"><div id="head"></div><div id="convo"></div><div id="foot"></div></div>
+  <div id="view"><div id="head"></div><div id="convo"></div>
+    <form id="composer" autocomplete="off">
+      <input id="who" aria-label="your name" placeholder="name" maxlength="40">
+      <input id="msg" aria-label="message" placeholder="Message the agent in this session…">
+      <button type="submit" id="send">Send</button>
+    </form>
+    <div id="composer-note"></div>
+    <div id="foot"></div></div>
   <div id="logview">
     <div id="logbar">
       <label><input type="checkbox" id="log-only" checked> selected session only</label>
@@ -232,6 +246,7 @@ body.logtab #logview { display: flex; }
       renderList();
       renderMarker();
       refreshConn();
+      renderComposer();
     }).catch(function () {
       clearTimeout(timer);
       pollOK = false;
@@ -268,9 +283,20 @@ body.logtab #logview { display: flex; }
     refreshConn();
     var mine = new EventSource('/debug/live?session=' + encodeURIComponent(selected));
     es = mine;
+    liveConn = null;
+    renderComposer();
+    // The server names this page's (viewer) connection, so prompts can be
+    // POSTed on it.
+    mine.addEventListener('hello', function (ev) {
+      if (es !== mine) return;
+      try { liveConn = JSON.parse(ev.data).conn || null; } catch (e) { liveConn = null; }
+      renderComposer();
+    });
     mine.onopen = function () { if (es !== mine) return; resetConvo(); stream = 'live'; refreshConn(); renderMarker(); };
     mine.onerror = function () {
       if (es !== mine) return;
+      liveConn = null;
+      renderComposer();
       if (mine.readyState === EventSource.CLOSED) {
         stream = 'notfound';
         mine.close();
@@ -284,7 +310,14 @@ body.logtab #logview { display: flex; }
     };
     mine.onmessage = function (ev) {
       if (es !== mine) return;
-      try { handle(JSON.parse(ev.data)); } catch (e) { addLine('dim', 'render error: ' + e.message); }
+      try {
+        var msg = JSON.parse(ev.data);
+        if (msg && msg.error && String(msg.id || '').indexOf('view-') === 0) {
+          addLine('line', '✗ your prompt failed: ' + (msg.error.message || 'error') + (msg.error.code != null ? ' (' + msg.error.code + ')' : ''));
+        } else {
+          handle(msg);
+        }
+      } catch (e) { addLine('dim', 'render error: ' + e.message); }
     };
   }
 
@@ -373,7 +406,7 @@ body.logtab #logview { display: flex; }
   function tagFor(sid) { return sid && sid !== selected ? 'subagent ' + labelFor(sid) : ''; }
 
   function chunk(kind, who, text, sid, msgId) {
-    var key = kind + '|' + (sid || '');
+    var key = kind + '|' + (sid || '') + '|' + who;
     // A new messageId starts a new message even when the kind is unchanged.
     if (!st.bubble || st.bubbleKind !== key || (msgId && st.bubbleMsg && msgId !== st.bubbleMsg)) {
       var b = el('div', 'bubble' + (kind === 'user' ? ' you' : ''));
@@ -543,7 +576,14 @@ body.logtab #logview { display: flex; }
       if (kind !== 'agent_thought_chunk') st.think = null;
     }
     switch (kind) {
-      case 'user_message_chunk': chunk('user', 'You', textOf(u.content), sid); break;
+      case 'user_message_chunk': {
+        // Prompts relayed by the server name their sender; others come from
+        // the session's own client, i.e. its owner.
+        var from = u._meta && u._meta.entire && u._meta.entire.from;
+        var owner = selectedSession() && selectedSession().owner;
+        chunk('user', String(from || (owner && owner.label) || 'User'), textOf(u.content), sid);
+        break;
+      }
       case 'agent_message_chunk': chunk('agent', 'Agent', textOf(u.content), sid, u.messageId); break;
       case 'agent_thought_chunk':
         if (!st.think) {
@@ -630,6 +670,81 @@ body.logtab #logview { display: flex; }
         addLine('dim', String(kind || 'unknown update'), tagFor(sid));
     }
   }
+
+  // ---- composer: prompt the selected session from the browser ----
+  // The page POSTs a real ACP session/prompt on its live-view connection,
+  // with an unsigned demo identity (display only, like acp-chat's). The debug
+  // server relays it to the client driving the agent (acp-chat), which runs it.
+  var liveConn = null;
+  var composer = document.getElementById('composer');
+  var msgEl = document.getElementById('msg');
+  var whoEl = document.getElementById('who');
+  var sendEl = document.getElementById('send');
+  var noteEl = document.getElementById('composer-note');
+  var promptN = 0;
+  var sending = false;
+  whoEl.value = load('acpdebug.name') || 'browser';
+  whoEl.addEventListener('change', function () { store('acpdebug.name', whoEl.value.trim()); });
+
+  function b64url(str) {
+    var bytes = new TextEncoder().encode(str), bin = '';
+    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  function demoToken(name) {
+    return b64url('{"alg":"none"}') + '.' + b64url(JSON.stringify({
+      iss: 'debug-view', sub: 'debug-view-' + name, handle: name, exp: Math.floor(Date.now() / 1000) + 3600
+    })) + '.';
+  }
+  function composerBlock() {
+    var s = selectedSession();
+    if (!selected) return 'Select a session to message it.';
+    if (s && s.parent) return 'Subagent sessions take prompts from their parent; select the parent session.';
+    if (s && (s.status === 'ended' || s.status === 'closed')) return 'This session has ' + s.status + '.';
+    if (!liveConn) return 'Connecting…';
+    return '';
+  }
+  function renderComposer() {
+    var why = composerBlock();
+    var off = !!why || sending;
+    msgEl.disabled = off; sendEl.disabled = off; whoEl.disabled = sending;
+    noteEl.textContent = why || 'Sent as @' + (whoEl.value.trim() || 'browser') + ' (iss=debug-view); the client driving the agent (acp-chat) runs it.';
+  }
+  composer.addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var text = msgEl.value.trim();
+    if (!text || composerBlock() || sending) return;
+    var name = whoEl.value.trim() || 'browser';
+    store('acpdebug.name', name);
+    var sid = selected;
+    sending = true;
+    renderComposer();
+    fetch('/acp', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Acp-Connection-Id': liveConn,
+        'Acp-Session-Id': sid,
+        'Authorization': 'Bearer ' + demoToken(name)
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 'view-' + (++promptN), method: 'session/prompt',
+        params: { sessionId: sid, prompt: [{ type: 'text', text: text }] } })
+    }).then(function (r) {
+      if (r.status !== 202) throw new Error('HTTP ' + r.status);
+      msgEl.value = '';
+      // The server does not echo a sender's own messages back; show it here.
+      if (sid === selected) {
+        st.bubble = null; st.bubbleKind = null; st.think = null;
+        chunk('user', '@' + name + ' (iss=debug-view)', text, sid);
+      }
+    }).catch(function (e) {
+      addLine('line', '✗ could not send: ' + e.message);
+    }).then(function () {
+      sending = false;
+      renderComposer();
+      msgEl.focus();
+    });
+  });
 
   // ---- debug log tab: the server's pretty log, as GET /debug/log streams it ----
   var logPane = document.getElementById('logpane');

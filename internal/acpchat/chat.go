@@ -29,8 +29,9 @@ type Options struct {
 type Chat struct {
 	opts   Options
 	r      *renderer
-	mirror *mirror     // nil when mirroring is disabled
-	lines  chan string // the only consumer of In; closed at EOF
+	mirror *mirror           // nil when mirroring is disabled
+	lines  chan string       // the only consumer of In; closed at EOF
+	remote chan remotePrompt // prompts other participants sent via the debug server
 
 	askMu sync.Mutex // one --ask permission prompt at a time
 
@@ -49,7 +50,7 @@ type turnState struct {
 
 // New returns a Chat and starts the single goroutine that reads o.In.
 func New(o Options) *Chat {
-	c := &Chat{opts: o, r: newRenderer(o.Out), lines: make(chan string)}
+	c := &Chat{opts: o, r: newRenderer(o.Out), lines: make(chan string), remote: make(chan remotePrompt, 16)}
 	if o.Server != "" {
 		c.mirror = newMirror(o.Server, o.Handle, c.r.line)
 	}
@@ -120,6 +121,9 @@ func (c *Chat) Run(ctx context.Context, conn *acpclient.Conn) error {
 		c.r.line(strings.TrimSpace(fmt.Sprintf("acp-chat: agent %s %s", info.AgentInfo.Name, info.AgentInfo.Version)))
 	}
 	c.r.line(fmt.Sprintf("acp-chat: session %s (cwd %s)", sess.SessionID, cwd))
+	// Open the session stream so prompts sent from elsewhere (the browser
+	// view) are relayed here and run on the agent like typed ones.
+	c.mirror.listen(sess.SessionID, c.remote)
 	c.r.line("acp-chat: type a prompt, /quit to exit")
 
 	for {
@@ -127,11 +131,17 @@ func (c *Chat) Run(ctx context.Context, conn *acpclient.Conn) error {
 		var line string
 		select {
 		case l, ok := <-c.lines:
+			c.r.inputDone()
 			if !ok {
 				c.r.line("")
 				return nil
 			}
 			line = l
+		case rp := <-c.remote:
+			if err := c.remoteTurn(ctx, conn, sess.SessionID, rp); err != nil {
+				return err
+			}
+			continue
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-conn.Done():
@@ -143,14 +153,51 @@ func (c *Chat) Run(ctx context.Context, conn *acpclient.Conn) error {
 		case "/quit":
 			return nil
 		}
-		if err := c.turn(ctx, conn, sess.SessionID, line); err != nil {
+		c.mirror.userMessage(sess.SessionID, line)
+		prompt := []any{map[string]any{"type": "text", "text": line}}
+		if err := c.turn(ctx, conn, sess.SessionID, prompt, nil); err != nil {
 			return err
 		}
 	}
 }
 
-// turn mirrors and sends one prompt and reports how it ended.
-func (c *Chat) turn(ctx context.Context, conn *acpclient.Conn, sid, text string) error {
+// remoteTurn runs a prompt another participant sent (relayed by the debug
+// server) and answers it under the relay id. The server already recorded
+// the prompt, so it is not mirrored again.
+func (c *Chat) remoteTurn(ctx context.Context, conn *acpclient.Conn, sid string, rp remotePrompt) error {
+	var p struct {
+		Prompt []json.RawMessage `json:"prompt"`
+		Meta   struct {
+			Entire struct {
+				From string `json:"from"`
+			} `json:"entire"`
+		} `json:"_meta"`
+	}
+	_ = json.Unmarshal(rp.Params, &p)
+	var texts []string
+	for _, b := range p.Prompt {
+		var t struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(b, &t) == nil && t.Type == "text" {
+			texts = append(texts, t.Text)
+		} else {
+			texts = append(texts, "<"+t.Type+">")
+		}
+	}
+	from := p.Meta.Entire.From
+	if from == "" {
+		from = "another participant"
+	}
+	c.r.breakPrompt()
+	c.r.line(fmt.Sprintf("%s: %s", from, strings.Join(texts, " ")))
+	return c.turn(ctx, conn, sid, p.Prompt, rp.ID)
+}
+
+// turn sends one prompt to the agent and reports how it ended. replyID is
+// the relay id of a prompt from another participant, nil for a typed one.
+func (c *Chat) turn(ctx context.Context, conn *acpclient.Conn, sid string, prompt any, replyID json.RawMessage) error {
 	ts := &turnState{cancelled: make(chan struct{})}
 	c.mu.Lock()
 	c.turnState = ts
@@ -161,11 +208,10 @@ func (c *Chat) turn(ctx context.Context, conn *acpclient.Conn, sid, text string)
 		c.mu.Unlock()
 	}()
 
-	c.mirror.userMessage(sid, text)
 	var raw json.RawMessage
 	err := conn.Call(ctx, "session/prompt", map[string]any{
 		"sessionId": sid,
-		"prompt":    []any{map[string]any{"type": "text", "text": text}},
+		"prompt":    prompt,
 	}, &raw)
 	var res struct {
 		StopReason string `json:"stopReason"`
@@ -176,7 +222,7 @@ func (c *Chat) turn(ctx context.Context, conn *acpclient.Conn, sid, text string)
 	switch {
 	case ctx.Err() != nil:
 		_ = conn.Notify("session/cancel", map[string]any{"sessionId": sid})
-		c.mirror.turnEnd(sid, map[string]any{"stopReason": "cancelled"})
+		c.mirror.turnEnd(sid, replyID, map[string]any{"stopReason": "cancelled"})
 		return ctx.Err()
 	case errors.As(err, &rpcErr):
 		c.r.line(fmt.Sprintf("  ! prompt failed: %v", rpcErr))
@@ -189,7 +235,7 @@ func (c *Chat) turn(ctx context.Context, conn *acpclient.Conn, sid, text string)
 		end["response"] = raw
 	}
 	end["stopReason"] = res.StopReason
-	c.mirror.turnEnd(sid, end)
+	c.mirror.turnEnd(sid, replyID, end)
 	c.r.line(fmt.Sprintf("  ◆ %s — waiting for input", res.StopReason))
 	return nil
 }

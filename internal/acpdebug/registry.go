@@ -72,6 +72,11 @@ type connection struct {
 	closed  chan struct{}
 
 	lastSeen atomic.Int64 // unix nanos of the last request naming this connection
+
+	// promptRelay is set at initialize when the client advertised
+	// clientCapabilities._meta.entire.promptRelay: it runs session/prompt
+	// requests the server relays to it from other participants.
+	promptRelay atomic.Bool
 }
 
 func (c *connection) touch() { c.lastSeen.Store(time.Now().UnixNano()) }
