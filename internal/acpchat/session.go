@@ -256,9 +256,9 @@ func (c *Chat) listSessions(ctx context.Context, conn *acpclient.Conn, all bool)
 		if len(title) > 60 {
 			title = append(title[:59], '…')
 		}
-		line := fmt.Sprintf("  %s  %s  %s", s.SessionID, s.UpdatedAt, string(title))
+		line := fmt.Sprintf("  %s  %s  %s", termSafe(s.SessionID), termSafe(s.UpdatedAt), termSafe(string(title)))
 		if all {
-			line += "  " + s.Cwd
+			line += "  " + termSafe(s.Cwd)
 		}
 		c.r.line(line)
 	}
@@ -273,7 +273,7 @@ func (c *Chat) showConfig() {
 		return
 	}
 	for _, o := range opts {
-		c.r.line(fmt.Sprintf("  %s = %s (%s)", o.ID, o.current(), strings.Join(o.choices(), ", ")))
+		c.r.line(termSafe(fmt.Sprintf("  %s = %s (%s)", o.ID, o.current(), strings.Join(o.choices(), ", "))))
 	}
 }
 
@@ -301,7 +301,7 @@ func (c *Chat) setOption(ctx context.Context, conn *acpclient.Conn, id, value st
 			found = found || v == value
 		}
 		if !found {
-			c.r.line(fmt.Sprintf("  ! unknown %s %q (choices: %s)", id, value, strings.Join(ch, ", ")))
+			c.r.line(termSafe(fmt.Sprintf("  ! unknown %s %q (choices: %s)", id, value, strings.Join(ch, ", "))))
 			return
 		}
 	}

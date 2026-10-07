@@ -284,7 +284,7 @@ func (c *Chat) remoteTurn(ctx context.Context, conn *acpclient.Conn, rp remotePr
 			texts = append(texts, "<"+t.Type+">")
 		}
 	}
-	from := p.Meta.Entire.From
+	from := termSafe(p.Meta.Entire.From)
 	if from == "" {
 		from = "another participant"
 	}
@@ -295,10 +295,10 @@ func (c *Chat) remoteTurn(ctx context.Context, conn *acpclient.Conn, rp remotePr
 			target = p.SessionID
 		}
 		c.mirror.refusePrompt(target, rp.ID, -32002, "acp-chat switched to another session")
-		c.r.line(fmt.Sprintf("  ! prompt from %s for session %s not run: this chat is on session %s now", from, target, sid))
+		c.r.line(fmt.Sprintf("  ! prompt from %s for session %s not run: this chat is on session %s now", from, termSafe(target), sid))
 		return nil
 	}
-	c.r.line(fmt.Sprintf("%s: %s", from, strings.Join(texts, " ")))
+	c.r.line(fmt.Sprintf("%s: %s", from, termSafe(strings.Join(texts, " "))))
 	return c.turn(ctx, conn, sid, p.Prompt, rp.ID)
 }
 
@@ -447,7 +447,7 @@ func (c *Chat) noteUpdate(p updateParams, params json.RawMessage) {
 			} `json:"update"`
 		}
 		if json.Unmarshal(params, &u) == nil && u.Update.CurrentModeID != "" {
-			c.r.line("  ⚙ mode → " + u.Update.CurrentModeID + " (by the agent)")
+			c.r.line("  ⚙ mode → " + termSafe(u.Update.CurrentModeID) + " (by the agent)")
 			c.mu.Lock()
 			for i := range c.config {
 				if c.config[i].ID == "mode" {
@@ -660,7 +660,7 @@ func (c *Chat) permission(p permRequest, remote <-chan json.RawMessage) (result 
 				c.stale = staleWindow{after: shown, until: time.Now().Add(c.staleGrace)}
 				c.mu.Unlock()
 				c.r.breakPrompt()
-				c.r.line(fmt.Sprintf("  ✓ answered by %s: %s", who, label))
+				c.r.line(fmt.Sprintf("  ✓ answered by %s: %s", termSafe(who), label))
 				return res, who
 			}
 			c.r.breakPrompt()

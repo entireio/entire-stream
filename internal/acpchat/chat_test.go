@@ -105,6 +105,7 @@ type fakeAgent struct {
 	calls       chan agentCall   // every request the agent received, if set
 	realShapes  bool             // tool calls shaped like claude-agent-acp's (content/locations arrays)
 	extra       []map[string]any // extra updates sent before the reply
+	listTitle   string           // title of the session session/list returns (default "Old chat")
 
 	nprompt atomic.Int32
 	texts   chan string // first text block of each session/prompt, if set
@@ -183,8 +184,12 @@ func (a *fakeAgent) serve(r io.Reader) {
 			}
 			a.reply(m["id"], res)
 		case "session/list":
+			title := a.listTitle
+			if title == "" {
+				title = "Old chat"
+			}
 			a.reply(m["id"], map[string]any{"sessions": []any{
-				map[string]any{"sessionId": "old1", "cwd": "/work/old", "title": "Old chat", "updatedAt": "2026-10-06T10:00:00Z"}}})
+				map[string]any{"sessionId": "old1", "cwd": "/work/old", "title": title, "updatedAt": "2026-10-06T10:00:00Z"}}})
 		case "session/load":
 			// History first, then the answer, as ACP's session/load says.
 			var p struct {

@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 // renderer writes the conversation to out. Renders come from the agent read
@@ -74,6 +76,32 @@ func (r *renderer) breakPrompt() {
 		fmt.Fprintln(r.out)
 		r.promptOpen = false
 	}
+}
+
+// termSafe makes text from elsewhere (other participants, the agent's
+// listings) safe to print: it stays on one line, and control characters
+// that could drive the terminal (C0, DEL, C1: escape sequences, OSC
+// title changes, ...) are shown escaped.
+func termSafe(s string) string {
+	var b strings.Builder
+	for len(s) > 0 {
+		r, size := utf8.DecodeRuneInString(s)
+		switch {
+		case r == utf8.RuneError && size == 1:
+			// A stray byte; some terminals read 0x80-0x9f as C1.
+			fmt.Fprintf(&b, `\x%02x`, s[0])
+		case r == '\n' || r == '\r' || r == '\t':
+			b.WriteByte(' ')
+		case r < 0x20 || r == 0x7f:
+			fmt.Fprintf(&b, `\x%02x`, r)
+		case r >= 0x80 && r <= 0x9f:
+			fmt.Fprintf(&b, `\u%04x`, r)
+		default:
+			b.WriteString(s[:size])
+		}
+		s = s[size:]
+	}
+	return b.String()
 }
 
 // updateParams is the part of session/update params the renderer reads.
