@@ -71,7 +71,9 @@ details.tool:not(.has) > summary::-webkit-details-marker { display: none; }
 .plan div { font-size: 13px; }
 .tag { font-size: 11px; color: var(--dim); border: 1px solid var(--border); border-radius: 6px; padding: 0 5px; margin-right: 6px; }
 #marker { font-size: 12px; color: var(--dim); padding: 4px 0; }
-#view, #logview { position: relative; }
+/* min-height: 0 lets these shrink to the window in the stacked (narrow)
+   layout, so #convo and #logpane scroll instead of the whole page. */
+#view, #logview { position: relative; min-height: 0; }
 #convo, #logpane { overflow-anchor: none; }
 .jump { position: absolute; right: 22px; bottom: 14px; font: inherit; font-size: 12px; color: var(--bg); background: var(--accent); border: 0; border-radius: 14px; padding: 4px 12px; cursor: pointer; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
 #view .jump { bottom: 64px; }
@@ -370,9 +372,21 @@ body.logtab #logview { display: flex; }
     btn.type = 'button';
     btn.hidden = true;
     container.appendChild(btn);
-    f.pin = function () { if (f.on) pane.scrollTop = pane.scrollHeight; };
+    var lastTop = 0;
+    f.pin = function () {
+      if (f.on) pane.scrollTop = pane.scrollHeight;
+      lastTop = pane.scrollTop;
+    };
+    // Decide by direction, not just position: while lines stream in, the
+    // bottom keeps moving, so "near the bottom" alone rarely holds when the
+    // user scrolls back down. The page itself only ever scrolls down (pin
+    // records where it left off), so moving up is always the user.
     pane.addEventListener('scroll', function () {
-      f.on = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 40;
+      var top = pane.scrollTop;
+      var gap = pane.scrollHeight - top - pane.clientHeight;
+      if (gap < 40 || (top > lastTop && gap < 150)) f.on = true;
+      else if (top < lastTop - 2) f.on = false;
+      lastTop = top;
       btn.hidden = f.on;
     });
     btn.addEventListener('click', function () { f.on = true; btn.hidden = true; f.pin(); });
