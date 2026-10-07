@@ -38,10 +38,14 @@ wait_for() { # wait_for <file> <pattern>
   fail "timed out waiting for $2 in $(basename "$1")"
 }
 
+# 0. wait for the server (e.g. while `go run` is still compiling)
+for _ in $(seq 100); do curl -sf "$DEBUG_URL" >/dev/null 2>&1 && break; sleep 0.1; done
+curl -sf "$DEBUG_URL" >/dev/null 2>&1 || fail "server not reachable at $URL"
+
 # 1. initialize: 200 + Acp-Connection-Id
 CONN=$(curl -s -D "$TMP/init.h" -o "$TMP/init.json" -H 'Content-Type: application/json' -H "$OWNER" \
   -d '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1}}' "$URL" \
-  && awk -F': ' 'tolower($1)=="acp-connection-id"{print $2}' "$TMP/init.h" | tr -d '\r')
+  && awk -F': ' 'tolower($1)=="acp-connection-id"{print $2}' "$TMP/init.h" | tr -d '\r' || true)
 [[ -n "$CONN" ]] || fail "initialize returned no Acp-Connection-Id"
 echo "smoke: initialize ok (conn=$CONN)"
 
@@ -73,7 +77,8 @@ echo "smoke: $n session/update notifications ok"
 # 5. another user resumes the session from a new connection
 CONN2=$(curl -s -D "$TMP/init2.h" -o /dev/null -H 'Content-Type: application/json' -H "$OTHER" \
   -d '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1}}' "$URL" \
-  && awk -F': ' 'tolower($1)=="acp-connection-id"{print $2}' "$TMP/init2.h" | tr -d '\r')
+  && awk -F': ' 'tolower($1)=="acp-connection-id"{print $2}' "$TMP/init2.h" | tr -d '\r' || true)
+[[ -n "$CONN2" ]] || fail "second initialize returned no Acp-Connection-Id"
 curl -sN -H 'Accept: text/event-stream' -H "Acp-Connection-Id: $CONN2" "$URL" > "$TMP/conn2.sse" &
 [[ $(post "$OTHER" "Acp-Connection-Id: $CONN2" -- \
   "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"session/resume\",\"params\":{\"sessionId\":\"$SESS\",\"cwd\":\"/tmp\",\"mcpServers\":[]}}") == 202 ]] \
@@ -82,6 +87,7 @@ wait_for "$TMP/conn2.sse" '"id":7'
 echo "smoke: session/resume by another user ok"
 
 # 6. check what the server tracked
+# (the greps below rely on /debug/sessions being indented JSON: `"key": value`)
 curl -s "$DEBUG_URL" > "$TMP/sessions.json"
 check() { grep -q "$1" "$TMP/sessions.json" || fail "/debug/sessions missing $1"; }
 check '"label": "@peyton'

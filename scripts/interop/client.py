@@ -2,7 +2,7 @@
 
 usage: python client.py [URL]   (default http://127.0.0.1:8787/acp)
 
-Requires: pip install "agent-client-protocol[http]"
+Requires: pip install "agent-client-protocol[http]==0.12.1"  (Python 3.12+)
 
 1. As @peyton: initialize, session/new, session/prompt, then POST agent-side
    session/update notifications (what entire stream will send).
@@ -44,6 +44,15 @@ class Recorder:
         raise NotImplementedError
 
 
+def texts_of(recorder: Recorder, session_id: str) -> list[str]:
+    out = []
+    for sid, u in recorder.updates:
+        text = getattr(getattr(u, "content", None), "text", None)
+        if sid == session_id and text is not None:
+            out.append(text)
+    return out
+
+
 def check(cond: bool, what: str) -> None:
     if not cond:
         sys.exit(f"interop: FAIL: {what}")
@@ -67,6 +76,9 @@ async def main(url: str) -> None:
     check(resp.stop_reason == "end_turn", "prompt ends with end_turn")
 
     connection_id = transport._connection_id  # the SDK doesn't expose it publicly
+    if not isinstance(connection_id, str) or not connection_id:
+        sys.exit("interop: FAIL: no connection id on transport._connection_id; "
+                 "this script is pinned to agent-client-protocol==0.12.1 (private SDK state)")
 
     async def agent_send(texts: list[str]) -> None:
         async with httpx.AsyncClient() as raw:
@@ -98,20 +110,20 @@ async def main(url: str) -> None:
 
     await asyncio.wait_for(conn2.load_session(cwd="/repo", session_id=sess.session_id, mcp_servers=[]), 10)
     await asyncio.sleep(0.2)
-    texts = [u.content.text for sid, u in viewer.updates if sid == sess.session_id]
+    texts = texts_of(viewer, sess.session_id)
     history = ["hi"] + UPDATES  # the owner's prompt is part of the history, as ACP's load requires
     check(texts == history, f"session/load replayed history (incl. the owner's prompt) through the SDK callback: {texts}")
 
     await agent_send(LIVE)
     for _ in range(50):
-        texts = [u.content.text for sid, u in viewer.updates if sid == sess.session_id]
+        texts = texts_of(viewer, sess.session_id)
         if texts == history + LIVE:
             break
         await asyncio.sleep(0.05)
     check(texts == history + LIVE, f"updates sent after the load arrived live, once each: {texts[len(history):]}")
 
     await asyncio.wait_for(conn2.resume_session(session_id=sess.session_id, cwd="/repo"), 10)
-    check(True, "session/resume returned")
+    print("interop: session/resume returned")
 
     # the resumer adds its own message; the owner sees it, the resumer gets no echo
     before = len(viewer.updates)
@@ -126,7 +138,7 @@ async def main(url: str) -> None:
     await asyncio.sleep(0.2)
     check(len(viewer.updates) == before, "resumer got no echo of its own prompt")
     await asyncio.wait_for(conn2.close_session(session_id=sess.session_id), 10)
-    check(True, "session/close returned")
+    print("interop: session/close returned")
 
     for c, t in ((conn, transport), (conn2, transport2)):
         await c.close()

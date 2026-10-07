@@ -31,18 +31,30 @@ Debug endpoints:
 Log markers: `●` info, `◆` waiting for input, `↻` resume/replay/forward,
 `✗` failure, `⚠` warning, `■` session ended (followed by a summary).
 
-The server never rejects a request: spec violations are logged as `spec:`
-notes. Identity is shown and ownership changes are flagged, never enforced.
-State is in memory only.
+The server accepts and logs spec violations as `spec:` notes. The only error
+responses are 400 (GET without `Acp-Connection-Id`), 405 (other methods), 500
+(non-flushing writer), and 404 from `/debug/messages` for unknown or evicted
+entries. `/debug/messages` returns the exact bytes as received, but bodies are
+cut at 16 MiB and old messages are evicted (then 404). Identity labels come
+from unverified JWT claims (display only), are sanitized, and raw credentials
+are never logged. Ownership changes are flagged, never enforced. State is in
+memory only.
+
+Limits: stream queue 256 msgs / 64 MiB; history 10 000 msgs / 64 MiB per
+session; stored messages 10 000 / 256 MiB; POST body 16 MiB; batch 1 000;
+disconnect grace 2 s.
 
 ### Testing
 
 ```sh
 go test -race ./...                           # unit tests
-go run ./cmd/acp-debug-server &               # then:
+go run ./cmd/acp-debug-server &               # smoke.sh waits (~10 s) for it to come up
 scripts/smoke.sh                              # curl replay + state checks
+# interop needs Python 3.12:
 pip install "agent-client-protocol[http]==0.12.1"
 python scripts/interop/client.py              # official ACP Python SDK interop
 ```
+
+`--addr :0` picks a free port and prints it (the host may show as `[::]`).
 
 Design: `docs/superpowers/specs/2026-10-06-acp-debug-server-design.md`.

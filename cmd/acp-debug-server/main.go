@@ -25,6 +25,11 @@ func main() {
 	compact := flag.Bool("compact", false, "omit message bodies from the log (summaries and events only)")
 	full := flag.Bool("full", false, "print message bodies unabbreviated")
 	flag.Parse()
+	if flag.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "unexpected arguments: %v\n", flag.Args())
+		flag.Usage()
+		os.Exit(2)
+	}
 
 	opts := acpdebug.Options{Out: os.Stdout, Compact: *compact, Full: *full}
 	if *jsonlPath != "" {
@@ -54,15 +59,20 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	shutdownDone := make(chan struct{})
 	go func() {
+		defer close(shutdownDone)
 		<-ctx.Done()
 		srv.Close()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_ = hs.Shutdown(shutdownCtx)
+		if err := hs.Shutdown(shutdownCtx); err != nil {
+			fmt.Fprintf(os.Stderr, "acp-debug-server: shutdown: %v\n", err)
+		}
 	}()
 
 	if err := hs.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
+	<-shutdownDone // let Shutdown finish draining before the deferred JSONL close
 }
