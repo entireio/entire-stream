@@ -1043,3 +1043,24 @@ func TestReplayFollowsReparentedSubagent(t *testing.T) {
 		t.Fatalf("live targets = %+v, want only vb", fwd)
 	}
 }
+
+// The merged replay (session plus subagents) is capped like a single
+// session's history: the most recent updates are kept and one warning says so.
+func TestMergedReplayIsCapped(t *testing.T) {
+	old := historyLimit
+	historyLimit = 3
+	defer func() { historyLimit = old }()
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: alice}
+	tr.created("p1", "/r", c)
+	feed(tr, c, "p1", `{"sessionUpdate":"subagent_spawned","subagentSessionId":"k1","name":"k"}`)
+	feed(tr, c, "p1", txtU("p-a"))
+	feed(tr, c, "k1", txtU("k-a"))
+	feed(tr, c, "k1", txtU("k-b"))
+
+	hist, ev := tr.attachViewer("p1", call{Conn: "v", Who: bob}, true)
+	if got := replayTexts(hist); !reflect.DeepEqual(got, []string{"p-a", "k-a", "k-b"}) {
+		t.Fatalf("replay = %q, want the 3 most recent", got)
+	}
+	mustContain(t, strings.Join(ev, "\n"), "⚠ replay of p1 truncated: 1 oldest update(s) dropped")
+}

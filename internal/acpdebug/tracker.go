@@ -835,7 +835,12 @@ func (t *tracker) attachViewer(sessID string, c call, replay bool) ([][]byte, ev
 	if !replay {
 		return nil, ev
 	}
-	return t.replayLocked(s), ev
+	hist, dropped := t.replayLocked(s)
+	if dropped > 0 {
+		s.Warnings++
+		ev.add(markWarn, "replay of %s truncated: %d oldest update(s) dropped (merged history with subagents exceeds the replay limit)", sessID, dropped)
+	}
+	return hist, ev
 }
 
 // known reports whether the session exists. Sessions are never deleted, so a
@@ -851,7 +856,10 @@ func (t *tracker) known(id string) bool {
 // descendants (subagents, their subagents, ...), ordered by arrival. Live
 // forwarding already sends a descendant's updates to its ancestors' viewers,
 // so replay must cover them too.
-func (t *tracker) replayLocked(root *session) [][]byte {
+// The merged result is capped like one session's history (historyLimit
+// entries, historyBytesLimit bytes), keeping the most recent updates; dropped
+// reports how many older ones were left out.
+func (t *tracker) replayLocked(root *session) (out [][]byte, dropped int) {
 	var all []histEntry
 	visited := map[string]bool{} // cycles are rejected; stay defensive
 	var walk func(s *session)
@@ -872,11 +880,16 @@ func (t *tracker) replayLocked(root *session) [][]byte {
 	}
 	walk(root)
 	sort.Slice(all, func(i, j int) bool { return all[i].seq < all[j].seq })
-	out := make([][]byte, len(all))
-	for i, e := range all {
-		out[i] = e.raw
+	start, size := len(all), 0
+	for start > 0 && len(all)-start < historyLimit && size+len(all[start-1].raw) <= historyBytesLimit {
+		start--
+		size += len(all[start].raw)
 	}
-	return out
+	out = make([][]byte, 0, len(all)-start)
+	for _, e := range all[start:] {
+		out = append(out, e.raw)
+	}
+	return out, start
 }
 
 type sessionInfo struct {
