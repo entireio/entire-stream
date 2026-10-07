@@ -11,7 +11,9 @@ import (
 // whose EventSource cannot send Acp-Connection-Id. It replays the session's
 // history, then streams live updates (including its subagents'). The viewer
 // is a throwaway connection that is removed when the stream ends, without
-// ending the watched session.
+// ending the watched session. The replay covers the watched session's own
+// history; subagent updates from before the view opened are not replayed
+// (they live in the child's history).
 func (s *Server) handleLive(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Query().Get("session")
 	if id == "" {
@@ -36,12 +38,18 @@ func (s *Server) handleLive(w http.ResponseWriter, r *http.Request) {
 	}
 
 	c := s.reg.create()
+	select {
+	case <-c.closed: // Close ran after the check above; the conn is born closed
+		http.Error(w, "server closed", http.StatusServiceUnavailable)
+		return
+	default:
+	}
 	reason := "client went away"
 	// Registered first so it runs after release: the viewer connection goes
 	// away, but the watched session (owned by another connection) does not.
 	defer func() {
 		s.reg.remove(c.id)
-		s.log.events(c.id, s.trk.connDeleted(c.id))
+		s.log.events(c.id, s.trk.viewerGone(c.id))
 		s.log.log(entry{Time: time.Now(), Dir: dirIn, HTTP: "GET", Conn: c.id, Session: s.trk.label(id), Note: "live view of " + s.trk.label(id) + " ended: " + reason})
 	}()
 	st := s.reg.stream(c, id)

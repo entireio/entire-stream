@@ -182,6 +182,15 @@ func TestLiveDisconnectRemovesOnlyTheViewer(t *testing.T) {
 	if n := h.connCount(); n != 2 {
 		t.Fatalf("connections with viewer = %d, want 2", n)
 	}
+	var viewerID string
+	h.srv.trk.mu.Lock()
+	for conn := range h.srv.trk.sessions["s1"].Viewers {
+		viewerID = conn
+	}
+	h.srv.trk.mu.Unlock()
+	if viewerID == "" {
+		t.Fatal("no viewer registered")
+	}
 	h.postJSON(agent, chunk("s1", "y"))
 	if got := textOf(next(t, live)); got != "y" {
 		t.Fatalf("got %q", got)
@@ -190,9 +199,12 @@ func TestLiveDisconnectRemovesOnlyTheViewer(t *testing.T) {
 	cancel()
 	expectClosed(t, live)
 	deadline := time.Now().Add(2 * time.Second)
-	for h.connCount() != 1 {
+	for {
+		if _, ok := h.srv.reg.lookup(viewerID); !ok {
+			break
+		}
 		if time.Now().After(deadline) {
-			t.Fatalf("viewer connection not removed: %d", h.connCount())
+			t.Fatal("viewer connection not removed")
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -263,5 +275,50 @@ func TestLiveKeepalivePing(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("no : ping comment on an idle live stream")
+	}
+}
+
+func TestLiveOpenCloseDoesNotGrowDeletedSet(t *testing.T) {
+	h := newLiveHarness(t)
+	agent := map[string]string{headerConnectionID: h.initialize(), headerSessionID: "s1"}
+	h.postJSON(agent, chunk("s1", "x"))
+	h.srv.trk.mu.Lock()
+	before := len(h.srv.trk.deleted)
+	h.srv.trk.mu.Unlock()
+	for i := 0; i < 5; i++ {
+		ctx, cancel := context.WithCancel(context.Background())
+		live, _ := h.openLive(ctx, "s1")
+		next(t, live)
+		cancel()
+		expectClosed(t, live)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for h.connCount() != 1 {
+		if time.Now().After(deadline) {
+			t.Fatalf("viewers not removed: %d conns", h.connCount())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	waitLog(t, h.harness, "browser viewer stopped watching s1")
+	h.srv.trk.mu.Lock()
+	after := len(h.srv.trk.deleted)
+	h.srv.trk.mu.Unlock()
+	if after != before {
+		t.Fatalf("deleted set grew %d -> %d", before, after)
+	}
+}
+
+// A Close that lands after the done check but before the connection is
+// created yields a born-closed connection; that must be a 503, not a 200
+// that ends at once.
+func TestLiveCloseRacingOpenIs503(t *testing.T) {
+	h := newLiveHarness(t)
+	agent := map[string]string{headerConnectionID: h.initialize(), headerSessionID: "s1"}
+	h.postJSON(agent, chunk("s1", "x"))
+	h.srv.reg.mu.Lock()
+	h.srv.reg.closed = true // as closeAll leaves it, with s.done still open
+	h.srv.reg.mu.Unlock()
+	if got := h.liveStatus("?session=s1"); got != http.StatusServiceUnavailable {
+		t.Fatalf("status %d, want 503", got)
 	}
 }

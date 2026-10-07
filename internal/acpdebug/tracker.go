@@ -695,6 +695,24 @@ func (t *tracker) connDeleted(conn string) events {
 	return ev
 }
 
+// viewerGone removes a viewer-only connection (a browser live view) from
+// every session. Unlike connDeleted it records nothing in t.deleted, which
+// would otherwise grow by one entry per page open.
+func (t *tracker) viewerGone(conn string) events {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var ev events
+	for _, id := range t.order {
+		s := t.sessions[id]
+		if label, ok := s.Viewers[conn]; ok {
+			delete(s.Viewers, conn)
+			ev.add(markInfo, "%s stopped watching %s", label, id)
+		}
+		delete(s.Writers, conn)
+	}
+	return ev
+}
+
 // connStreamGone is called once a client whose connection stream closed has
 // stayed fully idle for the grace period. Unless it sent DELETE, its sessions
 // are marked disconnected.
