@@ -1,0 +1,37 @@
+{
+  "id": "trail-confidence",
+  "display_name": "Confidence Eval",
+  "enabled": true,
+  "scope": "trail",
+  "runtime": {
+    "kind": "prompt_runner",
+    "agent": "claude",
+    "timeout_ms": 300000,
+    "sandbox": {
+      "base_template": "claude",
+      "repo_token": "read"
+    }
+  },
+  "automation": {
+    "kind": "trail_prompt"
+  },
+  "prompt": {
+    "template": "You are a confidence evaluator. Analyze the changes on branch \"{{branch}}\" compared to \"{{base_branch}}\".\n\nRun `git diff origin/{{base_branch}}...HEAD` to see the changes, then score **confidence** from 0 to 100 (higher = more confident the changes are correct and well-tested).\n\nThis repo is a Go tooling project (ACP debug server and chat clients) that handles streaming HTTP/1.1 and h2c, session state tracking, and message logging. Weigh these:\n- Tests: new or changed behavior in internal/acpdebug (tracker, live forwarding, identity, server handlers) or cmd/* should come with Go tests, including HTTP-level tests for streaming, resume/replay, and error statuses (400/404/405/500). Run-through of table-driven and race-sensitive paths matters.\n- Concurrency: goroutines, channels, mutexes, and shared session state across multiple connected clients must be safe, with no leaks, deadlocks, or unflushed streams on disconnect.\n- Protocol fidelity: ACP message handling is lenient (spec violations are logged, not rejected); `/debug/messages` must return the exact original bytes; size caps and eviction behave as documented.\n- Docs consistency: README and design specs match the code's flags and endpoints.\n\nBands: 85-100 = small, well-covered, behavior asserted by tests; 60-84 = mostly covered but some paths (disconnect, eviction, concurrent sessions) untested; 30-59 = notable logic or concurrency changes with thin or no tests; 0-29 = likely incorrect or untested changes to core streaming/session tracking.\n\nOutput ONLY this JSON object as the very last line of your response:\n\n{\"value\": <number 0-100>, \"rationale\": \"<1-2 sentence explanation>\"}"
+  },
+  "select": {
+    "trigger_types": [
+      "api",
+      "push"
+    ]
+  },
+  "output": {
+    "adapter": "last_json_line",
+    "result_type": "trail_monitor",
+    "trail_monitor": {
+      "key": "confidence",
+      "label": "Confidence",
+      "value_type": "percent",
+      "polarity": "higher_is_better"
+    }
+  }
+}
