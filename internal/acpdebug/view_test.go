@@ -49,7 +49,7 @@ func TestViewServesPage(t *testing.T) {
 			t.Errorf("CSP %q missing %q", csp, want)
 		}
 	}
-	for _, want := range []string{"EventSource", "/debug/live", "/debug/sessions", "encodeURIComponent"} {
+	for _, want := range []string{"EventSource", "/debug/live", "/debug/log", "/debug/messages/", "/debug/sessions", "encodeURIComponent"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page missing %q", want)
 		}

@@ -71,6 +71,23 @@ details.tool:not(.has) > summary::-webkit-details-marker { display: none; }
 .plan div { font-size: 13px; }
 .tag { font-size: 11px; color: var(--dim); border: 1px solid var(--border); border-radius: 6px; padding: 0 5px; margin-right: 6px; }
 #marker { font-size: 12px; color: var(--dim); padding: 4px 0; }
+.tabs { display: flex; gap: 4px; }
+.tabs button { font: inherit; font-size: 13px; color: var(--dim); background: none; border: 1px solid transparent; border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+.tabs button[aria-selected="true"] { color: var(--fg); border-color: var(--border); background: var(--panel); }
+.tabs button:focus-visible { outline: 2px solid var(--accent); }
+#logview { flex: 1; min-width: 0; display: none; flex-direction: column; }
+body.logtab #view { display: none; }
+body.logtab #logview { display: flex; }
+#logbar { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; padding: 6px 14px; border-bottom: 1px solid var(--border); background: var(--panel); font-size: 12px; color: var(--dim); }
+#logbar label { display: flex; gap: 5px; align-items: center; cursor: pointer; }
+#logpane { flex: 1; overflow: auto; padding: 6px 14px; font: 12px/1.45 ui-monospace, monospace; }
+.le { border-bottom: 1px solid var(--border); padding: 3px 0; }
+.le pre { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; }
+.le .body { display: none; color: var(--dim); }
+#logpane.bodies .le .body { display: block; }
+.le.warn pre.text { color: var(--warn); }
+.le.bad pre.text { color: var(--bad); }
+.le a { float: right; color: var(--accent); font-size: 11px; margin-left: 8px; }
 @media (max-width: 700px) {
   main { flex-direction: column; }
   #list { width: auto; max-height: 35%; border-right: 0; border-bottom: 1px solid var(--border); }
@@ -78,10 +95,23 @@ details.tool:not(.has) > summary::-webkit-details-marker { display: none; }
 </style>
 </head>
 <body>
-<header><h1>ACP debug — live sessions</h1><span id="conn">connecting…</span></header>
+<header><h1>ACP debug — live sessions</h1>
+  <div class="tabs" role="tablist">
+    <button type="button" role="tab" id="tab-convo" aria-selected="true">Conversation</button>
+    <button type="button" role="tab" id="tab-log" aria-selected="false">Debug log</button>
+  </div>
+  <span id="conn">connecting…</span></header>
 <main>
   <div id="list"></div>
   <div id="view"><div id="head"></div><div id="convo"></div><div id="foot"></div></div>
+  <div id="logview">
+    <div id="logbar">
+      <label><input type="checkbox" id="log-only" checked> selected session only</label>
+      <label><input type="checkbox" id="log-bodies"> message bodies</label>
+      <span id="log-state"></span>
+    </div>
+    <div id="logpane"></div>
+  </div>
 </main>
 <script>
 (function () {
@@ -207,6 +237,7 @@ details.tool:not(.has) > summary::-webkit-details-marker { display: none; }
   // ---- selected session ----
   function select(id) {
     selected = id;
+    if (logPane) refilterLog(); // declared below; set before any select() runs
     try { location.hash = '#' + encodeURIComponent(id); } catch (e) { /* ignore */ }
     renderList();
     openStream();
@@ -587,6 +618,93 @@ details.tool:not(.has) > summary::-webkit-details-marker { display: none; }
     }
   }
 
+  // ---- debug log tab: the server's pretty log, as GET /debug/log streams it ----
+  var logPane = document.getElementById('logpane');
+  var logOnly = document.getElementById('log-only');
+  var logBodies = document.getElementById('log-bodies');
+  var logState = document.getElementById('log-state');
+  var tabConvo = document.getElementById('tab-convo');
+  var tabLog = document.getElementById('tab-log');
+  var logES = null;
+  var MAX_LOG = 5000; // entries kept in the page
+  var logCount = 0;
+
+  function store(key, val) { try { localStorage.setItem(key, val); } catch (e) { /* ignore */ } }
+  function load(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
+
+  // A log entry belongs to the selected session if its sess= label (which
+  // names parents first: "parent › child \"name\"") includes it.
+  function inSession(label) {
+    if (!selected) return true;
+    var parts = String(label || '').split(' › ');
+    for (var i = 0; i < parts.length; i++) {
+      if (parts[i] === selected || parts[i].indexOf(selected + ' ') === 0) return true;
+    }
+    return false;
+  }
+  function applyLogFilter(node) { node.hidden = logOnly.checked && !inSession(node.dataset.session); }
+  function refilterLog() {
+    var stick = logNearBottom();
+    for (var n = logPane.firstChild; n; n = n.nextSibling) applyLogFilter(n);
+    if (stick) logPane.scrollTop = logPane.scrollHeight;
+  }
+  function logNearBottom() { return logPane.scrollHeight - logPane.scrollTop - logPane.clientHeight < 60; }
+  function addLogLine(l) {
+    var stick = logNearBottom();
+    var d = el('div', 'le');
+    var text = String(l.text || '');
+    if (text.indexOf('✗') >= 0) d.className += ' bad';
+    else if (text.indexOf('⚠') >= 0) d.className += ' warn';
+    d.dataset.session = l.session || '';
+    if (l.seq) {
+      var a = el('a', '', 'raw #' + l.seq);
+      a.href = '/debug/messages/' + encodeURIComponent(String(l.seq));
+      a.target = '_blank';
+      a.rel = 'noopener';
+      d.appendChild(a);
+    }
+    d.appendChild(el('pre', 'text', text.replace(/\n$/, '')));
+    if (l.body) d.appendChild(el('pre', 'body', String(l.body).replace(/\n$/, '')));
+    applyLogFilter(d);
+    logPane.appendChild(d);
+    logCount++;
+    while (logCount > MAX_LOG && logPane.firstChild) { logPane.removeChild(logPane.firstChild); logCount--; }
+    if (stick) logPane.scrollTop = logPane.scrollHeight;
+  }
+  function openLog() {
+    if (logES) return;
+    logState.textContent = 'connecting…';
+    var mine = new EventSource('/debug/log');
+    logES = mine;
+    // The server replays its recent lines on every (re)connect.
+    mine.onopen = function () {
+      while (logPane.firstChild) logPane.removeChild(logPane.firstChild);
+      logCount = 0;
+      logState.textContent = 'live';
+    };
+    mine.onerror = function () {
+      logState.textContent = mine.readyState === EventSource.CLOSED ? 'closed' : 'reconnecting…';
+      if (mine.readyState === EventSource.CLOSED) logES = null;
+    };
+    mine.onmessage = function (ev) {
+      try { addLogLine(JSON.parse(ev.data)); } catch (e) { /* skip malformed */ }
+    };
+  }
+  function showTab(name) {
+    var log = name === 'log';
+    document.body.classList.toggle('logtab', log);
+    tabConvo.setAttribute('aria-selected', String(!log));
+    tabLog.setAttribute('aria-selected', String(log));
+    store('acpdebug.tab', name);
+    if (log) { openLog(); refilterLog(); logPane.scrollTop = logPane.scrollHeight; }
+  }
+  tabConvo.addEventListener('click', function () { showTab('convo'); });
+  tabLog.addEventListener('click', function () { showTab('log'); });
+  logOnly.addEventListener('change', function () { store('acpdebug.logOnly', logOnly.checked ? '1' : '0'); refilterLog(); });
+  logBodies.addEventListener('change', function () { store('acpdebug.logBodies', logBodies.checked ? '1' : '0'); logPane.classList.toggle('bodies', logBodies.checked); });
+  if (load('acpdebug.logOnly') === '0') logOnly.checked = false;
+  if (load('acpdebug.logBodies') === '1') { logBodies.checked = true; logPane.classList.add('bodies'); }
+
   window.addEventListener('hashchange', function () {
     var id = hashId();
     if (id && id !== selected) select(id);
@@ -595,6 +713,7 @@ details.tool:not(.has) > summary::-webkit-details-marker { display: none; }
   resetConvo();
   refreshConn();
   if (selected) openStream();
+  if (load('acpdebug.tab') === 'log') showTab('log');
   poll();
 })();
 </script>

@@ -72,7 +72,7 @@ type Server struct {
 func New(opts Options) *Server {
 	return &Server{
 		reg:       newRegistry(defaultStreamBuffer),
-		log:       &logger{out: opts.Out, jsonl: opts.JSONL, compact: opts.Compact, full: opts.Full},
+		log:       &logger{out: opts.Out, jsonl: opts.JSONL, compact: opts.Compact, full: opts.Full, tail: newTail()},
 		trk:       newTracker(time.Now),
 		grace:     disconnectGrace,
 		keepalive: defaultKeepalive,
@@ -96,7 +96,8 @@ func (s *Server) Close() {
 // DebugHandler serves GET /debug/view (a live HTML page over the endpoints
 // below), GET /debug/sessions (tracked session state) and
 // GET /debug/messages/{seq} (a logged message in full, by its #seq) and
-// GET /debug/live?session=ID (a browser-friendly SSE stream of one session). Its
+// GET /debug/live?session=ID (a browser-friendly SSE stream of one session) and
+// GET /debug/log (the pretty log as SSE). Its
 // routes are absolute: mount it at "/debug/", not under a stripped prefix.
 func (s *Server) DebugHandler() http.Handler {
 	mux := http.NewServeMux()
@@ -115,6 +116,7 @@ func (s *Server) DebugHandler() http.Handler {
 		w.Write(msg)
 	})
 	mux.HandleFunc("GET /debug/live", s.handleLive)
+	mux.HandleFunc("GET /debug/log", s.handleLog)
 	mux.HandleFunc("GET /debug/view", s.handleView)
 	return mux
 }

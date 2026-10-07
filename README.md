@@ -25,7 +25,10 @@ Ctrl-C cancels the running turn; Ctrl-C twice within 2 s, or `/quit`, exits.
 Browser — open <http://127.0.0.1:8787/debug/view>: sessions on the left, the
 selected conversation on the right, updating live (read-only). Click a tool
 call to see its input and output; the footer shows the agent, model, context,
-cost and rate limits.
+cost and rate limits. The "Debug log" tab shows the server's log (what the
+terminal prints) live, filtered to the selected session unless you untick it;
+"message bodies" adds each message's JSON (even with `--compact`), and
+`raw #N` opens its exact bytes.
 
 The agent's update stream doesn't carry everything a viewer needs, so
 `acp-chat` also mirrors these as `session_info_update` with `_meta.entire.*`
@@ -80,11 +83,15 @@ Debug endpoints:
 - `GET /debug/live?session=ID`: one session as SSE — its history replayed,
   then live updates (what the page uses; the replay includes the
   session's subagents)
+- `GET /debug/log`: the pretty log as SSE, one JSON line per entry (`seq`,
+  `session`, `text`, `body`): recent lines replayed, then live. The page's
+  "Debug log" tab shows it, filtered to the selected session by default
 - `GET /debug/sessions`: tracked state of every session (JSON)
 - `GET /debug/messages/{seq}`: the exact original bytes of log entry `#seq`
 
 `DebugHandler` routes are absolute (`/debug/view`, `/debug/live`,
-`/debug/sessions`, `/debug/messages/{seq}`), so mount it at `/debug/`.
+`/debug/log`, `/debug/sessions`, `/debug/messages/{seq}`), so mount it at
+`/debug/`.
 
 Log markers: `●` info, `◆` waiting for input, `↻` resume/replay/forward,
 `✗` failure, `⚠` warning, `■` session ended (followed by a summary).
@@ -114,7 +121,7 @@ opens an extra "agent output without a prompt" turn unless the client sends
 its own turn-end signal. A writer that only POSTs and never opens its session
 stream receives no relayed messages.
 
-Limits: stream queue 256 msgs / 64 MiB; history 10 000 msgs / 64 MiB per
+Limits: stream queue 256 msgs / 64 MiB; log replay 5 000 lines / 32 MiB; history 10 000 msgs / 64 MiB per
 session; stored messages 10 000 / 256 MiB; POST body 16 MiB; batch 1 000;
 disconnect grace 2 s.
 

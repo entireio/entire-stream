@@ -51,7 +51,8 @@ type logger struct {
 	out     io.Writer
 	jsonl   io.Writer
 	compact bool
-	full    bool // never abbreviate message bodies
+	full    bool  // never abbreviate message bodies
+	tail    *tail // recent lines for GET /debug/log; nil disables
 
 	seq         int
 	stored      map[int]json.RawMessage // recent messages, by seq
@@ -100,10 +101,10 @@ func (l *logger) log(e entry) {
 		l.store(e.Seq, e.Msg)
 		l.mu.Unlock()
 	}
-	var text string
+	var head, body string
 	var record []byte
-	if l.out != nil {
-		text = pretty(e, l.compact, l.full)
+	if l.out != nil || l.tail != nil {
+		head, body = prettyParts(e, l.full)
 	}
 	if l.jsonl != nil {
 		record = append(marshalEntry(e), '\n')
@@ -111,10 +112,18 @@ func (l *logger) log(e entry) {
 	l.wmu.Lock()
 	defer l.wmu.Unlock()
 	if l.out != nil {
+		text := head
+		if !l.compact {
+			text += body
+		}
 		io.WriteString(l.out, text)
 	}
 	if l.jsonl != nil {
 		l.jsonl.Write(record)
+	}
+	// Under wmu, so log views see lines in the terminal's order.
+	if l.tail != nil {
+		l.tail.add(logLine{Seq: e.Seq, Session: e.Session, Text: head, Body: body})
 	}
 }
 
@@ -188,6 +197,17 @@ func needsEscape(r rune) bool {
 }
 
 func pretty(e entry, compact, full bool) string {
+	head, body := prettyParts(e, full)
+	if compact {
+		return head
+	}
+	return head + body
+}
+
+// prettyParts formats e as the pretty log does: head is the --compact form
+// (header, summary, notes, events) and body the indented message body that
+// follows it otherwise.
+func prettyParts(e entry, full bool) (head, body string) {
 	var b strings.Builder
 	arrow := "←"
 	if e.Dir == dirOut {
@@ -231,7 +251,9 @@ func pretty(e entry, compact, full bool) string {
 	for _, ev := range e.Events {
 		fmt.Fprintf(&b, "%s%s\n", indent, oneLine(ev))
 	}
-	if len(e.Msg) > 0 && !compact {
+	head = b.String()
+	b.Reset()
+	if len(e.Msg) > 0 {
 		body, cut := displayJSON(e.Msg, !full)
 		var buf bytes.Buffer
 		if json.Indent(&buf, body, indent, "  ") == nil {
@@ -247,7 +269,7 @@ func pretty(e entry, compact, full bool) string {
 			fmt.Fprintf(&b, "%s(%d long string(s) abbreviated; full message: GET /debug/messages/%d, or run with --full)\n", indent, cut, e.Seq)
 		}
 	}
-	return b.String()
+	return head, b.String()
 }
 
 const redacted = "[redacted]"
