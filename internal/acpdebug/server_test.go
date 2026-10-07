@@ -1124,3 +1124,34 @@ func TestSessionListAlwaysIncludesCwd(t *testing.T) {
 		t.Fatalf("cwd = %v (present=%v), want present and empty", cwd, ok)
 	}
 }
+
+func TestLoadReplaysSubagentHistory(t *testing.T) {
+	h := newHarness(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	agent := map[string]string{headerConnectionID: h.initialize(), headerSessionID: "p1"}
+	upd := func(sess, u string) {
+		h.postJSON(agent, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"`+sess+`","update":`+u+`}}`)
+	}
+	txt := func(s string) string {
+		return `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"` + s + `"}}`
+	}
+	upd("p1", `{"sessionUpdate":"subagent_spawned","subagentSessionId":"k1","name":"n"}`)
+	upd("k1", txt("child-1"))
+	upd("p1", txt("parent-1"))
+	upd("k1", txt("child-2"))
+
+	viewerConn := h.initialize()
+	st := h.openStream(ctx, viewerConn, "")
+	h.postJSON(map[string]string{headerConnectionID: viewerConn},
+		`{"jsonrpc":"2.0","id":4,"method":"session/load","params":{"sessionId":"p1","cwd":"/repo","mcpServers":[]}}`)
+	for _, want := range []string{"subagent_spawned", "child-1", "parent-1", "child-2"} {
+		if got := textOf(next(t, st)); got != want {
+			t.Fatalf("replay got %q want %q", got, want)
+		}
+	}
+	if m := next(t, st); m["id"] != float64(4) {
+		t.Fatalf("load response: got %v", m)
+	}
+	mustContain(t, h.out.String(), "replayed 4 session/update messages for p1")
+}

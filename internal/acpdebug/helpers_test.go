@@ -15,7 +15,11 @@ func (t *tracker) history(sessID string) [][]byte {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if s, ok := t.sessions[sessID]; ok {
-		return append([][]byte(nil), s.history...)
+		out := make([][]byte, len(s.history))
+		for i, e := range s.history {
+			out[i] = e.raw
+		}
+		return out
 	}
 	return nil
 }

@@ -3,6 +3,7 @@ package acpdebug
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -944,5 +945,72 @@ func TestDuplicateTurnEndUpgradesUnspecifiedReason(t *testing.T) {
 	s := snapOf(tr, "s1")
 	if len(s.Turns) != 1 || s.Turns[0].StopReason != "end_turn" {
 		t.Fatalf("turns = %+v", s.Turns)
+	}
+}
+
+func txtU(s string) string {
+	return `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"` + s + `"}}`
+}
+
+// replayTexts extracts the text of each replayed message ("" for non-text).
+func replayTexts(hist [][]byte) []string {
+	var out []string
+	for _, h := range hist {
+		var m struct {
+			Params struct {
+				Update struct {
+					Content struct {
+						Text string `json:"text"`
+					} `json:"content"`
+				} `json:"update"`
+			} `json:"params"`
+		}
+		_ = json.Unmarshal(h, &m)
+		out = append(out, m.Params.Update.Content.Text)
+	}
+	return out
+}
+
+func TestReplayIncludesDescendantsInOrder(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: alice}
+	tr.created("p1", "/r", c)
+	feed(tr, c, "p1", `{"sessionUpdate":"subagent_spawned","subagentSessionId":"k1","name":"k"}`)
+	feed(tr, c, "k1", `{"sessionUpdate":"subagent_spawned","subagentSessionId":"g1","name":"g"}`)
+	feed(tr, c, "p1", txtU("p-a"))
+	feed(tr, c, "k1", txtU("k-a"))
+	feed(tr, c, "p1", txtU("p-b"))
+	feed(tr, c, "g1", txtU("g-a"))
+	feed(tr, c, "k1", txtU("k-b"))
+
+	hist, _ := tr.attachViewer("p1", call{Conn: "c2", Who: bob}, true)
+	want := []string{"", "", "p-a", "k-a", "p-b", "g-a", "k-b"}
+	if got := replayTexts(hist); !reflect.DeepEqual(got, want) {
+		t.Fatalf("p1 replay = %q, want %q", got, want)
+	}
+	hist, _ = tr.attachViewer("k1", call{Conn: "c3", Who: bob}, true)
+	want = []string{"", "k-a", "g-a", "k-b"}
+	if got := replayTexts(hist); !reflect.DeepEqual(got, want) {
+		t.Fatalf("k1 replay = %q, want %q", got, want)
+	}
+	hist, _ = tr.attachViewer("g1", call{Conn: "c4", Who: bob}, true)
+	if got := replayTexts(hist); !reflect.DeepEqual(got, []string{"g-a"}) {
+		t.Fatalf("g1 replay = %q", got)
+	}
+}
+
+func TestReplayWithChildThenLiveChildIsExactlyOnce(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: alice}
+	tr.created("p1", "/r", c)
+	feed(tr, c, "p1", `{"sessionUpdate":"subagent_spawned","subagentSessionId":"k1","name":"k"}`)
+	feed(tr, c, "k1", txtU("before"))
+	hist, _ := tr.attachViewer("p1", call{Conn: "c2", Who: bob}, true)
+	if got := replayTexts(hist); !reflect.DeepEqual(got, []string{"", "before"}) {
+		t.Fatalf("replay = %q", got)
+	}
+	fwd := observeUpd(tr, c, "k1", txtU("after"))
+	if len(fwd) != 1 || fwd[0].Conn != "c2" {
+		t.Fatalf("live targets = %+v", fwd)
 	}
 }

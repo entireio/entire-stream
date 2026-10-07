@@ -322,3 +322,65 @@ func TestLiveCloseRacingOpenIs503(t *testing.T) {
 		t.Fatalf("status %d, want 503", got)
 	}
 }
+
+const spawnP1K1 = `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"p1","update":{"sessionUpdate":"subagent_spawned","subagentSessionId":"k1","name":"helper","task":"t"}}}`
+
+func TestLiveReplaysSubagentHistoryInOrderThenLiveOnce(t *testing.T) {
+	h := newLiveHarness(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	agent := map[string]string{headerConnectionID: h.initialize(), headerSessionID: "p1"}
+	h.postJSON(agent, spawnP1K1)
+	h.postJSON(agent, chunk("p1", "p-a"))
+	h.postJSON(agent, chunk("k1", "k-a"))
+	h.postJSON(agent, chunk("p1", "p-b"))
+	h.postJSON(agent, chunk("k1", "k-b"))
+	live, _ := h.openLive(ctx, "p1")
+	for _, want := range []string{"subagent_spawned", "p-a", "k-a", "p-b", "k-b"} {
+		if got := textOf(next(t, live)); got != want {
+			t.Fatalf("replay got %q want %q", got, want)
+		}
+	}
+	h.postJSON(agent, chunk("k1", "k-c"))
+	if got := textOf(next(t, live)); got != "k-c" {
+		t.Fatalf("live got %q", got)
+	}
+	expectSilent(t, live)
+}
+
+func TestLiveRacingParentAndChildUpdatesExactlyOnce(t *testing.T) {
+	for round := 0; round < 5; round++ {
+		t.Run(fmt.Sprintf("round%d", round), func(t *testing.T) {
+			h := newLiveHarness(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			agent := map[string]string{headerConnectionID: h.initialize(), headerSessionID: "p1"}
+			h.postJSON(agent, spawnP1K1)
+			const n = 40
+			var wg sync.WaitGroup
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := 0; i < n; i++ {
+					sess := "p1"
+					if i%2 == 1 {
+						sess = "k1"
+					}
+					h.postJSON(agent, chunk(sess, fmt.Sprintf("u%d", i)))
+				}
+			}()
+			live, _ := h.openLive(ctx, "p1")
+			wg.Wait()
+			seen := map[string]int{}
+			for len(seen) < n+1 { // + the spawn update
+				seen[textOf(next(t, live))]++
+			}
+			expectSilent(t, live)
+			for k, v := range seen {
+				if v != 1 {
+					t.Fatalf("%s delivered %d times", k, v)
+				}
+			}
+		})
+	}
+}

@@ -65,8 +65,8 @@ Debug endpoints:
 
 - `GET /debug/view`: live session page (browser)
 - `GET /debug/live?session=ID`: one session as SSE — its history replayed,
-  then live updates (what the page uses; earlier subagent updates are not
-  replayed)
+  then live updates (what the page uses; the replay includes the
+  session's subagents)
 - `GET /debug/sessions`: tracked state of every session (JSON)
 - `GET /debug/messages/{seq}`: the exact original bytes of log entry `#seq`
 

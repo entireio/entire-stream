@@ -44,6 +44,13 @@ var (
 	historyBytesLimit = 64 << 20
 )
 
+// histEntry is one stored session/update. seq is tracker-wide and strictly
+// increasing, so histories of related sessions can be merged in arrival order.
+type histEntry struct {
+	seq uint64
+	raw []byte
+}
+
 type toolCall struct {
 	Name   string `json:"name,omitempty"`
 	Title  string `json:"title,omitempty"`
@@ -96,7 +103,7 @@ type session struct {
 	MaxMessage int                  `json:"maxMessageBytes"`
 	Forwarded  int                  `json:"forwarded"`
 
-	history      [][]byte
+	history      []histEntry
 	historyBytes int
 	histWarned   bool
 	// expiredWarned records identity keys already warned about for an
@@ -120,6 +127,7 @@ type tracker struct {
 	sessions map[string]*session
 	order    []string
 	deleted  map[string]bool // connection IDs that sent DELETE
+	histSeq  uint64          // last history sequence number handed out
 }
 
 func newTracker(now func() time.Time) *tracker {
@@ -257,7 +265,8 @@ func (t *tracker) recordHistoryLocked(s *session, raw []byte, ev *events) {
 	// After the first refusal nothing more is stored, so a replay is a clean
 	// prefix of the session rather than one with holes in it.
 	if !s.histWarned && len(s.history) < historyLimit && s.historyBytes+len(raw) <= historyBytesLimit {
-		s.history = append(s.history, raw)
+		t.histSeq++
+		s.history = append(s.history, histEntry{seq: t.histSeq, raw: raw})
 		s.historyBytes += len(raw)
 		return
 	}
@@ -826,7 +835,7 @@ func (t *tracker) attachViewer(sessID string, c call, replay bool) ([][]byte, ev
 	if !replay {
 		return nil, ev
 	}
-	return append([][]byte(nil), s.history...), ev
+	return t.replayLocked(s), ev
 }
 
 // known reports whether the session exists. Sessions are never deleted, so a
@@ -836,6 +845,35 @@ func (t *tracker) known(id string) bool {
 	defer t.mu.Unlock()
 	_, ok := t.sessions[id]
 	return ok
+}
+
+// replayLocked returns the session's history merged with that of all its
+// descendants (subagents, their subagents, ...), ordered by arrival. Live
+// forwarding already sends a descendant's updates to its ancestors' viewers,
+// so replay must cover them too.
+func (t *tracker) replayLocked(root *session) [][]byte {
+	var all []histEntry
+	visited := map[string]bool{} // cycles are rejected; stay defensive
+	var walk func(s *session)
+	walk = func(s *session) {
+		if visited[s.ID] {
+			return
+		}
+		visited[s.ID] = true
+		all = append(all, s.history...)
+		for _, ch := range s.Subagents {
+			if cs, ok := t.sessions[ch.SessionID]; ok {
+				walk(cs)
+			}
+		}
+	}
+	walk(root)
+	sort.Slice(all, func(i, j int) bool { return all[i].seq < all[j].seq })
+	out := make([][]byte, len(all))
+	for i, e := range all {
+		out[i] = e.raw
+	}
+	return out
 }
 
 type sessionInfo struct {

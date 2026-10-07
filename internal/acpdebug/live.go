@@ -12,8 +12,7 @@ import (
 // history, then streams live updates (including its subagents'). The viewer
 // is a throwaway connection that is removed when the stream ends, without
 // ending the watched session. The replay covers the watched session's own
-// history; subagent updates from before the view opened are not replayed
-// (they live in the child's history).
+// history plus its subagents' (all descendants), in arrival order.
 func (s *Server) handleLive(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Query().Get("session")
 	if id == "" {
