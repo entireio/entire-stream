@@ -74,5 +74,3 @@ python scripts/interop/client.py              # official ACP Python SDK interop
 ```
 
 `--addr :0` picks a free port and prints it (the host may show as `[::]`).
-
-Design: `docs/superpowers/specs/2026-10-06-acp-debug-server-design.md`.
