@@ -65,7 +65,8 @@ func TestResumerMessagesReachOwnerAndHistory(t *testing.T) {
 	if got := strings.Join(replayed, ","); got != "owner-1,alice-update,alice asks,owner-2" {
 		t.Fatalf("replayed %s", got)
 	}
-	mustContain(t, h.out.String(), "relayed to 1 participant(s) as user_message_chunk")
+	// The POST handler logs before the 202 is flushed, so the log is current.
+	mustContain(t, h.out.String(), "prompt from @alice (iss=https://entire.io) recorded and relayed to 1 participant(s) as user_message_chunk")
 }
 
 // An agent-side client that never opens its session stream must not pile up
@@ -79,5 +80,89 @@ func TestWriterWithoutStreamIsNotForwardedTo(t *testing.T) {
 	for i := 0; i < h.srv.reg.buf+10; i++ {
 		h.postJSON(map[string]string{headerConnectionID: viewer, headerSessionID: "s1"}, chunk("s1", "v"))
 	}
+	// Relies on the POST handler logging before the 202 is flushed to the
+	// client, so every log line exists by the time postJSON returns.
 	mustNotContain(t, h.out.String(), "dropped")
+}
+
+const resumeS1 = `{"jsonrpc":"2.0","id":1,"method":"session/resume","params":{"sessionId":"s1","cwd":"/r","mcpServers":[]}}`
+
+// session/close ends the session for everyone: its viewers are dropped and
+// later updates are no longer forwarded.
+func TestSessionCloseClearsParticipants(t *testing.T) {
+	h := newHarness(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	owner := map[string]string{headerConnectionID: h.initialize(), headerSessionID: "s1"}
+	h.postJSON(owner, chunk("s1", "a"))
+
+	viewer := h.initialize()
+	viewerStream := h.openStream(ctx, viewer, "s1")
+	h.postJSON(map[string]string{headerConnectionID: viewer}, resumeS1)
+
+	h.postJSON(owner, chunk("s1", "before-close"))
+	if got := textOf(next(t, viewerStream)); got != "before-close" {
+		t.Fatalf("viewer got %q", got)
+	}
+
+	h.postJSON(owner, `{"jsonrpc":"2.0","id":9,"method":"session/close","params":{"sessionId":"s1"}}`)
+	forwards := strings.Count(h.out.String(), "forwarded live")
+	h.postJSON(owner, chunk("s1", "after-close"))
+	expectNone(t, viewerStream, "viewer after session/close")
+	// The POST handler logs before the 202 is flushed, so the log is current.
+	if got := strings.Count(h.out.String(), "forwarded live"); got != forwards {
+		t.Fatalf("forwarded after session/close: %d -> %d\n%s", forwards, got, h.out.String())
+	}
+}
+
+// Updates forwarded to a viewer before it opens its session stream are
+// queued and delivered, in order, once the stream opens.
+func TestViewerForwardsQueuedBeforeSessionStreamOpens(t *testing.T) {
+	h := newHarness(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	owner := map[string]string{headerConnectionID: h.initialize(), headerSessionID: "s1"}
+	h.postJSON(owner, chunk("s1", "a"))
+
+	viewer := h.initialize()
+	h.postJSON(map[string]string{headerConnectionID: viewer}, resumeS1)
+	h.postJSON(owner, chunk("s1", "queued-1"))
+	h.postJSON(owner, chunk("s1", "queued-2"))
+
+	viewerStream := h.openStream(ctx, viewer, "s1")
+	for _, want := range []string{"queued-1", "queued-2"} {
+		if got := textOf(next(t, viewerStream)); got != want {
+			t.Fatalf("viewer got %q want %q", got, want)
+		}
+	}
+	expectNone(t, viewerStream, "extra queued message")
+}
+
+// A prompt with several content blocks is relayed and recorded as one
+// user_message_chunk per block, in order.
+func TestMultiBlockPromptIsRelayedAsOneChunkPerBlock(t *testing.T) {
+	h := newHarness(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	owner := h.initialize()
+	h.postJSON(map[string]string{headerConnectionID: owner, headerSessionID: "s1"}, chunk("s1", "owner-1"))
+	ownerStream := h.openStream(ctx, owner, "s1")
+
+	alice := h.initialize()
+	aliceHdr := map[string]string{headerConnectionID: alice, headerSessionID: "s1", "Authorization": bearer("alice")}
+	h.postJSON(map[string]string{headerConnectionID: alice, "Authorization": bearer("alice")}, resumeS1)
+	h.postJSON(aliceHdr, `{"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{"sessionId":"s1","prompt":[{"type":"text","text":"first"},{"type":"text","text":"second"}]}}`)
+
+	for _, want := range []string{"first", "second"} {
+		m := next(t, ownerStream)
+		if kind := m["params"].(map[string]any)["update"].(map[string]any)["sessionUpdate"]; kind != "user_message_chunk" || textOf(m) != want {
+			t.Fatalf("owner got %v, want user_message_chunk %q", m, want)
+		}
+	}
+	expectNone(t, ownerStream, "third chunk")
+
+	replayed, _ := loadAndWatch(t, h, ctx, "s1")
+	if got := strings.Join(replayed, ","); got != "owner-1,first,second" {
+		t.Fatalf("replayed %s", got)
+	}
 }
