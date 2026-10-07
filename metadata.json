@@ -1,0 +1,48 @@
+{
+  "cli_version": "0.11.4-nightly.202610050640.3299a0f9d",
+  "checkpoint_id": "01M4AE6VC9GJVFXZWR71NAMPY8",
+  "strategy": "manual-commit",
+  "branch": "peyton/ent-2785-local-debug-acp-server-for-testing",
+  "checkpoints_count": 2,
+  "files_touched": [
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/.gitignore",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/README.md",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/cmd/acp-debug-server/main.go",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/go.mod",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/internal/acpdebug/identity.go",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/internal/acpdebug/identity_test.go",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/internal/acpdebug/live_test.go",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/internal/acpdebug/logger.go",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/internal/acpdebug/logger_test.go",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/internal/acpdebug/participants_test.go",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/internal/acpdebug/registry.go",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/internal/acpdebug/server.go",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/internal/acpdebug/server_test.go",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/internal/acpdebug/summary.go",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/internal/acpdebug/summary_test.go",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/internal/acpdebug/tracker.go",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/internal/acpdebug/tracker_test.go",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/scripts/interop/client.py",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/scripts/smoke.sh",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/testdata/session-updates.jsonl",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server.md",
+    "docs/superpowers/plans/2026-10-07-acp-chat-and-viewer.md",
+    "docs/superpowers/specs/2026-10-06-acp-debug-server-design.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 924,
+    "cache_creation_tokens": 1241033,
+    "cache_read_tokens": 196498389,
+    "output_tokens": 464054,
+    "api_call_count": 398
+  }
+}
