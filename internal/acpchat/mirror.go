@@ -39,6 +39,8 @@ type mirror struct {
 	disabled   bool
 	turn       int
 	stopListen context.CancelFunc
+	streamGen  int  // counts listen calls, so an old stream can't touch streamOpen
+	streamOpen bool // the current session stream is open and being read
 
 	amu     sync.Mutex                      // guards answers and permN
 	answers map[string]chan json.RawMessage // offered permission requests awaiting an answer, by id
@@ -252,7 +254,7 @@ func (m *mirror) offerPermission(sessionID string, params json.RawMessage) (<-ch
 		return nil, func() {}
 	}
 	m.mu.Lock()
-	listening := m.ready && !m.disabled && m.stopListen != nil
+	listening := m.ready && !m.disabled && m.streamOpen
 	m.mu.Unlock()
 	if !listening {
 		return nil, func() {}
@@ -305,6 +307,18 @@ func (m *mirror) listen(sessionID string, out chan<- remotePrompt) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m.stopListen = cancel
+	m.streamGen++
+	m.streamOpen = false
+	gen := m.streamGen
+	// setOpen records whether this stream is open, unless a newer one
+	// replaced it.
+	setOpen := func(open bool) {
+		m.mu.Lock()
+		if m.streamGen == gen {
+			m.streamOpen = open
+		}
+		m.mu.Unlock()
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.url, nil)
 	if err != nil {
 		m.mu.Unlock()
@@ -324,10 +338,13 @@ func (m *mirror) listen(sessionID string, out chan<- remotePrompt) {
 			resp.Body.Close()
 			err = fmt.Errorf("GET %s: %s", m.url, resp.Status)
 		}
-		opened <- err
 		if err != nil {
+			opened <- err
 			return
 		}
+		setOpen(true)
+		opened <- nil
+		defer setOpen(false)
 		defer resp.Body.Close()
 		sc := bufio.NewScanner(resp.Body)
 		sc.Buffer(nil, 16<<20)
