@@ -861,3 +861,35 @@ func TestEmptyIDsAreIgnored(t *testing.T) {
 		t.Fatalf("tools=%v warnings=%d", s.Tools, s.Warnings)
 	}
 }
+
+// Once the byte cap refuses a message, nothing later is stored either, so a
+// replay is a clean prefix of the session instead of having holes in it.
+func TestHistoryStopsAtFirstRefusal(t *testing.T) {
+	_, small := upd("s1", textChunk)
+	old := historyBytesLimit
+	historyBytesLimit = len(small) * 3
+	defer func() { historyBytesLimit = old }()
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: alice}
+	feed(tr, c, "s1", textChunk)
+	feed(tr, c, "s1", `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"`+strings.Repeat("x", len(small)*3)+`"}}`)
+	feed(tr, c, "s1", textChunk)
+	if h := tr.history("s1"); len(h) != 1 || string(h[0]) != string(small) {
+		t.Fatalf("history = %d entries, want only the first message", len(h))
+	}
+}
+
+// A later end signal with a real stop reason replaces an "unspecified" one
+// from an earlier duplicate, without logging the turn end again.
+func TestDuplicateTurnEndUpgradesUnspecifiedReason(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: alice}
+	feed(tr, c, "s1", `{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"go"}}`)
+	feed(tr, c, "s1", `{"sessionUpdate":"state_update","state":"idle"}`)
+	got := strings.Join(tr.turnEnded("s1", "end_turn", c), "\n")
+	mustNotContain(t, got, "◆")
+	s := snapOf(tr, "s1")
+	if len(s.Turns) != 1 || s.Turns[0].StopReason != "end_turn" {
+		t.Fatalf("turns = %+v", s.Turns)
+	}
+}

@@ -246,7 +246,9 @@ func (t *tracker) observe(c call, m message, raw []byte, sessID string) events {
 // recordHistoryLocked stores raw for session/load replay unless a history
 // limit would be exceeded; the first refusal is warned about once.
 func (t *tracker) recordHistoryLocked(s *session, raw []byte, ev *events) {
-	if len(s.history) < historyLimit && s.historyBytes+len(raw) <= historyBytesLimit {
+	// After the first refusal nothing more is stored, so a replay is a clean
+	// prefix of the session rather than one with holes in it.
+	if !s.histWarned && len(s.history) < historyLimit && s.historyBytes+len(raw) <= historyBytesLimit {
 		s.history = append(s.history, raw)
 		s.historyBytes += len(raw)
 		return
@@ -589,7 +591,12 @@ func (t *tracker) turnEnded(sessID, stopReason string, c call) events {
 func (t *tracker) turnEndedLocked(s *session, stopReason string, ev *events) {
 	if !s.turnOpen() {
 		if len(s.Turns) > 0 {
-			return // duplicate end signal for a turn that already ended
+			// Duplicate end signal for a turn that already ended: keep its
+			// accounting, but let a real reason replace "unspecified".
+			if last := &s.Turns[len(s.Turns)-1]; last.StopReason == "unspecified" {
+				last.StopReason = stopReason
+			}
+			return
 		}
 		s.Turns = append(s.Turns, turn{StartedAt: t.now()}) // end without a start
 	}
