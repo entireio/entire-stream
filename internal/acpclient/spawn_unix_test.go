@@ -4,6 +4,7 @@ package acpclient
 
 import (
 	"bufio"
+	"context"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -14,7 +15,7 @@ import (
 
 // A child that outlives the agent process itself is still killed by KillGroup.
 func TestKillGroupKillsOrphanedChildren(t *testing.T) {
-	cmd := exec.Command("sh", "-c", "sleep 60 & echo $!; exit 0")
+	cmd := exec.CommandContext(context.Background(), "sh", "-c", "sleep 60 & echo $!; exit 0")
 	isolate(cmd)
 	out, err := cmd.StdoutPipe()
 	if err != nil {
