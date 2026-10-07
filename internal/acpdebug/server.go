@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -33,10 +34,13 @@ const (
 	disconnectGrace = 2 * time.Second
 )
 
-// keepaliveInterval paces SSE comment lines so a vanished client surfaces
-// as a write error instead of a stream held open forever. A variable so
-// tests can shorten it.
-var keepaliveInterval = 15 * time.Second
+const (
+	// defaultKeepalive paces SSE comment lines so a vanished client surfaces
+	// as a write error instead of a stream held open forever.
+	defaultKeepalive = 15 * time.Second
+	// maxBatch bounds how many elements of a JSON-RPC batch are handled.
+	maxBatch = 1000
+)
 
 // Options configures a Server.
 type Options struct {
@@ -54,26 +58,35 @@ type Options struct {
 // Server is an http.Handler for the ACP endpoint. Mount it at the endpoint
 // path (conventionally /acp), and DebugHandler at /debug/sessions.
 type Server struct {
-	reg   *registry
-	log   *logger
-	trk   *tracker
-	grace time.Duration
+	reg       *registry
+	log       *logger
+	trk       *tracker
+	grace     time.Duration
+	keepalive time.Duration
+
+	done      chan struct{} // closed by Close
+	closeOnce sync.Once
 }
 
 // New returns a Server.
 func New(opts Options) *Server {
 	return &Server{
-		reg:   newRegistry(),
-		log:   &logger{out: opts.Out, jsonl: opts.JSONL, compact: opts.Compact, full: opts.Full},
-		trk:   newTracker(time.Now),
-		grace: disconnectGrace,
+		reg:       newRegistry(defaultStreamBuffer),
+		log:       &logger{out: opts.Out, jsonl: opts.JSONL, compact: opts.Compact, full: opts.Full},
+		trk:       newTracker(time.Now),
+		grace:     disconnectGrace,
+		keepalive: defaultKeepalive,
+		done:      make(chan struct{}),
 	}
 }
 
 // Close prints a summary of every session still live, then ends all open
 // SSE streams so their handlers return. Call it before
 // http.Server.Shutdown, which otherwise waits for streams to end on their own.
+// Streams opened after Close end immediately, and pending disconnect watches
+// are cancelled. It is safe to call more than once.
 func (s *Server) Close() {
+	s.closeOnce.Do(func() { close(s.done) })
 	s.log.events("", s.trk.finalSummaries())
 	s.reg.closeAll()
 }
@@ -164,6 +177,10 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		notes = append(notes, fmt.Sprintf("spec: batch of %d (RFD says 501); handling each", len(batch)))
+		if len(batch) > maxBatch {
+			notes = append(notes, fmt.Sprintf("spec: batch of %d truncated to %d", len(batch), maxBatch))
+			batch = batch[:maxBatch]
+		}
 	} else {
 		batch = []json.RawMessage{body}
 	}
@@ -211,8 +228,8 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 			raws, targets, pev := s.trk.promptUpdates(sessID, c, m.Params)
 			e.Events = append(e.Events, pev...)
 			n := 0
-			for _, r := range raws {
-				n = max(n, s.forward(targets, r))
+			for _, u := range raws {
+				n = max(n, s.forward(targets, u))
 			}
 			if len(raws) > 0 {
 				e.Events = append(e.Events, fmt.Sprintf("%s prompt from %s recorded and relayed to %d participant(s) as user_message_chunk", markResume, c.Who.Label, n))
@@ -373,6 +390,11 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
 	if !known {
 		notes = append(notes, "spec: unknown "+headerConnectionID+" (RFD says 404); accepting")
 	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
 	st := s.reg.stream(c, sessID)
 	kicked, replaced := st.attach()
 	defer st.release(kicked)
@@ -389,11 +411,6 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
 	}
 	s.log.log(e)
 
-	flusher, ok := w.(http.Flusher)
-	if !ok {
-		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
-		return
-	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
 	w.WriteHeader(http.StatusOK)
@@ -410,9 +427,23 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
 			s.watchDisconnect(c, st)
 		}
 	}
-	ping := time.NewTicker(keepaliveInterval)
+	ping := time.NewTicker(s.keepalive)
 	defer ping.Stop()
 	for {
+		// A replaced or shut-down reader must not dequeue: select picks among
+		// ready cases at random, so check these first.
+		select {
+		case <-kicked:
+			end("replaced by a newer reader")
+			return
+		case <-c.closed:
+			end("connection closed")
+			return
+		case <-s.done:
+			end("server closed")
+			return
+		default:
+		}
 		select {
 		case <-ping.C:
 			if _, err := io.WriteString(w, ": ping\n\n"); err != nil {
@@ -421,6 +452,7 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
 			}
 			flusher.Flush()
 		case msg := <-st.queue:
+			st.taken(msg)
 			if _, err := w.Write(sseData(msg)); err != nil {
 				writeFailed(err)
 				return
@@ -431,6 +463,9 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-c.closed:
 			end("connection closed")
+			return
+		case <-s.done:
+			end("server closed")
 			return
 		case <-r.Context().Done():
 			end("client went away")
@@ -446,10 +481,19 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
 // connection stream dropped ever came back or sent DELETE.
 func (s *Server) watchDisconnect(c *connection, st *stream) {
 	time.AfterFunc(s.grace, func() {
+		select {
+		case <-s.done:
+			return
+		default:
+		}
 		st.mu.Lock()
 		reconnected := st.attached
 		st.mu.Unlock()
 		s.log.events(c.id, s.trk.connStreamGone(c.id, reconnected))
+		// Nobody is coming back: free the connection's streams and queues.
+		if cur, ok := s.reg.lookup(c.id); ok && cur == c && !reconnected {
+			s.reg.remove(c.id)
+		}
 	})
 }
 

@@ -649,10 +649,8 @@ func TestRequestWithoutConnectionIDGetsNoReply(t *testing.T) {
 }
 
 func TestKeepalivePingArrivesOnIdleStream(t *testing.T) {
-	old := keepaliveInterval
-	keepaliveInterval = 20 * time.Millisecond
-	t.Cleanup(func() { keepaliveInterval = old })
 	h := newHarness(t)
+	h.srv.keepalive = 20 * time.Millisecond
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, h.url, nil)
@@ -757,10 +755,8 @@ func TestNoMismatchWarningForChildOfHeaderSession(t *testing.T) {
 }
 
 func TestQueueFullDropIsWarned(t *testing.T) {
-	old := streamBuffer
-	streamBuffer = 2
-	t.Cleanup(func() { streamBuffer = old })
 	h := newHarness(t)
+	h.srv.reg.buf = 2
 	conn := h.initialize() // its connection stream is never opened
 	for i := 0; i < 3; i++ {
 		h.postJSON(map[string]string{headerConnectionID: conn}, `{"jsonrpc":"2.0","id":1,"method":"session/new","params":{}}`)
@@ -824,11 +820,7 @@ func TestWriteFailureOnConnectionStreamReportsDisconnect(t *testing.T) {
 		prep func(s *Server, c *connection)
 	}{
 		{"data write", func(s *Server, c *connection) { s.reg.push(c, connectionStream, []byte(`{}`)) }},
-		{"ping write", func(*Server, *connection) {
-			old := keepaliveInterval
-			keepaliveInterval = time.Millisecond
-			t.Cleanup(func() { keepaliveInterval = old })
-		}},
+		{"ping write", func(s *Server, _ *connection) { s.keepalive = time.Millisecond }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out := &syncBuffer{}
@@ -854,4 +846,142 @@ func TestWriteFailureOnConnectionStreamReportsDisconnect(t *testing.T) {
 
 func agentChunk(sess, text string) string {
 	return `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + sess + `","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"` + text + `"}}}}`
+}
+
+// ---- shutdown, leaks, bounds ----
+
+func TestGetAfterCloseReturnsPromptly(t *testing.T) {
+	h := newHarness(t)
+	conn := h.initialize()
+	h.srv.Close()
+	for _, id := range []string{conn, "never-seen"} {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		expectClosed(t, h.openStream(ctx, id, ""))
+	}
+}
+
+func TestCloseCancelsPendingDisconnectWatch(t *testing.T) {
+	h := newHarness(t)
+	h.srv.grace = 150 * time.Millisecond
+	conn := h.initialize()
+	ctx, cancel := context.WithCancel(context.Background())
+	st := h.openStream(ctx, conn, "")
+	h.postJSON(map[string]string{headerConnectionID: conn}, `{"jsonrpc":"2.0","id":1,"method":"session/new","params":{}}`)
+	next(t, st)
+	cancel()
+	waitLog(t, h, "connection stream ended: client went away")
+	h.srv.Close()
+	before := h.out.String()
+	time.Sleep(400 * time.Millisecond)
+	if after := h.out.String(); after != before {
+		t.Fatalf("log changed after Close:\n%s", strings.TrimPrefix(after, before))
+	}
+	mustNotContain(t, h.out.String(), "without DELETE")
+}
+
+// flushHook runs onFlush once, on the first Flush (right after the SSE
+// headers go out and before the handler's read loop).
+type flushHook struct {
+	*httptest.ResponseRecorder
+	onFlush func()
+}
+
+func (f *flushHook) Flush() {
+	if f.onFlush != nil {
+		f.onFlush()
+		f.onFlush = nil
+	}
+	f.ResponseRecorder.Flush()
+}
+
+func TestReplacedReaderNeverTakesQueuedMessages(t *testing.T) {
+	const n = 20
+	for i := 0; i < 10; i++ {
+		s := New(Options{})
+		c, _ := s.reg.get("c1")
+		for j := 0; j < n; j++ {
+			s.reg.push(c, connectionStream, []byte(`{}`))
+		}
+		rec := &flushHook{ResponseRecorder: httptest.NewRecorder()}
+		rec.onFlush = func() { s.reg.stream(c, connectionStream).attach() } // reader B kicks A
+		req := httptest.NewRequest(http.MethodGet, "/acp", nil)
+		req.Header.Set(headerConnectionID, "c1")
+		s.handleGet(rec, req)
+		if got := strings.Count(rec.Body.String(), "data: "); got != 0 {
+			t.Fatalf("round %d: kicked reader consumed %d messages", i, got)
+		}
+		if got := len(s.reg.stream(c, connectionStream).queue); got != n {
+			t.Fatalf("round %d: %d messages left queued, want %d", i, got, n)
+		}
+	}
+}
+
+func TestDisconnectWithoutDeleteRemovesConnection(t *testing.T) {
+	h := newHarness(t)
+	h.srv.grace = 30 * time.Millisecond
+	conn := h.initialize()
+	ctx, cancel := context.WithCancel(context.Background())
+	st := h.openStream(ctx, conn, "")
+	h.postJSON(map[string]string{headerConnectionID: conn}, `{"jsonrpc":"2.0","id":1,"method":"session/new","params":{}}`)
+	next(t, st)
+	cancel()
+	waitLog(t, h, "without DELETE")
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if _, ok := h.srv.reg.lookup(conn); !ok {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("connection still registered after disconnect was reported")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestHugeBatchIsTruncated(t *testing.T) {
+	h := newHarness(t)
+	conn := h.initialize()
+	var sb strings.Builder
+	sb.WriteString("[")
+	for i := 0; i < 1005; i++ {
+		if i > 0 {
+			sb.WriteString(",")
+		}
+		sb.WriteString(`{"jsonrpc":"2.0","method":"note"}`)
+	}
+	sb.WriteString("]")
+	h.postJSON(map[string]string{headerConnectionID: conn}, sb.String())
+	mustContain(t, h.out.String(), "spec: batch of 1005 truncated to 1000")
+	if got := strings.Count(h.jsonl.String(), `"method":"note"`); got != 1000 {
+		t.Fatalf("handled %d notifications, want 1000", got)
+	}
+}
+
+func TestStreamByteBudgetDropsAndRecovers(t *testing.T) {
+	h := newHarness(t)
+	h.srv.reg.maxBytes = 100
+	conn := h.initialize()
+	c, _ := h.srv.reg.lookup(conn)
+	msg := []byte(`{"pad":"` + strings.Repeat("x", 50) + `"}`) // 60 bytes
+	if !h.srv.reg.push(c, connectionStream, msg) {
+		t.Fatal("first push should fit")
+	}
+	if h.srv.reg.push(c, connectionStream, msg) {
+		t.Fatal("second push should exceed the byte budget")
+	}
+	st := h.openStream(context.Background(), conn, "")
+	next(t, st)
+	deadline := time.Now().Add(2 * time.Second)
+	for !h.srv.reg.push(c, connectionStream, msg) { // draining frees the budget
+		if time.Now().After(deadline) {
+			t.Fatal("budget not released after the reader dequeued")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	// The server-level path reports the drop.
+	for i := 0; i < 3; i++ {
+		h.srv.push(c, connectionStream, nil, msg, nil)
+	}
+	mustContain(t, h.out.String(), "dropped outbound message", "buffer full")
 }
