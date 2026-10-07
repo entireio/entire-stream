@@ -120,9 +120,6 @@ type tracker struct {
 	sessions map[string]*session
 	order    []string
 	deleted  map[string]bool // connection IDs that sent DELETE
-	// pending holds events raised where no events can be returned
-	// (promptUpdates); the next observeForward/turnEnded call emits them.
-	pending events
 }
 
 func newTracker(now func() time.Time) *tracker {
@@ -246,12 +243,6 @@ func (t *tracker) observe(c call, m message, raw []byte, sessID string) events {
 	return ev
 }
 
-func (t *tracker) drainPendingLocked() events {
-	ev := t.pending
-	t.pending = nil
-	return ev
-}
-
 // recordHistoryLocked stores raw for session/load replay unless a history
 // limit would be exceeded; the first refusal is warned about once.
 func (t *tracker) recordHistoryLocked(s *session, raw []byte, ev *events) {
@@ -276,7 +267,7 @@ func (t *tracker) recordHistoryLocked(s *session, raw []byte, ev *events) {
 func (t *tracker) observeForward(c call, m message, raw []byte, sessID string) (events, []target) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	ev := t.drainPendingLocked()
+	var ev events
 
 	// Responses POSTed back by the client side (e.g. an agent-side client
 	// answering session/prompt, or a permission reply).
@@ -587,7 +578,7 @@ func (t *tracker) turnStartedLocked(s *session, why string, ev *events) {
 func (t *tracker) turnEnded(sessID, stopReason string, c call) events {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	ev := t.drainPendingLocked()
+	var ev events
 	if sessID == "" {
 		return ev
 	}
@@ -729,34 +720,35 @@ func (t *tracker) targetsLocked(sessID, sender string) []target {
 // promptUpdates records a session/prompt's content as user_message_chunk
 // updates (ACP's session/load replays user messages too) and returns them
 // with the participants to forward them to, atomically like observeForward.
-func (t *tracker) promptUpdates(sessID string, c call, params json.RawMessage) ([][]byte, []target) {
+func (t *tracker) promptUpdates(sessID string, c call, params json.RawMessage) ([][]byte, []target, events) {
 	var p struct {
 		Prompt []json.RawMessage `json:"prompt"`
 	}
 	if json.Unmarshal(params, &p) != nil || len(p.Prompt) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if sessID == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	s, ok := t.sessions[sessID]
 	if !ok {
-		return nil, nil
+		return nil, nil, nil
 	}
 	var raws [][]byte
+	var ev events
 	for _, block := range p.Prompt {
 		raw, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{
 			"sessionId": sessID,
 			"update":    map[string]any{"sessionUpdate": "user_message_chunk", "content": block},
 		}})
 		raws = append(raws, raw)
-		t.recordHistoryLocked(s, raw, &t.pending)
+		t.recordHistoryLocked(s, raw, &ev)
 	}
 	fwd := t.targetsLocked(sessID, c.Conn)
 	s.Forwarded += len(fwd) * len(raws)
-	return raws, fwd
+	return raws, fwd, ev
 }
 
 // attachViewer registers c.Conn as a live viewer of the session and, when

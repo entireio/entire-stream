@@ -474,7 +474,7 @@ func TestPromptUpdatesRecordAndForward(t *testing.T) {
 	tr := newTestTracker()
 	tr.created("s1", "/r", call{Conn: "c1", Who: alice})
 	tr.attachViewer("s1", call{Conn: "c2", Who: bob}, false)
-	raws, fwd := tr.promptUpdates("s1", call{Conn: "c1", Who: alice},
+	raws, fwd, _ := tr.promptUpdates("s1", call{Conn: "c1", Who: alice},
 		json.RawMessage(`{"sessionId":"s1","prompt":[{"type":"text","text":"a"},{"type":"text","text":"b"}]}`))
 	if len(raws) != 2 || len(fwd) != 1 || fwd[0].Conn != "c2" {
 		t.Fatalf("raws=%d fwd=%+v", len(raws), fwd)
@@ -488,7 +488,7 @@ func TestPromptUpdatesRecordAndForward(t *testing.T) {
 	if f := snapOf(tr, "s1").Forwarded; f != 2 {
 		t.Fatalf("forwarded = %d", f)
 	}
-	if r, f := tr.promptUpdates("s1", call{Conn: "c1"}, json.RawMessage(`{"prompt":[]}`)); r != nil || f != nil {
+	if r, f, _ := tr.promptUpdates("s1", call{Conn: "c1"}, json.RawMessage(`{"prompt":[]}`)); r != nil || f != nil {
 		t.Fatal("empty prompt produced updates")
 	}
 }
@@ -786,20 +786,25 @@ func TestHistoryByteLimitWarnsOnce(t *testing.T) {
 	}
 }
 
-func TestPromptHistoryLimitWarnsOnceOnNextEvent(t *testing.T) {
+func TestPromptHistoryLimitWarningIsReturned(t *testing.T) {
 	old := historyLimit
 	historyLimit = 1
 	defer func() { historyLimit = old }()
 	tr := newTestTracker()
 	c := call{Conn: "c1", Who: alice}
 	tr.created("s1", "", c)
-	raws, _ := tr.promptUpdates("s1", c, json.RawMessage(`{"prompt":[{"type":"text","text":"a"},{"type":"text","text":"b"},{"type":"text","text":"c"}]}`))
+	prompt := json.RawMessage(`{"prompt":[{"type":"text","text":"a"},{"type":"text","text":"b"},{"type":"text","text":"c"}]}`)
+	raws, _, ev := tr.promptUpdates("s1", c, prompt)
 	if len(raws) != 3 || len(tr.history("s1")) != 1 {
 		t.Fatalf("raws=%d history=%d", len(raws), len(tr.history("s1")))
 	}
-	got := feed(tr, c, "s1", textChunk) + feed(tr, c, "s1", textChunk)
-	if n := strings.Count(got, "truncated for replay"); n != 1 {
-		t.Fatalf("warnings logged = %d in %q", n, got)
+	if got := strings.Join(ev, "\n"); strings.Count(got, "⚠ history for s1 truncated for replay (limit reached)") != 1 {
+		t.Fatalf("events = %q", got)
+	}
+	// Later events carry no delayed warning and it is not repeated.
+	mustNotContain(t, feed(tr, c, "s1", textChunk), "truncated")
+	if _, _, ev := tr.promptUpdates("s1", c, prompt); len(ev) != 0 {
+		t.Fatalf("repeated warning: %v", ev)
 	}
 }
 
@@ -842,7 +847,7 @@ func TestEmptyIDsAreIgnored(t *testing.T) {
 	if ev := tr.turnEnded("", "end_turn", c); len(ev) != 0 {
 		t.Fatalf("events = %v", ev)
 	}
-	if raws, fwd := tr.promptUpdates("", c, json.RawMessage(`{"prompt":[{"type":"text","text":"a"}]}`)); raws != nil || fwd != nil {
+	if raws, fwd, ev := tr.promptUpdates("", c, json.RawMessage(`{"prompt":[{"type":"text","text":"a"}]}`)); raws != nil || fwd != nil || ev != nil {
 		t.Fatalf("prompt updates for empty session")
 	}
 	if len(tr.sessions) != 0 {
