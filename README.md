@@ -3,6 +3,41 @@
 Tooling for streaming live agent sessions in Entire over the
 [Agent Client Protocol](https://agentclientprotocol.com) (ACP).
 
+## Try it: chat with an agent and watch it live
+
+Terminal 1 — the debug server:
+
+```sh
+go run ./cmd/acp-debug-server --compact
+```
+
+Terminal 2 — chat with Claude Code (needs Node for `npx` and a Claude Code
+login; the first run downloads the ACP adapter):
+
+```sh
+go run ./cmd/acp-chat
+```
+
+Type a prompt and press Enter; the reply, tool calls and plans stream in, and
+every update is mirrored to the debug server (a stand-in for `entire stream`).
+Ctrl-C cancels the running turn; Ctrl-C twice within 2 s, or `/quit`, exits.
+
+Browser — open <http://127.0.0.1:8787/debug/view>: sessions on the left, the
+selected conversation on the right, updating live (read-only).
+
+`acp-chat` options:
+
+- `--agent "<cmd args>"`: another ACP agent over stdio (split on spaces, no
+  quoting), e.g. the Codex adapter.
+- `--cwd DIR`: the agent's working directory. Default: a fresh temp dir that
+  is removed on exit. Tool permissions are auto-approved unless `--ask`, so be
+  careful pointing it at a real checkout.
+- `--ask`: confirm each permission with y/n. A line typed while the agent is
+  working may be taken as the next answer.
+- `--as HANDLE`: the identity the debug server shows (default `$USER`).
+- `--server URL`: the debug server's `/acp` URL; `--server ""` disables
+  mirroring.
+
 ## acp-debug-server
 
 A local ACP [Streamable HTTP](https://agentclientprotocol.com/rfds/streamable-http-websocket-transport)
@@ -25,19 +60,24 @@ It serves HTTP/1.1 and unencrypted HTTP/2 (h2c) on the same port.
 
 Debug endpoints:
 
+- `GET /debug/view`: live session page (browser)
+- `GET /debug/live?session=ID`: one session as SSE — its history replayed,
+  then live updates (what the page uses; earlier subagent updates are not
+  replayed)
 - `GET /debug/sessions`: tracked state of every session (JSON)
 - `GET /debug/messages/{seq}`: the exact original bytes of log entry `#seq`
 
-`DebugHandler` routes are absolute (`/debug/sessions`, `/debug/messages/{seq}`),
-so mount it at `/debug/`.
+`DebugHandler` routes are absolute (`/debug/view`, `/debug/live`,
+`/debug/sessions`, `/debug/messages/{seq}`), so mount it at `/debug/`.
 
 Log markers: `●` info, `◆` waiting for input, `↻` resume/replay/forward,
 `✗` failure, `⚠` warning, `■` session ended (followed by a summary).
 
 The server accepts and logs spec violations as `spec:` notes. The only error
 responses are 400 (GET without `Acp-Connection-Id`), 405 (other methods), 500
-(non-flushing writer), and 404 from `/debug/messages` for unknown or evicted
-entries. `/debug/messages` returns the exact bytes as received, but bodies are
+(non-flushing writer), 404 from `/debug/messages` for unknown or evicted
+entries, and 400/404/503 from `/debug/live` (missing or unknown session, server
+shutting down). `/debug/messages` returns the exact bytes as received, but bodies are
 cut at 16 MiB and old messages are evicted (then 404). Identity labels come
 from unverified JWT claims (display only), are sanitized, and raw credentials
 are never logged. Ownership changes are flagged, never enforced. State is in
