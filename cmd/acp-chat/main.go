@@ -7,7 +7,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -85,11 +84,17 @@ func run(argv []string, opts acpchat.Options) int {
 	defer quit()
 
 	// The agent's stderr still reaches ours; its end is kept for failure
-	// reports to the debug server.
+	// reports to the debug server, which wait briefly for its last words.
 	tail := &acpchat.StderrTail{}
-	opts.Stderr = tail.String
+	stderr, err := tail.Pipe(os.Stderr)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "acp-chat: %v\n", err)
+		return 1
+	}
+	opts.Stderr = tail.Settled
 	chat := acpchat.New(opts)
-	conn, cmd, err := acpclient.SpawnStderr(agentCtx, chat, io.MultiWriter(os.Stderr, tail), argv[0], argv[1:]...)
+	conn, cmd, err := acpclient.SpawnStderr(agentCtx, chat, stderr, argv[0], argv[1:]...)
+	stderr.Close() // the agent has its own copy
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "acp-chat: starting agent %q: %v%s\n", argv[0], err, startHint(argv[0], err))
 		return 1
