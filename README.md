@@ -1,1 +1,76 @@
 # entire-stream
+
+Tooling for streaming live agent sessions in Entire over the
+[Agent Client Protocol](https://agentclientprotocol.com) (ACP).
+
+## acp-debug-server
+
+A local ACP [Streamable HTTP](https://agentclientprotocol.com/rfds/streamable-http-websocket-transport)
+endpoint that logs everything a client sends: every message, who sent it
+(Entire JWT claims, decoded without verification), session lifecycle (turns,
+waiting for input, resume, end), failures, tool calls, skills and subagents.
+It answers just enough for spec-following clients to create, prompt, list,
+load, resume and close sessions, and forwards live updates between everyone
+in a session.
+
+```sh
+go run ./cmd/acp-debug-server                 # http://127.0.0.1:8787/acp
+go run ./cmd/acp-debug-server --compact       # summaries and events only
+go run ./cmd/acp-debug-server --full          # never abbreviate message bodies
+go run ./cmd/acp-debug-server --jsonl out.jsonl --addr 127.0.0.1:0
+```
+
+Point an ACP client (e.g. `entire stream`) at `http://127.0.0.1:8787/acp`.
+It serves HTTP/1.1 and unencrypted HTTP/2 (h2c) on the same port.
+
+Debug endpoints:
+
+- `GET /debug/sessions`: tracked state of every session (JSON)
+- `GET /debug/messages/{seq}`: the exact original bytes of log entry `#seq`
+
+`DebugHandler` routes are absolute (`/debug/sessions`, `/debug/messages/{seq}`),
+so mount it at `/debug/`.
+
+Log markers: `●` info, `◆` waiting for input, `↻` resume/replay/forward,
+`✗` failure, `⚠` warning, `■` session ended (followed by a summary).
+
+The server accepts and logs spec violations as `spec:` notes. The only error
+responses are 400 (GET without `Acp-Connection-Id`), 405 (other methods), 500
+(non-flushing writer), and 404 from `/debug/messages` for unknown or evicted
+entries. `/debug/messages` returns the exact bytes as received, but bodies are
+cut at 16 MiB and old messages are evicted (then 404). Identity labels come
+from unverified JWT claims (display only), are sanitized, and raw credentials
+are never logged. Ownership changes are flagged, never enforced. State is in
+memory only.
+
+Secrets: the JSONL file and `/debug/messages` contain full message bodies,
+including any secrets clients put in them (e.g. MCP server headers or env).
+Only the pretty log redacts them: values under `params.mcpServers[*].headers`,
+`.env`, and keys named like authorization, api key, token, secret or password
+print as `[redacted]`.
+
+There is no auth and the server never rejects a request, so while it runs any
+local web page can POST to it. Only run it when needed.
+
+Agent-side clients (e.g. `entire stream` as the agent): the stub answers
+`session/prompt` immediately with `end_turn`, so agent output that follows
+opens an extra "agent output without a prompt" turn unless the client sends
+its own turn-end signal. A writer that only POSTs and never opens its session
+stream receives no relayed messages.
+
+Limits: stream queue 256 msgs / 64 MiB; history 10 000 msgs / 64 MiB per
+session; stored messages 10 000 / 256 MiB; POST body 16 MiB; batch 1 000;
+disconnect grace 2 s.
+
+### Testing
+
+```sh
+go test -race ./...                           # unit tests
+go run ./cmd/acp-debug-server &               # smoke.sh waits (~10 s) for it to come up
+scripts/smoke.sh                              # curl replay + state checks
+# interop needs Python 3.12:
+pip install "agent-client-protocol[http]==0.12.1"
+python scripts/interop/client.py              # official ACP Python SDK interop
+```
+
+`--addr 127.0.0.1:0` picks a free port and prints it. Keep the host part: a bare `:0` listens on every interface, and the debug endpoints (no auth) serve logged messages with MCP secrets unredacted. On loopback the server also rejects requests whose `Host` isn't `localhost` or a loopback address, which blocks DNS-rebinding pages from reading them.

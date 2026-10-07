@@ -1,0 +1,951 @@
+package acpdebug
+
+import (
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Event markers. Each lifecycle event is one log line starting with one.
+const (
+	markInfo    = "●"
+	markIdle    = "◆"
+	markResume  = "↻"
+	markFailure = "✗"
+	markWarn    = "⚠"
+	markEnd     = "■"
+)
+
+// Session statuses.
+const (
+	statusActive       = "active"       // a turn is running
+	statusIdle         = "idle"         // waiting for user input
+	statusClosed       = "closed"       // session/close
+	statusEnded        = "ended"        // connection deleted
+	statusDisconnected = "disconnected" // stream dropped without DELETE
+)
+
+// failedStopReasons end a turn abnormally. "cancelled" is user intent, not a
+// failure.
+var failedStopReasons = map[string]bool{"refusal": true, "max_tokens": true, "max_turn_requests": true, "error": true}
+
+// History caps per session (for session/load replay): at most historyLimit
+// messages and historyBytesLimit bytes, so a --debug server stays bounded.
+// They are variables only so tests can lower them.
+//
+// Everything else grows for the life of the process by design (this is a
+// debug tool): the sessions, order and deleted maps and each session's
+// Callers map are never pruned.
+var (
+	historyLimit      = 10_000
+	historyBytesLimit = 64 << 20
+)
+
+type toolCall struct {
+	Name   string `json:"name,omitempty"`
+	Title  string `json:"title,omitempty"`
+	Status string `json:"status"` // last ACP status, never rewritten
+	// Abandoned is set when the turn or session ended while the call was
+	// still pending/in_progress.
+	Abandoned bool `json:"abandoned,omitempty"`
+	turn      int  // turn the call belongs to; calls made between turns belong to the next one
+}
+
+type turn struct {
+	StartedAt  time.Time `json:"startedAt"`
+	StopReason string    `json:"stopReason,omitempty"`
+}
+
+type child struct {
+	SessionID string `json:"sessionId"`
+	Name      string `json:"name,omitempty"`
+	State     string `json:"state,omitempty"`
+}
+
+// session is everything the debug server knows about one ACP session.
+// Exported fields are served by /debug/sessions.
+type session struct {
+	ID         string               `json:"sessionId"`
+	Parent     string               `json:"parent,omitempty"`
+	Name       string               `json:"name,omitempty"`
+	Title      string               `json:"title,omitempty"`
+	Cwd        string               `json:"cwd,omitempty"`
+	Status     string               `json:"status"`
+	Owner      identity             `json:"owner"`
+	OwnerConn  string               `json:"ownerConn"`
+	Conn       string               `json:"conn"`
+	Callers    map[string]string    `json:"callers"` // identity key → label
+	Viewers    map[string]string    `json:"viewers"` // connection → identity label; loaded/resumed, always forwarded to
+	Writers    map[string]string    `json:"writers"` // connection → identity label; created/posted, forwarded to once their session stream is open
+	CreatedAt  time.Time            `json:"createdAt"`
+	UpdatedAt  time.Time            `json:"updatedAt"`
+	Turns      []turn               `json:"turns"`
+	Updates    map[string]int       `json:"updates"`
+	Tools      map[string]*toolCall `json:"toolCalls"`
+	ToolNames  map[string]int       `json:"toolNames"`
+	Skills     map[string]int       `json:"skills"`
+	Subagents  []*child             `json:"subagents"`
+	Commands   []string             `json:"commands,omitempty"`
+	Meta       map[string]int       `json:"metaNamespaces"`
+	Protocols  map[string]int       `json:"protocols"`
+	Warnings   int                  `json:"warnings"`
+	Failures   int                  `json:"failures"`
+	MaxMessage int                  `json:"maxMessageBytes"`
+	Forwarded  int                  `json:"forwarded"`
+
+	history      [][]byte
+	historyBytes int
+	histWarned   bool
+	// expiredWarned records identity keys already warned about for an
+	// expired credential, so the warning fires once per session and identity.
+	expiredWarned map[string]bool
+}
+
+func (s *session) turnOpen() bool {
+	return len(s.Turns) > 0 && s.Turns[len(s.Turns)-1].StopReason == ""
+}
+
+func (s *session) closedOrEnded() bool {
+	return s.Status == statusClosed || s.Status == statusEnded
+}
+
+// tracker derives session state and lifecycle events from the messages the
+// server sees. It knows nothing about HTTP; the server feeds it.
+type tracker struct {
+	mu       sync.Mutex
+	now      func() time.Time
+	sessions map[string]*session
+	order    []string
+	deleted  map[string]bool // connection IDs that sent DELETE
+}
+
+func newTracker(now func() time.Time) *tracker {
+	return &tracker{now: now, sessions: map[string]*session{}, deleted: map[string]bool{}}
+}
+
+// call is the request context the tracker needs.
+type call struct {
+	Conn  string
+	Who   identity
+	Proto string
+}
+
+type events []string
+
+func (e *events) add(mark, format string, args ...any) {
+	*e = append(*e, mark+" "+fmt.Sprintf(format, args...))
+}
+
+func (t *tracker) newSession(id string, c call) *session {
+	now := t.now()
+	s := &session{
+		ID: id, Status: statusIdle, Owner: c.Who, OwnerConn: c.Conn, Conn: c.Conn,
+		Callers: map[string]string{c.Who.Key: c.Who.Label}, Viewers: map[string]string{}, Writers: map[string]string{c.Conn: c.Who.Label}, CreatedAt: now, UpdatedAt: now,
+		Updates: map[string]int{}, Tools: map[string]*toolCall{}, ToolNames: map[string]int{},
+		Skills: map[string]int{}, Meta: map[string]int{}, Protocols: map[string]int{}, expiredWarned: map[string]bool{},
+	}
+	t.sessions[id] = s
+	t.order = append(t.order, id)
+	return s
+}
+
+// label renders a session for the log: children show their parent chain.
+func (t *tracker) label(id string) string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.labelLocked(id)
+}
+
+func (t *tracker) labelLocked(id string) string {
+	return t.labelSeenLocked(id, map[string]bool{})
+}
+
+// labelSeenLocked guards against parent cycles with a visited set.
+func (t *tracker) labelSeenLocked(id string, seen map[string]bool) string {
+	s, ok := t.sessions[id]
+	if !ok || s.Parent == "" || seen[id] {
+		return id
+	}
+	seen[id] = true
+	l := t.labelSeenLocked(s.Parent, seen) + " › " + id
+	if s.Name != "" {
+		l += fmt.Sprintf(" %q", s.Name)
+	}
+	return l
+}
+
+// touch records that caller c addressed session s, flagging ownership and
+// connection changes. verb describes the action, e.g. "resumed".
+//
+// s.Conn is the connection the session lives on: DELETE of it ends the
+// session and its disconnect marks it disconnected. Only a writer moves it.
+// A viewer (a connection that loaded or resumed the session) never does,
+// else a viewer's DELETE would end the owner's live session. Loading or
+// resuming moves it only when the session has no live home (rehomeLocked).
+func (t *tracker) touch(s *session, c call, verb string, ev *events) {
+	s.UpdatedAt = t.now()
+	if c.Proto != "" {
+		s.Protocols[c.Proto]++
+	}
+	if c.Who.Expired && !s.expiredWarned[c.Who.Key] {
+		s.expiredWarned[c.Who.Key] = true
+		s.Warnings++
+		ev.add(markWarn, "credential for %s is expired", c.Who.Label)
+	}
+	if _, seen := s.Callers[c.Who.Key]; !seen {
+		s.Callers[c.Who.Key] = c.Who.Label
+		if c.Who.Key != s.Owner.Key {
+			s.Warnings++
+			ev.add(markWarn, "session %s %s by %s on %s (owner %s, created on %s)",
+				s.ID, verb, c.Who.Label, c.Conn, s.Owner.Label, s.OwnerConn)
+		}
+	}
+	if _, viewer := s.Viewers[c.Conn]; !viewer && verb != "loaded" && verb != "resumed" {
+		t.rehomeLocked(s, c, verb, ev)
+	}
+}
+
+// rehomeLocked moves session s onto c's connection.
+func (t *tracker) rehomeLocked(s *session, c call, verb string, ev *events) {
+	if c.Conn == "" || c.Conn == s.Conn {
+		return
+	}
+	ev.add(markResume, "session %s %s on %s by %s (was on %s)", s.ID, verb, c.Conn, c.Who.Label, s.Conn)
+	s.Conn = c.Conn
+	if s.Status == statusDisconnected {
+		s.Status = statusIdle
+	}
+}
+
+// created records a session the server just created via session/new.
+func (t *tracker) created(id, cwd string, c call) events {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	s := t.newSession(id, c)
+	s.Cwd = cwd
+	var ev events
+	ev.add(markInfo, "session %s created by %s on %s", id, c.Who.Label, c.Conn)
+	return ev
+}
+
+// lookup returns the session, creating it if this is the first time it is
+// seen (an agent-side client may never send session/new).
+func (t *tracker) lookup(id string, c call, via string, ev *events) *session {
+	if s, ok := t.sessions[id]; ok {
+		return s
+	}
+	s := t.newSession(id, c)
+	ev.add(markInfo, "session %s first seen via %s from %s on %s", id, via, c.Who.Label, c.Conn)
+	return s
+}
+
+// target is a viewer stream a session/update must be forwarded to.
+type target struct {
+	Conn string
+	Key  string // the session stream the participant is on
+	// Always is set for viewers (loaded/resumed): forward even before their
+	// stream opens. Writers are forwarded to only once they opened it.
+	Always bool
+}
+
+// recordHistoryLocked stores raw for session/load replay unless a history
+// limit would be exceeded; the first refusal is warned about once.
+func (t *tracker) recordHistoryLocked(s *session, raw []byte, ev *events) {
+	// After the first refusal nothing more is stored, so a replay is a clean
+	// prefix of the session rather than one with holes in it.
+	if !s.histWarned && len(s.history) < historyLimit && s.historyBytes+len(raw) <= historyBytesLimit {
+		s.history = append(s.history, raw)
+		s.historyBytes += len(raw)
+		return
+	}
+	if !s.histWarned {
+		s.histWarned = true
+		s.Warnings++
+		ev.add(markWarn, "history for %s truncated for replay (limit reached)", s.ID)
+	}
+}
+
+// observeForward updates state for one inbound JSON-RPC message (raw is its
+// exact bytes) and returns the lifecycle events it caused, plus the viewer
+// streams a session/update must be forwarded to. sessID is the session the
+// message addresses. Recording history and choosing targets happen under
+// the same lock as attachViewer, so every update reaches a viewer exactly
+// once: in the load replay or live, never both.
+func (t *tracker) observeForward(c call, m message, raw []byte, sessID string) (events, []target) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var ev events
+
+	// Responses POSTed back by the client side (e.g. an agent-side client
+	// answering session/prompt, or a permission reply).
+	if m.Method == "" {
+		if len(m.Error) > 0 {
+			ev.add(markFailure, "error response id=%s: %s", m.ID, errorText(m.Error))
+			if sessID != "" {
+				s := t.lookup(sessID, c, "error response", &ev)
+				t.touch(s, c, "answered", &ev)
+				s.Failures++
+			}
+			return ev, nil
+		}
+		var r struct {
+			StopReason string `json:"stopReason"`
+		}
+		if sessID != "" {
+			s := t.lookup(sessID, c, "response", &ev)
+			t.touch(s, c, "answered", &ev)
+			if json.Unmarshal(m.Result, &r) == nil && r.StopReason != "" {
+				t.turnEndedLocked(s, r.StopReason, &ev)
+			}
+		}
+		return ev, nil
+	}
+
+	switch m.Method {
+	case "authenticate":
+		var p struct {
+			MethodID string `json:"methodId"`
+		}
+		_ = json.Unmarshal(m.Params, &p)
+		ev.add(markInfo, "authenticate method=%s by %s", p.MethodID, c.Who.Label)
+		return ev, nil
+	case "session/list":
+		return ev, nil
+	}
+	if sessID == "" {
+		return ev, nil
+	}
+
+	var fwd []target
+	switch m.Method {
+	case "session/load", "session/resume":
+		verb := "loaded"
+		if m.Method == "session/resume" {
+			verb = "resumed"
+		}
+		s, known := t.sessions[sessID]
+		if !known {
+			s = t.newSession(sessID, c)
+			s.Warnings++
+			ev.add(markWarn, "%s of unknown session %s (a real agent would error)", m.Method, sessID)
+			// Loading never makes a writer; viewers join via attachViewer.
+			delete(s.Writers, c.Conn)
+		}
+		// A session with no live home (closed, ended, or its client gone) is
+		// taken over by whoever loads it: that is a client reconnecting. A
+		// live one stays where it is and the loader only watches.
+		homeless := s.closedOrEnded() || s.Status == statusDisconnected || t.deleted[s.Conn]
+		if s.closedOrEnded() {
+			ev.add(markResume, "session %s %s after it %s", sessID, verb, s.Status)
+			s.Status = statusIdle
+		}
+		t.touch(s, c, verb, &ev)
+		if homeless {
+			t.rehomeLocked(s, c, verb, &ev)
+		} else if c.Conn != "" && c.Conn != s.Conn {
+			ev.add(markResume, "session %s %s on %s by %s (stays on %s)", sessID, verb, c.Conn, c.Who.Label, s.Conn)
+		}
+	case "session/close":
+		s := t.lookup(sessID, c, m.Method, &ev)
+		t.touch(s, c, "closed", &ev)
+		t.endLocked(s, statusClosed, "closed by "+c.Who.Label, &ev)
+		clear(s.Viewers)
+		clear(s.Writers)
+	case "session/prompt":
+		s := t.lookup(sessID, c, m.Method, &ev)
+		t.touch(s, c, "prompted", &ev)
+		if s.closedOrEnded() {
+			s.Warnings++
+			ev.add(markWarn, "prompt for %s session %s", s.Status, s.ID)
+		}
+		writerLocked(s, c)
+		t.turnStartedLocked(s, "prompt from "+c.Who.Label, &ev)
+	case "session/cancel":
+		s := t.lookup(sessID, c, m.Method, &ev)
+		t.touch(s, c, "cancelled", &ev)
+		ev.add(markInfo, "cancel requested for %s by %s", sessID, c.Who.Label)
+	case "session/update":
+		t.observeUpdate(c, m, raw, sessID, &ev)
+		fwd = t.targetsLocked(sessID, c.Conn)
+		if s, ok := t.sessions[sessID]; ok {
+			s.Forwarded += len(fwd)
+		}
+	default:
+		s := t.lookup(sessID, c, m.Method, &ev)
+		t.touch(s, c, "addressed", &ev)
+	}
+	return ev, fwd
+}
+
+func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev *events) {
+	_, u, ok := parseUpdate(m.Params)
+	s := t.lookup(sessID, c, "session/update", ev)
+	t.touch(s, c, "updated", ev)
+	writerLocked(s, c)
+	if !ok {
+		s.Warnings++
+		ev.add(markWarn, "session/update without a parsable update object")
+		return
+	}
+	if s.closedOrEnded() {
+		s.Warnings++
+		ev.add(markWarn, "update for %s session %s", s.Status, s.ID)
+	}
+	if len(raw) > s.MaxMessage {
+		s.MaxMessage = len(raw)
+	}
+	t.recordHistoryLocked(s, append([]byte(nil), raw...), ev)
+	s.Updates[u.Kind]++
+	for _, ns := range metaNamespaces(u.Meta) {
+		s.Meta[ns]++
+	}
+	if !knownUpdates[u.Kind] {
+		s.Warnings++
+		ev.add(markWarn, "unrecognized sessionUpdate %q (logged raw)", u.Kind)
+	}
+
+	switch u.Kind {
+	case "user_message_chunk", "user_message":
+		if !s.turnOpen() {
+			t.turnStartedLocked(s, "user message", ev)
+		}
+	case "agent_message_chunk", "agent_thought_chunk", "agent_message":
+		if !s.turnOpen() {
+			t.turnStartedLocked(s, "agent output without a prompt", ev)
+		}
+	case "tool_call":
+		if u.ToolCallID == "" {
+			s.Warnings++
+			ev.add(markWarn, "tool call without toolCallId")
+			break
+		}
+		tc := &toolCall{Name: u.toolName(), Title: u.Title, Status: firstNonEmpty(u.Status, "pending"), turn: toolTurn(s)}
+		s.Tools[u.ToolCallID] = tc
+		if tc.Name != "" {
+			s.ToolNames[tc.Name]++
+		}
+		if sk := u.skill(); sk != "" {
+			s.Skills[sk]++
+			ev.add(markInfo, "skill %s invoked (%s)", sk, u.ToolCallID)
+		}
+		t.toolStatusLocked(s, u.ToolCallID, tc, ev)
+	case "tool_call_update":
+		if u.ToolCallID == "" {
+			s.Warnings++
+			ev.add(markWarn, "tool call without toolCallId")
+			break
+		}
+		tc, known := s.Tools[u.ToolCallID]
+		if !known {
+			s.Warnings++
+			ev.add(markWarn, "tool_call_update for unannounced tool call %s", u.ToolCallID)
+			tc = &toolCall{Name: u.toolName(), Status: "pending", turn: toolTurn(s)}
+			s.Tools[u.ToolCallID] = tc
+		}
+		if u.Status != "" {
+			tc.Status = u.Status
+		}
+		if u.Title != "" {
+			tc.Title = u.Title
+		}
+		t.toolStatusLocked(s, u.ToolCallID, tc, ev)
+	case "state_update":
+		if u.State == "idle" {
+			t.turnEndedLocked(s, firstNonEmpty(u.StopReason, "unspecified"), ev)
+		} else if !s.turnOpen() {
+			t.turnStartedLocked(s, "state "+u.State, ev)
+		}
+	case "session_info_update":
+		if u.Title != "" {
+			s.Title = u.Title
+		}
+	case "available_commands_update":
+		s.Commands = s.Commands[:0]
+		for _, cmd := range u.AvailableCommands {
+			s.Commands = append(s.Commands, cmd.Name)
+		}
+	case "subagent_spawned", "subagent_update":
+		childID := firstNonEmpty(u.SubagentSessionID, u.SessionID)
+		if childID == "" {
+			s.Warnings++
+			ev.add(markWarn, "%s without a child session ID", u.Kind)
+			break
+		}
+		name := firstNonEmpty(u.Name, u.Title)
+		ch := t.childLocked(s, childID, c, ev)
+		if ch == nil {
+			break
+		}
+		if ch.Name == "" && name != "" {
+			ch.Name = name
+			t.sessions[childID].Name = name
+			ev.add(markInfo, "subagent %s %q spawned by %s", childID, name, s.ID)
+		}
+	case "subagent_state_update":
+		if u.SubagentSessionID == "" {
+			s.Warnings++
+			ev.add(markWarn, "subagent_state_update without subagentSessionId")
+			break
+		}
+		ch := t.childLocked(s, u.SubagentSessionID, c, ev)
+		if ch == nil {
+			break
+		}
+		ch.State = u.State
+		if u.State == "failed" || u.State == "disconnected" {
+			s.Failures++
+			ev.add(markFailure, "subagent %s %s", u.SubagentSessionID, u.State)
+		} else {
+			ev.add(markInfo, "subagent %s %s", u.SubagentSessionID, u.State)
+		}
+		if !subagentTerminal(u.State) {
+			break
+		}
+		// Close out the child session.
+		cs := t.sessions[u.SubagentSessionID]
+		if cs.turnOpen() {
+			cs.Turns[len(cs.Turns)-1].StopReason = u.State
+		}
+		t.endLocked(cs, statusEnded, "subagent "+u.State, ev)
+	case "async_task_state_update", "compaction_update":
+		state := firstNonEmpty(u.State, u.Status)
+		if state == "failed" {
+			s.Failures++
+			ev.add(markFailure, "%s %s failed", u.Kind, firstNonEmpty(u.AsyncTaskID, u.CompactionID))
+		}
+	case "notice":
+		if u.Severity == "error" {
+			s.Failures++
+			ev.add(markFailure, "notice: %s", preview(firstNonEmpty(u.Title, u.Description)))
+		}
+	}
+}
+
+// subagentRunning lists subagent states that mean it is still working; any
+// other state ends the subagent's session.
+var subagentRunning = map[string]bool{"pending": true, "started": true, "running": true, "in_progress": true, "active": true}
+
+func subagentTerminal(state string) bool { return !subagentRunning[state] }
+
+// writerLocked records c as a participant that writes to the session.
+// Loading or resuming does not make a writer: viewers join only through
+// attachViewer, which keeps replay and live forwarding exactly-once.
+func writerLocked(s *session, c call) {
+	if s.closedOrEnded() {
+		return
+	}
+	if _, viewer := s.Viewers[c.Conn]; c.Conn != "" && !viewer {
+		s.Writers[c.Conn] = c.Who.Label
+	}
+}
+
+// toolTurn is the turn a tool call made now belongs to: the open turn, or
+// the next one when none is open (so calls made before any turn are swept at
+// the first turn end).
+func toolTurn(s *session) int {
+	if s.turnOpen() {
+		return len(s.Turns)
+	}
+	return len(s.Turns) + 1
+}
+
+// childLocked returns the subagent entry, registering the child session. It
+// returns nil (after a counted warning) when linking would make the child its
+// own parent or ancestor, which would create a parent cycle.
+func (t *tracker) childLocked(parent *session, childID string, c call, ev *events) *child {
+	for _, ch := range parent.Subagents {
+		if ch.SessionID == childID {
+			return ch
+		}
+	}
+	seen := map[string]bool{}
+	for id := parent.ID; id != "" && !seen[id]; {
+		if id == childID {
+			parent.Warnings++
+			ev.add(markWarn, "subagent cycle: %s is %s or its ancestor; ignored", childID, parent.ID)
+			return nil
+		}
+		seen[id] = true
+		p, ok := t.sessions[id]
+		if !ok {
+			break
+		}
+		id = p.Parent
+	}
+	ch := &child{SessionID: childID}
+	parent.Subagents = append(parent.Subagents, ch)
+	cs, ok := t.sessions[childID]
+	if !ok {
+		cs = t.newSession(childID, c)
+	}
+	cs.Parent = parent.ID
+	return ch
+}
+
+func (t *tracker) toolStatusLocked(s *session, id string, tc *toolCall, ev *events) {
+	if tc.Status == "failed" {
+		s.Failures++
+		ev.add(markFailure, "tool call %s %s failed", id, firstNonEmpty(tc.Name, tc.Title))
+	}
+}
+
+func (t *tracker) turnStartedLocked(s *session, why string, ev *events) {
+	s.Turns = append(s.Turns, turn{StartedAt: t.now()})
+	// closed/ended stay terminal until load/resume; the turn is still recorded.
+	if !s.closedOrEnded() {
+		s.Status = statusActive
+	}
+	ev.add(markInfo, "turn %d started in %s (%s)", len(s.Turns), s.ID, why)
+}
+
+// turnEnded records the end of the current turn (the server's own stub
+// session/prompt reply goes through here).
+func (t *tracker) turnEnded(sessID, stopReason string, c call) events {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var ev events
+	if sessID == "" {
+		return ev
+	}
+	t.turnEndedLocked(t.lookup(sessID, c, "turn end", &ev), stopReason, &ev)
+	return ev
+}
+
+func (t *tracker) turnEndedLocked(s *session, stopReason string, ev *events) {
+	if !s.turnOpen() {
+		if len(s.Turns) > 0 {
+			// Duplicate end signal for a turn that already ended: keep its
+			// accounting, but let a real reason replace "unspecified". That
+			// reason was never counted, so count it now if it is a failure.
+			if last := &s.Turns[len(s.Turns)-1]; last.StopReason == "unspecified" && stopReason != "unspecified" {
+				last.StopReason = stopReason
+				if failedStopReasons[stopReason] {
+					s.Failures++
+					ev.add(markFailure, "turn %d in %s stopped: %s", len(s.Turns), s.ID, stopReason)
+				}
+			}
+			return
+		}
+		s.Turns = append(s.Turns, turn{StartedAt: t.now()}) // end without a start
+	}
+	s.Turns[len(s.Turns)-1].StopReason = stopReason
+	n := len(s.Turns)
+	t.unfinishedToolsLocked(s, fmt.Sprintf("turn %d ended", n), n, ev)
+	if failedStopReasons[stopReason] {
+		s.Failures++
+		ev.add(markFailure, "turn %d in %s stopped: %s", n, s.ID, stopReason)
+	}
+	if !s.closedOrEnded() {
+		s.Status = statusIdle
+		ev.add(markIdle, "turn %d ended (%s), %s waiting for input", n, stopReason, s.ID)
+	}
+}
+
+// unfinishedToolsLocked warns about tool calls still pending/in progress.
+// A turn end sweeps only that turn's calls; turnN 0 (session end) sweeps all.
+// Abandoned calls are marked and never warned about again.
+func (t *tracker) unfinishedToolsLocked(s *session, when string, turnN int, ev *events) {
+	var open []string
+	for id, tc := range s.Tools {
+		if tc.Abandoned || (turnN != 0 && tc.turn != turnN) {
+			continue
+		}
+		if tc.Status == "pending" || tc.Status == "in_progress" {
+			open = append(open, fmt.Sprintf("%s(%s)", id, tc.Status))
+			tc.Abandoned = true
+		}
+	}
+	if len(open) > 0 {
+		sort.Strings(open)
+		s.Warnings++
+		ev.add(markWarn, "%s with unfinished tool calls: %s", when, strings.Join(open, ", "))
+	}
+}
+
+func (t *tracker) endLocked(s *session, status, why string, ev *events) {
+	if s.closedOrEnded() {
+		return
+	}
+	t.unfinishedToolsLocked(s, "session "+status, 0, ev)
+	s.Status = status
+	ev.add(markEnd, "session %s %s: %s", s.ID, status, why)
+	*ev = append(*ev, t.summaryLocked(s)...)
+}
+
+// connDeleted ends every live session attached to the connection.
+func (t *tracker) connDeleted(conn string) events {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.deleted[conn] = true
+	var ev events
+	for _, id := range t.order {
+		s := t.sessions[id]
+		if label, ok := s.Viewers[conn]; ok {
+			delete(s.Viewers, conn)
+			ev.add(markInfo, "%s stopped watching %s (connection deleted)", label, id)
+		}
+		delete(s.Writers, conn)
+		if s.Conn == conn {
+			t.endLocked(s, statusEnded, "connection "+conn+" deleted", &ev)
+		}
+	}
+	return ev
+}
+
+// connStreamGone is called once a client whose connection stream closed has
+// stayed fully idle for the grace period. Unless it sent DELETE, its sessions
+// are marked disconnected.
+func (t *tracker) connStreamGone(conn string) events {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var ev events
+	if t.deleted[conn] {
+		return ev
+	}
+	for _, id := range t.order {
+		s := t.sessions[id]
+		if s.Conn != conn || s.closedOrEnded() || s.Status == statusDisconnected {
+			continue
+		}
+		s.Status = statusDisconnected
+		s.Warnings++
+		ev.add(markWarn, "session %s: client disconnected from %s without DELETE", id, conn)
+	}
+	return ev
+}
+
+// isChildOf reports whether child is a known subagent session of parent.
+func (t *tracker) isChildOf(child, parent string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	s, ok := t.sessions[child]
+	return ok && s.Parent == parent
+}
+
+// targetsLocked lists everyone in a session and its ancestors (a parent's
+// participants also see its subagents), excluding the sender.
+func (t *tracker) targetsLocked(sessID, sender string) []target {
+	var out []target
+	seen := map[string]bool{sender: true}
+	visited := map[string]bool{} // a parent cycle must never loop
+	for id := sessID; id != "" && !visited[id]; {
+		visited[id] = true
+		s, ok := t.sessions[id]
+		if !ok {
+			break
+		}
+		for conn := range s.Viewers {
+			if !seen[conn] {
+				seen[conn] = true
+				out = append(out, target{Conn: conn, Key: id, Always: true})
+			}
+		}
+		for conn := range s.Writers {
+			if !seen[conn] {
+				seen[conn] = true
+				out = append(out, target{Conn: conn, Key: id})
+			}
+		}
+		id = s.Parent
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Conn < out[j].Conn })
+	return out
+}
+
+// promptUpdates records a session/prompt's content as user_message_chunk
+// updates (ACP's session/load replays user messages too) and returns them
+// with the participants to forward them to, atomically like observeForward.
+func (t *tracker) promptUpdates(sessID string, c call, params json.RawMessage) ([][]byte, []target, events) {
+	var p struct {
+		Prompt []json.RawMessage `json:"prompt"`
+	}
+	if json.Unmarshal(params, &p) != nil || len(p.Prompt) == 0 {
+		return nil, nil, nil
+	}
+	if sessID == "" {
+		return nil, nil, nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	s, ok := t.sessions[sessID]
+	if !ok {
+		return nil, nil, nil
+	}
+	var raws [][]byte
+	var ev events
+	for _, block := range p.Prompt {
+		raw, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{
+			"sessionId": sessID,
+			"update":    map[string]any{"sessionUpdate": "user_message_chunk", "content": block},
+		}})
+		raws = append(raws, raw)
+		t.recordHistoryLocked(s, raw, &ev)
+	}
+	fwd := t.targetsLocked(sessID, c.Conn)
+	s.Forwarded += len(fwd) * len(raws)
+	return raws, fwd, ev
+}
+
+// attachViewer registers c.Conn as a live viewer of the session and, when
+// replay is set, returns the history to replay, atomically with respect to
+// observeForward.
+func (t *tracker) attachViewer(sessID string, c call, replay bool) ([][]byte, events) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var ev events
+	s, ok := t.sessions[sessID]
+	if !ok {
+		return nil, ev
+	}
+	if _, already := s.Viewers[c.Conn]; !already {
+		s.Viewers[c.Conn] = c.Who.Label
+		delete(s.Writers, c.Conn)
+		ev.add(markInfo, "%s watching %s on %s (live updates forwarded)", c.Who.Label, sessID, c.Conn)
+	}
+	if !replay {
+		return nil, ev
+	}
+	return append([][]byte(nil), s.history...), ev
+}
+
+type sessionInfo struct {
+	SessionID string `json:"sessionId"`
+	Cwd       string `json:"cwd"` // required by ACP's SessionInfo; empty when unknown
+	Title     string `json:"title,omitempty"`
+	UpdatedAt string `json:"updatedAt"`
+}
+
+// list answers session/list with top-level sessions, optionally by cwd.
+func (t *tracker) list(cwd string) []sessionInfo {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out := []sessionInfo{}
+	for _, id := range t.order {
+		s := t.sessions[id]
+		if s.Parent != "" || (cwd != "" && s.Cwd != cwd) {
+			continue
+		}
+		out = append(out, sessionInfo{SessionID: s.ID, Cwd: s.Cwd, Title: s.Title, UpdatedAt: s.UpdatedAt.UTC().Format(time.RFC3339)})
+	}
+	return out
+}
+
+// snapshot returns all session state as JSON for /debug/sessions.
+func (t *tracker) snapshot() []byte {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	all := make([]*session, 0, len(t.order))
+	for _, id := range t.order {
+		all = append(all, t.sessions[id])
+	}
+	b, _ := json.MarshalIndent(all, "", "  ")
+	return b
+}
+
+// finalSummaries summarizes sessions still live at shutdown.
+func (t *tracker) finalSummaries() events {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var ev events
+	for _, id := range t.order {
+		if s := t.sessions[id]; !s.closedOrEnded() {
+			ev.add(markEnd, "session %s still %s at shutdown", id, s.Status)
+			ev = append(ev, t.summaryLocked(s)...)
+		}
+	}
+	return ev
+}
+
+// summaryLocked renders the per-session coverage report.
+func (t *tracker) summaryLocked(s *session) events {
+	var ev events
+	line := func(format string, args ...any) { ev = append(ev, "    "+fmt.Sprintf(format, args...)) }
+
+	line("owner %s  duration %s  status %s", s.Owner.Label, s.UpdatedAt.Sub(s.CreatedAt).Round(time.Millisecond), s.Status)
+	reasons := make([]string, 0, len(s.Turns))
+	for _, tr := range s.Turns {
+		reasons = append(reasons, firstNonEmpty(tr.StopReason, "open"))
+	}
+	line("turns: %d %s", len(s.Turns), bracket(strings.Join(reasons, ", ")))
+	line("updates: %s", countList(s.Updates))
+	var done, failed, unfinished, abandoned int
+	for _, tc := range s.Tools {
+		switch {
+		case tc.Status == "completed":
+			done++
+		case tc.Status == "failed":
+			failed++
+		default:
+			unfinished++
+			if tc.Abandoned {
+				abandoned++
+			}
+		}
+	}
+	abandonedNote := ""
+	if abandoned > 0 {
+		abandonedNote = fmt.Sprintf(", abandoned %d", abandoned)
+	}
+	line("tool calls: %d (completed %d, failed %d, unfinished %d%s)  tools: %s", len(s.Tools), done, failed, unfinished, abandonedNote, countList(s.ToolNames))
+	if len(s.Skills) > 0 {
+		line("skills: %s", countList(s.Skills))
+	}
+	if len(s.Subagents) > 0 {
+		var subs []string
+		for _, ch := range s.Subagents {
+			subs = append(subs, fmt.Sprintf("%s %q (%s)", ch.SessionID, ch.Name, firstNonEmpty(ch.State, "running")))
+		}
+		line("subagents: %s", strings.Join(subs, ", "))
+	}
+	if len(s.Commands) > 0 {
+		line("commands: /%s", strings.Join(s.Commands, " /"))
+	}
+	if len(s.Meta) > 0 {
+		line("_meta namespaces: %s", countList(s.Meta))
+	}
+	callers := make([]string, 0, len(s.Callers))
+	for _, l := range s.Callers {
+		callers = append(callers, l)
+	}
+	sort.Strings(callers)
+	line("callers: %s  protocols: %s", strings.Join(callers, ", "), countList(s.Protocols))
+	if len(s.Viewers) > 0 {
+		viewers := make([]string, 0, len(s.Viewers))
+		for _, l := range s.Viewers {
+			viewers = append(viewers, l)
+		}
+		sort.Strings(viewers)
+		line("viewers: %s", strings.Join(viewers, ", "))
+	}
+	if s.Forwarded > 0 {
+		line("forwarded to viewers: %d message(s)", s.Forwarded)
+	}
+	line("warnings %d  failures %d  largest message %d bytes", s.Warnings, s.Failures, s.MaxMessage)
+	return ev
+}
+
+func countList(m map[string]int) string {
+	if len(m) == 0 {
+		return "none"
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := make([]string, len(keys))
+	for i, k := range keys {
+		parts[i] = fmt.Sprintf("%s=%d", k, m[k])
+	}
+	return strings.Join(parts, " ")
+}
+
+func bracket(s string) string {
+	if s == "" {
+		return ""
+	}
+	return "(" + s + ")"
+}

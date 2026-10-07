@@ -1,0 +1,5 @@
+/bin/
+/acp-debug-server
+*.jsonl
+!testdata/*.jsonl
+__pycache__/
