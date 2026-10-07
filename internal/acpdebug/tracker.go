@@ -149,6 +149,9 @@ type session struct {
 	// replayConn set it; its leaving, or anyone else prompting, clears it.
 	replaying  bool
 	replayConn string
+	// replayDup: the replaying session already had history here, so the
+	// replayed updates are copies, logged but not recorded or forwarded.
+	replayDup bool
 	// queued are prompts sent while a turn was running; each starts its
 	// turn when the one before ends (agents run prompts one at a time).
 	queued     []turn
@@ -429,8 +432,9 @@ func (t *tracker) observeForward(c call, m message, raw []byte, sessID string) (
 		t.touch(s, c, "cancelled", &ev)
 		ev.add(markInfo, "cancel requested for %s by %s", sessID, c.Who.Label)
 	case "session/update":
-		t.observeUpdate(c, m, raw, sessID, &ev)
-		fwd = t.targetsLocked(sessID, c.Conn)
+		if t.observeUpdate(c, m, raw, sessID, &ev) {
+			fwd = t.targetsLocked(sessID, c.Conn)
+		}
 		if s, ok := t.sessions[sessID]; ok {
 			s.Forwarded += len(fwd)
 		}
@@ -444,7 +448,9 @@ func (t *tracker) observeForward(c call, m message, raw []byte, sessID string) (
 	return ev, fwd
 }
 
-func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev *events) {
+// It reports whether the update should be forwarded to participants: not
+// a replayed copy of history they already have.
+func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev *events) bool {
 	_, u, ok := parseUpdate(m.Params)
 	s := t.lookup(sessID, c, "session/update", ev)
 	t.touch(s, c, "updated", ev)
@@ -452,7 +458,35 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 	if !ok {
 		s.Warnings++
 		ev.add(markWarn, "session/update without a parsable update object")
-		return
+		return true
+	}
+	// A history replay (session/load) the mirroring client brackets with
+	// replay start/end markers. Replayed updates are history, not new
+	// activity: they never start or end turns or change tool state. If this
+	// server already tracked the session, they are copies and only logged.
+	if state := replayState(u); state != "" {
+		if state == "start" {
+			s.replaying, s.replayConn, s.replayDup = true, c.Conn, len(s.history) > 0
+			if s.replayDup {
+				ev.add(markResume, "replay of %s: already tracked here, so the replayed updates are logged but not recorded or forwarded again", s.ID)
+			}
+		} else {
+			s.replaying, s.replayDup = false, false
+		}
+		t.recordHistoryLocked(s, append([]byte(nil), raw...), ev)
+		s.Updates[u.Kind]++
+		if state != "start" {
+			t.startQueuedLocked(s, ev) // a prompt queued during the replay
+		}
+		return true
+	}
+	if s.replaying && c.Conn == s.replayConn {
+		if s.replayDup {
+			return false
+		}
+		t.recordHistoryLocked(s, append([]byte(nil), raw...), ev)
+		s.Updates[u.Kind]++
+		return true
 	}
 	if s.closedOrEnded() {
 		s.Warnings++
@@ -560,15 +594,8 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 			AgentExit *struct {
 				Error string `json:"error"`
 			} `json:"agentExit"`
-			Replay *struct {
-				State string `json:"state"`
-			} `json:"replay"`
 		}
-		if json.Unmarshal(u.Meta["entire"], &x) == nil && x.Replay != nil {
-			s.replaying = x.Replay.State == "start"
-			s.replayConn = c.Conn
-			t.startQueuedLocked(s, ev) // a prompt queued during the replay
-		}
+
 		if json.Unmarshal(u.Meta["entire"], &x) == nil && x.AgentExit != nil {
 			s.Failures++
 			ev.add(markFailure, "agent for %s exited: %s", s.ID, oneLine(x.AgentExit.Error))
@@ -633,6 +660,7 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 			ev.add(markFailure, "notice: %s", preview(firstNonEmpty(u.Title, u.Description)))
 		}
 	}
+	return true
 }
 
 // subagentRunning lists subagent states that mean it is still working; any
@@ -1143,6 +1171,22 @@ func (t *tracker) promptUpdates(sessID string, c call, params json.RawMessage) (
 	fwd := t.targetsLocked(sessID, c.Conn)
 	s.Forwarded += len(fwd) * len(raws)
 	return raws, fwd, ev
+}
+
+// replayState returns a replay marker's state ("start", "end"), or "".
+func replayState(u update) string {
+	if u.Kind != "session_info_update" || len(u.Meta["entire"]) == 0 {
+		return ""
+	}
+	var e struct {
+		Replay *struct {
+			State string `json:"state"`
+		} `json:"replay"`
+	}
+	if json.Unmarshal(u.Meta["entire"], &e) != nil || e.Replay == nil {
+		return ""
+	}
+	return e.Replay.State
 }
 
 // recordUsageLocked keeps the token usage a turn-end event carries (the

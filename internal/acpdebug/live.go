@@ -1,6 +1,7 @@
 package acpdebug
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -83,7 +84,14 @@ func (s *Server) handleLive(w http.ResponseWriter, r *http.Request) {
 	}
 	// Permission requests still waiting for an answer, so a page opened
 	// mid-question can answer it.
+	// A question offered between registering this viewer and reading the
+	// pending ones arrives both here and on the queue: send it once.
+	sent := map[string]bool{}
+	if liveSetupHook != nil {
+		liveSetupHook()
+	}
 	for _, msg := range s.pendingPermissions(id) {
+		sent[requestID(msg)] = true
 		if _, err := w.Write(sseData(msg)); err != nil {
 			reason = "write failed: " + err.Error()
 			return
@@ -115,6 +123,12 @@ func (s *Server) handleLive(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 		case msg := <-st.queue:
 			st.taken(msg)
+			if len(sent) > 0 {
+				if rid := requestID(bytes.TrimSuffix(bytes.TrimPrefix(msg, []byte("data: ")), []byte("\n\n"))); sent[rid] {
+					delete(sent, rid)
+					continue
+				}
+			}
 			// Queue items are already SSE-framed.
 			if _, err := w.Write(msg); err != nil {
 				reason = fmt.Sprintf("write failed: %v", err)
@@ -134,4 +148,20 @@ func (s *Server) handleLive(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+// liveSetupHook, if set (tests only), runs after a live viewer registered
+// and before it reads the pending permission questions.
+var liveSetupHook func()
+
+// requestID returns a JSON-RPC request's string id ("" for anything else).
+func requestID(msg []byte) string {
+	var m struct {
+		ID     string `json:"id"`
+		Method string `json:"method"`
+	}
+	if json.Unmarshal(msg, &m) != nil || m.Method == "" {
+		return ""
+	}
+	return m.ID
 }

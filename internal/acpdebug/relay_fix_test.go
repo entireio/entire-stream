@@ -431,3 +431,90 @@ func TestQueuedPromptWaitsOutAReplay(t *testing.T) {
 		t.Fatalf("after the replay: status %s turns %+v, want alice's queued turn running", status, turns)
 	}
 }
+
+func replayMark(state string) string {
+	return `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"session_info_update","_meta":{"entire":{"replay":{"state":"` + state + `","method":"session/load"}}}}}}`
+}
+
+const toolCompleted = `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Run","status":"completed"}}}`
+const toolPending = `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Run","status":"pending"}}}`
+
+// /load of a session this server already tracks replays history it has:
+// the replayed updates are logged, not recorded, counted or forwarded
+// again, and tool state is left alone.
+func TestReplayOfKnownSessionIsNotRecordedAgain(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rs := newRelaySetup(t, ctx) // history: one "hello" chunk
+	h := rs.h
+	h.postJSON(rs.driverHdr, toolCompleted)
+	next(t, rs.aliceSSE) // the tool call, live
+	h.postJSON(rs.driverHdr, replayMark("start"))
+	h.postJSON(rs.driverHdr, chunk("s1", "hello"))
+	h.postJSON(rs.driverHdr, toolPending)
+	h.postJSON(rs.driverHdr, replayMark("end"))
+
+	// Alice sees the replay markers, not the history a second time.
+	for _, want := range []string{"start", "end"} {
+		m := next(t, rs.aliceSSE)
+		if !strings.Contains(mustJSONString(m), `"state":"`+want+`"`) {
+			t.Fatalf("alice got %v, want the replay %s marker", m, want)
+		}
+	}
+	var ss []struct {
+		Updates   map[string]int `json:"updates"`
+		ToolCalls map[string]struct {
+			Status string `json:"status"`
+		} `json:"toolCalls"`
+	}
+	if err := json.Unmarshal(h.srv.trk.snapshot(), &ss); err != nil || len(ss) != 1 {
+		t.Fatal(err)
+	}
+	if ss[0].Updates["agent_message_chunk"] != 1 || ss[0].Updates["tool_call"] != 1 {
+		t.Errorf("updates = %v, want the replay not counted", ss[0].Updates)
+	}
+	if st := ss[0].ToolCalls["t1"].Status; st != "completed" {
+		t.Errorf("t1 status = %s, want completed (not reverted by the replay)", st)
+	}
+	mustContain(t, h.out.String(), "already tracked here")
+}
+
+// A replay is the only history of a session this server never saw (e.g.
+// after it restarted): it is recorded and counted, but starts no turns.
+func TestReplayOfNewSessionIsRecorded(t *testing.T) {
+	h := newHarness(t)
+	hdr := map[string]string{headerConnectionID: h.initializeDriver(), headerSessionID: "s1"}
+	h.postJSON(hdr, replayMark("start"))
+	h.postJSON(hdr, chunk("s1", "old answer"))
+	h.postJSON(hdr, toolCompleted)
+	h.postJSON(hdr, replayMark("end"))
+	var ss []struct {
+		Updates map[string]int `json:"updates"`
+		Turns   []any          `json:"turns"`
+	}
+	if err := json.Unmarshal(h.srv.trk.snapshot(), &ss); err != nil || len(ss) != 1 {
+		t.Fatal(err)
+	}
+	if ss[0].Updates["agent_message_chunk"] != 1 || len(ss[0].Turns) != 0 {
+		t.Errorf("updates %v turns %v", ss[0].Updates, ss[0].Turns)
+	}
+}
+
+// A permission question offered while a live view is being set up reaches
+// it once, not from both the pending list and the live queue.
+func TestPermissionOfferedDuringLiveSetupArrivesOnce(t *testing.T) {
+	h := newLiveHarness(t)
+	driver := h.initializeDriver()
+	hdr := map[string]string{headerConnectionID: driver, headerSessionID: "s1"}
+	h.postJSON(hdr, chunk("s1", "hello"))
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	liveSetupHook = func() { h.postJSON(hdr, permReq) } // offered in the gap
+	defer func() { liveSetupHook = nil }()
+	live, _ := h.openLive(ctx, "s1")
+	next(t, live) // hello
+	if m := next(t, live); m["id"] != "perm-1" {
+		t.Fatalf("live got %v", m)
+	}
+	expectNone(t, live, "the same question again")
+}
