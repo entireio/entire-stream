@@ -259,17 +259,28 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 		}
 		// Which turn it belongs to; usage and turn-end lines also say who
 		// prompted it and what they asked.
-		if n, by, prompt := s.trk.turnContext(sessID); n > 0 {
-			if senderRole(m) == roleAgent {
+		if n, by, prompt, open := s.trk.turnContext(sessID); n > 0 {
+			if open || senderRole(m) == roleAgent {
 				e.Turn = n
 			}
-			if by != "" && endsOrMeasuresTurn(m) {
-				line := fmt.Sprintf("↳ turn %d: %s asked", n, by)
-				if prompt != "" {
-					line += fmt.Sprintf(" %q", prompt)
+			if endsOrMeasuresTurn(m) {
+				var line string
+				if by != "" {
+					line = fmt.Sprintf("↳ turn %d: %s asked", n, by)
+					if prompt != "" {
+						line += fmt.Sprintf(" %q", prompt)
+					}
+				} else {
+					line = fmt.Sprintf("↳ turn %d: started by the agent, not a client prompt", n)
+				}
+				if o := claudeOrigin(m); o != "" && (by == "" || !strings.HasPrefix(o, "human")) {
+					line += " (origin: " + o + ")"
 				}
 				e.Events = append(e.Events, line)
 			}
+		}
+		if note := permissionDecisionNote(m, c); note != "" {
+			e.Events = append(e.Events, note)
 		}
 		if sessID != "" {
 			e.Session = s.trk.label(sessID)
@@ -423,6 +434,59 @@ func (s *Server) reply(c call, sessID string, m message) {
 		ev = s.trk.turnEnded(sessID, "end_turn", c)
 	}
 	s.push(conn, key, m.ID, response(m.ID, result), ev)
+}
+
+// claudeOrigin describes the Claude adapter's _meta._claude/origin on an
+// update: who started the turn in Claude's terms (human, peer, channel).
+func claudeOrigin(m message) string {
+	_, u, ok := parseUpdate(m.Params)
+	if !ok || len(u.Meta["_claude/origin"]) == 0 {
+		return ""
+	}
+	var o struct {
+		Kind   string `json:"kind"`
+		From   string `json:"from"`
+		Name   string `json:"name"`
+		Server string `json:"server"`
+	}
+	if json.Unmarshal(u.Meta["_claude/origin"], &o) != nil || o.Kind == "" {
+		return ""
+	}
+	s := preview(o.Kind)
+	switch {
+	case o.From != "":
+		s += " from " + preview(firstNonEmpty(o.Name, o.From))
+	case o.Server != "":
+		s += " via " + preview(o.Server)
+	}
+	return s
+}
+
+// permissionDecisionNote names who decided a mirrored permission question
+// when the client reports it as "user", "auto" or "cancel" (itself).
+func permissionDecisionNote(m message, c call) string {
+	_, u, ok := parseUpdate(m.Params)
+	if !ok || u.Kind != "session_info_update" {
+		return ""
+	}
+	var e struct {
+		Permission *struct {
+			State string `json:"state"`
+			By    string `json:"by"`
+		} `json:"permission"`
+	}
+	if json.Unmarshal(u.Meta["entire"], &e) != nil || e.Permission == nil || e.Permission.State == "pending" {
+		return ""
+	}
+	who, how := decider(e.Permission.By, c.Who)
+	switch {
+	case how == "":
+		return ""
+	case strings.HasPrefix(how, "'s"):
+		return "↳ decided by " + who + how
+	default:
+		return "↳ decided by " + who + ", " + how
+	}
 }
 
 // endsOrMeasuresTurn reports whether m reports on a turn as a whole: its

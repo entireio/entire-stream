@@ -134,6 +134,8 @@ func summarize(m message) string {
 		return describeAgentError(m.Params)
 	case m.Method == "_entire/agent_message":
 		return describeAgentMessage(m.Params)
+	case m.Method == "session/request_permission" && m.isRequest():
+		return fmt.Sprintf("request session/request_permission id=%s: %s", m.ID, describePermissionAsk(m.Params))
 	case m.isRequest():
 		return fmt.Sprintf("request %s id=%s", preview(m.Method), m.ID)
 	case m.Method != "":
@@ -141,6 +143,19 @@ func summarize(m message) string {
 	case len(m.Error) > 0:
 		return fmt.Sprintf("error response id=%s: %s", m.ID, errorText(m.Error))
 	case len(m.Result) > 0:
+		var r struct {
+			Outcome *struct {
+				Outcome  string `json:"outcome"`
+				OptionID string `json:"optionId"`
+			} `json:"outcome"`
+		}
+		if json.Unmarshal(m.Result, &r) == nil && r.Outcome != nil {
+			// The answer to a session/request_permission.
+			if r.Outcome.Outcome == "selected" {
+				return fmt.Sprintf("response id=%s: selected option %q", m.ID, preview(r.Outcome.OptionID))
+			}
+			return fmt.Sprintf("response id=%s: %s", m.ID, preview(r.Outcome.Outcome))
+		}
 		return fmt.Sprintf("response id=%s", m.ID)
 	default:
 		return "unrecognized JSON-RPC message"
@@ -403,6 +418,26 @@ func describeEntire(raw json.RawMessage) []string {
 		out = append(out, s)
 	}
 	return out
+}
+
+// describePermissionAsk summarizes what a permission request asks: the
+// tool call's title and the options.
+func describePermissionAsk(params json.RawMessage) string {
+	var p struct {
+		ToolCall struct {
+			Title string `json:"title"`
+		} `json:"toolCall"`
+		Options []struct {
+			Name string `json:"name"`
+			Kind string `json:"kind"`
+		} `json:"options"`
+	}
+	_ = json.Unmarshal(params, &p)
+	opts := make([]string, 0, len(p.Options))
+	for _, o := range p.Options {
+		opts = append(opts, fmt.Sprintf("%q (%s)", preview(o.Name), preview(o.Kind)))
+	}
+	return fmt.Sprintf("%q options: %s", preview(p.ToolCall.Title), strings.Join(opts, ", "))
 }
 
 // describeAgentError summarizes a mirroring client's report of a failed

@@ -568,8 +568,8 @@ body.logtab #logview { display: flex; }
     n.className = 'line perm' + (pending ? '' : ' done');
     var text = '? permission: ' + rec.title;
     if (pending) text += rec.rid ? ' — answer here or in the terminal' : ' — waiting…';
-    else if (rec.state === 'selected') text += ' → ' + (rec.choice || '?') + (rec.kind ? ' (' + rec.kind + ')' : '') + ' by ' + rec.by;
-    else text += ' → ' + rec.state + ' by ' + (rec.by || '?');
+    else if (rec.state === 'selected') text += ' → ' + (rec.choice || '?') + (rec.kind ? ' (' + rec.kind + ')' : '') + ' ' + decidedBy(rec.by);
+    else text += ' → ' + rec.state + ' ' + decidedBy(rec.by);
     n.appendChild(document.createTextNode(text));
     if (!pending || !rec.options.length) return;
     var opts = el('div', 'opts');
@@ -584,6 +584,15 @@ body.logtab #logview { display: flex; }
       opts.appendChild(b);
     });
     n.appendChild(opts);
+  }
+  // The client reports its own decisions as "user" (typed at its terminal),
+  // "auto" or "cancel"; name the session's client then.
+  function decidedBy(by) {
+    var s = selectedSession(), owner = (s && s.owner && s.owner.label) || 'the client';
+    if (by === 'user') return 'by ' + owner + ' (in the terminal)';
+    if (by === 'auto') return 'auto-approved by ' + owner + "'s client";
+    if (by === 'cancel') return '(cancelled)';
+    return 'by ' + (by || '?');
   }
   // An offered request: remember its id so the options become buttons.
   function permOffered(msg) {

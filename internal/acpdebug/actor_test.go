@@ -163,3 +163,48 @@ func TestAgentLinesNameTheirTurnAndPrompt(t *testing.T) {
 		t.Errorf("turn 2 = %+v", got)
 	}
 }
+
+// A turn the agent starts on its own says so (with the adapter's origin
+// when it is not a person), and a person's lines inside a turn carry it too.
+func TestTurnContextWithoutAPrompt(t *testing.T) {
+	h := newHarness(t)
+	hdr := map[string]string{headerConnectionID: h.initialize(), headerSessionID: "s1", "Authorization": bearer("peyton")}
+	h.postJSON(hdr, chunk("s1", "a background task finished"))
+	before := len(h.out.String())
+	h.postJSON(hdr, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"usage_update","used":5,"size":10,"_meta":{"_claude/origin":{"kind":"peer","from":"session-b"}}}}}`)
+	mustContain(t, h.out.String()[before:], "↳ turn 1: started by the agent, not a client prompt (origin: peer from session-b)")
+
+	before = len(h.out.String())
+	h.postJSON(hdr, `{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"s1"}}`)
+	mustContain(t, h.out.String()[before:], "turn=1 who=@peyton")
+}
+
+// Permission decisions name who decided and how, and the outcome is kept
+// on the tool call.
+func TestPermissionDecisionsNameTheDecider(t *testing.T) {
+	h := newHarness(t)
+	hdr := map[string]string{headerConnectionID: h.initialize(), headerSessionID: "s1", "Authorization": bearer("peyton")}
+	h.postJSON(hdr, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"rm -rf build/","status":"pending"}}}`)
+	decide := func(tc, by string) string {
+		before := len(h.out.String())
+		h.postJSON(hdr, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"session_info_update","_meta":{"entire":{"permission":{"state":"selected","toolCallId":"`+tc+`","optionId":"once","name":"Allow","kind":"allow_once","by":"`+by+`"}}}}}}`)
+		return h.out.String()[before:]
+	}
+	mustContain(t, decide("t1", "user"), "↳ decided by @peyton (iss=https://entire.io), answering in the client's terminal")
+	mustContain(t, decide("t2", "auto"), "↳ decided by @peyton (iss=https://entire.io)'s client automatically (no prompt shown)")
+	got := decide("t3", "@alice (iss=debug-view)")
+	if strings.Contains(got, "↳ decided by") {
+		t.Errorf("a named decider needs no note: %s", got)
+	}
+	var ss []struct {
+		ToolCalls map[string]struct {
+			Permission string `json:"permission"`
+		} `json:"toolCalls"`
+	}
+	if err := json.Unmarshal(h.srv.trk.snapshot(), &ss); err != nil || len(ss) != 1 {
+		t.Fatal(err)
+	}
+	if p := ss[0].ToolCalls["t1"].Permission; p != `"Allow" (allow_once) by @peyton (iss=https://entire.io)` {
+		t.Errorf("t1 permission = %q", p)
+	}
+}

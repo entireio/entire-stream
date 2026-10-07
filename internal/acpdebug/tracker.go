@@ -58,7 +58,10 @@ type toolCall struct {
 	// Abandoned is set when the turn or session ended while the call was
 	// still pending/in_progress.
 	Abandoned bool `json:"abandoned,omitempty"`
-	turn      int  // turn the call belongs to; calls made between turns belong to the next one
+	// Permission is how a permission question about the call was decided
+	// (option, kind, and who decided), from the client's mirrored decision.
+	Permission string `json:"permission,omitempty"`
+	turn       int    // turn the call belongs to; calls made between turns belong to the next one
 }
 
 type turn struct {
@@ -545,6 +548,7 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 			}
 		}
 		t.recordUsageLocked(s, u.Meta["entire"])
+		t.recordPermissionLocked(s, c, u.Meta["entire"])
 		var x struct {
 			AgentExit *struct {
 				Error string `json:"error"`
@@ -708,15 +712,61 @@ func (t *tracker) promptTurnLocked(s *session, who, text string, ev *events) {
 
 // turnContext returns the session's current (or last) turn: its number,
 // who prompted it and what they asked; n is 0 when there is none.
-func (t *tracker) turnContext(sessID string) (n int, by, prompt string) {
+func (t *tracker) turnContext(sessID string) (n int, by, prompt string, open bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	s, ok := t.sessions[sessID]
 	if !ok || len(s.Turns) == 0 {
-		return 0, "", ""
+		return 0, "", "", false
 	}
 	last := s.Turns[len(s.Turns)-1]
-	return len(s.Turns), last.By, last.Prompt
+	return len(s.Turns), last.By, last.Prompt, s.turnOpen()
+}
+
+// decider names who decided a permission question, as a mirroring client
+// reports it in _meta.entire.permission.by: "user" (typed at the client),
+// "auto" (the client approved it unasked) or "cancel" refer to the client
+// that posted the decision; anything else is already an identity.
+func decider(by string, poster identity) (who, how string) {
+	switch by {
+	case "user":
+		return poster.Label, "answering in the client's terminal"
+	case "auto":
+		return poster.Label, "'s client automatically (no prompt shown)"
+	case "cancel":
+		return poster.Label, "cancelled (turn cancelled or input closed)"
+	}
+	return by, ""
+}
+
+// recordPermissionLocked keeps a mirrored permission decision on its tool call.
+func (t *tracker) recordPermissionLocked(s *session, c call, entire json.RawMessage) {
+	var e struct {
+		Permission *struct {
+			State      string `json:"state"`
+			ToolCallID string `json:"toolCallId"`
+			Name       string `json:"name"`
+			Kind       string `json:"kind"`
+			By         string `json:"by"`
+		} `json:"permission"`
+	}
+	if json.Unmarshal(entire, &e) != nil || e.Permission == nil || e.Permission.State == "pending" {
+		return
+	}
+	p := e.Permission
+	tc, ok := s.Tools[p.ToolCallID]
+	if !ok {
+		return
+	}
+	who, _ := decider(p.By, c.Who)
+	switch {
+	case p.State == "selected" && p.By == "auto":
+		tc.Permission = fmt.Sprintf("%q (%s) auto-approved by %s's client", sanitizeClaim(p.Name), sanitizeClaim(p.Kind), who)
+	case p.State == "selected":
+		tc.Permission = fmt.Sprintf("%q (%s) by %s", sanitizeClaim(p.Name), sanitizeClaim(p.Kind), sanitizeClaim(who))
+	default:
+		tc.Permission = sanitizeClaim(p.State) + " by " + sanitizeClaim(who)
+	}
 }
 
 func (t *tracker) turnStartedLocked(s *session, why string, ev *events) {

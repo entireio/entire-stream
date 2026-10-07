@@ -131,9 +131,17 @@ credential. Everything else, including a person's prompts, answers and a
 mirroring client's `_meta.entire` notes, reads `who=` that client's
 identity. Ownership warnings always use the authenticated identity.
 
-Agent lines also carry `turn=N`, and a turn's usage and end lines say who
-prompted it and what they asked (`↳ turn 3: @alice (iss=debug-view) asked
-"…"`); `/debug/sessions` keeps `by` and `prompt` on each turn. (The Claude
+Lines in a running turn (and the agent's, always) carry `turn=N`, and a
+turn's usage and end lines say who prompted it and what they asked (`↳ turn
+3: @alice (iss=debug-view) asked "…"`), or that the agent started it with no
+client prompt, with the adapter's origin when it is not a person;
+`/debug/sessions` keeps `by` and `prompt` on each turn.
+
+Permission questions: the agent's request line shows the tool call and the
+options, an answer shows the option picked, and the client's decision line
+names who decided (a client reporting "user", "auto" or "cancel" is named
+by its identity). `/debug/sessions` keeps the outcome on the tool call
+(`toolCalls[id].permission`). (The Claude
 adapter's `_meta._claude/origin` `{"kind":"human"}` on `usage_update` only
 says a person, not a peer session or channel, started the turn.)
 
