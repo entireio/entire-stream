@@ -50,6 +50,10 @@ const (
 	queueBytes   = 64 << 20
 )
 
+// finishTimeout bounds delivering the records already queued when the
+// observed session ends by itself. (A variable so tests can shorten it.)
+var finishTimeout = 15 * time.Second
+
 // source captures one provider session. run attaches, reports progress in
 // st, emits eligible native records and returns when ctx ends (nil) or the
 // source fails.
@@ -63,6 +67,7 @@ type stream struct {
 	st   *Status
 
 	mu       sync.Mutex
+	inflight bool // a record is being sent
 	queue    []Record
 	queued   int64 // bytes in queue
 	wake     chan struct{}
@@ -142,8 +147,12 @@ func (s *stream) run(ctx context.Context) error {
 
 	capCtx, stopCapture := context.WithCancel(ctx)
 	defer stopCapture()
+	// Sending has its own context: when the source ends by itself, capture is
+	// over but the records it already queued are still delivered.
+	sendCtx, stopSend := context.WithCancel(ctx)
+	defer stopSend()
 	sendDone := make(chan struct{})
-	go func() { defer close(sendDone); s.sendLoop(capCtx, rem) }()
+	go func() { defer close(sendDone); s.sendLoop(sendCtx, rem) }()
 	capDone := make(chan error, 1)
 	go func() { capDone <- src.run(capCtx, s.st, s.emit) }()
 
@@ -158,7 +167,11 @@ func (s *stream) run(ctx context.Context) error {
 	case err := <-capDone:
 		switch {
 		case errors.Is(err, errSourceEnded):
-			s.st.update(func(st *View) { st.StopReason = "the observed session ended" })
+			s.st.update(func(st *View) { st.StopReason = "the observed session ended; sending its final records" })
+			result = s.finish(ctx, rem)
+			if result == nil {
+				s.st.update(func(st *View) { st.StopReason = "the observed session ended" })
+			}
 		case err == nil:
 			result = errors.New("source: capture ended unexpectedly")
 		default:
@@ -173,6 +186,7 @@ func (s *stream) run(ctx context.Context) error {
 	}
 	// Stop capturing first; unsent records are discarded, never replayed.
 	stopCapture()
+	stopSend()
 	s.discard()
 	select {
 	case <-capDone:
@@ -180,6 +194,37 @@ func (s *stream) run(ctx context.Context) error {
 	}
 	<-sendDone
 	return result
+}
+
+// finish waits, within finishTimeout, until every queued record has been
+// accepted. Anything that prevents that — an upload failure, losing the
+// server, the deadline, or the operator stopping meanwhile — leaves the
+// stream incomplete; nothing is retried.
+func (s *stream) finish(ctx context.Context, rem *remote) error {
+	deadline := time.NewTimer(finishTimeout)
+	defer deadline.Stop()
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		s.mu.Lock()
+		left, busy := len(s.queue), s.inflight
+		s.mu.Unlock()
+		if left == 0 && !busy {
+			return nil
+		}
+		select {
+		case err := <-s.fail:
+			return err
+		case err := <-rem.lost:
+			s.st.update(func(st *View) { st.ACP, st.ACPError = "disconnected", err.Error() })
+			return fmt.Errorf("%w; %d final record(s) not delivered", err, left)
+		case <-ctx.Done():
+			return fmt.Errorf("stopped before the session's final records were sent; %d record(s) not delivered, stream incomplete", left)
+		case <-deadline.C:
+			return fmt.Errorf("the session's final records were not delivered within %s (%d left); stream incomplete", finishTimeout, left)
+		case <-tick.C:
+		}
+	}
 }
 
 // prepare resolves the source before anything remote is created.
@@ -276,10 +321,13 @@ func (s *stream) sendLoop(ctx context.Context, rem *remote) {
 		s.queue = s.queue[1:]
 		s.queued -= int64(len(r.Payload))
 		pending := len(s.queue)
+		s.inflight = true
 		s.mu.Unlock()
 
 		n, err := rem.send(ctx, r)
 		if err != nil {
+			// inflight stays set: finish must see the failure, not an
+			// empty idle queue that looks delivered.
 			if ctx.Err() != nil && !errors.Is(err, errDeliveryUnknown) {
 				return
 			}
@@ -294,6 +342,9 @@ func (s *stream) sendLoop(ctx context.Context, rem *remote) {
 			}
 			return
 		}
+		s.mu.Lock()
+		s.inflight = false
+		s.mu.Unlock()
 		s.st.update(func(st *View) {
 			st.Sent++
 			st.Bytes += int64(n)

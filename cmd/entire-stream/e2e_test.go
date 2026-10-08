@@ -17,6 +17,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -244,7 +247,7 @@ type fakeDaemon struct {
 	methods []string
 }
 
-func (e *e2e) codexDaemon(fixture string) *fakeDaemon {
+func (e *e2e) codexDaemon(fixture string, extra ...string) *fakeDaemon {
 	e.t.Helper()
 	var resume json.RawMessage
 	var replay [][]byte
@@ -267,6 +270,9 @@ func (e *e2e) codexDaemon(fixture string) *fakeDaemon {
 		case l.Dir == "in" && resume != nil:
 			replay = append(replay, l.Msg)
 		}
+	}
+	for _, m := range extra {
+		replay = append(replay, []byte(m))
 	}
 
 	dir, _ := os.MkdirTemp("/tmp", "es-d-")
@@ -541,5 +547,46 @@ func TestE2EStatusScreenExitsOnSIGTERM(t *testing.T) {
 				t.Fatalf("%v: %s", err, out)
 			}
 		})
+	}
+}
+
+// slowProxy puts a delay in front of every record upload to the server.
+func (e *e2e) slowProxy(delay time.Duration) string {
+	e.t.Helper()
+	target, _ := url.Parse(strings.TrimSuffix(e.server, "/acp"))
+	rp := httputil.NewSingleHostReverseProxy(target)
+	rp.FlushInterval = -1 // SSE streams pass through
+	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			b, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(b))
+			if bytes.Contains(b, []byte(`"session/update"`)) {
+				time.Sleep(delay)
+			}
+		}
+		r.Host = target.Host // the loopback debug server checks Host
+		rp.ServeHTTP(w, r)
+	}))
+	e.t.Cleanup(hs.Close)
+	return hs.URL + "/acp"
+}
+
+// SS-001: when the Codex thread closes by itself, the records still queued
+// behind a slow server are delivered before the stream ends cleanly.
+func TestE2ECodexSourceClosedDeliversQueuedRecords(t *testing.T) {
+	e := newE2E(t)
+	e.codexDaemon("codex-midturn.jsonl", `{"method":"thread/closed","params":{"threadId":"`+codexThread+`"}}`)
+	e.server = e.slowProxy(60 * time.Millisecond)
+	s := e.start("codex:" + codexThread)
+	remote := s.remoteID(t)
+	if code := s.exit(t); code != 0 || !strings.Contains(s.text(), "the observed session ended") || !strings.Contains(s.text(), "STOPPED") {
+		t.Fatalf("exit %d:\n%s", code, s.text())
+	}
+	if !regexp.MustCompile(`forwarded (\d{2,}) record\(s\), .*; 0 failed`).MatchString(s.text()) {
+		t.Fatalf("not all records were sent:\n%s", s.text())
+	}
+	got := e.transcript(remote, func(s sample) bool { return len(s.Messages) >= 2 })
+	if u := users(got); len(u) == 0 || !strings.HasPrefix(u[0], "NEXT-TURN-MARKER") || got.Messages[1].Content != "next" {
+		t.Fatalf("final turn not delivered: %+v", got.Messages)
 	}
 }

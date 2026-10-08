@@ -125,8 +125,8 @@ func TestRemoteRefusedObservation(t *testing.T) {
 
 // slowServer is the real debug server behind a hook that runs before each
 // POST is handled (with its JSON-RPC method), e.g. to stall the handshake or
-// slow down uploads.
-func slowServer(t *testing.T, before func(method string)) *httptest.Server {
+// slow down uploads. A non-zero status from before refuses the request.
+func slowServer(t *testing.T, before func(method string) int) *httptest.Server {
 	t.Helper()
 	srv := acpdebug.New(acpdebug.Options{})
 	mux := http.NewServeMux()
@@ -138,7 +138,10 @@ func slowServer(t *testing.T, before func(method string)) *httptest.Server {
 				Method string `json:"method"`
 			}
 			_ = json.Unmarshal(b, &m)
-			before(m.Method)
+			if code := before(m.Method); code != 0 {
+				http.Error(w, `{"error":"refused by test"}`, code)
+				return
+			}
 		}
 		srv.ServeHTTP(w, r)
 	}))

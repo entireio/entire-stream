@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -288,10 +290,11 @@ func TestPromptDuringACPSetupIsExcludedConsistently(t *testing.T) {
 	inHandshake := make(chan struct{})
 	release := make(chan struct{})
 	var once sync.Once
-	hs := slowServer(t, func(m string) {
+	hs := slowServer(t, func(m string) int {
 		if m == "initialize" {
 			once.Do(func() { close(inHandshake); <-release })
 		}
+		return 0
 	})
 	ready := make(chan *Status, 1)
 	done := make(chan error, 1)
@@ -338,4 +341,113 @@ func claudeAnswer(id, text string) string {
 	b, _ := json.Marshal(map[string]any{"type": "assistant", "sessionId": "s1", "uuid": "u-" + id,
 		"message": map[string]any{"id": id, "content": []any{map[string]any{"type": "text", "text": text}}}})
 	return string(b) + "\n"
+}
+
+// naturalEnd streams one Claude turn that ends with SessionEnd through a
+// server whose uploads go through before, and returns Run's result.
+func naturalEnd(t *testing.T, before func(method string) int, stopAfter time.Duration) (error, View, *httptest.Server, time.Duration) {
+	t.Helper()
+	t.Setenv("ENTIRE_STREAM_RUN_DIR", shortTempDir(t))
+	path := filepath.Join(t.TempDir(), "s1.jsonl")
+	appendFile(t, path, "")
+	recordDiscovery("s1", path, "/work", "SessionStart")
+	hs := slowServer(t, before)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ready := make(chan *Status, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, Options{Ref: Ref{Provider: "claude", ID: "s1"}, Server: hs.URL + "/acp", Transcript: path}, func(st *Status) { ready <- st })
+	}()
+	st := <-ready
+	waitUntil(t, func() bool { return st.Snapshot().Stream == StreamWaiting })
+	appendFile(t, path, line("user", "p", "last user message")+claudeAnswer("m1", "last assistant answer"))
+	Hook(strings.NewReader(string(hookJSON("UserPromptSubmit", "p", nil))))
+	start := time.Now()
+	Hook(strings.NewReader(string(hookJSON("SessionEnd", "p", nil))))
+	if stopAfter > 0 {
+		time.Sleep(stopAfter)
+		cancel() // the operator stops while records are still queued
+	}
+	select {
+	case err := <-done:
+		return err, st.Snapshot(), hs, time.Since(start)
+	case <-time.After(40 * time.Second):
+		t.Fatal("Run did not return")
+	}
+	return nil, View{}, nil, 0
+}
+
+func slowUpdates(d time.Duration) func(string) int {
+	return func(m string) int {
+		if m == "session/update" {
+			time.Sleep(d)
+		}
+		return 0
+	}
+}
+
+// SS-001: when the observed session ends by itself, the records already
+// queued are still delivered to a slow but accepting server.
+func TestNaturalEndDeliversQueuedFinalRecords(t *testing.T) {
+	err, v, hs, _ := naturalEnd(t, slowUpdates(400*time.Millisecond), 0)
+	if err != nil || v.Stream != StreamStopped || v.Failed != 0 || v.Sent != 4 {
+		t.Fatalf("err=%v stream=%s sent=%d failed=%d recent=%+v", err, v.Stream, v.Sent, v.Failed, v.Recent)
+	}
+	var tr struct {
+		Messages []struct{ Role, Content string } `json:"messages"`
+	}
+	getJSON(t, hs.URL+"/debug/transcript?session="+v.RemoteID, &tr)
+	if len(tr.Messages) != 2 || tr.Messages[1].Content != "last assistant answer" {
+		t.Fatalf("server transcript: %+v", tr.Messages)
+	}
+}
+
+// SS-001: final delivery that cannot complete — refused, or not within the
+// bound — ends the stream as incomplete instead of a clean stop.
+func TestNaturalEndReportsUndeliveredFinalRecords(t *testing.T) {
+	t.Run("refused", func(t *testing.T) {
+		n := 0
+		var mu sync.Mutex
+		err, v, _, _ := naturalEnd(t, func(m string) int {
+			mu.Lock()
+			defer mu.Unlock()
+			if m == "session/update" {
+				if n++; n >= 3 { // the final answer and SessionEnd are refused
+					return http.StatusInternalServerError
+				}
+			}
+			return 0
+		}, 0)
+		if err == nil || !strings.Contains(err.Error(), "upload failed") || v.Stream != StreamError {
+			t.Fatalf("err=%v stream=%s", err, v.Stream)
+		}
+	})
+	t.Run("deadline", func(t *testing.T) {
+		old := finishTimeout
+		finishTimeout = time.Second
+		t.Cleanup(func() { finishTimeout = old })
+		err, v, _, took := naturalEnd(t, slowUpdates(700*time.Millisecond), 0)
+		if err == nil || !strings.Contains(err.Error(), "not delivered within") || v.Stream != StreamError {
+			t.Fatalf("err=%v stream=%s", err, v.Stream)
+		}
+		// The settle wait, the bound, and the bounded close.
+		if took > claudeSettleMax+finishTimeout+5*time.Second {
+			t.Fatalf("took %s", took)
+		}
+	})
+}
+
+// SS-001: an explicit stop still discards queued records at once.
+func TestOperatorStopStillDiscardsQueuedRecords(t *testing.T) {
+	_, v, _, took := naturalEnd(t, slowUpdates(3*time.Second), 600*time.Millisecond)
+	dropped := false
+	for _, e := range v.Recent {
+		if e.State == "DROPPED" || e.State == "UNKNOWN" {
+			dropped = true
+		}
+	}
+	if !dropped || v.Sent == 4 || took > 5*time.Second {
+		t.Fatalf("operator stop did not discard promptly: took %s sent=%d recent=%+v", took, v.Sent, v.Recent)
+	}
 }
