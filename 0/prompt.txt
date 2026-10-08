@@ -4789,3 +4789,7 @@ can you first try with the other agents first? we have subagent support in the c
 ---
 
 are you doing this part of 5 or separate
+
+---
+
+okay, what else do we have to do on 5 before its merge ready. there are also new prs you can take a look at too
