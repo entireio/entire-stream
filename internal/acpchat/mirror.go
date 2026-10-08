@@ -169,15 +169,15 @@ func (m *mirror) rehandshake(ctx context.Context, sessionID string) error {
 	} else {
 		m.connID = old // keep naming a connection until a new one exists
 	}
-	agent, ok := m.agentInfo[sessionID]
+	if err == nil {
+		// Re-sent under the same lock that stores it (event), so a newer
+		// agent event for the session cannot be overtaken by this one.
+		if agent, ok := m.agentInfo[sessionID]; ok {
+			m.postLocked(sessionID, eventBody(sessionID, "agent", agent))
+		}
+	}
 	m.mu.Unlock()
-	if err != nil {
-		return err
-	}
-	if ok {
-		m.event(sessionID, "agent", agent)
-	}
-	return nil
+	return err
 }
 
 func (m *mirror) init(ctx context.Context) {
@@ -211,6 +211,11 @@ func (m *mirror) post(sessionID string, body any) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.postLocked(sessionID, body)
+}
+
+// postLocked is post for a caller that holds m.mu.
+func (m *mirror) postLocked(sessionID string, body any) {
 	if !m.ready || m.disabled {
 		return
 	}
@@ -243,21 +248,26 @@ func (m *mirror) event(sessionID, name string, v any) {
 	if m == nil {
 		return
 	}
-	if name == "agent" { // kept to tell a restarted server again
-		m.mu.Lock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if name == "agent" { // kept to tell a restarted server again (rehandshake)
 		if m.agentInfo == nil {
 			m.agentInfo = map[string]any{}
 		}
 		m.agentInfo[sessionID] = v
-		m.mu.Unlock()
 	}
-	m.update(sessionID, mustJSON(map[string]any{
+	m.postLocked(sessionID, eventBody(sessionID, name, v))
+}
+
+// eventBody is the session_info_update that carries _meta.entire.<name>.
+func eventBody(sessionID, name string, v any) map[string]any {
+	return map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": mustJSON(map[string]any{
 		"sessionId": sessionID,
 		"update": map[string]any{
 			"sessionUpdate": "session_info_update",
 			"_meta":         map[string]any{"entire": map[string]any{name: v}},
 		},
-	}))
+	})}
 }
 
 // agentError reports a failed handshake step (initialize, session/new, ...):
