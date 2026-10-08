@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.11.5-nightly.202610061045.30277e885.0.20261007111713-5b9fee4a4005",
+  "checkpoint_id": "01M4CNEV8A0DA9EZTMFEC7XQF9",
+  "strategy": "manual-commit",
+  "branch": "peyton/followups-plans-reconnect",
+  "checkpoints_count": 6,
+  "files_touched": [
+    "README.md",
+    "cmd/acp-chat/main.go",
+    "internal/acpchat/auth.go",
+    "internal/acpchat/chat.go",
+    "internal/acpchat/chat_test.go",
+    "internal/acpchat/mirror.go",
+    "internal/acpchat/render.go",
+    "internal/acpchat/session.go",
+    "internal/acpchat/stream_test.go",
+    "internal/acpdebug/server.go",
+    "internal/acpdebug/server_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 2472,
+    "cache_creation_tokens": 4225556,
+    "cache_read_tokens": 563539835,
+    "output_tokens": 1145799,
+    "api_call_count": 1107,
+    "subagent_tokens": {
+      "input_tokens": 106,
+      "cache_creation_tokens": 224808,
+      "cache_read_tokens": 3939788,
+      "output_tokens": 523,
+      "api_call_count": 53
+    }
+  }
+}

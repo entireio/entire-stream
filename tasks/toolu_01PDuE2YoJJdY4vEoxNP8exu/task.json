@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01PDuE2YoJJdY4vEoxNP8exu",
+  "agent_id": "a87e29653a30ffe2f",
+  "subagent_type": "general-purpose",
+  "task_description": "Adversarial review: auth and startup",
+  "token_usage": {
+    "input_tokens": 18,
+    "cache_creation_tokens": 62026,
+    "cache_read_tokens": 526275,
+    "output_tokens": 84,
+    "api_call_count": 9
+  },
+  "started_at": "2026-10-07T19:02:50.676454-07:00",
+  "completed_at": "2026-10-07T19:04:45.156202-07:00"
+}

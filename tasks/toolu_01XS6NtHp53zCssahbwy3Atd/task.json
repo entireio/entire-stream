@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01XS6NtHp53zCssahbwy3Atd",
+  "agent_id": "aae44ed3e8676fc2c",
+  "subagent_type": "general-purpose",
+  "task_description": "Adversarial review: signals and lifecycle",
+  "token_usage": {
+    "input_tokens": 28,
+    "cache_creation_tokens": 68014,
+    "cache_read_tokens": 915033,
+    "output_tokens": 165,
+    "api_call_count": 14
+  },
+  "started_at": "2026-10-07T19:02:50.692102-07:00",
+  "completed_at": "2026-10-07T19:05:57.911454-07:00"
+}
