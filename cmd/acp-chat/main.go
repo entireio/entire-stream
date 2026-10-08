@@ -136,23 +136,37 @@ func run(argv []string, opts acpchat.Options) int {
 		return 1
 	}
 
-	var interrupted atomic.Bool
+	var interrupted, shuttingDown atomic.Bool
+	// hurry ends the shutdown's waits (for the agent to exit, for the mirror)
+	// when another signal arrives during it.
+	hurryCtx, hurry := context.WithCancel(context.Background())
+	defer hurry()
 	sigs := make(chan os.Signal, 2)
 	// A closed output (SIGPIPE on stdout/stderr) must not kill us outright:
 	// the agent runs in its own process group, which only our shutdown
 	// kills, so dying here would leave it running. Writes just fail.
 	signal.Ignore(syscall.SIGPIPE)
+	// The same goes for every signal below, also during shutdown: we keep
+	// handling them until we exit.
 	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(sigs)
 	go func() {
 		var last time.Time
 		for sig := range sigs {
+			// Already shutting down (after /quit, say): kill the agent now
+			// instead of waiting for it.
+			if shuttingDown.Load() {
+				interrupted.Store(true)
+				hurry()
+				continue
+			}
 			// SIGTERM, or SIGHUP (the terminal closed), asks us to stop: quit
 			// at once. Ctrl-C (SIGINT) cancels the turn; a second press
 			// within quitWindow quits.
 			if sig != os.Interrupt || (!last.IsZero() && time.Since(last) < quitWindow) {
 				interrupted.Store(true)
 				quit()
-				return
+				continue
 			}
 			last = time.Now()
 			chat.Cancel()
@@ -161,16 +175,12 @@ func run(argv []string, opts acpchat.Options) int {
 	}()
 
 	runErr := chat.Run(runCtx, conn)
-	// A further Ctrl-C during shutdown gets the default handler (terminates us).
-	signal.Stop(sigs)
-	close(sigs)
-	// A hang-up during shutdown must not stop us before the agent is killed.
-	signal.Ignore(syscall.SIGHUP)
+	shuttingDown.Store(true)
 
-	shutdownAgent(conn, cmd, killAgent)
+	shutdownAgent(hurryCtx, conn, cmd, killAgent)
 	acpclient.KillGroup(cmd) // children that outlived the agent itself
 
-	closeCtx, closeCancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	closeCtx, closeCancel := context.WithTimeout(hurryCtx, shutdownTimeout)
 	defer closeCancel()
 	if err := chat.Close(closeCtx); err != nil {
 		fmt.Fprintf(os.Stderr, "acp-chat: closing mirror: %v\n", err)
@@ -196,10 +206,11 @@ func startHint(name string, err error) string {
 	return " (not found on PATH)"
 }
 
-// shutdownAgent closes the agent's stdin and waits up to shutdownTimeout for
-// it to exit; otherwise it kills the agent's process group. It reports the
+// shutdownAgent closes the agent's stdin and waits up to shutdownTimeout
+// (or until hurry ends) for it to exit; otherwise it kills the agent's
+// process group. It reports the
 // agent's non-zero exit status (unless we killed it) and whether we killed it.
-func shutdownAgent(conn *acpclient.Conn, cmd *exec.Cmd, killAgent context.CancelFunc) (killed bool) {
+func shutdownAgent(hurry context.Context, conn *acpclient.Conn, cmd *exec.Cmd, killAgent context.CancelFunc) (killed bool) {
 	_ = conn.Close()
 	exited := make(chan error, 1)
 	go func() {
@@ -207,10 +218,16 @@ func shutdownAgent(conn *acpclient.Conn, cmd *exec.Cmd, killAgent context.Cancel
 		exited <- cmd.Wait()
 	}()
 	var werr error
+	wait := time.NewTimer(shutdownTimeout)
+	defer wait.Stop()
 	select {
 	case werr = <-exited:
-	case <-time.After(shutdownTimeout):
+	case <-wait.C:
 		killed = true
+	case <-hurry.Done():
+		killed = true
+	}
+	if killed {
 		killAgent()
 		// Also when the agent itself already exited but a child it left
 		// holds its pipes: the group outlives the agent's own process.
