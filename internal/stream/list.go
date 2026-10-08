@@ -2,7 +2,6 @@ package stream
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"time"
@@ -31,7 +30,7 @@ func Sessions(ctx context.Context) (out []SessionInfo, errs []error) {
 		errs = append(errs, fmt.Errorf("claude: %w", err))
 	}
 	for _, d := range claude {
-		out = append(out, SessionInfo{Ref: Ref{Provider: "claude", ID: d.SessionID}, Cwd: d.Cwd,
+		out = append(out, SessionInfo{Ref: Ref{Provider: providerClaude, ID: d.SessionID}, Cwd: d.Cwd,
 			State: "last hook " + d.LastEvent, Updated: d.LastHook})
 	}
 	sortBy(out, func(a, b SessionInfo) bool { return a.Updated.After(b.Updated) })
@@ -59,8 +58,8 @@ func codexSessions(ctx context.Context) ([]SessionInfo, error) {
 	}
 	var out []SessionInfo
 	for id := range loaded {
-		si := SessionInfo{Ref: Ref{Provider: "codex", ID: id}, State: "loaded"}
-		if res, err := c.call(ctx, "thread/read", map[string]any{"threadId": id, "includeTurns": false}); err == nil {
+		si := SessionInfo{Ref: Ref{Provider: providerCodex, ID: id}, State: "loaded"}
+		if res, err := c.call(ctx, "thread/read", map[string]any{fieldThreadID: id, "includeTurns": false}); err == nil {
 			var r struct {
 				Thread struct {
 					Cwd       string  `json:"cwd"`
@@ -73,7 +72,7 @@ func codexSessions(ctx context.Context) ([]SessionInfo, error) {
 					} `json:"status"`
 				} `json:"thread"`
 			}
-			_ = json.Unmarshal(res, &r)
+			decodeLenient(res, &r)
 			t := r.Thread
 			si.Cwd, si.Title = t.Cwd, t.Preview
 			if t.Name != nil && *t.Name != "" {
@@ -91,8 +90,8 @@ func codexSessions(ctx context.Context) ([]SessionInfo, error) {
 	return out, nil
 }
 
-// List prints the selectable sessions.
-func List(ctx context.Context, w io.Writer) error {
+// List prints the selectable sessions; unreachable providers are noted.
+func List(ctx context.Context, w io.Writer) {
 	all, errs := Sessions(ctx)
 	for _, err := range errs {
 		fmt.Fprintln(w, "note:", err)
@@ -103,5 +102,4 @@ func List(ctx context.Context, w io.Writer) error {
 	if len(all) == 0 {
 		fmt.Fprintln(w, "no sessions found (Codex: threads loaded in the shared daemon; Claude: sessions seen by the hooks after `setup claude`)")
 	}
-	return nil
 }

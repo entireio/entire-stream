@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -15,36 +16,40 @@ import (
 // approval/failure/compaction/exit signals. They decide nothing.
 var claudeHookEvents = []string{
 	"SessionStart", "UserPromptSubmit", "PostToolBatch", "PermissionRequest", "PermissionDenied",
-	"Notification", "Stop", "StopFailure", "PostCompact", "SessionEnd",
+	"Notification", "Stop", hookStopFailure, "PostCompact", "SessionEnd",
 }
 
 // hookMarker identifies this plugin's hook entries among the user's.
 const hookMarker = " hook claude"
 
 // DefaultClaudeSettings is the user-level Claude Code settings file.
-func DefaultClaudeSettings() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".claude", "settings.json")
+func DefaultClaudeSettings() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("locate the Claude settings: %w", err)
+	}
+	return filepath.Join(home, ".claude", "settings.json"), nil
 }
 
 // SetupClaude adds (or with remove, removes) this plugin's hook entries in
-// a Claude Code settings file. Other settings and hooks are kept; running
-// the setup again replaces our entries rather than duplicating them. The
-// previous file is kept next to it as <file>.entire-stream.bak.
-func SetupClaude(settings string, remove bool) error {
+// a Claude Code settings file and reports what it did on w. Other settings
+// and hooks are kept; running the setup again replaces our entries rather
+// than duplicating them. The previous file is kept next to it as
+// <file>.entire-stream.bak. A hooks section of an unexpected shape is
+// refused rather than rewritten.
+func SetupClaude(w io.Writer, settings string, remove bool) error {
+	// The path the plugin was run as (e.g. the managed plugin bin entry),
+	// not its symlink target, so a reinstall keeps hooks working.
 	exe, err := os.Executable()
 	if err != nil {
-		return err
+		return fmt.Errorf("locate entire-stream: %w", err)
 	}
-	// Keep the path the plugin was run as (e.g. the managed plugin bin
-	// entry), not its symlink target, so a reinstall keeps hooks working.
-	var doc map[string]any
-	old, err := os.ReadFile(settings)
+	doc := map[string]any{}
+	old, err := os.ReadFile(settings) //nolint:gosec // G304: the settings file the user named
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		doc = map[string]any{}
 	case err != nil:
-		return err
+		return fmt.Errorf("read %s: %w", settings, err)
 	default:
 		if err := json.Unmarshal(old, &doc); err != nil {
 			return fmt.Errorf("%s is not valid JSON; not changing it: %w", settings, err)
@@ -53,22 +58,76 @@ func SetupClaude(settings string, remove bool) error {
 			doc = map[string]any{}
 		}
 	}
-	hooks, _ := doc["hooks"].(map[string]any)
-	if hooks == nil {
-		hooks = map[string]any{}
+	hooks, err := hookSection(doc)
+	if err != nil {
+		return fmt.Errorf("%s: %w; not changing it", settings, err)
 	}
 	ours := shellQuote(exe) + hookMarker
+	removed, err := removeOurHooks(hooks, ours)
+	if err != nil {
+		return fmt.Errorf("%s: %w; not changing it", settings, err)
+	}
+	if !remove {
+		for _, event := range claudeHookEvents {
+			groups, _ := hooks[event].([]any) //nolint:errcheck // removeOurHooks checked the shape; absent means none
+			hooks[event] = append(groups, map[string]any{"hooks": []any{map[string]any{"type": "command", "command": ours, "timeout": 5}}})
+		}
+	}
+	if len(hooks) == 0 {
+		delete(doc, "hooks")
+	} else {
+		doc["hooks"] = hooks
+	}
+	b, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return fmt.Errorf("encode %s: %w", settings, err)
+	}
+	if err := writeSettings(settings, old, append(b, '\n')); err != nil {
+		return err
+	}
+	if remove {
+		fmt.Fprintf(w, "removed %d entire-stream hook(s) from %s\n", removed, settings)
+	} else {
+		fmt.Fprintf(w, "installed entire-stream hooks for %d Claude events in %s (command: %s%s)\n", len(claudeHookEvents), settings, exe, hookMarker)
+		fmt.Fprintln(w, "running Claude sessions pick up the hooks on their next event; new sessions appear in the picker after their first hook")
+	}
+	return nil
+}
+
+// hookSection returns the settings' hooks object, creating it when absent.
+func hookSection(doc map[string]any) (map[string]any, error) {
+	v, ok := doc["hooks"]
+	if !ok || v == nil {
+		return map[string]any{}, nil
+	}
+	hooks, ok := v.(map[string]any)
+	if !ok {
+		return nil, errors.New(`"hooks" is not an object`)
+	}
+	return hooks, nil
+}
+
+// removeOurHooks drops this plugin's entries (ours, or any earlier
+// entire-stream hook command) from every event, keeping everything else.
+func removeOurHooks(hooks map[string]any, ours string) (int, error) {
 	removed := 0
 	for event, v := range hooks {
-		groups, _ := v.([]any)
+		groups, ok := v.([]any)
+		if !ok {
+			return 0, fmt.Errorf("hooks.%s is not a list", event)
+		}
 		var keep []any
 		for _, g := range groups {
-			gm, _ := g.(map[string]any)
-			entries, _ := gm["hooks"].([]any)
+			gm, ok := g.(map[string]any)
+			if !ok {
+				return 0, fmt.Errorf("hooks.%s has an entry that is not an object", event)
+			}
+			entries, _ := gm["hooks"].([]any) //nolint:errcheck // a group without a hook list has none of ours
 			var mine, others []any
 			for _, h := range entries {
-				hm, _ := h.(map[string]any)
-				if cmd, _ := hm["command"].(string); cmd == ours || (strings.Contains(cmd, "entire-stream") && strings.HasSuffix(cmd, hookMarker)) {
+				hm, _ := h.(map[string]any)      //nolint:errcheck // not an object: not ours, kept as is
+				cmd, _ := hm["command"].(string) //nolint:errcheck // no command: not ours
+				if cmd == ours || (strings.Contains(cmd, clientName) && strings.HasSuffix(cmd, hookMarker)) {
 					mine = append(mine, h)
 				} else {
 					others = append(others, h)
@@ -88,39 +147,27 @@ func SetupClaude(settings string, remove bool) error {
 			hooks[event] = keep
 		}
 	}
-	if !remove {
-		for _, event := range claudeHookEvents {
-			groups, _ := hooks[event].([]any)
-			hooks[event] = append(groups, map[string]any{"hooks": []any{map[string]any{"type": "command", "command": ours, "timeout": 5}}})
-		}
-	}
-	if len(hooks) == 0 {
-		delete(doc, "hooks")
-	} else {
-		doc["hooks"] = hooks
-	}
-	b, err := json.MarshalIndent(doc, "", "  ")
-	if err != nil {
-		return err
-	}
+	return removed, nil
+}
+
+// writeSettings replaces the settings file atomically, keeping the old
+// content as a backup.
+func writeSettings(settings string, old, content []byte) error {
 	if err := os.MkdirAll(filepath.Dir(settings), 0o700); err != nil {
-		return err
+		return fmt.Errorf("create %s: %w", filepath.Dir(settings), err)
 	}
 	if old != nil {
-		_ = os.WriteFile(settings+".entire-stream.bak", old, 0o600)
+		if err := os.WriteFile(settings+".entire-stream.bak", old, 0o600); err != nil { //nolint:gosec // G703: next to the settings file the user named
+			return fmt.Errorf("back up %s: %w", settings, err)
+		}
 	}
 	tmp := fmt.Sprintf("%s.tmp-%d", settings, time.Now().UnixNano())
-	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
-		return err
+	if err := os.WriteFile(tmp, content, 0o600); err != nil {
+		return fmt.Errorf("write %s: %w", tmp, err)
 	}
 	if err := os.Rename(tmp, settings); err != nil {
-		return err
-	}
-	if remove {
-		fmt.Printf("removed %d entire-stream hook(s) from %s\n", removed, settings)
-	} else {
-		fmt.Printf("installed entire-stream hooks for %d Claude events in %s (command: %s%s)\n", len(claudeHookEvents), settings, exe, hookMarker)
-		fmt.Println("running Claude sessions pick up the hooks on their next event; new sessions appear in the picker after their first hook")
+		_ = os.Remove(tmp)
+		return fmt.Errorf("replace %s: %w", settings, err)
 	}
 	return nil
 }

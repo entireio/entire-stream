@@ -32,6 +32,11 @@ defaults to $ENTIRE_STREAM_SERVER.
   --plain              print status lines instead of the status screen
 `
 
+const (
+	cmdHelp        = "help"
+	providerClaude = "claude"
+)
+
 func main() {
 	os.Exit(run(os.Args[1:]))
 }
@@ -51,27 +56,30 @@ func run(args []string) int {
 		cmd = pos[0]
 	}
 	switch cmd {
-	case "help", "-h", "--help":
-		fmt.Print(usage)
+	case cmdHelp, "-h", "--help":
+		fmt.Fprint(os.Stdout, usage)
 		return 0
 	case "version":
-		fmt.Println("entire-stream", stream.Version)
+		fmt.Fprintln(os.Stdout, "entire-stream", stream.Version)
 		return 0
 	case "hook": // internal: Claude Code hook command
-		if len(pos) == 2 && pos[1] == "claude" {
+		if len(pos) == 2 && pos[1] == providerClaude {
 			stream.Hook(os.Stdin)
 		}
 		return 0 // a hook must never fail the user's session
 	case "setup":
-		if len(pos) != 2 || pos[1] != "claude" {
+		if len(pos) != 2 || pos[1] != providerClaude {
 			fmt.Fprint(os.Stderr, usage)
 			return 2
 		}
 		settings := flags["settings"]
 		if settings == "" {
-			settings = stream.DefaultClaudeSettings()
+			var err error
+			if settings, err = stream.DefaultClaudeSettings(); err != nil {
+				return report(err)
+			}
 		}
-		return report(stream.SetupClaude(settings, flags["remove"] != ""))
+		return report(stream.SetupClaude(os.Stdout, settings, flags["remove"] != ""))
 	case "stop":
 		if len(pos) != 2 {
 			fmt.Fprint(os.Stderr, usage)
@@ -81,9 +89,10 @@ func run(args []string) int {
 		if err != nil {
 			return report(err)
 		}
-		return report(stream.Stop(ref))
+		return report(stream.Stop(os.Stdout, ref))
 	case "list":
-		return report(stream.List(context.Background(), os.Stdout))
+		stream.List(context.Background(), os.Stdout)
+		return 0
 	case "probe-codex": // development: record a thread's raw daemon traffic
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
@@ -124,7 +133,7 @@ func run(args []string) int {
 		}
 		opts.Ref = ref
 	}
-	if opts.Ref.Provider != "claude" && opts.Transcript != "" {
+	if opts.Ref.Provider != providerClaude && opts.Transcript != "" {
 		return report(errors.New("--transcript applies to claude sessions only"))
 	}
 
@@ -153,8 +162,8 @@ func parseFlags(args []string) (map[string]string, []string, error) {
 		}
 		name, val, hasVal := strings.Cut(strings.TrimPrefix(a, "--"), "=")
 		switch {
-		case name == "help":
-			pos = append([]string{"help"}, pos...)
+		case name == cmdHelp:
+			pos = append([]string{cmdHelp}, pos...)
 		case boolean[name]:
 			flags[name] = "1"
 		case valued[name] && hasVal:

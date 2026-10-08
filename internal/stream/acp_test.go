@@ -33,16 +33,25 @@ func debugServer(t *testing.T) *httptest.Server {
 
 func getJSON(t *testing.T, url string, v any) {
 	t.Helper()
-	resp, err := http.Get(url)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	b, _ := io.ReadAll(resp.Body)
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := json.Unmarshal(b, v); err != nil {
 		t.Fatalf("GET %s: %v: %s", url, err, b)
 	}
 }
+
+const kindCodexNotification = "codex.notification"
 
 var codexMeta = streamMeta{Version: 1, Provider: "codex", SourceSessionID: "thread-1", Boundary: "next-turn", ReadOnly: true}
 
@@ -68,7 +77,7 @@ func TestRemoteHandshakeAndNativeRecord(t *testing.T) {
 	}
 
 	user := `{"method":"item/completed","params":{"threadId":"thread-1","turnId":"t1","item":{"type":"userMessage","id":"u1","content":[{"type":"text","text":"hello"}]}},"emittedAtMs":1791461721494}`
-	if _, err := r.send(ctx, Record{Kind: "codex.notification", Payload: json.RawMessage(user), ObservedAt: time.Now()}); err != nil {
+	if _, err := r.send(ctx, Record{Kind: kindCodexNotification, Payload: json.RawMessage(user), ObservedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	var tr struct {
@@ -87,7 +96,7 @@ func TestRemoteHandshakeAndNativeRecord(t *testing.T) {
 		t.Fatalf("wrong kind: %v", err)
 	}
 	big := `{"x":"` + strings.Repeat("a", maxRecordBytes) + `"}`
-	if _, err := r.send(ctx, Record{Kind: "codex.notification", Payload: json.RawMessage(big)}); err == nil || !strings.Contains(err.Error(), "exceeds") {
+	if _, err := r.send(ctx, Record{Kind: kindCodexNotification, Payload: json.RawMessage(big)}); err == nil || !strings.Contains(err.Error(), "exceeds") {
 		t.Fatalf("oversized: %v", err)
 	}
 
@@ -104,7 +113,7 @@ func TestRemoteRequiresNativeCapability(t *testing.T) {
 	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set(headerConnectionID, "conn-1")
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1,"agentCapabilities":{}}}`)
+		_, _ = io.WriteString(w, `{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":1,"agentCapabilities":{}}}`) //nolint:errcheck // the client reports what it got
 	}))
 	defer hs.Close()
 	_, err := dialRemote(context.Background(), hs.URL+"/acp", codexMeta, "/work")
@@ -132,12 +141,16 @@ func slowServer(t *testing.T, before func(method string) int) *httptest.Server {
 	mux := http.NewServeMux()
 	mux.Handle("/acp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
-			b, _ := io.ReadAll(r.Body)
+			b, err := io.ReadAll(r.Body)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
 			r.Body = io.NopCloser(bytes.NewReader(b))
 			var m struct {
 				Method string `json:"method"`
 			}
-			_ = json.Unmarshal(b, &m)
+			decodeLenient(b, &m) // not JSON-RPC: no method, nothing to intercept
 			if code := before(m.Method); code != 0 {
 				http.Error(w, `{"error":"refused by test"}`, code)
 				return

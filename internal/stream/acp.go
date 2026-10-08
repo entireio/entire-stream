@@ -80,19 +80,22 @@ func dialRemote(ctx context.Context, endpoint string, meta streamMeta, cwd strin
 	if _, err := url.ParseRequestURI(endpoint); err != nil {
 		return nil, fmt.Errorf("invalid server URL %q: %w", endpoint, err)
 	}
-	jar, _ := cookiejar.New(nil)
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		return nil, fmt.Errorf("cookie jar: %w", err)
+	}
 	r := &remote{url: endpoint, token: demoToken(), pending: map[string]chan sseMessage{},
 		lost: make(chan error, 1), closing: make(chan struct{})}
 	r.client, r.stream = httpClients(true, jar)
 
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	init := map[string]any{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": map[string]any{
+	init := rpcMessage(0, "initialize", map[string]any{
 		"protocolVersion": 1,
-		"clientInfo":      map[string]any{"name": "entire-stream", "version": Version},
+		"clientInfo":      map[string]any{"name": clientName, fieldVersion: Version},
 		// No _meta.entire.relay: an observer never runs prompts for others.
 		"clientCapabilities": map[string]any{},
-	}}
+	})
 	body, h, err := r.post(ctx, "", init)
 	if err != nil { // no h2c there? retry over HTTP/1.1 once
 		r.client, r.stream = httpClients(false, jar)
@@ -116,7 +119,7 @@ func dialRemote(ctx context.Context, endpoint string, meta streamMeta, cwd strin
 			} `json:"agentCapabilities"`
 		} `json:"result"`
 	}
-	_ = json.Unmarshal(body, &res)
+	decodeLenient(body, &res) // a missing capability is reported below
 	if v := res.Result.AgentCapabilities.Meta.Entire.NativeStreamVersion; v != nativeVersion {
 		r.closeConn(context.Background())
 		return nil, fmt.Errorf("the server at %s cannot parse native session streams (nativeStreamVersion %d, need %d); use an acp-debug-server with native ingestion", endpoint, v, nativeVersion)
@@ -129,9 +132,9 @@ func dialRemote(ctx context.Context, endpoint string, meta streamMeta, cwd strin
 		return nil, fmt.Errorf("connection stream: %w", err)
 	}
 	reply := r.expect("new")
-	_, _, err = r.post(ctx, "", map[string]any{"jsonrpc": "2.0", "id": "new", "method": "session/new", "params": map[string]any{
+	_, _, err = r.post(ctx, "", rpcMessage("new", "session/new", map[string]any{
 		"cwd": cwd, "mcpServers": []any{}, "_meta": map[string]any{"entire": map[string]any{"stream": meta}},
-	}})
+	}))
 	if err != nil {
 		r.close(context.Background())
 		return nil, fmt.Errorf("session/new: %w", err)
@@ -145,7 +148,7 @@ func dialRemote(ctx context.Context, endpoint string, meta streamMeta, cwd strin
 		var s struct {
 			SessionID string `json:"sessionId"`
 		}
-		_ = json.Unmarshal(m.Result, &s)
+		decodeLenient(m.Result, &s) // a missing id is reported below
 		r.sessID = s.SessionID
 	case <-ctx.Done():
 		r.close(context.Background())
@@ -180,13 +183,13 @@ func (r *remote) send(ctx context.Context, rec Record) (int, error) {
 		return 0, fmt.Errorf("%s record of %d bytes exceeds the %d byte limit", rec.Kind, len(rec.Payload), maxRecordBytes)
 	}
 	r.seq++
-	msg := map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{
+	msg := rpcMessage(nil, "session/update", map[string]any{
 		"sessionId": r.sessID,
 		"update": map[string]any{"sessionUpdate": "session_info_update", "_meta": map[string]any{"entire": map[string]any{
-			"stream": map[string]any{"version": nativeVersion, "seq": r.seq, "observedAt": rec.ObservedAt.UTC().Format(time.RFC3339Nano),
+			"stream": map[string]any{fieldVersion: nativeVersion, "seq": r.seq, "observedAt": rec.ObservedAt.UTC().Format(time.RFC3339Nano),
 				"kind": rec.Kind, "payload": rec.Payload},
 		}}},
-	}}
+	})
 	ctx, cancel := context.WithTimeout(ctx, sendTimeout)
 	defer cancel()
 	if _, _, err := r.post(ctx, r.sessID, msg); err != nil {
@@ -205,8 +208,8 @@ func (r *remote) close(ctx context.Context) {
 		close(r.closing)
 	}
 	if r.sessID != "" {
-		_, _, _ = r.post(ctx, r.sessID, map[string]any{"jsonrpc": "2.0", "id": "close", "method": "session/close",
-			"params": map[string]any{"sessionId": r.sessID}})
+		// Best effort: capture has already stopped and nothing is retried.
+		_, _, _ = r.post(ctx, r.sessID, rpcMessage("close", "session/close", map[string]any{"sessionId": r.sessID})) //nolint:errcheck // see above
 	}
 	r.closeConn(ctx)
 	if r.stopStreams != nil {
@@ -223,7 +226,7 @@ func (r *remote) closeConn(ctx context.Context) {
 	}
 	r.headers(req, "")
 	if resp, err := r.client.Do(req); err == nil {
-		resp.Body.Close()
+		_ = resp.Body.Close()
 	}
 }
 
@@ -243,11 +246,11 @@ func (r *remote) headers(req *http.Request, sessionID string) {
 func (r *remote) post(ctx context.Context, sessionID string, body any) ([]byte, http.Header, error) {
 	b, err := json.Marshal(body)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("encode the request: %w", err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.url, bytes.NewReader(b))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("build the request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
@@ -257,7 +260,10 @@ func (r *remote) post(ctx context.Context, sessionID string, body any) ([]byte, 
 		return nil, nil, fmt.Errorf("%w: %w", errDeliveryUnknown, err)
 	}
 	defer resp.Body.Close()
-	out, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	out, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil && resp.StatusCode < 300 {
+		return nil, nil, fmt.Errorf("%w: reading the response: %w", errDeliveryUnknown, err)
+	}
 	if resp.StatusCode >= 300 {
 		var e struct {
 			Error string `json:"error"`
@@ -286,7 +292,7 @@ func (r *remote) expect(id string) <-chan sseMessage {
 func (r *remote) openStream(ctx, sctx context.Context, sessionID string) error {
 	req, err := http.NewRequestWithContext(sctx, http.MethodGet, r.url, nil)
 	if err != nil {
-		return err
+		return fmt.Errorf("build the stream request: %w", err)
 	}
 	req.Header.Set("Accept", "text/event-stream")
 	r.headers(req, sessionID)
@@ -296,24 +302,29 @@ func (r *remote) openStream(ctx, sctx context.Context, sessionID string) error {
 	}
 	ch := make(chan opened, 1)
 	go func() {
-		resp, err := r.stream.Do(req)
+		resp, err := r.stream.Do(req) //nolint:bodyclose // closed by the reader below, or when opening is abandoned
 		ch <- opened{resp, err}
 	}()
 	var o opened
 	select {
 	case o = <-ch:
 	case <-ctx.Done():
-		return ctx.Err()
+		go func() { // the request may still succeed: do not leak its body
+			if late := <-ch; late.err == nil {
+				closeQuietly(late.resp.Body)
+			}
+		}()
+		return fmt.Errorf("open the stream: %w", ctx.Err())
 	}
 	if o.err != nil {
 		return o.err
 	}
 	if o.resp.StatusCode != http.StatusOK {
-		o.resp.Body.Close()
+		closeQuietly(o.resp.Body)
 		return fmt.Errorf("GET %s: %s", r.url, o.resp.Status)
 	}
 	go func() {
-		defer o.resp.Body.Close()
+		defer closeQuietly(o.resp.Body)
 		sc := bufio.NewScanner(o.resp.Body)
 		sc.Buffer(nil, 16<<20)
 		for sc.Scan() {
@@ -372,10 +383,10 @@ func httpClients(h2 bool, jar http.CookieJar) (client, stream *http.Client) {
 func demoToken() string {
 	handle := os.Getenv("USER")
 	if handle == "" {
-		handle = "entire-stream"
+		handle = clientName
 	}
 	enc := base64.RawURLEncoding
-	payload, _ := json.Marshal(map[string]any{"iss": "entire-stream", "sub": "entire-stream-" + handle, "handle": handle,
+	payload := encodeJSON(map[string]any{"iss": clientName, "sub": clientName + "-" + handle, "handle": handle,
 		"exp": time.Now().Add(24 * time.Hour).Unix()})
 	return enc.EncodeToString([]byte(`{"alg":"none"}`)) + "." + enc.EncodeToString(payload) + "."
 }

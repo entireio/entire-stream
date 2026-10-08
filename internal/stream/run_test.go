@@ -15,7 +15,7 @@ import (
 func TestQueueOverflowFailsTheStream(t *testing.T) {
 	s := &stream{st: newStatus("codex", "x"), wake: make(chan struct{}, 1), fail: make(chan error, 1)}
 	for range queueRecords + 1 { // nothing sends: the server is not keeping up
-		s.emit(Record{Kind: "codex.notification", Payload: json.RawMessage(`{}`), Label: "x"})
+		s.emit(Record{Kind: kindCodexNotification, Payload: json.RawMessage(`{}`), Label: "x"})
 	}
 	select {
 	case err := <-s.fail:
@@ -33,18 +33,26 @@ func TestQueueOverflowFailsTheStream(t *testing.T) {
 
 func TestAmbiguousUploadIsDeliveryUnknownAndNotRetried(t *testing.T) {
 	var posts atomic.Int32
-	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		posts.Add(1)
-		hj, _ := w.(http.Hijacker)
-		c, _, _ := hj.Hijack()
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			t.Error("cannot hijack")
+			return
+		}
+		c, _, err := hj.Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
 		_ = c.Close() // the connection drops after the request was sent
 	}))
 	defer hs.Close()
 	rem := &remote{url: hs.URL, sessID: "s", closing: make(chan struct{})}
 	rem.client, rem.stream = httpClients(false, nil)
 	s := &stream{st: newStatus("codex", "x"), wake: make(chan struct{}, 1), fail: make(chan error, 1)}
-	s.emit(Record{Kind: "codex.notification", Payload: json.RawMessage(`{}`), Label: "first"})
-	s.emit(Record{Kind: "codex.notification", Payload: json.RawMessage(`{}`), Label: "second"})
+	s.emit(Record{Kind: kindCodexNotification, Payload: json.RawMessage(`{}`), Label: "first"})
+	s.emit(Record{Kind: kindCodexNotification, Payload: json.RawMessage(`{}`), Label: "second"})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	s.sendLoop(ctx, rem)

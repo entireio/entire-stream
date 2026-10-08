@@ -89,20 +89,28 @@ func newClaudeSource(id, transcript string) (*claudeSource, error) {
 // transcriptIdentity reads the session id, cwd and Claude version from
 // the transcript's last records ("" when it has none yet).
 func transcriptIdentity(path string) (sessionID, cwd, version string, err error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // G304: the transcript the user selected (or the hook reported)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", "", "", nil // created at the first prompt
 	}
 	if err != nil {
-		return "", "", "", err
+		return "", "", "", fmt.Errorf("transcript: %w", err)
 	}
 	defer f.Close()
-	fi, _ := f.Stat()
+	fi, err := f.Stat()
+	if err != nil {
+		return "", "", "", fmt.Errorf("transcript: %w", err)
+	}
 	const tail = 256 << 10
 	if fi.Size() > tail {
-		_, _ = f.Seek(fi.Size()-tail, io.SeekStart)
+		if _, err := f.Seek(fi.Size()-tail, io.SeekStart); err != nil {
+			return "", "", "", fmt.Errorf("transcript: %w", err)
+		}
 	}
-	b, _ := io.ReadAll(f)
+	b, err := io.ReadAll(f)
+	if err != nil {
+		return "", "", "", fmt.Errorf("transcript: %w", err)
+	}
 	for _, line := range bytes.Split(b, []byte("\n")) {
 		var r struct {
 			SessionID string `json:"sessionId"`
@@ -173,7 +181,7 @@ func (s *claudeSource) run(ctx context.Context, st *Status, emit func(Record)) e
 			// A terminal signal of an earlier turn (a late Stop, an idle
 			// notification) must not end the current one.
 			stale := h.PromptID != "" && current != "" && h.PromptID != current &&
-				(h.Event == "Stop" || h.Event == "StopFailure" || (h.Event == "Notification" && h.NotificationType == "idle_prompt"))
+				(h.Event == hookStop || h.Event == hookStopFailure || (h.Event == hookNotification && h.NotificationType == "idle_prompt"))
 			if stale {
 				st.event("INFO", "hook "+h.Event, "from an earlier turn: ignored")
 				continue
@@ -191,23 +199,23 @@ func (s *claudeSource) run(ctx context.Context, st *Status, emit func(Record)) e
 				st.setSession("turn active")
 			case "PermissionRequest":
 				st.setSession("waiting for approval")
-			case "Notification":
+			case hookNotification:
 				switch h.NotificationType {
 				case "permission_prompt":
 					st.setSession("waiting for approval")
 				case "idle_prompt":
-					st.setSession("idle")
+					st.setSession(sessionIdle)
 					terminal = true
 				}
 			case "PostToolBatch", "PostToolUse", "PostToolUseFailure", "PermissionDenied":
 				st.setSession("turn active")
-			case "Stop":
-				st.setSession("idle")
+			case hookStop:
+				st.setSession(sessionIdle)
 				terminal = true
-			case "StopFailure":
-				st.setSession("failed")
+			case hookStopFailure:
+				st.setSession(sessionFailed)
 				terminal = true
-			case "SessionEnd":
+			case hookSessionEnd:
 				st.setSession("ended")
 				terminal = true
 			}
@@ -224,7 +232,7 @@ func (s *claudeSource) run(ctx context.Context, st *Status, emit func(Record)) e
 				}
 				// The session is over: a record still unfinished after the
 				// bounded settle can never be delivered.
-				if h.Event == "SessionEnd" && r.unfinished() > 0 {
+				if h.Event == hookSessionEnd && r.unfinished() > 0 {
 					return fmt.Errorf("the final transcript record was still incomplete (%d bytes, no newline) %s after SessionEnd; stream incomplete",
 						r.unfinished(), claudeSettleMax)
 				}
@@ -239,7 +247,7 @@ func (s *claudeSource) run(ctx context.Context, st *Status, emit func(Record)) e
 				}
 				emit(Record{Kind: "claude.hook", Payload: raw, ObservedAt: time.Now(), Label: "hook " + h.Event, Preview: preview})
 			}
-			if h.Event == "SessionEnd" {
+			if h.Event == hookSessionEnd {
 				return errSourceEnded
 			}
 		}
@@ -263,13 +271,13 @@ func (r *transcriptReader) start() error {
 		return nil // nothing yet: everything that appears is new
 	}
 	if err != nil {
-		return err
+		return fmt.Errorf("transcript: %w", err)
 	}
 	r.offset, r.file = fi.Size(), fi
 	if fi.Size() > 0 {
 		f, err := os.Open(r.path)
 		if err != nil {
-			return err
+			return fmt.Errorf("transcript: %w", err)
 		}
 		defer f.Close()
 		last := make([]byte, 1)
@@ -304,7 +312,7 @@ func (r *transcriptReader) read(gate string) ([]Record, error) {
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("transcript: %w", err)
 	}
 	if r.file != nil && !os.SameFile(r.file, fi) {
 		return nil, fmt.Errorf("transcript %s was replaced; stream incomplete (restart to begin a new stream)", r.path)
@@ -383,7 +391,7 @@ func claudePreview(c json.RawMessage) string {
 		Text string `json:"text"`
 		Name string `json:"name"`
 	}
-	_ = json.Unmarshal(c, &blocks)
+	decodeLenient(c, &blocks) // a preview only
 	for _, b := range blocks {
 		switch b.Type {
 		case "text":
@@ -427,7 +435,7 @@ func endsWithNewline(path string, size int64) bool {
 	if size <= 0 {
 		return true
 	}
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // G304: the selected transcript
 	if err != nil {
 		return true
 	}
@@ -471,11 +479,14 @@ func readDiscovery(id string) (ClaudeDiscovery, error) {
 	if err != nil {
 		return d, err
 	}
-	b, err := os.ReadFile(p)
+	b, err := os.ReadFile(p) //nolint:gosec // G304: a file in the private run directory, named by a validated id
 	if err != nil {
-		return d, err
+		return d, fmt.Errorf("discovery record: %w", err)
 	}
-	return d, json.Unmarshal(b, &d)
+	if err := json.Unmarshal(b, &d); err != nil {
+		return d, fmt.Errorf("discovery record %s: %w", p, err)
+	}
+	return d, nil
 }
 
 // ClaudeSessions lists sessions the hooks have seen, newest hook first.
@@ -484,11 +495,14 @@ func ClaudeSessions() ([]ClaudeDiscovery, error) {
 	if err != nil {
 		return nil, err
 	}
-	paths, _ := filepath.Glob(filepath.Join(dir, "claude", "*.json"))
+	paths, err := filepath.Glob(filepath.Join(dir, providerClaude, "*.json"))
+	if err != nil {
+		return nil, fmt.Errorf("list Claude sessions: %w", err)
+	}
 	var out []ClaudeDiscovery
 	for _, p := range paths {
 		var d ClaudeDiscovery
-		if b, err := os.ReadFile(p); err == nil && json.Unmarshal(b, &d) == nil && d.SessionID != "" {
+		if b, err := os.ReadFile(p); err == nil && json.Unmarshal(b, &d) == nil && d.SessionID != "" { //nolint:gosec // G304: run directory
 			out = append(out, d)
 		}
 	}
@@ -515,14 +529,16 @@ func Hook(stdin io.Reader) {
 		return
 	}
 	recordDiscovery(h.SessionID, h.TranscriptPath, h.Cwd, h.Event)
-	path, err := socketPath(Ref{Provider: "claude", ID: h.SessionID})
+	path, err := socketPath(Ref{Provider: providerClaude, ID: h.SessionID})
 	if err != nil {
 		return
 	}
 	if _, err := os.Stat(path); err != nil {
 		return // no stream for this session
 	}
-	_, _ = ask(path, controlRequest{Op: "hook", Payload: raw}, 500*time.Millisecond)
+	// Bounded and ignored on failure: a hook must never hold up or fail the
+	// user's session. A stream that misses hooks reports its own state.
+	_, _ = ask(path, controlRequest{Op: "hook", Payload: raw}, 500*time.Millisecond) //nolint:errcheck // see above
 }
 
 func recordDiscovery(id, transcript, cwd, event string) {
@@ -530,12 +546,18 @@ func recordDiscovery(id, transcript, cwd, event string) {
 	if err != nil {
 		return
 	}
-	if event == "SessionEnd" {
+	if event == hookSessionEnd {
 		_ = os.Remove(p)
 		return
 	}
-	_ = os.MkdirAll(filepath.Dir(p), 0o700)
-	d, _ := readDiscovery(id)
+	// Best effort: discovery is a convenience for the picker; a hook never fails.
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return
+	}
+	d, err := readDiscovery(id)
+	if err != nil {
+		d = ClaudeDiscovery{} // first sighting, or an unreadable record replaced below
+	}
 	now := time.Now()
 	if d.FirstSeen.IsZero() {
 		d.FirstSeen = now
@@ -547,9 +569,11 @@ func recordDiscovery(id, transcript, cwd, event string) {
 	if cwd != "" {
 		d.Cwd = cwd
 	}
-	b, _ := json.Marshal(d)
 	tmp := p + ".tmp"
-	if os.WriteFile(tmp, b, 0o600) == nil {
-		_ = os.Rename(tmp, p)
+	if os.WriteFile(tmp, encodeJSON(d), 0o600) != nil {
+		return
+	}
+	if os.Rename(tmp, p) != nil {
+		_ = os.Remove(tmp)
 	}
 }

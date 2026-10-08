@@ -22,7 +22,12 @@ func nativeUpdate(sess string, seq int, kind, payload string) string {
 
 func TestInitializeAdvertisesNativeStreams(t *testing.T) {
 	h := newHarness(t)
-	resp, err := h.client.Post(h.url, "application/json", strings.NewReader(`{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1}}`))
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, h.url, strings.NewReader(`{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":1}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := h.client.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +39,9 @@ func TestInitializeAdvertisesNativeStreams(t *testing.T) {
 			} `json:"agentCapabilities"`
 		} `json:"result"`
 	}
-	_ = json.NewDecoder(resp.Body).Decode(&r)
+	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
+		t.Fatal(err)
+	}
 	if r.Result.AgentCapabilities.Meta["entire"]["nativeStreamVersion"] != 1 {
 		t.Fatalf("capability missing: %+v", r)
 	}
@@ -46,8 +53,8 @@ func TestNativeIngestionGuards(t *testing.T) {
 	defer cancel()
 	a := h.initialize()
 	cs := h.openStream(ctx, a, "")
-	h.postJSON(map[string]string{headerConnectionID: a}, `{"jsonrpc":"2.0","id":1,"method":"session/new","params":`+observeParams+`}`)
-	obs := next(t, cs)["result"].(map[string]any)["sessionId"].(string)
+	postStatus(h, map[string]string{headerConnectionID: a}, `{"jsonrpc":"2.0","id":1,"method":"session/new","params":`+observeParams+`}`)
+	obs := newSessionID(t, next(t, cs))
 	plain := h.newSession(a, cs, "/work")
 	b := h.initialize()
 
@@ -66,9 +73,8 @@ func TestNativeIngestionGuards(t *testing.T) {
 		{"oversized", a, obs, nativeUpdate(obs, 2, "codex.notification", `{"x":"`+strings.Repeat("a", maxNativeRecord)+`"}`), http.StatusRequestEntityTooLarge},
 	}
 	for _, c := range cases {
-		resp := h.postJSON(map[string]string{headerConnectionID: c.conn, headerSessionID: c.sess}, c.body)
-		if resp.StatusCode != c.want {
-			t.Errorf("%s: status %d, want %d", c.name, resp.StatusCode, c.want)
+		if code := postStatus(h, map[string]string{headerConnectionID: c.conn, headerSessionID: c.sess}, c.body); code != c.want {
+			t.Errorf("%s: status %d, want %d", c.name, code, c.want)
 		}
 	}
 	waitLog(t, h, "native record refused: only the connection that created")
@@ -80,12 +86,12 @@ func TestObservationSessionIsReadOnly(t *testing.T) {
 	defer cancel()
 	a := h.initialize()
 	cs := h.openStream(ctx, a, "")
-	h.postJSON(map[string]string{headerConnectionID: a}, `{"jsonrpc":"2.0","id":1,"method":"session/new","params":`+observeParams+`}`)
-	obs := next(t, cs)["result"].(map[string]any)["sessionId"].(string)
+	postStatus(h, map[string]string{headerConnectionID: a}, `{"jsonrpc":"2.0","id":1,"method":"session/new","params":`+observeParams+`}`)
+	obs := newSessionID(t, next(t, cs))
 
 	viewer := h.initialize()
 	vs := h.openStream(ctx, viewer, obs)
-	h.postJSON(map[string]string{headerConnectionID: viewer, headerSessionID: obs},
+	postStatus(h, map[string]string{headerConnectionID: viewer, headerSessionID: obs},
 		`{"jsonrpc":"2.0","id":"view-1","method":"session/prompt","params":{"sessionId":"`+obs+`","prompt":[{"type":"text","text":"do something"}]}}`)
 	reply := next(t, vs)
 	if reply["error"] == nil {
@@ -124,7 +130,9 @@ func fixtureRecords(t *testing.T, path, thread string) []nativeRecord {
 				ThreadID string `json:"threadId"`
 			} `json:"params"`
 		}
-		_ = json.Unmarshal(line.Msg, &m)
+		if err := json.Unmarshal(line.Msg, &m); err != nil {
+			t.Fatal(err)
+		}
 		if m.Params.ThreadID != thread {
 			continue
 		}
@@ -137,45 +145,99 @@ func fixtureRecords(t *testing.T, path, thread string) []nativeRecord {
 	return out
 }
 
+// projected is the part of a projected update these tests look at.
+type projected struct {
+	Params struct {
+		Update struct {
+			Kind string `json:"sessionUpdate"`
+			Meta struct {
+				Entire struct {
+					TurnEnd *struct {
+						StopReason string `json:"stopReason"`
+					} `json:"turnEnd"`
+					Permission *struct {
+						State string `json:"state"`
+					} `json:"permission"`
+					StreamNotice *struct {
+						Level string `json:"level"`
+						Text  string `json:"text"`
+					} `json:"streamNotice"`
+				} `json:"entire"`
+			} `json:"_meta"`
+		} `json:"update"`
+	} `json:"params"`
+}
+
 // parseAll runs records through a fresh parser and returns its state and
-// every projected update.
-func parseAll(provider, source string, recs []nativeRecord) (*nativeState, []map[string]any) {
+// every projected update (a prompt result decodes as an empty update).
+func parseAll(t *testing.T, provider, source string, recs []nativeRecord) (*nativeState, []projected) {
+	t.Helper()
 	st := newNativeState(streamMeta{Version: 1, Provider: provider, SourceSessionID: source})
-	var ups []map[string]any
+	var ups []projected
 	for _, rec := range recs {
 		e := &emitter{sessID: "sess_test", st: st, seq: rec.Seq, observedAt: rec.ObservedAt}
 		st.parse(e, rec)
 		for _, b := range e.out {
-			var m map[string]any
-			_ = json.Unmarshal(b, &m)
+			var m projected
+			if err := json.Unmarshal(b, &m); err != nil {
+				t.Fatal(err)
+			}
 			ups = append(ups, m)
 		}
 	}
 	return st, ups
 }
 
-func updateKind(m map[string]any) string {
-	p, _ := m["params"].(map[string]any)
-	u, _ := p["update"].(map[string]any)
-	k, _ := u["sessionUpdate"].(string)
-	return k
+// toolCommand is a recorded tool call's command input.
+func toolCommand(t *testing.T, tc *sampleTool) string {
+	t.Helper()
+	in, ok := tc.Input.(map[string]any)
+	if !ok {
+		t.Fatalf("tool input %T", tc.Input)
+	}
+	cmd, ok := in["command"].(string)
+	if !ok {
+		t.Fatalf("tool input without a command: %v", in)
+	}
+	return cmd
+}
+
+// newSessionID reads the session id from a session/new result.
+func newSessionID(t *testing.T, m map[string]any) string {
+	t.Helper()
+	res, ok := m["result"].(map[string]any)
+	if !ok {
+		t.Fatalf("not a session/new result: %v", m)
+	}
+	id, ok := res["sessionId"].(string)
+	if !ok {
+		t.Fatalf("no sessionId: %v", m)
+	}
+	return id
+}
+
+// postStatus posts and returns only the HTTP status.
+func postStatus(h *harness, headers map[string]string, body string) int {
+	resp := h.postJSON(headers, body)
+	defer resp.Body.Close()
+	return resp.StatusCode
 }
 
 func TestCodexFixtureProjection(t *testing.T) {
 	const thread = "01a11b6f-7629-72d3-a1ed-e736aa8fe0fc"
-	st, ups := parseAll("codex", thread, fixtureRecords(t, "../../testdata/stream/codex-attached.jsonl", thread))
+	st, ups := parseAll(t, "codex", thread, fixtureRecords(t, "../../testdata/stream/codex-attached.jsonl", thread))
 
 	var users, assistants []string
 	tools := map[string]*sampleTool{}
 	for _, m := range st.sample {
 		switch m.Role {
-		case "user":
+		case roleUser:
 			users = append(users, m.Content)
-		case "assistant":
+		case roleAssistant:
 			assistants = append(assistants, m.Content)
 		}
 		for _, tc := range m.ToolCalls {
-			tools[tc.Input.(map[string]any)["command"].(string)] = tc
+			tools[toolCommand(t, tc)] = tc
 		}
 		if m.Timestamp == "" || m.TimestampApproximate {
 			t.Errorf("message %s has no source timestamp", m.ID)
@@ -198,27 +260,24 @@ func TestCodexFixtureProjection(t *testing.T) {
 			t.Errorf("tool %q: %+v", cmd, tc)
 		}
 	}
-	check("/bin/zsh -lc 'go test ./...'", "error")                              // exit 1
+	check("/bin/zsh -lc 'go test ./...'", fieldError)                           // exit 1
 	check(`/bin/zsh -lc "printf '%s\\n' 'approved-write' > NOTES.txt"`, "text") // approved
-	check("/bin/zsh -lc 'rm NOTES.txt'", "error")                               // declined
+	check("/bin/zsh -lc 'rm NOTES.txt'", fieldError)                            // declined
 	if tc := tools["/bin/zsh -lc 'rm NOTES.txt'"]; tc != nil && tc.Result != nil && tc.Result.Error != "declined by the user" {
 		t.Errorf("declined output: %q", tc.Result.Error)
 	}
 
 	var ends, perms []string
 	for _, u := range ups {
-		if updateKind(u) != "session_info_update" {
-			continue
+		ent := u.Params.Update.Meta.Entire
+		if te := ent.TurnEnd; te != nil {
+			ends = append(ends, te.StopReason)
 		}
-		ent := u["params"].(map[string]any)["update"].(map[string]any)["_meta"].(map[string]any)["entire"].(map[string]any)
-		if te, ok := ent["turnEnd"].(map[string]any); ok {
-			ends = append(ends, te["stopReason"].(string))
+		if p := ent.Permission; p != nil {
+			perms = append(perms, p.State)
 		}
-		if p, ok := ent["permission"].(map[string]any); ok {
-			perms = append(perms, p["state"].(string))
-		}
-		if n, ok := ent["streamNotice"].(map[string]any); ok && n["level"] != "info" {
-			t.Errorf("unexpected notice: %v", n)
+		if n := ent.StreamNotice; n != nil && n.Level != levelInfo {
+			t.Errorf("unexpected notice: %+v", n)
 		}
 	}
 	if strings.Join(ends, ",") != "end_turn,end_turn,cancelled,end_turn,end_turn,end_turn" {
@@ -235,10 +294,10 @@ func TestNativeTranscriptEndpoint(t *testing.T) {
 	defer cancel()
 	a := h.initialize()
 	cs := h.openStream(ctx, a, "")
-	h.postJSON(map[string]string{headerConnectionID: a}, `{"jsonrpc":"2.0","id":1,"method":"session/new","params":`+observeParams+`}`)
-	obs := next(t, cs)["result"].(map[string]any)["sessionId"].(string)
+	postStatus(h, map[string]string{headerConnectionID: a}, `{"jsonrpc":"2.0","id":1,"method":"session/new","params":`+observeParams+`}`)
+	obs := newSessionID(t, next(t, cs))
 	user := `{"method":"item/completed","params":{"threadId":"thread-1","turnId":"t1","item":{"type":"userMessage","id":"u1","content":[{"type":"text","text":"hi"}]}},"emittedAtMs":1791461721494}`
-	h.postJSON(map[string]string{headerConnectionID: a, headerSessionID: obs}, nativeUpdate(obs, 1, "codex.notification", user))
+	postStatus(h, map[string]string{headerConnectionID: a, headerSessionID: obs}, nativeUpdate(obs, 1, "codex.notification", user))
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		st := h.srv.native(obs)
@@ -251,11 +310,11 @@ func TestNativeTranscriptEndpoint(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	rec := httptest.NewRecorder()
-	h.srv.DebugHandler().ServeHTTP(rec, httptest.NewRequest("GET", "/debug/transcript?session="+obs, nil))
+	h.srv.DebugHandler().ServeHTTP(rec, httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/debug/transcript?session="+obs, nil))
 	var tr struct {
 		Messages []sampleMessage `json:"messages"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &tr); err != nil || len(tr.Messages) != 1 || tr.Messages[0].Role != "user" || tr.Messages[0].Content != "hi" {
+	if err := json.Unmarshal(rec.Body.Bytes(), &tr); err != nil || len(tr.Messages) != 1 || tr.Messages[0].Role != roleUser || tr.Messages[0].Content != "hi" {
 		t.Fatalf("transcript: %v %s", err, rec.Body.String())
 	}
 }
@@ -282,20 +341,20 @@ func TestClaudeFixtureProjection(t *testing.T) {
 	}
 	recs = append(recs, nativeRecord{Version: 1, Seq: int64(len(recs) + 1), Kind: "claude.hook",
 		Payload: json.RawMessage(`{"hook_event_name":"SessionEnd","session_id":"` + session + `","reason":"prompt_input_exit"}`)})
-	st, ups := parseAll("claude", session, recs)
+	st, ups := parseAll(t, "claude", session, recs)
 
 	var users []string
 	answers := map[string]int{}
 	results := map[string]string{}
 	for _, m := range st.sample {
-		if m.Role == "user" {
+		if m.Role == roleUser {
 			users = append(users, m.Content)
 		} else if m.Content != "" {
 			answers[m.Content]++
 		}
 		for _, tc := range m.ToolCalls {
 			if tc.Result != nil {
-				results[tc.Input.(map[string]any)["command"].(string)] = tc.Result.Type
+				results[toolCommand(t, tc)] = tc.Result.Type
 			}
 		}
 	}
@@ -312,20 +371,17 @@ func TestClaudeFixtureProjection(t *testing.T) {
 			t.Errorf("answer shown %d times: %q", n, a)
 		}
 	}
-	if results["go test ./..."] != "error" || results[`printf "approved-write\n" > NOTES.txt`] != "error" || results["echo alpha"] != "text" {
+	if results["go test ./..."] != fieldError || results[`printf "approved-write\n" > NOTES.txt`] != fieldError || results["echo alpha"] != "text" {
 		t.Errorf("tool results %v", results)
 	}
 	var notices, ends []string
 	for _, u := range ups {
-		if updateKind(u) != "session_info_update" {
-			continue
+		ent := u.Params.Update.Meta.Entire
+		if n := ent.StreamNotice; n != nil {
+			notices = append(notices, n.Text)
 		}
-		ent := u["params"].(map[string]any)["update"].(map[string]any)["_meta"].(map[string]any)["entire"].(map[string]any)
-		if n, ok := ent["streamNotice"].(map[string]any); ok {
-			notices = append(notices, n["text"].(string))
-		}
-		if te, ok := ent["turnEnd"].(map[string]any); ok {
-			ends = append(ends, te["stopReason"].(string))
+		if te := ent.TurnEnd; te != nil {
+			ends = append(ends, te.StopReason)
 		}
 	}
 	joined := strings.Join(notices, "|")

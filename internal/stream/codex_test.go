@@ -42,7 +42,9 @@ func fixtureMessages(t *testing.T, path string) (msgs []rpcMsg, resumeSeq uint64
 			continue
 		}
 		var m rpcMsg
-		_ = json.Unmarshal(line.Msg, &m)
+		if err := json.Unmarshal(line.Msg, &m); err != nil {
+			t.Fatal(err)
+		}
 		m.seq, m.raw = seq, line.Msg
 		msgs = append(msgs, m)
 	}
@@ -95,7 +97,9 @@ func TestCodexFilterSessionIsolation(t *testing.T) {
 				ThreadID string `json:"threadId"`
 			} `json:"params"`
 		}
-		_ = json.Unmarshal(rec.Payload, &p)
+		if err := json.Unmarshal(rec.Payload, &p); err != nil {
+			t.Fatal(err)
+		}
 		if p.Params.ThreadID != thread {
 			t.Fatalf("forwarded another thread's or an unscoped record: %s", rec.Payload)
 		}
@@ -122,13 +126,14 @@ type fakeDaemon struct {
 
 func newFakeDaemon(t *testing.T) *fakeDaemon {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "es-test-") // short: Unix socket paths are limited
+	dir, err := os.MkdirTemp("/tmp", "es-test-") //nolint:usetesting // t.TempDir paths are too long for Unix sockets
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	d := &fakeDaemon{sock: filepath.Join(dir, "d.sock"), conn: make(chan *websocket.Conn, 1)}
-	ln, err := net.Listen("unix", d.sock)
+	var lc net.ListenConfig
+	ln, err := lc.Listen(t.Context(), "unix", d.sock)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +150,9 @@ func newFakeDaemon(t *testing.T) *fakeDaemon {
 				return
 			}
 			var m rpcMsg
-			_ = json.Unmarshal(b, &m)
+			if json.Unmarshal(b, &m) != nil {
+				return
+			}
 			d.mu.Lock()
 			d.methods = append(d.methods, m.Method)
 			d.mu.Unlock()
@@ -159,14 +166,16 @@ func newFakeDaemon(t *testing.T) *fakeDaemon {
 			}
 			var out []byte
 			if errMsg != "" {
-				out, _ = json.Marshal(map[string]any{"id": m.ID, "error": map[string]any{"code": -32600, "message": errMsg}})
+				out = encodeJSON(map[string]any{"id": m.ID, "error": map[string]any{"code": -32600, fieldMessage: errMsg}})
 			} else {
 				out = []byte(`{"id":` + string(m.ID) + `,"result":` + res + `}`)
 			}
-			_ = c.Write(context.Background(), websocket.MessageText, out)
+			if c.Write(context.Background(), websocket.MessageText, out) != nil {
+				return
+			}
 		}
 	})}
-	go func() { _ = srv.Serve(ln) }()
+	go func() { _ = srv.Serve(ln) }() //nolint:errcheck // ends with ErrServerClosed at cleanup
 	t.Cleanup(func() { srv.Close() })
 	return d
 }
@@ -203,7 +212,9 @@ func TestCodexSourceDisconnectIsVisible(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- s.run(context.Background(), newStatus("codex", "th"), func(Record) {}) }()
 	time.Sleep(200 * time.Millisecond)
-	_ = ws.CloseNow() // the daemon goes away
+	if err := ws.CloseNow(); err != nil { // the daemon goes away
+		t.Fatal(err)
+	}
 	select {
 	case err := <-done:
 		if err == nil || !strings.Contains(err.Error(), "daemon connection closed") {
@@ -264,7 +275,9 @@ func TestCodexStopUnsubscribesAndForwardsNextTurn(t *testing.T) {
 		`{"method":"item/completed","params":{"threadId":"other","turnId":"t9","item":{"type":"userMessage"}}}`,
 		`{"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"th","turnId":"t2","itemId":"x","command":"rm -rf b"}}`,
 	} {
-		_ = ws.Write(context.Background(), websocket.MessageText, []byte(n))
+		if err := ws.Write(t.Context(), websocket.MessageText, []byte(n)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var kinds []string
 	for len(kinds) < 2 {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -23,8 +24,10 @@ func ProbeCodex(ctx context.Context, threadID string, out io.Writer) error {
 	write := func(dir string, raw json.RawMessage) {
 		mu.Lock()
 		defer mu.Unlock()
-		b, _ := json.Marshal(map[string]any{"t": time.Now().UTC().Format(time.RFC3339Nano), "dir": dir, "msg": raw})
-		_, _ = out.Write(append(b, '\n'))
+		b := encodeJSON(map[string]any{"t": time.Now().UTC().Format(time.RFC3339Nano), "dir": dir, "msg": raw})
+		if _, err := out.Write(append(b, '\n')); err != nil {
+			fmt.Fprintln(os.Stderr, "probe: write:", err)
+		}
 	}
 	c, err := dialCodex(ctx, info.SocketPath, func(raw []byte, _ rpcMsg) { write("in", raw) })
 	if err != nil {
@@ -46,15 +49,15 @@ func ProbeCodex(ctx context.Context, threadID string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("daemon %s (cli %s)\nloaded: %s\nrecent: %s\n", info.AppServerVersion, info.CLIVersion, loaded, recent)
+		fmt.Fprintf(os.Stderr, "daemon %s (cli %s)\nloaded: %s\nrecent: %s\n", info.AppServerVersion, info.CLIVersion, loaded, recent)
 		return nil
 	}
-	res, err := c.call(cctx, "thread/resume", map[string]any{"threadId": threadID, "excludeTurns": true})
+	res, err := c.call(cctx, "thread/resume", map[string]any{fieldThreadID: threadID, "excludeTurns": true})
 	if err != nil {
 		return err
 	}
 	write("resume", res)
-	fmt.Printf("attached to %s; Ctrl-C unsubscribes\n", threadID)
+	fmt.Fprintf(os.Stderr, "attached to %s; Ctrl-C unsubscribes\n", threadID)
 	select {
 	case <-ctx.Done():
 	case <-c.done:
@@ -62,7 +65,7 @@ func ProbeCodex(ctx context.Context, threadID string, out io.Writer) error {
 	}
 	uctx, ucancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer ucancel()
-	r, err := c.call(uctx, "thread/unsubscribe", map[string]any{"threadId": threadID})
+	r, err := c.call(uctx, "thread/unsubscribe", map[string]any{fieldThreadID: threadID})
 	write("unsubscribe", json.RawMessage(strings.TrimSpace(fmt.Sprintf(`{"result":%s,"error":%q}`, orNull(r), errText(err)))))
 	return err
 }

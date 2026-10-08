@@ -74,7 +74,7 @@ func (p *codexParser) handle(e *emitter, rec nativeRecord) {
 			} `json:"error"`
 		} `json:"turn"`
 	}
-	_ = json.Unmarshal(m.Params, &params)
+	decodeLenient(m.Params, &params)
 	// The observer filters by thread; anything else here is a bug worth seeing.
 	if params.ThreadID != "" && params.ThreadID != p.thread {
 		e.notice("warning", fmt.Sprintf("dropped %s for another thread %s", m.Method, params.ThreadID))
@@ -120,12 +120,12 @@ func (p *codexParser) handle(e *emitter, rec nativeRecord) {
 		}
 	case "turn/completed":
 		for id := range p.tools { // a tool the turn ended without completing
-			e.toolEnd(id, "failed", "turn ended before the tool completed", nil)
+			e.toolEnd(id, statusFailed, "turn ended before the tool completed", nil)
 			delete(p.tools, id)
 		}
 		clear(p.emitted)
 		switch params.Turn.Status {
-		case "completed":
+		case statusCompleted:
 			e.turnEnd("end_turn", "")
 		case "interrupted":
 			e.turnEnd("cancelled", "")
@@ -134,16 +134,16 @@ func (p *codexParser) handle(e *emitter, rec nativeRecord) {
 			if params.Turn.Error != nil {
 				msg = params.Turn.Error.Message
 			}
-			e.turnEnd("error", firstNonEmpty(msg, "turn "+params.Turn.Status))
+			e.turnEnd(stopReasonError, firstNonEmpty(msg, "turn "+params.Turn.Status))
 		}
-	case "error":
+	case methodCodexError:
 		var er struct {
 			Error struct {
 				Message string `json:"message"`
 			} `json:"error"`
 		}
-		_ = json.Unmarshal(m.Params, &er)
-		e.notice("error", "Codex error: "+firstNonEmpty(er.Error.Message, string(m.Params)))
+		decodeLenient(m.Params, &er)
+		e.notice(levelError, "Codex error: "+firstNonEmpty(er.Error.Message, string(m.Params)))
 	case "thread/compacted":
 		e.notice("info", "context compacted")
 	}
@@ -203,31 +203,31 @@ func codexTool(it codexItem) (name, title, kind string, input any, ok bool) {
 		var ch []struct {
 			Path string `json:"path"`
 		}
-		_ = json.Unmarshal(it.Changes, &ch)
+		decodeLenient(it.Changes, &ch)
 		var paths []string
 		for _, c := range ch {
 			paths = append(paths, c.Path)
 		}
 		return "apply_patch", "edit " + strings.Join(paths, ", "), "edit", map[string]any{"changes": it.Changes}, true
 	case "mcpToolCall":
-		return it.Server + "." + it.Tool, it.Server + " · " + it.Tool, "other", map[string]any{"arguments": it.Arguments}, true
+		return it.Server + "." + it.Tool, it.Server + " · " + it.Tool, toolKindOther, map[string]any{"arguments": it.Arguments}, true
 	case "webSearch":
 		return "web_search", "search " + it.Query, "fetch", map[string]any{"query": it.Query}, true
 	case "dynamicToolCall", "collabAgentToolCall", "imageView", "imageGeneration":
-		return it.Type, it.Type, "other", map[string]any{"item": it.Type}, true
+		return it.Type, it.Type, toolKindOther, map[string]any{"item": it.Type}, true
 	}
 	return "", "", "", nil, false
 }
 
 // codexToolResult maps a completed tool item to an ACP status and output.
 func codexToolResult(it codexItem) (status, output string, raw any) {
-	status = "completed"
+	status = statusCompleted
 	switch it.Status {
-	case "failed", "declined":
-		status = "failed"
+	case statusFailed, "declined":
+		status = statusFailed
 	}
 	if it.ExitCode != nil && *it.ExitCode != 0 {
-		status = "failed"
+		status = statusFailed
 	}
 	if it.AggregatedOutput != nil {
 		output = *it.AggregatedOutput
@@ -237,16 +237,16 @@ func codexToolResult(it codexItem) (status, output string, raw any) {
 		if it.Status == "declined" {
 			output = "declined by the user"
 		}
-		return status, output, map[string]any{"status": it.Status, "exitCode": it.ExitCode, "output": output}
+		return status, output, map[string]any{fieldStatus: it.Status, "exitCode": it.ExitCode, "output": output}
 	case "fileChange":
-		return status, codexDiffs(it.Changes), map[string]any{"status": it.Status}
+		return status, codexDiffs(it.Changes), map[string]any{fieldStatus: it.Status}
 	case "mcpToolCall":
 		if len(it.Error) > 0 && string(it.Error) != "null" {
-			return "failed", string(it.Error), map[string]any{"status": it.Status, "error": it.Error}
+			return statusFailed, string(it.Error), map[string]any{fieldStatus: it.Status, fieldError: it.Error}
 		}
-		return status, string(it.Result), map[string]any{"status": it.Status, "result": it.Result}
+		return status, string(it.Result), map[string]any{fieldStatus: it.Status, "result": it.Result}
 	}
-	return status, output, map[string]any{"status": it.Status}
+	return status, output, map[string]any{fieldStatus: it.Status}
 }
 
 func codexDiffs(changes json.RawMessage) string {
@@ -254,7 +254,7 @@ func codexDiffs(changes json.RawMessage) string {
 		Path string `json:"path"`
 		Diff string `json:"diff"`
 	}
-	_ = json.Unmarshal(changes, &ch)
+	decodeLenient(changes, &ch)
 	var b strings.Builder
 	for _, c := range ch {
 		b.WriteString(c.Path + "\n" + c.Diff + "\n")
@@ -283,13 +283,13 @@ func codexUserText(content json.RawMessage) string {
 		Text string `json:"text"`
 		Path string `json:"path"`
 	}
-	_ = json.Unmarshal(content, &parts)
+	decodeLenient(content, &parts)
 	var out []string
 	for _, c := range parts {
 		switch c.Type {
-		case "text":
+		case blockText:
 			out = append(out, c.Text)
-		case "localImage", "image":
+		case "localImage", blockImage:
 			out = append(out, strings.TrimSpace("[image "+c.Path)+"]")
 		default:
 			out = append(out, "["+c.Type+"]")

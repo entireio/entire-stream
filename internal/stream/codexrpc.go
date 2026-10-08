@@ -89,13 +89,14 @@ func dialCodex(ctx context.Context, sock string, onMessage func([]byte, rpcMsg))
 	}}}
 	dctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	ws, _, err := websocket.Dial(dctx, "ws://localhost/rpc", &websocket.DialOptions{HTTPClient: hc})
+	// The handshake response body needs no closing (coder/websocket owns it).
+	ws, _, err := websocket.Dial(dctx, "ws://localhost/rpc", &websocket.DialOptions{HTTPClient: hc}) //nolint:bodyclose // see above
 	if err != nil {
 		return nil, fmt.Errorf("connect to the Codex daemon at %s: %w", sock, err)
 	}
 	ws.SetReadLimit(128 << 20)
 	c := &codexConn{ws: ws, onMessage: onMessage, pending: map[string]chan rpcMsg{}, done: make(chan struct{})}
-	go c.readLoop()
+	go c.readLoop() //nolint:gosec // G118: the connection outlives the dial context by design
 	return c, nil
 }
 
@@ -156,7 +157,7 @@ func (c *codexConn) callMsg(ctx context.Context, method string, params any) (rpc
 		delete(c.pending, id)
 		c.mu.Unlock()
 	}
-	b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": n, "method": method, "params": params})
+	b := encodeJSON(rpcMessage(n, method, params))
 	if err := c.ws.Write(ctx, websocket.MessageText, b); err != nil {
 		forget()
 		return rpcMsg{}, fmt.Errorf("%s: %w", method, err)
@@ -177,12 +178,10 @@ func (c *codexConn) callMsg(ctx context.Context, method string, params any) (rpc
 }
 
 func (c *codexConn) notify(ctx context.Context, method string, params any) error {
-	m := map[string]any{"jsonrpc": "2.0", "method": method}
-	if params != nil {
-		m["params"] = params
+	if err := c.ws.Write(ctx, websocket.MessageText, encodeJSON(rpcMessage(nil, method, params))); err != nil {
+		return fmt.Errorf("%s: %w", method, err)
 	}
-	b, _ := json.Marshal(m)
-	return c.ws.Write(ctx, websocket.MessageText, b)
+	return nil
 }
 
 func (c *codexConn) close() {
@@ -190,7 +189,7 @@ func (c *codexConn) close() {
 	select {
 	case <-c.done:
 	case <-time.After(2 * time.Second):
-		_ = c.ws.CloseNow()
+		_ = c.ws.CloseNow() //nolint:errcheck // forcing a stuck close; nothing else to do
 	}
 }
 
@@ -199,7 +198,7 @@ func (c *codexConn) initialize(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if _, err := c.call(ctx, "initialize", map[string]any{
-		"clientInfo":   map[string]any{"name": "entire-stream", "title": "Entire session stream (observer)", "version": Version},
+		"clientInfo":   map[string]any{"name": clientName, "title": "Entire session stream (observer)", fieldVersion: Version},
 		"capabilities": map[string]any{"experimentalApi": true},
 	}); err != nil {
 		return err

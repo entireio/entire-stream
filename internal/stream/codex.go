@@ -7,7 +7,6 @@ package stream
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -61,13 +60,13 @@ func newCodexSource(ctx context.Context, thread string) (*codexSource, error) {
 		s.conn.close()
 		return nil, fmt.Errorf("thread %s is not loaded in the shared daemon (app-server %s); only sessions running in that daemon can be observed", thread, info.AppServerVersion)
 	}
-	if res, err := s.conn.call(cctx, "thread/read", map[string]any{"threadId": thread, "includeTurns": false}); err == nil {
+	if res, err := s.conn.call(cctx, "thread/read", map[string]any{fieldThreadID: thread, "includeTurns": false}); err == nil {
 		var r struct {
 			Thread struct {
 				Cwd string `json:"cwd"`
 			} `json:"thread"`
 		}
-		_ = json.Unmarshal(res, &r)
+		decodeLenient(res, &r)
 		s.cwd = r.Thread.Cwd
 	}
 	return s, nil
@@ -103,7 +102,7 @@ func (s *codexSource) run(ctx context.Context, st *Status, emit func(Record)) er
 		st.setSession("turn active (started before attach; excluded)")
 		st.event("INFO", "attach", "a turn is in progress: waiting for the next turn")
 	} else {
-		st.setSession("idle")
+		st.setSession(sessionIdle)
 	}
 
 	f := codexFilter{thread: s.thread, after: resumeSeq, eligible: map[string]bool{}}
@@ -129,7 +128,7 @@ func (s *codexSource) run(ctx context.Context, st *Status, emit func(Record)) er
 			}
 			st.sourceEvent()
 			emit(rec)
-			if m.Method == "thread/closed" {
+			if m.Method == methodThreadClosed {
 				return errSourceEnded
 			}
 		}
@@ -143,7 +142,7 @@ func (s *codexSource) attach(ctx context.Context, st *Status) (uint64, bool, err
 	deadline := time.Now().Add(codexAttachWait)
 	for attempt := 0; ; attempt++ {
 		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		m, err := s.conn.callMsg(cctx, "thread/resume", map[string]any{"threadId": s.thread, "excludeTurns": true})
+		m, err := s.conn.callMsg(cctx, "thread/resume", map[string]any{fieldThreadID: s.thread, "excludeTurns": true})
 		cancel()
 		if err == nil {
 			var r struct {
@@ -154,7 +153,7 @@ func (s *codexSource) attach(ctx context.Context, st *Status) (uint64, bool, err
 					} `json:"status"`
 				} `json:"thread"`
 			}
-			_ = json.Unmarshal(m.Result, &r)
+			decodeLenient(m.Result, &r)
 			if r.Thread.Cwd != "" {
 				s.cwd = r.Thread.Cwd
 			}
@@ -177,7 +176,7 @@ func (s *codexSource) attach(ctx context.Context, st *Status) (uint64, bool, err
 		}
 		select {
 		case <-ctx.Done():
-			return 0, false, ctx.Err()
+			return 0, false, fmt.Errorf("attach: %w", ctx.Err())
 		case <-s.conn.done:
 			return 0, false, fmt.Errorf("the Codex daemon connection closed: %w", s.conn.err)
 		case <-time.After(time.Second):
@@ -190,7 +189,7 @@ func (s *codexSource) attach(ctx context.Context, st *Status) (uint64, bool, err
 func (s *codexSource) detach(st *Status) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	if _, err := s.conn.call(ctx, "thread/unsubscribe", map[string]any{"threadId": s.thread}); err != nil {
+	if _, err := s.conn.call(ctx, "thread/unsubscribe", map[string]any{fieldThreadID: s.thread}); err != nil {
 		st.event("INFO", "thread/unsubscribe", err.Error())
 		return
 	}
@@ -208,7 +207,7 @@ type codexFilter struct {
 
 // thread-level notifications forwarded once streaming started.
 var codexThreadLevel = map[string]bool{
-	"thread/compacted": true, "thread/closed": true, "thread/name/updated": true, "error": true,
+	"thread/compacted": true, methodThreadClosed: true, "thread/name/updated": true, "error": true,
 	"serverRequest/resolved": true, // carries no turnId; settles a forwarded approval request
 }
 
@@ -233,7 +232,7 @@ func (f *codexFilter) accept(m rpcMsg) (rec Record, state string, ok bool) {
 		Delta   string `json:"delta"`
 		Command string `json:"command"`
 	}
-	_ = json.Unmarshal(m.Params, &p)
+	decodeLenient(m.Params, &p)
 	// Unscoped (account, rate limits) or another thread's: never ours.
 	if p.ThreadID != f.thread {
 		return Record{}, "", false
@@ -248,11 +247,11 @@ func (f *codexFilter) accept(m rpcMsg) (rec Record, state string, ok bool) {
 	case m.Method == "thread/status/changed":
 		state = codexState(p.Status.Type, p.Status.ActiveFlags)
 	case m.Method == "turn/completed" && f.eligible[turn]:
-		state = "idle"
+		state = sessionIdle
 		if p.Turn.Status == "failed" {
-			state = "failed"
+			state = sessionFailed
 		}
-	case m.Method == "thread/closed":
+	case m.Method == methodThreadClosed:
 		state = "ended"
 	case isRequest && f.eligible[turn]:
 		state = "waiting for approval"
@@ -303,10 +302,10 @@ func codexState(typ string, flags []string) string {
 	switch typ {
 	case "active":
 		return "turn active"
-	case "idle":
-		return "idle"
+	case sessionIdle:
+		return sessionIdle
 	case "systemError":
-		return "failed"
+		return sessionFailed
 	case "notLoaded":
 		return "ended"
 	}
@@ -322,7 +321,7 @@ func codexLoaded(ctx context.Context, c *codexConn) (map[string]bool, error) {
 	var l struct {
 		Data []string `json:"data"`
 	}
-	_ = json.Unmarshal(res, &l)
+	decodeLenient(res, &l)
 	out := map[string]bool{}
 	for _, id := range l.Data {
 		out[id] = true

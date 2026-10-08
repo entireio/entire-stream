@@ -67,7 +67,7 @@ func (p *claudeParser) handle(e *emitter, rec nativeRecord) {
 		return
 	}
 	if r.SessionID != "" && r.SessionID != p.session {
-		e.notice("warning", fmt.Sprintf("dropped a transcript record of another session %s", r.SessionID))
+		e.notice(levelWarning, "dropped a transcript record of another session "+r.SessionID)
 		return
 	}
 	if r.UUID != "" {
@@ -104,20 +104,20 @@ func (p *claudeParser) user(e *emitter, r claudeRecord) {
 		return
 	}
 	var blocks []claudeBlock
-	_ = json.Unmarshal(r.Message.Content, &blocks)
+	decodeLenient(r.Message.Content, &blocks)
 	for _, b := range blocks {
 		switch b.Type {
-		case "text":
+		case blockText:
 			p.userText(e, r, b.Text)
 		case "tool_result":
 			p.settlePerms(e)
 			out := claudeResultText(b.Content)
-			status := "completed"
+			status := statusCompleted
 			if b.IsError {
-				status = "failed"
+				status = statusFailed
 			}
 			e.toolEnd(b.ToolUseID, status, out, json.RawMessage(nonNull(b.Content)))
-		case "image":
+		case blockImage:
 			p.userText(e, r, "[image]")
 		default:
 			e.unsupported("claude user content block " + b.Type)
@@ -147,14 +147,14 @@ func (p *claudeParser) assistant(e *emitter, r claudeRecord) {
 	}
 	for _, b := range blocks {
 		switch b.Type {
-		case "text":
+		case blockText:
 			e.agentText(r.Message.ID, b.Text, r.Timestamp)
 		case "thinking":
 			e.thought(b.Thinking)
 		case "redacted_thinking":
 		case "tool_use":
 			var input any
-			_ = json.Unmarshal(b.Input, &input)
+			decodeLenient(b.Input, &input)
 			e.toolStart(b.ID, b.Name, claudeToolTitle(b.Name, input), claudeToolKind(b.Name), input, r.Timestamp)
 		default:
 			e.unsupported("claude assistant content block " + b.Type)
@@ -174,7 +174,7 @@ func (p *claudeParser) system(e *emitter, r claudeRecord) {
 		e.notice("info", "context compacted")
 		p.endTurn(e, "end_turn", "") // the /compact command's turn
 	case "api_error":
-		e.notice("error", "API error: "+r.Content)
+		e.notice(levelError, "API error: "+r.Content)
 	}
 }
 
@@ -205,7 +205,7 @@ func (p *claudeParser) hook(e *emitter, payload json.RawMessage) {
 	switch h.Event {
 	case "PermissionRequest":
 		var input any
-		_ = json.Unmarshal(h.ToolInput, &input)
+		decodeLenient(h.ToolInput, &input)
 		p.permN++
 		id := fmt.Sprintf("perm-%d", p.permN)
 		p.perms = append(p.perms, id)
@@ -218,7 +218,7 @@ func (p *claudeParser) hook(e *emitter, payload json.RawMessage) {
 		}
 	case "StopFailure":
 		if !stale {
-			p.endTurn(e, "error", firstNonEmpty(h.ErrorMessage, h.ErrorType, h.Error, "stop failure"))
+			p.endTurn(e, stopReasonError, firstNonEmpty(h.ErrorMessage, h.ErrorType, h.Error, "stop failure"))
 		}
 	case "SessionEnd":
 		p.endTurn(e, "cancelled", "")
@@ -257,10 +257,10 @@ func claudeResultText(c json.RawMessage) string {
 		return s
 	}
 	var blocks []claudeBlock
-	_ = json.Unmarshal(c, &blocks)
+	decodeLenient(c, &blocks)
 	var out []string
 	for _, b := range blocks {
-		if b.Type == "text" {
+		if b.Type == blockText {
 			out = append(out, b.Text)
 		} else {
 			out = append(out, "["+b.Type+"]")
@@ -282,11 +282,14 @@ func claudeToolKind(name string) string {
 	case "WebFetch", "WebSearch":
 		return "fetch"
 	}
-	return "other"
+	return toolKindOther
 }
 
 func claudeToolTitle(name string, input any) string {
-	m, _ := input.(map[string]any)
+	m, ok := input.(map[string]any)
+	if !ok {
+		return name
+	}
 	for _, k := range []string{"command", "file_path", "pattern", "url", "query", "description"} {
 		if v, ok := m[k].(string); ok && v != "" {
 			return name + ": " + oneLine(v)

@@ -31,7 +31,7 @@ func (r Ref) String() string { return r.Provider + ":" + r.ID }
 // ParseRef parses "codex:<thread-id>" or "claude:<session-id>".
 func ParseRef(s string) (Ref, error) {
 	p, id, ok := strings.Cut(s, ":")
-	if !ok || id == "" || (p != "codex" && p != "claude") {
+	if !ok || id == "" || (p != providerCodex && p != providerClaude) {
 		return Ref{}, fmt.Errorf("session reference %q: want codex:<thread-id> or claude:<session-id>", s)
 	}
 	return Ref{Provider: p, ID: id}, nil
@@ -117,7 +117,10 @@ func (s *stream) run(ctx context.Context) error {
 		}
 	}()
 
-	cwd, _ := os.Getwd()
+	cwd, err := os.Getwd()
+	if err != nil {
+		cwd = "" // the source usually knows its own cwd; prepare fills it in
+	}
 	src, meta, err := s.prepare(ctx, ctl, &cwd)
 	if err != nil {
 		return err
@@ -129,7 +132,7 @@ func (s *stream) run(ctx context.Context) error {
 
 	rem, err := dialRemote(ctx, s.opts.Server, meta, cwd)
 	if err != nil {
-		s.st.update(func(st *View) { st.ACP, st.ACPError = "disconnected", err.Error() })
+		s.st.update(func(st *View) { st.ACP, st.ACPError = acpDisconnected, err.Error() })
 		return err
 	}
 	defer func() {
@@ -181,7 +184,7 @@ func (s *stream) run(ctx context.Context) error {
 	case err := <-s.fail:
 		result = err
 	case err := <-rem.lost:
-		s.st.update(func(st *View) { st.ACP, st.ACPError = "disconnected", err.Error() })
+		s.st.update(func(st *View) { st.ACP, st.ACPError = acpDisconnected, err.Error() })
 		result = err
 	}
 	// Stop capturing first; unsent records are discarded, never replayed.
@@ -216,7 +219,7 @@ func (s *stream) finish(ctx context.Context, rem *remote) error {
 		case err := <-s.fail:
 			return err
 		case err := <-rem.lost:
-			s.st.update(func(st *View) { st.ACP, st.ACPError = "disconnected", err.Error() })
+			s.st.update(func(st *View) { st.ACP, st.ACPError = acpDisconnected, err.Error() })
 			return fmt.Errorf("%w; %d final record(s) not delivered", err, left)
 		case <-ctx.Done():
 			return fmt.Errorf("stopped before the session's final records were sent; %d record(s) not delivered, stream incomplete", left)
@@ -231,7 +234,7 @@ func (s *stream) finish(ctx context.Context, rem *remote) error {
 func (s *stream) prepare(ctx context.Context, ctl *control, cwd *string) (source, streamMeta, error) {
 	meta := streamMeta{Version: 1, Provider: s.opts.Ref.Provider, SourceSessionID: s.opts.Ref.ID, Boundary: "next-turn", ReadOnly: true}
 	switch s.opts.Ref.Provider {
-	case "codex":
+	case providerCodex:
 		src, err := newCodexSource(ctx, s.opts.Ref.ID)
 		if err != nil {
 			return nil, meta, err
@@ -241,7 +244,7 @@ func (s *stream) prepare(ctx context.Context, ctl *control, cwd *string) (source
 			*cwd = src.cwd
 		}
 		return src, meta, nil
-	case "claude":
+	case providerClaude:
 		src, err := newClaudeSource(s.opts.Ref.ID, s.opts.Transcript)
 		if err != nil {
 			return nil, meta, err

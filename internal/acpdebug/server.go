@@ -12,6 +12,7 @@ package acpdebug
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -246,7 +247,7 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 	// sees a bad record as an HTTP error rather than a silent drop.
 	for _, raw := range batch {
 		var m message
-		_ = json.Unmarshal(raw, &m)
+		decodeLenient(raw, &m)
 		if rec, ok := nativeOf(m); ok {
 			sessID, _ := sessionOf(r, m)
 			if code, why := s.validateNative(c, sessID, rec); code != 0 {
@@ -255,8 +256,7 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 				s.log.log(e)
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(code)
-				b, _ := json.Marshal(map[string]string{"error": why})
-				w.Write(b)
+				_, _ = w.Write(encodeJSON(map[string]string{fieldError: why})) //nolint:errcheck // the refusal is already logged; nothing to do if the client left
 				return
 			}
 		}
@@ -283,8 +283,7 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 			e.Events = append(e.Events, fmt.Sprintf("%s %s refused: %s is a read-only observation session", markWarn, m.Method, sessID))
 			s.log.log(e)
 			if conn, ok := s.reg.lookup(c.Conn); ok {
-				b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": m.ID,
-					"error": map[string]any{"code": -32000, "message": "read-only observation session: the observed agent takes input only from its own client"}})
+				b := rpcErrorResponse(m.ID, -32000, "read-only observation session: the observed agent takes input only from its own client")
 				s.push(conn, sessID, m.ID, b, nil)
 			}
 			continue
@@ -478,8 +477,11 @@ func (s *Server) reply(c call, sessID string, m message) {
 		_ = json.Unmarshal(m.Params, &p)
 		key = connectionStream
 		meta, err := parseStreamMeta(m.Params)
+		if errors.Is(err, errNoStreamMeta) {
+			meta, err = nil, nil
+		}
 		if err != nil {
-			b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": m.ID, "error": map[string]any{"code": -32602, "message": "observation session refused: " + err.Error()}})
+			b := rpcErrorResponse(m.ID, -32602, "observation session refused: "+err.Error())
 			s.push(conn, key, m.ID, b, events{markFailure + " observation session refused: " + err.Error()})
 			return
 		}

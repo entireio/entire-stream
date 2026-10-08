@@ -55,30 +55,41 @@ func newE2E(t *testing.T) *e2e {
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix sockets and shell stand-ins")
 	}
-	root, _ := filepath.Abs("../..")
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
 	binDir := t.TempDir()
-	build := exec.Command("go", "build", "-o", binDir+string(os.PathSeparator), "./cmd/entire-stream", "./cmd/acp-debug-server")
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", binDir+string(os.PathSeparator), "./cmd/entire-stream", "./cmd/acp-debug-server")
 	build.Dir = root
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
 	// Short private directory: Unix socket paths are limited to ~104 bytes.
-	run, err := os.MkdirTemp("/tmp", "es-e2e-")
+	run, err := os.MkdirTemp("/tmp", "es-e2e-") //nolint:usetesting // t.TempDir paths are too long for Unix sockets
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(run) })
-	_ = os.Chmod(run, 0o700)
+	if err := os.Chmod(run, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	e := &e2e{t: t, bin: filepath.Join(binDir, "entire-stream"), root: root,
 		env: append(os.Environ(), "ENTIRE_STREAM_RUN_DIR="+run, "PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"))}
 
-	srv := exec.Command(filepath.Join(binDir, "acp-debug-server"), "--addr", "127.0.0.1:0", "--compact")
-	out, _ := srv.StdoutPipe()
+	srv := exec.CommandContext(t.Context(), filepath.Join(binDir, "acp-debug-server"), "--addr", "127.0.0.1:0", "--compact")
+	out, err := srv.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
 	srv.Stderr = io.Discard
 	if err := srv.Start(); err != nil {
 		t.Fatal(err)
 	}
-	e.stop = func() { _ = srv.Process.Kill(); _ = srv.Wait() }
+	e.stop = func() {
+		_ = srv.Process.Kill() //nolint:errcheck // may already have exited
+		_ = srv.Wait()         //nolint:errcheck // killed on purpose
+	}
 	t.Cleanup(e.stop)
 	sc := bufio.NewScanner(out)
 	for sc.Scan() {
@@ -90,7 +101,7 @@ func newE2E(t *testing.T) *e2e {
 	if e.server == "" {
 		t.Fatal("acp-debug-server did not start")
 	}
-	go func() { _, _ = io.Copy(io.Discard, out) }()
+	go func() { _, _ = io.Copy(io.Discard, out) }() //nolint:errcheck // drains the log until the server exits
 	return e
 }
 
@@ -105,9 +116,12 @@ type proc struct {
 
 func (e *e2e) start(ref string) *proc {
 	e.t.Helper()
-	s := &proc{cmd: exec.Command(e.bin, ref, "--server", e.server, "--plain"), lines: make(chan string, 1000), done: make(chan error, 1)}
+	s := &proc{cmd: exec.CommandContext(e.t.Context(), e.bin, ref, "--server", e.server, "--plain"), lines: make(chan string, 1000), done: make(chan error, 1)}
 	s.cmd.Env = e.env
-	out, _ := s.cmd.StdoutPipe()
+	out, err := s.cmd.StdoutPipe()
+	if err != nil {
+		e.t.Fatal(err)
+	}
 	s.cmd.Stderr = s.cmd.Stdout
 	if err := s.cmd.Start(); err != nil {
 		e.t.Fatal(err)
@@ -125,7 +139,7 @@ func (e *e2e) start(ref string) *proc {
 		}
 		s.done <- s.cmd.Wait()
 	}()
-	e.t.Cleanup(func() { _ = s.cmd.Process.Kill() })
+	e.t.Cleanup(func() { _ = s.cmd.Process.Kill() }) //nolint:errcheck // usually exited already
 	return s
 }
 
@@ -191,8 +205,11 @@ func (e *e2e) transcript(remote string, ok func(sample) bool) sample {
 		if err != nil {
 			continue
 		}
-		b, _ := io.ReadAll(resp.Body)
+		b, err := io.ReadAll(resp.Body)
 		resp.Body.Close()
+		if err != nil {
+			continue
+		}
 		s = sample{}
 		if json.Unmarshal(b, &s) == nil && ok(s) {
 			return s
@@ -215,7 +232,9 @@ func (e *e2e) turnEnds(remote string) []string {
 			StopReason string `json:"stopReason"`
 		} `json:"turns"`
 	}
-	_ = json.NewDecoder(resp.Body).Decode(&sessions)
+	if err := json.NewDecoder(resp.Body).Decode(&sessions); err != nil {
+		e.t.Fatal(err)
+	}
 	var out []string
 	for _, s := range sessions {
 		if s.SessionID == remote {
@@ -263,7 +282,9 @@ func (e *e2e) codexDaemon(fixture string, extra ...string) *fakeDaemon {
 			Dir string          `json:"dir"`
 			Msg json.RawMessage `json:"msg"`
 		}
-		_ = json.Unmarshal(sc.Bytes(), &l)
+		if err := json.Unmarshal(sc.Bytes(), &l); err != nil {
+			e.t.Fatal(err)
+		}
 		switch {
 		case l.Dir == "resume":
 			resume = l.Msg
@@ -275,7 +296,10 @@ func (e *e2e) codexDaemon(fixture string, extra ...string) *fakeDaemon {
 		replay = append(replay, []byte(m))
 	}
 
-	dir, _ := os.MkdirTemp("/tmp", "es-d-")
+	dir, err := os.MkdirTemp("/tmp", "es-d-") // short path for a Unix socket
+	if err != nil {
+		e.t.Fatal(err)
+	}
 	e.t.Cleanup(func() { os.RemoveAll(dir) })
 	sock := filepath.Join(dir, "d.sock")
 	ln, err := net.Listen("unix", sock) //nolint:noctx // test listener
@@ -298,7 +322,9 @@ func (e *e2e) codexDaemon(fixture string, extra ...string) *fakeDaemon {
 				ID     json.RawMessage `json:"id"`
 				Method string          `json:"method"`
 			}
-			_ = json.Unmarshal(b, &m)
+			if json.Unmarshal(b, &m) != nil {
+				return // not JSON-RPC: hang up like a daemon would
+			}
 			d.mu.Lock()
 			d.methods = append(d.methods, m.Method)
 			d.mu.Unlock()
@@ -316,17 +342,21 @@ func (e *e2e) codexDaemon(fixture string, extra ...string) *fakeDaemon {
 			case "thread/unsubscribe":
 				result = `{"status":"unsubscribed"}`
 			}
-			_ = c.Write(ctx, websocket.MessageText, []byte(`{"id":`+string(m.ID)+`,"result":`+result+`}`))
+			if c.Write(ctx, websocket.MessageText, []byte(`{"id":`+string(m.ID)+`,"result":`+result+`}`)) != nil {
+				return
+			}
 			if m.Method == "thread/resume" {
 				go func() {
 					for _, msg := range replay {
-						_ = c.Write(ctx, websocket.MessageText, msg)
+						if c.Write(ctx, websocket.MessageText, msg) != nil {
+							return
+						}
 					}
 				}()
 			}
 		}
 	})}
-	go func() { _ = hs.Serve(ln) }()
+	go func() { _ = hs.Serve(ln) }() //nolint:errcheck // ends with ErrServerClosed at cleanup
 	e.t.Cleanup(func() { hs.Close() })
 
 	stand := filepath.Join(filepath.Dir(e.bin), "codex")
@@ -408,7 +438,7 @@ func TestE2ECodexMidTurnAttachAndStop(t *testing.T) {
 	}
 
 	// Stop from another terminal: only the observer detaches.
-	stop := exec.Command(e.bin, "stop", "codex:"+codexThread)
+	stop := exec.CommandContext(t.Context(), e.bin, "stop", "codex:"+codexThread)
 	stop.Env = e.env
 	if out, err := stop.CombinedOutput(); err != nil {
 		t.Fatalf("stop: %v %s", err, out)
@@ -437,13 +467,15 @@ func TestE2EClaudeNextTurnOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer f.Close()
-		_, _ = f.WriteString(s)
+		if _, err := f.WriteString(s); err != nil {
+			t.Fatal(err)
+		}
 	}
 	hook := func(event, promptID string, extra string) {
 		t.Helper()
 		payload := fmt.Sprintf(`{"hook_event_name":%q,"session_id":%q,"transcript_path":%q,"cwd":"/work/demo-claude","prompt_id":%q%s}`,
 			event, claudeSession, transcript, promptID, extra)
-		cmd := exec.Command(e.bin, "hook", "claude")
+		cmd := exec.CommandContext(t.Context(), e.bin, "hook", "claude")
 		cmd.Env = e.env
 		cmd.Stdin = strings.NewReader(payload)
 		start := time.Now()
@@ -481,10 +513,10 @@ func TestE2EClaudeNextTurnOnly(t *testing.T) {
 		t.Fatalf("only the new prompt should stream; got %q", u)
 	}
 	var tools []string
-	answer := ""
+	var answer strings.Builder
 	for _, m := range got.Messages {
 		if m.Role == "assistant" && m.Content != "" {
-			answer += m.Content
+			answer.WriteString(m.Content)
 		}
 		for _, tc := range m.ToolCalls {
 			if tc.Result != nil {
@@ -492,20 +524,20 @@ func TestE2EClaudeNextTurnOnly(t *testing.T) {
 			}
 		}
 	}
-	if strings.Join(tools, ",") != "sleep 15 && echo done-sleeping=text" || !strings.Contains(answer, "finished") {
-		t.Fatalf("tools %v answer %q", tools, answer)
+	if strings.Join(tools, ",") != "sleep 15 && echo done-sleeping=text" || !strings.Contains(answer.String(), "finished") {
+		t.Fatalf("tools %v answer %q", tools, answer.String())
 	}
 	if ends := e.turnEnds(remote); len(ends) != 1 || ends[0] != "end_turn" {
 		t.Fatalf("turn ends %v", ends)
 	}
 
 	// A second stream of the same session is refused; stop ends this one.
-	dup := exec.Command(e.bin, "claude:"+claudeSession, "--server", e.server, "--plain")
+	dup := exec.CommandContext(t.Context(), e.bin, "claude:"+claudeSession, "--server", e.server, "--plain")
 	dup.Env = e.env
-	if out, _ := dup.CombinedOutput(); !bytes.Contains(out, []byte("already being streamed")) {
+	if out, err := dup.CombinedOutput(); err == nil || !bytes.Contains(out, []byte("already being streamed")) {
 		t.Fatalf("duplicate stream: %s", out)
 	}
-	stop := exec.Command(e.bin, "stop", "claude:"+claudeSession)
+	stop := exec.CommandContext(t.Context(), e.bin, "stop", "claude:"+claudeSession)
 	stop.Env = e.env
 	if out, err := stop.CombinedOutput(); err != nil {
 		t.Fatalf("stop: %v %s", err, out)
@@ -541,7 +573,7 @@ func TestE2EStatusScreenExitsOnSIGTERM(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			args := append(append([]string{filepath.Join(e.root, "scripts/pty_signal.py")}, tc.spec...), "--")
-			cmd := exec.Command(py, append(args, tc.cmd...)...)
+			cmd := exec.CommandContext(t.Context(), py, append(args, tc.cmd...)...)
 			cmd.Env = e.env
 			if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "PASS") {
 				t.Fatalf("%v: %s", err, out)
@@ -553,12 +585,19 @@ func TestE2EStatusScreenExitsOnSIGTERM(t *testing.T) {
 // slowProxy puts a delay in front of every record upload to the server.
 func (e *e2e) slowProxy(delay time.Duration) string {
 	e.t.Helper()
-	target, _ := url.Parse(strings.TrimSuffix(e.server, "/acp"))
+	target, err := url.Parse(strings.TrimSuffix(e.server, "/acp"))
+	if err != nil {
+		e.t.Fatal(err)
+	}
 	rp := httputil.NewSingleHostReverseProxy(target)
 	rp.FlushInterval = -1 // SSE streams pass through
 	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
-			b, _ := io.ReadAll(r.Body)
+			b, err := io.ReadAll(r.Body)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
 			r.Body = io.NopCloser(bytes.NewReader(b))
 			if bytes.Contains(b, []byte(`"session/update"`)) {
 				time.Sleep(delay)

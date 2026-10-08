@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -22,8 +23,8 @@ import (
 // whose socket stays reachable after the loser gives up.
 func TestConcurrentStartsHaveExactlyOneOwner(t *testing.T) {
 	t.Setenv("ENTIRE_STREAM_RUN_DIR", shortTempDir(t))
-	ref := Ref{Provider: "claude", ID: "s1"}
-	path, _ := socketPath(ref)
+	ref := Ref{Provider: providerClaude, ID: "s1"}
+	path := mustSocketPath(t, ref)
 	for attempt := range 200 {
 		const n = 4
 		gate := make(chan struct{})
@@ -56,7 +57,7 @@ func TestConcurrentStartsHaveExactlyOneOwner(t *testing.T) {
 			t.Fatalf("attempt %d: the owner's socket is gone after the losers exited: %v", attempt+1, err)
 		}
 		if attempt%50 == 0 { // stop reaches the surviving owner
-			if err := Stop(ref); err != nil {
+			if err := Stop(io.Discard, ref); err != nil {
 				t.Fatal(err)
 			}
 			select {
@@ -74,18 +75,20 @@ func TestConcurrentStartsHaveExactlyOneOwner(t *testing.T) {
 func TestStaleEntryRecoveryKeepsLiveOwners(t *testing.T) {
 	t.Setenv("ENTIRE_STREAM_RUN_DIR", shortTempDir(t))
 	ref := Ref{Provider: "codex", ID: "t1"}
-	path, _ := socketPath(ref)
+	path := mustSocketPath(t, ref)
 	// A crashed owner: socket file left behind, lock not held.
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := Stop(ref); err == nil || !strings.Contains(err.Error(), "no running stream") {
+	if err := Stop(io.Discard, ref); err == nil || !strings.Contains(err.Error(), "no running stream") {
 		t.Fatalf("stale stop: %v", err)
 	}
 	if _, err := os.Stat(path); err == nil {
 		t.Fatal("stale socket not cleaned up")
 	}
-	_ = os.WriteFile(path, nil, 0o600)
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	c, err := listenControl(ref)
 	if err != nil {
 		t.Fatalf("stale entry not reclaimed: %v", err)
@@ -93,7 +96,7 @@ func TestStaleEntryRecoveryKeepsLiveOwners(t *testing.T) {
 	defer c.close()
 	// A live owner that does not answer (e.g. busy) keeps its socket.
 	_ = c.ln.Close()
-	if err := Stop(ref); err == nil || strings.Contains(err.Error(), "no running stream") {
+	if err := Stop(io.Discard, ref); err == nil || strings.Contains(err.Error(), "no running stream") {
 		t.Fatalf("stop of an unresponsive live owner: %v", err)
 	}
 	if _, err := listenControl(ref); err == nil {
@@ -104,8 +107,7 @@ func TestStaleEntryRecoveryKeepsLiveOwners(t *testing.T) {
 func hookJSON(event, prompt string, extra map[string]any) json.RawMessage {
 	m := map[string]any{"hook_event_name": event, "session_id": "s1", "prompt_id": prompt, "prompt": "prompt " + prompt}
 	maps.Copy(m, extra)
-	b, _ := json.Marshal(m)
-	return b
+	return encodeJSON(m)
 }
 
 // claudeRun runs a Claude source over a temporary transcript, collecting
@@ -122,7 +124,7 @@ type claudeRun struct {
 
 func startClaude(t *testing.T, before string, queued ...json.RawMessage) *claudeRun {
 	t.Helper()
-	c := &claudeRun{path: filepath.Join(t.TempDir(), "s1.jsonl"), hooks: make(chan json.RawMessage, 16), st: newStatus("claude", "s1"), done: make(chan error, 1)}
+	c := &claudeRun{path: filepath.Join(t.TempDir(), "s1.jsonl"), hooks: make(chan json.RawMessage, 16), st: newStatus(providerClaude, "s1"), done: make(chan error, 1)}
 	appendFile(t, c.path, before)
 	for _, h := range queued { // delivered while the stream was still being set up
 		c.hooks <- h
@@ -301,7 +303,7 @@ func TestPromptDuringACPSetupIsExcludedConsistently(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() {
-		done <- Run(ctx, Options{Ref: Ref{Provider: "claude", ID: "s1"}, Server: hs.URL + "/acp", Transcript: path}, func(st *Status) { ready <- st })
+		done <- Run(ctx, Options{Ref: Ref{Provider: providerClaude, ID: "s1"}, Server: hs.URL + "/acp", Transcript: path}, func(st *Status) { ready <- st })
 	}()
 	st := <-ready
 	<-inHandshake
@@ -338,14 +340,13 @@ func TestPromptDuringACPSetupIsExcludedConsistently(t *testing.T) {
 
 // claudeAnswer is an assistant transcript record in Claude's real shape.
 func claudeAnswer(id, text string) string {
-	b, _ := json.Marshal(map[string]any{"type": "assistant", "sessionId": "s1", "uuid": "u-" + id,
-		"message": map[string]any{"id": id, "content": []any{map[string]any{"type": "text", "text": text}}}})
-	return string(b) + "\n"
+	return string(encodeJSON(map[string]any{fieldType: "assistant", "sessionId": "s1", "uuid": "u-" + id,
+		fieldMessage: map[string]any{"id": id, "content": []any{map[string]any{fieldType: "text", "text": text}}}})) + "\n"
 }
 
 // naturalEnd streams one Claude turn that ends with SessionEnd through a
 // server whose uploads go through before, and returns Run's result.
-func naturalEnd(t *testing.T, before func(method string) int, stopAfter time.Duration) (error, View, *httptest.Server, time.Duration) {
+func naturalEnd(t *testing.T, before func(method string) int, stopAfter time.Duration) (View, *httptest.Server, time.Duration, error) {
 	t.Helper()
 	t.Setenv("ENTIRE_STREAM_RUN_DIR", shortTempDir(t))
 	path := filepath.Join(t.TempDir(), "s1.jsonl")
@@ -357,7 +358,7 @@ func naturalEnd(t *testing.T, before func(method string) int, stopAfter time.Dur
 	ready := make(chan *Status, 1)
 	done := make(chan error, 1)
 	go func() {
-		done <- Run(ctx, Options{Ref: Ref{Provider: "claude", ID: "s1"}, Server: hs.URL + "/acp", Transcript: path}, func(st *Status) { ready <- st })
+		done <- Run(ctx, Options{Ref: Ref{Provider: providerClaude, ID: "s1"}, Server: hs.URL + "/acp", Transcript: path}, func(st *Status) { ready <- st })
 	}()
 	st := <-ready
 	waitUntil(t, func() bool { return st.Snapshot().Stream == StreamWaiting })
@@ -371,11 +372,11 @@ func naturalEnd(t *testing.T, before func(method string) int, stopAfter time.Dur
 	}
 	select {
 	case err := <-done:
-		return err, st.Snapshot(), hs, time.Since(start)
+		return st.Snapshot(), hs, time.Since(start), err
 	case <-time.After(40 * time.Second):
 		t.Fatal("Run did not return")
 	}
-	return nil, View{}, nil, 0
+	return View{}, nil, 0, nil
 }
 
 func slowUpdates(d time.Duration) func(string) int {
@@ -390,7 +391,7 @@ func slowUpdates(d time.Duration) func(string) int {
 // SS-001: when the observed session ends by itself, the records already
 // queued are still delivered to a slow but accepting server.
 func TestNaturalEndDeliversQueuedFinalRecords(t *testing.T) {
-	err, v, hs, _ := naturalEnd(t, slowUpdates(400*time.Millisecond), 0)
+	v, hs, _, err := naturalEnd(t, slowUpdates(400*time.Millisecond), 0)
 	if err != nil || v.Stream != StreamStopped || v.Failed != 0 || v.Sent != 4 {
 		t.Fatalf("err=%v stream=%s sent=%d failed=%d recent=%+v", err, v.Stream, v.Sent, v.Failed, v.Recent)
 	}
@@ -409,7 +410,7 @@ func TestNaturalEndReportsUndeliveredFinalRecords(t *testing.T) {
 	t.Run("refused", func(t *testing.T) {
 		n := 0
 		var mu sync.Mutex
-		err, v, _, _ := naturalEnd(t, func(m string) int {
+		v, _, _, err := naturalEnd(t, func(m string) int {
 			mu.Lock()
 			defer mu.Unlock()
 			if m == "session/update" {
@@ -427,7 +428,7 @@ func TestNaturalEndReportsUndeliveredFinalRecords(t *testing.T) {
 		old := finishTimeout
 		finishTimeout = time.Second
 		t.Cleanup(func() { finishTimeout = old })
-		err, v, _, took := naturalEnd(t, slowUpdates(700*time.Millisecond), 0)
+		v, _, took, err := naturalEnd(t, slowUpdates(700*time.Millisecond), 0)
 		if err == nil || !strings.Contains(err.Error(), "not delivered within") || v.Stream != StreamError {
 			t.Fatalf("err=%v stream=%s", err, v.Stream)
 		}
@@ -440,7 +441,10 @@ func TestNaturalEndReportsUndeliveredFinalRecords(t *testing.T) {
 
 // SS-001: an explicit stop still discards queued records at once.
 func TestOperatorStopStillDiscardsQueuedRecords(t *testing.T) {
-	_, v, _, took := naturalEnd(t, slowUpdates(3*time.Second), 600*time.Millisecond)
+	v, _, took, err := naturalEnd(t, slowUpdates(3*time.Second), 600*time.Millisecond)
+	if err == nil {
+		t.Fatal("a stop with records still queued must not report a clean finish")
+	}
 	dropped := false
 	for _, e := range v.Recent {
 		if e.State == "DROPPED" || e.State == "UNKNOWN" {
@@ -450,4 +454,13 @@ func TestOperatorStopStillDiscardsQueuedRecords(t *testing.T) {
 	if !dropped || v.Sent == 4 || took > 5*time.Second {
 		t.Fatalf("operator stop did not discard promptly: took %s sent=%d recent=%+v", took, v.Sent, v.Recent)
 	}
+}
+
+func mustSocketPath(t *testing.T, ref Ref) string {
+	t.Helper()
+	p, err := socketPath(ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return p
 }

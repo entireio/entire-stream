@@ -7,6 +7,7 @@ package stream
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -28,7 +29,7 @@ func Pick(ctx context.Context) (Ref, bool, error) {
 		fmt.Fprintln(os.Stdout, "note:", err)
 	}
 	if len(all) == 0 {
-		return Ref{}, false, fmt.Errorf("no sessions found (Codex: threads loaded in the shared daemon; Claude: sessions seen by the hooks after `entire session stream setup claude`)")
+		return Ref{}, false, errors.New("no sessions found (Codex: threads loaded in the shared daemon; Claude: sessions seen by the hooks after `entire session stream setup claude`)")
 	}
 	fmt.Fprintln(os.Stdout)
 	for i, s := range all {
@@ -76,7 +77,9 @@ func RunScreen(ctx context.Context, opts Options) error {
 	restore := func() {
 		restored.Do(func() {
 			fmt.Fprint(out, "\x1b[?25h\x1b[?1049l")
-			_ = term.Restore(fd, old)
+			if err := term.Restore(fd, old); err != nil {
+				fmt.Fprintln(os.Stderr, "entire-stream: restore the terminal:", err)
+			}
 		})
 	}
 	defer restore() // every exit path leaves the terminal usable
@@ -224,14 +227,14 @@ func drawStatus(out io.Writer, v View, finished bool) {
 		}
 		b.WriteString(l)
 	}
-	_, _ = io.WriteString(out, b.String())
+	_, _ = io.WriteString(out, b.String()) //nolint:errcheck // a lost frame is redrawn on the next tick
 }
 
 func providerName(p string) string {
 	switch p {
-	case "codex":
+	case providerCodex:
 		return "Codex"
-	case "claude":
+	case providerClaude:
 		return "Claude Code"
 	}
 	return p
