@@ -109,13 +109,18 @@ func run(argv []string, opts acpchat.Options) int {
 
 	var interrupted atomic.Bool
 	sigs := make(chan os.Signal, 2)
-	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	// A closed output (SIGPIPE on stdout/stderr) must not kill us outright:
+	// the agent runs in its own process group, which only our shutdown
+	// kills, so dying here would leave it running. Writes just fail.
+	signal.Ignore(syscall.SIGPIPE)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	go func() {
 		var last time.Time
 		for sig := range sigs {
-			// SIGTERM asks us to stop: quit at once. Ctrl-C (SIGINT)
-			// cancels the turn; a second press within quitWindow quits.
-			if sig == syscall.SIGTERM || (!last.IsZero() && time.Since(last) < quitWindow) {
+			// SIGTERM, or SIGHUP (the terminal closed), asks us to stop: quit
+			// at once. Ctrl-C (SIGINT) cancels the turn; a second press
+			// within quitWindow quits.
+			if sig != os.Interrupt || (!last.IsZero() && time.Since(last) < quitWindow) {
 				interrupted.Store(true)
 				quit()
 				return
@@ -130,6 +135,8 @@ func run(argv []string, opts acpchat.Options) int {
 	// A further Ctrl-C during shutdown gets the default handler (terminates us).
 	signal.Stop(sigs)
 	close(sigs)
+	// A hang-up during shutdown must not stop us before the agent is killed.
+	signal.Ignore(syscall.SIGHUP)
 
 	shutdownAgent(conn, cmd, killAgent)
 	acpclient.KillGroup(cmd) // children that outlived the agent itself
