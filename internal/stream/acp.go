@@ -118,7 +118,7 @@ func dialRemote(ctx context.Context, endpoint string, meta streamMeta, cwd strin
 	}
 	_ = json.Unmarshal(body, &res)
 	if v := res.Result.AgentCapabilities.Meta.Entire.NativeStreamVersion; v != nativeVersion {
-		r.closeConn()
+		r.closeConn(context.Background())
 		return nil, fmt.Errorf("the server at %s cannot parse native session streams (nativeStreamVersion %d, need %d); use an acp-debug-server with native ingestion", endpoint, v, nativeVersion)
 	}
 
@@ -208,14 +208,14 @@ func (r *remote) close(ctx context.Context) {
 		_, _, _ = r.post(ctx, r.sessID, map[string]any{"jsonrpc": "2.0", "id": "close", "method": "session/close",
 			"params": map[string]any{"sessionId": r.sessID}})
 	}
-	r.closeConn()
+	r.closeConn(ctx)
 	if r.stopStreams != nil {
 		r.stopStreams()
 	}
 }
 
-func (r *remote) closeConn() {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+func (r *remote) closeConn(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, r.url, nil)
 	if err != nil {

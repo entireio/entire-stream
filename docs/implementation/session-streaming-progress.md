@@ -11,7 +11,7 @@ Baseline before changes: `go test ./...` passed (all four packages).
 | T3 Foreground command + ACP path | done | T3 commit |
 | T4 Codex → rendered chat | in progress (rendered locally; re-check blocked by daemon drain) | T4/T5 commit |
 | T5 Claude → rendered chat | done | T4/T5 commit |
-| T6 Stop controls + failures | not started | |
+| T6 Stop controls + failures | done (Codex offline stop via fake daemon only) | T6 commit |
 | T7 Picker + status TUI | not started | |
 | T8 Local install + core CLI bridge | not started | |
 | T9 Remote demo + runbook | not started | |
@@ -209,3 +209,31 @@ denied or interrupted turn completes in the viewer only at `idle_prompt`
 (~60 s) or the next prompt; a permission line appears before its tool call
 (the hook precedes the transcript record); setup rewrites the settings file
 with sorted keys.
+
+## T6 — Stop controls and failure behavior: done
+
+Per-stream Unix socket in `/tmp/entire-stream-<uid>/` (0700, owner checked)
+named after the session reference; it is the registry entry. A live socket
+refuses a duplicate stream; a dead one is stale and replaced or removed.
+`stop <ref>` asks that socket only. Ctrl-C, `stop`, source errors, ACP stream
+loss, upload failure and queue overflow share one shutdown: capture stops
+first, unsent records are discarded and counted, the remote close is
+best-effort within one 2 s bound, and Codex unsubscribes within 2 s.
+
+Live (Claude stream, local server):
+- Server killed mid-stream → `ACP connection stream ended: unexpected EOF`,
+  `ERROR / INCOMPLETE`, exit 1; Claude answered the next prompt normally.
+- Server hung (SIGSTOP) → Claude unaffected; `stop` exited in 2.1 s (4.1 s
+  before closing used one shared bound); the in-flight upload was reported
+  `UNKNOWN … delivery unknown`, 5 queued records `DROPPED … discarded at stop`.
+- SIGKILLed stream → `stop` reports `no running stream` and removes the
+  stale socket; a restart gets a new remote ID and a new next-turn boundary.
+- Codex: cross-terminal stop 0.26 s with unsubscribe (T4).
+
+Tests: `TestQueueOverflowFailsTheStream` (bounded, fails, no growth after),
+`TestAmbiguousUploadIsDeliveryUnknownAndNotRetried` (one POST, UNKNOWN, no
+retry), `TestHookReachesTheStreamAndStopIsIsolated` (duplicate refusal, stop
+of one session leaves another), Codex fake-daemon stop/attach tests.
+
+Limitation: stopping a Codex stream while the daemon is unreachable was only
+exercised against the fake daemon (the shared daemon was not taken down).
