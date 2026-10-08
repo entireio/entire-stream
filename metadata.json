@@ -1,0 +1,27 @@
+{
+  "cli_version": "0.11.4-nightly.202610060627.ba0a4a25f.0.20261005220742-0d4e48faa849",
+  "checkpoint_id": "01M4DW7MRBCX1VEC61Z1QJSSCA",
+  "strategy": "manual-commit",
+  "branch": "cli-plugin-stream-session",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/stream/claude.go",
+    "internal/stream/tui.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 362,
+    "cache_creation_tokens": 429305,
+    "cache_read_tokens": 50728706,
+    "output_tokens": 210092,
+    "api_call_count": 181
+  }
+}
