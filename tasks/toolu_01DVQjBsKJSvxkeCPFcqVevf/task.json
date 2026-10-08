@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01DVQjBsKJSvxkeCPFcqVevf",
+  "agent_id": "aad143444dc594f3e",
+  "subagent_type": "general-purpose",
+  "task_description": "Adversarial review: signals, auth, lint changes",
+  "token_usage": {
+    "input_tokens": 50,
+    "cache_creation_tokens": 102530,
+    "cache_read_tokens": 1875706,
+    "output_tokens": 216,
+    "api_call_count": 25
+  },
+  "started_at": "2026-10-08T15:41:51.34523-07:00",
+  "completed_at": "2026-10-08T15:48:39.879372-07:00"
+}
