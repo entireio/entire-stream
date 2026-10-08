@@ -9,10 +9,10 @@ Baseline before changes: `go test ./...` passed (all four packages).
 | T1 Codex observation gaps | done | T1/T2 commit |
 | T2 Claude capture gaps | done | T1/T2 commit |
 | T3 Foreground command + ACP path | done | T3 commit |
-| T4 Codex → rendered chat | in progress (rendered locally; re-check blocked by daemon drain) | T4/T5 commit |
+| T4 Codex → rendered chat | done (local server; remote in T9) | T4/T5 commit, T8 commit |
 | T5 Claude → rendered chat | done | T4/T5 commit |
 | T6 Stop controls + failures | done (Codex offline stop via fake daemon only) | T6 commit |
-| T7 Picker + status TUI | done (exercised with Claude; Codex blocked by daemon drain) | T7 commit |
+| T7 Picker + status TUI | done | T7 commit |
 | T8 Local install + core CLI bridge | not started | |
 | T9 Remote demo + runbook | not started | |
 
@@ -138,7 +138,7 @@ protocol strings, unwrapped stdlib errors, CLI `fmt.Print`); substantive ones
 (error wrapping, capitalized errors, nil-error return) were fixed.
 `mise run lint` therefore fails; left for hardening.
 
-## T4 — Codex → rendered chat: in progress
+## T4 — Codex → rendered chat: done
 
 Live run (local debug server on 127.0.0.1:18787; remote run is T9): real
 Codex TUI on a brand-new thread, `entire-stream codex:<thread> --plain`.
@@ -165,13 +165,23 @@ correlated, turn ends, approvals pending→resolved), `TestCodexFilter*`
 unscoped notifications dropped), fake-daemon tests for visible disconnect,
 cancelable attach wait, unsubscribe on stop, no response ever sent.
 
-**Blocked:** at 15:18 the daemon's hourly updater re-selected its package and
+**Was blocked, resolved:** at 15:18 the daemon's hourly updater re-selected its package and
 the shared daemon (pid since 2026-10-07) began answering every client's
 `turn/start` and `thread/resume` with `Server is draining; retry after
 reconnecting` — the original TUI included, so not caused by the observer. It
 appears to wait for the user's other sessions (three waiting for approval)
-to go idle. Restarting it would interrupt them, so the post-fix rendering and
-post-stop TUI usability re-check is pending the daemon restarting.
+to go idle. Restarting it would interrupt them, and was left alone. It restarted itself at 15:49
+(new PID).
+
+Re-check after the fix (through `entire session stream`, status screen):
+the screen showed `waiting for approval` from the native flag while the TUI
+asked; after approving in the TUI the viewer rendered `? permission: run
+curl … → resolved by the Codex client`, both native command items (sandboxed
+attempt, escalated rerun), the answer once and `end_turn`
+(`docs/implementation/evidence/t4-codex-approval-recheck.png`). `[s]` →
+`detached (unsubscribed)`; the TUI then answered a new prompt normally.
+Note: after the daemon restart the TUI resumed the thread without the
+`-s read-only` flag, so the approval was triggered with a network command.
 
 ## T5 — Claude → rendered chat: done
 

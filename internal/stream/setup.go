@@ -36,9 +36,8 @@ func SetupClaude(settings string, remove bool) error {
 	if err != nil {
 		return err
 	}
-	if p, err := filepath.EvalSymlinks(exe); err == nil {
-		exe = p
-	}
+	// Keep the path the plugin was run as (e.g. the managed plugin bin
+	// entry), not its symlink target, so a reinstall keeps hooks working.
 	var doc map[string]any
 	old, err := os.ReadFile(settings)
 	switch {
