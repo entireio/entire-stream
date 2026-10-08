@@ -510,3 +510,36 @@ func TestE2EClaudeNextTurnOnly(t *testing.T) {
 	// Hooks keep returning promptly with no stream.
 	hook("UserPromptSubmit", "next", "")
 }
+
+// SS-005: SIGTERM ends the status screen and restores the terminal during
+// capture, after an error, and after [s] kept a stopped result on screen.
+func TestE2EStatusScreenExitsOnSIGTERM(t *testing.T) {
+	e := newE2E(t)
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 drives the pseudo-terminal")
+	}
+	transcript := filepath.Join(t.TempDir(), claudeSession+".jsonl")
+	if err := os.WriteFile(transcript, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	attach := []string{e.bin, "claude:" + claudeSession, "--server", e.server, "--transcript", transcript}
+	for _, tc := range []struct {
+		name string
+		spec []string
+		cmd  []string
+	}{
+		{"after an error", []string{"ERROR / INCOMPLETE"}, []string{e.bin, "claude:no-such-session", "--server", e.server}},
+		{"during capture", []string{"WAITING FOR NEXT TURN"}, attach},
+		{"after [s] stop", []string{"WAITING FOR NEXT TURN", "s", "STOPPED"}, attach},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := append(append([]string{filepath.Join(e.root, "scripts/pty_signal.py")}, tc.spec...), "--")
+			cmd := exec.Command(py, append(args, tc.cmd...)...)
+			cmd.Env = e.env
+			if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "PASS") {
+				t.Fatalf("%v: %s", err, out)
+			}
+		})
+	}
+}

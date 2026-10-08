@@ -12,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -71,10 +72,14 @@ func RunScreen(ctx context.Context, opts Options) error {
 	}
 	out := os.Stdout
 	fmt.Fprint(out, "\x1b[?1049h\x1b[?25l") // alternate screen, hide cursor
+	var restored sync.Once
 	restore := func() {
-		fmt.Fprint(out, "\x1b[?25h\x1b[?1049l")
-		_ = term.Restore(fd, old)
+		restored.Do(func() {
+			fmt.Fprint(out, "\x1b[?25h\x1b[?1049l")
+			_ = term.Restore(fd, old)
+		})
 	}
+	defer restore() // every exit path leaves the terminal usable
 
 	runCtx, stopRun := context.WithCancel(ctx)
 	defer stopRun()
@@ -104,6 +109,8 @@ func RunScreen(ctx context.Context, opts Options) error {
 	)
 	draw := func() { drawStatus(out, st.Snapshot(), finished) }
 	draw()
+	// A consumed channel is set to nil so a closed one cannot spin the loop.
+	cancelled := ctx.Done()
 loop:
 	for {
 		select {
@@ -111,7 +118,8 @@ loop:
 			draw()
 		case k, ok := <-keys:
 			switch {
-			case !ok:
+			case !ok: // stdin closed
+				keys = nil
 				stopRun()
 				quitting = true
 			case k == 's' || k == 'S':
@@ -130,9 +138,13 @@ loop:
 			if quitting {
 				break loop
 			}
-		case <-ctx.Done(): // SIGTERM
+		case <-cancelled: // SIGTERM/SIGINT: stop and exit, finished or not
+			cancelled = nil
 			stopRun()
 			quitting = true
+			if finished {
+				break loop
+			}
 		}
 	}
 	restore()
