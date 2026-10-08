@@ -14,7 +14,7 @@ Baseline before changes: `go test ./...` passed (all four packages).
 | T6 Stop controls + failures | done; revisited by SS-001/003/005 | `9d1e7f6`, `ae5dc16`, `92d7c99`, `01cb832` |
 | T7 Picker + status TUI | done; revisited by SS-005/006 | `c025f51`, `92d7c99` |
 | T8 Local install + core CLI bridge | done | `b850795`; entireio/cli `cli-plugin-stream-session` @ `59efd85ea` |
-| T9 Remote demo + runbook | done locally (remote waived by the user); demo repeated after review v1 | `c1e82ea`, `bbd97fb`, v2 evidence commit |
+| T9 Remote demo + runbook | done locally (remote waived by the user); demo repeated after review v1 | `c1e82ea`, `bbd97fb`, `2508571` |
 
 ## T1 — Codex observation gaps: done
 
