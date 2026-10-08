@@ -116,8 +116,9 @@ type session struct {
 	Parent     string               `json:"parent,omitempty"`
 	Name       string               `json:"name,omitempty"`
 	Title      string               `json:"title,omitempty"`
-	Agent      string               `json:"agent,omitempty"` // agentInfo name and version, from a mirroring client's _meta.entire.agent
-	Tokens     tokenUsage           `json:"tokens"`          // sum of the turns' usage
+	ReadOnly   bool                 `json:"readOnly,omitempty"` // hook observer: no remote agent control
+	Agent      string               `json:"agent,omitempty"`    // agentInfo name and version, from a mirroring client's _meta.entire.agent
+	Tokens     tokenUsage           `json:"tokens"`             // sum of the turns' usage
 	Cwd        string               `json:"cwd,omitempty"`
 	Status     string               `json:"status"`
 	Owner      identity             `json:"owner"`
@@ -567,6 +568,12 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 			s.Title = u.Title
 		}
 		var e struct {
+			Observer *struct {
+				ReadOnly bool `json:"readOnly"`
+			} `json:"observer"`
+			TurnEnd *struct {
+				StopReason string `json:"stopReason"`
+			} `json:"turnEnd"`
 			Agent *struct {
 				Initialize struct {
 					AgentInfo struct {
@@ -579,7 +586,11 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 				} `json:"sessionParams"`
 			} `json:"agent"`
 		}
-		if json.Unmarshal(u.Meta["entire"], &e) == nil && e.Agent != nil {
+		decoded := json.Unmarshal(u.Meta["entire"], &e) == nil
+		if decoded && e.Observer != nil && e.Observer.ReadOnly {
+			s.ReadOnly = true
+		}
+		if decoded && e.Agent != nil {
 			ai := e.Agent.Initialize.AgentInfo
 			s.Agent = strings.TrimSpace(sanitizeClaim(ai.Name) + " " + sanitizeClaim(ai.Version))
 			// The session/new (or load/resume) request the client sent its
@@ -587,6 +598,13 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 			if cwd := e.Agent.SessionParams.Cwd; cwd != "" {
 				s.Cwd = cwd
 			}
+		}
+		// Hook observers never send session/prompt, so there is no prompt
+		// response to close their turns. Their metadata is the end signal.
+		// Restrict this to observers: acp-chat already sent a response and may
+		// have started a queued turn before its matching metadata arrives.
+		if decoded && s.ReadOnly && !s.replaying && e.TurnEnd != nil {
+			t.turnEndedLocked(s, firstNonEmpty(e.TurnEnd.StopReason, "unspecified"), ev)
 		}
 		t.recordUsageLocked(s, u.Meta["entire"])
 		t.recordPermissionLocked(s, c, u.Meta["entire"])
@@ -1294,6 +1312,25 @@ func (t *tracker) attachViewer(sessID string, c call, replay bool) ([][]byte, ev
 		ev.add(markWarn, "replay of %s truncated: %d oldest update(s) dropped (merged history with subagents exceeds the replay limit)", sessID, dropped)
 	}
 	return hist, ev
+}
+
+// refusesControl keeps observer sessions read-only before a request is tracked
+// or forwarded. The producing connection alone may announce session closure.
+func (t *tracker) refusesControl(id, conn, method string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	s := t.sessions[id]
+	if s == nil || !s.ReadOnly {
+		return false
+	}
+	switch method {
+	case "session/prompt", "session/cancel", "session/set_mode", "session/set_model", "session/set_config_option", methodRequestPermission:
+		return true
+	case "session/close":
+		return conn != s.Conn
+	default:
+		return false
+	}
 }
 
 // known reports whether the session exists. Sessions are never deleted, so a
