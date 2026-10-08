@@ -194,7 +194,8 @@ func (a *fakeAgent) serve(r io.Reader) {
 				continue
 			}
 			a.authed.Store(true)
-			a.reply(m["id"], map[string]any{})
+			// Agents may answer with credentials in _meta; they must not be mirrored.
+			a.reply(m["id"], map[string]any{"_meta": map[string]any{"token": "SECRET-AUTH-TOKEN"}})
 		case "session/new":
 			if a.newErr || (a.needAuth && !a.authed.Load()) {
 				a.send(map[string]any{"jsonrpc": "2.0", "id": m["id"], "error": map[string]any{"code": -32000, "message": "Authentication required"}})
@@ -1729,6 +1730,14 @@ func TestAuthRequiredAsksAndRetries(t *testing.T) {
 		t.Errorf("agent events = %v", evs)
 	}
 	mustLog(t, log, "logged in with key")
+	for _, u := range replayUpdates(t, ts, "s1") {
+		if strings.Contains(string(u), "SECRET-AUTH-TOKEN") {
+			t.Errorf("the agent's authenticate answer was mirrored: %s", u)
+		}
+	}
+	if strings.Contains(log.String(), "SECRET-AUTH-TOKEN") {
+		t.Error("the agent's authenticate answer reached the debug log")
+	}
 }
 
 // --auth logs in before the first session request.

@@ -2,7 +2,6 @@ package acpchat
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -109,8 +108,10 @@ func authHint(m authMethod) string {
 
 // authenticate logs in with one of the agent's auth methods. A login can
 // take a while (some open a browser or print a code on the agent's
-// stderr), so it waits as long as the agent does. The request and answer
-// are mirrored with the session's agent info once the session is open.
+// stderr), so it waits as long as the agent does. Only the method is
+// mirrored (with the session's agent info once the session is open): the
+// agent's answer may carry credentials in its _meta, and the debug server
+// keeps message bodies verbatim.
 func (c *Chat) authenticate(ctx context.Context, conn *acpclient.Conn, methodID string) error {
 	c.mu.Lock()
 	name, known := methodID, false
@@ -125,13 +126,12 @@ func (c *Chat) authenticate(ctx context.Context, conn *acpclient.Conn, methodID 
 	}
 	c.r.line(termSafe(fmt.Sprintf("acp-chat: logging in with %s; follow the agent's instructions (it may open a browser or print a code)…", name)))
 	params := map[string]any{"methodId": methodID}
-	var res json.RawMessage
-	if err := conn.Call(ctx, "authenticate", params, &res); err != nil {
+	if err := conn.Call(ctx, "authenticate", params, nil); err != nil {
 		c.mirror.agentError("authenticate", err, c.stderr())
 		return fmt.Errorf("agent authenticate (%s): %w", methodID, err)
 	}
 	c.mu.Lock()
-	c.authed = map[string]any{"params": params, "result": res}
+	c.authed = map[string]any{"params": params}
 	c.mu.Unlock()
 	c.r.line("acp-chat: logged in")
 	return nil

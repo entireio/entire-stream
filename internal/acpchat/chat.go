@@ -78,7 +78,7 @@ type Chat struct {
 	agentInit   json.RawMessage   // the agent's initialize result
 	initParams  map[string]any    // what acp-chat sent in initialize
 	authMethods []authMethod      // from the initialize result
-	authed      map[string]any    // the authenticate request and answer, once logged in
+	authed      map[string]any    // the authenticate request (never its answer), once logged in
 	config      []configOption    // the session's settings, as the agent last reported them
 	listed      map[string]string // session id -> cwd, from the last /sessions
 	replaying   bool              // a session/load is replaying history

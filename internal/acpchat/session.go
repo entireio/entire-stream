@@ -148,7 +148,7 @@ func (c *Chat) openSession(ctx context.Context, conn *acpclient.Conn, method, id
 		"session": res, "sessionMethod": method, "sessionParams": params,
 	}
 	if authed != nil {
-		ev["authenticate"] = authed // the login (authenticate) before the session
+		ev["authenticate"] = authed // which login (authenticate) came before the session; not its answer
 	}
 	if c.opts.AgentCommand != "" {
 		ev["command"] = c.opts.AgentCommand // the agent's program, for agents without agentInfo
