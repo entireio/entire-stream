@@ -84,7 +84,7 @@ func TestCodexFilterSessionIsolation(t *testing.T) {
 	const thread = "01a11b6f-7629-72d3-a1ed-e736aa8fe0fc"
 	msgs, resume := fixtureMessages(t, "../../testdata/stream/codex-attached.jsonl")
 	f := codexFilter{thread: thread, after: resume, eligible: map[string]bool{}}
-	requests := 0
+	requests, resolved := 0, 0
 	for _, m := range msgs {
 		rec, _, ok := f.accept(m)
 		if !ok {
@@ -102,9 +102,12 @@ func TestCodexFilterSessionIsolation(t *testing.T) {
 		if rec.Kind == "codex.serverRequest" {
 			requests++
 		}
+		if rec.Label == "serverRequest/resolved" {
+			resolved++
+		}
 	}
-	if requests != 2 { // the approved write and the denied delete
-		t.Fatalf("approval requests forwarded: %d", requests)
+	if requests != 2 || resolved != 2 { // the approved write and the denied delete
+		t.Fatalf("approval requests forwarded: %d, resolved: %d", requests, resolved)
 	}
 }
 

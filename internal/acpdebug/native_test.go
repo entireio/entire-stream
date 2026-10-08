@@ -259,3 +259,82 @@ func TestNativeTranscriptEndpoint(t *testing.T) {
 		t.Fatalf("transcript: %v %s", err, rec.Body.String())
 	}
 }
+
+func TestClaudeFixtureProjection(t *testing.T) {
+	const session = "a150ab68-0884-4cdc-86b0-22a87daff520"
+	f, err := os.Open("../../testdata/stream/claude-transcript.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	// What the observer forwards after attaching before the second prompt.
+	var recs []nativeRecord
+	started := false
+	sc := bufio.NewScanner(f)
+	sc.Buffer(nil, 16<<20)
+	for sc.Scan() {
+		if !started && strings.Contains(sc.Text(), "509173f3-2b39-40e7-868e-6533e39a7694") {
+			started = true
+		}
+		if started {
+			recs = append(recs, nativeRecord{Version: 1, Seq: int64(len(recs) + 1), Kind: "claude.transcript", Payload: json.RawMessage(sc.Text())})
+		}
+	}
+	recs = append(recs, nativeRecord{Version: 1, Seq: int64(len(recs) + 1), Kind: "claude.hook",
+		Payload: json.RawMessage(`{"hook_event_name":"SessionEnd","session_id":"` + session + `","reason":"prompt_input_exit"}`)})
+	st, ups := parseAll("claude", session, recs)
+
+	var users []string
+	answers := map[string]int{}
+	results := map[string]string{}
+	for _, m := range st.sample {
+		if m.Role == "user" {
+			users = append(users, m.Content)
+		} else if m.Content != "" {
+			answers[m.Content]++
+		}
+		for _, tc := range m.ToolCalls {
+			if tc.Result != nil {
+				results[tc.Input.(map[string]any)["command"].(string)] = tc.Result.Type
+			}
+		}
+	}
+	if len(users) == 0 || !strings.HasPrefix(users[0], "Use the Bash tool to run `go test ./...`") {
+		t.Fatalf("users %q", users)
+	}
+	for _, u := range users {
+		if strings.Contains(u, "HISTORY-MARKER") || strings.Contains(u, "being continued from a previous conversation") || strings.HasPrefix(u, "<") {
+			t.Errorf("non-chat or earlier user content rendered: %q", u)
+		}
+	}
+	for a, n := range answers {
+		if n != 1 {
+			t.Errorf("answer shown %d times: %q", n, a)
+		}
+	}
+	if results["go test ./..."] != "error" || results[`printf "approved-write\n" > NOTES.txt`] != "error" || results["echo alpha"] != "text" {
+		t.Errorf("tool results %v", results)
+	}
+	var notices, ends []string
+	for _, u := range ups {
+		if updateKind(u) != "session_info_update" {
+			continue
+		}
+		ent := u["params"].(map[string]any)["update"].(map[string]any)["_meta"].(map[string]any)["entire"].(map[string]any)
+		if n, ok := ent["streamNotice"].(map[string]any); ok {
+			notices = append(notices, n["text"].(string))
+		}
+		if te, ok := ent["turnEnd"].(map[string]any); ok {
+			ends = append(ends, te["stopReason"].(string))
+		}
+	}
+	joined := strings.Join(notices, "|")
+	for _, want := range []string{"interrupted by the user", "context compacted", "Claude session ended (prompt_input_exit)"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("notices %q lack %q", notices, want)
+		}
+	}
+	if len(ends) < 5 || ends[0] != "cancelled" {
+		t.Errorf("turn ends %v", ends)
+	}
+}

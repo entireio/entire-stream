@@ -209,6 +209,7 @@ type codexFilter struct {
 // thread-level notifications forwarded once streaming started.
 var codexThreadLevel = map[string]bool{
 	"thread/compacted": true, "thread/closed": true, "thread/name/updated": true, "error": true,
+	"serverRequest/resolved": true, // carries no turnId; settles a forwarded approval request
 }
 
 // accept returns the record to forward (ok) and any observed session state.

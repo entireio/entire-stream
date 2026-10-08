@@ -9,8 +9,8 @@ Baseline before changes: `go test ./...` passed (all four packages).
 | T1 Codex observation gaps | done | T1/T2 commit |
 | T2 Claude capture gaps | done | T1/T2 commit |
 | T3 Foreground command + ACP path | done | T3 commit |
-| T4 Codex → rendered chat | not started | |
-| T5 Claude → rendered chat | not started | |
+| T4 Codex → rendered chat | in progress (rendered locally; re-check blocked by daemon drain) | T4/T5 commit |
+| T5 Claude → rendered chat | done | T4/T5 commit |
 | T6 Stop controls + failures | not started | |
 | T7 Picker + status TUI | not started | |
 | T8 Local install + core CLI bridge | not started | |
@@ -137,3 +137,75 @@ findings in the new code (blank-assigned `json.Unmarshal` errors, repeated
 protocol strings, unwrapped stdlib errors, CLI `fmt.Print`); substantive ones
 (error wrapping, capitalized errors, nil-error return) were fixed.
 `mise run lint` therefore fails; left for hardening.
+
+## T4 — Codex → rendered chat: in progress
+
+Live run (local debug server on 127.0.0.1:18787; remote run is T9): real
+Codex TUI on a brand-new thread, `entire-stream codex:<thread> --plain`.
+Observed in order: attach wait (`no rollout found`) → the thread's first turn
+started → attached mid-turn, shown as excluded → next turns streamed.
+
+Rendered evidence (headless Chrome over CDP, viewer's own JS; DOM text and
+`docs/implementation/evidence/t4-codex-local-viewer.png`): the excluded first
+prompt is absent; prompt, commentary and final answer each once; `go test`
+✗ failed, approved write ✓ completed, denied `rm` ✗ failed; turn ends
+`end_turn` and `cancelled`; header names the source thread (read-only);
+composer disabled. The TUI approved and denied with the observer attached.
+`/debug/transcript` returned the matching Entire-shaped sample. Cross-terminal
+`stop` took 0.26 s: `detached (unsubscribed)`, 86 records sent, 0 failed.
+
+Fixes found live: approval lines stayed "waiting…" because
+`serverRequest/resolved` has no `turnId` and the client filter dropped it; it
+is now forwarded once streaming started (covered by
+`TestCodexFilterSessionIsolation`).
+
+Tests: `TestCodexFixtureProjection` (server: 6 prompts, answers once, tools
+correlated, turn ends, approvals pending→resolved), `TestCodexFilter*`
+(mid-turn fixture: running turn's late records excluded; other threads and
+unscoped notifications dropped), fake-daemon tests for visible disconnect,
+cancelable attach wait, unsubscribe on stop, no response ever sent.
+
+**Blocked:** at 15:18 the daemon's hourly updater re-selected its package and
+the shared daemon (pid since 2026-10-07) began answering every client's
+`turn/start` and `thread/resume` with `Server is draining; retry after
+reconnecting` — the original TUI included, so not caused by the observer. It
+appears to wait for the user's other sessions (three waiting for approval)
+to go idle. Restarting it would interrupt them, so the post-fix rendering and
+post-stop TUI usability re-check is pending the daemon restarting.
+
+## T5 — Claude → rendered chat: done
+
+`entire-stream setup claude [--settings PATH] [--remove]` merges ten hook
+entries (`<installed exe> hook claude`) into the settings file, idempotently,
+keeping other settings/hooks (backup `<file>.entire-stream.bak`). The hook
+command records the session for discovery
+(`/tmp/entire-stream-<uid>/claude/<id>.json`, removed at `SessionEnd`) and
+hands the JSON to the stream's socket with a 500 ms bound; it never prints or
+does network I/O. The stream reads complete new transcript lines from an
+in-memory offset (300 ms delayed read; 400 ms/≤3 s settle before terminal
+hooks), forwards `user`/`assistant`/`system` records from the next prompt's
+record and lifecycle hooks after it; `--transcript` with identity check for
+pre-setup sessions.
+
+Live run: resumed the T2 session (non-empty transcript, history before
+attach), hooks installed in its project settings. Rendered evidence
+(`docs/implementation/evidence/t5-claude-local-viewer.png`): earlier history
+absent; prompt; approvals shown and resolved; `go test` ✗ failed; write ✓
+completed; answer once; `waiting for input (end_turn)`; a manually denied
+`rm` ✗ failed with "interrupted by the user" and `waiting for input
+(cancelled)`. As T2 predicted, the denial's records arrived with the
+`idle_prompt` notification ~65 s later (no hook fires on denial).
+
+Tests: `TestTranscriptNextTurnBoundary` (partial line at attach, late writes
+of the running turn, interleaved old records, partial line kept),
+truncation/replacement errors, hook promptness with a stale socket (<600 ms)
+and discovery cleanup, hook routing/duplicate refusal/stop isolation, setup
+twice + removal keeps others, `TestClaudeFixtureProjection` (no history,
+compact summary or command wrappers rendered; answers once; tool results;
+interrupt/compaction/session-end notices).
+
+Limitations: Claude text appears per tool batch / turn end (agreed); a
+denied or interrupted turn completes in the viewer only at `idle_prompt`
+(~60 s) or the next prompt; a permission line appears before its tool call
+(the hook precedes the transcript record); setup rewrites the settings file
+with sorted keys.

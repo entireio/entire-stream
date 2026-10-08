@@ -58,6 +58,7 @@ func SetupClaude(settings string, remove bool) error {
 	if hooks == nil {
 		hooks = map[string]any{}
 	}
+	ours := shellQuote(exe) + hookMarker
 	removed := 0
 	for event, v := range hooks {
 		groups, _ := v.([]any)
@@ -68,7 +69,7 @@ func SetupClaude(settings string, remove bool) error {
 			var mine, others []any
 			for _, h := range entries {
 				hm, _ := h.(map[string]any)
-				if cmd, _ := hm["command"].(string); strings.Contains(cmd, "entire-stream") && strings.HasSuffix(cmd, hookMarker) {
+				if cmd, _ := hm["command"].(string); cmd == ours || (strings.Contains(cmd, "entire-stream") && strings.HasSuffix(cmd, hookMarker)) {
 					mine = append(mine, h)
 				} else {
 					others = append(others, h)
@@ -89,10 +90,9 @@ func SetupClaude(settings string, remove bool) error {
 		}
 	}
 	if !remove {
-		cmd := shellQuote(exe) + hookMarker
 		for _, event := range claudeHookEvents {
 			groups, _ := hooks[event].([]any)
-			hooks[event] = append(groups, map[string]any{"hooks": []any{map[string]any{"type": "command", "command": cmd, "timeout": 5}}})
+			hooks[event] = append(groups, map[string]any{"hooks": []any{map[string]any{"type": "command", "command": ours, "timeout": 5}}})
 		}
 	}
 	if len(hooks) == 0 {
