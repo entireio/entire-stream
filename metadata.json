@@ -1,0 +1,31 @@
+{
+  "cli_version": "0.11.5-nightly.202610061045.30277e885.0.20261007111713-5b9fee4a4005",
+  "checkpoint_id": "01M4CNRKZ415JQF2XJTVNX973B",
+  "strategy": "manual-commit",
+  "branch": "peyton/followups-plans-reconnect",
+  "checkpoints_count": 1,
+  "files_touched": null,
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 2492,
+    "cache_creation_tokens": 4234892,
+    "cache_read_tokens": 566404034,
+    "output_tokens": 1150335,
+    "api_call_count": 1116,
+    "subagent_tokens": {
+      "input_tokens": 0,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 0,
+      "output_tokens": 0,
+      "api_call_count": 0
+    }
+  }
+}
