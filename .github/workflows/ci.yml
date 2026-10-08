@@ -1,0 +1,61 @@
+name: Tests
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches:
+      - main
+
+# Least privilege: every job here only reads the repository. The `test` gate job
+# below needs nothing at all and drops even this.
+permissions:
+  contents: read
+
+jobs:
+  test-unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: jdx/mise-action@f10502fc09dadecfefb962fff68ce77213930204 # v4
+      - name: Unit tests
+        run: mise run test:ci:unit
+
+  test-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: jdx/mise-action@f10502fc09dadecfefb962fff68ce77213930204 # v4
+      - name: Smoke replay
+        run: mise run test:smoke
+
+  test-interop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: jdx/mise-action@f10502fc09dadecfefb962fff68ce77213930204 # v4
+      - name: ACP Python SDK interop
+        run: mise run test:interop
+
+  test:
+    runs-on: ubuntu-latest
+    permissions: {}
+    needs:
+      - test-unit
+      - test-smoke
+      - test-interop
+    if: ${{ always() }}
+    steps:
+      - name: Check dependencies
+        run: |
+          [ "${{ needs.test-unit.result }}" = "success" ]
+          [ "${{ needs.test-smoke.result }}" = "success" ]
+          [ "${{ needs.test-interop.result }}" = "success" ]
