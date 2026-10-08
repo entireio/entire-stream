@@ -107,6 +107,14 @@ type fakeAgent struct {
 	extra       []map[string]any // extra updates sent before the reply
 	listTitle   string           // title of the session session/list returns (default "Old chat")
 	configOpts  []any            // config options in every session result, instead of fakeConfig
+	authMethods []any            // initialize's authMethods
+	needAuth    bool             // session/new fails with auth_required until authenticate succeeds
+	noInfo      bool             // no agentInfo in the initialize result
+	// session/load fails with auth_required until authenticate is called
+	// again after the first session/load.
+	loadNeedsAuth bool
+	authed        atomic.Bool
+	loadAuthed    atomic.Bool
 
 	nprompt atomic.Int32
 	texts   chan string // first text block of each session/prompt, if set
@@ -148,6 +156,17 @@ func (a *fakeAgent) send(v any) {
 	_, _ = a.w.Write(append(b, '\n'))
 }
 
+const jsonrpcVersion = "2.0"
+
+// fail answers request id with a JSON-RPC error.
+func (a *fakeAgent) fail(id json.RawMessage, code int, msg string) {
+	a.send(struct {
+		JSONRPC string              `json:"jsonrpc"`
+		ID      json.RawMessage     `json:"id"`
+		Error   *acpclient.RPCError `json:"error"`
+	}{jsonrpcVersion, id, &acpclient.RPCError{Code: code, Message: msg}})
+}
+
 func (a *fakeAgent) reply(id json.RawMessage, result any) {
 	a.send(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
 }
@@ -171,11 +190,32 @@ func (a *fakeAgent) serve(r io.Reader) {
 		}
 		switch method {
 		case "initialize":
-			a.reply(m["id"], map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": true},
-				"agentInfo": map[string]any{"name": "fake-agent", "version": "1.2"}})
+			res := map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{"loadSession": true},
+				"agentInfo": map[string]any{"name": "fake-agent", "version": "1.2"}}
+			if a.noInfo {
+				delete(res, "agentInfo")
+			}
+			if a.authMethods != nil {
+				res["authMethods"] = a.authMethods
+			}
+			a.reply(m["id"], res)
+		case methodAuthenticate:
+			var p struct {
+				MethodID string `json:"methodId"`
+			}
+			if err := json.Unmarshal(m["params"], &p); err != nil {
+				a.t.Errorf("authenticate params: %v", err)
+			}
+			if p.MethodID != fakeKeyMethod && p.MethodID != fakeLoginMethod {
+				a.fail(m["id"], -32602, "unknown auth method")
+				continue
+			}
+			a.authed.Store(true)
+			// Agents may answer with credentials in _meta; they must not be mirrored.
+			a.reply(m["id"], map[string]any{"_meta": map[string]any{"token": "SECRET-AUTH-TOKEN"}})
 		case "session/new":
-			if a.newErr {
-				a.send(map[string]any{"jsonrpc": "2.0", "id": m["id"], "error": map[string]any{"code": -32000, "message": "Authentication required"}})
+			if a.newErr || (a.needAuth && !a.authed.Load()) {
+				a.fail(m["id"], codeAuthRequired, "Authentication required")
 				continue
 			}
 			res := map[string]any{"sessionId": "s1",
@@ -195,6 +235,15 @@ func (a *fakeAgent) serve(r io.Reader) {
 			a.reply(m["id"], map[string]any{"sessions": []any{
 				map[string]any{"sessionId": "old1", "cwd": "/work/old", "title": title, "updatedAt": "2026-10-06T10:00:00Z"}}})
 		case "session/load":
+			if a.loadNeedsAuth && !a.loadAuthed.Load() {
+				a.authed.Store(false)
+				a.loadAuthed.Store(true) // the next authenticate is for it
+				a.fail(m["id"], codeAuthRequired, "Authentication required")
+				continue
+			}
+			if a.loadNeedsAuth && !a.authed.Load() {
+				a.t.Error("session/load retried without authenticating")
+			}
 			// History first, then the answer, as ACP's session/load says.
 			var p struct {
 				SessionID string `json:"sessionId"`
@@ -215,11 +264,15 @@ func (a *fakeAgent) serve(r io.Reader) {
 				continue
 			}
 			var p struct {
-				Value string `json:"value"`
+				ConfigID string `json:"configId"`
+				Value    string `json:"value"`
 			}
 			_ = json.Unmarshal(m["params"], &p)
+			if p.ConfigID == "mode" { // like Claude's adapter: confirm with an update first
+				a.update(map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": p.Value})
+			}
 			a.reply(m["id"], map[string]any{"configOptions": fakeConfig(p.Value)})
-		case "session/set_mode":
+		case "session/set_mode", "session/set_model":
 			a.reply(m["id"], map[string]any{})
 		case "session/prompt":
 			if a.texts != nil {
@@ -310,7 +363,7 @@ func (a *fakeAgent) prompt(id json.RawMessage) {
 		}
 	}
 	if a.promptErr {
-		a.send(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": -32000, "message": "boom"}})
+		a.fail(id, -32000, "boom")
 		return
 	}
 	from := a.permFrom
@@ -1646,5 +1699,239 @@ func TestMirrorUsesHTTP2AndFallsBack(t *testing.T) {
 	}
 	if p := protocols(h1); p["HTTP/1.1"] == 0 {
 		t.Errorf("protocols = %v, want HTTP/1.1", p)
+	}
+}
+
+// The agent confirming a mode the user just chose is not reported as the
+// agent's own change.
+func TestModeConfirmationIsNotTheAgents(t *testing.T) {
+	_, out, err := run(t, &fakeAgent{}, Options{In: strings.NewReader("/mode plan\n/quit\n")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(out.String(), "mode → plan"); n != 1 || strings.Contains(out.String(), "by the agent") {
+		t.Errorf("output (%d mode lines):\n%s", n, out.String())
+	}
+}
+
+// The fake agent's auth methods: a browser login and an env_var one.
+const (
+	fakeLoginMethod = "login"
+	fakeKeyMethod   = "key"
+)
+
+// typeIn writes s to the chat's input, failing the test if it cannot.
+func typeIn(t *testing.T, w io.Writer, s string) {
+	t.Helper()
+	if _, err := io.WriteString(w, s); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// fakeAuthMethods are the fake agent's auth methods, shaped like real
+// agents' (Droid's plain ones, Codex's env_var one).
+func fakeAuthMethods() []any {
+	return []any{
+		map[string]any{"id": fakeLoginMethod, "name": "Login", "description": "Log in in your browser."},
+		map[string]any{"id": fakeKeyMethod, "name": "API key", "description": "Use FAKE_KEY.", "type": "env_var",
+			"vars": []any{map[string]any{"name": "ACP_CHAT_TEST_UNSET_KEY"}}},
+	}
+}
+
+// An agent that answers session/new with auth_required gets a login: at a
+// terminal acp-chat lists its auth methods, the user picks one, and the
+// session opens on the retry. A line typed while the agent started is not
+// the answer but a prompt for later. The debug server learns the method,
+// never the agent's answer.
+func TestAuthRequiredAsksAndRetries(t *testing.T) {
+	_, ts, log := newDebugLog(t)
+	a := &fakeAgent{t: t, calls: make(chan agentCall, 64), authMethods: fakeAuthMethods(), needAuth: true, texts: make(chan string, 4)}
+	out := &safeBuf{}
+	inR, inW := io.Pipe()
+	chat := New(Options{In: inR, Out: out, Handle: "tester", Server: ts.URL + "/acp", Interactive: true})
+	typeIn(t, inW, "early\n") // typed before acp-chat asks anything
+	waitRead(t, chat, 1)
+	conn := startAgent(t, a, chat)
+	ctx, cancel := context.WithTimeout(context.Background(), waitLimit)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- chat.Run(ctx, conn) }()
+	waitCh(t, out.waitFor("log in with [1-2"))
+	typeIn(t, inW, "x\n2\n")
+	waitCh(t, out.waitFor("◆ end_turn"))
+	typeIn(t, inW, "/quit\n")
+	if err := <-done; err != nil {
+		t.Fatalf("Run: %v\n%s", err, out.String())
+	}
+	o := out.String()
+	for _, w := range []string{"the agent needs a login", "1. Login (login)", "2. API key (key)",
+		"needs ACP_CHAT_TEST_UNSET_KEY set", `pick a number from 1 to 2 or a method id (got "x")`, "logged in", "agent: Hi there"} {
+		if !strings.Contains(o, w) {
+			t.Errorf("output missing %q:\n%s", w, o)
+		}
+	}
+	if got := <-a.texts; got != "early" {
+		t.Errorf("first prompt = %q, want the typed-ahead line", got)
+	}
+	var methods []string
+	for _, c := range collect(a.calls) {
+		methods = append(methods, c.Method)
+		if c.Method == methodAuthenticate && !strings.Contains(string(c.Params), `"methodId":"key"`) {
+			t.Errorf("authenticate params = %s", c.Params)
+		}
+	}
+	if got := strings.Join(methods, " "); !strings.HasPrefix(got, "initialize session/new authenticate session/new session/prompt") {
+		t.Errorf("agent calls = %s", got)
+	}
+	evs := entireEvents(t, ts, "s1", "agent")
+	if len(evs) != 1 || field(evs[0], methodAuthenticate, "params", "methodId") != fakeKeyMethod {
+		t.Errorf("agent events = %v", evs)
+	}
+	mustLog(t, log, "logged in with key")
+	for _, u := range replayUpdates(t, ts, "s1") {
+		if strings.Contains(string(u), "SECRET-AUTH-TOKEN") {
+			t.Errorf("the agent's authenticate answer was mirrored: %s", u)
+		}
+	}
+	if strings.Contains(log.String(), "SECRET-AUTH-TOKEN") {
+		t.Error("the agent's authenticate answer reached the debug log")
+	}
+}
+
+// A login needed for /load is done inside the replay markers: they wrap
+// the history once, and no failure is mirrored for the recovered request.
+func TestAuthRequiredOnLoadMidChat(t *testing.T) {
+	_, ts, log := newDebugLog(t)
+	a := &fakeAgent{calls: make(chan agentCall, 64), authMethods: fakeAuthMethods(), loadNeedsAuth: true}
+	_, out, err := run(t, a, Options{In: strings.NewReader("/load old1\n/quit\n"), Server: ts.URL + "/acp", Auth: fakeLoginMethod})
+	if err != nil {
+		t.Fatalf("Run: %v\n%s", err, out.String())
+	}
+	o := out.String()
+	if strings.Count(o, "loading session old1") != 1 || strings.Count(o, "end of history") != 1 || !strings.Contains(o, "earlier answer") {
+		t.Errorf("output:\n%s", o)
+	}
+	if evs := entireEvents(t, ts, "old1", "replay"); len(evs) != 2 {
+		t.Errorf("replay events = %v, want one start and one end", evs)
+	}
+	if strings.Contains(log.String(), "agent failed at session/load") {
+		t.Errorf("recovered session/load mirrored as a failure:\n%s", log.String())
+	}
+}
+
+// --auth logs in before the first session request.
+func TestAuthFlag(t *testing.T) {
+	a := &fakeAgent{calls: make(chan agentCall, 64), authMethods: fakeAuthMethods(), needAuth: true}
+	_, out, err := run(t, a, Options{In: strings.NewReader("/quit\n"), Auth: fakeLoginMethod})
+	if err != nil {
+		t.Fatalf("Run: %v\n%s", err, out.String())
+	}
+	var methods []string
+	for _, c := range collect(a.calls) {
+		methods = append(methods, c.Method)
+	}
+	if got := strings.Join(methods, " "); got != "initialize authenticate session/new" {
+		t.Errorf("agent calls = %s", got)
+	}
+	if strings.Contains(out.String(), "needs a login") {
+		t.Errorf("asked although --auth was given:\n%s", out.String())
+	}
+}
+
+// A failed login is an error (mirrored like other startup failures).
+func TestAuthFlagUnknownMethod(t *testing.T) {
+	_, ts, log := newDebugLog(t)
+	a := &fakeAgent{authMethods: fakeAuthMethods(), needAuth: true}
+	_, out, err := run(t, a, Options{In: strings.NewReader(""), Server: ts.URL + "/acp", Auth: "bogus"})
+	if err == nil || !strings.Contains(err.Error(), "authenticate (bogus)") {
+		t.Fatalf("Run err = %v", err)
+	}
+	if !strings.Contains(out.String(), `"bogus" is not one of the agent's auth methods`) {
+		t.Errorf("output:\n%s", out.String())
+	}
+	mustLog(t, log, "agent failed at authenticate")
+}
+
+// With piped input there is no one to ask: acp-chat lists the methods,
+// says to use --auth, and fails with the agent's error.
+func TestAuthRequiredPipedListsMethods(t *testing.T) {
+	a := &fakeAgent{authMethods: fakeAuthMethods(), needAuth: true}
+	_, out, err := run(t, a, Options{In: strings.NewReader("1\nhi\n")})
+	if !authRequired(err) {
+		t.Fatalf("Run err = %v, want auth_required", err)
+	}
+	if o := out.String(); !strings.Contains(o, "1. Login (login)") || !strings.Contains(o, "pass --auth ID") {
+		t.Errorf("output:\n%s", o)
+	}
+}
+
+// Declining (Enter) at the question ends acp-chat with the agent's error.
+func TestAuthRequiredDeclined(t *testing.T) {
+	a := &fakeAgent{calls: make(chan agentCall, 64), authMethods: fakeAuthMethods(), needAuth: true}
+	_, _, err := run(t, a, Options{In: strings.NewReader("\n"), Interactive: true})
+	if !authRequired(err) {
+		t.Fatalf("Run err = %v, want auth_required", err)
+	}
+	for _, c := range collect(a.calls) {
+		if c.Method == methodAuthenticate {
+			t.Error("authenticated although the user declined")
+		}
+	}
+}
+
+// Settings given at startup (--model, --set) are applied once the session
+// is open; one the agent does not offer is an error.
+func TestStartupSettings(t *testing.T) {
+	a := &fakeAgent{calls: make(chan agentCall, 64)}
+	_, out, err := run(t, a, Options{In: strings.NewReader("/config\n/quit\n"), Settings: []Setting{{"effort", "low"}, {"mode", "plan"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sets []string
+	for _, c := range collect(a.calls) {
+		if c.Method == "session/set_config_option" {
+			sets = append(sets, string(c.Params))
+		}
+	}
+	if len(sets) != 2 || !strings.Contains(sets[0], `"configId":"effort"`) || !strings.Contains(sets[1], `"configId":"mode"`) {
+		t.Errorf("set_config_option calls = %v", sets)
+	}
+	if !strings.Contains(out.String(), "effort → low") {
+		t.Errorf("output:\n%s", out.String())
+	}
+
+	_, _, err = run(t, &fakeAgent{}, Options{In: strings.NewReader("/quit\n"), Settings: []Setting{{"model", "gpt-9"}}})
+	if err == nil || !strings.Contains(err.Error(), `setting model: the agent has no "model" setting`) {
+		t.Errorf("Run err = %v", err)
+	}
+}
+
+// An agent without agentInfo is named by its program, in acp-chat and on
+// the debug server.
+func TestAgentWithoutInfoNamedByCommand(t *testing.T) {
+	_, ts, log := newDebugLog(t)
+	_, out, err := run(t, &fakeAgent{noInfo: true}, Options{In: strings.NewReader("hi\n/quit\n"), Server: ts.URL + "/acp", AgentCommand: "cursor-agent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "agent cursor-agent (it sent no agentInfo)") {
+		t.Errorf("output:\n%s", out.String())
+	}
+	mustLog(t, log, "agent (cursor-agent, no agentInfo)", "who=agent (cursor-agent)")
+}
+
+// Agents without config options change the model with session/set_model,
+// as they change the mode with session/set_mode.
+func TestModelFallsBackToSetModel(t *testing.T) {
+	a := &fakeAgent{calls: make(chan agentCall, 64), noConfig: true}
+	_, out, err := run(t, a, Options{In: strings.NewReader("/quit\n"), Settings: []Setting{{"model", "opus"}}})
+	if err != nil {
+		t.Fatalf("Run: %v\n%s", err, out.String())
+	}
+	if p := callFor(t, collect(a.calls), "session/set_model"); !strings.Contains(string(p.Params), `"modelId":"opus"`) {
+		t.Errorf("set_model params = %s", p.Params)
+	}
+	if !strings.Contains(out.String(), "model → opus") {
+		t.Errorf("output:\n%s", out.String())
 	}
 }

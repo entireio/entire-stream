@@ -285,6 +285,12 @@ func describeEntire(raw json.RawMessage) []string {
 					CurrentValue json.RawMessage `json:"currentValue"`
 				} `json:"configOptions"`
 			} `json:"session"`
+			Command      string `json:"command"`
+			Authenticate *struct {
+				Params struct {
+					MethodID string `json:"methodId"`
+				} `json:"params"`
+			} `json:"authenticate"`
 		} `json:"agent"`
 		Permission *struct {
 			State      string `json:"state"`
@@ -335,6 +341,12 @@ func describeEntire(raw json.RawMessage) []string {
 	var out []string
 	if a := e.Agent; a != nil {
 		s := strings.TrimSpace("agent " + preview(a.Initialize.AgentInfo.Name) + " " + preview(a.Initialize.AgentInfo.Version))
+		if a.Initialize.AgentInfo.Name == "" && a.Command != "" {
+			s += " (" + preview(a.Command) + ", no agentInfo)"
+		}
+		if a.Authenticate != nil {
+			s += " logged in with " + preview(a.Authenticate.Params.MethodID)
+		}
 		// Session settings: config options when the agent has them (mode,
 		// model, effort, ...), else the older modes/models fields.
 		settings := map[string]string{}

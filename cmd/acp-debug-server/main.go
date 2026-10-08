@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -33,7 +34,7 @@ func main() {
 
 	opts := acpdebug.Options{Out: os.Stdout, Compact: *compact, Full: *full}
 	if *jsonlPath != "" {
-		f, err := os.Create(*jsonlPath)
+		f, err := openJSONL(*jsonlPath)
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -104,4 +105,18 @@ func newHTTPServer(h http.Handler, headerTimeout time.Duration) *http.Server {
 			}
 		},
 	}
+}
+
+// openJSONL creates (or truncates) the JSONL file readable only by its
+// owner: it holds full message bodies, including any secrets in them.
+func openJSONL(path string) (*os.File, error) {
+	f, err := os.OpenFile(filepath.Clean(path), os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open %s: %w", path, err)
+	}
+	// The mode above applies only to a new file.
+	if err := f.Chmod(0o600); err != nil {
+		return nil, errors.Join(fmt.Errorf("make %s private: %w", path, err), f.Close())
+	}
+	return f, nil
 }

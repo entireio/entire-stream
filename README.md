@@ -88,9 +88,12 @@ every update is mirrored to the debug server (a stand-in for `entire stream`).
 `--ask` makes acp-chat ask before each tool permission (in the terminal or the
 browser); without it they are auto-approved.
 Ctrl-C cancels the running turn; Ctrl-C twice within 2 s, or `/quit`, exits.
-(macOS and Linux: the agent runs in its own process group, which is killed
-on exit. Elsewhere only the agent process itself is, so an agent started
-through a wrapper such as `npx` may outlive acp-chat.)
+SIGTERM, SIGHUP (the terminal closed) and `Ctrl-\` exit too. (macOS and
+Linux: the agent runs in its own process group, which is killed on exit; a
+further signal while acp-chat winds down, or a quit it cannot act on within
+10 s, e.g. with stdout stalled, kills it at once. Elsewhere only the agent
+process itself is killed, so an agent started through a wrapper such as
+`npx` may outlive acp-chat.)
 
 Browser — open <http://127.0.0.1:8787/debug/view>: sessions on the left, the
 selected conversation on the right, updating live. Type in the box under the
@@ -112,7 +115,8 @@ The agent's update stream doesn't carry everything a viewer needs, so
 - `agent`: the agent's `initialize` and session results (name, version,
   capabilities, settings) with the requests acp-chat sent
   (`sessionMethod`, `sessionParams`: the debug server takes the session's
-  cwd from them), sent first
+  cwd from them), the login (`authenticate`) if there was one, and the
+  agent's program (`command`), sent first
 - `replay`: `start` and `end` around the history `session/load` replays, so
   it is not counted as new turns (and, for a session the debug server already
   tracks, is logged but not recorded or forwarded again)
@@ -135,6 +139,14 @@ message, e.g. an extension notification, with acp-chat's answer).
 `/debug/sessions` keeps each turn's token `usage` and the session's
 `tokens` totals.
 
+What the Claude ACP adapter sends (checked against claude-agent-acp
+0.87): thinking only when the model streams thinking text, which current
+models omit by default, so `agent_thought_chunk` usually does not appear;
+`plan` only from its TodoWrite or Task* tools, when the session has them.
+In plan mode the plan arrives as the `ExitPlanMode` tool call's
+`rawInput.plan` (markdown), which the browser shows as text. The log and
+browser render `plan` and thinking when an agent does send them.
+
 In the chat, `/help` lists commands: `/sessions [all]` lists the agent's
 sessions (here, or everywhere), `/resume ID` and `/load ID` switch to one,
 `/config` shows the session's settings, `/mode`, `/model`, `/effort`,
@@ -156,13 +168,40 @@ Other `/commands` go to the agent.
 - `--resume ID` / `--load ID`: open an existing agent session instead of a
   new one (`session/resume`, or `session/load`, which replays its history).
   Pass the session's directory with `--cwd`.
+- `--auth METHOD`: log in (ACP `authenticate`) with one of the agent's auth
+  methods before opening the session. Without it, when the agent answers
+  that it needs a login, acp-chat lists the methods it offers and, at a
+  terminal, asks which one to use (piped input: it says to pass `--auth`),
+  then retries; this also covers `/resume` and `/load` mid-chat. Lines typed
+  before the question appeared are kept as prompts, not taken as the answer.
+  A login may open a browser or print a code on the agent's stderr. The
+  debug log notes the method used (`logged in with …`), never the agent's
+  answer or its stderr.
+- `--model VALUE`, `--set ID=VALUE` (repeatable): change session settings
+  once the session is open, like `/model` and `/set`, e.g. when an agent's
+  default model is not available to your account (Codex: `--model gpt-5.5`).
+  An agent without config options gets `session/set_mode` or
+  `session/set_model`. A setting the agent does not take ends acp-chat.
 - `--server URL`: the debug server's `/acp` URL; `--server ""` disables
   mirroring.
 
+Checked with Codex (`npx -y @zed-industries/codex-acp`), OpenCode
+(`opencode acp`), Copilot (`copilot --acp`), Cursor (`cursor-agent acp`) and
+Droid (`droid exec --output-format acp`, which needs `--auth` or a pick at
+the login question). An agent that sends no `agentInfo` (Cursor) is named
+by its program, e.g. `who=agent (cursor-agent)`.
+
 acp-chat talks HTTP/2 (h2c) to the debug server, falling back to HTTP/1.1
-with a warning. If its session stream breaks it says so and reconnects. After
-restarting the debug server, restart acp-chat too: the new server does not
-know it takes relayed prompts and permission answers.
+with a warning. If its session stream breaks it says so and reconnects on the
+same connection, so relayed prompts and permission answers already sent to
+it still arrive. If the server answers 404 (it restarted and does not know
+the connection), acp-chat initializes again and re-sends the session's agent
+info with its current settings, so the server learns the session (agent,
+cwd) and that acp-chat takes relayed prompts and permission answers. Mirroring
+that a failed post switched off meanwhile resumes, with a warning (what
+happened during the outage is missing). A 404 again right after a fresh
+initialize means the server will not serve the stream: acp-chat says so and
+stops retrying.
 
 ## acp-debug-server
 
@@ -228,7 +267,10 @@ Log markers: `●` info, `◆` waiting for input, `↻` resume/replay/forward,
 `✗` failure, `⚠` warning, `■` session ended (followed by a summary).
 
 The server accepts and logs spec violations as `spec:` notes. The only error
-responses are 400 (GET without `Acp-Connection-Id`), 405 (other methods), 500
+responses are 400 (GET without `Acp-Connection-Id`), 404 (GET for a connection
+id this server did not hand out at `initialize`, as the RFD says, so a client
+re-initializes after a server restart; POSTs naming an unknown id are accepted
+with a note, which does not make the id streamable), 405 (other methods), 500
 (non-flushing writer), 403 (on loopback, a `Host` that isn't a loopback name:
 the DNS-rebinding guard), 404 from `/debug/messages` for unknown or evicted
 entries, 400/404/503 from `/debug/live` (missing or unknown session, server

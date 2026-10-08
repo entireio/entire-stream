@@ -940,10 +940,21 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing "+headerConnectionID, http.StatusBadRequest)
 		return
 	}
-	c, known := s.reg.get(connID)
-	if !known {
-		notes = append(notes, "spec: unknown "+headerConnectionID+" (RFD says 404); accepting")
+	// A stream for a connection this server does not know gets 404, as the
+	// RFD says: a client that was connected to a server since restarted
+	// learns it must initialize again (and a client whose stream merely
+	// dropped keeps its connection, relays and offered permissions).
+	if c, known := s.reg.lookup(connID); !known || !c.issued {
+		why := "unknown " + headerConnectionID + " (restarted server, or closed connection)"
+		if known {
+			why = headerConnectionID + " not from this server's initialize (only seen on posts: a client from before a restart?)"
+		}
+		notes = append(notes, why+": 404, the client should initialize again")
+		s.log.log(s.inbound(r, nil, "", strings.Join(notes, "; ")))
+		http.Error(w, "unknown "+headerConnectionID, http.StatusNotFound)
+		return
 	}
+	c, _ := s.reg.get(connID)
 	if sessID != "" && !s.trk.known(sessID) {
 		notes = append(notes, "spec: unknown "+headerSessionID+" (RFD says 404); accepting")
 	}
