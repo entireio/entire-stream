@@ -1,0 +1,53 @@
+{
+  "agent": "claude",
+  "messages": [
+    {
+      "id": "70b4486c-aac3-4fc8-8db1-0d1aa7df7f6d",
+      "role": "user",
+      "content": "T9-DEMO: use the Bash tool to run `ls no-such-dir` (it will fail), then use the Bash tool to run `ls`, then reply with one sentence summarizing both.",
+      "timestamp": "2026-10-08T14:09:27.153Z"
+    },
+    {
+      "id": "tools-toolu_01XxiVkQQkhdVyTrqJu7ZeHv",
+      "role": "assistant",
+      "content": "",
+      "timestamp": "2026-10-08T14:09:29.917Z",
+      "toolCalls": [
+        {
+          "id": "toolu_01XxiVkQQkhdVyTrqJu7ZeHv",
+          "name": "Bash",
+          "input": {
+            "command": "ls no-such-dir",
+            "description": "List a nonexistent directory"
+          },
+          "timestamp": "2026-10-08T14:09:29.917Z",
+          "result": {
+            "type": "error",
+            "error": "Exit code 1\nls: no-such-dir: No such file or directory"
+          }
+        },
+        {
+          "id": "toolu_01CaUzEmFMFdXikavkrRrTCL",
+          "name": "Bash",
+          "input": {
+            "command": "ls",
+            "description": "List files in current directory"
+          },
+          "timestamp": "2026-10-08T14:09:31.388Z",
+          "result": {
+            "type": "text",
+            "output": "calc_test.go\ncalc.go\ngo.mod\nSTREAMED.txt"
+          }
+        }
+      ]
+    },
+    {
+      "id": "msg_011CfpuKsb9L3hURb6xTxTJP",
+      "role": "assistant",
+      "content": "`ls no-such-dir` failed because the directory doesn't exist, and `ls` listed `calc_test.go`, `calc.go`, `go.mod` and `STREAMED.txt`.",
+      "timestamp": "2026-10-08T14:09:32.645Z"
+    }
+  ],
+  "sessionId": "sess_3bf145aa7acb8c5b",
+  "sourceSessionId": "a150ab68-0884-4cdc-86b0-22a87daff520"
+}

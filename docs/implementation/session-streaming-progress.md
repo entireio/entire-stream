@@ -13,8 +13,8 @@ Baseline before changes: `go test ./...` passed (all four packages).
 | T5 Claude → rendered chat | done | T4/T5 commit |
 | T6 Stop controls + failures | done (Codex offline stop via fake daemon only) | T6 commit |
 | T7 Picker + status TUI | done | T7 commit |
-| T8 Local install + core CLI bridge | not started | |
-| T9 Remote demo + runbook | not started | |
+| T8 Local install + core CLI bridge | done | here: T8 commit; entireio/cli `cli-plugin-stream-session` @ `59efd85ea` |
+| T9 Remote demo + runbook | done locally; remote run waived by the user | T9 commit |
 
 ## T1 — Codex observation gaps: done
 
@@ -273,3 +273,77 @@ states it shows (attach wait, waiting for approval, idle) were exercised with
 `--plain` in T4 and the fake daemon. Session state for Claude comes from
 hooks only (no `Stop` on denial, so it stays "waiting for approval" until
 `idle_prompt`).
+
+## T8 — Local install and `entire session stream`: done
+
+Core CLI change (separate repository, untouched `main` checkout):
+`~/wks/entire/cli/cli`, new worktree `~/.herdr/worktrees/cli/cli-plugin-stream-session`,
+branch `cli-plugin-stream-session` from `main` @ `da477b38b`, commit
+`59efd85ea`. `cmd/entire/cli/session_stream.go` registers an experimental
+`session stream` child (`DisableFlagParsing`) that resolves `entire-stream`
+with the dispatcher's own `resolvePlugin` (managed plugin dir prepended, as
+agent-help's delegation does) and runs it with `runPlugin` (filtered plugin
+environment, stdio, SIGINT on cancellation, exit code/signal via
+`PluginExitError`). The `session` group's git-repository precheck skips
+`stream`; agent-help classifies it user-owned, unlisted (safe default, to be
+revisited by a human). Tests: argv/exit-code delegation and the
+not-installed error. `mise run check` in the core CLI: PASS (lint 0 issues,
+unit + integration + canary).
+
+This repo: no install metadata is needed for a local install
+(`entire plugin install ./bin/entire-stream` links it into the managed bin
+dir). Hook setup now records the path the plugin runs as (the managed bin
+entry) instead of the symlink target.
+
+Evidence (bridged CLI built to a scratch path, `ENTIRE_PLUGIN_DIR` scratch):
+`entire session stream --help` outside a git repo; `list`; picker → status
+screen; direct selection for both providers; Ctrl-C (exit 0);
+`entire session stream stop <ref>` from another terminal; plugin exit code 1
+passed through; setup wrote `<plugin dir>/bin/entire-stream hook claude` and
+Claude hooks fired through it; `entire session list` and `session --help`
+unchanged; with no plugin installed the command explains how to install it.
+
+## T9 — Demo and runbook: done locally (remote run waived)
+
+The user decided not to run the remote-machine scenario ("if it is working
+on local, it is good enough"). Everything below used a loopback debug server;
+the SSH-tunnel path is documented in the runbook but not exercised.
+
+Final run, both providers concurrently through the installed plugin and
+`entire session stream` against a fresh server (127.0.0.1:18788):
+- Codex `01a11b74-…` → remote `sess_b6d215294d097d28`; Claude `a150ab68-…`
+  → remote `sess_3bf145aa7acb8c5b`. Each rendered the new prompt, a failing
+  tool (`ls no-such-dir` ✗), a succeeding tool (`ls` ✓), the answer once and
+  `waiting for input (end_turn)`; all earlier turns of both sessions were
+  absent (`evidence/t9-*-installed-viewer.png`).
+- Entire-shaped samples from `/debug/transcript`:
+  `evidence/t9-codex-transcript-sample.json`, `evidence/t9-claude-transcript-sample.json`
+  (`id`, `role`, `content`, `timestamp`, `toolCalls[{id,name,input,timestamp,result{type,output|error}}]`).
+- Server killed → both streams `ERROR / INCOMPLETE`, exit 1 through the
+  bridge; restart → new remote IDs (`sess_06756150818e8635`,
+  `sess_b1e071dbb015dc6a`) waiting for the next turn; stopped from another
+  terminal (exit 0).
+- Approvals stayed with the original clients throughout (T4/T5); both TUIs
+  ran further turns after every stop.
+
+Checks run at the end: `go test -race ./...`, smoke (with native step),
+interop — all PASS.
+
+## Remaining gaps and changed decisions
+
+- Remote/tunnelled server not exercised (waived). Unauthenticated debug
+  server must stay on loopback.
+- Lint: ~190 stylistic `golangci-lint` findings remain in new code here
+  (`mise run lint` fails); the core CLI change is lint-clean.
+- Added envelope kind `codex.serverRequest`; Claude forwards only
+  `user`/`assistant`/`system` transcript records; `Notification` added to the
+  Claude hooks (denials/interrupts fire no other hook).
+- Codex TUI 0.160.1 needed `--enable api_key_model_discovery` to join daemon
+  0.161.0; the daemon later drained and restarted on its own (not caused by
+  the observer). Codex source-disconnect and offline stop were tested against
+  a fake daemon only.
+- Claude: text per tool batch / turn end; denied or interrupted turns finish
+  at `idle_prompt` (~60 s); permission lines precede their tool call; setup
+  rewrites the settings file with sorted keys.
+- No rendering of images/skills/usage beyond placeholders; no durable
+  delivery, retry, or background mode (by design).
