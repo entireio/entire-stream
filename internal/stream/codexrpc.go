@@ -53,6 +53,9 @@ type rpcMsg struct {
 	Params json.RawMessage `json:"params,omitempty"`
 	Result json.RawMessage `json:"result,omitempty"`
 	Error  *rpcError       `json:"error,omitempty"`
+
+	seq uint64 // arrival order on this connection, set by the read loop
+	raw []byte // the message as received
 }
 
 type rpcError struct {
@@ -76,6 +79,7 @@ type codexConn struct {
 
 	done chan struct{} // closed when the read loop ends
 	err  error         // why it ended; read after done
+	seq  uint64        // messages read so far (read loop only)
 }
 
 func dialCodex(ctx context.Context, sock string, onMessage func([]byte, rpcMsg)) (*codexConn, error) {
@@ -113,6 +117,8 @@ func (c *codexConn) readLoop() {
 		if json.Unmarshal(data, &m) != nil {
 			continue
 		}
+		c.seq++
+		m.seq, m.raw = c.seq, data
 		if m.Method == "" && len(m.ID) > 0 { // a response to one of our calls
 			c.mu.Lock()
 			ch, ok := c.pending[string(m.ID)]
@@ -132,6 +138,12 @@ func (c *codexConn) readLoop() {
 // call sends a request and waits for its response, ctx, or the socket
 // closing, whichever comes first.
 func (c *codexConn) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	m, err := c.callMsg(ctx, method, params)
+	return m.Result, err
+}
+
+// callMsg is call returning the whole response, with its arrival seq.
+func (c *codexConn) callMsg(ctx context.Context, method string, params any) (rpcMsg, error) {
 	c.mu.Lock()
 	c.nextID++
 	n := c.nextID
@@ -147,20 +159,20 @@ func (c *codexConn) call(ctx context.Context, method string, params any) (json.R
 	b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": n, "method": method, "params": params})
 	if err := c.ws.Write(ctx, websocket.MessageText, b); err != nil {
 		forget()
-		return nil, fmt.Errorf("%s: %w", method, err)
+		return rpcMsg{}, fmt.Errorf("%s: %w", method, err)
 	}
 	select {
 	case m, ok := <-ch:
 		if !ok {
-			return nil, fmt.Errorf("%s: the Codex daemon closed the connection", method)
+			return rpcMsg{}, fmt.Errorf("%s: the Codex daemon closed the connection", method)
 		}
 		if m.Error != nil {
-			return nil, fmt.Errorf("%s: %w", method, m.Error)
+			return m, fmt.Errorf("%s: %w", method, m.Error)
 		}
-		return m.Result, nil
+		return m, nil
 	case <-ctx.Done():
 		forget()
-		return nil, fmt.Errorf("%s: %w", method, ctx.Err())
+		return rpcMsg{}, fmt.Errorf("%s: %w", method, ctx.Err())
 	}
 }
 

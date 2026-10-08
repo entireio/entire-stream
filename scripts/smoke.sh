@@ -102,6 +102,33 @@ check '"air": '
 grep -q 'eyJ' "$TMP/sessions.json" && fail "token leaked into /debug/sessions"
 echo "smoke: tracked state ok (owner, other caller, skill, subagent, failure, title)"
 
+# 6b. native stream observation (entire session stream): capability, a
+# read-only observation session, a parsed native record, refusals
+grep -q '"nativeStreamVersion":1' "$TMP/init.json" || fail "initialize does not advertise nativeStreamVersion"
+STREAM_META='"_meta":{"entire":{"stream":{"version":1,"provider":"codex","sourceSessionId":"smoke-thread","boundary":"next-turn","readOnly":true}}}'
+[[ $(post "$OWNER" "Acp-Connection-Id: $CONN" -- "{\"jsonrpc\":\"2.0\",\"id\":\"obs\",\"method\":\"session/new\",\"params\":{\"cwd\":\"/tmp\",\"mcpServers\":[],$STREAM_META}}") == 202 ]] \
+  || fail "observation session/new not 202"
+wait_for "$TMP/conn.sse" '"id":"obs"'
+OBS=$(grep '"id":"obs"' "$TMP/conn.sse" | sed -n 's/.*"sessionId":"\([^"]*\)".*/\1/p' | head -1)
+[[ -n "$OBS" ]] || fail "no observation session id"
+native() { # native <kind> <payload>
+  printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"%s","update":{"sessionUpdate":"session_info_update","_meta":{"entire":{"stream":{"version":1,"seq":1,"observedAt":"2026-10-08T10:00:00Z","kind":"%s","payload":%s}}}}}}' "$OBS" "$1" "$2"
+}
+USER_ITEM='{"method":"item/completed","params":{"threadId":"smoke-thread","turnId":"t1","item":{"type":"userMessage","id":"u1","content":[{"type":"text","text":"native hello"}]}}}'
+[[ $(post "$OWNER" "Acp-Connection-Id: $CONN" "Acp-Session-Id: $OBS" -- "$(native codex.notification "$USER_ITEM")") == 202 ]] \
+  || fail "native record not 202"
+[[ $(post "$OWNER" "Acp-Connection-Id: $CONN" "Acp-Session-Id: $OBS" -- "$(native claude.hook "$USER_ITEM")") == 400 ]] \
+  || fail "native record of the wrong kind not refused with 400"
+[[ $(post "$OTHER" "Acp-Connection-Id: $CONN2" "Acp-Session-Id: $OBS" -- "$(native codex.notification "$USER_ITEM")") == 403 ]] \
+  || fail "native record from another connection not refused with 403"
+post "$OTHER" "Acp-Connection-Id: $CONN2" "Acp-Session-Id: $OBS" -- \
+  "{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"session/prompt\",\"params\":{\"sessionId\":\"$OBS\",\"prompt\":[{\"type\":\"text\",\"text\":\"smoke-intrusion\"}]}}" >/dev/null
+for _ in $(seq 50); do curl -s "${URL%/acp}/debug/transcript?session=$OBS" | grep -q 'native hello' && break; sleep 0.1; done
+curl -s "${URL%/acp}/debug/transcript?session=$OBS" > "$TMP/transcript.json"
+grep -q '"content": "native hello"' "$TMP/transcript.json" || fail "native record not parsed into the transcript"
+curl -s "$DEBUG_URL" | grep -q 'smoke-intrusion' && fail "prompt to a read-only observation session was recorded"
+echo "smoke: native stream observation ok (capability, parse, 400/403 refusals, read-only)"
+
 # 7. terminate both connections
 for c in "$CONN" "$CONN2"; do
   [[ $(curl -s -o /dev/null -w '%{http_code}' -X DELETE -H "Acp-Connection-Id: $c" "$URL") == 202 ]] \

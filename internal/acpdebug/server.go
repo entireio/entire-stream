@@ -72,6 +72,9 @@ type Server struct {
 	relayN  int
 	relays  map[string]relayed // pending relayed prompts, by relay id
 	perms   map[string]relayed // pending offered permission requests, by relay id
+
+	nativeMu sync.Mutex
+	natives  map[string]*nativeState // observation sessions' parsers, by session id
 }
 
 // relayed is a session/prompt handed to a session's driver, awaiting the
@@ -98,6 +101,7 @@ func New(opts Options) *Server {
 		done:      make(chan struct{}),
 		relays:    map[string]relayed{},
 		perms:     map[string]relayed{},
+		natives:   map[string]*nativeState{},
 	}
 }
 
@@ -139,6 +143,7 @@ func (s *Server) DebugHandler() http.Handler {
 	mux.HandleFunc("GET /debug/live", s.handleLive)
 	mux.HandleFunc("GET /debug/log", s.handleLog)
 	mux.HandleFunc("GET /debug/view", s.handleView)
+	mux.HandleFunc("GET /debug/transcript", s.handleTranscript)
 	return mux
 }
 
@@ -237,6 +242,25 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 	} else if _, known := s.reg.get(c.Conn); !known {
 		notes = append(notes, "spec: unknown "+headerConnectionID+" (RFD says 404); accepting")
 	}
+	// Native stream records are refused before acceptance, so the observer
+	// sees a bad record as an HTTP error rather than a silent drop.
+	for _, raw := range batch {
+		var m message
+		_ = json.Unmarshal(raw, &m)
+		if rec, ok := nativeOf(m); ok {
+			sessID, _ := sessionOf(r, m)
+			if code, why := s.validateNative(c, sessID, rec); code != 0 {
+				e := s.inboundAs(r, c.Who, raw, "", strings.Join(append(notes, fmt.Sprintf("native record refused (%d): %s", code, why)), "; "))
+				e.Events = append(e.Events, markFailure+" native record refused: "+why)
+				s.log.log(e)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(code)
+				b, _ := json.Marshal(map[string]string{"error": why})
+				w.Write(b)
+				return
+			}
+		}
+	}
 	if len(batch) > 1 {
 		s.log.log(s.inboundAs(r, c.Who, nil, "", strings.Join(notes, "; ")))
 		notes = nil
@@ -247,6 +271,24 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 		var m message
 		_ = json.Unmarshal(raw, &m)
 		sessID, mismatch := sessionOf(r, m)
+		if rec, ok := nativeOf(m); ok {
+			s.ingestNative(r, c, sessID, raw, rec, strings.Join(notes, "; "))
+			continue
+		}
+		// Observation sessions take no input: refuse before anything is
+		// recorded, so a viewer's prompt never enters the observed chat.
+		if readOnlyMethods[m.Method] && m.isRequest() && s.observing(sessID) {
+			e := s.inboundAs(r, c.Who, raw, "", strings.Join(notes, "; "))
+			e.Session = s.trk.label(sessID)
+			e.Events = append(e.Events, fmt.Sprintf("%s %s refused: %s is a read-only observation session", markWarn, m.Method, sessID))
+			s.log.log(e)
+			if conn, ok := s.reg.lookup(c.Conn); ok {
+				b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": m.ID,
+					"error": map[string]any{"code": -32000, "message": "read-only observation session: the observed agent takes input only from its own client"}})
+				s.push(conn, sessID, m.ID, b, nil)
+			}
+			continue
+		}
 		msgNotes := notes
 		if sessID != "" && r.Header.Get(headerSessionID) == "" && !connectionLevel[m.Method] {
 			msgNotes = append(append([]string(nil), notes...), "spec: session-scoped POST without "+headerSessionID)
@@ -335,6 +377,19 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// readOnlyMethods are requests that would act on an agent; observation
+// sessions refuse them.
+var readOnlyMethods = map[string]bool{
+	"session/prompt": true, "session/cancel": true, "session/set_mode": true,
+	"session/set_config_option": true, "session/set_model": true,
+}
+
+// observing reports whether sessID is a read-only observation session.
+func (s *Server) observing(sessID string) bool {
+	meta, _, _ := s.trk.streamOf(sessID)
+	return meta != nil && meta.ReadOnly
+}
+
 // connectionLevel are session methods the RFD routes on the connection, not
 // a session stream: they may name a session without Acp-Session-Id.
 var connectionLevel = map[string]bool{
@@ -384,6 +439,8 @@ func (s *Server) initialize(w http.ResponseWriter, c call, m message) {
 			"sessionCapabilities": map[string]any{
 				"resume": map[string]any{}, "close": map[string]any{}, "list": map[string]any{},
 			},
+			// Parses native records from entire session stream observers.
+			"_meta": map[string]any{"entire": map[string]any{"nativeStreamVersion": nativeStreamVersion}},
 		},
 		"agentInfo":    map[string]any{"name": "acp-debug-server", "version": "0.1.0"},
 		"authMethods":  []any{},
@@ -419,10 +476,24 @@ func (s *Server) reply(c call, sessID string, m message) {
 			Cwd string `json:"cwd"`
 		}
 		_ = json.Unmarshal(m.Params, &p)
+		key = connectionStream
+		meta, err := parseStreamMeta(m.Params)
+		if err != nil {
+			b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": m.ID, "error": map[string]any{"code": -32602, "message": "observation session refused: " + err.Error()}})
+			s.push(conn, key, m.ID, b, events{markFailure + " observation session refused: " + err.Error()})
+			return
+		}
 		sessID = newID("sess")
 		result = map[string]any{"sessionId": sessID}
-		key = connectionStream
 		ev = s.trk.created(sessID, p.Cwd, c)
+		if meta != nil {
+			s.trk.observed(sessID, meta)
+			s.nativeMu.Lock()
+			s.natives[sessID] = newNativeState(*meta)
+			s.nativeMu.Unlock()
+			ev.add(markInfo, "read-only observation of %s session %s (native stream v%d)", meta.Provider, meta.SourceSessionID, meta.Version)
+			defer s.observationStarted(c, sessID, meta, p.Cwd)
+		}
 	case "session/load":
 		key = connectionStream
 		history, attached := s.trk.attachViewer(sessID, c, true)

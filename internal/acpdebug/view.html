@@ -346,6 +346,7 @@ body.logtab #logview { display: flex; }
     headEl.appendChild(el('div', 't', title || (selected ? short(selected) : 'No session selected')));
     var bits = [];
     if (selected) bits.push(selected);
+    if (s && s.stream) bits.push('observing ' + s.stream.provider + ' ' + s.stream.sourceSessionId + ' (read-only)');
     if (s && s.owner && s.owner.label) bits.push(s.owner.label);
     if (s && s.cwd) bits.push(s.cwd);
     headEl.appendChild(el('div', 'o', bits.join(' · ')));
@@ -725,6 +726,11 @@ body.logtab #logview { display: flex; }
       st.bubble = null; st.bubbleKind = null; st.think = null;
       addLine('line', '✗ agent exited: ' + (e.agentExit.error || '?'), tagFor(sid));
     }
+    if (e.streamNotice) {
+      var sn = e.streamNotice;
+      st.bubble = null; st.bubbleKind = null; st.think = null;
+      addLine(sn.level === 'info' ? 'dim' : 'line', (sn.level === 'info' ? 'ⓘ ' : sn.level === 'error' ? '✗ ' : '⚠ ') + (sn.text || ''), tagFor(sid));
+    }
     if (e.cancel) {
       st.bubble = null; st.bubbleKind = null; st.think = null;
       addLine('dim', '⊘ cancel requested' + (e.cancel.by ? ' by ' + e.cancel.by : ''), tagFor(sid));
@@ -884,6 +890,7 @@ body.logtab #logview { display: flex; }
     var s = selectedSession();
     if (!selected) return 'Select a session to message it.';
     if (s && s.parent) return 'Subagent sessions take prompts from their parent; select the parent session.';
+    if (s && s.stream) return 'Read-only observation of ' + s.stream.provider + ' session ' + s.stream.sourceSessionId + ': the agent takes prompts and approvals only in its own client.';
     if (s && (s.status === 'ended' || s.status === 'closed')) return 'This session has ' + s.status + '.';
     if (!liveConn) return 'Connecting…';
     return '';

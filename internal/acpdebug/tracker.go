@@ -141,6 +141,9 @@ type session struct {
 	Failures   int                  `json:"failures"`
 	MaxMessage int                  `json:"maxMessageBytes"`
 	Forwarded  int                  `json:"forwarded"`
+	// Stream is set for a read-only observation of an existing agent
+	// session (entire session stream), from session/new _meta.entire.stream.
+	Stream *streamMeta `json:"stream,omitempty"`
 
 	history      []histEntry
 	historyBytes int
@@ -287,6 +290,28 @@ func (t *tracker) created(id, cwd string, c call) events {
 	var ev events
 	ev.add(markInfo, "session %s created by %s on %s", id, c.Who.Label, c.Conn)
 	return ev
+}
+
+// observed marks a session created by session/new as a read-only
+// observation of an existing agent session.
+func (t *tracker) observed(id string, meta *streamMeta) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if s, ok := t.sessions[id]; ok {
+		s.Stream = meta
+	}
+}
+
+// streamOf returns a session's observation metadata and the connection
+// that created it, or nil when it is not an observation session.
+func (t *tracker) streamOf(id string) (meta *streamMeta, ownerConn string, known bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	s, ok := t.sessions[id]
+	if !ok {
+		return nil, "", false
+	}
+	return s.Stream, s.OwnerConn, true
 }
 
 // lookup returns the session, creating it if this is the first time it is

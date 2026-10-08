@@ -58,7 +58,7 @@ func ProbeCodex(ctx context.Context, threadID string, out io.Writer) error {
 	select {
 	case <-ctx.Done():
 	case <-c.done:
-		return fmt.Errorf("daemon connection ended: %v", c.err)
+		return fmt.Errorf("daemon connection ended: %w", c.err)
 	}
 	uctx, ucancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer ucancel()

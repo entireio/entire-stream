@@ -8,7 +8,7 @@ Baseline before changes: `go test ./...` passed (all four packages).
 | --- | --- | --- |
 | T1 Codex observation gaps | done | T1/T2 commit |
 | T2 Claude capture gaps | done | T1/T2 commit |
-| T3 Foreground command + ACP path | not started | |
+| T3 Foreground command + ACP path | done | T3 commit |
 | T4 Codex → rendered chat | not started | |
 | T5 Claude → rendered chat | not started | |
 | T6 Stop controls + failures | not started | |
@@ -98,3 +98,42 @@ mode. Fixtures: `testdata/stream/claude-hooks.jsonl` (39 hook payloads) and
 
 Display previews (`MessageDisplay`) remain out of scope; text arrives per
 tool batch or at turn end.
+
+## T3 — Foreground command and ACP path: done
+
+`cmd/entire-stream` runs one stream in the foreground (`<provider>:<id>`,
+`--server`, `ENTIRE_STREAM_SERVER`; flag wins). `internal/stream/acp.go`:
+initialize (h2c, HTTP/1.1 fallback, like the acp-chat mirror), required
+`agentCapabilities._meta.entire.nativeStreamVersion: 1`, connection SSE,
+`session/new` with `_meta.entire.stream` (result correlated on the
+connection stream, independent of HTTP 202), session SSE, ordered record
+POSTs from a bounded queue (4096 records / 64 MiB), bounded close
+(`session/close` + DELETE, 2 s). No relay capability is advertised.
+
+Server (`internal/acpdebug/native*.go`, small hooks in `server.go`,
+`tracker.go`, `view.html`): capability, observation metadata in
+`/debug/sessions` (`stream`), envelope validation before acceptance (404
+unknown session, 400 not an observation session / bad version / kind not
+valid for the provider / non-object payload / seq, 403 another connection,
+413 over 4 MiB), provider parser dispatch, projected updates through the
+existing tracker and viewer, read-only sessions (prompt/cancel/mode/config
+requests refused before anything is recorded; viewer composer disabled with
+the source ID shown), `/debug/transcript?session=` Entire-shaped sample.
+
+Evidence:
+- `go test -race ./...` passes. `internal/stream/acp_test.go`: handshake →
+  observation session → native record parsed into `/debug/transcript`;
+  wrong kind 400 and oversized record surface as errors; close leaves the
+  session closed; missing capability and refused `session/new` are errors.
+- `internal/acpdebug/native_test.go`: capability, the 403/400/404/413
+  guards, read-only prompt refusal with nothing recorded.
+- `scripts/with-server.sh scripts/smoke.sh`: new step 6b (capability,
+  parse, 400/403, read-only) — PASS. `mise run test:interop` — PASS.
+
+Deviations: kind `codex.serverRequest` added (approval requests are server
+requests, not notifications; needed to show approval waits). `golangci-lint`
+(adopted from entireio/cli, new-code-only) still reports ~190 stylistic
+findings in the new code (blank-assigned `json.Unmarshal` errors, repeated
+protocol strings, unwrapped stdlib errors, CLI `fmt.Print`); substantive ones
+(error wrapping, capitalized errors, nil-error return) were fixed.
+`mise run lint` therefore fails; left for hardening.
