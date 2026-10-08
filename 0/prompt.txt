@@ -3519,3 +3519,7 @@ omg yeah look at the score
 ---
 
 should i merge now
+
+---
+
+are the instructions in the readme up to date
