@@ -1,6 +1,6 @@
 module github.com/entireio/entire-stream
 
-go 1.26
+go 1.27.1
 
 require github.com/fsnotify/fsnotify v1.10.1
 

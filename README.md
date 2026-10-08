@@ -284,13 +284,19 @@ disconnect grace 2 s.
 
 ### Testing
 
+Tooling is pinned in `mise.toml` (Go, golangci-lint, shellcheck, Python, uv); `mise install` sets it up, and Python dependencies go into a project-local `.venv`.
+
 ```sh
-go test -race ./...                           # unit tests
-go run ./cmd/acp-debug-server &               # smoke.sh waits (~10 s) for it to come up
-scripts/smoke.sh                              # curl replay + state checks
-# interop needs Python 3.12:
-pip install "agent-client-protocol[http]==0.12.1"
-python scripts/interop/client.py              # official ACP Python SDK interop
+mise run test           # unit tests
+mise run test:smoke     # curl replay + state checks against a fresh server
+mise run test:interop   # official ACP Python SDK interop (installs scripts/interop/requirements.txt)
+mise run test:ci        # all three, unit tests with -race (what CI runs)
+mise run lint           # golangci-lint, gofmt, go mod tidy, shellcheck
+mise run check          # fmt + lint + test:ci
 ```
+
+`test:smoke` and `test:interop` start their own server on a free port. To run either against a server you started yourself, pass its URL: `scripts/smoke.sh http://127.0.0.1:8787/acp`, or `python scripts/interop/client.py <url>` with the mise environment active.
+
+golangci-lint uses the linter set from entireio/cli but only reports issues introduced since the merge base with `origin/main` (see `.golangci.yaml`); run `git fetch origin main` if it complains that the ref is missing.
 
 `--addr 127.0.0.1:0` picks a free port and prints it. Keep the host part: a bare `:0` listens on every interface, and the debug endpoints (no auth) serve logged messages with MCP secrets unredacted. On loopback the server also rejects requests whose `Host` isn't `localhost` or a loopback address, which blocks DNS-rebinding pages from reading them.

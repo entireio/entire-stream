@@ -1,0 +1,3 @@
+# Dependencies for scripts/interop/client.py. Installed into the mise-managed
+# .venv by `mise run deps:interop` (test:interop runs it for you).
+agent-client-protocol[http]==0.12.1
