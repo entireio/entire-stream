@@ -13,6 +13,10 @@ func TestObserverRefusesControlBeforeTracking(t *testing.T) {
 	hdr := map[string]string{headerConnectionID: producer, headerSessionID: "s1"}
 	h.postJSON(hdr, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"session_info_update","_meta":{"entire":{"observer":{"readOnly":true}}}}}}`)
 	h.postJSON(hdr, chunk("s1", "hello"))
+	h.postJSON(hdr, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"session_info_update","_meta":{"entire":{"turnEnd":{"stopReason":"end_turn"}}}}}}`)
+	if !strings.Contains(string(h.srv.trk.snapshot()), `"status": "idle"`) {
+		t.Fatal("observer turn did not end without a synthetic prompt response")
+	}
 	viewer := h.initialize()
 	stream := h.openStream(t.Context(), viewer, "s1")
 	h.postJSON(map[string]string{headerConnectionID: viewer}, resumeS1)

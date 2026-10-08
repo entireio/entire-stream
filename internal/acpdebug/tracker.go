@@ -571,6 +571,9 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 			Observer *struct {
 				ReadOnly bool `json:"readOnly"`
 			} `json:"observer"`
+			TurnEnd *struct {
+				StopReason string `json:"stopReason"`
+			} `json:"turnEnd"`
 			Agent *struct {
 				Initialize struct {
 					AgentInfo struct {
@@ -595,6 +598,13 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 			if cwd := e.Agent.SessionParams.Cwd; cwd != "" {
 				s.Cwd = cwd
 			}
+		}
+		// Hook observers never send session/prompt, so there is no prompt
+		// response to close their turns. Their metadata is the end signal.
+		// Restrict this to observers: acp-chat already sent a response and may
+		// have started a queued turn before its matching metadata arrives.
+		if decoded && s.ReadOnly && !s.replaying && e.TurnEnd != nil {
+			t.turnEndedLocked(s, firstNonEmpty(e.TurnEnd.StopReason, "unspecified"), ev)
 		}
 		t.recordUsageLocked(s, u.Meta["entire"])
 		t.recordPermissionLocked(s, c, u.Meta["entire"])
