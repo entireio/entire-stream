@@ -4656,3 +4656,13 @@ are they still running
 ---
 
 okay tell me when done
+
+---
+
+<task-notification>
+<task-id>bcyurbg72</task-id>
+<tool-use-id>toolu_01YRNzw7oeE6Pf9H2MDHkZGC</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-peytonmontei-dev-entire-devenv-entireio-entire-stream/d1a45cbd-80bb-4c0e-9b3e-451d679f478b/tasks/bcyurbg72.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for the five e2e runs and summarize" completed (exit code 0)</summary>
+</task-notification>
