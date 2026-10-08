@@ -7,6 +7,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -77,5 +79,34 @@ func TestSlowHeadersAreCutOff(t *testing.T) {
 	_, err = c.Read(make([]byte, 64))
 	if err == nil || time.Since(start) > 5*timeout {
 		t.Errorf("connection not cut off after %v (err %v)", time.Since(start), err)
+	}
+}
+
+// The JSONL file holds full message bodies (secrets included), so only its
+// owner may read it, also when it already existed with wider permissions.
+func TestJSONLFileIsPrivate(t *testing.T) {
+	dir := t.TempDir()
+	for _, existing := range []bool{false, true} {
+		path := filepath.Join(dir, fmt.Sprintf("out-%v.jsonl", existing))
+		if existing {
+			if err := os.WriteFile(path, []byte("old\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f, err := openJSONL(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+		st, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if perm := st.Mode().Perm(); perm != 0o600 {
+			t.Errorf("existing=%v: mode %o, want 600", existing, perm)
+		}
+		if st.Size() != 0 {
+			t.Errorf("existing=%v: not truncated (%d bytes)", existing, st.Size())
+		}
 	}
 }
