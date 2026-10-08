@@ -2,10 +2,13 @@ package acpchat
 
 import (
 	"context"
+	"encoding/json"
+	"github.com/entireio/entire-stream/internal/acpdebug"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -73,6 +76,96 @@ func TestSessionStreamReconnects(t *testing.T) {
 		}
 	case <-time.After(waitLimit):
 		t.Fatal("the relayed prompt never reached the agent after the reconnect")
+	}
+	cancel()
+	<-done
+}
+
+// swappable serves whichever debug server is current, like a debug server
+// restarted on the same address.
+type swappable struct {
+	mu  sync.Mutex
+	srv *acpdebug.Server
+	mux *http.ServeMux
+}
+
+func (s *swappable) set(srv *acpdebug.Server) {
+	mux := http.NewServeMux()
+	mux.Handle("/acp", srv)
+	mux.Handle("/debug/", srv.DebugHandler())
+	s.mu.Lock()
+	s.srv, s.mux = srv, mux
+	s.mu.Unlock()
+}
+
+func (s *swappable) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	mux := s.mux
+	s.mu.Unlock()
+	mux.ServeHTTP(w, r)
+}
+
+// After the debug server restarts, acp-chat reconnects with a fresh
+// handshake: the new server knows it takes relayed prompts and has the
+// session's agent info again.
+func TestReconnectAfterServerRestartRedoesHandshake(t *testing.T) {
+	defer func(d time.Duration) { streamRetryMin = d }(streamRetryMin)
+	streamRetryMin = 50 * time.Millisecond
+	sw := &swappable{}
+	first := acpdebug.New(acpdebug.Options{Out: io.Discard})
+	sw.set(first)
+	ts := httptest.NewUnstartedServer(sw)
+	ts.Config.Protocols = new(http.Protocols)
+	ts.Config.Protocols.SetHTTP1(true)
+	ts.Config.Protocols.SetUnencryptedHTTP2(true)
+	ts.Start()
+	t.Cleanup(ts.Close)
+
+	a := &fakeAgent{texts: make(chan string, 4)}
+	a.t = t
+	out := &safeBuf{}
+	inR, inW := io.Pipe()
+	defer inW.Close()
+	dir := t.TempDir()
+	chat := New(Options{In: inR, Out: out, Handle: "peyton", Server: ts.URL + "/acp", Cwd: dir})
+	conn := startAgent(t, a, chat)
+	ctx, cancel := context.WithTimeout(context.Background(), waitLimit)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- chat.Run(ctx, conn) }()
+	waitCh(t, out.waitFor("type a prompt"))
+
+	second := acpdebug.New(acpdebug.Options{Out: io.Discard}) // the restart
+	t.Cleanup(func() { first.Close(); second.Close() })
+	sw.set(second)
+	ts.CloseClientConnections()
+	waitCh(t, out.waitFor("session stream reconnected"))
+
+	// The new server has the session's agent info and cwd again.
+	resp, err := http.Get(ts.URL + "/debug/sessions")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ss []struct {
+		Agent string `json:"agent"`
+		Cwd   string `json:"cwd"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&ss)
+	resp.Body.Close()
+	if len(ss) != 1 || ss[0].Agent != "fake-agent 1.2" || ss[0].Cwd != dir {
+		t.Errorf("new server's sessions = %+v", ss)
+	}
+
+	// And it relays a browser prompt to acp-chat.
+	alice := joinAs(t, ctx, ts, "alice", "s1")
+	alice.post("s1", `{"jsonrpc":"2.0","id":9,"method":"session/prompt","params":{"sessionId":"s1","prompt":[{"type":"text","text":"after the restart"}]}}`)
+	select {
+	case got := <-a.texts:
+		if got != "after the restart" {
+			t.Fatalf("agent got %q", got)
+		}
+	case <-time.After(waitLimit):
+		t.Fatal("the restarted server never relayed the prompt to acp-chat")
 	}
 	cancel()
 	<-done

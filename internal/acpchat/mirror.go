@@ -41,8 +41,9 @@ type mirror struct {
 	disabled   bool
 	turn       int
 	stopListen context.CancelFunc
-	streamGen  int  // counts listen calls, so an old stream can't touch streamOpen
-	streamOpen bool // the current session stream is open and being read
+	agentInfo  map[string]any // the last agent event per session, for rehandshake
+	streamGen  int            // counts listen calls, so an old stream can't touch streamOpen
+	streamOpen bool           // the current session stream is open and being read
 
 	amu     sync.Mutex                      // guards answers and permN
 	answers map[string]chan json.RawMessage // offered permission requests awaiting an answer, by id
@@ -137,10 +138,9 @@ func (m *mirror) fail(err error) {
 }
 
 // init performs the mirror's initialize handshake.
-func (m *mirror) init(ctx context.Context) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	body := map[string]any{
+// initializeBody is the mirror's initialize request.
+func initializeBody() map[string]any {
+	return map[string]any{
 		"jsonrpc": "2.0", "id": 0, "method": "initialize",
 		"params": map[string]any{
 			"protocolVersion": 1,
@@ -150,6 +150,37 @@ func (m *mirror) init(ctx context.Context) {
 			"clientCapabilities": map[string]any{"_meta": map[string]any{"entire": map[string]any{"relay": true}}},
 		},
 	}
+}
+
+// rehandshake starts a fresh connection (initialize) and re-sends the
+// session's agent info: the server may have restarted and know neither
+// this client (that it takes relayed prompts) nor the session. Called
+// before reconnecting a broken session stream.
+func (m *mirror) rehandshake(ctx context.Context, sessionID string) error {
+	m.mu.Lock()
+	m.connID = "" // initialize opens a new connection
+	h, err := m.do(ctx, http.MethodPost, "", initializeBody())
+	if err == nil && h.Get(headerConnectionID) == "" {
+		err = fmt.Errorf("initialize: no %s header", headerConnectionID)
+	}
+	if err == nil {
+		m.connID = h.Get(headerConnectionID)
+	}
+	agent, ok := m.agentInfo[sessionID]
+	m.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if ok {
+		m.event(sessionID, "agent", agent)
+	}
+	return nil
+}
+
+func (m *mirror) init(ctx context.Context) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	body := initializeBody()
 	h, err := m.do(ctx, http.MethodPost, "", body)
 	if err != nil {
 		// No HTTP/2 there? Try HTTP/1.1 before giving up, and say so.
@@ -206,6 +237,17 @@ func (m *mirror) userMessage(sessionID, text string) {
 // with _meta.entire.<name>. Only session/update messages reach viewers, and
 // unknown sessionUpdate kinds break v1 SDKs, so this is the v1-safe channel.
 func (m *mirror) event(sessionID, name string, v any) {
+	if m == nil {
+		return
+	}
+	if name == "agent" { // kept to tell a restarted server again
+		m.mu.Lock()
+		if m.agentInfo == nil {
+			m.agentInfo = map[string]any{}
+		}
+		m.agentInfo[sessionID] = v
+		m.mu.Unlock()
+	}
 	m.update(sessionID, mustJSON(map[string]any{
 		"sessionId": sessionID,
 		"update": map[string]any{
@@ -344,13 +386,16 @@ func (m *mirror) listen(sessionID string, out chan<- remotePrompt) {
 		}
 		m.mu.Unlock()
 	}
-	connID, token, client := m.connID, m.token, m.stream
+	token, client := m.token, m.stream
 	m.mu.Unlock()
 	newReq := func() (*http.Request, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.url, nil)
 		if err != nil {
 			return nil, err
 		}
+		m.mu.Lock()
+		connID := m.connID // a reconnect's handshake may have replaced it
+		m.mu.Unlock()
 		req.Header.Set("Accept", "text/event-stream")
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set(headerConnectionID, connID)
@@ -365,6 +410,17 @@ func (m *mirror) listen(sessionID string, out chan<- remotePrompt) {
 		queue := forwardPrompts(ctx, out)
 		backoff := streamRetryMin
 		for attempt := 0; ; attempt++ {
+			if attempt > 0 {
+				// A fresh handshake first: a restarted server knows neither
+				// this client nor the session.
+				if err := m.rehandshake(ctx, sessionID); err != nil {
+					if !sleepCtx(ctx, backoff) {
+						return
+					}
+					backoff = min(backoff*2, streamRetryMax)
+					continue
+				}
+			}
 			req, err := newReq()
 			var resp *http.Response
 			if err == nil {
