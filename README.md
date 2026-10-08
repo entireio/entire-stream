@@ -15,11 +15,13 @@ Terminal 2 — chat with Claude Code (needs Node for `npx` and a Claude Code
 login; the first run downloads the ACP adapter):
 
 ```sh
-go run ./cmd/acp-chat
+go run ./cmd/acp-chat --ask
 ```
 
 Type a prompt and press Enter; the reply, tool calls and plans stream in, and
 every update is mirrored to the debug server (a stand-in for `entire stream`).
+`--ask` makes acp-chat ask before each tool permission (in the terminal or the
+browser); without it they are auto-approved.
 Ctrl-C cancels the running turn; Ctrl-C twice within 2 s, or `/quit`, exits.
 (macOS and Linux: the agent runs in its own process group, which is killed
 on exit. Elsewhere only the agent process itself is, so an agent started
@@ -47,7 +49,8 @@ The agent's update stream doesn't carry everything a viewer needs, so
   (`sessionMethod`, `sessionParams`: the debug server takes the session's
   cwd from them), sent first
 - `replay`: `start` and `end` around the history `session/load` replays, so
-  it is not counted as new turns
+  it is not counted as new turns (and, for a session the debug server already
+  tracks, is logged but not recorded or forwarded again)
 - `clientRequest`: other requests acp-chat sent the agent (`session/list`,
   `session/set_config_option`, `session/set_mode`) and their answers
 - `agentExit`: the agent process ended, with the error and the end of its
@@ -90,6 +93,11 @@ Other `/commands` go to the agent.
   Pass the session's directory with `--cwd`.
 - `--server URL`: the debug server's `/acp` URL; `--server ""` disables
   mirroring.
+
+acp-chat talks HTTP/2 (h2c) to the debug server, falling back to HTTP/1.1
+with a warning. If its session stream breaks it says so and reconnects. After
+restarting the debug server, restart acp-chat too: the new server does not
+know it takes relayed prompts and permission answers.
 
 ## acp-debug-server
 
@@ -156,9 +164,10 @@ Log markers: `●` info, `◆` waiting for input, `↻` resume/replay/forward,
 
 The server accepts and logs spec violations as `spec:` notes. The only error
 responses are 400 (GET without `Acp-Connection-Id`), 405 (other methods), 500
-(non-flushing writer), 404 from `/debug/messages` for unknown or evicted
-entries, and 400/404/503 from `/debug/live` (missing or unknown session, server
-shutting down). `/debug/messages` returns the exact bytes as received, but bodies are
+(non-flushing writer), 403 (on loopback, a `Host` that isn't a loopback name:
+the DNS-rebinding guard), 404 from `/debug/messages` for unknown or evicted
+entries, 400/404/503 from `/debug/live` (missing or unknown session, server
+shutting down) and 503 from `/debug/log` (shutting down). `/debug/messages` returns the exact bytes as received, but bodies are
 cut at 16 MiB and old messages are evicted (then 404). Identity labels come
 from unverified JWT claims (display only), are sanitized, and raw credentials
 are never logged. Ownership changes are flagged, never enforced. State is in
@@ -166,12 +175,14 @@ memory only.
 
 Secrets: the JSONL file and `/debug/messages` contain full message bodies,
 including any secrets clients put in them (e.g. MCP server headers or env).
-Only the pretty log redacts them: values under `params.mcpServers[*].headers`,
-`.env`, and keys named like authorization, api key, token, secret or password
+Only the pretty log redacts them: in any `mcpServers` list in a message (e.g.
+`params.mcpServers`, or the session request acp-chat mirrors), header and env
+values and keys named like authorization, api key, token, secret or password
 print as `[redacted]`.
 
-There is no auth and the server never rejects a request, so while it runs any
-local web page can POST to it. Only run it when needed.
+There is no auth, so while it runs any local web page can POST to it (it
+cannot read the responses, and answers to relayed questions count only from
+session participants). Only run it when needed.
 
 Relay: a client that drives the agent can advertise
 `clientCapabilities._meta.entire.relay: true` at `initialize` (acp-chat
@@ -183,8 +194,10 @@ sender under the original id. The relayed prompt is recorded as a
 `user_message_chunk` tagged with `_meta.entire.from`. Prompts are relayed only
 while the client reads its session stream (after it switched sessions, the
 stub answers), and only that client's answer counts. If it goes away (DELETE,
-disconnect) or the session closes first, the sender gets an error answer. A
-prompt sent while a turn runs is queued: its turn starts when that one ends.
+disconnect, stops reading the session stream) or the session closes first,
+the sender gets an error answer; a prompt it refuses ends its turn. A prompt
+sent while a turn runs is queued (marked `_meta.entire.queued`): its turn
+starts when that one ends.
 
 Its `session/request_permission` requests are not stub-answered either: the
 server offers them to the session's other participants (id `perm-N`; a live
