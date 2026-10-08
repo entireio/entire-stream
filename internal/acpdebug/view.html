@@ -711,7 +711,8 @@ body.logtab #logview { display: flex; }
       var ai = (e.agent.initialize && e.agent.initialize.agentInfo) || {};
       var se = e.agent.session || {};
       if (!sid || sid === selected) {
-        st.agentName = ai.name ? 'agent ' + ai.name + (ai.version ? ' ' + ai.version : '') : '';
+        st.agentName = ai.name ? 'agent ' + ai.name + (ai.version ? ' ' + ai.version : '')
+          : e.agent.command ? 'agent (' + e.agent.command + ')' : '';
         // Session settings: config options when the agent has them (mode,
         // model, effort, fast), else the older modes/models fields.
         st.settings = {};

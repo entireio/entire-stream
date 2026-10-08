@@ -116,7 +116,7 @@ type session struct {
 	Parent     string               `json:"parent,omitempty"`
 	Name       string               `json:"name,omitempty"`
 	Title      string               `json:"title,omitempty"`
-	Agent      string               `json:"agent,omitempty"` // agentInfo name and version, from a mirroring client's _meta.entire.agent
+	Agent      string               `json:"agent,omitempty"` // agentInfo name and version, from a mirroring client's _meta.entire.agent ("(program)" without agentInfo)
 	Tokens     tokenUsage           `json:"tokens"`          // sum of the turns' usage
 	Cwd        string               `json:"cwd,omitempty"`
 	Status     string               `json:"status"`
@@ -577,11 +577,16 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 				SessionParams struct {
 					Cwd string `json:"cwd"`
 				} `json:"sessionParams"`
+				Command string `json:"command"`
 			} `json:"agent"`
 		}
 		if json.Unmarshal(u.Meta["entire"], &e) == nil && e.Agent != nil {
 			ai := e.Agent.Initialize.AgentInfo
 			s.Agent = strings.TrimSpace(sanitizeClaim(ai.Name) + " " + sanitizeClaim(ai.Version))
+			if s.Agent == "" && e.Agent.Command != "" {
+				// No agentInfo: name it by the program the client ran.
+				s.Agent = "(" + sanitizeClaim(e.Agent.Command) + ")"
+			}
 			// The session/new (or load/resume) request the client sent its
 			// agent: the session's working directory.
 			if cwd := e.Agent.SessionParams.Cwd; cwd != "" {

@@ -47,7 +47,8 @@ The agent's update stream doesn't carry everything a viewer needs, so
 - `agent`: the agent's `initialize` and session results (name, version,
   capabilities, settings) with the requests acp-chat sent
   (`sessionMethod`, `sessionParams`: the debug server takes the session's
-  cwd from them), sent first
+  cwd from them), the login (`authenticate`) if there was one, and the
+  agent's program (`command`), sent first
 - `replay`: `start` and `end` around the history `session/load` replays, so
   it is not counted as new turns (and, for a session the debug server already
   tracks, is logged but not recorded or forwarded again)
@@ -99,8 +100,23 @@ Other `/commands` go to the agent.
 - `--resume ID` / `--load ID`: open an existing agent session instead of a
   new one (`session/resume`, or `session/load`, which replays its history).
   Pass the session's directory with `--cwd`.
+- `--auth METHOD`: log in (ACP `authenticate`) with one of the agent's auth
+  methods before opening the session. Without it, when the agent answers
+  that it needs a login, acp-chat lists the methods it offers and, at a
+  terminal, asks which one to use (piped input: it says to pass `--auth`).
+  A login may open a browser or print a code on the agent's stderr. The
+  debug log notes the method used (`logged in with …`).
+- `--model VALUE`, `--set ID=VALUE` (repeatable): change session settings
+  once the session is open, like `/model` and `/set`, e.g. when an agent's
+  default model is not available to your account (Codex: `--model gpt-5.5`).
 - `--server URL`: the debug server's `/acp` URL; `--server ""` disables
   mirroring.
+
+Checked with Codex (`npx -y @zed-industries/codex-acp`), OpenCode
+(`opencode acp`), Copilot (`copilot --acp`), Cursor (`cursor-agent acp`) and
+Droid (`droid exec --output-format acp`, which needs `--auth` or a pick at
+the login question). An agent that sends no `agentInfo` (Cursor) is named
+by its program, e.g. `who=agent (cursor-agent)`.
 
 acp-chat talks HTTP/2 (h2c) to the debug server, falling back to HTTP/1.1
 with a warning. If its session stream breaks it says so and reconnects with a

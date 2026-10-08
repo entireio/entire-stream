@@ -36,6 +36,20 @@ func realMain() int {
 	ask := flag.Bool("ask", false, "ask before granting agent permission requests")
 	resume := flag.String("resume", "", "resume this agent session (session/resume) instead of starting one; see /sessions")
 	load := flag.String("load", "", "load this agent session (session/load: the agent replays its history) instead of starting one")
+	auth := flag.String("auth", "", "log in with this auth method (an id the agent offers) before opening the session; without it acp-chat asks if the agent needs a login")
+	var settings []acpchat.Setting
+	flag.Func("model", "start the session with this model (same as --set model=VALUE)", func(v string) error {
+		settings = append(settings, acpchat.Setting{ID: "model", Value: v})
+		return nil
+	})
+	flag.Func("set", "start the session with setting `ID=VALUE` (repeatable; see /config)", func(v string) error {
+		id, value, ok := strings.Cut(v, "=")
+		if !ok || id == "" {
+			return errors.New("want ID=VALUE")
+		}
+		settings = append(settings, acpchat.Setting{ID: id, Value: value})
+		return nil
+	})
 	flag.Parse()
 	if flag.NArg() > 0 {
 		fmt.Fprintf(os.Stderr, "unexpected arguments: %v\n", flag.Args())
@@ -65,6 +79,7 @@ func realMain() int {
 	return run(argv, acpchat.Options{
 		In: os.Stdin, Out: os.Stdout, Server: *server, Cwd: *cwd, Handle: *handle, Ask: *ask,
 		Resume: *resume, Load: *load, Interactive: isTerminal(os.Stdin),
+		Auth: *auth, Settings: settings, AgentCommand: agentProgram(argv),
 	})
 }
 
@@ -73,6 +88,20 @@ func realMain() int {
 func isTerminal(f *os.File) bool {
 	st, err := f.Stat()
 	return err == nil && st.Mode()&os.ModeCharDevice != 0
+}
+
+// agentProgram names the agent's program from its command: the package a
+// runner such as npx starts, else the executable's name.
+func agentProgram(argv []string) string {
+	switch filepath.Base(argv[0]) {
+	case "npx", "bunx", "uvx", "pnpx":
+		for _, a := range argv[1:] {
+			if !strings.HasPrefix(a, "-") {
+				return a
+			}
+		}
+	}
+	return filepath.Base(argv[0])
 }
 
 func defaultHandle() string {

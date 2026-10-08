@@ -35,7 +35,21 @@ type Options struct {
 	// later, not its answer, and lines meant for a question someone else
 	// answered are ignored. Piped input answers questions in order.
 	Interactive bool
+	// Auth, if set, is the auth method (an id from the agent's
+	// authMethods) to log in with before opening the session. Without it,
+	// acp-chat asks for one (at a terminal) when the agent says it needs a
+	// login.
+	Auth string
+	// Settings are session settings to change once the session is open,
+	// in order, as /set would (e.g. model to a specific model).
+	Settings []Setting
+	// AgentCommand names the agent's program; it labels an agent that
+	// sends no agentInfo.
+	AgentCommand string
 }
+
+// Setting is one session setting (config option id and value).
+type Setting struct{ ID, Value string }
 
 // Chat is a terminal chat with one ACP agent session. It implements
 // acpclient.Handler.
@@ -63,6 +77,8 @@ type Chat struct {
 	cwd         string            // absolute working directory
 	agentInit   json.RawMessage   // the agent's initialize result
 	initParams  map[string]any    // what acp-chat sent in initialize
+	authMethods []authMethod      // from the initialize result
+	authed      map[string]any    // the authenticate request and answer, once logged in
 	config      []configOption    // the session's settings, as the agent last reported them
 	listed      map[string]string // session id -> cwd, from the last /sessions
 	replaying   bool              // a session/load is replaying history
@@ -213,9 +229,21 @@ func (c *Chat) Run(ctx context.Context, conn *acpclient.Conn) error {
 			Name    string `json:"name"`
 			Version string `json:"version"`
 		} `json:"agentInfo"`
+		AuthMethods []authMethod `json:"authMethods"`
 	}
-	if json.Unmarshal(init, &info) == nil && info.AgentInfo.Name != "" {
-		c.r.line(strings.TrimSpace(fmt.Sprintf("acp-chat: agent %s %s", info.AgentInfo.Name, info.AgentInfo.Version)))
+	_ = json.Unmarshal(init, &info)
+	c.mu.Lock()
+	c.authMethods = info.AuthMethods
+	c.mu.Unlock()
+	if info.AgentInfo.Name != "" {
+		c.r.line(termSafe(strings.TrimSpace(fmt.Sprintf("acp-chat: agent %s %s", info.AgentInfo.Name, info.AgentInfo.Version))))
+	} else if c.opts.AgentCommand != "" {
+		c.r.line(termSafe(fmt.Sprintf("acp-chat: agent %s (it sent no agentInfo)", c.opts.AgentCommand)))
+	}
+	if c.opts.Auth != "" {
+		if err := c.authenticate(ctx, conn, c.opts.Auth); err != nil {
+			return err
+		}
 	}
 	method, id := "session/new", ""
 	switch {
@@ -224,8 +252,29 @@ func (c *Chat) Run(ctx context.Context, conn *acpclient.Conn) error {
 	case c.opts.Resume != "":
 		method, id = "session/resume", c.opts.Resume
 	}
-	if err := c.openSession(ctx, conn, method, id, cwd); err != nil {
+	err = c.openSession(ctx, conn, method, id, cwd)
+	if authRequired(err) && c.opts.Auth == "" {
+		// The agent needs a login first (ACP auth_required): pick one of
+		// its auth methods, log in, and try again.
+		m, ok, cerr := c.chooseAuth(ctx)
+		if cerr != nil {
+			return cerr
+		}
+		if !ok {
+			return err
+		}
+		if err := c.authenticate(ctx, conn, m); err != nil {
+			return err
+		}
+		err = c.openSession(ctx, conn, method, id, cwd)
+	}
+	if err != nil {
 		return err
+	}
+	for _, st := range c.opts.Settings {
+		if err := c.setOption(ctx, conn, st.ID, st.Value); err != nil {
+			return fmt.Errorf("setting %s: %w", st.ID, err)
+		}
 	}
 	c.r.line("acp-chat: type a prompt, /help for commands, /quit to exit")
 
