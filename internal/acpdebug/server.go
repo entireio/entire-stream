@@ -256,6 +256,17 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 		if mismatch != "" && !s.trk.isChildOf(sessID, r.Header.Get(headerSessionID)) {
 			e.Events = append(e.Events, markWarn+" "+mismatch)
 		}
+		if s.trk.refusesControl(sessID, c.Conn, m.Method) {
+			e.Events = append(e.Events, markWarn+" observer session is read-only; control refused")
+			s.log.log(e)
+			if m.isRequest() {
+				conn, _ := s.reg.get(c.Conn)
+				body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": m.ID,
+					"error": map[string]any{"code": -32003, "message": "Observer session is read-only"}})
+				s.push(conn, sessID, m.ID, body, nil)
+			}
+			continue
+		}
 		ev, targets := s.trk.observeForward(c, m, raw, sessID)
 		e.Events = append(e.Events, ev...)
 		// Name the ACP party that said it: what the agent says is posted by

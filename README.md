@@ -3,6 +3,37 @@
 Tooling for streaming live agent sessions in Entire over the
 [Agent Client Protocol](https://agentclientprotocol.com) (ACP).
 
+## Observe ordinary Claude Code sessions (read-only)
+
+The sibling CLI now has an experimental `entire stream` observer. Use a freshly
+built CLI on PATH so existing Entire Claude hooks invoke that version.
+
+1. Here, run `go run ./cmd/acp-debug-server --compact`.
+2. In a checkout with Entire's Claude hooks enabled, run `entire stream`.
+3. In another terminal at that checkout's root, copy the printed
+   `export ENTIRE_STREAM='…'`, then run `claude` normally.
+4. Open <http://127.0.0.1:8787/debug/view>.
+
+Sessions show text, thinking, tool calls and results as Claude writes its
+transcript. These sessions are marked read-only: the composer is hidden and
+control requests are refused. Claude stays in your terminal, with unchanged
+permissions. Only processes inheriting the opt-in variable are observed.
+
+**Local prototype:** transcript content is unredacted and the debug server has
+no authentication. Run it only while needed. Both processes must use the same
+`CLAUDE_CONFIG_DIR`; start Claude from the checkout root. No subagent transcript
+streaming, token totals, token-level deltas, or reconnect recovery yet. A failed
+POST stops the observer rather than risk silently duplicating output. After a
+server restart, restart the observer and Claude with its new opt-in value.
+
+Synthetic end-to-end test (no Claude/API calls):
+
+```sh
+go build -o /tmp/entire-acp-debug-dev ./cmd/acp-debug-server
+(cd ../cli && go build -o /tmp/entire-observer-dev ./cmd/entire)
+python3 scripts/observer-smoke.py --entire /tmp/entire-observer-dev --debug-server /tmp/entire-acp-debug-dev
+```
+
 ## Try it: chat with an agent and watch it live
 
 Terminal 1 — the debug server:
