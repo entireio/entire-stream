@@ -122,7 +122,7 @@ func (s *claudeSource) run(ctx context.Context, st *Status, emit func(Record)) e
 		return err
 	}
 	st.update(func(v *View) {
-		v.Source, v.Stream = "hook receiver ready (a ready receiver does not prove Claude is running)", StreamWaiting
+		v.Source, v.Stream = "hook receiver ready (not proof that Claude is running)", StreamWaiting
 	})
 	st.event("INFO", "attach", "waiting for the next prompt in Claude")
 

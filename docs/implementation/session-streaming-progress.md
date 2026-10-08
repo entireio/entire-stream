@@ -12,7 +12,7 @@ Baseline before changes: `go test ./...` passed (all four packages).
 | T4 Codex → rendered chat | in progress (rendered locally; re-check blocked by daemon drain) | T4/T5 commit |
 | T5 Claude → rendered chat | done | T4/T5 commit |
 | T6 Stop controls + failures | done (Codex offline stop via fake daemon only) | T6 commit |
-| T7 Picker + status TUI | not started | |
+| T7 Picker + status TUI | done (exercised with Claude; Codex blocked by daemon drain) | T7 commit |
 | T8 Local install + core CLI bridge | not started | |
 | T9 Remote demo + runbook | not started | |
 
@@ -237,3 +237,29 @@ of one session leaves another), Codex fake-daemon stop/attach tests.
 
 Limitation: stopping a Codex stream while the daemon is unreachable was only
 exercised against the fake daemon (the shared daemon was not taken down).
+
+## T7 — Picker and status screen: done
+
+`entire-stream` without a session lists Codex threads loaded in the daemon
+and Claude sessions seen by the hooks (provider, full ID, observed state,
+age, title, cwd; one choice per run). Direct selection opens the same
+screen. The screen (x/term raw mode, ANSI redraw every 500 ms, no framework)
+shows provider and version, full source and remote IDs (remote `pending`
+until assigned), stream state with elapsed time or stop reason, source state
+and last event, ACP state and endpoint, observed session state and its age,
+records sent/pending/failed, last send and bytes, viewer URL, latest error,
+and the last 10 events. `[s]` stops and keeps the final state; `[q]`/Ctrl-C
+stops and exits, then prints source ID, remote ID, viewer URL and counts to
+the normal screen. Redirected output or `--plain` prints identity, status
+changes and event lines without redraws (used throughout T4–T6).
+
+Manual checks (tmux): picker listing both providers → Claude stream at 110
+columns with a tool turn; `s` → `STOPPED … stopped by the operator`; `q` →
+identity summary; 60 columns → IDs/URLs wrapped, not cut; Ctrl-C; plain
+output in T4–T6 logs. Fixed: two-column rows ran together for long values.
+
+Limitations: the screen was exercised live with Claude only; the Codex
+states it shows (attach wait, waiting for approval, idle) were exercised with
+`--plain` in T4 and the fake daemon. Session state for Claude comes from
+hooks only (no `Stop` on denial, so it stays "waiting for approval" until
+`idle_prompt`).
