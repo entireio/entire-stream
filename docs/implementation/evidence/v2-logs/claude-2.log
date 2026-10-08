@@ -1,0 +1,31 @@
+17:19:32  entire session stream  claude:1f76052d-656a-4347-9eed-72a59476ed38
+          source ID  1f76052d-656a-4347-9eed-72a59476ed38
+17:19:32  stream: CONNECTING
+17:19:32  source: connecting
+17:19:32  ACP server: connecting
+17:19:32  session: unknown
+17:19:39  remote ID: sess_e8bb490bdf9f8c7e
+17:19:39  viewer: http://127.0.0.1:18792/debug/view#sess_e8bb490bdf9f8c7e
+17:19:39  ACP server: connected
+17:19:39  INFO    attach                             2 hook(s) from before attachment ignored
+17:19:39  stream: WAITING FOR NEXT TURN
+17:19:39  source: hook receiver ready (not proof that Claude is running)
+17:19:39  INFO    attach                             waiting for the next prompt in Claude
+17:19:52  stream: STREAMING
+17:19:52  session: turn active
+17:19:52  SENT    hook UserPromptSubmit              V2-NEXT-2: use the Bash tool to run `ls no-such-dir` (it fails), then reply wit…
+17:19:52  SENT    transcript user                    V2-NEXT-2: use the Bash tool to run `ls no-such-dir` (it fails), then reply wit…
+17:19:54  SENT    hook PostToolBatch                 
+17:19:54  SENT    transcript assistant               tool Bash
+17:19:54  SENT    transcript user                    tool result
+17:19:55  session: idle
+17:19:56  SENT    transcript assistant               
+17:19:56  SENT    transcript assistant               Same as last time: `ls` failed because `no-such-dir` doesn't exist.
+17:19:56  SENT    transcript system                  
+17:19:56  SENT    transcript system                  
+17:19:56  SENT    hook Stop                          
+17:20:40  stop: stopped from another terminal
+17:20:40  ACP server: closed
+17:20:40  stream: STOPPED
+17:20:40  forwarded 10 record(s), 13 KB (HTTP-accepted, not proof of rendering); 0 failed
+EXIT=0

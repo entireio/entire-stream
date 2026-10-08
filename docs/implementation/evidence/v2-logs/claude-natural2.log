@@ -1,0 +1,33 @@
+17:21:52  entire session stream  claude:1f76052d-656a-4347-9eed-72a59476ed38
+          source ID  1f76052d-656a-4347-9eed-72a59476ed38
+17:21:52  stream: CONNECTING
+17:21:52  source: connecting
+17:21:52  ACP server: connecting
+17:21:52  session: unknown
+17:21:52  remote ID: sess_2579aadf54f097ee
+17:21:52  viewer: http://127.0.0.1:18791/debug/view#sess_2579aadf54f097ee
+17:21:52  ACP server: connected
+17:21:52  stream: WAITING FOR NEXT TURN
+17:21:52  source: hook receiver ready (not proof that Claude is running)
+17:21:52  INFO    attach                             waiting for the next prompt in Claude
+17:21:56  stream: STREAMING
+17:21:56  session: turn active
+17:21:57  SENT    hook UserPromptSubmit              V2-FINAL-2: use the Bash tool to run `echo final-tool`, then reply with the two…
+17:21:59  SENT    transcript user                    V2-FINAL-2: use the Bash tool to run `echo final-tool`, then reply with the two…
+17:21:59  session: idle
+17:22:00  SENT    hook PostToolBatch                 
+17:22:00  session: ended
+17:22:01  stop: the observed session ended; sending its final records
+17:22:02  SENT    transcript assistant               
+17:22:03  SENT    transcript assistant               tool Bash
+17:22:05  SENT    transcript user                    tool result
+17:22:06  SENT    transcript assistant               delivered ok
+17:22:08  SENT    transcript system                  
+17:22:09  SENT    transcript system                  
+17:22:11  SENT    hook Stop                          
+17:22:12  SENT    hook SessionEnd                    
+17:22:12  stop: the observed session ended
+17:22:12  ACP server: closed
+17:22:12  stream: STOPPED
+17:22:12  forwarded 11 record(s), 14 KB (HTTP-accepted, not proof of rendering); 0 failed
+EXIT=0

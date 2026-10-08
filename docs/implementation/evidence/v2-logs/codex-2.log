@@ -1,0 +1,35 @@
+17:19:32  entire session stream  codex:01a11c17-6e6d-7c91-a2f7-a2ea195ec274
+          source ID  01a11c17-6e6d-7c91-a2f7-a2ea195ec274
+17:19:32  stream: CONNECTING
+17:19:32  source: connecting
+17:19:32  ACP server: connecting
+17:19:32  session: unknown
+17:19:39  remote ID: sess_bc20d54cb398c805
+17:19:39  viewer: http://127.0.0.1:18792/debug/view#sess_bc20d54cb398c805
+17:19:39  ACP server: connected
+17:19:39  stream: WAITING FOR NEXT TURN
+17:19:39  source: daemon attached (app-server 0.161.0)
+17:19:39  session: idle
+17:19:39  session: turn active
+17:19:39  session: idle
+17:19:53  session: turn active
+17:19:53  stream: STREAMING
+17:19:53  SENT    turn/started                       inProgress
+17:19:53  SENT    item/started userMessage           
+17:19:53  SENT    item/completed userMessage         
+17:19:55  SENT    item/started agentMessage          
+17:19:55  SENT    item/completed agentMessage        I’ll run the command.
+17:19:56  SENT    item/started commandExecution      /bin/zsh -lc 'ls no-such-dir'
+17:19:56  SENT    item/completed commandExecution    /bin/zsh -lc 'ls no-such-dir'
+17:19:56  SENT    thread/tokenUsage/updated          
+17:19:58  SENT    item/started agentMessage          
+17:19:58  SENT    item/completed agentMessage        The command failed because `no-such-dir` does not exist.
+17:19:58  SENT    thread/tokenUsage/updated          
+17:19:58  session: idle
+17:19:58  SENT    turn/completed                     completed
+17:20:40  stop: stopped from another terminal
+17:20:40  source: detached (unsubscribed)
+17:20:40  ACP server: closed
+17:20:40  stream: STOPPED
+17:20:40  forwarded 32 record(s), 10 KB (HTTP-accepted, not proof of rendering); 0 failed
+EXIT=0

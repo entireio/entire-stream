@@ -1,0 +1,10 @@
+17:18:19  entire session stream  codex:01a11c17-6e6d-7c91-a2f7-a2ea195ec274
+          source ID  01a11c17-6e6d-7c91-a2f7-a2ea195ec274
+17:18:19  stream: ERROR / INCOMPLETE
+17:18:19  source: connecting
+17:18:19  ACP server: connecting
+17:18:19  session: unknown
+17:18:19  error: codex:01a11c17-6e6d-7c91-a2f7-a2ea195ec274 is already being streamed by process 11852 (stop it with `entire session stream stop codex:01a11c17-6e6d-7c91-a2f7-a2ea195ec274`)
+17:18:19  forwarded 0 record(s), 0 B (HTTP-accepted, not proof of rendering); 0 failed
+entire-stream: codex:01a11c17-6e6d-7c91-a2f7-a2ea195ec274 is already being streamed by process 11852 (stop it with `entire session stream stop codex:01a11c17-6e6d-7c91-a2f7-a2ea195ec274`)
+EXIT=1

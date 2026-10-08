@@ -1,0 +1,25 @@
+17:24:13  entire session stream  claude:0000aaaa-0000-0000-0000-00000000demo
+          source ID  0000aaaa-0000-0000-0000-00000000demo
+17:24:13  stream: CONNECTING
+17:24:13  source: connecting
+17:24:13  ACP server: connecting
+17:24:13  session: unknown
+17:24:13  remote ID: sess_8e46beaee7e685ac
+17:24:13  viewer: http://127.0.0.1:18788/debug/view#sess_8e46beaee7e685ac
+17:24:13  ACP server: connected
+17:24:13  stream: WAITING FOR NEXT TURN
+17:24:13  source: hook receiver ready (not proof that Claude is running)
+17:24:13  INFO    attach                             waiting for the next prompt in Claude
+17:24:15  stream: STREAMING
+17:24:15  session: turn active
+17:24:15  SENT    hook UserPromptSubmit              
+17:24:15  SENT    transcript user                    partial-final-write demo
+17:24:15  session: ended
+17:24:16  stop: the observed session ended; sending its final records
+17:24:16  SENT    transcript assistant               final answer
+17:24:16  SENT    hook SessionEnd                    
+17:24:16  stop: the observed session ended
+17:24:16  ACP server: closed
+17:24:16  stream: STOPPED
+17:24:16  forwarded 4 record(s), 964 B (HTTP-accepted, not proof of rendering); 0 failed
+EXIT=0

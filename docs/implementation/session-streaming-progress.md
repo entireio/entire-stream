@@ -6,15 +6,15 @@ Baseline before changes: `go test ./...` passed (all four packages).
 
 | Task | Status | Commits |
 | --- | --- | --- |
-| T1 Codex observation gaps | done | T1/T2 commit |
-| T2 Claude capture gaps | done | T1/T2 commit |
-| T3 Foreground command + ACP path | done | T3 commit |
-| T4 Codex → rendered chat | done (local server; remote in T9) | T4/T5 commit, T8 commit |
-| T5 Claude → rendered chat | done | T4/T5 commit |
-| T6 Stop controls + failures | done (Codex offline stop via fake daemon only) | T6 commit |
-| T7 Picker + status TUI | done | T7 commit |
-| T8 Local install + core CLI bridge | done | here: T8 commit; entireio/cli `cli-plugin-stream-session` @ `59efd85ea` |
-| T9 Remote demo + runbook | done locally; remote run waived by the user | T9 commit |
+| T1 Codex observation gaps | done | `d72c3f6` |
+| T2 Claude capture gaps | done; revisited by SS-002/004/006 | `d72c3f6`, `d99f19d` |
+| T3 Foreground command + ACP path | done | `0496f96`, lint `58bd440` |
+| T4 Codex → rendered chat | done (local server) | `ec77980`, `b850795` |
+| T5 Claude → rendered chat | done; revisited by SS-001/002/004/006 | `ec77980`, `d99f19d`, `01cb832` |
+| T6 Stop controls + failures | done; revisited by SS-001/003/005 | `9d1e7f6`, `ae5dc16`, `92d7c99`, `01cb832` |
+| T7 Picker + status TUI | done; revisited by SS-005/006 | `c025f51`, `92d7c99` |
+| T8 Local install + core CLI bridge | done | `b850795`; entireio/cli `cli-plugin-stream-session` @ `59efd85ea` |
+| T9 Remote demo + runbook | done locally (remote waived by the user); demo repeated after review v1 | `c1e82ea`, `bbd97fb`, v2 evidence commit |
 
 ## T1 — Codex observation gaps: done
 
@@ -131,12 +131,8 @@ Evidence:
   parse, 400/403, read-only) — PASS. `mise run test:interop` — PASS.
 
 Deviations: kind `codex.serverRequest` added (approval requests are server
-requests, not notifications; needed to show approval waits). `golangci-lint`
-(adopted from entireio/cli, new-code-only) still reports ~190 stylistic
-findings in the new code (blank-assigned `json.Unmarshal` errors, repeated
-protocol strings, unwrapped stdlib errors, CLI `fmt.Print`); substantive ones
-(error wrapping, capitalized errors, nil-error return) were fixed.
-`mise run lint` therefore fails; left for hardening.
+requests, not notifications; needed to show approval waits). The lint
+findings this note originally deferred were resolved under SS-007.
 
 ## T4 — Codex → rendered chat: done
 
@@ -333,8 +329,7 @@ interop — all PASS.
 
 - Remote/tunnelled server not exercised (waived). Unauthenticated debug
   server must stay on loopback.
-- Lint: ~190 stylistic `golangci-lint` findings remain in new code here
-  (`mise run lint` fails); the core CLI change is lint-clean.
+- Lint: resolved under SS-007 (`mise run lint` passes).
 - Added envelope kind `codex.serverRequest`; Claude forwards only
   `user`/`assistant`/`system` transcript records; `Notification` added to the
   Claude hooks (denials/interrupts fire no other hook).
@@ -377,3 +372,160 @@ Mutation check (each change temporarily applied, test must fail): Claude
 "start at the prompt's record" rule, partial-line skip, terminal settle
 wait; Codex next-turn filter, delta/completed reconciliation, unsubscribe on
 stop — all caught. Not covered: the browser's rendering (needs a browser).
+
+## Implementation review v1 — findings SS-001 to SS-007
+
+Review: `docs/reviews/session-streaming-review-v1.md` (against `bbd97fb`),
+committed unchanged with its reproducers in `cd71a65`. Statuses below are the
+implementer's; the reviewer's v2 assessment is pending.
+
+Before any fix, the review reproducers were run on the reviewed code: all
+five Go regressions failed as described, and `tui_sigterm.py` reported
+"FAIL: SIGTERM does not exit the finished status screen". Each new
+regression test below was also run against the pre-fix file and fails there.
+
+| ID | Status | Fix commit | Regression tests |
+| --- | --- | --- | --- |
+| SS-001 | fixed | `01cb832` | `TestNaturalEndDeliversQueuedFinalRecords`, `TestNaturalEndReportsUndeliveredFinalRecords` (refused, deadline), `TestOperatorStopStillDiscardsQueuedRecords`, e2e `TestE2ECodexSourceClosedDeliversQueuedRecords` |
+| SS-002 | fixed | `d99f19d` | `TestQueuedPreBoundaryPromptDoesNotBlockNextTurn`, `TestUnmatchedPromptDoesNotBlockLaterTurns`, `TestPromptDuringACPSetupIsExcludedConsistently` |
+| SS-003 | fixed | `ae5dc16` | `TestConcurrentStartsHaveExactlyOneOwner` (200 rounds × 4 starters), `TestStaleEntryRecoveryKeepsLiveOwners` |
+| SS-004 | fixed | `d99f19d` | `TestFinalTranscriptRecordAtSessionEnd` (quiet interval, completed within bound, deadline) |
+| SS-005 | fixed | `92d7c99` | e2e `TestE2EStatusScreenExitsOnSIGTERM` (during capture, after error, after [s]) via `scripts/pty_signal.py` |
+| SS-006 | fixed | `d99f19d` | `TestStaleTerminalHooksAreIgnored` |
+| SS-007 | fixed | `58bd440` | `mise run lint` exit 0 ("0 issues"); `TestSetupClaudeRefusesMalformedHooks` |
+
+### SS-001 — final records on natural completion
+
+Natural completion (Claude `SessionEnd`, Codex `thread/closed`) now stops
+capture but keeps sending, with its own context, until the queue is empty and
+nothing is in flight, bounded by `finishTimeout` (15 s; one stalled upload
+already fails at the 10 s send timeout). Upload failure, server loss, the
+deadline, or an operator stop during the wait end as `ERROR / INCOMPLETE`;
+nothing is retried. Explicit stop still discards at once. A failed upload
+keeps the in-flight mark so the wait cannot mistake it for delivery.
+
+- Pre-fix: the e2e Codex closure through a slowed proxy forwarded **0**
+  records ("1 failed"); after: all records, exit 0.
+- Review reproducer `TestReviewV1NaturalEndDiscardsFinalChat`: PASS.
+- Live (Claude, 1.5 s per upload): `/exit` with 8 records still queued → all
+  11 delivered, `STOPPED`, exit 0, 12.4 s after exit; viewer shows the final
+  answer and "Claude session ended" (`evidence/v2-claude-natural-end-queued.png`,
+  `evidence/v2-logs/claude-natural2.log`).
+
+Limitation: quitting the Codex TUI does not close the thread in the shared
+daemon (it stayed loaded and idle for >60 s with the observer subscribed), so
+the live Codex natural end could not be produced; it is covered by the e2e
+replay of a `thread/closed` notification. The operator stops such a stream.
+
+### SS-002 — one attachment boundary for hooks and transcript
+
+Hooks queued on the control socket while the stream was being set up are
+discarded at the moment the transcript offset is taken (logged as "N hook(s)
+from before attachment ignored"); their turn is excluded like the bytes
+behind the offset. Until its record is found, the forwarding gate follows the
+newest prompt, so a prompt whose record is unreachable cannot block later
+turns.
+
+- Review reproducer `TestReviewV1QueuedClaudePromptLosesNextTurn`: fails at
+  its intermediate `reviewWait(... StreamStreaming)` right after the queued
+  pre-boundary hook. That wait encodes the old behaviour (admitting the old
+  hook); the fix keeps the stream `WAITING FOR NEXT TURN` instead, which the
+  acceptance asks for ("that turn is consistently excluded"). With only that
+  wait changed to `StreamWaiting`, the reproducer's final assertion (2
+  transcript records) passes. Not changed in `docs/reviews/`; offered for the
+  reviewer to assess.
+- Live (both providers, handshake stalled ~6 s by a demo proxy): a prompt run
+  during setup was excluded (Claude: "2 hook(s) from before attachment
+  ignored"; Codex: completed before subscribing); the next turn, with a
+  failing tool, rendered exactly once (`evidence/v2-*-attach-during-setup.png`).
+  With a ~14 s stall the 10 s handshake bound failed both streams visibly
+  (`delivery unknown`, exit 1) — `evidence/v2-logs/*-a.log`.
+
+### SS-003 — atomic ownership
+
+`listenControl` takes a non-blocking `flock` on `<socket>.lock` first; only
+the holder removes a leftover socket, listens, and on close removes the
+socket before releasing the lock (`SetUnlinkOnClose(false)`). `stop` deletes
+a socket only if it can take the free lock (confirmed stale); an unresponsive
+live owner is reported, not removed. The kernel releases the lock when an
+owner dies, so stale recovery stays automatic.
+
+- Review reproducer: PASS 20 runs × 30 attempts. Own test: PASS 10 runs × 200
+  rounds with `-race`; the pre-fix code fails it on the first rounds.
+- Live: two streams started simultaneously per provider → one owner, the
+  other refused at once ("already being streamed by process …", exit 1).
+
+Limitation: leaves `<socket>.lock` files in the private run directory
+(empty, reused by the next stream).
+
+### SS-004 — incomplete final record
+
+Terminal settling waits (≤ 3 s) until the file is quiet **and** ends with a
+newline. After `SessionEnd`, bytes still not forming a complete line fail the
+stream ("the final transcript record was still incomplete … stream
+incomplete"). Partial lines during capture, and after `Stop`, are retained as
+before (later writes complete them).
+
+- Review reproducer `TestReviewV1IncompleteFinalLineMustError`: PASS.
+- Live (installed binary, real hook command, synthetic transcript): completed
+  0.3 s after `SessionEnd` → delivered, exit 0 in 0.8 s; still partial → exit
+  1 after 3.2 s (`evidence/v2-logs/partial-*.log`). A real Claude session
+  cannot be made to leave a half-written final record on demand.
+
+### SS-005 — cancellation of a finished status screen
+
+Cancellation after the run finished now exits; consumed channels
+(cancellation, closed stdin) are disabled so they cannot spin the loop; the
+terminal restore is deferred for every exit path.
+
+- `docs/reviews/repro-v1/tui_sigterm.py`: PASS. The new PTY test failed on the
+  pre-fix code in exactly the two finished cases.
+- While converting it, the first driver version reported false failures:
+  macOS drops unread pty output when the last slave descriptor closes, and a
+  driver that stops reading lets redraws fill the pty buffer so the program
+  blocks in `write`. The driver now holds the slave open and keeps draining;
+  these were harness artefacts, not product defects.
+- Live (real Codex, status screen via `entire session stream`): `[s]` →
+  `STOPPED … detached (unsubscribed)`, `[q] Exit` shown; SIGTERM → exit 0
+  with the identity summary on the restored screen.
+
+### SS-006 — stale terminal hooks
+
+The Claude source tracks the current prompt separately from the boundary.
+`Stop`, `StopFailure` and `idle_prompt` notifications for another prompt are
+ignored (not treated as terminal, state unchanged, not forwarded, logged as
+"from an earlier turn: ignored"); matching ones still settle, read and end
+the turn.
+
+- Review reproducer `TestReviewV1StaleStopMustNotOverwriteCurrentState`: PASS.
+
+### SS-007 — lint
+
+`mise run lint` passes (`0 issues`, gofmt, go.mod, shellcheck) without
+changing `.golangci.yaml`. Findings were resolved with explicit lenient
+decode/encode helpers, typed ACP update structs, protocol constants, wrapped
+errors, context-aware dials/subprocesses and closed bodies. 39 narrow
+`//nolint` directives remain, each with the reason `nolintlint` requires
+(reading the user's transcript/settings paths, short `/tmp` socket dirs in
+tests, best-effort hook delivery, lenient decoding helper). Real fixes found
+along the way: a stream response body leaked when opening was abandoned;
+`setup claude` silently rewrote a malformed hooks section (now refused, new
+test); `Stop`, `SetupClaude` and `List` write to a caller-supplied writer.
+
+### Verification after the fixes (all run on `58bd440`)
+
+| Command | Result |
+| --- | --- |
+| `go test -race -count=1 ./...` | PASS (all packages) |
+| `scripts/with-server.sh scripts/smoke.sh` | PASS (incl. native-stream step) |
+| `mise run test:interop` | PASS |
+| `mise run lint` | PASS, exit 0, `0 issues` |
+| review Go reproducers (overlay) | 4 PASS; SS-002 as described above |
+| review `tui_sigterm.py` | PASS |
+
+Local demo (disposable sessions: Claude Code 2.1.294 `1f76052d-…`, Codex
+thread `01a11c17-6e6d-…` on daemon 0.161.0; loopback server; logs in
+`evidence/v2-logs/`): concurrent starts, attach during ACP setup, next-turn
+rendering with failing tools, cross-terminal stop (0.08 s) with both agents
+answering afterwards, status-screen `[s]` + SIGTERM, Claude natural end with
+queued records, synthetic incomplete final write.
