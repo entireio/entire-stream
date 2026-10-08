@@ -48,6 +48,13 @@ The installer adds `SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`, an
 installed. Using Entire's dispatcher also supports managed plugins whose bin
 directory is added to PATH by Entire rather than by the user's shell.
 
+First-use consent reads stdin synchronously; it never leaves a background reader
+behind. Ctrl-C uses normal process interruption at this prompt, exiting without
+installing hooks. Graceful signal-driven shutdown starts only once the observer
+runs. For embedded/test callers of `streamcmd.Run`, cancellation is checked before
+and after consent input: a context cannot interrupt an arbitrary caller-owned
+`io.Reader`. Use `--install-hooks` for explicitly consented noninteractive use.
+
 Safety and ownership:
 
 - Only `.claude/settings.local.json` is edited; shared settings, permissions,

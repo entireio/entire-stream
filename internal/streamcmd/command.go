@@ -10,12 +10,16 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/entireio/entire-stream/internal/claudehooks"
 	"github.com/entireio/entire-stream/internal/streamobserver"
 )
+
+const installAction = "install"
 
 const usage = `Usage: entire stream [--cwd DIR] [--server URL] [--install-hooks]
        entire stream hooks install|uninstall [--cwd DIR]
@@ -38,23 +42,30 @@ or use the flag (Entire otherwise filters that environment variable).
 `
 
 // Run is the CLI entry point, with injectable I/O for first-use consent tests.
+// Consent reads synchronously from caller-owned input; context cancellation is
+// checked around that read, not used to interrupt arbitrary io.Reader values.
 func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer, interactive bool) error {
 	if len(args) > 0 && args[0] == "hook" {
 		// All observer failures are nonblocking. In particular, never print a
 		// decision, context injection, or raw hook data to Claude's stdout/stderr.
-		_ = streamobserver.HandleHook(ctx, in, os.Getenv(streamobserver.Env))
+		_ = streamobserver.HandleHook(ctx, in, os.Getenv(streamobserver.Env)) //nolint:errcheck // Observer failures must never affect Claude hook decisions or output.
 		return nil
 	}
 	if len(args) > 0 && args[0] == "agent-help" {
 		if len(args) > 1 && args[len(args)-1] == "--json" {
-			return json.NewEncoder(out).Encode(map[string]any{"name": "stream", "audience": "user-owned", "help": usage})
+			if err := json.NewEncoder(out).Encode(map[string]any{"name": "stream", "audience": "user-owned", "help": usage}); err != nil {
+				return fmt.Errorf("write agent help: %w", err)
+			}
+			return nil
 		}
-		_, err := io.WriteString(out, usage)
-		return err
+		if _, err := io.WriteString(out, usage); err != nil {
+			return fmt.Errorf("write help: %w", err)
+		}
+		return nil
 	}
 	action := "run"
 	if len(args) > 0 && args[0] == "hooks" {
-		if len(args) < 2 || (args[1] != "install" && args[1] != "uninstall") {
+		if len(args) < 2 || (args[1] != installAction && args[1] != "uninstall") {
 			return errors.New("usage: entire stream hooks install|uninstall [--cwd DIR]")
 		}
 		action = args[1]
@@ -71,20 +82,20 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
-		return err
+		return fmt.Errorf("parse stream flags: %w", err)
 	}
 	if flags.NArg() != 0 {
 		return fmt.Errorf("unexpected argument %q", flags.Arg(0))
 	}
 	project, err := claudehooks.Resolve(ctx, *cwd)
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve stream checkout: %w", err)
 	}
 	if action != "run" {
-		if _, err := project.Change(ctx, action == "install"); err != nil {
-			return err
+		if _, err := project.Change(ctx, action == installAction); err != nil {
+			return fmt.Errorf("change stream hooks: %w", err)
 		}
-		if action == "install" {
+		if action == installAction {
 			fmt.Fprintln(out, "Observer hooks installed in .claude/settings.local.json (locally ignored). Start Claude with the opt-in value from 'entire stream'.")
 		} else {
 			fmt.Fprintln(out, "Observer hooks removed. Other settings, hooks and the local ignore rule were retained.")
@@ -94,17 +105,17 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 	if *home == "" {
 		userHome, err := os.UserHomeDir()
 		if err != nil {
-			return err
+			return fmt.Errorf("resolve user home: %w", err)
 		}
 		*home = filepath.Join(userHome, ".claude")
 	}
 	*home, err = filepath.Abs(*home)
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve Claude home: %w", err)
 	}
 	installed, err := project.Installed(ctx)
 	if err != nil {
-		return err
+		return fmt.Errorf("inspect stream hook installation: %w", err)
 	}
 	if !installed && !*install {
 		if !interactive {
@@ -124,15 +135,22 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 	}
 	if *install {
 		if _, err := project.Change(ctx, true); err != nil {
-			return err
+			return fmt.Errorf("install stream hooks: %w", err)
 		}
 	}
 	fmt.Fprintln(errout, "Local read-only observer: transcript content is UNREDACTED. Only run the debug server while needed.")
-	return streamobserver.Run(ctx, streamobserver.Config{
+	// Leave Ctrl-C/SIGTERM at their normal process-exit behavior during consent.
+	// Only the long-lived observer needs graceful signal-driven cancellation.
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := streamobserver.Run(ctx, streamobserver.Config{
 		Repo: project.Repo, ClaudeHome: *home, Server: *server,
 		Ready: func(endpoint string) {
 			fmt.Fprintf(out, "In another terminal at %q, set:\n\n  export ENTIRE_STREAM='%s'\n\nThen start Claude normally (using the same Claude config directory).\nStop this observer with Ctrl-C. Unset ENTIRE_STREAM to opt out.\n", project.Repo, endpoint)
 		},
 		Report: func(message string) { fmt.Fprintln(errout, message) },
-	})
+	}); err != nil {
+		return fmt.Errorf("run stream observer: %w", err)
+	}
+	return nil
 }

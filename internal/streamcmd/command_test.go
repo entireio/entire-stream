@@ -14,6 +14,8 @@ import (
 	"github.com/entireio/entire-stream/internal/claudehooks"
 )
 
+const cwdFlag = "--cwd"
+
 func checkout(t *testing.T) string {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
@@ -37,7 +39,7 @@ func TestFirstUseConsent(t *testing.T) {
 			dir := checkout(t)
 			var out, stderr bytes.Buffer
 			// Invalid remote target proves acceptance installs without contacting a server.
-			err := Run(t.Context(), []string{"--cwd", dir, "--server", "https://example.invalid"}, strings.NewReader(tc.answer), &out, &stderr, tc.interactive)
+			err := Run(t.Context(), []string{cwdFlag, dir, "--server", "https://example.invalid"}, strings.NewReader(tc.answer), &out, &stderr, tc.interactive)
 			if err == nil {
 				t.Fatal("expected a refusal or invalid local target error")
 			}
@@ -62,7 +64,7 @@ func TestExplicitHookCommands(t *testing.T) {
 	dir := checkout(t)
 	var out, stderr bytes.Buffer
 	for _, verb := range []string{"install", "install", "uninstall", "uninstall"} {
-		if err := Run(t.Context(), []string{"hooks", verb, "--cwd", dir}, strings.NewReader(""), &out, &stderr, false); err != nil {
+		if err := Run(t.Context(), []string{"hooks", verb, cwdFlag, dir}, strings.NewReader(""), &out, &stderr, false); err != nil {
 			t.Fatal(err)
 		}
 	}
