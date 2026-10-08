@@ -347,3 +347,33 @@ interop — all PASS.
   rewrites the settings file with sorted keys.
 - No rendering of images/skills/usage beyond placeholders; no durable
   delivery, retry, or background mode (by design).
+
+## Follow-up: automated end-to-end test
+
+`cmd/entire-stream/e2e_test.go` (`mise run test:stream-e2e`; also runs in
+`go test ./...`, skipped with `-short`) builds `entire-stream` and
+`acp-debug-server`, runs them as processes, and checks the server's parsed
+`/debug/transcript` and `/debug/sessions`. No real agent or API call:
+
+- Codex: a fake daemon on a Unix socket (found through a `codex` stand-in on
+  PATH) replays the recorded native traffic after `thread/resume`.
+  - attached recording: 6 prompts, the final answer once, tool results
+    (error/approved/declined), turn ends `end_turn…cancelled…`; then the
+    server is killed → `ERROR / INCOMPLETE`, exit 1.
+  - mid-turn recording: attach reports the excluded running turn, its late
+    answer never appears, the next prompt does; `entire-stream stop` from
+    another process → exit 0, `thread/unsubscribe` sent, no daemon request
+    ever answered.
+- Claude: the recorded transcript is written as Claude did, and the real
+  `entire-stream hook claude` command is run for each hook (must return
+  within 2 s with no output). History and a running turn (last line half
+  written) precede attach; that turn's last records land after the next
+  prompt's hook; `Stop` fires 150 ms before the final answer is written.
+  Only the new prompt, its tool result and answer stream, with one
+  `end_turn`; a duplicate stream is refused; `stop` exits 0; hooks still
+  return promptly with no stream.
+
+Mutation check (each change temporarily applied, test must fail): Claude
+"start at the prompt's record" rule, partial-line skip, terminal settle
+wait; Codex next-turn filter, delta/completed reconciliation, unsubscribe on
+stop — all caught. Not covered: the browser's rendering (needs a browser).

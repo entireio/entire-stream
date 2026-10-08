@@ -87,6 +87,7 @@ the next prompt.
 
 ```sh
 go test -race ./...
+mise run test:stream-e2e                     # also part of go test ./...
 scripts/with-server.sh scripts/smoke.sh      # includes the native-stream step
 mise run test:interop
 # core CLI: mise run check
