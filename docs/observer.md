@@ -1,0 +1,183 @@
+# Claude hook observer: external command MVP
+
+`cmd/entire-stream` builds `entire-stream`. The existing Entire external-command
+dispatcher invokes it for `entire stream`, forwarding arguments and stdio. All
+streaming and hook installation code lives here. There is no dependency on the
+CLI's Go module, agent interfaces, session storage, or checkpoint lifecycle.
+
+## Commands and consent
+
+- `entire stream`: start a read-only observer for the current git checkout.
+  First use offers to install hooks; the default answer is **No**. Without an
+  interactive input, use the explicit install command or `--install-hooks`.
+- `entire stream --install-hooks`: consent to install/update hooks and start.
+- `entire stream hooks install`: install hooks without starting a stream.
+- `entire stream hooks uninstall`: remove only this plugin's hook entries.
+- `entire stream hook`: internal callback receiving Claude's native JSON on
+  stdin. With no `ENTIRE_STREAM`, it returns without reading stdin or doing I/O.
+- `entire stream agent-help [--json]`: plugin help, also reachable through
+  `entire agent-help stream` on CLIs supporting plugin help delegation.
+
+`--cwd DIR` chooses a checkout; the observer and configuration use its git root.
+`--server` selects a **literal-loopback HTTP URL** (default
+`http://127.0.0.1:8787/acp`). `--claude-config-dir` selects Claude's home, otherwise
+`CLAUDE_CONFIG_DIR` or `~/.claude` is used. Entire filters environment variables
+when dispatching external commands: pass the flag for a custom Claude home, or
+set `ENTIRE_PLUGIN_ENV=CLAUDE_CONFIG_DIR` to forward that variable. `ENTIRE_STREAM`
+is already forwarded under the CLI's `ENTIRE_*` allowlist.
+
+The plugin prints an ephemeral `ENTIRE_STREAM='http://127.0.0.1:PORT/hook#TOKEN'`
+value. Copy it into another terminal at the selected checkout root and start
+Claude there. Only processes inheriting that value participate. An already
+running Claude cannot inherit it retroactively. Stopping the observer doesn't
+stop Claude; unset the variable and restart Claude to opt a terminal out.
+Installing hooks is **not** consent to automatically share future sessions.
+
+## Local configuration
+
+Claude supports a `hooks` section in `.claude/settings.local.json`; a separate
+`hooks.local.json` is unnecessary. See the upstream
+[settings](https://code.claude.com/docs/en/settings) and
+[hooks](https://code.claude.com/docs/en/hooks) references. Lists merge across
+settings scopes, so these hooks coexist with shared checkpoint hooks. Managed
+Claude policy can disable local hooks; the plugin does not bypass that policy.
+
+The installer adds `SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`, and
+`SessionEnd` command hooks. Each runs the literal **`entire stream hook`**, with a
+2-second Claude timeout. No repository-relative executable or script is
+installed. Using Entire's dispatcher also supports managed plugins whose bin
+directory is added to PATH by Entire rather than by the user's shell.
+
+Safety and ownership:
+
+- Only `.claude/settings.local.json` is edited; shared settings, permissions,
+  checkpoint hooks and global Claude configuration are not changed.
+- Installation is idempotent. Unknown JSON fields and other hook commands are
+  preserved, including when they share a matcher group with our command.
+- Removal matches only command hooks with exactly `entire stream hook`. Empty
+  groups created by removing our entries disappear; other entries remain.
+- The local settings file must be **untracked**. If it isn't already ignored,
+  the installer adds `/.claude/settings.local.json` to the git common directory's
+  `info/exclude`, which also works with linked worktrees. `.gitignore` is not
+  edited. Uninstall retains the exclusion and settings file because other local
+  settings may depend on them.
+- Repository and git-common roots are resolved through git, not guessed from a
+  `.git` pathname. Directory/file symlinks under those roots are refused.
+  Reads are bounded; writes use a same-directory atomic rename and private
+  permissions. Malformed JSON fails closed.
+- A temporary exclusive lock prevents concurrent plugin installers. A crashed
+  installer can leave `.entire-stream-hooks.lock`; remove it only after checking
+  no installer is still running. A second read detects concurrent local-settings
+  edits; it is not a transaction with Claude or other config editors.
+
+The plugin can be installed independently of Entire checkpointing. Long term,
+`entire enable` could offer/install these hooks too, but that requires a separate
+CLI product change. The external-command dispatcher itself installs no hooks.
+
+## Observation pipeline
+
+```text
+Claude's native hooks -> entire stream hook -> authenticated loopback receiver
+                                                   |
+Claude JSONL transcript <--------------------- session discovery
+          |
+  native filesystem notifications (fsnotify)
+          |
+  debounced incremental reader -> ACP updates -> local debug server -> web UI
+```
+
+Callbacks extract session ID, cwd, transcript path and lifecycle event only.
+They discard prompts, tool payloads and additional-context fields. Hook stdout
+and stderr stay empty and all observer errors are nonblocking; the local HTTP
+handoff has a 150 ms deadline. Network writes to ACP happen only in the
+long-running observer, not in an agent hook. The receiver rejects browser
+Origins, requires a random bearer token, accepts only its selected checkout,
+and has a bounded queue (128 events).
+
+Transcript paths are verified against the selected Claude home and the encoded
+checkout directory. Session IDs cannot name paths or devices. The observer
+never roots a read at a hook-supplied path's parent. `internal/localfs` provides
+rooted no-symlink opens; a user-managed symlink at Claude's configured home is
+allowed, but links inside its project store are not.
+
+The observer uses **fsnotify native filesystem notifications**: kqueue on macOS,
+inotify on Linux, and ReadDirectoryChangesW on Windows. It watches the containing
+project directory, not each transcript inode. If the store doesn't exist yet,
+it watches the nearest existing ancestor and moves down as directories appear;
+it creates no agent-owned directories. Directory removal/recreation reattaches
+the watch. Subscription precedes the initial scan so concurrent writes aren't
+lost between discovery and watching.
+
+Hooks and file notifications schedule a read 250 ms later, coalescing bursts
+without indefinitely postponing a pending read. One event loop serializes reads
+and forwarding. Notifications received during a read stay queued and schedule a
+follow-up read. Only already-discovered sessions are read; other transcript files
+do not opt their sessions into streaming. Some native directory notifications
+require conservatively reconciling all known active sessions.
+
+Reads consume complete newline-terminated records and advance byte offsets only
+after successful delivery. Partial records and delayed flushes get a short retry
+window, ending after **one second without progress or a new notification**. Then
+the read timer is disabled completely: a review session sitting for days causes
+no recurring stat/open/read calls. Its next file change or hook wakes it again.
+A stranded partial record waits for the next write, never for an endless timer.
+Available backlog continues draining in bounded batches even without another
+notification: at most 4 MiB / 128 records per pass and 64 discovered sessions.
+
+Watcher queue overflow is reported and triggers reconciliation of known active
+transcripts from their saved offsets. Other watcher failures stop the observer
+with an error—there is no silent polling fallback. Existing content at discovery
+is marked as replay. Transcript truncation or inode replacement still stops the
+observer rather than replaying duplicate text; directory watching ensures this
+condition is detected instead of silently losing the subscription.
+
+Native Stop hooks can precede an async transcript flush, unlike the old
+checkpoint-hook path's synchronization. End markers wait for 750 ms of quiet
+reading after the hook; this is a bounded best-effort settling period, not a
+Claude flush guarantee. A next-turn hook requests an immediate drain of the
+previous turn. StopFailure carries an error stop reason.
+
+User messages, assistant text/thinking, tool starts and results are translated
+into ACP `session/update` notifications. Unknown/meta-context records are
+ignored; images get a placeholder. Hooks don't emit duplicate prompt content.
+`_meta.entire.observer.readOnly` disables the web composer and makes the server
+refuse control requests before tracking them. Observer `turnEnd` metadata also
+closes the server's turn: there was no ACP prompt request to answer.
+
+## Prototype boundaries
+
+- **Content is unredacted**, including thinking and tool inputs/outputs. The
+  debug server has no authentication. Only run it when needed. Remote upload,
+  production credentials and redaction policy are deliberately not implemented.
+- This uses the debug server's existing ACP mirroring conventions over HTTP/1.1,
+  not a full ACP agent implementation or production Streamable HTTP transport.
+- No prompts, permission decisions, cancellations, or terminal injection.
+- No subagent transcript streaming, images, plans, token/cost totals, or
+  guaranteed token-level deltas. Parent-transcript subagent tool calls still show.
+- Start Claude from the selected checkout root with the same Claude home. If
+  your Claude setup selects a different config location (for example through
+  settings), pass its actual home explicitly. Respect the settings location your
+  Claude version loads when using its own managed worktree workflow.
+- Native watching is intended for local disks; NFS/SMB and other network or
+  virtual filesystems may not deliver reliable notifications. On macOS, kqueue
+  may open descriptors for every entry in a watched directory, so large Claude
+  stores can hit open-file limits. Watch setup/runtime errors are surfaced.
+- No reconnect/outbox yet: a failed POST stops the observer rather than retry
+  an ambiguous delivery. After restarting the debug server, restart the observer
+  and Claude with the new opt-in value. Abrupt agent exits can leave sessions
+  appearing active when no SessionEnd arrives.
+
+## Development and migration
+
+Build/install instructions are in the [README](../README.md). `go test -race ./...`
+tests config merge/removal, tracked/symlink refusals, first-use consent, raw hook
+mapping, safe reads, transcript offsets, bounded idle scheduling, native watcher
+creation/recreation, overflow recovery, and read-only viewer behavior.
+`scripts/observer-smoke.py` runs **stock CLI dispatch** and the exact installed
+hook commands in a temporary checkout without Entire enabled. It verifies
+local exclusion, preservation of existing settings, filesystem-triggered ACP
+updates after the retry window expires, turn/end state, and uninstallation. No Claude/model API calls are made.
+
+The earlier implementation added a built-in command to the sibling CLI. Those
+changes have been removed. If you installed a CLI built from that version,
+rebuild it without the built-in `stream`: built-ins win over external commands.
