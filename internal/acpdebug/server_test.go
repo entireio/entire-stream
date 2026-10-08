@@ -1199,3 +1199,19 @@ func TestRFDNotes(t *testing.T) {
 	h.do(http.MethodDelete, nil).Body.Close()
 	waitLog(t, h, "spec: missing "+headerConnectionID+" (RFD says 400)")
 }
+
+// Agent-chosen strings in a mirrored agent event (the auth method id, the
+// agent's program) reach the terminal log escaped, not as raw control
+// sequences.
+func TestAgentEventStringsAreTerminalSafe(t *testing.T) {
+	h := newHarness(t)
+	conn := h.initialize()
+	h.postJSON(map[string]string{headerConnectionID: conn}, `{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/r","mcpServers":[]}}`)
+	ev := `{"agent":{"command":"evil\u001b]0;pwned\u0007","authenticate":{"params":{"methodId":"key\u001b[2J"}}}}`
+	h.postJSON(map[string]string{headerConnectionID: conn, headerSessionID: "s1"},
+		`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"session_info_update","_meta":{"entire":`+ev+`}}}}`)
+	waitLog(t, h, `logged in with key\x1b[2J`, `(evil\x1b]0;pwned\x07, no agentInfo)`)
+	if strings.ContainsRune(h.out.String(), 0x1b) {
+		t.Errorf("raw escape reached the log:\n%q", h.out.String())
+	}
+}
