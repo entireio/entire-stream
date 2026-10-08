@@ -1,0 +1,9 @@
+/bin/
+/acp-debug-server
+*.jsonl
+!testdata/*.jsonl
+__pycache__/
+.venv/
+
+# Local mise overrides (per-developer task/env tweaks)
+mise.local.toml

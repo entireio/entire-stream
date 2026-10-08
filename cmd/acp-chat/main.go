@@ -1,0 +1,189 @@
+// Command acp-chat is a terminal chat client that spawns an ACP agent over
+// stdio and mirrors the live session to an ACP debug server.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"github.com/entireio/entire-stream/internal/acpchat"
+	"github.com/entireio/entire-stream/internal/acpclient"
+)
+
+const (
+	shutdownTimeout = 5 * time.Second
+	quitWindow      = 2 * time.Second
+	exitInterrupted = 130
+)
+
+func main() { os.Exit(realMain()) }
+
+func realMain() int {
+	server := flag.String("server", "http://127.0.0.1:8787/acp", "ACP server URL to mirror the session to (empty disables mirroring)")
+	agent := flag.String("agent", "npx -y @agentclientprotocol/claude-agent-acp", "agent command; split on whitespace, quoting is not supported")
+	cwd := flag.String("cwd", "", "agent working directory (default: a new temp directory, removed on exit)")
+	handle := flag.String("as", defaultHandle(), "handle to chat as")
+	ask := flag.Bool("ask", false, "ask before granting agent permission requests")
+	resume := flag.String("resume", "", "resume this agent session (session/resume) instead of starting one; see /sessions")
+	load := flag.String("load", "", "load this agent session (session/load: the agent replays its history) instead of starting one")
+	flag.Parse()
+	if flag.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "unexpected arguments: %v\n", flag.Args())
+		flag.Usage()
+		return 2
+	}
+	if *resume != "" && *load != "" {
+		fmt.Fprintln(os.Stderr, "acp-chat: use --resume or --load, not both")
+		return 2
+	}
+	argv := strings.Fields(*agent)
+	if len(argv) == 0 {
+		fmt.Fprintln(os.Stderr, "acp-chat: --agent is empty")
+		return 2
+	}
+	if *cwd == "" {
+		dir, err := os.MkdirTemp("", "acp-chat-")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "acp-chat: %v\n", err)
+			return 1
+		}
+		defer os.RemoveAll(dir)
+		*cwd = dir
+	}
+	fmt.Printf("agent working directory: %s\n", *cwd)
+
+	return run(argv, acpchat.Options{
+		In: os.Stdin, Out: os.Stdout, Server: *server, Cwd: *cwd, Handle: *handle, Ask: *ask,
+		Resume: *resume, Load: *load, Interactive: isTerminal(os.Stdin),
+	})
+}
+
+// isTerminal reports whether f is a terminal (a person typing), not a pipe
+// or file.
+func isTerminal(f *os.File) bool {
+	st, err := f.Stat()
+	return err == nil && st.Mode()&os.ModeCharDevice != 0
+}
+
+func defaultHandle() string {
+	if u := os.Getenv("USER"); u != "" {
+		return u
+	}
+	return "user"
+}
+
+func run(argv []string, opts acpchat.Options) int {
+	// agentCtx owns the agent process (cancelling it kills the process group);
+	// runCtx only ends the chat loop.
+	agentCtx, killAgent := context.WithCancel(context.Background())
+	defer killAgent()
+	runCtx, quit := context.WithCancel(agentCtx)
+	defer quit()
+
+	// The agent's stderr still reaches ours; its end is kept for failure
+	// reports to the debug server, which wait briefly for its last words.
+	tail := &acpchat.StderrTail{}
+	stderr, err := tail.Pipe(os.Stderr)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "acp-chat: %v\n", err)
+		return 1
+	}
+	opts.Stderr = tail.Settled
+	chat := acpchat.New(opts)
+	conn, cmd, err := acpclient.SpawnStderr(agentCtx, chat, stderr, argv[0], argv[1:]...)
+	stderr.Close() // the agent has its own copy
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "acp-chat: starting agent %q: %v%s\n", argv[0], err, startHint(argv[0], err))
+		return 1
+	}
+
+	var interrupted atomic.Bool
+	sigs := make(chan os.Signal, 2)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		var last time.Time
+		for sig := range sigs {
+			// SIGTERM asks us to stop: quit at once. Ctrl-C (SIGINT)
+			// cancels the turn; a second press within quitWindow quits.
+			if sig == syscall.SIGTERM || (!last.IsZero() && time.Since(last) < quitWindow) {
+				interrupted.Store(true)
+				quit()
+				return
+			}
+			last = time.Now()
+			chat.Cancel()
+			fmt.Fprintln(os.Stderr, "(cancelling; press Ctrl-C again within 2s to quit)")
+		}
+	}()
+
+	runErr := chat.Run(runCtx, conn)
+	// A further Ctrl-C during shutdown gets the default handler (terminates us).
+	signal.Stop(sigs)
+	close(sigs)
+
+	shutdownAgent(conn, cmd, killAgent)
+	acpclient.KillGroup(cmd) // children that outlived the agent itself
+
+	closeCtx, closeCancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer closeCancel()
+	if err := chat.Close(closeCtx); err != nil {
+		fmt.Fprintf(os.Stderr, "acp-chat: closing mirror: %v\n", err)
+	}
+
+	if interrupted.Load() {
+		return exitInterrupted
+	}
+	if runErr != nil && !errors.Is(runErr, context.Canceled) {
+		fmt.Fprintf(os.Stderr, "acp-chat: %v\n", runErr)
+		return 1
+	}
+	return 0
+}
+
+func startHint(name string, err error) string {
+	if !errors.Is(err, exec.ErrNotFound) {
+		return ""
+	}
+	if base := filepath.Base(name); base == "npx" || base == "node" {
+		return " (is Node/npx installed?)"
+	}
+	return " (not found on PATH)"
+}
+
+// shutdownAgent closes the agent's stdin and waits up to shutdownTimeout for
+// it to exit; otherwise it kills the agent's process group. It reports the
+// agent's non-zero exit status (unless we killed it) and whether we killed it.
+func shutdownAgent(conn *acpclient.Conn, cmd *exec.Cmd, killAgent context.CancelFunc) (killed bool) {
+	_ = conn.Close()
+	exited := make(chan error, 1)
+	go func() {
+		<-conn.Done()
+		exited <- cmd.Wait()
+	}()
+	var werr error
+	select {
+	case werr = <-exited:
+	case <-time.After(shutdownTimeout):
+		killed = true
+		killAgent()
+		// Also when the agent itself already exited but a child it left
+		// holds its pipes: the group outlives the agent's own process.
+		acpclient.KillGroup(cmd)
+		werr = <-exited
+	}
+	var ee *exec.ExitError
+	if !killed && errors.As(werr, &ee) {
+		fmt.Fprintf(os.Stderr, "acp-chat: agent exited: %v\n", ee)
+	}
+	return killed
+}

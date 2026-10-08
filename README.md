@@ -1,26 +1,250 @@
 # entire-stream
 
-Monorepo for Entire session streaming projects over Agent Client Protocol.
+Tooling for streaming live agent sessions in Entire over the
+[Agent Client Protocol](https://agentclientprotocol.com) (ACP).
 
-The existing code on `origin/main` includes an ACP debug server, browser chat
-viewer, and `acp-chat` harness. See their
-[usage and tests](https://github.com/entireio/entire-stream/blob/301add415edfe7e8b8d48cdd8dbe3b522b58f317/README.md).
-This design worktree starts from the earlier scaffold; the specifications
-account for the code now merged into main.
+## Try it: chat with an agent and watch it live
 
-The proposed PoC adds an installable `entire-stream` plugin under
-`cmd/entire-stream`, with implementation under `internal/stream` in the existing
-Go module. Its public interface is `entire session stream`.
+Terminal 1 — the debug server:
 
-The goal is to prove the full path: select an existing Claude Code or Codex
-session, capture new content, send native records to a remote ACP server, and
-render the parsed conversation. The proposed command stays running in the
-foreground. Delivery is best effort and interruptions are visible.
+```sh
+go run ./cmd/acp-debug-server --compact
+```
+
+Terminal 2 — chat with Claude Code (needs Node for `npx` and a Claude Code
+login; the first run downloads the ACP adapter):
+
+```sh
+go run ./cmd/acp-chat --ask
+```
+
+Type a prompt and press Enter; the reply, tool calls and plans stream in, and
+every update is mirrored to the debug server (a stand-in for `entire stream`).
+`--ask` makes acp-chat ask before each tool permission (in the terminal or the
+browser); without it they are auto-approved.
+Ctrl-C cancels the running turn; Ctrl-C twice within 2 s, or `/quit`, exits.
+(macOS and Linux: the agent runs in its own process group, which is killed
+on exit. Elsewhere only the agent process itself is, so an agent started
+through a wrapper such as `npx` may outlive acp-chat.)
+
+Browser — open <http://127.0.0.1:8787/debug/view>: sessions on the left, the
+selected conversation on the right, updating live. Type in the box under the
+conversation to message the session as someone else (set the name next to
+it): the debug server relays your prompt to `acp-chat`, which runs it on the
+agent just like a typed one and shows it as `@name (iss=debug-view): …`.
+With `acp-chat --ask`, permission questions also appear in the browser as
+buttons: answer there or with y/n in the terminal, whichever comes first. Click a tool
+call to see its input and output; the footer shows the agent, model, context,
+cost and rate limits. The "Debug log" tab shows the server's log (what the
+terminal prints) live, filtered to the selected session unless you untick it;
+"message bodies" adds each message's JSON (even with `--compact`), and
+`raw #N` opens its exact bytes.
+
+The agent's update stream doesn't carry everything a viewer needs, so
+`acp-chat` also mirrors these as `session_info_update` with `_meta.entire.*`
+(v1-compatible; the debug log summarizes each one):
+
+- `agent`: the agent's `initialize` and session results (name, version,
+  capabilities, settings) with the requests acp-chat sent
+  (`sessionMethod`, `sessionParams`: the debug server takes the session's
+  cwd from them), sent first
+- `replay`: `start` and `end` around the history `session/load` replays, so
+  it is not counted as new turns (and, for a session the debug server already
+  tracks, is logged but not recorded or forwarded again)
+- `clientRequest`: other requests acp-chat sent the agent (`session/list`,
+  `session/set_config_option`, `session/set_mode`) and their answers
+- `agentExit`: the agent process ended, with the error and the end of its
+  stderr (the running turn ends with an error)
+- `permission`: each permission request (`state: "pending"`, the tool call and
+  options), then its decision (`selected` or `cancelled`, the option, and `by`:
+  `auto`, `user` or `cancel`)
+- `cancel`: a cancel request, with who sent it
+- `turnEnd`: the stop reason, plus the agent's prompt response (with its
+  token `usage`) or the JSON-RPC `error` if the prompt failed, so viewers
+  can show "waiting for input"
+
+Two notifications cover what has no session or no other channel:
+`_entire/agent_error` (a failed `initialize` or session request, with the
+end of the agent's stderr) and `_entire/agent_message` (any other agent
+message, e.g. an extension notification, with acp-chat's answer).
+`/debug/sessions` keeps each turn's token `usage` and the session's
+`tokens` totals.
+
+In the chat, `/help` lists commands: `/sessions [all]` lists the agent's
+sessions (here, or everywhere), `/resume ID` and `/load ID` switch to one,
+`/config` shows the session's settings, `/mode`, `/model`, `/effort`,
+`/fast VALUE` and `/set ID VALUE` change them (`session/set_config_option`).
+Other `/commands` go to the agent.
+
+`acp-chat` options:
+
+- `--agent "<cmd args>"`: another ACP agent over stdio (split on spaces, no
+  quoting), e.g. the Codex adapter.
+- `--cwd DIR`: the agent's working directory. Default: a fresh temp dir that
+  is removed on exit. Tool permissions are auto-approved unless `--ask`, so be
+  careful pointing it at a real checkout.
+- `--ask`: confirm each permission with y/n (or in the browser view). At a
+  terminal, only what you type after a question appears answers it: a line
+  typed earlier stays a prompt for later, and one typed for a question the
+  browser already answered is ignored. Piped input answers questions in order.
+- `--as HANDLE`: the identity the debug server shows (default `$USER`).
+- `--resume ID` / `--load ID`: open an existing agent session instead of a
+  new one (`session/resume`, or `session/load`, which replays its history).
+  Pass the session's directory with `--cwd`.
+- `--server URL`: the debug server's `/acp` URL; `--server ""` disables
+  mirroring.
+
+acp-chat talks HTTP/2 (h2c) to the debug server, falling back to HTTP/1.1
+with a warning. If its session stream breaks it says so and reconnects. After
+restarting the debug server, restart acp-chat too: the new server does not
+know it takes relayed prompts and permission answers.
+
+## acp-debug-server
+
+A local ACP [Streamable HTTP](https://agentclientprotocol.com/rfds/streamable-http-websocket-transport)
+endpoint that logs everything a client sends: every message, who sent it
+(Entire JWT claims, decoded without verification), session lifecycle (turns,
+waiting for input, resume, end), failures, tool calls, skills and subagents.
+It answers just enough for spec-following clients to create, prompt, list,
+load, resume and close sessions, and forwards live updates between everyone
+in a session.
+
+```sh
+go run ./cmd/acp-debug-server                 # http://127.0.0.1:8787/acp
+go run ./cmd/acp-debug-server --compact       # summaries and events only
+go run ./cmd/acp-debug-server --full          # never abbreviate message bodies
+go run ./cmd/acp-debug-server --jsonl out.jsonl --addr 127.0.0.1:0
+```
+
+Point an ACP client (e.g. `entire stream`) at `http://127.0.0.1:8787/acp`.
+It serves HTTP/1.1 and unencrypted HTTP/2 (h2c) on the same port.
+
+Debug endpoints:
+
+- `GET /debug/view`: live session page (browser)
+- `GET /debug/live?session=ID`: one session as SSE — its history replayed,
+  then live updates (what the page uses; the replay includes the
+  session's subagents)
+- `GET /debug/log`: the pretty log as SSE, one JSON line per entry (`seq`,
+  `session`, `text`, `body`): recent lines replayed, then live. The page's
+  "Debug log" tab shows it, filtered to the selected session by default
+- `GET /debug/sessions`: tracked state of every session (JSON)
+- `GET /debug/messages/{seq}`: the exact original bytes of log entry `#seq`
+
+`DebugHandler` routes are absolute (`/debug/view`, `/debug/live`,
+`/debug/log`, `/debug/sessions`, `/debug/messages/{seq}`), so mount it at
+`/debug/`.
+
+`who=` is the ACP party that said a message (for a user message, its
+author: the person, even when the agent echoes it). The agent's messages (its
+`session/update` content, its requests such as `session/request_permission`,
+and its prompt results) read `who=agent <name> <version>` (from the
+mirrored `agentInfo`) with `via=` the authenticated client that posted them,
+since a client mirroring its agent (acp-chat) posts them under its own
+credential. Everything else, including a person's prompts, answers and a
+mirroring client's `_meta.entire` notes, reads `who=` that client's
+identity. Ownership warnings always use the authenticated identity.
+
+Lines in a running turn (and the agent's, always) carry `turn=N`, and a
+turn's usage and end lines say who prompted it and what they asked (`↳ turn
+3: @alice (iss=debug-view) asked "…"`), or that the agent started it with no
+client prompt, with the adapter's origin when it is not a person;
+`/debug/sessions` keeps `by` and `prompt` on each turn.
+
+Permission questions: the agent's request line shows the tool call and the
+options, an answer shows the option picked, and the client's decision line
+names who decided (a client reporting "user", "auto" or "cancel" is named
+by its identity). `/debug/sessions` keeps the outcome on the tool call
+(`toolCalls[id].permission`). (The Claude
+adapter's `_meta._claude/origin` `{"kind":"human"}` on `usage_update` only
+says a person, not a peer session or channel, started the turn.)
+
+Log markers: `●` info, `◆` waiting for input, `↻` resume/replay/forward,
+`✗` failure, `⚠` warning, `■` session ended (followed by a summary).
+
+The server accepts and logs spec violations as `spec:` notes. The only error
+responses are 400 (GET without `Acp-Connection-Id`), 405 (other methods), 500
+(non-flushing writer), 403 (on loopback, a `Host` that isn't a loopback name:
+the DNS-rebinding guard), 404 from `/debug/messages` for unknown or evicted
+entries, 400/404/503 from `/debug/live` (missing or unknown session, server
+shutting down) and 503 from `/debug/log` (shutting down). `/debug/messages` returns the exact bytes as received, but bodies are
+cut at 16 MiB and old messages are evicted (then 404). Identity labels come
+from unverified JWT claims (display only), are sanitized, and raw credentials
+are never logged. Ownership changes are flagged, never enforced. State is in
+memory only.
+
+Secrets: the JSONL file and `/debug/messages` contain full message bodies,
+including any secrets clients put in them (e.g. MCP server headers or env).
+Only the pretty log redacts them: in any `mcpServers` list in a message (e.g.
+`params.mcpServers`, or the session request acp-chat mirrors), header and env
+values and keys named like authorization, api key, token, secret or password
+print as `[redacted]`.
+
+There is no auth, so while it runs any local web page can POST to it (it
+cannot read the responses, and answers to relayed questions count only from
+session participants). Only run it when needed.
+
+Relay: a client that drives the agent can advertise
+`clientCapabilities._meta.entire.relay: true` at `initialize` (acp-chat
+does). Then a `session/prompt` another participant sends to one of its
+sessions is not answered by the stub: once that client has opened the
+session stream, the server sends it the prompt as a request (id `relay-N`,
+sender in `params._meta.entire.from`) and routes its answer back to the
+sender under the original id. The relayed prompt is recorded as a
+`user_message_chunk` tagged with `_meta.entire.from`. Prompts are relayed only
+while the client reads its session stream (after it switched sessions, the
+stub answers), and only that client's answer counts. If it goes away (DELETE,
+disconnect, stops reading the session stream) or the session closes first,
+the sender gets an error answer; a prompt it refuses ends its turn. A prompt
+sent while a turn runs is queued (marked `_meta.entire.queued`): its turn
+starts when that one ends.
+
+Its `session/request_permission` requests are not stub-answered either: the
+server offers them to the session's other participants (id `perm-N`; a live
+view opened later is offered them too) and routes the first answer back,
+with who answered in `result._meta.entire.from`. Only participants of the
+session may answer (anyone else, including a web page's blind POST, is
+logged and ignored); later answers are dropped, and the offer is withdrawn
+once the client mirrors its own decision or goes away.
+
+Agent-side clients without prompt relay: the stub answers
+`session/prompt` immediately with `end_turn`, so agent output that follows
+opens an extra "agent output without a prompt" turn unless the client sends
+its own turn-end signal. A writer that only POSTs and never opens its session
+stream receives no relayed messages.
+
+Limits: stream queue 256 msgs / 64 MiB; log replay 5 000 lines / 32 MiB; history 10 000 msgs / 64 MiB per
+session; stored messages 10 000 / 256 MiB; POST body 16 MiB; batch 1 000;
+disconnect grace 2 s.
+
+### Testing
+
+Tooling is pinned in `mise.toml` (Go, golangci-lint, shellcheck, Python, uv); `mise install` sets it up, and Python dependencies go into a project-local `.venv`.
+
+```sh
+mise run test           # unit tests
+mise run test:smoke     # curl replay + state checks against a fresh server
+mise run test:interop   # official ACP Python SDK interop (installs scripts/interop/requirements.txt)
+mise run test:ci        # all three, unit tests with -race (what CI runs)
+mise run lint           # golangci-lint, gofmt, go mod tidy, shellcheck
+mise run check          # fmt + lint + test:ci
+```
+
+`test:smoke` and `test:interop` start their own server on a free port. To run either against a server you started yourself, pass its URL: `scripts/smoke.sh http://127.0.0.1:8787/acp`, or `python scripts/interop/client.py <url>` with the mise environment active.
+
+golangci-lint uses the linter set from entireio/cli but only reports issues introduced since the merge base with `origin/main` (see `.golangci.yaml`); run `git fetch origin main` if it complains that the ref is missing.
+
+`--addr 127.0.0.1:0` picks a free port and prints it. Keep the host part: a bare `:0` listens on every interface, and the debug endpoints (no auth) serve logged messages with MCP secrets unredacted. On loopback the server also rejects requests whose `Host` isn't `localhost` or a loopback address, which blocks DNS-rebinding pages from reading them.
+
+## Session streaming PoC
+
+`entire session stream` streams an existing Claude Code or Codex session to the
+debug server above: select a session, capture new content, send native records,
+and render the parsed conversation in the viewer. The plugin executable lives
+in `cmd/entire-stream`, with implementation under `internal/stream`.
 
 - [PoC specification](docs/specs/session-streaming.md): scope, CLI/TUI, repository fit, alternatives, and demo criteria.
 - [PoC ingestion agreement](docs/specs/acp-session-ingestion.md): the small payload agreement needed for server-side parsing.
 - [Implementation tasks](docs/specs/session-streaming-tasks.md): ordered work, dependencies, and acceptance criteria for the PoC.
 - [Exploration review](docs/specs/streaming-exploration-review.md): prototype evidence, reuse decisions, and remaining validation gaps.
-
-These are draft specifications. The streaming plugin and native-record parsers
-are not implemented yet.
+- [Implementation progress](docs/implementation/session-streaming-progress.md) and [runbook](docs/implementation/session-streaming-runbook.md).
