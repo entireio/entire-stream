@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -169,4 +170,31 @@ func TestReconnectAfterServerRestartRedoesHandshake(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+// A failed reconnect handshake keeps the old connection id, so messages
+// sent meanwhile still name a connection (instead of none).
+func TestFailedRehandshakeKeepsConnection(t *testing.T) {
+	var fail atomic.Bool
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fail.Load() {
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Acp-Connection-Id", "c1")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer ts.Close()
+	m := newMirror(ts.URL, "peyton", func(string) {})
+	m.init(context.Background())
+	if m.connID != "c1" {
+		t.Fatalf("connID after init = %q", m.connID)
+	}
+	fail.Store(true)
+	if err := m.rehandshake(context.Background(), "s1"); err == nil {
+		t.Fatal("rehandshake should fail")
+	}
+	if m.connID != "c1" {
+		t.Errorf("connID after a failed rehandshake = %q, want c1 kept", m.connID)
+	}
 }

@@ -158,6 +158,7 @@ func initializeBody() map[string]any {
 // before reconnecting a broken session stream.
 func (m *mirror) rehandshake(ctx context.Context, sessionID string) error {
 	m.mu.Lock()
+	old := m.connID
 	m.connID = "" // initialize opens a new connection
 	h, err := m.do(ctx, http.MethodPost, "", initializeBody())
 	if err == nil && h.Get(headerConnectionID) == "" {
@@ -165,6 +166,8 @@ func (m *mirror) rehandshake(ctx context.Context, sessionID string) error {
 	}
 	if err == nil {
 		m.connID = h.Get(headerConnectionID)
+	} else {
+		m.connID = old // keep naming a connection until a new one exists
 	}
 	agent, ok := m.agentInfo[sessionID]
 	m.mu.Unlock()
