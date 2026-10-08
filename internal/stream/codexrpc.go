@@ -1,0 +1,196 @@
+package stream
+
+// JSON-RPC client for Codex's shared app-server daemon. The daemon's control
+// socket (`codex app-server daemon version` → socketPath) speaks JSON-RPC
+// over WebSocket frames, one message per frame, after a handshake on
+// ws://localhost/rpc. Adapted from the streamlab scenario 07 watcher, with
+// deadlines on every wait and a visible end when the socket goes away.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os/exec"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+)
+
+// codexDaemonInfo is the part of `codex app-server daemon version` we use.
+type codexDaemonInfo struct {
+	Status           string `json:"status"`
+	SocketPath       string `json:"socketPath"`
+	CLIVersion       string `json:"cliVersion"`
+	AppServerVersion string `json:"appServerVersion"`
+}
+
+// codexDaemon asks the Codex CLI where the running daemon's socket is.
+func codexDaemon(ctx context.Context) (codexDaemonInfo, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var v codexDaemonInfo
+	out, err := exec.CommandContext(ctx, "codex", "app-server", "daemon", "version").Output()
+	if err != nil {
+		return v, fmt.Errorf("`codex app-server daemon version`: %w (is the Codex daemon running? `codex app-server daemon start`)", err)
+	}
+	if err := json.Unmarshal(out, &v); err != nil || v.SocketPath == "" {
+		return v, fmt.Errorf("unexpected `codex app-server daemon version` output: %s", out)
+	}
+	if v.Status != "running" {
+		return v, fmt.Errorf("the Codex app-server daemon is %q (start it with `codex app-server daemon start`)", v.Status)
+	}
+	return v, nil
+}
+
+// rpcMsg is any JSON-RPC message from the daemon.
+type rpcMsg struct {
+	ID     json.RawMessage `json:"id,omitempty"`
+	Method string          `json:"method,omitempty"`
+	Params json.RawMessage `json:"params,omitempty"`
+	Result json.RawMessage `json:"result,omitempty"`
+	Error  *rpcError       `json:"error,omitempty"`
+}
+
+type rpcError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+func (e *rpcError) Error() string { return fmt.Sprintf("%s (code %d)", e.Message, e.Code) }
+
+// codexConn is one observing connection to the daemon. Notifications and
+// server requests go to onMessage on the read goroutine; it must not block
+// for long. Server requests are never answered: the user's own Codex client
+// owns approvals.
+type codexConn struct {
+	ws        *websocket.Conn
+	onMessage func(raw []byte, m rpcMsg)
+
+	mu      sync.Mutex
+	nextID  int
+	pending map[string]chan rpcMsg
+
+	done chan struct{} // closed when the read loop ends
+	err  error         // why it ended; read after done
+}
+
+func dialCodex(ctx context.Context, sock string, onMessage func([]byte, rpcMsg)) (*codexConn, error) {
+	hc := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "unix", sock)
+	}}}
+	dctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	ws, _, err := websocket.Dial(dctx, "ws://localhost/rpc", &websocket.DialOptions{HTTPClient: hc})
+	if err != nil {
+		return nil, fmt.Errorf("connect to the Codex daemon at %s: %w", sock, err)
+	}
+	ws.SetReadLimit(128 << 20)
+	c := &codexConn{ws: ws, onMessage: onMessage, pending: map[string]chan rpcMsg{}, done: make(chan struct{})}
+	go c.readLoop()
+	return c, nil
+}
+
+func (c *codexConn) readLoop() {
+	defer close(c.done)
+	for {
+		_, data, err := c.ws.Read(context.Background())
+		if err != nil {
+			c.err = err
+			c.mu.Lock()
+			for id, ch := range c.pending {
+				close(ch)
+				delete(c.pending, id)
+			}
+			c.mu.Unlock()
+			return
+		}
+		var m rpcMsg
+		if json.Unmarshal(data, &m) != nil {
+			continue
+		}
+		if m.Method == "" && len(m.ID) > 0 { // a response to one of our calls
+			c.mu.Lock()
+			ch, ok := c.pending[string(m.ID)]
+			delete(c.pending, string(m.ID))
+			c.mu.Unlock()
+			if ok {
+				ch <- m
+			}
+			continue
+		}
+		if c.onMessage != nil {
+			c.onMessage(data, m)
+		}
+	}
+}
+
+// call sends a request and waits for its response, ctx, or the socket
+// closing, whichever comes first.
+func (c *codexConn) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
+	c.mu.Lock()
+	c.nextID++
+	n := c.nextID
+	id := strconv.Itoa(n) // the daemon echoes the numeric id back as the same JSON
+	ch := make(chan rpcMsg, 1)
+	c.pending[id] = ch
+	c.mu.Unlock()
+	forget := func() {
+		c.mu.Lock()
+		delete(c.pending, id)
+		c.mu.Unlock()
+	}
+	b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": n, "method": method, "params": params})
+	if err := c.ws.Write(ctx, websocket.MessageText, b); err != nil {
+		forget()
+		return nil, fmt.Errorf("%s: %w", method, err)
+	}
+	select {
+	case m, ok := <-ch:
+		if !ok {
+			return nil, fmt.Errorf("%s: the Codex daemon closed the connection", method)
+		}
+		if m.Error != nil {
+			return nil, fmt.Errorf("%s: %w", method, m.Error)
+		}
+		return m.Result, nil
+	case <-ctx.Done():
+		forget()
+		return nil, fmt.Errorf("%s: %w", method, ctx.Err())
+	}
+}
+
+func (c *codexConn) notify(ctx context.Context, method string, params any) error {
+	m := map[string]any{"jsonrpc": "2.0", "method": method}
+	if params != nil {
+		m["params"] = params
+	}
+	b, _ := json.Marshal(m)
+	return c.ws.Write(ctx, websocket.MessageText, b)
+}
+
+func (c *codexConn) close() {
+	_ = c.ws.Close(websocket.StatusNormalClosure, "bye")
+	select {
+	case <-c.done:
+	case <-time.After(2 * time.Second):
+		_ = c.ws.CloseNow()
+	}
+}
+
+// initialize performs the daemon handshake.
+func (c *codexConn) initialize(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if _, err := c.call(ctx, "initialize", map[string]any{
+		"clientInfo":   map[string]any{"name": "entire-stream", "title": "Entire session stream (observer)", "version": Version},
+		"capabilities": map[string]any{"experimentalApi": true},
+	}); err != nil {
+		return err
+	}
+	return c.notify(ctx, "initialized", nil)
+}

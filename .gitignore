@@ -2,6 +2,7 @@
 /acp-debug-server
 *.jsonl
 !testdata/*.jsonl
+!testdata/stream/*.jsonl
 __pycache__/
 .venv/
 
