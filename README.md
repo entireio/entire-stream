@@ -70,6 +70,14 @@ message, e.g. an extension notification, with acp-chat's answer).
 `/debug/sessions` keeps each turn's token `usage` and the session's
 `tokens` totals.
 
+What the Claude ACP adapter sends (checked against claude-agent-acp
+0.87): thinking only when the model streams thinking text, which current
+models omit by default, so `agent_thought_chunk` usually does not appear;
+`plan` only from its TodoWrite or Task* tools, when the session has them.
+In plan mode the plan arrives as the `ExitPlanMode` tool call's
+`rawInput.plan` (markdown), which the browser shows as text. The log and
+browser render `plan` and thinking when an agent does send them.
+
 In the chat, `/help` lists commands: `/sessions [all]` lists the agent's
 sessions (here, or everywhere), `/resume ID` and `/load ID` switch to one,
 `/config` shows the session's settings, `/mode`, `/model`, `/effort`,
@@ -95,9 +103,9 @@ Other `/commands` go to the agent.
   mirroring.
 
 acp-chat talks HTTP/2 (h2c) to the debug server, falling back to HTTP/1.1
-with a warning. If its session stream breaks it says so and reconnects. After
-restarting the debug server, restart acp-chat too: the new server does not
-know it takes relayed prompts and permission answers.
+with a warning. If its session stream breaks it says so and reconnects with a
+fresh handshake, so a restarted debug server learns the session (agent, cwd)
+and that acp-chat takes relayed prompts and permission answers again.
 
 ## acp-debug-server
 

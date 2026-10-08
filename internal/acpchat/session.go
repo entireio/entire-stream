@@ -311,6 +311,16 @@ func (c *Chat) showConfig() {
 // can still change its mode with session/set_mode.
 func (c *Chat) setOption(ctx context.Context, conn *acpclient.Conn, id, value string) {
 	sid := c.currentSession()
+	if id == "mode" {
+		c.mu.Lock()
+		c.settingMode = value
+		c.mu.Unlock()
+		defer func() {
+			c.mu.Lock()
+			c.settingMode = ""
+			c.mu.Unlock()
+		}()
+	}
 	opt, ok, hasConfig := c.configByID(id)
 	if !hasConfig && id == "mode" {
 		if _, err := c.clientRequest(ctx, conn, "session/set_mode", map[string]any{"sessionId": sid, "modeId": value}); err != nil {

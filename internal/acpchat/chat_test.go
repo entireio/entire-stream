@@ -215,9 +215,13 @@ func (a *fakeAgent) serve(r io.Reader) {
 				continue
 			}
 			var p struct {
-				Value string `json:"value"`
+				ConfigID string `json:"configId"`
+				Value    string `json:"value"`
 			}
 			_ = json.Unmarshal(m["params"], &p)
+			if p.ConfigID == "mode" { // like Claude's adapter: confirm with an update first
+				a.update(map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": p.Value})
+			}
 			a.reply(m["id"], map[string]any{"configOptions": fakeConfig(p.Value)})
 		case "session/set_mode":
 			a.reply(m["id"], map[string]any{})
@@ -1646,5 +1650,17 @@ func TestMirrorUsesHTTP2AndFallsBack(t *testing.T) {
 	}
 	if p := protocols(h1); p["HTTP/1.1"] == 0 {
 		t.Errorf("protocols = %v, want HTTP/1.1", p)
+	}
+}
+
+// The agent confirming a mode the user just chose is not reported as the
+// agent's own change.
+func TestModeConfirmationIsNotTheAgents(t *testing.T) {
+	_, out, err := run(t, &fakeAgent{}, Options{In: strings.NewReader("/mode plan\n/quit\n")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(out.String(), "mode → plan"); n != 1 || strings.Contains(out.String(), "by the agent") {
+		t.Errorf("output (%d mode lines):\n%s", n, out.String())
 	}
 }

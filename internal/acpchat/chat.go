@@ -60,14 +60,15 @@ type Chat struct {
 	turnState *turnState // non-nil while a prompt is running
 	exitOnce  sync.Once  // the agent's exit is reported once
 
-	cwd        string            // absolute working directory
-	agentInit  json.RawMessage   // the agent's initialize result
-	initParams map[string]any    // what acp-chat sent in initialize
-	config     []configOption    // the session's settings, as the agent last reported them
-	listed     map[string]string // session id -> cwd, from the last /sessions
-	replaying  bool              // a session/load is replaying history
-	pending    []inputLine       // lines typed ahead of a permission question, for Run
-	stale      staleWindow       // lines meant for a question someone else answered
+	cwd         string            // absolute working directory
+	agentInit   json.RawMessage   // the agent's initialize result
+	initParams  map[string]any    // what acp-chat sent in initialize
+	config      []configOption    // the session's settings, as the agent last reported them
+	listed      map[string]string // session id -> cwd, from the last /sessions
+	replaying   bool              // a session/load is replaying history
+	settingMode string            // a mode the user is setting (the agent confirms it)
+	pending     []inputLine       // lines typed ahead of a permission question, for Run
+	stale       staleWindow       // lines meant for a question someone else answered
 }
 
 // inputLine is a line of In with when it was read: seq counts lines (1 is
@@ -477,7 +478,12 @@ func (c *Chat) noteUpdate(p updateParams, params json.RawMessage) {
 			} `json:"update"`
 		}
 		if json.Unmarshal(params, &u) == nil && u.Update.CurrentModeID != "" {
-			c.r.line("  ⚙ mode → " + termSafe(u.Update.CurrentModeID) + " (by the agent)")
+			c.mu.Lock()
+			confirming := c.settingMode == u.Update.CurrentModeID
+			c.mu.Unlock()
+			if !confirming { // a change the user just made is reported by setOption
+				c.r.line("  ⚙ mode → " + termSafe(u.Update.CurrentModeID) + " (by the agent)")
+			}
 			c.mu.Lock()
 			for i := range c.config {
 				if c.config[i].ID == "mode" {
