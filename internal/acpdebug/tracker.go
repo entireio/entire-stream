@@ -1324,7 +1324,7 @@ func (t *tracker) refusesControl(id, conn, method string) bool {
 		return false
 	}
 	switch method {
-	case "session/prompt", "session/cancel", "session/set_mode", "session/set_model", "session/set_config_option", "session/request_permission":
+	case "session/prompt", "session/cancel", "session/set_mode", "session/set_model", "session/set_config_option", methodRequestPermission:
 		return true
 	case "session/close":
 		return conn != s.Conn

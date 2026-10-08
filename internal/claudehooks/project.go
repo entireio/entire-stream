@@ -22,7 +22,7 @@ func git(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	argv := append([]string{"-C", dir}, args...)
-	cmd := exec.CommandContext(ctx, "git", argv...)
+	cmd := exec.CommandContext(ctx, "git", argv...) //nolint:gosec // Fixed executable and internal argument lists; no shell interpolation.
 	// -C explicitly selects our checkout, even if invoked from a git hook.
 	for _, e := range os.Environ() {
 		key, _, _ := strings.Cut(e, "=")
@@ -32,7 +32,11 @@ func git(ctx context.Context, dir string, args ...string) ([]byte, error) {
 		}
 		cmd.Env = append(cmd.Env, e)
 	}
-	return cmd.Output()
+	out, err := cmd.Output()
+	if err != nil {
+		return out, fmt.Errorf("run git: %w", err)
+	}
+	return out, nil
 }
 
 func Resolve(ctx context.Context, cwd string) (*Project, error) {
@@ -69,7 +73,10 @@ func readSettings(root *os.Root) ([]byte, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
-	return data, err
+	if err != nil {
+		return nil, fmt.Errorf("read local settings: %w", err)
+	}
+	return data, nil
 }
 
 func (p *Project) Installed(ctx context.Context) (bool, error) {
@@ -78,7 +85,7 @@ func (p *Project) Installed(ctx context.Context) (bool, error) {
 	}
 	root, err := os.OpenRoot(p.Repo)
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("open checkout: %w", err)
 	}
 	defer root.Close()
 	config, err := localfs.Child(root, ".claude")
@@ -86,7 +93,7 @@ func (p *Project) Installed(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("open Claude settings directory: %w", err)
 	}
 	defer config.Close()
 	data, err := readSettings(config)
@@ -103,13 +110,13 @@ func (p *Project) Installed(ctx context.Context) (bool, error) {
 // Change installs/removes hooks only after explicit user consent. A lock protects
 // against two observer installers; a second read detects edits by other tools.
 // Uninstallation retains the ignore rule and file: they may hold user settings.
-func (p *Project) Change(ctx context.Context, install bool) (bool, error) {
+func (p *Project) Change(ctx context.Context, install bool) (changed bool, err error) {
 	if err := p.requireUntracked(ctx); err != nil {
 		return false, err
 	}
 	root, err := os.OpenRoot(p.Repo)
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("open checkout for hook changes: %w", err)
 	}
 	defer root.Close()
 	config, err := localfs.Child(root, ".claude")
@@ -118,19 +125,19 @@ func (p *Project) Change(ctx context.Context, install bool) (bool, error) {
 			return false, nil
 		}
 		if err := root.Mkdir(".claude", 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-			return false, err
+			return false, fmt.Errorf("create Claude settings directory: %w", err)
 		}
 		config, err = localfs.Child(root, ".claude")
 	}
 	if err != nil {
-		return false, err
+		return false, fmt.Errorf("open Claude settings directory for changes: %w", err)
 	}
 	defer config.Close()
 	unlock, err := lock(config)
 	if err != nil {
 		return false, err
 	}
-	defer unlock()
+	defer func() { err = errors.Join(err, unlock()) }()
 	before, err := readSettings(config)
 	if err != nil {
 		return false, err
@@ -156,22 +163,26 @@ func (p *Project) Change(ctx context.Context, install bool) (bool, error) {
 		return false, errors.New("local settings changed during installation; retry")
 	}
 	if err := localfs.WriteAtomic(config, "settings.local.json", after, 0o600); err != nil {
-		return false, err
+		return false, fmt.Errorf("write local settings: %w", err)
 	}
 	return true, nil
 }
 
-func lock(root *os.Root) (func(), error) {
+func lock(root *os.Root) (func() error, error) {
 	const name = ".entire-stream-hooks.lock"
 	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("acquire %s (another installer may be running; remove a stale lock only after it exits): %w", name, err)
 	}
 	if err := f.Close(); err != nil {
-		root.Remove(name)
-		return nil, err
+		return nil, fmt.Errorf("close lock file: %w", errors.Join(err, root.Remove(name)))
 	}
-	return func() { _ = root.Remove(name) }, nil
+	return func() error {
+		if err := root.Remove(name); err != nil {
+			return fmt.Errorf("remove lock file: %w", err)
+		}
+		return nil
+	}, nil
 }
 
 func (p *Project) ignored(ctx context.Context) (bool, error) {
@@ -186,37 +197,40 @@ func (p *Project) ignored(ctx context.Context) (bool, error) {
 	return false, nil
 }
 
-func (p *Project) ensureIgnored(ctx context.Context) error {
+func (p *Project) ensureIgnored(ctx context.Context) (err error) {
 	ignored, err := p.ignored(ctx)
 	if err != nil || ignored {
 		return err
 	}
 	root, err := os.OpenRoot(p.gitDir)
 	if err != nil {
-		return err
+		return fmt.Errorf("open git common directory: %w", err)
 	}
 	defer root.Close()
 	if err := root.Mkdir("info", 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-		return err
+		return fmt.Errorf("create git info directory: %w", err)
 	}
 	info, err := localfs.Child(root, "info")
 	if err != nil {
-		return err
+		return fmt.Errorf("open git info directory: %w", err)
 	}
 	defer info.Close()
 	unlock, err := lock(info)
 	if err != nil {
 		return err
 	}
-	defer unlock()
+	defer func() { err = errors.Join(err, unlock()) }()
 	before, err := localfs.Read(info, "exclude", maxConfigBytes)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
+		return fmt.Errorf("read local git exclusions: %w", err)
 	}
 	after := append([]byte(nil), before...)
 	if len(after) > 0 && after[len(after)-1] != '\n' {
 		after = append(after, '\n')
 	}
 	after = append(after, []byte("\n# Local Claude settings (entire-stream)\n/.claude/settings.local.json\n")...)
-	return localfs.WriteAtomic(info, "exclude", after, 0o600)
+	if err := localfs.WriteAtomic(info, "exclude", after, 0o600); err != nil {
+		return fmt.Errorf("write local git exclusions: %w", err)
+	}
+	return nil
 }

@@ -10,6 +10,8 @@ import (
 	"github.com/fsnotify/fsnotify"
 )
 
+const testTranscriptName = "s.jsonl"
+
 func TestWatchMissingDirectoriesAndRecreation(t *testing.T) {
 	t.Parallel()
 	home := filepath.Join(t.TempDir(), "new-home", "claude")
@@ -41,8 +43,8 @@ func TestWatchMissingDirectoriesAndRecreation(t *testing.T) {
 	}
 	awaitWatch(t, watch, func() bool { return watch.atStore })
 	// A recreated directory must be genuinely watched, not just statted once.
-	writeTest(t, filepath.Join(store.dir, "s.jsonl"), "one\n")
-	awaitFileEvent(t, watch, "s.jsonl")
+	writeTest(t, filepath.Join(store.dir, testTranscriptName), "one\n")
+	awaitFileEvent(t, watch, testTranscriptName)
 }
 
 func awaitWatch(t *testing.T, w *directoryWatch, done func() bool) {
@@ -107,8 +109,8 @@ func TestWatchSymlinkPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer watch.watcher.Close()
-	writeTest(t, filepath.Join(s.dir, "s.jsonl"), "hello\n")
-	awaitFileEvent(t, watch, "s.jsonl")
+	writeTest(t, filepath.Join(s.dir, testTranscriptName), "hello\n")
+	awaitFileEvent(t, watch, testTranscriptName)
 	// The configured home can be a link, but a project inside it cannot.
 	if err := os.Rename(s.dir, s.dir+"-real"); err != nil {
 		t.Fatal(err)
@@ -129,7 +131,7 @@ func TestOverflowRescansOnlyKnownActiveSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer watch.watcher.Close()
-	active := &watched{name: "s.jsonl", offset: 1234}
+	active := &watched{name: testTranscriptName, offset: 1234}
 	ended := &watched{name: "old.jsonl", ended: true}
 	sessions := map[string]*watched{"s": active, "old": ended}
 	reported := 0
@@ -149,7 +151,7 @@ func TestOverflowRescansOnlyKnownActiveSessions(t *testing.T) {
 	}
 	// Ignore a file from outside the watched directory. Watch notifications
 	// cannot register a session or authorize reading an arbitrary path.
-	name, all, err := watch.changed(fsnotify.Event{Name: filepath.Join(t.TempDir(), "s.jsonl"), Op: fsnotify.Write})
+	name, all, err := watch.changed(fsnotify.Event{Name: filepath.Join(t.TempDir(), testTranscriptName), Op: fsnotify.Write})
 	if err != nil || all || name != "" {
 		t.Fatalf("foreign event: %s %v %v", name, all, err)
 	}

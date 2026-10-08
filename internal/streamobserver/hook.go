@@ -8,6 +8,13 @@ import (
 	"io"
 )
 
+const (
+	eventSessionStart = "SessionStart"
+	eventSessionEnd   = "SessionEnd"
+	eventTurnStart    = "TurnStart"
+	eventTurnEnd      = "TurnEnd"
+)
+
 // HandleHook consumes Claude's native stdin payload. With no explicit opt-in it
 // is a no-op, even before reading stdin. The executable deliberately suppresses
 // errors and emits no output: an observer must never become an agent decision.
@@ -18,7 +25,7 @@ func HandleHook(ctx context.Context, in io.Reader, endpoint string) error {
 	const maxInput = 4 << 20
 	data, err := io.ReadAll(io.LimitReader(in, maxInput+1))
 	if err != nil {
-		return err
+		return fmt.Errorf("read hook payload: %w", err)
 	}
 	if len(data) > maxInput {
 		return errors.New("hook input exceeds 4 MiB")
@@ -34,12 +41,12 @@ func HandleHook(ctx context.Context, in io.Reader, endpoint string) error {
 	}
 	e := Event{Repo: raw.Cwd, SessionID: raw.SessionID, Transcript: raw.Transcript}
 	switch raw.Name {
-	case "SessionStart", "SessionEnd":
+	case eventSessionStart, eventSessionEnd:
 		e.Kind = raw.Name
 	case "UserPromptSubmit":
-		e.Kind = "TurnStart"
+		e.Kind = eventTurnStart
 	case "Stop", "StopFailure":
-		e.Kind = "TurnEnd"
+		e.Kind = eventTurnEnd
 		e.Failed = raw.Name == "StopFailure"
 	default:
 		return nil

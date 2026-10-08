@@ -75,8 +75,12 @@ func TestInstallUninstallLocalHooks(t *testing.T) {
 func TestTrackedLocalSettingsRefused(t *testing.T) {
 	p := testProject(t)
 	path := filepath.Join(p.Repo, filepath.FromSlash(SettingsPath))
-	os.Mkdir(filepath.Dir(path), 0o700)
-	os.WriteFile(path, []byte("{}"), 0o600)
+	if err := os.Mkdir(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := git(t.Context(), p.Repo, "add", "--", SettingsPath); err != nil {
 		t.Fatal(err)
 	}
@@ -93,14 +97,20 @@ func TestSymlinkSettingsRefused(t *testing.T) {
 			path := filepath.Join(p.Repo, ".claude")
 			dest := outside
 			if target != "directory" {
-				os.Mkdir(path, 0o700)
+				if err := os.Mkdir(path, 0o700); err != nil {
+					t.Fatal(err)
+				}
 				path = filepath.Join(path, "settings.local.json")
 				if target == "exclude" {
 					path = filepath.Join(p.gitDir, "info", "exclude")
-					os.Remove(path)
+					if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+						t.Fatal(err)
+					}
 				}
 				dest = filepath.Join(outside, "data")
-				os.WriteFile(dest, []byte("{}"), 0o600)
+				if err := os.WriteFile(dest, []byte("{}"), 0o600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if err := os.Symlink(dest, path); err != nil {
 				t.Skipf("symlinks unavailable: %v", err)
@@ -115,7 +125,9 @@ func TestSymlinkSettingsRefused(t *testing.T) {
 func TestSubdirectoryResolvesCheckout(t *testing.T) {
 	p := testProject(t)
 	sub := filepath.Join(p.Repo, "sub")
-	os.Mkdir(sub, 0o700)
+	if err := os.Mkdir(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	got, err := Resolve(context.Background(), sub)
 	if err != nil || got.Repo != p.Repo {
 		t.Fatalf("%v %v", got, err)

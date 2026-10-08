@@ -65,7 +65,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	defer client.CloseIdleConnections()
 	out := &sink{url: cfg.Server, client: client}
-	if err := out.post(ctx, "", object{"jsonrpc": rpcVersion, "id": 1, "method": "initialize", "params": object{
+	if err := out.post(ctx, "", object{fieldJSONRPC: rpcVersion, "id": 1, fieldMethod: "initialize", fieldParams: object{
 		"protocolVersion": 1, "clientInfo": object{"name": "entire-stream-observer", "version": "0"}, "clientCapabilities": object{},
 	}}); err != nil {
 		return err
@@ -146,17 +146,17 @@ func Run(ctx context.Context, cfg Config) error {
 				}
 				cfg.Report("Observing Claude session " + e.SessionID)
 			}
-			if w.ended && e.Kind == "SessionStart" {
+			if w.ended && e.Kind == eventSessionStart {
 				w.ended = false
 			}
-			if e.Kind == "TurnStart" && w.pendingEnd != "" {
+			if e.Kind == eventTurnStart && w.pendingEnd != "" {
 				// Don't carry a pending previous end into a new prompt's quiet window.
 				w.endAfter = time.Time{}
 				if _, err := w.readChanges(ctx, out); err != nil {
 					return err
 				}
 			}
-			if e.Kind == "TurnEnd" || e.Kind == "SessionEnd" {
+			if e.Kind == eventTurnEnd || e.Kind == eventSessionEnd {
 				w.pendingEnd = e.Kind
 				w.failed = e.Failed
 				w.endAfter = time.Now().Add(endQuietWindow)

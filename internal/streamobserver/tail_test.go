@@ -13,12 +13,18 @@ import (
 
 func TestTailSafetyAndOffsets(t *testing.T) {
 	t.Parallel()
-	for _, scenario := range []string{"partial", "truncated", "replaced", "symlink", "oversize", "delivery failure"} {
+	const (
+		deliveryFailure = "delivery failure"
+		oversize        = "oversize"
+		partial         = "partial"
+		symlink         = "symlink"
+	)
+	for _, scenario := range []string{partial, "truncated", "replaced", symlink, oversize, deliveryFailure} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			store := newTestStore(t)
 			dir := store.dir
-			path := filepath.Join(dir, "s.jsonl")
+			path := filepath.Join(dir, testTranscriptName)
 			record := "{\"type\":\"assistant\",\"message\":{\"content\":\"hi\"}}\n"
 			writeTest(t, path, record)
 			var mu sync.Mutex
@@ -32,7 +38,7 @@ func TestTailSafetyAndOffsets(t *testing.T) {
 				mu.Lock()
 				bodies = append(bodies, string(body))
 				mu.Unlock()
-				if scenario == "delivery failure" {
+				if scenario == deliveryFailure {
 					w.WriteHeader(http.StatusServiceUnavailable)
 					return
 				}
@@ -40,14 +46,14 @@ func TestTailSafetyAndOffsets(t *testing.T) {
 			}))
 			defer srv.Close()
 			out := &sink{url: srv.URL, conn: "c", client: srv.Client()}
-			watch := &watched{id: "s", name: "s.jsonl", store: store}
-			if scenario == "partial" {
+			watch := &watched{id: "s", name: testTranscriptName, store: store}
+			if scenario == partial {
 				writeTest(t, path, strings.TrimSuffix(record, "\n"))
 			}
-			if scenario == "oversize" {
+			if scenario == oversize {
 				writeTest(t, path, strings.Repeat("x", maxLineBytes+1))
 			}
-			if scenario == "symlink" {
+			if scenario == symlink {
 				target := filepath.Join(dir, "target")
 				if err := os.Rename(path, target); err != nil {
 					t.Fatal(err)
@@ -58,14 +64,14 @@ func TestTailSafetyAndOffsets(t *testing.T) {
 			}
 			_, err := watch.readChanges(t.Context(), out)
 			switch scenario {
-			case "oversize", "symlink", "delivery failure":
+			case oversize, symlink, deliveryFailure:
 				if err == nil {
 					t.Fatal("expected refusal")
 				}
 				if watch.offset != 0 {
 					t.Fatal("offset advanced despite failure")
 				}
-			case "partial":
+			case partial:
 				if err != nil || watch.offset != 0 {
 					t.Fatalf("partial advanced: %d, %v", watch.offset, err)
 				}

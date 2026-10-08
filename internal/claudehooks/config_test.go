@@ -40,7 +40,8 @@ func TestMergePreservesAndRemovesOnlyObserver(t *testing.T) {
 	if err := json.Unmarshal(removed, &decoded); err != nil {
 		t.Fatal(err)
 	}
-	if len(decoded["hooks"].(map[string]any)) != 2 {
+	hooks, ok := decoded["hooks"].(map[string]any)
+	if !ok || len(hooks) != 2 {
 		t.Fatalf("left generated event groups: %s", removed)
 	}
 }

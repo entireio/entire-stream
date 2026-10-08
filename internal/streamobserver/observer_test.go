@@ -116,7 +116,7 @@ func TestRunHookToACP(t *testing.T) {
 		t.Fatal("not ready")
 	}
 	path := filepath.Join(dir, "session1.jsonl")
-	event := Event{Repo: store.repo, SessionID: "session1", Transcript: path, Kind: "SessionStart"}
+	event := Event{Repo: store.repo, SessionID: "session1", Transcript: path, Kind: eventSessionStart}
 	if err := Forward(t.Context(), endpoint, event); err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestRunHookToACP(t *testing.T) {
 	waitMessage(t, messages, `"user_message_chunk"`)
 	waitMessage(t, messages, `"tool_call"`)
 	waitMessage(t, messages, `"tool_call_update"`)
-	event.Kind = "TurnEnd"
+	event.Kind = eventTurnEnd
 	if err := Forward(t.Context(), endpoint, event); err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ func TestRunHookToACP(t *testing.T) {
 		t.Fatalf("unexpected duplicate: %s", m)
 	case <-time.After(300 * time.Millisecond):
 	}
-	event.Kind = "SessionEnd"
+	event.Kind = eventSessionEnd
 	if err := Forward(t.Context(), endpoint, event); err != nil {
 		t.Fatal(err)
 	}

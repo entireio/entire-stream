@@ -112,8 +112,8 @@ func (w *watched) finish(ctx context.Context, out *sink) error {
 	if err := out.update(ctx, w.id, infoEvent("turnEnd", object{"stopReason": reason})); err != nil {
 		return err
 	}
-	if w.pendingEnd == "SessionEnd" {
-		if err := out.post(ctx, w.id, object{"jsonrpc": rpcVersion, "method": "session/close", "params": object{"sessionId": w.id}}); err != nil {
+	if w.pendingEnd == eventSessionEnd {
+		if err := out.post(ctx, w.id, object{fieldJSONRPC: rpcVersion, fieldMethod: "session/close", fieldParams: object{fieldSessionID: w.id}}); err != nil {
 			return err
 		}
 		w.ended = true

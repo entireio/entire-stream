@@ -23,9 +23,11 @@ import (
 )
 
 const (
-	headerConnectionID = "Acp-Connection-Id"
-	headerSessionID    = "Acp-Session-Id"
-	maxBodyBytes       = 16 << 20
+	methodRequestPermission = "session/request_permission"
+	jsonRPCVersion          = "2.0"
+	headerConnectionID      = "Acp-Connection-Id"
+	headerSessionID         = "Acp-Session-Id"
+	maxBodyBytes            = 16 << 20
 	// protocolVersion is the ACP version the stub agent claims. Per the spec
 	// the agent answers with its latest version when it doesn't support the
 	// client's, so always answering 1 is correct.
@@ -261,8 +263,16 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 			s.log.log(e)
 			if m.isRequest() {
 				conn, _ := s.reg.get(c.Conn)
-				body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": m.ID,
-					"error": map[string]any{"code": -32003, "message": "Observer session is read-only"}})
+				body, err := json.Marshal(struct {
+					Version string          `json:"jsonrpc"`
+					ID      json.RawMessage `json:"id"`
+					Error   json.RawMessage `json:"error"`
+				}{Version: jsonRPCVersion, ID: m.ID, Error: json.RawMessage(`{"code":-32003,"message":"Observer session is read-only"}`)})
+				if err != nil {
+					e.Events = append(e.Events, markWarn+" could not encode read-only refusal")
+					s.log.log(e)
+					continue
+				}
 				s.push(conn, sessID, m.ID, body, nil)
 			}
 			continue

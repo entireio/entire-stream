@@ -22,7 +22,7 @@ type sessionStore struct{ home, repo, project, dir string }
 
 func claudeStore(home, repo string) (*sessionStore, error) {
 	if !filepath.IsAbs(home) || !filepath.IsAbs(repo) {
-		return nil, errors.New("Claude home and checkout must be absolute")
+		return nil, errors.New("claude home and checkout must be absolute")
 	}
 	project := nonAlphanumeric.ReplaceAllString(repo, "-")
 	return &sessionStore{home: home, repo: repo, project: project, dir: filepath.Join(home, "projects", project)}, nil
@@ -45,15 +45,19 @@ func (s *sessionStore) openRoot() (*os.Root, error) {
 	// dir was derived from explicit home + repo, never from transcript_path.
 	home, err := os.OpenRoot(s.home)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open Claude home: %w", err)
 	}
 	defer home.Close()
 	projects, err := localfs.Child(home, "projects")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open Claude projects: %w", err)
 	}
 	defer projects.Close()
-	return localfs.Child(projects, s.project)
+	project, err := localfs.Child(projects, s.project)
+	if err != nil {
+		return nil, fmt.Errorf("open Claude project: %w", err)
+	}
+	return project, nil
 }
 
 func (s *sessionStore) OpenRead(name string) (*os.File, error) {
@@ -62,17 +66,25 @@ func (s *sessionStore) OpenRead(name string) (*os.File, error) {
 		return nil, err
 	}
 	defer root.Close()
-	return localfs.OpenRead(root, name)
+	f, err := localfs.OpenRead(root, name)
+	if err != nil {
+		return nil, fmt.Errorf("open transcript file: %w", err)
+	}
+	return f, nil
 }
 
 func (s *sessionStore) Lstat(name string) (os.FileInfo, error) {
 	if filepath.Base(name) != name {
-		return nil, fmt.Errorf("invalid transcript name")
+		return nil, errors.New("invalid transcript name")
 	}
 	root, err := s.openRoot()
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
-	return root.Lstat(name)
+	info, err := root.Lstat(name)
+	if err != nil {
+		return nil, fmt.Errorf("inspect transcript file: %w", err)
+	}
+	return info, nil
 }

@@ -19,7 +19,7 @@ type rawObject = map[string]json.RawMessage
 func object(data []byte) (rawObject, error) {
 	var m rawObject
 	if err := json.Unmarshal(data, &m); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("decode settings object: %w", err)
 	}
 	if m == nil {
 		return nil, errors.New("expected a JSON object, not null")
@@ -90,16 +90,19 @@ func strip(raw json.RawMessage) (json.RawMessage, int, error) {
 		}
 		group["hooks"], err = json.Marshal(rest)
 		if err != nil {
-			return nil, 0, err
+			return nil, 0, fmt.Errorf("encode remaining hooks: %w", err)
 		}
 		updated, err := json.Marshal(group)
 		if err != nil {
-			return nil, 0, err
+			return nil, 0, fmt.Errorf("encode hook group: %w", err)
 		}
 		kept = append(kept, updated)
 	}
 	out, err := json.Marshal(kept)
-	return out, removed, err
+	if err != nil {
+		return nil, 0, fmt.Errorf("encode retained groups: %w", err)
+	}
+	return out, removed, nil
 }
 
 func desiredGroup() json.RawMessage {
@@ -135,13 +138,13 @@ func Merge(data []byte, install bool) ([]byte, error) {
 			var groups []json.RawMessage
 			if raw := hooks[event]; raw != nil {
 				if err := json.Unmarshal(raw, &groups); err != nil {
-					return nil, err
+					return nil, fmt.Errorf("decode existing groups: %w", err)
 				}
 			}
 			groups = append(groups, desiredGroup())
 			hooks[event], err = json.Marshal(groups)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("encode event hooks: %w", err)
 			}
 		}
 	}
@@ -150,11 +153,14 @@ func Merge(data []byte, install bool) ([]byte, error) {
 	} else {
 		root["hooks"], err = json.Marshal(hooks)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("encode settings hooks: %w", err)
 		}
 	}
 	out, err := json.MarshalIndent(root, "", "  ")
-	return append(out, '\n'), err
+	if err != nil {
+		return nil, fmt.Errorf("encode merged settings: %w", err)
+	}
+	return append(out, '\n'), nil
 }
 
 func complete(data []byte) (bool, error) {
@@ -178,7 +184,7 @@ func complete(data []byte) (bool, error) {
 			Hooks   []json.RawMessage `json:"hooks"`
 		}
 		if err := json.Unmarshal(raw, &groups); err != nil {
-			return false, err
+			return false, fmt.Errorf("decode installed hooks: %w", err)
 		}
 		count := 0
 		for _, g := range groups {

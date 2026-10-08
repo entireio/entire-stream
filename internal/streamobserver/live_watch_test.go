@@ -69,7 +69,7 @@ func TestEventsDuringForwardingAreNotLost(t *testing.T) {
 	}
 	for _, id := range []string{"a", "b"} {
 		writeTest(t, filepath.Join(store.dir, id+".jsonl"), "")
-		hook(id, "SessionStart")
+		hook(id, eventSessionStart)
 		waitMessage(t, messages, `"readOnly":true`)
 	}
 	time.Sleep(1500 * time.Millisecond)
@@ -83,7 +83,7 @@ func TestEventsDuringForwardingAreNotLost(t *testing.T) {
 	// The sole read/forward loop is busy on a. A native write for dormant b and
 	// a hook for a must both survive, rather than being dropped as 'already busy'.
 	writeTest(t, filepath.Join(store.dir, "b.jsonl"), "{\"type\":\"assistant\",\"message\":{\"content\":\"wake dormant b\"}}\n")
-	hook("a", "TurnEnd")
+	hook("a", eventTurnEnd)
 	close(release)
 	sawB, sawEnd := false, false
 	timeout := time.NewTimer(5 * time.Second)
@@ -105,7 +105,7 @@ func TestReadBudgetContinuesWithoutMoreWrites(t *testing.T) {
 	const records = 260
 	row := "{\"type\":\"assistant\",\"message\":{\"content\":\"hello\"}}\n"
 	data := strings.Repeat(row, records)
-	path := filepath.Join(store.dir, "s.jsonl")
+	path := filepath.Join(store.dir, testTranscriptName)
 	writeTest(t, path, data)
 	received := make(chan struct{}, records)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -118,7 +118,7 @@ func TestReadBudgetContinuesWithoutMoreWrites(t *testing.T) {
 	}))
 	defer server.Close()
 	out := &sink{url: server.URL, conn: "c", client: server.Client()}
-	w := &watched{name: "s.jsonl", id: "s", store: store}
+	w := &watched{name: testTranscriptName, id: "s", store: store}
 	now := time.Now()
 	w.wake(now)
 	reads := 0

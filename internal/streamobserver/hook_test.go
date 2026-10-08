@@ -23,8 +23,11 @@ func TestNativeHookMetadataOnly(t *testing.T) {
 	}))
 	defer server.Close()
 	endpoint := server.URL + "#" + strings.Repeat("a", 64)
-	for name, want := range map[string]string{"SessionStart": "SessionStart", "UserPromptSubmit": "TurnStart", "Stop": "TurnEnd", "StopFailure": "TurnEnd", "SessionEnd": "SessionEnd"} {
-		data, _ := json.Marshal(map[string]any{"session_id": "s1", "transcript_path": "/transcript", "cwd": "/repo", "hook_event_name": name, "prompt": "PRIVATE PROMPT", "last_assistant_message": "PRIVATE ANSWER"})
+	for name, want := range map[string]string{eventSessionStart: eventSessionStart, "UserPromptSubmit": eventTurnStart, "Stop": eventTurnEnd, "StopFailure": eventTurnEnd, eventSessionEnd: eventSessionEnd} {
+		data, err := json.Marshal(map[string]any{"session_id": "s1", "transcript_path": "/transcript", "cwd": "/repo", "hook_event_name": name, "prompt": "PRIVATE PROMPT", "last_assistant_message": "PRIVATE ANSWER"})
+		if err != nil {
+			t.Fatal(err)
+		}
 		if err := HandleHook(t.Context(), strings.NewReader(string(data)), endpoint); err != nil {
 			t.Fatal(err)
 		}

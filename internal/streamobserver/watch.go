@@ -29,8 +29,7 @@ func newDirectoryWatch(store *sessionStore) (*directoryWatch, error) {
 	}
 	watch := &directoryWatch{watcher: watcher, store: store}
 	if _, err := watch.refresh(); err != nil {
-		watcher.Close()
-		return nil, err
+		return nil, errors.Join(err, watcher.Close())
 	}
 	return watch, nil
 }
@@ -45,44 +44,48 @@ func (s *sessionStore) watchDirectory() (string, os.FileInfo, bool, error) {
 		if errors.Is(err, os.ErrNotExist) {
 			parent := filepath.Dir(path)
 			if parent == path {
-				return "", nil, false, err
+				return "", nil, false, fmt.Errorf("resolve watch ancestor: %w", err)
 			}
 			path = parent
 			continue
 		}
 		if err != nil {
-			return "", nil, false, err
+			return "", nil, false, fmt.Errorf("resolve watch path: %w", err)
 		}
 		root, err := os.OpenRoot(resolved)
 		if err != nil {
-			return "", nil, false, err
+			return "", nil, false, fmt.Errorf("open watch directory: %w", err)
 		}
 		defer root.Close()
 		if path != s.home {
-			info, err := root.Stat(".")
-			return resolved, info, false, err
+			return watchDirectoryInfo(root, resolved, false)
 		}
 		projects, err := localfs.Child(root, "projects")
 		if errors.Is(err, os.ErrNotExist) {
-			info, err := root.Stat(".")
-			return resolved, info, false, err
+			return watchDirectoryInfo(root, resolved, false)
 		}
 		if err != nil {
-			return "", nil, false, err
+			return "", nil, false, fmt.Errorf("open watch projects directory: %w", err)
 		}
 		defer projects.Close()
 		project, err := localfs.Child(projects, s.project)
 		if errors.Is(err, os.ErrNotExist) {
-			info, err := projects.Stat(".")
-			return filepath.Join(resolved, "projects"), info, false, err
+			return watchDirectoryInfo(projects, filepath.Join(resolved, "projects"), false)
 		}
 		if err != nil {
-			return "", nil, false, err
+			return "", nil, false, fmt.Errorf("open watch project directory: %w", err)
 		}
 		defer project.Close()
-		info, err := project.Stat(".")
-		return filepath.Join(resolved, "projects", s.project), info, true, err
+		return watchDirectoryInfo(project, filepath.Join(resolved, "projects", s.project), true)
 	}
+}
+
+func watchDirectoryInfo(root *os.Root, path string, atStore bool) (string, os.FileInfo, bool, error) {
+	info, err := root.Stat(".")
+	if err != nil {
+		return "", nil, false, fmt.Errorf("inspect watch directory: %w", err)
+	}
+	return path, info, atStore, nil
 }
 
 // refresh attaches before the initial transcript scan, closing the scan/watch

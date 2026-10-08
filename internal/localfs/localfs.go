@@ -28,19 +28,18 @@ func Child(root *os.Root, name string) (*os.Root, error) {
 	}
 	before, err := root.Lstat(name)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("inspect directory %s: %w", name, err)
 	}
 	if before.Mode().Type() != os.ModeDir {
 		return nil, fmt.Errorf("%s: expected a real directory (no symlinks)", name)
 	}
 	child, err := root.OpenRoot(name)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open directory %s: %w", name, err)
 	}
 	after, err := child.Stat(".")
 	if err != nil || !os.SameFile(before, after) {
-		child.Close()
-		return nil, fmt.Errorf("%s changed while opening", name)
+		return nil, errors.Join(fmt.Errorf("%s changed while opening", name), child.Close())
 	}
 	return child, nil
 }
@@ -52,19 +51,18 @@ func OpenRead(root *os.Root, name string) (*os.File, error) {
 	}
 	before, err := root.Lstat(name)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("inspect file %s: %w", name, err)
 	}
 	if !before.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s: expected a regular file (no symlinks)", name)
 	}
 	f, err := root.OpenFile(name, os.O_RDONLY|readFlags, 0)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("open file %s: %w", name, err)
 	}
 	after, err := f.Stat()
 	if err != nil || !after.Mode().IsRegular() || !os.SameFile(before, after) {
-		f.Close()
-		return nil, fmt.Errorf("%s changed while opening", name)
+		return nil, errors.Join(fmt.Errorf("%s changed while opening", name), f.Close())
 	}
 	return f, nil
 }
@@ -77,7 +75,7 @@ func Read(root *os.Root, name string, limit int64) ([]byte, error) {
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("read %s: %w", name, err)
 	}
 	if int64(len(data)) > limit {
 		return nil, fmt.Errorf("%s exceeds %d-byte limit", name, limit)
@@ -87,30 +85,37 @@ func Read(root *os.Root, name string, limit int64) ([]byte, error) {
 
 // WriteAtomic replaces a leaf, never writing through a link. Callers hold their
 // feature's lock and refuse symlinks on the read/merge side too.
-func WriteAtomic(root *os.Root, name string, data []byte, mode os.FileMode) error {
+func WriteAtomic(root *os.Root, name string, data []byte, mode os.FileMode) (err error) {
 	if err := leaf(name); err != nil {
 		return err
 	}
 	var id [16]byte
 	if _, err := rand.Read(id[:]); err != nil {
-		return err
+		return fmt.Errorf("generate temporary file name: %w", err)
 	}
 	tmp := ".entire-stream-" + hex.EncodeToString(id[:]) + ".tmp"
 	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
 	if err != nil {
-		return err
+		return fmt.Errorf("create temporary file: %w", err)
 	}
-	defer root.Remove(tmp)
+	defer func() {
+		if removeErr := root.Remove(tmp); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			err = errors.Join(err, fmt.Errorf("remove temporary file: %w", removeErr))
+		}
+	}()
 	_, err = f.Write(data)
 	if err == nil {
 		err = f.Sync()
 	}
 	closeErr := f.Close()
 	if err != nil {
-		return err
+		return fmt.Errorf("write temporary file: %w", errors.Join(err, closeErr))
 	}
 	if closeErr != nil {
-		return closeErr
+		return fmt.Errorf("close temporary file: %w", closeErr)
 	}
-	return root.Rename(tmp, name)
+	if err := root.Rename(tmp, name); err != nil {
+		return fmt.Errorf("replace %s: %w", name, err)
+	}
+	return nil
 }

@@ -15,7 +15,7 @@ func TestHookReceiverNormalizesPlatformPaths(t *testing.T) {
 	events := make(chan Event, 1)
 	handler := hookHandler("token", repo, events)
 	// Git can return C:/repo while native Claude reports C:\repo on Windows.
-	body, err := json.Marshal(Event{Repo: filepath.ToSlash(repo) + "/.", SessionID: "s", Transcript: filepath.Join(repo, "s.jsonl"), Kind: "SessionStart"})
+	body, err := json.Marshal(Event{Repo: filepath.ToSlash(repo) + "/.", SessionID: "s", Transcript: filepath.Join(repo, "s.jsonl"), Kind: eventSessionStart})
 	if err != nil {
 		t.Fatal(err)
 	}

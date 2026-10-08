@@ -12,6 +12,13 @@ type object = map[string]any
 const roleAssistant = "assistant"
 const roleUser = "user"
 const contentText = "text"
+const fieldSessionUpdate = "sessionUpdate"
+const fieldContent = "content"
+const fieldJSONRPC = "jsonrpc"
+const fieldMethod = "method"
+const fieldParams = "params"
+const fieldSessionID = "sessionId"
+const fieldType = "type"
 
 // decodeLine translates only conversational records. Unknown records (progress,
 // file snapshots, hook output) deliberately do not become conversation text.
@@ -64,7 +71,7 @@ func decodeLine(line []byte) ([]object, error) {
 			if b.ID == "" || rec.Type != roleAssistant {
 				continue
 			}
-			u := object{"sessionUpdate": "tool_call", "toolCallId": b.ID, "title": b.Name, "kind": "other", "status": "in_progress"}
+			u := object{fieldSessionUpdate: "tool_call", "toolCallId": b.ID, "title": b.Name, "kind": "other", "status": "in_progress"}
 			if len(b.Input) > 0 {
 				u["rawInput"] = b.Input
 			}
@@ -77,14 +84,14 @@ func decodeLine(line []byte) ([]object, error) {
 			if b.IsError {
 				status = "failed"
 			}
-			u := object{"sessionUpdate": "tool_call_update", "toolCallId": b.ToolUseID, "status": status}
+			u := object{fieldSessionUpdate: "tool_call_update", "toolCallId": b.ToolUseID, "status": status}
 			if len(b.Content) > 0 {
 				u["rawOutput"] = b.Content
 				var output string
 				if json.Unmarshal(b.Content, &output) != nil {
 					output = string(b.Content)
 				}
-				u["content"] = []object{{"type": "content", "content": object{"type": contentText, "text": output}}}
+				u[fieldContent] = []object{{fieldType: fieldContent, fieldContent: object{fieldType: contentText, "text": output}}}
 			}
 			updates = append(updates, u)
 		case "image":
@@ -95,9 +102,9 @@ func decodeLine(line []byte) ([]object, error) {
 }
 
 func textUpdate(kind, text string) object {
-	return object{"sessionUpdate": kind, "content": object{"type": contentText, "text": text}}
+	return object{fieldSessionUpdate: kind, fieldContent: object{fieldType: contentText, "text": text}}
 }
 
 func infoEvent(name string, value any) object {
-	return object{"sessionUpdate": "session_info_update", "_meta": object{"entire": object{name: value}}}
+	return object{fieldSessionUpdate: "session_info_update", "_meta": object{"entire": object{name: value}}}
 }

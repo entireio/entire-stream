@@ -166,5 +166,5 @@ func (s *sink) post(ctx context.Context, session string, message object) error {
 }
 
 func (s *sink) update(ctx context.Context, session string, update object) error {
-	return s.post(ctx, session, object{"jsonrpc": rpcVersion, "method": "session/update", "params": object{"sessionId": session, "update": update}})
+	return s.post(ctx, session, object{fieldJSONRPC: rpcVersion, fieldMethod: "session/update", fieldParams: object{fieldSessionID: session, "update": update}})
 }

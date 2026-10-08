@@ -1,11 +1,12 @@
 package acpdebug
 
 import (
-	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
 
+//nolint:bodyclose // harness.postJSON closes response bodies before returning.
 func TestObserverRefusesControlBeforeTracking(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
@@ -20,9 +21,9 @@ func TestObserverRefusesControlBeforeTracking(t *testing.T) {
 	viewer := h.initialize()
 	stream := h.openStream(t.Context(), viewer, "s1")
 	h.postJSON(map[string]string{headerConnectionID: viewer}, resumeS1)
-	for _, method := range []string{"session/prompt", "session/set_mode", "session/set_config_option", "session/request_permission", "session/close"} {
-		body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": method, "method": method, "params": map[string]any{"sessionId": "s1", "prompt": []any{map[string]any{"type": "text", "text": "MUST NOT APPEAR"}}}})
-		h.postJSON(map[string]string{headerConnectionID: viewer, headerSessionID: "s1"}, string(body))
+	for _, method := range []string{"session/prompt", "session/set_mode", "session/set_config_option", methodRequestPermission, "session/close"} {
+		body := fmt.Sprintf(`{"jsonrpc":"2.0","id":%q,"method":%q,"params":{"sessionId":"s1","prompt":[{"type":"text","text":"MUST NOT APPEAR"}]}}`, method, method)
+		h.postJSON(map[string]string{headerConnectionID: viewer, headerSessionID: "s1"}, body)
 		got := next(t, stream)
 		if got["error"] == nil || got["id"] != method {
 			t.Fatalf("got %v", got)
