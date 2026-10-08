@@ -189,6 +189,11 @@ func (m *mirror) rehandshake(ctx context.Context, sessionID string) error {
 	if !m.ready {
 		return errMirrorClosed
 	}
+	if err := ctx.Err(); err != nil {
+		// The stream was left meanwhile (a session switch, or close): its
+		// listener must not take over the connection the new one uses.
+		return fmt.Errorf("rehandshake: %w", err)
+	}
 	m.connID = h.Get(headerConnectionID)
 	m.resumeLocked()
 	// Re-sent under the same lock that stores it (event), so a newer agent
@@ -498,7 +503,7 @@ func (m *mirror) listen(sessionID string, out chan<- remotePrompt) {
 				opened <- err
 			}
 		}
-		for first := true; ; first = false {
+		for first := true; ; {
 			if handshake {
 				if err := m.rehandshake(ctx, sessionID); err != nil {
 					if errors.Is(err, errMirrorClosed) || !retry() {
@@ -518,12 +523,20 @@ func (m *mirror) listen(sessionID string, out chan<- remotePrompt) {
 				// (or dropped us). Initialize again, then reconnect. A
 				// stream that merely broke keeps its connection, so the
 				// relays and permission offers made to it still arrive.
-				_ = resp.Body.Close()   // nothing to read: the status says it all
-				if was404 && !retry() { // 404 again right after a handshake
+				_ = resp.Body.Close() // nothing to read: the status says it all
+				if was404 {
+					// Still unknown right after a fresh initialize: this
+					// server will not serve our stream, and retrying would
+					// only open connection after connection.
+					err := fmt.Errorf("GET %s: 404 even after a fresh initialize", m.url)
+					if reported {
+						m.warn(fmt.Sprintf("[mirror] session stream: %v; giving up (prompts from other participants won't reach this chat)", err))
+					}
+					report(err)
 					return
 				}
 				handshake, was404 = true, true
-				continue
+				continue // still the first open, if it was: a 404 is not its failure
 			}
 			was404 = false
 			if err == nil && resp.StatusCode != http.StatusOK {
@@ -540,6 +553,7 @@ func (m *mirror) listen(sessionID string, out chan<- remotePrompt) {
 				}
 				continue
 			}
+			first = false
 			if reported {
 				m.warn("[mirror] session stream reconnected")
 				m.mu.Lock()

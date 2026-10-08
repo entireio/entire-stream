@@ -24,6 +24,14 @@ import (
 const (
 	shutdownTimeout = 5 * time.Second
 	quitWindow      = 2 * time.Second
+	// quitWatchdog is how long a quit may take to reach shutdown before the
+	// agent is killed anyway: longer than one mirror post (5 s), which a
+	// turn ending on quit may still be waiting for.
+	quitWatchdog = 10 * time.Second
+	// closeTimeout bounds closing the mirror (its DELETE), also when a
+	// signal hurried the shutdown: the debug server should still learn
+	// the connection is gone.
+	closeTimeout    = time.Second
 	exitInterrupted = 130
 )
 
@@ -157,6 +165,8 @@ func run(argv []string, opts acpchat.Options) int {
 		killAgent()
 		acpclient.KillGroup(cmd)
 		forceOnce.Do(func() {
+			// os.Exit skips deferred cleanup (a temp --cwd stays behind);
+			// it only runs when the chat is stuck past killing the agent.
 			time.AfterFunc(shutdownTimeout, func() {
 				fmt.Fprintln(os.Stderr, "acp-chat: still stuck after killing the agent; exiting")
 				os.Exit(exitInterrupted)
@@ -181,11 +191,11 @@ func run(argv []string, opts acpchat.Options) int {
 				force()
 			case sig != os.Interrupt || (!last.IsZero() && time.Since(last) < quitWindow):
 				// SIGTERM, SIGQUIT, SIGHUP (the terminal closed), or Ctrl-C
-				// twice within quitWindow: quit. If the chat does not wind
-				// down in time, force it.
+				// twice within quitWindow: quit. If the chat does not reach
+				// shutdown within quitWatchdog, force it.
 				interrupted.Store(true)
 				quit()
-				time.AfterFunc(shutdownTimeout, func() {
+				time.AfterFunc(quitWatchdog, func() {
 					select {
 					case <-hurryCtx.Done():
 					default:
@@ -212,7 +222,11 @@ func run(argv []string, opts acpchat.Options) int {
 	shutdownAgent(hurryCtx, conn, cmd, killAgent)
 	acpclient.KillGroup(cmd) // children that outlived the agent itself
 
-	closeCtx, closeCancel := context.WithTimeout(hurryCtx, shutdownTimeout)
+	closeTime := shutdownTimeout
+	if hurryCtx.Err() != nil {
+		closeTime = closeTimeout
+	}
+	closeCtx, closeCancel := context.WithTimeout(context.Background(), closeTime)
 	defer closeCancel()
 	if err := chat.Close(closeCtx); err != nil {
 		fmt.Fprintf(os.Stderr, "acp-chat: closing mirror: %v\n", err)

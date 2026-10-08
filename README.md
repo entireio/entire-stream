@@ -91,7 +91,7 @@ Ctrl-C cancels the running turn; Ctrl-C twice within 2 s, or `/quit`, exits.
 SIGTERM, SIGHUP (the terminal closed) and `Ctrl-\` exit too. (macOS and
 Linux: the agent runs in its own process group, which is killed on exit; a
 further signal while acp-chat winds down, or a quit it cannot act on within
-5 s, e.g. with stdout stalled, kills it at once. Elsewhere only the agent
+10 s, e.g. with stdout stalled, kills it at once. Elsewhere only the agent
 process itself is killed, so an agent started through a wrapper such as
 `npx` may outlive acp-chat.)
 
@@ -199,7 +199,9 @@ the connection), acp-chat initializes again and re-sends the session's agent
 info with its current settings, so the server learns the session (agent,
 cwd) and that acp-chat takes relayed prompts and permission answers. Mirroring
 that a failed post switched off meanwhile resumes, with a warning (what
-happened during the outage is missing).
+happened during the outage is missing). A 404 again right after a fresh
+initialize means the server will not serve the stream: acp-chat says so and
+stops retrying.
 
 ## acp-debug-server
 
@@ -266,8 +268,9 @@ Log markers: `●` info, `◆` waiting for input, `↻` resume/replay/forward,
 
 The server accepts and logs spec violations as `spec:` notes. The only error
 responses are 400 (GET without `Acp-Connection-Id`), 404 (GET for a connection
-it does not know, as the RFD says, so a client re-initializes after a server
-restart; POSTs on one are accepted with a note), 405 (other methods), 500
+id this server did not hand out at `initialize`, as the RFD says, so a client
+re-initializes after a server restart; POSTs naming an unknown id are accepted
+with a note, which does not make the id streamable), 405 (other methods), 500
 (non-flushing writer), 403 (on loopback, a `Host` that isn't a loopback name:
 the DNS-rebinding guard), 404 from `/debug/messages` for unknown or evicted
 entries, 400/404/503 from `/debug/live` (missing or unknown session, server

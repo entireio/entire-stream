@@ -827,6 +827,7 @@ func TestWriteFailureOnConnectionStreamReportsDisconnect(t *testing.T) {
 			s := New(Options{Out: out})
 			s.grace = 20 * time.Millisecond
 			c, _ := s.reg.get("c1")
+			c.issued = true // as if from initialize: its stream request is served
 			s.trk.created("s1", "/r", call{Conn: "c1"})
 			tc.prep(s, c)
 			req := httptest.NewRequest(http.MethodGet, "/acp", nil)
@@ -891,6 +892,17 @@ func TestGetUnknownConnectionIs404(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	h.openStream(ctx, conn, "") // a known one still opens
+
+	// A post naming an unknown id is still accepted (and adopts the id),
+	// but a stream for it stays 404 until the client initializes: posts a
+	// client sent right after a restart must not hide the restart from it.
+	h.postJSON(map[string]string{headerConnectionID: "adopted"}, `{"jsonrpc":"2.0","method":"x"}`).Body.Close()
+	r = h.do(http.MethodGet, map[string]string{"Accept": "text/event-stream", headerConnectionID: "adopted"})
+	r.Body.Close()
+	if r.StatusCode != http.StatusNotFound {
+		t.Errorf("GET for a post-adopted id = %d, want 404", r.StatusCode)
+	}
+	waitLog(t, h, "not from this server's initialize")
 }
 
 func TestCloseCancelsPendingDisconnectWatch(t *testing.T) {

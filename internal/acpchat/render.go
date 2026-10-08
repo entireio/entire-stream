@@ -106,13 +106,13 @@ func needsTermEscape(r rune) bool {
 	return r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) || r == utf8.RuneError
 }
 
+// TermSafe makes s safe to print to a terminal (see termSafe).
+func TermSafe(s string) string { return termSafe(s) }
+
 // termSafe makes text from elsewhere (other participants, the agent's
 // listings) safe to print: it stays on one line, and control characters
 // that could drive the terminal (C0, DEL, C1: escape sequences, OSC
 // title changes, ...) are shown escaped.
-// TermSafe makes s safe to print to a terminal (see termSafe).
-func TermSafe(s string) string { return termSafe(s) }
-
 func termSafe(s string) string {
 	var b strings.Builder
 	for len(s) > 0 {

@@ -944,8 +944,12 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
 	// RFD says: a client that was connected to a server since restarted
 	// learns it must initialize again (and a client whose stream merely
 	// dropped keeps its connection, relays and offered permissions).
-	if _, known := s.reg.lookup(connID); !known {
-		notes = append(notes, "unknown "+headerConnectionID+" (restarted server, or closed connection): 404, the client should initialize again")
+	if c, known := s.reg.lookup(connID); !known || !c.issued {
+		why := "unknown " + headerConnectionID + " (restarted server, or closed connection)"
+		if known {
+			why = headerConnectionID + " not from this server's initialize (only seen on posts: a client from before a restart?)"
+		}
+		notes = append(notes, why+": 404, the client should initialize again")
 		s.log.log(s.inbound(r, nil, "", strings.Join(notes, "; ")))
 		http.Error(w, "unknown "+headerConnectionID, http.StatusNotFound)
 		return

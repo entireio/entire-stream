@@ -286,3 +286,92 @@ func TestFailedRehandshakeKeepsConnection(t *testing.T) {
 		t.Errorf("connID after a failed rehandshake = %q, want c1 kept", m.connID)
 	}
 }
+
+// Posts that reach a restarted server before the session stream
+// reconnects (the user typing, the agent streaming) must not hide the
+// restart: the stream still gets 404, so acp-chat initializes again and
+// the new server relays browser prompts to it.
+func TestPostsBeforeReconnectDoNotHideRestart(t *testing.T) {
+	defer func(d time.Duration) { streamRetryMin = d }(streamRetryMin)
+	streamRetryMin = 600 * time.Millisecond // posts land first
+	sw := &swappable{}
+	first := acpdebug.New(acpdebug.Options{Out: io.Discard})
+	sw.set(first)
+	ts := httptest.NewServer(sw)
+	t.Cleanup(ts.Close)
+
+	a := &fakeAgent{texts: make(chan string, 4)}
+	a.t = t
+	out := &safeBuf{}
+	inR, inW := io.Pipe()
+	defer inW.Close()
+	chat := New(Options{In: inR, Out: out, Handle: "peyton", Server: ts.URL + "/acp"})
+	conn := startAgent(t, a, chat)
+	ctx, cancel := context.WithTimeout(context.Background(), waitLimit)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- chat.Run(ctx, conn) }()
+	waitCh(t, out.waitFor("type a prompt"))
+
+	second := acpdebug.New(acpdebug.Options{Out: io.Discard}) // the restart
+	t.Cleanup(func() { first.Close(); second.Close() })
+	sw.set(second)
+	ts.CloseClientConnections()
+	waitCh(t, out.waitFor("session stream to the debug server ended"))
+	typeIn(t, inW, "typed right after the restart\n") // mirrored before the reconnect
+	if got := <-a.texts; got != "typed right after the restart" {
+		t.Fatalf("agent got %q", got)
+	}
+	waitCh(t, out.waitFor("◆ end_turn"))
+	waitCh(t, out.waitFor("session stream reconnected"))
+
+	alice := joinAs(t, ctx, ts, "alice", "s1")
+	alice.post("s1", `{"jsonrpc":"2.0","id":9,"method":"session/prompt","params":{"sessionId":"s1","prompt":[{"type":"text","text":"from the browser"}]}}`).Body.Close()
+	select {
+	case got := <-a.texts:
+		if got != "from the browser" {
+			t.Fatalf("agent got %q", got)
+		}
+	case <-time.After(waitLimit):
+		t.Fatalf("the restarted server never relayed the prompt (no re-handshake?):\n%s", out.String())
+	}
+	cancel()
+	<-done
+}
+
+// A server that answers 404 to every stream request (even right after a
+// fresh initialize) gets one retry, then acp-chat gives up and says so,
+// instead of opening connection after connection.
+func TestStream404AfterHandshakeGivesUp(t *testing.T) {
+	srv := acpdebug.New(acpdebug.Options{Out: io.Discard})
+	t.Cleanup(srv.Close)
+	var inits atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			http.NotFound(w, r)
+			return
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		if strings.Contains(string(body), `"method":"initialize"`) {
+			inits.Add(1)
+		}
+		r.Body = io.NopCloser(strings.NewReader(string(body)))
+		srv.ServeHTTP(w, r)
+	}))
+	t.Cleanup(ts.Close)
+	a := &fakeAgent{}
+	_, out, err := run(t, a, Options{In: strings.NewReader("/quit\n"), Server: ts.URL + "/acp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "404 even after a fresh initialize") {
+		t.Errorf("output:\n%s", out.String())
+	}
+	time.Sleep(300 * time.Millisecond)
+	if n := inits.Load(); n != 2 {
+		t.Errorf("initialize sent %d times, want 2 (start, one retry)", n)
+	}
+}
