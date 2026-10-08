@@ -51,6 +51,8 @@ func (c *Chat) chooseAuth(ctx context.Context) (id string, ok bool, err error) {
 		c.r.line("acp-chat: the agent needs a login but offers no auth methods; log in with the agent's own tool first")
 		return "", false, nil
 	}
+	// Lines read before the question is shown were not typed as its answer.
+	shown := c.inSeq.Load()
 	c.r.line("acp-chat: the agent needs a login. Its auth methods:")
 	for i, m := range methods {
 		c.r.line(termSafe(fmt.Sprintf("  %d. %s (%s): %s", i+1, m.Name, m.ID, m.Description)))
@@ -62,18 +64,32 @@ func (c *Chat) chooseAuth(ctx context.Context) (id string, ok bool, err error) {
 		c.r.line("acp-chat: pass --auth ID to log in with one")
 		return "", false, nil
 	}
+	ask := true
 	for {
-		c.r.prompt(fmt.Sprintf("log in with [1-%d, or Enter to quit]: ", len(methods)))
+		if ask {
+			c.r.prompt(fmt.Sprintf("log in with [1-%d, or Enter to quit]: ", len(methods)))
+			ask = false
+		}
 		var l inputLine
 		select {
 		case l, ok = <-c.lines:
-			c.r.inputDone()
 			if !ok {
+				c.r.inputDone()
 				return "", false, nil
 			}
 		case <-ctx.Done():
 			return "", false, ctx.Err()
 		}
+		if l.seq <= shown {
+			// Typed before the question appeared (while the agent started,
+			// say): a prompt for later, not the answer.
+			c.mu.Lock()
+			c.pending = append(c.pending, l)
+			c.mu.Unlock()
+			continue
+		}
+		c.r.inputDone()
+		ask = true
 		answer := strings.TrimSpace(l.text)
 		if answer == "" {
 			return "", false, nil
@@ -85,6 +101,21 @@ func (c *Chat) chooseAuth(ctx context.Context) (id string, ok bool, err error) {
 		}
 		c.r.line(termSafe(fmt.Sprintf("  pick a number from 1 to %d or a method id (got %q)", len(methods), answer)))
 	}
+}
+
+// login logs in after the agent asked for it: with --auth's method, else
+// one the user picks. tried is false when there was nothing to log in with
+// (or the user declined).
+func (c *Chat) login(ctx context.Context, conn *acpclient.Conn) (tried bool, err error) {
+	method := c.opts.Auth
+	if method == "" {
+		m, ok, err := c.chooseAuth(ctx)
+		if err != nil || !ok {
+			return false, err
+		}
+		method = m
+	}
+	return true, c.authenticate(ctx, conn, method)
 }
 
 // authHint says what a method needs from the user before it can work.
@@ -127,7 +158,8 @@ func (c *Chat) authenticate(ctx context.Context, conn *acpclient.Conn, methodID 
 	c.r.line(termSafe(fmt.Sprintf("acp-chat: logging in with %s; follow the agent's instructions (it may open a browser or print a code)…", name)))
 	params := map[string]any{"methodId": methodID}
 	if err := conn.Call(ctx, "authenticate", params, nil); err != nil {
-		c.mirror.agentError("authenticate", err, c.stderr())
+		// Without the agent's stderr: a login prints codes and links there.
+		c.mirror.agentError("authenticate", err, "")
 		return fmt.Errorf("agent authenticate (%s): %w", methodID, err)
 	}
 	c.mu.Lock()

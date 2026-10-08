@@ -3,6 +3,7 @@ package acpchat
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"github.com/entireio/entire-stream/internal/acpdebug"
 	"io"
 	"net/http"
@@ -91,6 +92,12 @@ type swappable struct {
 }
 
 func (s *swappable) set(srv *acpdebug.Server) {
+	if srv == nil { // the server is down
+		s.mu.Lock()
+		s.srv, s.mux = nil, http.NewServeMux()
+		s.mu.Unlock()
+		return
+	}
 	mux := http.NewServeMux()
 	mux.Handle("/acp", srv)
 	mux.Handle("/debug/", srv.DebugHandler())
@@ -135,12 +142,28 @@ func TestReconnectAfterServerRestartRedoesHandshake(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- chat.Run(ctx, conn) }()
 	waitCh(t, out.waitFor("type a prompt"))
+	io.WriteString(inW, "/effort low\n")
+	waitCh(t, out.waitFor("effort → low"))
+
+	// The server goes down; a prompt meanwhile fails to mirror, which
+	// switches mirroring off.
+	sw.set(nil)
+	ts.CloseClientConnections()
+	waitCh(t, out.waitFor("session stream to the debug server ended"))
+	io.WriteString(inW, "during the outage\n")
+	waitCh(t, out.waitFor("mirroring disabled"))
 
 	second := acpdebug.New(acpdebug.Options{Out: io.Discard}) // the restart
 	t.Cleanup(func() { first.Close(); second.Close() })
 	sw.set(second)
-	ts.CloseClientConnections()
 	waitCh(t, out.waitFor("session stream reconnected"))
+	waitCh(t, out.waitFor("mirroring resumed"))
+
+	// The re-sent agent info has the settings as they are now.
+	evs := entireEvents(t, ts, "s1", "agent")
+	if len(evs) != 1 || !strings.Contains(fmt.Sprint(field(evs[0], "session", "configOptions")), "currentValue:low") {
+		t.Errorf("re-sent agent events = %v", evs)
+	}
 
 	// The new server has the session's agent info and cwd again.
 	resp, err := http.Get(ts.URL + "/debug/sessions")
@@ -162,11 +185,70 @@ func TestReconnectAfterServerRestartRedoesHandshake(t *testing.T) {
 	alice.post("s1", `{"jsonrpc":"2.0","id":9,"method":"session/prompt","params":{"sessionId":"s1","prompt":[{"type":"text","text":"after the restart"}]}}`)
 	select {
 	case got := <-a.texts:
+		if got != "during the outage" {
+			t.Fatalf("agent got %q first", got)
+		}
+	case <-time.After(waitLimit):
+		t.Fatal("the typed prompt never reached the agent")
+	}
+	select {
+	case got := <-a.texts:
 		if got != "after the restart" {
 			t.Fatalf("agent got %q", got)
 		}
 	case <-time.After(waitLimit):
 		t.Fatal("the restarted server never relayed the prompt to acp-chat")
+	}
+	// Mirroring is back on: the reply to it reaches the new server.
+	deadline := time.Now().Add(waitLimit)
+	for sessions(t, ts)[0].Updates["agent_message_chunk"] == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("no agent output mirrored to the restarted server")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	<-done
+}
+
+// A session stream that drops while the server keeps running reconnects on
+// the same connection: a permission offered before the drop is still
+// answered by the other participant (a fresh handshake would strand the
+// answer on the old connection).
+func TestPermissionAnswerSurvivesStreamDrop(t *testing.T) {
+	defer func(d time.Duration) { streamRetryMin = d }(streamRetryMin)
+	streamRetryMin = 50 * time.Millisecond
+	_, ts, log := newDebugLog(t)
+	a := &fakeAgent{permission: true}
+	a.t = t
+	out := &safeBuf{}
+	inR, inW := io.Pipe()
+	defer inW.Close()
+	chat := New(Options{In: inR, Out: out, Handle: "peyton", Ask: true, Server: ts.URL + "/acp"})
+	conn := startAgent(t, a, chat)
+	ctx, cancel := context.WithTimeout(context.Background(), waitLimit)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- chat.Run(ctx, conn) }()
+	waitCh(t, out.waitFor("type a prompt"))
+	// alice uses her own HTTP server, so dropping peyton's connections
+	// leaves hers alone.
+	ts2 := httptest.NewServer(ts.Config.Handler)
+	defer ts2.Close()
+	alice := joinAs(t, ctx, ts2, "alice", "s1")
+	io.WriteString(inW, "one\n")
+	ids := alice.offers(1)
+	waitCh(t, out.waitFor("allow? [y/n]"))
+	ts.CloseClientConnections()
+	waitCh(t, out.waitFor("session stream reconnected"))
+	alice.post("s1", fmt.Sprintf(`{"jsonrpc":"2.0","id":%q,"result":{"outcome":{"outcome":"selected","optionId":"allow"}}}`, ids["Run A"]))
+	select {
+	case <-out.waitFor("answered by @alice"):
+	case <-time.After(waitLimit):
+		t.Fatalf("answer lost after the stream reconnected:\n%s", out.String())
+	}
+	if n := strings.Count(log.String(), "opened by @peyton"); n != 1 {
+		t.Errorf("peyton opened %d connections, want 1 (a reconnect keeps it):\n%s", n, log.String())
 	}
 	cancel()
 	<-done

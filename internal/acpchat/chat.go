@@ -252,23 +252,7 @@ func (c *Chat) Run(ctx context.Context, conn *acpclient.Conn) error {
 	case c.opts.Resume != "":
 		method, id = "session/resume", c.opts.Resume
 	}
-	err = c.openSession(ctx, conn, method, id, cwd)
-	if authRequired(err) && c.opts.Auth == "" {
-		// The agent needs a login first (ACP auth_required): pick one of
-		// its auth methods, log in, and try again.
-		m, ok, cerr := c.chooseAuth(ctx)
-		if cerr != nil {
-			return cerr
-		}
-		if !ok {
-			return err
-		}
-		if err := c.authenticate(ctx, conn, m); err != nil {
-			return err
-		}
-		err = c.openSession(ctx, conn, method, id, cwd)
-	}
-	if err != nil {
+	if err := c.openSession(ctx, conn, method, id, cwd); err != nil {
 		return err
 	}
 	for _, st := range c.opts.Settings {

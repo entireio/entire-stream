@@ -854,11 +854,39 @@ func TestGetAfterCloseReturnsPromptly(t *testing.T) {
 	h := newHarness(t)
 	conn := h.initialize()
 	h.srv.Close()
+	// Closing forgets every connection: a stream request, for one the
+	// server had or never saw, is 404 at once instead of hanging.
 	for _, id := range []string{conn, "never-seen"} {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		expectClosed(t, h.openStream(ctx, id, ""))
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, h.url, nil)
+		req.Header.Set("Accept", "text/event-stream")
+		req.Header.Set(headerConnectionID, id)
+		resp, err := h.client.Do(req)
+		if err != nil {
+			t.Fatalf("GET %s after Close: %v", id, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Errorf("GET %s after Close: %d, want 404", id, resp.StatusCode)
+		}
 	}
+}
+
+// A stream for a connection the server does not know (it restarted, or
+// the connection was closed) is 404, as the RFD says, so the client knows
+// to initialize again; posts from such a client are still accepted.
+func TestGetUnknownConnectionIs404(t *testing.T) {
+	h := newHarness(t)
+	r := h.do(http.MethodGet, map[string]string{"Accept": "text/event-stream", headerConnectionID: "from-before-a-restart"})
+	if r.StatusCode != http.StatusNotFound {
+		t.Fatalf("GET status = %d, want 404", r.StatusCode)
+	}
+	waitLog(t, h, "unknown "+headerConnectionID+" (restarted server, or closed connection): 404")
+	conn := h.initialize()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h.openStream(ctx, conn, "") // a known one still opens
 }
 
 func TestCloseCancelsPendingDisconnectWatch(t *testing.T) {

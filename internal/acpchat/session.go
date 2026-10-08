@@ -73,14 +73,17 @@ func parseBool(s string) (v, ok bool) {
 // config_option_update, if it carries any.
 func (c *Chat) setConfig(raw json.RawMessage) {
 	var r struct {
-		ConfigOptions *[]configOption `json:"configOptions"`
+		ConfigOptions json.RawMessage `json:"configOptions"`
 	}
-	if json.Unmarshal(raw, &r) != nil || r.ConfigOptions == nil {
+	var opts []configOption
+	if json.Unmarshal(raw, &r) != nil || len(r.ConfigOptions) == 0 || json.Unmarshal(r.ConfigOptions, &opts) != nil || opts == nil {
 		return
 	}
 	c.mu.Lock()
-	c.config = *r.ConfigOptions
+	c.config = opts
+	sid := c.sessionID
 	c.mu.Unlock()
+	c.mirror.noteConfig(sid, r.ConfigOptions)
 }
 
 func (c *Chat) configByID(id string) (configOption, bool, bool) {
@@ -120,10 +123,23 @@ func (c *Chat) openSession(ctx context.Context, conn *acpclient.Conn, method, id
 	}
 	var res json.RawMessage
 	err := conn.Call(ctx, method, params, &res)
+	var loginErr error
+	if authRequired(err) {
+		// The agent needs a login first (ACP auth_required): log in and try
+		// once more, inside the replay markers so they wrap the history once.
+		var tried bool
+		if tried, loginErr = c.login(ctx, conn); tried && loginErr == nil {
+			res = nil
+			err = conn.Call(ctx, method, params, &res)
+		}
+	}
 	if method == "session/load" {
 		c.setReplaying(false)
 		c.mirror.event(id, "replay", map[string]any{"state": "end", "method": method})
 		c.r.line("acp-chat: ── end of history ──")
+	}
+	if loginErr != nil {
+		return loginErr // authenticate mirrored its own failure
 	}
 	if err != nil {
 		c.mirror.agentError(method, err, c.stderr())
@@ -334,11 +350,17 @@ func (c *Chat) setOption(ctx context.Context, conn *acpclient.Conn, id, value st
 		}()
 	}
 	opt, ok, hasConfig := c.configByID(id)
-	if !hasConfig && id == "mode" {
-		if _, err := c.clientRequest(ctx, conn, "session/set_mode", map[string]any{"sessionId": sid, "modeId": value}); err != nil {
-			return fmt.Errorf("session/set_mode: %w", err)
+	// Agents without config options may still change mode and model with
+	// the older session/set_mode and session/set_model.
+	if !hasConfig && (id == "mode" || id == "model") {
+		method, key := "session/set_mode", "modeId"
+		if id == "model" {
+			method, key = "session/set_model", "modelId"
 		}
-		c.r.line(termSafe("  ⚙ mode → " + value))
+		if _, err := c.clientRequest(ctx, conn, method, map[string]any{"sessionId": sid, key: value}); err != nil {
+			return fmt.Errorf("%s: %w", method, err)
+		}
+		c.r.line(termSafe("  ⚙ " + id + " → " + value))
 		return nil
 	}
 	if !ok {
