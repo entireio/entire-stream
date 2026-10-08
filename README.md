@@ -3,6 +3,71 @@
 Tooling for streaming live agent sessions in Entire over the
 [Agent Client Protocol](https://agentclientprotocol.com) (ACP).
 
+## Observe ordinary Claude Code sessions (read-only)
+
+`entire stream` is an **external command built in this repository**, not a
+built-in CLI feature. An ordinary Entire CLI dispatches it to `entire-stream`.
+No CLI patch or `entire enable` is required.
+
+Build and install the plugin once:
+
+```sh
+go build -o ./bin/entire-stream ./cmd/entire-stream
+entire plugin install ./bin/entire-stream
+```
+
+Alternatively, put the executable on PATH as `entire-stream`. The `entire` CLI
+must also be available to Claude's hook subprocesses.
+
+1. Here, run `go run ./cmd/acp-debug-server --compact`.
+2. In the checkout to observe, run `entire stream`. On first use, accept the
+   offer to install local observer hooks (or pass `--install-hooks`).
+3. In another terminal at that checkout's root, copy the printed
+   `export ENTIRE_STREAM='…'`, then start `claude` normally.
+4. Open <http://127.0.0.1:8787/debug/view>.
+
+Hooks are merged into **`.claude/settings.local.json`**. Existing settings,
+permissions and checkpoint hooks are preserved; shared `.claude/settings.json`
+is untouched. When needed, a rule in git's local `info/exclude` keeps the local
+file uncommitted—no `.gitignore` change. Tracked local settings and symlinked
+config paths are refused.
+
+You can manage the hooks separately:
+
+```sh
+entire stream hooks install
+entire stream hooks uninstall
+```
+
+Without `ENTIRE_STREAM`, the installed callbacks do nothing. Installation alone
+does not start sharing. See [the observer design](docs/observer.md) for details.
+
+Sessions show text, thinking, tool calls and results as Claude writes its
+transcript. Hooks discover sessions; native filesystem notifications wake the
+reader on macOS, Linux and Windows. Brief, bounded retries handle partial writes,
+then the reader sleeps—no recurring polling of idle sessions or per-tool hooks.
+These sessions are marked read-only: the composer is hidden and
+control requests are refused. Claude stays in your terminal, with unchanged
+permissions. Only processes inheriting the opt-in variable are observed.
+
+**Local prototype:** transcript content is unredacted and the debug server has
+no authentication. Run it only while needed. Start Claude from the checkout root.
+For a custom Claude home, pass `entire stream --claude-config-dir /path/to/home`;
+Entire filters `CLAUDE_CONFIG_DIR` unless you explicitly forward it with
+`ENTIRE_PLUGIN_ENV=CLAUDE_CONFIG_DIR`. No subagent transcript
+streaming, token totals, token-level deltas, or reconnect recovery yet. A failed
+POST stops the observer rather than risk silently duplicating output. After a
+server restart, restart the observer and Claude with its new opt-in value.
+
+Synthetic end-to-end test (no Claude/API calls):
+
+```sh
+go build -o ./bin/acp-debug-server ./cmd/acp-debug-server
+go build -o ./bin/entire-stream ./cmd/entire-stream
+python3 scripts/observer-smoke.py --entire "$(command -v entire)" \
+  --plugin ./bin/entire-stream --debug-server ./bin/acp-debug-server
+```
+
 ## Try it: chat with an agent and watch it live
 
 Terminal 1 — the debug server:
@@ -258,13 +323,19 @@ disconnect grace 2 s.
 
 ### Testing
 
+Tooling is pinned in `mise.toml` (Go, golangci-lint, shellcheck, Python, uv); `mise install` sets it up, and Python dependencies go into a project-local `.venv`.
+
 ```sh
-go test -race ./...                           # unit tests
-go run ./cmd/acp-debug-server &               # smoke.sh waits (~10 s) for it to come up
-scripts/smoke.sh                              # curl replay + state checks
-# interop needs Python 3.12:
-pip install "agent-client-protocol[http]==0.12.1"
-python scripts/interop/client.py              # official ACP Python SDK interop
+mise run test           # unit tests
+mise run test:smoke     # curl replay + state checks against a fresh server
+mise run test:interop   # official ACP Python SDK interop (installs scripts/interop/requirements.txt)
+mise run test:ci        # all three, unit tests with -race (what CI runs)
+mise run lint           # golangci-lint, gofmt, go mod tidy, shellcheck
+mise run check          # fmt + lint + test:ci
 ```
+
+`test:smoke` and `test:interop` start their own server on a free port. To run either against a server you started yourself, pass its URL: `scripts/smoke.sh http://127.0.0.1:8787/acp`, or `python scripts/interop/client.py <url>` with the mise environment active.
+
+golangci-lint uses the linter set from entireio/cli but only reports issues introduced since the merge base with `origin/main` (see `.golangci.yaml`); run `git fetch origin main` if it complains that the ref is missing.
 
 `--addr 127.0.0.1:0` picks a free port and prints it. Keep the host part: a bare `:0` listens on every interface, and the debug endpoints (no auth) serve logged messages with MCP secrets unredacted. On loopback the server also rejects requests whose `Host` isn't `localhost` or a loopback address, which blocks DNS-rebinding pages from reading them.

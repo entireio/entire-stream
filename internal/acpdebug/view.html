@@ -85,6 +85,7 @@ details.tool:not(.has) > summary::-webkit-details-marker { display: none; }
 #view .jump { bottom: 64px; }
 .jump[hidden] { display: none; }
 #composer { display: flex; gap: 8px; padding: 8px 14px; border-top: 1px solid var(--border); align-items: center; }
+#composer[hidden] { display: none; }
 #composer input { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
 #composer #msg { flex: 1; min-width: 0; }
 #composer #who { width: 110px; }
@@ -910,6 +911,7 @@ body.logtab #logview { display: flex; }
   function composerBlock() {
     var s = selectedSession();
     if (!selected) return 'Select a session to message it.';
+    if (s && s.readOnly) return 'Read-only observer — continue in your Claude terminal.';
     if (s && s.parent) return 'Subagent sessions take prompts from their parent; select the parent session.';
     if (s && (s.status === 'ended' || s.status === 'closed')) return 'This session has ' + s.status + '.';
     if (!liveConn) return 'Connecting…';
@@ -917,6 +919,8 @@ body.logtab #logview { display: flex; }
   }
   function renderComposer() {
     var why = composerBlock();
+    var session = selectedSession();
+    composer.hidden = !!(session && session.readOnly);
     var off = !!why || sending;
     msgEl.disabled = off; sendEl.disabled = off; whoEl.disabled = sending;
     noteEl.textContent = why || 'Sent as @' + (whoEl.value.trim() || 'browser') + ' (iss=debug-view); the client driving the agent (acp-chat) runs it.';

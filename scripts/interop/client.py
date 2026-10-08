@@ -2,7 +2,8 @@
 
 usage: python client.py [URL]   (default http://127.0.0.1:8787/acp)
 
-Requires: pip install "agent-client-protocol[http]==0.12.1"  (Python 3.12+)
+Requires the packages in requirements.txt (Python 3.12+); `mise run test:interop`
+installs them into .venv and runs this against a fresh server.
 
 1. As @peyton: initialize, session/new, session/prompt, then POST agent-side
    session/update notifications (what entire stream will send).
