@@ -68,28 +68,61 @@ type controlReply struct {
 // control is a stream's listening socket.
 type control struct {
 	ln    net.Listener
+	lock  *os.File // holds the session's ownership lock while the stream runs
 	path  string
 	stop  chan struct{} // closed on a stop request
 	hooks chan json.RawMessage
 	over  chan struct{} // closed when hooks overflowed
 }
 
-// listenControl claims the session's socket, refusing a live duplicate.
+// lockOwner takes the session's ownership lock without waiting. The lock
+// (flock on <socket>.lock) is the atomic claim: exactly one process holds it,
+// and the kernel releases it when that process exits, so a crashed owner's
+// leftovers are reclaimable while a live one's are never touched.
+func lockOwner(path string) (*os.File, bool, error) {
+	f, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, false, fmt.Errorf("lock %s: %w", path, err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, false, nil
+		}
+		return nil, false, fmt.Errorf("lock %s: %w", path, err)
+	}
+	return f, true, nil
+}
+
+// listenControl claims the session, refusing a live duplicate.
 func listenControl(ref Ref) (*control, error) {
 	path, err := socketPath(ref)
 	if err != nil {
 		return nil, err
 	}
-	if r, err := ask(path, controlRequest{Op: "ping"}, time.Second); err == nil {
-		return nil, fmt.Errorf("%s is already being streamed by process %d (stop it with `entire session stream stop %s`)", ref, r.PID, ref)
-	}
-	_ = os.Remove(path) // stale: nobody answers
-	ln, err := net.Listen("unix", path)
+	lock, owned, err := lockOwner(path)
 	if err != nil {
+		return nil, err
+	}
+	if !owned {
+		pid := "another process"
+		if r, err := ask(path, controlRequest{Op: "ping"}, time.Second); err == nil {
+			pid = fmt.Sprintf("process %d", r.PID)
+		}
+		return nil, fmt.Errorf("%s is already being streamed by %s (stop it with `entire session stream stop %s`)", ref, pid, ref)
+	}
+	// Holding the lock: any socket here was left by an owner that is gone.
+	_ = os.Remove(path)
+	ln, err := net.Listen("unix", path) //nolint:noctx // a local Unix listener for the stream's lifetime
+	if err != nil {
+		_ = lock.Close()
 		return nil, fmt.Errorf("control socket %s: %w", path, err)
 	}
+	if ul, ok := ln.(*net.UnixListener); ok {
+		ul.SetUnlinkOnClose(false) // close removes the path itself, while still the owner
+	}
 	_ = os.Chmod(path, 0o600)
-	c := &control{ln: ln, path: path, stop: make(chan struct{}), hooks: make(chan json.RawMessage, 1024), over: make(chan struct{})}
+	c := &control{ln: ln, lock: lock, path: path, stop: make(chan struct{}), hooks: make(chan json.RawMessage, 1024), over: make(chan struct{})}
 	go c.serve()
 	return c, nil
 }
@@ -139,9 +172,12 @@ func (c *control) handle(conn net.Conn) {
 	_, _ = conn.Write(append(b, '\n'))
 }
 
+// close removes the socket while still holding the ownership lock, so it
+// can only ever remove this stream's own entry, then releases the lock.
 func (c *control) close() {
 	_ = c.ln.Close()
 	_ = os.Remove(c.path)
+	_ = c.lock.Close()
 }
 
 // ask sends one request to a stream's socket and reads its reply.
@@ -179,10 +215,14 @@ func Stop(ref Ref) error {
 	}
 	r, err := ask(path, controlRequest{Op: "stop"}, 2*time.Second)
 	if err != nil {
-		if _, statErr := os.Stat(path); statErr == nil {
-			_ = os.Remove(path) // nobody answers: stale
+		// Only a confirmed stale entry (its owner's lock is free) is cleaned
+		// up; a slow or starting owner's socket is left alone.
+		if lock, owned, lerr := lockOwner(path); lerr == nil && owned {
+			_ = os.Remove(path)
+			_ = lock.Close()
+			return fmt.Errorf("no running stream for %s", ref)
 		}
-		return fmt.Errorf("no running stream for %s", ref)
+		return fmt.Errorf("the stream for %s did not answer: %w", ref, err)
 	}
 	fmt.Printf("asked process %d to stop streaming %s\n", r.PID, ref)
 	return nil
