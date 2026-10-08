@@ -4,7 +4,12 @@ package stream
 // session-streaming-review-v1.md), converted from its reproducers.
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"maps"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -92,4 +97,245 @@ func TestStaleEntryRecoveryKeepsLiveOwners(t *testing.T) {
 	if _, err := listenControl(ref); err == nil {
 		t.Fatal("a second owner was admitted while the first holds the lock")
 	}
+}
+
+func hookJSON(event, prompt string, extra map[string]any) json.RawMessage {
+	m := map[string]any{"hook_event_name": event, "session_id": "s1", "prompt_id": prompt, "prompt": "prompt " + prompt}
+	maps.Copy(m, extra)
+	b, _ := json.Marshal(m)
+	return b
+}
+
+// claudeRun runs a Claude source over a temporary transcript, collecting
+// what it emits.
+type claudeRun struct {
+	path  string
+	hooks chan json.RawMessage
+	st    *Status
+	mu    sync.Mutex
+	recs  []Record
+	done  chan error
+	stop  context.CancelFunc
+}
+
+func startClaude(t *testing.T, before string, queued ...json.RawMessage) *claudeRun {
+	t.Helper()
+	c := &claudeRun{path: filepath.Join(t.TempDir(), "s1.jsonl"), hooks: make(chan json.RawMessage, 16), st: newStatus("claude", "s1"), done: make(chan error, 1)}
+	appendFile(t, c.path, before)
+	for _, h := range queued { // delivered while the stream was still being set up
+		c.hooks <- h
+	}
+	src := &claudeSource{id: "s1", transcript: c.path, hooks: c.hooks}
+	ctx, cancel := context.WithCancel(context.Background())
+	c.stop = cancel
+	t.Cleanup(cancel)
+	go func() {
+		c.done <- src.run(ctx, c.st, func(r Record) { c.mu.Lock(); c.recs = append(c.recs, r); c.mu.Unlock() })
+	}()
+	waitUntil(t, func() bool { return c.st.Snapshot().Stream == StreamWaiting })
+	return c
+}
+
+func (c *claudeRun) records(kind string) []Record {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []Record
+	for _, r := range c.recs {
+		if kind == "" || r.Kind == kind {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func waitUntil(t *testing.T, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(6 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if ok() {
+			return
+		}
+	}
+	t.Fatal("condition not reached")
+}
+
+// SS-002: a prompt hook queued before the boundary neither blocks the next
+// turn nor uploads the old prompt.
+func TestQueuedPreBoundaryPromptDoesNotBlockNextTurn(t *testing.T) {
+	c := startClaude(t, line("user", "old", "already in the transcript"), hookJSON("UserPromptSubmit", "old", nil))
+	if s := c.st.Snapshot().Stream; s != StreamWaiting {
+		t.Fatalf("pre-boundary hook admitted: stream %s", s)
+	}
+	appendFile(t, c.path, line("user", "new", "eligible new prompt")+line("assistant", "", "eligible answer"))
+	c.hooks <- hookJSON("UserPromptSubmit", "new", nil)
+	c.hooks <- hookJSON("Stop", "new", nil)
+	waitUntil(t, func() bool { return len(c.records("claude.hook")) == 2 })
+	tr := c.records("claude.transcript")
+	if len(tr) != 2 || tr[0].Preview != "eligible new prompt" || tr[1].Preview != "eligible answer" {
+		t.Fatalf("transcript records: %v", previews(tr))
+	}
+	for _, r := range c.records("") {
+		if strings.Contains(string(r.Payload), `"old"`) || strings.Contains(string(r.Payload), "already in the transcript") {
+			t.Fatalf("pre-boundary content uploaded: %s", r.Payload)
+		}
+	}
+}
+
+// SS-002: a prompt whose record never appears (e.g. written before the
+// boundary) does not hold forwarding back from the next turn.
+func TestUnmatchedPromptDoesNotBlockLaterTurns(t *testing.T) {
+	c := startClaude(t, "")
+	c.hooks <- hookJSON("UserPromptSubmit", "lost", nil) // its record is never written
+	waitUntil(t, func() bool { return c.st.Snapshot().Stream == StreamStreaming })
+	appendFile(t, c.path, line("user", "next", "next prompt")+line("assistant", "", "next answer"))
+	c.hooks <- hookJSON("UserPromptSubmit", "next", nil)
+	c.hooks <- hookJSON("Stop", "next", nil)
+	waitUntil(t, func() bool { return len(c.records("claude.transcript")) == 2 })
+	if got := previews(c.records("claude.transcript")); got[0] != "next prompt" || got[1] != "next answer" {
+		t.Fatalf("transcript records: %v", got)
+	}
+}
+
+// SS-006: terminal hooks of an earlier turn change neither the local state
+// nor what is forwarded; the matching ones still end the turn.
+func TestStaleTerminalHooksAreIgnored(t *testing.T) {
+	c := startClaude(t, "")
+	appendFile(t, c.path, line("user", "current", "current prompt"))
+	c.hooks <- hookJSON("UserPromptSubmit", "current", nil)
+	waitUntil(t, func() bool { return c.st.Snapshot().Stream == StreamStreaming })
+	for _, h := range []json.RawMessage{
+		hookJSON("Stop", "previous", nil),
+		hookJSON("StopFailure", "previous", nil),
+		hookJSON("Notification", "previous", map[string]any{"notification_type": "idle_prompt"}),
+	} {
+		c.hooks <- h
+	}
+	c.hooks <- hookJSON("PostToolBatch", "current", nil) // a marker after the stale ones
+	waitUntil(t, func() bool { return len(c.records("claude.hook")) == 2 })
+	if got := c.st.Snapshot().Session; got != "turn active" {
+		t.Fatalf("stale hook overwrote the current turn: %q", got)
+	}
+	for _, r := range c.records("claude.hook") {
+		if strings.Contains(string(r.Payload), `"previous"`) {
+			t.Fatalf("stale hook forwarded: %s", r.Payload)
+		}
+	}
+	c.hooks <- hookJSON("Stop", "current", nil)
+	waitUntil(t, func() bool { return c.st.Snapshot().Session == "idle" && len(c.records("claude.hook")) == 3 })
+}
+
+// SS-004: a final record completed within the settle bound is delivered; one
+// still unfinished at the deadline fails the stream instead of ending cleanly.
+func TestFinalTranscriptRecordAtSessionEnd(t *testing.T) {
+	answer := line("assistant", "", "final answer")
+	for _, tc := range []struct {
+		name      string
+		late      string // written after SessionEnd
+		lateAfter time.Duration
+		wantErr   bool
+		maxTime   time.Duration
+	}{
+		{"complete, settles after the quiet interval", "", 0, false, 1500 * time.Millisecond},
+		{"completed within the bound", answer[len(answer)/2:], 300 * time.Millisecond, false, 2 * time.Second},
+		{"still incomplete at the deadline", "", 0, true, claudeSettleMax + 2*time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := startClaude(t, "")
+			body := answer
+			if tc.late != "" || tc.wantErr {
+				body = answer[:len(answer)/2]
+			}
+			appendFile(t, c.path, line("user", "p", "prompt")+body)
+			c.hooks <- hookJSON("UserPromptSubmit", "p", nil)
+			waitUntil(t, func() bool { return c.st.Snapshot().Stream == StreamStreaming })
+			start := time.Now()
+			c.hooks <- hookJSON("SessionEnd", "p", nil)
+			if tc.late != "" {
+				time.Sleep(tc.lateAfter)
+				appendFile(t, c.path, tc.late)
+			}
+			var err error
+			select {
+			case err = <-c.done:
+			case <-time.After(tc.maxTime):
+				t.Fatalf("source still running after %s", tc.maxTime)
+			}
+			if took := time.Since(start); tc.wantErr && took < claudeSettleMax {
+				t.Fatalf("gave up after %s, before the %s settle bound", took, claudeSettleMax)
+			}
+			if tc.wantErr {
+				if err == nil || errors.Is(err, errSourceEnded) || !strings.Contains(err.Error(), "incomplete") {
+					t.Fatalf("unfinished final record accepted: %v", err)
+				}
+				return
+			}
+			if !errors.Is(err, errSourceEnded) {
+				t.Fatalf("err = %v", err)
+			}
+			if got := previews(c.records("claude.transcript")); len(got) != 2 || got[1] != "final answer" {
+				t.Fatalf("records %v", got)
+			}
+		})
+	}
+}
+
+// SS-002 at the stream level: a turn begun while the ACP handshake is still
+// in progress is excluded; the next turn reaches the server exactly once.
+func TestPromptDuringACPSetupIsExcludedConsistently(t *testing.T) {
+	t.Setenv("ENTIRE_STREAM_RUN_DIR", shortTempDir(t))
+	path := filepath.Join(t.TempDir(), "s1.jsonl")
+	appendFile(t, path, "")
+	recordDiscovery("s1", path, "/work", "SessionStart")
+	inHandshake := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	hs := slowServer(t, func(m string) {
+		if m == "initialize" {
+			once.Do(func() { close(inHandshake); <-release })
+		}
+	})
+	ready := make(chan *Status, 1)
+	done := make(chan error, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		done <- Run(ctx, Options{Ref: Ref{Provider: "claude", ID: "s1"}, Server: hs.URL + "/acp", Transcript: path}, func(st *Status) { ready <- st })
+	}()
+	st := <-ready
+	<-inHandshake
+	// Claude: the old prompt's hook (it reaches the control socket), then its record.
+	Hook(strings.NewReader(string(hookJSON("UserPromptSubmit", "old", nil))))
+	appendFile(t, path, line("user", "old", "prompt during setup")+claudeAnswer("m-old", "answer during setup"))
+	close(release)
+	waitUntil(t, func() bool { return st.Snapshot().Stream == StreamWaiting })
+	appendFile(t, path, line("user", "new", "next prompt")+claudeAnswer("m-new", "next answer"))
+	Hook(strings.NewReader(string(hookJSON("UserPromptSubmit", "new", nil))))
+	Hook(strings.NewReader(string(hookJSON("Stop", "new", nil))))
+	remote := st.Snapshot().RemoteID
+	defer func() {
+		if t.Failed() {
+			v := st.Snapshot()
+			t.Logf("status %s/%s sent=%d failed=%d err=%q recent=%+v", v.Stream, v.Session, v.Sent, v.Failed, v.LastError, v.Recent)
+		}
+	}()
+	var tr struct {
+		Messages []struct{ Role, Content string } `json:"messages"`
+	}
+	waitUntil(t, func() bool {
+		getJSON(t, hs.URL+"/debug/transcript?session="+remote, &tr)
+		return len(tr.Messages) == 2
+	})
+	time.Sleep(300 * time.Millisecond) // nothing more may follow
+	getJSON(t, hs.URL+"/debug/transcript?session="+remote, &tr)
+	if len(tr.Messages) != 2 || tr.Messages[0].Content != "next prompt" || tr.Messages[1].Content != "next answer" {
+		t.Fatalf("server transcript: %+v", tr.Messages)
+	}
+	cancel()
+	<-done
+}
+
+// claudeAnswer is an assistant transcript record in Claude's real shape.
+func claudeAnswer(id, text string) string {
+	b, _ := json.Marshal(map[string]any{"type": "assistant", "sessionId": "s1", "uuid": "u-" + id,
+		"message": map[string]any{"id": id, "content": []any{map[string]any{"type": "text", "text": text}}}})
+	return string(b) + "\n"
 }

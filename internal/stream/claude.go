@@ -121,13 +121,20 @@ func (s *claudeSource) run(ctx context.Context, st *Status, emit func(Record)) e
 	if err := r.start(); err != nil {
 		return err
 	}
+	// One attachment boundary for both inputs: hooks queued while the stream
+	// was being set up belong to turns that began before it, like the
+	// transcript bytes behind the offset. Neither is forwarded.
+	if n := drainHooks(s.hooks); n > 0 {
+		st.event("INFO", "attach", fmt.Sprintf("%d hook(s) from before attachment ignored", n))
+	}
 	st.update(func(v *View) {
 		v.Source, v.Stream = "hook receiver ready (not proof that Claude is running)", StreamWaiting
 	})
 	st.event("INFO", "attach", "waiting for the next prompt in Claude")
 
 	var (
-		gate    string // prompt_id of the first new turn; "" until then
+		gate    string // prompt_id where forwarding starts; follows new prompts until its record is found
+		current string // prompt_id of the latest turn, for rejecting stale lifecycle hooks
 		timer   = time.NewTimer(time.Hour)
 		pending bool // a delayed read is scheduled
 	)
@@ -163,12 +170,23 @@ func (s *claudeSource) run(ctx context.Context, st *Status, emit func(Record)) e
 				continue // not ours: never attributed to this session
 			}
 			st.update(func(v *View) { v.LastSourceAt = time.Now() })
+			// A terminal signal of an earlier turn (a late Stop, an idle
+			// notification) must not end the current one.
+			stale := h.PromptID != "" && current != "" && h.PromptID != current &&
+				(h.Event == "Stop" || h.Event == "StopFailure" || (h.Event == "Notification" && h.NotificationType == "idle_prompt"))
+			if stale {
+				st.event("INFO", "hook "+h.Event, "from an earlier turn: ignored")
+				continue
+			}
 			terminal := false
 			switch h.Event {
 			case "UserPromptSubmit":
-				if gate == "" {
-					gate = firstNonEmpty(h.PromptID, "?")
-					st.update(func(v *View) { v.Stream = StreamStreaming })
+				current = firstNonEmpty(h.PromptID, "?")
+				if !r.started { // until its record is found, wait for the newest prompt
+					if gate == "" {
+						st.update(func(v *View) { v.Stream = StreamStreaming })
+					}
+					gate = current
 				}
 				st.setSession("turn active")
 			case "PermissionRequest":
@@ -200,9 +218,15 @@ func (s *claudeSource) run(ctx context.Context, st *Status, emit func(Record)) e
 					timer.Stop()
 					pending = false
 				}
-				waitStable(ctx, s.transcript, claudeSettleQuiet, claudeSettleMax)
+				waitSettled(ctx, s.transcript, claudeSettleQuiet, claudeSettleMax)
 				if err := read(); err != nil {
 					return err
+				}
+				// The session is over: a record still unfinished after the
+				// bounded settle can never be delivered.
+				if h.Event == "SessionEnd" && r.unfinished() > 0 {
+					return fmt.Errorf("the final transcript record was still incomplete (%d bytes, no newline) %s after SessionEnd; stream incomplete",
+						r.unfinished(), claudeSettleMax)
 				}
 			} else if !pending {
 				timer.Reset(claudeReadDelay)
@@ -254,6 +278,16 @@ func (r *transcriptReader) start() error {
 		}
 	}
 	return nil
+}
+
+// unfinished returns how many bytes after the offset do not yet form a
+// complete line.
+func (r *transcriptReader) unfinished() int64 {
+	fi, err := os.Stat(r.path)
+	if err != nil || fi.Size() <= r.offset {
+		return 0
+	}
+	return fi.Size() - r.offset
 }
 
 // read returns the forwardable records appended since the last read. Until
@@ -363,24 +397,57 @@ func claudePreview(c json.RawMessage) string {
 	return ""
 }
 
-// waitStable waits until the file stops growing for quiet, at most max.
-func waitStable(ctx context.Context, path string, quiet, limit time.Duration) {
+// waitSettled waits, at most limit, until the file has not grown for quiet
+// and ends with a complete line. It reports whether it settled; the caller
+// checks for an unfinished record after its read.
+func waitSettled(ctx context.Context, path string, quiet, limit time.Duration) bool {
 	deadline := time.Now().Add(limit)
 	last, since := int64(-2), time.Now()
 	for time.Now().Before(deadline) {
-		size := int64(-1)
+		size, complete := int64(-1), true
 		if fi, err := os.Stat(path); err == nil {
 			size = fi.Size()
+			complete = endsWithNewline(path, size)
 		}
 		if size != last {
 			last, since = size, time.Now()
-		} else if time.Since(since) >= quiet {
-			return
+		} else if complete && time.Since(since) >= quiet {
+			return true
 		}
 		select {
 		case <-ctx.Done():
-			return
+			return false
 		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	return false
+}
+
+func endsWithNewline(path string, size int64) bool {
+	if size <= 0 {
+		return true
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return true
+	}
+	defer f.Close()
+	b := make([]byte, 1)
+	if _, err := f.ReadAt(b, size-1); err != nil {
+		return true
+	}
+	return b[0] == '\n'
+}
+
+// drainHooks discards hooks already queued, returning how many.
+func drainHooks(hooks <-chan json.RawMessage) int {
+	n := 0
+	for {
+		select {
+		case <-hooks:
+			n++
+		default:
+			return n
 		}
 	}
 }

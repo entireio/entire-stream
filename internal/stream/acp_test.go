@@ -1,6 +1,7 @@
 package stream
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -120,4 +121,34 @@ func TestRemoteRefusedObservation(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "unsupported native stream version") {
 		t.Fatalf("got %v", err)
 	}
+}
+
+// slowServer is the real debug server behind a hook that runs before each
+// POST is handled (with its JSON-RPC method), e.g. to stall the handshake or
+// slow down uploads.
+func slowServer(t *testing.T, before func(method string)) *httptest.Server {
+	t.Helper()
+	srv := acpdebug.New(acpdebug.Options{})
+	mux := http.NewServeMux()
+	mux.Handle("/acp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			b, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(b))
+			var m struct {
+				Method string `json:"method"`
+			}
+			_ = json.Unmarshal(b, &m)
+			before(m.Method)
+		}
+		srv.ServeHTTP(w, r)
+	}))
+	mux.Handle("/debug/", srv.DebugHandler())
+	hs := httptest.NewUnstartedServer(mux)
+	var p http.Protocols
+	p.SetHTTP1(true)
+	p.SetUnencryptedHTTP2(true)
+	hs.Config.Protocols = &p
+	hs.Start()
+	t.Cleanup(func() { srv.Close(); hs.Close() })
+	return hs
 }
