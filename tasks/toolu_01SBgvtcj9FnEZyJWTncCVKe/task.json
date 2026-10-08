@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01SBgvtcj9FnEZyJWTncCVKe",
+  "agent_id": "a36cf6b075444bfe9",
+  "subagent_type": "Explore",
+  "task_description": "Map Entire CLI subagent support",
+  "token_usage": {
+    "input_tokens": 30,
+    "cache_creation_tokens": 70348,
+    "cache_read_tokens": 719163,
+    "output_tokens": 244,
+    "api_call_count": 15
+  },
+  "started_at": "2026-10-08T13:45:02.717076-07:00",
+  "completed_at": "2026-10-08T13:46:31.745215-07:00"
+}
