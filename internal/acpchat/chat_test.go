@@ -156,6 +156,17 @@ func (a *fakeAgent) send(v any) {
 	_, _ = a.w.Write(append(b, '\n'))
 }
 
+const jsonrpcVersion = "2.0"
+
+// fail answers request id with a JSON-RPC error.
+func (a *fakeAgent) fail(id json.RawMessage, code int, msg string) {
+	a.send(struct {
+		JSONRPC string              `json:"jsonrpc"`
+		ID      json.RawMessage     `json:"id"`
+		Error   *acpclient.RPCError `json:"error"`
+	}{jsonrpcVersion, id, &acpclient.RPCError{Code: code, Message: msg}})
+}
+
 func (a *fakeAgent) reply(id json.RawMessage, result any) {
 	a.send(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
 }
@@ -188,13 +199,15 @@ func (a *fakeAgent) serve(r io.Reader) {
 				res["authMethods"] = a.authMethods
 			}
 			a.reply(m["id"], res)
-		case "authenticate":
+		case methodAuthenticate:
 			var p struct {
 				MethodID string `json:"methodId"`
 			}
-			_ = json.Unmarshal(m["params"], &p)
-			if p.MethodID != "key" && p.MethodID != "login" {
-				a.send(map[string]any{"jsonrpc": "2.0", "id": m["id"], "error": map[string]any{"code": -32602, "message": "unknown auth method"}})
+			if err := json.Unmarshal(m["params"], &p); err != nil {
+				a.t.Errorf("authenticate params: %v", err)
+			}
+			if p.MethodID != fakeKeyMethod && p.MethodID != fakeLoginMethod {
+				a.fail(m["id"], -32602, "unknown auth method")
 				continue
 			}
 			a.authed.Store(true)
@@ -202,7 +215,7 @@ func (a *fakeAgent) serve(r io.Reader) {
 			a.reply(m["id"], map[string]any{"_meta": map[string]any{"token": "SECRET-AUTH-TOKEN"}})
 		case "session/new":
 			if a.newErr || (a.needAuth && !a.authed.Load()) {
-				a.send(map[string]any{"jsonrpc": "2.0", "id": m["id"], "error": map[string]any{"code": -32000, "message": "Authentication required"}})
+				a.fail(m["id"], codeAuthRequired, "Authentication required")
 				continue
 			}
 			res := map[string]any{"sessionId": "s1",
@@ -225,7 +238,7 @@ func (a *fakeAgent) serve(r io.Reader) {
 			if a.loadNeedsAuth && !a.loadAuthed.Load() {
 				a.authed.Store(false)
 				a.loadAuthed.Store(true) // the next authenticate is for it
-				a.send(map[string]any{"jsonrpc": "2.0", "id": m["id"], "error": map[string]any{"code": -32000, "message": "Authentication required"}})
+				a.fail(m["id"], codeAuthRequired, "Authentication required")
 				continue
 			}
 			if a.loadNeedsAuth && !a.authed.Load() {
@@ -350,7 +363,7 @@ func (a *fakeAgent) prompt(id json.RawMessage) {
 		}
 	}
 	if a.promptErr {
-		a.send(map[string]any{"jsonrpc": "2.0", "id": id, "error": map[string]any{"code": -32000, "message": "boom"}})
+		a.fail(id, -32000, "boom")
 		return
 	}
 	from := a.permFrom
@@ -1701,12 +1714,26 @@ func TestModeConfirmationIsNotTheAgents(t *testing.T) {
 	}
 }
 
+// The fake agent's auth methods: a browser login and an env_var one.
+const (
+	fakeLoginMethod = "login"
+	fakeKeyMethod   = "key"
+)
+
+// typeIn writes s to the chat's input, failing the test if it cannot.
+func typeIn(t *testing.T, w io.Writer, s string) {
+	t.Helper()
+	if _, err := io.WriteString(w, s); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // fakeAuthMethods are the fake agent's auth methods, shaped like real
 // agents' (Droid's plain ones, Codex's env_var one).
 func fakeAuthMethods() []any {
 	return []any{
-		map[string]any{"id": "login", "name": "Login", "description": "Log in in your browser."},
-		map[string]any{"id": "key", "name": "API key", "description": "Use FAKE_KEY.", "type": "env_var",
+		map[string]any{"id": fakeLoginMethod, "name": "Login", "description": "Log in in your browser."},
+		map[string]any{"id": fakeKeyMethod, "name": "API key", "description": "Use FAKE_KEY.", "type": "env_var",
 			"vars": []any{map[string]any{"name": "ACP_CHAT_TEST_UNSET_KEY"}}},
 	}
 }
@@ -1722,7 +1749,7 @@ func TestAuthRequiredAsksAndRetries(t *testing.T) {
 	out := &safeBuf{}
 	inR, inW := io.Pipe()
 	chat := New(Options{In: inR, Out: out, Handle: "tester", Server: ts.URL + "/acp", Interactive: true})
-	io.WriteString(inW, "early\n") // typed before acp-chat asks anything
+	typeIn(t, inW, "early\n") // typed before acp-chat asks anything
 	waitRead(t, chat, 1)
 	conn := startAgent(t, a, chat)
 	ctx, cancel := context.WithTimeout(context.Background(), waitLimit)
@@ -1730,9 +1757,9 @@ func TestAuthRequiredAsksAndRetries(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- chat.Run(ctx, conn) }()
 	waitCh(t, out.waitFor("log in with [1-2"))
-	io.WriteString(inW, "x\n2\n")
+	typeIn(t, inW, "x\n2\n")
 	waitCh(t, out.waitFor("◆ end_turn"))
-	io.WriteString(inW, "/quit\n")
+	typeIn(t, inW, "/quit\n")
 	if err := <-done; err != nil {
 		t.Fatalf("Run: %v\n%s", err, out.String())
 	}
@@ -1749,7 +1776,7 @@ func TestAuthRequiredAsksAndRetries(t *testing.T) {
 	var methods []string
 	for _, c := range collect(a.calls) {
 		methods = append(methods, c.Method)
-		if c.Method == "authenticate" && !strings.Contains(string(c.Params), `"methodId":"key"`) {
+		if c.Method == methodAuthenticate && !strings.Contains(string(c.Params), `"methodId":"key"`) {
 			t.Errorf("authenticate params = %s", c.Params)
 		}
 	}
@@ -1757,7 +1784,7 @@ func TestAuthRequiredAsksAndRetries(t *testing.T) {
 		t.Errorf("agent calls = %s", got)
 	}
 	evs := entireEvents(t, ts, "s1", "agent")
-	if len(evs) != 1 || field(evs[0], "authenticate", "params", "methodId") != "key" {
+	if len(evs) != 1 || field(evs[0], methodAuthenticate, "params", "methodId") != fakeKeyMethod {
 		t.Errorf("agent events = %v", evs)
 	}
 	mustLog(t, log, "logged in with key")
@@ -1776,7 +1803,7 @@ func TestAuthRequiredAsksAndRetries(t *testing.T) {
 func TestAuthRequiredOnLoadMidChat(t *testing.T) {
 	_, ts, log := newDebugLog(t)
 	a := &fakeAgent{calls: make(chan agentCall, 64), authMethods: fakeAuthMethods(), loadNeedsAuth: true}
-	_, out, err := run(t, a, Options{In: strings.NewReader("/load old1\n/quit\n"), Server: ts.URL + "/acp", Auth: "login"})
+	_, out, err := run(t, a, Options{In: strings.NewReader("/load old1\n/quit\n"), Server: ts.URL + "/acp", Auth: fakeLoginMethod})
 	if err != nil {
 		t.Fatalf("Run: %v\n%s", err, out.String())
 	}
@@ -1795,7 +1822,7 @@ func TestAuthRequiredOnLoadMidChat(t *testing.T) {
 // --auth logs in before the first session request.
 func TestAuthFlag(t *testing.T) {
 	a := &fakeAgent{calls: make(chan agentCall, 64), authMethods: fakeAuthMethods(), needAuth: true}
-	_, out, err := run(t, a, Options{In: strings.NewReader("/quit\n"), Auth: "login"})
+	_, out, err := run(t, a, Options{In: strings.NewReader("/quit\n"), Auth: fakeLoginMethod})
 	if err != nil {
 		t.Fatalf("Run: %v\n%s", err, out.String())
 	}
@@ -1846,7 +1873,7 @@ func TestAuthRequiredDeclined(t *testing.T) {
 		t.Fatalf("Run err = %v, want auth_required", err)
 	}
 	for _, c := range collect(a.calls) {
-		if c.Method == "authenticate" {
+		if c.Method == methodAuthenticate {
 			t.Error("authenticated although the user declined")
 		}
 	}

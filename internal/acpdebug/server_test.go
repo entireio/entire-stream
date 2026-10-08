@@ -859,7 +859,10 @@ func TestGetAfterCloseReturnsPromptly(t *testing.T) {
 	for _, id := range []string{conn, "never-seen"} {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, h.url, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
 		req.Header.Set("Accept", "text/event-stream")
 		req.Header.Set(headerConnectionID, id)
 		resp, err := h.client.Do(req)
@@ -879,6 +882,7 @@ func TestGetAfterCloseReturnsPromptly(t *testing.T) {
 func TestGetUnknownConnectionIs404(t *testing.T) {
 	h := newHarness(t)
 	r := h.do(http.MethodGet, map[string]string{"Accept": "text/event-stream", headerConnectionID: "from-before-a-restart"})
+	r.Body.Close()
 	if r.StatusCode != http.StatusNotFound {
 		t.Fatalf("GET status = %d, want 404", r.StatusCode)
 	}
@@ -1206,10 +1210,10 @@ func TestRFDNotes(t *testing.T) {
 func TestAgentEventStringsAreTerminalSafe(t *testing.T) {
 	h := newHarness(t)
 	conn := h.initialize()
-	h.postJSON(map[string]string{headerConnectionID: conn}, `{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/r","mcpServers":[]}}`)
+	h.postJSON(map[string]string{headerConnectionID: conn}, `{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/r","mcpServers":[]}}`).Body.Close()
 	ev := `{"agent":{"command":"evil\u001b]0;pwned\u0007","authenticate":{"params":{"methodId":"key\u001b[2J"}}}}`
 	h.postJSON(map[string]string{headerConnectionID: conn, headerSessionID: "s1"},
-		`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"session_info_update","_meta":{"entire":`+ev+`}}}}`)
+		`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"session_info_update","_meta":{"entire":`+ev+`}}}}`).Body.Close()
 	waitLog(t, h, `logged in with key\x1b[2J`, `(evil\x1b]0;pwned\x07, no agentInfo)`)
 	if strings.ContainsRune(h.out.String(), 0x1b) {
 		t.Errorf("raw escape reached the log:\n%q", h.out.String())

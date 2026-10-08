@@ -518,7 +518,7 @@ func (m *mirror) listen(sessionID string, out chan<- remotePrompt) {
 				// (or dropped us). Initialize again, then reconnect. A
 				// stream that merely broke keeps its connection, so the
 				// relays and permission offers made to it still arrive.
-				resp.Body.Close()
+				_ = resp.Body.Close()   // nothing to read: the status says it all
 				if was404 && !retry() { // 404 again right after a handshake
 					return
 				}

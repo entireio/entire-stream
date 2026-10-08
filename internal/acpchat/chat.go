@@ -78,7 +78,7 @@ type Chat struct {
 	agentInit   json.RawMessage   // the agent's initialize result
 	initParams  map[string]any    // what acp-chat sent in initialize
 	authMethods []authMethod      // from the initialize result
-	authed      map[string]any    // the authenticate request (never its answer), once logged in
+	authed      *authRecord       // the authenticate request (never its answer), once logged in
 	config      []configOption    // the session's settings, as the agent last reported them
 	listed      map[string]string // session id -> cwd, from the last /sessions
 	replaying   bool              // a session/load is replaying history
@@ -231,7 +231,10 @@ func (c *Chat) Run(ctx context.Context, conn *acpclient.Conn) error {
 		} `json:"agentInfo"`
 		AuthMethods []authMethod `json:"authMethods"`
 	}
-	_ = json.Unmarshal(init, &info)
+	if err := json.Unmarshal(init, &info); err != nil {
+		// Still usable (it answered initialize); it just tells us nothing.
+		c.r.line(termSafe("acp-chat: unreadable initialize result: " + err.Error()))
+	}
 	c.mu.Lock()
 	c.authMethods = info.AuthMethods
 	c.mu.Unlock()

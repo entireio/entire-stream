@@ -142,7 +142,7 @@ func TestReconnectAfterServerRestartRedoesHandshake(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- chat.Run(ctx, conn) }()
 	waitCh(t, out.waitFor("type a prompt"))
-	io.WriteString(inW, "/effort low\n")
+	typeIn(t, inW, "/effort low\n")
 	waitCh(t, out.waitFor("effort → low"))
 
 	// The server goes down; a prompt meanwhile fails to mirror, which
@@ -150,7 +150,7 @@ func TestReconnectAfterServerRestartRedoesHandshake(t *testing.T) {
 	sw.set(nil)
 	ts.CloseClientConnections()
 	waitCh(t, out.waitFor("session stream to the debug server ended"))
-	io.WriteString(inW, "during the outage\n")
+	typeIn(t, inW, "during the outage\n")
 	waitCh(t, out.waitFor("mirroring disabled"))
 
 	second := acpdebug.New(acpdebug.Options{Out: io.Discard}) // the restart
@@ -166,7 +166,11 @@ func TestReconnectAfterServerRestartRedoesHandshake(t *testing.T) {
 	}
 
 	// The new server has the session's agent info and cwd again.
-	resp, err := http.Get(ts.URL + "/debug/sessions")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/debug/sessions", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +178,9 @@ func TestReconnectAfterServerRestartRedoesHandshake(t *testing.T) {
 		Agent string `json:"agent"`
 		Cwd   string `json:"cwd"`
 	}
-	_ = json.NewDecoder(resp.Body).Decode(&ss)
+	if err := json.NewDecoder(resp.Body).Decode(&ss); err != nil {
+		t.Fatal(err)
+	}
 	resp.Body.Close()
 	if len(ss) != 1 || ss[0].Agent != "fake-agent 1.2" || ss[0].Cwd != dir {
 		t.Errorf("new server's sessions = %+v", ss)
@@ -182,7 +188,7 @@ func TestReconnectAfterServerRestartRedoesHandshake(t *testing.T) {
 
 	// And it relays a browser prompt to acp-chat.
 	alice := joinAs(t, ctx, ts, "alice", "s1")
-	alice.post("s1", `{"jsonrpc":"2.0","id":9,"method":"session/prompt","params":{"sessionId":"s1","prompt":[{"type":"text","text":"after the restart"}]}}`)
+	alice.post("s1", `{"jsonrpc":"2.0","id":9,"method":"session/prompt","params":{"sessionId":"s1","prompt":[{"type":"text","text":"after the restart"}]}}`).Body.Close()
 	select {
 	case got := <-a.texts:
 		if got != "during the outage" {
@@ -236,12 +242,12 @@ func TestPermissionAnswerSurvivesStreamDrop(t *testing.T) {
 	ts2 := httptest.NewServer(ts.Config.Handler)
 	defer ts2.Close()
 	alice := joinAs(t, ctx, ts2, "alice", "s1")
-	io.WriteString(inW, "one\n")
+	typeIn(t, inW, "one\n")
 	ids := alice.offers(1)
 	waitCh(t, out.waitFor("allow? [y/n]"))
 	ts.CloseClientConnections()
 	waitCh(t, out.waitFor("session stream reconnected"))
-	alice.post("s1", fmt.Sprintf(`{"jsonrpc":"2.0","id":%q,"result":{"outcome":{"outcome":"selected","optionId":"allow"}}}`, ids["Run A"]))
+	alice.post("s1", fmt.Sprintf(`{"jsonrpc":"2.0","id":%q,"result":{"outcome":{"outcome":"selected","optionId":"allow"}}}`, ids["Run A"])).Body.Close()
 	select {
 	case <-out.waitFor("answered by @alice"):
 	case <-time.After(waitLimit):
@@ -258,7 +264,7 @@ func TestPermissionAnswerSurvivesStreamDrop(t *testing.T) {
 // sent meanwhile still name a connection (instead of none).
 func TestFailedRehandshakeKeepsConnection(t *testing.T) {
 	var fail atomic.Bool
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if fail.Load() {
 			http.Error(w, "down", http.StatusServiceUnavailable)
 			return

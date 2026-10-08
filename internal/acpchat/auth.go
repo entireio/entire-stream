@@ -11,6 +11,9 @@ import (
 	"github.com/entireio/entire-stream/internal/acpclient"
 )
 
+// methodAuthenticate is ACP's login request.
+const methodAuthenticate = "authenticate"
+
 // codeAuthRequired is ACP's auth_required error: the agent needs the client
 // to authenticate before it opens sessions.
 const codeAuthRequired = -32000
@@ -78,7 +81,7 @@ func (c *Chat) chooseAuth(ctx context.Context) (id string, ok bool, err error) {
 				return "", false, nil
 			}
 		case <-ctx.Done():
-			return "", false, ctx.Err()
+			return "", false, fmt.Errorf("login question: %w", ctx.Err())
 		}
 		if l.seq <= shown {
 			// Typed before the question appeared (while the agent started,
@@ -116,6 +119,12 @@ func (c *Chat) login(ctx context.Context, conn *acpclient.Conn) (tried bool, err
 		method = m
 	}
 	return true, c.authenticate(ctx, conn, method)
+}
+
+// authRecord is the login mirrored with the session's agent info: the
+// request only, never the agent's answer.
+type authRecord struct {
+	Params map[string]any `json:"params"`
 }
 
 // authHint says what a method needs from the user before it can work.
@@ -157,13 +166,13 @@ func (c *Chat) authenticate(ctx context.Context, conn *acpclient.Conn, methodID 
 	}
 	c.r.line(termSafe(fmt.Sprintf("acp-chat: logging in with %s; follow the agent's instructions (it may open a browser or print a code)…", name)))
 	params := map[string]any{"methodId": methodID}
-	if err := conn.Call(ctx, "authenticate", params, nil); err != nil {
+	if err := conn.Call(ctx, methodAuthenticate, params, nil); err != nil {
 		// Without the agent's stderr: a login prints codes and links there.
-		c.mirror.agentError("authenticate", err, "")
+		c.mirror.agentError(methodAuthenticate, err, "")
 		return fmt.Errorf("agent authenticate (%s): %w", methodID, err)
 	}
 	c.mu.Lock()
-	c.authed = map[string]any{"params": params}
+	c.authed = &authRecord{Params: params}
 	c.mu.Unlock()
 	c.r.line("acp-chat: logged in")
 	return nil

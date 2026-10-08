@@ -164,7 +164,7 @@ func (c *Chat) openSession(ctx context.Context, conn *acpclient.Conn, method, id
 		"session": res, "sessionMethod": method, "sessionParams": params,
 	}
 	if authed != nil {
-		ev["authenticate"] = authed // which login (authenticate) came before the session; not its answer
+		ev[methodAuthenticate] = authed // which login (authenticate) came before the session; not its answer
 	}
 	if c.opts.AgentCommand != "" {
 		ev["command"] = c.opts.AgentCommand // the agent's program, for agents without agentInfo
@@ -334,12 +334,20 @@ func (c *Chat) showConfig() {
 	}
 }
 
+// Setting ids with an older, dedicated ACP request, and the request key
+// naming the session.
+const (
+	optMode      = "mode"
+	optModel     = "model"
+	keySessionID = "sessionId"
+)
+
 // setOption changes a setting with session/set_config_option, checking the
 // value against the agent's choices first; an agent without config options
 // can still change its mode with session/set_mode.
 func (c *Chat) setOption(ctx context.Context, conn *acpclient.Conn, id, value string) error {
 	sid := c.currentSession()
-	if id == "mode" {
+	if id == optMode {
 		c.mu.Lock()
 		c.settingMode = value
 		c.mu.Unlock()
@@ -352,12 +360,12 @@ func (c *Chat) setOption(ctx context.Context, conn *acpclient.Conn, id, value st
 	opt, ok, hasConfig := c.configByID(id)
 	// Agents without config options may still change mode and model with
 	// the older session/set_mode and session/set_model.
-	if !hasConfig && (id == "mode" || id == "model") {
+	if !hasConfig && (id == optMode || id == optModel) {
 		method, key := "session/set_mode", "modeId"
-		if id == "model" {
+		if id == optModel {
 			method, key = "session/set_model", "modelId"
 		}
-		if _, err := c.clientRequest(ctx, conn, method, map[string]any{"sessionId": sid, key: value}); err != nil {
+		if _, err := c.clientRequest(ctx, conn, method, map[string]any{keySessionID: sid, key: value}); err != nil {
 			return fmt.Errorf("%s: %w", method, err)
 		}
 		c.r.line(termSafe("  ⚙ " + id + " → " + value))
