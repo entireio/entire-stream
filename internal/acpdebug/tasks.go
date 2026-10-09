@@ -296,14 +296,33 @@ type taskChange struct {
 // taskChangedLocked bumps the task's version and records its frame for
 // every current target of the session (computed now: session/close clears
 // Viewers right after ending the session, and its views must still learn
-// how its tasks ended). The server keeps only live views among them.
+// how its tasks ended). The server keeps only live views among them. The
+// viewers of the task's child session get it too: a child page shows the
+// task that launched it.
 func (t *tracker) taskChangedLocked(s *session, tk *task) {
 	tk.Version++
 	frame := taskFrame(s.ID, tk)
 	if t.outbox == nil {
 		t.outbox = map[string]int{}
 	}
-	for _, tg := range t.targetsLocked(s.ID, "") {
+	targets := t.targetsLocked(s.ID, "")
+	if cs, ok := t.sessions[tk.ChildID]; ok && tk.ChildID != "" {
+		seen := make(map[string]bool, len(targets))
+		for _, tg := range targets {
+			seen[tg.Conn] = true
+		}
+		conns := make([]string, 0, len(cs.Viewers))
+		for conn := range cs.Viewers {
+			if !seen[conn] {
+				conns = append(conns, conn)
+			}
+		}
+		sort.Strings(conns)
+		for _, conn := range conns {
+			targets = append(targets, target{Conn: conn, Key: tk.ChildID, Always: true})
+		}
+	}
+	for _, tg := range targets {
 		key := tg.Conn + "\x00" + tg.Key + "\x00" + s.ID + "\x00" + tk.ToolCallID
 		if i, ok := t.outbox[key]; ok {
 			t.outboxSeq[i].Frame = frame

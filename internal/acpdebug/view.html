@@ -65,6 +65,7 @@ details.tool:not(.has) > summary::-webkit-details-marker { display: none; }
 details.tool.task > summary { font-weight: 600; }
 details.tool .nest { margin: 4px 0 4px 16px; border-left: 2px solid var(--border); padding-left: 8px; }
 .task-head { border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; margin-bottom: 8px; }
+.parent-link { color: var(--accent); }
 .io { margin: 4px 0 6px 14px; }
 .io .k { font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: .04em; margin-top: 4px; }
 .io pre { margin: 2px 0; padding: 6px 8px; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; font: 12px/1.4 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow-y: auto; color: var(--fg); }
@@ -666,7 +667,7 @@ body.logtab #logview { display: flex; }
   function taskFacts(r) {
     var bits = [];
     if (r.durationMs != null) bits.push((r.durationMs / 1000).toFixed(1) + 's');
-    if (r.tokens) bits.push(num(r.tokens.totalTokens || 0) + ' tokens');
+    if (r.tokens && typeof r.tokens.totalTokens === 'number') bits.push(num(r.tokens.totalTokens) + ' tokens');
     else bits.push('tokens not reported');
     if (r.toolUses != null) bits.push(r.toolUses + ' tool use' + (r.toolUses === 1 ? '' : 's'));
     return bits.join(' · ');

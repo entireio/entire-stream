@@ -245,3 +245,28 @@ func TestSnapshotIncludesDescendantsAndOwnTask(t *testing.T) {
 		t.Errorf("session/load got task frames: %q", frames)
 	}
 }
+
+func TestTaskChangesReachChildSessionViewers(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: writerConn}
+	feedFixture(t, tr, c, "parent", "claude") // child a43e24954e17f399e
+	const child = "a43e24954e17f399e"
+	tr.attachViewer(child, call{Conn: "childview", Who: identity{Key: "v", Label: viewerLabel}}, false, false)
+	tr.takeTaskChanges() // drop the earlier changes (no child viewer then)
+	feed(tr, c, "parent", `{"sessionUpdate":"tool_call_update","toolCallId":"`+claudeLaunch+`","status":"failed"}`)
+	var toChild []taskChange
+	for _, ch := range tr.takeTaskChanges() {
+		if ch.Target.Conn == "childview" {
+			toChild = append(toChild, ch)
+		}
+	}
+	if len(toChild) != 1 {
+		t.Fatalf("changes to child viewer = %d (%v)", len(toChild), toChild)
+	}
+	if toChild[0].Target.Key != child {
+		t.Errorf("target key = %q, want %q", toChild[0].Target.Key, child)
+	}
+	if f := string(toChild[0].Frame); !strings.Contains(f, `"sessionId":"parent"`) || !strings.Contains(f, claudeLaunch) {
+		t.Errorf("frame = %q", f)
+	}
+}
