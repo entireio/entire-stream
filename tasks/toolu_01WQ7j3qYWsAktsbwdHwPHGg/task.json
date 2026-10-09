@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01WQ7j3qYWsAktsbwdHwPHGg",
+  "agent_id": "ad6e690ec0d981305",
+  "subagent_type": "general-purpose",
+  "task_description": "Adversarial review: recognizers and tracker",
+  "token_usage": {
+    "input_tokens": 34,
+    "cache_creation_tokens": 99209,
+    "cache_read_tokens": 1307576,
+    "output_tokens": 222,
+    "api_call_count": 17
+  },
+  "started_at": "2026-10-08T19:25:47.971816-07:00",
+  "completed_at": "2026-10-08T19:29:00.819629-07:00"
+}

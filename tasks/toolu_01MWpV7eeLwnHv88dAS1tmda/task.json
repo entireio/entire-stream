@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01MWpV7eeLwnHv88dAS1tmda",
+  "agent_id": "a8a0579388c78f27d",
+  "subagent_type": "general-purpose",
+  "task_description": "Adversarial review: server, live, browser",
+  "token_usage": {
+    "input_tokens": 52,
+    "cache_creation_tokens": 119300,
+    "cache_read_tokens": 2218999,
+    "output_tokens": 174,
+    "api_call_count": 26
+  },
+  "started_at": "2026-10-08T19:25:47.972385-07:00",
+  "completed_at": "2026-10-08T19:30:22.500731-07:00"
+}
