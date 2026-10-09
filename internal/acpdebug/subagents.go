@@ -3,7 +3,9 @@ package acpdebug
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"sort"
+	"strings"
 )
 
 // Subagent recognition: which tool calls launch a subagent, and which calls
@@ -125,4 +127,248 @@ func isLaunch(u update) (agent string, ok bool) {
 		return agentGuess, true
 	}
 	return "", false
+}
+
+// taskFields is what one update tells about a task (zero fields: unknown).
+type taskFields struct {
+	ToolCallID  string
+	Agent       string
+	Type        string
+	Description string
+	Prompt      string
+	Model       string
+	ChildID     string
+	DurationMs  *int64
+	ToolUses    *int64
+	Tokens      *tokenUsage
+	Result      string
+}
+
+// recognition is what recognize found in one update.
+type recognition struct {
+	Task         *taskFields // fields for the task with Task.ToolCallID (new or known)
+	Belongs      string      // this call belongs to the task launched by this toolCallId
+	Unattributed int         // a Copilot subagent call with this many Copilot tasks open
+	Warn         string      // log once: e.g. a conflicting Copilot subagent id
+}
+
+// recognize inspects one tool_call/tool_call_update against the session's
+// tasks (all, by launching toolCallId: late fields can arrive after a task
+// ended) and openCopilot (Copilot tasks neither finished nor abandoned,
+// oldest first). It never fails: unknown or partial shapes find nothing.
+func recognize(u update, tasks map[string]*task, openCopilot []*task) recognition {
+	var r recognition
+	if (u.Kind != updToolCall && u.Kind != updToolCallUpdate) || u.ToolCallID == "" {
+		return r
+	}
+	cc := claudeCodeOf(u)
+	// A call made inside a subagent.
+	if p := cc.ParentToolUseID; p != "" && p != u.ToolCallID {
+		r.Belongs = p
+		return r
+	}
+	if id := copilotAgentID(u); id != "" {
+		switch len(openCopilot) {
+		case 0:
+		case 1:
+			tk := openCopilot[0]
+			r.Belongs = tk.ToolCallID
+			switch tk.ChildID {
+			case "":
+				r.Task = &taskFields{ToolCallID: tk.ToolCallID, ChildID: id}
+			case id:
+			default:
+				r.Warn = fmt.Sprintf("Copilot subagent %s also reported as %s; keeping %s", tk.ToolCallID, id, tk.ChildID)
+			}
+		default:
+			r.Unattributed = len(openCopilot)
+		}
+		return r
+	}
+	// The launching call: new, or a task we already know.
+	agent, launch := isLaunch(u)
+	known := tasks[u.ToolCallID]
+	if known == nil && !launch {
+		return r
+	}
+	f := &taskFields{ToolCallID: u.ToolCallID, Agent: agent}
+	if known != nil {
+		f.Agent = known.Agent
+	}
+	d := delegationOf(u.RawInput)
+	f.Type, f.Description, f.Prompt = d.typ(), d.Description, d.Prompt
+	claudeResponse(f, cc.ToolResponse)
+	openCodeOutput(f, u.RawOutput)
+	cursorOutput(f, u.RawOutput)
+	// Only a finished call's output is the subagent's result: while it
+	// runs, Claude's content echoes the prompt.
+	if u.Status == callCompleted || u.Status == callFailed {
+		f.Result = resultPreview(u)
+	}
+	r.Task = f
+	return r
+}
+
+// copilotAgentID is Copilot's _meta["github.com/copilot"].agentId, set on
+// calls a Copilot subagent makes.
+func copilotAgentID(u update) string {
+	var m struct {
+		AgentID string `json:"agentId"`
+	}
+	if raw := u.Meta["github.com/copilot"]; len(raw) > 0 && json.Unmarshal(raw, &m) == nil {
+		return m.AgentID
+	}
+	return ""
+}
+
+// claudeResponse reads the Agent tool's _meta.claudeCode.toolResponse
+// (arrives with or just before completion).
+func claudeResponse(f *taskFields, raw json.RawMessage) {
+	if len(bytes.TrimSpace(raw)) == 0 || bytes.TrimSpace(raw)[0] != '{' {
+		return
+	}
+	var r struct {
+		AgentID           string `json:"agentId"`
+		AgentType         string `json:"agentType"`
+		ResolvedModel     string `json:"resolvedModel"`
+		TotalDurationMs   *int64 `json:"totalDurationMs"`
+		TotalTokens       *int64 `json:"totalTokens"`
+		TotalToolUseCount *int64 `json:"totalToolUseCount"`
+		Usage             *struct {
+			Input      int64 `json:"input_tokens"`
+			Output     int64 `json:"output_tokens"`
+			CacheRead  int64 `json:"cache_read_input_tokens"`
+			CacheWrite int64 `json:"cache_creation_input_tokens"`
+			Details    struct {
+				Thinking int64 `json:"thinking_tokens"`
+			} `json:"output_tokens_details"`
+		} `json:"usage"`
+	}
+	if json.Unmarshal(raw, &r) != nil {
+		return
+	}
+	f.ChildID = r.AgentID
+	if f.Type == "" {
+		f.Type = r.AgentType
+	}
+	f.Model = r.ResolvedModel
+	f.DurationMs, f.ToolUses = r.TotalDurationMs, r.TotalToolUseCount
+	if r.Usage == nil && r.TotalTokens == nil {
+		return
+	}
+	var t tokenUsage
+	if r.Usage != nil {
+		t = tokenUsage{Input: r.Usage.Input, Output: r.Usage.Output, CachedRead: r.Usage.CacheRead,
+			CachedWrite: r.Usage.CacheWrite, Thought: r.Usage.Details.Thinking}
+	}
+	if r.TotalTokens != nil {
+		t.Total = *r.TotalTokens
+	}
+	f.Tokens = &t
+}
+
+// openCodeOutput reads OpenCode's task result: the child session and model.
+func openCodeOutput(f *taskFields, raw json.RawMessage) {
+	if len(bytes.TrimSpace(raw)) == 0 || bytes.TrimSpace(raw)[0] != '{' {
+		return
+	}
+	var o struct {
+		Metadata struct {
+			SessionID       string `json:"sessionId"`
+			ParentSessionID string `json:"parentSessionId"`
+			Model           struct {
+				ModelID string `json:"modelID"`
+			} `json:"model"`
+		} `json:"metadata"`
+	}
+	if json.Unmarshal(raw, &o) != nil || o.Metadata.ParentSessionID == "" {
+		return
+	}
+	f.ChildID, f.Model = o.Metadata.SessionID, o.Metadata.Model.ModelID
+}
+
+// cursorOutput reads Cursor's task result duration.
+func cursorOutput(f *taskFields, raw json.RawMessage) {
+	if f.Agent != agentCursor || len(bytes.TrimSpace(raw)) == 0 || bytes.TrimSpace(raw)[0] != '{' {
+		return
+	}
+	var o struct {
+		DurationMs *int64 `json:"durationMs"`
+	}
+	if json.Unmarshal(raw, &o) == nil && o.DurationMs != nil {
+		f.DurationMs = o.DurationMs
+	}
+}
+
+// resultPreview is a short preview of a tool call's output: its first text
+// content block, else rawOutput as a string or its "output"/"content" text.
+func resultPreview(u update) string {
+	var blocks []struct {
+		Content struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content"`
+	}
+	if json.Unmarshal(u.Content, &blocks) == nil {
+		for _, b := range blocks {
+			if b.Content.Type == contentText && strings.TrimSpace(b.Content.Text) != "" {
+				return preview(b.Content.Text)
+			}
+		}
+	}
+	var s string
+	if json.Unmarshal(u.RawOutput, &s) == nil && strings.TrimSpace(s) != "" {
+		return preview(s)
+	}
+	var o struct {
+		Output  string `json:"output"`
+		Content string `json:"content"`
+	}
+	if json.Unmarshal(u.RawOutput, &o) == nil {
+		if t := strings.TrimSpace(o.Output); t != "" {
+			return preview(t)
+		}
+		if t := strings.TrimSpace(o.Content); t != "" {
+			return preview(t)
+		}
+	}
+	return ""
+}
+
+// promptCap bounds the prompt kept on a task record (the stored message has
+// it in full).
+const promptCap = 4000
+
+// mergeFields applies f to tk: identity fields only when still unknown,
+// measurements and the result whenever reported. It reports whether
+// anything changed, and whether the child id was newly set.
+func mergeFields(tk *task, f *taskFields) (changed, newChild bool) {
+	set := func(dst *string, v string) {
+		if *dst == "" && v != "" {
+			*dst, changed = v, true
+		}
+	}
+	set(&tk.Type, f.Type)
+	set(&tk.Description, f.Description)
+	if p := []rune(f.Prompt); len(p) > promptCap {
+		f.Prompt = string(p[:promptCap]) + "…"
+	}
+	set(&tk.Prompt, f.Prompt)
+	set(&tk.Model, f.Model)
+	if tk.ChildID == "" && f.ChildID != "" {
+		tk.ChildID, changed, newChild = f.ChildID, true, true
+	}
+	if f.DurationMs != nil && (tk.DurationMs == nil || *tk.DurationMs != *f.DurationMs) {
+		tk.DurationMs, changed = f.DurationMs, true
+	}
+	if f.ToolUses != nil && (tk.ToolUses == nil || *tk.ToolUses != *f.ToolUses) {
+		tk.ToolUses, changed = f.ToolUses, true
+	}
+	if f.Tokens != nil && (tk.Tokens == nil || *tk.Tokens != *f.Tokens) {
+		tk.Tokens, changed = f.Tokens, true
+	}
+	if f.Result != "" && f.Result != tk.Result {
+		tk.Result, changed = f.Result, true
+	}
+	return changed, newChild
 }

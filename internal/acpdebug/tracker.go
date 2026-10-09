@@ -1247,6 +1247,7 @@ func (t *tracker) recordUsageLocked(s *session, entire json.RawMessage) {
 	s.Tokens.Output += u.Output
 	s.Tokens.CachedRead += u.CachedRead
 	s.Tokens.CachedWrite += u.CachedWrite
+	s.Tokens.Thought += u.Thought
 	s.Tokens.Total += u.Total
 }
 

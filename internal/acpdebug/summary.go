@@ -493,11 +493,16 @@ type tokenUsage struct {
 	Output      int64 `json:"outputTokens"`
 	CachedRead  int64 `json:"cachedReadTokens"`
 	CachedWrite int64 `json:"cachedWriteTokens"`
+	Thought     int64 `json:"thoughtTokens,omitempty"`
 	Total       int64 `json:"totalTokens"`
 }
 
 func (u tokenUsage) String() string {
-	return fmt.Sprintf("total %d (in %d, out %d, cache read %d, cache write %d)", u.Total, u.Input, u.Output, u.CachedRead, u.CachedWrite)
+	s := fmt.Sprintf("total %d (in %d, out %d, cache read %d, cache write %d", u.Total, u.Input, u.Output, u.CachedRead, u.CachedWrite)
+	if u.Thought != 0 {
+		s += fmt.Sprintf(", thought %d", u.Thought)
+	}
+	return s + ")"
 }
 
 func describeToolCall(u update) string {
