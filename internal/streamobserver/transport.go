@@ -24,13 +24,17 @@ const maxHookBytes = 16 << 10
 
 // Event carries discovery/lifecycle metadata only. Prompts and tool contents
 // come from the transcript, so hook and transcript observations cannot duplicate
-// a message. Repo is checked against the bridge's explicitly selected checkout.
+// a message. Root hooks must match the selected checkout. Child hooks may have
+// a worktree cwd; their parent transcript is independently validated by the store.
 type Event struct {
-	Repo       string `json:"repo"`
-	SessionID  string `json:"sessionId"`
-	Transcript string `json:"transcript"`
-	Kind       string `json:"kind"`
-	Failed     bool   `json:"failed,omitempty"`
+	Repo            string `json:"repo"`
+	SessionID       string `json:"sessionId"`
+	Transcript      string `json:"transcript"`
+	Kind            string `json:"kind"`
+	Failed          bool   `json:"failed,omitempty"`
+	AgentID         string `json:"agentId,omitempty"`
+	AgentType       string `json:"agentType,omitempty"`
+	AgentTranscript string `json:"agentTranscript,omitempty"`
 }
 
 // validateLocalURL accepts literal loopback IPs only: no DNS, proxies, remote
@@ -112,10 +116,17 @@ func hookHandler(token, repo string, events chan<- Event) http.Handler {
 		}
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxHookBytes))
 		var e Event
-		if err != nil || json.Unmarshal(body, &e) != nil || e.Repo == "" || filepath.Clean(e.Repo) != filepath.Clean(repo) || e.SessionID == "" || e.Transcript == "" {
+		if err != nil || json.Unmarshal(body, &e) != nil || e.Repo == "" || e.SessionID == "" || e.Transcript == "" {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
+		childEvent := (e.Kind == eventSubagentStart || e.Kind == eventSubagentStop) && e.AgentID != ""
+		if filepath.Clean(e.Repo) != filepath.Clean(repo) && !childEvent {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		// Child cwd is not a storage authority: the event loop still requires
+		// the exact parent transcript derived from this observer's checkout.
 		select {
 		case events <- e:
 			w.WriteHeader(http.StatusAccepted)

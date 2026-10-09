@@ -24,7 +24,7 @@ func TestWatchMissingDirectoriesAndRecreation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer watch.watcher.Close()
-	if watch.atStore {
+	if watch.root.location.atStore {
 		t.Fatal("watch claims missing store exists")
 	}
 	if _, err := os.Stat(home); !os.IsNotExist(err) {
@@ -33,15 +33,15 @@ func TestWatchMissingDirectoriesAndRecreation(t *testing.T) {
 	if err := os.MkdirAll(store.dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	awaitWatch(t, watch, func() bool { return watch.atStore })
+	awaitWatch(t, watch, func() bool { return watch.root.location.atStore })
 	if err := os.Remove(store.dir); err != nil {
 		t.Fatal(err)
 	}
-	awaitWatch(t, watch, func() bool { return !watch.atStore })
+	awaitWatch(t, watch, func() bool { return !watch.root.location.atStore })
 	if err := os.Mkdir(store.dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	awaitWatch(t, watch, func() bool { return watch.atStore })
+	awaitWatch(t, watch, func() bool { return watch.root.location.atStore })
 	// A recreated directory must be genuinely watched, not just statted once.
 	writeTest(t, filepath.Join(store.dir, testTranscriptName), "one\n")
 	awaitFileEvent(t, watch, testTranscriptName)
@@ -57,13 +57,13 @@ func awaitWatch(t *testing.T, w *directoryWatch, done func() bool) {
 			if !ok {
 				t.Fatal("watch events closed")
 			}
-			if _, _, err := w.changed(e); err != nil {
+			if _, err := w.changed(e); err != nil {
 				t.Fatal(err)
 			}
 		case err := <-w.watcher.Errors:
 			t.Fatal(err)
 		case <-timeout.C:
-			t.Fatalf("watch did not advance; path=%s atStore=%v", w.path, w.atStore)
+			t.Fatalf("watch did not advance; path=%s atStore=%v", w.root.location.path, w.root.location.atStore)
 		}
 	}
 }
@@ -78,12 +78,14 @@ func awaitFileEvent(t *testing.T, w *directoryWatch, want string) {
 			if !ok {
 				t.Fatal("watch events closed")
 			}
-			name, all, err := w.changed(e)
+			changes, err := w.changed(e)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if name == want || all {
-				return
+			for _, change := range changes {
+				if change.name == want || change.name == "" {
+					return
+				}
 			}
 		case err := <-w.watcher.Errors:
 			t.Fatal(err)
@@ -151,8 +153,8 @@ func TestOverflowRescansOnlyKnownActiveSessions(t *testing.T) {
 	}
 	// Ignore a file from outside the watched directory. Watch notifications
 	// cannot register a session or authorize reading an arbitrary path.
-	name, all, err := watch.changed(fsnotify.Event{Name: filepath.Join(t.TempDir(), testTranscriptName), Op: fsnotify.Write})
-	if err != nil || all || name != "" {
-		t.Fatalf("foreign event: %s %v %v", name, all, err)
+	changes, err := watch.changed(fsnotify.Event{Name: filepath.Join(t.TempDir(), testTranscriptName), Op: fsnotify.Write})
+	if err != nil || len(changes) != 0 {
+		t.Fatalf("foreign event: %v %v", changes, err)
 	}
 }

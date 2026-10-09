@@ -64,6 +64,19 @@ func (w *watched) readChanges(ctx context.Context, out *sink) (result readResult
 		if err != nil {
 			return result, err
 		}
+		if w.parent != "" && w.childFinished && len(updates) > 0 {
+			// Stop hooks may keep an agent going; resumed agents can also append
+			// to the same transcript. A stop is not permission to ignore future
+			// writes. Metadata-only hook progress does not reopen the child.
+			if err := w.childState(ctx, out, stateRunning); err != nil {
+				return result, err
+			}
+			w.childFinished = false
+			// A new stop may already describe this resumed work's pending flush.
+			if w.pendingEnd == "" {
+				w.failed = false
+			}
+		}
 		var identity struct {
 			UUID string `json:"uuid"`
 		}
@@ -102,6 +115,10 @@ func (w *watched) finish(ctx context.Context, out *sink) error {
 	if w.pendingEnd == "" || time.Now().Before(w.endAfter) {
 		return nil
 	}
+	if w.pendingEnd == eventSubagentStop && w.childFinished {
+		w.pendingEnd = ""
+		return nil
+	}
 	if err := w.endReplay(ctx, out); err != nil {
 		return err
 	}
@@ -111,6 +128,16 @@ func (w *watched) finish(ctx context.Context, out *sink) error {
 	}
 	if err := out.update(ctx, w.id, infoEvent("turnEnd", object{"stopReason": reason})); err != nil {
 		return err
+	}
+	if w.pendingEnd == eventSubagentStop {
+		state := stateCompleted
+		if w.failed {
+			state = stateFailed
+		}
+		if err := w.childState(ctx, out, state); err != nil {
+			return err
+		}
+		w.childFinished = true
 	}
 	if w.pendingEnd == eventSessionEnd {
 		if err := out.post(ctx, w.id, object{fieldJSONRPC: rpcVersion, fieldMethod: "session/close", fieldParams: object{fieldSessionID: w.id}}); err != nil {

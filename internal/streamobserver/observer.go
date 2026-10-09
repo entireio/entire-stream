@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -28,19 +27,22 @@ type Config struct {
 }
 
 type watched struct {
-	id          string
-	name        string
-	store       *sessionStore
-	offset      int64
-	fileInfo    os.FileInfo
-	replayUntil int64
-	replaying   bool
-	pendingEnd  string
-	endAfter    time.Time
-	failed      bool
-	ended       bool
-	nextRead    time.Time
-	retryUntil  time.Time
+	id            string
+	name          string
+	store         *sessionStore
+	offset        int64
+	fileInfo      os.FileInfo
+	replayUntil   int64
+	replaying     bool
+	pendingEnd    string
+	endAfter      time.Time
+	failed        bool
+	ended         bool
+	nextRead      time.Time
+	retryUntil    time.Time
+	parent        string
+	agentType     string
+	childFinished bool
 }
 
 // Run serves hook discovery and native filesystem notifications until cancelled
@@ -87,6 +89,7 @@ func Run(ctx context.Context, cfg Config) error {
 	defer server.Close()
 	cfg.Ready("http://" + listener.Addr().String() + "/hook#" + token)
 	sessions := make(map[string]*watched)
+	state := &observerState{store: store, watch: watch, out: out, cfg: cfg, sessions: sessions, children: make(map[string]*sessionStore)}
 	timer := time.NewTimer(time.Hour)
 	timer.Stop()
 	defer timer.Stop()
@@ -105,72 +108,20 @@ func Run(ctx context.Context, cfg Config) error {
 		case err := <-served:
 			return fmt.Errorf("hook receiver stopped: %w", err)
 		case e := <-hooks:
-			// Hooks also reconcile a directory created before its notification arrived.
-			changed, err := watch.refresh()
-			if err != nil {
+			if err := state.hook(ctx, e); err != nil {
 				return err
 			}
-			if changed {
-				wakeSessions(sessions, "", true, time.Now())
-			}
-			w := sessions[e.SessionID]
-			if w == nil {
-				name, expected, err := store.SessionFile(e.SessionID)
-				if err != nil || filepath.Clean(expected) != filepath.Clean(e.Transcript) {
-					cfg.Report("Ignored hook: transcript does not match this checkout's Claude session store.")
-					continue
-				}
-				if len(sessions) >= 64 {
-					return errors.New("observer session limit reached (64); restart entire stream")
-				}
-				w = &watched{id: e.SessionID, name: name, store: store, replaying: true}
-				// Subscribe BEFORE taking the initial snapshot; concurrent writes leave
-				// notifications queued while we announce this session or send its history.
-				if info, err := store.Lstat(name); err == nil {
-					w.fileInfo = info
-					w.replayUntil = info.Size()
-				} else if !errors.Is(err, os.ErrNotExist) {
-					return fmt.Errorf("inspect discovered transcript: %w", err)
-				}
-				sessions[e.SessionID] = w
-				if err := out.update(ctx, w.id, infoEvent("observer", object{"readOnly": true})); err != nil {
-					return err
-				}
-				if err := out.update(ctx, w.id, infoEvent("agent", object{
-					"initialize": object{"agentInfo": object{"name": "Claude Code (hooks)"}}, "sessionParams": object{"cwd": cfg.Repo},
-				})); err != nil {
-					return err
-				}
-				if err := out.update(ctx, w.id, infoEvent("replay", object{"state": "start", "method": "transcript"})); err != nil {
-					return err
-				}
-				cfg.Report("Observing Claude session " + e.SessionID)
-			}
-			if w.ended && e.Kind == eventSessionStart {
-				w.ended = false
-			}
-			if e.Kind == eventTurnStart && w.pendingEnd != "" {
-				// Don't carry a pending previous end into a new prompt's quiet window.
-				w.endAfter = time.Time{}
-				if _, err := w.readChanges(ctx, out); err != nil {
-					return err
-				}
-			}
-			if e.Kind == eventTurnEnd || e.Kind == eventSessionEnd {
-				w.pendingEnd = e.Kind
-				w.failed = e.Failed
-				w.endAfter = time.Now().Add(endQuietWindow)
-			}
-			w.wake(time.Now())
 		case event, ok := <-watch.watcher.Events:
 			if !ok {
 				return errors.New("filesystem watcher event channel closed; restart observer")
 			}
-			name, all, err := watch.changed(event)
+			changes, err := watch.changed(event)
 			if err != nil {
 				return err
 			}
-			wakeSessions(sessions, name, all, time.Now())
+			if err := state.reconcile(ctx, changes); err != nil {
+				return err
+			}
 		case err, ok := <-watch.watcher.Errors:
 			if !ok {
 				return errors.New("filesystem watcher error channel closed; restart observer")
@@ -178,10 +129,12 @@ func Run(ctx context.Context, cfg Config) error {
 			if err := watch.recover(err, sessions, cfg.Report); err != nil {
 				return err
 			}
+			if err := state.reconcile(ctx, watch.allChanges()); err != nil {
+				return err
+			}
 		case <-due:
 			now := time.Now()
-			// Only this loop reads/forwards transcripts: at most one reader per session
-			// (and globally), with no goroutines racing on offsets or turn boundaries.
+			// One loop owns all offsets and forwarding, including child transcripts.
 			for _, w := range sessions {
 				if w.ended || w.nextRead.IsZero() || w.nextRead.After(now) {
 					continue

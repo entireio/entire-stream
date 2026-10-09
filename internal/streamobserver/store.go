@@ -18,7 +18,7 @@ var deviceName = regexp.MustCompile(`^(COM|LPT)[0-9]$`)
 // sessionStore resolves names independently of hook-supplied paths. Claude
 // encodes the launch directory by replacing non-ASCII-alphanumerics with '-'.
 // The home may be a user-managed symlink; directories within it may not.
-type sessionStore struct{ home, repo, project, dir string }
+type sessionStore struct{ home, repo, project, dir, parent string }
 
 func claudeStore(home, repo string) (*sessionStore, error) {
 	if !filepath.IsAbs(home) || !filepath.IsAbs(repo) {
@@ -28,36 +28,65 @@ func claudeStore(home, repo string) (*sessionStore, error) {
 	return &sessionStore{home: home, repo: repo, project: project, dir: filepath.Join(home, "projects", project)}, nil
 }
 
-func (s *sessionStore) SessionFile(id string) (name, path string, err error) {
+func validSessionID(id string) error {
 	// IDs cannot become paths, device names, or terminal escapes.
 	if !sessionIDPattern.MatchString(id) {
-		return "", "", errors.New("invalid Claude session ID")
+		return errors.New("invalid Claude session ID")
 	}
 	upper := strings.ToUpper(id)
 	if upper == "CON" || upper == "PRN" || upper == "AUX" || upper == "NUL" || deviceName.MatchString(upper) {
-		return "", "", errors.New("reserved session ID")
+		return errors.New("reserved session ID")
+	}
+	return nil
+}
+
+func (s *sessionStore) SessionFile(id string) (name, path string, err error) {
+	if err := validSessionID(id); err != nil {
+		return "", "", err
 	}
 	name = id + ".jsonl"
+	if s.parent != "" {
+		name = "agent-" + name
+	}
 	return name, filepath.Join(s.dir, name), nil
 }
 
+func (s *sessionStore) subagents(parent string) (*sessionStore, error) {
+	if err := validSessionID(parent); err != nil {
+		return nil, err
+	}
+	if s.parent != "" {
+		return nil, errors.New("subagent stores must be anchored at the root session")
+	}
+	child := *s
+	child.parent = parent
+	child.dir = filepath.Join(s.dir, parent, "subagents")
+	return &child, nil
+}
+
+func (s *sessionStore) directoryParts() []string {
+	parts := []string{"projects", s.project}
+	if s.parent != "" {
+		parts = append(parts, s.parent, "subagents")
+	}
+	return parts
+}
+
 func (s *sessionStore) openRoot() (*os.Root, error) {
-	// dir was derived from explicit home + repo, never from transcript_path.
-	home, err := os.OpenRoot(s.home)
+	// Every component is derived from the configured home, checkout and a
+	// validated session ID, never from a hook-supplied transcript path.
+	root, err := os.OpenRoot(s.home)
 	if err != nil {
 		return nil, fmt.Errorf("open Claude home: %w", err)
 	}
-	defer home.Close()
-	projects, err := localfs.Child(home, "projects")
-	if err != nil {
-		return nil, fmt.Errorf("open Claude projects: %w", err)
+	for _, part := range s.directoryParts() {
+		defer root.Close()
+		root, err = localfs.Child(root, part)
+		if err != nil {
+			return nil, fmt.Errorf("open Claude store component: %w", err)
+		}
 	}
-	defer projects.Close()
-	project, err := localfs.Child(projects, s.project)
-	if err != nil {
-		return nil, fmt.Errorf("open Claude project: %w", err)
-	}
-	return project, nil
+	return root, nil
 }
 
 func (s *sessionStore) OpenRead(name string) (*os.File, error) {
