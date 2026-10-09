@@ -295,3 +295,21 @@ func TestLogTagsSubagentCalls(t *testing.T) {
 		t.Error("JSONL entries lack the sub field")
 	}
 }
+
+// A child session's live view gets its launching task's changes from the
+// parent.
+func TestTaskEventReachesChildLiveView(t *testing.T) {
+	h := newLiveHarness(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	agent := map[string]string{headerConnectionID: h.initialize(), headerSessionID: "p1"}
+	post := func(u string) {
+		h.postJSON(agent, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"p1","update":`+u+`}}`).Body.Close()
+	}
+	post(agentLaunch("A"))
+	post(agentChild("A", "kid1"))
+	tasks := h.openLiveTasks(ctx, "kid1")
+	waitTask(t, tasks, `"toolCallId":"A"`, `"childId":"kid1"`) // snapshot
+	post(agentDone("A"))
+	waitTask(t, tasks, `"toolCallId":"A"`, `"status":"completed"`, `"sessionId":"p1"`)
+}

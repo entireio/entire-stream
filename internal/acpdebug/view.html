@@ -638,7 +638,9 @@ body.logtab #logview { display: flex; }
     if (!task || !t || !t.nest) return;
     (task.rec.calls || []).forEach(function (id) {
       var c = st.tools[(task.sid || '') + '|' + id];
-      if (c && c.node.parentNode !== t.nest) t.nest.appendChild(c.node);
+      // Never into itself or its own descendant (tasks listing each other).
+      if (!c || c === t || c.node.contains(t.node)) return;
+      if (c.node.parentNode !== t.nest) t.nest.appendChild(c.node);
     });
   }
 
@@ -687,7 +689,15 @@ body.logtab #logview { display: flex; }
     // The server sums the session's turn usage; it is the footer's total.
     var ss = selectedSession();
     var total = ss && ss.tokens && typeof ss.tokens.totalTokens === 'number' ? ss.tokens.totalTokens : 0;
-    var sub = ss && ss.subagentTokens && typeof ss.subagentTokens.totalTokens === 'number' ? ss.subagentTokens.totalTokens : 0;
+    // Subagent tokens from the task records (live), else the polled sum.
+    var sub = 0, recs = 0;
+    Object.keys(st.tasks).forEach(function (k) {
+      var tk = st.tasks[k];
+      if (tk.sid !== selected) return;
+      recs++;
+      if (tk.rec.tokens && typeof tk.rec.tokens.totalTokens === 'number') sub += tk.rec.tokens.totalTokens;
+    });
+    if (!recs && ss && ss.subagentTokens && typeof ss.subagentTokens.totalTokens === 'number') sub = ss.subagentTokens.totalTokens;
     st.costEl.textContent = [
       total ? 'tokens ' + num(total) : '',
       sub ? 'subagents ' + num(sub) : '',
@@ -905,7 +915,7 @@ body.logtab #logview { display: flex; }
         if (!t) {
           t = st.tools[key] = { id: u.toolCallId, sid: sid, tag: tagFor(sid), node: el('details', 'line tool') };
           var owner = st.callTask[key] && st.tools[st.callTask[key]];
-          if (owner && owner.nest) {
+          if (owner && owner !== t && owner.nest && !t.node.contains(owner.node)) {
             owner.nest.appendChild(t.node);
             delete st.ends[endKey(sid)]; // as pushContent does: new activity after a turn end
           } else pushContent(t.node, sid);

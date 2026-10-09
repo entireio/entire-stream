@@ -272,8 +272,9 @@ becomes a task on its session (`/debug/sessions` `tasks`, with their reported
 tokens summed in `subagentTokens`: type, description, prompt, status, result,
 the agent's id for the subagent, the calls it made, and duration, tool uses
 and tokens when reported), logged as `● subagent started` / `■ subagent …
-completed`, with `sub=` on the subagent's own calls. When the agent names the
-subagent, it is also a child session under the parent. A task is abandoned
+completed`, with `sub=` on a subagent's launching call and the calls it
+made. When the agent names the subagent, it is also a child session under the
+parent. A task is abandoned
 when its launching call is (its turn or session ended first). Browser views
 get a `task` event on `/debug/live` with the whole record whenever it changes
 (ACP clients never do), and show a task card; subagent tokens are shown next
