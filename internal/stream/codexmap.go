@@ -340,6 +340,13 @@ func preview(u object) string {
 	if s, ok := u[fieldState].(string); ok {
 		return s
 	}
+	if m, ok := u["_meta"].(map[string]any); ok {
+		if e, ok := m["entire"].(object); ok {
+			for k, v := range e {
+				return k + " " + oneLine(fmt.Sprint(v), 60)
+			}
+		}
+	}
 	if s, ok := u[fieldTitle].(string); ok {
 		return s
 	}

@@ -292,7 +292,6 @@ func (s *codexSource) attach(ctx context.Context, d discovery) error {
 	} else {
 		t.ended = true
 	}
-	active := info.Status.Type == "active"
 	s.st.setThread(t.id, func(v *ThreadView) {
 		v.Path, v.State = t.path, firstNonEmpty(codexState(info.Status.Type, info.Status.ActiveFlags), info.Status.Type)
 	})
@@ -304,15 +303,13 @@ func (s *codexSource) attach(ctx context.Context, d discovery) error {
 	s.send(t, infoEvent("observer", object{"readOnly": true}))
 	s.send(t, infoEvent("agent", object{"initialize": object{"agentInfo": object{fieldName: "Codex", fieldVersion: s.daemon.AppServerVersion}},
 		"sessionParams": object{"cwd": cwd}}))
-	s.send(t, infoEvent("replay", object{fieldState: "start", "method": "thread/turns/list"}))
+	// History goes out as ordinary updates, each finished turn closed by
+	// its turnEnd, not as a bracketed replay: main's server records a
+	// replay only into a session with no history yet, and the read-only
+	// marker above must come first so control stays refused.
 	s.st.setThread(t.id, func(v *ThreadView) { v.Phase = "history" })
-	last, err := s.history(ctx, t)
-	if err != nil {
+	if err := s.history(ctx, t); err != nil {
 		return err
-	}
-	s.send(t, infoEvent("replay", object{fieldState: "end"}))
-	if last.id != "" && last.status != codexInProgress && !active {
-		s.send(t, turnEnd(last.status)) // the replayed turns ended; the session waits for input
 	}
 	phase := "live"
 	if t.ended {
@@ -354,16 +351,13 @@ func (s *codexSource) subscribe(ctx context.Context, t *codexThreadState) error 
 	}
 }
 
-type turnInfo struct{ id, status string }
-
 // history sends the thread's persisted turns, oldest first, page by page.
 // Items still in progress are left for their live completion.
-func (s *codexSource) history(ctx context.Context, t *codexThreadState) (turnInfo, error) {
-	var last turnInfo
+func (s *codexSource) history(ctx context.Context, t *codexThreadState) error {
 	cursor := ""
 	for page := 0; ; page++ {
 		if page > 10000 {
-			return last, fmt.Errorf("history of %s did not end; stream incomplete", t.id)
+			return fmt.Errorf("history of %s did not end; stream incomplete", t.id)
 		}
 		p := map[string]any{fieldThreadID: t.id, "itemsView": "full", "sortDirection": "asc", fieldLimit: historyPage}
 		if cursor != "" {
@@ -373,7 +367,7 @@ func (s *codexSource) history(ctx context.Context, t *codexThreadState) (turnInf
 		res, err := s.conn.call(cctx, "thread/turns/list", p)
 		cancel()
 		if err != nil {
-			return last, fmt.Errorf("read the history of %s: %w; stream incomplete", t.id, err)
+			return fmt.Errorf("read the history of %s: %w; stream incomplete", t.id, err)
 		}
 		var r struct {
 			Data []struct {
@@ -397,11 +391,11 @@ func (s *codexSource) history(ctx context.Context, t *codexThreadState) (turnInf
 			}
 			if turn.Status != codexInProgress {
 				t.turnsEnded[turn.ID] = true
+				s.send(t, turnEnd(turn.Status))
 			}
-			last = turnInfo{turn.ID, turn.Status}
 		}
 		if r.NextCursor == nil || *r.NextCursor == "" {
-			return last, nil
+			return nil
 		}
 		cursor = *r.NextCursor
 	}

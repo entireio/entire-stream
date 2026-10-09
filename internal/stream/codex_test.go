@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/entireio/entire-stream/internal/acpdebug"
 )
 
 const (
@@ -405,4 +406,52 @@ func sorted(s []string) []string {
 		}
 	}
 	return out
+}
+
+// History must reach a viewer that opens later, through main's real server
+// (a bracketed replay after the read-only marker would be dropped there).
+func TestCodexHistoryReachesLateViewer(t *testing.T) {
+	f := &fakeCodex{threads: map[string]fakeThread{
+		tRoot:  {status: sessionIdle, turns: []string{turnJSON("r-t1", "completed", item("agentMessage", "r-m", `,"text":"ROOT-HISTORY"`))}},
+		tChild: {parent: tRoot, status: sessionIdle, turns: []string{turnJSON("a-t1", "completed", item("agentMessage", "a-m", `,"text":"CHILD-HISTORY"`))}},
+	}}
+	f.serve(t)
+	srv := acpdebug.New(acpdebug.Options{Out: io.Discard})
+	mux := http.NewServeMux()
+	mux.Handle("/acp", srv)
+	mux.Handle("/debug/", srv.DebugHandler())
+	hs := httptest.NewServer(mux)
+	defer hs.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ready := make(chan *Status, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, Options{Ref: Ref{Provider: providerCodex, ID: tRoot}, Server: hs.URL + "/acp"}, func(s *Status) { ready <- s })
+	}()
+	st := <-ready
+	for deadline := time.Now().Add(5 * time.Second); st.Snapshot().Stream != StreamStreaming || st.Snapshot().Pending > 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("not live: %+v", st.Snapshot())
+		}
+	}
+	for session, want := range map[string]string{tRoot: "ROOT-HISTORY", tChild: "CHILD-HISTORY"} {
+		lctx, lcancel := context.WithTimeout(ctx, 3*time.Second)
+		req, err := http.NewRequestWithContext(lctx, http.MethodGet, hs.URL+"/debug/live?session="+session, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body) //nolint:errcheck // ends at the deadline
+		resp.Body.Close()
+		lcancel()
+		if !strings.Contains(string(b), want) {
+			t.Errorf("%s: history %q not replayed to a late viewer:\n%.600s", session, want, b)
+		}
+	}
+	cancel()
+	<-done
 }
