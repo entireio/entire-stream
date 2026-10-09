@@ -140,6 +140,30 @@ func textUpdates(it codexItem) []object {
 	return nil
 }
 
+// itemText is the text a text item renders as (all its chunks joined).
+func itemText(it codexItem) string {
+	var b strings.Builder
+	for _, u := range textUpdates(it) {
+		if c, ok := u[fieldContent].(object); ok {
+			if s, ok := c[fieldText].(string); ok {
+				b.WriteString(s)
+			}
+		}
+	}
+	return b.String()
+}
+
+// textKind is the chunk kind a text item renders as.
+func textKind(typ string) string {
+	switch typ {
+	case itemUserMsg:
+		return updUserChunk
+	case itemReasoning:
+		return updThought
+	}
+	return updAgentChunk
+}
+
 // toolStart is the tool_call announcing a tool item (status in progress
 // unless final is set, for an item first seen complete).
 func toolStart(it codexItem) object {

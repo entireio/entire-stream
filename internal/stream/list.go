@@ -32,6 +32,7 @@ type ClaudeSource struct {
 // no hooks, starts no capture and subscribes to nothing. A provider that
 // cannot be read is reported and the other is still listed.
 func List(ctx context.Context, w io.Writer, claude ClaudeSource) {
+	w = safeWriter{w} // thread names and previews are session content
 	var rows []ListRow
 	var notes []string
 	codex, err := codexRows(ctx)

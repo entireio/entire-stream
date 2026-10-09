@@ -106,13 +106,14 @@ loop:
 	}
 	restore()
 	v := st.Snapshot()
-	fmt.Fprintf(out, "entire stream %s:%s — %s\n  source ID  %s\n  remote ID  %s\n  viewer     %s\n  forwarded  %d ACP update(s), %s, %d failed (accepted over HTTP, not proof of rendering)\n",
+	summary := safeWriter{out}
+	fmt.Fprintf(summary, "entire stream %s:%s — %s\n  source ID  %s\n  remote ID  %s\n  viewer     %s\n  forwarded  %d ACP update(s), %s, %d failed (accepted over HTTP, not proof of rendering)\n",
 		v.Provider, v.SourceID, v.Stream, v.SourceID, firstNonEmpty(v.RemoteID, "none"), firstNonEmpty(v.Viewer, "none"), v.Sent, humanBytes(v.Bytes), v.Failed)
 	for _, t := range v.Threads {
-		fmt.Fprintf(out, "  thread     %s %s — %s, %s, %d update(s)\n", t.Path, t.ID, t.Phase, t.State, t.Sent)
+		fmt.Fprintf(summary, "  thread     %s %s — %s, %s, %d update(s)\n", t.Path, t.ID, t.Phase, t.State, t.Sent)
 	}
 	if v.LastError != "" {
-		fmt.Fprintf(out, "  error      %s\n", v.LastError)
+		fmt.Fprintf(summary, "  error      %s\n", v.LastError)
 	}
 	return result
 }
@@ -123,7 +124,7 @@ func drawStatus(out io.Writer, v View, finished bool) {
 	var b strings.Builder
 	b.WriteString("\x1b[H\x1b[2J")
 	lines := []string{}
-	add := func(s string) { lines = append(lines, s) }
+	add := func(s string) { lines = append(lines, safeText(s)) }
 	field := func(label, value string) {
 		for i, l := range wrap(value, w-13) {
 			if i == 0 {

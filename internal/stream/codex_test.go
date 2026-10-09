@@ -492,3 +492,69 @@ func TestCodexConnCloseWithStuckDaemon(t *testing.T) {
 		t.Fatalf("close took %s", took)
 	}
 }
+
+// A message saved part-way into an unfinished turn's history gets only its
+// remainder when it completes live: nothing lost, nothing repeated.
+func TestCodexPartialHistoryTextCompletesLive(t *testing.T) {
+	f := &fakeCodex{threads: map[string]fakeThread{
+		tRoot: {status: "active", turns: []string{turnJSON("r-t1", codexInProgress,
+			item("userMessage", "r-u", `,"content":[{"type":"text","text":"go"}]`),
+			item("agentMessage", "r-m", `,"text":"Hel"`))}},
+	}}
+	f.serve(t)
+	acp := &acpRecorder{}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ready := make(chan *Status, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, Options{Ref: Ref{Provider: providerCodex, ID: tRoot}, Server: acp.serve(t)}, func(s *Status) { ready <- s })
+	}()
+	st := <-ready
+	for deadline := time.Now().Add(5 * time.Second); st.Snapshot().Stream != StreamStreaming; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("not live: %+v", st.Snapshot())
+		}
+	}
+	f.push(t, note("item/agentMessage/delta", tRoot, `,"turnId":"r-t1","itemId":"r-m","delta":"l"`)) // no live start seen: ignored
+	f.push(t, note("item/completed", tRoot, `,"turnId":"r-t1","item":`+item("agentMessage", "r-m", `,"text":"Hello"`)))
+	f.push(t, note("turn/completed", tRoot, `,"turn":{"id":"r-t1","status":"completed"}`))
+	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(strings.Join(acp.texts(tRoot), "\n"), "turnEnd"); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("no turn end: %q", acp.texts(tRoot))
+		}
+	}
+	cancel()
+	<-done
+	var msg []string
+	for _, x := range acp.texts(tRoot) {
+		if strings.HasPrefix(x, "agent_message_chunk:") {
+			msg = append(msg, strings.TrimPrefix(x, "agent_message_chunk:"))
+		}
+	}
+	if strings.Join(msg, "|") != "Hel|lo" {
+		t.Fatalf("message chunks %q, want Hel then lo", msg)
+	}
+}
+
+// Text from the observed session cannot send escape sequences to the
+// operator's terminal, in plain output or on the status screen.
+func TestSessionTextCannotEscapeTheTerminal(t *testing.T) {
+	evil := "ok\x1b]0;pwned\x07\x1b[2J\x9b31m\r"
+	var plain strings.Builder
+	st := newStatus(providerCodex, "root-"+evil)
+	PlainOutput(&plain)(st)
+	st.setThread("t1", func(v *ThreadView) { v.Path, v.Phase, v.State = "/root/"+evil, "live", evil })
+	st.event("SENT", "root agent_message_chunk", evil)
+	var screen strings.Builder
+	drawStatus(&screen, st.Snapshot(), false)
+	frame := strings.TrimPrefix(screen.String(), "\x1b[H\x1b[2J") // the screen's own clear
+	for name, out := range map[string]string{"plain": plain.String(), "screen": frame} {
+		if strings.ContainsAny(strings.ReplaceAll(out, "\r\n", "\n"), "\u001b\u0007\u009b\r") {
+			t.Errorf("%s output carries control characters: %q", name, out)
+		}
+		if !strings.Contains(out, "ok") {
+			t.Errorf("%s output lost the text: %q", name, out)
+		}
+	}
+}

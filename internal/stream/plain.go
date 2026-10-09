@@ -6,11 +6,13 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // PlainOutput prints a stream's identity, status changes and event lines
 // without redrawing: for redirected output or --plain.
 func PlainOutput(w io.Writer) func(*Status) {
+	w = safeWriter{w}
 	return func(st *Status) {
 		var mu sync.Mutex
 		var last View
@@ -63,6 +65,33 @@ func PlainOutput(w io.Writer) func(*Status) {
 			last = v
 		})
 	}
+}
+
+// safeText replaces control characters, except newlines, before text from
+// the observed session reaches the operator's terminal: content such as a
+// fetched page or command output must not be able to send escape sequences.
+func safeText(s string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r == '\n':
+			return r
+		case r == '\t':
+			return ' '
+		case unicode.IsControl(r):
+			return '\uFFFD'
+		}
+		return r
+	}, s)
+}
+
+// safeWriter writes through safeText.
+type safeWriter struct{ w io.Writer }
+
+func (s safeWriter) Write(p []byte) (int, error) {
+	if _, err := io.WriteString(s.w, safeText(string(p))); err != nil {
+		return 0, err //nolint:wrapcheck // a writer passes its destination's error through
+	}
+	return len(p), nil
 }
 
 // oneLine flattens and shortens a preview.

@@ -71,6 +71,7 @@ type itemState struct {
 	done      bool // fully sent (from history or completion)
 	streaming bool // started live: deltas are sent
 	opened    bool // tool_call sent
+	partial   bool // text sent from the history of an unfinished turn
 	text      strings.Builder
 }
 
@@ -387,7 +388,13 @@ func (s *codexSource) history(ctx context.Context, t *codexThreadState) error {
 					continue
 				}
 				s.sendItem(t, it, nil)
-				t.items[it.ID] = &itemState{done: true}
+				st := &itemState{done: true}
+				if turn.Status == codexInProgress && isTextItem(it.Type) {
+					// Possibly saved part-way: its live completion sends the rest.
+					st = &itemState{partial: true}
+					st.text.WriteString(itemText(it))
+				}
+				t.items[it.ID] = st
 			}
 			if turn.Status != codexInProgress {
 				t.turnsEnded[turn.ID] = true
@@ -502,15 +509,15 @@ func (s *codexSource) handle(m rpcMsg) error {
 		if st != nil && st.done {
 			return nil
 		}
-		if st != nil && st.streaming {
-			// Text progress: send only what the deltas did not.
+		if st != nil && (st.streaming || st.partial) {
+			// Text progress: send only what was not sent yet.
 			sent := st.text.String()
-			if rest, ok := strings.CutPrefix(it.Text, sent); ok {
+			if rest, ok := strings.CutPrefix(itemText(it), sent); ok {
 				if rest != "" {
-					s.send(t, chunk(updAgentChunk, rest, it.ID))
+					s.send(t, chunk(textKind(it.Type), rest, it.ID))
 				}
 			} else {
-				s.st.event("INFO", t.path+" agentMessage", "streamed text differs from the completed message")
+				s.st.event("INFO", t.path+" "+it.Type, "sent text differs from the completed item")
 			}
 		} else {
 			s.sendItem(t, it, st)
