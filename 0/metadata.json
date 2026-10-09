@@ -1,0 +1,136 @@
+{
+  "cli_version": "0.11.5-nightly.202610080629.ee0ec53d1",
+  "checkpoint_id": "01M4G05TPFR8YCFBVNBKB1HY1N",
+  "session_id": "01a11d05-12b4-74e7-aaf9-c7ee3332bd54",
+  "strategy": "manual-commit",
+  "created_at": "2026-10-09T09:33:44.781846Z",
+  "branch": "soph/claude-subagents",
+  "checkpoints_count": 6,
+  "save_step_count": 6,
+  "files_touched": [
+    "internal/acpdebug/tracker.go",
+    "internal/acpdebug/view.html"
+  ],
+  "agent": "Pi",
+  "model": "gpt-6-astra",
+  "turn_id": "842b62d1888c",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 89371,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1077632,
+    "output_tokens": 4675,
+    "api_call_count": 33
+  },
+  "session_metrics": {
+    "turn_count": 6
+  },
+  "initial_attribution": {
+    "calculated_at": "2026-10-09T09:33:44.767059Z",
+    "agent_lines": 223,
+    "agent_removed": 56,
+    "human_added": 0,
+    "human_modified": 0,
+    "human_removed": 10,
+    "total_committed": 223,
+    "total_lines_changed": 289,
+    "agent_percentage": 96.53979238754326,
+    "metric_version": 2
+  },
+  "prompt_attributions": [
+    {
+      "checkpoint_number": 1,
+      "user_lines_added": 1543,
+      "user_lines_removed": 226,
+      "agent_lines_added": 0,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".claude/settings.local.json": 64,
+        "README.md": 6,
+        "docs/observer.md": 60,
+        "internal/acpdebug/observer_resume_test.go": 26,
+        "internal/acpdebug/observer_subagents_test.go": 89,
+        "internal/acpdebug/tracker.go": 78,
+        "internal/acpdebug/view.html": 5,
+        "internal/claudehooks/config.go": 1,
+        "internal/claudehooks/subagents_test.go": 49,
+        "internal/streamobserver/hook.go": 31,
+        "internal/streamobserver/observer.go": 26,
+        "internal/streamobserver/store.go": 45,
+        "internal/streamobserver/subagent_hooks_test.go": 64,
+        "internal/streamobserver/subagent_watch_test.go": 50,
+        "internal/streamobserver/subagent_worktree_test.go": 49,
+        "internal/streamobserver/subagents.go": 307,
+        "internal/streamobserver/subagents_test.go": 372,
+        "internal/streamobserver/tail.go": 23,
+        "internal/streamobserver/transport.go": 18,
+        "internal/streamobserver/watch.go": 137,
+        "internal/streamobserver/watch_test.go": 14,
+        "scripts/observer-smoke.py": 29
+      },
+      "user_removed_per_file": {
+        "README.md": 2,
+        "docs/observer.md": 13,
+        "internal/acpdebug/tracker.go": 10,
+        "internal/claudehooks/config.go": 1,
+        "internal/streamobserver/hook.go": 10,
+        "internal/streamobserver/observer.go": 73,
+        "internal/streamobserver/store.go": 16,
+        "internal/streamobserver/transport.go": 7,
+        "internal/streamobserver/watch.go": 78,
+        "internal/streamobserver/watch_test.go": 12,
+        "scripts/observer-smoke.py": 4
+      }
+    },
+    {
+      "checkpoint_number": 2,
+      "user_lines_added": 64,
+      "user_lines_removed": 0,
+      "agent_lines_added": 1479,
+      "agent_lines_removed": 226,
+      "user_added_per_file": {
+        ".claude/settings.local.json": 64
+      }
+    },
+    {
+      "checkpoint_number": 3,
+      "user_lines_added": 64,
+      "user_lines_removed": 0,
+      "agent_lines_added": 1542,
+      "agent_lines_removed": 226,
+      "user_added_per_file": {
+        ".claude/settings.local.json": 64
+      }
+    },
+    {
+      "checkpoint_number": 4,
+      "user_lines_added": 64,
+      "user_lines_removed": 0,
+      "agent_lines_added": 1542,
+      "agent_lines_removed": 226,
+      "user_added_per_file": {
+        ".claude/settings.local.json": 64
+      }
+    },
+    {
+      "checkpoint_number": 5,
+      "user_lines_added": 64,
+      "user_lines_removed": 0,
+      "agent_lines_added": 1542,
+      "agent_lines_removed": 226,
+      "user_added_per_file": {
+        ".claude/settings.local.json": 64
+      }
+    },
+    {
+      "checkpoint_number": 6,
+      "user_lines_added": 64,
+      "user_lines_removed": 0,
+      "agent_lines_added": 1542,
+      "agent_lines_removed": 226,
+      "user_added_per_file": {
+        ".claude/settings.local.json": 64
+      }
+    }
+  ]
+}
