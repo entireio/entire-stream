@@ -39,10 +39,6 @@ description = "Drive a fresh acp-debug-server with the official ACP Python SDK"
 depends = ["deps:interop"]
 run = "scripts/with-server.sh python scripts/interop/client.py"
 
-[tasks."test:stream-e2e"]
-description = "Run entire-stream end to end: built binaries, fake Codex daemon replay, simulated Claude transcript and hooks"
-run = "go test -count=1 -race -run TestE2E -v ./cmd/entire-stream"
-
 [tasks."test:ci"]
 description = "Run unit tests with race detection, the smoke replay, and the SDK interop check"
 depends = ["test:ci:unit", "test:smoke", "test:interop"]

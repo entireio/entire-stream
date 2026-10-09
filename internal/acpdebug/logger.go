@@ -30,6 +30,7 @@ type entry struct {
 	Who     string          `json:"who,omitempty"`  // the ACP party that said it
 	Via     string          `json:"via,omitempty"`  // the authenticated client that posted it, when not Who
 	Turn    int             `json:"turn,omitempty"` // the session turn an agent message belongs to
+	Sub     string          `json:"sub,omitempty"`  // the subagent (task) a tool call belongs to
 	Note    string          `json:"note,omitempty"`
 	Events  []string        `json:"events,omitempty"`
 	Msg     json.RawMessage `json:"msg,omitempty"`
@@ -227,6 +228,9 @@ func prettyParts(e entry, full bool) (head, body string) {
 	}
 	if e.Turn > 0 {
 		fmt.Fprintf(&b, " turn=%d", e.Turn)
+	}
+	if e.Sub != "" {
+		fmt.Fprintf(&b, " sub=%s", oneLine(e.Sub))
 	}
 	if e.Who != "" {
 		fmt.Fprintf(&b, " who=%s", oneLine(e.Who))

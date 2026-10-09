@@ -12,7 +12,6 @@ package acpdebug
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -24,9 +23,11 @@ import (
 )
 
 const (
-	headerConnectionID = "Acp-Connection-Id"
-	headerSessionID    = "Acp-Session-Id"
-	maxBodyBytes       = 16 << 20
+	methodRequestPermission = "session/request_permission"
+	jsonRPCVersion          = "2.0"
+	headerConnectionID      = "Acp-Connection-Id"
+	headerSessionID         = "Acp-Session-Id"
+	maxBodyBytes            = 16 << 20
 	// protocolVersion is the ACP version the stub agent claims. Per the spec
 	// the agent answers with its latest version when it doesn't support the
 	// client's, so always answering 1 is correct.
@@ -73,9 +74,6 @@ type Server struct {
 	relayN  int
 	relays  map[string]relayed // pending relayed prompts, by relay id
 	perms   map[string]relayed // pending offered permission requests, by relay id
-
-	nativeMu sync.Mutex
-	natives  map[string]*nativeState // observation sessions' parsers, by session id
 }
 
 // relayed is a session/prompt handed to a session's driver, awaiting the
@@ -102,7 +100,6 @@ func New(opts Options) *Server {
 		done:      make(chan struct{}),
 		relays:    map[string]relayed{},
 		perms:     map[string]relayed{},
-		natives:   map[string]*nativeState{},
 	}
 }
 
@@ -144,7 +141,6 @@ func (s *Server) DebugHandler() http.Handler {
 	mux.HandleFunc("GET /debug/live", s.handleLive)
 	mux.HandleFunc("GET /debug/log", s.handleLog)
 	mux.HandleFunc("GET /debug/view", s.handleView)
-	mux.HandleFunc("GET /debug/transcript", s.handleTranscript)
 	return mux
 }
 
@@ -189,6 +185,7 @@ func (s *Server) inboundAs(r *http.Request, who identity, msg json.RawMessage, r
 }
 
 func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
+	defer s.publishTasks()
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes+1))
 	if err != nil {
 		s.log.log(s.inbound(r, nil, "", "reading body: "+err.Error()))
@@ -243,24 +240,6 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 	} else if _, known := s.reg.get(c.Conn); !known {
 		notes = append(notes, "spec: unknown "+headerConnectionID+" (RFD says 404); accepting")
 	}
-	// Native stream records are refused before acceptance, so the observer
-	// sees a bad record as an HTTP error rather than a silent drop.
-	for _, raw := range batch {
-		var m message
-		decodeLenient(raw, &m)
-		if rec, ok := nativeOf(m); ok {
-			sessID, _ := sessionOf(r, m)
-			if code, why := s.validateNative(c, sessID, rec); code != 0 {
-				e := s.inboundAs(r, c.Who, raw, "", strings.Join(append(notes, fmt.Sprintf("native record refused (%d): %s", code, why)), "; "))
-				e.Events = append(e.Events, markFailure+" native record refused: "+why)
-				s.log.log(e)
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(code)
-				_, _ = w.Write(encodeJSON(map[string]string{fieldError: why})) //nolint:errcheck // the refusal is already logged; nothing to do if the client left
-				return
-			}
-		}
-	}
 	if len(batch) > 1 {
 		s.log.log(s.inboundAs(r, c.Who, nil, "", strings.Join(notes, "; ")))
 		notes = nil
@@ -271,23 +250,6 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 		var m message
 		_ = json.Unmarshal(raw, &m)
 		sessID, mismatch := sessionOf(r, m)
-		if rec, ok := nativeOf(m); ok {
-			s.ingestNative(r, c, sessID, raw, rec, strings.Join(notes, "; "))
-			continue
-		}
-		// Observation sessions take no input: refuse before anything is
-		// recorded, so a viewer's prompt never enters the observed chat.
-		if readOnlyMethods[m.Method] && m.isRequest() && s.observing(sessID) {
-			e := s.inboundAs(r, c.Who, raw, "", strings.Join(notes, "; "))
-			e.Session = s.trk.label(sessID)
-			e.Events = append(e.Events, fmt.Sprintf("%s %s refused: %s is a read-only observation session", markWarn, m.Method, sessID))
-			s.log.log(e)
-			if conn, ok := s.reg.lookup(c.Conn); ok {
-				b := rpcErrorResponse(m.ID, -32000, "read-only observation session: the observed agent takes input only from its own client")
-				s.push(conn, sessID, m.ID, b, nil)
-			}
-			continue
-		}
 		msgNotes := notes
 		if sessID != "" && r.Header.Get(headerSessionID) == "" && !connectionLevel[m.Method] {
 			msgNotes = append(append([]string(nil), notes...), "spec: session-scoped POST without "+headerSessionID)
@@ -296,6 +258,25 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 		// A subagent's updates may travel on its parent's session stream.
 		if mismatch != "" && !s.trk.isChildOf(sessID, r.Header.Get(headerSessionID)) {
 			e.Events = append(e.Events, markWarn+" "+mismatch)
+		}
+		if s.trk.refusesControl(sessID, c.Conn, m.Method) {
+			e.Events = append(e.Events, markWarn+" observer session is read-only; control refused")
+			s.log.log(e)
+			if m.isRequest() {
+				conn, _ := s.reg.get(c.Conn)
+				body, err := json.Marshal(struct {
+					Version string          `json:"jsonrpc"`
+					ID      json.RawMessage `json:"id"`
+					Error   json.RawMessage `json:"error"`
+				}{Version: jsonRPCVersion, ID: m.ID, Error: json.RawMessage(`{"code":-32003,"message":"Observer session is read-only"}`)})
+				if err != nil {
+					e.Events = append(e.Events, markWarn+" could not encode read-only refusal")
+					s.log.log(e)
+					continue
+				}
+				s.push(conn, sessID, m.ID, body, nil)
+			}
+			continue
 		}
 		ev, targets := s.trk.observeForward(c, m, raw, sessID)
 		e.Events = append(e.Events, ev...)
@@ -338,6 +319,7 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 		if n := s.forward(targets, raw); n > 0 {
 			e.Events = append(e.Events, fmt.Sprintf("%s forwarded live to %d participant(s)", markResume, n))
 		}
+		s.publishTasks()
 		if m.Method == "session/prompt" {
 			raws, targets, pev := s.trk.promptUpdates(sessID, c, m.Params)
 			e.Events = append(e.Events, pev...)
@@ -358,6 +340,11 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 			if ev := s.withdrawDecided(c, sessID, m); ev != "" {
 				e.Events = append(e.Events, ev)
 			}
+			if _, u, ok := parseUpdate(m.Params); ok && u.ToolCallID != "" {
+				if id, ok := s.trk.taskOf(sessID, u.ToolCallID); ok {
+					e.Sub = shortTask(id)
+				}
+			}
 		}
 		if m.Method == "session/close" && sessID != "" {
 			e.Events = append(e.Events, s.dropRelays("", sessID, "session closed")...)
@@ -374,19 +361,6 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 			s.reply(c, sessID, m)
 		}
 	}
-}
-
-// readOnlyMethods are requests that would act on an agent; observation
-// sessions refuse them.
-var readOnlyMethods = map[string]bool{
-	"session/prompt": true, "session/cancel": true, "session/set_mode": true,
-	"session/set_config_option": true, "session/set_model": true,
-}
-
-// observing reports whether sessID is a read-only observation session.
-func (s *Server) observing(sessID string) bool {
-	meta, _, _ := s.trk.streamOf(sessID)
-	return meta != nil && meta.ReadOnly
 }
 
 // connectionLevel are session methods the RFD routes on the connection, not
@@ -438,8 +412,6 @@ func (s *Server) initialize(w http.ResponseWriter, c call, m message) {
 			"sessionCapabilities": map[string]any{
 				"resume": map[string]any{}, "close": map[string]any{}, "list": map[string]any{},
 			},
-			// Parses native records from entire session stream observers.
-			"_meta": map[string]any{"entire": map[string]any{"nativeStreamVersion": nativeStreamVersion}},
 		},
 		"agentInfo":    map[string]any{"name": "acp-debug-server", "version": "0.1.0"},
 		"authMethods":  []any{},
@@ -475,30 +447,13 @@ func (s *Server) reply(c call, sessID string, m message) {
 			Cwd string `json:"cwd"`
 		}
 		_ = json.Unmarshal(m.Params, &p)
-		key = connectionStream
-		meta, err := parseStreamMeta(m.Params)
-		if errors.Is(err, errNoStreamMeta) {
-			meta, err = nil, nil
-		}
-		if err != nil {
-			b := rpcErrorResponse(m.ID, -32602, "observation session refused: "+err.Error())
-			s.push(conn, key, m.ID, b, events{markFailure + " observation session refused: " + err.Error()})
-			return
-		}
 		sessID = newID("sess")
 		result = map[string]any{"sessionId": sessID}
+		key = connectionStream
 		ev = s.trk.created(sessID, p.Cwd, c)
-		if meta != nil {
-			s.trk.observed(sessID, meta)
-			s.nativeMu.Lock()
-			s.natives[sessID] = newNativeState(*meta)
-			s.nativeMu.Unlock()
-			ev.add(markInfo, "read-only observation of %s session %s (native stream v%d)", meta.Provider, meta.SourceSessionID, meta.Version)
-			defer s.observationStarted(c, sessID, meta, p.Cwd)
-		}
 	case "session/load":
 		key = connectionStream
-		history, attached := s.trk.attachViewer(sessID, c, true)
+		history, attached, _ := s.trk.attachViewer(sessID, c, true, false)
 		ev = attached
 		// One queue item for the whole replay: pushed one by one, a history
 		// longer than the stream's queue would overflow it and lose the reply.
@@ -509,7 +464,7 @@ func (s *Server) reply(c call, sessID string, m message) {
 		}
 	case "session/resume":
 		key = connectionStream
-		_, ev = s.trk.attachViewer(sessID, c, false)
+		_, ev, _ = s.trk.attachViewer(sessID, c, false, false)
 	case "session/list":
 		key = connectionStream
 		var p struct {
@@ -980,6 +935,7 @@ func (s *Server) push(conn *connection, key string, id json.RawMessage, msg []by
 }
 
 func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
+	defer s.publishTasks() // runs when the stream ends: its cleanup drops relays, which can end a turn
 	connID := r.Header.Get(headerConnectionID)
 	sessID := r.Header.Get(headerSessionID)
 	var notes []string
@@ -992,10 +948,21 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "missing "+headerConnectionID, http.StatusBadRequest)
 		return
 	}
-	c, known := s.reg.get(connID)
-	if !known {
-		notes = append(notes, "spec: unknown "+headerConnectionID+" (RFD says 404); accepting")
+	// A stream for a connection this server does not know gets 404, as the
+	// RFD says: a client that was connected to a server since restarted
+	// learns it must initialize again (and a client whose stream merely
+	// dropped keeps its connection, relays and offered permissions).
+	if c, known := s.reg.lookup(connID); !known || !c.issued {
+		why := "unknown " + headerConnectionID + " (restarted server, or closed connection)"
+		if known {
+			why = headerConnectionID + " not from this server's initialize (only seen on posts: a client from before a restart?)"
+		}
+		notes = append(notes, why+": 404, the client should initialize again")
+		s.log.log(s.inbound(r, nil, "", strings.Join(notes, "; ")))
+		http.Error(w, "unknown "+headerConnectionID, http.StatusNotFound)
+		return
 	}
+	c, _ := s.reg.get(connID)
 	if sessID != "" && !s.trk.known(sessID) {
 		notes = append(notes, "spec: unknown "+headerSessionID+" (RFD says 404); accepting")
 	}
@@ -1091,6 +1058,19 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// publishTasks sends recorded task changes to browser live views.
+func (s *Server) publishTasks() {
+	for _, ch := range s.trk.takeTaskChanges() {
+		conn, ok := s.reg.lookup(ch.Target.Conn)
+		if !ok || !conn.liveView.Load() || len(ch.Frame) == 0 {
+			continue
+		}
+		if !s.reg.pushFrame(conn, ch.Target.Key, ch.Frame) {
+			s.log.events(ch.Target.Conn, events{fmt.Sprintf("%s dropped live update for participant %s: stream %q buffer full", markWarn, ch.Target.Conn, ch.Target.Key)})
+		}
+	}
+}
+
 // watchDisconnect checks, after a grace period, whether a client whose
 // stream dropped is really gone. A client that still has any
 // stream attached, or that sent a request within the grace window, is left
@@ -1111,11 +1091,13 @@ func (s *Server) watchDisconnect(c *connection) {
 		if s.reg.removeIfIdle(c) {
 			s.log.events(c.id, append(s.trk.connStreamGone(c.id), s.dropRelays(c.id, "", "its client disconnected")...))
 		}
+		s.publishTasks()
 	}
 	time.AfterFunc(s.grace, check)
 }
 
 func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
+	defer s.publishTasks()
 	connID := r.Header.Get(headerConnectionID)
 	note := "terminate connection"
 	switch {

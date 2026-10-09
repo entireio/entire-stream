@@ -21,7 +21,14 @@ type relaySetup struct {
 
 func newRelaySetup(t *testing.T, ctx context.Context) *relaySetup {
 	t.Helper()
-	h := newHarness(t)
+	return newRelaySetupOn(t, ctx, newHarness(t))
+}
+
+// newRelaySetupOn is newRelaySetup on an existing harness (e.g. a live one).
+//
+//nolint:revive // t first, as in newRelaySetup
+func newRelaySetupOn(t *testing.T, ctx context.Context, h *harness) *relaySetup {
+	t.Helper()
 	rs := &relaySetup{h: h}
 	rs.driver = h.initializeDriver()
 	rs.driverHdr = map[string]string{headerConnectionID: rs.driver, headerSessionID: "s1", "Authorization": bearer("peyton")}

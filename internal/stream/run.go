@@ -99,29 +99,11 @@ func Run(ctx context.Context, opts Options, ready func(*Status)) error {
 }
 
 func (s *stream) run(ctx context.Context) error {
-	// Claim the session first: one stream per session, reachable by
-	// `stream stop` and (for Claude) by the hook command.
-	ctl, err := listenControl(s.opts.Ref)
-	if err != nil {
-		return err
-	}
-	defer ctl.close()
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	go func() {
-		select {
-		case <-ctl.stop:
-			s.st.update(func(st *View) { st.StopReason = "stopped from another terminal" })
-			cancel()
-		case <-ctx.Done():
-		}
-	}()
-
 	cwd, err := os.Getwd()
 	if err != nil {
 		cwd = "" // the source usually knows its own cwd; prepare fills it in
 	}
-	src, meta, err := s.prepare(ctx, ctl, &cwd)
+	src, meta, err := s.prepare(ctx, &cwd)
 	if err != nil {
 		return err
 	}
@@ -231,7 +213,7 @@ func (s *stream) finish(ctx context.Context, rem *remote) error {
 }
 
 // prepare resolves the source before anything remote is created.
-func (s *stream) prepare(ctx context.Context, ctl *control, cwd *string) (source, streamMeta, error) {
+func (s *stream) prepare(ctx context.Context, cwd *string) (source, streamMeta, error) {
 	meta := streamMeta{Version: 1, Provider: s.opts.Ref.Provider, SourceSessionID: s.opts.Ref.ID, Boundary: "next-turn", ReadOnly: true}
 	switch s.opts.Ref.Provider {
 	case providerCodex:
@@ -240,17 +222,6 @@ func (s *stream) prepare(ctx context.Context, ctl *control, cwd *string) (source
 			return nil, meta, err
 		}
 		meta.SourceVersion = "app-server " + src.daemon.AppServerVersion
-		if src.cwd != "" {
-			*cwd = src.cwd
-		}
-		return src, meta, nil
-	case providerClaude:
-		src, err := newClaudeSource(s.opts.Ref.ID, s.opts.Transcript)
-		if err != nil {
-			return nil, meta, err
-		}
-		meta.SourceVersion = src.version
-		src.hooks, src.hooksOver = ctl.hooks, ctl.over
 		if src.cwd != "" {
 			*cwd = src.cwd
 		}

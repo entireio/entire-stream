@@ -3,6 +3,7 @@
 *.jsonl
 !testdata/*.jsonl
 !testdata/stream/*.jsonl
+!internal/acpdebug/testdata/**/*.jsonl
 __pycache__/
 .venv/
 

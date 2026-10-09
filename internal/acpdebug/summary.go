@@ -81,11 +81,7 @@ func (u update) toolName() string {
 	if u.Name != "" {
 		return u.Name
 	}
-	var cc struct {
-		ToolName string `json:"toolName"`
-	}
-	_ = json.Unmarshal(u.Meta["claudeCode"], &cc)
-	return cc.ToolName
+	return claudeCodeOf(u).ToolName
 }
 
 // airMeta is the shared `air` _meta namespace both official adapters use.
@@ -116,11 +112,6 @@ func (u update) skill() string {
 		return in.Skill
 	}
 	return ""
-}
-
-func (u update) isSubagentCall() bool {
-	n := u.toolName()
-	return u.air().Subagent || n == "Agent" || n == "Task"
 }
 
 const previewLen = 60
@@ -285,6 +276,12 @@ func describeEntire(raw json.RawMessage) []string {
 					CurrentValue json.RawMessage `json:"currentValue"`
 				} `json:"configOptions"`
 			} `json:"session"`
+			Command      string `json:"command"`
+			Authenticate *struct {
+				Params struct {
+					MethodID string `json:"methodId"`
+				} `json:"params"`
+			} `json:"authenticate"`
 		} `json:"agent"`
 		Permission *struct {
 			State      string `json:"state"`
@@ -335,6 +332,12 @@ func describeEntire(raw json.RawMessage) []string {
 	var out []string
 	if a := e.Agent; a != nil {
 		s := strings.TrimSpace("agent " + preview(a.Initialize.AgentInfo.Name) + " " + preview(a.Initialize.AgentInfo.Version))
+		if a.Initialize.AgentInfo.Name == "" && a.Command != "" {
+			s += " (" + preview(a.Command) + ", no agentInfo)"
+		}
+		if a.Authenticate != nil {
+			s += " logged in with " + preview(a.Authenticate.Params.MethodID)
+		}
 		// Session settings: config options when the agent has them (mode,
 		// model, effort, ...), else the older modes/models fields.
 		settings := map[string]string{}
@@ -486,11 +489,16 @@ type tokenUsage struct {
 	Output      int64 `json:"outputTokens"`
 	CachedRead  int64 `json:"cachedReadTokens"`
 	CachedWrite int64 `json:"cachedWriteTokens"`
+	Thought     int64 `json:"thoughtTokens,omitempty"`
 	Total       int64 `json:"totalTokens"`
 }
 
 func (u tokenUsage) String() string {
-	return fmt.Sprintf("total %d (in %d, out %d, cache read %d, cache write %d)", u.Total, u.Input, u.Output, u.CachedRead, u.CachedWrite)
+	s := fmt.Sprintf("total %d (in %d, out %d, cache read %d, cache write %d", u.Total, u.Input, u.Output, u.CachedRead, u.CachedWrite)
+	if u.Thought != 0 {
+		s += fmt.Sprintf(", thought %d", u.Thought)
+	}
+	return s + ")"
 }
 
 func describeToolCall(u update) string {
@@ -502,8 +510,12 @@ func describeToolCall(u update) string {
 	if sk := u.skill(); sk != "" {
 		b.WriteString(" skill=" + sk)
 	}
-	if u.isSubagentCall() {
-		b.WriteString(" (subagent)")
+	if agent, ok := isLaunch(u); ok {
+		if agent == agentGuess {
+			b.WriteString(" (subagent, guess)")
+		} else {
+			b.WriteString(" (subagent)")
+		}
 	}
 	if u.Title != "" {
 		fmt.Fprintf(&b, " %q", preview(u.Title))

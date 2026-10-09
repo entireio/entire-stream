@@ -62,6 +62,10 @@ details.think .body { white-space: pre-wrap; overflow-wrap: anywhere; padding: 2
 details.tool > summary { cursor: pointer; }
 details.tool:not(.has) > summary { list-style: none; cursor: default; }
 details.tool:not(.has) > summary::-webkit-details-marker { display: none; }
+details.tool.task > summary { font-weight: 600; }
+details.tool .nest { margin: 4px 0 4px 16px; border-left: 2px solid var(--border); padding-left: 8px; }
+.task-head { border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; margin-bottom: 8px; }
+.parent-link { color: var(--accent); }
 .io { margin: 4px 0 6px 14px; }
 .io .k { font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: .04em; margin-top: 4px; }
 .io pre { margin: 2px 0; padding: 6px 8px; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; font: 12px/1.4 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow-y: auto; color: var(--fg); }
@@ -85,6 +89,7 @@ details.tool:not(.has) > summary::-webkit-details-marker { display: none; }
 #view .jump { bottom: 64px; }
 .jump[hidden] { display: none; }
 #composer { display: flex; gap: 8px; padding: 8px 14px; border-top: 1px solid var(--border); align-items: center; }
+#composer[hidden] { display: none; }
 #composer input { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
 #composer #msg { flex: 1; min-width: 0; }
 #composer #who { width: 110px; }
@@ -281,6 +286,9 @@ body.logtab #logview { display: flex; }
     st.usageEl = el('span', '');
     st.costEl = el('span', '');
     st.limitEl = el('span', '');
+    st.tasks = {};     // sid|toolCallId -> {sid, rec}: task records from the server
+    st.callTask = {};  // sid|callId -> sid|launching toolCallId
+    st.childTask = null; // this page is a subagent's: the task that launched it
     [st.agentEl, st.usageEl, st.costEl, st.limitEl].forEach(function (n) { foot.appendChild(n); });
     renderHead();
   }
@@ -302,6 +310,15 @@ body.logtab #logview { display: flex; }
       try { liveConn = JSON.parse(ev.data).conn || null; } catch (e) { liveConn = null; }
       renderComposer();
       repaintPending();
+    });
+    // Subagent task records from the server (not ACP messages): whole
+    // records with a version; an older one than we have is ignored.
+    mine.addEventListener('task', function (ev) {
+      if (es !== mine) return;
+      var d;
+      try { d = JSON.parse(ev.data); } catch (e) { return; }
+      if (!d || !d.task || !d.task.toolCallId) return;
+      onTask(d.sessionId, d.task);
     });
     mine.onopen = function () { if (es !== mine) return; resetConvo(); stream = 'live'; refreshConn(); renderMarker(); };
     mine.onerror = function () {
@@ -346,7 +363,6 @@ body.logtab #logview { display: flex; }
     headEl.appendChild(el('div', 't', title || (selected ? short(selected) : 'No session selected')));
     var bits = [];
     if (selected) bits.push(selected);
-    if (s && s.stream) bits.push('observing ' + s.stream.provider + ' ' + s.stream.sourceSessionId + ' (read-only)');
     if (s && s.owner && s.owner.label) bits.push(s.owner.label);
     if (s && s.cwd) bits.push(s.cwd);
     headEl.appendChild(el('div', 'o', bits.join(' · ')));
@@ -553,7 +569,15 @@ body.logtab #logview { display: flex; }
     parent.appendChild(el('pre', '', clip(text)));
   }
   function paintTool(t) {
-    var input = isEmpty(t.rawInput) ? '' : pretty(t.rawInput);
+    var task = st.tasks[(t.sid != null ? t.sid : '') + '|' + t.id];
+    // A single text field (e.g. ExitPlanMode's plan, in markdown) reads
+    // better as text than as JSON.
+    var inputLabel = 'input', input = '';
+    if (!isEmpty(t.rawInput)) {
+      var keys = t.rawInput && typeof t.rawInput === 'object' && !Array.isArray(t.rawInput) ? Object.keys(t.rawInput) : [];
+      if (keys.length === 1 && typeof t.rawInput[keys[0]] === 'string') { inputLabel = 'input · ' + keys[0]; input = t.rawInput[keys[0]]; }
+      else input = pretty(t.rawInput);
+    }
     var output = toolOutput(t);
     t.node.className = 'line tool ' + (t.status || '') + (input || output ? ' has' : '');
     while (t.node.firstChild) t.node.removeChild(t.node.firstChild);
@@ -564,10 +588,91 @@ body.logtab #logview { display: flex; }
     t.node.appendChild(sum);
     if (input || output) {
       var io = el('div', 'io');
-      ioBlock(io, 'input', input);
+      ioBlock(io, inputLabel, input);
       ioBlock(io, 'output', output);
       t.node.appendChild(io);
     }
+    if (task) {
+      var r = task.rec;
+      t.node.classList.add('task');
+      sum.textContent = '';
+      if (t.tag) sum.appendChild(el('span', 'tag', t.tag));
+      sum.appendChild(document.createTextNode('🧩 subagent' + (r.agent === 'guess' ? ' (guess)' : '') + ' · ' + (r.type || '?') + ' · ' + (r.description || t.title || '') + ' · ' + taskStatus(r)));
+      sum.appendChild(el('div', 'diff', taskFacts(r) + (r.childId ? ' · child ' + r.childId : '')));
+      var io2 = el('div', 'io');
+      ioBlock(io2, 'prompt', r.prompt);
+      ioBlock(io2, 'result', r.result || output);
+      var oldIo = t.node.querySelector(':scope > .io');
+      if (oldIo) t.node.replaceChild(io2, oldIo); else t.node.appendChild(io2);
+      t.node.classList.add('has');
+      var nest = t.nest || el('div', 'nest');
+      t.node.appendChild(nest);
+      t.nest = nest;
+    }
+  }
+
+  function onTask(sid, rec) {
+    var key = (sid || '') + '|' + rec.toolCallId;
+    var have = st.tasks[key];
+    if (have && have.rec.version >= rec.version) return;
+    st.tasks[key] = { sid: sid, rec: rec };
+    (rec.calls || []).forEach(function (id) { st.callTask[(sid || '') + '|' + id] = key; });
+    if (rec.childId && rec.childId === selected && sid !== selected) {
+      st.childTask = { sid: sid, rec: rec };
+      withScroll(renderChildHeader);
+      return;
+    }
+    var t = st.tools[key];
+    if (!t) { // the card can come before its tool call
+      t = st.tools[key] = { id: rec.toolCallId, sid: sid, tag: tagFor(sid), node: el('details', 'line tool') };
+      pushContent(t.node, sid);
+      st.lastItem = 'agent';
+    }
+    withScroll(function () { paintTool(t); nestCalls(key); });
+    renderFoot();
+  }
+
+  // nestCalls moves the subagent's own tool cards into its task card.
+  function nestCalls(key) {
+    var task = st.tasks[key], t = st.tools[key];
+    if (!task || !t || !t.nest) return;
+    (task.rec.calls || []).forEach(function (id) {
+      var c = st.tools[(task.sid || '') + '|' + id];
+      // Never into itself or its own descendant (tasks listing each other).
+      if (!c || c === t || c.node.contains(t.node)) return;
+      if (c.node.parentNode !== t.nest) t.nest.appendChild(c.node);
+    });
+  }
+
+  function renderChildHeader() {
+    var ct = st.childTask;
+    if (!ct) return;
+    var r = ct.rec, box = el('div', 'line task-head');
+    var head = el('div', '', 'Subagent of ');
+    var up = el('a', 'parent-link', labelFor(ct.sid));
+    up.href = '#' + encodeURIComponent(ct.sid);
+    up.addEventListener('click', function (ev) { ev.preventDefault(); select(ct.sid); });
+    head.appendChild(up);
+    head.appendChild(document.createTextNode(' · ' + (r.type || '?') + ' · ' + (r.description || '') + ' · ' + taskStatus(r)));
+    box.appendChild(head);
+    if (r.prompt) ioBlock(box, 'prompt', r.prompt);
+    if (r.result) ioBlock(box, 'result', r.result);
+    var old = st.childHeadNode;
+    if (old && old.parentNode) old.parentNode.replaceChild(box, old); else convo.insertBefore(box, convo.firstChild);
+    st.childHeadNode = box;
+  }
+
+  function taskStatus(r) {
+    return r.abandoned ? 'abandoned' + (r.status === 'completed' ? ' (completed later)' : '') : (r.status || 'pending');
+  }
+
+  function taskFacts(r) {
+    var bits = [];
+    if (r.durationMs != null) bits.push((r.durationMs / 1000).toFixed(1) + 's');
+    if (r.tokens && typeof r.tokens.totalTokens === 'number') bits.push(num(r.tokens.totalTokens) + ' tokens');
+    else bits.push('tokens not reported');
+    if (r.toolUses != null) bits.push(r.toolUses + ' tool use' + (r.toolUses === 1 ? '' : 's'));
+    return bits.join(' · ');
   }
 
   function num(n) { return Number(n).toLocaleString('en-US'); }
@@ -584,8 +689,20 @@ body.logtab #logview { display: flex; }
     // The server sums the session's turn usage; it is the footer's total.
     var ss = selectedSession();
     var total = ss && ss.tokens && typeof ss.tokens.totalTokens === 'number' ? ss.tokens.totalTokens : 0;
-    st.costEl.textContent = (total ? 'tokens ' + num(total) + (u.cost ? ' · ' : '') : '') +
-      (u.cost && typeof u.cost.amount === 'number' ? 'cost ' + u.cost.amount.toFixed(4) + ' ' + (u.cost.currency || '') : '');
+    // Subagent tokens from the task records (live), else the polled sum.
+    var sub = 0, recs = 0;
+    Object.keys(st.tasks).forEach(function (k) {
+      var tk = st.tasks[k];
+      if (tk.sid !== selected) return;
+      recs++;
+      if (tk.rec.tokens && typeof tk.rec.tokens.totalTokens === 'number') sub += tk.rec.tokens.totalTokens;
+    });
+    if (!recs && ss && ss.subagentTokens && typeof ss.subagentTokens.totalTokens === 'number') sub = ss.subagentTokens.totalTokens;
+    st.costEl.textContent = [
+      total ? 'tokens ' + num(total) : '',
+      sub ? 'subagents ' + num(sub) : '',
+      u.cost && typeof u.cost.amount === 'number' ? 'cost ' + u.cost.amount.toFixed(4) + ' ' + (u.cost.currency || '') : ''
+    ].filter(Boolean).join(' · ');
     var lim = [];
     var win = u.rateLimit && u.rateLimit.unifiedWindows;
     if (win && typeof win === 'object') {
@@ -682,25 +799,39 @@ body.logtab #logview { display: flex; }
     });
   }
 
+  // applySettings records config options' current values (from the session
+  // request's answer, or a config_option_update).
+  function applySettings(opts) {
+    if (!Array.isArray(opts)) return;
+    st.settings = st.settings || {};
+    opts.forEach(function (o) {
+      if (o && o.id && o.currentValue != null) st.settings[o.id] = String(o.currentValue);
+    });
+  }
+  function renderAgent() {
+    var bits = st.agentName ? [st.agentName] : [];
+    var set = st.settings || {};
+    ['mode', 'model', 'effort', 'fast'].forEach(function (k) { if (set[k] != null) bits.push(k + ' ' + set[k]); });
+    st.agent = bits.join(' · ');
+    renderFoot();
+  }
+
   // _meta.entire events a mirroring client adds to session_info_update.
   function entireEvent(e, sid) {
     if (e.agent) {
       var ai = (e.agent.initialize && e.agent.initialize.agentInfo) || {};
       var se = e.agent.session || {};
-      var bits = [];
-      if (ai.name) bits.push('agent ' + ai.name + (ai.version ? ' ' + ai.version : ''));
-      // Session settings: config options when the agent has them (mode,
-      // model, effort, fast), else the older modes/models fields.
-      var set = {};
-      if (Array.isArray(se.configOptions)) {
-        se.configOptions.forEach(function (o) {
-          if (o && o.id && o.currentValue != null) set[o.id] = String(o.currentValue);
-        });
+      if (!sid || sid === selected) {
+        st.agentName = ai.name ? 'agent ' + ai.name + (ai.version ? ' ' + ai.version : '')
+          : e.agent.command ? 'agent (' + e.agent.command + ')' : '';
+        // Session settings: config options when the agent has them (mode,
+        // model, effort, fast), else the older modes/models fields.
+        st.settings = {};
+        applySettings(se.configOptions);
+        if (st.settings.mode == null && se.modes && se.modes.currentModeId) st.settings.mode = se.modes.currentModeId;
+        if (st.settings.model == null && se.models && se.models.currentModelId) st.settings.model = se.models.currentModelId;
+        renderAgent();
       }
-      if (set.mode == null && se.modes && se.modes.currentModeId) set.mode = se.modes.currentModeId;
-      if (set.model == null && se.models && se.models.currentModelId) set.model = se.models.currentModelId;
-      ['mode', 'model', 'effort', 'fast'].forEach(function (k) { if (set[k] != null) bits.push(k + ' ' + set[k]); });
-      if (!sid || sid === selected) { st.agent = bits.join(' · '); renderFoot(); }
     }
     if (e.permission) {
       var p = e.permission;
@@ -726,11 +857,6 @@ body.logtab #logview { display: flex; }
       st.bubble = null; st.bubbleKind = null; st.think = null;
       addLine('line', '✗ agent exited: ' + (e.agentExit.error || '?'), tagFor(sid));
     }
-    if (e.streamNotice) {
-      var sn = e.streamNotice;
-      st.bubble = null; st.bubbleKind = null; st.think = null;
-      addLine(sn.level === 'info' ? 'dim' : 'line', (sn.level === 'info' ? 'ⓘ ' : sn.level === 'error' ? '✗ ' : '⚠ ') + (sn.text || ''), tagFor(sid));
-    }
     if (e.cancel) {
       st.bubble = null; st.bubbleKind = null; st.think = null;
       addLine('dim', '⊘ cancel requested' + (e.cancel.by ? ' by ' + e.cancel.by : ''), tagFor(sid));
@@ -754,7 +880,7 @@ body.logtab #logview { display: flex; }
     var p = msg && msg.params;
     if (!p || !p.update) return;
     var u = p.update, kind = u.sessionUpdate, sid = p.sessionId;
-    var silent = kind === 'usage_update' || kind === 'available_commands_update' || kind === 'session_info_update';
+    var silent = kind === 'usage_update' || kind === 'available_commands_update' || kind === 'session_info_update' || kind === 'config_option_update';
     if (!silent) {
       if (kind !== 'user_message_chunk' && kind !== 'agent_message_chunk') { st.bubble = null; st.bubbleKind = null; }
       if (kind !== 'agent_thought_chunk') st.think = null;
@@ -787,8 +913,12 @@ body.logtab #logview { display: flex; }
         var key = (sid || '') + '|' + u.toolCallId;
         var t = st.tools[key];
         if (!t) {
-          t = st.tools[key] = { id: u.toolCallId, tag: tagFor(sid), node: el('details', 'line tool') };
-          pushContent(t.node, sid);
+          t = st.tools[key] = { id: u.toolCallId, sid: sid, tag: tagFor(sid), node: el('details', 'line tool') };
+          var owner = st.callTask[key] && st.tools[st.callTask[key]];
+          if (owner && owner !== t && owner.nest && !t.node.contains(owner.node)) {
+            owner.nest.appendChild(t.node);
+            delete st.ends[endKey(sid)]; // as pushContent does: new activity after a turn end
+          } else pushContent(t.node, sid);
           st.lastItem = 'agent';
         }
         if (u.title) t.title = u.title;
@@ -845,6 +975,12 @@ body.logtab #logview { display: flex; }
       }
       case 'current_mode_update':
         addLine('dim', 'mode → ' + (u.currentModeId || '?'), tagFor(sid));
+        if (!sid || sid === selected) { st.settings = st.settings || {}; st.settings.mode = String(u.currentModeId || ''); renderAgent(); }
+        break;
+      case 'config_option_update':
+        // Settings changed (also when the user changed them): the footer
+        // shows the new values; the log has the details.
+        if (!sid || sid === selected) { applySettings(u.configOptions); renderAgent(); }
         break;
       case 'available_commands_update': break;
       case 'session_info_update': {
@@ -889,14 +1025,16 @@ body.logtab #logview { display: flex; }
   function composerBlock() {
     var s = selectedSession();
     if (!selected) return 'Select a session to message it.';
+    if (s && s.readOnly) return 'Read-only observer — continue in your Claude terminal.';
     if (s && s.parent) return 'Subagent sessions take prompts from their parent; select the parent session.';
-    if (s && s.stream) return 'Read-only observation of ' + s.stream.provider + ' session ' + s.stream.sourceSessionId + ': the agent takes prompts and approvals only in its own client.';
     if (s && (s.status === 'ended' || s.status === 'closed')) return 'This session has ' + s.status + '.';
     if (!liveConn) return 'Connecting…';
     return '';
   }
   function renderComposer() {
     var why = composerBlock();
+    var session = selectedSession();
+    composer.hidden = !!(session && session.readOnly);
     var off = !!why || sending;
     msgEl.disabled = off; sendEl.disabled = off; whoEl.disabled = sending;
     noteEl.textContent = why || 'Sent as @' + (whoEl.value.trim() || 'browser') + ' (iss=debug-view); the client driving the agent (acp-chat) runs it.';

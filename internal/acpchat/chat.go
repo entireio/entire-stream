@@ -35,7 +35,21 @@ type Options struct {
 	// later, not its answer, and lines meant for a question someone else
 	// answered are ignored. Piped input answers questions in order.
 	Interactive bool
+	// Auth, if set, is the auth method (an id from the agent's
+	// authMethods) to log in with before opening the session. Without it,
+	// acp-chat asks for one (at a terminal) when the agent says it needs a
+	// login.
+	Auth string
+	// Settings are session settings to change once the session is open,
+	// in order, as /set would (e.g. model to a specific model).
+	Settings []Setting
+	// AgentCommand names the agent's program; it labels an agent that
+	// sends no agentInfo.
+	AgentCommand string
 }
+
+// Setting is one session setting (config option id and value).
+type Setting struct{ ID, Value string }
 
 // Chat is a terminal chat with one ACP agent session. It implements
 // acpclient.Handler.
@@ -60,14 +74,17 @@ type Chat struct {
 	turnState *turnState // non-nil while a prompt is running
 	exitOnce  sync.Once  // the agent's exit is reported once
 
-	cwd        string            // absolute working directory
-	agentInit  json.RawMessage   // the agent's initialize result
-	initParams map[string]any    // what acp-chat sent in initialize
-	config     []configOption    // the session's settings, as the agent last reported them
-	listed     map[string]string // session id -> cwd, from the last /sessions
-	replaying  bool              // a session/load is replaying history
-	pending    []inputLine       // lines typed ahead of a permission question, for Run
-	stale      staleWindow       // lines meant for a question someone else answered
+	cwd         string            // absolute working directory
+	agentInit   json.RawMessage   // the agent's initialize result
+	initParams  map[string]any    // what acp-chat sent in initialize
+	authMethods []authMethod      // from the initialize result
+	authed      *authRecord       // the authenticate request (never its answer), once logged in
+	config      []configOption    // the session's settings, as the agent last reported them
+	listed      map[string]string // session id -> cwd, from the last /sessions
+	replaying   bool              // a session/load is replaying history
+	settingMode string            // a mode the user is setting (the agent confirms it)
+	pending     []inputLine       // lines typed ahead of a permission question, for Run
+	stale       staleWindow       // lines meant for a question someone else answered
 }
 
 // inputLine is a line of In with when it was read: seq counts lines (1 is
@@ -212,9 +229,24 @@ func (c *Chat) Run(ctx context.Context, conn *acpclient.Conn) error {
 			Name    string `json:"name"`
 			Version string `json:"version"`
 		} `json:"agentInfo"`
+		AuthMethods []authMethod `json:"authMethods"`
 	}
-	if json.Unmarshal(init, &info) == nil && info.AgentInfo.Name != "" {
-		c.r.line(strings.TrimSpace(fmt.Sprintf("acp-chat: agent %s %s", info.AgentInfo.Name, info.AgentInfo.Version)))
+	if err := json.Unmarshal(init, &info); err != nil {
+		// Still usable (it answered initialize); it just tells us nothing.
+		c.r.line(termSafe("acp-chat: unreadable initialize result: " + err.Error()))
+	}
+	c.mu.Lock()
+	c.authMethods = info.AuthMethods
+	c.mu.Unlock()
+	if info.AgentInfo.Name != "" {
+		c.r.line(termSafe(strings.TrimSpace(fmt.Sprintf("acp-chat: agent %s %s", info.AgentInfo.Name, info.AgentInfo.Version))))
+	} else if c.opts.AgentCommand != "" {
+		c.r.line(termSafe(fmt.Sprintf("acp-chat: agent %s (it sent no agentInfo)", c.opts.AgentCommand)))
+	}
+	if c.opts.Auth != "" {
+		if err := c.authenticate(ctx, conn, c.opts.Auth); err != nil {
+			return err
+		}
 	}
 	method, id := "session/new", ""
 	switch {
@@ -225,6 +257,11 @@ func (c *Chat) Run(ctx context.Context, conn *acpclient.Conn) error {
 	}
 	if err := c.openSession(ctx, conn, method, id, cwd); err != nil {
 		return err
+	}
+	for _, st := range c.opts.Settings {
+		if err := c.setOption(ctx, conn, st.ID, st.Value); err != nil {
+			return fmt.Errorf("setting %s: %w", st.ID, err)
+		}
 	}
 	c.r.line("acp-chat: type a prompt, /help for commands, /quit to exit")
 
@@ -477,7 +514,12 @@ func (c *Chat) noteUpdate(p updateParams, params json.RawMessage) {
 			} `json:"update"`
 		}
 		if json.Unmarshal(params, &u) == nil && u.Update.CurrentModeID != "" {
-			c.r.line("  ⚙ mode → " + termSafe(u.Update.CurrentModeID) + " (by the agent)")
+			c.mu.Lock()
+			confirming := c.settingMode == u.Update.CurrentModeID
+			c.mu.Unlock()
+			if !confirming { // a change the user just made is reported by setOption
+				c.r.line("  ⚙ mode → " + termSafe(u.Update.CurrentModeID) + " (by the agent)")
+			}
 			c.mu.Lock()
 			for i := range c.config {
 				if c.config[i].ID == "mode" {

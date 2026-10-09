@@ -1,17 +1,13 @@
 package stream
 
-// The picker and the status screen: a plain numbered list, then one
-// redrawn screen per stream. Long IDs and URLs wrap instead of being cut so
+// The status screen: one redrawn screen per stream. Long IDs and URLs wrap instead of being cut so
 // they can be copied; after the screen closes the identity is printed again.
 
 import (
-	"bufio"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -19,48 +15,6 @@ import (
 
 	"golang.org/x/term"
 )
-
-// Pick lists the discoverable sessions and reads a choice.
-func Pick(ctx context.Context) (Ref, bool, error) {
-	fmt.Fprintln(os.Stdout, "Looking for sessions…")
-	all, errs := Sessions(ctx)
-	w := width()
-	for _, err := range errs {
-		fmt.Fprintln(os.Stdout, "note:", err)
-	}
-	if len(all) == 0 {
-		return Ref{}, false, errors.New("no sessions found (Codex: threads loaded in the shared daemon; Claude: sessions seen by the hooks after `entire stream setup claude`)")
-	}
-	fmt.Fprintln(os.Stdout)
-	for i, s := range all {
-		fmt.Fprintf(os.Stdout, "%3d  %-6s %s\n", i+1, s.Ref.Provider, s.Ref.ID)
-		detail := strings.TrimSpace(fmt.Sprintf("%s · %s · %s", s.State, ago(s.Updated), oneLine(s.Title, 60)))
-		for _, l := range wrap(detail, w-6) {
-			fmt.Fprintf(os.Stdout, "      %s\n", l)
-		}
-		if s.Cwd != "" {
-			for _, l := range wrap(s.Cwd, w-6) {
-				fmt.Fprintf(os.Stdout, "      %s\n", l)
-			}
-		}
-	}
-	in := bufio.NewReader(os.Stdin)
-	for {
-		fmt.Fprintf(os.Stdout, "\nStream which session? [1-%d, q to quit] ", len(all))
-		line, err := in.ReadString('\n')
-		line = strings.TrimSpace(line)
-		if err != nil && line == "" {
-			return Ref{}, false, nil
-		}
-		if line == "q" || line == "" {
-			return Ref{}, false, nil
-		}
-		if n, err := strconv.Atoi(line); err == nil && n >= 1 && n <= len(all) {
-			return all[n-1].Ref, true, nil
-		}
-		fmt.Fprintln(os.Stdout, "enter a number from the list")
-	}
-}
 
 // RunScreen runs a stream with the live status screen until the operator
 // quits. [s] stops streaming and keeps the final state on screen; [q] or

@@ -3,6 +3,7 @@ package acpchat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -72,14 +73,17 @@ func parseBool(s string) (v, ok bool) {
 // config_option_update, if it carries any.
 func (c *Chat) setConfig(raw json.RawMessage) {
 	var r struct {
-		ConfigOptions *[]configOption `json:"configOptions"`
+		ConfigOptions json.RawMessage `json:"configOptions"`
 	}
-	if json.Unmarshal(raw, &r) != nil || r.ConfigOptions == nil {
+	var opts []configOption
+	if json.Unmarshal(raw, &r) != nil || len(r.ConfigOptions) == 0 || json.Unmarshal(r.ConfigOptions, &opts) != nil || opts == nil {
 		return
 	}
 	c.mu.Lock()
-	c.config = *r.ConfigOptions
+	c.config = opts
+	sid := c.sessionID
 	c.mu.Unlock()
+	c.mirror.noteConfig(sid, r.ConfigOptions)
 }
 
 func (c *Chat) configByID(id string) (configOption, bool, bool) {
@@ -119,10 +123,23 @@ func (c *Chat) openSession(ctx context.Context, conn *acpclient.Conn, method, id
 	}
 	var res json.RawMessage
 	err := conn.Call(ctx, method, params, &res)
+	var loginErr error
+	if authRequired(err) {
+		// The agent needs a login first (ACP auth_required): log in and try
+		// once more, inside the replay markers so they wrap the history once.
+		var tried bool
+		if tried, loginErr = c.login(ctx, conn); tried && loginErr == nil {
+			res = nil
+			err = conn.Call(ctx, method, params, &res)
+		}
+	}
 	if method == "session/load" {
 		c.setReplaying(false)
 		c.mirror.event(id, "replay", map[string]any{"state": "end", "method": method})
 		c.r.line("acp-chat: ── end of history ──")
+	}
+	if loginErr != nil {
+		return loginErr // authenticate mirrored its own failure
 	}
 	if err != nil {
 		c.mirror.agentError(method, err, c.stderr())
@@ -137,15 +154,22 @@ func (c *Chat) openSession(ctx context.Context, conn *acpclient.Conn, method, id
 	}
 	c.mu.Lock()
 	c.sessionID = id
-	init, initParams := c.agentInit, c.initParams
+	init, initParams, authed := c.agentInit, c.initParams, c.authed
 	c.mu.Unlock()
 	c.setConfig(res)
 	// The agent's own answers (name, capabilities, modes, settings) never
 	// appear in its update stream, so mirror them, with what was asked.
-	c.mirror.event(id, "agent", map[string]any{
+	ev := map[string]any{
 		"initialize": init, "initializeParams": initParams,
 		"session": res, "sessionMethod": method, "sessionParams": params,
-	})
+	}
+	if authed != nil {
+		ev[methodAuthenticate] = authed // which login (authenticate) came before the session; not its answer
+	}
+	if c.opts.AgentCommand != "" {
+		ev["command"] = c.opts.AgentCommand // the agent's program, for agents without agentInfo
+	}
+	c.mirror.event(id, "agent", ev)
 	switch method {
 	case "session/resume":
 		c.r.line(fmt.Sprintf("acp-chat: resumed session %s (history not shown; /load replays it)", id))
@@ -229,13 +253,17 @@ func (c *Chat) command(ctx context.Context, conn *acpclient.Conn, line string) (
 			c.r.line("  usage: " + name + " VALUE")
 			return true, nil
 		}
-		c.setOption(ctx, conn, strings.TrimPrefix(name, "/"), args[0])
+		if err := c.setOption(ctx, conn, strings.TrimPrefix(name, "/"), args[0]); err != nil {
+			c.r.line("  ! " + err.Error())
+		}
 	case "/set":
 		if len(args) != 2 {
 			c.r.line("  usage: /set ID VALUE")
 			return true, nil
 		}
-		c.setOption(ctx, conn, args[0], args[1])
+		if err := c.setOption(ctx, conn, args[0], args[1]); err != nil {
+			c.r.line("  ! " + err.Error())
+		}
 	default:
 		return false, nil
 	}
@@ -306,30 +334,51 @@ func (c *Chat) showConfig() {
 	}
 }
 
+// Setting ids with an older, dedicated ACP request, and the request key
+// naming the session.
+const (
+	optMode      = "mode"
+	optModel     = "model"
+	keySessionID = "sessionId"
+)
+
 // setOption changes a setting with session/set_config_option, checking the
 // value against the agent's choices first; an agent without config options
 // can still change its mode with session/set_mode.
-func (c *Chat) setOption(ctx context.Context, conn *acpclient.Conn, id, value string) {
+func (c *Chat) setOption(ctx context.Context, conn *acpclient.Conn, id, value string) error {
 	sid := c.currentSession()
+	if id == optMode {
+		c.mu.Lock()
+		c.settingMode = value
+		c.mu.Unlock()
+		defer func() {
+			c.mu.Lock()
+			c.settingMode = ""
+			c.mu.Unlock()
+		}()
+	}
 	opt, ok, hasConfig := c.configByID(id)
-	if !hasConfig && id == "mode" {
-		if _, err := c.clientRequest(ctx, conn, "session/set_mode", map[string]any{"sessionId": sid, "modeId": value}); err != nil {
-			c.r.line("  ! session/set_mode: " + err.Error())
-			return
+	// Agents without config options may still change mode and model with
+	// the older session/set_mode and session/set_model.
+	if !hasConfig && (id == optMode || id == optModel) {
+		method, key := "session/set_mode", "modeId"
+		if id == optModel {
+			method, key = "session/set_model", "modelId"
 		}
-		c.r.line("  ⚙ mode → " + value)
-		return
+		if _, err := c.clientRequest(ctx, conn, method, map[string]any{keySessionID: sid, key: value}); err != nil {
+			return fmt.Errorf("%s: %w", method, err)
+		}
+		c.r.line(termSafe("  ⚙ " + id + " → " + value))
+		return nil
 	}
 	if !ok {
-		c.r.line(fmt.Sprintf("  ! the agent has no %q setting (see /config)", id))
-		return
+		return fmt.Errorf("the agent has no %q setting (see /config)", termSafe(id))
 	}
 	params := map[string]any{"sessionId": sid, "configId": id, "value": value}
 	if opt.Type == "boolean" {
 		b, ok := parseBool(value)
 		if !ok {
-			c.r.line(fmt.Sprintf("  ! %s is on or off (got %q)", id, value))
-			return
+			return fmt.Errorf("%s is on or off (got %q)", id, termSafe(value))
 		}
 		params["type"], params["value"] = "boolean", b
 	} else if ch := opt.choices(); len(ch) > 0 {
@@ -338,15 +387,14 @@ func (c *Chat) setOption(ctx context.Context, conn *acpclient.Conn, id, value st
 			found = found || v == value
 		}
 		if !found {
-			c.r.line(termSafe(fmt.Sprintf("  ! unknown %s %q (choices: %s)", id, value, strings.Join(ch, ", "))))
-			return
+			return errors.New(termSafe(fmt.Sprintf("unknown %s %q (choices: %s)", id, value, strings.Join(ch, ", "))))
 		}
 	}
 	res, err := c.clientRequest(ctx, conn, "session/set_config_option", params)
 	if err != nil {
-		c.r.line("  ! session/set_config_option: " + err.Error())
-		return
+		return fmt.Errorf("session/set_config_option: %w", err)
 	}
 	c.setConfig(res)
-	c.r.line(fmt.Sprintf("  ⚙ %s → %s", id, value))
+	c.r.line(termSafe(fmt.Sprintf("  ⚙ %s → %s", id, value)))
+	return nil
 }

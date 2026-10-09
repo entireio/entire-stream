@@ -41,8 +41,10 @@ type mirror struct {
 	disabled   bool
 	turn       int
 	stopListen context.CancelFunc
-	streamGen  int  // counts listen calls, so an old stream can't touch streamOpen
-	streamOpen bool // the current session stream is open and being read
+	agentInfo  map[string]any             // the last agent event per session, for rehandshake
+	config     map[string]json.RawMessage // the session's settings as last reported, for rehandshake
+	streamGen  int                        // counts listen calls, so an old stream can't touch streamOpen
+	streamOpen bool                       // the current session stream is open and being read
 
 	amu     sync.Mutex                      // guards answers and permN
 	answers map[string]chan json.RawMessage // offered permission requests awaiting an answer, by id
@@ -95,6 +97,12 @@ func demoToken(handle string) string {
 
 // do sends one request; the caller holds m.mu.
 func (m *mirror) do(ctx context.Context, method, sessionID string, body any) (http.Header, error) {
+	return send(ctx, m.client, m.url, m.token, m.connID, method, sessionID, body)
+}
+
+// send sends one request to the debug server and returns the response
+// headers, or an error for a failed request or a non-2xx status.
+func send(ctx context.Context, client *http.Client, url, token, connID, method, sessionID string, body any) (http.Header, error) {
 	var rd io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -103,26 +111,26 @@ func (m *mirror) do(ctx context.Context, method, sessionID string, body any) (ht
 		}
 		rd = bytes.NewReader(b)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, m.url, rd)
+	req, err := http.NewRequestWithContext(ctx, method, url, rd)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+m.token)
-	if m.connID != "" {
-		req.Header.Set(headerConnectionID, m.connID)
+	req.Header.Set("Authorization", "Bearer "+token)
+	if connID != "" {
+		req.Header.Set(headerConnectionID, connID)
 	}
 	if sessionID != "" {
 		req.Header.Set(headerSessionID, sessionID)
 	}
-	resp, err := m.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, resp.Body)
 	if resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("%s %s: %s", method, m.url, resp.Status)
+		return nil, fmt.Errorf("%s %s: %s", method, url, resp.Status)
 	}
 	return resp.Header, nil
 }
@@ -137,10 +145,9 @@ func (m *mirror) fail(err error) {
 }
 
 // init performs the mirror's initialize handshake.
-func (m *mirror) init(ctx context.Context) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	body := map[string]any{
+// initializeBody is the mirror's initialize request.
+func initializeBody() map[string]any {
+	return map[string]any{
 		"jsonrpc": "2.0", "id": 0, "method": "initialize",
 		"params": map[string]any{
 			"protocolVersion": 1,
@@ -150,6 +157,100 @@ func (m *mirror) init(ctx context.Context) {
 			"clientCapabilities": map[string]any{"_meta": map[string]any{"entire": map[string]any{"relay": true}}},
 		},
 	}
+}
+
+// errMirrorClosed: the mirror was closed (the chat is ending).
+var errMirrorClosed = errors.New("mirror closed")
+
+// rehandshake starts a fresh connection (initialize) and re-sends the
+// session's agent info with its current settings: the server restarted
+// (its stream answered 404) and knows neither this client (that it takes
+// relayed prompts) nor the session. Mirroring that a failed post switched
+// off during the outage resumes.
+func (m *mirror) rehandshake(ctx context.Context, sessionID string) error {
+	m.mu.Lock()
+	if !m.ready {
+		m.mu.Unlock()
+		return errMirrorClosed
+	}
+	client, url, token := m.client, m.url, m.token
+	m.mu.Unlock()
+	// Without m.mu: a slow server must not hold up every mirrored update
+	// (and Close) while the handshake waits.
+	h, err := send(ctx, client, url, token, "", http.MethodPost, "", initializeBody())
+	if err == nil && h.Get(headerConnectionID) == "" {
+		err = fmt.Errorf("initialize: no %s header", headerConnectionID)
+	}
+	if err != nil {
+		return err // the old connection id stays until a new one exists
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.ready {
+		return errMirrorClosed
+	}
+	if err := ctx.Err(); err != nil {
+		// The stream was left meanwhile (a session switch, or close): its
+		// listener must not take over the connection the new one uses.
+		return fmt.Errorf("rehandshake: %w", err)
+	}
+	m.connID = h.Get(headerConnectionID)
+	m.resumeLocked()
+	// Re-sent under the same lock that stores it (event), so a newer agent
+	// event for the session cannot be overtaken by this one.
+	if agent, ok := m.agentInfo[sessionID]; ok {
+		m.postLocked(sessionID, eventBody(sessionID, "agent", withConfig(agent, m.config[sessionID])))
+	}
+	return nil
+}
+
+// resumeLocked turns mirroring back on after a failed post switched it off
+// (the server was down): the stream is back. The caller holds m.mu.
+func (m *mirror) resumeLocked() {
+	if m.disabled {
+		m.disabled = false
+		m.warn("[mirror] mirroring resumed; what happened while it was off is missing from the debug server")
+	}
+}
+
+// noteConfig keeps the session's settings as the agent last reported them,
+// so a re-sent agent event shows them, not those at session start.
+func (m *mirror) noteConfig(sessionID string, configOptions json.RawMessage) {
+	if m == nil || sessionID == "" {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.config == nil {
+		m.config = map[string]json.RawMessage{}
+	}
+	m.config[sessionID] = configOptions
+}
+
+// withConfig returns a copy of an agent event whose session result carries
+// configOptions instead of the ones it had (unchanged when there are none).
+func withConfig(agent any, configOptions json.RawMessage) any {
+	ev, ok := agent.(map[string]any)
+	if !ok || len(configOptions) == 0 {
+		return agent
+	}
+	var session map[string]json.RawMessage
+	if b, err := json.Marshal(ev["session"]); err != nil || json.Unmarshal(b, &session) != nil || session == nil {
+		return agent
+	}
+	session["configOptions"] = configOptions
+	out := make(map[string]any, len(ev))
+	for k, v := range ev {
+		out[k] = v
+	}
+	out["session"] = session
+	return out
+}
+
+func (m *mirror) init(ctx context.Context) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	body := initializeBody()
 	h, err := m.do(ctx, http.MethodPost, "", body)
 	if err != nil {
 		// No HTTP/2 there? Try HTTP/1.1 before giving up, and say so.
@@ -177,6 +278,11 @@ func (m *mirror) post(sessionID string, body any) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.postLocked(sessionID, body)
+}
+
+// postLocked is post for a caller that holds m.mu.
+func (m *mirror) postLocked(sessionID string, body any) {
 	if !m.ready || m.disabled {
 		return
 	}
@@ -206,13 +312,29 @@ func (m *mirror) userMessage(sessionID, text string) {
 // with _meta.entire.<name>. Only session/update messages reach viewers, and
 // unknown sessionUpdate kinds break v1 SDKs, so this is the v1-safe channel.
 func (m *mirror) event(sessionID, name string, v any) {
-	m.update(sessionID, mustJSON(map[string]any{
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if name == "agent" { // kept to tell a restarted server again (rehandshake)
+		if m.agentInfo == nil {
+			m.agentInfo = map[string]any{}
+		}
+		m.agentInfo[sessionID] = v
+	}
+	m.postLocked(sessionID, eventBody(sessionID, name, v))
+}
+
+// eventBody is the session_info_update that carries _meta.entire.<name>.
+func eventBody(sessionID, name string, v any) map[string]any {
+	return map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": mustJSON(map[string]any{
 		"sessionId": sessionID,
 		"update": map[string]any{
 			"sessionUpdate": "session_info_update",
 			"_meta":         map[string]any{"entire": map[string]any{name: v}},
 		},
-	}))
+	})}
 }
 
 // agentError reports a failed handshake step (initialize, session/new, ...):
@@ -344,13 +466,16 @@ func (m *mirror) listen(sessionID string, out chan<- remotePrompt) {
 		}
 		m.mu.Unlock()
 	}
-	connID, token, client := m.connID, m.token, m.stream
+	token, client := m.token, m.stream
 	m.mu.Unlock()
 	newReq := func() (*http.Request, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.url, nil)
 		if err != nil {
 			return nil, err
 		}
+		m.mu.Lock()
+		connID := m.connID // a reconnect's handshake may have replaced it
+		m.mu.Unlock()
 		req.Header.Set("Accept", "text/event-stream")
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set(headerConnectionID, connID)
@@ -358,38 +483,85 @@ func (m *mirror) listen(sessionID string, out chan<- remotePrompt) {
 		return req, nil
 	}
 
+	// Read once here: tests change them, and the loop outlives the test.
+	retryMin, retryMax := streamRetryMin, streamRetryMax
 	opened := make(chan error, 1)
 	go func() {
 		// Relayed prompts wait in an unbounded queue, so a full out (a
 		// long turn) never holds up the answers read from the stream.
 		queue := forwardPrompts(ctx, out)
-		backoff := streamRetryMin
-		for attempt := 0; ; attempt++ {
+		backoff := retryMin
+		retry := func() bool {
+			ok := sleepCtx(ctx, backoff)
+			backoff = min(backoff*2, retryMax)
+			return ok
+		}
+		reported, handshake, was404 := false, false, false
+		report := func(err error) {
+			if !reported {
+				reported = true
+				opened <- err
+			}
+		}
+		for first := true; ; {
+			if handshake {
+				if err := m.rehandshake(ctx, sessionID); err != nil {
+					if errors.Is(err, errMirrorClosed) || !retry() {
+						return
+					}
+					continue
+				}
+				handshake = false
+			}
 			req, err := newReq()
 			var resp *http.Response
 			if err == nil {
 				resp, err = client.Do(req)
 			}
+			if err == nil && resp.StatusCode == http.StatusNotFound {
+				// The server does not know this connection: it restarted
+				// (or dropped us). Initialize again, then reconnect. A
+				// stream that merely broke keeps its connection, so the
+				// relays and permission offers made to it still arrive.
+				_ = resp.Body.Close() // nothing to read: the status says it all
+				if was404 {
+					// Still unknown right after a fresh initialize: this
+					// server will not serve our stream, and retrying would
+					// only open connection after connection.
+					err := fmt.Errorf("GET %s: 404 even after a fresh initialize", m.url)
+					if reported {
+						m.warn(fmt.Sprintf("[mirror] session stream: %v; giving up (prompts from other participants won't reach this chat)", err))
+					}
+					report(err)
+					return
+				}
+				handshake, was404 = true, true
+				continue // still the first open, if it was: a 404 is not its failure
+			}
+			was404 = false
 			if err == nil && resp.StatusCode != http.StatusOK {
 				resp.Body.Close()
 				err = fmt.Errorf("GET %s: %s", m.url, resp.Status)
 			}
-			switch {
-			case attempt == 0:
-				opened <- err // listen reports a first failure
-				if err != nil {
+			if err != nil {
+				if first {
+					report(err) // listen reports a first failure
 					return
 				}
-			case err != nil:
-				if !sleepCtx(ctx, backoff) {
+				if !retry() {
 					return
 				}
-				backoff = min(backoff*2, streamRetryMax)
 				continue
-			default:
-				m.warn("[mirror] session stream reconnected")
 			}
-			backoff = streamRetryMin
+			first = false
+			if reported {
+				m.warn("[mirror] session stream reconnected")
+				m.mu.Lock()
+				m.resumeLocked()
+				m.mu.Unlock()
+			}
+			report(nil)
+			backoff = retryMin
 			setOpen(true)
 			why := m.readStream(resp.Body, sessionID, queue)
 			resp.Body.Close()
@@ -400,7 +572,7 @@ func (m *mirror) listen(sessionID string, out chan<- remotePrompt) {
 			// It broke: say so (prompts and permission answers from others
 			// stop meanwhile) and reconnect until it is back.
 			m.warn(fmt.Sprintf("[mirror] session stream to the debug server ended (%s); reconnecting", why))
-			if !sleepCtx(ctx, backoff) {
+			if !retry() {
 				return
 			}
 		}

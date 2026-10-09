@@ -3,6 +3,71 @@
 Tooling for streaming live agent sessions in Entire over the
 [Agent Client Protocol](https://agentclientprotocol.com) (ACP).
 
+## Observe ordinary Claude Code sessions (read-only)
+
+`entire stream` is an **external command built in this repository**, not a
+built-in CLI feature. An ordinary Entire CLI dispatches it to `entire-stream`.
+No CLI patch or `entire enable` is required.
+
+Build and install the plugin once:
+
+```sh
+go build -o ./bin/entire-stream ./cmd/entire-stream
+entire plugin install ./bin/entire-stream
+```
+
+Alternatively, put the executable on PATH as `entire-stream`. The `entire` CLI
+must also be available to Claude's hook subprocesses.
+
+1. Here, run `go run ./cmd/acp-debug-server --compact`.
+2. In the checkout to observe, run `entire stream`. On first use, accept the
+   offer to install local observer hooks (or pass `--install-hooks`).
+3. In another terminal at that checkout's root, copy the printed
+   `export ENTIRE_STREAM='…'`, then start `claude` normally.
+4. Open <http://127.0.0.1:8787/debug/view>.
+
+Hooks are merged into **`.claude/settings.local.json`**. Existing settings,
+permissions and checkpoint hooks are preserved; shared `.claude/settings.json`
+is untouched. When needed, a rule in git's local `info/exclude` keeps the local
+file uncommitted—no `.gitignore` change. Tracked local settings and symlinked
+config paths are refused.
+
+You can manage the hooks separately:
+
+```sh
+entire stream hooks install
+entire stream hooks uninstall
+```
+
+Without `ENTIRE_STREAM`, the installed callbacks do nothing. Installation alone
+does not start sharing. See [the observer design](docs/observer.md) for details.
+
+Sessions show text, thinking, tool calls and results as Claude writes its
+transcript. Hooks discover sessions; native filesystem notifications wake the
+reader on macOS, Linux and Windows. Brief, bounded retries handle partial writes,
+then the reader sleeps—no recurring polling of idle sessions or per-tool hooks.
+These sessions are marked read-only: the composer is hidden and
+control requests are refused. Claude stays in your terminal, with unchanged
+permissions. Only processes inheriting the opt-in variable are observed.
+
+**Local prototype:** transcript content is unredacted and the debug server has
+no authentication. Run it only while needed. Start Claude from the checkout root.
+For a custom Claude home, pass `entire stream --claude-config-dir /path/to/home`;
+Entire filters `CLAUDE_CONFIG_DIR` unless you explicitly forward it with
+`ENTIRE_PLUGIN_ENV=CLAUDE_CONFIG_DIR`. No subagent transcript
+streaming, token totals, token-level deltas, or reconnect recovery yet. A failed
+POST stops the observer rather than risk silently duplicating output. After a
+server restart, restart the observer and Claude with its new opt-in value.
+
+Synthetic end-to-end test (no Claude/API calls):
+
+```sh
+go build -o ./bin/acp-debug-server ./cmd/acp-debug-server
+go build -o ./bin/entire-stream ./cmd/entire-stream
+python3 scripts/observer-smoke.py --entire "$(command -v entire)" \
+  --plugin ./bin/entire-stream --debug-server ./bin/acp-debug-server
+```
+
 ## Try it: chat with an agent and watch it live
 
 Terminal 1 — the debug server:
@@ -23,9 +88,12 @@ every update is mirrored to the debug server (a stand-in for `entire stream`).
 `--ask` makes acp-chat ask before each tool permission (in the terminal or the
 browser); without it they are auto-approved.
 Ctrl-C cancels the running turn; Ctrl-C twice within 2 s, or `/quit`, exits.
-(macOS and Linux: the agent runs in its own process group, which is killed
-on exit. Elsewhere only the agent process itself is, so an agent started
-through a wrapper such as `npx` may outlive acp-chat.)
+SIGTERM, SIGHUP (the terminal closed) and `Ctrl-\` exit too. (macOS and
+Linux: the agent runs in its own process group, which is killed on exit; a
+further signal while acp-chat winds down, or a quit it cannot act on within
+10 s, e.g. with stdout stalled, kills it at once. Elsewhere only the agent
+process itself is killed, so an agent started through a wrapper such as
+`npx` may outlive acp-chat.)
 
 Browser — open <http://127.0.0.1:8787/debug/view>: sessions on the left, the
 selected conversation on the right, updating live. Type in the box under the
@@ -38,7 +106,8 @@ call to see its input and output; the footer shows the agent, model, context,
 cost and rate limits. The "Debug log" tab shows the server's log (what the
 terminal prints) live, filtered to the selected session unless you untick it;
 "message bodies" adds each message's JSON (even with `--compact`), and
-`raw #N` opens its exact bytes.
+`raw #N` opens its exact bytes. A subagent's launch shows as a task card with
+the calls it made inside it.
 
 The agent's update stream doesn't carry everything a viewer needs, so
 `acp-chat` also mirrors these as `session_info_update` with `_meta.entire.*`
@@ -47,7 +116,8 @@ The agent's update stream doesn't carry everything a viewer needs, so
 - `agent`: the agent's `initialize` and session results (name, version,
   capabilities, settings) with the requests acp-chat sent
   (`sessionMethod`, `sessionParams`: the debug server takes the session's
-  cwd from them), sent first
+  cwd from them), the login (`authenticate`) if there was one, and the
+  agent's program (`command`), sent first
 - `replay`: `start` and `end` around the history `session/load` replays, so
   it is not counted as new turns (and, for a session the debug server already
   tracks, is logged but not recorded or forwarded again)
@@ -70,6 +140,14 @@ message, e.g. an extension notification, with acp-chat's answer).
 `/debug/sessions` keeps each turn's token `usage` and the session's
 `tokens` totals.
 
+What the Claude ACP adapter sends (checked against claude-agent-acp
+0.87): thinking only when the model streams thinking text, which current
+models omit by default, so `agent_thought_chunk` usually does not appear;
+`plan` only from its TodoWrite or Task* tools, when the session has them.
+In plan mode the plan arrives as the `ExitPlanMode` tool call's
+`rawInput.plan` (markdown), which the browser shows as text. The log and
+browser render `plan` and thinking when an agent does send them.
+
 In the chat, `/help` lists commands: `/sessions [all]` lists the agent's
 sessions (here, or everywhere), `/resume ID` and `/load ID` switch to one,
 `/config` shows the session's settings, `/mode`, `/model`, `/effort`,
@@ -91,13 +169,40 @@ Other `/commands` go to the agent.
 - `--resume ID` / `--load ID`: open an existing agent session instead of a
   new one (`session/resume`, or `session/load`, which replays its history).
   Pass the session's directory with `--cwd`.
+- `--auth METHOD`: log in (ACP `authenticate`) with one of the agent's auth
+  methods before opening the session. Without it, when the agent answers
+  that it needs a login, acp-chat lists the methods it offers and, at a
+  terminal, asks which one to use (piped input: it says to pass `--auth`),
+  then retries; this also covers `/resume` and `/load` mid-chat. Lines typed
+  before the question appeared are kept as prompts, not taken as the answer.
+  A login may open a browser or print a code on the agent's stderr. The
+  debug log notes the method used (`logged in with …`), never the agent's
+  answer or its stderr.
+- `--model VALUE`, `--set ID=VALUE` (repeatable): change session settings
+  once the session is open, like `/model` and `/set`, e.g. when an agent's
+  default model is not available to your account (Codex: `--model gpt-5.5`).
+  An agent without config options gets `session/set_mode` or
+  `session/set_model`. A setting the agent does not take ends acp-chat.
 - `--server URL`: the debug server's `/acp` URL; `--server ""` disables
   mirroring.
 
+Checked with Codex (`npx -y @zed-industries/codex-acp`), OpenCode
+(`opencode acp`), Copilot (`copilot --acp`), Cursor (`cursor-agent acp`) and
+Droid (`droid exec --output-format acp`, which needs `--auth` or a pick at
+the login question). An agent that sends no `agentInfo` (Cursor) is named
+by its program, e.g. `who=agent (cursor-agent)`.
+
 acp-chat talks HTTP/2 (h2c) to the debug server, falling back to HTTP/1.1
-with a warning. If its session stream breaks it says so and reconnects. After
-restarting the debug server, restart acp-chat too: the new server does not
-know it takes relayed prompts and permission answers.
+with a warning. If its session stream breaks it says so and reconnects on the
+same connection, so relayed prompts and permission answers already sent to
+it still arrive. If the server answers 404 (it restarted and does not know
+the connection), acp-chat initializes again and re-sends the session's agent
+info with its current settings, so the server learns the session (agent,
+cwd) and that acp-chat takes relayed prompts and permission answers. Mirroring
+that a failed post switched off meanwhile resumes, with a warning (what
+happened during the outage is missing). A 404 again right after a fresh
+initialize means the server will not serve the stream: acp-chat says so and
+stops retrying.
 
 ## acp-debug-server
 
@@ -159,11 +264,36 @@ by its identity). `/debug/sessions` keeps the outcome on the tool call
 adapter's `_meta._claude/origin` `{"kind":"human"}` on `usage_update` only
 says a person, not a peer session or channel, started the turn.)
 
+Subagents: the server recognizes a subagent launch from each agent's own
+tool-call shape (Claude's `Agent` tool and its `parentToolUseId`, OpenCode's
+`task` tool, Cursor's `_toolName: "task"`, Copilot's `agent_type`, and a
+labelled guess for unknown agents with a `prompt` plus a subagent type). Each
+becomes a task on its session (`/debug/sessions` `tasks`, with their reported
+tokens summed in `subagentTokens`: type, description, prompt, status, result,
+the agent's id for the subagent, the calls it made, and duration, tool uses
+and tokens when reported), logged as `● subagent started` / `■ subagent …
+completed`, with `sub=` on a subagent's launching call and the calls it
+made. When the agent names the subagent, it is also a child session under the
+parent. A task is abandoned
+when its launching call is (its turn or session ended first). Browser views
+get a `task` event on `/debug/live` with the whole record whenever it changes
+(ACP clients never do), and show a task card; subagent tokens are shown next
+to the session's, never added to them. The ACP messages themselves are
+unchanged. Limits: Codex sends nothing about its subagents over ACP;
+Copilot's calls are attributed only while one Copilot subagent runs; OpenCode
+and Cursor stream only the launch and the result; per-subagent tokens come
+from Claude only; sessions loaded into a fresh server show past subagents as
+plain tool calls; a background subagent whose launching call returns at once
+shows as completed.
+
 Log markers: `●` info, `◆` waiting for input, `↻` resume/replay/forward,
 `✗` failure, `⚠` warning, `■` session ended (followed by a summary).
 
 The server accepts and logs spec violations as `spec:` notes. The only error
-responses are 400 (GET without `Acp-Connection-Id`), 405 (other methods), 500
+responses are 400 (GET without `Acp-Connection-Id`), 404 (GET for a connection
+id this server did not hand out at `initialize`, as the RFD says, so a client
+re-initializes after a server restart; POSTs naming an unknown id are accepted
+with a note, which does not make the id streamable), 405 (other methods), 500
 (non-flushing writer), 403 (on loopback, a `Host` that isn't a loopback name:
 the DNS-rebinding guard), 404 from `/debug/messages` for unknown or evicted
 entries, 400/404/503 from `/debug/live` (missing or unknown session, server

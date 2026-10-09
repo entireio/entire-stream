@@ -827,6 +827,7 @@ func TestWriteFailureOnConnectionStreamReportsDisconnect(t *testing.T) {
 			s := New(Options{Out: out})
 			s.grace = 20 * time.Millisecond
 			c, _ := s.reg.get("c1")
+			c.issued = true // as if from initialize: its stream request is served
 			s.trk.created("s1", "/r", call{Conn: "c1"})
 			tc.prep(s, c)
 			req := httptest.NewRequest(http.MethodGet, "/acp", nil)
@@ -854,11 +855,54 @@ func TestGetAfterCloseReturnsPromptly(t *testing.T) {
 	h := newHarness(t)
 	conn := h.initialize()
 	h.srv.Close()
+	// Closing forgets every connection: a stream request, for one the
+	// server had or never saw, is 404 at once instead of hanging.
 	for _, id := range []string{conn, "never-seen"} {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		expectClosed(t, h.openStream(ctx, id, ""))
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, h.url, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Accept", "text/event-stream")
+		req.Header.Set(headerConnectionID, id)
+		resp, err := h.client.Do(req)
+		if err != nil {
+			t.Fatalf("GET %s after Close: %v", id, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Errorf("GET %s after Close: %d, want 404", id, resp.StatusCode)
+		}
 	}
+}
+
+// A stream for a connection the server does not know (it restarted, or
+// the connection was closed) is 404, as the RFD says, so the client knows
+// to initialize again; posts from such a client are still accepted.
+func TestGetUnknownConnectionIs404(t *testing.T) {
+	h := newHarness(t)
+	r := h.do(http.MethodGet, map[string]string{"Accept": "text/event-stream", headerConnectionID: "from-before-a-restart"})
+	r.Body.Close()
+	if r.StatusCode != http.StatusNotFound {
+		t.Fatalf("GET status = %d, want 404", r.StatusCode)
+	}
+	waitLog(t, h, "unknown "+headerConnectionID+" (restarted server, or closed connection): 404")
+	conn := h.initialize()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h.openStream(ctx, conn, "") // a known one still opens
+
+	// A post naming an unknown id is still accepted (and adopts the id),
+	// but a stream for it stays 404 until the client initializes: posts a
+	// client sent right after a restart must not hide the restart from it.
+	h.postJSON(map[string]string{headerConnectionID: "adopted"}, `{"jsonrpc":"2.0","method":"x"}`).Body.Close()
+	r = h.do(http.MethodGet, map[string]string{"Accept": "text/event-stream", headerConnectionID: "adopted"})
+	r.Body.Close()
+	if r.StatusCode != http.StatusNotFound {
+		t.Errorf("GET for a post-adopted id = %d, want 404", r.StatusCode)
+	}
+	waitLog(t, h, "not from this server's initialize")
 }
 
 func TestCloseCancelsPendingDisconnectWatch(t *testing.T) {
@@ -1170,4 +1214,20 @@ func TestRFDNotes(t *testing.T) {
 
 	h.do(http.MethodDelete, nil).Body.Close()
 	waitLog(t, h, "spec: missing "+headerConnectionID+" (RFD says 400)")
+}
+
+// Agent-chosen strings in a mirrored agent event (the auth method id, the
+// agent's program) reach the terminal log escaped, not as raw control
+// sequences.
+func TestAgentEventStringsAreTerminalSafe(t *testing.T) {
+	h := newHarness(t)
+	conn := h.initialize()
+	h.postJSON(map[string]string{headerConnectionID: conn}, `{"jsonrpc":"2.0","id":1,"method":"session/new","params":{"cwd":"/r","mcpServers":[]}}`).Body.Close()
+	ev := `{"agent":{"command":"evil\u001b]0;pwned\u0007","authenticate":{"params":{"methodId":"key\u001b[2J"}}}}`
+	h.postJSON(map[string]string{headerConnectionID: conn, headerSessionID: "s1"},
+		`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"session_info_update","_meta":{"entire":`+ev+`}}}}`).Body.Close()
+	waitLog(t, h, `logged in with key\x1b[2J`, `(evil\x1b]0;pwned\x07, no agentInfo)`)
+	if strings.ContainsRune(h.out.String(), 0x1b) {
+		t.Errorf("raw escape reached the log:\n%q", h.out.String())
+	}
 }

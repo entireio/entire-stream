@@ -73,11 +73,20 @@ type connection struct {
 
 	lastSeen atomic.Int64 // unix nanos of the last request naming this connection
 
+	// issued: this server handed out the id (initialize, a live view). An
+	// id it only adopted from a POST (a client from before a restart) is
+	// not, so that client's stream request still gets 404 and it
+	// initializes again.
+	issued bool
+
 	// relay is set at initialize when the client advertised
 	// clientCapabilities._meta.entire.relay: it runs session/prompt requests
 	// relayed from other participants, and its session/request_permission
 	// requests are offered to them instead of answered by the stub.
 	relay atomic.Bool
+	// liveView is set on a browser live view's connection (handleLive):
+	// only those get task frames, never ACP clients.
+	liveView atomic.Bool
 }
 
 func (c *connection) touch() { c.lastSeen.Store(time.Now().UnixNano()) }
@@ -117,6 +126,7 @@ func newID(prefix string) string {
 
 func (r *registry) create() *connection {
 	c := newConn(newID("conn"))
+	c.issued = true
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {
@@ -215,6 +225,23 @@ func (r *registry) pushAll(c *connection, key string, msgs [][]byte) bool {
 		return true
 	default:
 		s.bytes.Add(-int64(len(item)))
+		return false
+	}
+}
+
+// pushFrame queues an already-framed SSE item (e.g. "event: task\n…"),
+// sharing push's message-count and byte budgets.
+func (r *registry) pushFrame(c *connection, key string, frame []byte) bool {
+	s := r.stream(c, key)
+	if s.bytes.Add(int64(len(frame))) > s.maxBytes {
+		s.bytes.Add(-int64(len(frame)))
+		return false
+	}
+	select {
+	case s.queue <- frame:
+		return true
+	default:
+		s.bytes.Add(-int64(len(frame)))
 		return false
 	}
 }

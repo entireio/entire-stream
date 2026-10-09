@@ -84,7 +84,7 @@ func TestViewerDeleteDoesNotEndOwnersSession(t *testing.T) {
 	m, raw := req(5, "session/resume", `{"sessionId":"s1","cwd":"/repo"}`)
 	viewer := call{Conn: "c2", Who: bob}
 	tr.observe(viewer, m, raw, "s1")
-	tr.attachViewer("s1", viewer, false)
+	tr.attachViewer("s1", viewer, false, false)
 	feed(tr, viewer, "s1", `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"x"}}`)
 
 	got := strings.Join(tr.connDeleted("c2"), "\n")
@@ -466,7 +466,7 @@ const textChunk = `{"sessionUpdate":"agent_message_chunk","content":{"type":"tex
 func TestViewerTargetsAndExclusions(t *testing.T) {
 	tr := newTestTracker()
 	tr.created("s1", "/r", call{Conn: "c1", Who: alice}) // c1 is a writer
-	tr.attachViewer("s1", call{Conn: "c2", Who: bob}, false)
+	tr.attachViewer("s1", call{Conn: "c2", Who: bob}, false, false)
 
 	got := targetMap(observeUpd(tr, call{Conn: "c1", Who: alice}, "s1", textChunk))
 	if len(got) != 1 || !got["c2"].Always || got["c2"].Key != "s1" {
@@ -484,7 +484,7 @@ func TestViewerTargetsAndExclusions(t *testing.T) {
 func TestAncestorParticipantsReceiveChildUpdates(t *testing.T) {
 	tr := newTestTracker()
 	tr.created("p1", "/r", call{Conn: "c1", Who: alice})
-	tr.attachViewer("p1", call{Conn: "c3", Who: bob}, false)
+	tr.attachViewer("p1", call{Conn: "c3", Who: bob}, false, false)
 	feed(tr, call{Conn: "c1", Who: alice}, "p1", `{"sessionUpdate":"subagent_spawned","subagentSessionId":"k1","name":"n"}`)
 
 	got := targetMap(observeUpd(tr, call{Conn: "c9", Who: alice}, "k1", textChunk))
@@ -505,7 +505,7 @@ func TestReplayAndLiveAreExactlyOnce(t *testing.T) {
 	if fwd := observeUpd(tr, call{Conn: "c1", Who: alice}, "s1", textChunk); len(fwd) != 0 {
 		t.Fatalf("targets before attach = %+v", fwd)
 	}
-	hist, ev := tr.attachViewer("s1", call{Conn: "c2", Who: bob}, true)
+	hist, ev, _ := tr.attachViewer("s1", call{Conn: "c2", Who: bob}, true, false)
 	mustContain(t, strings.Join(ev, "\n"), "● @bob watching s1 on c2 (live updates forwarded)")
 	if len(hist) != 1 {
 		t.Fatalf("replay = %d", len(hist))
@@ -518,7 +518,7 @@ func TestReplayAndLiveAreExactlyOnce(t *testing.T) {
 		t.Fatalf("history = %d", len(h))
 	}
 	// Re-attaching does not duplicate the viewer event.
-	_, ev = tr.attachViewer("s1", call{Conn: "c2", Who: bob}, false)
+	_, ev, _ = tr.attachViewer("s1", call{Conn: "c2", Who: bob}, false, false)
 	if len(ev) != 0 {
 		t.Fatalf("re-attach events = %v", ev)
 	}
@@ -527,7 +527,7 @@ func TestReplayAndLiveAreExactlyOnce(t *testing.T) {
 func TestPromptUpdatesRecordAndForward(t *testing.T) {
 	tr := newTestTracker()
 	tr.created("s1", "/r", call{Conn: "c1", Who: alice})
-	tr.attachViewer("s1", call{Conn: "c2", Who: bob}, false)
+	tr.attachViewer("s1", call{Conn: "c2", Who: bob}, false, false)
 	raws, fwd, _ := tr.promptUpdates("s1", call{Conn: "c1", Who: alice},
 		json.RawMessage(`{"sessionId":"s1","prompt":[{"type":"text","text":"a"},{"type":"text","text":"b"}]}`))
 	if len(raws) != 2 || len(fwd) != 1 || fwd[0].Conn != "c2" {
@@ -551,7 +551,7 @@ func TestCloseClearsParticipantsAndDeleteRemovesViewer(t *testing.T) {
 	tr := newTestTracker()
 	c := call{Conn: "c1", Who: alice}
 	tr.created("s1", "/r", c)
-	tr.attachViewer("s1", call{Conn: "c2", Who: bob}, false)
+	tr.attachViewer("s1", call{Conn: "c2", Who: bob}, false, false)
 	closeSession(tr, c, "s1")
 	if s := snapOf(tr, "s1"); len(s.Viewers) != 0 || len(s.Writers) != 0 {
 		t.Fatalf("viewers=%v writers=%v", s.Viewers, s.Writers)
@@ -559,7 +559,7 @@ func TestCloseClearsParticipantsAndDeleteRemovesViewer(t *testing.T) {
 
 	tr = newTestTracker()
 	tr.created("s1", "/r", c)
-	tr.attachViewer("s1", call{Conn: "c2", Who: bob}, false)
+	tr.attachViewer("s1", call{Conn: "c2", Who: bob}, false, false)
 	mustContain(t, strings.Join(tr.connDeleted("c2"), "\n"), "● @bob stopped watching s1 (connection deleted)")
 	if v := snapOf(tr, "s1").Viewers; len(v) != 0 {
 		t.Fatalf("viewers = %v", v)
@@ -690,8 +690,8 @@ func TestCloseSummaryCoverage(t *testing.T) {
 	tr := newTestTracker()
 	c := call{Conn: "c1", Who: alice, Proto: "HTTP/1.1"}
 	tr.created("s1", "/r", c)
-	tr.attachViewer("s1", call{Conn: "c3", Who: bob}, false)
-	tr.attachViewer("s1", call{Conn: "c2", Who: identity{Key: "k", Label: "@aaron"}}, false)
+	tr.attachViewer("s1", call{Conn: "c3", Who: bob}, false, false)
+	tr.attachViewer("s1", call{Conn: "c2", Who: identity{Key: "k", Label: "@aaron"}}, false, false)
 	feed(tr, c, "s1", `{"sessionUpdate":"available_commands_update","availableCommands":[{"name":"plan"},{"name":"fix"}]}`)
 	feed(tr, c, "s1", `{"sessionUpdate":"tool_call","toolCallId":"t1","name":"Bash","status":"completed"}`)
 	feed(tr, c, "s1", `{"sessionUpdate":"tool_call","toolCallId":"t2","name":"Read","status":"failed"}`)
@@ -983,17 +983,17 @@ func TestReplayIncludesDescendantsInOrder(t *testing.T) {
 	feed(tr, c, "g1", txtU("g-a"))
 	feed(tr, c, "k1", txtU("k-b"))
 
-	hist, _ := tr.attachViewer("p1", call{Conn: "c2", Who: bob}, true)
+	hist, _, _ := tr.attachViewer("p1", call{Conn: "c2", Who: bob}, true, false)
 	want := []string{"", "", "p-a", "k-a", "p-b", "g-a", "k-b"}
 	if got := replayTexts(hist); !reflect.DeepEqual(got, want) {
 		t.Fatalf("p1 replay = %q, want %q", got, want)
 	}
-	hist, _ = tr.attachViewer("k1", call{Conn: "c3", Who: bob}, true)
+	hist, _, _ = tr.attachViewer("k1", call{Conn: "c3", Who: bob}, true, false)
 	want = []string{"", "k-a", "g-a", "k-b"}
 	if got := replayTexts(hist); !reflect.DeepEqual(got, want) {
 		t.Fatalf("k1 replay = %q, want %q", got, want)
 	}
-	hist, _ = tr.attachViewer("g1", call{Conn: "c4", Who: bob}, true)
+	hist, _, _ = tr.attachViewer("g1", call{Conn: "c4", Who: bob}, true, false)
 	if got := replayTexts(hist); !reflect.DeepEqual(got, []string{"g-a"}) {
 		t.Fatalf("g1 replay = %q", got)
 	}
@@ -1005,7 +1005,7 @@ func TestReplayWithChildThenLiveChildIsExactlyOnce(t *testing.T) {
 	tr.created("p1", "/r", c)
 	feed(tr, c, "p1", `{"sessionUpdate":"subagent_spawned","subagentSessionId":"k1","name":"k"}`)
 	feed(tr, c, "k1", txtU("before"))
-	hist, _ := tr.attachViewer("p1", call{Conn: "c2", Who: bob}, true)
+	hist, _, _ := tr.attachViewer("p1", call{Conn: "c2", Who: bob}, true, false)
 	if got := replayTexts(hist); !reflect.DeepEqual(got, []string{"", "before"}) {
 		t.Fatalf("replay = %q", got)
 	}
@@ -1027,13 +1027,13 @@ func TestReplayFollowsReparentedSubagent(t *testing.T) {
 	feed(tr, c, "b", `{"sessionUpdate":"subagent_spawned","subagentSessionId":"k","name":"k"}`)
 	feed(tr, c, "k", txtU("k-2"))
 
-	histA, _ := tr.attachViewer("a", call{Conn: "va", Who: bob}, true)
+	histA, _, _ := tr.attachViewer("a", call{Conn: "va", Who: bob}, true, false)
 	for _, s := range replayTexts(histA) {
 		if strings.HasPrefix(s, "k-") {
 			t.Fatalf("old parent a still replays k: %q", replayTexts(histA))
 		}
 	}
-	histB, _ := tr.attachViewer("b", call{Conn: "vb", Who: bob}, true)
+	histB, _, _ := tr.attachViewer("b", call{Conn: "vb", Who: bob}, true, false)
 	if got := replayTexts(histB); !reflect.DeepEqual(got, []string{"k-1", "", "k-2"}) { // k-1 predates b's spawn marker
 		t.Fatalf("b replay = %q", got)
 	}
@@ -1058,7 +1058,7 @@ func TestMergedReplayIsCapped(t *testing.T) {
 	feed(tr, c, "k1", txtU("k-a"))
 	feed(tr, c, "k1", txtU("k-b"))
 
-	hist, ev := tr.attachViewer("p1", call{Conn: "v", Who: bob}, true)
+	hist, ev, _ := tr.attachViewer("p1", call{Conn: "v", Who: bob}, true, false)
 	if got := replayTexts(hist); !reflect.DeepEqual(got, []string{"p-a", "k-a", "k-b"}) {
 		t.Fatalf("replay = %q, want the 3 most recent", got)
 	}
