@@ -7,10 +7,10 @@ Baseline before changes: `go test ./...` passed (all four packages).
 | Task | Status | Commits |
 | --- | --- | --- |
 | T1 Codex observation gaps | done | `d72c3f6` |
-| T2 Claude capture gaps | done; revisited by SS-002/004/006 (v1, v2) | `d72c3f6`, `d99f19d`, `d05dee5` |
+| T2 Claude capture gaps | done; revisited by SS-002/004/006 (v1–v3) | `d72c3f6`, `d99f19d`, `d05dee5`, `ba3ee87` |
 | T3 Foreground command + ACP path | done | `0496f96`, lint `58bd440` |
 | T4 Codex → rendered chat | done (local server) | `ec77980`, `b850795` |
-| T5 Claude → rendered chat | done; revisited by SS-001/002/004/006 (v1, v2) | `ec77980`, `d99f19d`, `01cb832`, `d05dee5` |
+| T5 Claude → rendered chat | done; revisited by SS-001/002/004/006 (v1–v3) | `ec77980`, `d99f19d`, `01cb832`, `d05dee5`, `ba3ee87` |
 | T6 Stop controls + failures | done; revisited by SS-001/003/005 | `9d1e7f6`, `ae5dc16`, `92d7c99`, `01cb832` |
 | T7 Picker + status TUI | done; revisited by SS-005/006 | `c025f51`, `92d7c99` |
 | T8 Local install + core CLI bridge | done | `b850795`; entireio/cli `cli-plugin-stream-session` @ `59efd85ea` |
@@ -537,7 +537,8 @@ Review: `docs/reviews/session-streaming-review-v2.md` (against `7851722`),
 with its reproducers in `docs/reviews/repro-v2/`; both are kept unchanged and
 are not part of the fix commit. v2 closed SS-001, SS-003, SS-005, SS-006 and
 SS-007 and found SS-002 and SS-004 partially fixed. Statuses below are the
-implementer's; no v3 review has been done.
+implementer's as of `69264d1`; review v3 (next section) reopened SS-004.
+This section is kept as the record of the v2 round.
 
 Before the fix, the v2 overlay command (`-race -count=3`) failed both
 reproducers on every run, exactly as the review describes:
@@ -630,4 +631,75 @@ read as before (`TestTranscriptNextTurnBoundary`).
 - Unchanged from v1: Codex natural end only via e2e replay; lock files left
   in the run directory; ~60 s delay for denied/interrupted Claude turns;
   remote demo waived.
+
+## Implementation review v3 — SS-004 first-record boundary
+
+Review: `docs/reviews/session-streaming-review-v3.md` (against `69264d1`),
+with its reproducer in `docs/reviews/repro-v3/`; kept unchanged and not part
+of the fix commit. v3 closed SS-002 and found SS-004 partially fixed: the v2
+guard (`r.started && unfinished`) treated every tail before the first
+complete eligible record as history, so an unfinished **first** eligible
+user record was dropped and SessionEnd/Stop forwarded over it. The v2
+section's statement that "bytes before the first eligible record are not
+counted" was that mistake. Statuses below are the implementer's; there is no
+v4 review.
+
+Before the fix, the v3 overlay command (`-race -count=3`) failed on every
+run, as the review describes:
+
+```text
+review_v3_test.go:22: first eligible record silently lost: err=the source session ended transcript=[] hooks=2
+```
+
+| ID | Status | Fix commit | Regression tests |
+| --- | --- | --- | --- |
+| SS-004 | fixed (implementer) | `ba3ee87` | new `TestFirstEligibleRecordAtTerminalHook` (Stop and SessionEnd × completed within the bound, still partial at the deadline; each after an old line that was partial at attach and then completed); kept `TestFinalTranscriptRecordAtTerminalHook`, `TestPreAttachmentPartialLineIsNotIncompleteDelivery` |
+
+Against the pre-fix `claude.go`, the new test fails in exactly its two
+"still incomplete" cases (SessionEnd: "unfinished first record accepted: the
+source session ended"; Stop: not reported within the bound) and passes in
+the in-bound cases; the pre-attachment test passes on both.
+
+### Fix
+
+The only excluded tail is the line that was already partial at attach. The
+reader marks it with `r.skip` from `start` until a read finds its newline and
+drops it, so after the terminal read `r.skip` still set means every byte
+after the offset is that old line. The guard is now: a prompt was submitted
+since attaching (`r.started` or a non-empty eligible set), `!r.skip`, and
+bytes after the offset do not form a complete line → fail "the final
+transcript record was still incomplete … stream incomplete" before
+forwarding the terminal hook. Completed within the bound, the record is
+read and sent before the hook, as before. With no prompt since attaching
+(e.g. SessionEnd right after attach) nothing eligible exists and no check
+applies.
+
+### Verification (all run on `ba3ee87`)
+
+| Command | Result |
+| --- | --- |
+| v3 overlay: `go test -race -overlay /tmp/entire-stream-review-v3-overlay.json ./internal/stream -run TestReviewV3 -count=3 -timeout=20s` | PASS 3/3 (failed 3/3 before the fix) |
+| v1 + v2 + v3 reproducers in one overlay, `-run TestReviewV -count=3 -race` | all 8 PASS on all 3 runs; v1 queued-hook readiness wait changed `StreamStreaming` → `StreamWaiting` in a scratch copy only, as in the v2/v3 reviews; v2 and v3 unchanged |
+| `docs/reviews/repro-v1/tui_sigterm.py` against a fresh binary | PASS |
+| `go test -race -count=1 ./internal/stream -run 'TestFirstEligibleRecordAtTerminalHook\|TestPreAttachment\|TestFinalTranscriptRecordAtTerminalHook\|TestTranscript'` | PASS |
+| boundary/stale-hook subset (`TestEarlierEligible`, `TestQueuedPreBoundary`, `TestUnmatchedPrompt`, `TestStaleTerminal`, `TestPromptDuringACPSetup`, `TestTranscript`) `-race -count=10` | PASS |
+| `go test -race -count=1 ./...` | PASS (all packages, incl. built-binary e2e) |
+| `scripts/with-server.sh scripts/smoke.sh` | PASS |
+| `mise run test:interop` | PASS |
+| `mise run lint` | PASS, `0 issues` |
+
+### Remaining limitations
+
+- Synthetic evidence only (scripted hooks over a temporary transcript); no
+  live Claude session for this round, and a live half-written first record
+  cannot be produced on demand.
+- If the line partial at attach completes and a turn already running at
+  attach then leaves another unfinished line at the terminal hook of a newer
+  prompt, that tail is counted as eligible and the stream fails. Claude runs
+  one turn at a time, so this needs the old turn to keep writing after a new
+  prompt was submitted; a false failure there is visible and restartable,
+  unlike silent loss.
+- Unchanged: Codex natural end only via e2e replay; lock files left in the
+  run directory; ~60 s delay for denied/interrupted Claude turns; remote demo
+  waived.
 
