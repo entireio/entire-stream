@@ -48,6 +48,8 @@ type delegation struct {
 	SubagentType  json.RawMessage `json:"subagent_type"` // Claude, OpenCode
 	SubagentType2 json.RawMessage `json:"subagentType"`  // Cursor: {"unspecified":{}}
 	AgentType     string          `json:"agent_type"`    // Copilot
+	Mode          string          `json:"mode"`          // Copilot: sync or background
+	Name          string          `json:"name"`          // Copilot
 	Description   string          `json:"description"`
 	Prompt        string          `json:"prompt"`
 	ToolName      string          `json:"_toolName"` // Cursor
@@ -59,6 +61,12 @@ func delegationOf(raw json.RawMessage) delegation {
 		return delegation{}
 	}
 	return d
+}
+
+// isCopilot reports Copilot's launch input: agent_type and prompt, with a
+// mode or name (an MCP tool may take an agent_type argument too).
+func (d delegation) isCopilot() bool {
+	return d.AgentType != "" && d.Prompt != "" && (d.Mode != "" || d.Name != "")
 }
 
 // typeName reads a subagent type given as a string, or as an object whose
@@ -143,7 +151,7 @@ func isLaunch(u update) (agent string, ok bool) {
 		return agentOpenCode, true
 	case d.ToolName == "task":
 		return agentCursor, true
-	case d.AgentType != "":
+	case d.isCopilot() && len(u.Meta["claudeCode"]) == 0:
 		return agentCopilot, true
 	case d.Prompt != "" && (typeName(d.SubagentType) != "" || typeName(d.SubagentType2) != ""):
 		return agentGuess, true

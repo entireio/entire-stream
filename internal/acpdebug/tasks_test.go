@@ -97,15 +97,15 @@ func TestGuessIsLabelled(t *testing.T) {
 func TestCopilotUnattributedWarnsOncePerSet(t *testing.T) {
 	tr := newTestTracker()
 	c := call{Conn: "c1"}
-	feed(tr, c, "s1", `{"sessionUpdate":"tool_call","toolCallId":"A","status":"in_progress","rawInput":{"agent_type":"explore","prompt":"a"}}`)
-	feed(tr, c, "s1", `{"sessionUpdate":"tool_call","toolCallId":"B","status":"in_progress","rawInput":{"agent_type":"explore","prompt":"b"}}`)
+	feed(tr, c, "s1", `{"sessionUpdate":"tool_call","toolCallId":"A","status":"in_progress","rawInput":{"agent_type":"explore","prompt":"a","mode":"background"}}`)
+	feed(tr, c, "s1", `{"sessionUpdate":"tool_call","toolCallId":"B","status":"in_progress","rawInput":{"agent_type":"explore","prompt":"b","mode":"background"}}`)
 	nested := func(id string) string {
 		return feed(tr, c, "s1", `{"sessionUpdate":"tool_call","toolCallId":"`+id+`","status":"pending","_meta":{"github.com/copilot":{"agentId":"x"}}}`)
 	}
 	mustContain(t, nested("n1"), "⚠ subagent call not attributed: 2 Copilot subagents running")
 	mustNotContain(t, nested("n2"), "not attributed")
 	// The open set changes: the warning fires again, once per new set.
-	feed(tr, c, "s1", `{"sessionUpdate":"tool_call","toolCallId":"C","status":"in_progress","rawInput":{"agent_type":"explore","prompt":"c"}}`)
+	feed(tr, c, "s1", `{"sessionUpdate":"tool_call","toolCallId":"C","status":"in_progress","rawInput":{"agent_type":"explore","prompt":"c","mode":"background"}}`)
 	mustContain(t, nested("n3"), "⚠ subagent call not attributed: 3 Copilot subagents running")
 	mustNotContain(t, nested("n4"), "not attributed")
 	feed(tr, c, "s1", `{"sessionUpdate":"tool_call_update","toolCallId":"C","status":"completed"}`)
@@ -162,7 +162,7 @@ func TestTaskAbandonedWithItsTurn(t *testing.T) {
 	tr := newTestTracker()
 	c := call{Conn: "c1"}
 	feed(tr, c, "s1", `{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"go"}}`) // opens turn 1
-	feed(tr, c, "s1", `{"sessionUpdate":"tool_call","toolCallId":"A","status":"in_progress","rawInput":{"agent_type":"explore","prompt":"a"}}`)
+	feed(tr, c, "s1", `{"sessionUpdate":"tool_call","toolCallId":"A","status":"in_progress","rawInput":{"agent_type":"explore","prompt":"a","mode":"background"}}`)
 	feed(tr, c, "s1", `{"sessionUpdate":"tool_call","toolCallId":"n","_meta":{"github.com/copilot":{"agentId":"kid"}}}`)
 	ev := feed(tr, c, "s1", `{"sessionUpdate":"state_update","state":"idle","stopReason":"cancelled"}`)
 	mustContain(t, ev, "■ subagent A abandoned (turn 1 ended)")

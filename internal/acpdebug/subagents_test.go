@@ -54,7 +54,8 @@ func TestIsLaunch(t *testing.T) {
 		{"opencode", `{"sessionUpdate":"tool_call","toolCallId":"a","title":"task","kind":"think","rawInput":{}}`, agentOpenCode},
 		{"opencode update", `{"sessionUpdate":"tool_call_update","toolCallId":"a","title":"Read x","kind":"think","rawInput":{"prompt":"p","subagent_type":"general","description":"d"}}`, agentOpenCode},
 		{"cursor", `{"sessionUpdate":"tool_call","toolCallId":"a","rawInput":{"_toolName":"task","prompt":"p"}}`, agentCursor},
-		{"copilot", `{"sessionUpdate":"tool_call","toolCallId":"a","rawInput":{"agent_type":"explore","prompt":"p"}}`, agentCopilot},
+		{"copilot", `{"sessionUpdate":"tool_call","toolCallId":"a","rawInput":{"agent_type":"explore","prompt":"p","mode":"sync"}}`, agentCopilot},
+		{"copilot named", `{"sessionUpdate":"tool_call","toolCallId":"a","rawInput":{"agent_type":"explore","prompt":"p","name":"n"}}`, agentCopilot},
 		{"guess", `{"sessionUpdate":"tool_call","toolCallId":"a","rawInput":{"prompt":"p","subagent_type":"x"}}`, agentGuess},
 	} {
 		agent, ok := isLaunch(updateOf(t, tc.u))
@@ -68,6 +69,10 @@ func TestIsLaunch(t *testing.T) {
 		`{"sessionUpdate":"tool_call","toolCallId":"a","rawInput":{"prompt":"just a prompt field"}}`,
 		`{"sessionUpdate":"tool_call","toolCallId":"a","title":"task","kind":"edit"}`,
 		`{"sessionUpdate":"tool_call","toolCallId":"a","rawInput":"not an object"}`,
+		// An MCP tool with an agent_type argument is not Copilot's launch.
+		`{"sessionUpdate":"tool_call","toolCallId":"a","title":"mcp__x__configure","rawInput":{"agent_type":"reviewer"}}`,
+		`{"sessionUpdate":"tool_call","toolCallId":"a","rawInput":{"agent_type":"reviewer","prompt":"p"}}`,
+		`{"sessionUpdate":"tool_call","toolCallId":"a","rawInput":{"agent_type":"reviewer","prompt":"p","mode":"sync"},"_meta":{"claudeCode":{"toolName":"mcp__x__configure"}}}`,
 		`{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Task"}}`,
 	} {
 		if agent, ok := isLaunch(updateOf(t, u)); ok {
