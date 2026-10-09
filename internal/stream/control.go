@@ -113,7 +113,7 @@ func listenControl(ref Ref) (*control, error) {
 		if r, err := ask(path, controlRequest{Op: "ping"}, time.Second); err == nil {
 			pid = fmt.Sprintf("process %d", r.PID)
 		}
-		return nil, fmt.Errorf("%s is already being streamed by %s (stop it with `entire session stream stop %s`)", ref, pid, ref)
+		return nil, fmt.Errorf("%s is already being streamed by %s (stop it with `entire stream stop %s`)", ref, pid, ref)
 	}
 	// Holding the lock: any socket here was left by an owner that is gone.
 	_ = os.Remove(path)

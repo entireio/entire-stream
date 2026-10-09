@@ -2,8 +2,11 @@ package stream
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"os"
+	"strings"
 	"time"
 )
 
@@ -102,4 +105,61 @@ func List(ctx context.Context, w io.Writer) {
 	if len(all) == 0 {
 		fmt.Fprintln(w, "no sessions found (Codex: threads loaded in the shared daemon; Claude: sessions seen by the hooks after `setup claude`)")
 	}
+}
+
+// FindRef resolves a session argument to start a stream: codex:<id> or
+// claude:<id> as given, or a bare id looked up as a running stream, then a
+// Claude session seen by the hooks, then a thread loaded in the Codex daemon
+// (Claude first, so a Claude id never queries the daemon).
+func FindRef(ctx context.Context, s string) (Ref, error) {
+	if strings.Contains(s, ":") {
+		return ParseRef(s)
+	}
+	if ref, ok := runningRef(s); ok {
+		return ref, nil
+	}
+	if _, err := readDiscovery(s); err == nil {
+		return Ref{Provider: providerClaude, ID: s}, nil
+	}
+	codex, err := codexSessions(ctx)
+	for _, c := range codex {
+		if c.Ref.ID == s {
+			return c.Ref, nil
+		}
+	}
+	msg := fmt.Sprintf("no session %s found: not a Claude session seen by the hooks (`entire stream setup claude`, then use the session once) "+
+		"and not a thread loaded in the shared Codex daemon; or pass claude:<id> or codex:<id>", s)
+	if err != nil {
+		msg += fmt.Sprintf(" (codex: %v)", err)
+	}
+	return Ref{}, errors.New(msg)
+}
+
+// RunningRef resolves a session argument to stop a stream: codex:<id> or
+// claude:<id> as given, or a bare id with a stream entry in the run directory.
+func RunningRef(s string) (Ref, error) {
+	if strings.Contains(s, ":") {
+		return ParseRef(s)
+	}
+	if ref, ok := runningRef(s); ok {
+		return ref, nil
+	}
+	return Ref{}, fmt.Errorf("no running stream for %s", s)
+}
+
+// runningRef finds the one provider with a stream entry for id.
+func runningRef(id string) (Ref, bool) {
+	var found []Ref
+	for _, p := range []string{providerClaude, providerCodex} {
+		ref := Ref{Provider: p, ID: id}
+		if path, err := socketPath(ref); err == nil {
+			if _, err := os.Stat(path); err == nil {
+				found = append(found, ref)
+			}
+		}
+	}
+	if len(found) != 1 {
+		return Ref{}, false
+	}
+	return found[0], true
 }

@@ -1,4 +1,4 @@
-// Package stream implements `entire session stream`: it observes an existing
+// Package stream implements `entire stream`: it observes an existing
 // Claude Code or Codex session and forwards its new native records to an ACP
 // debug server, which parses and renders them.
 package stream

@@ -1,7 +1,6 @@
-// Command entire-stream is the Entire CLI plugin behind
-// `entire session stream`: it streams an existing Claude Code or Codex
-// session to an ACP server. The Entire CLI passes the arguments that follow
-// `entire session stream`.
+// Command entire-stream is the Entire CLI plugin behind `entire stream`: it
+// streams an existing Claude Code or Codex session to an ACP server. The
+// Entire CLI runs it for `entire stream ...` with the arguments that follow.
 package main
 
 import (
@@ -17,17 +16,18 @@ import (
 	"golang.org/x/term"
 )
 
-const usage = `usage: entire session stream [<provider>:<session-id>] [--server URL] [--transcript PATH] [--plain]
-       entire session stream stop <provider>:<session-id>
-       entire session stream list
-       entire session stream setup claude [--remove] [--settings PATH]
+const usage = `usage: entire stream [<session-id>] [--server URL] [--transcript PATH] [--plain]
+       entire stream stop <session-id>
+       entire stream list
+       entire stream setup claude [--remove] [--settings PATH]
 
 Streams an existing Claude Code or Codex session's new turns to an ACP
 server until stopped. Without a session it shows a picker. The server
 defaults to $ENTIRE_STREAM_SERVER.
 
-  codex:<thread-id>    a thread loaded in the shared Codex app-server daemon
-  claude:<session-id>  a Claude Code session seen by the entire-stream hooks
+  <session-id>         a Claude Code session seen by the entire-stream hooks,
+                       or a thread loaded in the shared Codex app-server daemon
+  claude:<id>, codex:<id>  the same, naming the provider explicitly
   --transcript PATH    Claude: the transcript of a session started before setup
   --plain              print status lines instead of the status screen
 `
@@ -42,7 +42,7 @@ func main() {
 }
 
 func run(args []string) int {
-	if len(args) > 0 && args[0] == "stream" { // tolerate a bridge that passes it
+	if len(args) > 0 && args[0] == "stream" { // tolerate a caller that passes it
 		args = args[1:]
 	}
 	flags, pos, err := parseFlags(args)
@@ -85,7 +85,7 @@ func run(args []string) int {
 			fmt.Fprint(os.Stderr, usage)
 			return 2
 		}
-		ref, err := stream.ParseRef(pos[1])
+		ref, err := stream.RunningRef(pos[1])
 		if err != nil {
 			return report(err)
 		}
@@ -127,8 +127,10 @@ func run(args []string) int {
 			fmt.Fprint(os.Stderr, usage)
 			return 2
 		}
-		ref, err := stream.ParseRef(cmd)
-		if err != nil {
+		var ref stream.Ref
+		if opts.Transcript != "" && !strings.Contains(cmd, ":") {
+			ref = stream.Ref{Provider: providerClaude, ID: cmd} // --transcript is Claude's
+		} else if ref, err = stream.FindRef(context.Background(), cmd); err != nil {
 			return report(err)
 		}
 		opts.Ref = ref

@@ -423,7 +423,13 @@ func TestE2ECodexAttachedSessionAndServerLoss(t *testing.T) {
 func TestE2ECodexMidTurnAttachAndStop(t *testing.T) {
 	e := newE2E(t)
 	d := e.codexDaemon("codex-midturn.jsonl")
-	s := e.start("codex:" + codexThread)
+	// An id that is neither a known Claude session nor a loaded thread.
+	unknown := exec.CommandContext(t.Context(), e.bin, "0000-not-a-session", "--server", e.server, "--plain")
+	unknown.Env = e.env
+	if out, err := unknown.CombinedOutput(); err == nil || !bytes.Contains(out, []byte("no session 0000-not-a-session found")) {
+		t.Fatalf("unknown session: %v %s", err, out)
+	}
+	s := e.start(codexThread) // a bare id: found among the daemon's loaded threads
 	remote := s.remoteID(t)
 	s.waitFor(t, "turn active (started before attach; excluded)")
 
@@ -438,7 +444,7 @@ func TestE2ECodexMidTurnAttachAndStop(t *testing.T) {
 	}
 
 	// Stop from another terminal: only the observer detaches.
-	stop := exec.CommandContext(t.Context(), e.bin, "stop", "codex:"+codexThread)
+	stop := exec.CommandContext(t.Context(), e.bin, "stop", codexThread)
 	stop.Env = e.env
 	if out, err := stop.CombinedOutput(); err != nil {
 		t.Fatalf("stop: %v %s", err, out)
@@ -491,9 +497,12 @@ func TestE2EClaudeNextTurnOnly(t *testing.T) {
 	// half written.
 	hook("SessionStart", "", "")
 	write(strings.Join(lines[0:7], "") + lines[7][:len(lines[7])/2])
-	s := e.start("claude:" + claudeSession)
+	s := e.start(claudeSession) // a bare id: found among the sessions the hooks saw
 	remote := s.remoteID(t)
 	s.waitFor(t, "WAITING FOR NEXT TURN")
+	if !strings.Contains(s.text(), "claude:"+claudeSession) {
+		t.Fatalf("bare id not resolved to Claude:\n%s", s.text())
+	}
 
 	// Turn 3's prompt hook arrives while turn 2's last records are still
 	// being written: they land after the hook, before turn 3's own records,
@@ -537,7 +546,7 @@ func TestE2EClaudeNextTurnOnly(t *testing.T) {
 	if out, err := dup.CombinedOutput(); err == nil || !bytes.Contains(out, []byte("already being streamed")) {
 		t.Fatalf("duplicate stream: %s", out)
 	}
-	stop := exec.CommandContext(t.Context(), e.bin, "stop", "claude:"+claudeSession)
+	stop := exec.CommandContext(t.Context(), e.bin, "stop", claudeSession)
 	stop.Env = e.env
 	if out, err := stop.CombinedOutput(); err != nil {
 		t.Fatalf("stop: %v %s", err, out)

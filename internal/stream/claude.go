@@ -60,7 +60,7 @@ func newClaudeSource(id, transcript string) (*claudeSource, error) {
 	case err == nil:
 		s.transcript, s.cwd = d.TranscriptPath, d.Cwd
 	case transcript == "":
-		return nil, fmt.Errorf("session claude:%s has not been seen by the entire-stream hooks. Run `entire session stream setup claude`, "+
+		return nil, fmt.Errorf("session claude:%s has not been seen by the entire-stream hooks. Run `entire stream setup claude`, "+
 			"then use the session once (running sessions load the hooks; one started earlier can also be passed with --transcript <path>)", id)
 	}
 	if transcript != "" {

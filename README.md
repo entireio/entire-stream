@@ -238,7 +238,7 @@ golangci-lint uses the linter set from entireio/cli but only reports issues intr
 
 ## Session streaming PoC
 
-`entire session stream` streams an existing Claude Code or Codex session to the
+`entire stream <session-id>` streams an existing Claude Code or Codex session to the
 debug server above: select a session, capture new content, send native records,
 and render the parsed conversation in the viewer. The plugin executable lives
 in `cmd/entire-stream`, with implementation under `internal/stream`.

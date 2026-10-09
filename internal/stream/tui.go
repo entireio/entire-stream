@@ -29,7 +29,7 @@ func Pick(ctx context.Context) (Ref, bool, error) {
 		fmt.Fprintln(os.Stdout, "note:", err)
 	}
 	if len(all) == 0 {
-		return Ref{}, false, errors.New("no sessions found (Codex: threads loaded in the shared daemon; Claude: sessions seen by the hooks after `entire session stream setup claude`)")
+		return Ref{}, false, errors.New("no sessions found (Codex: threads loaded in the shared daemon; Claude: sessions seen by the hooks after `entire stream setup claude`)")
 	}
 	fmt.Fprintln(os.Stdout)
 	for i, s := range all {
@@ -152,7 +152,7 @@ loop:
 	}
 	restore()
 	v := st.Snapshot()
-	fmt.Fprintf(out, "entire session stream %s:%s — %s\n  source ID  %s\n  remote ID  %s\n  viewer     %s\n  forwarded  %d record(s), %s, %d failed (sent = accepted over HTTP, not proof of rendering)\n",
+	fmt.Fprintf(out, "entire stream %s:%s — %s\n  source ID  %s\n  remote ID  %s\n  viewer     %s\n  forwarded  %d record(s), %s, %d failed (sent = accepted over HTTP, not proof of rendering)\n",
 		v.Provider, v.SourceID, v.Stream, v.SourceID, firstNonEmpty(v.RemoteID, "none"), firstNonEmpty(v.Viewer, "none"), v.Sent, humanBytes(v.Bytes), v.Failed)
 	return result
 }
@@ -181,7 +181,7 @@ func drawStatus(out io.Writer, v View, finished bool) {
 			field("", b)
 		}
 	}
-	for _, l := range wrap(fmt.Sprintf("entire session stream   %s:%s   %s", v.Provider, v.SourceID, v.Cwd), w) {
+	for _, l := range wrap(fmt.Sprintf("entire stream   %s:%s   %s", v.Provider, v.SourceID, v.Cwd), w) {
 		add(l)
 	}
 	add("")

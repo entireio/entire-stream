@@ -38,7 +38,7 @@ func PlainOutput(w io.Writer) func(*Status) {
 			add("error", last.LastError, v.LastError)
 			add("stop", last.StopReason, v.StopReason)
 			if last.Stream == "" { // first change: full identity
-				fmt.Fprintf(w, "%s  entire session stream  %s:%s\n", ts, v.Provider, v.SourceID)
+				fmt.Fprintf(w, "%s  entire stream  %s:%s\n", ts, v.Provider, v.SourceID)
 				fmt.Fprintf(w, "          source ID  %s\n", v.SourceID)
 			}
 			for _, c := range changes {

@@ -1,6 +1,6 @@
 # Session streaming PoC — runbook
 
-Reproduces `entire session stream`: an existing Claude Code or Codex session's
+Reproduces `entire stream`: an existing Claude Code or Codex session's
 new turns rendered in the ACP debug server's viewer. Validated on macOS with
 Claude Code 2.1.294, Codex CLI 0.160.1 against the shared Codex app-server
 daemon 0.161.0, Go 1.27.1.
@@ -10,16 +10,17 @@ daemon 0.161.0, Go 1.27.1.
 ```sh
 # this repo (entire-stream), branch cli-plugin-stream-session
 go build -o bin/ ./cmd/...                 # acp-debug-server, acp-chat, entire-stream
-# core CLI (entireio/cli), branch cli-plugin-stream-session
-go build -o /tmp/entire ./cmd/entire       # contains the `session stream` bridge
-/tmp/entire plugin install ./bin/entire-stream   # local install: links into the managed plugin dir
-/tmp/entire session stream --help
+entire plugin install ./bin/entire-stream  # local install: links into the managed plugin dir
+entire stream --help
 ```
 
-No plugin metadata file is needed for a local install. `ENTIRE_PLUGIN_DIR`
-selects another managed plugin directory (the demo used a scratch one).
-`entire-stream` can also be run directly during development; the public
-interface is `entire session stream`.
+Any `entire` with plugin support runs an installed plugin as a top-level
+command (`entire-stream` → `entire stream`); no core CLI change is needed.
+Plugins cannot add subcommands to built-in groups, which is why the earlier
+`entire session stream` needed a bridge in the core CLI (see the progress
+notes). No plugin metadata file is needed for a local install, and the link
+means a rebuild of `bin/entire-stream` is picked up without reinstalling.
+`ENTIRE_PLUGIN_DIR` selects another managed plugin directory.
 
 ## 2. Server
 
@@ -39,8 +40,8 @@ remote run was waived for this PoC; see the progress notes.)
 hooks are kept; a backup is written next to it):
 
 ```sh
-entire session stream setup claude                 # ~/.claude/settings.json
-entire session stream setup claude --settings <project>/.claude/settings.local.json
+entire stream setup claude                 # ~/.claude/settings.json
+entire stream setup claude --settings <project>/.claude/settings.local.json
 ```
 
 Running sessions pick the hooks up on their next event; a session appears in
@@ -56,12 +57,16 @@ the flag for that TUI (`codex --enable api_key_model_discovery`) worked here.
 ## 4. Stream
 
 ```sh
-entire session stream                       # picker, then the status screen
-entire session stream list                  # what the picker shows
-entire session stream codex:<thread-id>     # direct
-entire session stream claude:<session-id>
-entire session stream claude:<id> --plain   # status lines instead of the screen
+entire stream                       # picker, then the status screen
+entire stream list                  # what the picker shows
+entire stream <session-id>          # direct: a Claude session id or a Codex thread id
+entire stream <session-id> --plain  # status lines instead of the screen
+entire stream claude:<id>           # naming the provider explicitly (also codex:<id>)
 ```
+
+A bare id is looked up as a running stream, then a Claude session the hooks
+have seen, then a thread loaded in the Codex daemon. A Claude session started
+before setup is streamed with `entire stream <id> --transcript <path>`.
 
 The screen shows the full source and remote IDs and the viewer URL
 (`http://127.0.0.1:8787/debug/view#<remote-id>`). Capture starts at the
@@ -74,7 +79,7 @@ the next prompt.
 ## 5. Stop, failure, restart
 
 - `[s]` stops streaming and keeps the final state; `[q]`/Ctrl-C stops and exits.
-- From another terminal: `entire session stream stop <provider>:<id>`.
+- From another terminal: `entire stream stop <session-id>`.
 - Stopping detaches only the observer (Codex `thread/unsubscribe`; Claude
   hooks keep returning immediately). The agent, its turn and its approvals
   are untouched; approvals are only ever answered in the agent's own client.
@@ -96,7 +101,7 @@ mise run test:interop
 ## 7. Cleanup
 
 ```sh
-entire session stream setup claude --remove [--settings PATH]
+entire stream setup claude --remove [--settings PATH]
 entire plugin remove stream
 rm -rf /tmp/entire-stream-$(id -u)          # sockets and Claude discovery records
 ```
