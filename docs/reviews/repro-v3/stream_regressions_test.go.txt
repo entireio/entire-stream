@@ -1,0 +1,30 @@
+package stream
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestReviewV3FirstEligibleRecordUnfinishedAtSessionEnd(t *testing.T) {
+	// There is no old history or pre-attachment partial line to exclude.
+	c := startClaude(t, "")
+	c.hooks <- hookJSON("UserPromptSubmit", "p1", nil)
+	waitUntil(t, func() bool { return len(c.records("claude.hook")) == 1 })
+	// The very first eligible record is still being written. Its identity is
+	// explicit; the missing closing bytes/newline prevent normal JSONL reading.
+	appendFile(t, c.path, `{"type":"user","sessionId":"s1","promptId":"p1","message":{"content":"unfinished`)
+	c.hooks <- hookJSON("SessionEnd", "p1", nil)
+	select {
+	case err := <-c.done:
+		if err == nil || errors.Is(err, errSourceEnded) || !strings.Contains(err.Error(), "incomplete") {
+			t.Fatalf("first eligible record silently lost: err=%v transcript=%v hooks=%d", err, previews(c.records("claude.transcript")), len(c.records("claude.hook")))
+		}
+		if len(c.records("claude.hook")) != 1 {
+			t.Fatal("SessionEnd forwarded over an incomplete eligible record")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("source did not report incomplete within the settle bound")
+	}
+}
