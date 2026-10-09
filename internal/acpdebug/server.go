@@ -340,6 +340,11 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 			if ev := s.withdrawDecided(c, sessID, m); ev != "" {
 				e.Events = append(e.Events, ev)
 			}
+			if _, u, ok := parseUpdate(m.Params); ok && u.ToolCallID != "" {
+				if id, ok := s.trk.taskOf(sessID, u.ToolCallID); ok {
+					e.Sub = shortTask(id)
+				}
+			}
 		}
 		if m.Method == "session/close" && sessID != "" {
 			e.Events = append(e.Events, s.dropRelays("", sessID, "session closed")...)

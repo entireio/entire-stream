@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -266,4 +267,20 @@ func TestDisconnectCheckPublishes(t *testing.T) {
 	lh.srv.trk.observeForward(call{Conn: "x"}, m, raw, "p1")
 	lh.srv.watchDisconnect(c)
 	waitTask(t, tasks, `"toolCallId":"A"`)
+}
+
+func TestLogTagsSubagentCalls(t *testing.T) {
+	h := newHarness(t)
+	agent := map[string]string{headerConnectionID: h.initialize(), headerSessionID: "p1"}
+	h.postJSON(agent, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"p1","update":{"sessionUpdate":"tool_call","toolCallId":"toolu_launch0001","status":"in_progress","_meta":{"claudeCode":{"toolName":"Agent"}},"rawInput":{"prompt":"p"}}}}`).Body.Close()
+	h.postJSON(agent, `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"p1","update":{"sessionUpdate":"tool_call","toolCallId":"toolu_nested","status":"pending","_meta":{"claudeCode":{"toolName":"Read","parentToolUseId":"toolu_launch0001"}}}}}`).Body.Close()
+	waitLog(t, h, "toolu_nested")
+	// The nested call's own entry carries sub= (its header line precedes
+	// the summary naming the call).
+	if !regexp.MustCompile(`sub=unch0001[^\n]*\n[^\n]*toolu_nested`).MatchString(h.out.String()) {
+		t.Errorf("nested call not tagged:\n%s", h.out.String())
+	}
+	if strings.Count(h.jsonl.String(), `"sub":"unch0001"`) < 2 {
+		t.Error("JSONL entries lack the sub field")
+	}
 }

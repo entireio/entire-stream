@@ -393,3 +393,11 @@ func mergeFields(tk *task, f *taskFields) (changed, newChild bool) {
 	}
 	return changed, newChild
 }
+
+// shortTask is the task id shown in the log's sub= field.
+func shortTask(id string) string {
+	if r := []rune(id); len(r) > 8 {
+		return string(r[len(r)-8:])
+	}
+	return id
+}
