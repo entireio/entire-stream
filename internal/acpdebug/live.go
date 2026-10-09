@@ -130,7 +130,7 @@ func (s *Server) handleLive(w http.ResponseWriter, r *http.Request) {
 			flusher.Flush()
 		case msg := <-st.queue:
 			st.taken(msg)
-			if len(sent) > 0 {
+			if len(sent) > 0 && bytes.HasPrefix(msg, []byte("data: ")) { // not a task frame
 				if rid := requestID(bytes.TrimSuffix(bytes.TrimPrefix(msg, []byte("data: ")), []byte("\n\n"))); sent[rid] {
 					delete(sent, rid)
 					continue

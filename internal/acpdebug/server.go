@@ -935,7 +935,7 @@ func (s *Server) push(conn *connection, key string, id json.RawMessage, msg []by
 }
 
 func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
-	defer s.publishTasks()
+	defer s.publishTasks() // runs when the stream ends: its cleanup drops relays, which can end a turn
 	connID := r.Header.Get(headerConnectionID)
 	sessID := r.Header.Get(headerSessionID)
 	var notes []string

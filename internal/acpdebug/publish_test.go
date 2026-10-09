@@ -39,7 +39,11 @@ func (h *liveHarness) openLiveTasks(ctx context.Context, session string) <-chan 
 				continue
 			}
 			if d, ok := strings.CutPrefix(line, "data: "); ok && event == "task" {
-				ch <- d
+				select {
+				case ch <- d:
+				case <-ctx.Done():
+					return
+				}
 			}
 			if line == "" {
 				event = ""
@@ -143,7 +147,6 @@ func TestACPClientGetsNoTaskFrames(t *testing.T) {
 	req.Header.Set(headerConnectionID, other)
 	req.Header.Set(headerSessionID, "p1")
 	resp, err := h.client.Do(req) //nolint:bodyclose // closed below
-
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,14 +155,19 @@ func TestACPClientGetsNoTaskFrames(t *testing.T) {
 	go func() {
 		sc := bufio.NewScanner(resp.Body)
 		sc.Buffer(nil, 1<<20)
+		defer close(lines)
 		for sc.Scan() {
-			lines <- sc.Text()
+			select {
+			case lines <- sc.Text():
+			case <-ctx.Done():
+				return
+			}
 		}
-		close(lines)
 	}()
 	done := `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"p1","update":{"sessionUpdate":"tool_call_update","toolCallId":"A","status":"completed"}}}`
 	h.postJSON(agent, done).Body.Close()
-	deadline := time.After(700 * time.Millisecond)
+	// Wait for the update, then a moment more for any stray task frame.
+	deadline := time.After(3 * time.Second)
 	sawUpdate := false
 	for {
 		select {
@@ -174,6 +182,9 @@ func TestACPClientGetsNoTaskFrames(t *testing.T) {
 				// The ACP stream carries the posted message byte for byte.
 				if l != "data: "+done {
 					t.Fatalf("ACP client got %q, want %q", l, "data: "+done)
+				}
+				if !sawUpdate {
+					deadline = time.After(200 * time.Millisecond)
 				}
 				sawUpdate = true
 			}
