@@ -6043,3 +6043,7 @@ this has been merged as well as a few others, please see in the repo
 ---
 
 there is this with follow ups, https://github.com/entireio/entire-stream/commit/f857b1ef828ea657542ccb0333286918d8810972
+
+---
+
+can we do anything other than waiting on 10?
