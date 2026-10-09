@@ -118,11 +118,6 @@ func (u update) skill() string {
 	return ""
 }
 
-func (u update) isSubagentCall() bool {
-	n := u.toolName()
-	return u.air().Subagent || n == "Agent" || n == "Task"
-}
-
 const previewLen = 60
 
 // summarize returns a one-line description of a JSON-RPC message.
@@ -514,8 +509,12 @@ func describeToolCall(u update) string {
 	if sk := u.skill(); sk != "" {
 		b.WriteString(" skill=" + sk)
 	}
-	if u.isSubagentCall() {
-		b.WriteString(" (subagent)")
+	if agent, ok := isLaunch(u); ok {
+		if agent == agentGuess {
+			b.WriteString(" (subagent, guess)")
+		} else {
+			b.WriteString(" (subagent)")
+		}
 	}
 	if u.Title != "" {
 		fmt.Fprintf(&b, " %q", preview(u.Title))
