@@ -1,0 +1,59 @@
+{
+  "cli_version": "0.11.5-nightly.202610090628.b4d2443bf.0.20261009080722-1dea76487be6",
+  "checkpoint_id": "01M4G69MBG34KCZA1QNXWXJHVV",
+  "session_id": "aa4ec04a-19dd-47e3-8b9c-d8814d6c09e7",
+  "strategy": "manual-commit",
+  "created_at": "2026-10-09T11:20:42.144028Z",
+  "branch": "cli-plugin-stream-session",
+  "checkpoints_count": 5,
+  "save_step_count": 1,
+  "files_touched": [],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "3bd74a9e5ddd",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 924,
+    "cache_creation_tokens": 1181985,
+    "cache_read_tokens": 167748491,
+    "output_tokens": 462954,
+    "api_call_count": 462
+  },
+  "skill_events_version": 1,
+  "skill_events": [
+    {
+      "id": "claude-skill-toolu_01UFY1C9Lf7REecWhoWyrrt1",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "claude-in-chrome"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "b7dfd943a5f7",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 1077,
+        "end": 1078,
+        "entry_ids": [
+          "5542aeaa-0f83-4e72-a251-0aeb325f86a6"
+        ],
+        "tool_use_id": "toolu_01UFY1C9Lf7REecWhoWyrrt1"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01UFY1C9Lf7REecWhoWyrrt1"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: claude-in-chrome",
+        "default_collapsed": true
+      }
+    }
+  ],
+  "session_metrics": {
+    "turn_count": 17
+  }
+}
