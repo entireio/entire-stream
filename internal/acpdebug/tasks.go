@@ -1,6 +1,12 @@
 package acpdebug
 
-import "time"
+import (
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
 
 // task is one subagent launch, kept on the parent session (served as
 // /debug/sessions "tasks", keyed by launching toolCallId).
@@ -23,5 +29,248 @@ type task struct {
 	Calls       []string    `json:"calls,omitempty"`
 	Tokens      *tokenUsage `json:"tokens,omitempty"`
 
-	finished bool // the finish line was logged
+	finished    bool // the finish line was logged
+	startLogged bool // the "subagent started" line was logged
+	childWarned bool // a conflicting child id was reported
 }
+
+// applyTaskLocked folds one tool call update into the session's tasks.
+func (t *tracker) applyTaskLocked(s *session, c call, u update, tc *toolCall, ev *events) {
+	open := openCopilotLocked(s)
+	r := recognize(u, s.Tasks, open)
+	if r.Unattributed > 1 {
+		ids := make([]string, 0, len(open))
+		for _, tk := range open {
+			ids = append(ids, tk.ToolCallID)
+		}
+		if key := strings.Join(ids, ","); key != s.copilotWarned {
+			s.copilotWarned = key
+			s.Warnings++
+			ev.add(markWarn, "subagent call not attributed: %d Copilot subagents running", r.Unattributed)
+		}
+	}
+	if r.Belongs != "" {
+		if tk := s.Tasks[r.Belongs]; tk != nil {
+			s.taskOfCall[u.ToolCallID] = tk.ToolCallID
+			if !containsString(tk.Calls, u.ToolCallID) {
+				tk.Calls = append(tk.Calls, u.ToolCallID)
+				t.taskChangedLocked(s, tk)
+			}
+			if r.Warn != "" && !tk.childWarned {
+				tk.childWarned = true
+				s.Warnings++
+				ev.add(markWarn, "%s", r.Warn)
+			}
+		}
+	}
+	if r.Task != nil {
+		t.mergeTaskLocked(s, c, r.Task, ev)
+	}
+	if tk := s.Tasks[u.ToolCallID]; tk != nil {
+		t.taskStatusLocked(s, tk, tc, ev)
+	}
+}
+
+// openCopilotLocked lists the session's Copilot tasks neither finished nor
+// abandoned, oldest first.
+func openCopilotLocked(s *session) []*task {
+	var out []*task
+	for _, tk := range s.Tasks {
+		if tk.Agent == agentCopilot && !tk.finished && !tk.Abandoned {
+			out = append(out, tk)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].StartedAt.Before(out[j].StartedAt) })
+	return out
+}
+
+func containsString(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// mergeTaskLocked creates the task if new, merges f into it, and links its
+// child session once the agent names the subagent.
+func (t *tracker) mergeTaskLocked(s *session, c call, f *taskFields, ev *events) {
+	tk, isNew := s.Tasks[f.ToolCallID], false
+	if tk == nil {
+		tk = &task{ToolCallID: f.ToolCallID, Agent: f.Agent, StartedAt: t.now(), Status: callPending}
+		if tc := s.Tools[f.ToolCallID]; tc != nil {
+			tk.Status = tc.Status
+		}
+		s.Tasks[f.ToolCallID] = tk
+		isNew = true
+	}
+	changed, newChild := mergeFields(tk, f)
+	// Claude and OpenCode announce the call before its input (Claude even
+	// sends the description before the type): log the start once the type
+	// is known, or at the latest when the subagent gets a child session,
+	// finishes or is abandoned.
+	if tk.Type != "" {
+		logTaskStart(tk, ev)
+	}
+	if f.Tokens != nil && changed {
+		t.sumSubagentTokensLocked(s)
+	}
+	if newChild {
+		logTaskStart(tk, ev)
+		ev.add(markInfo, "subagent %s → child session %s", tk.ToolCallID, tk.ChildID)
+		if ch := t.childLocked(s, tk.ChildID, c, ev); ch != nil {
+			ch.State = "running"
+			if ch.Name == "" {
+				ch.Name = firstNonEmpty(tk.Type, tk.Description)
+			}
+			if cs := t.sessions[tk.ChildID]; cs != nil {
+				cs.fromTask = true
+				if cs.Name == "" {
+					cs.Name = ch.Name
+				}
+			}
+		}
+		if tk.finished || tk.Abandoned { // the id came with or after the end
+			state := tk.Status
+			if tk.Abandoned && !tk.finished {
+				state = "abandoned"
+			}
+			t.endChildLocked(s, tk, state, ev)
+		}
+	}
+	if isNew || changed {
+		t.taskChangedLocked(s, tk)
+	}
+}
+
+// logTaskStart logs a task's start once.
+func logTaskStart(tk *task, ev *events) {
+	if tk.startLogged {
+		return
+	}
+	tk.startLogged = true
+	if tk.Agent == agentGuess {
+		ev.add(markInfo, "looks like a subagent (guess): %s %q (%s)", firstNonEmpty(tk.Type, "?"), preview(tk.Description), tk.ToolCallID)
+		return
+	}
+	ev.add(markInfo, "subagent started: %s %q (%s, %s)", firstNonEmpty(tk.Type, "?"), preview(tk.Description), tk.Agent, tk.ToolCallID)
+}
+
+// sumSubagentTokensLocked recomputes the session's subagentTokens from its
+// tasks' reported tokens (field-wise; nil while none reported).
+func (t *tracker) sumSubagentTokensLocked(s *session) {
+	var sum tokenUsage
+	found := false
+	for _, tk := range s.Tasks {
+		if tk.Tokens == nil {
+			continue
+		}
+		found = true
+		sum.Input += tk.Tokens.Input
+		sum.Output += tk.Tokens.Output
+		sum.CachedRead += tk.Tokens.CachedRead
+		sum.CachedWrite += tk.Tokens.CachedWrite
+		sum.Thought += tk.Tokens.Thought
+		sum.Total += tk.Tokens.Total
+	}
+	if found {
+		s.SubagentTokens = &sum
+	}
+}
+
+// taskStatusLocked follows the launching call's status (never rewritten,
+// like toolCalls) and finishes the task once it completes or fails.
+func (t *tracker) taskStatusLocked(s *session, tk *task, tc *toolCall, ev *events) {
+	if tc == nil || tc.Status == tk.Status {
+		return
+	}
+	tk.Status = tc.Status
+	if (tk.Status == callCompleted || tk.Status == callFailed) && !tk.finished {
+		logTaskStart(tk, ev)
+		tk.finished = true
+		now := t.now()
+		tk.EndedAt = &now
+		ev.add(markEnd, "subagent %s %s%s", tk.ToolCallID, tk.Status, finishDetails(tk, now))
+		t.endChildLocked(s, tk, tk.Status, ev)
+	}
+	t.taskChangedLocked(s, tk)
+}
+
+// finishDetails is ": 7.2s, 32,036 tokens (…), 1 tool use(s), \"result\"",
+// with only the parts that are known.
+func finishDetails(tk *task, ended time.Time) string {
+	var parts []string
+	if tk.DurationMs != nil {
+		parts = append(parts, fmt.Sprintf("%.1fs", float64(*tk.DurationMs)/1000))
+	} else {
+		parts = append(parts, fmt.Sprintf("%.1fs", ended.Sub(tk.StartedAt).Seconds()))
+	}
+	if tk.Tokens != nil {
+		parts = append(parts, fmt.Sprintf("%s tokens (in %s, out %s, cached %s)", thousands(tk.Tokens.Total), thousands(tk.Tokens.Input), thousands(tk.Tokens.Output), thousands(tk.Tokens.CachedRead)))
+	}
+	if tk.ToolUses != nil {
+		unit := "tool uses"
+		if *tk.ToolUses == 1 {
+			unit = "tool use"
+		}
+		parts = append(parts, fmt.Sprintf("%d %s", *tk.ToolUses, unit))
+	}
+	if tk.Result != "" {
+		parts = append(parts, fmt.Sprintf("%q", tk.Result))
+	}
+	return ": " + strings.Join(parts, ", ")
+}
+
+// thousands formats n with comma separators (32036 → "32,036").
+func thousands(n int64) string {
+	s := strconv.FormatInt(n, 10)
+	neg := strings.HasPrefix(s, "-")
+	s = strings.TrimPrefix(s, "-")
+	var b strings.Builder
+	for i, r := range s {
+		if i > 0 && (len(s)-i)%3 == 0 {
+			b.WriteByte(',')
+		}
+		b.WriteRune(r)
+	}
+	if neg {
+		return "-" + b.String()
+	}
+	return b.String()
+}
+
+// endChildLocked sets the task's child entry to state and ends the child
+// session through endLocked (the path subagent_state_update uses).
+func (t *tracker) endChildLocked(s *session, tk *task, state string, ev *events) {
+	if tk.ChildID == "" {
+		return
+	}
+	for _, ch := range s.Subagents {
+		if ch.SessionID == tk.ChildID {
+			ch.State = state
+		}
+	}
+	if cs := t.sessions[tk.ChildID]; cs != nil && cs.Parent == s.ID {
+		t.endLocked(cs, statusEnded, "subagent "+state, ev)
+	}
+}
+
+// taskOf returns the task (its launching toolCallId) a tool call belongs
+// to: its own for a launching call, its subagent's for a nested one.
+func (t *tracker) taskOf(sessID, toolCallID string) (string, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	s := t.sessions[sessID]
+	if s == nil {
+		return "", false
+	}
+	if _, ok := s.Tasks[toolCallID]; ok {
+		return toolCallID, true
+	}
+	id, ok := s.taskOfCall[toolCallID]
+	return id, ok
+}
+
+// taskChangedLocked records that tk changed (Task 6 adds the outbox).
+func (t *tracker) taskChangedLocked(_ *session, tk *task) { tk.Version++ }
