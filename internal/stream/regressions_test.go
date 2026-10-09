@@ -227,58 +227,118 @@ func TestStaleTerminalHooksAreIgnored(t *testing.T) {
 	waitUntil(t, func() bool { return c.st.Snapshot().Session == "idle" && len(c.records("claude.hook")) == 3 })
 }
 
-// SS-004: a final record completed within the settle bound is delivered; one
-// still unfinished at the deadline fails the stream instead of ending cleanly.
-func TestFinalTranscriptRecordAtSessionEnd(t *testing.T) {
+// SS-004: at a terminal hook (Stop or SessionEnd) a final record completed
+// within the settle bound is delivered before the hook; one still unfinished
+// at the deadline fails the stream without forwarding the hook.
+func TestFinalTranscriptRecordAtTerminalHook(t *testing.T) {
 	answer := line("assistant", "", "final answer")
-	for _, tc := range []struct {
-		name      string
-		late      string // written after SessionEnd
-		lateAfter time.Duration
-		wantErr   bool
-		maxTime   time.Duration
-	}{
-		{"complete, settles after the quiet interval", "", 0, false, 1500 * time.Millisecond},
-		{"completed within the bound", answer[len(answer)/2:], 300 * time.Millisecond, false, 2 * time.Second},
-		{"still incomplete at the deadline", "", 0, true, claudeSettleMax + 2*time.Second},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			c := startClaude(t, "")
-			body := answer
-			if tc.late != "" || tc.wantErr {
-				body = answer[:len(answer)/2]
-			}
-			appendFile(t, c.path, line("user", "p", "prompt")+body)
-			c.hooks <- hookJSON("UserPromptSubmit", "p", nil)
-			waitUntil(t, func() bool { return c.st.Snapshot().Stream == StreamStreaming })
-			start := time.Now()
-			c.hooks <- hookJSON("SessionEnd", "p", nil)
-			if tc.late != "" {
-				time.Sleep(tc.lateAfter)
-				appendFile(t, c.path, tc.late)
-			}
-			var err error
-			select {
-			case err = <-c.done:
-			case <-time.After(tc.maxTime):
-				t.Fatalf("source still running after %s", tc.maxTime)
-			}
-			if took := time.Since(start); tc.wantErr && took < claudeSettleMax {
-				t.Fatalf("gave up after %s, before the %s settle bound", took, claudeSettleMax)
-			}
-			if tc.wantErr {
-				if err == nil || errors.Is(err, errSourceEnded) || !strings.Contains(err.Error(), "incomplete") {
-					t.Fatalf("unfinished final record accepted: %v", err)
+	for _, event := range []string{hookStop, hookSessionEnd} {
+		for _, tc := range []struct {
+			name      string
+			late      string // written after the terminal hook
+			lateAfter time.Duration
+			wantErr   bool
+			maxTime   time.Duration
+		}{
+			{"complete, settles after the quiet interval", "", 0, false, 1500 * time.Millisecond},
+			{"completed within the bound", answer[len(answer)/2:], 300 * time.Millisecond, false, 2 * time.Second},
+			{"completed late in the bound", answer[len(answer)/2:], claudeSettleMax - time.Second, false, claudeSettleMax + time.Second},
+			{"still incomplete at the deadline", "", 0, true, claudeSettleMax + 2*time.Second},
+		} {
+			t.Run(event+"/"+tc.name, func(t *testing.T) {
+				c := startClaude(t, "")
+				body := answer
+				if tc.late != "" || tc.wantErr {
+					body = answer[:len(answer)/2]
 				}
-				return
-			}
-			if !errors.Is(err, errSourceEnded) {
-				t.Fatalf("err = %v", err)
-			}
-			if got := previews(c.records("claude.transcript")); len(got) != 2 || got[1] != "final answer" {
-				t.Fatalf("records %v", got)
-			}
-		})
+				appendFile(t, c.path, line("user", "p", "prompt")+body)
+				c.hooks <- hookJSON("UserPromptSubmit", "p", nil)
+				waitUntil(t, func() bool { return c.st.Snapshot().Stream == StreamStreaming })
+				start := time.Now()
+				c.hooks <- hookJSON(event, "p", nil)
+				if tc.late != "" {
+					time.Sleep(tc.lateAfter)
+					appendFile(t, c.path, tc.late)
+				}
+				var err error
+				ended := make(chan struct{})
+				go func() {
+					// Stop leaves the source running: done once the hook is out.
+					for len(c.records("claude.hook")) < 2 {
+						time.Sleep(10 * time.Millisecond)
+					}
+					close(ended)
+				}()
+				select {
+				case err = <-c.done:
+				case <-ended:
+					if event == hookSessionEnd {
+						err = <-c.done
+					}
+				case <-time.After(tc.maxTime):
+					t.Fatalf("neither ended nor failed after %s", tc.maxTime)
+				}
+				if tc.wantErr {
+					if took := time.Since(start); took < claudeSettleMax {
+						t.Fatalf("gave up after %s, before the %s settle bound", took, claudeSettleMax)
+					}
+					if err == nil || errors.Is(err, errSourceEnded) || !strings.Contains(err.Error(), "incomplete") {
+						t.Fatalf("unfinished final record accepted: %v", err)
+					}
+					if n := len(c.records("claude.hook")); n != 1 {
+						t.Fatalf("terminal hook forwarded with an unfinished record (%d hooks)", n)
+					}
+					if s := c.st.Snapshot().Session; event == hookStop && s != sessionIdle {
+						t.Fatalf("session %q", s)
+					}
+					return
+				}
+				if event == hookSessionEnd && !errors.Is(err, errSourceEnded) || event == hookStop && err != nil {
+					t.Fatalf("err = %v", err)
+				}
+				all := c.records("")
+				if got := previews(c.records("claude.transcript")); len(got) != 2 || got[1] != "final answer" {
+					t.Fatalf("records %v", got)
+				}
+				if last := all[len(all)-1]; last.Label != "hook "+event {
+					t.Fatalf("terminal hook not last: %v", previews(all))
+				}
+			})
+		}
+	}
+}
+
+// SS-004: an unfinished line from before attachment is not eligible content,
+// so it does not fail an otherwise complete turn.
+func TestPreAttachmentPartialLineIsNotIncompleteDelivery(t *testing.T) {
+	c := startClaude(t, line("user", "old", "old prompt")+`{"type":"assistant","sessionId":"s1","message":{"content":`)
+	c.hooks <- hookJSON("UserPromptSubmit", "next", nil) // its record has not appeared
+	c.hooks <- hookJSON("Stop", "next", nil)
+	waitUntil(t, func() bool { return len(c.records("claude.hook")) == 2 })
+	select {
+	case err := <-c.done:
+		t.Fatalf("source ended: %v", err)
+	default:
+	}
+	if tr := c.records("claude.transcript"); len(tr) != 0 {
+		t.Fatalf("pre-attachment content uploaded: %v", previews(tr))
+	}
+}
+
+// SS-002: two prompts submitted after attachment before the first batch read
+// (the first one interrupted: no Stop) are both delivered, once, in order.
+func TestEarlierEligibleTurnSurvivesALaterPrompt(t *testing.T) {
+	c := startClaude(t, "")
+	c.hooks <- hookJSON("UserPromptSubmit", "p1", nil)
+	waitUntil(t, func() bool { return len(c.records("claude.hook")) == 1 })
+	appendFile(t, c.path, line("user", "p1", "first prompt")+line("assistant", "", "first answer"))
+	c.hooks <- hookJSON("UserPromptSubmit", "p2", nil)
+	appendFile(t, c.path, line("user", "p2", "second prompt")+line("assistant", "", "second answer"))
+	c.hooks <- hookJSON("Stop", "p2", nil)
+	waitUntil(t, func() bool { return len(c.records("claude.hook")) == 3 })
+	want := "first prompt|first answer|second prompt|second answer"
+	if got := strings.Join(previews(c.records("claude.transcript")), "|"); got != want {
+		t.Fatalf("transcript %q, want %q", got, want)
 	}
 }
 

@@ -141,14 +141,21 @@ func (s *claudeSource) run(ctx context.Context, st *Status, emit func(Record)) e
 	st.event("INFO", "attach", "waiting for the next prompt in Claude")
 
 	var (
-		gate    string // prompt_id where forwarding starts; follows new prompts until its record is found
-		current string // prompt_id of the latest turn, for rejecting stale lifecycle hooks
-		timer   = time.NewTimer(time.Hour)
-		pending bool // a delayed read is scheduled
+		// prompt_ids submitted since attaching ("?" when a hook had none):
+		// forwarding starts at the first of their records, so a later prompt
+		// neither discards an earlier eligible turn nor waits for a record of
+		// one that never appears. Not needed once forwarding has started.
+		eligible = map[string]bool{}
+		current  string // prompt_id of the latest turn, for rejecting stale lifecycle hooks
+		timer    = time.NewTimer(time.Hour)
+		pending  bool // a delayed read is scheduled
 	)
 	timer.Stop()
 	read := func() error {
-		recs, err := r.read(gate)
+		recs, err := r.read(eligible)
+		if r.started {
+			eligible = nil
+		}
 		for _, rec := range recs {
 			emit(rec)
 		}
@@ -190,11 +197,11 @@ func (s *claudeSource) run(ctx context.Context, st *Status, emit func(Record)) e
 			switch h.Event {
 			case "UserPromptSubmit":
 				current = firstNonEmpty(h.PromptID, "?")
-				if !r.started { // until its record is found, wait for the newest prompt
-					if gate == "" {
+				if !r.started {
+					if len(eligible) == 0 {
 						st.update(func(v *View) { v.Stream = StreamStreaming })
 					}
-					gate = current
+					eligible[current] = true
 				}
 				st.setSession("turn active")
 			case "PermissionRequest":
@@ -230,17 +237,19 @@ func (s *claudeSource) run(ctx context.Context, st *Status, emit func(Record)) e
 				if err := read(); err != nil {
 					return err
 				}
-				// The session is over: a record still unfinished after the
-				// bounded settle can never be delivered.
-				if h.Event == hookSessionEnd && r.unfinished() > 0 {
-					return fmt.Errorf("the final transcript record was still incomplete (%d bytes, no newline) %s after SessionEnd; stream incomplete",
-						r.unfinished(), claudeSettleMax)
+				// A streamed turn's record still unfinished after the bounded
+				// settle is missing from what the terminal hook would close:
+				// fail instead of reporting a clean end. Bytes before the
+				// first eligible record (r.started false) are not ours.
+				if r.started && r.unfinished() > 0 {
+					return fmt.Errorf("the final transcript record was still incomplete (%d bytes, no newline) %s after %s; stream incomplete",
+						r.unfinished(), claudeSettleMax, h.Event)
 				}
 			} else if !pending {
 				timer.Reset(claudeReadDelay)
 				pending = true
 			}
-			if gate != "" {
+			if r.started || len(eligible) > 0 {
 				preview := h.ToolName
 				if h.Prompt != "" {
 					preview = h.Prompt
@@ -299,9 +308,9 @@ func (r *transcriptReader) unfinished() int64 {
 }
 
 // read returns the forwardable records appended since the last read. Until
-// gate (the next prompt's id) is known, records only advance the offset;
-// forwarding starts at that prompt's user record.
-func (r *transcriptReader) read(gate string) ([]Record, error) {
+// a prompt was submitted after attaching (eligible), records only advance
+// the offset; forwarding starts at the first user record of one of them.
+func (r *transcriptReader) read(eligible map[string]bool) ([]Record, error) {
 	f, err := os.Open(r.path)
 	if errors.Is(err, os.ErrNotExist) && r.file == nil {
 		return nil, nil
@@ -359,13 +368,13 @@ func (r *transcriptReader) read(gate string) ([]Record, error) {
 		if json.Unmarshal(line, &rec) != nil {
 			return out, fmt.Errorf("transcript: unparsable line at offset %d; stream incomplete", r.offset)
 		}
-		if gate == "" || !claudeForward[rec.Type] || rec.IsSidechain || (rec.SessionID != "" && rec.SessionID != r.session) {
+		if (!r.started && len(eligible) == 0) || !claudeForward[rec.Type] || rec.IsSidechain || (rec.SessionID != "" && rec.SessionID != r.session) {
 			continue
 		}
 		if !r.started {
 			// Records before the new prompt's own (late writes of a turn
 			// that was running at attach) are not part of the stream.
-			if rec.Type != "user" || (gate != "?" && rec.PromptID != gate) {
+			if rec.Type != "user" || (!eligible["?"] && !eligible[rec.PromptID]) {
 				continue
 			}
 			r.started = true

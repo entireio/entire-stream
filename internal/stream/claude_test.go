@@ -46,7 +46,7 @@ func TestTranscriptNextTurnBoundary(t *testing.T) {
 	}
 	// The running turn finishes after attach: not part of the stream.
 	appendFile(t, path, partial[10:]+line("system", "", "")+line("user", "p0", "late old turn record"))
-	recs, err := r.read("")
+	recs, err := r.read(nil)
 	if err != nil || len(recs) != 0 {
 		t.Fatalf("before the next prompt: %v %v", previews(recs), err)
 	}
@@ -54,12 +54,12 @@ func TestTranscriptNextTurnBoundary(t *testing.T) {
 	// a late write of the old turn interleave: forwarding starts at p1.
 	appendFile(t, path, line("assistant", "", "stray old")+line("attachment", "", "x")+line("user", "p1", "new prompt"))
 	appendFile(t, path, line("assistant", "", "new answer")[:20]) // partial: kept for later
-	recs, err = r.read("p1")
+	recs, err = r.read(map[string]bool{"p1": true})
 	if err != nil || strings.Join(previews(recs), "|") != "new prompt" {
 		t.Fatalf("after p1: %v %v", previews(recs), err)
 	}
 	appendFile(t, path, line("assistant", "", "new answer")[20:]+line("attachment", "", "snapshot"))
-	recs, err = r.read("p1")
+	recs, err = r.read(map[string]bool{"p1": true})
 	if err != nil || strings.Join(previews(recs), "|") != "new answer" {
 		t.Fatalf("completed line: %v %v", previews(recs), err)
 	}
@@ -76,7 +76,7 @@ func TestTranscriptTruncationAndReplacementAreErrors(t *testing.T) {
 	if err := os.Truncate(path, 5); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.read("p1"); err == nil || !strings.Contains(err.Error(), "shrank") {
+	if _, err := r.read(map[string]bool{"p1": true}); err == nil || !strings.Contains(err.Error(), "shrank") {
 		t.Fatalf("truncation: %v", err)
 	}
 	r = &transcriptReader{path: path, session: "s1"}
@@ -88,7 +88,7 @@ func TestTranscriptTruncationAndReplacementAreErrors(t *testing.T) {
 	if err := os.Rename(tmp, path); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.read("p1"); err == nil || !strings.Contains(err.Error(), "replaced") {
+	if _, err := r.read(map[string]bool{"p1": true}); err == nil || !strings.Contains(err.Error(), "replaced") {
 		t.Fatalf("replacement: %v", err)
 	}
 }
