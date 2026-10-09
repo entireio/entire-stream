@@ -112,36 +112,38 @@ type child struct {
 // session is everything the debug server knows about one ACP session.
 // Exported fields are served by /debug/sessions.
 type session struct {
-	ID         string               `json:"sessionId"`
-	Parent     string               `json:"parent,omitempty"`
-	Name       string               `json:"name,omitempty"`
-	Title      string               `json:"title,omitempty"`
-	ReadOnly   bool                 `json:"readOnly,omitempty"` // hook observer: no remote agent control
-	Agent      string               `json:"agent,omitempty"`    // agentInfo name and version, from a mirroring client's _meta.entire.agent ("(program)" without agentInfo)
-	Tokens     tokenUsage           `json:"tokens"`             // sum of the turns' usage
-	Cwd        string               `json:"cwd,omitempty"`
-	Status     string               `json:"status"`
-	Owner      identity             `json:"owner"`
-	OwnerConn  string               `json:"ownerConn"`
-	Conn       string               `json:"conn"`
-	Callers    map[string]string    `json:"callers"` // identity key → label
-	Viewers    map[string]string    `json:"viewers"` // connection → identity label; loaded/resumed, always forwarded to
-	Writers    map[string]string    `json:"writers"` // connection → identity label; created/posted, forwarded to once their session stream is open
-	CreatedAt  time.Time            `json:"createdAt"`
-	UpdatedAt  time.Time            `json:"updatedAt"`
-	Turns      []turn               `json:"turns"`
-	Updates    map[string]int       `json:"updates"`
-	Tools      map[string]*toolCall `json:"toolCalls"`
-	ToolNames  map[string]int       `json:"toolNames"`
-	Skills     map[string]int       `json:"skills"`
-	Subagents  []*child             `json:"subagents"`
-	Commands   []string             `json:"commands,omitempty"`
-	Meta       map[string]int       `json:"metaNamespaces"`
-	Protocols  map[string]int       `json:"protocols"`
-	Warnings   int                  `json:"warnings"`
-	Failures   int                  `json:"failures"`
-	MaxMessage int                  `json:"maxMessageBytes"`
-	Forwarded  int                  `json:"forwarded"`
+	ID             string               `json:"sessionId"`
+	Parent         string               `json:"parent,omitempty"`
+	Name           string               `json:"name,omitempty"`
+	Title          string               `json:"title,omitempty"`
+	ReadOnly       bool                 `json:"readOnly,omitempty"` // hook observer: no remote agent control
+	Agent          string               `json:"agent,omitempty"`    // agentInfo name and version, from a mirroring client's _meta.entire.agent ("(program)" without agentInfo)
+	Tokens         tokenUsage           `json:"tokens"`             // sum of the turns' usage
+	Cwd            string               `json:"cwd,omitempty"`
+	Status         string               `json:"status"`
+	Owner          identity             `json:"owner"`
+	OwnerConn      string               `json:"ownerConn"`
+	Conn           string               `json:"conn"`
+	Callers        map[string]string    `json:"callers"` // identity key → label
+	Viewers        map[string]string    `json:"viewers"` // connection → identity label; loaded/resumed, always forwarded to
+	Writers        map[string]string    `json:"writers"` // connection → identity label; created/posted, forwarded to once their session stream is open
+	CreatedAt      time.Time            `json:"createdAt"`
+	UpdatedAt      time.Time            `json:"updatedAt"`
+	Turns          []turn               `json:"turns"`
+	Updates        map[string]int       `json:"updates"`
+	Tools          map[string]*toolCall `json:"toolCalls"`
+	ToolNames      map[string]int       `json:"toolNames"`
+	Skills         map[string]int       `json:"skills"`
+	Subagents      []*child             `json:"subagents"`
+	Tasks          map[string]*task     `json:"tasks,omitempty"`          // subagent launches by toolCallId (tasks.go)
+	SubagentTokens *tokenUsage          `json:"subagentTokens,omitempty"` // sum of the tasks' reported tokens
+	Commands       []string             `json:"commands,omitempty"`
+	Meta           map[string]int       `json:"metaNamespaces"`
+	Protocols      map[string]int       `json:"protocols"`
+	Warnings       int                  `json:"warnings"`
+	Failures       int                  `json:"failures"`
+	MaxMessage     int                  `json:"maxMessageBytes"`
+	Forwarded      int                  `json:"forwarded"`
 
 	history      []histEntry
 	historyBytes int
@@ -160,6 +162,13 @@ type session struct {
 	// expiredWarned records identity keys already warned about for an
 	// expired credential, so the warning fires once per session and identity.
 	expiredWarned map[string]bool
+	// taskOfCall maps a call made inside a subagent to its task's launching
+	// toolCallId; copilotWarned is the open Copilot task set last warned
+	// about; fromTask marks a child session created from a task (ends
+	// without the summary block).
+	taskOfCall    map[string]string
+	copilotWarned string
+	fromTask      bool
 }
 
 func (s *session) turnOpen() bool {
@@ -179,6 +188,10 @@ type tracker struct {
 	order    []string
 	deleted  map[string]bool // connection IDs that sent DELETE
 	histSeq  uint64          // last history sequence number handed out
+	// outbox holds task changes for live views, latest per task and target,
+	// in first-recorded order; the server drains it (takeTaskChanges).
+	outbox    map[string]int
+	outboxSeq []taskChange
 }
 
 func newTracker(now func() time.Time) *tracker {
@@ -205,6 +218,7 @@ func (t *tracker) newSession(id string, c call) *session {
 		Callers: map[string]string{c.Who.Key: c.Who.Label}, Viewers: map[string]string{}, Writers: map[string]string{c.Conn: c.Who.Label}, CreatedAt: now, UpdatedAt: now,
 		Updates: map[string]int{}, Tools: map[string]*toolCall{}, ToolNames: map[string]int{},
 		Skills: map[string]int{}, Meta: map[string]int{}, Protocols: map[string]int{}, expiredWarned: map[string]bool{},
+		Tasks: map[string]*task{}, taskOfCall: map[string]string{},
 	}
 	t.sessions[id] = s
 	t.order = append(t.order, id)
@@ -537,6 +551,7 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 			ev.add(markInfo, "skill %s invoked (%s)", sk, u.ToolCallID)
 		}
 		t.toolStatusLocked(s, u.ToolCallID, tc, ev)
+		t.applyTaskLocked(s, c, u, tc, ev)
 	case "tool_call_update":
 		if u.ToolCallID == "" {
 			s.Warnings++
@@ -557,6 +572,7 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 			tc.Title = u.Title
 		}
 		t.toolStatusLocked(s, u.ToolCallID, tc, ev)
+		t.applyTaskLocked(s, c, u, tc, ev)
 	case "state_update":
 		if u.State == "idle" {
 			t.turnEndedLocked(s, firstNonEmpty(u.StopReason, "unspecified"), ev)
@@ -1006,6 +1022,13 @@ func (t *tracker) unfinishedToolsLocked(s *session, when string, turnN int, ev *
 		if tc.Status == "pending" || tc.Status == "in_progress" {
 			open = append(open, fmt.Sprintf("%s(%s)", id, tc.Status))
 			tc.Abandoned = true
+			if tk := s.Tasks[id]; tk != nil && !tk.Abandoned {
+				logTaskStart(tk, ev)
+				tk.Abandoned = true
+				ev.add(markEnd, "subagent %s abandoned (%s)", id, when)
+				t.endChildLocked(s, tk, "abandoned", ev)
+				t.taskChangedLocked(s, tk)
+			}
 		}
 	}
 	if len(open) > 0 {
@@ -1022,7 +1045,9 @@ func (t *tracker) endLocked(s *session, status, why string, ev *events) {
 	t.unfinishedToolsLocked(s, "session "+status, 0, ev)
 	s.Status = status
 	ev.add(markEnd, "session %s %s: %s", s.ID, status, why)
-	*ev = append(*ev, t.summaryLocked(s)...)
+	if !s.fromTask { // a task's child holds no updates of its own
+		*ev = append(*ev, t.summaryLocked(s)...)
+	}
 }
 
 // connDeleted ends every live session attached to the connection.
@@ -1247,6 +1272,7 @@ func (t *tracker) recordUsageLocked(s *session, entire json.RawMessage) {
 	s.Tokens.Output += u.Output
 	s.Tokens.CachedRead += u.CachedRead
 	s.Tokens.CachedWrite += u.CachedWrite
+	s.Tokens.Thought += u.Thought
 	s.Tokens.Total += u.Total
 }
 
@@ -1294,14 +1320,15 @@ func (t *tracker) driver(sessID, sender string) string {
 
 // attachViewer registers c.Conn as a live viewer of the session and, when
 // replay is set, returns the history to replay, atomically with respect to
-// observeForward.
-func (t *tracker) attachViewer(sessID string, c call, replay bool) ([][]byte, events) {
+// observeForward. When both replay and tasks are set (live views), it also
+// returns the task snapshot frames (taskSnapshotLocked) under the same lock.
+func (t *tracker) attachViewer(sessID string, c call, replay, tasks bool) ([][]byte, events, [][]byte) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	var ev events
 	s, ok := t.sessions[sessID]
 	if !ok {
-		return nil, ev
+		return nil, ev, nil
 	}
 	if _, already := s.Viewers[c.Conn]; !already {
 		s.Viewers[c.Conn] = c.Who.Label
@@ -1309,14 +1336,18 @@ func (t *tracker) attachViewer(sessID string, c call, replay bool) ([][]byte, ev
 		ev.add(markInfo, "%s watching %s on %s (live updates forwarded)", c.Who.Label, sessID, c.Conn)
 	}
 	if !replay {
-		return nil, ev
+		return nil, ev, nil
 	}
 	hist, dropped := t.replayLocked(s)
 	if dropped > 0 {
 		s.Warnings++
 		ev.add(markWarn, "replay of %s truncated: %d oldest update(s) dropped (merged history with subagents exceeds the replay limit)", sessID, dropped)
 	}
-	return hist, ev
+	var snap [][]byte
+	if tasks {
+		snap = t.taskSnapshotLocked(s)
+	}
+	return hist, ev, snap
 }
 
 // refusesControl keeps observer sessions read-only before a request is tracked

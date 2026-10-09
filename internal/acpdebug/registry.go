@@ -84,6 +84,9 @@ type connection struct {
 	// relayed from other participants, and its session/request_permission
 	// requests are offered to them instead of answered by the stub.
 	relay atomic.Bool
+	// liveView is set on a browser live view's connection (handleLive):
+	// only those get task frames, never ACP clients.
+	liveView atomic.Bool
 }
 
 func (c *connection) touch() { c.lastSeen.Store(time.Now().UnixNano()) }
@@ -222,6 +225,23 @@ func (r *registry) pushAll(c *connection, key string, msgs [][]byte) bool {
 		return true
 	default:
 		s.bytes.Add(-int64(len(item)))
+		return false
+	}
+}
+
+// pushFrame queues an already-framed SSE item (e.g. "event: task\n…"),
+// sharing push's message-count and byte budgets.
+func (r *registry) pushFrame(c *connection, key string, frame []byte) bool {
+	s := r.stream(c, key)
+	if s.bytes.Add(int64(len(frame))) > s.maxBytes {
+		s.bytes.Add(-int64(len(frame)))
+		return false
+	}
+	select {
+	case s.queue <- frame:
+		return true
+	default:
+		s.bytes.Add(-int64(len(frame)))
 		return false
 	}
 }

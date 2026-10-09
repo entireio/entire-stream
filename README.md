@@ -106,7 +106,8 @@ call to see its input and output; the footer shows the agent, model, context,
 cost and rate limits. The "Debug log" tab shows the server's log (what the
 terminal prints) live, filtered to the selected session unless you untick it;
 "message bodies" adds each message's JSON (even with `--compact`), and
-`raw #N` opens its exact bytes.
+`raw #N` opens its exact bytes. A subagent's launch shows as a task card with
+the calls it made inside it.
 
 The agent's update stream doesn't carry everything a viewer needs, so
 `acp-chat` also mirrors these as `session_info_update` with `_meta.entire.*`
@@ -262,6 +263,28 @@ by its identity). `/debug/sessions` keeps the outcome on the tool call
 (`toolCalls[id].permission`). (The Claude
 adapter's `_meta._claude/origin` `{"kind":"human"}` on `usage_update` only
 says a person, not a peer session or channel, started the turn.)
+
+Subagents: the server recognizes a subagent launch from each agent's own
+tool-call shape (Claude's `Agent` tool and its `parentToolUseId`, OpenCode's
+`task` tool, Cursor's `_toolName: "task"`, Copilot's `agent_type`, and a
+labelled guess for unknown agents with a `prompt` plus a subagent type). Each
+becomes a task on its session (`/debug/sessions` `tasks`, with their reported
+tokens summed in `subagentTokens`: type, description, prompt, status, result,
+the agent's id for the subagent, the calls it made, and duration, tool uses
+and tokens when reported), logged as `● subagent started` / `■ subagent …
+completed`, with `sub=` on a subagent's launching call and the calls it
+made. When the agent names the subagent, it is also a child session under the
+parent. A task is abandoned
+when its launching call is (its turn or session ended first). Browser views
+get a `task` event on `/debug/live` with the whole record whenever it changes
+(ACP clients never do), and show a task card; subagent tokens are shown next
+to the session's, never added to them. The ACP messages themselves are
+unchanged. Limits: Codex sends nothing about its subagents over ACP;
+Copilot's calls are attributed only while one Copilot subagent runs; OpenCode
+and Cursor stream only the launch and the result; per-subagent tokens come
+from Claude only; sessions loaded into a fresh server show past subagents as
+plain tool calls; a background subagent whose launching call returns at once
+shows as completed.
 
 Log markers: `●` info, `◆` waiting for input, `↻` resume/replay/forward,
 `✗` failure, `⚠` warning, `■` session ended (followed by a summary).

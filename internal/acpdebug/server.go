@@ -185,6 +185,7 @@ func (s *Server) inboundAs(r *http.Request, who identity, msg json.RawMessage, r
 }
 
 func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
+	defer s.publishTasks()
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes+1))
 	if err != nil {
 		s.log.log(s.inbound(r, nil, "", "reading body: "+err.Error()))
@@ -318,6 +319,7 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 		if n := s.forward(targets, raw); n > 0 {
 			e.Events = append(e.Events, fmt.Sprintf("%s forwarded live to %d participant(s)", markResume, n))
 		}
+		s.publishTasks()
 		if m.Method == "session/prompt" {
 			raws, targets, pev := s.trk.promptUpdates(sessID, c, m.Params)
 			e.Events = append(e.Events, pev...)
@@ -337,6 +339,11 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 		if m.Method == "session/update" {
 			if ev := s.withdrawDecided(c, sessID, m); ev != "" {
 				e.Events = append(e.Events, ev)
+			}
+			if _, u, ok := parseUpdate(m.Params); ok && u.ToolCallID != "" {
+				if id, ok := s.trk.taskOf(sessID, u.ToolCallID); ok {
+					e.Sub = shortTask(id)
+				}
 			}
 		}
 		if m.Method == "session/close" && sessID != "" {
@@ -446,7 +453,7 @@ func (s *Server) reply(c call, sessID string, m message) {
 		ev = s.trk.created(sessID, p.Cwd, c)
 	case "session/load":
 		key = connectionStream
-		history, attached := s.trk.attachViewer(sessID, c, true)
+		history, attached, _ := s.trk.attachViewer(sessID, c, true, false)
 		ev = attached
 		// One queue item for the whole replay: pushed one by one, a history
 		// longer than the stream's queue would overflow it and lose the reply.
@@ -457,7 +464,7 @@ func (s *Server) reply(c call, sessID string, m message) {
 		}
 	case "session/resume":
 		key = connectionStream
-		_, ev = s.trk.attachViewer(sessID, c, false)
+		_, ev, _ = s.trk.attachViewer(sessID, c, false, false)
 	case "session/list":
 		key = connectionStream
 		var p struct {
@@ -928,6 +935,7 @@ func (s *Server) push(conn *connection, key string, id json.RawMessage, msg []by
 }
 
 func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
+	defer s.publishTasks() // runs when the stream ends: its cleanup drops relays, which can end a turn
 	connID := r.Header.Get(headerConnectionID)
 	sessID := r.Header.Get(headerSessionID)
 	var notes []string
@@ -1050,6 +1058,19 @@ func (s *Server) handleGet(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// publishTasks sends recorded task changes to browser live views.
+func (s *Server) publishTasks() {
+	for _, ch := range s.trk.takeTaskChanges() {
+		conn, ok := s.reg.lookup(ch.Target.Conn)
+		if !ok || !conn.liveView.Load() || len(ch.Frame) == 0 {
+			continue
+		}
+		if !s.reg.pushFrame(conn, ch.Target.Key, ch.Frame) {
+			s.log.events(ch.Target.Conn, events{fmt.Sprintf("%s dropped live update for participant %s: stream %q buffer full", markWarn, ch.Target.Conn, ch.Target.Key)})
+		}
+	}
+}
+
 // watchDisconnect checks, after a grace period, whether a client whose
 // stream dropped is really gone. A client that still has any
 // stream attached, or that sent a request within the grace window, is left
@@ -1070,11 +1091,13 @@ func (s *Server) watchDisconnect(c *connection) {
 		if s.reg.removeIfIdle(c) {
 			s.log.events(c.id, append(s.trk.connStreamGone(c.id), s.dropRelays(c.id, "", "its client disconnected")...))
 		}
+		s.publishTasks()
 	}
 	time.AfterFunc(s.grace, check)
 }
 
 func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
+	defer s.publishTasks()
 	connID := r.Header.Get(headerConnectionID)
 	note := "terminate connection"
 	switch {
