@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01N8MX3iaSjH8sQd6BFDPw6e",
+  "agent_id": "afe8bf7518709ee1a",
+  "subagent_type": "general-purpose",
+  "task_description": "Spec review chunk 1",
+  "token_usage": {
+    "input_tokens": 14,
+    "cache_creation_tokens": 58676,
+    "cache_read_tokens": 387598,
+    "output_tokens": 81,
+    "api_call_count": 7
+  },
+  "started_at": "2026-10-08T18:54:06.33885-07:00",
+  "completed_at": "2026-10-08T18:54:56.006699-07:00"
+}
