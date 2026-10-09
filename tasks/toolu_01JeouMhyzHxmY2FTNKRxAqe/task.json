@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01JeouMhyzHxmY2FTNKRxAqe",
+  "agent_id": "a1d41151c49891232",
+  "subagent_type": "general-purpose",
+  "task_description": "Seventh review of subagents spec",
+  "token_usage": {
+    "input_tokens": 14,
+    "cache_creation_tokens": 66441,
+    "cache_read_tokens": 418842,
+    "output_tokens": 48,
+    "api_call_count": 7
+  },
+  "started_at": "2026-10-08T16:25:38.478323-07:00",
+  "completed_at": "2026-10-08T16:27:11.289106-07:00"
+}
