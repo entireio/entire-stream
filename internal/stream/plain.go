@@ -34,7 +34,17 @@ func PlainOutput(w io.Writer) func(*Status) {
 			add("source", last.Source, v.Source)
 			add("ACP server", last.ACP, v.ACP)
 			add("ACP error", last.ACPError, v.ACPError)
-			add("session", last.Session, v.Session)
+			for _, t := range v.Threads {
+				var was ThreadView
+				for _, l := range last.Threads {
+					if l.ID == t.ID {
+						was = l
+					}
+				}
+				if t.Phase != was.Phase || t.State != was.State {
+					changes = append(changes, fmt.Sprintf("thread %s %s (parent %s): %s, %s", t.Path, t.ID, firstNonEmpty(t.Parent, "none"), t.Phase, t.State))
+				}
+			}
 			add("error", last.LastError, v.LastError)
 			add("stop", last.StopReason, v.StopReason)
 			if last.Stream == "" { // first change: full identity
@@ -46,7 +56,7 @@ func PlainOutput(w io.Writer) func(*Status) {
 			}
 			if v.Stream == StreamStopped || v.Stream == StreamError {
 				if last.Stream != v.Stream {
-					fmt.Fprintf(w, "%s  forwarded %d record(s), %s (HTTP-accepted, not proof of rendering); %d failed\n",
+					fmt.Fprintf(w, "%s  forwarded %d ACP update(s), %s (HTTP-accepted, not proof of rendering); %d failed\n",
 						ts, v.Sent, humanBytes(v.Bytes), v.Failed)
 				}
 			}

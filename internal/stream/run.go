@@ -5,43 +5,31 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"sync"
 	"time"
 )
 
-// Record is one native provider record on its way to the server.
+// Record is one ACP update on its way to the server.
 type Record struct {
-	Kind       string          // codex.notification, codex.serverRequest, claude.transcript, claude.hook
-	Payload    json.RawMessage // the native JSON, unchanged
-	ObservedAt time.Time
-	Label      string // native event kind, for the status screen
-	Preview    string // short text/tool preview, when the payload has one
+	Session string          // the ACP session: the Codex thread ID
+	Payload json.RawMessage // the session/update message
+	Label   string          // thread and update kind, for the status screen
+	Preview string          // short text/tool preview
 }
 
-// Ref names a source session: provider and its native ID.
+// Ref names the selected root: provider and its native ID.
 type Ref struct {
-	Provider string // "codex" or "claude"
+	Provider string // "codex"
 	ID       string
 }
 
 func (r Ref) String() string { return r.Provider + ":" + r.ID }
 
-// ParseRef parses "codex:<thread-id>" or "claude:<session-id>".
-func ParseRef(s string) (Ref, error) {
-	p, id, ok := strings.Cut(s, ":")
-	if !ok || id == "" || (p != providerCodex && p != providerClaude) {
-		return Ref{}, fmt.Errorf("session reference %q: want codex:<thread-id> or claude:<session-id>", s)
-	}
-	return Ref{Provider: p, ID: id}, nil
-}
-
 // Options configures one foreground stream.
 type Options struct {
-	Ref        Ref
-	Server     string // the ACP endpoint, e.g. http://127.0.0.1:8787/acp
-	Transcript string // Claude only: transcript path for a session started before hook setup
+	Ref    Ref
+	Server string // the ACP endpoint, e.g. http://127.0.0.1:8787/acp
 }
 
 // Queue bounds: a stream whose server cannot keep up fails visibly.
@@ -53,13 +41,6 @@ const (
 // finishTimeout bounds delivering the records already queued when the
 // observed session ends by itself. (A variable so tests can shorten it.)
 var finishTimeout = 15 * time.Second
-
-// source captures one provider session. run attaches, reports progress in
-// st, emits eligible native records and returns when ctx ends (nil) or the
-// source fails.
-type source interface {
-	run(ctx context.Context, st *Status, emit func(Record)) error
-}
 
 // stream is one running foreground stream.
 type stream struct {
@@ -99,36 +80,26 @@ func Run(ctx context.Context, opts Options, ready func(*Status)) error {
 }
 
 func (s *stream) run(ctx context.Context) error {
-	cwd, err := os.Getwd()
-	if err != nil {
-		cwd = "" // the source usually knows its own cwd; prepare fills it in
+	if err := validateEndpoint(s.opts.Server); err != nil {
+		return err
 	}
-	src, meta, err := s.prepare(ctx, &cwd)
+	src, err := newCodexSource(ctx, s.opts.Ref.ID)
 	if err != nil {
 		return err
 	}
-	s.st.update(func(st *View) { st.Cwd, st.Server, st.SourceVersion = cwd, s.opts.Server, meta.SourceVersion })
-	if s.opts.Server == "" {
-		return errors.New("no server: pass --server URL or set ENTIRE_STREAM_SERVER")
-	}
-
-	rem, err := dialRemote(ctx, s.opts.Server, meta, cwd)
+	s.st.update(func(st *View) {
+		st.Cwd, st.Server, st.SourceVersion = src.cwd, s.opts.Server, "app-server "+src.daemon.AppServerVersion
+	})
+	rem, err := dialRemote(ctx, s.opts.Server)
 	if err != nil {
+		src.conn.close()
 		s.st.update(func(st *View) { st.ACP, st.ACPError = acpDisconnected, err.Error() })
 		return err
 	}
-	defer func() {
-		// Best effort and bounded: the server may be gone.
-		cctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		rem.close(cctx)
-		cancel()
-		s.st.update(func(st *View) {
-			if st.ACP == "connected" {
-				st.ACP = "closed"
-			}
-		})
-	}()
-	s.st.update(func(st *View) { st.RemoteID, st.Viewer, st.ACP = rem.sessID, rem.viewerURL(), "connected" })
+	// Main's convention: the remote session is named by the native ID.
+	s.st.update(func(st *View) {
+		st.RemoteID, st.Viewer, st.ACP = s.opts.Ref.ID, rem.viewerURL(s.opts.Ref.ID), "connected"
+	})
 
 	capCtx, stopCapture := context.WithCancel(ctx)
 	defer stopCapture()
@@ -153,7 +124,7 @@ func (s *stream) run(ctx context.Context) error {
 		switch {
 		case errors.Is(err, errSourceEnded):
 			s.st.update(func(st *View) { st.StopReason = "the observed session ended; sending its final records" })
-			result = s.finish(ctx, rem)
+			result = s.finish(ctx)
 			if result == nil {
 				s.st.update(func(st *View) { st.StopReason = "the observed session ended" })
 			}
@@ -164,9 +135,6 @@ func (s *stream) run(ctx context.Context) error {
 		}
 		capDone <- nil // keep the later receive below from blocking
 	case err := <-s.fail:
-		result = err
-	case err := <-rem.lost:
-		s.st.update(func(st *View) { st.ACP, st.ACPError = acpDisconnected, err.Error() })
 		result = err
 	}
 	// Stop capturing first; unsent records are discarded, never replayed.
@@ -185,7 +153,7 @@ func (s *stream) run(ctx context.Context) error {
 // accepted. Anything that prevents that — an upload failure, losing the
 // server, the deadline, or the operator stopping meanwhile — leaves the
 // stream incomplete; nothing is retried.
-func (s *stream) finish(ctx context.Context, rem *remote) error {
+func (s *stream) finish(ctx context.Context) error {
 	deadline := time.NewTimer(finishTimeout)
 	defer deadline.Stop()
 	tick := time.NewTicker(20 * time.Millisecond)
@@ -200,9 +168,6 @@ func (s *stream) finish(ctx context.Context, rem *remote) error {
 		select {
 		case err := <-s.fail:
 			return err
-		case err := <-rem.lost:
-			s.st.update(func(st *View) { st.ACP, st.ACPError = acpDisconnected, err.Error() })
-			return fmt.Errorf("%w; %d final record(s) not delivered", err, left)
 		case <-ctx.Done():
 			return fmt.Errorf("stopped before the session's final records were sent; %d record(s) not delivered, stream incomplete", left)
 		case <-deadline.C:
@@ -210,20 +175,6 @@ func (s *stream) finish(ctx context.Context, rem *remote) error {
 		case <-tick.C:
 		}
 	}
-}
-
-// prepare resolves the source before anything remote is created.
-func (s *stream) prepare(ctx context.Context, cwd *string) (source, streamMeta, error) {
-	meta := streamMeta{Version: 1, Provider: s.opts.Ref.Provider, SourceSessionID: s.opts.Ref.ID, Boundary: "next-turn", ReadOnly: true}
-	src, err := newCodexSource(ctx, s.opts.Ref.ID)
-	if err != nil {
-		return nil, meta, err
-	}
-	meta.SourceVersion = "app-server " + src.daemon.AppServerVersion
-	if src.cwd != "" {
-		*cwd = src.cwd
-	}
-	return src, meta, nil
 }
 
 // emit queues a record without blocking capture. Overflow fails the stream.
@@ -320,6 +271,11 @@ func (s *stream) sendLoop(ctx context.Context, rem *remote) {
 			st.Bytes += int64(n)
 			st.LastSend = time.Now()
 			st.Pending = pending
+			for i := range st.Threads {
+				if st.Threads[i].ID == r.Session {
+					st.Threads[i].Sent++
+				}
+			}
 		})
 		s.st.event("SENT", r.Label, r.Preview)
 	}

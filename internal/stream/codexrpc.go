@@ -198,7 +198,7 @@ func (c *codexConn) initialize(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	if _, err := c.call(ctx, "initialize", map[string]any{
-		"clientInfo":   map[string]any{"name": clientName, "title": "Entire session stream (observer)", fieldVersion: Version},
+		"clientInfo":   map[string]any{fieldName: clientName, fieldTitle: "Entire session stream (observer)", fieldVersion: Version},
 		"capabilities": map[string]any{"experimentalApi": true},
 	}); err != nil {
 		return err

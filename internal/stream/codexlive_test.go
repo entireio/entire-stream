@@ -11,8 +11,13 @@ package stream
 // connections see is written to $CODEX_LIVE_TRACE as JSONL.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +25,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/entireio/entire-stream/internal/acpdebug"
 )
 
 type liveTrace struct {
@@ -343,4 +350,193 @@ func TestCodexLiveSubagents(t *testing.T) {
 	obs.do(t, ctx, "thread/unsubscribe", map[string]any{"threadId": root})
 	loaded := loadedSet(t, ctx, obs)
 	t.Logf("loaded at end: root=%v delta=%v", loaded[root], loaded[delta])
+}
+
+// TestCodexLiveStream runs the real stream against an in-process copy of
+// main's debug server while a disposable root spawns subagents: history of
+// finished children (one nested), a child spawned while streaming that
+// outlives its parent's turn, and stop during a child's output.
+func TestCodexLiveStream(t *testing.T) {
+	ctx := context.Background()
+	info, err := codexDaemon(ctx)
+	if err != nil {
+		t.Skip(err)
+	}
+	f, err := os.Create(firstNonEmpty(os.Getenv("CODEX_LIVE_TRACE"), filepath.Join(t.TempDir(), "trace.jsonl")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	tr := &liveTrace{f: f}
+
+	// The server, recording every update it accepts per session.
+	var mu sync.Mutex
+	got := map[string][]map[string]any{}
+	srv := acpdebug.New(acpdebug.Options{Out: io.Discard})
+	mux := http.NewServeMux()
+	mux.Handle("/acp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		var m struct {
+			Method string `json:"method"`
+			Params struct {
+				SessionID string         `json:"sessionId"`
+				Update    map[string]any `json:"update"`
+			} `json:"params"`
+		}
+		if json.Unmarshal(body, &m) == nil && m.Method == "session/update" {
+			mu.Lock()
+			got[m.Params.SessionID] = append(got[m.Params.SessionID], m.Params.Update)
+			mu.Unlock()
+		}
+		srv.ServeHTTP(w, r)
+	}))
+	mux.Handle("/debug/", srv.DebugHandler())
+	hs := httptest.NewServer(mux)
+	defer hs.Close()
+
+	dir, err := os.MkdirTemp("/tmp", "es-r4-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
+		t.Fatalf("%s %v", out, err)
+	}
+	drv := dialLive(t, ctx, info.SocketPath, "driver", tr)
+	prompt := func(th, text string) {
+		drv.do(t, ctx, "turn/start", map[string]any{"threadId": th, "effort": "low", "input": []map[string]any{{"type": "text", "text": text}}})
+	}
+	root := threadIDOf(drv.do(t, ctx, "thread/start", map[string]any{"cwd": dir, "approvalPolicy": "never", "sandbox": "read-only"}))
+	t.Logf("root %s in %s", root, dir)
+	prompt(root, "Automated test of subagents. Use spawn_agent to spawn exactly two subagents in parallel. "+
+		"ALPHA runs the shell command `echo alpha-output` and replies ALPHA-DONE. "+
+		"BETA uses spawn_agent to spawn one subagent GAMMA that runs `echo gamma-output` and replies GAMMA-DONE; BETA waits for GAMMA, then replies BETA-DONE. "+
+		"Wait for ALPHA and BETA, then reply ROOT-DONE. Do not modify files.")
+	drv.waitFor(t, ctx, 8*time.Minute, method("turn/completed", root))
+	t.Log("history: root turn with finished children completed")
+
+	// Stream: history first, then live.
+	var plain bytes.Buffer
+	var plainMu sync.Mutex
+	sctx, stop := context.WithCancel(ctx)
+	defer stop()
+	var st *Status
+	ready := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(sctx, Options{Ref: Ref{Provider: "codex", ID: root}, Server: hs.URL + "/acp"}, func(s *Status) {
+			st = s
+			s.OnChange(func(v View, ev *Event) {
+				plainMu.Lock()
+				defer plainMu.Unlock()
+				if ev != nil {
+					fmt.Fprintf(&plain, "%s %s %s\n", ev.State, ev.Kind, oneLine(ev.Preview, 80))
+				}
+			})
+			close(ready)
+		})
+	}()
+	<-ready
+	waitView := func(what string, d time.Duration, ok func(View) bool) View {
+		t.Helper()
+		for deadline := time.Now().Add(d); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+			if v := st.Snapshot(); ok(v) {
+				return v
+			}
+			select {
+			case err := <-done:
+				t.Fatalf("stream ended while waiting for %s: %v", what, err)
+			default:
+			}
+		}
+		t.Fatalf("timed out waiting for %s: %+v", what, st.Snapshot())
+		return View{}
+	}
+	v := waitView("live with 4 threads", 2*time.Minute, func(v View) bool { return v.Stream == StreamStreaming && len(v.Threads) == 4 })
+	for _, th := range v.Threads {
+		t.Logf("thread %-8s %s parent=%s phase=%s state=%s", th.Path, th.ID, th.Parent, th.Phase, th.State)
+	}
+
+	// Live: a long child spawned while streaming; the root does not wait.
+	prompt(root, "Automated test, second step. Use spawn_agent to spawn one subagent DELTA that runs the shell command "+
+		"`for i in 1 2 3 4 5 6 7 8; do echo delta-$i; sleep 2; done` and then replies DELTA-DONE. "+
+		"Do NOT wait for DELTA: right after spawning it reply ROOT-SECOND-DONE and end your turn.")
+	v = waitView("delta discovered", 4*time.Minute, func(v View) bool { return len(v.Threads) == 5 })
+	delta := v.Threads[4].ID
+	t.Logf("delta %s discovered live", delta)
+	drv.waitFor(t, ctx, 4*time.Minute, method("turn/completed", root))
+	rootDoneWhileChildActive := drv.seen(method("turn/completed", delta)) == 0
+	drv.waitFor(t, ctx, 4*time.Minute, method("turn/completed", delta))
+	waitView("delta idle", time.Minute, func(v View) bool { return len(v.Threads) == 5 && v.Threads[4].State == sessionIdle && v.Pending == 0 })
+	t.Logf("root's turn completed while delta active: %v", rootDoneWhileChildActive)
+
+	// Stop during a child's output; the child keeps running.
+	prompt(root, "Automated test, third step. Use spawn_agent to spawn one subagent EPSILON that runs the shell command "+
+		"`for i in 1 2 3 4 5 6 7 8 9 10; do echo eps-$i; sleep 2; done` and replies EPSILON-DONE. Do NOT wait for it; reply ROOT-THIRD-DONE.")
+	v = waitView("epsilon producing output", 4*time.Minute, func(v View) bool {
+		return len(v.Threads) == 6 && v.Threads[5].Phase == "live" && v.Threads[5].State == "turn active" && v.Threads[5].Sent >= 5
+	})
+	eps := v.Threads[5].ID
+	time.Sleep(3 * time.Second)
+	stopAt := time.Now()
+	stop()
+	err = <-done
+	t.Logf("stopped in %s, err=%v, source=%q", time.Since(stopAt).Round(time.Millisecond), err, st.Snapshot().Source)
+	drv.waitFor(t, ctx, 4*time.Minute, method("turn/completed", eps))
+	t.Log("epsilon completed after the observer stopped")
+
+	// What the server holds.
+	resp, err := http.Get(hs.URL + "/debug/sessions")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sessions []struct {
+		ID        string `json:"sessionId"`
+		Parent    string `json:"parent"`
+		ReadOnly  bool   `json:"readOnly"`
+		Agent     string `json:"agent"`
+		Status    string `json:"status"`
+		Subagents []struct {
+			SessionID, Name, State string
+		} `json:"subagents"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&sessions)
+	resp.Body.Close()
+	for _, s := range sessions {
+		t.Logf("server session %s parent=%s readOnly=%v agent=%q status=%s subagents=%v", s.ID, s.Parent, s.ReadOnly, s.Agent, s.Status, s.Subagents)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	texts := func(id string) string {
+		var b strings.Builder
+		for _, u := range got[id] {
+			b.WriteString(fmt.Sprint(u["sessionUpdate"], " ", u["title"], " ", u["content"], " ", u["rawOutput"], "\n"))
+		}
+		return b.String()
+	}
+	for _, th := range st.Snapshot().Threads {
+		body := texts(th.ID)
+		t.Logf("--- %s %s: %d updates\n%s", th.Path, th.ID, len(got[th.ID]), oneLine(body, 2000))
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(f.Name()), "r4-updates.json"), encodeJSON(got), 0o600); err != nil {
+		t.Log(err)
+	}
+	plainMu.Lock()
+	t.Logf("status events:\n%s", plain.String())
+	plainMu.Unlock()
+	_ = delta
+}
+
+func orNull(b json.RawMessage) string {
+	if len(b) == 0 {
+		return "null"
+	}
+	return string(b)
+}
+
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }

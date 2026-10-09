@@ -1,9 +1,13 @@
 package stream
 
-// Codex capture: a second, passive client of the shared app-server daemon
-// subscribed to one thread. It forwards native notifications of turns that
-// start after attachment, never answers server requests (the user's own
-// Codex client owns approvals) and only unsubscribes its own connection.
+// Codex capture: one passive connection to the shared app-server daemon
+// observes an explicitly selected root thread and the subagent threads it
+// spawned, at any depth. For each thread it subscribes (thread/resume), reads
+// the persisted history (paginated thread/turns/list, which neither loads nor
+// runs a thread), sends it, then follows live events. It never answers
+// server requests, starts turns, changes configuration or closes agents;
+// stopping only unsubscribes this connection. Behaviour validated live
+// against app-server 0.162.0 (docs/implementation/evidence/codex-r3-0.162.0).
 
 import (
 	"context"
@@ -14,33 +18,70 @@ import (
 )
 
 const (
-	// codexAttachWait bounds the wait for a brand-new thread's first saved
+	// codexAttachWait bounds the wait for a brand-new root's first saved
 	// turn ("no rollout found"); it is not an upload retry.
 	codexAttachWait = 10 * time.Minute
 	// codexInbox bounds daemon messages waiting for the capture loop.
 	codexInbox = 8192
+	// maxThreads bounds the observed tree.
+	maxThreads = 64
+	// historyPage is the thread/turns/list page size.
+	historyPage = 20
 )
 
-// errSourceEnded ends a stream normally: the observed session is over.
+// errSourceEnded ends a stream normally: the observed root ended.
 var errSourceEnded = errors.New("the source session ended")
+
+// subagentKinds are the thread source kinds of spawned agents.
+var subagentKinds = []string{"subAgent", "subAgentThreadSpawn", "subAgentReview", "subAgentCompact", "subAgentOther"}
 
 type codexSource struct {
 	daemon codexDaemonInfo
-	thread string
+	root   string
 	cwd    string
 	conn   *codexConn
 	inbox  chan rpcMsg
 	over   chan struct{} // closed when the inbox overflowed
+
+	st      *Status
+	emit    func(Record)
+	threads map[string]*codexThreadState
+	paths   map[string]string // agent path (/root/beta) of each child named by a spawn item
+	queue   []discovery       // children to attach once the current message is handled
 }
 
-// newCodexSource connects to the daemon and checks the thread is loaded
-// there. The connection stays open for run.
-func newCodexSource(ctx context.Context, thread string) (*codexSource, error) {
+// discovery is a child seen in a tracked thread, not yet attached.
+type discovery struct {
+	id, parent, path string
+}
+
+// codexThreadState is the per-thread capture state: parsing and replay
+// state never crosses threads.
+type codexThreadState struct {
+	id, parent, path string
+	subscribed       bool
+	resumeSeq        uint64 // events at or before the subscription response are not live
+	announced        bool   // subagent_spawned sent to the parent
+	ended            bool
+	items            map[string]*itemState // items of unfinished turns
+	turnsEnded       map[string]bool
+}
+
+type itemState struct {
+	done      bool // fully sent (from history or completion)
+	streaming bool // started live: deltas are sent
+	opened    bool // tool_call sent
+	text      strings.Builder
+}
+
+// newCodexSource connects to the daemon and checks the root is loaded there.
+func newCodexSource(ctx context.Context, root string) (*codexSource, error) {
 	info, err := codexDaemon(ctx)
 	if err != nil {
 		return nil, err
 	}
-	s := &codexSource{daemon: info, thread: thread, inbox: make(chan rpcMsg, codexInbox), over: make(chan struct{})}
+	s := &codexSource{daemon: info, root: root, inbox: make(chan rpcMsg, codexInbox), over: make(chan struct{}),
+		threads: map[string]*codexThreadState{}, paths: map[string]string{}}
 	s.conn, err = dialCodex(ctx, info.SocketPath, s.receive)
 	if err != nil {
 		return nil, err
@@ -56,19 +97,16 @@ func newCodexSource(ctx context.Context, thread string) (*codexSource, error) {
 		s.conn.close()
 		return nil, err
 	}
-	if !loaded[thread] {
+	if !loaded[root] {
 		s.conn.close()
-		return nil, fmt.Errorf("thread %s is not loaded in the shared daemon (app-server %s); only sessions running in that daemon can be observed", thread, info.AppServerVersion)
+		return nil, fmt.Errorf("thread %s is not loaded in the shared Codex daemon (app-server %s); only threads running there can be streamed (see `entire stream list`)", root, info.AppServerVersion)
 	}
-	if res, err := s.conn.call(cctx, "thread/read", map[string]any{fieldThreadID: thread, "includeTurns": false}); err == nil {
-		var r struct {
-			Thread struct {
-				Cwd string `json:"cwd"`
-			} `json:"thread"`
-		}
-		decodeLenient(res, &r)
-		s.cwd = r.Thread.Cwd
+	t, err := readThread(cctx, s.conn, root)
+	if err == nil && t.ParentThreadID != "" {
+		s.conn.close()
+		return nil, fmt.Errorf("thread %s is a subagent of %s; attach its root instead (`entire stream list`)", root, t.ParentThreadID)
 	}
+	s.cwd = t.Cwd
 	return s, nil
 }
 
@@ -86,26 +124,26 @@ func (s *codexSource) receive(_ []byte, m rpcMsg) {
 }
 
 func (s *codexSource) run(ctx context.Context, st *Status, emit func(Record)) error {
+	s.st, s.emit = st, emit
 	defer s.conn.close()
-	resumeSeq, active, err := s.attach(ctx, st)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil
-		}
-		return err
-	}
-	defer s.detach(st)
+	defer s.detach()
 	st.update(func(v *View) {
-		v.Source, v.LastSourceAt, v.Stream = "daemon attached (app-server "+s.daemon.AppServerVersion+")", time.Now(), StreamWaiting
+		v.Source, v.Stream = "daemon connected (app-server "+s.daemon.AppServerVersion+")", StreamReplaying
 	})
-	if active {
-		st.setSession("turn active (started before attach; excluded)")
-		st.event("INFO", "attach", "a turn is in progress: waiting for the next turn")
-	} else {
-		st.setSession(sessionIdle)
+	if err := s.attach(ctx, discovery{id: s.root}); err != nil {
+		return s.quiet(ctx, err)
 	}
-
-	f := codexFilter{thread: s.thread, after: resumeSeq, eligible: map[string]bool{}}
+	// Descendants that already exist: the daemon's ancestor index, attached
+	// parent first. Children spawned later are found live.
+	if err := s.attachDescendants(ctx); err != nil {
+		return s.quiet(ctx, err)
+	}
+	if err := s.drainQueue(ctx); err != nil {
+		return s.quiet(ctx, err)
+	}
+	st.update(func(v *View) {
+		v.Source, v.Stream = fmt.Sprintf("subscribed to %d thread(s) (app-server %s)", s.subscribedCount(), s.daemon.AppServerVersion), StreamStreaming
+	})
 	for {
 		select {
 		case <-ctx.Done():
@@ -116,106 +154,309 @@ func (s *codexSource) run(ctx context.Context, st *Status, emit func(Record)) er
 			st.update(func(v *View) { v.Source = "daemon disconnected" })
 			return fmt.Errorf("the Codex daemon connection closed: %w", s.conn.err)
 		case m := <-s.inbox:
-			rec, state, ok := f.accept(m)
-			if state != "" {
-				st.setSession(state)
+			if err := s.handle(m); err != nil {
+				return err
 			}
-			if f.started && st.Snapshot().Stream == StreamWaiting {
-				st.update(func(v *View) { v.Stream = StreamStreaming })
-			}
-			if !ok {
-				continue
-			}
-			st.sourceEvent()
-			emit(rec)
-			if m.Method == methodThreadClosed {
-				return errSourceEnded
+			if err := s.drainQueue(ctx); err != nil {
+				return s.quiet(ctx, err)
 			}
 		}
 	}
 }
 
-// attach subscribes with thread/resume, waiting (bounded, cancelable) while
-// a brand-new thread has no saved rollout yet. It returns the resume
-// response's arrival seq and whether a turn was already running.
-func (s *codexSource) attach(ctx context.Context, st *Status) (uint64, bool, error) {
+func (s *codexSource) subscribedCount() int {
+	n := 0
+	for _, t := range s.threads {
+		if t.subscribed {
+			n++
+		}
+	}
+	return n
+}
+
+// quiet turns an error caused by stopping into a plain stop.
+func (s *codexSource) quiet(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return nil //nolint:nilerr // the stop is the result; the call it interrupted failed because of it
+	}
+	return err
+}
+
+// attachDescendants attaches the root's existing descendants, each after
+// its parent; one whose parent is not in the tree is not followed.
+func (s *codexSource) attachDescendants(ctx context.Context) error {
+	var all []codexThread
+	cursor := ""
+	for range 50 {
+		p := map[string]any{"ancestorThreadId": s.root, "sourceKinds": subagentKinds, fieldLimit: 50}
+		if cursor != "" {
+			p["cursor"] = cursor
+		}
+		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		res, err := s.conn.call(cctx, "thread/list", p)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("list the root's subagents: %w", err)
+		}
+		var r struct {
+			Data       []codexThread `json:"data"`
+			NextCursor *string       `json:"nextCursor"`
+		}
+		decodeLenient(res, &r)
+		all = append(all, r.Data...)
+		if r.NextCursor == nil || *r.NextCursor == "" {
+			break
+		}
+		cursor = *r.NextCursor
+	}
+	for progress := true; progress; {
+		progress = false
+		for _, t := range all {
+			if s.threads[t.ID] != nil || s.threads[t.ParentThreadID] == nil {
+				continue
+			}
+			if err := s.attach(ctx, discovery{id: t.ID, parent: t.ParentThreadID}); err != nil {
+				return err
+			}
+			progress = true
+		}
+	}
+	return nil
+}
+
+func (s *codexSource) drainQueue(ctx context.Context) error {
+	for len(s.queue) > 0 {
+		d := s.queue[0]
+		s.queue = s.queue[1:]
+		if s.threads[d.id] != nil {
+			continue
+		}
+		// The parent's item names the child; the daemon confirms ancestry.
+		cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		t, err := readThread(cctx, s.conn, d.id)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("read subagent %s: %w", d.id, err)
+		}
+		if t.ParentThreadID != d.parent {
+			s.st.event("INFO", "subagent", fmt.Sprintf("%s is not a child of %s (parent %q): not followed", d.id, d.parent, t.ParentThreadID))
+			continue
+		}
+		if err := s.attach(ctx, d); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// attach subscribes one thread and sends its history. A thread that is not
+// loaded (a finished subagent) is only read: subscribing would load it.
+func (s *codexSource) attach(ctx context.Context, d discovery) error {
+	if len(s.threads) >= maxThreads {
+		return fmt.Errorf("more than %d threads in the observed tree; stream incomplete", maxThreads)
+	}
+	t := &codexThreadState{id: d.id, parent: d.parent, path: d.path, items: map[string]*itemState{}, turnsEnded: map[string]bool{}}
+	s.threads[d.id] = t
+	if t.parent == "" {
+		t.path = "root"
+	}
+	s.st.setThread(t.id, func(v *ThreadView) { v.Parent, v.Path, v.Phase, v.State = t.parent, t.path, "attaching", "unknown" })
+
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	info, err := readThread(cctx, s.conn, t.id)
+	cancel()
+	if err != nil {
+		return fmt.Errorf("read thread %s: %w", t.id, err)
+	}
+	if t.parent != "" {
+		// The agent path from the spawn item, plus Codex's nickname for it.
+		t.path = firstNonEmpty(s.paths[t.id], t.path, t.id)
+		if nick := firstNonEmpty(info.AgentNickname, info.AgentRole); nick != "" {
+			t.path += " (" + nick + ")"
+		}
+	}
+	cwd := firstNonEmpty(info.Cwd, s.cwd)
+	if info.Status.Type != "notLoaded" {
+		if err := s.subscribe(ctx, t); err != nil {
+			return err
+		}
+		// Status changes before the subscription are not delivered to it:
+		// read the status again; later changes arrive live.
+		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		now, err := readThread(cctx, s.conn, t.id)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("read thread %s: %w", t.id, err)
+		}
+		info.Status = now.Status
+	} else {
+		t.ended = true
+	}
+	active := info.Status.Type == "active"
+	s.st.setThread(t.id, func(v *ThreadView) {
+		v.Path, v.State = t.path, firstNonEmpty(codexState(info.Status.Type, info.Status.ActiveFlags), info.Status.Type)
+	})
+
+	// The child's session is linked under its parent before its own updates.
+	if t.parent != "" {
+		s.announce(t)
+	}
+	s.send(t, infoEvent("observer", object{"readOnly": true}))
+	s.send(t, infoEvent("agent", object{"initialize": object{"agentInfo": object{fieldName: "Codex", fieldVersion: s.daemon.AppServerVersion}},
+		"sessionParams": object{"cwd": cwd}}))
+	s.send(t, infoEvent("replay", object{fieldState: "start", "method": "thread/turns/list"}))
+	s.st.setThread(t.id, func(v *ThreadView) { v.Phase = "history" })
+	last, err := s.history(ctx, t)
+	if err != nil {
+		return err
+	}
+	s.send(t, infoEvent("replay", object{fieldState: "end"}))
+	if last.id != "" && last.status != codexInProgress && !active {
+		s.send(t, turnEnd(last.status)) // the replayed turns ended; the session waits for input
+	}
+	phase := "live"
+	if t.ended {
+		phase = "history only (not loaded)"
+		if t.parent != "" {
+			s.send(s.threads[t.parent], object{fieldSessUpd: "subagent_state_update", fieldSubagentSession: t.id, fieldState: "completed"})
+		}
+	}
+	s.st.setThread(t.id, func(v *ThreadView) { v.Phase = phase })
+	s.st.event("INFO", "attach", fmt.Sprintf("%s %s: history sent, %s", t.path, t.id, phase))
+	return nil
+}
+
+// subscribe makes the daemon send this connection the thread's live
+// events. A brand-new root has no rollout until its first turn: wait.
+func (s *codexSource) subscribe(ctx context.Context, t *codexThreadState) error {
 	deadline := time.Now().Add(codexAttachWait)
 	for attempt := 0; ; attempt++ {
 		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		m, err := s.conn.callMsg(cctx, "thread/resume", map[string]any{fieldThreadID: s.thread, "excludeTurns": true})
+		m, err := s.conn.callMsg(cctx, "thread/resume", map[string]any{fieldThreadID: t.id, "excludeTurns": true})
 		cancel()
 		if err == nil {
-			var r struct {
-				Thread struct {
-					Cwd    string `json:"cwd"`
-					Status struct {
-						Type string `json:"type"`
-					} `json:"status"`
-				} `json:"thread"`
-			}
-			decodeLenient(m.Result, &r)
-			if r.Thread.Cwd != "" {
-				s.cwd = r.Thread.Cwd
-			}
-			return m.seq, r.Thread.Status.Type == "active", nil
+			t.subscribed, t.resumeSeq = true, m.seq
+			return nil
 		}
-		if !strings.Contains(err.Error(), "no rollout found") || time.Now().After(deadline) {
-			return 0, false, err
+		if t.parent != "" || !strings.Contains(err.Error(), "no rollout found") || time.Now().After(deadline) {
+			return fmt.Errorf("subscribe to %s: %w", t.id, err)
 		}
 		if attempt == 0 {
-			st.update(func(v *View) { v.Source = "attach wait: the new thread has no saved turn yet" })
-			st.event("INFO", "thread/resume", "no rollout found yet: waiting for the thread's first turn")
-		}
-		// Nothing before attachment is eligible: drop what arrived meanwhile.
-		for drained := false; !drained; {
-			select {
-			case <-s.inbox:
-			default:
-				drained = true
-			}
+			s.st.update(func(v *View) { v.Source = "attach wait: the new thread has no saved turn yet" })
 		}
 		select {
 		case <-ctx.Done():
-			return 0, false, fmt.Errorf("attach: %w", ctx.Err())
+			return fmt.Errorf("attach: %w", ctx.Err())
 		case <-s.conn.done:
-			return 0, false, fmt.Errorf("the Codex daemon connection closed: %w", s.conn.err)
+			return fmt.Errorf("the Codex daemon connection closed: %w", s.conn.err)
 		case <-time.After(time.Second):
 		}
 	}
 }
 
-// detach unsubscribes this connection only; the thread and its own
-// client are untouched. Bounded so stop stays prompt with a stuck daemon.
-func (s *codexSource) detach(st *Status) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	if _, err := s.conn.call(ctx, "thread/unsubscribe", map[string]any{fieldThreadID: s.thread}); err != nil {
-		st.event("INFO", "thread/unsubscribe", err.Error())
+type turnInfo struct{ id, status string }
+
+// history sends the thread's persisted turns, oldest first, page by page.
+// Items still in progress are left for their live completion.
+func (s *codexSource) history(ctx context.Context, t *codexThreadState) (turnInfo, error) {
+	var last turnInfo
+	cursor := ""
+	for page := 0; ; page++ {
+		if page > 10000 {
+			return last, fmt.Errorf("history of %s did not end; stream incomplete", t.id)
+		}
+		p := map[string]any{fieldThreadID: t.id, "itemsView": "full", "sortDirection": "asc", fieldLimit: historyPage}
+		if cursor != "" {
+			p["cursor"] = cursor
+		}
+		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		res, err := s.conn.call(cctx, "thread/turns/list", p)
+		cancel()
+		if err != nil {
+			return last, fmt.Errorf("read the history of %s: %w; stream incomplete", t.id, err)
+		}
+		var r struct {
+			Data []struct {
+				ID     string      `json:"id"`
+				Status string      `json:"status"`
+				Items  []codexItem `json:"items"`
+			} `json:"data"`
+			NextCursor *string `json:"nextCursor"`
+		}
+		decodeLenient(res, &r)
+		for _, turn := range r.Data {
+			for _, it := range turn.Items {
+				if !isTextItem(it.Type) && it.Type != itemSubAgent && it.Status == codexInProgress {
+					// Running now: shown as running; its final state comes live.
+					s.send(t, toolStart(it))
+					t.items[it.ID] = &itemState{opened: true}
+					continue
+				}
+				s.sendItem(t, it, nil)
+				t.items[it.ID] = &itemState{done: true}
+			}
+			if turn.Status != codexInProgress {
+				t.turnsEnded[turn.ID] = true
+			}
+			last = turnInfo{turn.ID, turn.Status}
+		}
+		if r.NextCursor == nil || *r.NextCursor == "" {
+			return last, nil
+		}
+		cursor = *r.NextCursor
+	}
+}
+
+// sendItem sends a whole item (st: its live state, nil from history).
+func (s *codexSource) sendItem(t *codexThreadState, it codexItem, st *itemState) {
+	switch {
+	case isTextItem(it.Type):
+		for _, u := range textUpdates(it) {
+			s.send(t, u)
+		}
+	case it.Type == itemSubAgent:
+		s.send(t, func() object { u := toolStart(it); u[fieldStatus] = statusDone; return u }())
+		if it.Kind == "started" && it.AgentThreadID != "" {
+			s.discover(t, it.AgentThreadID, it.AgentPath)
+		}
+	default:
+		if st == nil || !st.opened {
+			s.send(t, toolStart(it))
+		}
+		s.send(t, toolFinish(it))
+	}
+}
+
+// discover records a child named by a tracked thread's item.
+func (s *codexSource) discover(parent *codexThreadState, child, path string) {
+	if path != "" {
+		s.paths[child] = path
+	}
+	if c := s.threads[child]; c != nil {
+		if c.parent == parent.id && !c.announced {
+			s.announce(c)
+		}
 		return
 	}
-	st.update(func(v *View) { v.Source = "detached (unsubscribed)" })
+	s.queue = append(s.queue, discovery{id: child, parent: parent.id, path: path})
 }
 
-// codexFilter decides which daemon messages belong to the stream: those of
-// the selected thread, in turns that started after attachment.
-type codexFilter struct {
-	thread   string
-	after    uint64 // seq of the thread/resume response
-	eligible map[string]bool
-	started  bool // an eligible turn has started
+// announce links a child's session under its parent's.
+func (s *codexSource) announce(c *codexThreadState) {
+	if p := s.threads[c.parent]; p != nil && !c.announced {
+		c.announced = true
+		s.send(p, spawned(c.id, c.path))
+	}
 }
 
-// thread-level notifications forwarded once streaming started.
-var codexThreadLevel = map[string]bool{
-	"thread/compacted": true, methodThreadClosed: true, "thread/name/updated": true, "error": true,
-	"serverRequest/resolved": true, // carries no turnId; settles a forwarded approval request
-}
-
-// accept returns the record to forward (ok) and any observed session state.
-func (f *codexFilter) accept(m rpcMsg) (rec Record, state string, ok bool) {
+// handle processes one live daemon message.
+func (s *codexSource) handle(m rpcMsg) error {
 	var p struct {
-		ThreadID string `json:"threadId"`
-		TurnID   string `json:"turnId"`
+		ThreadID string    `json:"threadId"`
+		TurnID   string    `json:"turnId"`
+		ItemID   string    `json:"itemId"`
+		Delta    string    `json:"delta"`
+		Item     codexItem `json:"item"`
 		Turn     struct {
 			ID     string `json:"id"`
 			Status string `json:"status"`
@@ -224,69 +465,126 @@ func (f *codexFilter) accept(m rpcMsg) (rec Record, state string, ok bool) {
 			Type        string   `json:"type"`
 			ActiveFlags []string `json:"activeFlags"`
 		} `json:"status"`
-		Item struct {
-			Type    string `json:"type"`
-			Command string `json:"command"`
-			Text    string `json:"text"`
-		} `json:"item"`
-		Delta   string `json:"delta"`
-		Command string `json:"command"`
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+		WillRetry bool `json:"willRetry"`
 	}
 	decodeLenient(m.Params, &p)
-	// Unscoped (account, rate limits) or another thread's: never ours.
-	if p.ThreadID != f.thread {
-		return Record{}, "", false
+	t := s.threads[p.ThreadID]
+	// Another thread's (not in this tree), or sent before this connection
+	// subscribed to it: the history read covers the latter.
+	if t == nil || !t.subscribed || m.seq <= t.resumeSeq {
+		return nil
 	}
-	turn := firstNonEmpty(p.TurnID, p.Turn.ID)
-	isRequest := len(m.ID) > 0
-
-	switch {
-	case m.Method == "turn/started" && m.seq > f.after:
-		f.eligible[turn], f.started = true, true
-		state = "turn active"
-	case m.Method == "thread/status/changed":
-		state = codexState(p.Status.Type, p.Status.ActiveFlags)
-	case m.Method == "turn/completed" && f.eligible[turn]:
-		state = sessionIdle
-		if p.Turn.Status == "failed" {
+	if len(m.ID) > 0 { // a server request: the agent's own client answers it
+		s.st.setThread(t.id, func(v *ThreadView) { v.State = "waiting for approval" })
+		s.st.event("INFO", t.path+" "+m.Method, "left to the Codex client")
+		return nil
+	}
+	now := time.Now()
+	s.st.update(func(v *View) { v.LastSourceAt = now })
+	s.st.setThread(t.id, func(v *ThreadView) { v.LastEvent = now })
+	switch m.Method {
+	case "item/started":
+		it := p.Item
+		if st := t.items[it.ID]; st != nil && st.done {
+			return nil
+		}
+		st := &itemState{streaming: it.Type == itemAgentMsg}
+		t.items[it.ID] = st
+		if !isTextItem(it.Type) && it.Type != itemSubAgent {
+			s.send(t, toolStart(it))
+			st.opened = true
+		}
+	case "item/agentMessage/delta":
+		if st := t.items[p.ItemID]; st != nil && st.streaming && !st.done && p.Delta != "" {
+			st.text.WriteString(p.Delta)
+			s.send(t, chunk(updAgentChunk, p.Delta, p.ItemID))
+		}
+	case "item/completed":
+		it := p.Item
+		st := t.items[it.ID]
+		if st != nil && st.done {
+			return nil
+		}
+		if st != nil && st.streaming {
+			// Text progress: send only what the deltas did not.
+			sent := st.text.String()
+			if rest, ok := strings.CutPrefix(it.Text, sent); ok {
+				if rest != "" {
+					s.send(t, chunk(updAgentChunk, rest, it.ID))
+				}
+			} else {
+				s.st.event("INFO", t.path+" agentMessage", "streamed text differs from the completed message")
+			}
+		} else {
+			s.sendItem(t, it, st)
+		}
+		t.items[it.ID] = &itemState{done: true}
+	case "turn/started":
+		s.st.setThread(t.id, func(v *ThreadView) { v.State = "turn active" })
+	case "turn/completed":
+		if !t.turnsEnded[p.Turn.ID] {
+			t.turnsEnded[p.Turn.ID] = true
+			s.send(t, turnEnd(p.Turn.Status))
+		}
+		t.items = map[string]*itemState{} // later events of this turn are not expected
+		state := sessionIdle
+		if p.Turn.Status == statusFailed {
 			state = sessionFailed
 		}
-	case m.Method == methodThreadClosed:
-		state = "ended"
-	case isRequest && f.eligible[turn]:
-		state = "waiting for approval"
-		if strings.Contains(m.Method, "requestUserInput") || strings.Contains(m.Method, "elicitation") {
-			state = "waiting for user input"
+		s.st.setThread(t.id, func(v *ThreadView) { v.State = state })
+	case "thread/status/changed":
+		if state := codexState(p.Status.Type, p.Status.ActiveFlags); state != "" {
+			s.st.setThread(t.id, func(v *ThreadView) { v.State = state })
+		}
+	case "error":
+		s.st.event("ERROR", t.path+" error", p.Error.Message)
+		if !p.WillRetry {
+			s.send(t, errorCall(fmt.Sprintf("codex-error-%d", m.seq), p.Error.Message))
+		}
+	case methodThreadClosed:
+		t.ended, t.subscribed = true, false
+		s.st.setThread(t.id, func(v *ThreadView) { v.State, v.Phase = "ended", "ended" })
+		if t.parent == "" {
+			return errSourceEnded
+		}
+		if p := s.threads[t.parent]; p != nil {
+			s.send(p, object{fieldSessUpd: "subagent_state_update", fieldSubagentSession: t.id, fieldState: "completed"})
 		}
 	}
+	return nil
+}
 
-	switch {
-	case turn != "" && f.eligible[turn]:
-	case turn == "" && f.started && codexThreadLevel[m.Method]:
-	default:
-		return Record{}, state, false
+// send queues one update for a thread's session.
+func (s *codexSource) send(t *codexThreadState, u object) {
+	label, ok := u[fieldSessUpd].(string)
+	if !ok {
+		label = "update"
 	}
-	kind := "codex.notification"
-	if isRequest {
-		kind = "codex.serverRequest"
+	s.emit(Record{Session: t.id, Payload: update(t.id, u), Label: t.path + " " + label, Preview: preview(u)})
+}
+
+// detach unsubscribes this connection from every thread it subscribed to;
+// the threads and their own clients are untouched. Bounded so a stuck
+// daemon cannot hold up stop.
+func (s *codexSource) detach() {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	n := 0
+	for _, t := range s.threads {
+		if !t.subscribed {
+			continue
+		}
+		if _, err := s.conn.call(ctx, "thread/unsubscribe", map[string]any{fieldThreadID: t.id}); err != nil {
+			s.st.event("INFO", "thread/unsubscribe", t.id+": "+err.Error())
+			continue
+		}
+		t.subscribed = false
+		n++
 	}
-	preview := p.Delta
-	switch {
-	case p.Item.Command != "":
-		preview = p.Item.Command
-	case p.Item.Text != "":
-		preview = p.Item.Text
-	case p.Command != "":
-		preview = p.Command
-	case p.Turn.Status != "":
-		preview = p.Turn.Status
-	}
-	label := m.Method
-	if p.Item.Type != "" {
-		label += " " + p.Item.Type
-	}
-	// The whole native message (method, params, emittedAtMs) is forwarded.
-	return Record{Kind: kind, Payload: m.raw, ObservedAt: time.Now(), Label: label, Preview: preview}, state, true
+	s.st.update(func(v *View) { v.Source = fmt.Sprintf("detached (unsubscribed from %d thread(s))", n) })
 }
 
 // codexState maps the daemon's native thread status to the shown state.
@@ -307,7 +605,7 @@ func codexState(typ string, flags []string) string {
 	case "systemError":
 		return sessionFailed
 	case "notLoaded":
-		return "ended"
+		return "not loaded"
 	}
 	return ""
 }

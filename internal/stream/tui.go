@@ -106,8 +106,14 @@ loop:
 	}
 	restore()
 	v := st.Snapshot()
-	fmt.Fprintf(out, "entire stream %s:%s — %s\n  source ID  %s\n  remote ID  %s\n  viewer     %s\n  forwarded  %d record(s), %s, %d failed (sent = accepted over HTTP, not proof of rendering)\n",
+	fmt.Fprintf(out, "entire stream %s:%s — %s\n  source ID  %s\n  remote ID  %s\n  viewer     %s\n  forwarded  %d ACP update(s), %s, %d failed (accepted over HTTP, not proof of rendering)\n",
 		v.Provider, v.SourceID, v.Stream, v.SourceID, firstNonEmpty(v.RemoteID, "none"), firstNonEmpty(v.Viewer, "none"), v.Sent, humanBytes(v.Bytes), v.Failed)
+	for _, t := range v.Threads {
+		fmt.Fprintf(out, "  thread     %s %s — %s, %s, %d update(s)\n", t.Path, t.ID, t.Phase, t.State, t.Sent)
+	}
+	if v.LastError != "" {
+		fmt.Fprintf(out, "  error      %s\n", v.LastError)
+	}
 	return result
 }
 
@@ -153,8 +159,7 @@ func drawStatus(out io.Writer, v View, finished bool) {
 	pair("Stream", v.Stream, running)
 	pair("Source", v.Source, "Last event "+ago(v.LastSourceAt))
 	pair("ACP server", v.ACP, v.Server)
-	pair("Session", v.Session, "Updated "+ago(v.SessionAt))
-	field("Forwarding", fmt.Sprintf("%d records sent · %d pending · %d failed", v.Sent, v.Pending, v.Failed))
+	field("Forwarding", fmt.Sprintf("%d ACP updates accepted · %d pending · %d failed", v.Sent, v.Pending, v.Failed))
 	pair("Last send", ago(v.LastSend), humanBytes(v.Bytes)+" sent")
 	field("Viewer", firstNonEmpty(v.Viewer, "pending"))
 	if v.LastError != "" {
@@ -164,12 +169,24 @@ func drawStatus(out io.Writer, v View, finished bool) {
 		field("ACP error", v.ACPError)
 	}
 	add("")
+	add(fmt.Sprintf("Threads (%d): root and subagents", len(v.Threads)))
+	for _, t := range v.Threads {
+		head := t.Path + "  " + t.ID
+		if t.Parent != "" {
+			head += "  ← " + t.Parent
+		}
+		for _, l := range wrap(head, w-2) {
+			add("  " + l)
+		}
+		add(truncate(fmt.Sprintf("      %-26s %-22s %d updates, last event %s", t.Phase, firstNonEmpty(t.State, "?"), t.Sent, ago(t.LastEvent)), w))
+	}
+	add("")
 	for _, e := range v.Recent {
 		l := fmt.Sprintf("%s  %-7s %-30s %s", e.Time.Format("15:04:05"), e.State, e.Kind, oneLine(e.Preview, w))
 		add(truncate(l, w))
 	}
 	add("")
-	add("Counts are native records, not chat messages; sent = accepted over HTTP. Check the viewer for the rendered chat.")
+	add("Counts are ACP updates accepted over HTTP, not chat messages or proof of rendering. Check the viewer.")
 	if finished {
 		add("[q] Exit")
 	} else {

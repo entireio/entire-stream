@@ -9,8 +9,8 @@ import (
 // Stream states shown to the operator.
 const (
 	StreamConnecting = "CONNECTING"
-	StreamWaiting    = "WAITING FOR NEXT TURN"
-	StreamStreaming  = "STREAMING"
+	StreamReplaying  = "SENDING HISTORY"
+	StreamStreaming  = "STREAMING LIVE"
 	StreamError      = "ERROR / INCOMPLETE"
 	StreamStopped    = "STOPPED"
 )
@@ -44,14 +44,21 @@ type View struct {
 	ACP      string // connecting, connected, disconnected, closed
 	ACPError string
 
-	Session   string // unknown, idle, turn active, waiting for approval, ...
-	SessionAt time.Time
-
 	Sent, Pending, Failed int
 	Bytes                 int64
 	LastSend              time.Time
 
-	Recent []Event
+	Threads []ThreadView // the root first, then subagents in discovery order
+	Recent  []Event
+}
+
+// ThreadView is one observed thread: the root or a subagent.
+type ThreadView struct {
+	ID, Parent, Path string
+	Phase            string // attaching, history, live, history only (not loaded), ended
+	State            string // idle, turn active, waiting for approval, ...
+	Sent             int    // ACP updates accepted for its session
+	LastEvent        time.Time
 }
 
 // Event is one line of the recent-activity tail.
@@ -64,7 +71,7 @@ type Event struct {
 
 func newStatus(provider, sourceID string) *Status {
 	return &Status{v: View{Provider: provider, SourceID: sourceID, Stream: StreamConnecting, Started: time.Now(),
-		ACP: "connecting", Session: "unknown", Source: "connecting"}}
+		ACP: "connecting", Source: "connecting"}}
 }
 
 // update applies f under the lock and reports the change.
@@ -110,17 +117,23 @@ func (s *Status) OnChange(f func(View, *Event)) {
 func (s *Status) snapshotLocked() View {
 	c := s.v
 	c.Recent = append([]Event(nil), s.v.Recent...)
+	c.Threads = append([]ThreadView(nil), s.v.Threads...)
 	return c
 }
 
-// setSession records an explicitly observed session state.
-func (s *Status) setSession(state string) {
-	s.update(func(v *View) { v.Session, v.SessionAt = state, time.Now() })
-}
-
-// sourceEvent records that the source just produced something.
-func (s *Status) sourceEvent() {
-	s.update(func(v *View) { v.LastSourceAt = time.Now() })
+// setThread updates (adding it if new) one thread's view.
+func (s *Status) setThread(id string, f func(*ThreadView)) {
+	s.update(func(v *View) {
+		for i := range v.Threads {
+			if v.Threads[i].ID == id {
+				f(&v.Threads[i])
+				return
+			}
+		}
+		t := ThreadView{ID: id}
+		f(&t)
+		v.Threads = append(v.Threads, t)
+	})
 }
 
 // ago renders a time as "3s ago" ("never" when zero).

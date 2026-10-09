@@ -68,6 +68,32 @@ python3 scripts/observer-smoke.py --entire "$(command -v entire)" \
   --plugin ./bin/entire-stream --debug-server ./bin/acp-debug-server
 ```
 
+## Stream a Codex session and its subagents (read-only)
+
+```sh
+entire stream list                      # Claude transcripts here + Codex threads in the shared daemon
+entire stream codex:<thread-id>         # history, then live, until Ctrl-C / [q]
+entire stream codex:<thread-id> --plain # status lines instead of the status screen
+```
+
+`codex:<thread-id>` attaches to a root thread loaded in Codex's shared
+app-server daemon (`codex app-server daemon version`) and follows every
+subagent it spawned, at any depth. Each thread becomes its own read-only
+session in the viewer, linked under its parent: messages, exposed reasoning,
+commands, edits and other tool calls with their results, turn ends. History
+is sent first (paginated `thread/turns/list`, which neither loads nor runs a
+thread), then live events; a child spawned later is found from its parent's
+spawn item and confirmed with `thread/read`. The observer never answers
+approvals, starts turns or closes agents; Ctrl-C unsubscribes it from every
+thread and leaves the agents running. No Claude installation, hooks or
+`ENTIRE_STREAM` are needed. `--server` defaults to `$ENTIRE_STREAM_SERVER`,
+then `http://127.0.0.1:8787/acp`; like the Claude observer it accepts only
+loopback endpoints (tunnel to a remote server). A refused or failed upload,
+an unreadable child history or a full queue ends the stream as
+`ERROR / INCOMPLETE`; restart it. Codex 0.162.0 sends a subagent's task
+prompt encrypted, so the viewer labels it unavailable. Details:
+[progress notes](docs/implementation/session-streaming-progress.md).
+
 ## Try it: chat with an agent and watch it live
 
 Terminal 1 — the debug server:
@@ -368,13 +394,12 @@ golangci-lint uses the linter set from entireio/cli but only reports issues intr
 
 ## Session streaming PoC
 
-`entire stream <session-id>` streams an existing Claude Code or Codex session to the
-debug server above: select a session, capture new content, send native records,
-and render the parsed conversation in the viewer. The plugin executable lives
-in `cmd/entire-stream`, with implementation under `internal/stream`.
+The commands above are the v3 session-streaming PoC: main's Claude observer
+unchanged, plus `list` and Codex attachment (`internal/streamcmd`,
+`internal/stream`).
 
 - [PoC specification](docs/specs/session-streaming.md): scope, CLI/TUI, repository fit, alternatives, and demo criteria.
-- [PoC ingestion agreement](docs/specs/acp-session-ingestion.md): the small payload agreement needed for server-side parsing.
+- [PoC ingestion agreement](docs/specs/acp-session-ingestion.md): historical; superseded by client-side parsing.
 - [Implementation tasks](docs/specs/session-streaming-tasks.md): ordered work, dependencies, and acceptance criteria for the PoC.
 - [Exploration review](docs/specs/streaming-exploration-review.md): prototype evidence, reuse decisions, and remaining validation gaps.
 - [Implementation progress](docs/implementation/session-streaming-progress.md) and [runbook](docs/implementation/session-streaming-runbook.md).

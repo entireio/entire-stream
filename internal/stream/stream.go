@@ -5,7 +5,6 @@ package stream
 
 import (
 	"encoding/json"
-	"io"
 )
 
 // Version is the plugin version reported to the daemon and the server.
@@ -20,8 +19,20 @@ const (
 	fieldMessage   = "message"
 	jsonrpcVersion = "2.0"
 
-	fieldThreadID      = "threadId"
-	methodThreadClosed = "thread/closed"
+	fieldThreadID        = "threadId"
+	fieldName            = "name"
+	fieldType            = "type"
+	fieldToolCallID      = "toolCallId"
+	fieldText            = "text"
+	fieldTitle           = "title"
+	fieldLimit           = "limit"
+	fieldState           = "state"
+	fieldContent         = "content"
+	fieldStatus          = "status"
+	fieldSubagentSession = "subagentSessionId"
+	codexInProgress      = "inProgress"
+	kindOther            = "other"
+	methodThreadClosed   = "thread/closed"
 
 	sessionIdle     = "idle"
 	sessionFailed   = "failed"
@@ -43,12 +54,6 @@ func encodeJSON(v any) []byte {
 		return []byte("null")
 	}
 	return b
-}
-
-// closeQuietly closes c when nothing useful can be done about a failure
-// (response bodies already read, connections being abandoned).
-func closeQuietly(c io.Closer) {
-	_ = c.Close()
 }
 
 // rpcMessage is a JSON-RPC 2.0 request (id set) or notification (id nil).

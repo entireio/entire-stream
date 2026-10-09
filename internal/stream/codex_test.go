@@ -1,11 +1,17 @@
 package stream
 
+// The Codex tree capture against a scripted daemon speaking the 0.162.0
+// shapes recorded live in docs/implementation/evidence/codex-r3-0.162.0,
+// and a recording ACP endpoint.
+
 import (
-	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,297 +22,387 @@ import (
 	"github.com/coder/websocket"
 )
 
-// fixtureMessages replays a probe capture as the daemon connection saw it:
-// every message in arrival order with its seq; "resume" marks attachment.
-func fixtureMessages(t *testing.T, path string) (msgs []rpcMsg, resumeSeq uint64) {
+const (
+	fakeData = "data"
+	tRoot    = "root-1"
+	tChild   = "child-a"
+	tNest    = "grandchild-g"
+	tOther   = "unrelated-u" // loaded, same directory, another tree
+)
+
+type fakeThread struct {
+	parent, nick, status string
+	turns                []string // JSON turns, oldest first
+}
+
+// fakeCodex is a scripted shared daemon: thread metadata and history come
+// from threads; push sends notifications to the observer's connection.
+type fakeCodex struct {
+	threads map[string]fakeThread
+	// beforeResume is sent to the client just before answering its
+	// thread/resume of that thread (an event the subscription must not own).
+	beforeResume map[string]string
+	failHistory  string // thread whose history read fails
+
+	mu          sync.Mutex
+	conn        *websocket.Conn
+	subscribed  map[string]bool
+	unsub       []string
+	clientNoMtd int // client messages without a method (responses): must stay 0
+}
+
+func (f *fakeCodex) push(t *testing.T, msg string) {
 	t.Helper()
-	f, err := os.Open(path)
-	if err != nil {
+	f.mu.Lock()
+	c := f.conn
+	f.mu.Unlock()
+	if err := c.Write(context.Background(), websocket.MessageText, []byte(msg)); err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(nil, 16<<20)
-	var seq uint64
-	for sc.Scan() {
-		var line struct {
-			Dir string          `json:"dir"`
-			Msg json.RawMessage `json:"msg"`
-		}
-		if json.Unmarshal(sc.Bytes(), &line) != nil {
-			continue
-		}
-		seq++
-		if line.Dir == "resume" {
-			resumeSeq = seq
-			continue
-		}
-		var m rpcMsg
-		if err := json.Unmarshal(line.Msg, &m); err != nil {
-			t.Fatal(err)
-		}
-		m.seq, m.raw = seq, line.Msg
-		msgs = append(msgs, m)
-	}
-	return msgs, resumeSeq
 }
 
-func TestCodexFilterExcludesTurnInProgressAtAttach(t *testing.T) {
-	const thread = "01a11b6f-7629-72d3-a1ed-e736aa8fe0fc"
-	const running = "01a11b72-805e-7fe3-a4d4-9a6a16132d84" // started before attach
-	msgs, resume := fixtureMessages(t, "../../testdata/stream/codex-midturn.jsonl")
-	f := codexFilter{thread: thread, after: resume, eligible: map[string]bool{}}
-	var forwarded []string
-	var states []string
-	for _, m := range msgs {
-		rec, state, ok := f.accept(m)
-		if state != "" {
-			states = append(states, state)
-		}
-		if !ok {
-			continue
-		}
-		forwarded = append(forwarded, rec.Label)
-		if strings.Contains(string(rec.Payload), running) {
-			t.Fatalf("record of the turn running at attach leaked: %s", rec.Label)
-		}
-	}
-	want := []string{"turn/started", "item/started userMessage", "item/completed userMessage", "item/started agentMessage",
-		"item/agentMessage/delta", "item/completed agentMessage", "thread/tokenUsage/updated", "turn/completed"}
-	// The capture ends as one more turn starts; it is new, so it is forwarded too.
-	if len(forwarded) < len(want) || strings.Join(forwarded[:len(want)], ",") != strings.Join(want, ",") {
-		t.Fatalf("forwarded %v\nwant %v", forwarded, want)
-	}
-	if !strings.Contains(strings.Join(states, ","), "turn active,idle") {
-		t.Fatalf("states %v", states)
-	}
-}
-
-func TestCodexFilterSessionIsolation(t *testing.T) {
-	const thread = "01a11b6f-7629-72d3-a1ed-e736aa8fe0fc"
-	msgs, resume := fixtureMessages(t, "../../testdata/stream/codex-attached.jsonl")
-	f := codexFilter{thread: thread, after: resume, eligible: map[string]bool{}}
-	requests, resolved := 0, 0
-	for _, m := range msgs {
-		rec, _, ok := f.accept(m)
-		if !ok {
-			continue
-		}
-		var p struct {
-			Params struct {
-				ThreadID string `json:"threadId"`
-			} `json:"params"`
-		}
-		if err := json.Unmarshal(rec.Payload, &p); err != nil {
-			t.Fatal(err)
-		}
-		if p.Params.ThreadID != thread {
-			t.Fatalf("forwarded another thread's or an unscoped record: %s", rec.Payload)
-		}
-		if rec.Kind == "codex.serverRequest" {
-			requests++
-		}
-		if rec.Label == "serverRequest/resolved" {
-			resolved++
-		}
-	}
-	if requests != 2 || resolved != 2 { // the approved write and the denied delete
-		t.Fatalf("approval requests forwarded: %d, resolved: %d", requests, resolved)
-	}
-}
-
-// fakeDaemon serves the daemon's WebSocket protocol on a Unix socket.
-type fakeDaemon struct {
-	sock    string
-	resume  func(n int) (result string, errMsg string)
-	mu      sync.Mutex
-	methods []string
-	conn    chan *websocket.Conn
-}
-
-func newFakeDaemon(t *testing.T) *fakeDaemon {
+func (f *fakeCodex) serve(t *testing.T) {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "es-test-") //nolint:usetesting // t.TempDir paths are too long for Unix sockets
+	dir, err := os.MkdirTemp("/tmp", "es-c-") //nolint:usetesting // a short path for a Unix socket
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	d := &fakeDaemon{sock: filepath.Join(dir, "d.sock"), conn: make(chan *websocket.Conn, 1)}
-	var lc net.ListenConfig
-	ln, err := lc.Listen(t.Context(), "unix", d.sock)
+	sock := filepath.Join(dir, "d.sock")
+	ln, err := net.Listen("unix", sock) //nolint:noctx // test listener
 	if err != nil {
 		t.Fatal(err)
 	}
-	resumes := 0
-	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	f.subscribed = map[string]bool{}
+	hs := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := websocket.Accept(w, r, nil)
 		if err != nil {
 			return
 		}
-		d.conn <- c
+		ctx := context.Background()
 		for {
-			_, b, err := c.Read(context.Background())
+			_, b, err := c.Read(ctx)
 			if err != nil {
 				return
 			}
-			var m rpcMsg
+			var m struct {
+				ID     json.RawMessage `json:"id"`
+				Method string          `json:"method"`
+				Params struct {
+					ThreadID string `json:"threadId"`
+					Cursor   string `json:"cursor"`
+					Ancestor string `json:"ancestorThreadId"`
+				} `json:"params"`
+			}
 			if json.Unmarshal(b, &m) != nil {
 				return
 			}
-			d.mu.Lock()
-			d.methods = append(d.methods, m.Method)
-			d.mu.Unlock()
+			if m.Method == "" {
+				f.mu.Lock()
+				f.clientNoMtd++
+				f.mu.Unlock()
+				continue
+			}
 			if len(m.ID) == 0 {
 				continue
 			}
-			res, errMsg := `{}`, ""
-			if m.Method == "thread/resume" {
-				resumes++
-				res, errMsg = d.resume(resumes)
+			result := `{}`
+			th := f.threads[m.Params.ThreadID]
+			switch m.Method {
+			case "thread/loaded/list":
+				var ids []string
+				for id, ft := range f.threads {
+					if ft.status != "notLoaded" {
+						ids = append(ids, id)
+					}
+				}
+				result = string(encodeJSON(map[string]any{fakeData: ids}))
+			case "thread/read":
+				result = string(encodeJSON(map[string]any{"thread": map[string]any{"id": m.Params.ThreadID, "cwd": "/work/demo",
+					"parentThreadId": nullable(th.parent), "agentNickname": nullable(th.nick), "status": map[string]any{"type": th.status}}}))
+			case "thread/list": // ancestor index: every descendant of the root
+				var data []map[string]any
+				for id, ft := range f.threads {
+					if id != tOther && ft.parent != "" && m.Params.Ancestor == tRoot {
+						data = append(data, map[string]any{"id": id, "parentThreadId": ft.parent, "agentNickname": ft.nick})
+					}
+				}
+				result = string(encodeJSON(map[string]any{fakeData: data, "nextCursor": nil}))
+			case "thread/resume":
+				f.mu.Lock()
+				f.conn = c
+				f.subscribed[m.Params.ThreadID] = true
+				f.mu.Unlock()
+				if pre := f.beforeResume[m.Params.ThreadID]; pre != "" {
+					_ = c.Write(ctx, websocket.MessageText, []byte(pre)) //nolint:errcheck // a failed write ends the test's read loop next
+				}
+			case "thread/turns/list": // one turn per page
+				i := 0
+				fmt.Sscan(strings.TrimPrefix(m.Params.Cursor, "c"), &i) //nolint:errcheck // "" is page 0
+				page := map[string]any{fakeData: []json.RawMessage{}, "nextCursor": nil}
+				if i < len(th.turns) {
+					page[fakeData] = []json.RawMessage{json.RawMessage(th.turns[i])}
+				}
+				if i+1 < len(th.turns) {
+					page["nextCursor"] = fmt.Sprintf("c%d", i+1)
+				}
+				result = string(encodeJSON(page))
+			case "thread/unsubscribe":
+				f.mu.Lock()
+				f.unsub = append(f.unsub, m.Params.ThreadID)
+				f.mu.Unlock()
 			}
-			var out []byte
-			if errMsg != "" {
-				out = encodeJSON(map[string]any{"id": m.ID, "error": map[string]any{"code": -32600, fieldMessage: errMsg}})
-			} else {
-				out = []byte(`{"id":` + string(m.ID) + `,"result":` + res + `}`)
+			reply := `{"id":` + string(m.ID) + `,"result":` + result + `}`
+			if m.Method == "thread/turns/list" && m.Params.ThreadID == f.failHistory {
+				reply = `{"id":` + string(m.ID) + `,"error":{"code":-32603,"message":"rollout unreadable"}}`
 			}
-			if c.Write(context.Background(), websocket.MessageText, out) != nil {
+			if c.Write(ctx, websocket.MessageText, []byte(reply)) != nil {
 				return
 			}
 		}
 	})}
-	go func() { _ = srv.Serve(ln) }() //nolint:errcheck // ends with ErrServerClosed at cleanup
-	t.Cleanup(func() { srv.Close() })
-	return d
-}
-
-func (d *fakeDaemon) saw(method string) bool {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	for _, m := range d.methods {
-		if m == method {
-			return true
-		}
-	}
-	return false
-}
-
-func (d *fakeDaemon) source(t *testing.T) *codexSource {
-	t.Helper()
-	s := &codexSource{thread: "th", inbox: make(chan rpcMsg, codexInbox), over: make(chan struct{})}
-	var err error
-	s.conn, err = dialCodex(context.Background(), d.sock, s.receive)
-	if err != nil {
+	go func() { _ = hs.Serve(ln) }() //nolint:errcheck // ends at cleanup
+	t.Cleanup(func() { hs.Close() })
+	bin := t.TempDir()
+	script := fmt.Sprintf("#!/bin/sh\necho '{\"status\":\"running\",\"socketPath\":%q,\"appServerVersion\":\"0.162.0\"}'\n", sock)
+	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func nullable(s string) any {
+	if s == "" {
+		return nil
 	}
 	return s
 }
 
-const idleThread = `{"thread":{"cwd":"/w","status":{"type":"idle"}}}`
-
-func TestCodexSourceDisconnectIsVisible(t *testing.T) {
-	d := newFakeDaemon(t)
-	d.resume = func(int) (string, string) { return idleThread, "" }
-	s := d.source(t)
-	ws := <-d.conn
-	done := make(chan error, 1)
-	go func() { done <- s.run(context.Background(), newStatus("codex", "th"), func(Record) {}) }()
-	time.Sleep(200 * time.Millisecond)
-	if err := ws.CloseNow(); err != nil { // the daemon goes away
-		t.Fatal(err)
-	}
-	select {
-	case err := <-done:
-		if err == nil || !strings.Contains(err.Error(), "daemon connection closed") {
-			t.Fatalf("got %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("source did not notice the daemon disconnecting")
-	}
+// acpRecorder is an ACP endpoint recording accepted session/update messages.
+type acpRecorder struct {
+	mu  sync.Mutex
+	got map[string][]map[string]any
 }
 
-func TestCodexAttachWaitIsCancelable(t *testing.T) {
-	d := newFakeDaemon(t)
-	d.resume = func(int) (string, string) { return "", "no rollout found for thread id th" }
-	s := d.source(t)
-	st := newStatus("codex", "th")
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- s.run(ctx, st, func(Record) {}) }()
-	time.Sleep(1500 * time.Millisecond)
-	if v := st.Snapshot(); !strings.Contains(v.Source, "attach wait") {
-		t.Fatalf("source state %q", v.Source)
-	}
-	cancel()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("early stop: %v", err)
+func (a *acpRecorder) serve(t *testing.T) string {
+	t.Helper()
+	a.got = map[string][]map[string]any{}
+	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body) //nolint:errcheck // a test body
+		var m struct {
+			Method string `json:"method"`
+			Params struct {
+				SessionID string         `json:"sessionId"`
+				Update    map[string]any `json:"update"`
+			} `json:"params"`
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("stop during attach wait was not prompt")
-	}
+		_ = json.Unmarshal(b, &m) //nolint:errcheck // checked by the method below
+		if m.Method == "initialize" {
+			w.Header().Set(headerConnectionID, "conn-1")
+		}
+		if m.Method == "session/update" {
+			a.mu.Lock()
+			a.got[m.Params.SessionID] = append(a.got[m.Params.SessionID], m.Params.Update)
+			a.mu.Unlock()
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	t.Cleanup(hs.Close)
+	return hs.URL + "/acp"
 }
 
-func TestCodexStopUnsubscribesAndForwardsNextTurn(t *testing.T) {
-	d := newFakeDaemon(t)
-	d.resume = func(n int) (string, string) {
-		if n == 1 {
-			return "", "no rollout found for thread id th" // a brand-new thread
+// Missing child content and refused delivery end the stream as incomplete;
+// neither is skipped silently.
+func TestCodexIncompleteIsVisible(t *testing.T) {
+	tree := func() map[string]fakeThread {
+		return map[string]fakeThread{
+			tRoot:  {status: sessionIdle, turns: []string{turnJSON("r-t1", "completed", item("agentMessage", "r-m", `,"text":"hi"`))}},
+			tChild: {parent: tRoot, status: sessionIdle, turns: []string{turnJSON("a-t1", "completed", item("agentMessage", "a-m", `,"text":"child"`))}},
 		}
-		return idleThread, ""
 	}
-	s := d.source(t)
-	ws := <-d.conn
-	st := newStatus("codex", "th")
+	t.Run("child history unreadable", func(t *testing.T) {
+		f := &fakeCodex{threads: tree(), failHistory: tChild}
+		f.serve(t)
+		acp := &acpRecorder{}
+		err := Run(t.Context(), Options{Ref: Ref{Provider: providerCodex, ID: tRoot}, Server: acp.serve(t)}, nil)
+		if err == nil || !strings.Contains(err.Error(), "incomplete") || !strings.Contains(err.Error(), tChild) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("server refuses updates", func(t *testing.T) {
+		f := &fakeCodex{threads: tree()}
+		f.serve(t)
+		hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			b, _ := io.ReadAll(r.Body) //nolint:errcheck // a test body
+			if strings.Contains(string(b), `"initialize"`) {
+				w.Header().Set(headerConnectionID, "conn-1")
+				return
+			}
+			http.Error(w, "no", http.StatusForbidden)
+		}))
+		defer hs.Close()
+		var st *Status
+		err := Run(t.Context(), Options{Ref: Ref{Provider: providerCodex, ID: tRoot}, Server: hs.URL + "/acp"}, func(s *Status) { st = s })
+		if err == nil || !strings.Contains(err.Error(), "upload failed") || st.Snapshot().Stream != StreamError || st.Snapshot().Failed != 1 {
+			t.Fatalf("err = %v, view %+v", err, st.Snapshot())
+		}
+	})
+}
+
+// texts lists a session's updates as "kind:text-or-title".
+func (a *acpRecorder) texts(session string) []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var out []string
+	for _, u := range a.got[session] {
+		k, _ := u[fieldSessUpd].(string) //nolint:errcheck // test summary
+		if k == "session_info_update" {
+			out = append(out, "info:"+string(encodeJSON(u["_meta"])))
+			continue
+		}
+		out = append(out, k+":"+preview(u))
+	}
+	return out
+}
+
+func item(typ, id string, extra string) string {
+	return fmt.Sprintf(`{"type":%q,"id":%q%s}`, typ, id, extra)
+}
+
+func turnJSON(id, status string, items ...string) string {
+	return fmt.Sprintf(`{"id":%q,"status":%q,"items":[%s]}`, id, status, strings.Join(items, ","))
+}
+
+func note(method, thread, params string) string {
+	return fmt.Sprintf(`{"method":%q,"params":{"threadId":%q%s}}`, method, thread, params)
+}
+
+func TestCodexTreeHistoryThenLive(t *testing.T) {
+	f := &fakeCodex{threads: map[string]fakeThread{
+		tRoot: {status: sessionIdle, turns: []string{
+			turnJSON("r-t1", "completed",
+				item("userMessage", "r-u1", `,"content":[{"type":"text","text":"spawn two"}]`),
+				item("subAgentActivity", "call-a", `,"kind":"started","agentThreadId":"child-a","agentPath":"/root/a"`),
+				// An agent named by a spawn item but not a child: refused.
+				item("subAgentActivity", "call-x", `,"kind":"started","agentThreadId":"unrelated-u","agentPath":"/root/x"`),
+				// A message to another agent is no ancestry proof.
+				item("collabAgentToolCall", "call-s", `,"tool":"sendInput","status":"completed","senderThreadId":"root-1","receiverThreadIds":["unrelated-u"],"prompt":"hi","agentsStates":{}`)),
+			turnJSON("r-t2", "completed", item("agentMessage", "r-m2", `,"text":"root done"`)),
+		}},
+		tChild: {parent: tRoot, nick: "Ada", status: "active", turns: []string{
+			turnJSON("a-t1", "inProgress",
+				item("commandExecution", "a-cmd", `,"command":"echo a","cwd":"/work/demo","status":"completed","aggregatedOutput":"a\n","exitCode":0`),
+				item("subAgentActivity", "call-g", `,"kind":"started","agentThreadId":"grandchild-g","agentPath":"/root/a/g"`),
+				item("commandExecution", "a-run", `,"command":"sleep 9","status":"inProgress"`)),
+		}},
+		tNest:  {parent: tChild, nick: "Gus", status: "notLoaded", turns: []string{turnJSON("g-t1", "completed", item("agentMessage", "g-m1", `,"text":"G-DONE"`))}},
+		tOther: {parent: "elsewhere", status: sessionIdle},
+	}, beforeResume: map[string]string{
+		// Sent before the child's subscription answer: covered by history.
+		tChild: note("item/completed", tChild, `,"turnId":"a-t0","item":`+item("agentMessage", "a-early", `,"text":"EARLY"`)),
+	}}
+	f.serve(t)
+	acp := &acpRecorder{}
+	server := acp.serve(t)
+
 	ctx, cancel := context.WithCancel(context.Background())
-	got := make(chan Record, 10)
+	defer cancel()
+	var st *Status
+	ready := make(chan struct{})
 	done := make(chan error, 1)
-	go func() { done <- s.run(ctx, st, func(r Record) { got <- r }) }()
-	deadline := time.Now().Add(5 * time.Second)
-	for st.Snapshot().Stream != StreamWaiting {
-		if time.Now().After(deadline) {
-			t.Fatal("never attached")
+	go func() {
+		done <- Run(ctx, Options{Ref: Ref{Provider: providerCodex, ID: tRoot}, Server: server}, func(s *Status) { st = s; close(ready) })
+	}()
+	<-ready
+	waitFor := func(what string, ok func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if ok() {
+				return
+			}
 		}
-		time.Sleep(20 * time.Millisecond)
+		t.Fatalf("timed out: %s; view %+v", what, st.Snapshot())
 	}
-	for _, n := range []string{
-		`{"method":"turn/started","params":{"threadId":"th","turn":{"id":"t2"}}}`,
-		`{"method":"item/completed","params":{"threadId":"other","turnId":"t9","item":{"type":"userMessage"}}}`,
-		`{"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"th","turnId":"t2","itemId":"x","command":"rm -rf b"}}`,
-	} {
-		if err := ws.Write(t.Context(), websocket.MessageText, []byte(n)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var kinds []string
-	for len(kinds) < 2 {
-		select {
-		case r := <-got:
-			kinds = append(kinds, r.Kind+" "+r.Label)
-		case <-time.After(2 * time.Second):
-			t.Fatalf("forwarded only %v", kinds)
-		}
-	}
-	if kinds[0] != "codex.notification turn/started" || kinds[1] != "codex.serverRequest item/commandExecution/requestApproval" {
-		t.Fatalf("forwarded %v", kinds)
-	}
-	if v := st.Snapshot(); v.Session != "waiting for approval" || v.Stream != StreamStreaming {
-		t.Fatalf("state %+v", v)
-	}
+	waitFor("live", func() bool { v := st.Snapshot(); return v.Stream == StreamStreaming && v.Pending == 0 })
+
+	// Live: the child streams a message (overlapping a history item), the
+	// root's turn ends, the child goes on; a server request is not answered.
+	f.push(t, note("item/started", tChild, `,"turnId":"a-t1","item":`+item("agentMessage", "a-m1", `,"text":""`)))
+	f.push(t, note("item/agentMessage/delta", tChild, `,"turnId":"a-t1","itemId":"a-m1","delta":"Hel"`))
+	f.push(t, note("item/agentMessage/delta", tChild, `,"turnId":"a-t1","itemId":"a-m1","delta":"lo"`))
+	f.push(t, note("item/completed", tChild, `,"turnId":"a-t1","item":`+item("commandExecution", "a-cmd", `,"command":"echo a","status":"completed","aggregatedOutput":"a\n","exitCode":0`)))
+	f.push(t, note("turn/completed", tRoot, `,"turn":{"id":"r-t3","status":"completed"}`))
+	f.push(t, `{"id":7,"method":"item/commandExecution/requestApproval","params":{"threadId":"child-a","turnId":"a-t1","itemId":"a-run"}}`)
+	f.push(t, note("item/completed", tChild, `,"turnId":"a-t1","item":`+item("agentMessage", "a-m1", `,"text":"Hello world"`)))
+	f.push(t, note("item/completed", tChild, `,"turnId":"a-t1","item":`+item("commandExecution", "a-run", `,"command":"sleep 9","status":"completed","aggregatedOutput":"slept","exitCode":0`)))
+	f.push(t, note("turn/completed", tChild, `,"turn":{"id":"a-t1","status":"completed"}`))
+	f.push(t, note("item/completed", tOther, `,"turnId":"u-t","item":`+item("agentMessage", "u-m", `,"text":"NOT OURS"`)))
+	waitFor("child turn end", func() bool {
+		ts := acp.texts(tChild)
+		return len(ts) > 0 && strings.Contains(ts[len(ts)-1], "turnEnd")
+	})
 	cancel()
 	if err := <-done; err != nil {
-		t.Fatal(err)
+		t.Fatalf("stop: %v", err)
 	}
-	if !d.saw("thread/unsubscribe") {
-		t.Fatal("stop did not unsubscribe")
+
+	root, child, nest := acp.texts(tRoot), acp.texts(tChild), acp.texts(tNest)
+	t.Logf("root %q\nchild %q\nnest %q", root, child, nest)
+	want := map[string][]string{
+		tRoot: {"user_message_chunk:spawn two", "tool_call:spawn_agent /root/a", "tool_call:spawn_agent /root/x", "tool_call:collab sendInput",
+			"tool_call_update:completed", "agent_message_chunk:root done", "subagent_spawned:/root/a (Ada)"},
+		tChild: {"tool_call:echo a", "tool_call_update:a\n", "tool_call:spawn_agent /root/a/g", "tool_call:sleep 9", "subagent_spawned:/root/a/g (Gus)", "subagent_state_update:completed",
+			"agent_message_chunk:Hel", "agent_message_chunk:lo", "agent_message_chunk: world", "tool_call_update:slept"},
+		tNest: {"agent_message_chunk:G-DONE"},
 	}
-	// The observer never answers the daemon's approval request.
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	for _, m := range d.methods {
-		if m == "" {
-			t.Fatal("the observer sent a response to the daemon")
+	for session, items := range want {
+		got := strings.Join(acp.texts(session), "\n")
+		last := -1
+		for _, w := range items {
+			i := strings.Index(got[last+1:], w)
+			if i < 0 {
+				t.Errorf("%s: missing %q (in order) in:\n%s", session, w, got)
+				break
+			}
+			last += 1 + i
 		}
 	}
+	all := strings.Join(append(append(root, child...), nest...), "\n")
+	for _, bad := range []string{"EARLY", "NOT OURS"} {
+		if strings.Contains(all, bad) {
+			t.Errorf("%s was sent:\n%s", bad, all)
+		}
+	}
+	if n := strings.Count(strings.Join(child, "\n"), "tool_call:echo a"); n != 1 {
+		t.Errorf("history item sent %d times", n)
+	}
+	if len(acp.texts(tOther)) != 0 {
+		t.Errorf("unrelated thread streamed: %q", acp.texts(tOther))
+	}
+	if !strings.Contains(strings.Join(root, "\n"), `"turnEnd"`) {
+		t.Error("root turn end not sent")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.subscribed[tNest] || f.subscribed[tOther] {
+		t.Errorf("subscribed to a thread that is not loaded or not in the tree: %v", f.subscribed)
+	}
+	if strings.Join(sorted(f.unsub), ",") != strings.Join(sorted([]string{tRoot, tChild}), ",") {
+		t.Errorf("unsubscribed %v, want root and child", f.unsub)
+	}
+	if f.clientNoMtd != 0 {
+		t.Errorf("the observer answered %d server request(s)", f.clientNoMtd)
+	}
+}
+
+func sorted(s []string) []string {
+	out := append([]string(nil), s...)
+	for i := range out {
+		for j := i + 1; j < len(out); j++ {
+			if out[j] < out[i] {
+				out[i], out[j] = out[j], out[i]
+			}
+		}
+	}
+	return out
 }
