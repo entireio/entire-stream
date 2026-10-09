@@ -455,3 +455,40 @@ func TestCodexHistoryReachesLateViewer(t *testing.T) {
 	cancel()
 	<-done
 }
+
+// A daemon that stops reading cannot keep the read loop alive after close.
+func TestCodexConnCloseWithStuckDaemon(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "es-s-") //nolint:usetesting // a short path for a Unix socket
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "d.sock")
+	ln, err := net.Listen("unix", sock) //nolint:noctx // test listener
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	hs := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := websocket.Accept(w, r, nil); err != nil {
+			return
+		}
+		<-release // never reads: the close handshake cannot complete
+	})}
+	go func() { _ = hs.Serve(ln) }() //nolint:errcheck // ends at cleanup
+	t.Cleanup(func() { close(release); hs.Close() })
+	c, err := dialCodex(t.Context(), sock, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	c.close()
+	select {
+	case <-c.done:
+	default:
+		t.Fatal("close returned with the read loop still running")
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Fatalf("close took %s", took)
+	}
+}

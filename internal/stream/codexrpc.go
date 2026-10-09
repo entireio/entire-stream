@@ -72,6 +72,7 @@ func (e *rpcError) Error() string { return fmt.Sprintf("%s (code %d)", e.Message
 type codexConn struct {
 	ws        *websocket.Conn
 	onMessage func(raw []byte, m rpcMsg)
+	stopRead  context.CancelFunc // ends a read blocked on a stuck daemon
 
 	mu      sync.Mutex
 	nextID  int
@@ -95,15 +96,17 @@ func dialCodex(ctx context.Context, sock string, onMessage func([]byte, rpcMsg))
 		return nil, fmt.Errorf("connect to the Codex daemon at %s: %w", sock, err)
 	}
 	ws.SetReadLimit(128 << 20)
-	c := &codexConn{ws: ws, onMessage: onMessage, pending: map[string]chan rpcMsg{}, done: make(chan struct{})}
-	go c.readLoop() //nolint:gosec // G118: the connection outlives the dial context by design
+	// The read loop outlives the dial context by design; close cancels it.
+	readCtx, stopRead := context.WithCancel(context.Background())
+	c := &codexConn{ws: ws, onMessage: onMessage, pending: map[string]chan rpcMsg{}, done: make(chan struct{}), stopRead: stopRead}
+	go c.readLoop(readCtx)
 	return c, nil
 }
 
-func (c *codexConn) readLoop() {
+func (c *codexConn) readLoop(ctx context.Context) {
 	defer close(c.done)
 	for {
-		_, data, err := c.ws.Read(context.Background())
+		_, data, err := c.ws.Read(ctx)
 		if err != nil {
 			c.err = err
 			c.mu.Lock()
@@ -184,13 +187,19 @@ func (c *codexConn) notify(ctx context.Context, method string, params any) error
 	return nil
 }
 
+// close ends the connection and waits for the read loop to stop: a normal
+// close handshake first, then (after 2s) cancelling the read and dropping
+// the socket, which makes a read blocked on a stuck daemon return.
 func (c *codexConn) close() {
 	_ = c.ws.Close(websocket.StatusNormalClosure, "bye")
 	select {
 	case <-c.done:
 	case <-time.After(2 * time.Second):
+		c.stopRead()
 		_ = c.ws.CloseNow() //nolint:errcheck // forcing a stuck close; nothing else to do
+		<-c.done
 	}
+	c.stopRead()
 }
 
 // initialize performs the daemon handshake.
