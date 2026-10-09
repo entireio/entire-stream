@@ -13,7 +13,7 @@ Baseline before changes: `go test ./...` passed (all four packages).
 | T5 Claude → rendered chat | done; revisited by SS-001/002/004/006 (v1–v3) | `ec77980`, `d99f19d`, `01cb832`, `d05dee5`, `ba3ee87` |
 | T6 Stop controls + failures | done; revisited by SS-001/003/005 | `9d1e7f6`, `ae5dc16`, `92d7c99`, `01cb832` |
 | T7 Picker + status TUI | done; revisited by SS-005/006 | `c025f51`, `92d7c99` |
-| T8 Local install + core CLI bridge | done | `b850795`; entireio/cli `cli-plugin-stream-session` @ `59efd85ea` |
+| T8 Local install + core CLI bridge | done; command changed to `entire stream` (bridge no longer needed) | `b850795`, `0140a32`; entireio/cli `cli-plugin-stream-session` @ `59efd85ea` |
 | T9 Remote demo + runbook | done locally (remote waived by the user); demo repeated after review v1 | `c1e82ea`, `bbd97fb`, `2508571` |
 
 ## T1 — Codex observation gaps: done
@@ -326,6 +326,9 @@ Checks run at the end: `go test -race ./...`, smoke (with native step),
 interop — all PASS.
 
 ## Remaining gaps and changed decisions
+
+- Command: `entire stream <session-id>` replaces `entire session stream`
+  (`0140a32`, see below).
 
 - Remote/tunnelled server not exercised (waived). Unauthenticated debug
   server must stay on loopback.
@@ -702,4 +705,40 @@ applies.
 - Unchanged: Codex natural end only via e2e replay; lock files left in the
   run directory; ~60 s delay for denied/interrupted Claude turns; remote demo
   waived.
+
+## Changed decision: `entire stream <session-id>`
+
+Requested by the user after review v3. Entire's dispatcher runs a plugin
+only as a top-level command: `resolvePlugin` (core CLI
+`cmd/entire/cli/plugin.go`) maps the first word to `entire-<word>`, and
+built-in commands always win, so `entire session stream` reaches the
+built-in `session` group and never a plugin. That is why T8 needed the
+`session stream` bridge in the core CLI. With an installed plugin, any
+plugin-capable `entire` (checked with 0.11.5-nightly) runs `entire stream`
+directly, so the PoC now presents itself that way and the bridge (commit
+`59efd85ea`, unmerged, left as is in the core CLI worktree) is not needed.
+
+What changed (`0140a32`):
+
+- Usage, status screen/plain header, error hints and docs say `entire
+  stream`.
+- A bare session id is accepted: resolved as a running stream (its socket in
+  the run directory), then a Claude session seen by the hooks, then a thread
+  loaded in the Codex daemon. Claude is checked first so a Claude id never
+  queries the daemon; with `--transcript` a bare id is Claude's. `stop`
+  resolves only running streams. `claude:<id>` / `codex:<id>` still work.
+  An unknown id fails with what was searched and the explicit form.
+
+Verification on `0140a32`: e2e tests start and stop Codex and Claude by bare
+id (the Claude one checks it resolved to `claude:`), keep a prefixed
+duplicate-start check, and refuse an unknown id; `go test -race -count=1
+./...`, `scripts/with-server.sh scripts/smoke.sh`, `mise run test:interop`
+and `mise run lint` (0 issues) PASS. Through the user's installed `entire`:
+`entire stream --help` shows the plugin usage; `entire stream stop
+0000-no-such-session` → "no running stream for 0000-no-such-session", exit 1.
+Not repeated live with a real Claude/Codex session after the rename.
+
+Limitation: if the same bare id had a running stream under both providers
+(not possible with UUID ids in practice), it is not resolved and the
+explicit form is needed.
 
