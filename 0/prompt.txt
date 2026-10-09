@@ -1,0 +1,25 @@
+I dont care for not to remote viewer
+
+---
+
+subagent task? how could we solve it?
+
+---
+
+check the trail findings
+
+---
+
+do not push any file from docs
+
+---
+
+fix main conflcits
+
+---
+
+resolve them, do not leave it as stale
+
+---
+
+I did check and I can still see the docs folder pushed. take it our from the PR
