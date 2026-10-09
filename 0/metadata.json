@@ -1,0 +1,41 @@
+{
+  "cli_version": "0.11.5-nightly.202610080629.ee0ec53d1",
+  "checkpoint_id": "01M4G05VJHJAN2C3F8650HJ7NZ",
+  "session_id": "01a11d05-12b4-74e7-aaf9-c7ee3332bd54",
+  "strategy": "manual-commit",
+  "created_at": "2026-10-09T09:33:45.645862Z",
+  "branch": "soph/claude-subagents",
+  "checkpoints_count": 6,
+  "save_step_count": 1,
+  "files_touched": [
+    "README.md",
+    "docs/observer.md",
+    "scripts/observer-smoke.py"
+  ],
+  "agent": "Pi",
+  "model": "gpt-6-astra",
+  "turn_id": "842b62d1888c",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 89371,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1077632,
+    "output_tokens": 4675,
+    "api_call_count": 33
+  },
+  "session_metrics": {
+    "turn_count": 6
+  },
+  "initial_attribution": {
+    "calculated_at": "2026-10-09T09:33:45.633895Z",
+    "agent_lines": 95,
+    "agent_removed": 19,
+    "human_added": 0,
+    "human_modified": 0,
+    "human_removed": 0,
+    "total_committed": 95,
+    "total_lines_changed": 114,
+    "agent_percentage": 100,
+    "metric_version": 2
+  }
+}
