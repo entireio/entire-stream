@@ -119,6 +119,10 @@ def main():
 
             hook("SessionStart", source="startup")
             hook("UserPromptSubmit", prompt="synthetic observer test")
+            agent = "smoke-child"
+            child_session = session + ":agent:" + agent
+            child_transcript = store / session / "subagents" / ("agent-" + agent + ".jsonl")
+            hook("SubagentStart", agent_id=agent, agent_type="Explore")
             records = [
                 {"type": "user", "message": {"content": "synthetic observer test"}},
                 {"type": "assistant", "message": {"content": [
@@ -135,13 +139,14 @@ def main():
                     out.write(json.dumps(record) + "\n")
             base = endpoint.removesuffix("/acp")
 
-            def wait_session(predicate):
+            def wait_session(predicate, session_id=session):
                 deadline = time.monotonic() + 10
                 while time.monotonic() < deadline:
                     with urllib.request.urlopen(base + "/debug/sessions", timeout=2) as response:
                         sessions = json.load(response)
-                    if sessions and predicate(sessions[0]):
-                        return sessions[0]
+                    for candidate in sessions:
+                        if candidate["sessionId"] == session_id and predicate(candidate):
+                            return candidate
                     time.sleep(0.1)
                 raise AssertionError((root / "observer.log").read_text() + str(sessions))
 
@@ -156,11 +161,31 @@ def main():
             assert state["updates"]["agent_message_chunk"] == 1, state
             hook("SessionEnd", reason="prompt_input_exit")
             wait_session(lambda s: s["status"] == "closed")
+            # A background child stays observable after its parent stops/closes.
+            # Create its nested directory after all bounded retries have expired.
+            wait_session(lambda s: s.get("parent") == session and s.get("readOnly") is True, child_session)
+            time.sleep(1.5)
+            child_transcript.parent.mkdir(parents=True)
+            child_record = {"type": "assistant", "message": {"content": "Background child output"}}
+            child_transcript.write_text(json.dumps(child_record) + "\n")
+            wait_session(lambda s: s["updates"].get("agent_message_chunk") == 1, child_session)
+            # The stop hook may precede a partial asynchronous transcript flush.
+            with child_transcript.open("a") as out:
+                out.write(json.dumps(child_record))
+            hook("SubagentStop", agent_id=agent, agent_type="Explore",
+                 agent_transcript_path=str(child_transcript), last_assistant_message="NOT FORWARDED FROM HOOK")
+            time.sleep(1.2)
+            wait_session(lambda s: s["status"] != "ended" and s["updates"].get("agent_message_chunk") == 1, child_session)
+            with child_transcript.open("a") as out:
+                out.write("\n")
+            wait_session(lambda s: s["status"] == "ended" and s["updates"].get("agent_message_chunk") == 2, child_session)
+            wait_session(lambda s: s["status"] == "closed" and len(s["subagents"]) == 1
+                         and s["subagents"][0]["state"] == "completed")
             run("entire", "stream", "hooks", "uninstall")
             remaining = json.loads(local.read_text())
             assert "hooks" not in remaining and remaining["permissions"]["allow"] == ["Bash(git status)"]
             assert (config_dir / "settings.json").read_text() == shared
-            print("PASS: stock CLI dispatch -> external plugin -> installed native hooks -> read-only ACP; local install/uninstall preserved user settings")
+            print("PASS: external plugin -> native hooks -> read-only parent and background subagent ACP; idle wakeup, partial flush, and local install/uninstall verified")
         finally:
             for process in reversed(processes):
                 process.terminate()

@@ -46,6 +46,10 @@ Sessions show text, thinking, tool calls and results as Claude writes its
 transcript. Hooks discover sessions; native filesystem notifications wake the
 reader on macOS, Linux and Windows. Brief, bounded retries handle partial writes,
 then the reader sleeps—no recurring polling of idle sessions or per-tool hooks.
+Subagents appear as linked, read-only conversations, including background agents
+that continue after the parent stops. Root opt-in includes its child transcripts.
+After upgrading, run `entire stream hooks install` to add the subagent lifecycle
+hooks without replacing existing user hooks.
 These sessions are marked read-only: the composer is hidden and
 control requests are refused. Claude stays in your terminal, with unchanged
 permissions. Only processes inheriting the opt-in variable are observed.
@@ -54,8 +58,8 @@ permissions. Only processes inheriting the opt-in variable are observed.
 no authentication. Run it only while needed. Start Claude from the checkout root.
 For a custom Claude home, pass `entire stream --claude-config-dir /path/to/home`;
 Entire filters `CLAUDE_CONFIG_DIR` unless you explicitly forward it with
-`ENTIRE_PLUGIN_ENV=CLAUDE_CONFIG_DIR`. No subagent transcript
-streaming, token totals, token-level deltas, or reconnect recovery yet. A failed
+`ENTIRE_PLUGIN_ENV=CLAUDE_CONFIG_DIR`. No token totals, guaranteed token-level
+deltas, or reconnect recovery yet. A failed
 POST stops the observer rather than risk silently duplicating output. After a
 server restart, restart the observer and Claude with its new opt-in value.
 
