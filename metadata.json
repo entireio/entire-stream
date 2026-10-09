@@ -1,0 +1,27 @@
+{
+  "cli_version": "0.11.5-nightly.202610090628.b4d2443bf.0.20261009080722-1dea76487be6",
+  "checkpoint_id": "01M4G8R2YETF089HEK7TFFCA38",
+  "strategy": "manual-commit",
+  "branch": "cli-plugin-stream-session",
+  "checkpoints_count": 5,
+  "files_touched": [
+    "docs/implementation/session-streaming-progress.md",
+    "docs/implementation/session-streaming-runbook.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 14,
+    "cache_creation_tokens": 13793,
+    "cache_read_tokens": 3650961,
+    "output_tokens": 10161,
+    "api_call_count": 7
+  }
+}
