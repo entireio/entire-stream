@@ -62,6 +62,9 @@ details.think .body { white-space: pre-wrap; overflow-wrap: anywhere; padding: 2
 details.tool > summary { cursor: pointer; }
 details.tool:not(.has) > summary { list-style: none; cursor: default; }
 details.tool:not(.has) > summary::-webkit-details-marker { display: none; }
+details.tool.task > summary { font-weight: 600; }
+details.tool .nest { margin: 4px 0 4px 16px; border-left: 2px solid var(--border); padding-left: 8px; }
+.task-head { border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; margin-bottom: 8px; }
 .io { margin: 4px 0 6px 14px; }
 .io .k { font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: .04em; margin-top: 4px; }
 .io pre { margin: 2px 0; padding: 6px 8px; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; font: 12px/1.4 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 360px; overflow-y: auto; color: var(--fg); }
@@ -282,6 +285,9 @@ body.logtab #logview { display: flex; }
     st.usageEl = el('span', '');
     st.costEl = el('span', '');
     st.limitEl = el('span', '');
+    st.tasks = {};     // sid|toolCallId -> {sid, rec}: task records from the server
+    st.callTask = {};  // sid|callId -> sid|launching toolCallId
+    st.childTask = null; // this page is a subagent's: the task that launched it
     [st.agentEl, st.usageEl, st.costEl, st.limitEl].forEach(function (n) { foot.appendChild(n); });
     renderHead();
   }
@@ -303,6 +309,15 @@ body.logtab #logview { display: flex; }
       try { liveConn = JSON.parse(ev.data).conn || null; } catch (e) { liveConn = null; }
       renderComposer();
       repaintPending();
+    });
+    // Subagent task records from the server (not ACP messages): whole
+    // records with a version; an older one than we have is ignored.
+    mine.addEventListener('task', function (ev) {
+      if (es !== mine) return;
+      var d;
+      try { d = JSON.parse(ev.data); } catch (e) { return; }
+      if (!d || !d.task || !d.task.toolCallId) return;
+      onTask(d.sessionId, d.task);
     });
     mine.onopen = function () { if (es !== mine) return; resetConvo(); stream = 'live'; refreshConn(); renderMarker(); };
     mine.onerror = function () {
@@ -553,6 +568,7 @@ body.logtab #logview { display: flex; }
     parent.appendChild(el('pre', '', clip(text)));
   }
   function paintTool(t) {
+    var task = st.tasks[(t.sid != null ? t.sid : '') + '|' + t.id];
     // A single text field (e.g. ExitPlanMode's plan, in markdown) reads
     // better as text than as JSON.
     var inputLabel = 'input', input = '';
@@ -575,6 +591,85 @@ body.logtab #logview { display: flex; }
       ioBlock(io, 'output', output);
       t.node.appendChild(io);
     }
+    if (task) {
+      var r = task.rec;
+      t.node.classList.add('task');
+      sum.textContent = '';
+      if (t.tag) sum.appendChild(el('span', 'tag', t.tag));
+      sum.appendChild(document.createTextNode('🧩 subagent' + (r.agent === 'guess' ? ' (guess)' : '') + ' · ' + (r.type || '?') + ' · ' + (r.description || t.title || '') + ' · ' + taskStatus(r)));
+      sum.appendChild(el('div', 'diff', taskFacts(r) + (r.childId ? ' · child ' + r.childId : '')));
+      var io2 = el('div', 'io');
+      ioBlock(io2, 'prompt', r.prompt);
+      ioBlock(io2, 'result', r.result || output);
+      var oldIo = t.node.querySelector(':scope > .io');
+      if (oldIo) t.node.replaceChild(io2, oldIo); else t.node.appendChild(io2);
+      t.node.classList.add('has');
+      var nest = t.nest || el('div', 'nest');
+      t.node.appendChild(nest);
+      t.nest = nest;
+    }
+  }
+
+  function onTask(sid, rec) {
+    var key = (sid || '') + '|' + rec.toolCallId;
+    var have = st.tasks[key];
+    if (have && have.rec.version >= rec.version) return;
+    st.tasks[key] = { sid: sid, rec: rec };
+    (rec.calls || []).forEach(function (id) { st.callTask[(sid || '') + '|' + id] = key; });
+    if (rec.childId && rec.childId === selected && sid !== selected) {
+      st.childTask = { sid: sid, rec: rec };
+      withScroll(renderChildHeader);
+      return;
+    }
+    var t = st.tools[key];
+    if (!t) { // the card can come before its tool call
+      t = st.tools[key] = { id: rec.toolCallId, sid: sid, tag: tagFor(sid), node: el('details', 'line tool') };
+      pushContent(t.node, sid);
+      st.lastItem = 'agent';
+    }
+    withScroll(function () { paintTool(t); nestCalls(key); });
+    renderFoot();
+  }
+
+  // nestCalls moves the subagent's own tool cards into its task card.
+  function nestCalls(key) {
+    var task = st.tasks[key], t = st.tools[key];
+    if (!task || !t || !t.nest) return;
+    (task.rec.calls || []).forEach(function (id) {
+      var c = st.tools[(task.sid || '') + '|' + id];
+      if (c && c.node.parentNode !== t.nest) t.nest.appendChild(c.node);
+    });
+  }
+
+  function renderChildHeader() {
+    var ct = st.childTask;
+    if (!ct) return;
+    var r = ct.rec, box = el('div', 'line task-head');
+    var head = el('div', '', 'Subagent of ');
+    var up = el('a', 'parent-link', labelFor(ct.sid));
+    up.href = '#' + encodeURIComponent(ct.sid);
+    up.addEventListener('click', function (ev) { ev.preventDefault(); select(ct.sid); });
+    head.appendChild(up);
+    head.appendChild(document.createTextNode(' · ' + (r.type || '?') + ' · ' + (r.description || '') + ' · ' + taskStatus(r)));
+    box.appendChild(head);
+    if (r.prompt) ioBlock(box, 'prompt', r.prompt);
+    if (r.result) ioBlock(box, 'result', r.result);
+    var old = st.childHeadNode;
+    if (old && old.parentNode) old.parentNode.replaceChild(box, old); else convo.insertBefore(box, convo.firstChild);
+    st.childHeadNode = box;
+  }
+
+  function taskStatus(r) {
+    return r.abandoned ? 'abandoned' + (r.status === 'completed' ? ' (completed later)' : '') : (r.status || 'pending');
+  }
+
+  function taskFacts(r) {
+    var bits = [];
+    if (r.durationMs != null) bits.push((r.durationMs / 1000).toFixed(1) + 's');
+    if (r.tokens) bits.push(num(r.tokens.totalTokens || 0) + ' tokens');
+    else bits.push('tokens not reported');
+    if (r.toolUses != null) bits.push(r.toolUses + ' tool use' + (r.toolUses === 1 ? '' : 's'));
+    return bits.join(' · ');
   }
 
   function num(n) { return Number(n).toLocaleString('en-US'); }
@@ -591,8 +686,12 @@ body.logtab #logview { display: flex; }
     // The server sums the session's turn usage; it is the footer's total.
     var ss = selectedSession();
     var total = ss && ss.tokens && typeof ss.tokens.totalTokens === 'number' ? ss.tokens.totalTokens : 0;
-    st.costEl.textContent = (total ? 'tokens ' + num(total) + (u.cost ? ' · ' : '') : '') +
-      (u.cost && typeof u.cost.amount === 'number' ? 'cost ' + u.cost.amount.toFixed(4) + ' ' + (u.cost.currency || '') : '');
+    var sub = ss && ss.subagentTokens && typeof ss.subagentTokens.totalTokens === 'number' ? ss.subagentTokens.totalTokens : 0;
+    st.costEl.textContent = [
+      total ? 'tokens ' + num(total) : '',
+      sub ? 'subagents ' + num(sub) : '',
+      u.cost && typeof u.cost.amount === 'number' ? 'cost ' + u.cost.amount.toFixed(4) + ' ' + (u.cost.currency || '') : ''
+    ].filter(Boolean).join(' · ');
     var lim = [];
     var win = u.rateLimit && u.rateLimit.unifiedWindows;
     if (win && typeof win === 'object') {
@@ -803,8 +902,12 @@ body.logtab #logview { display: flex; }
         var key = (sid || '') + '|' + u.toolCallId;
         var t = st.tools[key];
         if (!t) {
-          t = st.tools[key] = { id: u.toolCallId, tag: tagFor(sid), node: el('details', 'line tool') };
-          pushContent(t.node, sid);
+          t = st.tools[key] = { id: u.toolCallId, sid: sid, tag: tagFor(sid), node: el('details', 'line tool') };
+          var owner = st.callTask[key] && st.tools[st.callTask[key]];
+          if (owner && owner.nest) {
+            owner.nest.appendChild(t.node);
+            delete st.ends[endKey(sid)]; // as pushContent does: new activity after a turn end
+          } else pushContent(t.node, sid);
           st.lastItem = 'agent';
         }
         if (u.title) t.title = u.title;
