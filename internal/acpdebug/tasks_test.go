@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 )
 
 // feedFixture feeds every update of a fixture to session sess and returns
@@ -36,6 +37,7 @@ func trackedSession(t *testing.T, tr *tracker, id string) *session {
 const (
 	claudeLaunch = "toolu_015oYztDuCoiRbPCYHhet5oB"
 	viewerLabel  = "browser viewer"
+	writerConn   = "writer"
 )
 
 func TestClaudeSubagentTask(t *testing.T) {
@@ -102,6 +104,58 @@ func TestCopilotUnattributedWarnsOncePerSet(t *testing.T) {
 	}
 	mustContain(t, nested("n1"), "⚠ subagent call not attributed: 2 Copilot subagents running")
 	mustNotContain(t, nested("n2"), "not attributed")
+	// The open set changes: the warning fires again, once per new set.
+	feed(tr, c, "s1", `{"sessionUpdate":"tool_call","toolCallId":"C","status":"in_progress","rawInput":{"agent_type":"explore","prompt":"c"}}`)
+	mustContain(t, nested("n3"), "⚠ subagent call not attributed: 3 Copilot subagents running")
+	mustNotContain(t, nested("n4"), "not attributed")
+	feed(tr, c, "s1", `{"sessionUpdate":"tool_call_update","toolCallId":"C","status":"completed"}`)
+	mustContain(t, nested("n5"), "⚠ subagent call not attributed: 2 Copilot subagents running")
+	mustNotContain(t, nested("n6"), "not attributed")
+}
+
+func TestTaskFirstSeenFinished(t *testing.T) {
+	for _, status := range []string{callCompleted, callFailed} {
+		t.Run(status, func(t *testing.T) {
+			tr := newTestTracker()
+			ev := feed(tr, call{Conn: "c1"}, "s1", `{"sessionUpdate":"tool_call","toolCallId":"A","status":"`+status+`","rawInput":{"_toolName":"task","prompt":"p","description":"d"}}`)
+			mustContain(t, ev, "● subagent started: ", "■ subagent A "+status+": ")
+			tk := trackedSession(t, tr, "s1").Tasks["A"]
+			if tk == nil || tk.Status != status || !tk.finished || tk.EndedAt == nil {
+				t.Fatalf("task = %+v", tk)
+			}
+		})
+	}
+}
+
+// Tasks started at the same instant are ordered by toolCallId.
+func TestTaskOrderTiebreak(t *testing.T) {
+	tr := newTestTracker()
+	feed(tr, call{Conn: "c1"}, "s1", `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hi"}}`)
+	s := trackedSession(t, tr, "s1")
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	var at time.Time
+	ids := []string{"e", "b", "d", "a", "c"}
+	for _, id := range ids {
+		s.Tasks[id] = &task{ToolCallID: id, Agent: agentCopilot, StartedAt: at, Status: callPending}
+	}
+	for range 20 {
+		var got []string
+		for _, tk := range openCopilotLocked(s) {
+			got = append(got, tk.ToolCallID)
+		}
+		if strings.Join(got, "") != "abcde" {
+			t.Fatalf("openCopilot order = %v", got)
+		}
+		var snap []string
+		for _, f := range tr.taskSnapshotLocked(s) {
+			i := strings.Index(string(f), `"toolCallId":"`)
+			snap = append(snap, string(f)[i+14:i+15])
+		}
+		if strings.Join(snap, "") != "abcde" {
+			t.Fatalf("snapshot order = %v", snap)
+		}
+	}
 }
 
 func TestTaskAbandonedWithItsTurn(t *testing.T) {
@@ -142,7 +196,7 @@ func TestReplayedUpdatesCreateNoTasks(t *testing.T) {
 
 func TestTaskChangesCarryVersionsAndRecordTimeTargets(t *testing.T) {
 	tr := newTestTracker()
-	c := call{Conn: "writer"}
+	c := call{Conn: writerConn}
 	feed(tr, c, "s1", `{"sessionUpdate":"tool_call","toolCallId":"A","status":"pending","rawInput":{"_toolName":"task","prompt":"p"}}`)
 	tr.attachViewer("s1", call{Conn: "view", Who: identity{Key: "v", Label: viewerLabel}}, false, false)
 	tr.takeTaskChanges() // drop the earlier change (no viewer then)
@@ -150,10 +204,17 @@ func TestTaskChangesCarryVersionsAndRecordTimeTargets(t *testing.T) {
 	feed(tr, c, "s1", `{"sessionUpdate":"tool_call_update","toolCallId":"A","status":"completed"}`)
 	got := tr.takeTaskChanges()
 	var toView []taskChange
+	toWriter := false
 	for _, ch := range got {
-		if ch.Target.Conn == "view" {
+		switch ch.Target.Conn {
+		case "view":
 			toView = append(toView, ch)
+		case writerConn: // targets include writers; the server keeps live views
+			toWriter = true
 		}
+	}
+	if !toWriter {
+		t.Errorf("writer's target not recorded: %v", got)
 	}
 	if len(toView) != 1 { // merged: latest frame per task and target
 		t.Fatalf("changes to view = %d (%v)", len(toView), got)
@@ -169,7 +230,7 @@ func TestTaskChangesCarryVersionsAndRecordTimeTargets(t *testing.T) {
 
 func TestSnapshotIncludesDescendantsAndOwnTask(t *testing.T) {
 	tr := newTestTracker()
-	c := call{Conn: "writer"}
+	c := call{Conn: writerConn}
 	feedFixture(t, tr, c, "s1", "claude") // child a43e24954e17f399e
 	_, _, frames := tr.attachViewer("s1", call{Conn: "v1", Who: identity{Key: "v", Label: viewerLabel}}, true, true)
 	if len(frames) != 1 || !strings.Contains(string(frames[0]), claudeLaunch) {

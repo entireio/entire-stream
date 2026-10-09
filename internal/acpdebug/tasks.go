@@ -81,8 +81,16 @@ func openCopilotLocked(s *session) []*task {
 			out = append(out, tk)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].StartedAt.Before(out[j].StartedAt) })
+	sort.Slice(out, func(i, j int) bool { return taskBefore(out[i], out[j]) })
 	return out
+}
+
+// taskBefore orders tasks by start time, then toolCallId.
+func taskBefore(a, b *task) bool {
+	if !a.StartedAt.Equal(b.StartedAt) {
+		return a.StartedAt.Before(b.StartedAt)
+	}
+	return a.ToolCallID < b.ToolCallID
 }
 
 func containsString(list []string, s string) bool {
@@ -181,11 +189,14 @@ func (t *tracker) sumSubagentTokensLocked(s *session) {
 }
 
 // taskStatusLocked follows the launching call's status (never rewritten,
-// like toolCalls) and finishes the task once it completes or fails.
+// like toolCalls) and finishes the task once it completes or fails, also
+// when the task was first seen already finished (its status then came
+// with it, unchanged here).
 func (t *tracker) taskStatusLocked(s *session, tk *task, tc *toolCall, ev *events) {
-	if tc == nil || tc.Status == tk.Status {
+	if tc == nil {
 		return
 	}
+	changed := tc.Status != tk.Status
 	tk.Status = tc.Status
 	if (tk.Status == callCompleted || tk.Status == callFailed) && !tk.finished {
 		logTaskStart(tk, ev)
@@ -194,8 +205,11 @@ func (t *tracker) taskStatusLocked(s *session, tk *task, tc *toolCall, ev *event
 		tk.EndedAt = &now
 		ev.add(markEnd, "subagent %s %s%s", tk.ToolCallID, tk.Status, finishDetails(tk, now))
 		t.endChildLocked(s, tk, tk.Status, ev)
+		changed = true
 	}
-	t.taskChangedLocked(s, tk)
+	if changed {
+		t.taskChangedLocked(s, tk)
+	}
 }
 
 // finishDetails is ": 7.2s, 32,036 tokens (…), 1 tool use(s), \"result\"",
@@ -323,7 +337,7 @@ func taskFrame(sessID string, tk *task) []byte {
 
 // taskSnapshotLocked returns frames for the tasks a live view of s shows:
 // s's and its descendants' (children whose Parent points back), and, for a
-// child session, the ancestor task that launched it.
+// child session, the parent's task that launched it.
 func (t *tracker) taskSnapshotLocked(s *session) [][]byte {
 	var out [][]byte
 	seen := map[string]bool{}
@@ -337,7 +351,7 @@ func (t *tracker) taskSnapshotLocked(s *session) [][]byte {
 		for id := range cur.Tasks {
 			ids = append(ids, id)
 		}
-		sort.Slice(ids, func(i, j int) bool { return cur.Tasks[ids[i]].StartedAt.Before(cur.Tasks[ids[j]].StartedAt) })
+		sort.Slice(ids, func(i, j int) bool { return taskBefore(cur.Tasks[ids[i]], cur.Tasks[ids[j]]) })
 		for _, id := range ids {
 			out = append(out, taskFrame(cur.ID, cur.Tasks[id]))
 		}
@@ -348,19 +362,14 @@ func (t *tracker) taskSnapshotLocked(s *session) [][]byte {
 		}
 	}
 	walk(s)
-	visited := map[string]bool{s.ID: true}
-	for id := s.Parent; id != "" && !visited[id]; {
-		visited[id] = true
-		p := t.sessions[id]
-		if p == nil {
-			break
-		}
+	// Only the parent can hold the task that launched s (a grandparent's
+	// task names the parent as its child).
+	if p := t.sessions[s.Parent]; p != nil && p.ID != s.ID {
 		for _, tk := range p.Tasks {
 			if tk.ChildID == s.ID {
 				out = append(out, taskFrame(p.ID, tk))
 			}
 		}
-		id = p.Parent
 	}
 	return out
 }
