@@ -28,6 +28,11 @@ const (
 	statusDisconnected = "disconnected" // stream dropped without DELETE
 )
 
+// Bound retained child links per parent, including ended/reparented children.
+// This accommodates the observer's entire 256-child budget on a single root;
+// it is not a global bound on this debug server's session registry.
+const maxChildrenPerSession = 256
+
 // failedStopReasons end a turn abnormally. "cancelled" is user intent, not a
 // failure.
 var failedStopReasons = map[string]bool{"refusal": true, "max_tokens": true, "max_turn_requests": true, "error": true}
@@ -36,7 +41,7 @@ var failedStopReasons = map[string]bool{"refusal": true, "max_tokens": true, "ma
 // messages and historyBytesLimit bytes, so a --debug server stays bounded.
 // They are variables only so tests can lower them.
 //
-// Everything else grows for the life of the process by design (this is a
+// Apart from the child-link cap, other state grows for the process lifetime (a
 // debug tool): the sessions, order and deleted maps and each session's
 // Callers map are never pruned.
 var (
@@ -775,13 +780,18 @@ func toolTurn(s *session) int {
 }
 
 // childLocked returns the subagent entry, registering the child session. It
-// returns nil (after a counted warning) when linking would make the child its
-// own parent or ancestor, which would create a parent cycle.
+// returns nil (after a counted warning) when the child-link cap is reached or
+// linking would make the child its own parent or ancestor.
 func (t *tracker) childLocked(parent *session, childID string, c call, ev *events) *child {
 	for _, ch := range parent.Subagents {
 		if ch.SessionID == childID {
 			return ch
 		}
+	}
+	if len(parent.Subagents) >= maxChildrenPerSession {
+		parent.Warnings++
+		ev.add(markWarn, "subagent limit reached for %s (%d); child link ignored", parent.ID, maxChildrenPerSession)
+		return nil
 	}
 	seen := map[string]bool{}
 	for id := parent.ID; id != "" && !seen[id]; {

@@ -138,6 +138,9 @@ Available backlog continues draining in bounded batches even without another
 notification: at most 4 MiB / 128 records per pass, 64 root sessions, and 256
 subagents across those roots. Child-directory discovery is bounded to 1024
 entries per directory; exceeding a limit stops the observer with a diagnostic.
+The debug server separately caps retained child links at 256 per parent, warning
+and ignoring excess links while still accepting existing children's lifecycle
+updates. This is not a global memory/session cap for the debug server.
 
 Watcher queue overflow is reported and triggers reconciliation of known active
 transcripts from their saved offsets. Other watcher failures stop the observer
