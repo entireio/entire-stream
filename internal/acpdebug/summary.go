@@ -81,11 +81,7 @@ func (u update) toolName() string {
 	if u.Name != "" {
 		return u.Name
 	}
-	var cc struct {
-		ToolName string `json:"toolName"`
-	}
-	_ = json.Unmarshal(u.Meta["claudeCode"], &cc)
-	return cc.ToolName
+	return claudeCodeOf(u).ToolName
 }
 
 // airMeta is the shared `air` _meta namespace both official adapters use.

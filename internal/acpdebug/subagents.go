@@ -3,6 +3,7 @@ package acpdebug
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -19,12 +20,25 @@ type claudeCode struct {
 	ToolResponse    json.RawMessage `json:"toolResponse"`
 }
 
+// decode unmarshals raw into v, keeping what it could decode when only some
+// field has an unexpected type (json fills the rest). It reports false for
+// anything else (empty or malformed JSON).
+func decode(raw json.RawMessage, v any) bool {
+	err := json.Unmarshal(raw, v)
+	var te *json.UnmarshalTypeError
+	return err == nil || errors.As(err, &te)
+}
+
+// isObject reports whether raw is a JSON object.
+func isObject(raw json.RawMessage) bool {
+	t := bytes.TrimSpace(raw)
+	return len(t) > 0 && t[0] == '{'
+}
+
 func claudeCodeOf(u update) claudeCode {
 	var cc claudeCode
-	if raw := u.Meta["claudeCode"]; len(raw) > 0 {
-		if err := json.Unmarshal(raw, &cc); err != nil {
-			return claudeCode{}
-		}
+	if raw := u.Meta["claudeCode"]; len(raw) > 0 && !decode(raw, &cc) {
+		return claudeCode{}
 	}
 	return cc
 }
@@ -41,10 +55,7 @@ type delegation struct {
 
 func delegationOf(raw json.RawMessage) delegation {
 	var d delegation
-	if len(bytes.TrimSpace(raw)) == 0 || bytes.TrimSpace(raw)[0] != '{' {
-		return d
-	}
-	if err := json.Unmarshal(raw, &d); err != nil {
+	if !isObject(raw) || !decode(raw, &d) {
 		return delegation{}
 	}
 	return d
@@ -167,7 +178,8 @@ func recognize(u update, tasks map[string]*task, openCopilot []*task) recognitio
 		r.Belongs = p
 		return r
 	}
-	if id := copilotAgentID(u); id != "" {
+	// A Copilot subagent's call (never one of the tasks themselves).
+	if id := copilotAgentID(u); id != "" && tasks[u.ToolCallID] == nil {
 		switch len(openCopilot) {
 		case 0:
 		case 1:
@@ -215,7 +227,7 @@ func copilotAgentID(u update) string {
 	var m struct {
 		AgentID string `json:"agentId"`
 	}
-	if raw := u.Meta["github.com/copilot"]; len(raw) > 0 && json.Unmarshal(raw, &m) == nil {
+	if raw := u.Meta["github.com/copilot"]; len(raw) > 0 && decode(raw, &m) {
 		return m.AgentID
 	}
 	return ""
@@ -224,7 +236,7 @@ func copilotAgentID(u update) string {
 // claudeResponse reads the Agent tool's _meta.claudeCode.toolResponse
 // (arrives with or just before completion).
 func claudeResponse(f *taskFields, raw json.RawMessage) {
-	if len(bytes.TrimSpace(raw)) == 0 || bytes.TrimSpace(raw)[0] != '{' {
+	if !isObject(raw) {
 		return
 	}
 	var r struct {
@@ -244,7 +256,7 @@ func claudeResponse(f *taskFields, raw json.RawMessage) {
 			} `json:"output_tokens_details"`
 		} `json:"usage"`
 	}
-	if json.Unmarshal(raw, &r) != nil {
+	if !decode(raw, &r) {
 		return
 	}
 	f.ChildID = r.AgentID
@@ -269,7 +281,7 @@ func claudeResponse(f *taskFields, raw json.RawMessage) {
 
 // openCodeOutput reads OpenCode's task result: the child session and model.
 func openCodeOutput(f *taskFields, raw json.RawMessage) {
-	if len(bytes.TrimSpace(raw)) == 0 || bytes.TrimSpace(raw)[0] != '{' {
+	if f.Agent != agentOpenCode || !isObject(raw) {
 		return
 	}
 	var o struct {
@@ -281,7 +293,7 @@ func openCodeOutput(f *taskFields, raw json.RawMessage) {
 			} `json:"model"`
 		} `json:"metadata"`
 	}
-	if json.Unmarshal(raw, &o) != nil || o.Metadata.ParentSessionID == "" {
+	if !decode(raw, &o) || o.Metadata.ParentSessionID == "" {
 		return
 	}
 	f.ChildID, f.Model = o.Metadata.SessionID, o.Metadata.Model.ModelID
@@ -289,13 +301,13 @@ func openCodeOutput(f *taskFields, raw json.RawMessage) {
 
 // cursorOutput reads Cursor's task result duration.
 func cursorOutput(f *taskFields, raw json.RawMessage) {
-	if f.Agent != agentCursor || len(bytes.TrimSpace(raw)) == 0 || bytes.TrimSpace(raw)[0] != '{' {
+	if f.Agent != agentCursor || !isObject(raw) {
 		return
 	}
 	var o struct {
 		DurationMs *int64 `json:"durationMs"`
 	}
-	if json.Unmarshal(raw, &o) == nil && o.DurationMs != nil {
+	if decode(raw, &o) && o.DurationMs != nil {
 		f.DurationMs = o.DurationMs
 	}
 }
@@ -335,9 +347,17 @@ func resultPreview(u update) string {
 	return ""
 }
 
-// promptCap bounds the prompt kept on a task record (the stored message has
-// it in full).
+// promptCap bounds the prompt and description kept on a task record (the
+// stored message has them in full).
 const promptCap = 4000
+
+// capText cuts s to promptCap runes, marking the cut with "…".
+func capText(s string) string {
+	if r := []rune(s); len(r) > promptCap {
+		return string(r[:promptCap]) + "…"
+	}
+	return s
+}
 
 // mergeFields applies f to tk: identity fields only when still unknown,
 // measurements and the result whenever reported. It reports whether
@@ -349,11 +369,12 @@ func mergeFields(tk *task, f *taskFields) (changed, newChild bool) {
 		}
 	}
 	set(&tk.Type, f.Type)
-	set(&tk.Description, f.Description)
-	if p := []rune(f.Prompt); len(p) > promptCap {
-		f.Prompt = string(p[:promptCap]) + "…"
+	if tk.Description == "" {
+		set(&tk.Description, capText(f.Description))
 	}
-	set(&tk.Prompt, f.Prompt)
+	if tk.Prompt == "" {
+		set(&tk.Prompt, capText(f.Prompt))
+	}
 	set(&tk.Model, f.Model)
 	if tk.ChildID == "" && f.ChildID != "" {
 		tk.ChildID, changed, newChild = f.ChildID, true, true
