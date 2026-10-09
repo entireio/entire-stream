@@ -103,3 +103,39 @@ func TestCopilotUnattributedWarnsOncePerSet(t *testing.T) {
 	mustContain(t, nested("n1"), "⚠ subagent call not attributed: 2 Copilot subagents running")
 	mustNotContain(t, nested("n2"), "not attributed")
 }
+
+func TestTaskAbandonedWithItsTurn(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1"}
+	feed(tr, c, "s1", `{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"go"}}`) // opens turn 1
+	feed(tr, c, "s1", `{"sessionUpdate":"tool_call","toolCallId":"A","status":"in_progress","rawInput":{"agent_type":"explore","prompt":"a"}}`)
+	feed(tr, c, "s1", `{"sessionUpdate":"tool_call","toolCallId":"n","_meta":{"github.com/copilot":{"agentId":"kid"}}}`)
+	ev := feed(tr, c, "s1", `{"sessionUpdate":"state_update","state":"idle","stopReason":"cancelled"}`)
+	mustContain(t, ev, "■ subagent A abandoned (turn 1 ended)")
+	s := trackedSession(t, tr, "s1")
+	if tk := s.Tasks["A"]; !tk.Abandoned || tk.Status != "in_progress" {
+		t.Fatalf("task = %+v", tk)
+	}
+	if s.Subagents[0].State != "abandoned" || trackedSession(t, tr, "kid").Status != statusEnded {
+		t.Errorf("child not ended as abandoned: %+v", s.Subagents[0])
+	}
+	// A late completion updates the status; the child stays ended.
+	feed(tr, c, "s1", `{"sessionUpdate":"tool_call_update","toolCallId":"A","status":"completed"}`)
+	if tk := s.Tasks["A"]; tk.Status != callCompleted || !tk.Abandoned {
+		t.Errorf("late completion: %+v", tk)
+	}
+	if s.Subagents[0].State != callCompleted || trackedSession(t, tr, "kid").Status != statusEnded {
+		t.Errorf("late completion child: %+v", s.Subagents[0])
+	}
+}
+
+func TestReplayedUpdatesCreateNoTasks(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1"}
+	feed(tr, c, "s1", `{"sessionUpdate":"session_info_update","_meta":{"entire":{"replay":{"state":"start","method":"session/load"}}}}`)
+	feed(tr, c, "s1", `{"sessionUpdate":"tool_call","toolCallId":"A","rawInput":{"_toolName":"task","prompt":"p"}}`)
+	feed(tr, c, "s1", `{"sessionUpdate":"session_info_update","_meta":{"entire":{"replay":{"state":"end","method":"session/load"}}}}`)
+	if n := len(trackedSession(t, tr, "s1").Tasks); n != 0 {
+		t.Errorf("replay created %d task(s)", n)
+	}
+}

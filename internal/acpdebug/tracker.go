@@ -1018,6 +1018,13 @@ func (t *tracker) unfinishedToolsLocked(s *session, when string, turnN int, ev *
 		if tc.Status == "pending" || tc.Status == "in_progress" {
 			open = append(open, fmt.Sprintf("%s(%s)", id, tc.Status))
 			tc.Abandoned = true
+			if tk := s.Tasks[id]; tk != nil && !tk.Abandoned {
+				logTaskStart(tk, ev)
+				tk.Abandoned = true
+				ev.add(markEnd, "subagent %s abandoned (%s)", id, when)
+				t.endChildLocked(s, tk, "abandoned", ev)
+				t.taskChangedLocked(s, tk)
+			}
 		}
 	}
 	if len(open) > 0 {
