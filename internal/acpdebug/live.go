@@ -45,6 +45,7 @@ func (s *Server) handleLive(w http.ResponseWriter, r *http.Request) {
 		return
 	default:
 	}
+	c.liveView.Store(true)
 	reason := "client went away"
 	// Registered first so it runs after release: the viewer connection goes
 	// away, but the watched session (owned by another connection) does not.
@@ -59,7 +60,7 @@ func (s *Server) handleLive(w http.ResponseWriter, r *http.Request) {
 
 	// Registering the viewer and reading history happen under the tracker
 	// lock, so every update arrives in the replay or live, never both.
-	history, ev, _ := s.trk.attachViewer(id, call{Conn: c.id, Who: identity{Key: "debug-view", Label: "browser viewer"}, Proto: r.Proto}, true, true)
+	history, ev, snap := s.trk.attachViewer(id, call{Conn: c.id, Who: identity{Key: "debug-view", Label: "browser viewer"}, Proto: r.Proto}, true, true)
 	s.log.events(c.id, ev)
 	s.log.log(entry{Time: time.Now(), Dir: dirIn, HTTP: "GET", Conn: c.id, Session: s.trk.label(id), Note: "open live view of " + s.trk.label(id)})
 
@@ -78,6 +79,12 @@ func (s *Server) handleLive(w http.ResponseWriter, r *http.Request) {
 	// and would drop a long replay.
 	for _, msg := range history {
 		if _, err := w.Write(sseData(msg)); err != nil {
+			reason = "write failed: " + err.Error()
+			return
+		}
+	}
+	for _, f := range snap { // the session's tasks, after its history
+		if _, err := w.Write(f); err != nil {
 			reason = "write failed: " + err.Error()
 			return
 		}
