@@ -7,10 +7,10 @@ Baseline before changes: `go test ./...` passed (all four packages).
 | Task | Status | Commits |
 | --- | --- | --- |
 | T1 Codex observation gaps | done | `d72c3f6` |
-| T2 Claude capture gaps | done; revisited by SS-002/004/006 | `d72c3f6`, `d99f19d` |
+| T2 Claude capture gaps | done; revisited by SS-002/004/006 (v1, v2) | `d72c3f6`, `d99f19d`, `d05dee5` |
 | T3 Foreground command + ACP path | done | `0496f96`, lint `58bd440` |
 | T4 Codex → rendered chat | done (local server) | `ec77980`, `b850795` |
-| T5 Claude → rendered chat | done; revisited by SS-001/002/004/006 | `ec77980`, `d99f19d`, `01cb832` |
+| T5 Claude → rendered chat | done; revisited by SS-001/002/004/006 (v1, v2) | `ec77980`, `d99f19d`, `01cb832`, `d05dee5` |
 | T6 Stop controls + failures | done; revisited by SS-001/003/005 | `9d1e7f6`, `ae5dc16`, `92d7c99`, `01cb832` |
 | T7 Picker + status TUI | done; revisited by SS-005/006 | `c025f51`, `92d7c99` |
 | T8 Local install + core CLI bridge | done | `b850795`; entireio/cli `cli-plugin-stream-session` @ `59efd85ea` |
@@ -377,7 +377,8 @@ stop — all caught. Not covered: the browser's rendering (needs a browser).
 
 Review: `docs/reviews/session-streaming-review-v1.md` (against `bbd97fb`),
 committed unchanged with its reproducers in `cd71a65`. Statuses below are the
-implementer's; the reviewer's v2 assessment is pending.
+implementer's as of `7851722`; review v2 (next section) reopened SS-002 and
+SS-004. This section is kept as the record of the v1 round.
 
 Before any fix, the review reproducers were run on the reviewed code: all
 five Go regressions failed as described, and `tui_sigterm.py` reported
@@ -529,3 +530,104 @@ thread `01a11c17-6e6d-…` on daemon 0.161.0; loopback server; logs in
 rendering with failing tools, cross-terminal stop (0.08 s) with both agents
 answering afterwards, status-screen `[s]` + SIGTERM, Claude natural end with
 queued records, synthetic incomplete final write.
+
+## Implementation review v2 — SS-002 and SS-004 reopened
+
+Review: `docs/reviews/session-streaming-review-v2.md` (against `7851722`),
+with its reproducers in `docs/reviews/repro-v2/`; both are kept unchanged and
+are not part of the fix commit. v2 closed SS-001, SS-003, SS-005, SS-006 and
+SS-007 and found SS-002 and SS-004 partially fixed. Statuses below are the
+implementer's; no v3 review has been done.
+
+Before the fix, the v2 overlay command (`-race -count=3`) failed both
+reproducers on every run, exactly as the review describes:
+
+```text
+review_v2_test.go:22: eligible transcript lost: got [second eligible prompt second eligible answer], want both prompts and both answers
+review_v2_test.go:43: clean Stop forwarded with unfinished answer: transcript=[eligible prompt] state=idle
+```
+
+| ID | Status | Fix commit | Regression tests |
+| --- | --- | --- | --- |
+| SS-002 | fixed (implementer) | `d05dee5` | new `TestEarlierEligibleTurnSurvivesALaterPrompt`; kept `TestQueuedPreBoundaryPromptDoesNotBlockNextTurn`, `TestUnmatchedPromptDoesNotBlockLaterTurns`, `TestPromptDuringACPSetupIsExcludedConsistently`, `TestTranscriptNextTurnBoundary` |
+| SS-004 | fixed (implementer) | `d05dee5` | `TestFinalTranscriptRecordAtTerminalHook` (replaces `…AtSessionEnd`; Stop and SessionEnd × quiet interval, completed within the bound, completed late in the bound, still partial at the deadline), new `TestPreAttachmentPartialLineIsNotIncompleteDelivery` |
+
+Run against the pre-fix `claude.go` (and its unit test), the new tests fail
+in exactly the two finding cases — `TestEarlierEligibleTurnSurvivesALaterPrompt`
+("second prompt|second answer") and `…AtTerminalHook/Stop/still_incomplete_at_the_deadline`
+("unfinished final record accepted: <nil>") — and pass everywhere else, as
+expected: in-bound completion already worked, and the pre-attachment case
+guards against the fix over-reporting.
+
+### SS-002 — every eligible prompt opens the boundary
+
+v1 made the gate follow the newest prompt until its record was found, so an
+unmatched prompt could not block forwarding. That also dropped an earlier
+eligible prompt when a second one arrived before the 300 ms batch read (an
+interrupted first turn emits no Stop, so nothing forces a read in between).
+Now, until forwarding starts, the source keeps the set of prompt IDs
+submitted since attaching, and the reader starts at the first user record of
+any of them; the set is dropped once forwarding starts. Every member was
+submitted after the attachment boundary (hooks queued during setup are
+still drained), so any match is eligible, and a prompt whose record never
+appears no longer matters once another one's record is found.
+
+- v2 reproducer `TestReviewV2FirstEligibleInterruptedTurnIsPreserved`: PASS
+  (3/3); both turns delivered once, in order.
+- Unchanged behaviour: queued pre-attachment hook (stays `WAITING`),
+  unmatched prompt, prompt during the ACP handshake, and late writes of a
+  turn running at attach (unit test) all pass; the boundary tests passed
+  10 consecutive `-race` runs.
+
+### SS-004 — no clean terminal hook over an unfinished record
+
+The incomplete-record check now applies to every terminal hook (Stop,
+StopFailure, `idle_prompt` notification, SessionEnd), not only SessionEnd.
+After the existing bounded settle (quiet 400 ms and a trailing newline,
+≤ 3 s) and the final read, if forwarding has started and bytes after the
+offset still do not form a complete line, the source returns "the final
+transcript record was still incomplete (N bytes, no newline) 3s after Stop;
+stream incomplete" **before** forwarding the hook. The server therefore
+never receives the turn-closing hook, and the stream ends `ERROR /
+INCOMPLETE` (exit 1) under the existing manual-restart policy. Records
+completed within the bound are read and sent before the hook.
+
+Bytes before the first eligible record (forwarding not yet started) are not
+counted: they belong to a turn running at attach, which is excluded.
+Partial lines during ordinary (nonterminal) reads are retained for the next
+read as before (`TestTranscriptNextTurnBoundary`).
+
+- v2 reproducer `TestReviewV2StopWithUnfinishedRecord`: PASS (3/3); the
+  source fails after ~3.05 s with no Stop forwarded.
+- Completed within the bound (0.3 s and ~2 s after the hook): delivered,
+  then the hook last; Stop leaves the source running, SessionEnd ends it.
+
+### Verification (all run on `d05dee5`)
+
+| Command | Result |
+| --- | --- |
+| v2 overlay: `go test -race -overlay /tmp/entire-stream-review-v2-overlay.json ./internal/stream -run TestReviewV2 -count=3 -timeout=30s` | PASS, both, 3/3 (failed 3/3 before the fix) |
+| `go test -race -count=1 ./internal/stream -run 'TestFinalTranscriptRecordAtTerminalHook\|TestPreAttachment\|TestEarlierEligible\|TestQueuedPreBoundary\|TestUnmatchedPrompt\|TestStaleTerminal\|TestPromptDuringACPSetup\|TestTranscript\|TestNaturalEnd\|TestOperatorStop'` | PASS |
+| same boundary/stale-hook subset `-count=10` | PASS |
+| `go test -race -count=1 ./...` | PASS (all packages, incl. built-binary e2e: SIGTERM PTY, Codex closure, concurrent starts) |
+| `scripts/with-server.sh scripts/smoke.sh` | PASS |
+| `mise run test:interop` | PASS |
+| `mise run lint` | PASS, exit 0, `0 issues` |
+
+### Remaining limitations
+
+- Evidence for both fixes is synthetic: unit and source-level tests over a
+  temporary transcript with scripted hooks. No live Claude session was run
+  for this round; the live evidence in the v1 section (natural end with
+  queued records, attach during setup, stops, SIGTERM) predates this change.
+  A real Claude session cannot be made to interrupt a turn and submit
+  another within 300 ms, or to leave a half-written final record, on demand.
+- A turn whose final record stays unfinished past 3 s now ends the stream
+  with an error even though Claude might complete the line later; the
+  operator restarts. This follows the agreed manual-restart policy.
+- Until forwarding starts the eligible set holds one entry per prompt
+  submitted since attaching (tiny, and dropped at the first match).
+- Unchanged from v1: Codex natural end only via e2e replay; lock files left
+  in the run directory; ~60 s delay for denied/interrupted Claude turns;
+  remote demo waived.
+
