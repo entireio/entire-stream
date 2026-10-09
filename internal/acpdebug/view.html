@@ -959,6 +959,11 @@ body.logtab #logview { display: flex; }
         if (u.name && u.subagentSessionId) labels[u.subagentSessionId] = u.name;
         addLine('dim', '↳ spawned' + (u.task ? ': ' + u.task : ''), 'subagent ' + labelFor(u.subagentSessionId));
         break;
+      case 'subagent_update': {
+        var childID = u.subagentSessionId || u.sessionId;
+        if (childID && (u.name || u.title)) labels[childID] = u.name || u.title;
+        break;
+      }
       case 'subagent_state_update':
         addLine('dim', '↳ ' + (u.state || '?'), 'subagent ' + labelFor(u.subagentSessionId));
         break;

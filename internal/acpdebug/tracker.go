@@ -475,13 +475,19 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 		ev.add(markWarn, "session/update without a parsable update object")
 		return true
 	}
+	// A capability restriction is authoritative even if it arrives during
+	// replay; never leave existing children controllable behind replay gating.
+	becameReadOnly := !s.ReadOnly && observerReadOnly(u)
+	if becameReadOnly {
+		t.markReadOnlyLocked(s)
+	}
 	// A history replay (session/load) the mirroring client brackets with
 	// replay start/end markers. Replayed updates are history, not new
 	// activity: they never start or end turns or change tool state. If this
 	// server already tracked the session, they are copies and only logged.
 	if state := replayState(u); state != "" {
 		if state == "start" {
-			s.replaying, s.replayConn, s.replayDup = true, c.Conn, len(s.history) > 0
+			s.replaying, s.replayConn, s.replayDup = true, c.Conn, hasReplayHistory(s)
 			if s.replayDup {
 				ev.add(markResume, "replay of %s: already tracked here, so the replayed updates are logged but not recorded or forwarded again", s.ID)
 			}
@@ -495,7 +501,11 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 		}
 		return true
 	}
-	if s.replaying && c.Conn == s.replayConn {
+	// Observer child discovery/completion is live lifecycle metadata, not
+	// replayed transcript content. Parent backfill must not swallow child links
+	// or completion signals while independent child readers are streaming.
+	observerChildEvent := s.ReadOnly && strings.HasPrefix(u.Kind, "subagent_")
+	if s.replaying && c.Conn == s.replayConn && !observerChildEvent && !becameReadOnly {
 		if s.replayDup {
 			return false
 		}
@@ -503,7 +513,7 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 		s.Updates[u.Kind]++
 		return true
 	}
-	if s.closedOrEnded() {
+	if s.closedOrEnded() && !observerChildEvent {
 		s.Warnings++
 		ev.add(markWarn, "update for %s session %s", s.Status, s.ID)
 	}
@@ -584,9 +594,6 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 			s.Title = u.Title
 		}
 		var e struct {
-			Observer *struct {
-				ReadOnly bool `json:"readOnly"`
-			} `json:"observer"`
 			TurnEnd *struct {
 				StopReason string `json:"stopReason"`
 			} `json:"turnEnd"`
@@ -604,9 +611,6 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 			} `json:"agent"`
 		}
 		decoded := json.Unmarshal(u.Meta["entire"], &e) == nil
-		if decoded && e.Observer != nil && e.Observer.ReadOnly {
-			s.ReadOnly = true
-		}
 		if decoded && e.Agent != nil {
 			ai := e.Agent.Initialize.AgentInfo
 			s.Agent = strings.TrimSpace(sanitizeClaim(ai.Name) + " " + sanitizeClaim(ai.Version))
@@ -656,7 +660,7 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 		if ch == nil {
 			break
 		}
-		if ch.Name == "" && name != "" {
+		if name != "" && ch.Name != name {
 			ch.Name = name
 			t.sessions[childID].Name = name
 			ev.add(markInfo, "subagent %s %q spawned by %s", childID, name, s.ID)
@@ -679,6 +683,12 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 			ev.add(markInfo, "subagent %s %s", u.SubagentSessionID, u.State)
 		}
 		if !subagentTerminal(u.State) {
+			if s.ReadOnly {
+				// A Stop hook can be followed by more work in the same child.
+				// Mark it active before resumed content/tools arrive, without
+				// reopening the parent or fabricating a conversation turn.
+				t.sessions[u.SubagentSessionID].Status = statusActive
+			}
 			break
 		}
 		// Close out the child session.
@@ -700,6 +710,40 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 		}
 	}
 	return true
+}
+
+func observerReadOnly(u update) bool {
+	const infoKind = "session_info_update"
+	const namespace = "entire"
+	if u.Kind != infoKind {
+		return false
+	}
+	var meta struct {
+		Observer struct {
+			ReadOnly bool `json:"readOnly"`
+		} `json:"observer"`
+	}
+	return json.Unmarshal(u.Meta[namespace], &meta) == nil && meta.Observer.ReadOnly
+}
+
+// Observer setup metadata precedes its first transcript replay. Those banners
+// alone do not mean this server already has the conversation's history.
+func hasReplayHistory(s *session) bool {
+	if !s.ReadOnly {
+		return len(s.history) > 0
+	}
+	const infoUpdate = "session_info_update"
+	for _, entry := range s.history {
+		var m message
+		if json.Unmarshal(entry.raw, &m) != nil {
+			return true
+		}
+		_, u, ok := parseUpdate(m.Params)
+		if !ok || u.Kind != infoUpdate {
+			return true
+		}
+	}
+	return false
 }
 
 // subagentRunning lists subagent states that mean it is still working; any
@@ -760,7 +804,31 @@ func (t *tracker) childLocked(parent *session, childID string, c call, ev *event
 		cs = t.newSession(childID, c)
 	}
 	cs.Parent = parent.ID
+	if parent.ReadOnly {
+		t.markReadOnlyLocked(cs)
+	}
 	return ch
+}
+
+// Read-only is sticky and inherited at link creation, before child content or
+// metadata can arrive. Also cover children discovered before the parent's flag.
+func (t *tracker) markReadOnlyLocked(root *session) {
+	pending := []*session{root}
+	seen := make(map[string]bool)
+	for len(pending) > 0 {
+		s := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		if s == nil || seen[s.ID] {
+			continue
+		}
+		seen[s.ID] = true
+		s.ReadOnly = true
+		for _, ch := range s.Subagents {
+			if child := t.sessions[ch.SessionID]; child != nil && child.Parent == s.ID {
+				pending = append(pending, child)
+			}
+		}
+	}
 }
 
 func (t *tracker) toolStatusLocked(s *session, id string, tc *toolCall, ev *events) {
