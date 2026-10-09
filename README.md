@@ -68,6 +68,33 @@ python3 scripts/observer-smoke.py --entire "$(command -v entire)" \
   --plugin ./bin/entire-stream --debug-server ./bin/acp-debug-server
 ```
 
+## Stream a Codex session and its subagents (read-only)
+
+```sh
+entire stream list                      # Claude transcripts here + Codex threads in the shared daemon
+entire stream codex:<thread-id>         # history, then live, until Ctrl-C / [q]
+entire stream codex:<thread-id> --plain # status lines instead of the status screen
+```
+
+`codex:<thread-id>` attaches to a root thread loaded in Codex's shared
+app-server daemon (`codex app-server daemon version`) and follows every
+subagent it spawned, at any depth. Each thread becomes its own read-only
+session in the viewer, linked under its parent: messages, exposed reasoning,
+commands, edits and other tool calls with their results, turn ends. History
+is sent first (paginated `thread/turns/list`, which neither loads nor runs a
+thread), then live events; a child spawned later is found from its parent's
+spawn item and confirmed with `thread/read`. The observer never answers
+approvals, starts turns or closes agents; Ctrl-C unsubscribes it from every
+thread and leaves the agents running. No Claude installation, hooks or
+`ENTIRE_STREAM` are needed. `--server` defaults to `$ENTIRE_STREAM_SERVER`,
+then `http://127.0.0.1:8787/acp`; like the Claude observer it accepts only
+loopback endpoints (tunnel to a remote server). A refused or failed upload,
+an unreadable child history or a full queue ends the stream as
+`ERROR / INCOMPLETE`; restart it. **Each run sends the full history again:
+for a clean view, start a fresh debug server before attaching again** (the
+same server would show the history twice). Codex 0.162.0 sends a subagent's
+task prompt encrypted, so the viewer labels it unavailable.
+
 ## Try it: chat with an agent and watch it live
 
 Terminal 1 — the debug server:
@@ -365,3 +392,9 @@ mise run check          # fmt + lint + test:ci
 golangci-lint uses the linter set from entireio/cli but only reports issues introduced since the merge base with `origin/main` (see `.golangci.yaml`); run `git fetch origin main` if it complains that the ref is missing.
 
 `--addr 127.0.0.1:0` picks a free port and prints it. Keep the host part: a bare `:0` listens on every interface, and the debug endpoints (no auth) serve logged messages with MCP secrets unredacted. On loopback the server also rejects requests whose `Host` isn't `localhost` or a loopback address, which blocks DNS-rebinding pages from reading them.
+
+## Session streaming PoC
+
+The commands above are the v3 session-streaming PoC: main's Claude observer
+unchanged, plus `list` and Codex attachment (`internal/streamcmd`,
+`internal/stream`).
