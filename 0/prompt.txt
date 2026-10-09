@@ -1,0 +1,129 @@
+review this PR
+
+---
+
+<task-notification>
+<task-id>a753774a7d6186779</task-id>
+<tool-use-id>toolu_015W1yQQBK9Lyig4Uaf2XZV2</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor-wks-entire-entire-stream/ef6c028b-d3db-4e56-8c2e-b4f129d80ad6/tasks/a753774a7d6186779.output</output-file>
+<status>completed</status>
+<summary>Agent "/code-review" finished</summary>
+<note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>
+<result>```json
+[
+  {
+    "file": "internal/streamobserver/subagents.go",
+    "line": 719,
+    "summary": "The observer shuts down when it reaches the 256-subagent or 1024-directory-entry limit, and children are never evicted, so a normal long-running or resumed session can kill the whole observer.",
+    "failure_scenario": "A user resumes a session whose &lt;sid&gt;/subagents directory already holds more than 256 agent-*.jsonl files from earlier Task calls and compaction agents. The first hook calls parent(), then discover(), then child() for each historical file. The 257th call returns \"observer subagent limit reached\", Run exits, and every observed root session stops streaming. The same thing happens over the life of one session that spawns more than 256 subagents, and listAgents fails outright once the directory has more than 1024 entries. A cap should skip or evict extra children, not end Run."
+  },
+  {
+    "file": "internal/streamobserver/subagents.go",
+    "line": 741,
+    "summary": "Subagents found through directory discovery, either from history or after an observer restart, are announced as spawned but never get a terminal state, so they stay in the running state forever.",
+    "failure_scenario": "The observer starts, or first sees a root session, after some of its subagents have already finished. discover() emits subagent_spawned for each historical child, but childFinished is false and no SubagentStop hook will ever arrive. finish() only emits completed or failed when pendingEnd == SubagentStop, so the debug view and downstream consumers show those finished children as pending or active for good."
+  },
+  {
+    "file": "internal/streamobserver/subagents.go",
+    "line": 832,
+    "summary": "When SubagentStart arrives while a previous stop is still pending, the code flushes it with endAfter zeroed, which emits a completed or failed state and then running back to back, and it ignores any failure the flush hit.",
+    "failure_scenario": "A child stops (pendingEnd=SubagentStop, still inside the quiet window) and is restarted at once. readChanges reaches EOF and calls finish, which emits turnEnd and \"completed\" and sets childFinished=true. The hook then clears childFinished and failed and emits \"running\". If the transcript was missing, partial or still had more to read, finish does not run, the stale pendingEnd survives with endAfter zero, and the old stop fires against the new run on the next read."
+  },
+  {
+    "file": "internal/streamobserver/watch.go",
+    "line": 1236,
+    "summary": "changed() and hook() now call refresh() on every directory-level event and every hook. refresh() re-resolves every target (EvalSymlinks plus several rooted opens each), so the cost per event grows with up to 64 roots and 64 child stores.",
+    "failure_scenario": "With many roots observed, each hook POST and each ancestor-directory event does about 129 symlink resolutions and directory-open chains on the single event loop. That delays transcript forwarding and makes event-queue overflows more likely. Only the targets whose ancestor chain contains the event path need re-resolving."
+  },
+  {
+    "file": "internal/acpdebug/tracker.go",
+    "line": 106,
+    "summary": "On any non-terminal state update, the subagent state handler unconditionally sets the child status to active, which also revives a child that was closed by DELETE or disconnected.",
+    "failure_scenario": "A child session is closed (statusClosed or statusDisconnected), and then the observer replays or re-sends a \"running\" subagent_state_update after a restart, which bypasses replay gating through observerChildEvent. The child's Status goes back to active and the debug UI shows a closed session as live."
+  },
+  {
+    "file": "internal/acpdebug/tracker.go",
+    "line": 94,
+    "summary": "Changing the condition to `ch.Name != name` means every rename through subagent_update logs \"subagent %s %q spawned by\" again, so one spawn shows up as several in the event log.",
+    "failure_scenario": "The observer discovers a child with no agent type (name = agentID), and SubagentStart then sends subagent_update with \"Explore (id)\". The tracker logs a second \"spawned by\" info event for the same child, which is misleading when reading the debug log."
+  },
+  {
+    "file": "internal/streamobserver/subagents.go",
+    "line": 849,
+    "summary": "The code that flushes a pending end and zeroes endAfter is copied from the TurnStart path into the SubagentStart path instead of sharing one helper.",
+    "failure_scenario": "Two copies of the flush-on-restart logic must stay in step. A fix to one, such as handling a failed readChanges or clearing the pending end, will likely be missed in the other."
+  },
+  {
+    "file": "internal/streamobserver/observer.go",
+    "line": 448,
+    "summary": "After an overflow, watch.recover already wakes every session, and state.reconcile(allChanges) then wakes them all again and re-lists every child store directory.",
+    "failure_scenario": "Each event-queue overflow (which happens under load) wakes every session twice and lists up to 64 subagent directories. recover's wakeSessions call is now redundant and can be dropped."
+  },
+  {
+    "file": "internal/acpdebug/tracker.go",
+    "line": 131,
+    "summary": "On every replay start for a read-only session, hasReplayHistory re-parses every retained history entry as JSON just to check whether only info banners exist, when a flag set while recording would answer the same question.",
+    "failure_scenario": "Each replay start for a read-only session decodes up to historyLimit messages, which can be megabytes, while holding the tracker lock. A boolean set when a non-session_info_update entry is recorded would make this O(1)."
+  }
+]
+```
+
+No CLAUDE.md applies to this repo, so the conventions angle had nothing to report.</result>
+<usage><subagent_tokens>73947</subagent_tokens><tool_uses>8</tool_uses><duration_ms>127327</duration_ms></usage>
+</task-notification>
+
+---
+
+can you validate that at least the feature is completly done? or it is half way?
+
+---
+
+can you re-evaluate the likely bugs, and try to reproduce them?
+
+---
+
+can you re-evaluate the likely bugs, and try to reproduce them?
+
+---
+
+can you re-evaluate the likely bugs, and try to reproduce them?
+
+---
+
+okey one by one. why did we set that hard limit?
+
+---
+
+what whould happen if there is no limit?
+
+---
+
+go it, it limits the number of files we are watching to then send the content?
+
+---
+
+can we for now, catch that limit and log a warning that a specific file is not streamed because the limit has been reached? it is not ideal but, for now, it won't panic the app
+
+---
+
+wait, so that was a concious decision, about the limit and how to react to it? otherwise.. it won't be in the doc
+
+---
+
+revert it, I'll ask Soph first
+
+---
+
+okey, that bug is dismissed for now. next?
+
+---
+
+give the list of findings you had
+
+---
+
+update it with our discussion
+
+---
+
+can add a little document as follow-up? so we can merge it?
