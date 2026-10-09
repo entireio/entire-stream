@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_013YjCPcYFGiM9uvGaXSJqq8",
+  "agent_id": "aa6dc25b6546e5ad0",
+  "subagent_type": "superpowers:code-reviewer",
+  "task_description": "Quality review chunk 3",
+  "token_usage": {
+    "input_tokens": 18,
+    "cache_creation_tokens": 54689,
+    "cache_read_tokens": 497670,
+    "output_tokens": 171,
+    "api_call_count": 9
+  },
+  "started_at": "2026-10-08T19:12:21.425167-07:00",
+  "completed_at": "2026-10-08T19:13:47.669866-07:00"
+}
