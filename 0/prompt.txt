@@ -1,0 +1,463 @@
+<task-notification>
+<task-id>b1nnfe3s1</task-id>
+<tool-use-id>toolu_012aFLgRq7Loc9iaHFYHTyPT</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-cli-plugin-stream-session/aa4ec04a-19dd-47e3-8b9c-d8814d6c09e7/tasks/b1nnfe3s1.output</output-file>
+<status>failed</status>
+<summary>Background command "Render viewer headlessly: screenshot and DOM" failed with exit code 144</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bap1anjkf</task-id>
+<tool-use-id>toolu_01Crmo98FXD5cgK9mczv1b3f</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-cli-plugin-stream-session/aa4ec04a-19dd-47e3-8b9c-d8814d6c09e7/tasks/bap1anjkf.output</output-file>
+<status>completed</status>
+<summary>Background command "Run core CLI full check" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+have you added any e2e test that validates all your work?
+
+---
+
+do it
+
+---
+
+<pasted_content id="15b7">
+Fix the findings from implementation review v1.
+
+Worktree:
+  /Users/gtrrz-victor/.herdr/worktrees/entire-stream/cli-plugin-stream-session
+Branch:
+  cli-plugin-stream-session
+
+Work directly on this branch. Do not create or switch branches/worktrees.
+Preserve existing user changes and the uncommitted review artifacts.
+
+Read:
+- AGENTS.md
+- docs/reviews/session-streaming-review-v1.md
+- docs/reviews/repro-v1/stream_regressions_test.go.txt
+- docs/reviews/repro-v1/tui_sigterm.py
+- docs/implementation/session-streaming-progress.md
+- The relevant specifications and task acceptance criteria.
+
+The review evaluated commit bbd97fbf2987298f413e8b612b96d3a0a3040595.
+Inspect subsequent changes before starting so you do not duplicate fixes.
+
+Address all seven findings:
+- SS-001: Preserve final queued records on natural source completion, within
+  a bounded wait; report incomplete if delivery cannot finish. Preserve
+  immediate discard on explicit operator unstream.
+- SS-002: Make Claude hook admission and transcript attachment boundaries
+  consistent so a queued old prompt cannot block future capture or leak history.
+- SS-003: Make session ownership acquisition atomic; concurrent starts must
+  leave exactly one owner. Never remove another active owner's socket.
+- SS-004: Report an incomplete final transcript record after bounded settling.
+- SS-005: Make cancellation exit an already-finished TUI and restore the terminal.
+- SS-006: Prevent stale Claude terminal hooks from overwriting current-turn state.
+- SS-007: Make the existing lint checks pass without disabling the gate or
+  performing unrelated cleanup.
+
+This remains a PoC. Make the smallest concrete corrections. Do not introduce
+background workers, durable queues, automatic replay, receipt protocols,
+Claude live previews, or speculative abstractions.
+
+Use the review's reproducers to confirm the failures before fixing them.
+Convert the relevant checks into normal regression tests alongside the fixes.
+Exercise concurrent ownership repeatedly; one passing race attempt is not
+sufficient. Do not weaken assertions just to make tests pass.
+
+Keep the existing behavior intact:
+- Only new eligible turns are captured.
+- Source agents retain prompts, approvals, and execution.
+- Explicit stop remains prompt and isolated.
+- Native records are parsed server-side.
+- Delivery failures and incomplete capture remain visible.
+
+Track each SS-001–SS-007 finding in
+docs/implementation/session-streaming-progress.md with:
+- Status.
+- Fix commit(s).
+- Reproduction and regression-test results.
+- Remaining limitations or proposed deviations.
+
+Preserve the v1 review as a historical record. Do not rewrite its findings or
+declare an independent v2 review yourself; provide evidence for the reviewer
+to assess the next revision.
+
+Commit coherent fixes with the finding IDs in commit messages. Include the
+existing review artifacts in a separate documentation commit if they remain
+untracked, preserving their content.
+
+After the fixes, run:
+- go test -race -count=1 ./...
+- scripts/with-server.sh scripts/smoke.sh
+- mise run test:interop
+- mise run lint
+- The relevant review reproducers and terminal checks.
+
+Repeat the local end-to-end demo for both providers after the fixes. Include
+normal source completion with queued content, attachment during ACP setup,
+concurrent starts, incomplete final writes, and stop/cancellation behavior.
+Use disposable sessions; do not disrupt unrelated live sessions. The remote
+machine demo was waived, so do not reopen that requirement.
+
+Report material blockers or disagreements with evidence rather than silently
+weakening requirements. Continue independent fixes where possible.
+
+Finish with:
+- Each finding's status and fix commit.
+- Exact verification commands and results.
+- Local demo evidence.
+- Remaining limitations and working-tree state.
+
+Do not claim completion based only on compilation or the previously passing
+happy-path suite. Do not push, publish, or deploy unless explicitly requested.
+</pasted_content id="15b7">
+
+---
+
+<pasted_content id="15b7">
+Fix the remaining findings in the session-streaming PoC review v2.
+
+Work in this repository, on the current branch:
+  /Users/gtrrz-victor/.herdr/worktrees/entire-stream/cli-plugin-stream-session
+  branch: cli-plugin-stream-session
+
+Do not create another branch or worktree.
+
+Read:
+- AGENTS.md
+- docs/reviews/session-streaming-review-v2.md
+- docs/reviews/repro-v2/stream_regressions_test.go.txt
+- docs/specs/session-streaming-tasks.md
+- docs/specs/session-streaming.md
+- docs/specs/streaming-exploration-review.md
+- docs/implementation/session-streaming-progress.md
+
+The reviewed commit is 78517227415d35e5b39aaccc10108b5a2e6fefe0.
+
+Scope: fix only the two remaining findings.
+
+1. SS-002: preserve the first eligible Claude turn.
+   Replacing the prompt gate before the first batch read can silently
+   discard an earlier eligible turn. Preserve both eligible turns while
+   continuing to exclude pre-attachment content and allowing progress
+   past a genuinely unmatched prompt.
+
+2. SS-004: report incomplete terminal transcript delivery.
+   Normal Stop currently forwards clean completion even when its final
+   assistant record remains unfinished after the bounded settle window.
+   Deliver records completed within the bound before the terminal hook;
+   otherwise fail visibly without announcing clean completion. Preserve
+   ordinary nonterminal partial reads and exclude pre-attachment content
+   from incomplete-delivery checks.
+
+Start by running the v2 reproductions against the current code to confirm
+both failures. Convert them into focused normal regression tests alongside
+the fixes. Add coverage for successful completion of a partial final
+record within the existing settle bound. Do not weaken assertions merely
+to make tests pass; explain any necessary test correction with evidence.
+
+Preserve the already-fixed behavior:
+- Natural source completion sends queued final records within a bound.
+- Operator stop remains prompt and discards unsent records.
+- Concurrent starts leave exactly one owner.
+- Stale lifecycle hooks do not overwrite current state.
+- SIGTERM exits and restores the terminal.
+- New-only capture, session isolation, and passive observation remain intact.
+
+This is a PoC to validate the feature idea. Keep the fixes small and local.
+No workers, services, durable queues, automatic recovery, receipt protocols,
+live Claude previews, generic frameworks, or unrelated refactors. The remote
+demo waiver remains accepted.
+
+Run:
+- The v2 reproductions using the documented overlay command.
+- Relevant boundary, settling, stale-hook, and stop regression tests.
+- go test -race -count=1 ./...
+- scripts/with-server.sh scripts/smoke.sh
+- mise run test:interop
+- mise run lint
+
+Update docs/implementation/session-streaming-progress.md with:
+- What changed for each finding and why.
+- Exact verification commands and results.
+- Actual fix commit IDs.
+- Remaining limitations, distinguishing synthetic tests from live evidence.
+
+Preserve review v1, review v2, and their reproduction artifacts unchanged.
+Do not write the independent v3 review or claim reviewer sign-off.
+
+Commit the fixes and tracker updates on this branch. Avoid including
+unrelated changes. Finish by reporting the commit hashes, results for
+SS-002 and SS-004, checks run, and any remaining limitations.
+
+If a provider limitation blocks a required behavior, report concrete
+evidence and the smallest proposed adjustment rather than adding architecture.
+</pasted_content id="15b7">
+
+---
+
+<task-notification>
+<task-id>bhnbo4nf5</task-id>
+<tool-use-id>toolu_01RcEmDwrcGznU6VWaH49GCd</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-cli-plugin-stream-session/aa4ec04a-19dd-47e3-8b9c-d8814d6c09e7/tasks/bhnbo4nf5.output</output-file>
+<status>completed</status>
+<summary>Background command "Retry the signed commit of the staged fixes" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+keep going
+
+---
+
+there is one more review
+
+---
+
+what is done, how can I test it manually? both, codex and claude code agents?
+
+---
+
+why?
+
+
+<pasted_content id="15b7">
+gtrrz-victor@Victors-Mac-Studio ~/.h/w/e/cli-plugin-stream-session (cli-plugin-stream-session)> entire session stream --help
+View and manage agent sessions tracked by Entire.
+
+Commands:
+  list     List all sessions across all worktrees
+  info     Show detailed information for a specific session
+  tokens   Show token usage and optimization recommendations
+  stop     Stop one or more active sessions
+  current  Show the active session for the current worktree
+  attach   Attach an existing agent session
+  adopt    Adopt an active session from another worktree
+  resume   Switch to a branch and resume its session
+
+Examples:
+  entire session list                      List all sessions
+  entire session info <session-id>         Show session details
+  entire session info <session-id> --json  Output as JSON
+  entire session tokens <session-id>       Show token usage
+  entire session stop                      Interactive stop
+  entire session current                   Active session for cwd
+  entire session attach <session-id>       Attach an external session
+  entire session adopt <session-id> --from ../repo  Adopt a moved session
+  entire session resume <branch>           Resume from a branch
+
+Usage:
+  entire session [command]
+
+Aliases:
+  session, sessions
+
+Available Commands:
+  adopt       Adopt an active session from another worktree
+  attach      Attach an existing agent session
+  current     Show the session running this command, or the most recent one here
+  info        Show detailed session information
+  list        List all sessions
+  resume      Resume a stopped session (interactive picker, or by branch)
+  stop        Stop one or more active sessions
+  tokens      Show token usage and optimization recommendations for a session
+
+Flags:
+  -h, --help   help for session
+
+Global Flags:
+      --context name   Act as this saved login name for this command only — including the git and agent processes it spawns — instead of the active context (entire auth contexts lists them)
+
+Use "entire session [command] --help" for more information about a command.
+</pasted_content id="15b7">
+
+---
+
+but i did run: e-bridge; and cp /tmp/entire /tmp/entire-bridge/
+fish_add_path --path -
+
+---
+
+but i did run:
+entire plugin install ~/.herdr/worktrees/entire-stream/cli-plugin-stream-session/bin/entire-stream
+
+---
+
+but, I don't get that, if I install the plugin to entire, why I can't straightaway use the new stream command ?
+
+---
+
+aaa ok, so plugins only work on top level commands, it does not extend existing commands?
+
+---
+
+okey, change the plugin then. it should be as PoC entire stream <session-id>
+
+---
+
+push changes
+
+---
+
+cool. give me step by step to run it locally
+
+---
+
+can i use the web view?
+
+---
+
+why? 
+
+<pasted_content id="15b7">
+entire stream   codex:01a11fcd-8c78-7a43-b1b3-7c5f61691fd6
+
+Provider     Codex
+Source ID    01a11fcd-8c78-7a43-b1b3-7c5f61691fd6
+Remote ID    pending
+Stream       ERROR / INCOMPLETE          ended
+Source       connecting                  Last event never
+ACP server   connecting
+Session      unknown                     Updated never
+Forwarding   0 records sent · 0 pending · 0 failed
+Last send    never                       0 B sent
+Viewer       pending
+Error        thread 01a11fcd-8c78-7a43-b1b3-7c5f61691fd6 is not loaded in the shared daemon (app-server 0.162.0); only sessions running in that daemon can be observed
+
+
+Counts are native records, not chat messages; sent = accepted over HTTP. Check the viewer for the rendered chat.
+[q] Exit
+</pasted_content id="15b7">
+
+---
+
+<pasted_content id="15b7">
+Implement the v3 session-streaming PoC in this existing worktree and branch:
+
+Worktree: /Users/gtrrz-victor/.herdr/worktrees/entire-stream/cli-plugin-stream-session
+Branch: cli-plugin-stream-session
+
+Do the implementation, not another proposal. Stay on this branch. Preserve existing uncommitted specifications, evidence, and unrelated work; inspect git status before integrating main. Do not reset the worktree or overwrite these local requirements with older committed versions.
+
+Read first:
+- AGENTS.md
+- docs/specs/session-streaming.md — Current requirements v3
+- docs/specs/session-streaming-tasks.md — Current tasks v3, R1–R6
+- docs/specs/acp-session-ingestion.md — its current supersession notice
+- docs/specs/streaming-exploration-review.md
+- docs/implementation/codex-opt-in-experiment.md
+- docs/implementation/evidence/codex-subagent-schema-0.162.0.json
+- docs/implementation/session-streaming-progress.md and docs/reviews/session-streaming-review-v4.md for prior implementation/verification context
+
+The current v3 sections are authoritative. The original design and T1–T9 remain below them as historical context. Do not restore their new-only capture, server-side native parsing, picker, nested CLI bridge, or competing Claude implementation.
+
+Product decision
+
+Take Claude's implementation from current main as-is. New streaming implementation work is Codex-only. Preserve main's Claude commands, opt-in workflow, hooks, capture, parser, output, and lifecycle semantics. Keep our TUI for Codex only. Use the existing Go module, ACP server, viewer, and external-command dispatcher.
+
+Required interface:
+  entire stream                    # Main's Claude workflow/output, unchanged
+  entire stream hooks install      # Main's hook management, unchanged
+  entire stream hooks uninstall
+  entire stream list               # Read-only discovery for Claude and Codex
+  entire stream codex:<thread-id>   # Foreground Codex capture + our status TUI
+
+Preserve main's flags, internal hook callback, and agent-help behavior; extend help for the new commands. No picker, bare-ID attachment, claude:<id> attachment, new cross-terminal stop command, launch wrapper, or core Entire CLI changes. Dispatch Codex without entering Claude installation/configuration logic. Codex must work without Claude installed or ENTIRE_STREAM set. Keep --server and the Codex ENTIRE_STREAM_SERVER default without altering Claude's existing endpoint behavior.
+
+For list, show provider, full source ID, project, observed state/last activity, and the supported action. Codex entries come from threads loaded in the shared daemon and show the explicit attachment command. Claude entries come from the selected checkout's transcript store using main's path/configuration conventions. Label a transcript as "transcript found; running state unknown" unless evidence establishes more, and direct users to main's opt-in workflow. Do not imply Claude-ID attachment exists. Listing must not install hooks, start capture, or create a separate Claude registry. One provider's discovery failure must not hide the other's results.
+
+Implementation sequence
+
+R1 — Refresh origin/main, record its SHA, and integrate it on this branch while preserving local v3 work. Last inspected main was 5518015; inspect the current baseline. Resolve conflicts deliberately: keep main's Claude implementation and server/viewer, remove our competing Claude capture/setup/handoff code, and retain useful Codex daemon/RPC and TUI code. Preserve historical docs and review evidence. Claude PR #10 is upstream work, not a dependency to independently implement here.
+
+R2 — Add the small command dispatch and provider-aware list behavior above. Preserve main's no-argument Claude behavior and tests.
+
+R3 — Validate uncertain Codex daemon boundaries before building around them. Pin the tested version and save small sanitized traces. The 0.162.0 schema exposes parentThreadId, ancestorThreadId/parentThreadId list filters, subagent source kinds, collaboration receiverThreadIds, and paginated history APIs. Schema availability is not proof of working live capture. Verify descendant discovery, notification visibility, passive subscriptions, history pagination, and reading completed child history without reviving execution. The default thread/list source filter is interactive; do not assume it includes children.
+
+R4 — Implement client-side Codex parsing and history followed by live updates for the root and all actual spawned descendants, including nested children. Reuse main's ACP mirroring/read-only/subagent conventions and retire our custom native-ingestion capability/envelope/server parsers. Minimal Codex viewer mapping changes are acceptable if required, but preserve Claude and interactive-chat behavior. A generic collabAgentToolCall card or parent completion summary is NOT full subagent support: each child needs its own conversation, native identity, parent link, task prompt/messages, assistant text, exposed thinking, tool inputs/results, errors, and lifecycle state. Preserve spawning tool identity when available.
+
+R5 — Adapt our Codex status TUI: full source/remote IDs, viewer link, connection/source/session state, replay/live phase, parent/child identity, accepted ACP update counts, recent activity, and visible incomplete/error states. Keep main's Claude output unchanged. Counts mean HTTP-accepted ACP updates, not complete chat messages or confirmed browser rendering. Keep plain output for non-TTY use and reliable terminal restoration.
+
+R6 — Run the required checks and demonstrate the installed external command reaching the remote viewer; an existing SSH tunnel is sufficient. Validate Codex root/subagent history and live content, and run main's Claude observer smoke/regression checks. If a remote endpoint or provider capability is unavailable, finish independent work and report the precise unmet acceptance criterion; do not label it verified.
+
+Essential correctness checks
+
+- One explicit Codex root attachment authorizes that root's actual descendants only. Do not capture unrelated sessions in the same directory. forkedFromId alone is not ancestry, and an arbitrary collaboration recipient is not automatically a child.
+- Demonstrate two children with one nested child; show each child's own messages and tools under the correct parent.
+- Include children that predate attachment and a short-lived child that finishes before subscription. Do not start/revive agents to read history.
+- Attach during active child output. Reconcile history/live overlap by thread/turn/item identity and text progress without duplicate or missing content. Handle paginated history; do not assume thread/resume returns everything. Validate inherited parent context versus genuine child activity.
+- Keep parsing/replay state per thread. A parent's turn completing must not stop a still-running child.
+- Capture is passive: never answer approvals, change agent configuration, inject prompts, cancel turns, or send closeAgent. Original clients keep control.
+- Ctrl-C/TUI stop must promptly detach all observer-owned subscriptions without stopping the daemon, parent, or children.
+- Missing required child content, queue overflow, or subscription/delivery failure must surface as incomplete/error. No silent omission or false success.
+- Keep bounded in-memory state and manual restart. No services, durable queues, automatic recovery framework, receipt protocol, generic provider framework, or speculative hardening.
+
+Codex launch-time opt-in is intentionally OUT OF SCOPE. The ENTIRE_STREAM environment experiment failed with the existing shared daemon. Explicit codex:<id> attachment resolves root identity for this revision; do not spend time fixing environment inheritance.
+
+Tracking and handoff
+
+Maintain a distinct v3 R1–R6 section in docs/implementation/session-streaming-progress.md. For each task record status, changed files, what works, exact checks/results, evidence paths, remaining limitations, and commit IDs when available. Preserve earlier implementation/review history. Update the current task statuses as work finishes; never mark a task done using schema evidence or mocked coverage where live integration is required.
+
+Run focused tests for the uncertain boundaries plus the repository's required formatting/lint/test/smoke checks. Use existing fixtures and conventions; avoid exhaustive matrices and tests that merely mirror implementation. Test disposable sessions rather than interfering with user work. Do not restart the shared daemon for a test. Live subagent validation may use disposable parent/child sessions solely to exercise this feature.
+
+Keep the implementation small: this is a PoC to validate the feature idea. Complete the end-to-end path before polishing. When a provider limitation blocks a requirement, report concrete evidence and the smallest proposed adjustment; do not silently weaken scope or hide the gap behind architecture.
+
+Finish with a concise R1–R6 completion report, validation results, remaining gaps, and reproducible demo commands. Do not push, merge, or publish as part of this implementation request.
+</pasted_content id="15b7">
+
+---
+
+<task-notification>
+<task-id>bhuluzr29</task-id>
+<tool-use-id>toolu_01Ux3AEwg6N6V24b24EeB5qT</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-cli-plugin-stream-session/aa4ec04a-19dd-47e3-8b9c-d8814d6c09e7/tasks/bhuluzr29.output</output-file>
+<status>completed</status>
+<summary>Background command "Run the live Codex subagent probe" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bp9xw3tz6</task-id>
+<tool-use-id>toolu_011d7VG9qVyJQYz7hbm1pPTj</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-cli-plugin-stream-session/aa4ec04a-19dd-47e3-8b9c-d8814d6c09e7/tasks/bp9xw3tz6.output</output-file>
+<status>completed</status>
+<summary>Background command "Rerun the live Codex subagent probe" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bl8w6jez9</task-id>
+<tool-use-id>toolu_013xj754Pf9d5Drq8YyTgwai</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-cli-plugin-stream-session/aa4ec04a-19dd-47e3-8b9c-d8814d6c09e7/tasks/bl8w6jez9.output</output-file>
+<status>completed</status>
+<summary>Background command "Run the live end-to-end stream test" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b19irz80y</task-id>
+<tool-use-id>toolu_01ANhJDknCWVu6qwDQubU5zn</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-cli-plugin-stream-session/aa4ec04a-19dd-47e3-8b9c-d8814d6c09e7/tasks/b19irz80y.output</output-file>
+<status>completed</status>
+<summary>Background command "Rerun the live end-to-end stream test" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>btcp2zkfx</task-id>
+<tool-use-id>toolu_019WkrpWjwtKQxartrZJ25eD</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-cli-plugin-stream-session/aa4ec04a-19dd-47e3-8b9c-d8814d6c09e7/tasks/btcp2zkfx.output</output-file>
+<status>completed</status>
+<summary>Background command "Rerun the live end-to-end stream test again" completed (exit code 0)</summary>
+</task-notification>
