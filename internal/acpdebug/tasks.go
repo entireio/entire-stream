@@ -30,9 +30,10 @@ type task struct {
 	Calls       []string    `json:"calls,omitempty"`
 	Tokens      *tokenUsage `json:"tokens,omitempty"`
 
-	finished    bool // the finish line was logged
-	startLogged bool // the "subagent started" line was logged
-	childWarned bool // a conflicting child id was reported
+	finished    bool   // the finish line was logged
+	startLogged bool   // the "subagent started" line was logged
+	childWarned bool   // a conflicting child id was reported
+	refused     string // a child id not linked (warned once)
 }
 
 // applyTaskLocked folds one tool call update into the session's tasks.
@@ -52,8 +53,8 @@ func (t *tracker) applyTaskLocked(s *session, c call, u update, tc *toolCall, ev
 	}
 	if r.Belongs != "" {
 		if tk := s.Tasks[r.Belongs]; tk != nil {
-			s.taskOfCall[u.ToolCallID] = tk.ToolCallID
-			if !containsString(tk.Calls, u.ToolCallID) {
+			if prev, seen := s.taskOfCall[u.ToolCallID]; !seen || prev != tk.ToolCallID {
+				s.taskOfCall[u.ToolCallID] = tk.ToolCallID
 				tk.Calls = append(tk.Calls, u.ToolCallID)
 				t.taskChangedLocked(s, tk)
 			}
@@ -93,15 +94,6 @@ func taskBefore(a, b *task) bool {
 	return a.ToolCallID < b.ToolCallID
 }
 
-func containsString(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
-}
-
 // mergeTaskLocked creates the task if new, merges f into it, and links its
 // child session once the agent names the subagent.
 func (t *tracker) mergeTaskLocked(s *session, c call, f *taskFields, ev *events) {
@@ -113,6 +105,11 @@ func (t *tracker) mergeTaskLocked(s *session, c call, f *taskFields, ev *events)
 		}
 		s.Tasks[f.ToolCallID] = tk
 		isNew = true
+	}
+	if f.ChildID != "" && f.ChildID == tk.refused {
+		g := *f
+		g.ChildID = ""
+		f = &g
 	}
 	changed, newChild := mergeFields(tk, f)
 	// Claude and OpenCode announce the call before its input (Claude even
@@ -127,19 +124,9 @@ func (t *tracker) mergeTaskLocked(s *session, c call, f *taskFields, ev *events)
 	}
 	if newChild {
 		logTaskStart(tk, ev)
-		ev.add(markInfo, "subagent %s → child session %s", tk.ToolCallID, tk.ChildID)
-		if ch := t.childLocked(s, tk.ChildID, c, ev); ch != nil {
-			ch.State = "running"
-			if ch.Name == "" {
-				ch.Name = firstNonEmpty(tk.Type, tk.Description)
-			}
-			if cs := t.sessions[tk.ChildID]; cs != nil {
-				cs.fromTask = true
-				if cs.Name == "" {
-					cs.Name = ch.Name
-				}
-			}
-		}
+		t.linkChildLocked(s, tk, c, ev)
+	}
+	if newChild && tk.ChildID != "" {
 		if tk.finished || tk.Abandoned { // the id came with or after the end
 			state := tk.Status
 			if tk.Abandoned && !tk.finished {
@@ -150,6 +137,39 @@ func (t *tracker) mergeTaskLocked(s *session, c call, f *taskFields, ev *events)
 	}
 	if isNew || changed {
 		t.taskChangedLocked(s, tk)
+	}
+}
+
+// linkChildLocked links the task's newly named child session. The id is
+// the agent's word, so it may name only a new session, one already a child
+// of s, or a parentless session of s's owner; otherwise (or when the cycle
+// guard refuses it) the task keeps no child id.
+func (t *tracker) linkChildLocked(s *session, tk *task, c call, ev *events) {
+	id := tk.ChildID
+	if cs, ok := t.sessions[id]; ok && cs.Parent != s.ID && (cs.Parent != "" || cs.Owner.Key != s.Owner.Key) {
+		tk.ChildID, tk.refused = "", id
+		s.Warnings++
+		ev.add(markWarn, "subagent %s names session %s, which is not its child; not linked", tk.ToolCallID, id)
+		return
+	}
+	ch := t.childLocked(s, id, c, ev)
+	if ch == nil { // a cycle (warned)
+		tk.ChildID, tk.refused = "", id
+		return
+	}
+	ev.add(markInfo, "subagent %s → child session %s", tk.ToolCallID, id)
+	cs := t.sessions[id]
+	if cs == nil || cs.Status != statusEnded { // a reused id keeps its end
+		ch.State = "running"
+	}
+	if ch.Name == "" {
+		ch.Name = firstNonEmpty(tk.Type, tk.Description)
+	}
+	if cs != nil {
+		cs.fromTask = true
+		if cs.Name == "" {
+			cs.Name = ch.Name
+		}
 	}
 }
 

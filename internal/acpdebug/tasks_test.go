@@ -270,3 +270,90 @@ func TestTaskChangesReachChildSessionViewers(t *testing.T) {
 		t.Errorf("frame = %q", f)
 	}
 }
+
+// Claude-shaped Agent launch, child id report and completion for call id.
+func agentLaunch(id string) string {
+	return `{"sessionUpdate":"tool_call","toolCallId":"` + id + `","status":"in_progress","_meta":{"claudeCode":{"toolName":"Agent"}},"rawInput":{"prompt":"p","subagent_type":"general-purpose"}}`
+}
+
+func agentChild(id, child string) string {
+	return `{"sessionUpdate":"tool_call_update","toolCallId":"` + id + `","_meta":{"claudeCode":{"toolName":"Agent","toolResponse":{"agentId":"` + child + `"}}}}`
+}
+
+func agentDone(id string) string {
+	return `{"sessionUpdate":"tool_call_update","toolCallId":"` + id + `","status":"completed"}`
+}
+
+// A task's child id is agent-supplied: it must not adopt (and end) another
+// owner's session.
+func TestTaskChildIDCannotHijackSession(t *testing.T) {
+	tr := newTestTracker()
+	feed(tr, call{Conn: "b", Who: identity{Key: "B", Label: "@b"}}, "victim", `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hi"}}`)
+	evil := call{Conn: "e", Who: identity{Key: "E", Label: "@e"}}
+	feed(tr, evil, "evil", agentLaunch("A"))
+	ev := feed(tr, evil, "evil", agentChild("A", "victim"))
+	mustContain(t, ev, "⚠ subagent A names session victim, which is not its child; not linked")
+	mustNotContain(t, ev, "→ child session")
+	ev = feed(tr, evil, "evil", agentChild("A", "victim")) // warned once
+	ev += feed(tr, evil, "evil", agentDone("A"))
+	mustNotContain(t, ev, "not its child", "victim ended")
+	s := trackedSession(t, tr, "evil")
+	if tk := s.Tasks["A"]; tk == nil || tk.ChildID != "" {
+		t.Fatalf("task = %+v", tk)
+	}
+	if len(s.Subagents) != 0 || s.Warnings != 1 {
+		t.Errorf("subagents %+v warnings %d", s.Subagents, s.Warnings)
+	}
+	v := trackedSession(t, tr, "victim")
+	if v.Parent != "" || v.Status == statusEnded || v.fromTask {
+		t.Errorf("victim: parent %q status %q fromTask %v", v.Parent, v.Status, v.fromTask)
+	}
+}
+
+// An existing session of the same owner, with no parent, may be linked.
+func TestTaskChildIDLinksOwnersSession(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: identity{Key: "k", Label: "@p"}}
+	feed(tr, c, "kid", `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hi"}}`)
+	feed(tr, c, "s1", agentLaunch("A"))
+	mustContain(t, feed(tr, c, "s1", agentChild("A", "kid")), "→ child session kid")
+	if k := trackedSession(t, tr, "kid"); k.Parent != "s1" {
+		t.Errorf("kid parent = %q", k.Parent)
+	}
+}
+
+// A child id the cycle guard refuses (the session itself) is not kept.
+func TestTaskChildIDCycleNotKept(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: identity{Key: "k", Label: "@p"}}
+	feed(tr, c, "s1", agentLaunch("A"))
+	ev := feed(tr, c, "s1", agentChild("A", "s1"))
+	mustContain(t, ev, "subagent cycle")
+	mustNotContain(t, ev, "→ child session")
+	s := trackedSession(t, tr, "s1")
+	if tk := s.Tasks["A"]; tk.ChildID != "" {
+		t.Errorf("task childId = %q", tk.ChildID)
+	}
+	mustNotContain(t, feed(tr, c, "s1", agentChild("A", "s1")), "subagent cycle")
+	if s.Status == statusEnded || len(s.Subagents) != 0 {
+		t.Errorf("status %q subagents %+v", s.Status, s.Subagents)
+	}
+}
+
+// A second task reporting an ended child's id leaves it ended.
+func TestReusedChildIDStaysEnded(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: identity{Key: "k", Label: "@p"}}
+	feed(tr, c, "s1", agentLaunch("A"))
+	feed(tr, c, "s1", agentChild("A", "kid"))
+	feed(tr, c, "s1", agentDone("A"))
+	feed(tr, c, "s1", agentLaunch("B"))
+	feed(tr, c, "s1", agentChild("B", "kid"))
+	s := trackedSession(t, tr, "s1")
+	if len(s.Subagents) != 1 || s.Subagents[0].State != callCompleted {
+		t.Errorf("subagents = %+v", s.Subagents)
+	}
+	if k := trackedSession(t, tr, "kid"); k.Status != statusEnded {
+		t.Errorf("kid status = %q", k.Status)
+	}
+}
