@@ -1,0 +1,39 @@
+{
+  "cli_version": "0.11.5-nightly.202610090628.b4d2443bf.0.20261009080722-1dea76487be6",
+  "checkpoint_id": "01M4G8MGFNXCXVF7AMK6KGKKJV",
+  "strategy": "manual-commit",
+  "branch": "cli-plugin-stream-session",
+  "checkpoints_count": 5,
+  "files_touched": [
+    "docs/implementation/evidence/codex-r6-demo/codex-tui-after-stop.txt",
+    "docs/implementation/evidence/codex-r6-demo/plain-output.txt",
+    "docs/implementation/evidence/codex-r6-demo/server-sessions.txt",
+    "docs/implementation/evidence/codex-r6-demo/status-screen-after-history.txt",
+    "docs/implementation/evidence/codex-r6-demo/status-screen-live-child.txt",
+    "docs/implementation/evidence/codex-r6-demo/status-screen-stop-during-child.txt",
+    "docs/implementation/evidence/codex-r6-demo/terminal-after-q.txt",
+    "docs/implementation/evidence/codex-r6-demo/terminal-after-sigterm.txt",
+    "docs/implementation/evidence/codex-r6-demo/viewer-nested-child-history.png",
+    "docs/implementation/evidence/codex-r6-demo/viewer-root-before-history-fix.png",
+    "docs/implementation/evidence/codex-r6-demo/viewer-root-history.png",
+    "internal/stream/codex.go",
+    "internal/stream/codex_test.go",
+    "internal/stream/codexmap.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 86,
+    "cache_creation_tokens": 58249,
+    "cache_read_tokens": 21027459,
+    "output_tokens": 30005,
+    "api_call_count": 43
+  }
+}
