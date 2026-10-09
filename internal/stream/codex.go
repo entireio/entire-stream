@@ -25,8 +25,9 @@ const (
 	codexInbox = 8192
 	// maxThreads bounds the observed tree.
 	maxThreads = 64
-	// historyPage is the thread/turns/list page size.
-	historyPage = 20
+	// historyPage is the thread/turns/list page size: small, so one page
+	// (one daemon frame) stays well under codexFrameLimit.
+	historyPage = 5
 )
 
 // errSourceEnded ends a stream normally: the observed root ended.
@@ -104,7 +105,11 @@ func newCodexSource(ctx context.Context, root string) (*codexSource, error) {
 		return nil, fmt.Errorf("thread %s is not loaded in the shared Codex daemon (app-server %s); only threads running there can be streamed (see `entire stream list`)", root, info.AppServerVersion)
 	}
 	t, err := readThread(cctx, s.conn, root)
-	if err == nil && t.ParentThreadID != "" {
+	if err != nil {
+		s.conn.close()
+		return nil, fmt.Errorf("read thread %s: %w", root, err)
+	}
+	if t.ParentThreadID != "" {
 		s.conn.close()
 		return nil, fmt.Errorf("thread %s is a subagent of %s; attach its root instead (`entire stream list`)", root, t.ParentThreadID)
 	}

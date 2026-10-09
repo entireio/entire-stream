@@ -46,6 +46,7 @@ type fakeCodex struct {
 	// thread/resume of that thread (an event the subscription must not own).
 	beforeResume map[string]string
 	failHistory  string // thread whose history read fails
+	failRead     string // thread whose thread/read fails
 
 	mu          sync.Mutex
 	conn        *websocket.Conn
@@ -169,7 +170,7 @@ func (f *fakeCodex) serve(t *testing.T) {
 				f.mu.Unlock()
 			}
 			reply := `{"id":` + string(m.ID) + `,"result":` + result + `}`
-			if m.Method == "thread/turns/list" && m.Params.ThreadID == f.failHistory {
+			if (m.Method == "thread/turns/list" && m.Params.ThreadID == f.failHistory) || (m.Method == "thread/read" && m.Params.ThreadID == f.failRead) {
 				reply = `{"id":` + string(m.ID) + `,"error":{"code":-32603,"message":"rollout unreadable"}}`
 			}
 			if c.Write(ctx, websocket.MessageText, []byte(reply)) != nil {
@@ -243,6 +244,18 @@ func TestCodexIncompleteIsVisible(t *testing.T) {
 		err := Run(t.Context(), Options{Ref: Ref{Provider: providerCodex, ID: tRoot}, Server: acp.serve(t)}, nil)
 		if err == nil || !strings.Contains(err.Error(), "incomplete") || !strings.Contains(err.Error(), tChild) {
 			t.Fatalf("err = %v", err)
+		}
+	})
+	t.Run("root unreadable", func(t *testing.T) {
+		f := &fakeCodex{threads: tree(), failRead: tRoot}
+		f.serve(t)
+		acp := &acpRecorder{}
+		err := Run(t.Context(), Options{Ref: Ref{Provider: providerCodex, ID: tRoot}, Server: acp.serve(t)}, nil)
+		if err == nil || !strings.Contains(err.Error(), "read thread "+tRoot) {
+			t.Fatalf("err = %v", err)
+		}
+		if n := len(acp.texts(tRoot)); n != 0 {
+			t.Fatalf("%d updates sent for an unreadable root", n)
 		}
 	})
 	t.Run("server refuses updates", func(t *testing.T) {

@@ -20,6 +20,12 @@ import (
 	"github.com/coder/websocket"
 )
 
+// codexFrameLimit bounds one daemon message held in memory, the same bound
+// as the send queue's bytes: the largest messages are history pages
+// (historyPage turns) and single items with long command output. A larger
+// frame ends the stream as incomplete instead of growing memory further.
+const codexFrameLimit = queueBytes
+
 // codexDaemonInfo is the part of `codex app-server daemon version` we use.
 type codexDaemonInfo struct {
 	Status           string `json:"status"`
@@ -95,7 +101,7 @@ func dialCodex(ctx context.Context, sock string, onMessage func([]byte, rpcMsg))
 	if err != nil {
 		return nil, fmt.Errorf("connect to the Codex daemon at %s: %w", sock, err)
 	}
-	ws.SetReadLimit(128 << 20)
+	ws.SetReadLimit(codexFrameLimit)
 	// The read loop outlives the dial context by design; close cancels it.
 	readCtx, stopRead := context.WithCancel(context.Background())
 	c := &codexConn{ws: ws, onMessage: onMessage, pending: map[string]chan rpcMsg{}, done: make(chan struct{}), stopRead: stopRead}
