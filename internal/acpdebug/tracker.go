@@ -169,6 +169,9 @@ type session struct {
 	taskOfCall    map[string]string
 	copilotWarned string
 	fromTask      bool
+	// announced: the client named this child session itself (subagent_spawned
+	// and co.), so it streams its own updates and lifecycle.
+	announced bool
 }
 
 func (s *session) turnOpen() bool {
@@ -661,6 +664,8 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 			t.sessions[childID].Name = name
 			ev.add(markInfo, "subagent %s %q spawned by %s", childID, name, s.ID)
 		}
+		t.sessions[childID].announced = true
+		t.childAnnouncedLocked(s, ch, ev)
 	case "subagent_state_update":
 		if u.SubagentSessionID == "" {
 			s.Warnings++
@@ -672,6 +677,8 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 			break
 		}
 		ch.State = u.State
+		t.sessions[u.SubagentSessionID].announced = true
+		t.childAnnouncedLocked(s, ch, ev)
 		if u.State == "failed" || u.State == "disconnected" {
 			s.Failures++
 			ev.add(markFailure, "subagent %s %s", u.SubagentSessionID, u.State)

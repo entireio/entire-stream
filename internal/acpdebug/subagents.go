@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -168,6 +170,8 @@ type taskFields struct {
 	Prompt      string
 	Model       string
 	ChildID     string
+	ChildHint   string // names a child session the client streams itself: linked, never created
+	Background  bool   // launched to run on after its call returns
 	DurationMs  *int64
 	ToolUses    *int64
 	Tokens      *tokenUsage
@@ -229,6 +233,7 @@ func recognize(u update, tasks map[string]*task, openCopilot []*task) recognitio
 	d := delegationOf(u.RawInput)
 	f.Type, f.Description, f.Prompt = d.typ(), d.Description, d.Prompt
 	claudeResponse(f, cc.ToolResponse)
+	agentResultText(f, u)
 	openCodeOutput(f, u.RawOutput)
 	cursorOutput(f, u.RawOutput)
 	// Only a finished call's output is the subagent's result: while it
@@ -261,6 +266,7 @@ func claudeResponse(f *taskFields, raw json.RawMessage) {
 	var r struct {
 		AgentID           string `json:"agentId"`
 		AgentType         string `json:"agentType"`
+		Status            string `json:"status"`
 		ResolvedModel     string `json:"resolvedModel"`
 		TotalDurationMs   *int64 `json:"totalDurationMs"`
 		TotalTokens       *int64 `json:"totalTokens"`
@@ -279,6 +285,7 @@ func claudeResponse(f *taskFields, raw json.RawMessage) {
 		return
 	}
 	f.ChildID = r.AgentID
+	f.Background = r.Status == claudeAsyncLaunched
 	if f.Type == "" {
 		f.Type = r.AgentType
 	}
@@ -296,6 +303,73 @@ func claudeResponse(f *taskFields, raw json.RawMessage) {
 		t.Total = *r.TotalTokens
 	}
 	f.Tokens = &t
+}
+
+// claudeAsyncLaunched is the Agent tool's status for a background launch.
+const claudeAsyncLaunched = "async_launched"
+
+var (
+	agentIDLine = regexp.MustCompile(`(?m)^agentId: ([A-Za-z0-9_-]+)`)
+	usageBlock  = regexp.MustCompile(`(?s)<usage>(.*?)</usage>`)
+	usageField  = regexp.MustCompile(`(?m)^(subagent_tokens|total_tokens|tool_uses|duration_ms): (\d+)`)
+)
+
+// agentResultText reads what Claude's Agent tool appends to its result
+// text, all a client relaying only the text (the entire stream observer)
+// passes on: "agentId: <id> (…)" and, once it finished,
+// "<usage>subagent_tokens: N\ntool_uses: N\nduration_ms: N</usage>". The
+// id names the subagent, not a session: it is a hint matched against the
+// child sessions the client announces (subagent_spawned).
+func agentResultText(f *taskFields, u update) {
+	if f.Agent != agentNamed || (u.Status != callCompleted && u.Status != callFailed) {
+		return
+	}
+	text := outputText(u.RawOutput)
+	if m := agentIDLine.FindStringSubmatch(text); m != nil {
+		f.ChildHint = m[1]
+	}
+	f.Background = strings.HasPrefix(text, "Async agent launched")
+	m := usageBlock.FindStringSubmatch(text)
+	if m == nil {
+		return
+	}
+	for _, kv := range usageField.FindAllStringSubmatch(m[1], -1) {
+		n, err := strconv.ParseInt(kv[2], 10, 64)
+		if err != nil {
+			continue
+		}
+		switch kv[1] {
+		case "subagent_tokens", "total_tokens":
+			f.Tokens = &tokenUsage{Total: n}
+		case "tool_uses":
+			f.ToolUses = &n
+		case "duration_ms":
+			f.DurationMs = &n
+		}
+	}
+}
+
+// outputText is a tool output's text: a JSON string, or its text blocks
+// joined by newlines.
+func outputText(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var blocks []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if !decode(raw, &blocks) {
+		return ""
+	}
+	var parts []string
+	for _, b := range blocks {
+		if b.Type == contentText {
+			parts = append(parts, b.Text)
+		}
+	}
+	return strings.Join(parts, "\n")
 }
 
 // openCodeOutput reads OpenCode's task result: the child session and model.
@@ -397,6 +471,10 @@ func mergeFields(tk *task, f *taskFields) (changed, newChild bool) {
 	set(&tk.Model, f.Model)
 	if tk.ChildID == "" && f.ChildID != "" {
 		tk.ChildID, changed, newChild = f.ChildID, true, true
+	}
+	set(&tk.hint, f.ChildHint)
+	if f.Background && !tk.Background {
+		tk.Background, changed = true, true
 	}
 	if f.DurationMs != nil && (tk.DurationMs == nil || *tk.DurationMs != *f.DurationMs) {
 		tk.DurationMs, changed = f.DurationMs, true
