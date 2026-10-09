@@ -49,6 +49,7 @@ func TestIsLaunch(t *testing.T) {
 		{"claude Agent", `{"sessionUpdate":"tool_call","toolCallId":"a","title":"Task","kind":"think","rawInput":{},"_meta":{"claudeCode":{"toolName":"Agent"}}}`, agentClaude},
 		{"claude legacy Task", `{"sessionUpdate":"tool_call","toolCallId":"a","_meta":{"claudeCode":{"toolName":"Task"}}}`, agentClaude},
 		{"plain name", `{"sessionUpdate":"tool_call","toolCallId":"a","name":"Task"}`, agentNamed},
+		{"title as tool name (entire stream observer)", `{"sessionUpdate":"tool_call","toolCallId":"a","title":"Agent","kind":"other","rawInput":{"prompt":"p","subagent_type":"general-purpose"}}`, agentNamed},
 		{"air", `{"sessionUpdate":"tool_call","toolCallId":"a","_meta":{"air":{"subagent":true}}}`, agentAir},
 		{"opencode", `{"sessionUpdate":"tool_call","toolCallId":"a","title":"task","kind":"think","rawInput":{}}`, agentOpenCode},
 		{"opencode update", `{"sessionUpdate":"tool_call_update","toolCallId":"a","title":"Read x","kind":"think","rawInput":{"prompt":"p","subagent_type":"general","description":"d"}}`, agentOpenCode},

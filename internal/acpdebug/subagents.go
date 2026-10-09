@@ -111,6 +111,10 @@ const (
 	callFailed    = "failed"
 )
 
+// isAgentTool reports whether name is Claude's subagent tool (Agent, or Task
+// in older Claude Code).
+func isAgentTool(name string) bool { return name == "Agent" || name == "Task" }
+
 // isLaunch reports whether u is (part of) a tool call that launches a
 // subagent, and which recognizer matched. Stateless: the log label uses it.
 func isLaunch(u update) (agent string, ok bool) {
@@ -119,9 +123,9 @@ func isLaunch(u update) (agent string, ok bool) {
 	}
 	cc := claudeCodeOf(u)
 	switch {
-	case cc.ToolName == "Agent" || cc.ToolName == "Task":
+	case isAgentTool(cc.ToolName):
 		return agentClaude, true
-	case u.Name == "Agent" || u.Name == "Task":
+	case isAgentTool(u.Name):
 		return agentNamed, true
 	case u.air().Subagent:
 		return agentAir, true
@@ -130,6 +134,10 @@ func isLaunch(u update) (agent string, ok bool) {
 	}
 	d := delegationOf(u.RawInput)
 	switch {
+	case isAgentTool(u.Title) && d.typ() != "":
+		// A client titling the call with Claude's tool name (the entire
+		// stream observer does), with a subagent type in its input.
+		return agentNamed, true
 	case u.ToolKind == "think" && d.Prompt != "" && typeName(d.SubagentType) != "":
 		// OpenCode's later updates: titled by the description, with the input.
 		return agentOpenCode, true
