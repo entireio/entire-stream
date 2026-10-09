@@ -20,11 +20,6 @@ const (
 	fieldMessage   = "message"
 	jsonrpcVersion = "2.0"
 
-	hookNotification = "Notification"
-	hookSessionEnd   = "SessionEnd"
-	hookStop         = "Stop"
-	hookStopFailure  = "StopFailure"
-
 	fieldThreadID      = "threadId"
 	methodThreadClosed = "thread/closed"
 

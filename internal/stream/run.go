@@ -215,19 +215,15 @@ func (s *stream) finish(ctx context.Context, rem *remote) error {
 // prepare resolves the source before anything remote is created.
 func (s *stream) prepare(ctx context.Context, cwd *string) (source, streamMeta, error) {
 	meta := streamMeta{Version: 1, Provider: s.opts.Ref.Provider, SourceSessionID: s.opts.Ref.ID, Boundary: "next-turn", ReadOnly: true}
-	switch s.opts.Ref.Provider {
-	case providerCodex:
-		src, err := newCodexSource(ctx, s.opts.Ref.ID)
-		if err != nil {
-			return nil, meta, err
-		}
-		meta.SourceVersion = "app-server " + src.daemon.AppServerVersion
-		if src.cwd != "" {
-			*cwd = src.cwd
-		}
-		return src, meta, nil
+	src, err := newCodexSource(ctx, s.opts.Ref.ID)
+	if err != nil {
+		return nil, meta, err
 	}
-	return nil, meta, fmt.Errorf("unknown provider %q", s.opts.Ref.Provider)
+	meta.SourceVersion = "app-server " + src.daemon.AppServerVersion
+	if src.cwd != "" {
+		*cwd = src.cwd
+	}
+	return src, meta, nil
 }
 
 // emit queues a record without blocking capture. Overflow fails the stream.

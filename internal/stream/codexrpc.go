@@ -205,3 +205,34 @@ func (c *codexConn) initialize(ctx context.Context) error {
 	}
 	return c.notify(ctx, "initialized", nil)
 }
+
+// codexThread is the thread metadata we read (Thread in the 0.162.0 schema).
+type codexThread struct {
+	ID             string `json:"id"`
+	Cwd            string `json:"cwd"`
+	Name           string `json:"name"`
+	Preview        string `json:"preview"`
+	UpdatedAt      int64  `json:"updatedAt"`
+	ParentThreadID string `json:"parentThreadId"` // set only for subagents
+	ForkedFromID   string `json:"forkedFromId"`   // a fork, not ancestry
+	AgentNickname  string `json:"agentNickname"`
+	AgentRole      string `json:"agentRole"`
+	Status         struct {
+		Type        string   `json:"type"`
+		ActiveFlags []string `json:"activeFlags"`
+	} `json:"status"`
+}
+
+// readThread reads a thread's metadata without its turns: read-only, it
+// neither subscribes nor resumes the thread.
+func readThread(ctx context.Context, c *codexConn, id string) (codexThread, error) {
+	res, err := c.call(ctx, "thread/read", map[string]any{fieldThreadID: id, "includeTurns": false})
+	if err != nil {
+		return codexThread{}, err
+	}
+	var r struct {
+		Thread codexThread `json:"thread"`
+	}
+	decodeLenient(res, &r)
+	return r.Thread, nil
+}

@@ -23,6 +23,8 @@ const installAction = "install"
 
 const usage = `Usage: entire stream [--cwd DIR] [--server URL] [--install-hooks]
        entire stream hooks install|uninstall [--cwd DIR]
+       entire stream list [--cwd DIR] [--claude-config-dir DIR]
+       entire stream codex:<thread-id> [--server URL] [--plain]
 
 External command: install the entire-stream binary on PATH or with Entire's
 plugin installer. No checkpoint integration or 'entire enable' is required.
@@ -39,6 +41,17 @@ Content is UNREDACTED; only localhost endpoints are accepted. No automatic
 reconnect yet. --claude-config-dir selects a custom Claude home; when invoking
 via Entire, forward CLAUDE_CONFIG_DIR with ENTIRE_PLUGIN_ENV=CLAUDE_CONFIG_DIR
 or use the flag (Entire otherwise filters that environment variable).
+
+list shows Claude transcripts of the checkout and Codex threads loaded in the
+shared Codex app-server daemon, with the supported action for each. It is
+read-only: it installs no hooks and starts no capture.
+
+codex:<thread-id> streams that Codex thread and the subagents it spawned:
+their history, then new content, until stopped (Ctrl-C, or [q]/[s] on the
+status screen), with a status screen (--plain prints lines instead). It needs
+no Claude installation, hooks or ENTIRE_STREAM. --server defaults to
+$ENTIRE_STREAM_SERVER, then http://127.0.0.1:8787/acp. Observation is
+passive: the Codex clients keep control of prompts and approvals.
 `
 
 // Run is the CLI entry point, with injectable I/O for first-use consent tests.
@@ -62,6 +75,17 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 			return fmt.Errorf("write help: %w", err)
 		}
 		return nil
+	}
+	if len(args) > 0 {
+		// Codex attachment and listing never enter Claude configuration.
+		switch {
+		case args[0] == "list":
+			return runList(ctx, args[1:], out, errout)
+		case strings.HasPrefix(args[0], "codex:"):
+			return runCodex(ctx, args[0], args[1:], errout)
+		case strings.HasPrefix(args[0], "claude:"):
+			return errors.New("attaching a Claude session by ID is not supported; run 'entire stream' and follow its opt-in instructions")
+		}
 	}
 	action := "run"
 	if len(args) > 0 && args[0] == "hooks" {
