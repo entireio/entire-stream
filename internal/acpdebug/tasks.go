@@ -1,6 +1,7 @@
 package acpdebug
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strconv"
@@ -272,5 +273,94 @@ func (t *tracker) taskOf(sessID, toolCallID string) (string, bool) {
 	return id, ok
 }
 
-// taskChangedLocked records that tk changed (Task 6 adds the outbox).
-func (t *tracker) taskChangedLocked(_ *session, tk *task) { tk.Version++ }
+// taskChange is one task frame for one live-view target.
+type taskChange struct {
+	Target target
+	Frame  []byte
+}
+
+// taskChangedLocked bumps the task's version and records its frame for
+// every current target of the session (computed now: session/close clears
+// Viewers right after ending the session, and its views must still learn
+// how its tasks ended). The server keeps only live views among them.
+func (t *tracker) taskChangedLocked(s *session, tk *task) {
+	tk.Version++
+	frame := taskFrame(s.ID, tk)
+	if t.outbox == nil {
+		t.outbox = map[string]int{}
+	}
+	for _, tg := range t.targetsLocked(s.ID, "") {
+		key := tg.Conn + "\x00" + tg.Key + "\x00" + s.ID + "\x00" + tk.ToolCallID
+		if i, ok := t.outbox[key]; ok {
+			t.outboxSeq[i].Frame = frame
+			continue
+		}
+		t.outbox[key] = len(t.outboxSeq)
+		t.outboxSeq = append(t.outboxSeq, taskChange{Target: tg, Frame: frame})
+	}
+}
+
+// takeTaskChanges drains the outbox.
+func (t *tracker) takeTaskChanges() []taskChange {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out := t.outboxSeq
+	t.outbox, t.outboxSeq = nil, nil
+	return out
+}
+
+// taskFrame is the SSE event a live view gets for a task change.
+func taskFrame(sessID string, tk *task) []byte {
+	b, err := json.Marshal(struct {
+		SessionID string `json:"sessionId"`
+		Task      *task  `json:"task"`
+	}{sessID, tk})
+	if err != nil {
+		return nil
+	}
+	return append(append([]byte("event: task\ndata: "), b...), "\n\n"...)
+}
+
+// taskSnapshotLocked returns frames for the tasks a live view of s shows:
+// s's and its descendants' (children whose Parent points back), and, for a
+// child session, the ancestor task that launched it.
+func (t *tracker) taskSnapshotLocked(s *session) [][]byte {
+	var out [][]byte
+	seen := map[string]bool{}
+	var walk func(cur *session)
+	walk = func(cur *session) {
+		if seen[cur.ID] {
+			return
+		}
+		seen[cur.ID] = true
+		ids := make([]string, 0, len(cur.Tasks))
+		for id := range cur.Tasks {
+			ids = append(ids, id)
+		}
+		sort.Slice(ids, func(i, j int) bool { return cur.Tasks[ids[i]].StartedAt.Before(cur.Tasks[ids[j]].StartedAt) })
+		for _, id := range ids {
+			out = append(out, taskFrame(cur.ID, cur.Tasks[id]))
+		}
+		for _, ch := range cur.Subagents {
+			if cs := t.sessions[ch.SessionID]; cs != nil && cs.Parent == cur.ID {
+				walk(cs)
+			}
+		}
+	}
+	walk(s)
+	visited := map[string]bool{s.ID: true}
+	for id := s.Parent; id != "" && !visited[id]; {
+		visited[id] = true
+		p := t.sessions[id]
+		if p == nil {
+			break
+		}
+		for _, tk := range p.Tasks {
+			if tk.ChildID == s.ID {
+				out = append(out, taskFrame(p.ID, tk))
+			}
+		}
+		id = p.Parent
+	}
+	return out
+}

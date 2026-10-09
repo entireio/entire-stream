@@ -139,3 +139,48 @@ func TestReplayedUpdatesCreateNoTasks(t *testing.T) {
 		t.Errorf("replay created %d task(s)", n)
 	}
 }
+
+func TestTaskChangesCarryVersionsAndRecordTimeTargets(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "writer"}
+	feed(tr, c, "s1", `{"sessionUpdate":"tool_call","toolCallId":"A","status":"pending","rawInput":{"_toolName":"task","prompt":"p"}}`)
+	tr.attachViewer("s1", call{Conn: "view", Who: identity{Key: "v", Label: viewerLabel}}, false, false)
+	tr.takeTaskChanges() // drop the earlier change (no viewer then)
+	feed(tr, c, "s1", `{"sessionUpdate":"tool_call_update","toolCallId":"A","status":"in_progress"}`)
+	feed(tr, c, "s1", `{"sessionUpdate":"tool_call_update","toolCallId":"A","status":"completed"}`)
+	got := tr.takeTaskChanges()
+	var toView []taskChange
+	for _, ch := range got {
+		if ch.Target.Conn == "view" {
+			toView = append(toView, ch)
+		}
+	}
+	if len(toView) != 1 { // merged: latest frame per task and target
+		t.Fatalf("changes to view = %d (%v)", len(toView), got)
+	}
+	f := string(toView[0].Frame)
+	if !strings.HasPrefix(f, "event: task\ndata: ") || !strings.Contains(f, `"status":"completed"`) || !strings.Contains(f, `"sessionId":"s1"`) {
+		t.Errorf("frame = %q", f)
+	}
+	if len(tr.takeTaskChanges()) != 0 {
+		t.Error("outbox not drained")
+	}
+}
+
+func TestSnapshotIncludesDescendantsAndOwnTask(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "writer"}
+	feedFixture(t, tr, c, "s1", "claude") // child a43e24954e17f399e
+	_, _, frames := tr.attachViewer("s1", call{Conn: "v1", Who: identity{Key: "v", Label: viewerLabel}}, true, true)
+	if len(frames) != 1 || !strings.Contains(string(frames[0]), claudeLaunch) {
+		t.Fatalf("parent snapshot = %q", frames)
+	}
+	_, _, frames = tr.attachViewer("a43e24954e17f399e", call{Conn: "v2", Who: identity{Key: "v", Label: viewerLabel}}, true, true)
+	if len(frames) != 1 || !strings.Contains(string(frames[0]), `"sessionId":"s1"`) {
+		t.Fatalf("child snapshot = %q", frames)
+	}
+	_, _, frames = tr.attachViewer("s1", call{Conn: "acp", Who: identity{Key: "a", Label: "@a"}}, true, false)
+	if len(frames) != 0 {
+		t.Errorf("session/load got task frames: %q", frames)
+	}
+}

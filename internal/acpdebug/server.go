@@ -446,7 +446,7 @@ func (s *Server) reply(c call, sessID string, m message) {
 		ev = s.trk.created(sessID, p.Cwd, c)
 	case "session/load":
 		key = connectionStream
-		history, attached := s.trk.attachViewer(sessID, c, true)
+		history, attached, _ := s.trk.attachViewer(sessID, c, true, false)
 		ev = attached
 		// One queue item for the whole replay: pushed one by one, a history
 		// longer than the stream's queue would overflow it and lose the reply.
@@ -457,7 +457,7 @@ func (s *Server) reply(c call, sessID string, m message) {
 		}
 	case "session/resume":
 		key = connectionStream
-		_, ev = s.trk.attachViewer(sessID, c, false)
+		_, ev, _ = s.trk.attachViewer(sessID, c, false, false)
 	case "session/list":
 		key = connectionStream
 		var p struct {

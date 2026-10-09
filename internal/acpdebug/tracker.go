@@ -188,6 +188,10 @@ type tracker struct {
 	order    []string
 	deleted  map[string]bool // connection IDs that sent DELETE
 	histSeq  uint64          // last history sequence number handed out
+	// outbox holds task changes for live views, latest per task and target,
+	// in first-recorded order; the server drains it (takeTaskChanges).
+	outbox    map[string]int
+	outboxSeq []taskChange
 }
 
 func newTracker(now func() time.Time) *tracker {
@@ -1316,14 +1320,15 @@ func (t *tracker) driver(sessID, sender string) string {
 
 // attachViewer registers c.Conn as a live viewer of the session and, when
 // replay is set, returns the history to replay, atomically with respect to
-// observeForward.
-func (t *tracker) attachViewer(sessID string, c call, replay bool) ([][]byte, events) {
+// observeForward. When both replay and tasks are set (live views), it also
+// returns the task snapshot frames (taskSnapshotLocked) under the same lock.
+func (t *tracker) attachViewer(sessID string, c call, replay, tasks bool) ([][]byte, events, [][]byte) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	var ev events
 	s, ok := t.sessions[sessID]
 	if !ok {
-		return nil, ev
+		return nil, ev, nil
 	}
 	if _, already := s.Viewers[c.Conn]; !already {
 		s.Viewers[c.Conn] = c.Who.Label
@@ -1331,14 +1336,18 @@ func (t *tracker) attachViewer(sessID string, c call, replay bool) ([][]byte, ev
 		ev.add(markInfo, "%s watching %s on %s (live updates forwarded)", c.Who.Label, sessID, c.Conn)
 	}
 	if !replay {
-		return nil, ev
+		return nil, ev, nil
 	}
 	hist, dropped := t.replayLocked(s)
 	if dropped > 0 {
 		s.Warnings++
 		ev.add(markWarn, "replay of %s truncated: %d oldest update(s) dropped (merged history with subagents exceeds the replay limit)", sessID, dropped)
 	}
-	return hist, ev
+	var snap [][]byte
+	if tasks {
+		snap = t.taskSnapshotLocked(s)
+	}
+	return hist, ev, snap
 }
 
 // refusesControl keeps observer sessions read-only before a request is tracked

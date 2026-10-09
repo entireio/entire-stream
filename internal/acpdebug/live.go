@@ -59,7 +59,7 @@ func (s *Server) handleLive(w http.ResponseWriter, r *http.Request) {
 
 	// Registering the viewer and reading history happen under the tracker
 	// lock, so every update arrives in the replay or live, never both.
-	history, ev := s.trk.attachViewer(id, call{Conn: c.id, Who: identity{Key: "debug-view", Label: "browser viewer"}, Proto: r.Proto}, true)
+	history, ev, _ := s.trk.attachViewer(id, call{Conn: c.id, Who: identity{Key: "debug-view", Label: "browser viewer"}, Proto: r.Proto}, true, true)
 	s.log.events(c.id, ev)
 	s.log.log(entry{Time: time.Now(), Dir: dirIn, HTTP: "GET", Conn: c.id, Session: s.trk.label(id), Note: "open live view of " + s.trk.label(id)})
 
