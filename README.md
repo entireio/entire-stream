@@ -90,8 +90,10 @@ thread and leaves the agents running. No Claude installation, hooks or
 then `http://127.0.0.1:8787/acp`; like the Claude observer it accepts only
 loopback endpoints (tunnel to a remote server). A refused or failed upload,
 an unreadable child history or a full queue ends the stream as
-`ERROR / INCOMPLETE`; restart it. Codex 0.162.0 sends a subagent's task
-prompt encrypted, so the viewer labels it unavailable.
+`ERROR / INCOMPLETE`; restart it. **Each run sends the full history again:
+for a clean view, start a fresh debug server before attaching again** (the
+same server would show the history twice). Codex 0.162.0 sends a subagent's
+task prompt encrypted, so the viewer labels it unavailable.
 
 ## Try it: chat with an agent and watch it live
 

@@ -63,8 +63,8 @@ type codexThreadState struct {
 	resumeSeq        uint64 // events at or before the subscription response are not live
 	announced        bool   // subagent_spawned sent to the parent
 	ended            bool
-	items            map[string]*itemState // items of unfinished turns
-	turnsEnded       map[string]bool
+	items            map[string]*itemState // items of unfinished turns, dropped when their turn ends
+	turnsEnded       map[string]bool       // turns fully sent: their later events are ignored
 }
 
 type itemState struct {
@@ -72,6 +72,7 @@ type itemState struct {
 	streaming bool // started live: deltas are sent
 	opened    bool // tool_call sent
 	partial   bool // text sent from the history of an unfinished turn
+	turn      string
 	text      strings.Builder
 }
 
@@ -229,7 +230,12 @@ func (s *codexSource) drainQueue(ctx context.Context) error {
 	for len(s.queue) > 0 {
 		d := s.queue[0]
 		s.queue = s.queue[1:]
-		if s.threads[d.id] != nil {
+		if t := s.threads[d.id]; t != nil {
+			if !t.subscribed {
+				if err := s.resume(ctx, t); err != nil {
+					return err
+				}
+			}
 			continue
 		}
 		// The parent's item names the child; the daemon confirms ancestry.
@@ -277,7 +283,7 @@ func (s *codexSource) attach(ctx context.Context, d discovery) error {
 		}
 	}
 	cwd := firstNonEmpty(info.Cwd, s.cwd)
-	if info.Status.Type != "notLoaded" {
+	if info.Status.Type != codexNotLoaded {
 		if err := s.subscribe(ctx, t); err != nil {
 			return err
 		}
@@ -314,10 +320,9 @@ func (s *codexSource) attach(ctx context.Context, d discovery) error {
 	}
 	phase := "live"
 	if t.ended {
+		// Unloaded is not ended: the parent may give it more work, and then
+		// it is followed again (requeue).
 		phase = "history only (not loaded)"
-		if t.parent != "" {
-			s.send(s.threads[t.parent], object{fieldSessUpd: "subagent_state_update", fieldSubagentSession: t.id, fieldState: "completed"})
-		}
 	}
 	s.st.setThread(t.id, func(v *ThreadView) { v.Phase = phase })
 	s.st.event("INFO", "attach", fmt.Sprintf("%s %s: history sent, %s", t.path, t.id, phase))
@@ -380,24 +385,33 @@ func (s *codexSource) history(ctx context.Context, t *codexThreadState) error {
 		}
 		decodeLenient(res, &r)
 		for _, turn := range r.Data {
+			if t.turnsEnded[turn.ID] {
+				continue // sent before (a thread observed again)
+			}
+			open := turn.Status == codexInProgress
 			for _, it := range turn.Items {
+				if st := t.items[it.ID]; st != nil {
+					continue // sent before, still in progress
+				}
 				if !isTextItem(it.Type) && it.Type != itemSubAgent && it.Status == codexInProgress {
 					// Running now: shown as running; its final state comes live.
 					s.send(t, toolStart(it))
-					t.items[it.ID] = &itemState{opened: true}
+					t.items[it.ID] = &itemState{opened: true, turn: turn.ID}
 					continue
 				}
 				s.sendItem(t, it, nil)
-				st := &itemState{done: true}
-				if turn.Status == codexInProgress && isTextItem(it.Type) {
+				switch {
+				case open && isTextItem(it.Type):
 					// Possibly saved part-way: its live completion sends the rest.
-					st = &itemState{partial: true}
+					st := &itemState{partial: true, turn: turn.ID}
 					st.text.WriteString(itemText(it))
+					t.items[it.ID] = st
+				case open:
+					t.items[it.ID] = &itemState{done: true, turn: turn.ID}
 				}
-				t.items[it.ID] = st
 			}
-			if turn.Status != codexInProgress {
-				t.turnsEnded[turn.ID] = true
+			if !open {
+				t.turnsEnded[turn.ID] = true // its items need no state: later events of it are ignored
 				s.send(t, turnEnd(turn.Status))
 			}
 		}
@@ -417,7 +431,7 @@ func (s *codexSource) sendItem(t *codexThreadState, it codexItem, st *itemState)
 		}
 	case it.Type == itemSubAgent:
 		s.send(t, func() object { u := toolStart(it); u[fieldStatus] = statusDone; return u }())
-		if it.Kind == "started" && it.AgentThreadID != "" {
+		if it.AgentThreadID != "" { // started, interacted, ...: the child may have new work
 			s.discover(t, it.AgentThreadID, it.AgentPath)
 		}
 	default:
@@ -437,9 +451,51 @@ func (s *codexSource) discover(parent *codexThreadState, child, path string) {
 		if c.parent == parent.id && !c.announced {
 			s.announce(c)
 		}
+		if c.parent == parent.id && !c.subscribed {
+			s.requeue(c) // a known child not followed now: its parent named it again
+		}
 		return
 	}
 	s.queue = append(s.queue, discovery{id: child, parent: parent.id, path: path})
+}
+
+// requeue schedules following a known, unsubscribed descendant again.
+func (s *codexSource) requeue(c *codexThreadState) {
+	for _, d := range s.queue {
+		if d.id == c.id {
+			return
+		}
+	}
+	s.queue = append(s.queue, discovery{id: c.id, parent: c.parent, path: c.path})
+}
+
+// resume follows a known descendant again once Codex has loaded it (a
+// follow-up from its parent): subscribe, then send the history not sent
+// before. A thread still not loaded is left alone; resuming it here would
+// load it.
+func (s *codexSource) resume(ctx context.Context, t *codexThreadState) error {
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	info, err := readThread(cctx, s.conn, t.id)
+	cancel()
+	if err != nil {
+		return fmt.Errorf("read thread %s: %w", t.id, err)
+	}
+	if info.Status.Type == codexNotLoaded {
+		return nil
+	}
+	if err := s.subscribe(ctx, t); err != nil {
+		return err
+	}
+	t.ended = false
+	s.st.setThread(t.id, func(v *ThreadView) {
+		v.Phase, v.State = "history", firstNonEmpty(codexState(info.Status.Type, info.Status.ActiveFlags), info.Status.Type)
+	})
+	if err := s.history(ctx, t); err != nil {
+		return err
+	}
+	s.st.setThread(t.id, func(v *ThreadView) { v.Phase = "live (followed again)" })
+	s.st.event("INFO", "attach", fmt.Sprintf("%s %s: loaded again, followed with its new history", t.path, t.id))
+	return nil
 }
 
 // announce links a child's session under its parent's.
@@ -473,9 +529,20 @@ func (s *codexSource) handle(m rpcMsg) error {
 	}
 	decodeLenient(m.Params, &p)
 	t := s.threads[p.ThreadID]
-	// Another thread's (not in this tree), or sent before this connection
-	// subscribed to it: the history read covers the latter.
-	if t == nil || !t.subscribed || m.seq <= t.resumeSeq {
+	if t == nil {
+		return nil // another tree's thread
+	}
+	if !t.subscribed {
+		// Status changes are broadcast: a known descendant loaded again
+		// (given new work) is followed again.
+		if m.Method == "thread/status/changed" && t.parent != "" && p.Status.Type != "" && p.Status.Type != codexNotLoaded {
+			s.requeue(t)
+		}
+		return nil
+	}
+	// Sent before this connection subscribed (history covers it), or an
+	// event of a turn already sent in full.
+	if m.seq <= t.resumeSeq || (p.TurnID != "" && t.turnsEnded[p.TurnID]) {
 		return nil
 	}
 	if len(m.ID) > 0 { // a server request: the agent's own client answers it
@@ -492,7 +559,7 @@ func (s *codexSource) handle(m rpcMsg) error {
 		if st := t.items[it.ID]; st != nil && st.done {
 			return nil
 		}
-		st := &itemState{streaming: it.Type == itemAgentMsg}
+		st := &itemState{streaming: it.Type == itemAgentMsg, turn: p.TurnID}
 		t.items[it.ID] = st
 		if !isTextItem(it.Type) && it.Type != itemSubAgent {
 			s.send(t, toolStart(it))
@@ -522,15 +589,20 @@ func (s *codexSource) handle(m rpcMsg) error {
 		} else {
 			s.sendItem(t, it, st)
 		}
-		t.items[it.ID] = &itemState{done: true}
+		t.items[it.ID] = &itemState{done: true, turn: p.TurnID}
 	case "turn/started":
 		s.st.setThread(t.id, func(v *ThreadView) { v.State = "turn active" })
 	case "turn/completed":
-		if !t.turnsEnded[p.Turn.ID] {
-			t.turnsEnded[p.Turn.ID] = true
-			s.send(t, turnEnd(p.Turn.Status))
+		if t.turnsEnded[p.Turn.ID] {
+			return nil // already sent from history: nothing new, and newer state stays
 		}
-		t.items = map[string]*itemState{} // later events of this turn are not expected
+		t.turnsEnded[p.Turn.ID] = true
+		s.send(t, turnEnd(p.Turn.Status))
+		for id, st := range t.items { // only this turn's items
+			if st.turn == p.Turn.ID {
+				delete(t.items, id)
+			}
+		}
 		state := sessionIdle
 		if p.Turn.Status == statusFailed {
 			state = sessionFailed
@@ -605,7 +677,7 @@ func codexState(typ string, flags []string) string {
 		return sessionIdle
 	case "systemError":
 		return sessionFailed
-	case "notLoaded":
+	case codexNotLoaded:
 		return "not loaded"
 	}
 	return ""

@@ -24,11 +24,13 @@ import (
 )
 
 const (
-	fakeData = "data"
-	tRoot    = "root-1"
-	tChild   = "child-a"
-	tNest    = "grandchild-g"
-	tOther   = "unrelated-u" // loaded, same directory, another tree
+	statusActive = "active"
+	nickAda      = "Ada"
+	fakeData     = "data"
+	tRoot        = "root-1"
+	tChild       = "child-a"
+	tNest        = "grandchild-g"
+	tOther       = "unrelated-u" // loaded, same directory, another tree
 )
 
 type fakeThread struct {
@@ -50,6 +52,13 @@ type fakeCodex struct {
 	subscribed  map[string]bool
 	unsub       []string
 	clientNoMtd int // client messages without a method (responses): must stay 0
+}
+
+// set changes a thread while the observer runs (Codex loading it again).
+func (f *fakeCodex) set(id string, ft fakeThread) {
+	f.mu.Lock()
+	f.threads[id] = ft
+	f.mu.Unlock()
 }
 
 func (f *fakeCodex) push(t *testing.T, msg string) {
@@ -108,12 +117,18 @@ func (f *fakeCodex) serve(t *testing.T) {
 				continue
 			}
 			result := `{}`
-			th := f.threads[m.Params.ThreadID]
+			f.mu.Lock()
+			threads := make(map[string]fakeThread, len(f.threads))
+			for id, ft := range f.threads {
+				threads[id] = ft
+			}
+			f.mu.Unlock()
+			th := threads[m.Params.ThreadID]
 			switch m.Method {
 			case "thread/loaded/list":
 				var ids []string
-				for id, ft := range f.threads {
-					if ft.status != "notLoaded" {
+				for id, ft := range threads {
+					if ft.status != codexNotLoaded {
 						ids = append(ids, id)
 					}
 				}
@@ -123,7 +138,7 @@ func (f *fakeCodex) serve(t *testing.T) {
 					"parentThreadId": nullable(th.parent), "agentNickname": nullable(th.nick), "status": map[string]any{"type": th.status}}}))
 			case "thread/list": // ancestor index: every descendant of the root
 				var data []map[string]any
-				for id, ft := range f.threads {
+				for id, ft := range threads {
 					if id != tOther && ft.parent != "" && m.Params.Ancestor == tRoot {
 						data = append(data, map[string]any{"id": id, "parentThreadId": ft.parent, "agentNickname": ft.nick})
 					}
@@ -290,13 +305,13 @@ func TestCodexTreeHistoryThenLive(t *testing.T) {
 				item("collabAgentToolCall", "call-s", `,"tool":"sendInput","status":"completed","senderThreadId":"root-1","receiverThreadIds":["unrelated-u"],"prompt":"hi","agentsStates":{}`)),
 			turnJSON("r-t2", "completed", item("agentMessage", "r-m2", `,"text":"root done"`)),
 		}},
-		tChild: {parent: tRoot, nick: "Ada", status: "active", turns: []string{
+		tChild: {parent: tRoot, nick: nickAda, status: statusActive, turns: []string{
 			turnJSON("a-t1", "inProgress",
 				item("commandExecution", "a-cmd", `,"command":"echo a","cwd":"/work/demo","status":"completed","aggregatedOutput":"a\n","exitCode":0`),
 				item("subAgentActivity", "call-g", `,"kind":"started","agentThreadId":"grandchild-g","agentPath":"/root/a/g"`),
 				item("commandExecution", "a-run", `,"command":"sleep 9","status":"inProgress"`)),
 		}},
-		tNest:  {parent: tChild, nick: "Gus", status: "notLoaded", turns: []string{turnJSON("g-t1", "completed", item("agentMessage", "g-m1", `,"text":"G-DONE"`))}},
+		tNest:  {parent: tChild, nick: "Gus", status: codexNotLoaded, turns: []string{turnJSON("g-t1", "completed", item("agentMessage", "g-m1", `,"text":"G-DONE"`))}},
 		tOther: {parent: "elsewhere", status: sessionIdle},
 	}, beforeResume: map[string]string{
 		// Sent before the child's subscription answer: covered by history.
@@ -352,7 +367,7 @@ func TestCodexTreeHistoryThenLive(t *testing.T) {
 	want := map[string][]string{
 		tRoot: {"user_message_chunk:spawn two", "tool_call:spawn_agent /root/a", "tool_call:spawn_agent /root/x", "tool_call:collab sendInput",
 			"tool_call_update:completed", "agent_message_chunk:root done", "subagent_spawned:/root/a (Ada)"},
-		tChild: {"tool_call:echo a", "tool_call_update:a\n", "tool_call:spawn_agent /root/a/g", "tool_call:sleep 9", "subagent_spawned:/root/a/g (Gus)", "subagent_state_update:completed",
+		tChild: {"tool_call:echo a", "tool_call_update:a\n", "tool_call:spawn_agent /root/a/g", "tool_call:sleep 9", "subagent_spawned:/root/a/g (Gus)",
 			"agent_message_chunk:Hel", "agent_message_chunk:lo", "agent_message_chunk: world", "tool_call_update:slept"},
 		tNest: {"agent_message_chunk:G-DONE"},
 	}
@@ -373,6 +388,9 @@ func TestCodexTreeHistoryThenLive(t *testing.T) {
 		if strings.Contains(all, bad) {
 			t.Errorf("%s was sent:\n%s", bad, all)
 		}
+	}
+	if strings.Contains(strings.Join(child, "\n"), "subagent_state_update") {
+		t.Error("an unloaded child was reported ended; it may still get new work")
 	}
 	if n := strings.Count(strings.Join(child, "\n"), "tool_call:echo a"); n != 1 {
 		t.Errorf("history item sent %d times", n)
@@ -497,7 +515,7 @@ func TestCodexConnCloseWithStuckDaemon(t *testing.T) {
 // remainder when it completes live: nothing lost, nothing repeated.
 func TestCodexPartialHistoryTextCompletesLive(t *testing.T) {
 	f := &fakeCodex{threads: map[string]fakeThread{
-		tRoot: {status: "active", turns: []string{turnJSON("r-t1", codexInProgress,
+		tRoot: {status: statusActive, turns: []string{turnJSON("r-t1", codexInProgress,
 			item("userMessage", "r-u", `,"content":[{"type":"text","text":"go"}]`),
 			item("agentMessage", "r-m", `,"text":"Hel"`))}},
 	}}
@@ -557,4 +575,121 @@ func TestSessionTextCannotEscapeTheTerminal(t *testing.T) {
 			t.Errorf("%s output lost the text: %q", name, out)
 		}
 	}
+}
+
+// startRun runs the stream against the scripted daemon until it is live.
+func startRun(t *testing.T, server string) (*Status, context.CancelFunc, chan error) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	ready := make(chan *Status, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, Options{Ref: Ref{Provider: providerCodex, ID: tRoot}, Server: server}, func(s *Status) { ready <- s })
+	}()
+	st := <-ready
+	waitTrue(t, "live", func() bool { return st.Snapshot().Stream == StreamStreaming && st.Snapshot().Pending == 0 })
+	return st, cancel, done
+}
+
+func waitTrue(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); !ok(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out: %s", what)
+		}
+	}
+}
+
+func agentText(a *acpRecorder, session string) string {
+	var b strings.Builder
+	for _, x := range a.texts(session) {
+		if s, ok := strings.CutPrefix(x, "agent_message_chunk:"); ok {
+			b.WriteString(s)
+		}
+	}
+	return b.String()
+}
+
+// SS-008: completions queued for turns already sent from history (several
+// of them, before and around an unfinished turn) repeat nothing, and a
+// stale completion does not overwrite the current turn's state.
+func TestCodexQueuedCompletionsOfReplayedTurns(t *testing.T) {
+	f := &fakeCodex{threads: map[string]fakeThread{tRoot: {status: statusActive, turns: []string{
+		turnJSON("t1", "completed", item(itemAgentMsg, "m1", `,"text":"FIRST|"`)),
+		turnJSON("t2", "completed", item(itemAgentMsg, "m2", `,"text":"SECOND|"`), item("commandExecution", "c2", `,"command":"ls","status":"completed","aggregatedOutput":"x","exitCode":0`)),
+		turnJSON("t3", codexInProgress, item(itemAgentMsg, "m3", `,"text":"THI"`)),
+	}}}}
+	f.serve(t)
+	acp := &acpRecorder{}
+	st, cancel, done := startRun(t, acp.serve(t))
+	defer cancel()
+	for _, n := range []string{
+		note("item/completed", tRoot, `,"turnId":"t1","item":`+item(itemAgentMsg, "m1", `,"text":"FIRST|"`)),
+		note("turn/completed", tRoot, `,"turn":{"id":"t1","status":"completed"}`),
+		note("item/completed", tRoot, `,"turnId":"t2","item":`+item(itemAgentMsg, "m2", `,"text":"SECOND|"`)),
+		note("item/completed", tRoot, `,"turnId":"t2","item":`+item("commandExecution", "c2", `,"command":"ls","status":"completed","aggregatedOutput":"x","exitCode":0`)),
+		note("turn/completed", tRoot, `,"turn":{"id":"t2","status":"completed"}`),
+		note("item/completed", tRoot, `,"turnId":"t3","item":`+item(itemAgentMsg, "m3", `,"text":"THIRD|"`)),
+	} {
+		f.push(t, n)
+	}
+	waitTrue(t, "third message", func() bool { return strings.Contains(agentText(acp, tRoot), "THIRD|") })
+	if got := agentText(acp, tRoot); got != "FIRST|SECOND|THIRD|" {
+		t.Errorf("text %q, want each message once", got)
+	}
+	if n := strings.Count(strings.Join(acp.texts(tRoot), "\n"), "tool_call:ls"); n != 1 {
+		t.Errorf("history tool sent %d times", n)
+	}
+	if s := st.Snapshot().Threads[0].State; s != "turn active" {
+		t.Errorf("state %q after stale completions, want turn active", s)
+	}
+	f.push(t, note("turn/completed", tRoot, `,"turn":{"id":"t3","status":"completed"}`))
+	waitTrue(t, "idle", func() bool { return st.Snapshot().Threads[0].State == sessionIdle })
+	cancel()
+	<-done
+}
+
+// SS-009: a descendant not loaded at attach is followed again when its
+// parent gives it more work: its new turn and a child it spawns arrive
+// once, in the same linked conversations.
+func TestCodexFollowUpToUnloadedChild(t *testing.T) {
+	old := turnJSON("c1", "completed", item(itemAgentMsg, "c-m1", `,"text":"OLD|"`))
+	f := &fakeCodex{threads: map[string]fakeThread{
+		tRoot:  {status: sessionIdle},
+		tChild: {parent: tRoot, nick: nickAda, status: codexNotLoaded, turns: []string{old}},
+	}}
+	f.serve(t)
+	acp := &acpRecorder{}
+	st, cancel, done := startRun(t, acp.serve(t))
+	defer cancel()
+	waitTrue(t, "history only", func() bool {
+		v := st.Snapshot()
+		return len(v.Threads) == 2 && v.Threads[1].Phase == "history only (not loaded)"
+	})
+	f.mu.Lock()
+	subscribedEarly := f.subscribed[tChild]
+	f.mu.Unlock()
+	if subscribedEarly {
+		t.Fatal("an unloaded child was resumed")
+	}
+	// The parent sends the child a follow-up: Codex loads it and it works.
+	f.set(tChild, fakeThread{parent: tRoot, nick: nickAda, status: statusActive, turns: []string{old,
+		turnJSON("c2", codexInProgress, item(itemAgentMsg, "c-m2", `,"text":"NEW|"`),
+			item(itemSubAgent, "call-g", `,"kind":"started","agentThreadId":"grandchild-g","agentPath":"/root/a/g"`))}})
+	f.set(tNest, fakeThread{parent: tChild, nick: "Gus", status: sessionIdle, turns: []string{turnJSON("g1", "completed", item(itemAgentMsg, "g-m", `,"text":"G-DONE|"`))}})
+	f.push(t, note("item/completed", tRoot, `,"turnId":"r2","item":`+item(itemSubAgent, "call-f", `,"kind":"interacted","agentThreadId":"child-a","agentPath":"/root/a"`)))
+	f.push(t, note("thread/status/changed", tChild, `,"status":{"type":"active"}`))
+	waitTrue(t, "grandchild history", func() bool { return agentText(acp, tNest) == "G-DONE|" })
+	f.push(t, note("item/completed", tChild, `,"turnId":"c2","item":`+item(itemAgentMsg, "c-m3", `,"text":"MORE|"`)))
+	waitTrue(t, "live child text", func() bool { return strings.Contains(agentText(acp, tChild), "MORE|") })
+	if got := agentText(acp, tChild); got != "OLD|NEW|MORE|" {
+		t.Errorf("child text %q, want OLD|NEW|MORE| once each", got)
+	}
+	f.mu.Lock()
+	if !f.subscribed[tChild] {
+		t.Error("child not subscribed after it was loaded again")
+	}
+	f.mu.Unlock()
+	cancel()
+	<-done
 }

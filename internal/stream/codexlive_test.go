@@ -540,3 +540,226 @@ func errText(err error) string {
 	}
 	return err.Error()
 }
+
+// TestCodexLiveFollowUp: a child finished and unloaded before attaching is
+// followed again when its parent sends it more work, including a child it
+// spawns then (review v5 SS-009).
+func TestCodexLiveFollowUp(t *testing.T) {
+	ctx := context.Background()
+	info, err := codexDaemon(ctx)
+	if err != nil {
+		t.Skip(err)
+	}
+	f, err := os.Create(firstNonEmpty(os.Getenv("CODEX_LIVE_TRACE"), filepath.Join(t.TempDir(), "trace.jsonl")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	tr := &liveTrace{f: f}
+	var mu sync.Mutex
+	got := map[string][]map[string]any{}
+	srv := acpdebug.New(acpdebug.Options{Out: io.Discard})
+	mux := http.NewServeMux()
+	mux.Handle("/acp", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		var m struct {
+			Method string `json:"method"`
+			Params struct {
+				SessionID string         `json:"sessionId"`
+				Update    map[string]any `json:"update"`
+			} `json:"params"`
+		}
+		if json.Unmarshal(body, &m) == nil && m.Method == "session/update" {
+			mu.Lock()
+			got[m.Params.SessionID] = append(got[m.Params.SessionID], m.Params.Update)
+			mu.Unlock()
+		}
+		srv.ServeHTTP(w, r)
+	}))
+	hs := httptest.NewServer(mux)
+	defer hs.Close()
+	dir, err := os.MkdirTemp("/tmp", "es-r5-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
+		t.Fatalf("%s %v", out, err)
+	}
+	drv := dialLive(t, ctx, info.SocketPath, "driver", tr)
+	prompt := func(th, text string) {
+		drv.do(t, ctx, "turn/start", map[string]any{"threadId": th, "effort": "low", "input": []map[string]any{{"type": "text", "text": text}}})
+	}
+	root := threadIDOf(drv.do(t, ctx, "thread/start", map[string]any{"cwd": dir, "approvalPolicy": "never", "sandbox": "read-only"}))
+	t.Logf("root %s in %s", root, dir)
+	// Codex unloads the oldest finished child when a fourth subagent is
+	// spawned while three are loaded (seen in the R4 run and the demo):
+	// ALPHA, then BETA, GAMMA and DELTA, one at a time.
+	prompt(root, "Automated test. Use spawn_agent to spawn one subagent ALPHA that runs `echo alpha-first` and replies ALPHA-DONE, and wait for it. "+
+		"Then, one at a time and waiting for each before the next, spawn BETA, GAMMA and DELTA, each only replying BETA-DONE, GAMMA-DONE, DELTA-DONE. "+
+		"Then reply ROOT-DONE. Do not modify files.")
+	drv.waitFor(t, ctx, 6*time.Minute, method("turn/completed", root))
+	var desc struct {
+		Data []codexThread `json:"data"`
+	}
+	decodeLenient(drv.do(t, ctx, "thread/list", map[string]any{"ancestorThreadId": root, "sourceKinds": subagentKinds}), &desc)
+	alpha := ""
+	for _, d := range desc.Data {
+		if d.ParentThreadID == root && strings.Contains(strings.ToLower(drv.do(t, ctx, "thread/turns/list", map[string]any{"threadId": d.ID, "itemsView": "full"}).String()), "alpha") {
+			alpha = d.ID
+		}
+	}
+	if alpha == "" {
+		t.Fatalf("ALPHA not found among %d children", len(desc.Data))
+	}
+	for deadline := time.Now().Add(5 * time.Minute); ; time.Sleep(5 * time.Second) {
+		th, err := readThread(ctx, drv.codexConn, alpha)
+		if err == nil && th.Status.Type == "notLoaded" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Skipf("child %s never unloaded (status %q): the case cannot be produced here", alpha, th.Status.Type)
+		}
+	}
+	t.Logf("alpha %s unloaded", alpha)
+
+	sctx, stop := context.WithCancel(ctx)
+	defer stop()
+	var st *Status
+	ready := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(sctx, Options{Ref: Ref{Provider: "codex", ID: root}, Server: hs.URL + "/acp"}, func(s *Status) { st = s; close(ready) })
+	}()
+	<-ready
+	waitView := func(what string, d time.Duration, ok func(View) bool) View {
+		t.Helper()
+		for deadline := time.Now().Add(d); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+			if v := st.Snapshot(); ok(v) {
+				return v
+			}
+		}
+		t.Fatalf("timed out waiting for %s: %+v", what, st.Snapshot())
+		return View{}
+	}
+	waitView("alpha history only", time.Minute, func(v View) bool {
+		for _, th := range v.Threads {
+			if th.ID == alpha {
+				return v.Stream == StreamStreaming && th.Phase == "history only (not loaded)"
+			}
+		}
+		return false
+	})
+	prompt(root, "Automated test, second step. Send a follow-up task to the existing subagent /root/alpha with the tool for messaging an existing agent (do not spawn a new one), asking it to run `echo alpha-again`, "+
+		"then to use spawn_agent itself to spawn one subagent ZETA that runs `echo zeta-output` and replies ZETA-DONE, wait for ZETA, and reply ALPHA-AGAIN-DONE. "+
+		"Wait for ALPHA, then reply ROOT-SECOND-DONE.")
+	v := waitView("zeta under alpha", 8*time.Minute, func(v View) bool {
+		for _, th := range v.Threads {
+			if th.Parent == alpha {
+				return true
+			}
+		}
+		return false
+	})
+	// The root's second turn (the first completion is already in the log).
+	for deadline := time.Now().Add(8 * time.Minute); drv.seen(method("turn/completed", root)) < 2; time.Sleep(time.Second) {
+		if time.Now().After(deadline) {
+			t.Fatal("the root's follow-up turn did not complete")
+		}
+	}
+	time.Sleep(3 * time.Second)
+	v = st.Snapshot()
+	for _, th := range v.Threads {
+		t.Logf("thread %-24s %s parent=%s phase=%s state=%s sent=%d", th.Path, th.ID, th.Parent, th.Phase, th.State, th.Sent)
+	}
+	stop()
+	<-done
+	mu.Lock()
+	defer mu.Unlock()
+	text := func(id string) string {
+		var b strings.Builder
+		for _, u := range got[id] {
+			if u["sessionUpdate"] == "agent_message_chunk" {
+				if c, ok := u["content"].(map[string]any); ok {
+					b.WriteString(fmt.Sprint(c["text"]))
+				}
+			}
+			if u["sessionUpdate"] == "tool_call" {
+				b.WriteString(" [" + fmt.Sprint(u["title"]) + "] ")
+			}
+		}
+		return b.String()
+	}
+	at := text(alpha)
+	t.Logf("alpha: %s", at)
+	if strings.Count(at, "ALPHA-DONE") != 1 || strings.Count(at, "ALPHA-AGAIN-DONE") != 1 || !strings.Contains(at, "alpha-again") {
+		t.Errorf("alpha's old and new work not each sent once: %q", at)
+	}
+	for _, th := range v.Threads {
+		if th.Parent == alpha {
+			zt := text(th.ID)
+			t.Logf("zeta %s: %s", th.ID, zt)
+			if !strings.Contains(zt, "ZETA-DONE") {
+				t.Errorf("zeta's conversation missing: %q", zt)
+			}
+		}
+	}
+	if err := os.WriteFile(filepath.Join(filepath.Dir(f.Name()), "r5-updates.json"), encodeJSON(got), 0o600); err != nil {
+		t.Log(err)
+	}
+}
+
+// TestCodexLiveResumeEffect: does an observer subscribing to an idle,
+// finished child change whether Codex keeps it loaded? Two children: one
+// the observer subscribes to, one it never touches.
+func TestCodexLiveResumeEffect(t *testing.T) {
+	ctx := context.Background()
+	info, err := codexDaemon(ctx)
+	if err != nil {
+		t.Skip(err)
+	}
+	f, err := os.Create(firstNonEmpty(os.Getenv("CODEX_LIVE_TRACE"), filepath.Join(t.TempDir(), "trace.jsonl")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	tr := &liveTrace{f: f}
+	dir, err := os.MkdirTemp("/tmp", "es-r5b-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
+		t.Fatalf("%s %v", out, err)
+	}
+	drv := dialLive(t, ctx, info.SocketPath, "driver", tr)
+	root := threadIDOf(drv.do(t, ctx, "thread/start", map[string]any{"cwd": dir, "approvalPolicy": "never", "sandbox": "read-only"}))
+	drv.do(t, ctx, "turn/start", map[string]any{"threadId": root, "effort": "low", "input": []map[string]any{{"type": "text", "text": "Automated test. Use spawn_agent to spawn two subagents in parallel, ONE and TWO, each replying ONE-DONE / TWO-DONE. Wait for both, then reply ROOT-DONE. Do not run commands."}}})
+	drv.waitFor(t, ctx, 6*time.Minute, method("turn/completed", root))
+	var desc struct {
+		Data []codexThread `json:"data"`
+	}
+	decodeLenient(drv.do(t, ctx, "thread/list", map[string]any{"ancestorThreadId": root, "sourceKinds": subagentKinds}), &desc)
+	if len(desc.Data) != 2 {
+		t.Fatalf("want 2 children, got %d", len(desc.Data))
+	}
+	touched, untouched := desc.Data[0].ID, desc.Data[1].ID
+	obs := dialLive(t, ctx, info.SocketPath, "observer", tr)
+	obs.do(t, ctx, "thread/resume", map[string]any{"threadId": touched, "excludeTurns": true})
+	start := time.Now()
+	status := func(id string) string {
+		th, err := readThread(ctx, obs.codexConn, id)
+		if err != nil {
+			return "error " + err.Error()
+		}
+		return th.Status.Type
+	}
+	for time.Since(start) < 120*time.Second {
+		t.Logf("+%3.0fs touched(observer subscribed)=%s untouched=%s", time.Since(start).Seconds(), status(touched), status(untouched))
+		time.Sleep(15 * time.Second)
+	}
+	obs.do(t, ctx, "thread/unsubscribe", map[string]any{"threadId": touched})
+	for i := 0; i < 6; i++ {
+		time.Sleep(15 * time.Second)
+		t.Logf("after unsubscribe +%ds touched=%s untouched=%s", (i+1)*15, status(touched), status(untouched))
+	}
+}

@@ -31,6 +31,7 @@ const (
 	fieldStatus          = "status"
 	fieldSubagentSession = "subagentSessionId"
 	codexInProgress      = "inProgress"
+	codexNotLoaded       = "notLoaded"
 	kindOther            = "other"
 	methodThreadClosed   = "thread/closed"
 
