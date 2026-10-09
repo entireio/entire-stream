@@ -239,9 +239,11 @@ func (s *claudeSource) run(ctx context.Context, st *Status, emit func(Record)) e
 				}
 				// A streamed turn's record still unfinished after the bounded
 				// settle is missing from what the terminal hook would close:
-				// fail instead of reporting a clean end. Bytes before the
-				// first eligible record (r.started false) are not ours.
-				if r.started && r.unfinished() > 0 {
+				// fail instead of reporting a clean end. The only excluded
+				// tail is the line already partial at attach (r.skip: it has
+				// not completed since); anything after it, once a prompt was
+				// submitted, may be an eligible record.
+				if (r.started || len(eligible) > 0) && !r.skip && r.unfinished() > 0 {
 					return fmt.Errorf("the final transcript record was still incomplete (%d bytes, no newline) %s after %s; stream incomplete",
 						r.unfinished(), claudeSettleMax, h.Event)
 				}

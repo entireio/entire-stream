@@ -325,6 +325,65 @@ func TestPreAttachmentPartialLineIsNotIncompleteDelivery(t *testing.T) {
 	}
 }
 
+// SS-004: the first eligible record itself (before forwarding has started)
+// is checked too: completed within the bound it is delivered before the
+// terminal hook; still unfinished it fails without forwarding the hook.
+func TestFirstEligibleRecordAtTerminalHook(t *testing.T) {
+	user := line("user", "p1", "first prompt")
+	for _, event := range []string{hookStop, hookSessionEnd} {
+		for _, tc := range []struct {
+			name    string
+			late    bool // the rest of the record is written after the hook
+			wantErr bool
+		}{
+			{"completed within the bound", true, false},
+			{"still incomplete at the deadline", false, true},
+		} {
+			t.Run(event+"/"+tc.name, func(t *testing.T) {
+				// An old line, partial at attach, completes first: only the
+				// eligible record after it is unfinished.
+				old := line("assistant", "", "old answer")
+				c := startClaude(t, old[:10])
+				appendFile(t, c.path, old[10:])
+				c.hooks <- hookJSON("UserPromptSubmit", "p1", nil)
+				waitUntil(t, func() bool { return len(c.records("claude.hook")) == 1 })
+				appendFile(t, c.path, user[:len(user)/2])
+				start := time.Now()
+				c.hooks <- hookJSON(event, "p1", nil)
+				if tc.late {
+					time.Sleep(time.Second)
+					appendFile(t, c.path, user[len(user)/2:])
+				}
+				if tc.wantErr {
+					select {
+					case err := <-c.done:
+						if err == nil || errors.Is(err, errSourceEnded) || !strings.Contains(err.Error(), "incomplete") {
+							t.Fatalf("unfinished first record accepted: %v", err)
+						}
+						if took := time.Since(start); took < claudeSettleMax {
+							t.Fatalf("gave up after %s, before the %s settle bound", took, claudeSettleMax)
+						}
+					case <-time.After(claudeSettleMax + 2*time.Second):
+						t.Fatal("not reported within the settle bound")
+					}
+					if n := len(c.records("claude.hook")); n != 1 {
+						t.Fatalf("%s forwarded over an unfinished first record (%d hooks)", event, n)
+					}
+					return
+				}
+				waitUntil(t, func() bool { return len(c.records("claude.hook")) == 2 })
+				all := c.records("")
+				if got := previews(c.records("claude.transcript")); len(got) != 1 || got[0] != "first prompt" {
+					t.Fatalf("records %v", got)
+				}
+				if last := all[len(all)-1]; last.Label != "hook "+event {
+					t.Fatalf("terminal hook not last: %v", previews(all))
+				}
+			})
+		}
+	}
+}
+
 // SS-002: two prompts submitted after attachment before the first batch read
 // (the first one interrupted: no Stop) are both delivered, once, in order.
 func TestEarlierEligibleTurnSurvivesALaterPrompt(t *testing.T) {
