@@ -91,8 +91,7 @@ then `http://127.0.0.1:8787/acp`; like the Claude observer it accepts only
 loopback endpoints (tunnel to a remote server). A refused or failed upload,
 an unreadable child history or a full queue ends the stream as
 `ERROR / INCOMPLETE`; restart it. Codex 0.162.0 sends a subagent's task
-prompt encrypted, so the viewer labels it unavailable. Details:
-[progress notes](docs/implementation/session-streaming-progress.md).
+prompt encrypted, so the viewer labels it unavailable.
 
 ## Try it: chat with an agent and watch it live
 
@@ -397,9 +396,3 @@ golangci-lint uses the linter set from entireio/cli but only reports issues intr
 The commands above are the v3 session-streaming PoC: main's Claude observer
 unchanged, plus `list` and Codex attachment (`internal/streamcmd`,
 `internal/stream`).
-
-- [PoC specification](docs/specs/session-streaming.md): scope, CLI/TUI, repository fit, alternatives, and demo criteria.
-- [PoC ingestion agreement](docs/specs/acp-session-ingestion.md): historical; superseded by client-side parsing.
-- [Implementation tasks](docs/specs/session-streaming-tasks.md): ordered work, dependencies, and acceptance criteria for the PoC.
-- [Exploration review](docs/specs/streaming-exploration-review.md): prototype evidence, reuse decisions, and remaining validation gaps.
-- [Implementation progress](docs/implementation/session-streaming-progress.md) and [runbook](docs/implementation/session-streaming-runbook.md).
