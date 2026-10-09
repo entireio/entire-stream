@@ -51,6 +51,7 @@ func TestIsLaunch(t *testing.T) {
 		{"plain name", `{"sessionUpdate":"tool_call","toolCallId":"a","name":"Task"}`, agentNamed},
 		{"air", `{"sessionUpdate":"tool_call","toolCallId":"a","_meta":{"air":{"subagent":true}}}`, agentAir},
 		{"opencode", `{"sessionUpdate":"tool_call","toolCallId":"a","title":"task","kind":"think","rawInput":{}}`, agentOpenCode},
+		{"opencode update", `{"sessionUpdate":"tool_call_update","toolCallId":"a","title":"Read x","kind":"think","rawInput":{"prompt":"p","subagent_type":"general","description":"d"}}`, agentOpenCode},
 		{"cursor", `{"sessionUpdate":"tool_call","toolCallId":"a","rawInput":{"_toolName":"task","prompt":"p"}}`, agentCursor},
 		{"copilot", `{"sessionUpdate":"tool_call","toolCallId":"a","rawInput":{"agent_type":"explore","prompt":"p"}}`, agentCopilot},
 		{"guess", `{"sessionUpdate":"tool_call","toolCallId":"a","rawInput":{"prompt":"p","subagent_type":"x"}}`, agentGuess},

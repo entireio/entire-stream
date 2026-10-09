@@ -130,6 +130,9 @@ func isLaunch(u update) (agent string, ok bool) {
 	}
 	d := delegationOf(u.RawInput)
 	switch {
+	case u.ToolKind == "think" && d.Prompt != "" && typeName(d.SubagentType) != "":
+		// OpenCode's later updates: titled by the description, with the input.
+		return agentOpenCode, true
 	case d.ToolName == "task":
 		return agentCursor, true
 	case d.AgentType != "":
