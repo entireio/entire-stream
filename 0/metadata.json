@@ -1,0 +1,48 @@
+{
+  "cli_version": "0.11.5-nightly.202610080629.ee0ec53d1",
+  "checkpoint_id": "01M4G05V574Y90YVMWTSF0D3E8",
+  "session_id": "01a11d05-12b4-74e7-aaf9-c7ee3332bd54",
+  "strategy": "manual-commit",
+  "created_at": "2026-10-09T09:33:45.22415Z",
+  "branch": "soph/claude-subagents",
+  "checkpoints_count": 6,
+  "save_step_count": 1,
+  "files_touched": [
+    "internal/claudehooks/config.go",
+    "internal/streamobserver/hook.go",
+    "internal/streamobserver/observer.go",
+    "internal/streamobserver/store.go",
+    "internal/streamobserver/subagents.go",
+    "internal/streamobserver/subagents_test.go",
+    "internal/streamobserver/tail.go",
+    "internal/streamobserver/transport.go",
+    "internal/streamobserver/watch.go",
+    "internal/streamobserver/watch_test.go"
+  ],
+  "agent": "Pi",
+  "model": "gpt-6-astra",
+  "turn_id": "842b62d1888c",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 89371,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1077632,
+    "output_tokens": 4675,
+    "api_call_count": 33
+  },
+  "session_metrics": {
+    "turn_count": 6
+  },
+  "initial_attribution": {
+    "calculated_at": "2026-10-09T09:33:45.211479Z",
+    "agent_lines": 1037,
+    "agent_removed": 197,
+    "human_added": 212,
+    "human_modified": 0,
+    "human_removed": 0,
+    "total_committed": 1249,
+    "total_lines_changed": 1446,
+    "agent_percentage": 85.33886583679114,
+    "metric_version": 2
+  }
+}

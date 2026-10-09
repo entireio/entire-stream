@@ -1,0 +1,24 @@
+can you review the changes
+
+---
+
+can you fix it
+
+---
+
+can you look at https://entire.io/gh/entireio/entire-stream/trails/8/subagents-in-the-acp-debug-server
+
+---
+
+any suggested merge order?
+
+---
+
+I did a review on the #8 and this came up, can you validate what this would mean for the data these changes send:
+
+3. A tool merely named Task counts as a subagent. isAgentTool(u.Name) in isLaunch matches with no check of the input, unlike the title path, which also needs a subagent type. The old isSubagentCall did the same, so this isn't a regression, but now such a tool also gets a full task card.
+4. Nested Claude subagents aren't tracked. An Agent call made inside a subagent has parentToolUseId set, so recognize files it as a call of the outer task and never creates a task for it. The inner subagent's own calls are then quietly not attributed. Claude Code doesn't currently let subagents start subagents, so this is just a note.
+
+---
+
+ok, I merged 8 can you rebase/merge the changes from main
