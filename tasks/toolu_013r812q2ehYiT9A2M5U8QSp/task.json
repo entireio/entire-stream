@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_013r812q2ehYiT9A2M5U8QSp",
+  "agent_id": "a92035604af39f14d",
+  "subagent_type": "general-purpose",
+  "task_description": "Final adversarial review PR #12",
+  "token_usage": {
+    "input_tokens": 56,
+    "cache_creation_tokens": 91032,
+    "cache_read_tokens": 2171011,
+    "output_tokens": 360,
+    "api_call_count": 28
+  },
+  "started_at": "2026-10-09T19:46:16.472975-07:00",
+  "completed_at": "2026-10-09T19:50:34.602705-07:00"
+}
