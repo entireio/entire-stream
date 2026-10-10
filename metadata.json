@@ -1,0 +1,31 @@
+{
+  "cli_version": "0.11.5-nightly.202610061045.30277e885.0.20261007111713-5b9fee4a4005",
+  "checkpoint_id": "01M4HQ8MCWXPJ05RW5P2K7A5V3",
+  "strategy": "manual-commit",
+  "branch": "peyton/subagent-links",
+  "checkpoints_count": 3,
+  "files_touched": null,
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 3270,
+    "cache_creation_tokens": 6756479,
+    "cache_read_tokens": 730722660,
+    "output_tokens": 1471507,
+    "api_call_count": 1462,
+    "subagent_tokens": {
+      "input_tokens": 98,
+      "cache_creation_tokens": 364164,
+      "cache_read_tokens": 4051916,
+      "output_tokens": 2947,
+      "api_call_count": 50
+    }
+  }
+}

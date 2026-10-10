@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01AbekkhvAdmoNWc7s8jGbPF",
+  "agent_id": "ad4cc5ae8fafc4914",
+  "subagent_type": "general-purpose",
+  "task_description": "Capture real Codex subagent stream",
+  "token_usage": {
+    "input_tokens": 116,
+    "cache_creation_tokens": 510430,
+    "cache_read_tokens": 5093601,
+    "output_tokens": 5493,
+    "api_call_count": 59
+  },
+  "started_at": "2026-10-09T15:40:50.523969-07:00",
+  "completed_at": "2026-10-09T18:26:41.758961-07:00"
+}
