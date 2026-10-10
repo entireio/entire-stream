@@ -1052,6 +1052,7 @@ func (t *tracker) endLocked(s *session, status, why string, ev *events) {
 	t.unfinishedToolsLocked(s, "session "+status, 0, ev)
 	s.Status = status
 	ev.add(markEnd, "session %s %s: %s", s.ID, status, why)
+	t.endBackgroundChildrenLocked(s, ev)
 	if !s.fromTask { // a task's child holds no updates of its own
 		*ev = append(*ev, t.summaryLocked(s)...)
 	}

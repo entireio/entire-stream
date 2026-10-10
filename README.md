@@ -320,7 +320,9 @@ Copilot's calls are attributed only while one Copilot subagent runs; OpenCode
 and Cursor stream only the launch and the result; per-subagent tokens come
 from Claude only; sessions loaded into a fresh server show past subagents as
 plain tool calls; a background subagent with no streamed child session shows
-as launched, never as finished.
+as launched, never as finished, and its child session ends with the parent's
+(outcome unknown); a subagent launched by a subagent links only when the
+client announces its child session under the launching subagent's session.
 
 Log markers: `●` info, `◆` waiting for input, `↻` resume/replay/forward,
 `✗` failure, `⚠` warning, `■` session ended (followed by a summary).

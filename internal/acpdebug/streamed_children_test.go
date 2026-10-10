@@ -253,3 +253,46 @@ func TestBackgroundLaunchKeepsTaskChildRunning(t *testing.T) {
 		t.Errorf("child ended at launch")
 	}
 }
+
+// Codex's own final report wins over the stream's "completed" on close.
+func TestReportedStateSurvivesChildClose(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: identity{Key: "k", Label: "@p"}}
+	feed(tr, c, "root", `{"sessionUpdate":"tool_call","toolCallId":"S","title":"collab spawnAgent","kind":"other","status":"completed","rawInput":{"tool":"spawnAgent","senderThreadId":"root","receiverThreadIds":["kid"],"prompt":"p"}}`)
+	feed(tr, c, "root", spawnedChild("kid", "kid (Ada)"))
+	feed(tr, c, "root", `{"sessionUpdate":"tool_call","toolCallId":"W","title":"collab wait","kind":"other","status":"completed","rawInput":{"tool":"wait","senderThreadId":"root","receiverThreadIds":["kid"]},"rawOutput":{"agentsStates":{"kid":{"status":"errored","message":"boom"}}}}`)
+	feed(tr, c, "root", childState("kid", callCompleted))
+	if tk := trackedSession(t, tr, "root").Tasks["S"]; tk.ChildState != callFailed {
+		t.Errorf("childState = %q", tk.ChildState)
+	}
+}
+
+// The observer's toolResponse wins over lines the report text quotes.
+func TestToolResponseBeatsQuotedTrailer(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: identity{Key: "k", Label: "@p"}}
+	feed(tr, c, "s1", spawnedChild("s1:agent:real", "x"))
+	feed(tr, c, "s1", spawnedChild("s1:agent:other", "y"))
+	feed(tr, c, "s1", observerLaunch("A"))
+	feed(tr, c, "s1", `{"sessionUpdate":"tool_call_update","toolCallId":"A","status":"completed","rawOutput":[{"type":"text","text":"report\nagentId: other (running)\n<usage>total_tokens: 7</usage>"}],"_meta":{"claudeCode":{"toolResponse":{"agentId":"real","status":"completed","totalTokens":19543}}}}`)
+	tk := trackedSession(t, tr, "s1").Tasks["A"]
+	if tk.ChildID != "s1:agent:real" || tk.Tokens == nil || tk.Tokens.Total != 19543 {
+		t.Errorf("task = %+v tokens %+v", tk, tk.Tokens)
+	}
+}
+
+// A background child the task created ends with its parent session, its
+// outcome unknown.
+func TestBackgroundChildEndsWithParent(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: identity{Key: "k", Label: "@p"}}
+	feed(tr, c, "s1", agentLaunch("A"))
+	feed(tr, c, "s1", `{"sessionUpdate":"tool_call_update","toolCallId":"A","_meta":{"claudeCode":{"toolName":"Agent","toolResponse":{"agentId":"kid","status":"async_launched"}}}}`)
+	feed(tr, c, "s1", agentDone("A"))
+	ev := strings.Join(tr.connDeleted("c1"), "\n")
+	mustContain(t, ev, "session kid ended: parent session ended, outcome unknown")
+	s := trackedSession(t, tr, "s1")
+	if s.Subagents[0].State != "unknown" || trackedSession(t, tr, "kid").Status != statusEnded {
+		t.Errorf("subagents = %+v", s.Subagents)
+	}
+}

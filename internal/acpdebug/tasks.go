@@ -37,6 +37,7 @@ type task struct {
 	childWarned bool   // a conflicting child id was reported
 	refused     string // a child id not linked (warned once)
 	hint        string // the subagent's id, matched against announced child sessions
+	reported    bool   // ChildState is the agent's own final report: the mirror keeps it
 }
 
 // applyTaskLocked folds one tool call update into the session's tasks.
@@ -74,6 +75,7 @@ func (t *tracker) applyTaskLocked(s *session, c call, u update, tc *toolCall, ev
 	for _, f := range r.Reports {
 		before := s.Tasks[f.ToolCallID].ChildState
 		t.mergeTaskLocked(s, c, f, ev)
+		s.Tasks[f.ToolCallID].reported = true
 		if f.ChildState != before {
 			ev.add(markEnd, "subagent %s %s (reported by the agent)", f.ToolCallID, f.ChildState)
 		}
@@ -180,7 +182,7 @@ func (t *tracker) linkStreamedLocked(s *session, tk *task, ch *child, ev *events
 		}
 	}
 	tk.ChildID = ch.SessionID
-	if ch.State != "" {
+	if ch.State != "" && !tk.reported {
 		tk.ChildState = ch.State
 	}
 	if name := firstNonEmpty(tk.Type, tk.Description); ch.Name == "" && name != "" {
@@ -196,7 +198,7 @@ func (t *tracker) linkStreamedLocked(s *session, tk *task, ch *child, ev *events
 func (t *tracker) childAnnouncedLocked(s *session, ch *child, ev *events) {
 	for _, tk := range s.Tasks {
 		if tk.ChildID == ch.SessionID {
-			if ch.State != "" && tk.ChildState != ch.State {
+			if ch.State != "" && !tk.reported && tk.ChildState != ch.State {
 				tk.ChildState = ch.State
 				t.taskChangedLocked(s, tk)
 			}
@@ -378,6 +380,24 @@ func (t *tracker) endChildLocked(s *session, tk *task, state string, ev *events)
 	}
 	if cs := t.sessions[tk.ChildID]; cs != nil && cs.Parent == s.ID {
 		t.endLocked(cs, statusEnded, "subagent "+state, ev)
+	}
+}
+
+// endBackgroundChildrenLocked ends the child sessions s's background tasks
+// created (a client that streams its children ends them itself): nothing
+// else reports how they finished, so their state becomes unknown.
+func (t *tracker) endBackgroundChildrenLocked(s *session, ev *events) {
+	for _, tk := range s.Tasks {
+		cs := t.sessions[tk.ChildID]
+		if !tk.Background || tk.ChildID == "" || cs == nil || cs.announced || cs.Parent != s.ID || cs.closedOrEnded() {
+			continue
+		}
+		for _, ch := range s.Subagents {
+			if ch.SessionID == tk.ChildID {
+				ch.State = "unknown"
+			}
+		}
+		t.endLocked(cs, statusEnded, "parent session "+s.Status+", outcome unknown", ev)
 	}
 }
 

@@ -340,13 +340,14 @@ func agentResultText(f *taskFields, u update) {
 	}
 	// The trailer comes last: the subagent's own report before it may
 	// quote such lines.
+	// The agent's own record (toolResponse) wins over the text.
 	text := outputText(u.RawOutput)
-	if ids := agentIDLine.FindAllStringSubmatch(text, -1); ids != nil {
+	if ids := agentIDLine.FindAllStringSubmatch(text, -1); ids != nil && f.ChildHint == "" {
 		f.ChildHint = ids[len(ids)-1][1]
 	}
-	f.Background = strings.HasPrefix(text, "Async agent launched")
+	f.Background = f.Background || strings.HasPrefix(text, "Async agent launched")
 	blocks := usageBlock.FindAllStringSubmatch(text, -1)
-	if blocks == nil {
+	if blocks == nil || f.Tokens != nil || f.ToolUses != nil || f.DurationMs != nil {
 		return
 	}
 	for _, kv := range usageField.FindAllStringSubmatch(blocks[len(blocks)-1][1], -1) {
