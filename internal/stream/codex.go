@@ -58,6 +58,7 @@ type codexSource struct {
 	// discovery of it is retried: its parent naming it again does not
 	// restart the clock.
 	unsaved map[string]time.Time
+	gaveUp  map[string]bool // unsaved children past codexChildWait, warned about once
 }
 
 // discovery is a child seen in a tracked thread, not yet attached.
@@ -134,7 +135,7 @@ func newCodexSource(ctx context.Context, root string, onWait func()) (*codexSour
 		return nil, err
 	}
 	s := &codexSource{daemon: info, root: root, inbox: make(chan rpcMsg, codexInbox), over: make(chan struct{}),
-		threads: map[string]*codexThreadState{}, paths: map[string]string{}, unsaved: map[string]time.Time{}}
+		threads: map[string]*codexThreadState{}, paths: map[string]string{}, unsaved: map[string]time.Time{}, gaveUp: map[string]bool{}}
 	s.conn, err = dialCodex(ctx, info.SocketPath, s.receive)
 	if err != nil {
 		return nil, err
@@ -354,6 +355,12 @@ func (s *codexSource) wait(d discovery, err error) {
 		}
 	}
 	if time.Since(since) > codexChildWait {
+		// Its parent naming it again still retries it once (it may be saved
+		// late), but warns only the first time.
+		if s.gaveUp[d.id] {
+			return
+		}
+		s.gaveUp[d.id] = true
 		s.st.event("WARN", "subagent", fmt.Sprintf("%s still not saved by Codex after %s: not followed (%s)", d.id, codexChildWait, d.lastErr))
 		s.st.setThread(d.id, func(v *ThreadView) { v.Phase, v.State = "not followed (not saved by Codex)", stateUnknown })
 		return
@@ -437,6 +444,7 @@ func (s *codexSource) attach(ctx context.Context, d discovery) error {
 	// The child's session is linked under its parent before its own updates.
 	if t.parent != "" {
 		delete(s.unsaved, t.id) // saved now; one given up on stays, so naming it again does not restart its clock
+		delete(s.gaveUp, t.id)
 		s.announce(t)
 	}
 	s.send(t, infoEvent("observer", object{"readOnly": true}))

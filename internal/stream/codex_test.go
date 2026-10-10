@@ -931,7 +931,7 @@ func TestCodexClosedChildRunsAgain(t *testing.T) {
 // A child its parent names again while it waits keeps its first not-saved
 // time: rediscovery never restarts the clock, so it is given up on.
 func TestCodexRediscoveryKeepsUnsavedClock(t *testing.T) {
-	s := &codexSource{st: newStatus(providerCodex, tRoot), unsaved: map[string]time.Time{}}
+	s := &codexSource{st: newStatus(providerCodex, tRoot), unsaved: map[string]time.Time{}, gaveUp: map[string]bool{}}
 	notSavedErr := errors.New("rollout at /x is empty")
 	s.wait(discovery{id: tChild, parent: tRoot}, notSavedErr)
 	s.retryWaiting()
@@ -941,5 +941,16 @@ func TestCodexRediscoveryKeepsUnsavedClock(t *testing.T) {
 	s.wait(s.queue[0], notSavedErr)
 	if len(s.waiting) != 0 {
 		t.Fatalf("still waiting after %s: %+v", codexChildWait, s.waiting)
+	}
+	// Named again later: no new wait, and the warning is not repeated.
+	s.wait(discovery{id: tChild, parent: tRoot}, notSavedErr)
+	warns := 0
+	for _, e := range s.st.Snapshot().Recent {
+		if e.State == "WARN" {
+			warns++
+		}
+	}
+	if len(s.waiting) != 0 || warns != 1 {
+		t.Errorf("waiting %d, warnings %d", len(s.waiting), warns)
 	}
 }
