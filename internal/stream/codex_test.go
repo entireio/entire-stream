@@ -896,3 +896,33 @@ func TestClosedState(t *testing.T) {
 		}
 	}
 }
+
+// A child reported closed and then given more work is reported running
+// again before its new updates.
+func TestCodexClosedChildRunsAgain(t *testing.T) {
+	f := &fakeCodex{threads: map[string]fakeThread{tRoot: {status: sessionIdle}, tChild: {parent: tRoot, nick: nickAda, status: statusActive}}}
+	f.serve(t)
+	acp := &acpRecorder{}
+	_, cancel, done := startRun(t, acp.serve(t))
+	defer cancel()
+	waitTrue(t, "child subscribed", func() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.subscribed[tChild] })
+	f.push(t, note("turn/completed", tChild, `,"turn":{"id":"c1","status":"completed"}`))
+	f.set(tChild, fakeThread{parent: tRoot, nick: nickAda, status: codexNotLoaded})
+	f.push(t, note("thread/status/changed", tChild, `,"status":{"type":"notLoaded"}`))
+	f.set(tChild, fakeThread{parent: tRoot, nick: nickAda, status: statusActive})
+	f.push(t, note("thread/status/changed", tChild, `,"status":{"type":"active"}`))
+	states := func() string {
+		acp.mu.Lock()
+		defer acp.mu.Unlock()
+		var out []string
+		for _, u := range acp.got[tRoot] {
+			if u[fieldSessUpd] == updSubagentState {
+				out = append(out, fmt.Sprint(u[fieldState]))
+			}
+		}
+		return strings.Join(out, ",")
+	}
+	waitTrue(t, "running again", func() bool { return states() == "completed,running" })
+	cancel()
+	<-done
+}

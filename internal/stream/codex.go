@@ -60,6 +60,7 @@ type codexSource struct {
 type discovery struct {
 	id, parent, path string
 	since            time.Time // first found not saved yet (wait)
+	lastErr          string    // the daemon's last answer while not saved
 }
 
 // codexThreadState is the per-thread capture state: parsing and replay
@@ -72,6 +73,7 @@ type codexThreadState struct {
 	ended            bool
 	lastTurn         string                // status of the last finished turn
 	turnOpen         bool                  // a turn started and has not finished
+	closedSent       bool                  // its parent was told it closed
 	items            map[string]*itemState // items of unfinished turns, dropped when their turn ends
 	turnsEnded       map[string]bool       // turns fully sent: their later events are ignored
 }
@@ -84,6 +86,9 @@ type itemState struct {
 	turn      string
 	text      strings.Builder
 }
+
+// sourceAttachWait is the status while a brand-new root has no saved turn.
+const sourceAttachWait = "attach wait: the new thread has no saved turn yet"
 
 // errNotSaved: Codex has not saved a just-spawned child yet.
 var errNotSaved = errors.New("thread not saved yet")
@@ -99,14 +104,17 @@ func notSaved(err error) bool {
 
 // readSaved reads a root thread, waiting up to codexAttachWait while a
 // brand-new one has no saved turn yet.
-func readSaved(ctx context.Context, c *codexConn, id string) (codexThread, error) {
+func readSaved(ctx context.Context, c *codexConn, id string, onWait func()) (codexThread, error) {
 	deadline := time.Now().Add(codexAttachWait)
-	for {
+	for attempt := 0; ; attempt++ {
 		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		t, err := readThread(cctx, c, id)
 		cancel()
 		if err == nil || !notSaved(err) || time.Now().After(deadline) {
 			return t, err
+		}
+		if attempt == 0 && onWait != nil {
+			onWait()
 		}
 		select {
 		case <-ctx.Done():
@@ -117,7 +125,7 @@ func readSaved(ctx context.Context, c *codexConn, id string) (codexThread, error
 }
 
 // newCodexSource connects to the daemon and checks the root is loaded there.
-func newCodexSource(ctx context.Context, root string) (*codexSource, error) {
+func newCodexSource(ctx context.Context, root string, onWait func()) (*codexSource, error) {
 	info, err := codexDaemon(ctx)
 	if err != nil {
 		return nil, err
@@ -143,7 +151,7 @@ func newCodexSource(ctx context.Context, root string) (*codexSource, error) {
 		s.conn.close()
 		return nil, fmt.Errorf("thread %s is not loaded in the shared Codex daemon (app-server %s); only threads running there can be streamed (see `entire stream list`)", root, info.AppServerVersion)
 	}
-	t, err := readSaved(ctx, s.conn, root)
+	t, err := readSaved(ctx, s.conn, root, onWait)
 	if err != nil {
 		s.conn.close()
 		return nil, fmt.Errorf("read thread %s: %w", root, err)
@@ -274,7 +282,7 @@ func (s *codexSource) attachDescendants(ctx context.Context) error {
 			}
 			d := discovery{id: t.ID, parent: t.ParentThreadID}
 			if err := s.attach(ctx, d); errors.Is(err, errNotSaved) {
-				s.wait(d)
+				s.wait(d, err)
 				continue
 			} else if err != nil {
 				return err
@@ -302,7 +310,7 @@ func (s *codexSource) drainQueue(ctx context.Context) error {
 		t, err := readThread(cctx, s.conn, d.id)
 		cancel()
 		if err != nil && notSaved(err) {
-			s.wait(d)
+			s.wait(d, err)
 			continue
 		}
 		if err != nil {
@@ -313,7 +321,7 @@ func (s *codexSource) drainQueue(ctx context.Context) error {
 			continue
 		}
 		if err := s.attach(ctx, d); errors.Is(err, errNotSaved) {
-			s.wait(d)
+			s.wait(d, err)
 		} else if err != nil {
 			return err
 		}
@@ -324,7 +332,8 @@ func (s *codexSource) drainQueue(ctx context.Context) error {
 // wait retries a just-spawned child Codex has not saved yet (its spawn
 // item arrives first); one still unsaved after codexChildWait is left
 // unfollowed rather than ending the stream.
-func (s *codexSource) wait(d discovery) {
+func (s *codexSource) wait(d discovery, err error) {
+	d.lastErr = err.Error()
 	for _, w := range s.waiting {
 		if w.id == d.id {
 			return
@@ -335,11 +344,11 @@ func (s *codexSource) wait(d discovery) {
 		s.st.event("INFO", "subagent", d.id+" not saved by Codex yet: retrying")
 	}
 	if time.Since(d.since) > codexChildWait {
-		s.st.event("WARN", "subagent", fmt.Sprintf("%s still not saved by Codex after %s: not followed", d.id, codexChildWait))
+		s.st.event("WARN", "subagent", fmt.Sprintf("%s still not saved by Codex after %s: not followed (%s)", d.id, codexChildWait, d.lastErr))
 		s.st.setThread(d.id, func(v *ThreadView) { v.Phase, v.State = "not followed (not saved by Codex)", stateUnknown })
 		return
 	}
-	s.st.setThread(d.id, func(v *ThreadView) { v.Phase = "waiting for Codex to save it" })
+	s.st.setThread(d.id, func(v *ThreadView) { v.Parent, v.Phase = d.parent, "waiting for Codex to save it" })
 	if len(s.waiting) == 0 {
 		s.retryAt = time.Now().Add(time.Second)
 	}
@@ -368,7 +377,9 @@ func (s *codexSource) attach(ctx context.Context, d discovery) error {
 	var info codexThread
 	var err error
 	if t.parent == "" {
-		info, err = readSaved(ctx, s.conn, t.id)
+		info, err = readSaved(ctx, s.conn, t.id, func() {
+			s.st.update(func(v *View) { v.Source = sourceAttachWait })
+		})
 	} else {
 		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		info, err = readThread(cctx, s.conn, t.id)
@@ -376,7 +387,7 @@ func (s *codexSource) attach(ctx context.Context, d discovery) error {
 	}
 	if err != nil && t.parent != "" && notSaved(err) {
 		delete(s.threads, d.id)
-		return errNotSaved
+		return fmt.Errorf("%w: %w", errNotSaved, err)
 	}
 	if err != nil {
 		return fmt.Errorf("read thread %s: %w", t.id, err)
@@ -393,7 +404,7 @@ func (s *codexSource) attach(ctx context.Context, d discovery) error {
 		if err := s.subscribe(ctx, t); err != nil {
 			if t.parent != "" && notSaved(err) {
 				delete(s.threads, d.id)
-				return errNotSaved
+				return fmt.Errorf("%w: %w", errNotSaved, err)
 			}
 			return err
 		}
@@ -455,7 +466,7 @@ func (s *codexSource) subscribe(ctx context.Context, t *codexThreadState) error 
 			return fmt.Errorf("subscribe to %s: %w", t.id, err)
 		}
 		if attempt == 0 {
-			s.st.update(func(v *View) { v.Source = "attach wait: the new thread has no saved turn yet" })
+			s.st.update(func(v *View) { v.Source = sourceAttachWait })
 		}
 		select {
 		case <-ctx.Done():
@@ -605,6 +616,13 @@ func (s *codexSource) resume(ctx context.Context, t *codexThreadState) error {
 	if err := s.subscribe(ctx, t); err != nil {
 		return err
 	}
+	if t.closedSent {
+		// Reported closed before: it runs again.
+		t.closedSent = false
+		if p := s.threads[t.parent]; p != nil {
+			s.send(p, object{fieldSessUpd: updSubagentState, fieldSubagentSession: t.id, fieldState: "running"})
+		}
+	}
 	t.ended = false
 	s.st.setThread(t.id, func(v *ThreadView) {
 		v.Phase, v.State = "history", firstNonEmpty(codexState(info.Status.Type, info.Status.ActiveFlags), info.Status.Type)
@@ -710,6 +728,9 @@ func (s *codexSource) handle(m rpcMsg) error {
 		}
 		t.items[it.ID] = &itemState{done: true, turn: p.TurnID}
 	case "turn/started":
+		if t.turnsEnded[p.Turn.ID] {
+			return nil // ended in the history sent already
+		}
 		t.turnOpen = true
 		s.st.setThread(t.id, func(v *ThreadView) { v.State = "turn active" })
 	case "turn/completed":
@@ -764,6 +785,7 @@ func (s *codexSource) closeChild(t *codexThreadState) {
 	t.ended, t.subscribed = true, false
 	s.st.setThread(t.id, func(v *ThreadView) { v.State, v.Phase = phaseEnded, phaseEnded })
 	if p := s.threads[t.parent]; p != nil {
+		t.closedSent = true
 		s.send(p, object{fieldSessUpd: updSubagentState, fieldSubagentSession: t.id, fieldState: closedState(t.lastTurn, t.turnOpen)})
 	}
 }
