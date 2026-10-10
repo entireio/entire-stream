@@ -762,7 +762,7 @@ func TestCodexLiveCollabSpawnAndFailedClose(t *testing.T) {
 	var state string
 	acp.mu.Lock()
 	for _, u := range acp.got[tRoot] {
-		if u[fieldSessUpd] == "subagent_state_update" {
+		if u[fieldSessUpd] == updSubagentState {
 			state, _ = u[fieldState].(string) //nolint:errcheck // checked below
 		}
 	}
@@ -825,13 +825,54 @@ func TestCodexUnsavedRootAndMidTurnClose(t *testing.T) {
 	acp.mu.Lock()
 	var state string
 	for _, u := range acp.got[tRoot] {
-		if u[fieldSessUpd] == "subagent_state_update" {
+		if u[fieldSessUpd] == updSubagentState {
 			state, _ = u[fieldState].(string) //nolint:errcheck // checked below
 		}
 	}
 	acp.mu.Unlock()
 	if state != "cancelled" {
 		t.Errorf("state %q, want cancelled", state)
+	}
+	cancel()
+	<-done
+}
+
+// A v1 closeAgent only unloads the child (status notLoaded, no
+// thread/closed): its final state is reported once; the completed collab
+// spawn's update carries the model Codex fills in at completion.
+func TestCodexUnloadedChildReportedOnce(t *testing.T) {
+	f := &fakeCodex{threads: map[string]fakeThread{tRoot: {status: sessionIdle}}}
+	f.serve(t)
+	acp := &acpRecorder{}
+	_, cancel, done := startRun(t, acp.serve(t))
+	defer cancel()
+	f.set(tChild, fakeThread{parent: tRoot, nick: nickAda, status: statusActive})
+	f.push(t, note("item/completed", tRoot, `,"turnId":"r1","item":`+item("collabAgentToolCall", "call-s", `,"tool":"spawnAgent","status":"completed","senderThreadId":"root-1","receiverThreadIds":["child-a"],"prompt":"p","model":"gpt-5.5","agentsStates":{}`)))
+	waitTrue(t, "child subscribed", func() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.subscribed[tChild] })
+	f.push(t, note("turn/completed", tChild, `,"turn":{"id":"c1","status":"completed"}`))
+	f.push(t, note("thread/status/changed", tChild, `,"status":{"type":"notLoaded"}`))
+	f.push(t, note("thread/closed", tChild, ""))
+	f.push(t, note("turn/completed", tRoot, `,"turn":{"id":"r1","status":"completed"}`))
+	waitTrue(t, "root turn end", func() bool { return strings.Contains(strings.Join(acp.texts(tRoot), "\n"), "turnEnd") })
+	acp.mu.Lock()
+	var states []string
+	var model any
+	for _, u := range acp.got[tRoot] {
+		if u[fieldSessUpd] == updSubagentState {
+			states = append(states, fmt.Sprint(u[fieldState]))
+		}
+		if u[fieldSessUpd] == updToolUpdate && u[fieldToolCallID] == "call-s" {
+			if in, ok := u["rawInput"].(map[string]any); ok {
+				model = in["model"]
+			}
+		}
+	}
+	acp.mu.Unlock()
+	if strings.Join(states, ",") != statusDone {
+		t.Errorf("states %v, want one completed", states)
+	}
+	if model != "gpt-5.5" {
+		t.Errorf("update model %v", model)
 	}
 	cancel()
 	<-done

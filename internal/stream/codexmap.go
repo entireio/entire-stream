@@ -187,6 +187,12 @@ func toolFinish(it codexItem) object {
 	if text != "" {
 		u[fieldContent] = []object{{fieldType: fieldContent, fieldContent: object{fieldType: fieldText, fieldText: text}}}
 	}
+	if it.Type == itemCollab {
+		// Codex fills a collab call's children, model and effort only on
+		// completion: send the final input too.
+		_, _, input := toolShape(it)
+		u["rawInput"] = input
+	}
 	return u
 }
 

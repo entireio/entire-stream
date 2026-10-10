@@ -93,7 +93,8 @@ var errNotSaved = errors.New("thread not saved yet")
 // right after its spawn).
 func notSaved(err error) bool {
 	msg := err.Error()
-	return strings.Contains(msg, "no rollout found") || (strings.Contains(msg, "rollout at") && strings.Contains(msg, "is empty"))
+	return strings.Contains(msg, "no rollout found") || (strings.Contains(msg, "rollout at") && strings.Contains(msg, "is empty")) ||
+		strings.Contains(msg, "list_turns is not supported yet") // briefly, as a new thread's first turn starts
 }
 
 // readSaved reads a root thread, waiting up to codexAttachWait while a
@@ -729,6 +730,12 @@ func (s *codexSource) handle(m rpcMsg) error {
 		}
 		s.st.setThread(t.id, func(v *ThreadView) { v.State = state })
 	case "thread/status/changed":
+		if p.Status.Type == codexNotLoaded && t.parent != "" {
+			// Codex unloaded the child (a v1 closeAgent sends only this):
+			// it is done until its parent gives it more work (requeue).
+			s.closeChild(t)
+			break
+		}
 		if state := codexState(p.Status.Type, p.Status.ActiveFlags); state != "" {
 			s.st.setThread(t.id, func(v *ThreadView) { v.State = state })
 		}
@@ -738,17 +745,35 @@ func (s *codexSource) handle(m rpcMsg) error {
 			s.send(t, errorCall(fmt.Sprintf("codex-error-%d", m.seq), p.Error.Message))
 		}
 	case methodThreadClosed:
-		t.ended, t.subscribed = true, false
-		s.st.setThread(t.id, func(v *ThreadView) { v.State, v.Phase = "ended", "ended" })
 		if t.parent == "" {
+			t.ended, t.subscribed = true, false
+			s.st.setThread(t.id, func(v *ThreadView) { v.State, v.Phase = phaseEnded, phaseEnded })
 			return errSourceEnded
 		}
-		if p := s.threads[t.parent]; p != nil {
-			s.send(p, object{fieldSessUpd: "subagent_state_update", fieldSubagentSession: t.id, fieldState: closedState(t.lastTurn, t.turnOpen)})
-		}
+		s.closeChild(t)
 	}
 	return nil
 }
+
+// closeChild reports a child Codex closed or unloaded with its final state,
+// once; it is followed again if its parent gives it more work.
+func (s *codexSource) closeChild(t *codexThreadState) {
+	if t.ended {
+		return
+	}
+	t.ended, t.subscribed = true, false
+	s.st.setThread(t.id, func(v *ThreadView) { v.State, v.Phase = phaseEnded, phaseEnded })
+	if p := s.threads[t.parent]; p != nil {
+		s.send(p, object{fieldSessUpd: updSubagentState, fieldSubagentSession: t.id, fieldState: closedState(t.lastTurn, t.turnOpen)})
+	}
+}
+
+// phaseEnded is a closed thread's status row state and phase;
+// updSubagentState is the update reporting a child's state to its parent.
+const (
+	phaseEnded       = "ended"
+	updSubagentState = "subagent_state_update"
+)
 
 // stateCancelled is a child's state when its work was cut short.
 const stateCancelled = "cancelled"
