@@ -201,12 +201,16 @@ func (s *codexSource) run(ctx context.Context, st *Status, emit func(Record)) er
 	st.update(func(v *View) {
 		v.Source, v.Stream = fmt.Sprintf("subscribed to %d thread(s) (app-server %s)", s.subscribedCount(), s.daemon.AppServerVersion), StreamStreaming
 	})
+	// One timer, re-armed to the retry deadline (not a fresh delay: steady
+	// daemon traffic must not postpone the retry).
+	timer := time.NewTimer(time.Hour)
+	timer.Stop()
+	defer timer.Stop()
 	for {
-		// A deadline, not a fresh delay: steady daemon traffic must not
-		// postpone the retry.
 		var retry <-chan time.Time
 		if len(s.waiting) > 0 {
-			retry = time.After(time.Until(s.retryAt))
+			timer.Reset(time.Until(s.retryAt))
+			retry = timer.C
 		}
 		select {
 		case <-ctx.Done():
