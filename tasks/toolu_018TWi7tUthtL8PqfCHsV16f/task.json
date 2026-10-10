@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_018TWi7tUthtL8PqfCHsV16f",
+  "agent_id": "a96504284388ea4c4",
+  "subagent_type": "general-purpose",
+  "task_description": "E2E Codex subagent task linking",
+  "token_usage": {
+    "input_tokens": 58,
+    "cache_creation_tokens": 79378,
+    "cache_read_tokens": 2153916,
+    "output_tokens": 226,
+    "api_call_count": 29
+  },
+  "started_at": "2026-10-09T18:37:28.458139-07:00",
+  "completed_at": "2026-10-09T18:42:14.70562-07:00"
+}
