@@ -3,6 +3,8 @@
 Tooling for streaming live agent sessions in Entire over the
 [Agent Client Protocol](https://agentclientprotocol.com) (ACP).
 
+The proposed protocol between the CLI and the backend is drafted in [docs/stream-protocol.md](docs/stream-protocol.md).
+
 ## Observe ordinary Claude Code sessions (read-only)
 
 `entire stream` is an **external command built in this repository**, not a
