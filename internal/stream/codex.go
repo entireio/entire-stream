@@ -63,7 +63,7 @@ type codexSource struct {
 // discovery is a child seen in a tracked thread, not yet attached.
 type discovery struct {
 	id, parent, path string
-	lastErr          string    // the daemon's last answer while not saved
+	lastErr          string // the daemon's last answer while not saved
 }
 
 // codexThreadState is the per-thread capture state: parsing and replay
