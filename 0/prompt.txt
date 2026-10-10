@@ -7194,3 +7194,11 @@ did you test both 11 and 12?
   - Nothing was committed or pushed.
   - Logs are kept at `/private/tmp/claude-501/-Users-peytonmontei-dev-entire-devenv-entireio-entire-stream/d1a45cbd-80bb-4c0e-9b3e-451d679f478b/scratchpad/e2e-claude4/{claude.jsonl,server.log,sessions.json}`.
 </agent-message>
+
+---
+
+findings on 12 after merge
+
+---
+
+findings on 12 after 11 merge
