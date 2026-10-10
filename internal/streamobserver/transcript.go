@@ -121,7 +121,8 @@ func decodeLine(line []byte) ([]object, error) {
 // result text.
 func agentResponse(raw json.RawMessage) object {
 	var r map[string]json.RawMessage
-	if json.Unmarshal(raw, &r) != nil || len(r["agentId"]) == 0 {
+	var id string
+	if json.Unmarshal(raw, &r) != nil || json.Unmarshal(r["agentId"], &id) != nil || id == "" {
 		return nil
 	}
 	out := pick(r, "agentId", "agentType", "status", "totalTokens", "totalDurationMs", "totalToolUseCount")

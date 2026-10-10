@@ -61,9 +61,11 @@ func TestDecodeLineAgentResponse(t *testing.T) {
 	if string(b) != want {
 		t.Errorf("_meta = %s", b)
 	}
-	read := `{"type":"user","toolUseResult":{"file":{"content":"secret"}},"message":{"content":[{"type":"tool_result","tool_use_id":"t2","content":"x"}]}}`
-	if got, err := decodeLine([]byte(read)); err != nil || got[0]["_meta"] != nil {
-		t.Errorf("read result meta = %v, %v", got, err)
+	for _, other := range []string{`{"file":{"content":"secret"}}`, `{"agentId":null}`, `{"agentId":""}`, `{"agentId":7}`} {
+		line := `{"type":"user","toolUseResult":` + other + `,"message":{"content":[{"type":"tool_result","tool_use_id":"t2","content":"x"}]}}`
+		if got, err := decodeLine([]byte(line)); err != nil || got[0]["_meta"] != nil {
+			t.Errorf("%s: meta = %v, %v", other, got, err)
+		}
 	}
 }
 
