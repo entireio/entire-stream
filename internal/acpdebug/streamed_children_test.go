@@ -72,7 +72,8 @@ func TestObserverBackgroundTaskLinksLaterChild(t *testing.T) {
 	c := call{Conn: "c1", Who: identity{Key: "k", Label: "@p"}}
 	feed(tr, c, "s1", observerLaunch("A"))
 	ev := feed(tr, c, "s1", observerResult("A", "Async agent launched successfully. (metadata)\nagentId: "+observedAgent+" (internal ID)\noutput_file: /tmp/x"))
-	mustNotContain(t, ev, "→ child session")
+	mustContain(t, ev, "subagent A launched in background")
+	mustNotContain(t, ev, "→ child session", "subagent A completed")
 	tk := trackedSession(t, tr, "s1").Tasks["A"]
 	if tk == nil || !tk.Background || tk.Status != callCompleted || tk.ChildID != "" {
 		t.Fatalf("task = %+v", tk)
@@ -126,5 +127,67 @@ func TestAgentResultTextOnlyForFinishedNamedCalls(t *testing.T) {
 		if got := f.ChildHint == observedAgent && f.Tokens != nil && f.DurationMs != nil; got != tc.want {
 			t.Errorf("%s: fields %+v", tc.name, f)
 		}
+	}
+}
+
+// Codex v1 (collab spawnAgent), replayed from history: the children are
+// announced after all of the parent's items, and each wait reports its
+// child's final message.
+func TestCodexV1TasksLinkAnnouncedThreads(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: identity{Key: "k", Label: "@p"}}
+	ev := feedFixture(t, tr, c, "root", "codex-v1")
+	s := trackedSession(t, tr, "root")
+	if len(s.Tasks) != 2 {
+		t.Fatalf("tasks = %d", len(s.Tasks))
+	}
+	tk := s.Tasks["call_qpr5g4yUfz9QYrhy7jwCzeJf"]
+	if tk == nil || tk.Agent != agentCodex || tk.ChildID != "01a122dd-f162-7cd3-83fa-503d0d9213fa" || !tk.Background ||
+		tk.Model != "gpt-5.5" || !strings.HasPrefix(tk.Prompt, "In /work/demo, run exactly") ||
+		tk.ChildState != callCompleted || !strings.Contains(tk.Result, "93 Go files") {
+		t.Fatalf("task = %+v", tk)
+	}
+	mustContain(t, ev, `subagent started: ? "In /work/demo, run exactly`, "subagent call_qpr5g4yUfz9QYrhy7jwCzeJf completed (reported by the agent)",
+		"subagent call_qpr5g4yUfz9QYrhy7jwCzeJf → child session 01a122dd-f162-7cd3-83fa-503d0d9213fa",
+		"subagent call_sS3dqAKCACP071wN2kgAQloE → child session 01a122dd-f32f-7f30-9ad6-4b9d4139c2f7")
+	// The waits are not tasks of their own.
+	if s.Tasks["call_7CvErHhwVCoBnRM3Hq97smFF"] != nil {
+		t.Error("wait recognized as a launch")
+	}
+	if cs := trackedSession(t, tr, "01a122dd-f162-7cd3-83fa-503d0d9213fa"); cs.Status == statusEnded || cs.Parent != "root" {
+		t.Errorf("child: parent %q status %q", cs.Parent, cs.Status)
+	}
+}
+
+// Codex v2 (spawn_agent activity), live: the spawn arrives completed, the
+// child is announced right after, and "subagent completed" ends the card.
+func TestCodexV2TasksLinkAnnouncedThreads(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: identity{Key: "k", Label: "@p"}}
+	feedFixture(t, tr, c, "root", "codex-v2")
+	s := trackedSession(t, tr, "root")
+	if len(s.Tasks) != 2 {
+		t.Fatalf("tasks = %d: %+v", len(s.Tasks), s.Tasks)
+	}
+	tk := s.Tasks["call_c98329e85a4745c890d3a20c756d51cc"]
+	if tk == nil || tk.Description != "/root/count_go_files" || tk.Model != "gpt-5.6-sol" ||
+		tk.ChildID != "01a122db-98bc-7ed1-9319-292d54c02f91" || tk.ChildState != callCompleted || tk.Status != callCompleted {
+		t.Fatalf("task = %+v", tk)
+	}
+	if len(s.Subagents) != 2 || s.Subagents[0].Name != "/root/count_go_files (Banach)" {
+		t.Errorf("subagents = %+v", s.Subagents)
+	}
+}
+
+// A live v1 spawn names its child only in the completion's agentsStates.
+func TestCodexV1LiveChildFromAgentsStates(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: identity{Key: "k", Label: "@p"}}
+	feed(tr, c, "root", `{"sessionUpdate":"tool_call","toolCallId":"S","title":"collab spawnAgent","kind":"other","status":"in_progress","rawInput":{"tool":"spawnAgent","senderThreadId":"root","receiverThreadIds":[],"prompt":"p","model":""}}`)
+	feed(tr, c, "root", spawnedChild("kid", "kid (Ada)"))
+	ev := feed(tr, c, "root", `{"sessionUpdate":"tool_call_update","toolCallId":"S","status":"completed","rawOutput":{"status":"completed","agentsStates":{"kid":{"status":"pendingInit","message":null}}}}`)
+	mustContain(t, ev, "subagent S → child session kid")
+	if tk := trackedSession(t, tr, "root").Tasks["S"]; tk.ChildID != "kid" || tk.ChildState != "" {
+		t.Errorf("task = %+v", tk)
 	}
 }

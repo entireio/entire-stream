@@ -109,6 +109,7 @@ const (
 	agentOpenCode = "opencode"
 	agentCursor   = "cursor"
 	agentCopilot  = "copilot"
+	agentCodex    = "codex"
 	agentGuess    = "guess"
 
 	updToolCall       = "tool_call"
@@ -141,6 +142,8 @@ func isLaunch(u update) (agent string, ok bool) {
 		return agentAir, true
 	case u.Title == "task" && u.ToolKind == "think":
 		return agentOpenCode, true
+	case codexOf(u).isSpawn(u.Title):
+		return agentCodex, true
 	}
 	d := delegationOf(u.RawInput)
 	switch {
@@ -172,6 +175,7 @@ type taskFields struct {
 	ChildID     string
 	ChildHint   string // names a child session the client streams itself: linked, never created
 	Background  bool   // launched to run on after its call returns
+	ChildState  string // the agent's own report of the subagent's state (Codex)
 	DurationMs  *int64
 	ToolUses    *int64
 	Tokens      *tokenUsage
@@ -184,6 +188,7 @@ type recognition struct {
 	Belongs      string      // this call belongs to the task launched by this toolCallId
 	Unattributed int         // a Copilot subagent call with this many Copilot tasks open
 	Warn         string      // log once: e.g. a conflicting Copilot subagent id
+	Reports      []*taskFields // what a call tells about other, known tasks (Codex)
 }
 
 // recognize inspects one tool_call/tool_call_update against the session's
@@ -220,6 +225,10 @@ func recognize(u update, tasks map[string]*task, openCopilot []*task) recognitio
 		}
 		return r
 	}
+	// A Codex call reporting on subagents it launched earlier.
+	if known := tasks[u.ToolCallID]; known == nil {
+		r.Reports = codexReports(u, tasks)
+	}
 	// The launching call: new, or a task we already know.
 	agent, launch := isLaunch(u)
 	known := tasks[u.ToolCallID]
@@ -234,6 +243,7 @@ func recognize(u update, tasks map[string]*task, openCopilot []*task) recognitio
 	f.Type, f.Description, f.Prompt = d.typ(), d.Description, d.Prompt
 	claudeResponse(f, cc.ToolResponse)
 	agentResultText(f, u)
+	codexSpawnFields(f, u)
 	openCodeOutput(f, u.RawOutput)
 	cursorOutput(f, u.RawOutput)
 	// Only a finished call's output is the subagent's result: while it
@@ -372,6 +382,117 @@ func outputText(raw json.RawMessage) string {
 	return strings.Join(parts, "\n")
 }
 
+// codexItem is the entire stream Codex observer's rawInput for a subagent
+// item: a v1 collab call ("collab <tool>") or a v2 subagent activity
+// ("spawn_agent <path>", "subagent <kind> <path>").
+type codexItem struct {
+	Tool              string   `json:"tool"`
+	SenderThreadID    string   `json:"senderThreadId"`
+	ReceiverThreadIDs []string `json:"receiverThreadIds"`
+	Prompt            string   `json:"prompt"`
+	Model             string   `json:"model"`
+	AgentThreadID     string   `json:"agentThreadId"`
+	AgentPath         string   `json:"agentPath"`
+}
+
+func codexOf(u update) codexItem {
+	var c codexItem
+	if isObject(u.RawInput) {
+		decode(u.RawInput, &c)
+	}
+	return c
+}
+
+// isSpawn reports whether the item launches a subagent: a v1 spawnAgent
+// collab call, or a v2 "spawn_agent" activity naming the child thread.
+func (c codexItem) isSpawn(title string) bool {
+	return (c.Tool == "spawnAgent" && c.SenderThreadID != "") ||
+		(strings.HasPrefix(title, "spawn_agent ") && c.AgentThreadID != "")
+}
+
+// codexStates is a collab call's rawOutput.agentsStates: per child thread,
+// its status and (once finished) its final message.
+func codexStates(raw json.RawMessage) map[string]struct {
+	Status  string `json:"status"`
+	Message string `json:"message"`
+} {
+	var o struct {
+		AgentsStates map[string]struct {
+			Status  string `json:"status"`
+			Message string `json:"message"`
+		} `json:"agentsStates"`
+	}
+	if !isObject(raw) || !decode(raw, &o) {
+		return nil
+	}
+	return o.AgentsStates
+}
+
+// codexSpawnFields reads a Codex spawn: its prompt (v1 only), model, path
+// and child thread. The thread is the child session id Codex's observer
+// announces; a live v1 call names it only in its completion's agentsStates.
+// A spawn returns at once: the subagent runs on in the background.
+func codexSpawnFields(f *taskFields, u update) {
+	if f.Agent != agentCodex {
+		return
+	}
+	f.Background = true
+	c := codexOf(u)
+	f.Prompt, f.Model, f.Description = c.Prompt, c.Model, c.AgentPath
+	switch {
+	case c.AgentThreadID != "":
+		f.ChildHint = c.AgentThreadID
+	case len(c.ReceiverThreadIDs) == 1:
+		f.ChildHint = c.ReceiverThreadIDs[0]
+	default:
+		if st := codexStates(u.RawOutput); len(st) == 1 {
+			for id := range st {
+				f.ChildHint = id
+			}
+		}
+	}
+}
+
+// codexReports reads what a Codex call says about subagents launched
+// earlier: a v2 "subagent completed …" activity, or a collab call's
+// agentsStates (a v1 wait carries each child's final message).
+func codexReports(u update, tasks map[string]*task) []*taskFields {
+	byThread := func(id string) *task {
+		for _, tk := range tasks {
+			if tk.Agent == agentCodex && id != "" && (tk.hint == id || tk.ChildID == id) {
+				return tk
+			}
+		}
+		return nil
+	}
+	var out []*taskFields
+	if c := codexOf(u); strings.HasPrefix(u.Title, "subagent completed ") {
+		if tk := byThread(c.AgentThreadID); tk != nil {
+			out = append(out, &taskFields{ToolCallID: tk.ToolCallID, ChildState: callCompleted})
+		}
+		return out
+	}
+	states := codexStates(u.RawOutput)
+	ids := make([]string, 0, len(states))
+	for id := range states {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		st := states[id]
+		tk := byThread(id)
+		if tk == nil || tk.ToolCallID == u.ToolCallID || (st.Status != callCompleted && st.Status != callFailed) {
+			continue
+		}
+		f := &taskFields{ToolCallID: tk.ToolCallID, ChildState: st.Status}
+		if strings.TrimSpace(st.Message) != "" {
+			f.Result = preview(st.Message)
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
 // openCodeOutput reads OpenCode's task result: the child session and model.
 func openCodeOutput(f *taskFields, raw json.RawMessage) {
 	if f.Agent != agentOpenCode || !isObject(raw) {
@@ -475,6 +596,9 @@ func mergeFields(tk *task, f *taskFields) (changed, newChild bool) {
 	set(&tk.hint, f.ChildHint)
 	if f.Background && !tk.Background {
 		tk.Background, changed = true, true
+	}
+	if f.ChildState != "" && f.ChildState != tk.ChildState {
+		tk.ChildState, changed = f.ChildState, true
 	}
 	if f.DurationMs != nil && (tk.DurationMs == nil || *tk.DurationMs != *f.DurationMs) {
 		tk.DurationMs, changed = f.DurationMs, true

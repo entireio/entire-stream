@@ -71,6 +71,13 @@ func (t *tracker) applyTaskLocked(s *session, c call, u update, tc *toolCall, ev
 	if r.Task != nil {
 		t.mergeTaskLocked(s, c, r.Task, ev)
 	}
+	for _, f := range r.Reports {
+		before := s.Tasks[f.ToolCallID].ChildState
+		t.mergeTaskLocked(s, c, f, ev)
+		if f.ChildState != before {
+			ev.add(markEnd, "subagent %s %s (reported by the agent)", f.ToolCallID, f.ChildState)
+		}
+	}
 	if tk := s.Tasks[u.ToolCallID]; tk != nil {
 		t.taskStatusLocked(s, tk, tc, ev)
 	}
@@ -172,7 +179,10 @@ func (t *tracker) linkStreamedLocked(s *session, tk *task, ch *child, ev *events
 			return false
 		}
 	}
-	tk.ChildID, tk.ChildState = ch.SessionID, ch.State
+	tk.ChildID = ch.SessionID
+	if ch.State != "" {
+		tk.ChildState = ch.State
+	}
 	if name := firstNonEmpty(tk.Type, tk.Description); ch.Name == "" && name != "" {
 		ch.Name, cs.Name = name, name
 	}
@@ -186,7 +196,7 @@ func (t *tracker) linkStreamedLocked(s *session, tk *task, ch *child, ev *events
 func (t *tracker) childAnnouncedLocked(s *session, ch *child, ev *events) {
 	for _, tk := range s.Tasks {
 		if tk.ChildID == ch.SessionID {
-			if tk.ChildState != ch.State {
+			if ch.State != "" && tk.ChildState != ch.State {
 				tk.ChildState = ch.State
 				t.taskChangedLocked(s, tk)
 			}
@@ -225,7 +235,9 @@ func (t *tracker) linkChildLocked(s *session, tk *task, c call, ev *events) {
 	ev.add(markInfo, "subagent %s → child session %s", tk.ToolCallID, id)
 	cs := t.sessions[id]
 	if cs != nil && cs.announced { // it streams its own lifecycle
-		tk.ChildState = ch.State
+		if ch.State != "" {
+			tk.ChildState = ch.State
+		}
 		return
 	}
 	if cs == nil || cs.Status != statusEnded { // a reused id keeps its end
@@ -252,7 +264,7 @@ func logTaskStart(tk *task, ev *events) {
 		ev.add(markInfo, "looks like a subagent (guess): %s %q (%s)", firstNonEmpty(tk.Type, "?"), preview(tk.Description), tk.ToolCallID)
 		return
 	}
-	ev.add(markInfo, "subagent started: %s %q (%s, %s)", firstNonEmpty(tk.Type, "?"), preview(tk.Description), tk.Agent, tk.ToolCallID)
+	ev.add(markInfo, "subagent started: %s %q (%s, %s)", firstNonEmpty(tk.Type, "?"), preview(firstNonEmpty(tk.Description, tk.Prompt)), tk.Agent, tk.ToolCallID)
 }
 
 // sumSubagentTokensLocked recomputes the session's subagentTokens from its
@@ -292,7 +304,11 @@ func (t *tracker) taskStatusLocked(s *session, tk *task, tc *toolCall, ev *event
 		tk.finished = true
 		now := t.now()
 		tk.EndedAt = &now
-		ev.add(markEnd, "subagent %s %s%s", tk.ToolCallID, tk.Status, finishDetails(tk, now))
+		if tk.Background && tk.Status == callCompleted {
+			ev.add(markInfo, "subagent %s launched in background", tk.ToolCallID)
+		} else {
+			ev.add(markEnd, "subagent %s %s%s", tk.ToolCallID, tk.Status, finishDetails(tk, now))
+		}
 		t.endChildLocked(s, tk, tk.Status, ev)
 		changed = true
 	}
