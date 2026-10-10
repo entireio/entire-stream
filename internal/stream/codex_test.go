@@ -773,3 +773,66 @@ func TestCodexLiveCollabSpawnAndFailedClose(t *testing.T) {
 	cancel()
 	<-done
 }
+
+// Steady daemon traffic does not postpone the retry of a waiting child.
+func TestCodexUnsavedChildRetriedDespiteTraffic(t *testing.T) {
+	f := &fakeCodex{threads: map[string]fakeThread{tRoot: {status: sessionIdle}}, unsaved: map[string]int{}}
+	f.serve(t)
+	acp := &acpRecorder{}
+	_, cancel, done := startRun(t, acp.serve(t))
+	defer cancel()
+	f.mu.Lock()
+	f.unsaved[tChild] = 1
+	f.mu.Unlock()
+	f.set(tChild, fakeThread{parent: tRoot, nick: nickAda, status: statusActive, turns: []string{turnJSON("c1", "completed", item(itemAgentMsg, "c-m", `,"text":"HI|"`))}})
+	f.push(t, note("item/completed", tRoot, `,"turnId":"r1","item":`+item(itemSubAgent, "call-a", `,"kind":"started","agentThreadId":"child-a","agentPath":"/root/a"`)))
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(300 * time.Millisecond):
+				f.push(t, note("thread/status/changed", tRoot, `,"status":{"type":"active"}`))
+			}
+		}
+	}()
+	deadline := time.Now().Add(3 * time.Second)
+	for agentText(acp, tChild) != "HI|" {
+		if time.Now().After(deadline) {
+			t.Fatal("child not followed during steady traffic")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	<-done
+}
+
+// A brand-new root not saved yet is waited for, and a child closed mid-turn
+// is reported cancelled.
+func TestCodexUnsavedRootAndMidTurnClose(t *testing.T) {
+	f := &fakeCodex{threads: map[string]fakeThread{tRoot: {status: sessionIdle}, tChild: {parent: tRoot, nick: nickAda, status: statusActive}},
+		unsaved: map[string]int{tRoot: 2}}
+	f.serve(t)
+	acp := &acpRecorder{}
+	_, cancel, done := startRun(t, acp.serve(t))
+	defer cancel()
+	waitTrue(t, "child subscribed", func() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.subscribed[tChild] })
+	f.push(t, note("turn/started", tChild, `,"turn":{"id":"c1","status":"inProgress"}`))
+	f.push(t, note("thread/closed", tChild, ""))
+	waitTrue(t, "child state", func() bool { return strings.Contains(strings.Join(acp.texts(tRoot), "\n"), "subagent_state_update") })
+	acp.mu.Lock()
+	var state string
+	for _, u := range acp.got[tRoot] {
+		if u[fieldSessUpd] == "subagent_state_update" {
+			state, _ = u[fieldState].(string) //nolint:errcheck // checked below
+		}
+	}
+	acp.mu.Unlock()
+	if state != "cancelled" {
+		t.Errorf("state %q, want cancelled", state)
+	}
+	cancel()
+	<-done
+}

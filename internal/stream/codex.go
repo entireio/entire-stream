@@ -53,6 +53,7 @@ type codexSource struct {
 	paths   map[string]string // agent path (/root/beta) of each child named by a spawn item
 	queue   []discovery       // children to attach once the current message is handled
 	waiting []discovery       // spawned children Codex has not saved yet, retried
+	retryAt time.Time         // when the waiting children are retried next
 }
 
 // discovery is a child seen in a tracked thread, not yet attached.
@@ -70,6 +71,7 @@ type codexThreadState struct {
 	announced        bool   // subagent_spawned sent to the parent
 	ended            bool
 	lastTurn         string                // status of the last finished turn
+	turnOpen         bool                  // a turn started and has not finished
 	items            map[string]*itemState // items of unfinished turns, dropped when their turn ends
 	turnsEnded       map[string]bool       // turns fully sent: their later events are ignored
 }
@@ -92,6 +94,25 @@ var errNotSaved = errors.New("thread not saved yet")
 func notSaved(err error) bool {
 	msg := err.Error()
 	return strings.Contains(msg, "no rollout found") || (strings.Contains(msg, "rollout at") && strings.Contains(msg, "is empty"))
+}
+
+// readSaved reads a root thread, waiting up to codexAttachWait while a
+// brand-new one has no saved turn yet.
+func readSaved(ctx context.Context, c *codexConn, id string) (codexThread, error) {
+	deadline := time.Now().Add(codexAttachWait)
+	for {
+		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		t, err := readThread(cctx, c, id)
+		cancel()
+		if err == nil || !notSaved(err) || time.Now().After(deadline) {
+			return t, err
+		}
+		select {
+		case <-ctx.Done():
+			return t, fmt.Errorf("attach: %w", ctx.Err())
+		case <-time.After(time.Second):
+		}
+	}
 }
 
 // newCodexSource connects to the daemon and checks the root is loaded there.
@@ -121,7 +142,7 @@ func newCodexSource(ctx context.Context, root string) (*codexSource, error) {
 		s.conn.close()
 		return nil, fmt.Errorf("thread %s is not loaded in the shared Codex daemon (app-server %s); only threads running there can be streamed (see `entire stream list`)", root, info.AppServerVersion)
 	}
-	t, err := readThread(cctx, s.conn, root)
+	t, err := readSaved(ctx, s.conn, root)
 	if err != nil {
 		s.conn.close()
 		return nil, fmt.Errorf("read thread %s: %w", root, err)
@@ -169,9 +190,11 @@ func (s *codexSource) run(ctx context.Context, st *Status, emit func(Record)) er
 		v.Source, v.Stream = fmt.Sprintf("subscribed to %d thread(s) (app-server %s)", s.subscribedCount(), s.daemon.AppServerVersion), StreamStreaming
 	})
 	for {
+		// A deadline, not a fresh delay: steady daemon traffic must not
+		// postpone the retry.
 		var retry <-chan time.Time
 		if len(s.waiting) > 0 {
-			retry = time.After(time.Second)
+			retry = time.After(time.Until(s.retryAt))
 		}
 		select {
 		case <-ctx.Done():
@@ -301,18 +324,23 @@ func (s *codexSource) drainQueue(ctx context.Context) error {
 // item arrives first); one still unsaved after codexChildWait is left
 // unfollowed rather than ending the stream.
 func (s *codexSource) wait(d discovery) {
-	if d.since.IsZero() {
-		d.since = time.Now()
-		s.st.event("INFO", "subagent", d.id+" not saved by Codex yet: retrying")
-	}
 	for _, w := range s.waiting {
 		if w.id == d.id {
 			return
 		}
 	}
+	if d.since.IsZero() {
+		d.since = time.Now()
+		s.st.event("INFO", "subagent", d.id+" not saved by Codex yet: retrying")
+	}
 	if time.Since(d.since) > codexChildWait {
 		s.st.event("WARN", "subagent", fmt.Sprintf("%s still not saved by Codex after %s: not followed", d.id, codexChildWait))
+		s.st.setThread(d.id, func(v *ThreadView) { v.Phase, v.State = "not followed (not saved by Codex)", "unknown" })
 		return
+	}
+	s.st.setThread(d.id, func(v *ThreadView) { v.Phase = "waiting for Codex to save it" })
+	if len(s.waiting) == 0 {
+		s.retryAt = time.Now().Add(time.Second)
 	}
 	s.waiting = append(s.waiting, d)
 }
@@ -336,9 +364,15 @@ func (s *codexSource) attach(ctx context.Context, d discovery) error {
 	}
 	s.st.setThread(t.id, func(v *ThreadView) { v.Parent, v.Path, v.Phase, v.State = t.parent, t.path, "attaching", "unknown" })
 
-	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	info, err := readThread(cctx, s.conn, t.id)
-	cancel()
+	var info codexThread
+	var err error
+	if t.parent == "" {
+		info, err = readSaved(ctx, s.conn, t.id)
+	} else {
+		cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		info, err = readThread(cctx, s.conn, t.id)
+		cancel()
+	}
 	if err != nil && t.parent != "" && notSaved(err) {
 		delete(s.threads, d.id)
 		return errNotSaved
@@ -464,6 +498,7 @@ func (s *codexSource) history(ctx context.Context, t *codexThreadState) error {
 				continue // sent before (a thread observed again)
 			}
 			open := turn.Status == codexInProgress
+			t.turnOpen = open
 			for _, it := range turn.Items {
 				if st := t.items[it.ID]; st != nil {
 					continue // sent before, still in progress
@@ -674,13 +709,14 @@ func (s *codexSource) handle(m rpcMsg) error {
 		}
 		t.items[it.ID] = &itemState{done: true, turn: p.TurnID}
 	case "turn/started":
+		t.turnOpen = true
 		s.st.setThread(t.id, func(v *ThreadView) { v.State = "turn active" })
 	case "turn/completed":
 		if t.turnsEnded[p.Turn.ID] {
 			return nil // already sent from history: nothing new, and newer state stays
 		}
 		t.turnsEnded[p.Turn.ID] = true
-		t.lastTurn = p.Turn.Status
+		t.lastTurn, t.turnOpen = p.Turn.Status, false
 		s.send(t, turnEnd(p.Turn.Status))
 		for id, st := range t.items { // only this turn's items
 			if st.turn == p.Turn.ID {
@@ -708,20 +744,26 @@ func (s *codexSource) handle(m rpcMsg) error {
 			return errSourceEnded
 		}
 		if p := s.threads[t.parent]; p != nil {
-			s.send(p, object{fieldSessUpd: "subagent_state_update", fieldSubagentSession: t.id, fieldState: closedState(t.lastTurn)})
+			s.send(p, object{fieldSessUpd: "subagent_state_update", fieldSubagentSession: t.id, fieldState: closedState(t.lastTurn, t.turnOpen)})
 		}
 	}
 	return nil
 }
 
+// stateCancelled is a child's state when its work was cut short.
+const stateCancelled = "cancelled"
+
 // closedState is a closed child's final state, from its last turn: Codex
-// sends no outcome with thread/closed.
-func closedState(lastTurn string) string {
+// sends no outcome with thread/closed. Closed mid-turn is cancelled.
+func closedState(lastTurn string, turnOpen bool) string {
+	if turnOpen {
+		return stateCancelled
+	}
 	switch lastTurn {
 	case statusFailed:
 		return statusFailed
 	case statusInterrupted:
-		return "cancelled"
+		return stateCancelled
 	}
 	return statusDone
 }
