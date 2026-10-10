@@ -54,12 +54,15 @@ type codexSource struct {
 	queue   []discovery       // children to attach once the current message is handled
 	waiting []discovery       // spawned children Codex has not saved yet, retried
 	retryAt time.Time         // when the waiting children are retried next
+	// unsaved holds when each child was first found not saved yet, whatever
+	// discovery of it is retried: its parent naming it again does not
+	// restart the clock.
+	unsaved map[string]time.Time
 }
 
 // discovery is a child seen in a tracked thread, not yet attached.
 type discovery struct {
 	id, parent, path string
-	since            time.Time // first found not saved yet (wait)
 	lastErr          string    // the daemon's last answer while not saved
 }
 
@@ -131,7 +134,7 @@ func newCodexSource(ctx context.Context, root string, onWait func()) (*codexSour
 		return nil, err
 	}
 	s := &codexSource{daemon: info, root: root, inbox: make(chan rpcMsg, codexInbox), over: make(chan struct{}),
-		threads: map[string]*codexThreadState{}, paths: map[string]string{}}
+		threads: map[string]*codexThreadState{}, paths: map[string]string{}, unsaved: map[string]time.Time{}}
 	s.conn, err = dialCodex(ctx, info.SocketPath, s.receive)
 	if err != nil {
 		return nil, err
@@ -334,16 +337,19 @@ func (s *codexSource) drainQueue(ctx context.Context) error {
 // unfollowed rather than ending the stream.
 func (s *codexSource) wait(d discovery, err error) {
 	d.lastErr = err.Error()
-	for _, w := range s.waiting {
+	since, seen := s.unsaved[d.id]
+	if !seen {
+		since = time.Now()
+		s.unsaved[d.id] = since
+		s.st.event("INFO", "subagent", d.id+" not saved by Codex yet: retrying")
+	}
+	for i, w := range s.waiting {
 		if w.id == d.id {
+			s.waiting[i].lastErr = d.lastErr
 			return
 		}
 	}
-	if d.since.IsZero() {
-		d.since = time.Now()
-		s.st.event("INFO", "subagent", d.id+" not saved by Codex yet: retrying")
-	}
-	if time.Since(d.since) > codexChildWait {
+	if time.Since(since) > codexChildWait {
 		s.st.event("WARN", "subagent", fmt.Sprintf("%s still not saved by Codex after %s: not followed (%s)", d.id, codexChildWait, d.lastErr))
 		s.st.setThread(d.id, func(v *ThreadView) { v.Phase, v.State = "not followed (not saved by Codex)", stateUnknown })
 		return

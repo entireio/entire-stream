@@ -7,6 +7,7 @@ package stream
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -925,4 +926,20 @@ func TestCodexClosedChildRunsAgain(t *testing.T) {
 	waitTrue(t, "running again", func() bool { return states() == "completed,running" })
 	cancel()
 	<-done
+}
+
+// A child its parent names again while it waits keeps its first not-saved
+// time: rediscovery never restarts the clock, so it is given up on.
+func TestCodexRediscoveryKeepsUnsavedClock(t *testing.T) {
+	s := &codexSource{st: newStatus(providerCodex, tRoot), unsaved: map[string]time.Time{}}
+	notSavedErr := errors.New("rollout at /x is empty")
+	s.wait(discovery{id: tChild, parent: tRoot}, notSavedErr)
+	s.retryWaiting()
+	s.unsaved[tChild] = time.Now().Add(-codexChildWait - time.Second) // waited long enough
+	// The parent names it again first (a fresh discovery), then the retry.
+	s.wait(discovery{id: tChild, parent: tRoot}, notSavedErr)
+	s.wait(s.queue[0], notSavedErr)
+	if len(s.waiting) != 0 {
+		t.Fatalf("still waiting after %s: %+v", codexChildWait, s.waiting)
+	}
 }
