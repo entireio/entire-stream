@@ -86,7 +86,9 @@ thread), then live events; a child spawned later is found from its parent's
 spawn item (`spawn_agent`, or a completed `collab spawnAgent` in Codex's
 older multi-agent mode) and confirmed with `thread/read`, retried for up to
 two minutes while Codex has not saved the new thread yet. A closed child is
-reported `completed`, or `failed` / `cancelled` when its last turn was. The observer never answers
+reported `completed` only when its last turn completed: `failed` when it
+failed, `cancelled` when interrupted, closed mid-turn or before any turn
+finished. The observer never answers
 approvals, starts turns or closes agents; Ctrl-C unsubscribes it from every
 thread and leaves the agents running. No Claude installation, hooks or
 `ENTIRE_STREAM` are needed. `--server` defaults to `$ENTIRE_STREAM_SERVER`,

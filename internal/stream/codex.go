@@ -336,7 +336,7 @@ func (s *codexSource) wait(d discovery) {
 	}
 	if time.Since(d.since) > codexChildWait {
 		s.st.event("WARN", "subagent", fmt.Sprintf("%s still not saved by Codex after %s: not followed", d.id, codexChildWait))
-		s.st.setThread(d.id, func(v *ThreadView) { v.Phase, v.State = "not followed (not saved by Codex)", "unknown" })
+		s.st.setThread(d.id, func(v *ThreadView) { v.Phase, v.State = "not followed (not saved by Codex)", stateUnknown })
 		return
 	}
 	s.st.setThread(d.id, func(v *ThreadView) { v.Phase = "waiting for Codex to save it" })
@@ -363,7 +363,7 @@ func (s *codexSource) attach(ctx context.Context, d discovery) error {
 	if t.parent == "" {
 		t.path = "root"
 	}
-	s.st.setThread(t.id, func(v *ThreadView) { v.Parent, v.Path, v.Phase, v.State = t.parent, t.path, "attaching", "unknown" })
+	s.st.setThread(t.id, func(v *ThreadView) { v.Parent, v.Path, v.Phase, v.State = t.parent, t.path, "attaching", stateUnknown })
 
 	var info codexThread
 	var err error
@@ -775,22 +775,24 @@ const (
 	updSubagentState = "subagent_state_update"
 )
 
-// stateCancelled is a child's state when its work was cut short.
-const stateCancelled = "cancelled"
+// stateCancelled is a child's state when its work was cut short;
+// stateUnknown when nothing tells.
+const (
+	stateCancelled = "cancelled"
+	stateUnknown   = "unknown"
+)
 
 // closedState is a closed child's final state, from its last turn: Codex
-// sends no outcome with thread/closed. Closed mid-turn is cancelled.
+// sends no outcome with thread/closed. Closed mid-turn, or before any turn
+// finished, is cancelled: only a completed last turn is completed.
 func closedState(lastTurn string, turnOpen bool) string {
-	if turnOpen {
+	switch {
+	case turnOpen, lastTurn == "", lastTurn == statusInterrupted:
 		return stateCancelled
+	case lastTurn == statusDone, lastTurn == statusFailed:
+		return lastTurn
 	}
-	switch lastTurn {
-	case statusFailed:
-		return statusFailed
-	case statusInterrupted:
-		return stateCancelled
-	}
-	return statusDone
+	return stateUnknown
 }
 
 // send queues one update for a thread's session.

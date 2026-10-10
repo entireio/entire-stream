@@ -877,3 +877,22 @@ func TestCodexUnloadedChildReportedOnce(t *testing.T) {
 	cancel()
 	<-done
 }
+
+func TestClosedState(t *testing.T) {
+	for _, tc := range []struct {
+		last string
+		open bool
+		want string
+	}{
+		{statusDone, false, statusDone},
+		{statusFailed, false, statusFailed},
+		{statusInterrupted, false, stateCancelled},
+		{"", false, stateCancelled}, // closed before any turn finished
+		{statusDone, true, stateCancelled},
+		{"weird", false, "unknown"},
+	} {
+		if got := closedState(tc.last, tc.open); got != tc.want {
+			t.Errorf("closedState(%q, %v) = %q, want %q", tc.last, tc.open, got, tc.want)
+		}
+	}
+}
