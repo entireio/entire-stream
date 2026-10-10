@@ -48,7 +48,7 @@ func TestDecodeLine(t *testing.T) {
 // toolUseResult; other tools' results never carry theirs.
 func TestDecodeLineAgentResponse(t *testing.T) {
 	t.Parallel()
-	agent := `{"type":"user","toolUseResult":{"status":"completed","agentId":"af45","agentType":"Explore","totalTokens":19543,"totalDurationMs":3527,"totalToolUseCount":1,"content":[{"type":"text","text":"secret"}],"prompt":"p"},"message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"done"}]}}`
+	agent := `{"type":"user","toolUseResult":{"status":"completed","agentId":"af45","agentType":"Explore","totalTokens":19543,"totalDurationMs":3527,"totalToolUseCount":1,"usage":{"input_tokens":2,"output_tokens":152,"service_tier":"standard","inference_geo":"us"},"content":[{"type":"text","text":"secret"}],"prompt":"p"},"message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"done"}]}}`
 	got, err := decodeLine([]byte(agent))
 	if err != nil || len(got) != 1 {
 		t.Fatalf("got %v, %v", got, err)
@@ -57,7 +57,7 @@ func TestDecodeLineAgentResponse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"claudeCode":{"toolResponse":{"agentId":"af45","agentType":"Explore","status":"completed","totalDurationMs":3527,"totalTokens":19543,"totalToolUseCount":1}}}`
+	want := `{"claudeCode":{"toolResponse":{"agentId":"af45","agentType":"Explore","status":"completed","totalDurationMs":3527,"totalTokens":19543,"totalToolUseCount":1,"usage":{"input_tokens":2,"output_tokens":152}}}}`
 	if string(b) != want {
 		t.Errorf("_meta = %s", b)
 	}

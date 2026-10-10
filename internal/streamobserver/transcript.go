@@ -124,9 +124,21 @@ func agentResponse(raw json.RawMessage) object {
 	if json.Unmarshal(raw, &r) != nil || len(r["agentId"]) == 0 {
 		return nil
 	}
+	out := pick(r, "agentId", "agentType", "status", "totalTokens", "totalDurationMs", "totalToolUseCount")
+	var usage map[string]json.RawMessage
+	if json.Unmarshal(r["usage"], &usage) == nil {
+		if u := pick(usage, "input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens_details"); len(u) > 0 {
+			out["usage"] = u
+		}
+	}
+	return out
+}
+
+// pick copies the named fields of m that are present.
+func pick(m map[string]json.RawMessage, keys ...string) object {
 	out := object{}
-	for _, k := range []string{"agentId", "agentType", "status", "totalTokens", "totalDurationMs", "totalToolUseCount", "usage"} {
-		if v, ok := r[k]; ok {
+	for _, k := range keys {
+		if v, ok := m[k]; ok {
 			out[k] = v
 		}
 	}
