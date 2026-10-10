@@ -432,6 +432,7 @@ func (s *codexSource) attach(ctx context.Context, d discovery) error {
 
 	// The child's session is linked under its parent before its own updates.
 	if t.parent != "" {
+		delete(s.unsaved, t.id) // saved now; one given up on stays, so naming it again does not restart its clock
 		s.announce(t)
 	}
 	s.send(t, infoEvent("observer", object{"readOnly": true}))
