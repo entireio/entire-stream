@@ -83,8 +83,13 @@ func (s *stream) run(ctx context.Context) error {
 	if err := validateEndpoint(s.opts.Server); err != nil {
 		return err
 	}
-	src, err := newCodexSource(ctx, s.opts.Ref.ID)
+	src, err := newCodexSource(ctx, s.opts.Ref.ID, func() {
+		s.st.update(func(v *View) { v.Source = sourceAttachWait })
+	})
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil // stopped while waiting: a plain stop
+		}
 		return err
 	}
 	s.st.update(func(st *View) {

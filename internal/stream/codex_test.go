@@ -7,6 +7,7 @@ package stream
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -47,6 +48,9 @@ type fakeCodex struct {
 	beforeResume map[string]string
 	failHistory  string // thread whose history read fails
 	failRead     string // thread whose thread/read fails
+	// unsaved counts the reads and resumes of a just-spawned thread answered
+	// as Codex does before it saves the thread's rollout.
+	unsaved map[string]int
 
 	mu          sync.Mutex
 	conn        *websocket.Conn
@@ -170,6 +174,13 @@ func (f *fakeCodex) serve(t *testing.T) {
 				f.mu.Unlock()
 			}
 			reply := `{"id":` + string(m.ID) + `,"result":` + result + `}`
+			f.mu.Lock()
+			if (m.Method == "thread/read" || m.Method == "thread/resume") && f.unsaved[m.Params.ThreadID] > 0 {
+				f.unsaved[m.Params.ThreadID]--
+				delete(f.subscribed, m.Params.ThreadID)
+				reply = `{"id":` + string(m.ID) + `,"error":{"code":-32603,"message":"failed to load rollout at /x/rollout-` + m.Params.ThreadID + `.jsonl: rollout at /x/rollout-` + m.Params.ThreadID + `.jsonl is empty"}}`
+			}
+			f.mu.Unlock()
 			if (m.Method == "thread/turns/list" && m.Params.ThreadID == f.failHistory) || (m.Method == "thread/read" && m.Params.ThreadID == f.failRead) {
 				reply = `{"id":` + string(m.ID) + `,"error":{"code":-32603,"message":"rollout unreadable"}}`
 			}
@@ -705,4 +716,241 @@ func TestCodexFollowUpToUnloadedChild(t *testing.T) {
 	f.mu.Unlock()
 	cancel()
 	<-done
+}
+
+// A child spawned live is read before Codex saved it: the stream retries
+// it instead of ending, then follows it.
+func TestCodexLiveSpawnOfUnsavedChild(t *testing.T) {
+	f := &fakeCodex{threads: map[string]fakeThread{tRoot: {status: sessionIdle}}, unsaved: map[string]int{}}
+	f.serve(t)
+	acp := &acpRecorder{}
+	st, cancel, done := startRun(t, acp.serve(t))
+	defer cancel()
+	f.mu.Lock()
+	f.unsaved[tChild] = 2
+	f.mu.Unlock()
+	f.set(tChild, fakeThread{parent: tRoot, nick: nickAda, status: statusActive, turns: []string{turnJSON("c1", "completed", item(itemAgentMsg, "c-m", `,"text":"HI|"`))}})
+	f.push(t, note("item/completed", tRoot, `,"turnId":"r1","item":`+item(itemSubAgent, "call-a", `,"kind":"started","agentThreadId":"child-a","agentPath":"/root/a"`)))
+	waitTrue(t, "child followed", func() bool { return agentText(acp, tChild) == "HI|" })
+	if !strings.Contains(strings.Join(acp.texts(tRoot), "\n"), "subagent_spawned:/root/a (Ada)") {
+		t.Errorf("child not announced: %q", acp.texts(tRoot))
+	}
+	if v := st.Snapshot(); v.Stream != StreamStreaming {
+		t.Errorf("stream %q", v.Stream)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+}
+
+// A v1 collab spawnAgent names its child only when completed; the child is
+// followed live, and closing it after a failed turn reports it failed.
+func TestCodexLiveCollabSpawnAndFailedClose(t *testing.T) {
+	f := &fakeCodex{threads: map[string]fakeThread{tRoot: {status: sessionIdle}}}
+	f.serve(t)
+	acp := &acpRecorder{}
+	_, cancel, done := startRun(t, acp.serve(t))
+	defer cancel()
+	f.set(tChild, fakeThread{parent: tRoot, nick: nickAda, status: statusActive})
+	f.push(t, note("item/started", tRoot, `,"turnId":"r1","item":`+item("collabAgentToolCall", "call-s", `,"tool":"spawnAgent","status":"inProgress","senderThreadId":"root-1","receiverThreadIds":[],"prompt":"p"`)))
+	f.push(t, note("item/completed", tRoot, `,"turnId":"r1","item":`+item("collabAgentToolCall", "call-s", `,"tool":"spawnAgent","status":"completed","senderThreadId":"root-1","receiverThreadIds":["child-a"],"prompt":"p","agentsStates":{}`)))
+	waitTrue(t, "child announced", func() bool { return strings.Contains(strings.Join(acp.texts(tRoot), "\n"), "subagent_spawned:") })
+	waitTrue(t, "child subscribed", func() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.subscribed[tChild] })
+	f.push(t, note("turn/completed", tChild, `,"turn":{"id":"c1","status":"failed"}`))
+	f.push(t, note("thread/closed", tChild, ""))
+	waitTrue(t, "child state", func() bool { return strings.Contains(strings.Join(acp.texts(tRoot), "\n"), "subagent_state_update") })
+	var state string
+	acp.mu.Lock()
+	for _, u := range acp.got[tRoot] {
+		if u[fieldSessUpd] == updSubagentState {
+			state, _ = u[fieldState].(string) //nolint:errcheck // checked below
+		}
+	}
+	acp.mu.Unlock()
+	if state != statusFailed {
+		t.Errorf("closed child state %q, want failed", state)
+	}
+	cancel()
+	<-done
+}
+
+// Steady daemon traffic does not postpone the retry of a waiting child.
+func TestCodexUnsavedChildRetriedDespiteTraffic(t *testing.T) {
+	f := &fakeCodex{threads: map[string]fakeThread{tRoot: {status: sessionIdle}}, unsaved: map[string]int{}}
+	f.serve(t)
+	acp := &acpRecorder{}
+	_, cancel, done := startRun(t, acp.serve(t))
+	defer cancel()
+	f.mu.Lock()
+	f.unsaved[tChild] = 1
+	f.mu.Unlock()
+	f.set(tChild, fakeThread{parent: tRoot, nick: nickAda, status: statusActive, turns: []string{turnJSON("c1", "completed", item(itemAgentMsg, "c-m", `,"text":"HI|"`))}})
+	f.push(t, note("item/completed", tRoot, `,"turnId":"r1","item":`+item(itemSubAgent, "call-a", `,"kind":"started","agentThreadId":"child-a","agentPath":"/root/a"`)))
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(300 * time.Millisecond):
+				f.push(t, note("thread/status/changed", tRoot, `,"status":{"type":"active"}`))
+			}
+		}
+	}()
+	deadline := time.Now().Add(3 * time.Second)
+	for agentText(acp, tChild) != "HI|" {
+		if time.Now().After(deadline) {
+			t.Fatal("child not followed during steady traffic")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	<-done
+}
+
+// A brand-new root not saved yet is waited for, and a child closed mid-turn
+// is reported cancelled.
+func TestCodexUnsavedRootAndMidTurnClose(t *testing.T) {
+	f := &fakeCodex{threads: map[string]fakeThread{tRoot: {status: sessionIdle}, tChild: {parent: tRoot, nick: nickAda, status: statusActive}},
+		unsaved: map[string]int{tRoot: 2}}
+	f.serve(t)
+	acp := &acpRecorder{}
+	_, cancel, done := startRun(t, acp.serve(t))
+	defer cancel()
+	waitTrue(t, "child subscribed", func() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.subscribed[tChild] })
+	f.push(t, note("turn/started", tChild, `,"turn":{"id":"c1","status":"inProgress"}`))
+	f.push(t, note("thread/closed", tChild, ""))
+	waitTrue(t, "child state", func() bool { return strings.Contains(strings.Join(acp.texts(tRoot), "\n"), "subagent_state_update") })
+	acp.mu.Lock()
+	var state string
+	for _, u := range acp.got[tRoot] {
+		if u[fieldSessUpd] == updSubagentState {
+			state, _ = u[fieldState].(string) //nolint:errcheck // checked below
+		}
+	}
+	acp.mu.Unlock()
+	if state != "cancelled" {
+		t.Errorf("state %q, want cancelled", state)
+	}
+	cancel()
+	<-done
+}
+
+// A v1 closeAgent only unloads the child (status notLoaded, no
+// thread/closed): its final state is reported once; the completed collab
+// spawn's update carries the model Codex fills in at completion.
+func TestCodexUnloadedChildReportedOnce(t *testing.T) {
+	f := &fakeCodex{threads: map[string]fakeThread{tRoot: {status: sessionIdle}}}
+	f.serve(t)
+	acp := &acpRecorder{}
+	_, cancel, done := startRun(t, acp.serve(t))
+	defer cancel()
+	f.set(tChild, fakeThread{parent: tRoot, nick: nickAda, status: statusActive})
+	f.push(t, note("item/completed", tRoot, `,"turnId":"r1","item":`+item("collabAgentToolCall", "call-s", `,"tool":"spawnAgent","status":"completed","senderThreadId":"root-1","receiverThreadIds":["child-a"],"prompt":"p","model":"gpt-5.5","agentsStates":{}`)))
+	waitTrue(t, "child subscribed", func() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.subscribed[tChild] })
+	f.push(t, note("turn/completed", tChild, `,"turn":{"id":"c1","status":"completed"}`))
+	f.push(t, note("thread/status/changed", tChild, `,"status":{"type":"notLoaded"}`))
+	f.push(t, note("thread/closed", tChild, ""))
+	f.push(t, note("turn/completed", tRoot, `,"turn":{"id":"r1","status":"completed"}`))
+	waitTrue(t, "root turn end", func() bool { return strings.Contains(strings.Join(acp.texts(tRoot), "\n"), "turnEnd") })
+	acp.mu.Lock()
+	var states []string
+	var model any
+	for _, u := range acp.got[tRoot] {
+		if u[fieldSessUpd] == updSubagentState {
+			states = append(states, fmt.Sprint(u[fieldState]))
+		}
+		if u[fieldSessUpd] == updToolUpdate && u[fieldToolCallID] == "call-s" {
+			if in, ok := u["rawInput"].(map[string]any); ok {
+				model = in["model"]
+			}
+		}
+	}
+	acp.mu.Unlock()
+	if strings.Join(states, ",") != statusDone {
+		t.Errorf("states %v, want one completed", states)
+	}
+	if model != "gpt-5.5" {
+		t.Errorf("update model %v", model)
+	}
+	cancel()
+	<-done
+}
+
+func TestClosedState(t *testing.T) {
+	for _, tc := range []struct {
+		last string
+		open bool
+		want string
+	}{
+		{statusDone, false, statusDone},
+		{statusFailed, false, statusFailed},
+		{statusInterrupted, false, stateCancelled},
+		{"", false, stateCancelled}, // closed before any turn finished
+		{statusDone, true, stateCancelled},
+		{"weird", false, "unknown"},
+	} {
+		if got := closedState(tc.last, tc.open); got != tc.want {
+			t.Errorf("closedState(%q, %v) = %q, want %q", tc.last, tc.open, got, tc.want)
+		}
+	}
+}
+
+// A child reported closed and then given more work is reported running
+// again before its new updates.
+func TestCodexClosedChildRunsAgain(t *testing.T) {
+	f := &fakeCodex{threads: map[string]fakeThread{tRoot: {status: sessionIdle}, tChild: {parent: tRoot, nick: nickAda, status: statusActive}}}
+	f.serve(t)
+	acp := &acpRecorder{}
+	_, cancel, done := startRun(t, acp.serve(t))
+	defer cancel()
+	waitTrue(t, "child subscribed", func() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.subscribed[tChild] })
+	f.push(t, note("turn/completed", tChild, `,"turn":{"id":"c1","status":"completed"}`))
+	f.set(tChild, fakeThread{parent: tRoot, nick: nickAda, status: codexNotLoaded})
+	f.push(t, note("thread/status/changed", tChild, `,"status":{"type":"notLoaded"}`))
+	f.set(tChild, fakeThread{parent: tRoot, nick: nickAda, status: statusActive})
+	f.push(t, note("thread/status/changed", tChild, `,"status":{"type":"active"}`))
+	states := func() string {
+		acp.mu.Lock()
+		defer acp.mu.Unlock()
+		var out []string
+		for _, u := range acp.got[tRoot] {
+			if u[fieldSessUpd] == updSubagentState {
+				out = append(out, fmt.Sprint(u[fieldState]))
+			}
+		}
+		return strings.Join(out, ",")
+	}
+	waitTrue(t, "running again", func() bool { return states() == "completed,running" })
+	cancel()
+	<-done
+}
+
+// A child its parent names again while it waits keeps its first not-saved
+// time: rediscovery never restarts the clock, so it is given up on.
+func TestCodexRediscoveryKeepsUnsavedClock(t *testing.T) {
+	s := &codexSource{st: newStatus(providerCodex, tRoot), unsaved: map[string]time.Time{}, gaveUp: map[string]bool{}}
+	notSavedErr := errors.New("rollout at /x is empty")
+	s.wait(discovery{id: tChild, parent: tRoot}, notSavedErr)
+	s.retryWaiting()
+	s.unsaved[tChild] = time.Now().Add(-codexChildWait - time.Second) // waited long enough
+	// The parent names it again first (a fresh discovery), then the retry.
+	s.wait(discovery{id: tChild, parent: tRoot}, notSavedErr)
+	s.wait(s.queue[0], notSavedErr)
+	if len(s.waiting) != 0 {
+		t.Fatalf("still waiting after %s: %+v", codexChildWait, s.waiting)
+	}
+	// Named again later: no new wait, and the warning is not repeated.
+	s.wait(discovery{id: tChild, parent: tRoot}, notSavedErr)
+	warns := 0
+	for _, e := range s.st.Snapshot().Recent {
+		if e.State == "WARN" {
+			warns++
+		}
+	}
+	if len(s.waiting) != 0 || warns != 1 {
+		t.Errorf("waiting %d, warnings %d", len(s.waiting), warns)
+	}
 }

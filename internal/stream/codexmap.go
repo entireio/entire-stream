@@ -14,20 +14,22 @@ import (
 type object = map[string]any
 
 const (
-	updUserChunk   = "user_message_chunk"
-	updAgentChunk  = "agent_message_chunk"
-	updThought     = "agent_thought_chunk"
-	updToolCall    = "tool_call"
-	updToolUpdate  = "tool_call_update"
-	statusProgress = "in_progress"
-	statusDone     = "completed"
-	statusFailed   = "failed"
-	fieldSessUpd   = "sessionUpdate"
-	itemAgentMsg   = "agentMessage"
-	itemUserMsg    = "userMessage"
-	itemSubAgent   = "subAgentActivity"
-	itemReasoning  = "reasoning"
-	itemPlan       = "plan"
+	updUserChunk      = "user_message_chunk"
+	updAgentChunk     = "agent_message_chunk"
+	updThought        = "agent_thought_chunk"
+	updToolCall       = "tool_call"
+	updToolUpdate     = "tool_call_update"
+	statusProgress    = "in_progress"
+	statusDone        = "completed"
+	statusFailed      = "failed"
+	statusInterrupted = "interrupted"
+	fieldSessUpd      = "sessionUpdate"
+	itemAgentMsg      = "agentMessage"
+	itemUserMsg       = "userMessage"
+	itemSubAgent      = "subAgentActivity"
+	itemCollab        = "collabAgentToolCall"
+	itemReasoning     = "reasoning"
+	itemPlan          = "plan"
 )
 
 // codexItem is the union of ThreadItem fields we read.
@@ -185,6 +187,12 @@ func toolFinish(it codexItem) object {
 	if text != "" {
 		u[fieldContent] = []object{{fieldType: fieldContent, fieldContent: object{fieldType: fieldText, fieldText: text}}}
 	}
+	if it.Type == itemCollab {
+		// Codex fills a collab call's children, model and effort only on
+		// completion: send the final input too.
+		_, _, input := toolShape(it)
+		u["rawInput"] = input
+	}
 	return u
 }
 
@@ -207,7 +215,7 @@ func toolShape(it codexItem) (title, kind string, input any) {
 		return it.Server + "/" + it.Tool, kindOther, it.Arguments
 	case "dynamicToolCall":
 		return strings.TrimPrefix(it.Namespace+"."+it.Tool, "."), kindOther, it.Arguments
-	case "collabAgentToolCall":
+	case itemCollab:
 		return "collab " + it.Tool, kindOther, object{"tool": it.Tool, "senderThreadId": it.SenderThreadID,
 			"receiverThreadIds": it.ReceiverThreadIDs, "prompt": it.Prompt, "model": it.Model, "reasoningEffort": it.ReasoningEffort}
 	case itemSubAgent:
@@ -236,7 +244,7 @@ func toolShape(it codexItem) (title, kind string, input any) {
 func toolResult(it codexItem) (status string, output any, text string) {
 	status = statusDone
 	switch it.Status {
-	case statusFailed, "declined", "interrupted":
+	case statusFailed, "declined", statusInterrupted:
 		status = statusFailed
 	case codexInProgress:
 		status = statusProgress
@@ -266,7 +274,7 @@ func toolResult(it codexItem) (status string, output any, text string) {
 			status = statusFailed
 		}
 		return status, it.ContentItems, contentText(it.ContentItems, "")
-	case "collabAgentToolCall":
+	case itemCollab:
 		return status, object{"agentsStates": it.AgentsStates, fieldStatus: it.Status}, ""
 	case "functionCallOutput":
 		var s string
@@ -322,7 +330,7 @@ func spawned(child, path string) object {
 func turnEnd(status string) map[string]any {
 	reason := "end_turn"
 	switch status {
-	case "interrupted":
+	case statusInterrupted:
 		reason = "cancelled"
 	case statusFailed:
 		reason = "error"
