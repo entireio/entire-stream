@@ -92,8 +92,9 @@ loopback endpoints (tunnel to a remote server). A refused or failed upload,
 an unreadable child history or a full queue ends the stream as
 `ERROR / INCOMPLETE`; restart it. **Each run sends the full history again:
 for a clean view, start a fresh debug server before attaching again** (the
-same server would show the history twice). Codex 0.162.0 sends a subagent's
-task prompt encrypted, so the viewer labels it unavailable.
+same server would show the history twice). With Codex 0.162.0's default
+multi-agent mode a subagent's task prompt is not exposed, so the viewer labels
+it unavailable; the older mode's `collab spawnAgent` call carries it.
 
 ## Try it: chat with an agent and watch it live
 
@@ -293,7 +294,8 @@ says a person, not a peer session or channel, started the turn.)
 
 Subagents: the server recognizes a subagent launch from each agent's own
 tool-call shape (Claude's `Agent` tool and its `parentToolUseId`, OpenCode's
-`task` tool, Cursor's `_toolName: "task"`, Copilot's `agent_type`, and a
+`task` tool, Cursor's `_toolName: "task"`, Copilot's `agent_type`, the
+Codex observer's `collab spawnAgent` and `spawn_agent <path>` calls, and a
 labelled guess for unknown agents with a `prompt` plus a subagent type). Each
 becomes a task on its session (`/debug/sessions` `tasks`, with their reported
 tokens summed in `subagentTokens`: type, description, prompt, status, result,
@@ -301,17 +303,29 @@ the agent's id for the subagent, the calls it made, and duration, tool uses
 and tokens when reported), logged as `● subagent started` / `■ subagent …
 completed`, with `sub=` on a subagent's launching call and the calls it
 made. When the agent names the subagent, it is also a child session under the
-parent. A task is abandoned
+parent. When the client streams the subagent itself and announces its child
+session (`subagent_spawned`, as `entire stream` does for Claude subagent
+transcripts and Codex threads), the task links to that session instead: it
+never creates or ends it, and shows the subagent's own state, so a background
+subagent shows as running after its launching call returned. The Claude
+observer relays the Agent tool's own record of the run (`toolUseResult`:
+the subagent's id, type, status, totals and token counters only) as
+`_meta.claudeCode.toolResponse`; older Claude Code versions that put the
+`agentId` and `<usage>` lines in the result text are read from there, the
+record winning. A task is abandoned
 when its launching call is (its turn or session ended first). Browser views
 get a `task` event on `/debug/live` with the whole record whenever it changes
 (ACP clients never do), and show a task card; subagent tokens are shown next
 to the session's, never added to them. The ACP messages themselves are
-unchanged. Limits: Codex sends nothing about its subagents over ACP;
+unchanged. Limits: Codex's own ACP adapter sends nothing about its subagents
+(the `entire stream` Codex observer does);
 Copilot's calls are attributed only while one Copilot subagent runs; OpenCode
 and Cursor stream only the launch and the result; per-subagent tokens come
 from Claude only; sessions loaded into a fresh server show past subagents as
-plain tool calls; a background subagent whose launching call returns at once
-shows as completed.
+plain tool calls; a background subagent with no streamed child session shows
+as launched, never as finished, and its child session ends with the parent's
+(outcome unknown); a subagent launched by a subagent links only when the
+client announces its child session under the launching subagent's session.
 
 Log markers: `●` info, `◆` waiting for input, `↻` resume/replay/forward,
 `✗` failure, `⚠` warning, `■` session ended (followed by a summary).

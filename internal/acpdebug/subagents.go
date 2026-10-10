@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -107,6 +109,7 @@ const (
 	agentOpenCode = "opencode"
 	agentCursor   = "cursor"
 	agentCopilot  = "copilot"
+	agentCodex    = "codex"
 	agentGuess    = "guess"
 
 	updToolCall       = "tool_call"
@@ -139,6 +142,8 @@ func isLaunch(u update) (agent string, ok bool) {
 		return agentAir, true
 	case u.Title == "task" && u.ToolKind == "think":
 		return agentOpenCode, true
+	case codexOf(u).isSpawn(u.Title):
+		return agentCodex, true
 	}
 	d := delegationOf(u.RawInput)
 	switch {
@@ -168,6 +173,9 @@ type taskFields struct {
 	Prompt      string
 	Model       string
 	ChildID     string
+	ChildHint   string // names a child session the client streams itself: linked, never created
+	Background  bool   // launched to run on after its call returns
+	ChildState  string // the agent's own report of the subagent's state (Codex)
 	DurationMs  *int64
 	ToolUses    *int64
 	Tokens      *tokenUsage
@@ -176,10 +184,11 @@ type taskFields struct {
 
 // recognition is what recognize found in one update.
 type recognition struct {
-	Task         *taskFields // fields for the task with Task.ToolCallID (new or known)
-	Belongs      string      // this call belongs to the task launched by this toolCallId
-	Unattributed int         // a Copilot subagent call with this many Copilot tasks open
-	Warn         string      // log once: e.g. a conflicting Copilot subagent id
+	Task         *taskFields   // fields for the task with Task.ToolCallID (new or known)
+	Belongs      string        // this call belongs to the task launched by this toolCallId
+	Unattributed int           // a Copilot subagent call with this many Copilot tasks open
+	Warn         string        // log once: e.g. a conflicting Copilot subagent id
+	Reports      []*taskFields // what a call tells about other, known tasks (Codex)
 }
 
 // recognize inspects one tool_call/tool_call_update against the session's
@@ -216,6 +225,10 @@ func recognize(u update, tasks map[string]*task, openCopilot []*task) recognitio
 		}
 		return r
 	}
+	// A Codex call reporting on subagents it launched earlier.
+	if known := tasks[u.ToolCallID]; known == nil {
+		r.Reports = codexReports(u, tasks)
+	}
 	// The launching call: new, or a task we already know.
 	agent, launch := isLaunch(u)
 	known := tasks[u.ToolCallID]
@@ -229,6 +242,12 @@ func recognize(u update, tasks map[string]*task, openCopilot []*task) recognitio
 	d := delegationOf(u.RawInput)
 	f.Type, f.Description, f.Prompt = d.typ(), d.Description, d.Prompt
 	claudeResponse(f, cc.ToolResponse)
+	if f.Agent == agentNamed && f.ChildID != "" {
+		// A relaying client's agentId names the subagent, not a session.
+		f.ChildHint, f.ChildID = f.ChildID, ""
+	}
+	agentResultText(f, u)
+	codexSpawnFields(f, u)
 	openCodeOutput(f, u.RawOutput)
 	cursorOutput(f, u.RawOutput)
 	// Only a finished call's output is the subagent's result: while it
@@ -261,6 +280,7 @@ func claudeResponse(f *taskFields, raw json.RawMessage) {
 	var r struct {
 		AgentID           string `json:"agentId"`
 		AgentType         string `json:"agentType"`
+		Status            string `json:"status"`
 		ResolvedModel     string `json:"resolvedModel"`
 		TotalDurationMs   *int64 `json:"totalDurationMs"`
 		TotalTokens       *int64 `json:"totalTokens"`
@@ -279,6 +299,7 @@ func claudeResponse(f *taskFields, raw json.RawMessage) {
 		return
 	}
 	f.ChildID = r.AgentID
+	f.Background = r.Status == claudeAsyncLaunched
 	if f.Type == "" {
 		f.Type = r.AgentType
 	}
@@ -296,6 +317,200 @@ func claudeResponse(f *taskFields, raw json.RawMessage) {
 		t.Total = *r.TotalTokens
 	}
 	f.Tokens = &t
+}
+
+// claudeAsyncLaunched is the Agent tool's status for a background launch.
+const claudeAsyncLaunched = "async_launched"
+
+var (
+	agentIDLine = regexp.MustCompile(`(?m)^agentId: ([A-Za-z0-9_-]+)`)
+	usageBlock  = regexp.MustCompile(`(?s)<usage>(.*?)</usage>`)
+	usageField  = regexp.MustCompile(`(?m)^(subagent_tokens|total_tokens|tool_uses|duration_ms): (\d+)`)
+)
+
+// agentResultText reads what Claude's Agent tool appends to its result
+// text, all a client relaying only the text (the entire stream observer)
+// passes on: "agentId: <id> (…)" and, once it finished,
+// "<usage>subagent_tokens: N\ntool_uses: N\nduration_ms: N</usage>". The
+// id names the subagent, not a session: it is a hint matched against the
+// child sessions the client announces (subagent_spawned).
+func agentResultText(f *taskFields, u update) {
+	if f.Agent != agentNamed || (u.Status != callCompleted && u.Status != callFailed) {
+		return
+	}
+	// The trailer comes last: the subagent's own report before it may
+	// quote such lines.
+	// The agent's own record (toolResponse) wins over the text.
+	text := outputText(u.RawOutput)
+	if ids := agentIDLine.FindAllStringSubmatch(text, -1); ids != nil && f.ChildHint == "" {
+		f.ChildHint = ids[len(ids)-1][1]
+	}
+	f.Background = f.Background || strings.HasPrefix(text, "Async agent launched")
+	blocks := usageBlock.FindAllStringSubmatch(text, -1)
+	if blocks == nil {
+		return
+	}
+	for _, kv := range usageField.FindAllStringSubmatch(blocks[len(blocks)-1][1], -1) {
+		n, err := strconv.ParseInt(kv[2], 10, 64)
+		if err != nil {
+			continue
+		}
+		switch {
+		case (kv[1] == "subagent_tokens" || kv[1] == "total_tokens") && f.Tokens == nil:
+			f.Tokens = &tokenUsage{Total: n}
+		case kv[1] == "tool_uses" && f.ToolUses == nil:
+			f.ToolUses = &n
+		case kv[1] == "duration_ms" && f.DurationMs == nil:
+			f.DurationMs = &n
+		}
+	}
+}
+
+// outputText is a tool output's text: a JSON string, or its text blocks
+// joined by newlines.
+func outputText(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var blocks []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if !decode(raw, &blocks) {
+		return ""
+	}
+	var parts []string
+	for _, b := range blocks {
+		if b.Type == contentText {
+			parts = append(parts, b.Text)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+// codexItem is the entire stream Codex observer's rawInput for a subagent
+// item: a v1 collab call ("collab <tool>") or a v2 subagent activity
+// ("spawn_agent <path>", "subagent <kind> <path>").
+type codexItem struct {
+	Tool              string   `json:"tool"`
+	SenderThreadID    string   `json:"senderThreadId"`
+	ReceiverThreadIDs []string `json:"receiverThreadIds"`
+	Prompt            string   `json:"prompt"`
+	Model             string   `json:"model"`
+	AgentThreadID     string   `json:"agentThreadId"`
+	AgentPath         string   `json:"agentPath"`
+}
+
+func codexOf(u update) codexItem {
+	var c codexItem
+	if isObject(u.RawInput) {
+		decode(u.RawInput, &c)
+	}
+	return c
+}
+
+// isSpawn reports whether the item launches a subagent: a v1 spawnAgent
+// collab call, or a v2 "spawn_agent" activity naming the child thread.
+func (c codexItem) isSpawn(title string) bool {
+	return (c.Tool == "spawnAgent" && c.SenderThreadID != "") ||
+		(strings.HasPrefix(title, "spawn_agent ") && c.AgentThreadID != "")
+}
+
+// codexStates is a collab call's rawOutput.agentsStates: per child thread,
+// its status and (once finished) its final message.
+func codexStates(raw json.RawMessage) map[string]struct {
+	Status  string `json:"status"`
+	Message string `json:"message"`
+} {
+	var o struct {
+		AgentsStates map[string]struct {
+			Status  string `json:"status"`
+			Message string `json:"message"`
+		} `json:"agentsStates"`
+	}
+	if !isObject(raw) || !decode(raw, &o) {
+		return nil
+	}
+	return o.AgentsStates
+}
+
+// codexSpawnFields reads a Codex spawn: its prompt (v1 only), model, path
+// and child thread. The thread is the child session id Codex's observer
+// announces; a live v1 call names it only in its completion's agentsStates.
+// A spawn returns at once: the subagent runs on in the background.
+func codexSpawnFields(f *taskFields, u update) {
+	if f.Agent != agentCodex {
+		return
+	}
+	f.Background = true
+	c := codexOf(u)
+	f.Prompt, f.Model, f.Description = c.Prompt, c.Model, c.AgentPath
+	switch {
+	case c.AgentThreadID != "":
+		f.ChildHint = c.AgentThreadID
+	case len(c.ReceiverThreadIDs) == 1:
+		f.ChildHint = c.ReceiverThreadIDs[0]
+	default:
+		if st := codexStates(u.RawOutput); len(st) == 1 {
+			for id := range st {
+				f.ChildHint = id
+			}
+		}
+	}
+}
+
+const codexInterrupted = "interrupted"
+
+// codexFinal maps Codex's final CollabAgentStatus values to the state
+// shown (pendingInit and running are not final).
+var codexFinal = map[string]string{
+	callCompleted: callCompleted, "errored": callFailed, codexInterrupted: codexInterrupted,
+	"shutdown": "shutdown", "notFound": "not found",
+}
+
+// codexReports reads what a Codex call says about subagents launched
+// earlier: a v2 "subagent completed …" activity, or a collab call's
+// agentsStates (a v1 wait carries each child's final message).
+func codexReports(u update, tasks map[string]*task) []*taskFields {
+	byThread := func(id string) *task {
+		for _, tk := range tasks {
+			if tk.Agent == agentCodex && id != "" && (tk.hint == id || tk.ChildID == id) {
+				return tk
+			}
+		}
+		return nil
+	}
+	var out []*taskFields
+	for _, kind := range []string{callCompleted, codexInterrupted} {
+		if !strings.HasPrefix(u.Title, "subagent "+kind+" ") {
+			continue
+		}
+		if tk := byThread(codexOf(u).AgentThreadID); tk != nil {
+			out = append(out, &taskFields{ToolCallID: tk.ToolCallID, ChildState: kind})
+		}
+		return out
+	}
+	states := codexStates(u.RawOutput)
+	ids := make([]string, 0, len(states))
+	for id := range states {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		st := states[id]
+		state, final := codexFinal[st.Status]
+		tk := byThread(id)
+		if tk == nil || tk.ToolCallID == u.ToolCallID || !final {
+			continue
+		}
+		f := &taskFields{ToolCallID: tk.ToolCallID, ChildState: state}
+		if strings.TrimSpace(st.Message) != "" {
+			f.Result = preview(st.Message)
+		}
+		out = append(out, f)
+	}
+	return out
 }
 
 // openCodeOutput reads OpenCode's task result: the child session and model.
@@ -397,6 +612,13 @@ func mergeFields(tk *task, f *taskFields) (changed, newChild bool) {
 	set(&tk.Model, f.Model)
 	if tk.ChildID == "" && f.ChildID != "" {
 		tk.ChildID, changed, newChild = f.ChildID, true, true
+	}
+	set(&tk.hint, f.ChildHint)
+	if f.Background && !tk.Background {
+		tk.Background, changed = true, true
+	}
+	if f.ChildState != "" && f.ChildState != tk.ChildState {
+		tk.ChildState, changed = f.ChildState, true
 	}
 	if f.DurationMs != nil && (tk.DurationMs == nil || *tk.DurationMs != *f.DurationMs) {
 		tk.DurationMs, changed = f.DurationMs, true

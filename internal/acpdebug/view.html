@@ -663,7 +663,12 @@ body.logtab #logview { display: flex; }
   }
 
   function taskStatus(r) {
-    return r.abandoned ? 'abandoned' + (r.status === 'completed' ? ' (completed later)' : '') : (r.status || 'pending');
+    var s = r.abandoned ? 'abandoned' + (r.status === 'completed' ? ' (completed later)' : '') : (r.status || 'pending');
+    var launched = r.background && r.status === 'completed' && !r.abandoned;
+    if (launched) s = 'launched in background';
+    // The subagent's own state (a streamed child, or the agent's report).
+    if (r.childState && (launched || r.childState !== r.status)) s += ' · subagent ' + r.childState;
+    return s;
   }
 
   function taskFacts(r) {

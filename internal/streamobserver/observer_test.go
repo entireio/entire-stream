@@ -44,6 +44,31 @@ func TestDecodeLine(t *testing.T) {
 	}
 }
 
+// An Agent result carries the subagent's id and totals from the record's
+// toolUseResult; other tools' results never carry theirs.
+func TestDecodeLineAgentResponse(t *testing.T) {
+	t.Parallel()
+	agent := `{"type":"user","toolUseResult":{"status":"completed","agentId":"af45","agentType":"Explore","totalTokens":19543,"totalDurationMs":3527,"totalToolUseCount":1,"usage":{"input_tokens":2,"output_tokens":152,"service_tier":"standard","inference_geo":"us"},"content":[{"type":"text","text":"secret"}],"prompt":"p"},"message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"done"}]}}`
+	got, err := decodeLine([]byte(agent))
+	if err != nil || len(got) != 1 {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	b, err := json.Marshal(got[0]["_meta"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"claudeCode":{"toolResponse":{"agentId":"af45","agentType":"Explore","status":"completed","totalDurationMs":3527,"totalTokens":19543,"totalToolUseCount":1,"usage":{"input_tokens":2,"output_tokens":152}}}}`
+	if string(b) != want {
+		t.Errorf("_meta = %s", b)
+	}
+	for _, other := range []string{`{"file":{"content":"secret"}}`, `{"agentId":null}`, `{"agentId":""}`, `{"agentId":7}`} {
+		line := `{"type":"user","toolUseResult":` + other + `,"message":{"content":[{"type":"tool_result","tool_use_id":"t2","content":"x"}]}}`
+		if got, err := decodeLine([]byte(line)); err != nil || got[0]["_meta"] != nil {
+			t.Errorf("%s: meta = %v, %v", other, got, err)
+		}
+	}
+}
+
 func TestLocalURL(t *testing.T) {
 	t.Parallel()
 	for _, raw := range []string{"https://example.com/acp", "http://localhost/acp", "http://127.0.0.1.evil/acp", "http://user@127.0.0.1/acp", "http://127.0.0.1/acp?q=1", "file:///etc/passwd"} {
