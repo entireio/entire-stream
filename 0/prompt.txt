@@ -1,0 +1,1 @@
+can you look at @entire-stream the idea is to have streaming sessions to entire.io which lives in the entire.io folder. there is also entire-api which provides stored sessions to entire.io and then there is the clic capturing those.
