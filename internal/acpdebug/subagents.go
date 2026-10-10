@@ -184,10 +184,10 @@ type taskFields struct {
 
 // recognition is what recognize found in one update.
 type recognition struct {
-	Task         *taskFields // fields for the task with Task.ToolCallID (new or known)
-	Belongs      string      // this call belongs to the task launched by this toolCallId
-	Unattributed int         // a Copilot subagent call with this many Copilot tasks open
-	Warn         string      // log once: e.g. a conflicting Copilot subagent id
+	Task         *taskFields   // fields for the task with Task.ToolCallID (new or known)
+	Belongs      string        // this call belongs to the task launched by this toolCallId
+	Unattributed int           // a Copilot subagent call with this many Copilot tasks open
+	Warn         string        // log once: e.g. a conflicting Copilot subagent id
 	Reports      []*taskFields // what a call tells about other, known tasks (Codex)
 }
 
@@ -338,16 +338,18 @@ func agentResultText(f *taskFields, u update) {
 	if f.Agent != agentNamed || (u.Status != callCompleted && u.Status != callFailed) {
 		return
 	}
+	// The trailer comes last: the subagent's own report before it may
+	// quote such lines.
 	text := outputText(u.RawOutput)
-	if m := agentIDLine.FindStringSubmatch(text); m != nil {
-		f.ChildHint = m[1]
+	if ids := agentIDLine.FindAllStringSubmatch(text, -1); ids != nil {
+		f.ChildHint = ids[len(ids)-1][1]
 	}
 	f.Background = strings.HasPrefix(text, "Async agent launched")
-	m := usageBlock.FindStringSubmatch(text)
-	if m == nil {
+	blocks := usageBlock.FindAllStringSubmatch(text, -1)
+	if blocks == nil {
 		return
 	}
-	for _, kv := range usageField.FindAllStringSubmatch(m[1], -1) {
+	for _, kv := range usageField.FindAllStringSubmatch(blocks[len(blocks)-1][1], -1) {
 		n, err := strconv.ParseInt(kv[2], 10, 64)
 		if err != nil {
 			continue
@@ -457,6 +459,15 @@ func codexSpawnFields(f *taskFields, u update) {
 	}
 }
 
+const codexInterrupted = "interrupted"
+
+// codexFinal maps Codex's final CollabAgentStatus values to the state
+// shown (pendingInit and running are not final).
+var codexFinal = map[string]string{
+	callCompleted: callCompleted, "errored": callFailed, codexInterrupted: codexInterrupted,
+	"shutdown": "shutdown", "notFound": "not found",
+}
+
 // codexReports reads what a Codex call says about subagents launched
 // earlier: a v2 "subagent completed …" activity, or a collab call's
 // agentsStates (a v1 wait carries each child's final message).
@@ -470,9 +481,12 @@ func codexReports(u update, tasks map[string]*task) []*taskFields {
 		return nil
 	}
 	var out []*taskFields
-	if c := codexOf(u); strings.HasPrefix(u.Title, "subagent completed ") {
-		if tk := byThread(c.AgentThreadID); tk != nil {
-			out = append(out, &taskFields{ToolCallID: tk.ToolCallID, ChildState: callCompleted})
+	for _, kind := range []string{callCompleted, codexInterrupted} {
+		if !strings.HasPrefix(u.Title, "subagent "+kind+" ") {
+			continue
+		}
+		if tk := byThread(codexOf(u).AgentThreadID); tk != nil {
+			out = append(out, &taskFields{ToolCallID: tk.ToolCallID, ChildState: kind})
 		}
 		return out
 	}
@@ -484,11 +498,12 @@ func codexReports(u update, tasks map[string]*task) []*taskFields {
 	sort.Strings(ids)
 	for _, id := range ids {
 		st := states[id]
+		state, final := codexFinal[st.Status]
 		tk := byThread(id)
-		if tk == nil || tk.ToolCallID == u.ToolCallID || (st.Status != callCompleted && st.Status != callFailed) {
+		if tk == nil || tk.ToolCallID == u.ToolCallID || !final {
 			continue
 		}
-		f := &taskFields{ToolCallID: tk.ToolCallID, ChildState: st.Status}
+		f := &taskFields{ToolCallID: tk.ToolCallID, ChildState: state}
 		if strings.TrimSpace(st.Message) != "" {
 			f.Result = preview(st.Message)
 		}

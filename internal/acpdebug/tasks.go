@@ -305,11 +305,13 @@ func (t *tracker) taskStatusLocked(s *session, tk *task, tc *toolCall, ev *event
 		now := t.now()
 		tk.EndedAt = &now
 		if tk.Background && tk.Status == callCompleted {
+			// The subagent runs on: its child ends with the session, or
+			// when abandoned.
 			ev.add(markInfo, "subagent %s launched in background", tk.ToolCallID)
 		} else {
 			ev.add(markEnd, "subagent %s %s%s", tk.ToolCallID, tk.Status, finishDetails(tk, now))
+			t.endChildLocked(s, tk, tk.Status, ev)
 		}
-		t.endChildLocked(s, tk, tk.Status, ev)
 		changed = true
 	}
 	if changed {

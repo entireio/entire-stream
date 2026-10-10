@@ -209,3 +209,47 @@ func TestObserverTaskLinksFromToolResponse(t *testing.T) {
 		t.Errorf("subagents = %+v", trackedSession(t, tr, "s1").Subagents)
 	}
 }
+
+// The trailer is the last agentId/usage: the report before it may quote one.
+func TestAgentResultTextUsesTrailer(t *testing.T) {
+	quoted := "saw this in a log:\nagentId: aaa (x)\n<usage>subagent_tokens: 1</usage>\n" + doneText
+	u := updateOf(t, observerResult("B", quoted))
+	f := &taskFields{Agent: agentNamed}
+	agentResultText(f, u)
+	if f.ChildHint != observedAgent || f.Tokens == nil || f.Tokens.Total != 31895 {
+		t.Errorf("fields = %+v tokens %+v", f, f.Tokens)
+	}
+}
+
+// Codex's other final states are reported too; errored shows as failed.
+func TestCodexReportsOtherFinalStates(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: identity{Key: "k", Label: "@p"}}
+	feed(tr, c, "root", `{"sessionUpdate":"tool_call","toolCallId":"S","title":"collab spawnAgent","kind":"other","status":"completed","rawInput":{"tool":"spawnAgent","senderThreadId":"root","receiverThreadIds":["kid"],"prompt":"p"}}`)
+	feed(tr, c, "root", `{"sessionUpdate":"tool_call","toolCallId":"V","title":"spawn_agent /root/v","kind":"other","status":"completed","rawInput":{"agentPath":"/root/v","agentThreadId":"kid2"}}`)
+	ev := feed(tr, c, "root", `{"sessionUpdate":"tool_call","toolCallId":"W","title":"collab wait","kind":"other","status":"completed","rawInput":{"tool":"wait","senderThreadId":"root","receiverThreadIds":["kid"]},"rawOutput":{"status":"completed","agentsStates":{"kid":{"status":"errored","message":"boom"}}}}`)
+	ev += feed(tr, c, "root", `{"sessionUpdate":"tool_call","toolCallId":"I","title":"subagent interrupted /root/v","kind":"other","status":"completed","rawInput":{"agentPath":"/root/v","agentThreadId":"kid2"}}`)
+	mustContain(t, ev, "subagent S failed (reported by the agent)", "subagent V interrupted (reported by the agent)")
+	s := trackedSession(t, tr, "root")
+	if tk := s.Tasks["S"]; tk.ChildState != callFailed || tk.Result != "boom" {
+		t.Errorf("S = %+v", tk)
+	}
+	if s.Tasks["V"].ChildState != "interrupted" {
+		t.Errorf("V = %+v", s.Tasks["V"])
+	}
+}
+
+// A background launch through the Claude ACP adapter leaves its child
+// session running when the launching call returns.
+func TestBackgroundLaunchKeepsTaskChildRunning(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: identity{Key: "k", Label: "@p"}}
+	feed(tr, c, "s1", agentLaunch("A"))
+	feed(tr, c, "s1", `{"sessionUpdate":"tool_call_update","toolCallId":"A","_meta":{"claudeCode":{"toolName":"Agent","toolResponse":{"agentId":"kid","status":"async_launched"}}}}`)
+	ev := feed(tr, c, "s1", agentDone("A"))
+	mustContain(t, ev, "subagent A launched in background")
+	mustNotContain(t, ev, "session kid ended")
+	if cs := trackedSession(t, tr, "kid"); cs.Status == statusEnded {
+		t.Errorf("child ended at launch")
+	}
+}
