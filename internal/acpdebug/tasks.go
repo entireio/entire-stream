@@ -27,6 +27,8 @@ type task struct {
 	ToolUses    *int64      `json:"toolUses,omitempty"`
 	Result      string      `json:"result,omitempty"`
 	ChildID     string      `json:"childId,omitempty"`
+	ChildState  string      `json:"childState,omitempty"` // a streamed child's own state (subagent_state_update)
+	Background  bool        `json:"background,omitempty"` // runs on after its launching call returned
 	Calls       []string    `json:"calls,omitempty"`
 	Tokens      *tokenUsage `json:"tokens,omitempty"`
 
@@ -34,6 +36,8 @@ type task struct {
 	startLogged bool   // the "subagent started" line was logged
 	childWarned bool   // a conflicting child id was reported
 	refused     string // a child id not linked (warned once)
+	hint        string // the subagent's id, matched against announced child sessions
+	reported    bool   // ChildState is the agent's own final report: the mirror keeps it
 }
 
 // applyTaskLocked folds one tool call update into the session's tasks.
@@ -67,6 +71,14 @@ func (t *tracker) applyTaskLocked(s *session, c call, u update, tc *toolCall, ev
 	}
 	if r.Task != nil {
 		t.mergeTaskLocked(s, c, r.Task, ev)
+	}
+	for _, f := range r.Reports {
+		before := s.Tasks[f.ToolCallID].ChildState
+		t.mergeTaskLocked(s, c, f, ev)
+		s.Tasks[f.ToolCallID].reported = true
+		if f.ChildState != before {
+			ev.add(markEnd, "subagent %s %s (reported by the agent)", f.ToolCallID, f.ChildState)
+		}
 	}
 	if tk := s.Tasks[u.ToolCallID]; tk != nil {
 		t.taskStatusLocked(s, tk, tc, ev)
@@ -135,8 +147,70 @@ func (t *tracker) mergeTaskLocked(s *session, c call, f *taskFields, ev *events)
 			t.endChildLocked(s, tk, state, ev)
 		}
 	}
+	if tk.ChildID == "" && tk.hint != "" {
+		for _, ch := range s.Subagents {
+			if t.linkStreamedLocked(s, tk, ch, ev) {
+				changed = true
+				break
+			}
+		}
+	}
 	if isNew || changed {
 		t.taskChangedLocked(s, tk)
+	}
+}
+
+// hintNames reports whether a child session id is the one the subagent id
+// hint names: the id itself (Codex threads), or the entire stream
+// observer's "<parent>:agent:<agentId>" for a Claude subagent transcript.
+func hintNames(childID, hint string) bool {
+	return childID == hint || strings.HasSuffix(childID, ":agent:"+hint)
+}
+
+// linkStreamedLocked links tk to ch when ch is a child session of s the
+// client announced itself (subagent_spawned) and tk's hint names it. Such a
+// child streams its own updates and lifecycle: the task never creates or
+// ends it, and only mirrors its state.
+func (t *tracker) linkStreamedLocked(s *session, tk *task, ch *child, ev *events) bool {
+	cs := t.sessions[ch.SessionID]
+	if tk.ChildID != "" || tk.hint == "" || cs == nil || !cs.announced || cs.Parent != s.ID || !hintNames(ch.SessionID, tk.hint) {
+		return false
+	}
+	for _, other := range s.Tasks {
+		if other.ChildID == ch.SessionID {
+			return false
+		}
+	}
+	tk.ChildID = ch.SessionID
+	t.mirrorChildState(tk, ch.State)
+	if name := firstNonEmpty(tk.Type, tk.Description); ch.Name == "" && name != "" {
+		ch.Name, cs.Name = name, name
+	}
+	ev.add(markInfo, "subagent %s → child session %s", tk.ToolCallID, ch.SessionID)
+	return true
+}
+
+// childAnnouncedLocked runs when the client names ch, a child session of
+// s (spawned, renamed or a new state): it links the task whose hint names
+// it, and mirrors its state on the linked task.
+func (t *tracker) childAnnouncedLocked(s *session, ch *child, ev *events) {
+	for _, tk := range s.Tasks {
+		if tk.ChildID == ch.SessionID {
+			if t.mirrorChildState(tk, ch.State) {
+				t.taskChangedLocked(s, tk)
+			}
+			return
+		}
+	}
+	var match []*task
+	for _, tk := range s.Tasks {
+		if tk.ChildID == "" && tk.hint != "" && hintNames(ch.SessionID, tk.hint) {
+			match = append(match, tk)
+		}
+	}
+	sort.Slice(match, func(i, j int) bool { return taskBefore(match[i], match[j]) })
+	if len(match) > 0 && t.linkStreamedLocked(s, match[0], ch, ev) {
+		t.taskChangedLocked(s, match[0])
 	}
 }
 
@@ -159,6 +233,10 @@ func (t *tracker) linkChildLocked(s *session, tk *task, c call, ev *events) {
 	}
 	ev.add(markInfo, "subagent %s → child session %s", tk.ToolCallID, id)
 	cs := t.sessions[id]
+	if cs != nil && cs.announced { // it streams its own lifecycle
+		t.mirrorChildState(tk, ch.State)
+		return
+	}
 	if cs == nil || cs.Status != statusEnded { // a reused id keeps its end
 		ch.State = "running"
 	}
@@ -183,7 +261,7 @@ func logTaskStart(tk *task, ev *events) {
 		ev.add(markInfo, "looks like a subagent (guess): %s %q (%s)", firstNonEmpty(tk.Type, "?"), preview(tk.Description), tk.ToolCallID)
 		return
 	}
-	ev.add(markInfo, "subagent started: %s %q (%s, %s)", firstNonEmpty(tk.Type, "?"), preview(tk.Description), tk.Agent, tk.ToolCallID)
+	ev.add(markInfo, "subagent started: %s %q (%s, %s)", firstNonEmpty(tk.Type, "?"), preview(firstNonEmpty(tk.Description, tk.Prompt)), tk.Agent, tk.ToolCallID)
 }
 
 // sumSubagentTokensLocked recomputes the session's subagentTokens from its
@@ -223,8 +301,14 @@ func (t *tracker) taskStatusLocked(s *session, tk *task, tc *toolCall, ev *event
 		tk.finished = true
 		now := t.now()
 		tk.EndedAt = &now
-		ev.add(markEnd, "subagent %s %s%s", tk.ToolCallID, tk.Status, finishDetails(tk, now))
-		t.endChildLocked(s, tk, tk.Status, ev)
+		if tk.Background && tk.Status == callCompleted {
+			// The subagent runs on: its child ends with the session, or
+			// when abandoned.
+			ev.add(markInfo, "subagent %s launched in background", tk.ToolCallID)
+		} else {
+			ev.add(markEnd, "subagent %s %s%s", tk.ToolCallID, tk.Status, finishDetails(tk, now))
+			t.endChildLocked(s, tk, tk.Status, ev)
+		}
 		changed = true
 	}
 	if changed {
@@ -281,6 +365,9 @@ func (t *tracker) endChildLocked(s *session, tk *task, state string, ev *events)
 	if tk.ChildID == "" {
 		return
 	}
+	if cs := t.sessions[tk.ChildID]; cs != nil && cs.announced {
+		return // it reports its own end
+	}
 	for _, ch := range s.Subagents {
 		if ch.SessionID == tk.ChildID {
 			ch.State = state
@@ -289,6 +376,49 @@ func (t *tracker) endChildLocked(s *session, tk *task, state string, ev *events)
 	if cs := t.sessions[tk.ChildID]; cs != nil && cs.Parent == s.ID {
 		t.endLocked(cs, statusEnded, "subagent "+state, ev)
 	}
+}
+
+// mirrorChildState copies a streamed child's state onto its task. The
+// agent's own final report wins until the child runs again (given more
+// work), after which the stream's states count again.
+func (t *tracker) mirrorChildState(tk *task, state string) bool {
+	if state == "" || tk.ChildState == state {
+		return false
+	}
+	if tk.reported && !subagentRunning[state] {
+		return false
+	}
+	tk.reported = false
+	tk.ChildState = state
+	return true
+}
+
+// backgroundChildrenLocked marks the child sessions s's background tasks
+// created as of unknown outcome (also one that already ended on its own:
+// nothing reported how its subagent finished) and returns those still to
+// end, in task order.
+func (t *tracker) backgroundChildrenLocked(s *session) []*session {
+	tasks := make([]*task, 0, len(s.Tasks))
+	for _, tk := range s.Tasks {
+		tasks = append(tasks, tk)
+	}
+	sort.Slice(tasks, func(i, j int) bool { return taskBefore(tasks[i], tasks[j]) })
+	var out []*session
+	for _, tk := range tasks {
+		cs := t.sessions[tk.ChildID]
+		if !tk.Background || tk.ChildID == "" || cs == nil || cs.announced || cs.Parent != s.ID {
+			continue
+		}
+		for _, ch := range s.Subagents {
+			if ch.SessionID == tk.ChildID && (ch.State == "" || subagentRunning[ch.State]) {
+				ch.State = "unknown"
+			}
+		}
+		if !cs.closedOrEnded() {
+			out = append(out, cs)
+		}
+	}
+	return out
 }
 
 // taskOf returns the task (its launching toolCallId) a tool call belongs
