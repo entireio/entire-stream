@@ -29,6 +29,7 @@ func decodeLine(line []byte) ([]object, error) {
 		Message struct {
 			Content json.RawMessage `json:"content"`
 		} `json:"message"`
+		ToolUseResult json.RawMessage `json:"toolUseResult"`
 	}
 	if err := json.Unmarshal(line, &rec); err != nil {
 		return nil, fmt.Errorf("decode transcript record: %w", err)
@@ -59,6 +60,12 @@ func decodeLine(line []byte) ([]object, error) {
 		return nil, fmt.Errorf("decode content blocks: %w", err)
 	}
 	var updates []object
+	results := 0
+	for _, b := range blocks {
+		if b.Type == "tool_result" {
+			results++
+		}
+	}
 	for _, b := range blocks {
 		switch b.Type {
 		case contentText:
@@ -93,12 +100,37 @@ func decodeLine(line []byte) ([]object, error) {
 				}
 				u[fieldContent] = []object{{fieldType: fieldContent, fieldContent: object{fieldType: contentText, "text": output}}}
 			}
+			if results == 1 {
+				if resp := agentResponse(rec.ToolUseResult); resp != nil {
+					u["_meta"] = object{"claudeCode": object{"toolResponse": resp}}
+				}
+			}
 			updates = append(updates, u)
 		case "image":
 			updates = append(updates, textUpdate(kind, "[image omitted by observer]"))
 		}
 	}
 	return updates, nil
+}
+
+// agentResponse is the Agent tool's own record of a subagent run (the
+// record's toolUseResult), in the shape Claude's ACP adapter sends as
+// _meta.claudeCode.toolResponse: the subagent's id, type and launch status,
+// and its totals. Only those fields: other tools' results can hold file
+// contents. Recent Claude Code puts them nowhere in a foreground run's
+// result text.
+func agentResponse(raw json.RawMessage) object {
+	var r map[string]json.RawMessage
+	if json.Unmarshal(raw, &r) != nil || len(r["agentId"]) == 0 {
+		return nil
+	}
+	out := object{}
+	for _, k := range []string{"agentId", "agentType", "status", "totalTokens", "totalDurationMs", "totalToolUseCount", "usage"} {
+		if v, ok := r[k]; ok {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 func textUpdate(kind, text string) object {

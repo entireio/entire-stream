@@ -191,3 +191,21 @@ func TestCodexV1LiveChildFromAgentsStates(t *testing.T) {
 		t.Errorf("task = %+v", tk)
 	}
 }
+
+// Recent Claude Code keeps a foreground run's id and totals out of the
+// result text; the observer relays them from the record's toolUseResult.
+func TestObserverTaskLinksFromToolResponse(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: identity{Key: "k", Label: "@p"}}
+	feed(tr, c, "s1", spawnedChild(observedChild, "Explore ("+observedAgent+")"))
+	feed(tr, c, "s1", observerLaunch("A"))
+	ev := feed(tr, c, "s1", `{"sessionUpdate":"tool_call_update","toolCallId":"A","status":"completed","rawOutput":[{"type":"text","text":"the report"}],"_meta":{"claudeCode":{"toolResponse":{"agentId":"`+observedAgent+`","agentType":"Explore","status":"completed","totalTokens":19543,"totalDurationMs":3527,"totalToolUseCount":1}},"entire":{"recordId":"r"}}}`)
+	mustContain(t, ev, "subagent A → child session "+observedChild, "■ subagent A completed: 3.5s, 19,543 tokens")
+	tk := trackedSession(t, tr, "s1").Tasks["A"]
+	if tk.ChildID != observedChild || tk.Background || trackedSession(t, tr, observedChild).Status == statusEnded {
+		t.Errorf("task = %+v", tk)
+	}
+	if _, ok := trackedSession(t, tr, "s1").Tasks["A"]; !ok || len(trackedSession(t, tr, "s1").Subagents) != 1 {
+		t.Errorf("subagents = %+v", trackedSession(t, tr, "s1").Subagents)
+	}
+}

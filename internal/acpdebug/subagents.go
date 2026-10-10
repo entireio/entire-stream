@@ -242,6 +242,10 @@ func recognize(u update, tasks map[string]*task, openCopilot []*task) recognitio
 	d := delegationOf(u.RawInput)
 	f.Type, f.Description, f.Prompt = d.typ(), d.Description, d.Prompt
 	claudeResponse(f, cc.ToolResponse)
+	if f.Agent == agentNamed && f.ChildID != "" {
+		// A relaying client's agentId names the subagent, not a session.
+		f.ChildHint, f.ChildID = f.ChildID, ""
+	}
 	agentResultText(f, u)
 	codexSpawnFields(f, u)
 	openCodeOutput(f, u.RawOutput)
