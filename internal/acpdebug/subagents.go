@@ -347,7 +347,7 @@ func agentResultText(f *taskFields, u update) {
 	}
 	f.Background = f.Background || strings.HasPrefix(text, "Async agent launched")
 	blocks := usageBlock.FindAllStringSubmatch(text, -1)
-	if blocks == nil || f.Tokens != nil || f.ToolUses != nil || f.DurationMs != nil {
+	if blocks == nil {
 		return
 	}
 	for _, kv := range usageField.FindAllStringSubmatch(blocks[len(blocks)-1][1], -1) {
@@ -355,12 +355,12 @@ func agentResultText(f *taskFields, u update) {
 		if err != nil {
 			continue
 		}
-		switch kv[1] {
-		case "subagent_tokens", "total_tokens":
+		switch {
+		case (kv[1] == "subagent_tokens" || kv[1] == "total_tokens") && f.Tokens == nil:
 			f.Tokens = &tokenUsage{Total: n}
-		case "tool_uses":
+		case kv[1] == "tool_uses" && f.ToolUses == nil:
 			f.ToolUses = &n
-		case "duration_ms":
+		case kv[1] == "duration_ms" && f.DurationMs == nil:
 			f.DurationMs = &n
 		}
 	}

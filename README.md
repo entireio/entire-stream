@@ -308,8 +308,11 @@ session (`subagent_spawned`, as `entire stream` does for Claude subagent
 transcripts and Codex threads), the task links to that session instead: it
 never creates or ends it, and shows the subagent's own state, so a background
 subagent shows as running after its launching call returned. The Claude
-observer's task reads the `agentId` and `<usage>` lines of the Agent result
-text. A task is abandoned
+observer relays the Agent tool's own record of the run (`toolUseResult`:
+the subagent's id, type, status, totals and token counters only) as
+`_meta.claudeCode.toolResponse`; older Claude Code versions that put the
+`agentId` and `<usage>` lines in the result text are read from there, the
+record winning. A task is abandoned
 when its launching call is (its turn or session ended first). Browser views
 get a `task` event on `/debug/live` with the whole record whenever it changes
 (ACP clients never do), and show a task card; subagent tokens are shown next

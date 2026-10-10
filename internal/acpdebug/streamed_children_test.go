@@ -296,3 +296,58 @@ func TestBackgroundChildEndsWithParent(t *testing.T) {
 		t.Errorf("subagents = %+v", s.Subagents)
 	}
 }
+
+// The parent's summary follows its own end line; its background children
+// end after it, in task order, and one that ended first still shows an
+// unknown outcome.
+func TestBackgroundChildrenEndAfterParentSummary(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: identity{Key: "k", Label: "@p"}}
+	feed(tr, c, "kid0", `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hi"}}`)
+	for _, id := range []string{"A", "B"} {
+		kid := map[string]string{"A": "kid0", "B": "kid1"}[id]
+		feed(tr, c, "s1", agentLaunch(id))
+		feed(tr, c, "s1", `{"sessionUpdate":"tool_call_update","toolCallId":"`+id+`","_meta":{"claudeCode":{"toolName":"Agent","toolResponse":{"agentId":"`+kid+`","status":"async_launched"}}}}`)
+		feed(tr, c, "s1", agentDone(id))
+	}
+	tr.mu.Lock()
+	var ev events
+	tr.endLocked(tr.sessions["kid0"], statusEnded, "closed by its client", &ev) // ended on its own first
+	tr.mu.Unlock()
+	out := strings.Join(tr.connDeleted("c1"), "\n")
+	end, sum, kid := strings.Index(out, "session s1 ended"), strings.Index(out, "    owner "), strings.Index(out, "session kid1 ended: parent session ended")
+	if end < 0 || sum < end || kid < sum {
+		t.Fatalf("order: end %d summary %d child %d in:\n%s", end, sum, kid, out)
+	}
+	for _, ch := range trackedSession(t, tr, "s1").Subagents {
+		if ch.State != "unknown" {
+			t.Errorf("subagent %s state %q", ch.SessionID, ch.State)
+		}
+	}
+}
+
+// A child given more work after the agent reported it final mirrors the
+// stream's states again.
+func TestReportedStateYieldsWhenChildRunsAgain(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: identity{Key: "k", Label: "@p"}}
+	feed(tr, c, "root", `{"sessionUpdate":"tool_call","toolCallId":"S","title":"collab spawnAgent","kind":"other","status":"completed","rawInput":{"tool":"spawnAgent","senderThreadId":"root","receiverThreadIds":["kid"],"prompt":"p"}}`)
+	feed(tr, c, "root", spawnedChild("kid", "kid (Ada)"))
+	feed(tr, c, "root", `{"sessionUpdate":"tool_call","toolCallId":"W","title":"collab wait","kind":"other","status":"completed","rawInput":{"tool":"wait","senderThreadId":"root","receiverThreadIds":["kid"]},"rawOutput":{"agentsStates":{"kid":{"status":"errored","message":"boom"}}}}`)
+	feed(tr, c, "root", childState("kid", "running"))
+	feed(tr, c, "root", childState("kid", "cancelled"))
+	if tk := trackedSession(t, tr, "root").Tasks["S"]; tk.ChildState != "cancelled" {
+		t.Errorf("childState = %q", tk.ChildState)
+	}
+}
+
+// Text usage fills only the fields the agent's record left empty.
+func TestTextUsageFillsOnlyMissingFields(t *testing.T) {
+	u := updateOf(t, observerResult("A", doneText))
+	d := int64(5)
+	f := &taskFields{Agent: agentNamed, DurationMs: &d}
+	agentResultText(f, u)
+	if *f.DurationMs != 5 || f.Tokens == nil || f.Tokens.Total != 31895 || f.ToolUses == nil {
+		t.Errorf("fields %+v tokens %+v", f, f.Tokens)
+	}
+}

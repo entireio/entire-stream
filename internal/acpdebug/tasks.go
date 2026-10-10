@@ -182,9 +182,7 @@ func (t *tracker) linkStreamedLocked(s *session, tk *task, ch *child, ev *events
 		}
 	}
 	tk.ChildID = ch.SessionID
-	if ch.State != "" && !tk.reported {
-		tk.ChildState = ch.State
-	}
+	t.mirrorChildState(tk, ch.State)
 	if name := firstNonEmpty(tk.Type, tk.Description); ch.Name == "" && name != "" {
 		ch.Name, cs.Name = name, name
 	}
@@ -198,8 +196,7 @@ func (t *tracker) linkStreamedLocked(s *session, tk *task, ch *child, ev *events
 func (t *tracker) childAnnouncedLocked(s *session, ch *child, ev *events) {
 	for _, tk := range s.Tasks {
 		if tk.ChildID == ch.SessionID {
-			if ch.State != "" && !tk.reported && tk.ChildState != ch.State {
-				tk.ChildState = ch.State
+			if t.mirrorChildState(tk, ch.State) {
 				t.taskChangedLocked(s, tk)
 			}
 			return
@@ -237,9 +234,7 @@ func (t *tracker) linkChildLocked(s *session, tk *task, c call, ev *events) {
 	ev.add(markInfo, "subagent %s → child session %s", tk.ToolCallID, id)
 	cs := t.sessions[id]
 	if cs != nil && cs.announced { // it streams its own lifecycle
-		if ch.State != "" {
-			tk.ChildState = ch.State
-		}
+		t.mirrorChildState(tk, ch.State)
 		return
 	}
 	if cs == nil || cs.Status != statusEnded { // a reused id keeps its end
@@ -383,22 +378,47 @@ func (t *tracker) endChildLocked(s *session, tk *task, state string, ev *events)
 	}
 }
 
-// endBackgroundChildrenLocked ends the child sessions s's background tasks
-// created (a client that streams its children ends them itself): nothing
-// else reports how they finished, so their state becomes unknown.
-func (t *tracker) endBackgroundChildrenLocked(s *session, ev *events) {
+// mirrorChildState copies a streamed child's state onto its task. The
+// agent's own final report wins until the child runs again (given more
+// work), after which the stream's states count again.
+func (t *tracker) mirrorChildState(tk *task, state string) bool {
+	if state == "" || tk.ChildState == state {
+		return false
+	}
+	if tk.reported && !subagentRunning[state] {
+		return false
+	}
+	tk.reported = false
+	tk.ChildState = state
+	return true
+}
+
+// backgroundChildrenLocked marks the child sessions s's background tasks
+// created as of unknown outcome (also one that already ended on its own:
+// nothing reported how its subagent finished) and returns those still to
+// end, in task order.
+func (t *tracker) backgroundChildrenLocked(s *session) []*session {
+	tasks := make([]*task, 0, len(s.Tasks))
 	for _, tk := range s.Tasks {
+		tasks = append(tasks, tk)
+	}
+	sort.Slice(tasks, func(i, j int) bool { return taskBefore(tasks[i], tasks[j]) })
+	var out []*session
+	for _, tk := range tasks {
 		cs := t.sessions[tk.ChildID]
-		if !tk.Background || tk.ChildID == "" || cs == nil || cs.announced || cs.Parent != s.ID || cs.closedOrEnded() {
+		if !tk.Background || tk.ChildID == "" || cs == nil || cs.announced || cs.Parent != s.ID {
 			continue
 		}
 		for _, ch := range s.Subagents {
-			if ch.SessionID == tk.ChildID {
+			if ch.SessionID == tk.ChildID && (ch.State == "" || subagentRunning[ch.State]) {
 				ch.State = "unknown"
 			}
 		}
-		t.endLocked(cs, statusEnded, "parent session "+s.Status+", outcome unknown", ev)
+		if !cs.closedOrEnded() {
+			out = append(out, cs)
+		}
 	}
+	return out
 }
 
 // taskOf returns the task (its launching toolCallId) a tool call belongs
