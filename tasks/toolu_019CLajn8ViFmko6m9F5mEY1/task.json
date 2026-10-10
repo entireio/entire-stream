@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_019CLajn8ViFmko6m9F5mEY1",
+  "agent_id": "a20cfe59ba39c771d",
+  "subagent_type": "general-purpose",
+  "task_description": "Live Codex e2e of stream fixes",
+  "token_usage": {
+    "input_tokens": 70,
+    "cache_creation_tokens": 85270,
+    "cache_read_tokens": 2548934,
+    "output_tokens": 429,
+    "api_call_count": 35
+  },
+  "started_at": "2026-10-09T19:07:50.177229-07:00",
+  "completed_at": "2026-10-09T19:18:12.516747-07:00"
+}
