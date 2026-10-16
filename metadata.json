@@ -1,0 +1,31 @@
+{
+  "cli_version": "0.11.5-nightly.202610061045.30277e885.0.20261007111713-5b9fee4a4005",
+  "checkpoint_id": "01M53ED4EV4CAZ2DV5S2KTA97N",
+  "strategy": "manual-commit",
+  "branch": "peyton/pi-stream",
+  "checkpoints_count": 95,
+  "files_touched": null,
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 4486,
+    "cache_creation_tokens": 12442792,
+    "cache_read_tokens": 865998438,
+    "output_tokens": 1933136,
+    "api_call_count": 2008,
+    "subagent_tokens": {
+      "input_tokens": 804,
+      "cache_creation_tokens": 1901900,
+      "cache_read_tokens": 29427817,
+      "output_tokens": 13867,
+      "api_call_count": 396
+    }
+  }
+}

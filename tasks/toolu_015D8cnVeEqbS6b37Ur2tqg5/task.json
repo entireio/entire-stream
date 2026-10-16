@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_015D8cnVeEqbS6b37Ur2tqg5",
+  "agent_id": "a8aca86fac2962aa2",
+  "subagent_type": "general-purpose",
+  "task_description": "Live runs with fix binary",
+  "token_usage": {
+    "input_tokens": 12,
+    "cache_creation_tokens": 48458,
+    "cache_read_tokens": 296930,
+    "output_tokens": 97,
+    "api_call_count": 6
+  },
+  "started_at": "2026-10-14T13:00:53.173978-07:00",
+  "completed_at": "2026-10-14T13:02:11.05974-07:00"
+}

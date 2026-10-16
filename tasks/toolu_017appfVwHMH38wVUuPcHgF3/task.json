@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_017appfVwHMH38wVUuPcHgF3",
+  "agent_id": "a8df18b36f788c55f",
+  "subagent_type": "Explore",
+  "task_description": "Find the background API work",
+  "token_usage": {
+    "input_tokens": 58,
+    "cache_creation_tokens": 92681,
+    "cache_read_tokens": 1753754,
+    "output_tokens": 362,
+    "api_call_count": 29
+  },
+  "started_at": "2026-10-16T13:34:24.843046-07:00",
+  "completed_at": "2026-10-16T13:38:55.550719-07:00"
+}

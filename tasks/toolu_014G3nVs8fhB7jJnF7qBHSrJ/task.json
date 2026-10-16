@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_014G3nVs8fhB7jJnF7qBHSrJ",
+  "agent_id": "a3095d26970580525",
+  "subagent_type": "Explore",
+  "task_description": "Explore entire-stream streaming state",
+  "token_usage": {
+    "input_tokens": 30,
+    "cache_creation_tokens": 93112,
+    "cache_read_tokens": 819054,
+    "output_tokens": 120,
+    "api_call_count": 15
+  },
+  "started_at": "2026-10-16T13:34:24.843736-07:00",
+  "completed_at": "2026-10-16T13:36:06.845758-07:00"
+}

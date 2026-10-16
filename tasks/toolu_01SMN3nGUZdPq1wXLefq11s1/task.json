@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01SMN3nGUZdPq1wXLefq11s1",
+  "agent_id": "a85c2a65930e409a7",
+  "subagent_type": "Explore",
+  "task_description": "Survey agents for stream observer fit",
+  "token_usage": {
+    "input_tokens": 42,
+    "cache_creation_tokens": 73553,
+    "cache_read_tokens": 1194312,
+    "output_tokens": 353,
+    "api_call_count": 21
+  },
+  "started_at": "2026-10-16T14:18:52.736428-07:00",
+  "completed_at": "2026-10-16T14:22:08.650298-07:00"
+}

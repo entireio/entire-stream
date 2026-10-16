@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_018t7qL6sciTpm1RdMW18MZ7",
+  "agent_id": "a22f730e552f71521",
+  "subagent_type": "general-purpose",
+  "task_description": "Check Claude turn usage vs subagent tokens",
+  "token_usage": {
+    "input_tokens": 40,
+    "cache_creation_tokens": 56199,
+    "cache_read_tokens": 1088910,
+    "output_tokens": 766,
+    "api_call_count": 20
+  },
+  "started_at": "2026-10-13T15:14:23.963334-07:00",
+  "completed_at": "2026-10-13T15:21:09.709877-07:00"
+}

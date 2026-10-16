@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01CPdmaQW7XyRQ4ue8QiKWqk",
+  "agent_id": "a47485c55cd42c7af",
+  "subagent_type": "general-purpose",
+  "task_description": "Review plan chunk 1",
+  "token_usage": {
+    "input_tokens": 20,
+    "cache_creation_tokens": 59858,
+    "cache_read_tokens": 570877,
+    "output_tokens": 101,
+    "api_call_count": 10
+  },
+  "started_at": "2026-10-14T10:25:42.20278-07:00",
+  "completed_at": "2026-10-14T10:27:34.570239-07:00"
+}

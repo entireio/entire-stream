@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_018JvrG2BfhYWQ9MtuUZJuEk",
+  "agent_id": "a54ddaf88d91fcbff",
+  "subagent_type": "general-purpose",
+  "task_description": "Confirm CLI foreground subagent undercount",
+  "token_usage": {
+    "input_tokens": 70,
+    "cache_creation_tokens": 79644,
+    "cache_read_tokens": 2576876,
+    "output_tokens": 316,
+    "api_call_count": 35
+  },
+  "started_at": "2026-10-13T15:26:46.45691-07:00",
+  "completed_at": "2026-10-13T15:32:22.884252-07:00"
+}

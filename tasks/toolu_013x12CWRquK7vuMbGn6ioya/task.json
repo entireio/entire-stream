@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_013x12CWRquK7vuMbGn6ioya",
+  "agent_id": "adb67cc3332fb186e",
+  "subagent_type": "general-purpose",
+  "task_description": "Adversarial review of CLI PR 2777",
+  "token_usage": {
+    "input_tokens": 60,
+    "cache_creation_tokens": 115188,
+    "cache_read_tokens": 2903143,
+    "output_tokens": 538,
+    "api_call_count": 30
+  },
+  "started_at": "2026-10-14T14:04:51.195636-07:00",
+  "completed_at": "2026-10-14T14:16:06.623841-07:00"
+}

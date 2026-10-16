@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_019zj6mp3BamECNJ2zajALB1",
+  "agent_id": "a64ade8c498bb57aa",
+  "subagent_type": "Explore",
+  "task_description": "Explore CLI Pi agent and session refs",
+  "token_usage": {
+    "input_tokens": 36,
+    "cache_creation_tokens": 67356,
+    "cache_read_tokens": 865499,
+    "output_tokens": 499,
+    "api_call_count": 18
+  },
+  "started_at": "2026-10-16T13:34:24.844331-07:00",
+  "completed_at": "2026-10-16T13:37:21.788421-07:00"
+}

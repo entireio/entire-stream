@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01XrctopzdcsVUuocBVCbpnc",
+  "agent_id": "af795d0a4fd320977",
+  "subagent_type": "general-purpose",
+  "task_description": "Review Pi streaming spec",
+  "token_usage": {
+    "input_tokens": 34,
+    "cache_creation_tokens": 79930,
+    "cache_read_tokens": 1030727,
+    "output_tokens": 232,
+    "api_call_count": 17
+  },
+  "started_at": "2026-10-16T14:56:34.534834-07:00",
+  "completed_at": "2026-10-16T14:58:33.838921-07:00"
+}

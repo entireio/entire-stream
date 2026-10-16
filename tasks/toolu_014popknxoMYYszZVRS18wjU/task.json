@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_014popknxoMYYszZVRS18wjU",
+  "agent_id": "a09be2cefcc7bd2ed",
+  "subagent_type": "general-purpose",
+  "task_description": "Live baseline runs with main binary",
+  "token_usage": {
+    "input_tokens": 70,
+    "cache_creation_tokens": 96989,
+    "cache_read_tokens": 2867119,
+    "output_tokens": 456,
+    "api_call_count": 35
+  },
+  "started_at": "2026-10-14T12:30:34.993393-07:00",
+  "completed_at": "2026-10-14T12:38:07.554663-07:00"
+}
