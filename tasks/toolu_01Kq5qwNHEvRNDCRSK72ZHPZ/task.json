@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01Kq5qwNHEvRNDCRSK72ZHPZ",
+  "agent_id": "ae08c6ebd17d32e96",
+  "subagent_type": "general-purpose",
+  "task_description": "Close runner-cited test gaps",
+  "token_usage": {
+    "input_tokens": 84,
+    "cache_creation_tokens": 155080,
+    "cache_read_tokens": 4896345,
+    "output_tokens": 851,
+    "api_call_count": 42
+  },
+  "started_at": "2026-10-19T15:33:55.367991-07:00",
+  "completed_at": "2026-10-19T15:40:44.00906-07:00"
+}
