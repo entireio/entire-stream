@@ -9170,3 +9170,7 @@ yes and you know we're doingthis in the streamed repo
   
   I removed each behaviour in turn and the matching test failed every time (Pi-only exemption, non-Pi Preview, byte bound, 256-key cap, id check, Forward size check). I reverted each change afterwards.
 </agent-message>
+
+---
+
+proceed
