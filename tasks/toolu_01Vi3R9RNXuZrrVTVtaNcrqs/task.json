@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01Vi3R9RNXuZrrVTVtaNcrqs",
+  "agent_id": "aa5d9968a07b7e6f1",
+  "subagent_type": "general-purpose",
+  "task_description": "Containment audit of PR 13",
+  "token_usage": {
+    "input_tokens": 50,
+    "cache_creation_tokens": 141119,
+    "cache_read_tokens": 2804194,
+    "output_tokens": 817,
+    "api_call_count": 25
+  },
+  "started_at": "2026-10-19T15:52:32.322814-07:00",
+  "completed_at": "2026-10-19T15:57:40.657079-07:00"
+}
