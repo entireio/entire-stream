@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01JL51WFFb2NJbH77M3jWgCu",
+  "agent_id": "a419370c0fc646928",
+  "subagent_type": "pr-review-toolkit:code-reviewer",
+  "task_description": "PR readiness review of PR 13",
+  "token_usage": {
+    "input_tokens": 34,
+    "cache_creation_tokens": 115955,
+    "cache_read_tokens": 1379169,
+    "output_tokens": 558,
+    "api_call_count": 17
+  },
+  "started_at": "2026-10-19T13:38:30.636484-07:00",
+  "completed_at": "2026-10-19T13:40:54.335058-07:00"
+}

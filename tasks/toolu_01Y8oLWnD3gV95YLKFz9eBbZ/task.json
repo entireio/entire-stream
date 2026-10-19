@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01Y8oLWnD3gV95YLKFz9eBbZ",
+  "agent_id": "a071be061f7fe4a98",
+  "subagent_type": "general-purpose",
+  "task_description": "Adversarial review of PR 13",
+  "token_usage": {
+    "input_tokens": 100,
+    "cache_creation_tokens": 182405,
+    "cache_read_tokens": 6193349,
+    "output_tokens": 1297,
+    "api_call_count": 50
+  },
+  "started_at": "2026-10-19T13:38:30.63749-07:00",
+  "completed_at": "2026-10-19T13:49:48.855897-07:00"
+}
