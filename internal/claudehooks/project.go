@@ -56,10 +56,10 @@ func Resolve(ctx context.Context, cwd string) (*Project, error) {
 	return &Project{Repo: root, gitDir: gitDir}, nil
 }
 
-func (p *Project) requireUntracked(ctx context.Context) error {
-	out, err := git(ctx, p.Repo, "ls-files", "--error-unmatch", "--", SettingsPath)
+func (p *Project) requireUntracked(ctx context.Context, path string) error {
+	out, err := git(ctx, p.Repo, "ls-files", "--error-unmatch", "--", path)
 	if err == nil || len(out) > 0 {
-		return errors.New(".claude/settings.local.json is tracked; refusing to change or use it for local observer hooks")
+		return errors.New(path + " is tracked; refusing to change or use it for the local observer")
 	}
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
@@ -79,8 +79,10 @@ func readSettings(root *os.Root) ([]byte, error) {
 	return data, nil
 }
 
+// Installed reports whether the Claude hooks are in place. The Pi extension
+// (PiInstalled) is optional: Claude streaming never depends on it.
 func (p *Project) Installed(ctx context.Context) (bool, error) {
-	if err := p.requireUntracked(ctx); err != nil {
+	if err := p.requireUntracked(ctx, SettingsPath); err != nil {
 		return false, err
 	}
 	root, err := os.OpenRoot(p.Repo)
@@ -104,14 +106,15 @@ func (p *Project) Installed(ctx context.Context) (bool, error) {
 	if err != nil || !ok {
 		return ok, err
 	}
-	return p.ignored(ctx)
+	return p.excluded(ctx, SettingsPath)
 }
 
-// Change installs/removes hooks only after explicit user consent. A lock protects
-// against two observer installers; a second read detects edits by other tools.
-// Uninstallation retains the ignore rule and file: they may hold user settings.
+// Change installs/removes the Claude hooks, only after explicit user consent
+// (which also covers ChangePi). A lock protects against two observer
+// installers; a second read detects edits by other tools. Uninstallation
+// retains the ignore rule and file: they may hold user settings.
 func (p *Project) Change(ctx context.Context, install bool) (changed bool, err error) {
-	if err := p.requireUntracked(ctx); err != nil {
+	if err := p.requireUntracked(ctx, SettingsPath); err != nil {
 		return false, err
 	}
 	root, err := os.OpenRoot(p.Repo)
@@ -148,7 +151,7 @@ func (p *Project) Change(ctx context.Context, install bool) (changed bool, err e
 	}
 	// Ensure exclusion even when the hooks themselves are already installed.
 	if install {
-		if err := p.ensureIgnored(ctx); err != nil {
+		if err := p.ensureExcluded(ctx, SettingsPath, "/.claude/settings.local.json", "# Local Claude settings (entire-stream)"); err != nil {
 			return false, err
 		}
 	}
@@ -185,20 +188,20 @@ func lock(root *os.Root) (func() error, error) {
 	}, nil
 }
 
-func (p *Project) ignored(ctx context.Context) (bool, error) {
-	_, err := git(ctx, p.Repo, "check-ignore", "--quiet", "--", SettingsPath)
+func (p *Project) excluded(ctx context.Context, path string) (bool, error) {
+	_, err := git(ctx, p.Repo, "check-ignore", "--quiet", "--", path)
 	if err == nil {
 		return true, nil
 	}
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
-		return false, fmt.Errorf("check local settings exclusion: %w", err)
+		return false, fmt.Errorf("check local exclusion of %s: %w", path, err)
 	}
 	return false, nil
 }
 
-func (p *Project) ensureIgnored(ctx context.Context) (err error) {
-	ignored, err := p.ignored(ctx)
+func (p *Project) ensureExcluded(ctx context.Context, path, rule, comment string) (err error) {
+	ignored, err := p.excluded(ctx, path)
 	if err != nil || ignored {
 		return err
 	}
@@ -228,7 +231,7 @@ func (p *Project) ensureIgnored(ctx context.Context) (err error) {
 	if len(after) > 0 && after[len(after)-1] != '\n' {
 		after = append(after, '\n')
 	}
-	after = append(after, []byte("\n# Local Claude settings (entire-stream)\n/.claude/settings.local.json\n")...)
+	after = append(after, []byte("\n"+comment+"\n"+rule+"\n")...)
 	if err := localfs.WriteAtomic(info, "exclude", after, 0o600); err != nil {
 		return fmt.Errorf("write local git exclusions: %w", err)
 	}

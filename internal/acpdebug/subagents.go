@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -55,14 +56,56 @@ type delegation struct {
 	Description   string          `json:"description"`
 	Prompt        string          `json:"prompt"`
 	ToolName      string          `json:"_toolName"` // Cursor
+	Agent         string          `json:"agent"`     // Pi, one task
+	Task          string          `json:"task"`      // Pi, one task
 }
 
-func delegationOf(raw json.RawMessage) delegation {
+func delegationOf(u update) delegation {
 	var d delegation
-	if !isObject(raw) || !decode(raw, &d) {
+	if !isObject(u.RawInput) || !decode(u.RawInput, &d) {
 		return delegation{}
 	}
+	if isPiSubagent(u) {
+		piDelegation(&d, u.RawInput)
+	}
 	return d
+}
+
+// piDelegation reads Pi's subagent input: one task names its agent and
+// prompt; parallel tasks or a chain name their distinct agents, described
+// by their mode and size.
+func piDelegation(d *delegation, raw json.RawMessage) {
+	if d.Agent != "" && d.Task != "" {
+		d.AgentType, d.Prompt = d.Agent, d.Task
+		return
+	}
+	type step struct {
+		Agent string `json:"agent"`
+	}
+	var in struct {
+		Tasks []step `json:"tasks"`
+		Chain []step `json:"chain"`
+	}
+	if !decode(raw, &in) {
+		return
+	}
+	steps, desc := in.Tasks, fmt.Sprintf("parallel: %d tasks", len(in.Tasks))
+	if len(steps) == 0 {
+		steps, desc = in.Chain, fmt.Sprintf("chain: %d steps", len(in.Chain))
+	}
+	if len(steps) == 0 {
+		return
+	}
+	var agents []string
+	for _, s := range steps {
+		if s.Agent != "" && !slices.Contains(agents, s.Agent) {
+			agents = append(agents, s.Agent)
+		}
+	}
+	d.AgentType = strings.Join(agents, ", ")
+	if d.Description == "" {
+		d.Description = desc
+	}
 }
 
 // isCopilot reports Copilot's launch input: agent_type and prompt, with a
@@ -144,8 +187,10 @@ func isLaunch(u update) (agent string, ok bool) {
 		return agentOpenCode, true
 	case codexOf(u).isSpawn(u.Title):
 		return agentCodex, true
+	case isPiSubagent(u):
+		return agentNamed, true
 	}
-	d := delegationOf(u.RawInput)
+	d := delegationOf(u)
 	switch {
 	case isAgentTool(u.Title) && d.typ() != "":
 		// A client titling the call with Claude's tool name (the entire
@@ -162,6 +207,22 @@ func isLaunch(u update) (agent string, ok bool) {
 		return agentGuess, true
 	}
 	return "", false
+}
+
+// isPiSubagent reports Pi's subagent tool call as the entire stream observer
+// sends it: titled with the tool name, kind other, its input naming one
+// task, parallel tasks or a chain.
+func isPiSubagent(u update) bool {
+	if u.Title != "subagent" || u.ToolKind != "other" || !isObject(u.RawInput) {
+		return false
+	}
+	var in struct {
+		Agent string          `json:"agent"`
+		Task  string          `json:"task"`
+		Tasks json.RawMessage `json:"tasks"`
+		Chain json.RawMessage `json:"chain"`
+	}
+	return decode(u.RawInput, &in) && ((in.Agent != "" && in.Task != "") || len(in.Tasks) > 0 || len(in.Chain) > 0)
 }
 
 // taskFields is what one update tells about a task (zero fields: unknown).
@@ -239,7 +300,7 @@ func recognize(u update, tasks map[string]*task, openCopilot []*task) recognitio
 	if known != nil {
 		f.Agent = known.Agent
 	}
-	d := delegationOf(u.RawInput)
+	d := delegationOf(u)
 	f.Type, f.Description, f.Prompt = d.typ(), d.Description, d.Prompt
 	claudeResponse(f, cc.ToolResponse)
 	if f.Agent == agentNamed && f.ChildID != "" {
@@ -250,6 +311,7 @@ func recognize(u update, tasks map[string]*task, openCopilot []*task) recognitio
 	codexSpawnFields(f, u)
 	openCodeOutput(f, u.RawOutput)
 	cursorOutput(f, u.RawOutput)
+	piUsage(f, u)
 	// Only a finished call's output is the subagent's result: while it
 	// runs, Claude's content echoes the prompt.
 	if u.Status == callCompleted || u.Status == callFailed {
@@ -531,6 +593,17 @@ func openCodeOutput(f *taskFields, raw json.RawMessage) {
 		return
 	}
 	f.ChildID, f.Model = o.Metadata.SessionID, o.Metadata.Model.ModelID
+}
+
+// piUsage reads the summed usage of a Pi subagent call's children, which
+// the entire stream observer adds to the call's result.
+func piUsage(f *taskFields, u update) {
+	var e struct {
+		SubagentUsage *tokenUsage `json:"subagentUsage"`
+	}
+	if raw := u.Meta["entire"]; len(raw) > 0 && decode(raw, &e) && e.SubagentUsage != nil {
+		f.Tokens = e.SubagentUsage
+	}
 }
 
 // cursorOutput reads Cursor's task result duration.

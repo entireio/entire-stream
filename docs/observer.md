@@ -11,8 +11,10 @@ CLI's Go module, agent interfaces, session storage, or checkpoint lifecycle.
   First use offers to install hooks; the default answer is **No**. Without an
   interactive input, use the explicit install command or `--install-hooks`.
 - `entire stream --install-hooks`: consent to install/update hooks and start.
-- `entire stream hooks install`: install hooks without starting a stream.
-- `entire stream hooks uninstall`: remove only this plugin's hook entries.
+- `entire stream hooks install`: install hooks (and, best-effort, the Pi
+  extension) without starting a stream.
+- `entire stream hooks uninstall`: remove only this plugin's hook entries
+  and its Pi extension.
 - `entire stream hook`: internal callback receiving Claude's native JSON on
   stdin. With no `ENTIRE_STREAM`, it returns without reading stdin or doing I/O.
 - `entire stream agent-help [--json]`: plugin help, also reachable through
@@ -101,6 +103,7 @@ long-running observer, not in an agent hook. The receiver rejects browser
 Origins, requires a random bearer token, accepts only its selected checkout,
 and has a bounded queue (128 events). Refused events are reported once, with
 one generic message.
+Each event is at most 16 KiB, except Pi messages and prompts (up to 4 MiB).
 
 Transcript paths are verified against the selected Claude home and the encoded
 checkout directory. Session IDs cannot name paths or devices. The observer
@@ -156,6 +159,76 @@ ignored; images get a placeholder. Hooks don't emit duplicate prompt content.
 `_meta.entire.observer.readOnly` disables the web composer and makes the server
 refuse control requests before tracking them. Observer `turnEnd` metadata also
 closes the server's turn: there was no ACP prompt request to answer.
+
+### Pi sessions
+
+`hooks install` also writes `.pi/extensions/entire-stream/index.ts` (locally
+excluded, best-effort, never over someone else's file; uninstall removes it
+only if it starts with the extension's header line). Pi plays the hooks'
+part through that extension: with `ENTIRE_STREAM` set to a local observer
+endpoint, it POSTs the same receiver `SessionStart`, `TurnStart` (with the
+prompt), `TurnEnd` (with `failed` when the last answer stopped on an error),
+`SessionEnd`, `Branch` and `Preview` events, plus `Message` events for a
+subagent without a session file. It posts with `node:http`, so the
+`HTTP_PROXY` Pi applies to `fetch` never sees the content. Lifecycle events
+go out in order; requests time out quickly and only shutdown waits, at most
+about 1 s. If an event was lost, `SessionEnd` carries `failed`, which the
+observer turns into `incomplete` (not a failed turn).
+
+Pi's session file (`<pi-agent-dir>/sessions/--<cwd>--/*.jsonl`, or
+`--pi-session-dir`) is the content source, read like a Claude transcript. A
+session with neither file nor parent (`pi --no-session`) is reported once
+and not streamed. With a flat `--pi-session-dir`, a session registers once
+its file has a complete header naming this checkout. If Pi's sessions can't
+be watched at startup, the observer reports `Pi not observed: <err>` and
+runs without Pi; a later Pi watch failure stops the observer. An entry whose
+parent was never read (a skipped one) doesn't move the branch, and a
+skipped record marks the session `incomplete`. The
+extension's no-op `tool_call` handler makes Pi write the assistant message
+that made a call before running the tool, so a subagent's launch is in the
+parent's file before the child reports itself. A `SessionStart` for a
+session already observed (`/reload`, a resume) cancels a pending
+`SessionEnd` (an open turn still gets its end); a closed one reopens as
+above.
+
+- **Previews** (answer text, thinking, tool partial output; at most one per
+  key and kind every 100 ms) are forwarded live with `_meta.entire.preview`
+  and never during replay. The debug server keeps them out of replay history; the
+  message read from the file carries `_meta.entire.replaces` with the
+  preview's key, and the viewer swaps it in. A tool preview is forwarded only
+  while its call is open (read from the file, no result yet). Claude gets no
+  previews because its transcript batches show progress well enough; Pi
+  writes a message to its file only once it's complete, so these previews
+  are the only way to show an answer in progress.
+- **First prompt:** Pi writes a new session's file only at its first
+  answer, so `TurnStart` carries the prompt (text only, at most 512 Ki
+  characters). While the file doesn't exist, the observer sends it at once
+  as a final `user_message_chunk` with `entryId` `prompt`; the file's
+  matching user entry is not sent again, and branch moves drop and resend
+  it under that id. Later prompts are in the file before their answer.
+  Still late (after the first answer's preview): a prompt with images or
+  over 512 Ki characters, and every first prompt with `--pi-session-dir`
+  (the session registers only once its file exists; no previews either). A
+  `/fork` at a root user entry can show its prompt twice (rare).
+- **Branch moves:** every update carries `_meta.entire.entryId`. Pi writes
+  nothing for `/tree`, so the extension reports old and new leaf; the
+  observer sends one `drop` event with the entry ids that left the branch
+  and resends the stored updates of entries that came back (the last 4096
+  entries). A missed move is applied from the next entry's `parentId`.
+- **Subagents:** the extension sets `ENTIRE_STREAM_PARENT` to its session
+  id, so any `pi` the session starts reports that parent. A child with a
+  file is linked at once (`subagent_spawned`); a file-less child is matched
+  by its first prompt (`Task: …`) to the parent's open `subagent` calls
+  (single, parallel and chain tasks, `{previous}` as a wildcard) and linked
+  with that call's `toolCallId`; every child of a parallel or chain call is
+  listed on that call's card with its own state. Its messages are numbered:
+  a gap, an unreadable message, a `SessionEnd` with a higher last number, a
+  failed delivery, or no `SessionEnd` before the parent's call result or
+  session end marks it `incomplete`. Its end state (completed, failed, cancelled) comes from its
+  last `stopReason` (cancelled when its session ends mid-turn), otherwise
+  completed if its call completed, else cancelled. The card lists every
+  child and shows the call's token totals (`_meta.entire.subagentUsage`,
+  summed from the result's details) and agent names.
 
 ## Prototype boundaries
 

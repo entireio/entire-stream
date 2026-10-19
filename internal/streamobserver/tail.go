@@ -56,8 +56,8 @@ func (w *watched) readChanges(ctx context.Context, out *sink) (result readResult
 		}
 		if errors.Is(err, io.EOF) {
 			if len(line) >= maxLineBytes {
-				// One record over the limit must not stop every session:
-				// skip it, visibly.
+				// One record over the limit (Pi images) must not stop every
+				// session: skip it, visibly.
 				w.offset += int64(len(line))
 				w.skipping = true
 				result.more = true
@@ -79,7 +79,7 @@ func (w *watched) readChanges(ctx context.Context, out *sink) (result readResult
 		if err != nil {
 			return result, fmt.Errorf("read transcript: %w", err)
 		}
-		updates, err := decodeLine(line)
+		updates, err := w.decode(line)
 		if err != nil {
 			return result, err
 		}
@@ -130,17 +130,18 @@ func (w *watched) finish(ctx context.Context, out *sink) error {
 	if err := w.endReplay(ctx, out); err != nil {
 		return err
 	}
+	if w.beforeEnd != nil {
+		if err := w.beforeEnd(ctx); err != nil {
+			return err
+		}
+	}
 	// A session end right after its turn's end (nothing read since) closes
 	// without ending that turn twice.
 	if w.pendingEnd != eventSessionEnd || !w.turnEnded {
-		reason := "end_turn"
-		if w.failed {
-			reason = "error"
-		}
-		if err := out.update(ctx, w.id, infoEvent("turnEnd", object{"stopReason": reason})); err != nil {
+		if err := out.update(ctx, w.id, infoEvent("turnEnd", object{"stopReason": w.stopReason(w.failed)})); err != nil {
 			return err
 		}
-		w.turnEnded = true
+		w.turnEnded, w.turnOpen = true, false
 	}
 	if w.pendingEnd == eventSessionEnd {
 		if err := out.post(ctx, w.id, object{fieldJSONRPC: rpcVersion, fieldMethod: "session/close", fieldParams: object{fieldSessionID: w.id}}); err != nil {
@@ -150,4 +151,16 @@ func (w *watched) finish(ctx context.Context, out *sink) error {
 	}
 	w.pendingEnd = ""
 	return nil
+}
+
+// stopReason is a turn end's ACP stopReason. A Pi answer stopped with Esc
+// is recorded as aborted: the turn was cancelled.
+func (w *watched) stopReason(failed bool) string {
+	switch {
+	case failed:
+		return stopError
+	case w.pi != nil && w.pi.lastStop == "aborted":
+		return statusCancelled
+	}
+	return "end_turn"
 }

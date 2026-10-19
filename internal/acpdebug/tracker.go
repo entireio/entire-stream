@@ -1,6 +1,7 @@
 package acpdebug
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -331,9 +332,33 @@ type target struct {
 	Always bool
 }
 
+// isPreview reports whether raw is a session/update carrying a live
+// preview (_meta.entire.preview): forwarded to current viewers, never kept
+// for replay.
+func isPreview(raw []byte) bool {
+	if !bytes.Contains(raw, []byte(`"preview"`)) {
+		return false
+	}
+	var m struct {
+		Params struct {
+			Update struct {
+				Meta struct {
+					Entire struct {
+						Preview json.RawMessage `json:"preview"`
+					} `json:"entire"`
+				} `json:"_meta"`
+			} `json:"update"`
+		} `json:"params"`
+	}
+	return json.Unmarshal(raw, &m) == nil && len(m.Params.Update.Meta.Entire.Preview) > 0
+}
+
 // recordHistoryLocked stores raw for session/load replay unless a history
 // limit would be exceeded; the first refusal is warned about once.
 func (t *tracker) recordHistoryLocked(s *session, raw []byte, ev *events) {
+	if isPreview(raw) {
+		return // live only: the final message replaces it
+	}
 	// After the first refusal nothing more is stored, so a replay is a clean
 	// prefix of the session rather than one with holes in it.
 	if !s.histWarned && len(s.history) < historyLimit && s.historyBytes+len(raw) <= historyBytesLimit {
@@ -526,7 +551,7 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 	}
 	if s.closedOrEnded() && s.ReadOnly && observerAnnounce(u) {
 		// A hook observer announces a session again when its agent starts
-		// it again (a resume, a restarted observer): live again.
+		// it again (Pi /reload, a resume): live again, like a resume.
 		ev.add(markResume, "session %s reopened by its observer after it %s", s.ID, s.Status)
 		s.Status = statusIdle
 	}
@@ -692,6 +717,16 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 			ev.add(markInfo, "subagent %s %q spawned by %s", childID, name, s.ID)
 		}
 		t.sessions[childID].announced = true
+		// Pi names the call that launched the child; one call can run
+		// several (parallel tasks or a chain).
+		if tk := s.Tasks[u.ToolCallID]; tk != nil {
+			switch {
+			case tk.ChildID == "" && tk.hint == "":
+				tk.hint = childID
+			case tk.ChildID != "" && !tk.hasChild(childID):
+				t.addChildLocked(s, tk, ch, ev)
+			}
+		}
 		t.childAnnouncedLocked(s, ch, ev)
 	case "subagent_state_update":
 		if u.SubagentSessionID == "" {
@@ -736,9 +771,12 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 	return true
 }
 
+// stateRunning is the state of a subagent known only to be working.
+const stateRunning = "running"
+
 // subagentRunning lists subagent states that mean it is still working; any
 // other state ends the subagent's session.
-var subagentRunning = map[string]bool{"pending": true, "started": true, "running": true, "in_progress": true, "active": true}
+var subagentRunning = map[string]bool{"pending": true, "started": true, stateRunning: true, "in_progress": true, "active": true}
 
 func subagentTerminal(state string) bool { return !subagentRunning[state] }
 
@@ -1544,7 +1582,7 @@ func (t *tracker) summaryLocked(s *session) events {
 	if len(s.Subagents) > 0 {
 		var subs []string
 		for _, ch := range s.Subagents {
-			subs = append(subs, fmt.Sprintf("%s %q (%s)", ch.SessionID, ch.Name, firstNonEmpty(ch.State, "running")))
+			subs = append(subs, fmt.Sprintf("%s %q (%s)", ch.SessionID, ch.Name, firstNonEmpty(ch.State, stateRunning)))
 		}
 		line("subagents: %s", strings.Join(subs, ", "))
 	}

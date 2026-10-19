@@ -60,23 +60,19 @@ func (s *sessionStore) watchDirectory() (string, os.FileInfo, bool, error) {
 		if path != s.home {
 			return watchDirectoryInfo(root, resolved, false)
 		}
-		projects, err := localfs.Child(root, "projects")
-		if errors.Is(err, os.ErrNotExist) {
-			return watchDirectoryInfo(root, resolved, false)
+		dir := resolved
+		for _, folder := range s.folders {
+			child, err := localfs.Child(root, folder)
+			if errors.Is(err, os.ErrNotExist) {
+				return watchDirectoryInfo(root, dir, false)
+			}
+			if err != nil {
+				return "", nil, false, fmt.Errorf("open watch folder %s: %w", folder, err)
+			}
+			defer child.Close()
+			root, dir = child, filepath.Join(dir, folder)
 		}
-		if err != nil {
-			return "", nil, false, fmt.Errorf("open watch projects directory: %w", err)
-		}
-		defer projects.Close()
-		project, err := localfs.Child(projects, s.project)
-		if errors.Is(err, os.ErrNotExist) {
-			return watchDirectoryInfo(projects, filepath.Join(resolved, "projects"), false)
-		}
-		if err != nil {
-			return "", nil, false, fmt.Errorf("open watch project directory: %w", err)
-		}
-		defer project.Close()
-		return watchDirectoryInfo(project, filepath.Join(resolved, "projects", s.project), true)
+		return watchDirectoryInfo(root, dir, true)
 	}
 }
 
@@ -106,7 +102,7 @@ func (w *directoryWatch) refresh() (bool, error) {
 		old = ""
 	}
 	if err := w.watcher.Add(path); err != nil {
-		return false, fmt.Errorf("watch Claude transcript directory (check filesystem support and open-file/watch limits): %w", err)
+		return false, fmt.Errorf("watch %s session directory (check filesystem support and open-file/watch limits): %w", w.store.label, err)
 	}
 	// Notifications never authorize content reads; those still use sessionStore.
 	// Verify the pathname wasn't redirected during the path-based fsnotify Add.
@@ -150,4 +146,19 @@ func (w *directoryWatch) changed(event fsnotify.Event) (name string, all bool, e
 		return filepath.Base(path), false, nil
 	}
 	return "", false, nil
+}
+
+// events and errors are nil (a select arm that never fires) without a watch.
+func (w *directoryWatch) events() <-chan fsnotify.Event {
+	if w == nil {
+		return nil
+	}
+	return w.watcher.Events
+}
+
+func (w *directoryWatch) errors() <-chan error {
+	if w == nil {
+		return nil
+	}
+	return w.watcher.Errors
 }
