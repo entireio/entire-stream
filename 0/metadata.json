@@ -1,0 +1,2823 @@
+{
+  "cli_version": "0.11.5-nightly.202610061045.30277e885.0.20261007111713-5b9fee4a4005",
+  "checkpoint_id": "01M5AZ9JQX27PW1ZEAAB4EAHDX",
+  "session_id": "d1a45cbd-80bb-4c0e-9b3e-451d679f478b",
+  "strategy": "manual-commit",
+  "created_at": "2026-10-19T20:57:50.850565Z",
+  "branch": "peyton/pi-stream",
+  "checkpoints_count": 5,
+  "save_step_count": 155,
+  "files_touched": [],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "7438bd98b39e",
+  "checkpoint_transcript_start": 18495,
+  "transcript_lines_at_start": 18495,
+  "compact_transcript_start": 2758,
+  "token_usage": {
+    "input_tokens": 0,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 0,
+    "output_tokens": 0,
+    "api_call_count": 0
+  },
+  "skill_events_version": 1,
+  "skill_events": [
+    {
+      "id": "claude-skill-toolu_01E52N2oNurY1q7JUiAGxFLK",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "superpowers:brainstorming"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "ec41f775a1e3",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 325,
+        "end": 326,
+        "entry_ids": [
+          "c2e4cb26-d451-4d2c-beed-e194c7eac5c7"
+        ],
+        "tool_use_id": "toolu_01E52N2oNurY1q7JUiAGxFLK"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01E52N2oNurY1q7JUiAGxFLK"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: superpowers:brainstorming",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_013J2AKKsR3hDX736M8RD8qK",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "superpowers:writing-plans"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "444b6715bacb",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 1063,
+        "end": 1064,
+        "entry_ids": [
+          "88ea400c-35cc-4b86-8bb6-904216ab734c"
+        ],
+        "tool_use_id": "toolu_013J2AKKsR3hDX736M8RD8qK"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_013J2AKKsR3hDX736M8RD8qK"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: superpowers:writing-plans",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01JNr4f9wK34SHWfcHdhbA5W",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "superpowers:subagent-driven-development"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "444b6715bacb",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 1217,
+        "end": 1218,
+        "entry_ids": [
+          "b3c4adf2-4b0a-47b1-8e23-bb5a48e24095"
+        ],
+        "tool_use_id": "toolu_01JNr4f9wK34SHWfcHdhbA5W"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01JNr4f9wK34SHWfcHdhbA5W"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: superpowers:subagent-driven-development",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_018YTUVJFXFi96jPRmLo9sMc",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "superpowers:brainstorming"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "cf6b2c8d34a8",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 10520,
+        "end": 10521,
+        "entry_ids": [
+          "26a6596e-6512-4c82-ac10-47c7aa2453de"
+        ],
+        "tool_use_id": "toolu_018YTUVJFXFi96jPRmLo9sMc"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_018YTUVJFXFi96jPRmLo9sMc"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: superpowers:brainstorming",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01QUr1aFoYgv7142ucdgBofh",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "superpowers:writing-plans"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "cf6b2c8d34a8",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 11031,
+        "end": 11032,
+        "entry_ids": [
+          "8fc30b28-48ad-4814-866b-205aaebbbf67"
+        ],
+        "tool_use_id": "toolu_01QUr1aFoYgv7142ucdgBofh"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01QUr1aFoYgv7142ucdgBofh"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: superpowers:writing-plans",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_014726E2NZkeyDGMcADsFZeY",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "superpowers:subagent-driven-development"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "cf6b2c8d34a8",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 11417,
+        "end": 11418,
+        "entry_ids": [
+          "03d68571-9bba-4c6e-a97e-3a0b2b4d6ed1"
+        ],
+        "tool_use_id": "toolu_014726E2NZkeyDGMcADsFZeY"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_014726E2NZkeyDGMcADsFZeY"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: superpowers:subagent-driven-development",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01EiZ3STnuTwvEx4ZWpo1yFf",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "superpowers:writing-plans"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "1a6920571f4d",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 14298,
+        "end": 14299,
+        "entry_ids": [
+          "f51dc45a-3f7d-4e29-b294-4db2785e4d16"
+        ],
+        "tool_use_id": "toolu_01EiZ3STnuTwvEx4ZWpo1yFf"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01EiZ3STnuTwvEx4ZWpo1yFf"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: superpowers:writing-plans",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_017MNfuBv293djxAyb3HcDcg",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "superpowers:brainstorming"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "1a6920571f4d",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 16026,
+        "end": 16027,
+        "entry_ids": [
+          "1da41f2c-77c4-4268-bbf2-5373b0ee58a0"
+        ],
+        "tool_use_id": "toolu_017MNfuBv293djxAyb3HcDcg"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_017MNfuBv293djxAyb3HcDcg"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: superpowers:brainstorming",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_018VGX3Ci6WcQuraawqoEfLV",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "superpowers:writing-plans"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "1a6920571f4d",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 16611,
+        "end": 16612,
+        "entry_ids": [
+          "0a91835c-b61e-4d90-a78c-fe7cf83b5734"
+        ],
+        "tool_use_id": "toolu_018VGX3Ci6WcQuraawqoEfLV"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_018VGX3Ci6WcQuraawqoEfLV"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: superpowers:writing-plans",
+        "default_collapsed": true
+      }
+    },
+    {
+      "id": "claude-skill-toolu_01PF8WkQALuXP7wxjAvnMwrh",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "superpowers:subagent-driven-development"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "1a6920571f4d",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 16936,
+        "end": 16937,
+        "entry_ids": [
+          "da7a4ff6-926a-4764-a740-3be34708afa6"
+        ],
+        "tool_use_id": "toolu_01PF8WkQALuXP7wxjAvnMwrh"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01PF8WkQALuXP7wxjAvnMwrh"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: superpowers:subagent-driven-development",
+        "default_collapsed": true
+      }
+    }
+  ],
+  "session_metrics": {
+    "turn_count": 448
+  },
+  "prompt_attributions": [
+    {
+      "checkpoint_number": 2,
+      "user_lines_added": 0,
+      "user_lines_removed": 0,
+      "agent_lines_added": 0,
+      "agent_lines_removed": 0
+    },
+    {
+      "checkpoint_number": 3,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 4,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 5,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 6,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 7,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 8,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 9,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 10,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 11,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 12,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 13,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 14,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 15,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 16,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 17,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 18,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 19,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 20,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 21,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 22,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 23,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 24,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 25,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 26,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 27,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 28,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 29,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 30,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 31,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 32,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 33,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 34,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 35,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 36,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 37,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 38,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 39,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 40,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 41,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 42,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 43,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 44,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 45,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 46,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 47,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 48,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 49,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 50,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 51,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 52,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 53,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 54,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 55,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 56,
+      "user_lines_added": 0,
+      "user_lines_removed": 0,
+      "agent_lines_added": 0,
+      "agent_lines_removed": 0
+    },
+    {
+      "checkpoint_number": 57,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 58,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 59,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 60,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 61,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 62,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 63,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 64,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 65,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 66,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 67,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 68,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 69,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 70,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 71,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 72,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 73,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 74,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 75,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 76,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 77,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 78,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 79,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 80,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 81,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 82,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 83,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 84,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 85,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 86,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10117,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 87,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10248,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 88,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 10302,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 89,
+      "user_lines_added": 502,
+      "user_lines_removed": 6,
+      "agent_lines_added": 10302,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 12
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 6
+      }
+    },
+    {
+      "checkpoint_number": 90,
+      "user_lines_added": 502,
+      "user_lines_removed": 6,
+      "agent_lines_added": 10302,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 12
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 6
+      }
+    },
+    {
+      "checkpoint_number": 91,
+      "user_lines_added": 540,
+      "user_lines_removed": 7,
+      "agent_lines_added": 10302,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 50
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 7
+      }
+    },
+    {
+      "checkpoint_number": 92,
+      "user_lines_added": 540,
+      "user_lines_removed": 7,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 50
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 7
+      }
+    },
+    {
+      "checkpoint_number": 93,
+      "user_lines_added": 684,
+      "user_lines_removed": 80,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 144,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 50
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 73,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 7
+      }
+    },
+    {
+      "checkpoint_number": 94,
+      "user_lines_added": 810,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 268,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 95,
+      "user_lines_added": 810,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 268,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 96,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 97,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 98,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 99,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 100,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 101,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 102,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 103,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 104,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 105,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 106,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 107,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 108,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 109,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 110,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 111,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 112,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 113,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 114,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 115,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 116,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 117,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 118,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 119,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 120,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 121,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 122,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 123,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 124,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 125,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 126,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 127,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 128,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 129,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 130,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 131,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 132,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 133,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 134,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 135,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 136,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 137,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 138,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 139,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 140,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 141,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 142,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 143,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 144,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 145,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 146,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 147,
+      "user_lines_added": 821,
+      "user_lines_removed": 118,
+      "agent_lines_added": 13119,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269,
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 279,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 52
+      },
+      "user_removed_per_file": {
+        "docs/superpowers/plans/2026-10-16-pi-streaming.md": 109,
+        "docs/superpowers/specs/2026-10-16-pi-streaming-design.md": 9
+      }
+    },
+    {
+      "checkpoint_number": 148,
+      "user_lines_added": 0,
+      "user_lines_removed": 0,
+      "agent_lines_added": 0,
+      "agent_lines_removed": 0
+    },
+    {
+      "checkpoint_number": 149,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 13332,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 150,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 13332,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 151,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 13332,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 152,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 13332,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 153,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 13332,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 154,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 13332,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    },
+    {
+      "checkpoint_number": 155,
+      "user_lines_added": 490,
+      "user_lines_removed": 0,
+      "agent_lines_added": 13332,
+      "agent_lines_removed": 0,
+      "user_added_per_file": {
+        ".agents/hooks.json": 28,
+        ".cursor/hooks.json": 40,
+        ".factory/settings.json": 85,
+        ".github/hooks/entire.json": 68,
+        ".opencode/plugins/entire.ts": 269
+      }
+    }
+  ]
+}
