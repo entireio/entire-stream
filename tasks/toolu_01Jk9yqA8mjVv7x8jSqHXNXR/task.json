@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01Jk9yqA8mjVv7x8jSqHXNXR",
+  "agent_id": "ad3842ffd3f112b50",
+  "subagent_type": "superpowers:code-reviewer",
+  "task_description": "Re-check risky fix commits",
+  "token_usage": {
+    "input_tokens": 46,
+    "cache_creation_tokens": 92859,
+    "cache_read_tokens": 1838261,
+    "output_tokens": 535,
+    "api_call_count": 23
+  },
+  "started_at": "2026-10-19T15:02:18.493222-07:00",
+  "completed_at": "2026-10-19T15:07:53.553925-07:00"
+}
