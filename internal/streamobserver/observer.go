@@ -39,8 +39,11 @@ type watched struct {
 	endAfter    time.Time
 	failed      bool
 	ended       bool
+	turnEnded   bool // no file update was sent since the last turn end
 	nextRead    time.Time
 	retryUntil  time.Time
+	skipping    bool                        // discarding the rest of a record over maxLineBytes
+	skip        func(context.Context) error // reports a skipped record
 }
 
 // Run serves hook discovery and native filesystem notifications until cancelled
@@ -81,7 +84,8 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	token := hex.EncodeToString(tokenBytes)
 	hooks := make(chan Event, 128)
-	server := &http.Server{Handler: hookHandler(token, cfg.Repo, hooks), ReadHeaderTimeout: time.Second, ReadTimeout: time.Second, WriteTimeout: time.Second, IdleTimeout: time.Second, MaxHeaderBytes: 8 << 10}
+	refused := make(chan struct{}, 1)
+	server := &http.Server{Handler: hookHandler(token, cfg.Repo, hooks, refused), ReadHeaderTimeout: time.Second, ReadTimeout: time.Second, WriteTimeout: time.Second, IdleTimeout: time.Second, MaxHeaderBytes: 8 << 10}
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
 	defer server.Close()
@@ -120,10 +124,17 @@ func Run(ctx context.Context, cfg Config) error {
 					cfg.Report("Ignored hook: transcript does not match this checkout's Claude session store.")
 					continue
 				}
-				if len(sessions) >= 64 {
+				if len(sessions) >= maxSessions {
+					evictEnded(sessions)
+				}
+				if len(sessions) >= maxSessions {
 					return errors.New("observer session limit reached (64); restart entire stream")
 				}
 				w = &watched{id: e.SessionID, name: name, store: store, replaying: true}
+				w.skip = func(context.Context) error {
+					cfg.Report("Claude session " + w.id + ": skipped a transcript record over 4 MiB.")
+					return nil
+				}
 				// Subscribe BEFORE taking the initial snapshot; concurrent writes leave
 				// notifications queued while we announce this session or send its history.
 				if info, err := store.Lstat(name); err == nil {
@@ -145,9 +156,17 @@ func Run(ctx context.Context, cfg Config) error {
 					return err
 				}
 				cfg.Report("Observing Claude session " + e.SessionID)
-			}
-			if w.ended && e.Kind == eventSessionStart {
+			} else if w.ended {
+				if e.Kind != eventSessionStart {
+					continue // a closed session's late or repeated event (a retried SessionEnd)
+				}
+				// The same session started again (a resume): announce it again so
+				// the server takes it as live, not closed. Nothing is replayed.
 				w.ended = false
+				if err := out.update(ctx, w.id, infoEvent("observer", object{"readOnly": true})); err != nil {
+					return err
+				}
+				cfg.Report("Observing Claude session " + w.id + " again")
 			}
 			if e.Kind == eventTurnStart && w.pendingEnd != "" {
 				// Don't carry a pending previous end into a new prompt's quiet window.
@@ -156,12 +175,19 @@ func Run(ctx context.Context, cfg Config) error {
 					return err
 				}
 			}
+			if e.Kind == eventTurnStart {
+				w.turnEnded = false // after the previous turn's end was sent above
+			}
 			if e.Kind == eventTurnEnd || e.Kind == eventSessionEnd {
+				// A session end right after a failed turn's end keeps it failed.
+				w.failed = e.Failed || (w.pendingEnd != "" && w.failed)
 				w.pendingEnd = e.Kind
-				w.failed = e.Failed
 				w.endAfter = time.Now().Add(endQuietWindow)
 			}
 			w.wake(time.Now())
+		case <-refused:
+			cfg.Report(refusedReport)
+			refused = nil // reported once
 		case event, ok := <-watch.watcher.Events:
 			if !ok {
 				return errors.New("filesystem watcher event channel closed; restart observer")
@@ -192,6 +218,20 @@ func Run(ctx context.Context, cfg Config) error {
 				}
 				w.afterRead(time.Now(), result)
 			}
+		}
+	}
+}
+
+// maxSessions bounds the sessions observed at once (AGENTS.md: bounded memory).
+const maxSessions = 64
+
+// evictEnded frees the slots of closed sessions. A later event for one
+// registers it again: its file is replayed from the start, and the server
+// keeps that replay out of a session it already has (replayDup).
+func evictEnded(sessions map[string]*watched) {
+	for id, w := range sessions {
+		if w.ended {
+			delete(sessions, id)
 		}
 	}
 }

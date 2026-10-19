@@ -3,6 +3,7 @@ package streamobserver
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -86,7 +87,8 @@ func TestLocalURL(t *testing.T) {
 func TestHookReceiver(t *testing.T) {
 	t.Parallel()
 	events := make(chan Event, 1)
-	handler := hookHandler(strings.Repeat("a", 64), "/repo", events)
+	refused := make(chan struct{}, 1)
+	handler := hookHandler(strings.Repeat("a", 64), "/repo", events, refused)
 	for _, tc := range []struct {
 		name, token, origin, body string
 		status                    int
@@ -106,6 +108,12 @@ func TestHookReceiver(t *testing.T) {
 		if w.Code != tc.status {
 			t.Errorf("%s: got %d want %d", tc.name, w.Code, tc.status)
 		}
+	}
+	// Refusals are invisible to the agent: the observer is told, to report.
+	select {
+	case <-refused:
+	default:
+		t.Error("refusals not signalled")
 	}
 }
 
@@ -178,11 +186,12 @@ func TestRunHookToACP(t *testing.T) {
 		t.Fatalf("unexpected duplicate: %s", m)
 	case <-time.After(300 * time.Millisecond):
 	}
+	// The session end right after that turn's end doesn't end it again.
 	event.Kind = eventSessionEnd
 	if err := Forward(t.Context(), endpoint, event); err != nil {
 		t.Fatal(err)
 	}
-	waitMessage(t, messages, `"session/close"`)
+	waitMessageWithout(t, messages, `"session/close"`, `"turnEnd"`)
 	cancel()
 	select {
 	case <-done:
@@ -233,4 +242,148 @@ func TestForwardUnavailableIsBounded(t *testing.T) {
 	if err == nil || time.Since(start) > time.Second {
 		t.Fatalf("unbounded or successful delivery: %v", err)
 	}
+}
+
+// waitMessageWithout waits like waitMessage, failing on any message before
+// it that contains one of without.
+func waitMessageWithout(t *testing.T, messages <-chan string, contains string, without ...string) {
+	t.Helper()
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	for {
+		select {
+		case m := <-messages:
+			for _, w := range without {
+				if strings.Contains(m, w) {
+					t.Fatalf("unexpected message containing %s: %s", w, m)
+				}
+			}
+			if strings.Contains(m, contains) {
+				return
+			}
+		case <-deadline.C:
+			t.Fatalf("no message containing %s", contains)
+		}
+	}
+}
+
+// appendTest appends without truncating: a reader must never see the file shrink.
+func appendTest(t *testing.T, path, text string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString(text); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// fakeACP is an ACP endpoint that records every message it gets.
+func fakeACP(t *testing.T) (url string, messages chan string) {
+	t.Helper()
+	messages = make(chan string, 512)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		if strings.Contains(string(b), `"method":"initialize"`) {
+			w.Header().Set("Acp-Connection-Id", "c1")
+		}
+		messages <- string(b)
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	t.Cleanup(server.Close)
+	return server.URL, messages
+}
+
+// startClaudeObserver runs the observer on a Claude store against fakeACP;
+// it returns the receiver endpoint, the store and the messages sent.
+func startClaudeObserver(t *testing.T) (endpoint string, store *sessionStore, messages chan string) {
+	t.Helper()
+	store = newTestStore(t)
+	url, messages := fakeACP(t)
+	ready := make(chan string, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, Config{Repo: store.repo, ClaudeHome: store.home, Server: url, Ready: func(s string) { ready <- s }, Report: func(string) {}})
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	select {
+	case endpoint = <-ready:
+	case <-time.After(5 * time.Second):
+		t.Fatal("not ready")
+	}
+	return endpoint, store, messages
+}
+
+func forwardAll(t *testing.T, endpoint string, events ...Event) {
+	t.Helper()
+	for _, e := range events {
+		if err := Forward(t.Context(), endpoint, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// StopFailure and then SessionEnd at once: the session end must not turn
+// the failed turn into end_turn, nor end it a second time.
+func TestRunFailedTurnThenSessionEnd(t *testing.T) {
+	t.Parallel()
+	endpoint, store, messages := startClaudeObserver(t)
+	path := filepath.Join(store.dir, "session1.jsonl")
+	writeTest(t, path, "{\"type\":\"user\",\"message\":{\"content\":\"hello\"}}\n")
+	e := Event{Repo: store.repo, SessionID: "session1", Transcript: path, Kind: eventSessionStart}
+	forwardAll(t, endpoint, e)
+	waitMessage(t, messages, `"user_message_chunk"`)
+	failed, end := e, e
+	failed.Kind, failed.Failed = eventTurnEnd, true
+	end.Kind = eventSessionEnd
+	forwardAll(t, endpoint, failed, end)
+	waitMessageWithout(t, messages, `"turnEnd":{"stopReason":"error"}`, `"end_turn"`)
+	waitMessageWithout(t, messages, `"session/close"`, `"turnEnd"`)
+}
+
+// A closed session ignores late events; started again (a resume, same id)
+// it is announced again, so the server shows it live, and streams on from
+// where it was read.
+func TestRunReopensClosedSession(t *testing.T) {
+	t.Parallel()
+	endpoint, store, messages := startClaudeObserver(t)
+	path := filepath.Join(store.dir, "session1.jsonl")
+	writeTest(t, path, "{\"type\":\"user\",\"message\":{\"content\":\"before\"}}\n")
+	e := Event{Repo: store.repo, SessionID: "session1", Transcript: path}
+	start, turnEnd, end := e, e, e
+	start.Kind, turnEnd.Kind, end.Kind = eventSessionStart, eventTurnEnd, eventSessionEnd
+	forwardAll(t, endpoint, start, end)
+	waitMessage(t, messages, `"session/close"`)
+	forwardAll(t, endpoint, turnEnd, start)
+	waitMessageWithout(t, messages, `"readOnly":true`, `"turnEnd"`)
+	appendTest(t, path, "{\"type\":\"user\",\"message\":{\"content\":\"after resume\"}}\n")
+	waitMessageWithout(t, messages, "after resume", "before", `"replay"`, `"session/close"`)
+}
+
+// Closed sessions free their slot at the session limit.
+func TestRunSessionLimitEvictsEnded(t *testing.T) {
+	t.Parallel()
+	endpoint, store, messages := startClaudeObserver(t)
+	event := func(i int, kind string) Event {
+		id := fmt.Sprintf("session%d", i)
+		return Event{Repo: store.repo, SessionID: id, Transcript: filepath.Join(store.dir, id+".jsonl"), Kind: kind}
+	}
+	for i := range maxSessions {
+		forwardAll(t, endpoint, event(i, eventSessionStart), event(i, eventSessionEnd))
+	}
+	for range maxSessions {
+		waitMessage(t, messages, `"session/close"`)
+	}
+	forwardAll(t, endpoint, event(maxSessions, eventSessionStart))
+	waitMessage(t, messages, fmt.Sprintf(`"session%d"`, maxSessions))
 }

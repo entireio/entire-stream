@@ -99,7 +99,8 @@ and stderr stay empty and all observer errors are nonblocking; the local HTTP
 handoff has a 150 ms deadline. Network writes to ACP happen only in the
 long-running observer, not in an agent hook. The receiver rejects browser
 Origins, requires a random bearer token, accepts only its selected checkout,
-and has a bounded queue (128 events).
+and has a bounded queue (128 events). Refused events are reported once, with
+one generic message.
 
 Transcript paths are verified against the selected Claude home and the encoded
 checkout directory. Session IDs cannot name paths or devices. The observer
@@ -129,7 +130,9 @@ the read timer is disabled completely: a review session sitting for days causes
 no recurring stat/open/read calls. Its next file change or hook wakes it again.
 A stranded partial record waits for the next write, never for an endless timer.
 Available backlog continues draining in bounded batches even without another
-notification: at most 4 MiB / 128 records per pass and 64 discovered sessions.
+notification: at most 4 MiB / 128 records per pass and 64 open sessions;
+closed sessions free their slot. A record over 4 MiB is skipped and
+reported.
 
 Watcher queue overflow is reported and triggers reconciliation of known active
 transcripts from their saved offsets. Other watcher failures stop the observer
@@ -142,7 +145,10 @@ Native Stop hooks can precede an async transcript flush, unlike the old
 checkpoint-hook path's synchronization. End markers wait for 750 ms of quiet
 reading after the hook; this is a bounded best-effort settling period, not a
 Claude flush guarantee. A next-turn hook requests an immediate drain of the
-previous turn. StopFailure carries an error stop reason.
+previous turn. StopFailure carries an error stop reason, kept when SessionEnd
+follows at once; a SessionEnd right after a turn's end doesn't end it again.
+A SessionStart for a closed session (a resume) announces it again: the server
+shows it live and it continues where it stopped; nothing is replayed.
 
 User messages, assistant text/thinking, tool starts and results are translated
 into ACP `session/update` notifications. Unknown/meta-context records are

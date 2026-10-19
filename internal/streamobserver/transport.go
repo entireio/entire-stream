@@ -100,20 +100,31 @@ func Forward(ctx context.Context, endpoint string, event Event) error {
 	return nil
 }
 
-func hookHandler(token, repo string, events chan<- Event) http.Handler {
+// refusedReport is reported once when the receiver refuses an event: the
+// agent's side never shows delivery errors.
+const refusedReport = "Refused a hook event (stale token, another directory, or a browser page?): re-export ENTIRE_STREAM from this observer's output and start the agent from the checkout root."
+
+func hookHandler(token, repo string, events chan<- Event, refused chan<- struct{}) http.Handler {
+	refuse := func(w http.ResponseWriter, status int) {
+		select {
+		case refused <- struct{}{}:
+		default:
+		}
+		w.WriteHeader(status)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
 		if r.URL.Path != "/hook" || r.Header.Get("Origin") != "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
-			w.WriteHeader(http.StatusForbidden)
+			refuse(w, http.StatusForbidden)
 			return
 		}
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxHookBytes))
 		var e Event
 		if err != nil || json.Unmarshal(body, &e) != nil || e.Repo == "" || filepath.Clean(e.Repo) != filepath.Clean(repo) || e.SessionID == "" || e.Transcript == "" {
-			w.WriteHeader(http.StatusBadRequest)
+			refuse(w, http.StatusBadRequest)
 			return
 		}
 		select {
