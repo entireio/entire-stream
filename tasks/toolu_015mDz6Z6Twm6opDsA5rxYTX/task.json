@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_015mDz6Z6Twm6opDsA5rxYTX",
+  "agent_id": "a7b75d1134d5267b2",
+  "subagent_type": "general-purpose",
+  "task_description": "Check streaming backend API status",
+  "token_usage": {
+    "input_tokens": 46,
+    "cache_creation_tokens": 84354,
+    "cache_read_tokens": 1697068,
+    "output_tokens": 203,
+    "api_call_count": 23
+  },
+  "started_at": "2026-10-19T12:19:42.387369-07:00",
+  "completed_at": "2026-10-19T12:23:36.673677-07:00"
+}
