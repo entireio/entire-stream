@@ -357,6 +357,55 @@ func TestPromptAfterCloseWarnsAndKeepsStatus(t *testing.T) {
 	}
 }
 
+const observerHello = `{"sessionUpdate":"session_info_update","_meta":{"entire":{"observer":{"readOnly":true}}}}`
+
+// An observer announcing its closed session again (a resume, or the
+// observer restarted on a new connection) makes it live: no warnings, and
+// later updates are recorded; the new connection may close it again. A
+// client's closed session is not reopened that way.
+func TestObserverAnnouncementReopensItsClosedSession(t *testing.T) {
+	tr := newTestTracker()
+	first := call{Conn: "c1", Who: anonymous}
+	feed(tr, first, "s1", observerHello)
+	feed(tr, first, "s1", txtU("before"))
+	closeSession(tr, first, "s1")
+	before := snapOf(tr, "s1")
+
+	restarted := call{Conn: "c2", Who: anonymous}
+	ev := feed(tr, restarted, "s1", observerHello)
+	mustContain(t, ev, "session s1 reopened by its observer after it closed")
+	mustNotContain(t, ev, "⚠")
+	ev = feed(tr, restarted, "s1", txtU("after"))
+	mustNotContain(t, ev, "⚠")
+	s := snapOf(tr, "s1")
+	if s.Status != statusIdle || s.Warnings != before.Warnings {
+		t.Fatalf("status %s, warnings %d -> %d", s.Status, before.Warnings, s.Warnings)
+	}
+	var texts []string
+	for _, x := range replayTexts(tr.history("s1")) {
+		if x != "" {
+			texts = append(texts, x)
+		}
+	}
+	if !reflect.DeepEqual(texts, []string{"before", "after"}) {
+		t.Fatalf("history texts = %q", texts)
+	}
+	if tr.refusesControl("s1", "c2", "session/close") || !tr.refusesControl("s1", "c1", "session/close") {
+		t.Fatal("only the restarted observer's connection may close the session")
+	}
+	// An ordinary client's closed session is neither reopened nor made
+	// read-only (which would let a second announcement reopen it).
+	c := call{Conn: "c3", Who: alice}
+	tr.created("s2", "/r", c)
+	closeSession(tr, c, "s2")
+	for range 2 {
+		mustNotContain(t, feed(tr, restarted, "s2", observerHello), "reopened")
+	}
+	if s := snapOf(tr, "s2"); s.Status != statusClosed || s.ReadOnly {
+		t.Fatalf("client session: status %s, readOnly %v", s.Status, s.ReadOnly)
+	}
+}
+
 func TestUpdateToEndedSessionDoesNotReAddWriter(t *testing.T) {
 	tr := newTestTracker()
 	tr.created("s1", "/r", call{Conn: "c1", Who: alice})

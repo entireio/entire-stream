@@ -152,9 +152,13 @@ type session struct {
 	// replayConn set it; its leaving, or anyone else prompting, clears it.
 	replaying  bool
 	replayConn string
-	// replayDup: the replaying session already had history here, so the
+	// replayDup: the replaying session already had content here, so the
 	// replayed updates are copies, logged but not recorded or forwarded.
 	replayDup bool
+	// content: an update other than session_info_update (or a prompt) was
+	// seen. An observer announces a session with info updates before its
+	// replay; those alone don't make the replay a copy.
+	content bool
 	// queued are prompts sent while a turn was running; each starts its
 	// turn when the one before ends (agents run prompts one at a time).
 	queued     []turn
@@ -466,6 +470,19 @@ func (t *tracker) observeForward(c call, m message, raw []byte, sessID string) (
 	return ev, fwd
 }
 
+// kindSessionInfo is the update kind observers announce sessions and
+// replays with.
+const kindSessionInfo = "session_info_update"
+
+// observerAnnounce reports whether u is a hook observer's session
+// announcement (_meta.entire.observer).
+func observerAnnounce(u update) bool {
+	var e struct {
+		Observer json.RawMessage `json:"observer"`
+	}
+	return u.Kind == kindSessionInfo && json.Unmarshal(u.Meta["entire"], &e) == nil && e.Observer != nil
+}
+
 // It reports whether the update should be forwarded to participants: not
 // a replayed copy of history they already have.
 func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev *events) bool {
@@ -484,7 +501,7 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 	// server already tracked the session, they are copies and only logged.
 	if state := replayState(u); state != "" {
 		if state == "start" {
-			s.replaying, s.replayConn, s.replayDup = true, c.Conn, len(s.history) > 0
+			s.replaying, s.replayConn, s.replayDup = true, c.Conn, s.content
 			if s.replayDup {
 				ev.add(markResume, "replay of %s: already tracked here, so the replayed updates are logged but not recorded or forwarded again", s.ID)
 			}
@@ -504,7 +521,14 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 		}
 		t.recordHistoryLocked(s, append([]byte(nil), raw...), ev)
 		s.Updates[u.Kind]++
+		s.content = s.content || u.Kind != kindSessionInfo
 		return true
+	}
+	if s.closedOrEnded() && s.ReadOnly && observerAnnounce(u) {
+		// A hook observer announces a session again when its agent starts
+		// it again (a resume, a restarted observer): live again.
+		ev.add(markResume, "session %s reopened by its observer after it %s", s.ID, s.Status)
+		s.Status = statusIdle
 	}
 	if s.closedOrEnded() {
 		s.Warnings++
@@ -515,6 +539,7 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 	}
 	t.recordHistoryLocked(s, append([]byte(nil), raw...), ev)
 	s.Updates[u.Kind]++
+	s.content = s.content || u.Kind != kindSessionInfo
 	for _, ns := range metaNamespaces(u.Meta) {
 		s.Meta[ns]++
 	}
@@ -607,7 +632,9 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 			} `json:"agent"`
 		}
 		decoded := json.Unmarshal(u.Meta["entire"], &e) == nil
-		if decoded && e.Observer != nil && e.Observer.ReadOnly {
+		// Only a live session becomes read-only: a closed client session
+		// must not, or a second announcement would reopen it (above).
+		if decoded && e.Observer != nil && e.Observer.ReadOnly && !s.closedOrEnded() {
 			s.ReadOnly = true
 		}
 		if decoded && e.Agent != nil {
@@ -1228,6 +1255,7 @@ func (t *tracker) promptUpdates(sessID string, c call, params json.RawMessage) (
 		}})
 		raws = append(raws, raw)
 		t.recordHistoryLocked(s, raw, &ev)
+		s.content = true
 	}
 	fwd := t.targetsLocked(sessID, c.Conn)
 	s.Forwarded += len(fwd) * len(raws)
