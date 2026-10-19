@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_0193Qa2bYKs1H5pYf3cbvEbA",
+  "agent_id": "a77faca4cceb2d775",
+  "subagent_type": "pr-review-toolkit:code-reviewer",
+  "task_description": "code-reviewer on PR 13",
+  "token_usage": {
+    "input_tokens": 38,
+    "cache_creation_tokens": 137872,
+    "cache_read_tokens": 1853293,
+    "output_tokens": 538,
+    "api_call_count": 19
+  },
+  "started_at": "2026-10-19T14:38:58.159921-07:00",
+  "completed_at": "2026-10-19T14:43:37.545546-07:00"
+}

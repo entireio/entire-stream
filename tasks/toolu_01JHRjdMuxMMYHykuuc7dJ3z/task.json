@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01JHRjdMuxMMYHykuuc7dJ3z",
+  "agent_id": "a702ecb25a662ac21",
+  "subagent_type": "pr-review-toolkit:comment-analyzer",
+  "task_description": "comment-analyzer on PR 13",
+  "token_usage": {
+    "input_tokens": 30,
+    "cache_creation_tokens": 135184,
+    "cache_read_tokens": 1338685,
+    "output_tokens": 326,
+    "api_call_count": 15
+  },
+  "started_at": "2026-10-19T14:38:57.992797-07:00",
+  "completed_at": "2026-10-19T14:41:55.158785-07:00"
+}

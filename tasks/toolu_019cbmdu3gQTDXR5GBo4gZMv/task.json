@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_019cbmdu3gQTDXR5GBo4gZMv",
+  "agent_id": "ab8bc1af635a7ae25",
+  "subagent_type": "pr-review-toolkit:pr-test-analyzer",
+  "task_description": "pr-test-analyzer on PR 13",
+  "token_usage": {
+    "input_tokens": 54,
+    "cache_creation_tokens": 161591,
+    "cache_read_tokens": 2752108,
+    "output_tokens": 557,
+    "api_call_count": 27
+  },
+  "started_at": "2026-10-19T14:38:58.05868-07:00",
+  "completed_at": "2026-10-19T14:43:04.372193-07:00"
+}

@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_016o2h69dZ6f6ybkmwB6zAAv",
+  "agent_id": "a3d5ab5207c40f02b",
+  "subagent_type": "pr-review-toolkit:type-design-analyzer",
+  "task_description": "type-design-analyzer on PR 13",
+  "token_usage": {
+    "input_tokens": 24,
+    "cache_creation_tokens": 105924,
+    "cache_read_tokens": 871942,
+    "output_tokens": 153,
+    "api_call_count": 12
+  },
+  "started_at": "2026-10-19T14:38:58.09493-07:00",
+  "completed_at": "2026-10-19T14:41:54.898561-07:00"
+}
