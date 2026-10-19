@@ -10680,3 +10680,13 @@ okay i've done the record. are we ready to merge trail 13?
 
 also i did notice in the browser viewer than for subagents would always say "🧩 subagent · ? · subagent · completed
 tokens not reported · 2 children"- im referring to the tokens not reported message. maybe this is because the subagent just started but the message makes it sound like its not counting subagent tokens
+
+---
+
+<task-notification>
+<task-id>bauv0m7kk</task-id>
+<tool-use-id>toolu_01JV13qRPjQKtZfiJEJTPJzw</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-peytonmontei-dev-entire-devenv-entireio-entire-stream/d1a45cbd-80bb-4c0e-9b3e-451d679f478b/tasks/bauv0m7kk.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and trail review on the new head" completed (exit code 0)</summary>
+</task-notification>
