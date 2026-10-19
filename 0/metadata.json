@@ -3,7 +3,7 @@
   "checkpoint_id": "01M5APCRCX3GZY74NTH1C1W6GQ",
   "session_id": "d1a45cbd-80bb-4c0e-9b3e-451d679f478b",
   "strategy": "manual-commit",
-  "created_at": "2026-10-19T18:22:17.959209Z",
+  "created_at": "2026-10-19T18:23:23.370123Z",
   "branch": "peyton/pi-stream",
   "checkpoints_count": 5,
   "save_step_count": 121,
@@ -11,22 +11,15 @@
   "agent": "Claude Code",
   "model": "claude-opus-5-5",
   "turn_id": "b6c483f14aab",
-  "checkpoint_transcript_start": 17479,
-  "transcript_lines_at_start": 17479,
-  "compact_transcript_start": 2588,
+  "checkpoint_transcript_start": 17578,
+  "transcript_lines_at_start": 17578,
+  "compact_transcript_start": 2604,
   "token_usage": {
-    "input_tokens": 32,
-    "cache_creation_tokens": 21758,
-    "cache_read_tokens": 1394523,
-    "output_tokens": 7528,
-    "api_call_count": 11,
-    "subagent_tokens": {
-      "input_tokens": 212,
-      "cache_creation_tokens": 361841,
-      "cache_read_tokens": 10102741,
-      "output_tokens": 1383,
-      "api_call_count": 103
-    }
+    "input_tokens": 0,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 0,
+    "output_tokens": 0,
+    "api_call_count": 0
   },
   "skill_events_version": 1,
   "skill_events": [
