@@ -1,0 +1,67 @@
+{
+  "cli_version": "0.11.5-nightly.202610061045.30277e885.0.20261007111713-5b9fee4a4005",
+  "checkpoint_id": "01M5B9P0Z9S87TER8SF5BSF9XT",
+  "strategy": "manual-commit",
+  "branch": "peyton/pi-stream",
+  "checkpoints_count": 5,
+  "files_touched": [
+    ".roger-roger/hooks/session-end.json",
+    ".roger-roger/hooks/session-start.json",
+    ".roger-roger/hooks/stop.json",
+    ".roger-roger/hooks/user-prompt-submit.json",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/.gitignore",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/README.md",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/cmd/acp-debug-server/main.go",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/go.mod",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/internal/acpdebug/identity.go",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/internal/acpdebug/identity_test.go",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/internal/acpdebug/live_test.go",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/internal/acpdebug/logger.go",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/internal/acpdebug/logger_test.go",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/internal/acpdebug/participants_test.go",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/internal/acpdebug/registry.go",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/internal/acpdebug/server.go",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/internal/acpdebug/server_test.go",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/internal/acpdebug/summary.go",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/internal/acpdebug/summary_test.go",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/internal/acpdebug/tracker.go",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/internal/acpdebug/tracker_test.go",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/scripts/interop/client.py",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/scripts/smoke.sh",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server-reference/testdata/session-updates.jsonl",
+    "docs/superpowers/plans/2026-10-06-acp-debug-server.md",
+    "docs/superpowers/plans/2026-10-07-acp-chat-and-viewer.md",
+    "docs/superpowers/plans/2026-10-08-subagents-acp.md",
+    "docs/superpowers/plans/2026-10-16-pi-streaming.md",
+    "docs/superpowers/specs/2026-10-06-acp-debug-server-design.md",
+    "docs/superpowers/specs/2026-10-08-subagents-acp-design.md",
+    "docs/superpowers/specs/2026-10-16-pi-streaming-design.md",
+    "internal/acpchat/zz_adv_test.go",
+    "internal/acpchat/zz_rev_input_test.go",
+    "internal/acpdebug/zz_adv_relay_test.go",
+    "internal/acpdebug/zz_rev_turns_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 38,
+    "cache_creation_tokens": 19665,
+    "cache_read_tokens": 9231124,
+    "output_tokens": 9516,
+    "api_call_count": 17,
+    "subagent_tokens": {
+      "input_tokens": 92,
+      "cache_creation_tokens": 113453,
+      "cache_read_tokens": 5249420,
+      "output_tokens": 9617,
+      "api_call_count": 45
+    }
+  }
+}
