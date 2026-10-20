@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -40,7 +41,8 @@ set it in a second terminal at the checkout root and start Claude or Pi
 normally. Only opted-in processes are observed. Nothing can prompt or control
 Claude or Pi. --pi-agent-dir selects Pi's agent directory (default
 $PI_CODING_AGENT_DIR, then ~/.pi/agent); --pi-session-dir names Pi's custom
-session directory, if Pi is configured with one.
+session directory, if Pi is configured with one. --server defaults to
+$ENTIRE_STREAM_SERVER, then http://127.0.0.1:8787/acp.
 
 Content is UNREDACTED; only localhost endpoints are accepted. No automatic
 reconnect yet. --claude-config-dir selects a custom Claude home; when invoking
@@ -104,7 +106,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 	flags.SetOutput(errout)
 	flags.Usage = func() { fmt.Fprint(errout, usage); fmt.Fprintln(errout, "\nOptions:"); flags.PrintDefaults() }
 	cwd := flags.String("cwd", ".", "Checkout to observe / configure")
-	server := flags.String("server", "http://127.0.0.1:8787/acp", "Local ACP debug endpoint")
+	server := flags.String("server", firstNonEmpty(os.Getenv("ENTIRE_STREAM_SERVER"), defaultServer), "Local ACP debug endpoint ($ENTIRE_STREAM_SERVER)")
 	home := flags.String("claude-config-dir", os.Getenv("CLAUDE_CONFIG_DIR"), "Claude home (default ~/.claude)")
 	install := flags.Bool("install-hooks", false, "Consent to installing local observer hooks before starting")
 	piDir := flags.String("pi-agent-dir", os.Getenv("PI_CODING_AGENT_DIR"), "Pi agent directory (default ~/.pi/agent)")
@@ -212,7 +214,21 @@ func changeHooks(ctx context.Context, project *claudehooks.Project, install bool
 	if _, err := project.ChangePi(ctx, install); err != nil {
 		fmt.Fprintf(errout, "Warning: Pi extension not changed: %v. Claude hooks are unaffected.\n", err)
 	}
+	if install {
+		warnHookPath(errout)
+	}
 	return nil
+}
+
+// warnHookPath warns when the hooks' command, "entire stream hook", cannot
+// run: Claude's hooks resolve entire, which runs entire-stream from PATH.
+// Without it the hooks print only the entire CLI's "Usage:".
+func warnHookPath(errout io.Writer) {
+	for _, c := range [][2]string{{"entire", "install the Entire CLI"}, {"entire-stream", "run go install ./cmd/entire-stream in the entire-stream repo"}} {
+		if _, err := exec.LookPath(c[0]); err != nil {
+			fmt.Fprintf(errout, "Warning: %s is not on PATH, so the Claude hooks will fail (with a bare \"Usage:\"); %s.\n", c[0], c[1])
+		}
+	}
 }
 
 // piAgentDir resolves Pi's agent directory. The default (~/.pi/agent, used

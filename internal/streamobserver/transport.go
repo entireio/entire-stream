@@ -280,6 +280,11 @@ type sink struct {
 	url    string
 	conn   string
 	client *http.Client
+	// report and forwardStatus print the temporary entire.io live link
+	// (forward_status.go).
+	report        func(string)
+	forwardStatus map[string]string
+	liveList      string // the repo's live list, from initialize
 }
 
 func (s *sink) post(ctx context.Context, session string, message object) error {
@@ -307,6 +312,7 @@ func (s *sink) post(ctx context.Context, session string, message object) error {
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("ACP endpoint: HTTP %d", resp.StatusCode)
 	}
+	s.noteForwardStatus(session, resp.Header)
 	if s.conn == "" {
 		s.conn = resp.Header.Get("Acp-Connection-Id")
 		if s.conn == "" {

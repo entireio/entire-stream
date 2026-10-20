@@ -25,6 +25,10 @@ run = "gofmt -s -w ."
 description = "Build acp-debug-server and acp-chat into bin/"
 run = "go build -o bin/ ./cmd/..."
 
+[tasks.install]
+description = "Install entire-stream and acp-debug-server into GOBIN (entire stream needs entire-stream on PATH)"
+run = "go install ./cmd/entire-stream ./cmd/acp-debug-server"
+
 [tasks.dev]
 description = "Run acp-debug-server on the default address"
 run = "go run ./cmd/acp-debug-server"

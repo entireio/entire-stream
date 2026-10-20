@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -85,7 +86,7 @@ func Run(ctx context.Context, cfg Config) error {
 		return err
 	}
 	defer client.CloseIdleConnections()
-	out := &sink{url: cfg.Server, client: client}
+	out := &sink{url: cfg.Server, client: client, report: cfg.Report}
 	o := &observer{cfg: cfg, out: out, stores: map[string]*sessionStore{agentClaude: store}, sessions: map[string]*watched{}}
 	var piWatch *directoryWatch
 	if cfg.PiHome != "" {
@@ -105,7 +106,7 @@ func Run(ctx context.Context, cfg Config) error {
 	if err := out.post(ctx, "", object{fieldJSONRPC: rpcVersion, "id": 1, fieldMethod: "initialize", fieldParams: object{
 		"protocolVersion": 1, "clientInfo": object{fieldName: "entire-stream-observer", "version": "0"}, "clientCapabilities": object{},
 	}}); err != nil {
-		return err
+		return serverDown(cfg.Server, err)
 	}
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
@@ -125,6 +126,10 @@ func Run(ctx context.Context, cfg Config) error {
 	go func() { served <- server.Serve(listener) }()
 	defer server.Close()
 	cfg.Ready("http://" + listener.Addr().String() + "/hook#" + token)
+	if out.liveList != "" {
+		// TEMPORARY (forward_status.go): where sessions will appear.
+		cfg.Report("Watch live: " + out.liveList)
+	}
 	onHook := func(e Event) error {
 		// Hooks also reconcile a directory created before its notification arrived.
 		changed, err := watch.refresh()
@@ -228,6 +233,16 @@ func Run(ctx context.Context, cfg Config) error {
 			}
 		}
 	}
+}
+
+// serverDown explains a failed first contact with the ACP debug server: say
+// what to start, on the address the observer was given.
+func serverDown(server string, err error) error {
+	addr := "127.0.0.1:8787"
+	if u, perr := url.Parse(server); perr == nil && u.Host != "" {
+		addr = u.Host
+	}
+	return fmt.Errorf("no ACP debug server at %s (%w). Start it first: acp-debug-server --addr %s (add the --forward-* flags to also show sessions in entire.io), or point --server / ENTIRE_STREAM_SERVER at a running one", server, err, addr)
 }
 
 type observer struct {

@@ -1522,7 +1522,6 @@ func (t *tracker) list(cwd string) []sessionInfo {
 	return out
 }
 
-// snapshot returns all session state as JSON for /debug/sessions.
 // setForward records a session's forward status (forward.go).
 func (t *tracker) setForward(id, status string) {
 	t.mu.Lock()
@@ -1532,6 +1531,17 @@ func (t *tracker) setForward(id, status string) {
 	}
 }
 
+// forwardStatus is a session's forward status (forward.go), or "".
+func (t *tracker) forwardStatus(id string) string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if s, ok := t.sessions[id]; ok {
+		return s.Forward
+	}
+	return ""
+}
+
+// snapshot returns all session state as JSON for /debug/sessions.
 func (t *tracker) snapshot() []byte {
 	t.mu.Lock()
 	defer t.mu.Unlock()

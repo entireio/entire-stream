@@ -244,6 +244,10 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 		_ = json.Unmarshal(batch[0], &m)
 		if m.Method == "initialize" {
 			s.log.log(s.inboundAs(r, c.Who, batch[0], "", strings.Join(notes, "; ")))
+			if s.fwd != nil && s.fwd.opts.ViewerBase != "" {
+				// TEMPORARY (forward.go): the repo's live list in entire.io.
+				w.Header().Set(HeaderForwardList, strings.TrimRight(s.fwd.opts.ViewerBase, "/"))
+			}
 			s.initialize(w, c, m)
 			return
 		}
@@ -257,6 +261,13 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 	if len(batch) > 1 {
 		s.log.log(s.inboundAs(r, c.Who, nil, "", strings.Join(notes, "; ")))
 		notes = nil
+	}
+	if s.fwd != nil {
+		// TEMPORARY (forward.go): tell the observer its session's live link.
+		// It is set once the stream opens, so a later POST carries it.
+		if st := s.trk.forwardStatus(r.Header.Get(headerSessionID)); st != "" {
+			w.Header().Set(HeaderForwardStatus, st)
+		}
 	}
 	w.WriteHeader(http.StatusAccepted)
 

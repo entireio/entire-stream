@@ -5,9 +5,11 @@
 // (stream-protocol records, github.com/entireio/cli transcript "Record wire
 // format v1") and POSTs them, so entire.io's live viewer can show a real
 // session today. Only observer (read-only) sessions are forwarded. The
-// observer is unchanged, and a forwarding failure never affects the debug
-// server, its viewers or the observer: it is logged and that session stops
-// being forwarded. Delete this file and forward_send.go once the CLI sends
+// observer only learns each session's live link or failure, from the
+// HeaderForwardStatus response header, and prints it. A forwarding failure
+// never affects the debug server, its viewers or the observer: it is logged
+// and that session stops being forwarded. Delete this file and
+// forward_send.go (and streamobserver/forward_status.go) once the CLI sends
 // these events itself.
 
 package acpdebug
@@ -26,6 +28,16 @@ import (
 	"time"
 	"unicode/utf8"
 )
+
+// HeaderForwardStatus carries a session's forward status ("live: <link>" or
+// "failed: <reason>") on the responses to its observer's POSTs, so the
+// observer can print the live link (streamobserver/forward_status.go).
+const HeaderForwardStatus = "Entire-Forward-Status"
+
+// HeaderForwardList carries the repo's live-session list in entire.io
+// (<web>/<forge>/<project>/<repo>/live) on the initialize response, so the
+// observer can print it before any session starts.
+const HeaderForwardList = "Entire-Forward-List"
 
 // ForwardOptions configures the temporary record forwarder.
 type ForwardOptions struct {
