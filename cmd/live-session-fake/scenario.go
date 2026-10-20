@@ -2,6 +2,7 @@ package main
 
 import (
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -29,8 +30,13 @@ const (
 	roleAssistant = "assistant"
 	fakeAgent     = "Claude Code"
 	fakeVersion   = "live-session-fake"
+	// defaultModel is a Claude Code model id that entire.io's formatModel
+	// shows as "Sonnet 4.5"; --model overrides it.
+	defaultModel = "claude-sonnet-4-5"
 	// beat paces the scripts like an agent writing its transcript; --speed scales it.
-	beat = 800 * time.Millisecond
+	beat = 250 * time.Millisecond
+	// wordsPerChunk is how many words each streamed piece of a reply carries.
+	wordsPerChunk = 3
 	// tsLayout is RFC 3339 with milliseconds.
 	tsLayout = "2006-01-02T15:04:05.000Z07:00"
 )
@@ -41,6 +47,7 @@ const (
 type session struct {
 	id     string
 	parent string // set for a subagent's session
+	model  string // "" means defaultModel
 	now    func() time.Time
 	sleep  func(time.Duration)
 	send   func([]event) error
@@ -62,7 +69,11 @@ var scenarios = map[string]scenario{
 
 // play sends session.open, then the script.
 func play(s *session, script scenario) error {
-	open := map[string]any{"agent": fakeAgent, "cliVersion": fakeVersion, "model": "fake-model"}
+	model := s.model
+	if model == "" {
+		model = defaultModel
+	}
+	open := map[string]any{"agent": fakeAgent, "cliVersion": fakeVersion, "model": model}
 	if s.parent != "" {
 		open["parentSessionId"] = s.parent
 	}
@@ -112,15 +123,27 @@ func (s *session) prompt(turn int, text string) {
 	)
 }
 
-// reply streams an assistant message: a message record, then an append per
-// further fragment.
-func (s *session) reply(turn int, id string, fragments ...string) {
+// reply streams an assistant message the way a transcript grows: a message
+// record with the first few words, then an append per further few words.
+func (s *session) reply(turn int, id, text string) {
+	chunks := chunk(text)
 	s.pause(beat)
-	s.records(turn, message(id, roleAssistant, s.ts(), textBlock(fragments[0])))
-	for _, f := range fragments[1:] {
+	s.records(turn, message(id, roleAssistant, s.ts(), textBlock(chunks[0])))
+	for _, c := range chunks[1:] {
 		s.pause(beat / 2)
-		s.records(turn, appendBlocks(id, s.ts(), textBlock(f)))
+		s.records(turn, appendBlocks(id, s.ts(), textBlock(c)))
 	}
+}
+
+// chunk splits text into pieces of wordsPerChunk words that concatenate back
+// to text.
+func chunk(text string) []string {
+	words := strings.SplitAfter(text, " ")
+	var out []string
+	for i := 0; i < len(words); i += wordsPerChunk {
+		out = append(out, strings.Join(words[i:min(i+wordsPerChunk, len(words))], ""))
+	}
+	return out
 }
 
 // tool appends a tool call to message msgID, then its result.
@@ -192,19 +215,19 @@ func drop(id string) map[string]any { return map[string]any{"op": "drop", "id": 
 
 func basicScenario(s *session) {
 	s.prompt(1, "What's in this repo?")
-	s.reply(1, "a1", "Let me look", " at the files", " in the root.")
+	s.reply(1, "a1", "Let me look at the files in the repository root to see how the project is laid out.")
 	s.tool(1, "a1", "toolu_1", "Bash", bash("ls"), "README.md\ngo.mod\ncmd/\n")
 	s.records(1, usage("a1", 1200, 85))
-	s.reply(1, "a2", "It's a Go module", " with a README", " and a cmd/ directory.")
+	s.reply(1, "a2", "It's a Go module with a README at the top level. The commands live under cmd/, one directory per binary, and go.mod pins the module path and Go version.")
 	s.endTurn(1)
 	s.prompt(2, "Thanks. Anything else?")
-	s.reply(2, "a3", "That's all", " for now.")
+	s.reply(2, "a3", "That's all there is at the top level for now. Ask me about any of the commands and I'll dig in.")
 	s.end(2)
 }
 
 func toolsScenario(s *session) {
 	s.prompt(1, "Fix the failing test.")
-	s.reply(1, "a1", "I'll run", " the tests first.")
+	s.reply(1, "a1", "I'll run the tests first to see which one fails and why.")
 	s.tool(1, "a1", "toolu_1", "Bash", bash("go test ./..."), "--- FAIL: TestAdd\nFAIL\n")
 	s.tool(1, "a1", "toolu_2", "Read", map[string]any{"file_path": "add.go"}, "func Add(a, b int) int { return a - b }\n")
 	s.pause(beat)
@@ -212,7 +235,7 @@ func toolsScenario(s *session) {
 		map[string]any{"description": "Find callers", "prompt": "Find the callers of Add"})))
 	s.spawn(1, s.id+"-sub", "toolu_task", "Explore", func(c *session) {
 		c.prompt(1, "Find the callers of Add")
-		c.reply(1, "c1", "Add is called", " only from main.go.")
+		c.reply(1, "c1", "I searched the module for calls to Add. It is called only from main.go, where it sums two flags.")
 		c.end(1)
 	})
 	s.records(1, result("a1", "toolu_task", "Add is called only from main.go."))
@@ -220,7 +243,7 @@ func toolsScenario(s *session) {
 		map[string]any{"file_path": "add.go", "old_string": "a - b", "new_string": "a + b"},
 		"The file add.go has been updated.")
 	s.tool(1, "a1", "toolu_4", "Bash", bash("go test ./..."), "ok\n")
-	s.reply(1, "a2", "Fixed:", " Add subtracted", " instead of adding.")
+	s.reply(1, "a2", "Fixed: Add subtracted its arguments instead of adding them. I changed the minus to a plus, and the whole suite passes again.")
 	s.end(1)
 }
 
@@ -230,7 +253,7 @@ func longScenario(s *session) {
 	for t := 1; t <= turns; t++ {
 		n := strconv.Itoa(t)
 		s.prompt(t, "Step "+n+": keep going.")
-		s.reply(t, "a"+n, "Working on step "+n, ", reading", " the code,", " then", " making", " the change.")
+		s.reply(t, "a"+n, "Working on step "+n+". I'm reading the code first, then making the change and checking it.")
 		s.tool(t, "a"+n, "toolu_"+n, "Bash", bash("echo "+n), n+"\n")
 		if t < turns {
 			s.endTurn(t)
@@ -242,9 +265,9 @@ func longScenario(s *session) {
 // dropScenario removes a message, as a Pi branch move does.
 func dropScenario(s *session) {
 	s.prompt(1, "Try one approach, then another.")
-	s.reply(1, "a1", "First approach:", " rewrite everything.")
+	s.reply(1, "a1", "First approach: rewrite the whole module from scratch, starting with the parser.")
 	s.pause(2 * beat)
 	s.records(1, drop("a1"))
-	s.reply(1, "a2", "Second approach:", " change one line.")
+	s.reply(1, "a2", "Second approach: change one line in the parser and leave the rest alone.")
 	s.end(1)
 }

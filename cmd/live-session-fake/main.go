@@ -27,6 +27,7 @@ func main() {
 	web := flag.String("web", "http://localhost:5173", "entire.io base URL for the printed viewer URL")
 	token := flag.String("token", "", "bearer token (default: the output of 'entire auth token')")
 	name := flag.String("scenario", "basic", "scenario: "+strings.Join(scenarioNames(), ", "))
+	model := flag.String("model", defaultModel, "model id sent in session.open")
 	speed := flag.Float64("speed", 1, "pacing multiplier: 2 plays twice as fast")
 	flag.Parse()
 	script, ok := scenarios[*name]
@@ -51,7 +52,7 @@ func main() {
 		*token = t
 	}
 	r := &runner{
-		ctx: ctx, api: *api, repoID: *repoID, token: *token,
+		ctx: ctx, api: *api, repoID: *repoID, token: *token, model: *model,
 		client: &http.Client{Timeout: 30 * time.Second},
 		out:    os.Stdout,
 		now:    time.Now,
@@ -115,6 +116,7 @@ type runner struct {
 	api        string
 	repoID     string
 	token      string
+	model      string
 	client     *http.Client
 	out        io.Writer
 	now        func() time.Time
@@ -133,7 +135,7 @@ func (r *runner) run(sessionID, parent string, script scenario) error {
 	}
 	snd := &sender{client: r.client, url: r.eventsURL(sessionID, streamID), token: r.token, out: r.out}
 	s := &session{
-		id: sessionID, parent: parent, now: r.now, sleep: r.sleep,
+		id: sessionID, parent: parent, model: r.model, now: r.now, sleep: r.sleep,
 		send:  func(b []event) error { return snd.send(r.ctx, b) },
 		child: r.run,
 	}
