@@ -1,0 +1,24 @@
+{
+  "cli_version": "0.11.7-nightly.202610202101.fedd31ca10",
+  "checkpoint_id": "01M5DS6V1TA2A22DWQH7KQKB6A",
+  "strategy": "manual-commit",
+  "branch": "peyton/acp-forward-records",
+  "checkpoints_count": 3,
+  "files_touched": null,
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 24,
+    "cache_creation_tokens": 18650,
+    "cache_read_tokens": 2484216,
+    "output_tokens": 8182,
+    "api_call_count": 12
+  }
+}
