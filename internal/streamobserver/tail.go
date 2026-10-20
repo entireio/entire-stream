@@ -91,12 +91,7 @@ func (w *watched) readChanges(ctx context.Context, out *sink) (result readResult
 		}
 		for _, u := range updates {
 			if identity.UUID != "" {
-				meta, ok := u["_meta"].(object)
-				if !ok {
-					meta = object{}
-				}
-				meta["entire"] = object{"recordId": identity.UUID}
-				u["_meta"] = meta
+				setEntireMeta(u, "recordId", identity.UUID)
 			}
 			if err := out.update(ctx, w.id, u); err != nil {
 				return result, err

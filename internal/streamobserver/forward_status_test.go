@@ -89,7 +89,7 @@ func TestForwardStatusReported(t *testing.T) {
 			// The stream opens on the first content; a later POST carries
 			// its status. Keep writing until it is reported.
 			text := "{\"type\":\"user\",\"message\":{\"content\":\"hello\"}}\n"
-			line := "{\"type\":\"assistant\",\"message\":{\"model\":\"claude-test-1\",\"content\":\"hi\"}}\n"
+			line := "{\"type\":\"assistant\",\"uuid\":\"a1\",\"message\":{\"model\":\"claude-test-1\",\"content\":\"hi\"}}\n"
 			deadline := time.Now().Add(10 * time.Second)
 			for {
 				text += line
