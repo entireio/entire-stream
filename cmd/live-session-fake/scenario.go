@@ -1,0 +1,249 @@
+package main
+
+import (
+	"strconv"
+	"time"
+)
+
+// event is one upstream event of entire-api's v0 live-session ingest.
+type event struct {
+	Seq  int64          `json:"seq"`
+	TS   string         `json:"ts"`
+	Kind string         `json:"kind"`
+	Turn *int           `json:"turn,omitempty"`
+	Body map[string]any `json:"body"`
+}
+
+// pending is an event before session numbers and stamps it.
+type pending struct {
+	kind string
+	body map[string]any
+}
+
+func ev(kind string, body map[string]any) pending { return pending{kind: kind, body: body} }
+
+const (
+	kindRecords   = "records"
+	roleUser      = "user"
+	roleAssistant = "assistant"
+	fakeAgent     = "Claude Code"
+	fakeVersion   = "live-session-fake"
+	// beat paces the scripts like an agent writing its transcript; --speed scales it.
+	beat = 800 * time.Millisecond
+	// tsLayout is RFC 3339 with milliseconds.
+	tsLayout = "2006-01-02T15:04:05.000Z07:00"
+)
+
+// session plays one scripted session: it numbers events gaplessly from 1,
+// stamps them, and hands each batch to send. The first error stops it: later
+// calls do nothing and err keeps it.
+type session struct {
+	id     string
+	parent string // set for a subagent's session
+	now    func() time.Time
+	sleep  func(time.Duration)
+	send   func([]event) error
+	// child plays a subagent's session to its end, on its own stream.
+	child func(id, parent string, script scenario) error
+	seq   int64
+	err   error
+}
+
+// scenario is a scripted session, after its session.open.
+type scenario func(s *session)
+
+var scenarios = map[string]scenario{
+	"basic": basicScenario,
+	"tools": toolsScenario,
+	"long":  longScenario,
+	"drop":  dropScenario,
+}
+
+// play sends session.open, then the script.
+func play(s *session, script scenario) error {
+	open := map[string]any{"agent": fakeAgent, "cliVersion": fakeVersion, "model": "fake-model"}
+	if s.parent != "" {
+		open["parentSessionId"] = s.parent
+	}
+	s.emit(0, ev("session.open", open))
+	script(s)
+	return s.err
+}
+
+func (s *session) ts() string { return s.now().UTC().Format(tsLayout) }
+
+// emit sends evs as one batch; turn 0 means no turn.
+func (s *session) emit(turn int, evs ...pending) {
+	if s.err != nil {
+		return
+	}
+	ts := s.ts()
+	batch := make([]event, len(evs))
+	for i, e := range evs {
+		s.seq++
+		batch[i] = event{Seq: s.seq, TS: ts, Kind: e.kind, Body: e.body}
+		if turn > 0 {
+			t := turn
+			batch[i].Turn = &t
+		}
+	}
+	s.err = s.send(batch)
+}
+
+func (s *session) pause(d time.Duration) {
+	if s.err == nil {
+		s.sleep(d)
+	}
+}
+
+func (s *session) records(turn int, recs ...map[string]any) {
+	s.emit(turn, ev(kindRecords, map[string]any{"records": recs}))
+}
+
+// prompt starts a turn with the user's prompt.
+func (s *session) prompt(turn int, text string) {
+	s.pause(beat)
+	s.emit(turn,
+		ev("turn.start", map[string]any{"by": "local"}),
+		ev(kindRecords, map[string]any{"records": []map[string]any{
+			message("u"+strconv.Itoa(turn), roleUser, s.ts(), textBlock(text)),
+		}}),
+	)
+}
+
+// reply streams an assistant message: a message record, then an append per
+// further fragment.
+func (s *session) reply(turn int, id string, fragments ...string) {
+	s.pause(beat)
+	s.records(turn, message(id, roleAssistant, s.ts(), textBlock(fragments[0])))
+	for _, f := range fragments[1:] {
+		s.pause(beat / 2)
+		s.records(turn, appendBlocks(id, s.ts(), textBlock(f)))
+	}
+}
+
+// tool appends a tool call to message msgID, then its result.
+func (s *session) tool(turn int, msgID, toolID, name string, input map[string]any, output string) {
+	s.pause(beat)
+	s.records(turn, appendBlocks(msgID, s.ts(), toolUse(toolID, name, input)))
+	s.pause(beat)
+	s.records(turn, result(msgID, toolID, output))
+}
+
+func (s *session) endTurn(turn int) {
+	s.emit(turn, ev("turn.end", map[string]any{"stopReason": "end_turn"}))
+}
+
+// end ends the last turn and closes the session in one batch, session.close
+// last as entire-api requires.
+func (s *session) end(turn int) {
+	s.pause(beat)
+	s.emit(turn,
+		ev("turn.end", map[string]any{"stopReason": "end_turn"}),
+		ev("session.close", map[string]any{"reason": "ended"}),
+	)
+}
+
+// spawn announces a subagent launched by tool call toolCallID and plays its
+// session to the end before the parent continues.
+func (s *session) spawn(turn int, childID, toolCallID, name string, script scenario) {
+	s.emit(turn, ev("subagent.spawned", map[string]any{
+		"childSessionId": childID, "toolCallId": toolCallID, "name": name,
+	}))
+	if s.err == nil {
+		s.err = s.child(childID, s.id, script)
+	}
+}
+
+// Transcript records (entire-stream docs/stream-protocol.md, "Transcript
+// records"). Every message and append carries ts: an append without one
+// clears the message's timestamp.
+
+func textBlock(text string) map[string]any { return map[string]any{"type": "text", "text": text} }
+
+func toolUse(id, name string, input map[string]any) map[string]any {
+	return map[string]any{"type": "tool_use", "id": id, "name": name, "input": input}
+}
+
+func message(id, role, ts string, blocks ...map[string]any) map[string]any {
+	return map[string]any{"op": "message", "id": id, "role": role, "ts": ts, "content": blocks}
+}
+
+func appendBlocks(id, ts string, blocks ...map[string]any) map[string]any {
+	return map[string]any{"op": "append", "id": id, "ts": ts, "content": blocks}
+}
+
+func result(id, toolUseID, output string) map[string]any {
+	return map[string]any{
+		"op": "result", "id": id, "toolUseId": toolUseID,
+		"result": map[string]any{"output": output, "status": "success"},
+	}
+}
+
+func usage(id string, input, output int) map[string]any {
+	return map[string]any{"op": "usage", "id": id, "inputTokens": input, "outputTokens": output}
+}
+
+// bash is a Bash tool call's input.
+func bash(command string) map[string]any { return map[string]any{"command": command} }
+
+func drop(id string) map[string]any { return map[string]any{"op": "drop", "id": id} }
+
+func basicScenario(s *session) {
+	s.prompt(1, "What's in this repo?")
+	s.reply(1, "a1", "Let me look", " at the files", " in the root.")
+	s.tool(1, "a1", "toolu_1", "Bash", bash("ls"), "README.md\ngo.mod\ncmd/\n")
+	s.records(1, usage("a1", 1200, 85))
+	s.reply(1, "a2", "It's a Go module", " with a README", " and a cmd/ directory.")
+	s.endTurn(1)
+	s.prompt(2, "Thanks. Anything else?")
+	s.reply(2, "a3", "That's all", " for now.")
+	s.end(2)
+}
+
+func toolsScenario(s *session) {
+	s.prompt(1, "Fix the failing test.")
+	s.reply(1, "a1", "I'll run", " the tests first.")
+	s.tool(1, "a1", "toolu_1", "Bash", bash("go test ./..."), "--- FAIL: TestAdd\nFAIL\n")
+	s.tool(1, "a1", "toolu_2", "Read", map[string]any{"file_path": "add.go"}, "func Add(a, b int) int { return a - b }\n")
+	s.pause(beat)
+	s.records(1, appendBlocks("a1", s.ts(), toolUse("toolu_task", "Task",
+		map[string]any{"description": "Find callers", "prompt": "Find the callers of Add"})))
+	s.spawn(1, s.id+"-sub", "toolu_task", "Explore", func(c *session) {
+		c.prompt(1, "Find the callers of Add")
+		c.reply(1, "c1", "Add is called", " only from main.go.")
+		c.end(1)
+	})
+	s.records(1, result("a1", "toolu_task", "Add is called only from main.go."))
+	s.tool(1, "a1", "toolu_3", "Edit",
+		map[string]any{"file_path": "add.go", "old_string": "a - b", "new_string": "a + b"},
+		"The file add.go has been updated.")
+	s.tool(1, "a1", "toolu_4", "Bash", bash("go test ./..."), "ok\n")
+	s.reply(1, "a2", "Fixed:", " Add subtracted", " instead of adding.")
+	s.end(1)
+}
+
+// longScenario runs many turns, to stress updates in place.
+func longScenario(s *session) {
+	const turns = 25
+	for t := 1; t <= turns; t++ {
+		n := strconv.Itoa(t)
+		s.prompt(t, "Step "+n+": keep going.")
+		s.reply(t, "a"+n, "Working on step "+n, ", reading", " the code,", " then", " making", " the change.")
+		s.tool(t, "a"+n, "toolu_"+n, "Bash", bash("echo "+n), n+"\n")
+		if t < turns {
+			s.endTurn(t)
+		}
+	}
+	s.end(turns)
+}
+
+// dropScenario removes a message, as a Pi branch move does.
+func dropScenario(s *session) {
+	s.prompt(1, "Try one approach, then another.")
+	s.reply(1, "a1", "First approach:", " rewrite everything.")
+	s.pause(2 * beat)
+	s.records(1, drop("a1"))
+	s.reply(1, "a2", "Second approach:", " change one line.")
+	s.end(1)
+}
