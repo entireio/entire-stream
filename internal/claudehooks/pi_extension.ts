@@ -3,7 +3,8 @@
 // `entire stream hooks uninstall`. It does nothing unless ENTIRE_STREAM is
 // set to a local observer, and it never blocks or fails Pi: requests have
 // short timeouts, errors are ignored, and only session_shutdown waits (at
-// most 1 s). Plain JavaScript syntax, so it loads without a TypeScript step.
+// most 1 s). At a top-level session's start it shows where the session can
+// be watched, when the observer answers with a live link. Plain JavaScript syntax, so it loads without a TypeScript step.
 import { request } from "node:http";
 
 export default function (pi) {
@@ -33,7 +34,9 @@ export default function (pi) {
   // (undici's global dispatcher), and this content must stay on loopback.
   // No keep-alive and no redirects; the timeout's timer is unref'd. It
   // never rejects: anything that throws (a body JSON can't encode) is false.
-  function post(body, ms) {
+  // onLive, if given, gets the answer's live link (read separately: the
+  // result doesn't wait for the body).
+  function post(body, ms, onLive) {
     return new Promise((resolve) => {
       let req;
       const done = (ok) => {
@@ -44,8 +47,25 @@ export default function (pi) {
         const data = JSON.stringify(body);
         const headers = { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(data), Authorization: "Bearer " + token };
         req = request(url, { method: "POST", headers, agent: false, signal: AbortSignal.timeout(ms) }, (res) => {
-          res.resume();
           done(res.statusCode === 202);
+          if (!onLive || res.statusCode !== 202) {
+            res.resume();
+            return;
+          }
+          let text = "";
+          res.setEncoding("utf8");
+          res.on("data", (chunk) => {
+            if (text.length < 4096) text += chunk;
+          });
+          res.on("end", () => {
+            try {
+              const live = JSON.parse(text).live;
+              if (typeof live === "string" && live) onLive(live);
+            } catch {
+              // no link: nothing to show
+            }
+          });
+          res.on("error", () => {});
         });
         req.on("error", () => done(false));
         req.on("close", () => done(false));
@@ -62,12 +82,12 @@ export default function (pi) {
     return Object.assign({ agent: "pi", kind, repo: session.cwd, sessionId: session.id, transcript: session.file, parent }, extra || {});
   }
   // send queues a lifecycle event behind everything sent before it.
-  function send(kind, extra) {
+  function send(kind, extra, onLive) {
     if (!session.id) return;
     const body = payload(kind, extra);
     chain = chain
       .then(async () => {
-        if (!stopped && !(await post(body, 500))) lost = true;
+        if (!stopped && !(await post(body, 500, onLive))) lost = true;
       })
       .catch(() => {
         lost = true;
@@ -107,7 +127,9 @@ export default function (pi) {
     lost = false;
     // Any `pi` this session starts (a subagent tool, a bash command) is its child.
     process.env.ENTIRE_STREAM_PARENT = session.id;
-    send("SessionStart");
+    // A subagent's link is shown by its parent's page, not in its own UI.
+    const showLive = parent === "" && ctx.hasUI ? (live) => ctx.ui.notify("Streaming live: " + live, "info") : undefined;
+    send("SessionStart", undefined, showLive);
   });
   pi.on("before_agent_start", async (event, ctx) => {
     remember(ctx);

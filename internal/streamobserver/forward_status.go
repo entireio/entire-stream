@@ -47,11 +47,11 @@ func (s *sink) noteForwardStatus(session string, h http.Header) {
 var forwardableID = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 
 // acceptHook answers an accepted hook event: 202, with {"live": link} for a
-// Claude SessionStart when the ACP server forwards. The link is the
+// Claude or (top-level) Pi SessionStart when the ACP server forwards. The link is the
 // forwarder's (<live list>/<session ID>); the session appears there once it
 // has content.
 func acceptHook(w http.ResponseWriter, liveList string, e Event) {
-	if liveList == "" || e.Kind != eventSessionStart || agentOf(e.Agent) != agentClaude || !forwardableID.MatchString(e.SessionID) {
+	if liveList == "" || e.Kind != eventSessionStart || e.Parent != "" || !forwardableID.MatchString(e.SessionID) {
 		w.WriteHeader(http.StatusAccepted)
 		return
 	}

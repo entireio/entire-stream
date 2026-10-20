@@ -8,8 +8,9 @@ import { spawn } from "node:child_process";
 
 const TOKEN = "t".repeat(32);
 
-// receiver records each request; status picks the answer (202 by default).
-async function receiver(status = () => 202) {
+// receiver records each request; status picks the answer (202 by default),
+// reply its body.
+async function receiver(status = () => 202, reply = () => "") {
   const got = [];
   const server = http.createServer((req, res) => {
     let body = "";
@@ -19,7 +20,7 @@ async function receiver(status = () => 202) {
       g.status = status(g.body);
       got.push(g);
       res.statusCode = g.status;
-      res.end();
+      res.end(reply(g.body));
     });
   });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -70,6 +71,23 @@ test("sends nothing to an endpoint the observer would not use", async () => {
     assert.deepEqual(Object.keys(pi.handlers), [], value);
   }
   assert.equal(r.got.length, 0);
+  await r.close();
+});
+
+test("shows the live link at a top-level session's start, not a subagent's", async () => {
+  const r = await receiver(undefined, (b) => (b.kind === "SessionStart" ? JSON.stringify({ live: "http://web/live/" + b.sessionId }) : ""));
+  for (const [env, id, want] of [
+    [{}, "s1", ["Streaming live: http://web/live/s1"]],
+    [{ ENTIRE_STREAM_PARENT: "s1" }, "c1", []],
+  ]) {
+    const pi = await load({ ENTIRE_STREAM: r.url + "#" + TOKEN, ...env });
+    const shown = [];
+    const c = { ...ctx(id, "/f/x_" + id + ".jsonl"), hasUI: true, ui: { notify: (m) => shown.push(m) } };
+    await pi.emit("session_start", { reason: "startup" }, c);
+    await waitFor(() => shown.length > 0 || r.got.some((g) => g.body.sessionId === id));
+    await new Promise((res) => setTimeout(res, 50)); // the body after the answer
+    assert.deepEqual(shown, want, id);
+  }
   await r.close();
 });
 
