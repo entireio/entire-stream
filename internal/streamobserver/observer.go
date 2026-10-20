@@ -121,15 +121,15 @@ func Run(ctx context.Context, cfg Config) error {
 	hooks := make(chan Event, 128)
 	previews := newPreviewBox()
 	refused := make(chan struct{}, 1)
-	server := &http.Server{Handler: hookHandler(token, cfg.Repo, hooks, previews, refused), ReadHeaderTimeout: time.Second, ReadTimeout: time.Second, WriteTimeout: time.Second, IdleTimeout: time.Second, MaxHeaderBytes: 8 << 10}
+	server := &http.Server{Handler: hookHandler(token, cfg.Repo, out.liveList, hooks, previews, refused), ReadHeaderTimeout: time.Second, ReadTimeout: time.Second, WriteTimeout: time.Second, IdleTimeout: time.Second, MaxHeaderBytes: 8 << 10}
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
 	defer server.Close()
-	cfg.Ready("http://" + listener.Addr().String() + "/hook#" + token)
 	if out.liveList != "" {
 		// TEMPORARY (forward_status.go): where sessions will appear.
 		cfg.Report("Watch live: " + out.liveList)
 	}
+	cfg.Ready("http://" + listener.Addr().String() + "/hook#" + token)
 	onHook := func(e Event) error {
 		// Hooks also reconcile a directory created before its notification arrived.
 		changed, err := watch.refresh()

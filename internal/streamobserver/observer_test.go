@@ -95,7 +95,7 @@ func TestHookReceiver(t *testing.T) {
 	t.Parallel()
 	events := make(chan Event, 1)
 	refused := make(chan struct{}, 1)
-	handler := hookHandler(strings.Repeat("a", 64), "/repo", events, newPreviewBox(), refused)
+	handler := hookHandler(strings.Repeat("a", 64), "/repo", "", events, newPreviewBox(), refused)
 	for _, tc := range []struct {
 		name, token, origin, body string
 		status                    int
@@ -255,7 +255,7 @@ func TestHookReceiverPi(t *testing.T) {
 	t.Parallel()
 	events := make(chan Event, 8)
 	previews := newPreviewBox()
-	handler := hookHandler(strings.Repeat("a", 64), "/repo", events, previews, nil)
+	handler := hookHandler(strings.Repeat("a", 64), "/repo", "", events, previews, nil)
 	big := strings.Repeat("x", maxHookBytes)
 	for _, tc := range []struct {
 		name, body string

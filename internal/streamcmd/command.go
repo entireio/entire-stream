@@ -67,8 +67,9 @@ passive: the Codex clients keep control of prompts and approvals.
 func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer, interactive bool) error {
 	if len(args) > 0 && args[0] == "hook" {
 		// All observer failures are nonblocking. In particular, never print a
-		// decision, context injection, or raw hook data to Claude's stdout/stderr.
-		_ = streamobserver.HandleHook(ctx, in, os.Getenv(streamobserver.Env)) //nolint:errcheck // Observer failures must never affect Claude hook decisions or output.
+		// decision, context injection, or raw hook data to Claude's stdout/stderr;
+		// the only output is a SessionStart's systemMessage with the live link.
+		_ = streamobserver.HandleHook(ctx, in, out, os.Getenv(streamobserver.Env)) //nolint:errcheck // Observer failures must never affect Claude hook decisions or output.
 		return nil
 	}
 	if len(args) > 0 && args[0] == "agent-help" {

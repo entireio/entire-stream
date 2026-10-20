@@ -170,45 +170,54 @@ var forwardTimeout = 150 * time.Millisecond
 // Forward is bounded local delivery, never a connection to the ACP server.
 // The caller treats failure as diagnostic only, preserving normal hook behavior.
 func Forward(ctx context.Context, endpoint string, event Event) error {
+	_, err := forward(ctx, endpoint, event)
+	return err
+}
+
+// forward is Forward, also returning the session's entire.io live link when
+// the observer answered with one (forward_status.go).
+func forward(ctx context.Context, endpoint string, event Event) (string, error) {
 	raw, token, ok := strings.Cut(endpoint, "#")
 	if !ok || len(token) < 32 {
-		return errors.New("invalid ENTIRE_STREAM; copy the value printed by entire stream")
+		return "", errors.New("invalid ENTIRE_STREAM; copy the value printed by entire stream")
 	}
 	if err := validateLocalURL(raw); err != nil {
-		return err
+		return "", err
 	}
 	data, err := json.Marshal(event)
 	if err != nil {
-		return fmt.Errorf("encode hook discovery: %w", err)
+		return "", fmt.Errorf("encode hook discovery: %w", err)
 	}
 	if len(data) > maxHookBytes && !mayBeLarge(event) || len(data) > maxEventBytes {
-		return errors.New("stream hook metadata exceeds limit")
+		return "", errors.New("stream hook metadata exceeds limit")
 	}
 	ctx, cancel := context.WithTimeout(ctx, forwardTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, raw, bytes.NewReader(data))
 	if err != nil {
-		return fmt.Errorf("create hook delivery: %w", err)
+		return "", fmt.Errorf("create hook delivery: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 	client, err := localClient(forwardTimeout)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer client.CloseIdleConnections()
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("deliver stream hook: %w", err)
+		return "", fmt.Errorf("deliver stream hook: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusAccepted {
-		return fmt.Errorf("stream hook rejected: HTTP %d", resp.StatusCode)
+		return "", fmt.Errorf("stream hook rejected: HTTP %d", resp.StatusCode)
 	}
-	return nil
+	return liveLinkOf(resp.Body), nil
 }
 
-func hookHandler(token, repo string, events chan<- Event, previews *previewBox, refused chan<- struct{}) http.Handler {
+// liveList, when the ACP server forwards to entire.io (forward_status.go),
+// is the repo's live list: a Claude SessionStart is answered with its link.
+func hookHandler(token, repo, liveList string, events chan<- Event, previews *previewBox, refused chan<- struct{}) http.Handler {
 	refuse := func(w http.ResponseWriter, status int) {
 		select {
 		case refused <- struct{}{}:
@@ -238,7 +247,7 @@ func hookHandler(token, repo string, events chan<- Event, previews *previewBox, 
 		}
 		select {
 		case events <- e:
-			w.WriteHeader(http.StatusAccepted)
+			acceptHook(w, liveList, e)
 		default:
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}

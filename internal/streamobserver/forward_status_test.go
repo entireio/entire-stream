@@ -69,8 +69,10 @@ func TestForwardStatusReported(t *testing.T) {
 
 			path := filepath.Join(store.dir, "fwd1.jsonl")
 			writeTest(t, path, "")
-			if err := Forward(t.Context(), endpoint, Event{Repo: store.repo, SessionID: "fwd1", Transcript: path, Kind: eventSessionStart}); err != nil {
-				t.Fatal(err)
+			// The SessionStart hook is answered with the link at once.
+			link, err := forward(t.Context(), endpoint, Event{Repo: store.repo, SessionID: "fwd1", Transcript: path, Kind: eventSessionStart})
+			if err != nil || link != "http://web.test/f/p/r/live/fwd1" {
+				t.Fatalf("SessionStart answered %q, %v", link, err)
 			}
 			// The stream opens on the first content; a later POST carries
 			// its status. Keep writing until it is reported.
@@ -113,6 +115,42 @@ func findReport(reports <-chan string, prefix string, wait time.Duration) (strin
 			}
 		case <-timer.C:
 			return "", false
+		}
+	}
+}
+
+// The hook command shows the link in Claude as a systemMessage, only at a
+// session's start, and prints nothing when there is no link or no observer.
+func TestHookPrintsLiveLink(t *testing.T) {
+	t.Parallel()
+	const repo, startup = "/repo", "startup"
+	receiver := func(liveList string) string {
+		events := make(chan Event, 8)
+		hs := httptest.NewServer(hookHandler(strings.Repeat("a", 64), repo, liveList, events, newPreviewBox(), nil))
+		t.Cleanup(hs.Close)
+		return hs.URL + "/hook#" + strings.Repeat("a", 64)
+	}
+	on, off := receiver("http://web.test/f/p/r/live"), receiver("")
+	down := httptest.NewServer(http.NotFoundHandler())
+	down.Close()
+	for _, tc := range []struct {
+		name, endpoint, event, source, want string
+	}{
+		{"start", on, eventSessionStart, startup, `{"systemMessage":"Streaming live: http://web.test/f/p/r/live/s1"}` + "\n"},
+		{"resume", on, eventSessionStart, "resume", `{"systemMessage":"Streaming live: http://web.test/f/p/r/live/s1"}` + "\n"},
+		{"compact", on, eventSessionStart, "compact", ""},
+		{"turn", on, "UserPromptSubmit", "", ""},
+		{"not forwarding", off, eventSessionStart, startup, ""},
+		{"no observer", down.URL + "/hook#" + strings.Repeat("a", 64), eventSessionStart, startup, ""},
+	} {
+		in, err := json.Marshal(map[string]string{"session_id": "s1", "transcript_path": "/t", "cwd": repo, "hook_event_name": tc.event, "source": tc.source})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out strings.Builder
+		_ = HandleHook(t.Context(), strings.NewReader(string(in)), &out, tc.endpoint) //nolint:errcheck // the hook command ignores it too
+		if out.String() != tc.want {
+			t.Errorf("%s: printed %q, want %q", tc.name, out.String(), tc.want)
 		}
 	}
 }

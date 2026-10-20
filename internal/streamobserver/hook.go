@@ -17,8 +17,10 @@ const (
 
 // HandleHook consumes Claude's native stdin payload. With no explicit opt-in it
 // is a no-op, even before reading stdin. The executable deliberately suppresses
-// errors and emits no output: an observer must never become an agent decision.
-func HandleHook(ctx context.Context, in io.Reader, endpoint string) error {
+// errors: an observer must never become an agent decision. Its only output is
+// a SessionStart's systemMessage with the entire.io live link, when the
+// observer returned one (TEMPORARY, forward_status.go).
+func HandleHook(ctx context.Context, in io.Reader, out io.Writer, endpoint string) error {
 	if endpoint == "" {
 		return nil
 	}
@@ -35,6 +37,7 @@ func HandleHook(ctx context.Context, in io.Reader, endpoint string) error {
 		Transcript string `json:"transcript_path"`
 		Cwd        string `json:"cwd"`
 		Name       string `json:"hook_event_name"`
+		Source     string `json:"source"` // SessionStart: startup, resume, clear or compact
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return fmt.Errorf("decode Claude hook: %w", err)
@@ -54,5 +57,9 @@ func HandleHook(ctx context.Context, in io.Reader, endpoint string) error {
 	if e.Repo == "" || e.SessionID == "" || e.Transcript == "" {
 		return errors.New("incomplete Claude hook metadata")
 	}
-	return Forward(ctx, endpoint, e)
+	link, err := forward(ctx, endpoint, e)
+	if err != nil || link == "" || e.Kind != eventSessionStart || raw.Source == "compact" {
+		return err
+	}
+	return writeLiveMessage(out, link)
 }

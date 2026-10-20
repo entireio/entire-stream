@@ -28,7 +28,7 @@ func TestNativeHookMetadataOnly(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := HandleHook(t.Context(), strings.NewReader(string(data)), endpoint); err != nil {
+		if err := HandleHook(t.Context(), strings.NewReader(string(data)), io.Discard, endpoint); err != nil {
 			t.Fatal(err)
 		}
 		body := <-received
@@ -48,7 +48,7 @@ func (panicReader) Read([]byte) (int, error) { panic("no-opt-in hook read stdin"
 
 func TestHookWithoutOptInDoesNothing(t *testing.T) {
 	t.Parallel()
-	if err := HandleHook(t.Context(), panicReader{}, ""); err != nil {
+	if err := HandleHook(t.Context(), panicReader{}, io.Discard, ""); err != nil {
 		t.Fatal(err)
 	}
 }
