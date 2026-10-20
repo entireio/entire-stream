@@ -88,6 +88,11 @@ func Run(ctx context.Context, cfg Config) error {
 	defer client.CloseIdleConnections()
 	out := &sink{url: cfg.Server, client: client, report: cfg.Report}
 	o := &observer{cfg: cfg, out: out, stores: map[string]*sessionStore{agentClaude: store}, sessions: map[string]*watched{}}
+	defer func() {
+		if ctx.Err() != nil { // stopped (Ctrl-C), not failed
+			o.closeOpen()
+		}
+	}()
 	var piWatch *directoryWatch
 	if cfg.PiHome != "" {
 		// Pi is optional: a Pi store that can't be watched at startup (a
@@ -244,6 +249,9 @@ func serverDown(server string, err error) error {
 	}
 	return fmt.Errorf("no ACP debug server at %s (%w). Start it first: acp-debug-server --addr %s (add the --forward-* flags to also show sessions in entire.io), or point --server / ENTIRE_STREAM_SERVER at a running one", server, err, addr)
 }
+
+// closeOnStopTimeout bounds closing the open sessions when the observer stops.
+const closeOnStopTimeout = 2 * time.Second
 
 type observer struct {
 	cfg      Config
@@ -421,6 +429,25 @@ func (o *observer) watch(ctx context.Context, e Event, store *sessionStore, name
 	}
 	o.cfg.Report("Observing " + store.label + " session " + e.SessionID)
 	return w, nil
+}
+
+// closeOpen closes the sessions still open when the observer stops, so
+// viewers see them end instead of live with nothing more coming. It takes
+// at most closeOnStopTimeout in all; a session it can't close stays open on
+// the server.
+func (o *observer) closeOpen() {
+	ctx, cancel := context.WithTimeout(context.Background(), closeOnStopTimeout)
+	defer cancel()
+	for _, w := range o.sessions {
+		if w.ended {
+			continue
+		}
+		if err := o.out.close(ctx, w.id); err != nil {
+			o.cfg.Report("Could not close session " + w.id + " on stop: " + err.Error())
+			return
+		}
+		w.ended = true
+	}
 }
 
 // reopen announces a closed session again when its agent starts it again

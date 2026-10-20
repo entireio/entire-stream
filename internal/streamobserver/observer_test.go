@@ -589,6 +589,62 @@ func TestRunFailedTurnThenSessionEnd(t *testing.T) {
 	waitMessageWithout(t, messages, `"session/close"`, `"turnEnd"`)
 }
 
+// Stopping the observer closes the sessions it still watches, so they don't
+// stay live on the server.
+func TestRunStopClosesOpenSessions(t *testing.T) {
+	t.Parallel()
+	store := newTestStore(t)
+	messages := make(chan string, 512)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body) //nolint:errcheck // a short read shows as a missing message
+		if strings.Contains(string(b), `"method":"initialize"`) {
+			w.Header().Set("Acp-Connection-Id", "c1")
+		}
+		messages <- string(b)
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	t.Cleanup(server.Close)
+	ready := make(chan string, 1)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, Config{Repo: store.repo, ClaudeHome: store.home, Server: server.URL,
+			Ready: func(s string) { ready <- s }, Report: func(string) {}})
+	}()
+	endpoint := <-ready
+	for _, id := range []string{"open1", "ended1"} {
+		path := filepath.Join(store.dir, id+".jsonl")
+		writeTest(t, path, "{\"type\":\"user\",\"message\":{\"content\":\"hi\"}}\n")
+		forwardAll(t, endpoint, Event{Repo: store.repo, SessionID: id, Transcript: path, Kind: eventSessionStart})
+	}
+	forwardAll(t, endpoint, Event{Repo: store.repo, SessionID: "ended1", Transcript: filepath.Join(store.dir, "ended1.jsonl"), Kind: eventSessionEnd})
+	waitMessage(t, messages, `"session/close","params":{"sessionId":"ended1"}`)
+
+	cancel()
+	<-done
+	closes := map[string]int{}
+	for {
+		select {
+		case m := <-messages:
+			var msg struct {
+				Method string `json:"method"`
+				Params struct {
+					SessionID string `json:"sessionId"`
+				} `json:"params"`
+			}
+			if json.Unmarshal([]byte(m), &msg) == nil && msg.Method == "session/close" {
+				closes[msg.Params.SessionID]++
+			}
+			continue
+		default:
+		}
+		break
+	}
+	if closes["open1"] != 1 {
+		t.Fatalf("closes after stop = %v, want open1 once", closes)
+	}
+}
+
 // A closed session ignores late events; started again (a resume, same id)
 // it is announced again, so the server shows it live, and streams on from
 // where it was read.
