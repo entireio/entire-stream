@@ -59,8 +59,9 @@ Tooling for streaming live agent sessions in Entire over the
 
 ### Watch your session
 
-1. In your repository, run `entire stream` (answer `y` the first time, to
-   install its local hooks). Open the printed page:
+1. In the repository where you will run `claude`, run `entire stream`
+   (answer `y` the first time, to install its local hooks). It observes only
+   that checkout. Open the printed page:
 
    ```text
    Watch live: http://localhost:5173/et/dev/live-demo/live
@@ -97,6 +98,10 @@ Tooling for streaming live agent sessions in Entire over the
   Log in again (step 3) and restart the debug server.
 - `observer hooks are not installed`: `entire stream` was run without a
   terminal to answer the prompt; pass `--install-hooks` (as scripts do).
+- Claude shows no `Streaming live:` line and `entire stream` prints
+  `Ignored hook: transcript does not match this checkout's Claude session
+  store.`: `entire stream` runs in a different checkout than `claude`.
+  Restart it in Claude's repository and use its new `export ENTIRE_STREAM`.
 - No `Watch live:` line: the debug server is not forwarding, or was started
   without `--forward-repo-slug`.
 
