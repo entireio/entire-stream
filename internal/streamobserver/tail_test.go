@@ -1,6 +1,7 @@
 package streamobserver
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -50,8 +51,11 @@ func TestTailSafetyAndOffsets(t *testing.T) {
 			if scenario == partial {
 				writeTest(t, path, strings.TrimSuffix(record, "\n"))
 			}
+			skipped := 0
+			watch.skip = func(context.Context) error { skipped++; return nil }
 			if scenario == oversize {
-				writeTest(t, path, strings.Repeat("x", maxLineBytes+1))
+				// Over the limit, then still unfinished: skipped across reads.
+				writeTest(t, path, strings.Repeat("x", 2*maxLineBytes))
 			}
 			if scenario == symlink {
 				target := filepath.Join(dir, "target")
@@ -64,7 +68,24 @@ func TestTailSafetyAndOffsets(t *testing.T) {
 			}
 			_, err := watch.readChanges(t.Context(), out)
 			switch scenario {
-			case oversize, symlink, deliveryFailure:
+			case oversize:
+				for range 3 {
+					if _, err := watch.readChanges(t.Context(), out); err != nil {
+						t.Fatal(err)
+					}
+				}
+				appendTest(t, path, "x\n"+record)
+				for range 2 {
+					if _, err := watch.readChanges(t.Context(), out); err != nil {
+						t.Fatal(err)
+					}
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				if skipped != 1 || len(bodies) != 1 || watch.offset != int64(2*maxLineBytes+2+len(record)) {
+					t.Fatalf("skipped %d, offset %d, updates %v", skipped, watch.offset, bodies)
+				}
+			case symlink, deliveryFailure:
 				if err == nil {
 					t.Fatal("expected refusal")
 				}

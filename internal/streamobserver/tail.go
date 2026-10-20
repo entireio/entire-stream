@@ -43,9 +43,28 @@ func (w *watched) readChanges(ctx context.Context, out *sink) (result readResult
 			}
 		}
 		line, err := reader.ReadBytes('\n')
+		if w.skipping && (err == nil || errors.Is(err, io.EOF)) {
+			// The rest of a record over the limit: discard it up to its newline.
+			w.offset += int64(len(line))
+			if err == nil {
+				w.skipping = false
+				continue
+			}
+			result.more = w.offset < info.Size()
+			result.partial = !result.more
+			return result, nil
+		}
 		if errors.Is(err, io.EOF) {
 			if len(line) >= maxLineBytes {
-				return result, errors.New("transcript record exceeds 4 MiB")
+				// One record over the limit must not stop every session:
+				// skip it, visibly.
+				w.offset += int64(len(line))
+				w.skipping = true
+				result.more = true
+				if w.skip != nil {
+					return result, w.skip(ctx)
+				}
+				return result, nil
 			}
 			// A read-window boundary is not EOF: drain that backlog even if no more
 			// notifications arrive. An incomplete EOF record gets bounded retries,
@@ -82,6 +101,7 @@ func (w *watched) readChanges(ctx context.Context, out *sink) (result readResult
 			if err := out.update(ctx, w.id, u); err != nil {
 				return result, err
 			}
+			w.turnEnded = false
 		}
 		w.offset += int64(len(line))
 		if w.pendingEnd != "" && !w.endAfter.IsZero() {
@@ -110,12 +130,17 @@ func (w *watched) finish(ctx context.Context, out *sink) error {
 	if err := w.endReplay(ctx, out); err != nil {
 		return err
 	}
-	reason := "end_turn"
-	if w.failed {
-		reason = "error"
-	}
-	if err := out.update(ctx, w.id, infoEvent("turnEnd", object{"stopReason": reason})); err != nil {
-		return err
+	// A session end right after its turn's end (nothing read since) closes
+	// without ending that turn twice.
+	if w.pendingEnd != eventSessionEnd || !w.turnEnded {
+		reason := "end_turn"
+		if w.failed {
+			reason = "error"
+		}
+		if err := out.update(ctx, w.id, infoEvent("turnEnd", object{"stopReason": reason})); err != nil {
+			return err
+		}
+		w.turnEnded = true
 	}
 	if w.pendingEnd == eventSessionEnd {
 		if err := out.post(ctx, w.id, object{fieldJSONRPC: rpcVersion, fieldMethod: "session/close", fieldParams: object{fieldSessionID: w.id}}); err != nil {
