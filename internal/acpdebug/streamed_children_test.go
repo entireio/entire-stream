@@ -351,3 +351,78 @@ func TestTextUsageFillsOnlyMissingFields(t *testing.T) {
 		t.Errorf("fields %+v tokens %+v", f, f.Tokens)
 	}
 }
+
+// Pi's subagent call (the entire stream observer's shape) and the child it
+// announces with that call's id: the child is linked to the call's card.
+func TestPiTaskLinksChildByToolCallID(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: identity{Key: "k", Label: "@p"}}
+	feed(tr, c, "s1", `{"sessionUpdate":"tool_call","toolCallId":"P","title":"subagent","kind":"other","status":"`+inProgress+`","rawInput":{"agent":"scout","task":"find the bug"}}`)
+	ev := feed(tr, c, "s1", `{"sessionUpdate":"subagent_spawned","subagentSessionId":"pi-child","name":"scout","task":"find the bug","toolCallId":"P"}`)
+	mustContain(t, ev, "subagent P → child session pi-child")
+	feed(tr, c, "s1", childState("pi-child", "completed"))
+	s := trackedSession(t, tr, "s1")
+	tk := s.Tasks["P"]
+	if tk == nil || tk.ChildID != "pi-child" || tk.ChildState != callCompleted || tk.Type != "scout" || tk.Prompt != "find the bug" || tk.Children != nil {
+		t.Fatalf("task = %+v", tk)
+	}
+	// Another agent's tool that happens to be called subagent is no launch.
+	feed(tr, c, "s1", `{"sessionUpdate":"tool_call","toolCallId":"Q","title":"subagent","kind":"other","status":"`+inProgress+`","rawInput":{"query":"x"}}`)
+	if tk := trackedSession(t, tr, "s1").Tasks["Q"]; tk != nil {
+		t.Errorf("recognized as a launch: %+v", tk)
+	}
+}
+
+func TestPiParallelTaskLinksEveryChild(t *testing.T) {
+	tr := newTestTracker()
+	c := call{Conn: "c1", Who: identity{Key: "k", Label: "@p"}}
+	feed(tr, c, "s1", `{"sessionUpdate":"tool_call","toolCallId":"P","title":"subagent","kind":"other","status":"`+inProgress+`","rawInput":{"tasks":[{"agent":"scout","task":"a"},{"agent":"scout","task":"b"},{"agent":"scout","task":"c"}]}}`)
+	kids := []string{"pc1", "pc2", "pc3"}
+	for _, id := range kids {
+		ev := feed(tr, c, "s1", `{"sessionUpdate":"subagent_spawned","subagentSessionId":"`+id+`","name":"scout","toolCallId":"P"}`)
+		mustContain(t, ev, "subagent P → child session "+id)
+	}
+	tk := trackedSession(t, tr, "s1").Tasks["P"]
+	states := func() string {
+		var b strings.Builder
+		for _, ch := range tk.Children {
+			b.WriteString(ch.SessionID + "=" + ch.State + " ")
+		}
+		return b.String() + "→ " + tk.ChildState
+	}
+	feed(tr, c, "s1", childState(kids[0], "completed"))
+	feed(tr, c, "s1", childState(kids[1], "running"))
+	if got, want := states(), "pc1=completed pc2=running pc3= → running"; got != want || tk.ChildID != kids[0] {
+		t.Fatalf("children %q (child %q), want %q", got, tk.ChildID, want)
+	}
+	feed(tr, c, "s1", childState(kids[1], "failed"))
+	feed(tr, c, "s1", childState(kids[2], "completed"))
+	if got, want := states(), "pc1=completed pc2=failed pc3=completed → failed"; got != want {
+		t.Fatalf("children %q, want %q", got, want)
+	}
+	// The call's result carries the children's summed usage (the stream
+	// observer's _meta.entire.subagentUsage).
+	feed(tr, c, "s1", `{"sessionUpdate":"tool_call_update","toolCallId":"P","status":"completed","_meta":{"entire":{"subagentUsage":{"inputTokens":46,"outputTokens":1182,"cachedReadTokens":8251,"cachedWriteTokens":10374,"totalTokens":19853}}}}`)
+	want := tokenUsage{Input: 46, Output: 1182, CachedRead: 8251, CachedWrite: 10374, Total: 19853}
+	s := trackedSession(t, tr, "s1")
+	if tk.Type != "scout" || tk.Description != "parallel: 3 tasks" || tk.Tokens == nil || *tk.Tokens != want {
+		t.Fatalf("task type %q, description %q, tokens %+v", tk.Type, tk.Description, tk.Tokens)
+	}
+	if s.SubagentTokens == nil || *s.SubagentTokens != want {
+		t.Errorf("session subagent tokens %+v, want %+v", s.SubagentTokens, want)
+	}
+	// Each child's page gets the launching card.
+	for _, id := range kids {
+		tr.mu.Lock()
+		frames := tr.taskSnapshotLocked(tr.sessions[id])
+		tr.mu.Unlock()
+		if len(frames) != 1 || !strings.Contains(string(frames[0]), `"toolCallId":"P"`) {
+			t.Errorf("%s snapshot = %q", id, frames)
+		}
+	}
+	// A chain names its distinct agents, in order.
+	feed(tr, c, "s1", `{"sessionUpdate":"tool_call","toolCallId":"C","title":"subagent","kind":"other","status":"`+inProgress+`","rawInput":{"chain":[{"agent":"scout","task":"a"},{"agent":"worker","task":"{previous}"},{"agent":"scout","task":"c"}]}}`)
+	if ch := trackedSession(t, tr, "s1").Tasks["C"]; ch == nil || ch.Type != "scout, worker" || ch.Description != "chain: 3 steps" {
+		t.Errorf("chain task = %+v", ch)
+	}
+}

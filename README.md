@@ -68,6 +68,108 @@ python3 scripts/observer-smoke.py --entire "$(command -v entire)" \
   --plugin ./bin/entire-stream --debug-server ./bin/acp-debug-server
 ```
 
+## Stream a Pi session (read-only)
+
+The same observer streams [Pi](https://github.com/badlogic/pi-mono) sessions.
+`entire stream hooks install` (or the first-use offer, or `--install-hooks`)
+also writes a small Pi extension to `.pi/extensions/entire-stream/index.ts`,
+kept out of git by a local `info/exclude` rule. The extension is
+best-effort: if it can't be written, install warns and the Claude hooks
+still work; it never overwrites an `index.ts` there that isn't
+entire-stream's. A checkout whose Claude hooks are installed isn't asked
+again; if the extension is missing or outdated, the observer prints a note
+to run `entire stream hooks install`.
+
+```sh
+# terminal 1, in this repository
+go build -o ./bin/acp-debug-server ./cmd/acp-debug-server
+go build -o ./bin/entire-stream ./cmd/entire-stream
+./bin/acp-debug-server --compact --addr 127.0.0.1:8790
+
+# terminal 2, at the root of the checkout to observe
+<entire-stream>/bin/entire-stream --server http://127.0.0.1:8790/acp --install-hooks
+
+# terminal 3, same checkout root
+export ENTIRE_STREAM='…'   # the line terminal 2 printed
+pi
+```
+
+Open <http://127.0.0.1:8790/debug/view>; the session appears as
+"Pi (extension)". (Any free loopback port works; 8787 is the default.)
+
+The extension tells the observer when a session or turn starts and ends,
+sends live previews of the answer, thinking and tool output, reports `/tree`
+moves, and sends the messages of a subagent that has no session file. The
+content itself comes from Pi's session file under
+`~/.pi/agent/sessions/--<cwd>--/`. Previews are shown live only and are
+replaced by the message once Pi writes it, so a replay never shows them. A
+`/tree` move hides the messages that left the active branch and shows them
+again when you move back; `/fork` starts a new session. Pi subagents (for
+example Pi's `examples/extensions/subagent`) are streamed as their own
+read-only sessions, linked to the parent's `subagent` tool-call card, and end
+completed, failed or cancelled. A call that runs several (parallel or chain)
+lists every child on its card with its own state; the card's state is the
+first child that ended other than completed, else running while any runs,
+else completed. The card shows the call's token totals (summed over its
+children) and its agent names (`parallel: 2 tasks`, `chain: 3 steps`). A
+subagent whose last messages didn't arrive is marked incomplete, and so is a
+session whose events couldn't all be sent when Pi exited. A closed session
+that starts again (`/reload`, a resume) is shown live again and continues
+where it stopped.
+
+Pi is optional: if its sessions can't be watched at startup, the observer
+reports `Pi not observed: <err>` and streams Claude only. Hook events the
+observer refuses (a stale token, another directory, a browser page) are
+reported once.
+
+Flags: `--pi-agent-dir DIR` selects Pi's agent directory (default
+`$PI_CODING_AGENT_DIR`, then `~/.pi/agent`); `--pi-session-dir DIR` names
+Pi's custom session directory, if Pi is configured with one. Both expand a
+leading `~`.
+
+The extension does nothing without `ENTIRE_STREAM`, and sends only to a
+loopback `http://` address with the observer's long token (32+ characters),
+never elsewhere, bypassing the `HTTP_PROXY` Pi applies to `fetch`. It never
+blocks Pi: requests have short timeouts and errors are ignored; only a
+session's shutdown (exit, `/new`, `/resume`, `/fork`, `/reload`) waits, at
+most about 1 s. `entire stream hooks uninstall` removes the extension file
+only when it starts with the extension's own header line, leaving the
+`.pi/` folders, other extensions and the ignore rule.
+
+Limits:
+
+- Without `--pi-agent-dir`, `$PI_CODING_AGENT_DIR` or `--pi-session-dir`, Pi
+  is observed only if `~/.pi/agent` exists when the observer starts: start
+  Pi once before `entire stream`.
+- The observer follows at most 64 open sessions (Claude and Pi, subagents
+  included); closed ones free their slot.
+- A session-file line over 4 MiB (for example a message with several large
+  images) is skipped and the session marked incomplete.
+- Start `pi` from the checkout root: Pi loads project extensions only from
+  `<cwd>/.pi/extensions`.
+- Pi subagents are streamed when their `pi` process starts inside the
+  checkout (they inherit `ENTIRE_STREAM`).
+- `pi --no-session` has no session file: the observer reports it once as not
+  streamed. (A subagent started that way is streamed from its messages.)
+- Pi writes a new session's file at its first answer, so the observer sends
+  the first prompt from the extension's turn start instead. A first prompt
+  with images, or over 512 Ki characters, still shows after that answer's
+  live preview, and the debug server counts that turn as started by the
+  agent. A `/fork` at a root user entry can show its prompt twice (rare).
+  A tool's live output shows only once its call has been read from the
+  file, and a late preview never reopens a finished tool.
+- A session file Pi rewrites on resume (format migration) stops that
+  session's stream.
+- With `--pi-session-dir`, a session is observed once its file has a
+  complete header naming this checkout: the first answer's previews aren't
+  shown and its prompt isn't sent early.
+- Pi retries a failed answer after 2 s or more, longer than the observer's
+  750 ms end window: the failed turn's end shows first, then the retry.
+- After 4096 entries in a session, a `/tree` move no longer hides or shows
+  the older entries (reported once).
+- If the CLI's own Pi extension (`entire enable --agent pi`) is installed
+  too, it runs first and can delay turn-start reports by its hook time.
+
 ## Stream a Codex session and its subagents (read-only)
 
 ```sh
@@ -310,7 +412,7 @@ completed`, with `sub=` on a subagent's launching call and the calls it
 made. When the agent names the subagent, it is also a child session under the
 parent. When the client streams the subagent itself and announces its child
 session (`subagent_spawned`, as `entire stream` does for Claude subagent
-transcripts and Codex threads), the task links to that session instead: it
+transcripts, Codex threads and Pi subagents), the task links to that session instead: it
 never creates or ends it, and shows the subagent's own state, so a background
 subagent shows as running after its launching call returned. The Claude
 observer relays the Agent tool's own record of the run (`toolUseResult`:
@@ -326,7 +428,7 @@ unchanged. Limits: Codex's own ACP adapter sends nothing about its subagents
 (the `entire stream` Codex observer does);
 Copilot's calls are attributed only while one Copilot subagent runs; OpenCode
 and Cursor stream only the launch and the result; per-subagent tokens come
-from Claude only; sessions loaded into a fresh server show past subagents as
+from Claude and Pi only (Pi's per call, summed over its children); sessions loaded into a fresh server show past subagents as
 plain tool calls; a background subagent with no streamed child session shows
 as launched, never as finished, and its child session ends with the parent's
 (outcome unknown); a subagent launched by a subagent links only when the
@@ -414,6 +516,6 @@ golangci-lint uses the linter set from entireio/cli but only reports issues intr
 
 ## Session streaming PoC
 
-The commands above are the v3 session-streaming PoC: main's Claude observer
-unchanged, plus `list` and Codex attachment (`internal/streamcmd`,
+The commands above are the v3 session-streaming PoC: main's Claude observer,
+which also streams Pi sessions, plus `list` and Codex attachment (`internal/streamcmd`,
 `internal/stream`).

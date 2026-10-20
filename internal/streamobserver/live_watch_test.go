@@ -118,7 +118,7 @@ func TestReadBudgetContinuesWithoutMoreWrites(t *testing.T) {
 	}))
 	defer server.Close()
 	out := &sink{url: server.URL, conn: "c", client: server.Client()}
-	w := &watched{name: testTranscriptName, id: "s", store: store}
+	w := &watched{name: testTranscriptName, id: "s", store: store, decode: decodeLine}
 	now := time.Now()
 	w.wake(now)
 	reads := 0

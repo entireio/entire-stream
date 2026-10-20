@@ -12,25 +12,30 @@ import (
 // task is one subagent launch, kept on the parent session (served as
 // /debug/sessions "tasks", keyed by launching toolCallId).
 type task struct {
-	ToolCallID  string      `json:"toolCallId"`
-	Version     int         `json:"version"`
-	Agent       string      `json:"agent"`
-	Type        string      `json:"type,omitempty"`
-	Description string      `json:"description,omitempty"`
-	Prompt      string      `json:"prompt,omitempty"`
-	Model       string      `json:"model,omitempty"`
-	Status      string      `json:"status"`
-	Abandoned   bool        `json:"abandoned,omitempty"`
-	StartedAt   time.Time   `json:"startedAt"`
-	EndedAt     *time.Time  `json:"endedAt,omitempty"`
-	DurationMs  *int64      `json:"durationMs,omitempty"`
-	ToolUses    *int64      `json:"toolUses,omitempty"`
-	Result      string      `json:"result,omitempty"`
-	ChildID     string      `json:"childId,omitempty"`
-	ChildState  string      `json:"childState,omitempty"` // a streamed child's own state (subagent_state_update)
-	Background  bool        `json:"background,omitempty"` // runs on after its launching call returned
-	Calls       []string    `json:"calls,omitempty"`
-	Tokens      *tokenUsage `json:"tokens,omitempty"`
+	ToolCallID  string     `json:"toolCallId"`
+	Version     int        `json:"version"`
+	Agent       string     `json:"agent"`
+	Type        string     `json:"type,omitempty"`
+	Description string     `json:"description,omitempty"`
+	Prompt      string     `json:"prompt,omitempty"`
+	Model       string     `json:"model,omitempty"`
+	Status      string     `json:"status"`
+	Abandoned   bool       `json:"abandoned,omitempty"`
+	StartedAt   time.Time  `json:"startedAt"`
+	EndedAt     *time.Time `json:"endedAt,omitempty"`
+	DurationMs  *int64     `json:"durationMs,omitempty"`
+	ToolUses    *int64     `json:"toolUses,omitempty"`
+	Result      string     `json:"result,omitempty"`
+	ChildID     string     `json:"childId,omitempty"`
+	ChildState  string     `json:"childState,omitempty"` // a streamed child's own state (subagent_state_update)
+	// Children lists every child session of a call that ran several (Pi's
+	// parallel tasks or chain), ChildID first, each with its own state;
+	// nil while the call has one child. When set, ChildState is their
+	// aggregate (childrenState).
+	Children   []taskChild `json:"children,omitempty"`
+	Background bool        `json:"background,omitempty"` // runs on after its launching call returned
+	Calls      []string    `json:"calls,omitempty"`
+	Tokens     *tokenUsage `json:"tokens,omitempty"`
 
 	finished    bool   // the finish line was logged
 	startLogged bool   // the "subagent started" line was logged
@@ -38,6 +43,78 @@ type task struct {
 	refused     string // a child id not linked (warned once)
 	hint        string // the subagent's id, matched against announced child sessions
 	reported    bool   // ChildState is the agent's own final report: the mirror keeps it
+}
+
+// taskChild is one of a multi-child task's child sessions.
+type taskChild struct {
+	SessionID string `json:"sessionId"`
+	State     string `json:"state,omitempty"`
+}
+
+// hasChild reports whether id is one of the task's linked child sessions.
+func (tk *task) hasChild(id string) bool {
+	if id == "" {
+		return false
+	}
+	if tk.ChildID == id {
+		return true
+	}
+	for _, c := range tk.Children {
+		if c.SessionID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// childIDs returns the task's linked child sessions, ChildID first.
+func (tk *task) childIDs() []string {
+	if len(tk.Children) == 0 {
+		if tk.ChildID == "" {
+			return nil
+		}
+		return []string{tk.ChildID}
+	}
+	ids := make([]string, len(tk.Children))
+	for i, c := range tk.Children {
+		ids[i] = c.SessionID
+	}
+	return ids
+}
+
+// childrenState is a multi-child task's overall state: the state of the
+// first listed child that ended neither running nor completed, if any; else
+// running while any child runs (or has no state yet), else completed.
+func childrenState(children []taskChild) string {
+	running := false
+	for _, c := range children {
+		switch {
+		case c.State == "" || subagentRunning[c.State]:
+			running = true
+		case c.State != callCompleted:
+			return c.State
+		}
+	}
+	if running {
+		return stateRunning
+	}
+	return callCompleted
+}
+
+// addChildLocked links ch, another child the call that launched tk ran
+// (Pi's parallel tasks or chain), to tk next to its first child.
+func (t *tracker) addChildLocked(s *session, tk *task, ch *child, ev *events) {
+	for _, other := range s.Tasks {
+		if other.hasChild(ch.SessionID) {
+			return
+		}
+	}
+	if len(tk.Children) == 0 {
+		tk.Children = []taskChild{{SessionID: tk.ChildID, State: tk.ChildState}}
+	}
+	tk.Children = append(tk.Children, taskChild{SessionID: ch.SessionID, State: ch.State})
+	ev.add(markInfo, "subagent %s → child session %s", tk.ToolCallID, ch.SessionID)
+	t.taskChangedLocked(s, tk)
 }
 
 // applyTaskLocked folds one tool call update into the session's tasks.
@@ -177,7 +254,7 @@ func (t *tracker) linkStreamedLocked(s *session, tk *task, ch *child, ev *events
 		return false
 	}
 	for _, other := range s.Tasks {
-		if other.ChildID == ch.SessionID {
+		if other.hasChild(ch.SessionID) {
 			return false
 		}
 	}
@@ -195,12 +272,22 @@ func (t *tracker) linkStreamedLocked(s *session, tk *task, ch *child, ev *events
 // it, and mirrors its state on the linked task.
 func (t *tracker) childAnnouncedLocked(s *session, ch *child, ev *events) {
 	for _, tk := range s.Tasks {
-		if tk.ChildID == ch.SessionID {
-			if t.mirrorChildState(tk, ch.State) {
-				t.taskChangedLocked(s, tk)
-			}
-			return
+		if !tk.hasChild(ch.SessionID) {
+			continue
 		}
+		changed, state := false, ch.State
+		if len(tk.Children) > 0 {
+			for i := range tk.Children {
+				if c := &tk.Children[i]; c.SessionID == ch.SessionID && ch.State != "" && c.State != ch.State {
+					c.State, changed = ch.State, true
+				}
+			}
+			state = childrenState(tk.Children)
+		}
+		if t.mirrorChildState(tk, state) || changed {
+			t.taskChangedLocked(s, tk)
+		}
+		return
 	}
 	var match []*task
 	for _, tk := range s.Tasks {
@@ -238,7 +325,7 @@ func (t *tracker) linkChildLocked(s *session, tk *task, c call, ev *events) {
 		return
 	}
 	if cs == nil || cs.Status != statusEnded { // a reused id keeps its end
-		ch.State = "running"
+		ch.State = stateRunning
 	}
 	if ch.Name == "" {
 		ch.Name = firstNonEmpty(tk.Type, tk.Description)
@@ -456,10 +543,14 @@ func (t *tracker) taskChangedLocked(s *session, tk *task) {
 		t.outbox = map[string]int{}
 	}
 	targets := t.targetsLocked(s.ID, "")
-	if cs, ok := t.sessions[tk.ChildID]; ok && tk.ChildID != "" {
-		seen := make(map[string]bool, len(targets))
-		for _, tg := range targets {
-			seen[tg.Conn] = true
+	seen := make(map[string]bool, len(targets))
+	for _, tg := range targets {
+		seen[tg.Conn] = true
+	}
+	for _, id := range tk.childIDs() {
+		cs, ok := t.sessions[id]
+		if !ok {
+			continue
 		}
 		conns := make([]string, 0, len(cs.Viewers))
 		for conn := range cs.Viewers {
@@ -469,7 +560,8 @@ func (t *tracker) taskChangedLocked(s *session, tk *task) {
 		}
 		sort.Strings(conns)
 		for _, conn := range conns {
-			targets = append(targets, target{Conn: conn, Key: tk.ChildID, Always: true})
+			seen[conn] = true
+			targets = append(targets, target{Conn: conn, Key: id, Always: true})
 		}
 	}
 	for _, tg := range targets {
@@ -535,7 +627,7 @@ func (t *tracker) taskSnapshotLocked(s *session) [][]byte {
 	// task names the parent as its child).
 	if p := t.sessions[s.Parent]; p != nil && p.ID != s.ID {
 		for _, tk := range p.Tasks {
-			if tk.ChildID == s.ID {
+			if tk.hasChild(s.ID) {
 				out = append(out, taskFrame(p.ID, tk))
 			}
 		}

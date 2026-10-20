@@ -18,7 +18,7 @@ type readResult struct {
 // notification queued while a read runs is processed by the same event loop
 // afterwards, scheduling another read rather than being lost behind a busy bit.
 func (w *watched) wake(now time.Time) {
-	if w.ended {
+	if w.ended || w.fileless {
 		return
 	}
 	due := now.Add(readDelay)

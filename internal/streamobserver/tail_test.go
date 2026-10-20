@@ -47,7 +47,7 @@ func TestTailSafetyAndOffsets(t *testing.T) {
 			}))
 			defer srv.Close()
 			out := &sink{url: srv.URL, conn: "c", client: srv.Client()}
-			watch := &watched{id: "s", name: testTranscriptName, store: store}
+			watch := &watched{id: "s", name: testTranscriptName, store: store, decode: decodeLine}
 			if scenario == partial {
 				writeTest(t, path, strings.TrimSuffix(record, "\n"))
 			}

@@ -19,6 +19,32 @@ const fieldMethod = "method"
 const fieldParams = "params"
 const fieldSessionID = "sessionId"
 const fieldType = "type"
+const fieldStatus = "status"
+const fieldText = "text"
+const fieldToolCallID = "toolCallId"
+const fieldKind = "kind"
+const fieldName = "name"
+const fieldState = "state"
+const contentThinking = "thinking"
+const statusInProgress = "in_progress"
+const statusCompleted = "completed"
+const stopError = "error"
+const updateToolCallUpdate = "tool_call_update"
+
+// setEntireMeta sets _meta.entire[key], keeping other _meta fields.
+func setEntireMeta(u object, key string, value any) {
+	meta, ok := u["_meta"].(object)
+	if !ok {
+		meta = object{}
+		u["_meta"] = meta
+	}
+	entire, ok := meta["entire"].(object)
+	if !ok {
+		entire = object{}
+		meta["entire"] = entire
+	}
+	entire[key] = value
+}
 
 // decodeLine translates only conversational records. Unknown records (progress,
 // file snapshots, hook output) deliberately do not become conversation text.
