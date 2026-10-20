@@ -12,8 +12,10 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -25,6 +27,14 @@ func main() {
 	jsonlPath := flag.String("jsonl", "", "also write one JSON record per message to this file")
 	compact := flag.Bool("compact", false, "omit message bodies from the log (summaries and events only)")
 	full := flag.Bool("full", false, "print message bodies unabbreviated")
+	// Temporary stopgap until the real CLI sender exists: forward observer
+	// sessions to entire-api's v0 live-session ingest (internal/acpdebug/forward.go).
+	fwdAPI := flag.String("forward-api", "", "TEMPORARY: also forward observer sessions to this entire-api base URL (e.g. http://localhost:8082); off when empty")
+	fwdRepoID := flag.String("forward-repo-id", "", "TEMPORARY: the repo's id in entire-api, a ULID (with --forward-api)")
+	fwdToken := flag.String("forward-token", "", "TEMPORARY: bearer token for --forward-api (default: the output of 'entire auth token --context <--forward-context>')")
+	fwdContext := flag.String("forward-context", "localhost:8180", "TEMPORARY: entire login context for the default --forward-token")
+	fwdWeb := flag.String("forward-web", "http://localhost:5173", "TEMPORARY: entire.io base URL for the printed live links")
+	fwdSlug := flag.String("forward-repo-slug", "", "TEMPORARY: forge/project/repo, to print each session's live link")
 	flag.Parse()
 	if flag.NArg() > 0 {
 		fmt.Fprintf(os.Stderr, "unexpected arguments: %v\n", flag.Args())
@@ -33,6 +43,15 @@ func main() {
 	}
 
 	opts := acpdebug.Options{Out: os.Stdout, Compact: *compact, Full: *full}
+	if *fwdAPI != "" {
+		fwd, err := forwardOptions(*fwdAPI, *fwdRepoID, *fwdToken, *fwdContext, *fwdWeb, *fwdSlug)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "acp-debug-server:", err)
+			os.Exit(2)
+		}
+		opts.Forward = fwd
+		fmt.Fprintf(os.Stdout, "acp-debug-server: TEMPORARY stopgap: forwarding observer sessions to %s (repo %s)\n", *fwdAPI, *fwdRepoID)
+	}
 	if *jsonlPath != "" {
 		f, err := openJSONL(*jsonlPath)
 		if err != nil {
@@ -80,6 +99,28 @@ func main() {
 		log.Fatal(err)
 	}
 	<-shutdownDone // let Shutdown finish draining before the deferred JSONL close
+}
+
+// forwardOptions builds the temporary forwarder's options, reading the
+// token from the entire CLI when none is given.
+func forwardOptions(api, repoID, token, loginContext, web, slug string) (*acpdebug.ForwardOptions, error) {
+	if repoID == "" {
+		return nil, errors.New("--forward-api needs --forward-repo-id")
+	}
+	if token == "" {
+		out, err := exec.CommandContext(context.Background(), "entire", "auth", "token", "--context", loginContext).Output() //nolint:gosec // fixed program; the context is the user's own flag
+		if err != nil {
+			return nil, fmt.Errorf("entire auth token --context %s: %w (log in, or pass --forward-token)", loginContext, err)
+		}
+		if token = strings.TrimSpace(string(out)); token == "" {
+			return nil, errors.New("entire auth token printed nothing; pass --forward-token")
+		}
+	}
+	opts := &acpdebug.ForwardOptions{API: api, RepoID: repoID, Token: token, Out: os.Stdout}
+	if slug != "" {
+		opts.ViewerBase = strings.TrimRight(web, "/") + "/" + strings.Trim(slug, "/") + "/live/"
+	}
+	return opts, nil
 }
 
 // headerTimeout bounds how long a client may take to send request headers.

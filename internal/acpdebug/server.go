@@ -56,6 +56,9 @@ type Options struct {
 	// Full prints message bodies unabbreviated (by default long strings are
 	// shortened; the full message stays available at /debug/messages/{seq}).
 	Full bool
+	// Forward, if set, also forwards observer sessions to entire-api as
+	// live-session records (forward.go; a temporary stopgap).
+	Forward *ForwardOptions
 }
 
 // Server is an http.Handler for the ACP endpoint. Mount it at the endpoint
@@ -66,6 +69,7 @@ type Server struct {
 	trk       *tracker
 	grace     time.Duration
 	keepalive time.Duration
+	fwd       *forwarder // nil unless Options.Forward is set
 
 	done      chan struct{} // closed by Close
 	closeOnce sync.Once
@@ -91,7 +95,12 @@ type relayed struct {
 
 // New returns a Server.
 func New(opts Options) *Server {
+	var fwd *forwarder
+	if opts.Forward != nil {
+		fwd = newForwarder(*opts.Forward)
+	}
 	return &Server{
+		fwd:       fwd,
 		reg:       newRegistry(defaultStreamBuffer),
 		log:       &logger{out: opts.Out, jsonl: opts.JSONL, compact: opts.Compact, full: opts.Full, tail: newTail()},
 		trk:       newTracker(time.Now),
@@ -111,6 +120,9 @@ func New(opts Options) *Server {
 func (s *Server) Close() {
 	s.closeOnce.Do(func() {
 		close(s.done)
+		if s.fwd != nil {
+			s.fwd.close()
+		}
 		s.log.events("", s.trk.finalSummaries())
 		s.reg.closeAll()
 	})
@@ -279,6 +291,9 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		ev, targets := s.trk.observeForward(c, m, raw, sessID)
+		if s.fwd != nil {
+			s.fwd.observe(c.Conn, sessID, m)
+		}
 		e.Events = append(e.Events, ev...)
 		// Name the ACP party that said it: what the agent says is posted by
 		// the client mirroring it, under that client's credential.
@@ -1108,6 +1123,9 @@ func (s *Server) handleDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	e := s.inbound(r, nil, "", note)
 	e.Events = append(s.trk.connDeleted(connID), s.dropRelays(connID, "", "its client sent DELETE")...)
+	if s.fwd != nil && connID != "" {
+		s.fwd.connGone(connID)
+	}
 	s.log.log(e)
 	w.WriteHeader(http.StatusAccepted)
 }
