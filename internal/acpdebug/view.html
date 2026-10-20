@@ -258,6 +258,7 @@ body.logtab #logview { display: flex; }
         openStream();
       }
       renderList();
+      renderHead();
       renderMarker();
       renderFoot();
       relabelOwner();
@@ -367,6 +368,8 @@ body.logtab #logview { display: flex; }
     if (selected) bits.push(selected);
     if (s && s.owner && s.owner.label) bits.push(s.owner.label);
     if (s && s.cwd) bits.push(s.cwd);
+    // Temporary entire-api forwarder (forward.go): live link or failure.
+    if (s && s.forward) bits.push('entire-api ' + s.forward);
     headEl.appendChild(el('div', 'o', bits.join(' · ')));
   }
   // Turn-end markers are kept per session (root and each subagent), so one

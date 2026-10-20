@@ -35,6 +35,9 @@ type liveSender struct {
 	token  string
 	delay  time.Duration // batching window after a change
 	logf   func(format string, args ...any)
+	// onFail is told, once, why the stream stopped; auth is set when
+	// entire-api refused the credential itself (not just this session).
+	onFail func(why string, auth bool)
 
 	mu      sync.Mutex
 	pending []json.RawMessage // unacked events; pending[0] has seq ack+1
@@ -51,8 +54,8 @@ type ackBody struct {
 	Code string `json:"code"`
 }
 
-func newLiveSender(client *http.Client, url, token string, delay time.Duration, logf func(string, ...any)) *liveSender {
-	return &liveSender{client: client, url: url, token: token, delay: delay, logf: logf, wake: make(chan struct{}, 1)}
+func newLiveSender(client *http.Client, url, token string, delay time.Duration, logf func(string, ...any), onFail func(why string, auth bool)) *liveSender {
+	return &liveSender{client: client, url: url, token: token, delay: delay, logf: logf, onFail: onFail, wake: make(chan struct{}, 1)}
 }
 
 // enqueue adds events (already numbered, gaplessly after the last) and wakes
@@ -69,7 +72,7 @@ func (s *liveSender) enqueue(last bool, events ...json.RawMessage) {
 	}
 	s.closing = s.closing || last
 	if s.bytes > maxQueuedBytes {
-		s.failLocked(fmt.Sprintf("over %d MiB unacked", maxQueuedBytes>>20))
+		s.failLocked(fmt.Sprintf("over %d MiB unacked", maxQueuedBytes>>20), false)
 		return
 	}
 	select {
@@ -78,9 +81,9 @@ func (s *liveSender) enqueue(last bool, events ...json.RawMessage) {
 	}
 }
 
-func (s *liveSender) failLocked(why string) {
+func (s *liveSender) failLocked(why string, auth bool) {
 	s.failed, s.pending, s.bytes = true, nil, 0
-	s.logf("forwarding stopped: %s", why)
+	s.onFail(why, auth)
 }
 
 // run sends until ctx ends or the stream's last event is acked; then it makes
@@ -150,7 +153,7 @@ func (s *liveSender) flush(ctx context.Context) bool {
 			if ack == from {
 				if resends++; resends > maxResends {
 					s.mu.Lock()
-					s.failLocked(fmt.Sprintf("seq %d still unacked after %d resends", from+1, maxResends))
+					s.failLocked(fmt.Sprintf("seq %d still unacked after %d resends", from+1, maxResends), false)
 					s.mu.Unlock()
 					return true
 				}
@@ -167,7 +170,10 @@ func (s *liveSender) flush(ctx context.Context) bool {
 			s.mu.Unlock()
 		default:
 			s.mu.Lock()
-			s.failLocked(fmt.Sprintf("POST %s: HTTP %d %s", s.url, status, oneLine(preview(string(raw)))))
+			// 401, or a 403 other than this session belonging to someone
+			// else, is about the token: no session can be forwarded.
+			auth := status == http.StatusUnauthorized || (status == http.StatusForbidden && code != "not_stream_owner")
+			s.failLocked(fmt.Sprintf("HTTP %d %s", status, oneLine(preview(string(raw)))), auth)
 			s.mu.Unlock()
 			return true
 		}

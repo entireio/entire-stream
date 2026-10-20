@@ -107,6 +107,9 @@ func TestForwardObserverSession(t *testing.T) {
 	f := newForwarder(ForwardOptions{API: api.URL, RepoID: "01M5DDRXRD0995NRRTHMWHBBBA", Token: "tok",
 		ViewerBase: "http://web/et/dev/live-demo/live/", Out: &out})
 	f.delay = time.Millisecond
+	var statusMu sync.Mutex
+	statuses := map[string]string{}
+	f.onStatus = func(id, st string) { statusMu.Lock(); statuses[id] = st; statusMu.Unlock() }
 	defer f.close()
 
 	const sid = "6f1c2b9e-0d4a-4c51-9f3e-2a7b8c9d0e1f"
@@ -232,6 +235,14 @@ func TestForwardObserverSession(t *testing.T) {
 			}
 		}
 	}
+	statusMu.Lock()
+	if got := statuses[sid]; got != "live: http://web/et/dev/live-demo/live/"+sid {
+		t.Errorf("forward status = %q", got)
+	}
+	if _, ok := statuses["chat-1"]; ok {
+		t.Error("interactive session got a forward status")
+	}
+	statusMu.Unlock()
 	if !strings.Contains(out.String(), "live: http://web/et/dev/live-demo/live/"+sid+"\n") {
 		t.Errorf("no live link in log:\n%s", out.String())
 	}
@@ -254,6 +265,8 @@ func TestLiveSender(t *testing.T) {
 	var logs syncBuffer
 	s := newLiveSender(api.Client(), api.URL, "tok", time.Millisecond, func(format string, args ...any) {
 		fmt.Fprintf(&logs, format+"\n", args...)
+	}, func(why string, auth bool) {
+		fmt.Fprintf(&logs, "forwarding stopped (auth=%v): %s\n", auth, why)
 	})
 	ev := func(seq int) json.RawMessage {
 		return json.RawMessage(`{"seq":` + strconv.Itoa(seq) + `,"ts":"2026-10-20T10:00:00.000Z","kind":"turn.end","body":{}}`)
@@ -283,7 +296,88 @@ func TestLiveSender(t *testing.T) {
 	if n := strings.Count(logs.String(), "forwarding stopped"); n != 1 {
 		t.Errorf("logged %d stops:\n%s", n, logs.String())
 	}
+	if !strings.Contains(logs.String(), "(auth=false)") {
+		t.Errorf("a 400 is not an auth failure:\n%s", logs.String())
+	}
 	if !strings.Contains(logs.String(), "invalid_records") {
 		t.Errorf("stop reason missing:\n%s", logs.String())
+	}
+}
+
+// TestForwardAuthFailureIsGlobal: a 401 on one session stops forwarding for
+// the process, says so once, opens no later session, and shows in
+// /debug/sessions while the debug server keeps working.
+func TestForwardAuthFailureIsGlobal(t *testing.T) {
+	var mu sync.Mutex
+	var paths []string
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		mu.Unlock()
+		w.WriteHeader(http.StatusUnauthorized)
+		if _, err := io.WriteString(w, `{"code":"unauthorized","message":"token expired"}`); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer api.Close()
+	out := &syncBuffer{}
+	srv := New(Options{Out: out, Forward: &ForwardOptions{API: api.URL, RepoID: "01M5DDRXRD0995NRRTHMWHBBBA", Token: "tok", LoginContext: "localhost:8180", Out: out}})
+	srv.fwd.delay = time.Millisecond
+	ts := httptest.NewServer(srv)
+	defer func() { srv.Close(); ts.Close() }()
+	h := &harness{t: t, url: ts.URL, client: ts.Client(), srv: srv, out: out}
+	conn := h.initialize()
+	observe := func(sid string) {
+		for _, u := range []string{
+			`{"sessionUpdate":"session_info_update","_meta":{"entire":{"observer":{"readOnly":true}}}}`,
+			`{"sessionUpdate":"user_message_chunk","content":{"type":"text","text":"hi"}}`,
+		} {
+			resp := h.postJSON(map[string]string{headerConnectionID: conn, headerSessionID: sid},
+				`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"`+sid+`","update":`+u+`}}`)
+			if err := resp.Body.Close(); err != nil { // already closed by postJSON
+				t.Error(err)
+			}
+		}
+	}
+	forwardStatus := func() map[string]string {
+		rec := httptest.NewRecorder()
+		srv.DebugHandler().ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/debug/sessions", nil))
+		var sessions []struct {
+			SessionID string `json:"sessionId"`
+			Forward   string `json:"forward"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &sessions); err != nil {
+			t.Fatal(err)
+		}
+		m := map[string]string{}
+		for _, s := range sessions {
+			m[s.SessionID] = s.Forward
+		}
+		return m
+	}
+
+	observe("s-a")
+	waitFor(t, "s-a to fail", func() bool { return strings.HasPrefix(forwardStatus()["s-a"], "failed:") })
+	observe("s-b")
+	if got := forwardStatus()["s-b"]; !strings.HasPrefix(got, "failed: entire-api refused the token (HTTP 401") {
+		t.Errorf("s-b forward status = %q", got)
+	}
+	time.Sleep(50 * time.Millisecond) // a POST for s-b would have been sent by now
+	mu.Lock()
+	for _, p := range paths {
+		if strings.Contains(p, "/sessions/s-b/") {
+			t.Errorf("opened a stream after the token was refused: %s", p)
+		}
+	}
+	mu.Unlock()
+	log := out.String()
+	if n := strings.Count(log, "entire-api refused the token"); n != 1 {
+		t.Errorf("auth failure logged %d times:\n%s", n, log)
+	}
+	if !strings.Contains(log, "entire auth token --context localhost:8180") {
+		t.Errorf("no refresh hint:\n%s", log)
+	}
+	if got := forwardStatus(); len(got) != 2 {
+		t.Errorf("debug server lost sessions: %v", got)
 	}
 }

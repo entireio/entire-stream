@@ -145,6 +145,9 @@ type session struct {
 	Failures       int                  `json:"failures"`
 	MaxMessage     int                  `json:"maxMessageBytes"`
 	Forwarded      int                  `json:"forwarded"`
+	// Forward is the temporary entire-api forwarder's status (forward.go):
+	// the live link, or "failed: ...".
+	Forward string `json:"forward,omitempty"`
 
 	history      []histEntry
 	historyBytes int
@@ -1520,6 +1523,15 @@ func (t *tracker) list(cwd string) []sessionInfo {
 }
 
 // snapshot returns all session state as JSON for /debug/sessions.
+// setForward records a session's forward status (forward.go).
+func (t *tracker) setForward(id, status string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if s, ok := t.sessions[id]; ok {
+		s.Forward = status
+	}
+}
+
 func (t *tracker) snapshot() []byte {
 	t.mu.Lock()
 	defer t.mu.Unlock()

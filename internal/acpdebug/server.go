@@ -95,15 +95,17 @@ type relayed struct {
 
 // New returns a Server.
 func New(opts Options) *Server {
+	trk := newTracker(time.Now)
 	var fwd *forwarder
 	if opts.Forward != nil {
 		fwd = newForwarder(*opts.Forward)
+		fwd.onStatus = trk.setForward
 	}
 	return &Server{
 		fwd:       fwd,
 		reg:       newRegistry(defaultStreamBuffer),
 		log:       &logger{out: opts.Out, jsonl: opts.JSONL, compact: opts.Compact, full: opts.Full, tail: newTail()},
-		trk:       newTracker(time.Now),
+		trk:       trk,
 		grace:     disconnectGrace,
 		keepalive: defaultKeepalive,
 		done:      make(chan struct{}),

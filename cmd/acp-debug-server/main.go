@@ -116,7 +116,7 @@ func forwardOptions(api, repoID, token, loginContext, web, slug string) (*acpdeb
 			return nil, errors.New("entire auth token printed nothing; pass --forward-token")
 		}
 	}
-	opts := &acpdebug.ForwardOptions{API: api, RepoID: repoID, Token: token, Out: os.Stdout}
+	opts := &acpdebug.ForwardOptions{API: api, RepoID: repoID, Token: token, Out: os.Stdout, LoginContext: loginContext}
 	if slug != "" {
 		opts.ViewerBase = strings.TrimRight(web, "/") + "/" + strings.Trim(slug, "/") + "/live/"
 	}

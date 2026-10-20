@@ -36,7 +36,10 @@ type ForwardOptions struct {
 	// session's live link, e.g. http://localhost:5173/forge/project/repo/live/.
 	ViewerBase string
 	Out        io.Writer // log lines; nil discards them
-	Client     *http.Client
+	// LoginContext is the entire login context the token came from, named
+	// in the hint to refresh it.
+	LoginContext string
+	Client       *http.Client
 }
 
 const (
@@ -76,6 +79,15 @@ type forwarder struct {
 	sessions map[string]*fwdSession
 	parents  map[string]string // child session → parent, from subagent_spawned
 	skipped  map[string]bool   // session IDs entire-api would refuse, warned once
+
+	// onStatus reports a session's forward status (its live link, or
+	// "failed: ..."); the server shows it in /debug/sessions. It must not
+	// call back into the forwarder.
+	onStatus func(sessionID, status string)
+	// authErr is set once entire-api refuses the token: forwarding stops
+	// for the whole process.
+	authMu  sync.Mutex
+	authErr string
 }
 
 func newForwarder(opts ForwardOptions) *forwarder {
@@ -96,6 +108,33 @@ func (f *forwarder) logf(format string, args ...any) {
 	f.outMu.Lock()
 	defer f.outMu.Unlock()
 	fmt.Fprintf(f.opts.Out, "acp-forward (temporary stopgap): "+format+"\n", args...)
+}
+
+func (f *forwarder) status(sessionID, status string) {
+	if f.onStatus != nil {
+		f.onStatus(sessionID, status)
+	}
+}
+
+// authFailed returns why entire-api refused the token, or "".
+func (f *forwarder) authFailed() string {
+	f.authMu.Lock()
+	defer f.authMu.Unlock()
+	return f.authErr
+}
+
+// failAuth stops forwarding for the whole process, saying so once.
+func (f *forwarder) failAuth(why string) {
+	f.authMu.Lock()
+	first := f.authErr == ""
+	if first {
+		f.authErr = why
+	}
+	f.authMu.Unlock()
+	if first {
+		f.logf("entire-api refused the token (%s); forwarding stopped. Refresh with `entire auth token --context %s` and restart the debug server.",
+			why, firstNonEmpty(f.opts.LoginContext, "<context>"))
+	}
 }
 
 // observe takes one message connection conn posted for sessID. Only
@@ -361,9 +400,15 @@ func (fs *fwdSession) emit(events []fwdEvent, last bool) {
 	}
 	f := fs.f
 	if fs.snd == nil {
+		if why := f.authFailed(); why != "" {
+			fs.closed = true
+			f.status(fs.id, "failed: entire-api refused the token ("+why+")")
+			return
+		}
 		streamID, err := newULID(f.now(), rand.Reader)
 		if err != nil {
 			f.logf("session %s not forwarded: %v", fs.id, err)
+			f.status(fs.id, "failed: "+err.Error())
 			fs.closed = true
 			return
 		}
@@ -372,6 +417,14 @@ func (fs *fwdSession) emit(events []fwdEvent, last bool) {
 		id := fs.id
 		fs.snd = newLiveSender(f.opts.Client, u, f.opts.Token, f.delay, func(format string, args ...any) {
 			f.logf("session %s: "+format, append([]any{id}, args...)...)
+		}, func(why string, auth bool) {
+			if auth {
+				f.failAuth(why)
+				f.status(id, "failed: entire-api refused the token ("+why+")")
+				return
+			}
+			f.logf("session %s: forwarding stopped: %s", id, why)
+			f.status(id, "failed: "+why)
 		})
 		f.wg.Add(1)
 		go func() {
@@ -386,11 +439,12 @@ func (fs *fwdSession) emit(events []fwdEvent, last bool) {
 			open["parentSessionId"] = fs.parent
 		}
 		events = append([]fwdEvent{{"session.open", open}}, events...)
+		live := "session " + fs.id + " on stream " + streamID
 		if f.opts.ViewerBase != "" {
-			f.logf("live: %s%s", f.opts.ViewerBase, fs.id)
-		} else {
-			f.logf("live: session %s on stream %s", fs.id, streamID)
+			live = f.opts.ViewerBase + fs.id
 		}
+		f.logf("live: %s", live)
+		f.status(fs.id, "live: "+live)
 	}
 	ts := f.now().UTC().Format(forwardTSLayout)
 	raws := make([]json.RawMessage, 0, len(events))
