@@ -163,6 +163,8 @@ func TestForwardObserverSession(t *testing.T) {
 	if got, want := strings.Join(kinds, " "), "session.open turn.start records records records records records turn.end session.close"; got != want {
 		t.Fatalf("kinds:\n got %s\nwant %s", got, want)
 	}
+	// No model was reported: the events were held until the turn's end,
+	// then opened without one.
 	if got := string(events[0].Body); got != `{"agent":"Claude Code (hooks)","cliVersion":"acp-forward"}` {
 		t.Errorf("session.open body = %s", got)
 	}

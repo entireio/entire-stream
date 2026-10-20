@@ -368,7 +368,16 @@ func (o *observer) registerClaude(ctx context.Context, e Event) (*watched, error
 		o.cfg.Report("Ignored hook: transcript does not match this checkout's Claude session store.")
 		return nil, nil //nolint:nilnil // nil watched: hook ignored (reported)
 	}
-	return o.watch(ctx, e, store, name, decodeLine, "Claude Code (hooks)")
+	var model string
+	decode := func(line []byte) ([]object, error) {
+		updates, err := decodeLine(line)
+		if m := lineModel(line); err == nil && m != "" && m != model {
+			model = m
+			updates = append([]object{infoEvent("agent", object{"session": object{"models": object{"currentModelId": m}}})}, updates...)
+		}
+		return updates, err
+	}
+	return o.watch(ctx, e, store, name, decode, "Claude Code (hooks)")
 }
 
 // watch starts observing a session: name is its file in store ("" for a Pi

@@ -139,6 +139,21 @@ func decodeLine(line []byte) ([]object, error) {
 	return updates, nil
 }
 
+// lineModel is an assistant record's model, or "" (Claude marks its own
+// notices "<synthetic>").
+func lineModel(line []byte) string {
+	var rec struct {
+		Type    string `json:"type"`
+		Message struct {
+			Model string `json:"model"`
+		} `json:"message"`
+	}
+	if json.Unmarshal(line, &rec) != nil || rec.Type != roleAssistant || rec.Message.Model == "<synthetic>" {
+		return ""
+	}
+	return rec.Message.Model
+}
+
 // agentResponse is the Agent tool's own record of a subagent run (the
 // record's toolUseResult), in the shape Claude's ACP adapter sends as
 // _meta.claudeCode.toolResponse: the subagent's id, type and launch status,

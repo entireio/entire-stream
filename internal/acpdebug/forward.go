@@ -58,6 +58,13 @@ const (
 	forwardDelay        = 250 * time.Millisecond
 	forwardFinalTimeout = 2 * time.Second
 	forwardAgent        = "Claude Code" // when the observer named no agent
+	// hooksAgent is the observer's name for Claude sessions it reads from
+	// transcripts. Their model is known only from the first assistant
+	// record, and session.open can't change later, so the open is held
+	// until then: at most maxHeld events, and never past the first turn's
+	// end or the session's.
+	hooksAgent          = "Claude Code (hooks)"
+	maxHeld             = 64
 	forwardCLIVersion   = "acp-forward"
 	maxForwardText      = 256 << 10 // per text, tool output or tool input
 	forwardTSLayout     = "2006-01-02T15:04:05.000Z07:00"
@@ -242,6 +249,7 @@ type fwdSession struct {
 	agent, model, parent string
 
 	snd    *liveSender // nil until the first event opens the stream
+	held   []fwdEvent  // events waiting for the model, before the open
 	seq    int64
 	closed bool
 
@@ -407,7 +415,18 @@ func records(recs ...map[string]any) []fwdEvent {
 
 // emit numbers events and queues them, opening the stream first.
 func (fs *fwdSession) emit(events []fwdEvent, last bool) {
-	if len(events) == 0 || fs.closed {
+	if fs.closed {
+		return
+	}
+	if fs.snd == nil {
+		events = append(fs.held, events...)
+		fs.held = nil
+		if !last && fs.model == "" && fs.agent == hooksAgent && len(events) < maxHeld && !hasTurnEnd(events) {
+			fs.held = events
+			return
+		}
+	}
+	if len(events) == 0 {
 		return
 	}
 	f := fs.f
@@ -480,12 +499,21 @@ func (fs *fwdSession) emit(events []fwdEvent, last bool) {
 // close sends session.close, last, once; a session that never sent anything
 // sends nothing.
 func (fs *fwdSession) close(reason string) {
-	if fs.snd == nil {
+	if fs.snd == nil && len(fs.held) == 0 {
 		fs.closed = true
 		return
 	}
 	fs.emit([]fwdEvent{{"session.close", map[string]any{"reason": reason}}}, true)
 	fs.closed = true
+}
+
+func hasTurnEnd(events []fwdEvent) bool {
+	for _, e := range events {
+		if e.kind == "turn.end" {
+			return true
+		}
+	}
+	return false
 }
 
 // chunkText is a text content block's text; other blocks carry none.

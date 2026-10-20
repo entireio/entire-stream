@@ -17,7 +17,8 @@ import (
 
 // With a forwarding debug server (TEMPORARY, acpdebug/forward.go), the
 // observer prints the repo's live list at startup, then each session's live
-// link once its stream opens, or why it isn't available.
+// link once its stream opens, or why it isn't available. A Claude session's
+// stream opens with the model of its first assistant record.
 func TestForwardStatusReported(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -30,16 +31,27 @@ func TestForwardStatusReported(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			opened := make(chan string, 1)
 			ingest := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var req struct {
 					Events []struct {
-						Seq int64 `json:"seq"`
+						Seq  int64  `json:"seq"`
+						Kind string `json:"kind"`
+						Body struct {
+							Model string `json:"model"`
+						} `json:"body"`
 					} `json:"events"`
 				}
 				_ = json.NewDecoder(r.Body).Decode(&req) //nolint:errcheck // an empty batch acks 0
 				var ack int64
 				if n := len(req.Events); n > 0 {
 					ack = req.Events[n-1].Seq
+					if req.Events[0].Kind == "session.open" {
+						select {
+						case opened <- req.Events[0].Body.Model:
+						default:
+						}
+					}
 				}
 				w.WriteHeader(tc.status)
 				_, _ = fmt.Fprintf(w, `{"ack":%d}`, ack)
@@ -76,8 +88,8 @@ func TestForwardStatusReported(t *testing.T) {
 			}
 			// The stream opens on the first content; a later POST carries
 			// its status. Keep writing until it is reported.
-			line := "{\"type\":\"user\",\"message\":{\"content\":\"hello\"}}\n"
-			text := ""
+			text := "{\"type\":\"user\",\"message\":{\"content\":\"hello\"}}\n"
+			line := "{\"type\":\"assistant\",\"message\":{\"model\":\"claude-test-1\",\"content\":\"hi\"}}\n"
 			deadline := time.Now().Add(10 * time.Second)
 			for {
 				text += line
@@ -85,6 +97,9 @@ func TestForwardStatusReported(t *testing.T) {
 				if r, ok := findReport(reports, tc.want, 300*time.Millisecond); ok {
 					if strings.Contains(r, "\n") {
 						t.Fatalf("multi-line report %q", r)
+					}
+					if model := <-opened; model != "claude-test-1" {
+						t.Fatalf("session.open model %q, want claude-test-1", model)
 					}
 					return
 				}
