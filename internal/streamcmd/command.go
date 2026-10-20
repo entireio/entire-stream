@@ -22,7 +22,7 @@ import (
 
 const installAction = "install"
 
-const usage = `Usage: entire stream [--cwd DIR] [--server URL] [--install-hooks] [--pi-agent-dir DIR] [--pi-session-dir DIR]
+const usage = `Usage: entire stream [--cwd DIR] [--server URL] [--install-hooks] [--pi-agent-dir DIR] [--pi-session-dir DIR] [claude|pi [AGENT ARGS...]]
        entire stream hooks install|uninstall [--cwd DIR]
        entire stream list [--cwd DIR] [--claude-config-dir DIR]
        entire stream codex:<thread-id> [--server URL] [--plain]
@@ -36,9 +36,11 @@ On first use, offer to install local Claude hooks and a Pi extension. Use
 shared settings, other extensions and checkpoint hooks are untouched. Local git
 exclusions keep both uncommitted.
 
-Start the ACP debug server first. The observer prints an ENTIRE_STREAM export;
-set it in a second terminal at the checkout root and start Claude or Pi
-normally. Only opted-in processes are observed. Nothing can prompt or control
+Start the ACP debug server first. 'entire stream claude' (or 'pi') runs the
+observer in the background and the agent in this terminal, opted in; the
+remaining arguments go to the agent, and the observer stops when it exits.
+Plain 'entire stream' prints an ENTIRE_STREAM export instead: set it in a
+second terminal at the checkout root and start Claude or Pi normally. Only opted-in processes are observed. Nothing can prompt or control
 Claude or Pi. --pi-agent-dir selects Pi's agent directory (default
 $PI_CODING_AGENT_DIR, then ~/.pi/agent); --pi-session-dir names Pi's custom
 session directory, if Pi is configured with one. --server defaults to
@@ -118,7 +120,8 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 		}
 		return fmt.Errorf("parse stream flags: %w", err)
 	}
-	if flags.NArg() != 0 {
+	agent := flags.Args()
+	if len(agent) > 0 && (action != "run" || !isLaunchAgent(agent[0])) {
 		return fmt.Errorf("unexpected argument %q", flags.Arg(0))
 	}
 	project, err := claudehooks.Resolve(ctx, *cwd)
@@ -188,6 +191,10 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 	fmt.Fprintln(errout, "Local read-only observer: transcript content is UNREDACTED. Only run the debug server while needed.")
 	if *piDir == "" {
 		fmt.Fprintln(errout, "Pi is not observed: ~/.pi/agent does not exist. Start Pi once, then restart this observer (or pass --pi-agent-dir).")
+	}
+	if len(agent) > 0 {
+		cfg := streamobserver.Config{Repo: project.Repo, ClaudeHome: *home, PiHome: *piDir, PiSessionDir: *piSessions, Server: *server}
+		return runAgent(ctx, cfg, agent, errout)
 	}
 	// Leave Ctrl-C/SIGTERM at their normal process-exit behavior during consent.
 	// Only the long-lived observer needs graceful signal-driven cancellation.

@@ -18,6 +18,7 @@ const fieldJSONRPC = "jsonrpc"
 const fieldMethod = "method"
 const fieldParams = "params"
 const fieldSessionID = "sessionId"
+const fieldSession = "session"
 const fieldType = "type"
 const fieldStatus = "status"
 const fieldText = "text"
@@ -152,6 +153,12 @@ func lineModel(line []byte) string {
 		return ""
 	}
 	return rec.Message.Model
+}
+
+// modelInfo announces the session's model as ACP's session/new response
+// would (models.currentModelId), in the agent info the debug server reads.
+func modelInfo(model string) object {
+	return infoEvent("agent", object{fieldSession: object{"models": object{"currentModelId": model}}})
 }
 
 // agentResponse is the Agent tool's own record of a subagent run (the

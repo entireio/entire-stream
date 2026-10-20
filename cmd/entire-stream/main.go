@@ -23,6 +23,11 @@ func main() {
 		if errors.Is(err, context.Canceled) {
 			return
 		}
+		// 'entire stream claude': exit as the agent did, without a message.
+		var exit interface{ ExitCode() int }
+		if errors.As(err, &exit) {
+			os.Exit(exit.ExitCode())
+		}
 		fmt.Fprintln(os.Stderr, "entire-stream:", err)
 		os.Exit(1)
 	}

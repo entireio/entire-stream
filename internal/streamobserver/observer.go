@@ -381,7 +381,7 @@ func (o *observer) registerClaude(ctx context.Context, e Event) (*watched, error
 		updates, err := decodeLine(line)
 		if m := lineModel(line); err == nil && m != "" && m != model {
 			model = m
-			updates = append([]object{infoEvent("agent", object{"session": object{"models": object{"currentModelId": m}}})}, updates...)
+			updates = append([]object{modelInfo(m)}, updates...)
 		}
 		return updates, err
 	}
@@ -432,13 +432,24 @@ func (o *observer) watch(ctx context.Context, e Event, store *sessionStore, name
 }
 
 // closeOpen closes the sessions still open when the observer stops, so
-// viewers see them end instead of live with nothing more coming. It takes
-// at most closeOnStopTimeout in all; a session it can't close stays open on
-// the server.
+// viewers see them end instead of live with nothing more coming. It first
+// reads what their transcripts still hold (the last reply of an agent that
+// just exited). It takes at most closeOnStopTimeout in all; a session it
+// can't close stays open on the server.
 func (o *observer) closeOpen() {
 	ctx, cancel := context.WithTimeout(context.Background(), closeOnStopTimeout)
 	defer cancel()
 	for _, w := range o.sessions {
+		for !w.ended && w.name != "" {
+			result, err := w.readChanges(ctx, o.out)
+			if err != nil {
+				o.cfg.Report("Could not read session " + w.id + " on stop: " + err.Error())
+				break
+			}
+			if !result.advanced {
+				break
+			}
+		}
 		if w.ended {
 			continue
 		}

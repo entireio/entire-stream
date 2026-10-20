@@ -59,31 +59,34 @@ Tooling for streaming live agent sessions in Entire over the
 
 ### Watch your session
 
-1. In the repository where you will run `claude`, run `entire stream`
-   (answer `y` the first time, to install its local hooks). It observes only
-   that checkout. Open the printed page:
+1. At the root of your repository, start the agent through `entire stream`
+   (answer `y` the first time, to install its local hooks):
+
+   ```sh
+   entire stream claude        # or: entire stream pi; any further arguments go to the agent
+   ```
+
+   It prints the repo's live page, then starts the agent in the same
+   terminal, already opted in:
 
    ```text
    Watch live: http://localhost:5173/et/dev/live-demo/live
    ```
 
-2. In another terminal at the repository's root, paste the printed
-   `export ENTIRE_STREAM='…'` and start `claude`. Claude shows the session's
-   own link at its start:
+   Claude shows the session's own link at its start:
 
    ```text
    SessionStart:startup says: Streaming live: http://localhost:5173/et/dev/live-demo/live/<session-id>
    ```
 
-3. After your first prompt the session appears under **Running** on that
-   page. `entire stream` prints its direct link too:
+2. The session appears under **Running** after the agent's first reply; a
+   link opened earlier waits for it. When the agent exits, the session ends
+   on the page and `entire stream` exits too.
 
-   ```text
-   Live (entire.io): http://localhost:5173/et/dev/live-demo/live/<session-id>
-   ```
-
-   The session exists in entire.io only from its first prompt: opened
-   earlier, its link finds no session, so reload it after prompting.
+Codex has no launcher: start Codex as usual, then attach with
+`entire stream codex:<thread-id>` (see `entire stream list`). Plain
+`entire stream` still works the old way: it prints an `export
+ENTIRE_STREAM='…'` to paste in a second terminal before starting the agent.
 
 ### Troubleshooting
 
@@ -101,7 +104,7 @@ Tooling for streaming live agent sessions in Entire over the
 - Claude shows no `Streaming live:` line and `entire stream` prints
   `Ignored hook: transcript does not match this checkout's Claude session
   store.`: `entire stream` runs in a different checkout than `claude`.
-  Restart it in Claude's repository and use its new `export ENTIRE_STREAM`.
+  Run `entire stream claude` from Claude's repository instead.
 - No `Watch live:` line: the debug server is not forwarding, or was started
   without `--forward-repo-slug`.
 
