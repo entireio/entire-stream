@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01MLtoRm4DyM2XZBwnWugvmF",
+  "agent_id": "a6e68a0bc5d023d3f",
+  "subagent_type": "Explore",
+  "task_description": "Explore CLI/server for session refs",
+  "token_usage": {
+    "input_tokens": 176,
+    "cache_creation_tokens": 227738,
+    "cache_read_tokens": 12940633,
+    "output_tokens": 1522,
+    "api_call_count": 88
+  },
+  "started_at": "2026-10-19T18:49:28.79141-07:00",
+  "completed_at": "2026-10-19T18:56:14.482953-07:00"
+}

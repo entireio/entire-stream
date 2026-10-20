@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01VAb32SQkrDJ2JWdND8hDT5",
+  "agent_id": "ad4941928c13a0365",
+  "subagent_type": "general-purpose",
+  "task_description": "Review live viewer spec",
+  "token_usage": {
+    "input_tokens": 120,
+    "cache_creation_tokens": 180807,
+    "cache_read_tokens": 7523012,
+    "output_tokens": 751,
+    "api_call_count": 60
+  },
+  "started_at": "2026-10-19T19:45:29.369817-07:00",
+  "completed_at": "2026-10-19T19:51:10.770013-07:00"
+}

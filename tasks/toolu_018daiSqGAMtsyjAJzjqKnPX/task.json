@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_018daiSqGAMtsyjAJzjqKnPX",
+  "agent_id": "a4f1afa91cd185049",
+  "subagent_type": "Explore",
+  "task_description": "Explore entire.io + live session API",
+  "token_usage": {
+    "input_tokens": 134,
+    "cache_creation_tokens": 132895,
+    "cache_read_tokens": 5646812,
+    "output_tokens": 705,
+    "api_call_count": 67
+  },
+  "started_at": "2026-10-19T19:20:26.490103-07:00",
+  "completed_at": "2026-10-19T19:25:55.564537-07:00"
+}

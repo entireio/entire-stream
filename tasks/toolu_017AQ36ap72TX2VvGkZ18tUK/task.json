@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_017AQ36ap72TX2VvGkZ18tUK",
+  "agent_id": "a877434a5d784aa99",
+  "subagent_type": "general-purpose",
+  "task_description": "Review rewritten session-refs proposal",
+  "token_usage": {
+    "input_tokens": 82,
+    "cache_creation_tokens": 137187,
+    "cache_read_tokens": 3923295,
+    "output_tokens": 396,
+    "api_call_count": 41
+  },
+  "started_at": "2026-10-19T20:28:52.471074-07:00",
+  "completed_at": "2026-10-19T20:33:15.244833-07:00"
+}
