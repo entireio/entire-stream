@@ -462,7 +462,10 @@ func (fs *fwdSession) emit(events []fwdEvent, last bool) {
 			defer f.wg.Done()
 			fs.snd.run(f.ctx, forwardFinalTimeout)
 		}()
-		open := map[string]any{"agent": fs.agent, "cliVersion": forwardCLIVersion}
+		// The agent's own name, as the CLI sends it: "Claude Code", not the
+		// observer's "Claude Code (hooks)", so entire.io shows its badge.
+		agent, _, _ := strings.Cut(fs.agent, " (")
+		open := map[string]any{"agent": agent, "cliVersion": forwardCLIVersion}
 		if fs.model != "" {
 			open["model"] = fs.model
 		}

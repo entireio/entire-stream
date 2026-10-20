@@ -165,7 +165,7 @@ func TestForwardObserverSession(t *testing.T) {
 	}
 	// No model was reported: the events were held until the turn's end,
 	// then opened without one.
-	if got := string(events[0].Body); got != `{"agent":"Claude Code (hooks)","cliVersion":"acp-forward"}` {
+	if got := string(events[0].Body); got != `{"agent":"Claude Code","cliVersion":"acp-forward"}` {
 		t.Errorf("session.open body = %s", got)
 	}
 	if got := string(events[len(events)-1].Body); got != `{"reason":"ended"}` {
