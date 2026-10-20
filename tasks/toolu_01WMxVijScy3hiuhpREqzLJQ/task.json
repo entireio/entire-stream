@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01WMxVijScy3hiuhpREqzLJQ",
+  "agent_id": "a2ed70f315168b72f",
+  "subagent_type": "general-purpose",
+  "task_description": "User-facing flow for live streaming stopgap",
+  "token_usage": {
+    "input_tokens": 196,
+    "cache_creation_tokens": 179282,
+    "cache_read_tokens": 13363117,
+    "output_tokens": 1054,
+    "api_call_count": 98
+  },
+  "started_at": "2026-10-20T14:44:04.897685-07:00",
+  "completed_at": "2026-10-20T14:57:32.518465-07:00"
+}
