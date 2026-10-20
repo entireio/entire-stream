@@ -30,10 +30,15 @@ func main() {
 	speed := flag.Float64("speed", 1, "pacing multiplier: 2 plays twice as fast")
 	flag.Parse()
 	script, ok := scenarios[*name]
-	if flag.NArg() > 0 || *repoID == "" || !ok || *speed <= 0 {
-		fmt.Fprintln(os.Stderr, "usage: live-session-fake --repo-id ULID [--scenario NAME] [--speed N] [--repo-slug forge/project/repo]")
-		flag.PrintDefaults()
-		os.Exit(2)
+	switch {
+	case !ok:
+		usageError(fmt.Sprintf("unknown --scenario %q; want one of %s", *name, strings.Join(scenarioNames(), ", ")))
+	case *speed <= 0:
+		usageError(fmt.Sprintf("--speed must be above 0, got %v", *speed))
+	case *repoID == "":
+		usageError("--repo-id is required")
+	case flag.NArg() > 0:
+		usageError(fmt.Sprintf("unexpected arguments %q", flag.Args()))
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -50,7 +55,14 @@ func main() {
 		client: &http.Client{Timeout: 30 * time.Second},
 		out:    os.Stdout,
 		now:    time.Now,
-		sleep:  func(d time.Duration) { time.Sleep(time.Duration(float64(d) / *speed)) },
+		sleep: func(d time.Duration) {
+			t := time.NewTimer(time.Duration(float64(d) / *speed))
+			defer t.Stop()
+			select {
+			case <-t.C:
+			case <-ctx.Done():
+			}
+		},
 	}
 	if *repoSlug != "" {
 		r.viewerBase = strings.TrimRight(*web, "/") + "/" + strings.Trim(*repoSlug, "/") + "/live/"
@@ -62,6 +74,13 @@ func main() {
 	if err := r.run("fake-"+strings.ToLower(id), "", script); err != nil {
 		fail(err)
 	}
+}
+
+func usageError(problem string) {
+	fmt.Fprintln(os.Stderr, "live-session-fake:", problem)
+	fmt.Fprintln(os.Stderr, "usage: live-session-fake --repo-id ULID [--scenario NAME] [--speed N] [--repo-slug forge/project/repo]")
+	flag.PrintDefaults()
+	os.Exit(2)
 }
 
 func fail(err error) {
@@ -118,7 +137,33 @@ func (r *runner) run(sessionID, parent string, script scenario) error {
 		send:  func(b []event) error { return snd.send(r.ctx, b) },
 		child: r.run,
 	}
-	return play(s, script)
+	err = play(s, script)
+	if err != nil && r.ctx.Err() != nil {
+		return errors.Join(err, r.detach(snd, s))
+	}
+	return err
+}
+
+// detachTimeout bounds the session.close sent after an interrupt.
+const detachTimeout = 2 * time.Second
+
+// detach closes an interrupted session as detached, so the viewer's list
+// drops it instead of waiting for the server's idle timeout. A subagent's
+// run detaches its own stream before its parent's does.
+func (r *runner) detach(snd *sender, s *session) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.ctx), detachTimeout)
+	defer cancel()
+	var batch []event
+	// Unless the interrupted batch already held the close, add one; send
+	// also resends whatever was not acked.
+	if n := len(snd.events); n == 0 || snd.events[n-1].Kind != kindClose {
+		batch = []event{{Seq: s.seq + 1, TS: s.ts(), Kind: kindClose, Body: map[string]any{"reason": "detached"}}}
+	}
+	fmt.Fprintf(r.out, "session %s interrupted; closing it as detached\n", s.id)
+	if err := snd.send(ctx, batch); err != nil {
+		return fmt.Errorf("close %s as detached: %w", s.id, err)
+	}
+	return nil
 }
 
 func (r *runner) eventsURL(sessionID, streamID string) string {

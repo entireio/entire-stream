@@ -10,6 +10,8 @@ import (
 	"testing"
 )
 
+const testToken = "tok"
+
 // stubServer answers each POST with the next scripted reply and records the
 // seqs and Authorization header of every request.
 type stubServer struct {
@@ -52,7 +54,7 @@ func newStubSender(t *testing.T, replies ...stubReply) (*sender, *stubServer, *s
 	srv := httptest.NewServer(st)
 	t.Cleanup(srv.Close)
 	out := &strings.Builder{}
-	return &sender{client: srv.Client(), url: srv.URL, token: "tok", out: out}, st, out
+	return &sender{client: srv.Client(), url: srv.URL, token: testToken, out: out}, st, out
 }
 
 func evs(seqs ...int64) []event {
@@ -77,7 +79,7 @@ func TestSenderPostsBatchesAndPrintsAcks(t *testing.T) {
 	if got := st.seqs; len(got) != 2 || len(got[0]) != 2 || got[1][0] != 3 {
 		t.Fatalf("posted seqs %v, want [[1 2] [3]]", got)
 	}
-	if st.auth[0] != "Bearer tok" {
+	if st.auth[0] != "Bearer "+testToken {
 		t.Fatalf("Authorization %q", st.auth[0])
 	}
 	if !strings.Contains(out.String(), "ack 2") || !strings.Contains(out.String(), "ack 3") {
@@ -111,6 +113,7 @@ func TestSenderStopsOnOtherRefusals(t *testing.T) {
 		"invalid records": {http.StatusBadRequest, `{"title":"Bad Request","code":"invalid_records"}`},
 		"session closed":  {http.StatusConflict, `{"ack":5,"code":"session_closed"}`},
 		"server error":    {http.StatusInternalServerError, `{"title":"Internal Server Error"}`},
+		"negative ack":    {http.StatusOK, `{"ack":-1}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, st, _ := newStubSender(t, reply)

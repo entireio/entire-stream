@@ -42,7 +42,7 @@ func record(t *testing.T, id string, script scenario) recorded {
 func checkStream(t *testing.T, id string, batches [][]event) {
 	t.Helper()
 	var seq int64
-	created := map[string]bool{}
+	created := map[string]map[string]bool{} // message id -> its tool_use ids
 	for bi, batch := range batches {
 		for ei, e := range batch {
 			seq++
@@ -55,7 +55,7 @@ func checkStream(t *testing.T, id string, batches [][]event) {
 			switch {
 			case seq == 1 && (e.Kind != "session.open" || str(e.Body, "agent") == ""):
 				t.Fatalf("%s: first event %s %v, want session.open with an agent", id, e.Kind, e.Body)
-			case e.Kind == "session.close" && (bi != len(batches)-1 || ei != len(batch)-1):
+			case e.Kind == kindClose && (bi != len(batches)-1 || ei != len(batch)-1):
 				t.Fatalf("%s: session.close at seq %d is not the stream's last event", id, e.Seq)
 			case e.Kind == kindRecords:
 				checkRecords(t, id, e, created)
@@ -63,15 +63,17 @@ func checkStream(t *testing.T, id string, batches [][]event) {
 		}
 	}
 	last := batches[len(batches)-1]
-	if k := last[len(last)-1].Kind; k != "session.close" {
+	if k := last[len(last)-1].Kind; k != kindClose {
 		t.Fatalf("%s: last event %s, want session.close", id, k)
 	}
 }
 
 // checkRecords checks what entire-api validates: a record other than message
 // targets an existing message, and every message and append carries an
-// RFC 3339 ts.
-func checkRecords(t *testing.T, id string, e event, created map[string]bool) {
+// RFC 3339 ts. It also checks that a result answers a tool_use already on its
+// message, so the viewer can pair the two. created maps each message id to its
+// tool_use ids.
+func checkRecords(t *testing.T, id string, e event, created map[string]map[string]bool) {
 	t.Helper()
 	recs, ok := e.Body["records"].([]map[string]any)
 	if !ok || len(recs) == 0 {
@@ -81,8 +83,8 @@ func checkRecords(t *testing.T, id string, e event, created map[string]bool) {
 		op := str(r, "op")
 		msgID := str(r, "id")
 		if op == "message" {
-			created[msgID] = true
-		} else if !created[msgID] {
+			created[msgID] = map[string]bool{}
+		} else if created[msgID] == nil {
 			t.Fatalf("%s seq %d: %s targets unknown message %q", id, e.Seq, op, msgID)
 		}
 		if op == "message" || op == "append" {
@@ -90,6 +92,16 @@ func checkRecords(t *testing.T, id string, e event, created map[string]bool) {
 			if _, err := time.Parse(time.RFC3339, ts); err != nil {
 				t.Fatalf("%s seq %d: %s %s without an RFC 3339 ts (%q)", id, e.Seq, op, msgID, ts)
 			}
+			if blocks, ok := r["content"].([]map[string]any); ok {
+				for _, b := range blocks {
+					if str(b, "type") == "tool_use" {
+						created[msgID][str(b, "id")] = true
+					}
+				}
+			}
+		}
+		if op == "result" && !created[msgID][str(r, "toolUseId")] {
+			t.Fatalf("%s seq %d: result for %q, which is not a tool_use on message %q", id, e.Seq, str(r, "toolUseId"), msgID)
 		}
 	}
 }

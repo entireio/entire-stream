@@ -48,10 +48,10 @@ func (s *sender) send(ctx context.Context, batch []event) error {
 		var body ackBody
 		jsonErr := json.Unmarshal(raw, &body)
 		switch {
-		case jsonErr == nil && status == http.StatusOK && body.Ack <= last:
+		case jsonErr == nil && status == http.StatusOK && body.Ack >= 0 && body.Ack <= last:
 			s.ack = body.Ack
 			fmt.Fprintf(s.out, "  ack %d\n", s.ack)
-		case jsonErr == nil && status == http.StatusConflict && body.Code == "seq_gap" && body.Ack <= last:
+		case jsonErr == nil && status == http.StatusConflict && body.Code == "seq_gap" && body.Ack >= 0 && body.Ack <= last:
 			fmt.Fprintf(s.out, "  seq_gap: the server holds up to %d; resending from %d\n", body.Ack, body.Ack+1)
 			s.ack = body.Ack
 		default:

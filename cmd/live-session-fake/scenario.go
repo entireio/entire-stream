@@ -24,6 +24,7 @@ func ev(kind string, body map[string]any) pending { return pending{kind: kind, b
 
 const (
 	kindRecords   = "records"
+	kindClose     = "session.close"
 	roleUser      = "user"
 	roleAssistant = "assistant"
 	fakeAgent     = "Claude Code"
@@ -140,7 +141,7 @@ func (s *session) end(turn int) {
 	s.pause(beat)
 	s.emit(turn,
 		ev("turn.end", map[string]any{"stopReason": "end_turn"}),
-		ev("session.close", map[string]any{"reason": "ended"}),
+		ev(kindClose, map[string]any{"reason": "ended"}),
 	)
 }
 
@@ -155,8 +156,8 @@ func (s *session) spawn(turn int, childID, toolCallID, name string, script scena
 	}
 }
 
-// Transcript records (entire-stream docs/stream-protocol.md, "Transcript
-// records"). Every message and append carries ts: an append without one
+// Transcript records (the entire CLI's transcript/README.md, "Record wire
+// format v1"). Every message and append carries ts: an append without one
 // clears the message's timestamp.
 
 func textBlock(text string) map[string]any { return map[string]any{"type": "text", "text": text} }
