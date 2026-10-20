@@ -12535,3 +12535,7 @@ yes
 ---
 
 okay i merged 14, now lets address 13
+
+---
+
+shows its stale, so i cant see the numbers
