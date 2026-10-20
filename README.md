@@ -3,6 +3,103 @@
 Tooling for streaming live agent sessions in Entire over the
 [Agent Client Protocol](https://agentclientprotocol.com) (ACP).
 
+## Watch a live session in entire.io (temporary)
+
+> **Temporary.** Sessions reach entire.io through `acp-debug-server
+> --forward-api`, a stopgap. This goes away when the Entire CLI sends
+> sessions to entire-api itself.
+
+### One-time setup (developers)
+
+1. **Install** both binaries (into `$(go env GOBIN)`, else
+   `$(go env GOPATH)/bin`, which must be on PATH), from this repository:
+
+   ```sh
+   go install ./cmd/entire-stream ./cmd/acp-debug-server   # or: mise run install
+   command -v entire-stream acp-debug-server              # both must print a path
+   ```
+
+   Claude's hooks run `entire stream hook`, which needs `entire-stream` on
+   PATH.
+2. **Run the local stack**: entiredb (Core `:8180`/`:8080`), entire-api
+   (`:8082`) with `LIVE_SESSIONS_ENABLED` set, and the entire.io BFF and
+   frontend (`mise run dev:full`: `:8787`/`:5173`). See entire.io's
+   `docs/full-local-stack.md` and entire-api's `docs/live-sessions.md`.
+3. **Log in** to entire.io in the browser at <http://localhost:5173>, and the
+   CLI to the local Core:
+
+   ```sh
+   entire login --context localhost:8180 --server https://localhost:8180
+   ```
+
+4. **Start the forwarding debug server** and leave it running. The BFF holds
+   the default port 8787, so use 8790:
+
+   ```sh
+   acp-debug-server --addr 127.0.0.1:8790 --compact \
+     --forward-api http://localhost:8082 \
+     --forward-repo-id <REPO_ID> --forward-repo-slug <forge>/<project>/<repo>
+   ```
+
+   The slug is the repo's path in entire.io, e.g. `et/dev/live-demo`. Its ID
+   is the `id` in:
+
+   ```sh
+   entire repo list --project <project> --context localhost:8180 --json
+   ```
+
+   The server reads its token with `entire auth token --context
+   localhost:8180`.
+5. **Point `entire stream` at it**, once per machine:
+
+   ```sh
+   set -Ux ENTIRE_STREAM_SERVER http://127.0.0.1:8790/acp          # fish
+   echo 'export ENTIRE_STREAM_SERVER=http://127.0.0.1:8790/acp' >> ~/.bashrc  # bash (zsh: ~/.zshrc)
+   ```
+
+### Watch your session
+
+1. In your repository, run `entire stream` (answer `y` the first time, to
+   install its local hooks). Open the printed page:
+
+   ```text
+   Watch live: http://localhost:5173/et/dev/live-demo/live
+   ```
+
+2. In another terminal at the repository's root, paste the printed
+   `export ENTIRE_STREAM='…'` and start `claude`. Claude shows the session's
+   own link at its start:
+
+   ```text
+   SessionStart:startup says: Streaming live: http://localhost:5173/et/dev/live-demo/live/<session-id>
+   ```
+
+3. After your first prompt the session appears under **Running** on that
+   page. `entire stream` prints its direct link too:
+
+   ```text
+   Live (entire.io): http://localhost:5173/et/dev/live-demo/live/<session-id>
+   ```
+
+   The session exists in entire.io only from its first prompt: opened
+   earlier, its link finds no session, so reload it after prompting.
+
+### Troubleshooting
+
+- The `http://127.0.0.1:…/hook#…` value is the opt-in for `ENTIRE_STREAM`,
+  not a web page.
+- Claude reports hook errors that say only `Usage:`: `entire-stream` is not on
+  PATH for Claude. Install it (step 1 above) and restart `claude`.
+  `entire stream` warns about this when it installs the hooks.
+- `no ACP debug server at …`: start the forwarding debug server (step 4), or
+  fix `ENTIRE_STREAM_SERVER`.
+- `Live view unavailable: entire-api refused the token …`: the token expired.
+  Log in again (step 3) and restart the debug server.
+- `observer hooks are not installed`: `entire stream` was run without a
+  terminal to answer the prompt; pass `--install-hooks` (as scripts do).
+- No `Watch live:` line: the debug server is not forwarding, or was started
+  without `--forward-repo-slug`.
+
 ## Observe ordinary Claude Code sessions (read-only)
 
 `entire stream` is an **external command built in this repository**, not a
