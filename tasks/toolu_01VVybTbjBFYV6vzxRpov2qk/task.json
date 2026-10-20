@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01VVybTbjBFYV6vzxRpov2qk",
+  "agent_id": "a4f17e765a71e1f9e",
+  "subagent_type": "general-purpose",
+  "task_description": "Real-Claude check of PR 14 branch",
+  "token_usage": {
+    "input_tokens": 30,
+    "cache_creation_tokens": 49414,
+    "cache_read_tokens": 802174,
+    "output_tokens": 1387,
+    "api_call_count": 15
+  },
+  "started_at": "2026-10-19T17:15:47.651721-07:00",
+  "completed_at": "2026-10-19T17:18:42.579421-07:00"
+}
