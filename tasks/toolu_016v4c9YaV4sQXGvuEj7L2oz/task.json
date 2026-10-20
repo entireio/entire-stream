@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_016v4c9YaV4sQXGvuEj7L2oz",
+  "agent_id": "a409868806fc9ef4e",
+  "subagent_type": "superpowers:code-reviewer",
+  "task_description": "Review fake CLI commits",
+  "token_usage": {
+    "input_tokens": 36,
+    "cache_creation_tokens": 96498,
+    "cache_read_tokens": 1485050,
+    "output_tokens": 191,
+    "api_call_count": 18
+  },
+  "started_at": "2026-10-20T11:12:24.210593-07:00",
+  "completed_at": "2026-10-20T11:14:59.402105-07:00"
+}

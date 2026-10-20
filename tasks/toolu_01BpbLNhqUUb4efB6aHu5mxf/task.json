@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01BpbLNhqUUb4efB6aHu5mxf",
+  "agent_id": "abc9bb36be1d655ae",
+  "subagent_type": "general-purpose",
+  "task_description": "Implement fake CLI (chunks 0-2)",
+  "token_usage": {
+    "input_tokens": 34,
+    "cache_creation_tokens": 60418,
+    "cache_read_tokens": 1102414,
+    "output_tokens": 254,
+    "api_call_count": 17
+  },
+  "started_at": "2026-10-20T11:09:46.329053-07:00",
+  "completed_at": "2026-10-20T11:12:13.859196-07:00"
+}
