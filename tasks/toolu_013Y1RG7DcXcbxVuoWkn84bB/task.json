@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_013Y1RG7DcXcbxVuoWkn84bB",
+  "agent_id": "a599323ffe9d3d58d",
+  "subagent_type": "general-purpose",
+  "task_description": "Build ACP→records forward stopgap",
+  "token_usage": {
+    "input_tokens": 142,
+    "cache_creation_tokens": 178904,
+    "cache_read_tokens": 9039229,
+    "output_tokens": 1022,
+    "api_call_count": 71
+  },
+  "started_at": "2026-10-20T13:26:13.418101-07:00",
+  "completed_at": "2026-10-20T13:38:31.064914-07:00"
+}
