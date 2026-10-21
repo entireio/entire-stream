@@ -28,6 +28,10 @@ type Adapter interface {
 // its transcript, and with which adapter.
 type Transcript struct {
 	SessionID string
+	// Agent is the agent's name in session.open, e.g. "Claude Code".
+	Agent string
+	// CWD is session.open's cwd: the checkout root.
+	CWD string
 	// NewAdapter returns a fresh adapter. Replaying from line 1 needs a new
 	// one, because adapter keys are stable only when fed from the start.
 	NewAdapter func() Adapter
@@ -48,18 +52,27 @@ type Session interface {
 	Changed()
 	// Ended reports that the agent session ended: the stream is closed.
 	Ended(reason string)
+	// Flush sends what the transcript has now and waits for the acks.
+	Flush(ctx context.Context) error
 	// Stop stops reading and sending; the stream stays open for a resume.
 	Stop()
+}
+
+// Options configures a Starter.
+type Options struct {
+	// CLIVersion is session.open's cliVersion: the entire-stream version.
+	CLIVersion string
 }
 
 // Starter starts sessions on a livestream client.
 type Starter struct {
 	client *livestream.Client
+	opts   Options
 }
 
 // NewStarter returns a Starter that opens streams on c.
-func NewStarter(c *livestream.Client) *Starter {
-	return &Starter{client: c}
+func NewStarter(c *livestream.Client, opts Options) *Starter {
+	return &Starter{client: c, opts: opts}
 }
 
 // Start begins streaming t.

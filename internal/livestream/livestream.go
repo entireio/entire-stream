@@ -34,6 +34,9 @@ type Source interface {
 	Next() (e Event, ok bool, err error)
 	// Ready is signalled when Next may return more events.
 	Ready() <-chan struct{}
+	// Format names the event format (adapter and event rules). A stream
+	// whose saved format differs is restarted from seq 1.
+	Format() string
 }
 
 // Credentials provides the bearer token and the repo's API target.
@@ -68,14 +71,20 @@ func (c *Client) Open(_ context.Context, _ string, _ Source) (*Stream, error) {
 	return nil, errNotImplemented
 }
 
-// Stream is one session's stream.
+// Stream is one session's stream. The source ends it: session.close is its
+// last event, and the stream is finished once the server acks it.
 type Stream struct{}
 
-// Close ends the stream with session.close: the agent session really ended.
-func (s *Stream) Close(_ string) {}
+// Flush sends every event the source has now and waits until the server has
+// acked them, or ctx ends.
+func (s *Stream) Flush(_ context.Context) error { return errNotImplemented }
 
 // Stop stops sending and leaves the stream open, so a later run resumes it.
 func (s *Stream) Stop() {}
+
+// Done is closed once session.close is acked, or the stream failed (see
+// Status).
+func (s *Stream) Done() <-chan struct{} { return nil }
 
 // Status is a stream's delivery state.
 type Status struct {

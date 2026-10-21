@@ -86,6 +86,7 @@ type Source interface {
 	ResetTo(seq int64) error              // the next event Next returns is `seq`
 	Next() (Event, bool, error)        // false: nothing new yet
 	Ready() <-chan struct{}            // signalled when Next may return more
+	Format() string                    // event format version; a change starts a new stream
 }
 
 type Credentials interface {
@@ -97,27 +98,36 @@ type Credentials interface {
 
 func NewClient(cfg Config) *Client // Credentials, state file, limits, Report
 func (c *Client) Open(ctx context.Context, sessionID string, src Source) (*Stream, error)
-func (s *Stream) Close(reason string) // session.close: the agent session really ended
-func (s *Stream) Stop()               // stop sending; the stream stays open for a later resume
-func (s *Stream) Status() Status      // sent, acked, pending, last error
+func (s *Stream) Flush(ctx context.Context) error // send all the source has now; wait for the acks
+func (s *Stream) Stop()                           // stop sending; the stream stays open for a later resume
+func (s *Stream) Done() <-chan struct{}           // closed once session.close is acked, or the stream failed
+func (s *Stream) Status() Status                  // sent, acked, pending, last error
+
+// The source ends a stream: session.close is its last event, and the stream
+// is finished once the server acks it.
 
 // sessionsource
 type Adapter interface{ Feed(chunk []byte) []transcript.Record }
 
 type Transcript struct {
 	SessionID  string
+	Agent      string                    // session.open agent name, e.g. "Claude Code"
+	CWD        string                    // session.open cwd: the checkout root
 	NewAdapter func() Adapter            // a fresh adapter: ResetTo replays from line 1
 	Open       func() (*os.File, error)  // read-only, from the start
 	Parent     *ParentLink               // subagents: parent session ID
 }
 
 type Session interface {
-	Changed()             // the transcript may have new content
-	Ended(reason string)  // the agent session ended → session.close
-	Stop()                // observer stopping; leave the stream open
+	Changed()                       // the transcript may have new content
+	Ended(reason string)            // the agent session ended → session.close
+	Flush(ctx context.Context) error // send what is readable now; wait for the acks
+	Stop()                          // observer stopping; leave the stream open
 }
 
-func NewStarter(c *livestream.Client) *Starter
+type Options struct{ CLIVersion string } // session.open cliVersion: the entire-stream version
+
+func NewStarter(c *livestream.Client, opts Options) *Starter
 func (s *Starter) Start(ctx context.Context, t Transcript) (Session, error)
 
 // claude

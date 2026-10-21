@@ -54,8 +54,8 @@ protocol    │ livestream                                             │ ─�
 one HTTP/2 connection.
 
 **Interface:** `NewClient(Config)`, `Client.Open(ctx, sessionID, Source)`,
-`Stream.Close(reason)`, `Stream.Stop()`, `Stream.Status()`. It consumes a
-`Source` (`ResetTo`, `Next`, `Ready`) and `Credentials` (`Token`, `Target`,
+`Stream.Flush(ctx)`, `Stream.Stop()`, `Stream.Done()`, `Stream.Status()`. It
+consumes a `Source` (`ResetTo`, `Next`, `Ready`, `Format`) and `Credentials` (`Token`, `Target`,
 `RefreshToken`, `RefreshTarget`).
 
 **Hides:**
@@ -76,9 +76,9 @@ order, or the stream stops with a visible reason.
 **Does:** turns one agent transcript into a deterministic event sequence: event
 N is always the same content for the same transcript.
 
-**Interface:** `NewStarter(client)`, `Starter.Start(ctx, Transcript)` returning a
-`Session` (`Changed`, `Ended`, `Stop`). `Transcript` is `{SessionID,
-NewAdapter, Open, Parent}`. It implements `livestream.Source` internally and
+**Interface:** `NewStarter(client, Options)`, `Starter.Start(ctx, Transcript)` returning a
+`Session` (`Changed`, `Ended`, `Flush`, `Stop`). `Transcript` is `{SessionID,
+Agent, CWD, NewAdapter, Open, Parent}`. It implements `livestream.Source` internally and
 opens the stream itself, so agent layers never see the protocol.
 
 **Hides:**
