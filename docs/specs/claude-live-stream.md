@@ -61,7 +61,7 @@ Dependencies point down only. No package imports a sibling or a package above it
 | --- | --- | --- | --- |
 | `internal/livestream` | The protocol: seq, ack, send buffer, POSTs, retries, stream state file | Agents, transcripts, the CLI library, the `entire` binary | stdlib |
 | `internal/sessionsource` | Reading a transcript with an adapter, the event sequence, `ResetTo`, size caps | Claude, hooks, fsnotify, HTTP | `livestream`, `cli/transcript` (`Record`) |
-| `internal/claude` | Where Claude transcripts live, hooks, fsnotify, building the Claude adapter | HTTP, seq/ack, event shapes | `sessionsource`, `cli/transcript` (`NewClaudeAdapter`), `claudehooks`, `localfs`, `fsnotify` |
+| `internal/claude` | Where Claude transcripts live, hooks, fsnotify, building the Claude adapter | Remote HTTP, seq/ack, event shapes | `sessionsource`, `cli/transcript` (`NewClaudeAdapter`), `claudehooks`, `localfs`, `fsnotify`; `net/http` only for the loopback hook receiver and `entire stream hook`'s send to it |
 | `internal/entireapi` | Token and repo target from the `entire` CLI, caching | Everything else | stdlib (`os/exec`) |
 | `internal/streamcmd` | `entire stream claude`, flags, wiring | Any internals | all of the above |
 
@@ -132,7 +132,17 @@ func NewStarter(c *livestream.Client, opts Options) *Starter
 func (s *Starter) Start(ctx context.Context, t Transcript) (Session, error)
 
 // claude
-func Run(ctx context.Context, cfg Config, sessions *sessionsource.Starter) error
+type Starter interface { // *sessionsource.Starter satisfies it; tests use a fake
+	Start(ctx context.Context, t sessionsource.Transcript) (sessionsource.Session, error)
+}
+type Config struct {
+	Repo, ClaudeHome string    // absolute
+	Ready  func(env string)    // the ENTIRE_STREAM value, once the receiver listens
+	Report func(string)        // status lines, never content
+	FinalFlush time.Duration   // bound for flushing ended sessions on cancel; 0 = 5 s
+}
+func Run(ctx context.Context, cfg Config, sessions Starter) error
+func HandleHook(ctx context.Context, in io.Reader, endpoint string) error // `entire stream hook`
 ```
 
 ## Event sequence
@@ -223,13 +233,23 @@ Responses:
 | `401` | `RefreshToken`, retry once; a second 401 in a row stops the client and all its streams (`ErrUnauthorized`, login needed) |
 | `409 wrong_cell` | `RefreshTarget`, retry |
 | `409 seq_gap {ack}` (incl. `ack: 0`) | `lastSeq = ack`, drop buffer, `ResetTo(ack+1)`, resend |
-
-The first `401`, `wrong_cell` or `seq_gap` in a row is retried at once;
-repeats back off like network errors, so a confused server is never hammered.
 | `409 session_closed` | Stream finished; stop it |
 | `409 stream_superseded` | Another stream owns the session; stop it with a message |
 | `413 session_too_large` | Stop that stream with a message; the checkpoint stays the full record |
 | other 4xx (`400 invalid_*`, `403`, `404`, `422`, `413 batch_too_large`) | Stop that stream with the server's error (a bug or a permission problem) |
+
+The first `401`, `wrong_cell` or `seq_gap` in a row is retried at once;
+repeats back off like network errors, so a confused server is never hammered.
+
+Response bodies, as checked against entire-api (`soph/live-session-snapshot-state`,
+phase 4): `200` is `{"ack": n}`; `409 seq_gap` and `409 session_closed` are
+`{"ack": n, "code": "...", "error": "..."}`; every other refusal is
+`{"error": "<message>", "code": "<code>"}` (`401` and huma's own validation
+`422` have no `code`: `{"error": "authentication required"}`,
+`{"error": "validation failed"}`). The client reads `ack` and `code`, and uses
+`error` as the message. A `422` comes from the path patterns too: a session ID
+must match `[A-Za-z0-9._:-]{1,128}` (Claude's UUIDs and
+`<uuid>:agent:<agentId>` do) and a stream ID must be a ULID.
 
 ### Stream state
 
@@ -316,7 +336,7 @@ Details:
 
 - Hooks (`SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`, `SessionEnd`,
   `SubagentStart`, `SubagentStop`) and file notifications only call `Start`,
-  `Changed` or `Ended`. Opt-in stays as today: only processes with
+  `Changed`, `Ended` or `Stop`. Opt-in stays as today: only processes with
   `ENTIRE_STREAM` are streamed.
 - Transcript: `<claude-home>/projects/<encoded checkout>/<sessionId>.jsonl`,
   opened with the existing no-symlink rules.
@@ -324,7 +344,68 @@ Details:
   `SessionID = <parentSessionId>:agent:<agentId>`, `Parent` set. Stored
   checkpoints key subagents by the launching `tool_use` id; that link
   (`subagent.spawned.toolCallId`) arrives with the deferred lifecycle markers.
-- Adapter: `transcript.NewClaudeAdapter()`.
+- Adapter: `transcript.NewClaudeAdapter()`; `Agent` is `"Claude Code"`
+  (`claude.AgentName`), `CWD` the checkout root.
+
+The safe paths, directory watch and hook receiver are copied from
+`internal/streamobserver` (`store.go`, `watch.go`, `transport.go`, `hook.go`,
+`subagents.go`), not imported.
+
+Hook receiver and opt-in:
+
+- `Run` listens on `127.0.0.1:0` with a random 32-byte token and hands
+  `http://127.0.0.1:PORT/hook#TOKEN` to `Config.Ready`; that is the
+  `ENTIRE_STREAM` value. `claude.HandleHook` is the `entire stream hook`
+  callback: without `ENTIRE_STREAM` it returns without reading stdin;
+  otherwise it posts only the session's identity (checkout, session ID,
+  transcript path, event, agent ID and transcript path; at most 16 KiB, never
+  the prompt or messages) to a literal loopback address, within 150 ms. A
+  subagent's `StopFailure` is sent as `SubagentStop`; a subagent's other
+  common hooks are dropped so they never end or reopen the parent.
+- Refused, and reported once each: no or a wrong token, a browser `Origin`, a
+  `cwd` of another checkout (subagent hooks may carry a worktree `cwd`), an
+  invalid session or agent ID, a transcript path that is not this checkout's
+  store file, a symlinked or non-regular transcript.
+- A session is opted in by its first accepted hook, of any kind (the observer
+  may start mid-session). It is started, once, as soon as its transcript
+  exists: at that hook, or when the file appears. Transcripts no hook named
+  are never read.
+
+When:
+
+- Hooks and file writes of a started session call `Changed` 250 ms after the
+  first of a burst; a pending `Changed` is not pushed back by later ones.
+  There is no polling: idle sessions have no timers and no reads (the only
+  file access outside sessionsource is an `lstat` when a hook or write names a
+  session not started yet).
+- `SessionEnd` calls `Ended("ended")` once the transcript has been quiet for
+  750 ms (Claude may flush after the hook), at most 5 s after the hook. A
+  `SessionStart` before then cancels it. Other hooks of an ended session are
+  ignored.
+- `SessionStart` of an ended session (Claude resume) starts it again;
+  livestream decides between resuming and a new stream. The ended session is
+  stopped once its replacement started. A failed `Start` (e.g. the previous
+  `session.close` not acked yet: "already open") is reported once and retried
+  at the session's next hook or write.
+- Subagents of an opted-in root are found by watching its `subagents/`
+  directory (listed when the root is opted in or started again, and on
+  directory-level notifications) and by `SubagentStart`/`SubagentStop`.
+  When the root ends, its subagents whose `SubagentStop` was seen are ended;
+  the others are stopped (their end is unknown, so their streams stay open;
+  reported) and the directory is no longer watched. On a resume, ended
+  subagents stay ended unless a `SubagentStart` names them; stopped ones are
+  started again.
+- At most 64 root sessions (ended ones are forgotten to make room) and 256
+  subagents are tracked; past that, new ones are refused with a report.
+- When `Run`'s context ends, sessions Claude ended (`SessionEnd` received,
+  settled or still settling; their subagents as when the root ends) are
+  ended now if they aren't yet, then flushed concurrently under a fresh
+  context bounded by `Config.FinalFlush` (default 5 s), so their
+  `session.close` is sent and acked. Then every started session is stopped.
+  A session without a `SessionEnd` is only stopped, never ended (its stream
+  stays open for a resume). `Run` returns nil by the end of that bound, even
+  if a flush doesn't; what was not acked by then is reported, and that
+  stream stays open.
 
 ## `entire stream claude`
 
@@ -343,9 +424,38 @@ Each package with fakes at its boundary:
   straight through; folding the streamed records equals `transcript.Convert`;
   caps are deterministic; a shrunk transcript is detected.
 - `claude`: fake hook events and files with a recording `Starter`.
+- Real server (phase 4): `cmd/live-stream-replay` replays a transcript file
+  through `sessionsource`, `livestream` and `entireapi` to a local entire-api,
+  and `--check` compares the session's snapshot with the transcript (below).
+  The runbook is in [the plan](claude-live-stream-plan.md#phase-4-runbook).
 - End to end: a real Claude session against a local entire-api with
   `LIVE_SESSIONS_ENABLED=true`, watched in the v2 viewer; kill and restart the
   observer mid-session; drop the network.
+
+### When a snapshot matches a transcript
+
+The viewer stream's first frame, `snapshot`, carries the session's messages as
+entire-api renders them (`TranscriptMessage` plus `position`), not compact
+lines, so "the snapshot matches `transcript.Convert`" means, for the complete
+lines of the transcript file (`live-stream-replay --check`):
+
+1. Folding the Claude adapter's records, fed one line at a time, equals
+   `transcript.Convert` byte for byte (the reference).
+2. Every snapshot message ID is a fold key (the record ID: the assistant's
+   message ID, `@L<line>` for a user line) of a Convert line; no ID appears
+   twice; and its `position` is that key's index in creation order, so order
+   and gaps are checked too. A Convert line may be missing only when the
+   server renders it as nothing because it has no text and no tool calls (seen
+   for a user line whose only text was a system reminder the adapter strips);
+   any other missing line fails the check.
+3. Each message's `role` equals the line's type; its `content` equals the
+   line's text blocks, ignoring whitespace and IDE context tags; its tool calls
+   equal the line's `tool_use` blocks in order: `id`, `name`, `input` (as JSON),
+   and the result (`success` renders as type `text`, `error` as `error`, with
+   the same output).
+4. `session.messageCount` equals the number of fold keys (it counts messages
+   created, rendered or not), and the session is `closed` with `ended`
+   (unless the session is expected to be open).
 
 ## Open items
 

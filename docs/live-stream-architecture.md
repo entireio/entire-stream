@@ -43,7 +43,7 @@ protocol    │ livestream                                             │ ─�
 | Layer | Package | Imports | Must not know |
 | --- | --- | --- | --- |
 | Command | `internal/streamcmd` | everything below | any layer's internals |
-| Agent | `internal/claude` | `sessionsource`, `cli/transcript` (adapter constructor only), `claudehooks`, `localfs`, `fsnotify` | HTTP, seq/ack, event shapes |
+| Agent | `internal/claude` | `sessionsource`, `cli/transcript` (adapter constructor only), `claudehooks`, `localfs`, `fsnotify`; `net/http` only for the loopback hook receiver | remote HTTP, seq/ack, event shapes |
 | Credentials | `internal/entireapi` | stdlib (`os/exec`) | everything else |
 | Transcript | `internal/sessionsource` | `livestream`, `cli/transcript` (`Record`) | which agent, hooks, file watching, HTTP |
 | Protocol | `internal/livestream` | stdlib | agents, transcripts, the CLI library, the `entire` binary |
@@ -99,12 +99,17 @@ opens the stream itself, so agent layers never see the protocol.
 
 **Does:** knows where Claude keeps transcripts and when they change.
 
-**Interface:** `Run(ctx, Config, *sessionsource.Starter)`.
+**Interface:** `Run(ctx, Config, Starter)`, where `Starter` is its own
+one-method interface (`Start(ctx, Transcript) (Session, error)`) that
+`*sessionsource.Starter` satisfies, so the package is tested with a fake.
+`Config.Ready` receives the `ENTIRE_STREAM` value; `HandleHook` is the
+`entire stream hook` callback that sends to it.
 
 **Hides:** the hook receiver and opt-in token, native file notifications, safe
-transcript paths, subagent discovery, and which CLI adapter to build
-(`transcript.NewClaudeAdapter`). It maps all of it onto `Start`, `Changed`,
-`Ended` and `Stop`.
+transcript paths, subagent discovery, debouncing and the end settle, and which
+CLI adapter to build (`transcript.NewClaudeAdapter`). It maps all of it onto
+`Start`, `Changed`, `Ended` and `Stop`. Its only HTTP is loopback: the
+receiver, and the hook command's post to it.
 
 **Promises:** only opted-in sessions of this checkout are started; a session is
 ended only when the agent ends it.

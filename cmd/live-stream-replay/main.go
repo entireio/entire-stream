@@ -1,0 +1,334 @@
+// Command live-stream-replay streams a Claude transcript file to entire-api's
+// live-session ingest as if a Claude session were writing it: it copies the
+// transcript into a working file line by line at a steady pace and streams
+// that file through sessionsource and livestream, with the token and repo
+// target from the entire CLI (entireapi). It is a developer tool for checking
+// the stream against a real server (plan phase 4) and has no Claude, hooks or
+// file watching.
+//
+//	live-stream-replay --transcript internal/sessionsource/testdata/claude_full2.jsonl \
+//	    --context localhost:8180 --api http://localhost:8082 --repo-id 01M5CMNQ3J4T730J7VG190KSD0
+//
+// After the last line it closes the session (session.close), waits a bounded
+// time for the acks and exits. --stop-after N exits without closing once the
+// working file has N lines; running again with --resume and the same --work
+// keeps appending to that file and resumes the same stream from the state
+// file. --check replays nothing: it compares the session's snapshot on the
+// server with the transcript (the rules are in docs/specs/claude-live-stream.md,
+// "When a snapshot matches a transcript").
+//
+// A stream the server refused for good is reported when it happens, but the
+// replay keeps appending until the end and fails at the final flush.
+//
+// With the hidden flag --outage-proxy ADDR it runs only a TCP proxy from ADDR
+// to --api's host instead, for simulating an outage without touching the
+// server: SIGUSR1 drops every connection and refuses new ones, SIGUSR2 lets
+// them through again. Point a replay's --api at the proxy.
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"runtime/debug"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/entireio/cli/transcript"
+
+	"github.com/entireio/entire-stream/internal/entireapi"
+	"github.com/entireio/entire-stream/internal/livestream"
+	"github.com/entireio/entire-stream/internal/sessionsource"
+)
+
+// options are the command's flags.
+type options struct {
+	transcript   string
+	work         string
+	session      string
+	state        string
+	api          string
+	repoID       string
+	context      string
+	entire       string
+	parent       string
+	interval     time.Duration
+	stopAfter    int
+	resume       bool
+	flushTimeout time.Duration
+	outageProxy  string
+	check        bool
+	expectOpen   bool
+}
+
+// hiddenFlags are left out of -h.
+var hiddenFlags = map[string]bool{"outage-proxy": true}
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
+	stop()
+	if err != nil && !errors.Is(err, flag.ErrHelp) {
+		fmt.Fprintln(os.Stderr, "live-stream-replay:", err)
+		os.Exit(1)
+	}
+}
+
+func parseFlags(args []string, stderr io.Writer) (options, error) {
+	var o options
+	fs := flag.NewFlagSet("live-stream-replay", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&o.transcript, "transcript", "", "Claude transcript `FILE` to replay (required)")
+	fs.StringVar(&o.work, "work", "", "working transcript `FILE` the replay appends to (default: a new temporary directory); required with --resume")
+	fs.StringVar(&o.session, "session", "", "session `ID` to stream as (default: replay-<time>)")
+	fs.StringVar(&o.state, "state", "", "stream state `FILE` (default: streaming.json next to the working file)")
+	fs.StringVar(&o.api, "api", "http://localhost:8082", "entire-api base `URL` (empty: from `entire repo view --json`)")
+	fs.StringVar(&o.repoID, "repo-id", "", "repo `ULID` (empty: from `entire repo view --json` in the current directory)")
+	fs.StringVar(&o.context, "context", "", "entire CLI login context `NAME` (empty: the active one)")
+	fs.StringVar(&o.entire, "entire", "entire", "the entire CLI `BIN` that gives the token (and the target without --api and --repo-id)")
+	fs.StringVar(&o.parent, "parent", "", "stream as a subagent of parent `SESSION`")
+	fs.DurationVar(&o.interval, "interval", 200*time.Millisecond, "pause between appended lines")
+	fs.IntVar(&o.stopAfter, "stop-after", 0, "exit without closing the session once the working file has `N` lines (0: replay everything)")
+	fs.BoolVar(&o.resume, "resume", false, "keep appending to the existing --work file instead of starting it over")
+	fs.DurationVar(&o.flushTimeout, "flush-timeout", 30*time.Second, "how long to wait for the final acks")
+	fs.BoolVar(&o.check, "check", false, "replay nothing: compare --session's snapshot on the server with transcript.Convert of --transcript")
+	fs.BoolVar(&o.expectOpen, "expect-open", false, "with --check: the session is still open (no session.close yet)")
+	fs.StringVar(&o.outageProxy, "outage-proxy", "", "run only an outage proxy listening on `ADDR`, forwarding to --api's host")
+	fs.Usage = func() {
+		fmt.Fprintf(stderr, "Usage: live-stream-replay --transcript FILE [flags]\n\n"+
+			"Replays a Claude transcript into a working file line by line and streams it\n"+
+			"to entire-api's live-session ingest, imitating a live session.\n\nFlags:\n")
+		fs.VisitAll(func(f *flag.Flag) {
+			if hiddenFlags[f.Name] {
+				return
+			}
+			name, usage := flag.UnquoteUsage(f)
+			fmt.Fprintf(stderr, "  --%s\n    \t%s", strings.TrimSpace(f.Name+" "+name), usage)
+			if f.DefValue != "" && f.DefValue != "0" && f.DefValue != "false" {
+				fmt.Fprintf(stderr, " (default %q)", f.DefValue)
+			}
+			fmt.Fprintln(stderr)
+		})
+	}
+	if err := fs.Parse(args); err != nil {
+		return o, err //nolint:wrapcheck // flag already printed the error; ErrHelp must stay recognizable
+	}
+	switch {
+	case fs.NArg() > 0:
+		return o, fmt.Errorf("unexpected arguments: %v", fs.Args())
+	case o.outageProxy != "":
+		return o, nil
+	case o.transcript == "":
+		return o, errors.New("--transcript is required (see -h)")
+	case o.check && o.session == "":
+		return o, errors.New("--check needs the --session to compare")
+	case o.resume && (o.work == "" || o.session == ""):
+		return o, errors.New("--resume needs the --work file and --session of the run it continues")
+	case o.stopAfter < 0:
+		return o, errors.New("--stop-after must not be negative")
+	}
+	return o, nil
+}
+
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	o, err := parseFlags(args, stderr)
+	if err != nil {
+		return err
+	}
+	if o.outageProxy != "" {
+		return runOutageProxy(ctx, o.outageProxy, o.api, stdout)
+	}
+	if o.check {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return fmt.Errorf("current directory: %w", err)
+		}
+		return checkSnapshot(ctx, o, resolver(o, cwd), stdout)
+	}
+	return replay(ctx, o, stdout)
+}
+
+// replay streams o.transcript through a working file.
+func replay(ctx context.Context, o options, out io.Writer) error {
+	src, err := os.ReadFile(o.transcript)
+	if err != nil {
+		return fmt.Errorf("read the transcript: %w", err)
+	}
+	lines := splitLines(src)
+	if o.session == "" {
+		o.session = "replay-" + time.Now().UTC().Format("20060102-150405.000")
+	}
+	work, done, err := openWork(o, src)
+	if err != nil {
+		return err
+	}
+	defer work.Close()
+	if o.state == "" {
+		o.state = filepath.Join(filepath.Dir(work.Name()), "streaming.json")
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("current directory: %w", err)
+	}
+
+	logf := func(format string, args ...any) {
+		fmt.Fprintf(out, "%s "+format+"\n", append([]any{time.Now().Format("15:04:05.000")}, args...)...)
+	}
+	client := livestream.NewClient(livestream.Config{
+		Credentials: resolver(o, cwd),
+		StatePath:   o.state,
+		Report:      func(line string) { logf("%s", line) },
+	})
+	defer client.Close()
+
+	t := sessionsource.Transcript{
+		SessionID:  o.session,
+		Agent:      "Claude Code",
+		CWD:        cwd,
+		NewAdapter: func() sessionsource.Adapter { return transcript.NewClaudeAdapter() },
+		Open:       func() (*os.File, error) { return os.Open(work.Name()) }, //nolint:gosec // the working file this command created
+	}
+	if o.parent != "" {
+		t.Parent = &sessionsource.ParentLink{SessionID: o.parent}
+	}
+	sess, err := sessionsource.NewStarter(client, sessionsource.Options{CLIVersion: version()}).Start(ctx, t)
+	if err != nil {
+		return fmt.Errorf("start the stream: %w", err)
+	}
+	logf("session %s, transcript %s (%d lines, %d already in %s), state %s",
+		o.session, o.transcript, len(lines), done, work.Name(), o.state)
+	logf("stream: %s", stateLine(o.state, o.session))
+
+	end := len(lines)
+	if o.stopAfter > 0 {
+		end = min(end, o.stopAfter)
+	}
+	tick := time.NewTicker(o.interval)
+	defer tick.Stop()
+	lastReport := time.Now()
+	for i := done; i < end; i++ {
+		select {
+		case <-ctx.Done():
+			sess.Stop()
+			logf("interrupted after %d lines; stream left open: %s", i, stateLine(o.state, o.session))
+			return ctx.Err() //nolint:wrapcheck // the caller sees the interruption as is
+		case <-tick.C:
+		}
+		if _, err := work.Write(lines[i]); err != nil {
+			sess.Stop()
+			return fmt.Errorf("append line %d to the working file: %w", i+1, err)
+		}
+		sess.Changed()
+		if time.Since(lastReport) >= time.Second || i+1 == end {
+			lastReport = time.Now()
+			logf("appended %d/%d lines; %s", i+1, len(lines), stateLine(o.state, o.session))
+		}
+	}
+	if end < len(lines) {
+		sess.Stop()
+		logf("stopped after %d lines without closing the session (--stop-after); %s", end, stateLine(o.state, o.session))
+		return nil
+	}
+
+	sess.Ended("ended")
+	fctx, cancel := context.WithTimeout(ctx, o.flushTimeout)
+	defer cancel()
+	ferr := sess.Flush(fctx)
+	sess.Stop()
+	if ferr != nil {
+		logf("final flush failed: %v; %s", ferr, stateLine(o.state, o.session))
+		return fmt.Errorf("final flush: %w", ferr)
+	}
+	logf("session closed and acked; %s", stateLine(o.state, o.session))
+	return nil
+}
+
+// resolver gets the token and target through the entire CLI, with the
+// --api and --repo-id overrides.
+func resolver(o options, dir string) *entireapi.Resolver {
+	return entireapi.New(o.entire, o.context, dir, entireapi.WithAPIURL(o.api), entireapi.WithRepoID(o.repoID))
+}
+
+// openWork opens the working file for appending and returns how many of the
+// transcript's lines it already holds: none unless resuming, when it must
+// hold a prefix of src that ends at a line.
+func openWork(o options, src []byte) (*os.File, int, error) {
+	path := o.work
+	if path == "" {
+		dir, err := os.MkdirTemp("", "live-stream-replay-")
+		if err != nil {
+			return nil, 0, fmt.Errorf("create the working directory: %w", err)
+		}
+		path = filepath.Join(dir, o.session+".jsonl")
+	}
+	if !o.resume {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600) //nolint:gosec // the --work path the developer chose
+		if err != nil {
+			return nil, 0, fmt.Errorf("create the working file: %w", err)
+		}
+		return f, 0, nil
+	}
+	have, err := os.ReadFile(path) //nolint:gosec // the --work path the developer chose
+	if err != nil {
+		return nil, 0, fmt.Errorf("read the working file to resume: %w", err)
+	}
+	if !bytes.HasPrefix(src, have) || (len(have) > 0 && have[len(have)-1] != '\n') {
+		return nil, 0, fmt.Errorf("the working file %s is not a line-aligned prefix of %s; start over without --resume", path, o.transcript)
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // the --work path the developer chose
+	if err != nil {
+		return nil, 0, fmt.Errorf("open the working file: %w", err)
+	}
+	return f, bytes.Count(have, []byte{'\n'}), nil
+}
+
+// splitLines splits b into lines, each with its newline; a last line
+// without one is kept as is (the stream never sends it).
+func splitLines(b []byte) [][]byte {
+	var lines [][]byte
+	for len(b) > 0 {
+		n := bytes.IndexByte(b, '\n') + 1
+		if n == 0 {
+			n = len(b)
+		}
+		lines = append(lines, b[:n])
+		b = b[n:]
+	}
+	return lines
+}
+
+// noState is stateLine's answer before the session has a stream entry.
+const noState = "no stream state yet"
+
+// stateLine describes the session's entry in the stream state file.
+func stateLine(path, session string) string {
+	data, err := os.ReadFile(path) //nolint:gosec // the --state path the developer chose
+	if err != nil {
+		return noState
+	}
+	var entries map[string]json.RawMessage
+	if json.Unmarshal(data, &entries) != nil || entries[session] == nil {
+		return noState
+	}
+	var compact bytes.Buffer
+	if json.Compact(&compact, entries[session]) != nil {
+		return noState
+	}
+	return "state " + compact.String()
+}
+
+// version is session.open's cliVersion: this binary's module version.
+func version() string {
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
+		return "live-stream-replay " + info.Main.Version
+	}
+	return "live-stream-replay (devel)"
+}

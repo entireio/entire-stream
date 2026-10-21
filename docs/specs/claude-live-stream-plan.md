@@ -136,13 +136,98 @@ viewer (`go run ./cmd/live-viewer` in `web-viewer-v2`):
       `transcript.Convert` of the fixture.
 - [ ] Killing the command mid-stream and starting it again resumes with no
       duplicates or gaps in the viewer.
-- [ ] Stopping entire-api for a while and starting it again: the stream catches
+- [ ] Stopping entire-api for a while (or, on a shared server, cutting the
+      network with the outage proxy) and starting it again: the stream catches
       up with no manual action.
 - [ ] A subagent fixture shows as a child session with `parentSessionId`.
 - [ ] No server refusal was seen that the response table doesn't cover; any
       mismatch with the server is resolved (with its owners if needed) and the
       spec updated.
 - [ ] How to run the check is written down (it is reused in phase 7).
+
+### Phase 4 runbook
+
+`cmd/live-stream-replay` replays a Claude transcript into a working file line
+by line (`--interval`, default 200 ms) and streams that file; after the last
+line it sends `session.close` and waits for the acks. `--check` replays
+nothing: it joins the session's viewer stream and compares the snapshot with
+the transcript by [the spec's rules](claude-live-stream.md#when-a-snapshot-matches-a-transcript),
+printing `MATCH` or the differences (exit 1). Every run prints the session's
+stream state (`streamId`, `lastSeq`, `lastAck`, `closed`) once a second, and
+the client's retry and refusal messages as they happen.
+
+Setup (local entire-api with `LIVE_SESSIONS_ENABLED=true` on :8082, a login
+for its core, a repo that login can push to; the v2 viewer at
+`http://127.0.0.1:8788/` lists the repo's open sessions):
+
+```sh
+go build -o /tmp/replay ./cmd/live-stream-replay
+F=internal/sessionsource/testdata
+R=(--context localhost:8180 --repo-id 01M5CMNQ3J4T730J7VG190KSD0)  # bash or zsh
+W=$(mktemp -d)
+```
+
+Use a new session ID for every run (the server keeps sessions for days).
+In zsh, write `${S}:agent:…`, not `$S:agent:…` (`:a` is a modifier).
+
+1. Live stream and match:
+
+   ```sh
+   S=p4-full2-$(date +%H%M%S)
+   /tmp/replay "${R[@]}" --transcript $F/claude_full2.jsonl --work $W/$S.jsonl --session $S
+   /tmp/replay "${R[@]}" --check --session $S --transcript $F/claude_full2.jsonl
+   ```
+
+   Watch it grow in the viewer while it runs (`claude_full.jsonl` too).
+
+2. Resume: stop part way, kill a second run, finish with a third; the
+   `streamId` stays the same in every run's state lines and in the check.
+
+   ```sh
+   S=p4-resume-$(date +%H%M%S); A=("${R[@]}" --transcript $F/claude_full2.jsonl --work $W/$S.jsonl --session $S)
+   /tmp/replay "${A[@]}" --stop-after 120            # exits without session.close
+   /tmp/replay "${A[@]}" --resume & sleep 4; kill -9 $!
+   /tmp/replay "${A[@]}" --resume
+   /tmp/replay "${R[@]}" --check --session $S --transcript $F/claude_full2.jsonl
+   ```
+
+3. Outage: the hidden `--outage-proxy ADDR` mode forwards to `--api`;
+   `SIGUSR1` drops every connection and refuses new ones, `SIGUSR2` ends it.
+
+   ```sh
+   /tmp/replay --outage-proxy 127.0.0.1:18082 --api http://localhost:8082 & P=$!
+   S=p4-outage-$(date +%H%M%S)
+   /tmp/replay "${R[@]}" --api http://127.0.0.1:18082 --transcript $F/claude_full2.jsonl --work $W/$S.jsonl --session $S --interval 100ms & Q=$!
+   sleep 8; kill -USR1 $P; sleep 6; kill -USR2 $P; wait $Q; kill $P
+   /tmp/replay "${R[@]}" --check --session $S --transcript $F/claude_full2.jsonl
+   ```
+
+   The replay prints `connection refused; retrying` during the outage and
+   `delivering again` after it, then catches up on its own.
+
+4. Subagent: stream any `subagents/agent-<id>.jsonl` from a Claude project as
+   `<parent>:agent:<id>` with `--parent`; while both are open the session
+   listing (`GET /api/v0/repos/{repo}/stream/sessions`) shows the child's
+   `open.parentSessionId`, and the viewer nests it under the parent.
+
+   ```sh
+   PS=p4-parent-$(date +%H%M%S); C="${PS}:agent:<id>"
+   /tmp/replay "${R[@]}" --transcript $F/claude_full.jsonl --work $W/$PS.jsonl --session $PS --stop-after 12
+   /tmp/replay "${R[@]}" --transcript <agent-id.jsonl> --work $W/child.jsonl --session "$C" --parent $PS
+   /tmp/replay "${R[@]}" --transcript $F/claude_full.jsonl --work $W/$PS.jsonl --session $PS --resume
+   /tmp/replay "${R[@]}" --check --session "$C" --transcript <agent-id.jsonl>
+   ```
+
+5. Refusals (optional; each one is in the spec's response table): `401` with
+   `--entire` pointing at a script that prints a bogus token;
+   `stream_superseded` by running the same `--session` twice at once with
+   different `--state` files; `seq_gap` by raising `lastAck` in the state file
+   of a stopped run before `--resume`; `session_closed` by clearing `closed`
+   and lowering `lastAck` of a finished run and resuming it with one more line.
+
+Phase 7 reuses steps 1-3 with `entire stream claude` instead of the replay
+(its `--api` pointed at the outage proxy for step 3) and `--check` on the
+final Claude transcript.
 
 ## Phase 5: `entireapi`
 
@@ -181,13 +266,17 @@ Done when, with fake hook POSTs and files in a temp Claude home and a recording
       refused and reported once.
 - [ ] A resumed Claude session (`SessionStart` after `SessionEnd`) starts again.
 - [ ] The dependency test confirms `claude` imports neither `livestream` nor any
-      HTTP client package (the hook receiver is a local server only).
+      entire-api/remote HTTP client; `net/http` only for the loopback hook
+      receiver and the hook command's post to it.
 - [ ] `internal/streamobserver` is unchanged.
 
 ## Phase 7: `entire stream claude` and end to end
 
 Work: wiring in `streamcmd`, the live link, running `claude` with
-`ENTIRE_STREAM` in the same terminal, bounded final flush on exit, status
+`ENTIRE_STREAM` in the same terminal, bounded final flush on exit (`claude.Run`
+flushes the sessions Claude ended within `Config.FinalFlush` once its context
+ends; the command cancels it after `claude` exits and its `SessionEnd` hook
+arrived), status
 output, the state path (`<checkout>/.entire/tmp/streaming.json`) and the
 `info/exclude` rule (`/.entire/tmp/`) when `.entire/tmp/` isn't ignored,
 `Client.Close` on exit.
