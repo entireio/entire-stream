@@ -114,6 +114,28 @@ func TestLiveReplaysThenStreams(t *testing.T) {
 	mustContain(t, h.out.String(), "browser viewer", "open live view of s1")
 }
 
+// A live preview reaches current viewers but is not replayed: the final
+// message replaces it.
+func TestLiveReplayLeavesOutPreviews(t *testing.T) {
+	h := newLiveHarness(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	agent := map[string]string{headerConnectionID: h.initialize(), headerSessionID: "s1"}
+	preview := `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"PREVIEW"},"_meta":{"entire":{"preview":{"key":"k","kind":"message"}}}}}}`
+	h.postJSON(agent, preview).Body.Close()
+	h.postJSON(agent, chunk("s1", "FINAL")).Body.Close()
+	live, resp := h.openLive(ctx, "s1")
+	defer resp.Body.Close()
+	if got := textOf(next(t, live)); got != "FINAL" {
+		t.Fatalf("replay got %q want FINAL", got)
+	}
+	expectSilent(t, live)
+	h.postJSON(agent, preview).Body.Close()
+	if got := textOf(next(t, live)); got != "PREVIEW" {
+		t.Fatalf("live got %q want PREVIEW", got)
+	}
+}
+
 func TestLiveRacingUpdatesDeliveredExactlyOnce(t *testing.T) {
 	for round := 0; round < 5; round++ {
 		t.Run(fmt.Sprintf("round%d", round), func(t *testing.T) {

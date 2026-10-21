@@ -19,6 +19,7 @@ const cwdFlag = "--cwd"
 func checkout(t *testing.T) string {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("PI_CODING_AGENT_DIR", "") // Pi's default: under the temporary HOME
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	dir := t.TempDir()
@@ -77,6 +78,32 @@ func TestExplicitHookCommands(t *testing.T) {
 	}
 }
 
+// A Pi extension that can't be written (a symlinked .pi) is a warning:
+// Claude's hooks install, the observer can start, and uninstall works.
+func TestPiExtensionIsBestEffort(t *testing.T) {
+	dir := checkout(t)
+	if err := os.Symlink(t.TempDir(), filepath.Join(dir, ".pi")); err != nil {
+		t.Fatal(err)
+	}
+	p, err := claudehooks.Resolve(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, verb := range []string{installAction, "uninstall"} {
+		var out, stderr bytes.Buffer
+		if err := Run(t.Context(), []string{"hooks", verb, cwdFlag, dir}, strings.NewReader(""), &out, &stderr, false); err != nil {
+			t.Fatalf("%s: %v", verb, err)
+		}
+		if !strings.Contains(stderr.String(), "Warning: Pi extension") {
+			t.Fatalf("%s: no warning: %q", verb, stderr.String())
+		}
+		installed, err := p.Installed(t.Context())
+		if err != nil || installed != (verb == "install") {
+			t.Fatalf("%s: Claude hooks installed=%v %v", verb, installed, err)
+		}
+	}
+}
+
 func TestHookErrorsHaveNoAgentOutput(t *testing.T) {
 	t.Setenv("ENTIRE_STREAM", "invalid endpoint")
 	var out, stderr bytes.Buffer
@@ -108,5 +135,24 @@ func TestConsentCancellation(t *testing.T) {
 	cancel()
 	if _, err := confirm(ctx, r); !errors.Is(err, context.Canceled) {
 		t.Fatalf("%v", err)
+	}
+}
+
+// A missing default ~/.pi/agent isn't watched (its ancestor would be $HOME);
+// an explicit directory is kept even if it doesn't exist yet.
+func TestPiAgentDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if got, err := piAgentDir("", false); err != nil || got != "" {
+		t.Fatalf("missing default: %q, %v", got, err)
+	}
+	if got, err := piAgentDir("~/custom", false); err != nil || got != filepath.Join(home, "custom") {
+		t.Fatalf("explicit: %q, %v", got, err)
+	}
+	if err := os.MkdirAll(filepath.Join(home, ".pi", "agent"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := piAgentDir("", false); err != nil || got != filepath.Join(home, ".pi", "agent") {
+		t.Fatalf("existing default: %q, %v", got, err)
 	}
 }

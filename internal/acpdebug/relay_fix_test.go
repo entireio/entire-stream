@@ -443,6 +443,11 @@ func replayMark(state string) string {
 	return `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"session_info_update","_meta":{"entire":{"replay":{"state":"` + state + `","method":"session/load"}}}}}}`
 }
 
+// info is a session_info_update with the given _meta.entire.
+func info(sess, entire string) string {
+	return `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"` + sess + `","update":{"sessionUpdate":"session_info_update","_meta":{"entire":` + entire + `}}}}`
+}
+
 const toolCompleted = `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Run","status":"completed"}}}`
 const toolPending = `{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"t1","title":"Run","status":"pending"}}}`
 
@@ -491,6 +496,10 @@ func TestReplayOfKnownSessionIsNotRecordedAgain(t *testing.T) {
 func TestReplayOfNewSessionIsRecorded(t *testing.T) {
 	h := newHarness(t)
 	hdr := map[string]string{headerConnectionID: h.initializeDriver(), headerSessionID: "s1"}
+	// An observer announces the session before its replay (Claude /resume).
+	for _, entire := range []string{`{"observer":{"readOnly":true}}`, `{"agent":{"initialize":{"agentInfo":{"name":"Claude Code (hooks)"}}}}`} {
+		h.postJSON(hdr, info("s1", entire)).Body.Close()
+	}
 	h.postJSON(hdr, replayMark("start"))
 	h.postJSON(hdr, chunk("s1", "old answer"))
 	h.postJSON(hdr, toolCompleted)

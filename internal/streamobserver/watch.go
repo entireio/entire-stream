@@ -91,15 +91,14 @@ func (s *sessionStore) watchDirectory() (watchLocation, error) {
 			}
 			return watchDirectoryInfo(root, resolved, filepath.Join(resolved, rel), false)
 		}
-		parts := s.directoryParts()
-		full := filepath.Join(append([]string{resolved}, parts...)...)
-		for _, part := range parts {
+		full := filepath.Join(append([]string{resolved}, s.folders...)...)
+		for _, part := range s.folders {
 			child, err := localfs.Child(root, part)
 			if errors.Is(err, os.ErrNotExist) {
 				return watchDirectoryInfo(root, resolved, full, false)
 			}
 			if err != nil {
-				return watchLocation{}, fmt.Errorf("open watch component: %w", err)
+				return watchLocation{}, fmt.Errorf("open watch folder %s: %w", part, err)
 			}
 			root = child
 			defer root.Close()
@@ -123,6 +122,7 @@ func (w *directoryWatch) refresh() (bool, error) {
 	locations := make(map[*directoryTarget]watchLocation)
 	desired := make(map[string]os.FileInfo)
 	changed := false
+	label := w.root.store.label
 	for _, target := range w.targets {
 		loc, err := target.store.watchDirectory()
 		if err != nil {
@@ -146,7 +146,7 @@ func (w *directoryWatch) refresh() (bool, error) {
 			}
 		}
 		if err := w.watcher.Add(path); err != nil {
-			return false, fmt.Errorf("watch Claude transcript directory (check filesystem support and open-file/watch limits): %w", err)
+			return false, fmt.Errorf("watch %s session directory (check filesystem support and open-file/watch limits): %w", label, err)
 		}
 		after, err := os.Lstat(path)
 		if err != nil || !after.IsDir() || after.Mode()&os.ModeSymlink != 0 || !os.SameFile(info, after) {
@@ -209,4 +209,29 @@ func (w *directoryWatch) changed(event fsnotify.Event) ([]storeChange, error) {
 func pathAncestor(parent, path string) bool {
 	rel, err := filepath.Rel(parent, path)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+// events and errors are nil (a select arm that never fires) without a watch.
+func (w *directoryWatch) events() <-chan fsnotify.Event {
+	if w == nil {
+		return nil
+	}
+	return w.watcher.Events
+}
+
+func (w *directoryWatch) errors() <-chan error {
+	if w == nil {
+		return nil
+	}
+	return w.watcher.Errors
+}
+
+// drop stops watching a store (a forgotten root's subagents).
+func (w *directoryWatch) drop(store *sessionStore) error {
+	if _, ok := w.targets[store]; !ok || store == w.root.store {
+		return nil
+	}
+	delete(w.targets, store)
+	_, err := w.refresh()
+	return err
 }

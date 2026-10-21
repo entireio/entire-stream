@@ -46,6 +46,7 @@ main { flex: 1; min-height: 0; display: flex; }
 .empty { padding: 14px; color: var(--dim); }
 .bubble { margin: 6px 0; padding: 8px 10px; border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--agent); }
 .bubble.you { background: var(--you); }
+.bubble.preview { opacity: .6; border: 1px dashed var(--dim); }
 .bubble .who { display: block; font-size: 11px; font-weight: 600; color: var(--dim); margin-bottom: 2px; }
 details.think { margin: 6px 0; color: var(--dim); font-size: 13px; }
 details.think .body { white-space: pre-wrap; overflow-wrap: anywhere; padding: 2px 0 2px 12px; }
@@ -281,7 +282,8 @@ body.logtab #logview { display: flex; }
   function resetConvo() {
     while (convo.firstChild) convo.removeChild(convo.firstChild);
     while (foot.firstChild) foot.removeChild(foot.firstChild);
-    st = { title: '', ends: {}, lastItem: '', plans: {}, bubble: null, bubbleKind: null, bubbleMsg: null, think: null, tools: {}, perms: {}, plan: null, marker: null, agent: '', usage: {} };
+    st = { title: '', ends: {}, lastItem: '', plans: {}, bubble: null, bubbleKind: null, bubbleMsg: null, think: null, tools: {}, perms: {}, plan: null, marker: null, agent: '', usage: {},
+      previews: {}, curEntry: null, dropped: {} }; // previews: key -> nodes; dropped: sid|entryId -> hidden now?
     st.agentEl = el('span', '');
     st.usageEl = el('span', '');
     st.costEl = el('span', '');
@@ -451,6 +453,7 @@ body.logtab #logview { display: flex; }
   // never make the next idle poll add a second turn-end marker.
   function pushContent(node, sid) {
     delete st.ends[endKey(sid)];
+    if (st.curEntry) node.dataset.entry = st.curEntry;
     push(node);
   }
   function addLine(cls, text, tag) {
@@ -492,6 +495,51 @@ body.logtab #logview { display: flex; }
       st.lastItem = kind === 'user' ? 'user' : 'agent';
     }
     st.bubble.body.appendData(text);
+  }
+
+  // Live preview of a message still being written: one bubble per key and
+  // kind, its text replaced (not appended) on every preview.
+  function previewChunk(p, text, sid) {
+    var list = st.previews[p.key] || (st.previews[p.key] = []);
+    var node = null;
+    for (var i = 0; i < list.length; i++) if (list[i].previewKind === p.kind) node = list[i];
+    if (!node) {
+      node = el('div', 'bubble preview');
+      var w = el('span', 'who', p.kind === 'thinking' ? 'thinking…' : 'Agent (writing…)');
+      w.dataset.tag = tagFor(sid);
+      node.appendChild(w);
+      node.body = document.createTextNode('');
+      node.appendChild(node.body);
+      node.previewKind = p.kind;
+      node.sid = sid;
+      list.push(node);
+      st.bubble = null; st.bubbleKind = null; st.think = null;
+      pushContent(node, sid);
+    }
+    node.body.data = text;
+  }
+  function clearPreview(key) {
+    (st.previews[key] || []).forEach(function (n) { if (n.parentNode) n.parentNode.removeChild(n); });
+    delete st.previews[key];
+  }
+  // A turn end clears only its own session's previews (parallel children
+  // each have their own).
+  function clearPreviewsOf(sid) {
+    for (var k in st.previews) if (st.previews[k].some(function (n) { return n.sid === sid; })) clearPreview(k);
+  }
+  // Entry ids are per session (file-less children reuse msg-N): keyed by
+  // sid|entryId.
+  function entryKey(sid, id) { return (sid || '') + '|' + id; }
+  function entryNodes(key) { return convo.querySelectorAll('[data-entry="' + CSS.escape(key) + '"]'); }
+  function hideEntries(ids, sid) {
+    (ids || []).forEach(function (id) {
+      var key = entryKey(sid, id);
+      st.dropped[key] = true;
+      entryNodes(key).forEach(function (n) { n.hidden = true; });
+    });
+  }
+  function unhide(key) {
+    entryNodes(key).forEach(function (n) { n.hidden = false; });
   }
 
   function whoText(who, w) { return who + (w.dataset.tag ? ' · ' + w.dataset.tag : ''); }
@@ -598,8 +646,26 @@ body.logtab #logview { display: flex; }
       sum.textContent = '';
       if (t.tag) sum.appendChild(el('span', 'tag', t.tag));
       sum.appendChild(document.createTextNode('🧩 subagent' + (r.agent === 'guess' ? ' (guess)' : '') + ' · ' + (r.type || '?') + ' · ' + (r.description || t.title || '') + ' · ' + taskStatus(r)));
-      sum.appendChild(el('div', 'diff', taskFacts(r) + (r.childId ? ' · child ' + r.childId : '')));
+      var kids = r.children || [];
+      var facts = taskFacts(r);
+      if (kids.length) facts.push(kids.length + ' children');
+      else if (r.childId) facts.push('child ' + r.childId);
+      if (facts.length) sum.appendChild(el('div', 'diff', facts.join(' · ')));
       var io2 = el('div', 'io');
+      // A call that ran several children (Pi's parallel tasks or chain)
+      // lists each with its state, linked to its session.
+      if (kids.length) {
+        io2.appendChild(el('div', 'k', 'children'));
+        kids.forEach(function (c) {
+          var row = el('div', '');
+          var a = el('a', 'parent-link', labelFor(c.sessionId));
+          a.href = '#' + encodeURIComponent(c.sessionId);
+          a.addEventListener('click', function (ev) { ev.preventDefault(); select(c.sessionId); });
+          row.appendChild(a);
+          row.appendChild(document.createTextNode(' · ' + (c.state || 'running'))); // no state yet: running, as the card counts it
+          io2.appendChild(row);
+        });
+      }
       ioBlock(io2, 'prompt', r.prompt);
       ioBlock(io2, 'result', r.result || output);
       var oldIo = t.node.querySelector(':scope > .io');
@@ -617,7 +683,7 @@ body.logtab #logview { display: flex; }
     if (have && have.rec.version >= rec.version) return;
     st.tasks[key] = { sid: sid, rec: rec };
     (rec.calls || []).forEach(function (id) { st.callTask[(sid || '') + '|' + id] = key; });
-    if (rec.childId && rec.childId === selected && sid !== selected) {
+    if (selected && sid !== selected && (rec.childId === selected || (rec.children || []).some(function (c) { return c.sessionId === selected; }))) {
       st.childTask = { sid: sid, rec: rec };
       withScroll(renderChildHeader);
       return;
@@ -648,6 +714,9 @@ body.logtab #logview { display: flex; }
     var ct = st.childTask;
     if (!ct) return;
     var r = ct.rec, box = el('div', 'line task-head');
+    // One of several children: its own state, not the card's overall one.
+    var own = (r.children || []).filter(function (c) { return c.sessionId === selected; })[0];
+    if (own) r = Object.assign({}, r, { childState: own.state || 'running' });
     var head = el('div', '', 'Subagent of ');
     var up = el('a', 'parent-link', labelFor(ct.sid));
     up.href = '#' + encodeURIComponent(ct.sid);
@@ -663,16 +732,22 @@ body.logtab #logview { display: flex; }
   }
 
   function taskStatus(r) {
-    return r.abandoned ? 'abandoned' + (r.status === 'completed' ? ' (completed later)' : '') : (r.status || 'pending');
+    var s = r.abandoned ? 'abandoned' + (r.status === 'completed' ? ' (completed later)' : '') : (r.status || 'pending');
+    var launched = r.background && r.status === 'completed' && !r.abandoned;
+    if (launched) s = 'launched in background';
+    // The subagent's own state (a streamed child, or the agent's report).
+    if (r.childState && (launched || r.childState !== r.status)) s += ' · subagent ' + r.childState;
+    return s;
   }
 
   function taskFacts(r) {
     var bits = [];
     if (r.durationMs != null) bits.push((r.durationMs / 1000).toFixed(1) + 's');
     if (r.tokens && typeof r.tokens.totalTokens === 'number') bits.push(num(r.tokens.totalTokens) + ' tokens');
-    else bits.push('tokens not reported');
+    // Tokens arrive with the result: only a finished task can lack them.
+    else if (r.status === 'completed' || r.status === 'failed') bits.push('tokens not reported');
     if (r.toolUses != null) bits.push(r.toolUses + ' tool use' + (r.toolUses === 1 ? '' : 's'));
-    return bits.join(' · ');
+    return bits;
   }
 
   function num(n) { return Number(n).toLocaleString('en-US'); }
@@ -861,8 +936,14 @@ body.logtab #logview { display: flex; }
       st.bubble = null; st.bubbleKind = null; st.think = null;
       addLine('dim', '⊘ cancel requested' + (e.cancel.by ? ' by ' + e.cancel.by : ''), tagFor(sid));
     }
+    if (e.drop) hideEntries(e.drop, sid);
+    if (e.incomplete) {
+      st.bubble = null; st.bubbleKind = null; st.think = null;
+      addLine('line', '⚠ incomplete: ' + (e.incomplete.reason || 'some content did not arrive'), tagFor(sid));
+    }
     var te = e.turnEnd;
     if (te) {
+      clearPreviewsOf(sid);
       // Explicit turn end: close open blocks so the next prompt starts a new bubble.
       st.bubble = null; st.bubbleKind = null; st.think = null;
       var why = te.stopReason ? String(te.stopReason) : '';
@@ -880,6 +961,18 @@ body.logtab #logview { display: flex; }
     var p = msg && msg.params;
     if (!p || !p.update) return;
     var u = p.update, kind = u.sessionUpdate, sid = p.sessionId;
+    var ent = (u._meta && u._meta.entire) || {};
+    if (ent.preview && ent.preview.kind !== 'tool') { previewChunk(ent.preview, textOf(u.content), sid); return; }
+    if (ent.replaces) clearPreview(ent.replaces);
+    // An entry that was dropped once is resent when its branch comes back:
+    // entries never change, so show its nodes again and skip every resent
+    // update (one entry can be several updates: thinking, text, tool calls).
+    var ek = ent.entryId ? entryKey(sid, ent.entryId) : null;
+    if (ek && ek in st.dropped) {
+      if (st.dropped[ek]) { unhide(ek); st.dropped[ek] = false; }
+      return;
+    }
+    st.curEntry = ek;
     var silent = kind === 'usage_update' || kind === 'available_commands_update' || kind === 'session_info_update' || kind === 'config_option_update';
     if (!silent) {
       if (kind !== 'user_message_chunk' && kind !== 'agent_message_chunk') { st.bubble = null; st.bubbleKind = null; }
@@ -889,7 +982,6 @@ body.logtab #logview { display: flex; }
       case 'user_message_chunk': {
         // Prompts relayed by the server name their sender; others come from
         // the session's own client, i.e. its owner.
-        var ent = (u._meta && u._meta.entire) || {};
         chunk('user', ent.from ? String(ent.from) : null, textOf(u.content), sid, u.messageId, ent.queued === true);
         break;
       }
@@ -928,6 +1020,11 @@ body.logtab #logview { display: flex; }
         if (ds) t.diff = ds;
         if (!isEmpty(u.rawInput)) t.rawInput = u.rawInput;
         if (u.rawOutput != null) t.rawOutput = u.rawOutput;
+        // A preview's partial output never stands in for the final: a result
+        // without output clears it, as a replay (no previews) shows it.
+        if (ent.preview) t.previewOut = t.previewOut || u.rawOutput != null;
+        else if (u.rawOutput != null) t.previewOut = false;
+        else if (t.previewOut && (u.status === 'completed' || u.status === 'failed')) { delete t.rawOutput; t.previewOut = false; }
         if (Array.isArray(u.content) && u.content.length) t.content = u.content;
         var cc = u._meta && u._meta.claudeCode;
         if (cc && cc.toolResponse != null) t.response = cc.toolResponse;
@@ -1000,6 +1097,7 @@ body.logtab #logview { display: flex; }
       default:
         addLine('dim', String(kind || 'unknown update'), tagFor(sid));
     }
+    st.curEntry = null;
   }
 
   // ---- composer: prompt the selected session from the browser ----

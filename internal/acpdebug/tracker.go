@@ -1,6 +1,7 @@
 package acpdebug
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -157,9 +158,13 @@ type session struct {
 	// replayConn set it; its leaving, or anyone else prompting, clears it.
 	replaying  bool
 	replayConn string
-	// replayDup: the replaying session already had history here, so the
+	// replayDup: the replaying session already had content here, so the
 	// replayed updates are copies, logged but not recorded or forwarded.
 	replayDup bool
+	// content: an update other than session_info_update (or a prompt) was
+	// seen. An observer announces a session with info updates before its
+	// replay; those alone don't make the replay a copy.
+	content bool
 	// queued are prompts sent while a turn was running; each starts its
 	// turn when the one before ends (agents run prompts one at a time).
 	queued     []turn
@@ -174,6 +179,9 @@ type session struct {
 	taskOfCall    map[string]string
 	copilotWarned string
 	fromTask      bool
+	// announced: the client named this child session itself (subagent_spawned
+	// and co.), so it streams its own updates and lifecycle.
+	announced bool
 }
 
 func (s *session) turnOpen() bool {
@@ -329,9 +337,33 @@ type target struct {
 	Always bool
 }
 
+// isPreview reports whether raw is a session/update carrying a live
+// preview (_meta.entire.preview): forwarded to current viewers, never kept
+// for replay.
+func isPreview(raw []byte) bool {
+	if !bytes.Contains(raw, []byte(`"preview"`)) {
+		return false
+	}
+	var m struct {
+		Params struct {
+			Update struct {
+				Meta struct {
+					Entire struct {
+						Preview json.RawMessage `json:"preview"`
+					} `json:"entire"`
+				} `json:"_meta"`
+			} `json:"update"`
+		} `json:"params"`
+	}
+	return json.Unmarshal(raw, &m) == nil && len(m.Params.Update.Meta.Entire.Preview) > 0
+}
+
 // recordHistoryLocked stores raw for session/load replay unless a history
 // limit would be exceeded; the first refusal is warned about once.
 func (t *tracker) recordHistoryLocked(s *session, raw []byte, ev *events) {
+	if isPreview(raw) {
+		return // live only: the final message replaces it
+	}
 	// After the first refusal nothing more is stored, so a replay is a clean
 	// prefix of the session rather than one with holes in it.
 	if !s.histWarned && len(s.history) < historyLimit && s.historyBytes+len(raw) <= historyBytesLimit {
@@ -468,6 +500,19 @@ func (t *tracker) observeForward(c call, m message, raw []byte, sessID string) (
 	return ev, fwd
 }
 
+// kindSessionInfo is the update kind observers announce sessions and
+// replays with.
+const kindSessionInfo = "session_info_update"
+
+// observerAnnounce reports whether u is a hook observer's session
+// announcement (_meta.entire.observer).
+func observerAnnounce(u update) bool {
+	var e struct {
+		Observer json.RawMessage `json:"observer"`
+	}
+	return u.Kind == kindSessionInfo && json.Unmarshal(u.Meta["entire"], &e) == nil && e.Observer != nil
+}
+
 // It reports whether the update should be forwarded to participants: not
 // a replayed copy of history they already have.
 func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev *events) bool {
@@ -482,7 +527,9 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 	}
 	// A capability restriction is authoritative even if it arrives during
 	// replay; never leave existing children controllable behind replay gating.
-	becameReadOnly := !s.ReadOnly && observerReadOnly(u)
+	// Only a live session becomes read-only: a closed client session must
+	// not, or a second announcement would reopen it (below).
+	becameReadOnly := !s.ReadOnly && !s.closedOrEnded() && observerReadOnly(u)
 	if becameReadOnly {
 		t.markReadOnlyLocked(s)
 	}
@@ -492,7 +539,7 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 	// server already tracked the session, they are copies and only logged.
 	if state := replayState(u); state != "" {
 		if state == "start" {
-			s.replaying, s.replayConn, s.replayDup = true, c.Conn, hasReplayHistory(s)
+			s.replaying, s.replayConn, s.replayDup = true, c.Conn, s.content
 			if s.replayDup {
 				ev.add(markResume, "replay of %s: already tracked here, so the replayed updates are logged but not recorded or forwarded again", s.ID)
 			}
@@ -516,7 +563,14 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 		}
 		t.recordHistoryLocked(s, append([]byte(nil), raw...), ev)
 		s.Updates[u.Kind]++
+		s.content = s.content || u.Kind != kindSessionInfo
 		return true
+	}
+	if s.closedOrEnded() && s.ReadOnly && observerAnnounce(u) {
+		// A hook observer announces a session again when its agent starts
+		// it again (Pi /reload, a resume): live again, like a resume.
+		ev.add(markResume, "session %s reopened by its observer after it %s", s.ID, s.Status)
+		s.Status = statusIdle
 	}
 	if s.closedOrEnded() && !observerChildEvent {
 		s.Warnings++
@@ -527,6 +581,7 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 	}
 	t.recordHistoryLocked(s, append([]byte(nil), raw...), ev)
 	s.Updates[u.Kind]++
+	s.content = s.content || u.Kind != kindSessionInfo
 	for _, ns := range metaNamespaces(u.Meta) {
 		s.Meta[ns]++
 	}
@@ -670,6 +725,18 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 			t.sessions[childID].Name = name
 			ev.add(markInfo, "subagent %s %q spawned by %s", childID, name, s.ID)
 		}
+		t.sessions[childID].announced = true
+		// Pi names the call that launched the child; one call can run
+		// several (parallel tasks or a chain).
+		if tk := s.Tasks[u.ToolCallID]; tk != nil {
+			switch {
+			case tk.ChildID == "" && tk.hint == "":
+				tk.hint = childID
+			case tk.ChildID != "" && !tk.hasChild(childID):
+				t.addChildLocked(s, tk, ch, ev)
+			}
+		}
+		t.childAnnouncedLocked(s, ch, ev)
 	case "subagent_state_update":
 		if u.SubagentSessionID == "" {
 			s.Warnings++
@@ -681,6 +748,8 @@ func (t *tracker) observeUpdate(c call, m message, raw []byte, sessID string, ev
 			break
 		}
 		ch.State = u.State
+		t.sessions[u.SubagentSessionID].announced = true
+		t.childAnnouncedLocked(s, ch, ev)
 		if u.State == "failed" || u.State == "disconnected" {
 			s.Failures++
 			ev.add(markFailure, "subagent %s %s", u.SubagentSessionID, u.State)
@@ -731,29 +800,12 @@ func observerReadOnly(u update) bool {
 	return json.Unmarshal(u.Meta[namespace], &meta) == nil && meta.Observer.ReadOnly
 }
 
-// Observer setup metadata precedes its first transcript replay. Those banners
-// alone do not mean this server already has the conversation's history.
-func hasReplayHistory(s *session) bool {
-	if !s.ReadOnly {
-		return len(s.history) > 0
-	}
-	const infoUpdate = "session_info_update"
-	for _, entry := range s.history {
-		var m message
-		if json.Unmarshal(entry.raw, &m) != nil {
-			return true
-		}
-		_, u, ok := parseUpdate(m.Params)
-		if !ok || u.Kind != infoUpdate {
-			return true
-		}
-	}
-	return false
-}
+// stateRunning is the state of a subagent known only to be working.
+const stateRunning = "running"
 
 // subagentRunning lists subagent states that mean it is still working; any
 // other state ends the subagent's session.
-var subagentRunning = map[string]bool{"pending": true, "started": true, "running": true, "in_progress": true, "active": true}
+var subagentRunning = map[string]bool{"pending": true, "started": true, stateRunning: true, "in_progress": true, "active": true}
 
 func subagentTerminal(state string) bool { return !subagentRunning[state] }
 
@@ -1123,8 +1175,14 @@ func (t *tracker) endLocked(s *session, status, why string, ev *events) {
 	t.unfinishedToolsLocked(s, "session "+status, 0, ev)
 	s.Status = status
 	ev.add(markEnd, "session %s %s: %s", s.ID, status, why)
+	// Background children it created end after its summary (which shows
+	// their outcome as unknown), so the summary follows its own end line.
+	kids := t.backgroundChildrenLocked(s)
 	if !s.fromTask { // a task's child holds no updates of its own
 		*ev = append(*ev, t.summaryLocked(s)...)
+	}
+	for _, cs := range kids {
+		t.endLocked(cs, statusEnded, "parent session "+status+", outcome unknown", ev)
 	}
 }
 
@@ -1293,6 +1351,7 @@ func (t *tracker) promptUpdates(sessID string, c call, params json.RawMessage) (
 		}})
 		raws = append(raws, raw)
 		t.recordHistoryLocked(s, raw, &ev)
+		s.content = true
 	}
 	fwd := t.targetsLocked(sessID, c.Conn)
 	s.Forwarded += len(fwd) * len(raws)
@@ -1581,7 +1640,7 @@ func (t *tracker) summaryLocked(s *session) events {
 	if len(s.Subagents) > 0 {
 		var subs []string
 		for _, ch := range s.Subagents {
-			subs = append(subs, fmt.Sprintf("%s %q (%s)", ch.SessionID, ch.Name, firstNonEmpty(ch.State, "running")))
+			subs = append(subs, fmt.Sprintf("%s %q (%s)", ch.SessionID, ch.Name, firstNonEmpty(ch.State, stateRunning)))
 		}
 		line("subagents: %s", strings.Join(subs, ", "))
 	}
