@@ -153,7 +153,14 @@ func newHarness(t *testing.T) *harness {
 // newHarnessWith runs Run with cfg's FinalFlush and starter.
 func newHarnessWith(t *testing.T, cfg Config, starter *fakeStarter) *harness {
 	t.Helper()
-	base := t.TempDir()
+	return newHarnessAt(t, t.TempDir(), cfg, starter)
+}
+
+// newHarnessAt runs Run with the Claude home and checkout under base (so a
+// second harness on the same base is a restarted observer), cfg's
+// FinalFlush, HookState and Active, and starter.
+func newHarnessAt(t *testing.T, base string, cfg Config, starter *fakeStarter) *harness {
+	t.Helper()
 	h := &harness{
 		t: t, home: filepath.Join(base, "claude-home"), repo: filepath.Join(base, "my repo"),
 		starter: starter, reports: &reports{}, done: make(chan error, 1),
@@ -167,7 +174,7 @@ func newHarnessWith(t *testing.T, cfg Config, starter *fakeStarter) *harness {
 	h.cancel = cancel
 	ready := make(chan string, 1)
 	go func() {
-		h.done <- Run(ctx, Config{Repo: h.repo, ClaudeHome: h.home, Ready: func(env string) { ready <- env }, Report: h.reports.add, FinalFlush: cfg.FinalFlush}, h.starter)
+		h.done <- Run(ctx, Config{Repo: h.repo, ClaudeHome: h.home, Ready: func(env string) { ready <- env }, Report: h.reports.add, FinalFlush: cfg.FinalFlush, HookState: cfg.HookState, Active: cfg.Active}, h.starter)
 	}()
 	select {
 	case h.env = <-ready:
@@ -610,7 +617,7 @@ func TestDebounceAndIdle(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.watch.close()
-	a.bySubagents, a.reported, a.cfg.Report = map[*store]*session{}, map[string]bool{}, func(string) {}
+	a.bySubagents, a.reported, a.cfg.Report, a.state = map[*store]*session{}, map[string]bool{}, func(string) {}, &hookState{}
 	r.subagents = &store{}
 	a.end(r)
 	if _, ended, _ := s.state(); len(ended) != 1 || !a.nextDue().IsZero() {
@@ -631,7 +638,7 @@ func TestHandleHookForwardsIdentityOnly(t *testing.T) {
 		}
 	}()
 	defer srv.Close()
-	endpoint := "http://" + ln.Addr().String() + "/hook#" + strings.Repeat("a", 64)
+	endpoint := "http://" + ln.Addr().String() + HookPath + "#" + strings.Repeat("a", 64)
 
 	if err := HandleHook(t.Context(), errReader{}, ""); err != nil {
 		t.Fatalf("not opted in: %v (stdin must not be read)", err)
@@ -651,7 +658,7 @@ func TestHandleHookForwardsIdentityOnly(t *testing.T) {
 	if len(got) != 0 {
 		t.Fatal("forwarded a subagent's Stop as the parent's")
 	}
-	if err := HandleHook(t.Context(), strings.NewReader(payload), "http://example.com/hook#"+strings.Repeat("a", 64)); err == nil {
+	if err := HandleHook(t.Context(), strings.NewReader(payload), "http://example.com"+HookPath+"#"+strings.Repeat("a", 64)); err == nil {
 		t.Fatal("sent a hook to a non-loopback address")
 	}
 }

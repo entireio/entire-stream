@@ -23,6 +23,10 @@ func main() {
 		if errors.Is(err, context.Canceled) {
 			return
 		}
+		var exit *streamcmd.ExitCodeError
+		if errors.As(err, &exit) {
+			os.Exit(exit.Code) // claude's own exit code; claude printed its errors
+		}
 		fmt.Fprintln(os.Stderr, "entire-stream:", err)
 		os.Exit(1)
 	}

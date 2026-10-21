@@ -284,20 +284,138 @@ output, the state path (`<checkout>/.entire/tmp/streaming.json`) and the
 Done when, with a real Claude session against local entire-api watched in the
 v2 viewer:
 
-- [ ] A multi-turn session with tool calls streams live; after exit the snapshot
+- [x] A multi-turn session with tool calls streams live; after exit the snapshot
       matches `transcript.Convert` of the final transcript.
-- [ ] A subagent (Explore) appears as a child session.
-- [ ] Killing the observer mid-session and restarting it while Claude keeps
+- [x] A subagent (Explore) appears as a child session.
+- [x] Killing the observer mid-session and restarting it while Claude keeps
       working: no duplicates or gaps.
-- [ ] Stopping entire-api during a turn, then starting it: the stream catches up.
-- [ ] Ctrl-C on the observer leaves the stream open; `/resume` on the Claude
-      session later continues it.
-- [ ] A large tool output is capped, not refused.
+- [x] Stopping entire-api during a turn, then starting it: the stream catches up
+      (on the shared local server, by cutting the network with the outage proxy).
+- [x] Ctrl-C on the observer leaves the stream open; `/resume` on the Claude
+      session later continues it (checked with `claude -p --resume`).
+- [x] A large tool output is capped, not refused (Claude never writes one over
+      256 KiB to its transcript: it keeps 150 000 bytes of stdout and persists
+      the rest to a file; the cap was shown on a synthetic transcript).
 - [ ] Claude's own terminal UI, permissions and exit code are unchanged by
-      running under `entire stream claude`.
-- [ ] The session sizes seen are noted against the 32 MiB server cap.
-- [ ] `git status` stays clean in a checkout with the CLI's `.entire/.gitignore`
+      running under `entire stream claude`. Exit code, arguments and stdio
+      checked, and no status byte reaches the terminal while `claude` runs
+      (status goes to `.entire/tmp/stream.log`); the interactive TUI and
+      permission prompts need a human check.
+- [x] The session sizes seen are noted against the 32 MiB server cap (spec,
+      open items).
+- [x] `git status` stays clean in a checkout with the CLI's `.entire/.gitignore`
       and in one without it (exclude rule added).
+
+Design addition (phase 7): a restarted observer gets a new port and token, so
+a running Claude's `ENTIRE_STREAM` would be stale and its `SessionEnd`
+refused. `claude.Config.HookState` (`.entire/tmp/claude-hooks.json`) keeps
+the endpoint and the opted-in sessions not ended yet; see the spec's Claude
+agent package section.
+
+### Phase 7 runbook
+
+Setup: local entire-api on :8082 (`LIVE_SESSIONS_ENABLED=true`), a login for
+its core (`localhost:8180`), the seeded repo. `entire stream hook` runs the
+`entire-stream` that `entire` finds first, and its managed plugin directory
+comes before `PATH`: point `ENTIRE_PLUGIN_DIR` at a directory whose
+`bin/entire-stream` is this build (or reinstall the plugin with
+`entire plugin install ./bin/entire-stream`), else an older binary handles
+the hooks and the observer reports refused hook events.
+
+```sh
+mkdir -p "$W/bin" "$W/plugins/bin"                    # W: a scratch directory
+go build -o "$W/bin/entire-stream" ./cmd/entire-stream
+go build -o "$W/bin/replay" ./cmd/live-stream-replay
+cp "$W/bin/entire-stream" "$W/plugins/bin/"
+export ENTIRE_PLUGIN_DIR=$W/plugins PATH=$W/bin:$PATH
+R=(--api http://localhost:8082 --repo-id 01M5CMNQ3J4T730J7VG190KSD0 --context localhost:8180)
+P=$W/repo   # a git checkout (git init, a couple of files, one commit); use its real path (pwd -P)
+PROJ=$HOME/.claude/projects/$(echo "$P" | sed 's/[^a-zA-Z0-9]/-/g')
+cd "$P"
+```
+
+Launched runs keep Claude's terminal free of status lines: stderr shows the
+target and the log path before `claude` starts and a summary after it exits
+(`session <id>: closed, N events acked`, plus anything that stopped
+streaming); everything in between, `Streaming Claude session <id>` and the
+live link included, is in `.entire/tmp/stream.log`. `--no-launch` prints to
+stderr. `ID` below is that session ID. The check after each step is
+
+```sh
+replay "${R[@]}" --check --session "$ID" --transcript "$PROJ/$ID.jsonl"   # MATCH
+jq -c --arg id "$ID" '.[$id]' .entire/tmp/streaming.json                  # streamId, lastSeq, lastAck, closed
+```
+
+1. Multi-turn with tool calls (`-p` runs hooks too; the resume after a close
+   starts a new stream that resends from line 1):
+
+   ```sh
+   entire-stream claude "${R[@]}" --install-hooks -- -p "Read README.md and pkg/greet/greet.go, then run 'go run ./cmd/hello' with the Bash tool and tell me its output in one line." --allowedTools "Read,Bash(go run:*)" </dev/null
+   entire-stream claude "${R[@]}" -- -p --resume "$ID" "Grep for 'func ' across the repo and list the functions." --allowedTools "Read,Grep" </dev/null
+   ```
+
+2. Subagent: check the child too, `--session "$ID:agent:<agentId>"
+   --transcript "$PROJ/$ID/subagents/agent-<agentId>.jsonl"` (its `open` has
+   `parentSessionId`).
+
+   ```sh
+   entire-stream claude "${R[@]}" -- -p "Use the Agent tool with an Explore subagent to list the Go files in this repository and their package names. Then summarize its answer in two lines." --allowedTools "Agent,Task,Read,Glob,Grep" </dev/null
+   ```
+
+3. Kill the observer mid-session, restart it while Claude works: the
+   restarted `--no-launch` prints the same `ENTIRE_STREAM` value, the
+   `streamId` stays, and the `SessionEnd` reaches the new observer (`closed`).
+
+   ```sh
+   entire-stream claude "${R[@]}" --no-launch >o1.out 2>o1.err & O=$!; sleep 2
+   ENV=$(sed -n "s/.*export ENTIRE_STREAM='\(.*\)'/\1/p" o1.out)
+   ENTIRE_STREAM=$ENV claude -p "Run these as three separate Bash tool calls, one at a time: 'sleep 4; echo one', then 'sleep 4; echo two', then 'sleep 4; echo three'. Then reply with the three outputs on one line." --allowedTools "Bash(sleep:*)" </dev/null & C=$!
+   sleep 9; kill -9 $O; sleep 3
+   entire-stream claude "${R[@]}" --no-launch >o2.out 2>o2.err & O2=$!
+   wait $C; sleep 3; kill -INT $O2
+   ```
+
+4. Outage (the replay's hidden proxy; `SIGUSR1` cuts, `SIGUSR2` restores):
+
+   ```sh
+   replay --outage-proxy 127.0.0.1:18082 --api http://localhost:8082 & X=$!
+   entire-stream claude --api http://127.0.0.1:18082 --repo-id 01M5CMNQ3J4T730J7VG190KSD0 --context localhost:8180 -- -p "Run these as four separate Bash tool calls, one at a time: 'sleep 3; echo a', 'sleep 3; echo b', 'sleep 3; echo c', 'sleep 3; echo d'. Then reply with the outputs on one line." --allowedTools "Bash(sleep:*)" </dev/null & C=$!
+   sleep 6; kill -USR1 $X; sleep 8; kill -USR2 $X; wait $C; kill $X
+   ```
+
+   stderr shows `connection refused; retrying`, then `delivering again`.
+
+5. Ctrl-C on the observer while Claude works leaves the stream open
+   (`closed: false`, the session still in `.entire/tmp/claude-hooks.json`);
+   a later resume continues the same `streamId` and closes it:
+
+   ```sh
+   entire-stream claude "${R[@]}" --no-launch >o.out 2>o.err & O=$!; sleep 2
+   ENV=$(sed -n "s/.*export ENTIRE_STREAM='\(.*\)'/\1/p" o.out)
+   ENTIRE_STREAM=$ENV claude -p "Run 'sleep 4; echo first' and then 'sleep 4; echo second' as two separate Bash tool calls, then reply with both outputs." --allowedTools "Bash(sleep:*)" </dev/null & C=$!
+   sleep 7; kill -INT $O; wait $C
+   entire-stream claude "${R[@]}" -- -p --resume "$ID" "Now run 'echo third' with Bash and reply with its output." --allowedTools "Bash(echo:*)" </dev/null
+   ```
+
+6. Large tool output: `cat` of a 432 000-byte file outside the checkout
+   (`--add-dir`, `BASH_MAX_OUTPUT_LENGTH=1000000`) still gives a transcript
+   whose tool result is a 2 KiB preview plus `toolUseResult.stdout` of
+   150 000 bytes (MATCH, nothing capped). For the cap, put the whole file
+   into both the `tool_result` content and `toolUseResult.stdout` of that
+   transcript and replay it; `--check` then reports the capped result as
+   different (expected), the stream is `closed` with `lastAck == lastSeq`,
+   and the snapshot (fetched with `Accept: text/event-stream`) carries
+   `[entire-stream: truncated 169856 of 432000 bytes]`.
+
+7. Exit code and stdio: a fake `--claude` script that exits 3 gives 3; SIGINT
+   to `entire-stream` alone is ignored (claude finishes, 3); SIGTERM is
+   forwarded (the script's trap exits 42, so does the command);
+   `entire-stream claude ... -- --version` prints the same bytes as
+   `claude --version`; `-- --no-such-flag` exits 1 like `claude`.
+
+8. `git status --porcelain --untracked-files=all` is empty after these runs,
+   in this checkout (rule `/.entire/tmp/` added to `info/exclude`) and in one
+   whose `.entire/.gitignore` has `tmp/` (no rule added).
 
 ## Phase 8: finish
 

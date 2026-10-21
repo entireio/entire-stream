@@ -18,8 +18,13 @@ import (
 
 // Env names the variable that opts a Claude process in: only processes that
 // inherit it are streamed. Its value is what Config.Ready receives,
-// http://127.0.0.1:PORT/hook#TOKEN.
+// http://127.0.0.1:PORT/live-hook#TOKEN.
 const Env = "ENTIRE_STREAM"
+
+// HookPath is the receiver's URL path in Env's value. It differs from the
+// ACP observer's (/hook), which uses the same variable, so `entire stream
+// hook` can tell which receiver a value belongs to.
+const HookPath = "/live-hook"
 
 // Claude's hook event names (hook_event_name).
 const (
@@ -162,7 +167,7 @@ func validateLocalURL(raw string) error {
 	}
 	ip := net.ParseIP(u.Hostname())
 	if u.Scheme != "http" || ip == nil || !ip.IsLoopback() || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return fmt.Errorf("claude: %s must be http://<literal-loopback-IP>:<port>/hook#<token>", Env)
+		return fmt.Errorf("claude: %s must be http://<literal-loopback-IP>:<port>%s#<token>", Env, HookPath)
 	}
 	return nil
 }
@@ -184,7 +189,7 @@ func hookHandler(token, repo string, events chan<- hookEvent, refused chan<- str
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
-		if r.URL.Path != "/hook" || r.Header.Get("Origin") != "" ||
+		if r.URL.Path != HookPath || r.Header.Get("Origin") != "" ||
 			subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
 			refuse(w, http.StatusForbidden)
 			return

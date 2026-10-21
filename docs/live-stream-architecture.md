@@ -107,7 +107,13 @@ one-method interface (`Start(ctx, Transcript) (Session, error)`) that
 
 **Hides:** the hook receiver and opt-in token, native file notifications, safe
 transcript paths, subagent discovery, debouncing and the end settle, and which
-CLI adapter to build (`transcript.NewClaudeAdapter`). It maps all of it onto
+CLI adapter to build (`transcript.NewClaudeAdapter`). It also keeps its own
+small state across restarts (`Config.HookState`): the receiver's port and
+token, so Claude processes started with an earlier observer's
+`ENTIRE_STREAM` keep delivering hooks, and the opted-in sessions not ended
+yet, which are streamed again at once after a restart. `Config.Active`
+tells a caller that launched Claude when its sessions' `SessionEnd`
+arrived. It maps all of it onto
 `Start`, `Changed`, `Ended` and `Stop`. Its only HTTP is loopback: the
 receiver, and the hook command's post to it.
 
@@ -130,7 +136,10 @@ and turning their failures into clear errors.
 
 **Does:** parses flags, builds the layers and connects them; runs the agent
 (`entire stream claude`) opted in. No logic of its own beyond wiring and
-printing status.
+printing status: hook consent, keeping `.entire/tmp/` out of git, running
+`claude` in the same terminal with its exit code, the bounded wait for its
+`SessionEnd`, and routing `entire stream hook` to the right receiver by the
+`ENTIRE_STREAM` path (`/live-hook` here, `/hook` for the ACP observer).
 
 ## Where future additions go
 

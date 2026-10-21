@@ -25,6 +25,9 @@ const usage = `Usage: entire stream [--cwd DIR] [--server URL] [--install-hooks]
        entire stream hooks install|uninstall [--cwd DIR]
        entire stream list [--cwd DIR] [--claude-config-dir DIR]
        entire stream codex:<thread-id> [--server URL] [--plain]
+       entire stream claude [--cwd DIR] [--context NAME] [--api URL] [--repo-id ULID]
+                            [--entire BIN] [--claude BIN] [--claude-config-dir DIR]
+                            [--install-hooks] [--viewer URL] [--no-launch] [-- claude-args...]
 
 External command: install the entire-stream binary on PATH or with Entire's
 plugin installer. No checkpoint integration or 'entire enable' is required.
@@ -51,6 +54,19 @@ list shows Claude transcripts of the checkout and Codex threads loaded in the
 shared Codex app-server daemon, with the supported action for each. It is
 read-only: it installs no hooks and starts no capture.
 
+claude streams this checkout's Claude Code sessions, and their subagents, to
+entire-api's live sessions (entire.io shows them live), then runs claude with
+the arguments after -- in this terminal, opted in through ENTIRE_STREAM, and
+exits with claude's exit code. The token and the repo come from 'entire auth
+token' and 'entire repo view --json' (--entire BIN, --context NAME); --api and
+--repo-id override the target for a local entire-api. Hooks are installed as
+above (first-use consent, or --install-hooks). Stream state is kept in
+.entire/tmp/ (kept out of git): stopping or restarting the observer leaves the
+streams open and resumes them without loss. --no-launch runs only the
+observer and prints the ENTIRE_STREAM export, e.g. to restart it while a
+Claude it started keeps running. Content is NOT redacted yet. --viewer URL is
+printed with each session's ID.
+
 codex:<thread-id> streams that Codex thread and the subagents it spawned:
 their history, then new content, until stopped (Ctrl-C, or [q]/[s] on the
 status screen), with a status screen (--plain prints lines instead). It needs
@@ -66,7 +82,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 	if len(args) > 0 && args[0] == "hook" {
 		// All observer failures are nonblocking. In particular, never print a
 		// decision, context injection, or raw hook data to Claude's stdout/stderr.
-		_ = streamobserver.HandleHook(ctx, in, os.Getenv(streamobserver.Env)) //nolint:errcheck // Observer failures must never affect Claude hook decisions or output.
+		hookReceiver(ctx, in, os.Getenv(streamobserver.Env))
 		return nil
 	}
 	if len(args) > 0 && args[0] == "agent-help" {
@@ -84,6 +100,8 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 	if len(args) > 0 {
 		// Codex attachment and listing never enter Claude configuration.
 		switch {
+		case args[0] == "claude":
+			return runClaude(ctx, args[1:], in, out, errout, interactive)
 		case args[0] == "list":
 			return runList(ctx, args[1:], out, errout)
 		case strings.HasPrefix(args[0], "codex:"):
@@ -152,25 +170,8 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 			return fmt.Errorf("resolve Pi session directory: %w", err)
 		}
 	}
-	installed, err := project.Installed(ctx)
-	if err != nil {
-		return fmt.Errorf("inspect stream hook installation: %w", err)
-	}
-	if !installed && !*install {
-		if !interactive {
-			return errors.New("observer hooks are not installed; run 'entire stream hooks install' or pass --install-hooks")
-		}
-		fmt.Fprintln(errout, "Install read-only observer hooks into .claude/settings.local.json and a Pi extension into .pi/extensions/entire-stream/? Existing hooks and extensions are preserved; local git exclusions will be added. [y/N]")
-		answer, err := confirm(ctx, in)
-		if err != nil {
-			return err
-		}
-		switch strings.ToLower(strings.TrimSpace(answer)) {
-		case "y", "yes":
-		default:
-			return errors.New("hook installation declined; nothing changed")
-		}
-		*install = true
+	if *install, err = hooksConsent(ctx, project, *install, interactive, in, errout); err != nil {
+		return err
 	}
 	if *install {
 		if err := changeHooks(ctx, project, true, errout); err != nil {

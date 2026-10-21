@@ -9,14 +9,13 @@ package claude
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"time"
 
 	"github.com/entireio/cli/transcript"
@@ -32,10 +31,24 @@ const AgentName = "Claude Code"
 type Config struct {
 	Repo       string // checkout root, absolute
 	ClaudeHome string // Claude's config directory (~/.claude), absolute
-	// Ready receives the value of Env (http://127.0.0.1:PORT/hook#TOKEN) once
-	// the hook receiver listens: only Claude processes started with it are
-	// streamed. Nil discards it.
+	// Ready receives the value of Env (http://127.0.0.1:PORT/live-hook#TOKEN)
+	// once the hook receiver listens: only Claude processes started with it
+	// are streamed. Nil discards it.
 	Ready func(env string)
+	// HookState is the file that keeps the hook receiver's port and token and
+	// the opted-in sessions not ended yet across restarts, e.g.
+	// <checkout>/.entire/tmp/claude-hooks.json (written 0600, atomically; its
+	// directory is created 0700). A restarted observer listens on the same
+	// port with the same token, so Claude processes started with the previous
+	// Env value keep delivering their hooks, and streams those sessions again
+	// at once. Keeping it out of git is the caller's job. Empty persists
+	// nothing: every run has a new endpoint.
+	HookState string
+	// Active, if set, is called with the number of root sessions that got a
+	// hook in this run and have had no SessionEnd since, whenever it changes
+	// (first with 0 once the receiver listens). A caller that launched
+	// Claude waits for 0 after Claude exits: its SessionEnd arrived.
+	Active func(n int)
 	// Report receives user-visible status lines (never transcript content).
 	// Nil discards them.
 	Report func(string)
@@ -75,10 +88,13 @@ const refusedReport = "Refused a hook event (stale token, another checkout, or a
 // Run streams the checkout's opted-in Claude sessions, and their subagents,
 // until ctx ends. A session is started on sessions when an opted-in hook
 // names it and its transcript exists; hooks and file writes then report
-// changes, and Claude's SessionEnd ends it. When ctx ends every session is
-// stopped (never ended: the streams stay open for a resume) and Run returns
-// nil. It returns an error when the hook receiver or the file watch fails.
-// Idle sessions have no timers and no file reads.
+// changes, and Claude's SessionEnd ends it. Sessions opted in before a
+// restart (Config.HookState) are started again at once. When ctx ends, the
+// sessions Claude ended are flushed within Config.FinalFlush, every session
+// is stopped (one without a SessionEnd is never ended: its stream stays open
+// for a resume) and Run returns nil. It returns an error when the hook
+// receiver or the file watch fails. Idle sessions have no timers and no file
+// reads.
 func Run(ctx context.Context, cfg Config, sessions Starter) error {
 	if cfg.Report == nil {
 		cfg.Report = func(string) {}
@@ -98,16 +114,11 @@ func Run(ctx context.Context, cfg Config, sessions Starter) error {
 		return err
 	}
 	defer func() { _ = watch.close() }()
-	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
+	state := loadHookState(cfg.HookState, cfg.Report)
+	listener, token, err := state.listen(ctx)
 	if err != nil {
-		return fmt.Errorf("claude: listen for hooks: %w", err)
+		return err
 	}
-	tokenBytes := make([]byte, 32)
-	if _, err := rand.Read(tokenBytes); err != nil {
-		_ = listener.Close()
-		return fmt.Errorf("claude: generate the hook token: %w", err)
-	}
-	token := hex.EncodeToString(tokenBytes)
 	hooks := make(chan hookEvent, hookQueue)
 	refused := make(chan struct{}, 1)
 	server := &http.Server{
@@ -120,11 +131,16 @@ func Run(ctx context.Context, cfg Config, sessions Starter) error {
 	defer server.Close()
 
 	a := &agent{
-		ctx: ctx, cfg: cfg, starter: sessions, project: project, watch: watch,
+		ctx: ctx, cfg: cfg, starter: sessions, project: project, watch: watch, state: state,
 		roots: map[string]*session{}, bySubagents: map[*store]*session{}, reported: map[string]bool{},
+		active: -1,
 	}
 	defer a.stopAll()
-	cfg.Ready("http://" + listener.Addr().String() + "/hook#" + token)
+	if err := a.restore(); err != nil {
+		return err
+	}
+	a.notifyActive()
+	cfg.Ready("http://" + listener.Addr().String() + HookPath + "#" + token)
 	return a.loop(hooks, refused, served)
 }
 
@@ -138,6 +154,9 @@ type session struct {
 	sess    sessionsource.Session // nil until started
 	restart bool                  // started again (a resume): the next start replaces sess
 	ended   bool                  // Ended was called, or the session ended before its transcript existed
+	// Root sessions: opted in before a restart (HookState), and whether a
+	// hook named it in this run.
+	restored, hooked bool
 
 	changeAt time.Time // a debounced Changed is due (zero: none)
 
@@ -161,6 +180,8 @@ type agent struct {
 	bySubagents map[*store]*session // watched subagent stores → their root
 	children    int                 // subagent sessions tracked
 	reported    map[string]bool     // messages reported once
+	state       *hookState          // the persisted endpoint and opted-in roots
+	active      int                 // the last count given to cfg.Active; -1: none yet
 }
 
 func (a *agent) loop(hooks <-chan hookEvent, refused <-chan struct{}, served <-chan error) error {
@@ -191,6 +212,7 @@ func (a *agent) loop(hooks <-chan hookEvent, refused <-chan struct{}, served <-c
 			if err := a.hook(e); err != nil {
 				return err
 			}
+			a.notifyActive()
 		case <-refused:
 			a.cfg.Report(refusedReport)
 			refused = nil // reported once
@@ -214,6 +236,7 @@ func (a *agent) loop(hooks <-chan hookEvent, refused <-chan struct{}, served <-c
 			}
 		case <-due:
 			a.fire(time.Now())
+			a.notifyActive()
 		}
 	}
 }
@@ -286,6 +309,7 @@ func (a *agent) hook(e hookEvent) error {
 		}
 		a.discover(r)
 	}
+	r.hooked = true
 	switch e.Kind {
 	case hookSessionStart:
 		r.endAt, r.endBy = time.Time{}, time.Time{}
@@ -334,12 +358,15 @@ func fileOf(s *store, id string) (name, path string, ok bool) {
 	return name, path, err == nil
 }
 
-// register opts a root session in: it watches its subagents directory and
-// starts what already exists. A nil session means the limit was reached
+// register opts a root session in and saves it in the hook state; it
+// watches its subagents directory. A nil session means the limit was reached
 // (reported).
 func (a *agent) register(id, name string) (*session, error) {
 	if len(a.roots) >= maxRootSessions {
 		a.evictEnded()
+	}
+	if len(a.roots) >= maxRootSessions {
+		a.evictRestored()
 	}
 	if len(a.roots) >= maxRootSessions {
 		a.reportOnce(fmt.Sprintf("Not streaming more Claude sessions: the limit is %d at once; restart entire stream.", maxRootSessions))
@@ -351,6 +378,7 @@ func (a *agent) register(id, name string) (*session, error) {
 	}
 	r := &session{id: id, name: name, store: a.project, subagents: subagents, children: map[string]*session{}}
 	a.roots[id] = r
+	a.state.add(id)
 	a.cfg.Report("Streaming Claude session " + id)
 	// Subscribe before listing children or reading anything.
 	if err := a.watchSubagents(r); err != nil {
@@ -371,6 +399,7 @@ func (a *agent) watchSubagents(r *session) error {
 // subagents stay ended unless a SubagentStart names them.
 func (a *agent) reopen(r *session) error {
 	r.ended, r.restart = false, r.sess != nil
+	a.state.add(r.id)
 	a.cfg.Report("Streaming Claude session " + r.id + " again")
 	return a.watchSubagents(r)
 }
@@ -388,6 +417,71 @@ func (a *agent) evictEnded() {
 		a.children -= len(r.children)
 		stop(r)
 		delete(a.roots, id)
+	}
+}
+
+// evictRestored forgets the earliest opted-in root that was restored from
+// the hook state and has had no hook since (its Claude most likely exited
+// while no observer ran), leaving its stream open.
+func (a *agent) evictRestored() {
+	for _, id := range a.state.file.Sessions {
+		r := a.roots[id]
+		if r == nil || !r.restored || r.hooked {
+			continue
+		}
+		for _, c := range r.children {
+			stop(c)
+		}
+		a.children -= len(r.children)
+		stop(r)
+		delete(a.bySubagents, r.subagents)
+		if err := a.watch.drop(r.subagents); err != nil {
+			a.reportOnce("Claude session " + r.id + ": " + err.Error())
+		}
+		delete(a.roots, id)
+		a.state.remove(id)
+		a.cfg.Report("No longer streaming Claude session " + id + " (opted in before a restart, no hook since): the limit is " + strconv.Itoa(maxRootSessions) + " sessions.")
+		return
+	}
+}
+
+// restore opts in again the root sessions saved in the hook state: they
+// were opted in and not ended when the previous observer stopped, so their
+// transcripts are streamed again (resumed from the stream state) and
+// watched, before any new hook names them.
+func (a *agent) restore() error {
+	now := time.Now()
+	for _, id := range slices.Clone(a.state.file.Sessions) {
+		name, _, ok := fileOf(a.project, id)
+		if !ok {
+			continue
+		}
+		r, err := a.register(id, name)
+		if err != nil || r == nil {
+			return err
+		}
+		r.restored = true
+		a.wake(r, now)
+		a.discover(r)
+	}
+	return nil
+}
+
+// notifyActive gives cfg.Active the number of roots that got a hook in this
+// run and no SessionEnd since, when it changed.
+func (a *agent) notifyActive() {
+	if a.cfg.Active == nil {
+		return
+	}
+	n := 0
+	for _, r := range a.roots {
+		if r.hooked && !r.ended && r.endAt.IsZero() {
+			n++
+		}
+	}
+	if n != a.active {
+		a.active = n
+		a.cfg.Active(n)
 	}
 }
 
@@ -569,9 +663,11 @@ func changed(s *session, now time.Time) {
 // end ends root r after its SessionEnd settled, and its subagents whose stop
 // was reported. A subagent that never reported its stop is stopped instead:
 // its stream stays open, since its end is unknown. The subagents directory
-// is no longer watched.
+// is no longer watched, and r leaves the hook state (a restart doesn't
+// stream it again).
 func (a *agent) end(r *session) {
 	r.endAt, r.endBy, r.changeAt, r.ended = time.Time{}, time.Time{}, time.Time{}, true
+	a.state.remove(r.id)
 	if r.sess != nil {
 		r.sess.Ended("ended")
 	}

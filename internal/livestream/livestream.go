@@ -185,6 +185,11 @@ func NewClient(cfg Config) *Client {
 	return c
 }
 
+// Err returns why the stream state could not be opened (ErrStateLocked when
+// another observer on the checkout holds it), or nil. Every Open fails with
+// it, so a caller can refuse to start before anything else.
+func (c *Client) Err() error { return c.stateErr }
+
 // Close stops every open stream (as Stop does: they stay open for a later
 // resume) and releases the stream state's lock. Open fails afterwards.
 // Closing twice does nothing.

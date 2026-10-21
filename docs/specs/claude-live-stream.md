@@ -1,6 +1,7 @@
 # Claude live stream to entire-api
 
-Status: agreed design, not implemented yet. This is a new path, not an
+Status: implemented through phase 7 (`entire stream claude`, checked end to
+end against a local entire-api); phase 8 (finish) is open. This is a new path, not an
 extension of the ACP prototype (`internal/streamobserver`, `acp-debug-server`):
 nothing here depends on it, and it can be deleted independently.
 
@@ -140,6 +141,8 @@ type Config struct {
 	Ready  func(env string)    // the ENTIRE_STREAM value, once the receiver listens
 	Report func(string)        // status lines, never content
 	FinalFlush time.Duration   // bound for flushing ended sessions on cancel; 0 = 5 s
+	HookState string           // receiver port + token and opted-in sessions, kept across restarts
+	Active func(n int)         // roots hooked in this run with no SessionEnd yet, on change
 }
 func Run(ctx context.Context, cfg Config, sessions Starter) error
 func HandleHook(ctx context.Context, in io.Reader, endpoint string) error // `entire stream hook`
@@ -353,10 +356,13 @@ The safe paths, directory watch and hook receiver are copied from
 
 Hook receiver and opt-in:
 
-- `Run` listens on `127.0.0.1:0` with a random 32-byte token and hands
-  `http://127.0.0.1:PORT/hook#TOKEN` to `Config.Ready`; that is the
-  `ENTIRE_STREAM` value. `claude.HandleHook` is the `entire stream hook`
-  callback: without `ENTIRE_STREAM` it returns without reading stdin;
+- `Run` listens on `127.0.0.1:PORT` with a random 32-byte token and hands
+  `http://127.0.0.1:PORT/live-hook#TOKEN` to `Config.Ready`; that is the
+  `ENTIRE_STREAM` value. The path `/live-hook` (`claude.HookPath`) differs
+  from the ACP observer's `/hook`, which uses the same variable: `entire
+  stream hook` sends to `claude.HandleHook` for a `/live-hook` value and to
+  the ACP observer's handler otherwise. `claude.HandleHook` is the
+  `entire stream hook` callback: without `ENTIRE_STREAM` it returns without reading stdin;
   otherwise it posts only the session's identity (checkout, session ID,
   transcript path, event, agent ID and transcript path; at most 16 KiB, never
   the prompt or messages) to a literal loopback address, within 150 ms. A
@@ -366,6 +372,22 @@ Hook receiver and opt-in:
   `cwd` of another checkout (subagent hooks may carry a worktree `cwd`), an
   invalid session or agent ID, a transcript path that is not this checkout's
   store file, a symlinked or non-regular transcript.
+- Restarts (`Config.HookState`, `<checkout>/.entire/tmp/claude-hooks.json` in
+  the command: `{"port", "token", "sessions": [...]}`, 0600, atomic write,
+  directory 0700): a Claude process keeps the `ENTIRE_STREAM` value it was
+  started with, so a restarted observer reuses the saved token and listens on
+  the saved port first. If that port is taken it listens on a new one (same
+  token) and reports that Claude sessions started before the restart can't
+  deliver their hooks (their transcripts still stream from file writes, but
+  their end isn't seen). An unreadable or invalid file is reported and
+  replaced. The file also lists the opted-in root sessions not ended yet, in
+  opt-in order (at most 64): on start they are opted in again and started at
+  once, so writes made while no observer ran are sent (resumed from the
+  stream state) and later writes stream before any new hook arrives. A
+  session leaves the list when it is ended. When 64 roots are tracked, ended
+  ones are forgotten first, then the earliest restored root that has had no
+  hook in this run (its Claude most likely exited while no observer ran; its
+  stream stays open).
 - A session is opted in by its first accepted hook, of any kind (the observer
   may start mid-session). It is started, once, as soon as its transcript
   exists: at that hook, or when the file appears. Transcripts no hook named
@@ -409,10 +431,55 @@ When:
 
 ## `entire stream claude`
 
-Starts the client and the Claude agent package, prints the session's live link,
-then runs `claude` (remaining arguments passed through) with `ENTIRE_STREAM` set,
-sharing the terminal. When `claude` exits it waits a bounded time for the final
-events to be acked, then exits; unacked events are resent on the next run.
+`entire stream claude [flags] [-- claude-args...]`:
+
+1. Resolves the checkout (`--cwd`), the Claude home (`--claude-config-dir`,
+   `CLAUDE_CONFIG_DIR`, `~/.claude`) and, unless `--no-launch`, `claude`
+   (`--claude BIN`, default `claude` on `PATH`).
+2. Installs the hooks with the same first-use consent as `entire stream`
+   (`--install-hooks` for non-interactive use).
+3. Keeps `.entire/tmp/` out of git: nothing when git already ignores
+   `.entire/tmp/streaming.json` (the CLI's `.entire/.gitignore` has `tmp/`),
+   else `/.entire/tmp/` is added to git's `info/exclude`.
+4. Builds `entireapi.New(--entire, --context, checkout, --api/--repo-id)` and
+   gets the token and the target once: not logged in or a repo that isn't
+   onboarded fails before Claude starts; other failures are reported and
+   retried by the client.
+5. `livestream.NewClient` with `<checkout>/.entire/tmp/streaming.json`; when
+   another observer holds its lock (`Client.Err`, `ErrStateLocked`) it fails
+   before touching the hook state. One observer per checkout: a second
+   Claude in the same checkout uses `--no-launch`'s export.
+6. Runs `claude.Run` (hook state `<checkout>/.entire/tmp/claude-hooks.json`,
+   `FinalFlush` 5 s) and, once it is ready, `claude` with the remaining
+   arguments, the inherited stdin/stdout/stderr and environment plus
+   `ENTIRE_STREAM`.
+
+Status lines are prefixed `entire stream: ` and never carry content or the
+token: the target, each session's live link the first time it starts
+(`--viewer URL` with the session ID, else the API's viewer stream URL),
+retries and refusals. They never land in Claude's terminal UI: they go to
+stderr only before `claude` starts (the target and the log's path) and
+after it exits; while it runs they are appended, timestamped, to
+`<checkout>/.entire/tmp/stream.log` (0600; past 1 MiB it moves to
+`stream.log.1` and a new one starts). After `claude` exits the command
+prints a summary on stderr: each session streamed in this run, closed or
+open with its acked events (from the stream state), the lines logged while
+`claude` ran that mean streaming stopped (a stream stopped by the server, a
+login refused, a session that couldn't start, the observer failing), and
+the log's path. `--no-launch` prints everything to stderr. While `claude` runs, Ctrl-C is left to it (the terminal
+delivers it to `claude`; the command ignores it) and SIGTERM/SIGHUP are
+forwarded. When `claude` exits the command waits up to 2 s for the sessions
+hooked in this run to have their `SessionEnd` (`Config.Active` reaching 0),
+cancels `claude.Run` (which flushes the ended sessions' last events and
+`session.close` within `FinalFlush`), closes the client and exits with
+`claude`'s exit code (128+N when a signal killed it). Unacked events are
+resent on the next run.
+
+`--no-launch` runs only the observer and prints the `export ENTIRE_STREAM=…`
+line until Ctrl-C (the streams stay open). It is how an observer is
+restarted for a Claude that keeps running: thanks to the hook state it
+listens on the same endpoint, so that Claude's later hooks, `SessionEnd`
+included, arrive.
 
 ## Testing
 
@@ -464,4 +531,9 @@ lines of the transcript file (`live-stream-replay --check`):
   merges. Importing it raises the module's Go version to 1.27.3 (update
   `mise.toml` with it).
 - The 32 MiB per-session server cap is a v0 guess; report real session sizes
-  if they get close.
+  if they get close. Seen so far (phase 7): the end-to-end sessions'
+  transcripts were 0.2-0.4 MiB, and the largest of 303 local Claude
+  transcripts on the developer's machine is 15.3 MiB (the streamed records
+  are smaller than the transcript: the adapter drops Claude's metadata, and
+  Claude itself keeps a tool result's transcript copy at 150 000 bytes of
+  stdout and a 2 KiB preview, persisting larger outputs to a file).
