@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01UyRADk7vY7b3sqFhfBsLmt",
+  "agent_id": "a70fe16f27a75be6c",
+  "subagent_type": "Explore",
+  "task_description": "Find CLI repo-id and token lookup",
+  "token_usage": {
+    "input_tokens": 28,
+    "cache_creation_tokens": 49518,
+    "cache_read_tokens": 444006,
+    "output_tokens": 183,
+    "api_call_count": 14
+  },
+  "started_at": "2026-10-21T13:03:06.650833+02:00",
+  "completed_at": "2026-10-21T13:04:34.651938+02:00"
+}
