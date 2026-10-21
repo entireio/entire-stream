@@ -1,6 +1,20 @@
 # Session streaming implementation guidance
 
-These instructions apply to the session streaming PoC. This repository is a
+## Claude live stream to entire-api
+
+The new path that streams Claude sessions to entire-api's live-session ingest
+(`internal/livestream`, `internal/sessionsource`, `internal/claude`,
+`internal/entireapi`) is **not** a PoC. Follow
+[its spec](docs/specs/claude-live-stream.md): automatic resume, persisted stream
+state and the tests it lists are in scope, and the PoC limits below (no durable
+state, no automatic recovery, stop on a failed POST) do not apply to it. Keep its
+package boundaries: dependencies point down only, agent-specific code stays in
+the agent package, and nothing in it depends on the ACP prototype
+(`internal/streamobserver`, `internal/acpdebug`).
+
+## ACP prototype
+
+The rest of these instructions apply to the session streaming PoC. This repository is a
 monorepo; preserve unrelated projects and existing conventions.
 
 ## Goal

@@ -1,0 +1,269 @@
+# Claude live stream to entire-api
+
+Status: agreed design, not implemented yet. This is a new path, not an
+extension of the ACP prototype (`internal/streamobserver`, `acp-debug-server`):
+nothing here depends on it, and it can be deleted independently.
+
+## Goal
+
+Stream an ordinary Claude Code session (and its subagents) to entire-api's
+live-session ingest, read-only, so entire.io shows it live. The content is the
+agent's own transcript, converted with the CLI's transcript library, so the live
+view folds exactly like checkpoints do.
+
+References:
+
+- Protocol: `docs/stream-protocol.md` on `soph/stream-protocol-spec` (28f8727).
+- Server: entire-api `soph/live-session-stream` (+ `soph/live-session-snapshot-state`),
+  `docs/live-sessions.md` there for the differences from the protocol draft.
+- Library: `github.com/entireio/cli/transcript` (`Record`, `Folder`,
+  `NewClaudeAdapter`).
+
+## Scope
+
+In:
+
+- Claude Code sessions in the current checkout, discovered by hooks and native
+  file notifications, and their subagent transcripts.
+- `entire stream claude`: start the stream and run `claude` opted in, in the same
+  terminal.
+- Resume after network failures and process restarts without losing or
+  duplicating anything.
+
+Deferred (tracked, not forgotten):
+
+| Item | Why deferred | How it comes back |
+| --- | --- | --- |
+| Redaction | Keep the first path small | `redact.JSONLBytes` per complete line in `sessionsource`, before `Feed`; later a CLI helper that applies repo settings. **Required before any non-local environment.** |
+| `turn.start` / `turn.end` / `subagent.spawned` | They come from Claude-specific lines the adapter drops; needs a CLI library change | The adapter returns lifecycle markers next to records; new event kinds, format version bump |
+| Heartbeat | Server has no seq-less liveness signal | Empty-batch heartbeat proposed by the server side; open sessions silent > 1 h drop out of the session list until then (still reachable by ID) |
+| Images | Inline base64 would bloat records | Follow the CLI's image externalization |
+| Other agents (Codex, Pi, ACP-driven) | One provider first | One new agent package next to `claude`; nothing else changes |
+
+## Architecture
+
+The layers, what each one hides, and where future additions go are described in
+[the live stream architecture](../live-stream-architecture.md).
+
+Dependencies point down only. No package imports a sibling or a package above it.
+
+```text
+                 streamcmd            wiring only: flags, builds and connects the rest
+                /     |     \     \
+           claude     |      \    entireapi
+              \       |       \
+             sessionsource     \
+                    \           \
+                     livestream ◀┘  entireapi satisfies livestream.Credentials (no import)
+```
+
+| Package | Owns | Must not know | Imports |
+| --- | --- | --- | --- |
+| `internal/livestream` | The protocol: seq, ack, send buffer, POSTs, retries, stream state file | Agents, transcripts, the CLI library, the `entire` binary | stdlib |
+| `internal/sessionsource` | Reading a transcript with an adapter, the event sequence, `Seek`, size caps | Claude, hooks, fsnotify, HTTP | `livestream`, `cli/transcript` (`Record`) |
+| `internal/claude` | Where Claude transcripts live, hooks, fsnotify, building the Claude adapter | HTTP, seq/ack, event shapes | `sessionsource`, `cli/transcript` (`NewClaudeAdapter`), `claudehooks`, `localfs` |
+| `internal/entireapi` | Token and repo target from the `entire` CLI, caching | Everything else | stdlib (`os/exec`) |
+| `internal/streamcmd` | `entire stream claude`, flags, wiring | Any internals | all of the above |
+
+The agent package's only jobs are *where* the transcript is and *when* it
+changed. Code it needs from `internal/streamobserver` (safe paths, directory
+watch, hook receiver) is copied, not shared, so the two paths stay independent.
+
+### Interfaces
+
+```go
+// livestream
+type Event struct {
+	Kind string          // "session.open", "records", "session.close"
+	Turn int             // 0 = none
+	TS   time.Time
+	Body json.RawMessage
+}
+
+// Source is a deterministic event sequence: event N is always the same
+// content for the same transcript. The client numbers events (seq) itself.
+type Source interface {
+	Seek(seq int64) error              // the next event Next returns is `seq`
+	Next() (Event, bool, error)        // false: nothing new yet
+	Ready() <-chan struct{}            // signalled when Next may return more
+}
+
+type Credentials interface {
+	Token(ctx context.Context) (string, error)
+	Target(ctx context.Context) (apiURL, repoID string, err error)
+	RefreshToken(ctx context.Context) error
+	RefreshTarget(ctx context.Context) error
+}
+
+func NewClient(cfg Config) *Client // Credentials, state file, limits, Report
+func (c *Client) Open(ctx context.Context, sessionID string, src Source) (*Stream, error)
+func (s *Stream) Close(reason string) // session.close: the agent session really ended
+func (s *Stream) Stop()               // stop sending; the stream stays open for a later resume
+func (s *Stream) Status() Status      // sent, acked, pending, last error
+
+// sessionsource
+type Adapter interface{ Feed(chunk []byte) []transcript.Record }
+
+type Transcript struct {
+	SessionID  string
+	NewAdapter func() Adapter            // a fresh adapter: Seek replays from line 1
+	Open       func() (*os.File, error)  // read-only, from the start
+	Parent     *ParentLink               // subagents: parent session ID
+}
+
+type Session interface {
+	Changed()             // the transcript may have new content
+	Ended(reason string)  // the agent session ended → session.close
+	Stop()                // observer stopping; leave the stream open
+}
+
+func NewStarter(c *livestream.Client) *Starter
+func (s *Starter) Start(ctx context.Context, t Transcript) (Session, error)
+
+// claude
+func Run(ctx context.Context, cfg Config, sessions *sessionsource.Starter) error
+```
+
+## Event sequence
+
+The sequence is a pure function of the transcript, so any seq can be produced
+again by re-reading the transcript:
+
+1. seq 1: `session.open` `{agent: "Claude Code", cliVersion, cwd, parentSessionId?}`.
+   Only stable values: no model, no branch (they change or arrive late).
+2. Then one `records` event per complete transcript line whose adapter output is
+   non-empty, in file order: `{records: [...]}`. Lines producing nothing take no seq.
+3. Last: `session.close` `{reason: "ended"}`, only when Claude's `SessionEnd`
+   arrives. Stopping or crashing the observer never closes the stream.
+
+A trailing partial line is never read. `Seek(n)` reopens the transcript at line 1
+with a fresh adapter and discards events until the next one is `n` (adapter keys
+are stable only when fed from line 1). If the transcript ends before event `n`,
+`Seek` reports that the transcript shrank.
+
+Event `ts` is the line's own timestamp when it has one, else the read time.
+
+### Size caps
+
+A refused event blocks the stream for good, so content is capped
+deterministically (same input → same output):
+
+- Text, thinking, tool input strings and `result.output` longer than 256 KiB are
+  cut, with a visible truncation marker.
+- A record still over 1 MiB, or an event over 2 MiB, has its content replaced by
+  a placeholder block.
+
+## Protocol client (`livestream`)
+
+Endpoint: `POST {apiUrl}/api/v0/repos/{repoId}/stream/sessions/{sessionId}/streams/{streamId}/events`,
+`Authorization: Bearer <token>`, one HTTP/2 connection for all streams.
+
+Sending:
+
+- Events are pulled from the source into a send buffer and numbered `lastSeq+1…`.
+- Flush 250 ms after the first unsent event, or immediately once ~1 MiB is
+  buffered. One POST in flight per stream, so order is kept.
+- A flush is split into POSTs of at most 500 events and 3 MiB; it repeats until
+  the buffer is empty.
+- The buffer holds only unacked events of the running process. It is a cache:
+  dropping it is always safe because the source can produce them again.
+
+Responses:
+
+| Response | Action |
+| --- | --- |
+| `200 {ack}` | `lastAck = ack`, drop acked events, persist state |
+| network error, 5xx, 429 | Retry with backoff (250 ms → 10 s), keep going; shown in status |
+| `401` | `RefreshToken`, retry once; a second 401 stops the client (login needed) |
+| `409 wrong_cell` | `RefreshTarget`, retry |
+| `409 seq_gap {ack}` (incl. `ack: 0`) | `lastSeq = ack`, drop buffer, `Seek(ack+1)`, resend |
+| `409 session_closed` | Stream finished; stop it |
+| `409 stream_superseded` | Another stream owns the session; stop it with a message |
+| `413 session_too_large` | Stop that stream with a message; the checkpoint stays the full record |
+| other 4xx (`400 invalid_*`, `403`, `404`, `422`, `413 batch_too_large`) | Stop that stream with the server's error (a bug or a permission problem) |
+
+### Stream state
+
+`<checkout>/.entire/tmp/streaming.json` (`.entire/tmp/` is ignored by the CLI's
+`.entire/.gitignore`; if a repo lacks that rule, add `/.entire/tmp/` to git's
+local `info/exclude`):
+
+```json
+{
+  "<sessionId>": {"streamId": "01J…", "lastSeq": 120, "lastAck": 118, "format": "claude-code/cli@<version>/1"}
+}
+```
+
+Written with an atomic rename after each ack, under a lock file
+(`streaming.json.lock`); a second observer on the same checkout fails with a
+clear message. Subagents have their own entries.
+
+### Resume and new streams
+
+| Situation | Action |
+| --- | --- |
+| Restart, state found, same format | Same `streamId`; `lastSeq = lastAck`; `Seek(lastAck+1)`; the first response gives the server's real ack |
+| Server ack lower than ours | Same `streamId`; `Seek(ack+1)` |
+| No state for the session | New stream |
+| Format version differs (CLI library or our rules changed) | New stream |
+| Transcript shorter than `lastAck` events (truncated or replaced) | New stream |
+| `SessionStart` for a session whose stream was closed (Claude resume) | New stream |
+
+A new stream is a new ULID `streamId` (sorts after the old one); it starts with
+`session.open` at seq 1 and sends the whole transcript. The server replaces the
+old stream's events.
+
+## Credentials and routing (`entireapi`)
+
+Shell out to the `entire` binary that dispatched `entire stream`, with the same
+`--context`:
+
+- `entire auth token` → bearer token (cached; refreshed on 401).
+- `entire repo view --json` in the checkout → `repoId`, `apiUrl` (cached;
+  refreshed on `409 wrong_cell`). Missing fields mean the repo isn't onboarded:
+  fail with that message. Only GitHub-hosted `origin` remotes resolve.
+- `--api URL` overrides `apiUrl` for local development (`http://localhost:8082`).
+
+## Claude agent package
+
+- Hooks (`SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`, `SessionEnd`,
+  `SubagentStart`, `SubagentStop`) and file notifications only call `Start`,
+  `Changed` or `Ended`. Opt-in stays as today: only processes with
+  `ENTIRE_STREAM` are streamed.
+- Transcript: `<claude-home>/projects/<encoded checkout>/<sessionId>.jsonl`,
+  opened with the existing no-symlink rules.
+- Subagent: `<sessionId>/subagents/agent-<agentId>.jsonl` → its own session,
+  `SessionID = <parentSessionId>:agent:<agentId>`, `Parent` set. Stored
+  checkpoints key subagents by the launching `tool_use` id; that link
+  (`subagent.spawned.toolCallId`) arrives with the deferred lifecycle markers.
+- Adapter: `transcript.NewClaudeAdapter()`.
+
+## `entire stream claude`
+
+Starts the client and the Claude agent package, prints the session's live link,
+then runs `claude` (remaining arguments passed through) with `ENTIRE_STREAM` set,
+sharing the terminal. When `claude` exits it waits a bounded time for the final
+events to be acked, then exits; unacked events are resent on the next run.
+
+## Testing
+
+Each package with fakes at its boundary:
+
+- `livestream`: fake server (drops, duplicates, gaps, lower ack, `ack: 0`, every
+  refusal above) and a fake `Source`; restart from a state file.
+- `sessionsource`: real Claude transcript fixtures; `Seek(n)` equals reading
+  straight through; folding the streamed records equals `transcript.Convert`;
+  caps are deterministic; a shrunk transcript is detected.
+- `claude`: fake hook events and files with a recording `Starter`.
+- End to end: a real Claude session against a local entire-api with
+  `LIVE_SESSIONS_ENABLED=true`, watched in the v2 viewer; kill and restart the
+  observer mid-session; drop the network.
+
+## Open items
+
+- `github.com/entireio/cli` is used through a local `replace` to the unpushed
+  branch `victor/export-jsonl-adapter`. Pin the first v0.11.7 nightly after it
+  merges. Importing it raises the module's Go version to 1.27.3 (update
+  `mise.toml` with it).
+- The 32 MiB per-session server cap is a v0 guess; report real session sizes
+  if they get close.

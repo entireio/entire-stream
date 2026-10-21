@@ -1,0 +1,223 @@
+# Claude live stream: implementation plan
+
+Implements [the spec](claude-live-stream.md). Phases build bottom-up along the
+dependency graph, so every phase is tested against real code below it and fakes
+above it. The real server is hit early (phase 4), before any Claude-specific
+code exists. A phase starts only when the previous one is done.
+
+```text
+0 groundwork ─▶ 1 sessionsource ─┐
+             └▶ 2 livestream ────┼─▶ 4 real-server contract ─▶ 6 claude ─▶ 7 command + e2e ─▶ 8 finish
+                 3 state/resume ─┘   5 entireapi ───────────────────────────┘
+```
+
+Phases 1 and 2 are independent and can run in parallel; 3 builds on 2; 5 can
+run any time before 7.
+
+## Definition of done (every phase)
+
+- [ ] `mise run check` passes (gofmt, golangci-lint, `go mod tidy`, shellcheck,
+      unit tests with `-race`).
+- [ ] The dependency test passes: no package imports outside its row in the
+      spec's table.
+- [ ] Every exported identifier has a doc comment; package comments state what
+      the package owns and must not know.
+- [ ] New behaviour has tests at its boundary; no test only mirrors the
+      implementation.
+- [ ] No TODOs left without a matching item in the spec's deferred list or open
+      items.
+- [ ] The spec matches what was built (updated in the same change if a decision
+      moved).
+- [ ] Committed on the feature branch, with what works, how it was verified and
+      the remaining limits written in the commit message.
+- [ ] Reviewed by Victor.
+
+Each phase below adds its own items.
+
+## Phase 0: groundwork
+
+Work:
+
+- Branch from `main`. `require github.com/entireio/cli` with the local
+  `replace`; Go 1.27.3 in `go.mod` and `mise.toml`.
+- Packages `livestream`, `sessionsource`, `claude`, `entireapi` with the
+  spec's exported types and interfaces (no behaviour).
+- A dependency test (via `go list -deps`) that enforces the spec's import table.
+
+Done when:
+
+- [ ] `go build ./...` and `mise run check` pass on Go 1.27.3.
+- [ ] The four packages exist with the spec's exported types, and compile.
+- [ ] Adding a forbidden import (e.g. `net/http` in `sessionsource`, `livestream`
+      in `claude`) makes the dependency test fail; removing it makes it pass.
+- [ ] `go list -deps ./internal/livestream` shows only the standard library.
+
+## Phase 1: `sessionsource` (offline, no HTTP)
+
+Work: transcript → event sequence. Complete lines only, `Feed` per line, one
+`records` event per producing line, `session.open` first, `Ended` → last
+`session.close`, `Seek`, size caps, shrunk-transcript detection, `Ready`
+signalling on `Changed`.
+
+Done when:
+
+- [ ] On every Claude fixture (`testdata/` and the CLI's `transcript/testdata`),
+      folding the streamed records with `transcript.Folder` equals
+      `transcript.Convert` byte for byte.
+- [ ] `Seek(n)` then reading to the end equals reading straight through, for
+      every `n` of every fixture.
+- [ ] Appending a fixture in random chunks (partial lines included) yields the
+      same events as reading it whole; a partial last line is never emitted.
+- [ ] Lines producing no records take no seq; `session.open` is always seq 1 and
+      byte-identical across runs.
+- [ ] An oversized tool output gives the same capped event on every run, with a
+      visible marker; no record exceeds 1 MiB and no event 2 MiB.
+- [ ] A truncated or replaced transcript makes `Seek` return the shrink error.
+- [ ] `Changed` signals `Ready`; `Ended` makes `session.close` the last event and
+      nothing follows it.
+- [ ] The events of one fixture are reviewed by hand against the server's
+      expected shapes.
+
+## Phase 2: `livestream` sending (fake server)
+
+Work: client, stream, send buffer, numbering, flush triggers (250 ms, ~1 MiB),
+splitting (500 events / 3 MiB), one POST in flight, the full response table,
+backoff, `Stop`, `Status`. No state file yet (in-memory `lastSeq`/`lastAck`).
+
+Done when, against an `httptest` server that models entire-api's ingest
+(contiguous ack, duplicates dropped, gaps refused) and a fake `Source`:
+
+- [ ] Every row of the spec's response table has a test that passes: 200,
+      network error, 5xx, 429, 401 (refresh, then fatal), `wrong_cell`,
+      `seq_gap` (including `ack: 0`), `session_closed`, `stream_superseded`,
+      `session_too_large`, other 4xx.
+- [ ] In every fault scenario the fake server ends with every event exactly
+      once, in order, with no gap.
+- [ ] A lower ack mid-stream triggers `Seek(ack+1)` and a resend.
+- [ ] Both flush triggers work (timer and byte threshold); no POST exceeds 500
+      events or 3 MiB; at most one POST is in flight per stream.
+- [ ] Several streams on one client progress independently (one stuck in backoff
+      doesn't block another).
+- [ ] `Stop` returns promptly and leaves no goroutines (checked in tests).
+- [ ] `Status` reports sent, acked, pending and the last error correctly.
+
+## Phase 3: `livestream` state and resume
+
+Work: `.entire/tmp/streaming.json` (atomic write after each ack, lock file,
+`info/exclude` rule when `.entire/tmp/` isn't ignored), resume, format version,
+new-stream rules.
+
+Done when:
+
+- [ ] A new client with the same state file resumes on the same `streamId` from
+      `lastAck+1`.
+- [ ] State ack behind the server's (crash before the write): the resend is
+      accepted as duplicates and the state ack is corrected.
+- [ ] No state, format mismatch, shrunk transcript, and resume after
+      `session.close` each start a new stream that sends from seq 1.
+- [ ] A corrupt or unreadable state file starts a new stream with a reported
+      warning, never a crash.
+- [ ] A second client on the same checkout fails with the lock message.
+- [ ] Killing the process at any point never leaves a half-written state file
+      (atomic rename).
+- [ ] `git status` stays clean in a checkout with the CLI's `.entire/.gitignore`
+      and in one without it (exclude rule added).
+
+## Phase 4: real-server contract check
+
+Work: a small internal test command (or an env-gated integration test) that
+streams a fixture transcript through `sessionsource` + `livestream` to a local
+entire-api, appending lines over time to imitate a live session. No Claude, no
+hooks; token and repo ID passed by hand.
+
+Done when, against local entire-api (`LIVE_SESSIONS_ENABLED=true`) and the v2
+viewer (`go run ./cmd/live-viewer` in `web-viewer-v2`):
+
+- [ ] The session shows live, and the snapshot's folded messages match
+      `transcript.Convert` of the fixture.
+- [ ] Killing the command mid-stream and starting it again resumes with no
+      duplicates or gaps in the viewer.
+- [ ] Stopping entire-api for a while and starting it again: the stream catches
+      up with no manual action.
+- [ ] A subagent fixture shows as a child session with `parentSessionId`.
+- [ ] No server refusal was seen that the response table doesn't cover; any
+      mismatch with the server is resolved (with its owners if needed) and the
+      spec updated.
+- [ ] How to run the check is written down (it is reused in phase 7).
+
+## Phase 5: `entireapi`
+
+Work: `entire auth token` and `entire repo view --json` through `os/exec`,
+caching, refresh, "repo not onboarded" error, `--api` override.
+
+Done when:
+
+- [ ] With a fake `entire` on `PATH`: the token and target are returned and
+      cached (one call each until refreshed).
+- [ ] `RefreshToken` and `RefreshTarget` call `entire` again and replace the
+      cache.
+- [ ] No login (non-zero exit) and missing `repoId`/`apiUrl` give clear,
+      distinct errors.
+- [ ] `--context` is passed through; `--api` overrides `apiUrl`.
+- [ ] The token never appears in logs or errors.
+- [ ] A manual run against the real `entire` with the local login returns the
+      seeded repo's `repoId` and `apiUrl`.
+
+## Phase 6: `claude` agent package
+
+Work: hook receiver, fsnotify directory watch, safe transcript paths, opt-in
+(`ENTIRE_STREAM`), subagent discovery, building `NewClaudeAdapter`, mapping
+hooks and file events to `Start` / `Changed` / `Ended` / `Stop`. Copy the
+needed code from `internal/streamobserver`; don't import it.
+
+Done when, with fake hook POSTs and files in a temp Claude home and a recording
+`Starter`:
+
+- [ ] `SessionStart` or a new transcript starts exactly one session; writes call
+      `Changed`; `SessionEnd` calls `Ended`.
+- [ ] Stopping the package calls `Stop` on every session and never `Ended`.
+- [ ] A subagent file starts a child session with ID
+      `<parent>:agent:<agentId>` and the right parent.
+- [ ] Sessions without opt-in, other checkouts, symlinks and invalid IDs are
+      refused and reported once.
+- [ ] A resumed Claude session (`SessionStart` after `SessionEnd`) starts again.
+- [ ] The dependency test confirms `claude` imports neither `livestream` nor any
+      HTTP client package (the hook receiver is a local server only).
+- [ ] `internal/streamobserver` is unchanged.
+
+## Phase 7: `entire stream claude` and end to end
+
+Work: wiring in `streamcmd`, the live link, running `claude` with
+`ENTIRE_STREAM` in the same terminal, bounded final flush on exit, status
+output.
+
+Done when, with a real Claude session against local entire-api watched in the
+v2 viewer:
+
+- [ ] A multi-turn session with tool calls streams live; after exit the snapshot
+      matches `transcript.Convert` of the final transcript.
+- [ ] A subagent (Explore) appears as a child session.
+- [ ] Killing the observer mid-session and restarting it while Claude keeps
+      working: no duplicates or gaps.
+- [ ] Stopping entire-api during a turn, then starting it: the stream catches up.
+- [ ] Ctrl-C on the observer leaves the stream open; `/resume` on the Claude
+      session later continues it.
+- [ ] A large tool output is capped, not refused.
+- [ ] Claude's own terminal UI, permissions and exit code are unchanged by
+      running under `entire stream claude`.
+- [ ] The session sizes seen are noted against the 32 MiB server cap.
+
+## Phase 8: finish
+
+Work: README section, `entire stream agent-help`, status messages reviewed,
+spec updated to what was built, follow-ups filed (redaction, lifecycle markers,
+heartbeat, images, CLI pin).
+
+Done when:
+
+- [ ] A fresh checkout reaches a working stream by following the README alone.
+- [ ] `entire stream agent-help` documents `entire stream claude` and its flags.
+- [ ] Every user-visible error says what happened and what to do.
+- [ ] The spec describes what was built; the plan is marked complete.
+- [ ] The follow-ups are filed and agreed: redaction, lifecycle markers,
+      heartbeat, images, CLI pin to a v0.11.7 nightly.
