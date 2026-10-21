@@ -36,7 +36,7 @@ var errClosedByServer = errors.New("session closed on the server")
 type Stream struct {
 	c         *Client
 	sessionID string
-	streamID  string
+	format    string // src.Format(), saved with the stream
 	src       Source
 
 	ctx      context.Context // cancelled by Stop and by the client's failure
@@ -46,6 +46,7 @@ type Stream struct {
 	result   error // the stream's end; readable once done is closed
 
 	// Owned by the run goroutine.
+	streamID    string    // replaced when the source changed
 	lastSeq     int64     // seq of the last event taken from src
 	lastAck     int64     // the server's last ack
 	sent        int64     // highest seq in a POST since the last resend
@@ -96,10 +97,10 @@ type response struct {
 	message string
 }
 
-func newStream(c *Client, sessionID string, src Source, st streamState) *Stream {
+func newStream(c *Client, sessionID, format string, src Source, st streamState) *Stream {
 	ctx, cancel := context.WithCancel(c.ctx)
 	s := &Stream{
-		c: c, sessionID: sessionID, streamID: st.streamID, src: src,
+		c: c, sessionID: sessionID, streamID: st.streamID, format: format, src: src,
 		ctx: ctx, cancel: cancel,
 		flushReq: make(chan *flushWaiter),
 		done:     make(chan struct{}),
@@ -241,6 +242,12 @@ func (s *Stream) take() error {
 	for !s.full() && s.closeSeq == 0 {
 		e, ok, err := s.src.Next()
 		if err != nil {
+			if errors.Is(err, ErrSourceChanged) && s.lastSeq > 0 {
+				if err := s.restart(err); err != nil {
+					return err
+				}
+				continue
+			}
 			return fmt.Errorf("read events: %w", err)
 		}
 		if !ok {
@@ -394,6 +401,7 @@ func (s *Stream) send() error {
 		if res.hasAck {
 			s.lastAck = res.ack
 		}
+		s.save(true)
 		return errClosedByServer
 	case res.status == http.StatusTooManyRequests || res.status >= http.StatusInternalServerError:
 		s.retry(&ServerError{StatusCode: res.status, Code: res.code, Message: res.message}, false)
@@ -431,7 +439,10 @@ func (s *Stream) acked(ack, last int64) error {
 		// were taken: produce them again from where it is.
 		return s.resync(ack)
 	}
-	s.lastAck = ack
+	if ack != s.lastAck {
+		s.lastAck = ack
+		s.save(s.closeSeq > 0 && ack >= s.closeSeq)
+	}
 	n := 0
 	for n < len(s.buf) && s.buf[n].seq <= ack {
 		s.bufBytes -= len(s.buf[n].data)
@@ -454,10 +465,42 @@ func (s *Stream) resync(ack int64) error {
 	if s.closeSeq > ack {
 		s.closeSeq = 0
 	}
+	s.save(s.closeSeq > 0)
 	if err := s.src.ResetTo(ack + 1); err != nil {
+		if errors.Is(err, ErrSourceChanged) && ack > 0 {
+			return s.restart(err)
+		}
 		return fmt.Errorf("read events again from %d: %w", ack+1, err)
 	}
 	return nil
+}
+
+// restart replaces the stream with a new one from seq 1 after the source
+// reported cause (ErrSourceChanged): the source cannot produce the events
+// the old stream has, so the server replaces them with the new stream's.
+func (s *Stream) restart(cause error) error {
+	s.c.report("live stream %s: %v; starting a new stream", s.sessionID, cause)
+	st, err := s.c.startNew(s.sessionID, s.format, s.streamID, s.src)
+	if err != nil {
+		return err
+	}
+	s.streamID = st.streamID
+	s.buf, s.bufBytes = nil, 0
+	s.lastSeq, s.lastAck, s.sent, s.closeSeq = 0, 0, 0, 0
+	s.fails, s.retryAt = 0, time.Time{}
+	for _, w := range s.waiters {
+		w.target = -1 // what they wait for is numbered anew
+	}
+	s.publish()
+	return nil
+}
+
+// save writes the stream's state: its stream, last seq and ack, and whether
+// the server has its session.close.
+func (s *Stream) save(closed bool) {
+	s.c.state.put(s.sessionID, stateEntry{
+		StreamID: s.streamID, LastSeq: s.lastSeq, LastAck: s.lastAck, Format: s.format, Closed: closed,
+	}, s.c.report)
 }
 
 // post sends one batch and reads the server's answer.

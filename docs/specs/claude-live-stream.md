@@ -98,6 +98,7 @@ type Credentials interface {
 
 func NewClient(cfg Config) *Client // Credentials, state file, limits, Report
 func (c *Client) Open(ctx context.Context, sessionID string, src Source) (*Stream, error)
+func (c *Client) Close()                          // stop every stream (as Stop), release the state lock
 func (s *Stream) Flush(ctx context.Context) error // send all the source has now; wait for the acks
 func (s *Stream) Stop()                           // stop sending; the stream stays open for a later resume
 func (s *Stream) Done() <-chan struct{}           // closed once session.close is acked, the stream failed, or Stop
@@ -152,16 +153,22 @@ events until the next one is `n` (adapter keys are stable only when fed from
 line 1). If the transcript ends before event `n`, `ResetTo` returns
 `sessionsource.ErrTranscriptShrunk`. `Next` returns the same error when, at the
 end of what it has read, the transcript is shorter than that or a different file
-is at its path (truncated or replaced while streaming).
+is at its path (truncated or replaced while streaming). It matches
+`livestream.ErrSourceChanged`, so the stream starts a new one.
 
 Event `ts` is the timestamp of the line's first record that has one, when it
 parses as RFC 3339; else the read time (always for `session.open` and
 `session.close`). `turn` is 0. `Ended("")` closes with reason `"ended"`; the first
 reason wins.
 
-`Source.Format()` is `sessionsource/1` (`sessionsource.Format`); the caller adds
-the CLI library version. Any change to which events a transcript produces or to
-their bodies (kinds, `session.open` fields, caps, markers) bumps it.
+`Source.Format()` is the event rules' version `sessionsource/1`
+(`sessionsource.Format`) plus the `github.com/entireio/cli` module version this
+binary was built with, from `runtime/debug.ReadBuildInfo`:
+`sessionsource/1 cli@v0.11.6`, or with a `replace`
+`sessionsource/1 cli@v0.11.6=>/path/to/cli` (so a binary built from another
+local CLI checkout starts new streams too); `cli@unknown` without build
+information. Any change to which events a transcript produces or to their
+bodies (kinds, `session.open` fields, caps, markers) bumps `sessionsource.Format`.
 
 ### Size caps
 
@@ -203,7 +210,9 @@ Sending:
   session. `Done` is closed when the stream ends for any reason; `Status().Err`
   says which: nil (session.close acked or `session_closed`), `ErrStopped`,
   `ErrUnauthorized`, a `*ServerError` refusal, or a source error (`Next` or
-  `ResetTo` failing, e.g. a shrunk transcript), which stops the stream.
+  `ResetTo` failing), which stops the stream. A source error matching
+  `ErrSourceChanged` (e.g. a shrunk transcript) does not stop it: it starts a
+  new stream (see below), reported through `Config.Report`.
 
 Responses:
 
@@ -224,19 +233,35 @@ repeats back off like network errors, so a confused server is never hammered.
 
 ### Stream state
 
-`<checkout>/.entire/tmp/streaming.json` (`.entire/tmp/` is ignored by the CLI's
-`.entire/.gitignore`; if a repo lacks that rule, add `/.entire/tmp/` to git's
-local `info/exclude`):
+`Config.StatePath`, `<checkout>/.entire/tmp/streaming.json` in the command.
+`livestream` knows nothing about git: keeping the file out of git is the
+caller's job (`.entire/tmp/` is ignored by the CLI's `.entire/.gitignore`; if a
+repo lacks that rule, `streamcmd` adds `/.entire/tmp/` to git's local
+`info/exclude`). An empty `StatePath` keeps the state in memory only.
 
 ```json
 {
-  "<sessionId>": {"streamId": "01J…", "lastSeq": 120, "lastAck": 118, "format": "claude-code/cli@<version>/1"}
+  "<sessionId>": {"streamId": "01J…", "lastSeq": 120, "lastAck": 118, "format": "sessionsource/1 cli@v0.11.6", "closed": false}
 }
 ```
 
-Written with an atomic rename after each ack, under a lock file
-(`streaming.json.lock`); a second observer on the same checkout fails with a
-clear message. Subagents have their own entries.
+`closed` is set once the server has the session's `session.close` (acked, or
+`409 session_closed`).
+
+- Loaded by `NewClient`; its directory is created (0700) if missing. The whole
+  file is rewritten (0600, temporary file + atomic rename, serialized across the
+  client's streams) when a stream starts and whenever its ack changes. It is
+  not fsynced: a kill leaves the old or the new file; after a power loss it may
+  read as corrupt, which only starts new streams.
+- Unreadable or corrupt (or an invalid entry): reported as a warning and
+  treated as empty; the next write replaces it. A failed write is reported once
+  and streaming goes on (a restart would start new streams).
+- `NewClient` holds `streaming.json.lock` (`flock`, released by `Client.Close`
+  or the process's exit) for the client's lifetime; when another observer on
+  the same checkout holds it, every `Open` fails with `ErrStateLocked`, naming
+  the lock file. On systems without `flock` in the standard library (Windows),
+  the lock is not enforced.
+- Subagents have their own entries.
 
 ### Resume and new streams
 
@@ -246,10 +271,12 @@ clear message. Subagents have their own entries.
 | Server ack lower than ours | Same `streamId`; `ResetTo(ack+1)` |
 | No state for the session | New stream |
 | Format version differs (CLI library or our rules changed) | New stream |
-| Transcript shorter than `lastAck` events (truncated or replaced) | New stream |
+| Transcript shorter than `lastAck` events (truncated or replaced): `ResetTo` or `Next` returns `ErrSourceChanged` | New stream, reported |
 | `SessionStart` for a session whose stream was closed (Claude resume) | New stream |
 
-A new stream is a new ULID `streamId` (sorts after the old one); it starts with
+A new stream is a new ULID `streamId` (sorts after the old one, also when the
+old one came from a clock that was ahead); its state entry replaces the old
+one; it starts with
 `session.open` at seq 1 and sends the whole transcript. The server replaces the
 old stream's events.
 
@@ -262,7 +289,28 @@ Shell out to the `entire` binary that dispatched `entire stream`, with the same
 - `entire repo view --json` in the checkout → `repoId`, `apiUrl` (cached;
   refreshed on `409 wrong_cell`). Missing fields mean the repo isn't onboarded:
   fail with that message. Only GitHub-hosted `origin` remotes resolve.
-- `--api URL` overrides `apiUrl` for local development (`http://localhost:8082`).
+- Local development overrides: `--api URL` replaces `apiUrl`
+  (`http://localhost:8082`, `entireapi.WithAPIURL`) and `--repo-id ULID`
+  replaces `repoId` (`entireapi.WithRepoID`; must be 26 Crockford base32
+  characters, else `Target` fails). With only one set, `repo view --json` still
+  supplies the other. With both set, `repo view` is never run (a local core
+  whose `repo view` can't resolve the checkout doesn't block streaming) and
+  `RefreshTarget` keeps them.
+
+Details:
+
+- `--context NAME` is the CLI's global flag and goes before the subcommand:
+  `entire --context NAME auth token`. `--insecure-http-auth` is not passed; a
+  login on a plain-HTTP core must be fixed on the `entire` side.
+- `apiUrl` is trimmed of trailing slashes and must be an `http(s)` URL.
+- Errors: `ErrNotLoggedIn` when `auth token` fails with "Not logged in" on
+  stderr; `ErrRepoNotOnboarded` when `repo view --json` omits `repoId`/`apiUrl`
+  or fails with "no repo matching"; any other failure is a `*CommandError`
+  with the command and the last 4 KiB of stderr. stdout (where the token is) is
+  never put in an error.
+- Each run is bounded by 15 s under the caller's context (`WithTimeout`), stdout
+  by 1 MiB. Concurrent callers share one run; a refresh during a run keeps that
+  run's result out of the cache. Failures are not cached.
 
 ## Claude agent package
 

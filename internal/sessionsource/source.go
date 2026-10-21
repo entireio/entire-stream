@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime/debug"
 	"sync"
 	"time"
 
@@ -21,10 +22,46 @@ import (
 // must bump it: a stream with a different format restarts from seq 1.
 const Format = "sessionsource/1"
 
+// cliModule is the module of the CLI's transcript library, whose adapters
+// decide the records: its version is part of the stream format.
+const cliModule = "github.com/entireio/cli"
+
+// streamFormat is what the source's Format returns: Format plus the CLI
+// library this binary was built with, e.g. "sessionsource/1 cli@v0.11.6", or
+// with a replace "sessionsource/1 cli@v0.11.6=>../cli" (a different local
+// checkout of the library then starts new streams too). It is "cli@unknown"
+// without build information.
+var streamFormat = sync.OnceValue(func() string {
+	info, _ := debug.ReadBuildInfo()
+	return formatWith(info)
+})
+
+// formatWith is the stream format for the CLI library found in info (nil
+// when there is no build information).
+func formatWith(info *debug.BuildInfo) string {
+	version := "unknown"
+	if info != nil {
+		for _, dep := range info.Deps {
+			if dep.Path != cliModule {
+				continue
+			}
+			version = dep.Version
+			if r := dep.Replace; r != nil {
+				version += "=>" + r.Path
+				if r.Version != "" {
+					version += "@" + r.Version
+				}
+			}
+			break
+		}
+	}
+	return Format + " cli@" + version
+}
+
 // ErrTranscriptShrunk reports that the transcript no longer holds events the
-// stream already has: it was truncated or replaced. The stream cannot resume
-// on it and has to start again.
-var ErrTranscriptShrunk = errors.New("sessionsource: transcript shrank or was replaced")
+// stream already has: it was truncated or replaced. It matches
+// livestream.ErrSourceChanged, so the stream starts again from seq 1.
+var ErrTranscriptShrunk = fmt.Errorf("sessionsource: transcript shrank or was replaced: %w", livestream.ErrSourceChanged)
 
 // errStopped reports a reset after the session stopped.
 var errStopped = errors.New("sessionsource: session stopped")
@@ -131,8 +168,9 @@ func (s *source) endState() (bool, string) {
 // Ready implements livestream.Source.
 func (s *source) Ready() <-chan struct{} { return s.ready }
 
-// Format implements livestream.Source.
-func (s *source) Format() string { return Format }
+// Format implements livestream.Source: the event rules and the CLI library
+// version (see streamFormat).
+func (s *source) Format() string { return streamFormat() }
 
 // Next implements livestream.Source.
 func (s *source) Next() (livestream.Event, bool, error) {

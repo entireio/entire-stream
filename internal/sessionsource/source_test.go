@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"testing"
@@ -173,8 +174,8 @@ func TestResetToEverySeqEqualsStraightRead(t *testing.T) {
 				}
 				requireSameEvents(t, drain(t, s), straight[n-1:])
 			}
-			if err := s.ResetTo(int64(len(straight)) + 2); !errors.Is(err, ErrTranscriptShrunk) {
-				t.Fatalf("ResetTo past the end: %v, want ErrTranscriptShrunk", err)
+			if err := s.ResetTo(int64(len(straight)) + 2); !shrunk(err) {
+				t.Fatalf("ResetTo past the end: %v, want ErrTranscriptShrunk (and livestream.ErrSourceChanged)", err)
 			}
 		})
 	}
@@ -413,8 +414,8 @@ func TestShrunkTranscriptIsDetected(t *testing.T) {
 		if err := os.Truncate(path, half); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.ResetTo(n); !errors.Is(err, ErrTranscriptShrunk) {
-			t.Fatalf("ResetTo(%d) on a truncated transcript: %v, want ErrTranscriptShrunk", n, err)
+		if err := s.ResetTo(n); !shrunk(err) {
+			t.Fatalf("ResetTo(%d) on a truncated transcript: %v, want ErrTranscriptShrunk (and livestream.ErrSourceChanged)", n, err)
 		}
 	})
 	t.Run("truncated while reading", func(t *testing.T) {
@@ -424,8 +425,8 @@ func TestShrunkTranscriptIsDetected(t *testing.T) {
 		if err := os.Truncate(path, half); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := s.Next(); !errors.Is(err, ErrTranscriptShrunk) {
-			t.Fatalf("Next on a truncated transcript: %v, want ErrTranscriptShrunk", err)
+		if _, _, err := s.Next(); !shrunk(err) {
+			t.Fatalf("Next on a truncated transcript: %v, want ErrTranscriptShrunk (and livestream.ErrSourceChanged)", err)
 		}
 	})
 	t.Run("replaced while reading", func(t *testing.T) {
@@ -440,8 +441,8 @@ func TestShrunkTranscriptIsDetected(t *testing.T) {
 		if err := os.Rename(replacement, path); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := s.Next(); !errors.Is(err, ErrTranscriptShrunk) {
-			t.Fatalf("Next on a replaced transcript: %v, want ErrTranscriptShrunk", err)
+		if _, _, err := s.Next(); !shrunk(err) {
+			t.Fatalf("Next on a replaced transcript: %v, want ErrTranscriptShrunk (and livestream.ErrSourceChanged)", err)
 		}
 		// Rereading the replacement from line 1 is fine: it has every event.
 		if err := s.ResetTo(n); err != nil {
@@ -459,10 +460,45 @@ func TestShrunkTranscriptIsDetected(t *testing.T) {
 		if err := os.Rename(path+".new", path); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.ResetTo(n); !errors.Is(err, ErrTranscriptShrunk) {
-			t.Fatalf("ResetTo(%d) on a shorter replacement: %v, want ErrTranscriptShrunk", n, err)
+		if err := s.ResetTo(n); !shrunk(err) {
+			t.Fatalf("ResetTo(%d) on a shorter replacement: %v, want ErrTranscriptShrunk (and livestream.ErrSourceChanged)", n, err)
 		}
 	})
+}
+
+// shrunk reports whether err is ErrTranscriptShrunk, which must also match
+// livestream.ErrSourceChanged so the stream starts again instead of stopping.
+func shrunk(err error) bool {
+	return errors.Is(err, ErrTranscriptShrunk) && errors.Is(err, livestream.ErrSourceChanged)
+}
+
+func TestFormatIncludesTheCLILibrary(t *testing.T) {
+	s := newTestSource(t, fileTranscript(fixtures[0]))
+	got := s.Format()
+	if !strings.HasPrefix(got, Format+" cli@") || strings.HasSuffix(got, "@unknown") || got != s.Format() {
+		t.Fatalf("Format() = %q, want %q plus this binary's CLI library version, the same every call", got, Format)
+	}
+
+	dep := func(replace *debug.Module) *debug.BuildInfo {
+		return &debug.BuildInfo{Deps: []*debug.Module{
+			{Path: "example.com/other", Version: "v1.0.0"},
+			{Path: cliModule, Version: "v0.11.6", Replace: replace},
+		}}
+	}
+	for _, tt := range []struct {
+		info *debug.BuildInfo
+		want string
+	}{
+		{dep(nil), Format + " cli@v0.11.6"},
+		{dep(&debug.Module{Path: "../cli"}), Format + " cli@v0.11.6=>../cli"},
+		{dep(&debug.Module{Path: "github.com/fork/cli", Version: "v0.12.0"}), Format + " cli@v0.11.6=>github.com/fork/cli@v0.12.0"},
+		{&debug.BuildInfo{}, Format + " cli@unknown"},
+		{nil, Format + " cli@unknown"},
+	} {
+		if got := formatWith(tt.info); got != tt.want {
+			t.Errorf("formatWith = %q, want %q", got, tt.want)
+		}
+	}
 }
 
 func ready(s *source) bool {

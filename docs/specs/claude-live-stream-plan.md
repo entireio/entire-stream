@@ -103,9 +103,10 @@ Done when, against an `httptest` server that models entire-api's ingest
 
 ## Phase 3: `livestream` state and resume
 
-Work: `.entire/tmp/streaming.json` (atomic write after each ack, lock file,
-`info/exclude` rule when `.entire/tmp/` isn't ignored), resume, format version,
-new-stream rules.
+Work: `.entire/tmp/streaming.json` (atomic write after each ack, lock file),
+resume, format version (event rules plus the CLI library version),
+new-stream rules (`ErrSourceChanged`). Keeping the file out of git is not
+`livestream`'s job; the `info/exclude` rule moved to phase 7.
 
 Done when:
 
@@ -120,8 +121,6 @@ Done when:
 - [ ] A second client on the same checkout fails with the lock message.
 - [ ] Killing the process at any point never leaves a half-written state file
       (atomic rename).
-- [ ] `git status` stays clean in a checkout with the CLI's `.entire/.gitignore`
-      and in one without it (exclude rule added).
 
 ## Phase 4: real-server contract check
 
@@ -189,7 +188,9 @@ Done when, with fake hook POSTs and files in a temp Claude home and a recording
 
 Work: wiring in `streamcmd`, the live link, running `claude` with
 `ENTIRE_STREAM` in the same terminal, bounded final flush on exit, status
-output.
+output, the state path (`<checkout>/.entire/tmp/streaming.json`) and the
+`info/exclude` rule (`/.entire/tmp/`) when `.entire/tmp/` isn't ignored,
+`Client.Close` on exit.
 
 Done when, with a real Claude session against local entire-api watched in the
 v2 viewer:
@@ -206,6 +207,8 @@ v2 viewer:
 - [ ] Claude's own terminal UI, permissions and exit code are unchanged by
       running under `entire stream claude`.
 - [ ] The session sizes seen are noted against the 32 MiB server cap.
+- [ ] `git status` stays clean in a checkout with the CLI's `.entire/.gitignore`
+      and in one without it (exclude rule added).
 
 ## Phase 8: finish
 

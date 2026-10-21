@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 )
@@ -68,4 +69,33 @@ func encodeULID(hi, lo uint64) string {
 		out[i] = crockford[v&31]
 	}
 	return string(out[:])
+}
+
+// ulidTime returns the Unix milliseconds of ULID s, and false when s is not a
+// ULID in Crockford base32 upper case.
+func ulidTime(s string) (uint64, bool) {
+	if len(s) != ulidLen || s[0] > '7' {
+		return 0, false
+	}
+	var ms uint64
+	for i := range len(s) {
+		v := strings.IndexByte(crockford, s[i])
+		if v < 0 {
+			return 0, false
+		}
+		if i < 10 {
+			ms = ms<<5 | uint64(v)
+		}
+	}
+	return ms >> 2, true // 10 characters are 50 bits; the time is the top 48
+}
+
+// nextAfter returns a new ULID that sorts after prev (a ULID or ""), even
+// when prev was made by an earlier process whose clock was ahead: a new
+// stream must supersede the one it replaces.
+func (g *ulidGenerator) nextAfter(now time.Time, prev string) (string, error) {
+	if ms, ok := ulidTime(prev); ok && ms >= uint64(max(now.UnixMilli(), 0)) {
+		now = time.UnixMilli(int64(ms) + 1) //nolint:gosec // ms is at most 2^48
+	}
+	return g.next(now)
 }

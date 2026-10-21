@@ -310,15 +310,29 @@ func (fs *fakeServer) handle(w http.ResponseWriter, r *http.Request) {
 
 // fakeSource is a deterministic Source over a growing list of events.
 type fakeSource struct {
-	mu     sync.Mutex
-	events []livestream.Event
-	next   int // index of the event Next returns
-	resets []int64
-	ready  chan struct{}
+	mu      sync.Mutex
+	events  []livestream.Event
+	next    int // index of the event Next returns
+	resets  []int64
+	ready   chan struct{}
+	format  string
+	changed bool // the next Next returns ErrSourceChanged
 }
 
 func newFakeSource(events ...livestream.Event) *fakeSource {
-	return &fakeSource{events: events, ready: make(chan struct{}, 1)}
+	return &fakeSource{events: events, ready: make(chan struct{}, 1), format: "fake/1"}
+}
+
+// replace swaps the events for others, as a replaced transcript would: the
+// next Next reports ErrSourceChanged.
+func (f *fakeSource) replace(events ...livestream.Event) {
+	f.mu.Lock()
+	f.events, f.changed = events, true
+	f.mu.Unlock()
+	select {
+	case f.ready <- struct{}{}:
+	default:
+	}
 }
 
 // add appends events and signals Ready.
@@ -337,15 +351,18 @@ func (f *fakeSource) ResetTo(seq int64) error {
 	defer f.mu.Unlock()
 	f.resets = append(f.resets, seq)
 	if seq < 1 || seq-1 > int64(len(f.events)) {
-		return fmt.Errorf("fake source: seq %d is beyond its %d events", seq, len(f.events))
+		return fmt.Errorf("fake source: seq %d is beyond its %d events: %w", seq, len(f.events), livestream.ErrSourceChanged)
 	}
-	f.next = int(seq - 1)
+	f.next, f.changed = int(seq-1), false
 	return nil
 }
 
 func (f *fakeSource) Next() (livestream.Event, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.changed {
+		return livestream.Event{}, false, fmt.Errorf("fake source: replaced: %w", livestream.ErrSourceChanged)
+	}
 	if f.next >= len(f.events) {
 		return livestream.Event{}, false, nil
 	}
@@ -356,7 +373,7 @@ func (f *fakeSource) Next() (livestream.Event, bool, error) {
 
 func (f *fakeSource) Ready() <-chan struct{} { return f.ready }
 
-func (*fakeSource) Format() string { return "fake/1" }
+func (f *fakeSource) Format() string { return f.format }
 
 func (f *fakeSource) resetsSeen() []int64 {
 	f.mu.Lock()
@@ -451,6 +468,7 @@ type harness struct {
 	fs    *fakeServer
 	creds *fakeCreds
 	hc    *http.Client
+	cfg   livestream.Config
 	c     *livestream.Client
 
 	mu      sync.Mutex
@@ -483,8 +501,22 @@ func newHarness(t *testing.T, opts ...option) *harness {
 	for _, o := range opts {
 		o(&cfg)
 	}
+	h.cfg = cfg
 	h.c = livestream.NewClient(cfg)
+	t.Cleanup(func() { h.c.Close() })
 	return h
+}
+
+// withState gives the client a stream state file.
+func withState(path string) option {
+	return func(c *livestream.Config) { c.StatePath = path }
+}
+
+// restart closes the client and starts a new one with the same config, as a
+// new process on the same checkout would.
+func (h *harness) restart() {
+	h.c.Close()
+	h.c = livestream.NewClient(h.cfg)
 }
 
 func (h *harness) open(id string, src livestream.Source) *livestream.Stream {

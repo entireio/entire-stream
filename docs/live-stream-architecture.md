@@ -54,9 +54,10 @@ protocol    │ livestream                                             │ ─�
 one HTTP/2 connection.
 
 **Interface:** `NewClient(Config)`, `Client.Open(ctx, sessionID, Source)`,
-`Stream.Flush(ctx)`, `Stream.Stop()`, `Stream.Done()`, `Stream.Status()`. It
-consumes a `Source` (`ResetTo`, `Next`, `Ready`, `Format`) and `Credentials` (`Token`, `Target`,
-`RefreshToken`, `RefreshTarget`).
+`Client.Close()`, `Stream.Flush(ctx)`, `Stream.Stop()`, `Stream.Done()`,
+`Stream.Status()`. It consumes a `Source` (`ResetTo`, `Next`, `Ready`, `Format`;
+an error matching `ErrSourceChanged` starts a new stream) and `Credentials`
+(`Token`, `Target`, `RefreshToken`, `RefreshTarget`).
 
 **Hides:**
 

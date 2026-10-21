@@ -31,6 +31,11 @@ const (
 // Source is a deterministic event sequence: for the same input, event N is
 // always the same content, so the client can resend from any seq by seeking.
 // The client calls a Source from one goroutine only.
+//
+// When ResetTo or Next returns an error matching ErrSourceChanged, the
+// source can no longer produce the events it produced before: the stream
+// starts a new stream from seq 1 instead of stopping. Any other error stops
+// the stream.
 type Source interface {
 	// ResetTo positions the source so that the next event Next returns is seq
 	// (1-based).
@@ -59,8 +64,14 @@ type Credentials interface {
 // Config configures a Client.
 type Config struct {
 	Credentials Credentials
-	StatePath   string       // stream state file, e.g. <checkout>/.entire/tmp/streaming.json
-	Report      func(string) // user-visible status lines; nil discards them. Calls are serialized.
+	// StatePath is the stream state file, e.g.
+	// <checkout>/.entire/tmp/streaming.json: each session's stream and last
+	// ack, so a new client resumes it. The client creates its directory
+	// (0700) if missing, writes it 0600, and holds <StatePath>.lock until
+	// Close. Keeping the file out of git is the caller's job. Empty keeps
+	// the state in memory: every client starts new streams.
+	StatePath string
+	Report    func(string) // user-visible status lines; nil discards them. Calls are serialized.
 
 	// HTTPClient sends the POSTs. Nil uses a client of its own whose
 	// transport carries every stream over one HTTP/2 connection.
@@ -131,13 +142,24 @@ type Client struct {
 	ctx  context.Context
 	fail context.CancelCauseFunc
 
+	// state is the stream state; nil when it could not be opened (stateErr
+	// says why), which fails every Open.
+	state    *stateStore
+	stateErr error
+
 	mu       sync.Mutex
 	sessions map[string]*Stream // open streams by session ID
+	closed   bool
 
 	reportMu sync.Mutex
 }
 
-// NewClient returns a client for cfg.
+// errClientClosed is Open's error after Close.
+var errClientClosed = errors.New("live stream client closed")
+
+// NewClient returns a client for cfg. It locks and loads Config.StatePath
+// right away; if that fails (ErrStateLocked: another observer runs on the
+// checkout), every Open returns the error. Call Close when done.
 func NewClient(cfg Config) *Client {
 	if cfg.FlushDelay <= 0 {
 		cfg.FlushDelay = defaultFlushDelay
@@ -158,7 +180,28 @@ func NewClient(cfg Config) *Client {
 		hc = &http.Client{Transport: tr}
 	}
 	ctx, fail := context.WithCancelCause(context.Background())
-	return &Client{cfg: cfg, http: hc, ctx: ctx, fail: fail, sessions: map[string]*Stream{}}
+	c := &Client{cfg: cfg, http: hc, ctx: ctx, fail: fail, sessions: map[string]*Stream{}}
+	c.state, c.stateErr = openState(cfg.StatePath, c.report)
+	return c
+}
+
+// Close stops every open stream (as Stop does: they stay open for a later
+// resume) and releases the stream state's lock. Open fails afterwards.
+// Closing twice does nothing.
+func (c *Client) Close() {
+	c.mu.Lock()
+	c.closed = true
+	streams := make([]*Stream, 0, len(c.sessions))
+	for _, s := range c.sessions {
+		streams = append(streams, s)
+	}
+	c.mu.Unlock()
+	for _, s := range streams {
+		s.Stop()
+	}
+	if c.state != nil {
+		c.state.close()
+	}
 }
 
 // Open starts (or resumes) the stream of sessionID, reading events from src.
@@ -173,6 +216,9 @@ func (c *Client) Open(ctx context.Context, sessionID string, src Source) (*Strea
 	case c.cfg.Credentials == nil:
 		return nil, errors.New("open live stream: no credentials")
 	}
+	if c.stateErr != nil {
+		return nil, fmt.Errorf("open live stream %s: %w", sessionID, c.stateErr)
+	}
 	if err := context.Cause(c.ctx); err != nil {
 		return nil, fmt.Errorf("open live stream %s: %w", sessionID, err)
 	}
@@ -181,14 +227,18 @@ func (c *Client) Open(ctx context.Context, sessionID string, src Source) (*Strea
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.closed {
+		return nil, fmt.Errorf("open live stream %s: %w", sessionID, errClientClosed)
+	}
 	if _, open := c.sessions[sessionID]; open {
 		return nil, fmt.Errorf("open live stream %s: already open", sessionID)
 	}
-	st, err := c.begin(src)
+	format := src.Format()
+	st, err := c.begin(sessionID, format, src)
 	if err != nil {
 		return nil, fmt.Errorf("open live stream %s: %w", sessionID, err)
 	}
-	s := newStream(c, sessionID, src, st)
+	s := newStream(c, sessionID, format, src, st)
 	c.sessions[sessionID] = s
 	go s.run()
 	return s, nil
@@ -201,17 +251,43 @@ type streamState struct {
 	lastAck  int64
 }
 
-// begin decides how the stream of a session starts and positions src there.
-// Without a state file every stream is new: a fresh ULID from seq 1.
-func (c *Client) begin(src Source) (streamState, error) {
-	id, err := ulids.next(time.Now())
+// begin decides how the stream of session id starts and positions src
+// there. A saved stream that is open and has the same format resumes after
+// its last ack (the server's first answer corrects that ack if it is off);
+// otherwise, or when src can no longer produce the saved events, a new
+// stream starts from seq 1.
+func (c *Client) begin(id, format string, src Source) (streamState, error) {
+	e, ok := c.state.get(id)
+	switch {
+	case !ok || e.Closed:
+	case e.Format != format:
+		c.report("live stream %s: the event format changed (%s, was %s); starting a new stream", id, format, e.Format)
+	default:
+		err := src.ResetTo(e.LastAck + 1)
+		if err == nil {
+			return streamState{streamID: e.StreamID, lastAck: e.LastAck}, nil
+		}
+		if !errors.Is(err, ErrSourceChanged) {
+			return streamState{}, fmt.Errorf("read events again from %d: %w", e.LastAck+1, err)
+		}
+		c.report("live stream %s: %v; starting a new stream", id, err)
+	}
+	return c.startNew(id, format, e.StreamID, src)
+}
+
+// startNew starts a new stream of session id, replacing stream prev (or
+// ""): a fresh ULID that sorts after prev, src at seq 1, and the state
+// entry replaced.
+func (c *Client) startNew(id, format, prev string, src Source) (streamState, error) {
+	streamID, err := ulids.nextAfter(time.Now(), prev)
 	if err != nil {
 		return streamState{}, err
 	}
 	if err := src.ResetTo(1); err != nil {
 		return streamState{}, fmt.Errorf("read events from the start: %w", err)
 	}
-	return streamState{streamID: id}, nil
+	c.state.put(id, stateEntry{StreamID: streamID, Format: format}, c.report)
+	return streamState{streamID: streamID}, nil
 }
 
 // forget removes an ended stream from the open sessions.
