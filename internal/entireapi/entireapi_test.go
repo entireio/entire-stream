@@ -1,0 +1,382 @@
+package entireapi_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/entireio/entire-stream/internal/entireapi"
+)
+
+const (
+	testToken  = "eyJhbGciOiJIUzI1NiJ9.c2VjcmV0LXRva2Vu.c2lnbmF0dXJl"
+	testRepoID = "01M5CMNQ3J4T730J7VG190KSD0"
+	viewOut    = "view.out"
+	viewJSON   = `{"repo":"/gh/acme/web","repoId":"` + testRepoID + `","apiUrl":"http://localhost:8082/"}`
+)
+
+// fakeEntire is a fake entire binary whose replies are files in dir: for each
+// command name (token, view) <name>.out is printed to stdout, <name>.err to
+// stderr, and <name>.code is the exit status. Every run appends
+// "<cwd>|<args>" to calls.
+type fakeEntire struct {
+	t   *testing.T
+	dir string
+	bin string
+}
+
+func newFakeEntire(t *testing.T) *fakeEntire {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("fake entire is a shell script")
+	}
+	dir := t.TempDir()
+	script := `#!/bin/sh
+d='` + dir + `'
+printf '%s|%s\n' "$(pwd -P)" "$*" >> "$d/calls"
+case "$*" in
+  *"auth token"*) n=token ;;
+  *"repo view --json"*) n=view ;;
+  *) echo "unexpected args: $*" >&2; exit 64 ;;
+esac
+[ -f "$d/$n.sleep" ] && sleep "$(cat "$d/$n.sleep")"
+[ -f "$d/$n.out" ] && cat "$d/$n.out"
+[ -f "$d/$n.err" ] && cat "$d/$n.err" >&2
+[ -f "$d/$n.code" ] && exit "$(cat "$d/$n.code")"
+exit 0
+`
+	f := &fakeEntire{t: t, dir: dir, bin: filepath.Join(dir, "entire")}
+	if err := os.WriteFile(f.bin, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.set("token.out", testToken+"\n")
+	f.set(viewOut, viewJSON+"\n")
+	return f
+}
+
+func (f *fakeEntire) set(name, content string) {
+	f.t.Helper()
+	if err := os.WriteFile(filepath.Join(f.dir, name), []byte(content), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// calls returns each run as "<cwd>|<args>".
+func (f *fakeEntire) calls() []string {
+	f.t.Helper()
+	b, err := os.ReadFile(filepath.Join(f.dir, "calls"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return strings.Split(strings.TrimSuffix(string(b), "\n"), "\n")
+}
+
+func (f *fakeEntire) countCalls(args string) int {
+	n := 0
+	for _, c := range f.calls() {
+		if strings.HasSuffix(c, "|"+args) {
+			n++
+		}
+	}
+	return n
+}
+
+func realDir(t *testing.T) string {
+	t.Helper()
+	d, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func TestTokenAndTargetAreCachedUntilRefreshed(t *testing.T) {
+	f := newFakeEntire(t)
+	repo := realDir(t)
+	r := entireapi.New(f.bin, "", repo)
+	ctx := t.Context()
+
+	for range 3 {
+		tok, err := r.Token(ctx)
+		if err != nil || tok != testToken {
+			t.Fatalf("Token = %q, %v; want the fake's token", tok, err)
+		}
+		apiURL, repoID, err := r.Target(ctx)
+		if err != nil || apiURL != "http://localhost:8082" || repoID != testRepoID {
+			t.Fatalf("Target = %q, %q, %v", apiURL, repoID, err)
+		}
+	}
+	if got := f.calls(); len(got) != 2 {
+		t.Fatalf("entire ran %d times, want once per command: %q", len(got), got)
+	}
+
+	f.set("token.out", "second-token\n")
+	f.set(viewOut, `{"repoId":"01NEWREPO","apiUrl":"https://aws-us-east-2.api.entire.io"}`)
+	if tok, err := r.Token(ctx); err != nil || tok != testToken {
+		t.Fatalf("Token before refresh = %q, %v; want the cached one", tok, err)
+	}
+	if err := r.RefreshToken(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.RefreshTarget(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if tok, err := r.Token(ctx); err != nil || tok != "second-token" {
+			t.Fatalf("Token after refresh = %q, %v", tok, err)
+		}
+		apiURL, repoID, err := r.Target(ctx)
+		if err != nil || apiURL != "https://aws-us-east-2.api.entire.io" || repoID != "01NEWREPO" {
+			t.Fatalf("Target after refresh = %q, %q, %v", apiURL, repoID, err)
+		}
+	}
+	if n, m := f.countCalls("auth token"), f.countCalls("repo view --json"); n != 2 || m != 2 {
+		t.Fatalf("auth token ran %d times, repo view %d; want 2 each", n, m)
+	}
+}
+
+func TestContextAndRepoDirArePassed(t *testing.T) {
+	f := newFakeEntire(t)
+	repo := realDir(t)
+	r := entireapi.New(f.bin, "localhost:8180", repo)
+	if _, err := r.Token(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := r.Target(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	calls := f.calls()
+	if len(calls) != 2 {
+		t.Fatalf("calls = %q", calls)
+	}
+	if !strings.HasSuffix(calls[0], "|--context localhost:8180 auth token") {
+		t.Errorf("token call = %q", calls[0])
+	}
+	if calls[1] != repo+"|--context localhost:8180 repo view --json" {
+		t.Errorf("target call = %q, want it run in %s", calls[1], repo)
+	}
+}
+
+func TestAPIOverrideReplacesOnlyTheURL(t *testing.T) {
+	f := newFakeEntire(t)
+	r := entireapi.New(f.bin, "", realDir(t), entireapi.WithAPIURL("http://127.0.0.1:9999/"))
+	apiURL, repoID, err := r.Target(t.Context())
+	if err != nil || apiURL != "http://127.0.0.1:9999" || repoID != testRepoID {
+		t.Fatalf("Target = %q, %q, %v", apiURL, repoID, err)
+	}
+}
+
+func TestOverridesSkipRepoView(t *testing.T) {
+	f := newFakeEntire(t)
+	r := entireapi.New(f.bin, "", realDir(t),
+		entireapi.WithAPIURL("http://localhost:8082"), entireapi.WithRepoID("01ARZ3NDEKTSV4RRFFQ69G5FAV"))
+	for range 2 {
+		apiURL, repoID, err := r.Target(t.Context())
+		if err != nil || apiURL != "http://localhost:8082" || repoID != "01ARZ3NDEKTSV4RRFFQ69G5FAV" {
+			t.Fatalf("Target = %q, %q, %v", apiURL, repoID, err)
+		}
+		if err := r.RefreshTarget(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls := f.calls(); len(calls) != 0 {
+		t.Fatalf("entire ran with both overrides set: %q", calls)
+	}
+}
+
+func TestRepoIDOverrideStillAsksForTheURL(t *testing.T) {
+	f := newFakeEntire(t)
+	f.set(viewOut, `{"apiUrl":"https://aws-us-east-2.api.entire.io"}`)
+	r := entireapi.New(f.bin, "", realDir(t), entireapi.WithRepoID("01ARZ3NDEKTSV4RRFFQ69G5FAV"))
+	apiURL, repoID, err := r.Target(t.Context())
+	if err != nil || apiURL != "https://aws-us-east-2.api.entire.io" || repoID != "01ARZ3NDEKTSV4RRFFQ69G5FAV" {
+		t.Fatalf("Target = %q, %q, %v", apiURL, repoID, err)
+	}
+	if n := f.countCalls("repo view --json"); n != 1 {
+		t.Fatalf("repo view ran %d times, want 1", n)
+	}
+}
+
+func TestRepoIDOverrideMustBeAULID(t *testing.T) {
+	f := newFakeEntire(t)
+	for _, id := range []string{"dev/entire-api", "01ARZ3NDEKTSV4RRFFQ69G5FA", "01ARZ3NDEKTSV4RRFFQ69G5FAI", "81ARZ3NDEKTSV4RRFFQ69G5FAV"} {
+		r := entireapi.New(f.bin, "", realDir(t), entireapi.WithAPIURL("http://localhost:8082"), entireapi.WithRepoID(id))
+		if _, _, err := r.Target(t.Context()); err == nil || !strings.Contains(err.Error(), "not a ULID") {
+			t.Errorf("Target with repo ID %q = %v, want a ULID error", id, err)
+		}
+	}
+}
+
+func TestErrors(t *testing.T) {
+	tests := []struct {
+		name    string
+		files   map[string]string
+		call    func(*entireapi.Resolver) error
+		want    error // nil: neither sentinel
+		wantMsg string
+	}{
+		{
+			name:  "not logged in",
+			files: map[string]string{"token.out": "", "token.err": "Not logged in. Run 'entire login' to authenticate.\n", "token.code": "1"},
+			call:  tokenErr, want: entireapi.ErrNotLoggedIn, wantMsg: "Not logged in",
+		},
+		{
+			name: "token command fails otherwise",
+			// The token on stdout of a failed run must not reach the error.
+			files: map[string]string{"token.err": "refresh login: connection refused\n", "token.code": "1"},
+			call:  tokenErr, wantMsg: "auth token: exit status 1: refresh login: connection refused",
+		},
+		{
+			name:  "empty token",
+			files: map[string]string{"token.out": "\n"},
+			call:  tokenErr, wantMsg: "printed no single token",
+		},
+		{
+			name:  "repo without coordinates",
+			files: map[string]string{viewOut: `{"repo":"/gh/acme/web"}`},
+			call:  targetErr, want: entireapi.ErrRepoNotOnboarded, wantMsg: "gave no repoId/apiUrl",
+		},
+		{
+			name:  "repo unknown to the login",
+			files: map[string]string{viewOut: "", "view.err": `no repo matching "acme/web" visible from your login` + "\n", "view.code": "1"},
+			call:  targetErr, want: entireapi.ErrRepoNotOnboarded, wantMsg: "no repo matching",
+		},
+		{
+			name:  "repo view fails otherwise",
+			files: map[string]string{viewOut: "", "view.err": "not in a git repository\n", "view.code": "1"},
+			call:  targetErr, wantMsg: "repo view --json: exit status 1: not in a git repository",
+		},
+		{
+			name:  "repo view prints garbage",
+			files: map[string]string{viewOut: "Repo: acme/web\n"},
+			call:  targetErr, wantMsg: "decode",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFakeEntire(t)
+			for name, content := range tt.files {
+				f.set(name, content)
+			}
+			err := tt.call(entireapi.New(f.bin, "", realDir(t)))
+			if err == nil {
+				t.Fatal("no error")
+			}
+			for _, sentinel := range []error{entireapi.ErrNotLoggedIn, entireapi.ErrRepoNotOnboarded} {
+				want := tt.want != nil && errors.Is(tt.want, sentinel)
+				if got := errors.Is(err, sentinel); got != want {
+					t.Errorf("errors.Is(%v, %v) = %v, want %v", err, sentinel, got, want)
+				}
+			}
+			if !strings.Contains(err.Error(), tt.wantMsg) {
+				t.Errorf("error %q does not contain %q", err, tt.wantMsg)
+			}
+			if strings.Contains(err.Error(), testToken) {
+				t.Errorf("error leaks the token: %q", err)
+			}
+		})
+	}
+}
+
+func tokenErr(r *entireapi.Resolver) error {
+	_, err := r.Token(context.Background())
+	return err
+}
+
+func targetErr(r *entireapi.Resolver) error {
+	_, _, err := r.Target(context.Background())
+	return err
+}
+
+func TestTimeout(t *testing.T) {
+	f := newFakeEntire(t)
+	f.set("token.sleep", "5")
+	r := entireapi.New(f.bin, "", realDir(t), entireapi.WithTimeout(100*time.Millisecond))
+	start := time.Now()
+	_, err := r.Token(t.Context())
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Token = %v, want a deadline error", err)
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Fatalf("Token took %v after a 100ms timeout", d)
+	}
+}
+
+func TestConcurrentCallsShareOneRun(t *testing.T) {
+	f := newFakeEntire(t)
+	f.set("token.sleep", "0.2")
+	f.set("view.sleep", "0.2")
+	r := entireapi.New(f.bin, "", realDir(t))
+	ctx := t.Context()
+
+	run := func() {
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Go(func() {
+				if tok, err := r.Token(ctx); err != nil || tok == "" {
+					t.Errorf("Token = %q, %v", tok, err)
+				}
+				if _, _, err := r.Target(ctx); err != nil {
+					t.Errorf("Target: %v", err)
+				}
+			})
+		}
+		wg.Wait()
+	}
+	run()
+	if err := r.RefreshToken(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.RefreshTarget(ctx); err != nil {
+		t.Fatal(err)
+	}
+	run()
+	if n, m := f.countCalls("auth token"), f.countCalls("repo view --json"); n != 2 || m != 2 {
+		t.Fatalf("auth token ran %d times, repo view %d; want once each per refresh", n, m)
+	}
+}
+
+// TestRealEntire checks the resolver against the installed entire and a real
+// login. It runs only when ENTIRE_STREAM_REAL_REPO names a checkout;
+// ENTIRE_STREAM_REAL_CONTEXT picks the login context, and
+// ENTIRE_STREAM_REAL_API / ENTIRE_STREAM_REAL_REPO_ID set the overrides. With a
+// target it GETs the repo's stream sessions to check the token is accepted.
+func TestRealEntire(t *testing.T) {
+	repo := os.Getenv("ENTIRE_STREAM_REAL_REPO")
+	if repo == "" {
+		t.Skip("set ENTIRE_STREAM_REAL_REPO to a checkout to run against the real entire")
+	}
+	r := entireapi.New("entire", os.Getenv("ENTIRE_STREAM_REAL_CONTEXT"), repo,
+		entireapi.WithAPIURL(os.Getenv("ENTIRE_STREAM_REAL_API")),
+		entireapi.WithRepoID(os.Getenv("ENTIRE_STREAM_REAL_REPO_ID")))
+	tok, err := r.Token(t.Context())
+	t.Logf("token: %d bytes, err %v", len(tok), err)
+	apiURL, repoID, err := r.Target(t.Context())
+	t.Logf("target: apiUrl %q repoId %q, err %v", apiURL, repoID, err)
+	if tok == "" || err != nil {
+		return
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, apiURL+"/api/v0/repos/"+repoID+"/stream/sessions", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+tok)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET stream sessions: %v", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 512)) //nolint:errcheck // only logged
+	t.Logf("GET %s: %s %s", req.URL, resp.Status, body)
+}
