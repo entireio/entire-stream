@@ -200,13 +200,6 @@ func (p *Project) excluded(ctx context.Context, path string) (bool, error) {
 	return false, nil
 }
 
-// EnsureExcluded keeps path (relative to the checkout) out of git: unless
-// git already ignores it, it appends comment and rule to the repository's
-// local info/exclude.
-func (p *Project) EnsureExcluded(ctx context.Context, path, rule, comment string) error {
-	return p.ensureExcluded(ctx, path, rule, comment)
-}
-
 func (p *Project) ensureExcluded(ctx context.Context, path, rule, comment string) (err error) {
 	ignored, err := p.excluded(ctx, path)
 	if err != nil || ignored {

@@ -1,13 +1,15 @@
 # Claude live stream to entire-api
 
 Status: implemented (all phases of [the plan](claude-live-stream-plan.md);
-`entire stream claude` checked end to end with real Claude against a local
+`entire live claude` checked end to end with real Claude against a local
 entire-api). Still open: the [open items](#open-items) below, Claude's
-interactive TUI and permission prompts under `entire stream claude` (a human
+interactive TUI and permission prompts under `entire live claude` (a human
 check), and [the follow-ups](../live-stream-followups.md). Usage is in the
-README. This is a new path, not an extension of the ACP prototype
-(`internal/streamobserver`, `acp-debug-server`): nothing here depends on it,
-and it can be deleted independently.
+README. This is the final implementation, with its own command (`entire live`,
+binary `cmd/entire-live`), not an extension of the ACP prototype (`entire
+stream`, `internal/streamcmd`, `internal/claudehooks`,
+`internal/streamobserver`, `acp-debug-server`): neither imports the other
+(`internal/archtest` checks it), and either can be deleted independently.
 
 ## Goal
 
@@ -30,7 +32,7 @@ In:
 
 - Claude Code sessions in the current checkout, discovered by hooks and native
   file notifications, and their subagent transcripts.
-- `entire stream claude`: start the stream and run `claude` opted in, in the same
+- `entire live claude`: start the stream and run `claude` opted in, in the same
   terminal.
 - Resume after network failures and process restarts without losing or
   duplicating anything.
@@ -53,7 +55,7 @@ The layers, what each one hides, and where future additions go are described in
 Dependencies point down only. No package imports a sibling or a package above it.
 
 ```text
-                 streamcmd            wiring only: flags, builds and connects the rest
+                  livecmd             wiring only: flags, builds and connects the rest
                 /     |     \     \
            claude     |      \    entireapi
               \       |       \
@@ -66,13 +68,15 @@ Dependencies point down only. No package imports a sibling or a package above it
 | --- | --- | --- | --- |
 | `internal/livestream` | The protocol: seq, ack, send buffer, POSTs, retries, stream state file | Agents, transcripts, the CLI library, the `entire` binary | stdlib |
 | `internal/sessionsource` | Reading a transcript with an adapter, the event sequence, `ResetTo`, size caps | Claude, hooks, fsnotify, HTTP | `livestream`, `cli/transcript` (`Record`) |
-| `internal/claude` | Where Claude transcripts live, hooks, fsnotify, building the Claude adapter | Remote HTTP, seq/ack, event shapes | `sessionsource`, `cli/transcript` (`NewClaudeAdapter`), `claudehooks`, `localfs`, `fsnotify`; `net/http` only for the loopback hook receiver and `entire stream hook`'s send to it |
+| `internal/claude` | Where Claude transcripts live, hooks, fsnotify, building the Claude adapter | Remote HTTP, seq/ack, event shapes | `sessionsource`, `cli/transcript` (`NewClaudeAdapter`), `localfs`, `fsnotify`; `net/http` only for the loopback hook receiver and `entire live hook`'s send to it |
 | `internal/entireapi` | Token and repo target from the `entire` CLI, caching | Everything else | stdlib (`os/exec`) |
-| `internal/streamcmd` | `entire stream claude`, flags, wiring | Any internals | all of the above |
+| `internal/livecmd` | `entire live` (`claude`, `hooks`, `hook`, `agent-help`), flags, wiring | Any internals | all of the above, `localfs` |
 
 The agent package's only jobs are *where* the transcript is and *when* it
 changed. Code it needs from `internal/streamobserver` (safe paths, directory
-watch, hook receiver) is copied, not shared, so the two paths stay independent.
+watch, hook receiver) and `internal/claudehooks` (the hook installer) is
+copied, not shared, so the two paths stay independent; only
+`internal/localfs` (rooted file helpers) is shared.
 
 ### Interfaces
 
@@ -140,7 +144,7 @@ type Session interface {
 	Stop()                          // observer stopping; leave the stream open
 }
 
-type Options struct{ CLIVersion string } // session.open cliVersion: the entire-stream version
+type Options struct{ CLIVersion string } // session.open cliVersion: the entire-live version
 
 func NewStarter(c *livestream.Client, opts Options) *Starter
 func (s *Starter) Start(ctx context.Context, t Transcript) (Session, error)
@@ -166,7 +170,17 @@ type Config struct {
 	Active func(n int)         // roots hooked in this run with no SessionEnd yet, on change
 }
 func Run(ctx context.Context, cfg Config, sessions Starter) error
-func HandleHook(ctx context.Context, in io.Reader, endpoint string) error // `entire stream hook`
+func HandleHook(ctx context.Context, in io.Reader, endpoint string) error // `entire live hook`
+
+// claude: the hook installer
+const (
+	SettingsPath = ".claude/settings.local.json"
+	HookCommand  = "entire live hook" // one per hook event, timeout 2 s
+)
+func ResolveCheckout(ctx context.Context, cwd string) (*Checkout, error) // Checkout.Repo
+func (c *Checkout) HooksInstalled(ctx context.Context) (bool, error)
+func (c *Checkout) ChangeHooks(ctx context.Context, install bool) (changed bool, err error)
+func (c *Checkout) EnsureExcluded(ctx context.Context, path, rule, comment string) error
 ```
 
 ## Event sequence
@@ -280,7 +294,7 @@ must match `[A-Za-z0-9._:-]{1,128}` (Claude's UUIDs and
 `Config.StatePath`, `<checkout>/.entire/tmp/streaming.json` in the command.
 `livestream` knows nothing about git: keeping the file out of git is the
 caller's job (`.entire/tmp/` is ignored by the CLI's `.entire/.gitignore`; if a
-repo lacks that rule, `streamcmd` adds `/.entire/tmp/` to git's local
+repo lacks that rule, `livecmd` adds `/.entire/tmp/` to git's local
 `info/exclude`). An empty `StatePath` keeps the state in memory only.
 
 ```json
@@ -326,7 +340,7 @@ old stream's events.
 
 ## Credentials and routing (`entireapi`)
 
-Shell out to the `entire` binary that dispatched `entire stream`, with the same
+Shell out to the `entire` binary that dispatched `entire live`, with the same
 `--context`:
 
 - `entire auth token` → bearer token (cached; refreshed on 401).
@@ -383,9 +397,9 @@ Hook receiver and opt-in:
   `http://127.0.0.1:PORT/live-hook#TOKEN` to `Config.Ready`; that is the
   `ENTIRE_STREAM` value. The path `/live-hook` (`claude.HookPath`) differs
   from the ACP observer's `/hook`, which uses the same variable: `entire
-  stream hook` sends to `claude.HandleHook` for a `/live-hook` value and to
-  the ACP observer's handler otherwise. `claude.HandleHook` is the
-  `entire stream hook` callback: without `ENTIRE_STREAM` it returns without reading stdin;
+  live hook` sends to `claude.HandleHook` only for a `/live-hook` value and
+  ignores any other. `claude.HandleHook` is the
+  `entire live hook` callback: without `ENTIRE_STREAM` it returns without reading stdin;
   otherwise it posts only the session's identity (checkout, session ID,
   transcript path, event, agent ID and transcript path; at most 16 KiB, never
   the prompt or messages) to a literal loopback address, within 150 ms. A
@@ -452,15 +466,21 @@ When:
   if a flush doesn't; what was not acked by then is reported, and that
   stream stays open.
 
-## `entire stream claude`
+## `entire live claude`
 
-`entire stream claude [flags] [-- claude-args...]`:
+`entire live claude [flags] [-- claude-args...]`:
 
 1. Resolves the checkout (`--cwd`), the Claude home (`--claude-config-dir`,
    `CLAUDE_CONFIG_DIR`, `~/.claude`) and, unless `--no-launch`, `claude`
    (`--claude BIN`, default `claude` on `PATH`).
-2. Installs the hooks with the same first-use consent as `entire stream`
-   (`--install-hooks` for non-interactive use).
+2. Installs the hooks (`claude.Checkout.ChangeHooks`: `entire live hook` for
+   `SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`, `SessionEnd`,
+   `SubagentStart` and `SubagentStop` in `.claude/settings.local.json`, kept
+   out of git through `info/exclude`) after first-use consent: a prompt on a
+   terminal, else `--install-hooks` (which also refreshes them). `entire live
+   hooks install|uninstall` does the same on its own. Only the exact `entire
+   live hook` entries are added or removed: the ACP prototype's (`entire
+   stream hook`) and any other hooks in the file are kept.
 3. Keeps `.entire/tmp/` out of git: nothing when git already ignores
    `.entire/tmp/streaming.json` (the CLI's `.entire/.gitignore` has `tmp/`),
    else `/.entire/tmp/` is added to git's `info/exclude`.
@@ -478,7 +498,7 @@ When:
    arguments, the inherited stdin/stdout/stderr and environment plus
    `ENTIRE_STREAM`.
 
-Status lines are prefixed `entire stream: ` and never carry content or the
+Status lines are prefixed `entire live: ` and never carry content or the
 token: the target, each session's live link the first time it starts
 (`--viewer URL` with the session ID, else the API's viewer stream URL),
 retries and refusals. They never land in Claude's terminal UI: they go to

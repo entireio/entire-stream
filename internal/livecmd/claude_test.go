@@ -1,4 +1,4 @@
-package streamcmd
+package livecmd
 
 import (
 	"bytes"
@@ -6,8 +6,6 @@ import (
 	"errors"
 	"flag"
 	"io"
-	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,12 +13,28 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/entireio/entire-stream/internal/livestream"
 )
 
-const testRepoID = "01M5CMNQ3J4T730J7VG190KSD0"
+const (
+	testRepoID = "01M5CMNQ3J4T730J7VG190KSD0"
+	cwdFlag    = "--cwd"
+)
+
+// checkout is a new git checkout, away from the developer's git config and
+// home. Tests using it don't run in parallel: git inherits the environment.
+func checkout(t *testing.T) string {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	dir := t.TempDir()
+	if out, err := exec.CommandContext(t.Context(), "git", "init", "-q", dir).CombinedOutput(); err != nil {
+		t.Fatalf("%s %v", out, err)
+	}
+	return dir
+}
 
 func TestParseClaudeFlags(t *testing.T) {
 	t.Parallel()
@@ -58,7 +72,7 @@ func fakeEntire(t *testing.T) string {
 	return script(t, "entire", `for a in "$@"; do [ "$a" = token ] && { echo tok-SECRET-123; exit 0; }; done; echo "unexpected $*" >&2; exit 2`+"\n")
 }
 
-// claudeCommand is `entire stream claude` on dir with fake as claude, a fake
+// claudeCommand is `entire live claude` on dir with fake as claude, a fake
 // entire and an unreachable API (no session starts, so nothing is sent).
 func claudeCommand(t *testing.T, dir, fake string) []string {
 	t.Helper()
@@ -68,7 +82,7 @@ func claudeCommand(t *testing.T, dir, fake string) []string {
 	}
 }
 
-// runFakeClaude runs `entire stream claude` with a fake claude that reports
+// runFakeClaude runs `entire live claude` with a fake claude that reports
 // its arguments, its stdin and whether it was opted in, then exits with code.
 func runFakeClaude(t *testing.T, dir, code string) (stdout, stderr string, err error) {
 	t.Helper()
@@ -125,7 +139,7 @@ func TestSecondObserverFailsWithWhatToDo(t *testing.T) {
 	ran := filepath.Join(t.TempDir(), "ran")
 	fake := script(t, "claude", "touch '"+ran+"'\n")
 	err := Run(t.Context(), claudeCommand(t, dir, fake), strings.NewReader(""), io.Discard, io.Discard, false)
-	if !errors.Is(err, livestream.ErrStateLocked) || !strings.Contains(err.Error(), "entire stream claude --no-launch") {
+	if !errors.Is(err, livestream.ErrStateLocked) || !strings.Contains(err.Error(), "entire live claude --no-launch") {
 		t.Fatalf("err = %v, want the lock error and what to do", err)
 	}
 	if _, err := os.Stat(ran); !errors.Is(err, os.ErrNotExist) {
@@ -152,44 +166,6 @@ func TestCLIGitignoreNeedsNoExcludeRule(t *testing.T) {
 	out, err := exec.CommandContext(t.Context(), "git", "-C", dir, "status", "--porcelain", "--untracked-files=all").CombinedOutput()
 	if err != nil || strings.TrimSpace(string(out)) != "?? .entire/.gitignore" {
 		t.Fatalf("git status = %q, %v; want only the CLI's .gitignore", out, err)
-	}
-}
-
-// `entire stream hook` sends to the live stream's receiver for a
-// /live-hook value and to the ACP observer's otherwise, printing nothing.
-func TestHookDispatchesOnTheReceiverPath(t *testing.T) {
-	type delivery struct{ path, kind string }
-	got := make(chan delivery, 4)
-	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var e struct {
-			Kind string `json:"kind"`
-		}
-		_ = json.NewDecoder(r.Body).Decode(&e) //nolint:errcheck // an empty kind fails the test
-		got <- delivery{r.URL.Path, e.Kind}
-		w.WriteHeader(http.StatusAccepted)
-	})}
-	go func() { _ = srv.Serve(ln) }() //nolint:errcheck // closed below
-	defer srv.Close()
-	token := strings.Repeat("a", 64)
-	payload := `{"session_id":"s1","transcript_path":"/t/s1.jsonl","cwd":"/repo","hook_event_name":"UserPromptSubmit","prompt":"PRIVATE"}`
-	for path, wantKind := range map[string]string{"/live-hook": "UserPromptSubmit", "/hook": "TurnStart"} {
-		t.Setenv("ENTIRE_STREAM", "http://"+ln.Addr().String()+path+"#"+token)
-		var out, errout bytes.Buffer
-		if err := Run(t.Context(), []string{"hook"}, strings.NewReader(payload), &out, &errout, false); err != nil || out.Len()+errout.Len() != 0 {
-			t.Fatalf("%s: err %v, output %q %q", path, err, out.String(), errout.String())
-		}
-		select {
-		case d := <-got:
-			if d.path != path || !strings.EqualFold(d.kind, wantKind) {
-				t.Fatalf("delivered %+v, want path %s kind %s", d, path, wantKind)
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatalf("%s: nothing delivered", path)
-		}
 	}
 }
 
@@ -281,7 +257,7 @@ func TestStatusLogRotatesAndKeepsStops(t *testing.T) {
 	}
 }
 
-// agent-help (text and --json) and `claude -h` document `entire stream
+// agent-help (text and --json) and `claude -h` document `entire live
 // claude` and every one of its flags.
 func TestClaudeHelpNamesEveryFlag(t *testing.T) {
 	t.Parallel()
@@ -303,8 +279,8 @@ func TestClaudeHelpNamesEveryFlag(t *testing.T) {
 	var names []string
 	claudeFlags(&claudeOptions{}, io.Discard).VisitAll(func(f *flag.Flag) { names = append(names, f.Name) })
 	for name, help := range map[string]string{agentHelp: text, agentHelp + " --json": decoded.Help, claudeHelp: h} {
-		if !strings.Contains(help, "entire stream claude") || !strings.Contains(help, "stream.log") {
-			t.Errorf("%s does not describe entire stream claude:\n%s", name, help)
+		if !strings.Contains(help, "entire live claude") || !strings.Contains(help, "stream.log") {
+			t.Errorf("%s does not describe entire live claude:\n%s", name, help)
 		}
 		for _, f := range names {
 			// agent-help writes --flag; the flag package's -h writes -flag.

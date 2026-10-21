@@ -209,7 +209,7 @@ func (h *harness) agentTranscript(id, agent string) string {
 }
 
 // hook delivers a Claude hook payload through HandleHook, as
-// `entire stream hook` does.
+// `entire live hook` does.
 func (h *harness) hook(event, id string, extra map[string]string) {
 	h.t.Helper()
 	payload := map[string]string{"session_id": id, "transcript_path": h.transcript(id), "cwd": h.repo, "hook_event_name": event, "prompt": "PRIVATE"}

@@ -5,6 +5,8 @@ phase 8 pending its commit).
 Left: Victor's review, the phase 5 and phase 7 items that are unticked below
 (each says why), and [the follow-ups](../live-stream-followups.md).
 
+Restructured after phase 8: the live stream has its own entry point, `entire live` (`cmd/entire-live`, `internal/livecmd`, hooks `entire live hook` installed by `internal/claude`), and `streamcmd`, `claudehooks` and `cmd/entire-stream` are back to `main` (phases below name what they built then; the runbooks use `entire-live`).
+
 Implements [the spec](claude-live-stream.md). Phases build bottom-up along the
 dependency graph, so every phase is tested against real code below it and fakes
 above it. The real server is hit early (phase 4), before any Claude-specific
@@ -230,7 +232,7 @@ In zsh, write `${S}:agent:…`, not `$S:agent:…` (`:a` is a modifier).
    of a stopped run before `--resume`; `session_closed` by clearing `closed`
    and lowering `lastAck` of a finished run and resuming it with one more line.
 
-Phase 7 reuses steps 1-3 with `entire stream claude` instead of the replay
+Phase 7 reuses steps 1-3 with `entire live claude` instead of the replay
 (its `--api` pointed at the outage proxy for step 3) and `--check` on the
 final Claude transcript.
 
@@ -306,7 +308,7 @@ v2 viewer:
       256 KiB to its transcript: it keeps 150 000 bytes of stdout and persists
       the rest to a file; the cap was shown on a synthetic transcript).
 - [ ] Claude's own terminal UI, permissions and exit code are unchanged by
-      running under `entire stream claude`. Exit code, arguments and stdio
+      running under `entire live claude`. Exit code, arguments and stdio
       checked, and no status byte reaches the terminal while `claude` runs
       (status goes to `.entire/tmp/stream.log`); the interactive TUI and
       permission prompts need a human check.
@@ -324,18 +326,18 @@ agent package section.
 ### Phase 7 runbook
 
 Setup: local entire-api on :8082 (`LIVE_SESSIONS_ENABLED=true`), a login for
-its core (`localhost:8180`), the seeded repo. `entire stream hook` runs the
-`entire-stream` that `entire` finds first, and its managed plugin directory
+its core (`localhost:8180`), the seeded repo. `entire live hook` runs the
+`entire-live` that `entire` finds first, and its managed plugin directory
 comes before `PATH`: point `ENTIRE_PLUGIN_DIR` at a directory whose
-`bin/entire-stream` is this build (or reinstall the plugin with
-`entire plugin install ./bin/entire-stream`), else an older binary handles
+`bin/entire-live` is this build (or reinstall the plugin with
+`entire plugin install ./bin/entire-live`), else an older binary handles
 the hooks and the observer reports refused hook events.
 
 ```sh
 mkdir -p "$W/bin" "$W/plugins/bin"                    # W: a scratch directory
-go build -o "$W/bin/entire-stream" ./cmd/entire-stream
+go build -o "$W/bin/entire-live" ./cmd/entire-live
 go build -o "$W/bin/replay" ./cmd/live-stream-replay
-cp "$W/bin/entire-stream" "$W/plugins/bin/"
+cp "$W/bin/entire-live" "$W/plugins/bin/"
 export ENTIRE_PLUGIN_DIR=$W/plugins PATH=$W/bin:$PATH
 R=(--api http://localhost:8082 --repo-id 01M5CMNQ3J4T730J7VG190KSD0 --context localhost:8180)
 P=$W/repo   # a git checkout (git init, a couple of files, one commit); use its real path (pwd -P)
@@ -359,8 +361,8 @@ jq -c --arg id "$ID" '.[$id]' .entire/tmp/streaming.json                  # stre
    starts a new stream that resends from line 1):
 
    ```sh
-   entire-stream claude "${R[@]}" --install-hooks -- -p "Read README.md and pkg/greet/greet.go, then run 'go run ./cmd/hello' with the Bash tool and tell me its output in one line." --allowedTools "Read,Bash(go run:*)" </dev/null
-   entire-stream claude "${R[@]}" -- -p --resume "$ID" "Grep for 'func ' across the repo and list the functions." --allowedTools "Read,Grep" </dev/null
+   entire-live claude "${R[@]}" --install-hooks -- -p "Read README.md and pkg/greet/greet.go, then run 'go run ./cmd/hello' with the Bash tool and tell me its output in one line." --allowedTools "Read,Bash(go run:*)" </dev/null
+   entire-live claude "${R[@]}" -- -p --resume "$ID" "Grep for 'func ' across the repo and list the functions." --allowedTools "Read,Grep" </dev/null
    ```
 
 2. Subagent: check the child too, `--session "$ID:agent:<agentId>"
@@ -368,7 +370,7 @@ jq -c --arg id "$ID" '.[$id]' .entire/tmp/streaming.json                  # stre
    `parentSessionId`).
 
    ```sh
-   entire-stream claude "${R[@]}" -- -p "Use the Agent tool with an Explore subagent to list the Go files in this repository and their package names. Then summarize its answer in two lines." --allowedTools "Agent,Task,Read,Glob,Grep" </dev/null
+   entire-live claude "${R[@]}" -- -p "Use the Agent tool with an Explore subagent to list the Go files in this repository and their package names. Then summarize its answer in two lines." --allowedTools "Agent,Task,Read,Glob,Grep" </dev/null
    ```
 
 3. Kill the observer mid-session, restart it while Claude works: the
@@ -376,11 +378,11 @@ jq -c --arg id "$ID" '.[$id]' .entire/tmp/streaming.json                  # stre
    `streamId` stays, and the `SessionEnd` reaches the new observer (`closed`).
 
    ```sh
-   entire-stream claude "${R[@]}" --no-launch >o1.out 2>o1.err & O=$!; sleep 2
+   entire-live claude "${R[@]}" --no-launch >o1.out 2>o1.err & O=$!; sleep 2
    ENV=$(sed -n "s/.*export ENTIRE_STREAM='\(.*\)'/\1/p" o1.out)
    ENTIRE_STREAM=$ENV claude -p "Run these as three separate Bash tool calls, one at a time: 'sleep 4; echo one', then 'sleep 4; echo two', then 'sleep 4; echo three'. Then reply with the three outputs on one line." --allowedTools "Bash(sleep:*)" </dev/null & C=$!
    sleep 9; kill -9 $O; sleep 3
-   entire-stream claude "${R[@]}" --no-launch >o2.out 2>o2.err & O2=$!
+   entire-live claude "${R[@]}" --no-launch >o2.out 2>o2.err & O2=$!
    wait $C; sleep 3; kill -INT $O2
    ```
 
@@ -388,7 +390,7 @@ jq -c --arg id "$ID" '.[$id]' .entire/tmp/streaming.json                  # stre
 
    ```sh
    replay --outage-proxy 127.0.0.1:18082 --api http://localhost:8082 & X=$!
-   entire-stream claude --api http://127.0.0.1:18082 --repo-id 01M5CMNQ3J4T730J7VG190KSD0 --context localhost:8180 -- -p "Run these as four separate Bash tool calls, one at a time: 'sleep 3; echo a', 'sleep 3; echo b', 'sleep 3; echo c', 'sleep 3; echo d'. Then reply with the outputs on one line." --allowedTools "Bash(sleep:*)" </dev/null & C=$!
+   entire-live claude --api http://127.0.0.1:18082 --repo-id 01M5CMNQ3J4T730J7VG190KSD0 --context localhost:8180 -- -p "Run these as four separate Bash tool calls, one at a time: 'sleep 3; echo a', 'sleep 3; echo b', 'sleep 3; echo c', 'sleep 3; echo d'. Then reply with the outputs on one line." --allowedTools "Bash(sleep:*)" </dev/null & C=$!
    sleep 6; kill -USR1 $X; sleep 8; kill -USR2 $X; wait $C; kill $X
    ```
 
@@ -399,11 +401,11 @@ jq -c --arg id "$ID" '.[$id]' .entire/tmp/streaming.json                  # stre
    a later resume continues the same `streamId` and closes it:
 
    ```sh
-   entire-stream claude "${R[@]}" --no-launch >o.out 2>o.err & O=$!; sleep 2
+   entire-live claude "${R[@]}" --no-launch >o.out 2>o.err & O=$!; sleep 2
    ENV=$(sed -n "s/.*export ENTIRE_STREAM='\(.*\)'/\1/p" o.out)
    ENTIRE_STREAM=$ENV claude -p "Run 'sleep 4; echo first' and then 'sleep 4; echo second' as two separate Bash tool calls, then reply with both outputs." --allowedTools "Bash(sleep:*)" </dev/null & C=$!
    sleep 7; kill -INT $O; wait $C
-   entire-stream claude "${R[@]}" -- -p --resume "$ID" "Now run 'echo third' with Bash and reply with its output." --allowedTools "Bash(echo:*)" </dev/null
+   entire-live claude "${R[@]}" -- -p --resume "$ID" "Now run 'echo third' with Bash and reply with its output." --allowedTools "Bash(echo:*)" </dev/null
    ```
 
 6. Large tool output: `cat` of a 432 000-byte file outside the checkout
@@ -417,9 +419,9 @@ jq -c --arg id "$ID" '.[$id]' .entire/tmp/streaming.json                  # stre
    `[entire-stream: truncated 169856 of 432000 bytes]`.
 
 7. Exit code and stdio: a fake `--claude` script that exits 3 gives 3; SIGINT
-   to `entire-stream` alone is ignored (claude finishes, 3); SIGTERM is
+   to `entire-live` alone is ignored (claude finishes, 3); SIGTERM is
    forwarded (the script's trap exits 42, so does the command);
-   `entire-stream claude ... -- --version` prints the same bytes as
+   `entire-live claude ... -- --version` prints the same bytes as
    `claude --version`; `-- --no-such-flag` exits 1 like `claude`.
 
 8. `git status --porcelain --untracked-files=all` is empty after these runs,

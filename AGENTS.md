@@ -1,18 +1,36 @@
 # Session streaming implementation guidance
 
-## Claude live stream to entire-api
+## Final implementation: Claude live stream to entire-api
 
-The new path that streams Claude sessions to entire-api's live-session ingest
-(`internal/livestream`, `internal/sessionsource`, `internal/claude`,
-`internal/entireapi`) is **not** a PoC. Follow
-[its spec](docs/specs/claude-live-stream.md): automatic resume, persisted stream
-state and the tests it lists are in scope, and the PoC limits below (no durable
-state, no automatic recovery, stop on a failed POST) do not apply to it. Keep its
-package boundaries: dependencies point down only, agent-specific code stays in
-the agent package, and nothing in it depends on the ACP prototype
-(`internal/streamobserver`, `internal/acpdebug`).
+These packages and commands are the **final implementation**, not a PoC:
+
+- `cmd/entire-live`: the `entire live` external command (`entire live claude`,
+  `entire live claude --no-launch`, `entire live hooks install|uninstall`,
+  `entire live hook`, `entire live agent-help`).
+- `cmd/live-stream-replay`: replays a transcript to entire-api and checks the
+  server's snapshot (`--check`).
+- `internal/livecmd` (command), `internal/claude` (agent, including its own
+  hook installer), `internal/sessionsource` (transcript),
+  `internal/livestream` (protocol), `internal/entireapi` (credentials).
+
+Follow [its spec](docs/specs/claude-live-stream.md) and
+[architecture](docs/live-stream-architecture.md): automatic resume, persisted
+stream state and the tests it lists are in scope, and the PoC limits below (no
+durable state, no automatic recovery, stop on a failed POST) do not apply to
+it. Keep its package boundaries: dependencies point down only, agent-specific
+code stays in the agent package, and it never imports the ACP prototype, nor
+the prototype it (`internal/archtest` enforces both, directly and
+transitively). What it needs from the prototype is copied, not imported.
+`internal/localfs` is a small helper shared by both, with no behaviour of
+either.
 
 ## ACP prototype
+
+Everything else is the ACP prototype (the PoC): `cmd/entire-stream` (`entire
+stream`, its hooks, `list`, `codex:`), `cmd/acp-debug-server`, `cmd/acp-chat`,
+`internal/streamcmd`, `internal/claudehooks`, `internal/streamobserver`,
+`internal/stream`, `internal/acpdebug`, `internal/acpchat`,
+`internal/acpclient`.
 
 The rest of these instructions apply to the session streaming PoC. This repository is a
 monorepo; preserve unrelated projects and existing conventions.

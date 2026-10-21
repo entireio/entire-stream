@@ -174,7 +174,7 @@ func (w *directoryWatch) refresh() (bool, error) {
 		}
 		after, err := os.Lstat(path)
 		if err != nil || !after.IsDir() || after.Mode()&os.ModeSymlink != 0 || !os.SameFile(info, after) {
-			return false, errors.New("claude: a transcript watch directory changed while attaching; restart 'entire stream claude'")
+			return false, errors.New("claude: a transcript watch directory changed while attaching; restart 'entire live claude'")
 		}
 		changed = true
 	}

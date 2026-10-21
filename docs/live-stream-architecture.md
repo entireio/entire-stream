@@ -17,13 +17,19 @@ and where future additions go. The behaviour itself is specified in
   agent's transcript, so the protocol layer keeps only a thin state
   (`streamId`, `lastSeq`, `lastAck`) and its buffer is a cache.
 - **No shared helpers across layers.** Code a layer needs from the ACP prototype
-  is copied, not imported; there is no common "utils" package.
+  is copied, not imported; there is no common "utils" package. The one
+  exception is `internal/localfs`, a few rooted, no-symlink file helpers with no
+  behaviour of either side.
+- **The final implementation and the prototype are separate.** The live stream
+  (these layers, `cmd/entire-live`, `cmd/live-stream-replay`) never imports the
+  ACP prototype, and the prototype never imports it, directly or transitively.
+  Each has its own command: `entire live` here, `entire stream` there.
 
 ## Layers
 
 ```text
             ┌────────────────────────────────────────────────────────────┐
-command     │ streamcmd     flags, `entire stream claude`, wiring        │
+command     │ livecmd       flags, `entire live claude`, wiring          │
             └───────┬───────────────┬────────────────────────┬───────────┘
                     │               │                        │
             ┌───────▼──────┐        │                ┌───────▼───────┐
@@ -42,11 +48,20 @@ protocol    │ livestream                                             │ ─�
 
 | Layer | Package | Imports | Must not know |
 | --- | --- | --- | --- |
-| Command | `internal/streamcmd` | everything below | any layer's internals |
-| Agent | `internal/claude` | `sessionsource`, `cli/transcript` (adapter constructor only), `claudehooks`, `localfs`, `fsnotify`; `net/http` only for the loopback hook receiver | remote HTTP, seq/ack, event shapes |
+| Command | `internal/livecmd` (binary `cmd/entire-live`) | everything below, `localfs` | any layer's internals |
+| Agent | `internal/claude` | `sessionsource`, `cli/transcript` (adapter constructor only), `localfs`, `fsnotify`; `net/http` only for the loopback hook receiver | remote HTTP, seq/ack, event shapes |
 | Credentials | `internal/entireapi` | stdlib (`os/exec`) | everything else |
 | Transcript | `internal/sessionsource` | `livestream`, `cli/transcript` (`Record`) | which agent, hooks, file watching, HTTP |
 | Protocol | `internal/livestream` | stdlib | agents, transcripts, the CLI library, the `entire` binary |
+| Shared | `internal/localfs` | stdlib | everything: rooted file helpers only, used by both the live stream and the ACP prototype |
+
+`internal/archtest` checks each row, and the separation from the ACP prototype
+(`internal/streamobserver`, `internal/acpdebug`, `internal/acpchat`,
+`internal/acpclient`, `internal/stream`, `internal/streamcmd`,
+`internal/claudehooks` and their commands): no package of the live stream
+depends on one of them, directly, transitively or in its tests, and none of
+them depends on the live stream. Every package of the module must be listed
+as final, prototype or shared, so a new one is placed on purpose.
 
 ### Protocol: `livestream`
 
@@ -107,8 +122,12 @@ one-method interface (`Start(ctx, Transcript) (Session, error)`) that
 `Config` holds `Repo`, `ClaudeHome`, `Ready` (receives the `ENTIRE_STREAM`
 value, whose path is `HookPath`, `/live-hook`), `HookState`, `Active`,
 `Report` and `FinalFlush` (the bound for flushing ended sessions when `Run`'s
-context ends). `HandleHook` is the `entire stream hook` callback that sends
-to it.
+context ends). `HandleHook` is the `entire live hook` callback that sends
+to it. The hook installer is here too, because where Claude's hooks go is
+Claude-specific: `ResolveCheckout(ctx, cwd)` returns a `Checkout` with
+`HooksInstalled`, `ChangeHooks(ctx, install)` (one `HookCommand`, `entire
+live hook`, per hook event in `.claude/settings.local.json`) and
+`EnsureExcluded` (git's local `info/exclude`).
 
 **Hides:** the hook receiver and opt-in token, native file notifications, safe
 transcript paths, subagent discovery, debouncing and the end settle, and which
@@ -123,7 +142,10 @@ arrived. It maps all of it onto
 receiver, and the hook command's post to it.
 
 **Promises:** only opted-in sessions of this checkout are started; a session is
-ended only when the agent ends it.
+ended only when the agent ends it. The installer changes only its own exact
+command: the ACP prototype's installer may keep its hooks (`entire stream
+hook`) in the same file, and each keeps the other's entries (they share the
+lock file's name, so they never write it at once).
 
 ### Credentials and routing: `entireapi`
 
@@ -138,20 +160,24 @@ importing it); `ErrNotLoggedIn`, `ErrRepoNotOnboarded`.
 **Hides:** running `entire auth token` and `entire repo view --json`, caching,
 and turning their failures into clear errors.
 
-### Command: `streamcmd`
+### Command: `livecmd`
 
 **Does:** parses flags, builds the layers and connects them; runs the agent
-(`entire stream claude`) opted in. No logic of its own beyond wiring and
-printing status: hook consent, keeping `.entire/tmp/` out of git, running
-`claude` in the same terminal with its exit code, the bounded wait for its
-`SessionEnd`, and routing `entire stream hook` to the right receiver by the
-`ENTIRE_STREAM` path (`/live-hook` here, `/hook` for the ACP observer).
+(`entire live claude`) opted in. No logic of its own beyond wiring and
+printing status: hook consent (`--install-hooks`, or the first-use prompt on
+a terminal), `entire live hooks install|uninstall`, keeping `.entire/tmp/` out
+of git, running `claude` in the same terminal with its exit code, the bounded
+wait for its `SessionEnd`, the status log while claude runs, the summary, and
+`entire live hook` (to `claude.HandleHook`, only for an `ENTIRE_STREAM` value
+whose path is `claude.HookPath`, so a value meant for the ACP observer is
+ignored). `cmd/entire-live` is its `main`: it detects a terminal and exits
+with claude's exit code.
 
 ## Where future additions go
 
 | Addition | Where | What changes elsewhere |
 | --- | --- | --- |
-| A new agent that writes a JSONL transcript the CLI has an adapter for (Cursor, Droid) | A new agent package next to `claude`: its paths, its triggers, its adapter constructor | Nothing; `streamcmd` wires it |
+| A new agent that writes a JSONL transcript the CLI has an adapter for (Cursor, Droid) | A new agent package next to `claude`: its paths, its triggers, its adapter constructor | Nothing; `livecmd` wires it |
 | A new agent whose transcript the CLI can't adapt yet (Codex, Pi, OpenCode) | First an adapter in the CLI's `transcript` package, then an agent package | Nothing here beyond the agent package |
 | An agent driven over ACP | An agent package whose trigger is the ACP connection instead of file watching | Nothing; it calls the same `Changed` / `Ended` |
 | Redaction | `sessionsource`, on each complete line before `Feed` | Format version bump (streams restart once) |

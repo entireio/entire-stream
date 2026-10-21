@@ -21,32 +21,10 @@ import (
 
 const installAction = "install"
 
-// claudeAbout describes 'entire stream claude', in 'entire stream
-// agent-help' and in 'entire stream claude -h'.
-const claudeAbout = `claude streams this checkout's Claude Code sessions, and their subagents, to
-entire-api's live sessions (entire.io shows them live, read-only), then runs
-claude with the arguments after -- in this terminal, opted in through
-ENTIRE_STREAM, and exits with claude's exit code. It needs an 'entire login'
-and a repo onboarded to Entire (a GitHub origin remote). On first use it
-offers to install the local hooks into .claude/settings.local.json (or pass
---install-hooks). Content is NOT redacted yet: use it only in local or
-trusted environments.
-
-Status goes to stderr before claude starts and after it exits (a summary per
-session); while claude runs it goes to .entire/tmp/stream.log, never into
-Claude's terminal. Stream state is kept in .entire/tmp/ (kept out of git).
-Stopping or restarting never closes a stream: the next run resumes it without
-loss. Only Claude's SessionEnd closes it; resuming an ended session
-(-- --resume ID) starts a new stream.
-`
-
 const usage = `Usage: entire stream [--cwd DIR] [--server URL] [--install-hooks] [--pi-agent-dir DIR] [--pi-session-dir DIR]
        entire stream hooks install|uninstall [--cwd DIR]
        entire stream list [--cwd DIR] [--claude-config-dir DIR]
        entire stream codex:<thread-id> [--server URL] [--plain]
-       entire stream claude [--cwd DIR] [--context NAME] [--api URL] [--repo-id ULID]
-                            [--entire BIN] [--claude BIN] [--claude-config-dir DIR]
-                            [--install-hooks] [--viewer URL] [--no-launch] [-- claude-args...]
 
 External command: install the entire-stream binary on PATH or with Entire's
 plugin installer. No checkpoint integration or 'entire enable' is required.
@@ -57,15 +35,14 @@ On first use, offer to install local Claude hooks and a Pi extension. Use
 shared settings, other extensions and checkpoint hooks are untouched. Local git
 exclusions keep both uncommitted.
 
-Without a subcommand, entire stream is the ACP prototype's observer (for
-entire-api, see claude below). Start the ACP debug server first. The observer
-prints an ENTIRE_STREAM export; set it in a second terminal at the checkout
-root and start Claude or Pi normally. Only opted-in processes are observed. Nothing can prompt or control
+Start the ACP debug server first. The observer prints an ENTIRE_STREAM export;
+set it in a second terminal at the checkout root and start Claude or Pi
+normally. Only opted-in processes are observed. Nothing can prompt or control
 Claude or Pi. --pi-agent-dir selects Pi's agent directory (default
 $PI_CODING_AGENT_DIR, then ~/.pi/agent); --pi-session-dir names Pi's custom
 session directory, if Pi is configured with one.
 
-Its content is UNREDACTED; only localhost endpoints are accepted. No automatic
+Content is UNREDACTED; only localhost endpoints are accepted. No automatic
 reconnect yet. --claude-config-dir selects a custom Claude home; when invoking
 via Entire, forward CLAUDE_CONFIG_DIR with ENTIRE_PLUGIN_ENV=CLAUDE_CONFIG_DIR
 or use the flag (Entire otherwise filters that environment variable).
@@ -73,28 +50,6 @@ or use the flag (Entire otherwise filters that environment variable).
 list shows Claude transcripts of the checkout and Codex threads loaded in the
 shared Codex app-server daemon, with the supported action for each. It is
 read-only: it installs no hooks and starts no capture.
-
-` + claudeAbout + `
-  --cwd DIR                checkout to stream (default .)
-  --context NAME           entire CLI login context (default: the active one)
-  --entire BIN             the entire CLI that gives the token ('entire auth
-                           token') and the repo target ('entire repo view
-                           --json'; default entire)
-  --api URL                entire-api base URL instead of the repo's cell, for
-                           a local entire-api (e.g. http://localhost:8082)
-  --repo-id ULID           repo ID instead of the resolved one; with --api as
-                           well, 'entire repo view' is not run
-  --claude BIN             the claude to run (default claude on PATH)
-  --claude-config-dir DIR  Claude home (default $CLAUDE_CONFIG_DIR, then
-                           ~/.claude; Entire filters CLAUDE_CONFIG_DIR unless
-                           ENTIRE_PLUGIN_ENV=CLAUDE_CONFIG_DIR)
-  --install-hooks          consent to installing the local hooks (or refresh
-                           them) without asking
-  --viewer URL             a live viewer URL printed with each session's ID
-  --no-launch              run only the observer and print the ENTIRE_STREAM
-                           export until Ctrl-C: start Claude with it yourself,
-                           restart an observer for a Claude that keeps
-                           running, or serve several Claudes in one checkout
 
 codex:<thread-id> streams that Codex thread and the subagents it spawned:
 their history, then new content, until stopped (Ctrl-C, or [q]/[s] on the
@@ -111,7 +66,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 	if len(args) > 0 && args[0] == "hook" {
 		// All observer failures are nonblocking. In particular, never print a
 		// decision, context injection, or raw hook data to Claude's stdout/stderr.
-		hookReceiver(ctx, in, os.Getenv(streamobserver.Env))
+		_ = streamobserver.HandleHook(ctx, in, os.Getenv(streamobserver.Env)) //nolint:errcheck // Observer failures must never affect Claude hook decisions or output.
 		return nil
 	}
 	if len(args) > 0 && args[0] == "agent-help" {
@@ -129,8 +84,6 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 	if len(args) > 0 {
 		// Codex attachment and listing never enter Claude configuration.
 		switch {
-		case args[0] == "claude":
-			return runClaude(ctx, args[1:], in, out, errout, interactive)
 		case args[0] == "list":
 			return runList(ctx, args[1:], out, errout)
 		case strings.HasPrefix(args[0], "codex:"):
@@ -199,8 +152,25 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 			return fmt.Errorf("resolve Pi session directory: %w", err)
 		}
 	}
-	if *install, err = hooksConsent(ctx, project, *install, interactive, in, errout); err != nil {
-		return err
+	installed, err := project.Installed(ctx)
+	if err != nil {
+		return fmt.Errorf("inspect stream hook installation: %w", err)
+	}
+	if !installed && !*install {
+		if !interactive {
+			return errors.New("observer hooks are not installed; run 'entire stream hooks install' or pass --install-hooks")
+		}
+		fmt.Fprintln(errout, "Install read-only observer hooks into .claude/settings.local.json and a Pi extension into .pi/extensions/entire-stream/? Existing hooks and extensions are preserved; local git exclusions will be added. [y/N]")
+		answer, err := confirm(ctx, in)
+		if err != nil {
+			return err
+		}
+		switch strings.ToLower(strings.TrimSpace(answer)) {
+		case "y", "yes":
+		default:
+			return errors.New("hook installation declined; nothing changed")
+		}
+		*install = true
 	}
 	if *install {
 		if err := changeHooks(ctx, project, true, errout); err != nil {

@@ -22,8 +22,8 @@ import (
 const Env = "ENTIRE_STREAM"
 
 // HookPath is the receiver's URL path in Env's value. It differs from the
-// ACP observer's (/hook), which uses the same variable, so `entire stream
-// hook` can tell which receiver a value belongs to.
+// ACP prototype observer's (/hook), which uses the same variable, so `entire
+// live hook` ignores a value meant for that observer.
 const HookPath = "/live-hook"
 
 // Claude's hook event names (hook_event_name).
@@ -59,7 +59,7 @@ func (e hookEvent) subagent() bool { return e.Kind == hookSubagentStart || e.Kin
 // Tests raise it: a loaded machine can miss 150 ms.
 var forwardTimeout = 150 * time.Millisecond
 
-// HandleHook is the `entire stream hook` callback: it reads Claude's hook
+// HandleHook is the `entire live hook` callback: it reads Claude's hook
 // payload from in and forwards the session's identity to the receiver named
 // by endpoint (the value of Env). With an empty endpoint (not opted in) it
 // returns at once, without reading in. It sends only to a literal loopback
@@ -119,7 +119,7 @@ func HandleHook(ctx context.Context, in io.Reader, endpoint string) error {
 func forward(ctx context.Context, endpoint string, e hookEvent) error {
 	raw, token, ok := strings.Cut(endpoint, "#")
 	if !ok || len(token) < 32 {
-		return fmt.Errorf("claude: invalid %s; copy the value entire stream printed", Env)
+		return fmt.Errorf("claude: invalid %s; copy the value entire live printed", Env)
 	}
 	if err := validateLocalURL(raw); err != nil {
 		return err

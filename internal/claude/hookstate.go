@@ -154,7 +154,7 @@ func (h *hookState) listen(ctx context.Context) (net.Listener, string, error) {
 		var err error
 		listener, err = lc.Listen(ctx, "tcp", "127.0.0.1:"+strconv.Itoa(h.file.Port))
 		if err != nil {
-			h.report(fmt.Sprintf("The previous observer's hook port %d is taken (%v); listening on a new one. Claude sessions started before this restart can't deliver their hooks: their transcripts still stream, but their end isn't seen. Restart them with the new %s value (or resume them with 'entire stream claude -- --resume <session>') to fix that.", h.file.Port, err, Env))
+			h.report(fmt.Sprintf("The previous observer's hook port %d is taken (%v); listening on a new one. Claude sessions started before this restart can't deliver their hooks: their transcripts still stream, but their end isn't seen. Restart them with the new %s value (or resume them with 'entire live claude -- --resume <session>') to fix that.", h.file.Port, err, Env))
 		}
 	}
 	if listener == nil {

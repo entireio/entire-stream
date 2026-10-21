@@ -55,14 +55,22 @@ where it goes, following [the architecture](live-stream-architecture.md).
 9. **Viewer deep link.** What: print each session's entire.io viewer URL.
    Why: the live link is the API's event stream URL, or `--viewer URL` plus
    the session ID, since the viewer has no per-session URL yet. Where:
-   `streamcmd` (`liveLink`), once the viewer has one.
+   `livecmd` (`liveLink`), once the viewer has one.
 
-10. **Delete the ACP prototype path.** What: `internal/streamobserver`,
-    `acp-debug-server`, `acp-chat`, `entire stream` without a subcommand, the
-    `/hook` branch of `entire stream hook`, and the README's ACP sections.
-    Why: two paths share the hooks and `ENTIRE_STREAM`. Where: once this path
-    replaces it; Pi and Codex still stream only through it, so they need agent
-    packages here first.
+10. **Delete the ACP prototype path.** What: `cmd/entire-stream` (`entire
+    stream`), `internal/streamcmd`, `internal/claudehooks`,
+    `internal/streamobserver`, `internal/stream`, `acp-debug-server`,
+    `acp-chat`, and the README's ACP sections; `internal/archtest`'s
+    prototype list and its installer coexistence test go with them. Why:
+    the two paths share `ENTIRE_STREAM` and `.claude/settings.local.json`
+    (each with its own hooks); with both installed in one checkout, every
+    Claude hook runs both commands, and `entire stream hook` also posts to
+    the live receiver named by a live stream value: its session and subagent
+    start and end events arrive twice there, and its turn events are refused
+    (one "Refused a hook event" report). `entire live hook` ignores an ACP
+    observer's value. A separate opt-in variable for the live stream would
+    end the overlap. Where: once this path replaces it; Pi and Codex still stream only
+    through it, so they need agent packages here first.
 
 11. **Large snapshots stall without `Accept: text/event-stream`** (for
     entire-api's owners). What: the viewer stream's `snapshot` frame of a
@@ -71,11 +79,11 @@ where it goes, following [the architecture](live-stream-architecture.md).
     it, it did. Why: a client that leaves the header out hangs without an
     error. Where: entire-api's viewer stream handler.
 
-12. **Human check of the interactive TUI.** What: run `entire stream claude`
+12. **Human check of the interactive TUI.** What: run `entire live claude`
     interactively and check Claude's TUI, permission prompts, Ctrl-C and
     `/resume` behave exactly as without it. Why: the end-to-end runs used
     `claude -p` (exit code, arguments and stdio checked); a TUI can only be
-    judged by a person. Where: the plan's phase 7 item; fix in `streamcmd`
+    judged by a person. Where: the plan's phase 7 item; fix in `livecmd`
     (`launch`) if anything differs.
 
 13. **An unknown `--context` is retried, not refused.** What: treat `entire`
