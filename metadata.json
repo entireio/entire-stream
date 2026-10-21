@@ -1,0 +1,27 @@
+{
+  "cli_version": "0.11.6-nightly.202610180623.a334cb698.0.20261019104705-f36367e6fd2f",
+  "checkpoint_id": "01M5EWMCS0H66Q7YTHHS5R93G8",
+  "strategy": "manual-commit",
+  "branch": "soph/claude-subagents",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/acpdebug/observer_subagents_test.go",
+    "internal/streamobserver/subagent_hooks_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 10,
+    "cache_creation_tokens": 3392,
+    "cache_read_tokens": 745650,
+    "output_tokens": 1475,
+    "api_call_count": 5
+  }
+}
