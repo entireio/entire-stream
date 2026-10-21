@@ -7,16 +7,13 @@ package sessionsource
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"os"
 
 	"github.com/entireio/cli/transcript"
 
 	"github.com/entireio/entire-stream/internal/livestream"
 )
-
-// errNotImplemented marks the phase-0 skeleton.
-var errNotImplemented = errors.New("sessionsource: not implemented")
 
 // Adapter turns transcript bytes into records. The CLI's adapters
 // (transcript.NewClaudeAdapter and friends) satisfy it.
@@ -75,7 +72,39 @@ func NewStarter(c *livestream.Client, opts Options) *Starter {
 	return &Starter{client: c, opts: opts}
 }
 
-// Start begins streaming t.
-func (s *Starter) Start(_ context.Context, _ Transcript) (Session, error) {
-	return nil, errNotImplemented
+// Start begins streaming t: it opens (or resumes) the session's stream on the
+// client, which reads t's events from then on. The caller reports changes
+// and the end of the session on the returned Session.
+func (s *Starter) Start(ctx context.Context, t Transcript) (Session, error) {
+	src, err := newSource(t, s.opts)
+	if err != nil {
+		return nil, err
+	}
+	stream, err := s.client.Open(ctx, t.SessionID, src)
+	if err != nil {
+		src.close()
+		return nil, fmt.Errorf("sessionsource: opening the stream of session %s: %w", t.SessionID, err)
+	}
+	return &session{src: src, stream: stream}, nil
+}
+
+// session connects the agent layer's signals to the source and the stream.
+type session struct {
+	src    *source
+	stream *livestream.Stream
+}
+
+func (s *session) Changed()            { s.src.Changed() }
+func (s *session) Ended(reason string) { s.src.Ended(reason) }
+
+func (s *session) Flush(ctx context.Context) error {
+	if err := s.stream.Flush(ctx); err != nil {
+		return fmt.Errorf("sessionsource: flushing session %s: %w", s.src.t.SessionID, err)
+	}
+	return nil
+}
+
+func (s *session) Stop() {
+	s.stream.Stop()
+	s.src.close()
 }

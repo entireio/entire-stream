@@ -1,0 +1,338 @@
+package sessionsource
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/entireio/cli/transcript"
+
+	"github.com/entireio/entire-stream/internal/livestream"
+)
+
+// Format names the event rules of this package. It is part of a stream's
+// saved format, so any change to which events are produced from a transcript,
+// or to their bodies (event kinds, the session.open fields, caps, markers),
+// must bump it: a stream with a different format restarts from seq 1.
+const Format = "sessionsource/1"
+
+// ErrTranscriptShrunk reports that the transcript no longer holds events the
+// stream already has: it was truncated or replaced. The stream cannot resume
+// on it and has to start again.
+var ErrTranscriptShrunk = errors.New("sessionsource: transcript shrank or was replaced")
+
+// errStopped reports a reset after the session stopped.
+var errStopped = errors.New("sessionsource: session stopped")
+
+// Event kinds.
+const (
+	kindOpen    = "session.open"
+	kindRecords = "records"
+	kindClose   = "session.close"
+)
+
+// readChunk is how much of the transcript one read takes.
+const readChunk = 64 << 10
+
+// source is the livestream.Source of one transcript. Next and ResetTo run on
+// the client's side and share the reader state under mu; Changed and Ended
+// come from the agent layer and only touch the end state under endMu, so they
+// never wait for a read.
+type source struct {
+	t        Transcript
+	openBody json.RawMessage
+	ready    chan struct{}
+	now      func() time.Time
+
+	endMu  sync.Mutex
+	ended  bool
+	reason string
+
+	mu      sync.Mutex
+	f       *os.File
+	adapter Adapter
+	off     int64  // bytes read from f
+	buf     []byte // bytes read from f; buf[start:] is not consumed yet
+	start   int
+	next    int64 // seq of the next event produced
+	closed  bool  // session.close produced: nothing follows
+	stopped bool  // the session stopped: nothing is read any more
+}
+
+var _ livestream.Source = (*source)(nil)
+
+// openFields is session.open's body.
+type openFields struct {
+	Agent           string `json:"agent"`
+	CLIVersion      string `json:"cliVersion"`
+	CWD             string `json:"cwd"`
+	ParentSessionID string `json:"parentSessionId,omitempty"`
+}
+
+func newSource(t Transcript, opts Options) (*source, error) {
+	if t.SessionID == "" {
+		return nil, errors.New("sessionsource: transcript without a session ID")
+	}
+	if t.Open == nil || t.NewAdapter == nil {
+		return nil, fmt.Errorf("sessionsource: transcript of session %s needs Open and NewAdapter", t.SessionID)
+	}
+	fields := openFields{Agent: t.Agent, CLIVersion: opts.CLIVersion, CWD: t.CWD}
+	if t.Parent != nil {
+		fields.ParentSessionID = t.Parent.SessionID
+	}
+	body, err := json.Marshal(fields)
+	if err != nil {
+		return nil, fmt.Errorf("sessionsource: encoding session.open: %w", err)
+	}
+	return &source{
+		t:        t,
+		openBody: body,
+		ready:    make(chan struct{}, 1),
+		now:      time.Now,
+		next:     1,
+	}, nil
+}
+
+// Changed signals Ready: the transcript may have grown.
+func (s *source) Changed() { s.signal() }
+
+// Ended makes session.close the last event, once every complete line has
+// been produced. The first reason wins; an empty one is "ended".
+func (s *source) Ended(reason string) {
+	if reason == "" {
+		reason = "ended"
+	}
+	s.endMu.Lock()
+	if !s.ended {
+		s.ended, s.reason = true, reason
+	}
+	s.endMu.Unlock()
+	s.signal()
+}
+
+func (s *source) signal() {
+	select {
+	case s.ready <- struct{}{}:
+	default:
+	}
+}
+
+func (s *source) endState() (bool, string) {
+	s.endMu.Lock()
+	defer s.endMu.Unlock()
+	return s.ended, s.reason
+}
+
+// Ready implements livestream.Source.
+func (s *source) Ready() <-chan struct{} { return s.ready }
+
+// Format implements livestream.Source.
+func (s *source) Format() string { return Format }
+
+// Next implements livestream.Source.
+func (s *source) Next() (livestream.Event, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.produce(true)
+}
+
+// ResetTo implements livestream.Source: it rereads the transcript from line
+// 1 with a fresh adapter and discards events up to seq. It returns
+// ErrTranscriptShrunk when the transcript has fewer than seq-1 events.
+func (s *source) ResetTo(seq int64) error {
+	if seq < 1 {
+		return fmt.Errorf("sessionsource: reset to seq %d, want 1 or more", seq)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopped {
+		return errStopped
+	}
+	s.closeFile()
+	s.next, s.closed = 1, false
+	if err := s.openFile(); err != nil {
+		return err
+	}
+	for s.next < seq {
+		_, ok, err := s.produce(false)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("%w: it has %d events, the stream needs %d", ErrTranscriptShrunk, s.next-1, seq-1)
+		}
+	}
+	return nil
+}
+
+// close releases the open transcript; the source produces nothing after it.
+func (s *source) close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closeFile()
+	s.stopped = true
+}
+
+func (s *source) openFile() error {
+	f, err := s.t.Open()
+	if err != nil {
+		return fmt.Errorf("sessionsource: opening transcript of session %s: %w", s.t.SessionID, err)
+	}
+	s.f, s.off, s.buf, s.start, s.adapter = f, 0, s.buf[:0], 0, s.t.NewAdapter()
+	return nil
+}
+
+func (s *source) closeFile() {
+	if s.f != nil {
+		_ = s.f.Close()
+		s.f = nil
+	}
+}
+
+// produce returns the event numbered s.next, if the transcript has it yet.
+// Without build, it only advances past the event: ResetTo skips encoding the
+// events it discards.
+func (s *source) produce(build bool) (livestream.Event, bool, error) {
+	if s.closed || s.stopped {
+		return livestream.Event{}, false, nil
+	}
+	if s.next == 1 {
+		s.next++
+		return livestream.Event{Kind: kindOpen, TS: s.now(), Body: s.openBody}, true, nil
+	}
+	if s.f == nil {
+		if err := s.openFile(); err != nil {
+			return livestream.Event{}, false, err
+		}
+	}
+	// Read the end state before reading: lines written before Ended was
+	// called are then always read before session.close is produced.
+	ended, reason := s.endState()
+	for {
+		line, ok, err := s.line()
+		if err != nil {
+			return livestream.Event{}, false, err
+		}
+		if !ok {
+			break
+		}
+		records := s.adapter.Feed(line)
+		if len(records) == 0 {
+			continue
+		}
+		s.next++
+		if !build {
+			return livestream.Event{}, true, nil
+		}
+		body, err := encodeRecords(records)
+		if err != nil {
+			return livestream.Event{}, false, fmt.Errorf("sessionsource: session %s: %w", s.t.SessionID, err)
+		}
+		return livestream.Event{Kind: kindRecords, TS: s.eventTime(records), Body: body}, true, nil
+	}
+	if !ended {
+		return livestream.Event{}, false, nil
+	}
+	body, err := json.Marshal(struct {
+		Reason string `json:"reason"`
+	}{reason})
+	if err != nil {
+		return livestream.Event{}, false, fmt.Errorf("sessionsource: encoding session.close: %w", err)
+	}
+	s.next++
+	s.closed = true
+	return livestream.Event{Kind: kindClose, TS: s.now(), Body: body}, true, nil
+}
+
+// line returns the next complete line, reading more of the transcript as
+// needed. ok is false when the transcript has no complete line yet; the
+// bytes of an incomplete line stay buffered and are never returned. The line
+// is valid until the next call.
+func (s *source) line() ([]byte, bool, error) {
+	for {
+		if i := bytes.IndexByte(s.buf[s.start:], '\n'); i >= 0 {
+			line := s.buf[s.start : s.start+i+1]
+			s.start += i + 1
+			return line, true, nil
+		}
+		s.compact()
+		n, err := s.f.Read(s.buf[len(s.buf):cap(s.buf)])
+		s.buf = s.buf[:len(s.buf)+n]
+		s.off += int64(n)
+		if n > 0 {
+			continue
+		}
+		if err != nil && !errors.Is(err, io.EOF) {
+			return nil, false, fmt.Errorf("sessionsource: reading transcript of session %s: %w", s.t.SessionID, err)
+		}
+		return nil, false, s.checkSame()
+	}
+}
+
+// compact moves the incomplete line to the start of the buffer and makes
+// room for one more read. A buffer grown for a long line is dropped once
+// that line is consumed, so memory stays in the size of the longest
+// incomplete line.
+func (s *source) compact() {
+	rest := s.buf[s.start:]
+	if cap(s.buf) > 4*readChunk && len(rest) < readChunk {
+		s.buf = nil
+	}
+	if cap(s.buf)-len(rest) < readChunk {
+		grown := make([]byte, len(rest), len(rest)+max(readChunk, len(rest)))
+		copy(grown, rest)
+		s.buf, s.start = grown, 0
+		return
+	}
+	s.buf = s.buf[:copy(s.buf, rest)]
+	s.start = 0
+}
+
+// checkSame reports ErrTranscriptShrunk when the transcript at its path is
+// no longer the file being read, or is shorter than what was read of it.
+func (s *source) checkSame() error {
+	held, err := s.f.Stat()
+	if err != nil {
+		return fmt.Errorf("sessionsource: transcript of session %s: %w", s.t.SessionID, err)
+	}
+	if held.Size() < s.off {
+		return fmt.Errorf("%w: %d bytes, %d already read", ErrTranscriptShrunk, held.Size(), s.off)
+	}
+	cur, err := s.t.Open()
+	if err != nil {
+		return fmt.Errorf("sessionsource: reopening transcript of session %s: %w", s.t.SessionID, err)
+	}
+	defer func() { _ = cur.Close() }()
+	info, err := cur.Stat()
+	if err != nil {
+		return fmt.Errorf("sessionsource: transcript of session %s: %w", s.t.SessionID, err)
+	}
+	if !os.SameFile(held, info) {
+		return fmt.Errorf("%w: a different file is at its path now", ErrTranscriptShrunk)
+	}
+	return nil
+}
+
+// eventTime is the timestamp of the first record that has an RFC 3339 one,
+// else the read time.
+func (s *source) eventTime(records []transcript.Record) time.Time {
+	for _, r := range records {
+		if len(r.TS) == 0 {
+			continue
+		}
+		var ts string
+		if json.Unmarshal(r.TS, &ts) != nil {
+			break
+		}
+		if t, err := time.Parse(time.RFC3339, ts); err == nil {
+			return t
+		}
+		break
+	}
+	return s.now()
+}
