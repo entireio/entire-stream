@@ -21,7 +21,7 @@ and where future additions go. The behaviour itself is specified in
   exception is `internal/localfs`, a few rooted, no-symlink file helpers with no
   behaviour of either side.
 - **The final implementation and the prototype are separate.** The live stream
-  (these layers, `cmd/entire-live`, `cmd/live-stream-replay`) never imports the
+  (these layers, `cmd/entire-live`, `tools/live-stream-replay`) never imports the
   ACP prototype, and the prototype never imports it, directly or transitively.
   Each has its own command: `entire live` here, `entire stream` there.
 

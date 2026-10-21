@@ -154,7 +154,7 @@ viewer (`go run ./cmd/live-viewer` in `web-viewer-v2`):
 
 ### Phase 4 runbook
 
-`cmd/live-stream-replay` replays a Claude transcript into a working file line
+`tools/live-stream-replay` replays a Claude transcript into a working file line
 by line (`--interval`, default 200 ms) and streams that file; after the last
 line it sends `session.close` and waits for the acks. `--check` replays
 nothing: it joins the session's viewer stream and compares the snapshot with
@@ -168,7 +168,7 @@ for its core, a repo that login can push to; the v2 viewer at
 `http://127.0.0.1:8788/` lists the repo's open sessions):
 
 ```sh
-go build -o /tmp/replay ./cmd/live-stream-replay
+go build -o /tmp/replay ./tools/live-stream-replay
 F=internal/sessionsource/testdata
 R=(--context localhost:8180 --repo-id 01M5CMNQ3J4T730J7VG190KSD0)  # bash or zsh
 W=$(mktemp -d)
@@ -337,7 +337,7 @@ the hooks and the observer reports refused hook events.
 ```sh
 mkdir -p "$W/bin" "$W/plugins/bin"                    # W: a scratch directory
 go build -o "$W/bin/entire-live" ./cmd/entire-live
-go build -o "$W/bin/replay" ./cmd/live-stream-replay
+go build -o "$W/bin/replay" ./tools/live-stream-replay
 cp "$W/bin/entire-live" "$W/plugins/bin/"
 export ENTIRE_PLUGIN_DIR=$W/plugins PATH=$W/bin:$PATH
 R=(--api http://localhost:8082 --repo-id 01M5CMNQ3J4T730J7VG190KSD0 --context localhost:8180)

@@ -580,7 +580,7 @@ Each package with fakes at its boundary:
   straight through; folding the streamed records equals `transcript.Convert`;
   caps are deterministic; a shrunk transcript is detected.
 - `claude`: fake hook events and files with a recording `Starter`.
-- Real server (phase 4): `cmd/live-stream-replay` replays a transcript file
+- Real server (phase 4): `tools/live-stream-replay` replays a transcript file
   through `sessionsource`, `livestream` and `entireapi` to a local entire-api,
   and `--check` compares the session's snapshot with the transcript (below).
   The runbook is in [the plan](claude-live-stream-plan.md#phase-4-runbook).

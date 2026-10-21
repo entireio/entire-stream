@@ -64,7 +64,7 @@ var final = []string{
 	module + "/internal/livestream",
 	module + "/internal/entireapi",
 	module + "/cmd/entire-live",
-	module + "/cmd/live-stream-replay",
+	module + "/tools/live-stream-replay",
 }
 
 // poc lists the ACP prototype's packages.

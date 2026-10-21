@@ -64,7 +64,7 @@ entire live claude --context localhost:8180 --api http://localhost:8082 \
   --repo-id 01M5CMNQ3J4T730J7VG190KSD0 --viewer http://127.0.0.1:8788
 ```
 
-There, `go run ./cmd/live-stream-replay <same --context/--api/--repo-id>
+There, `go run ./tools/live-stream-replay <same --context/--api/--repo-id>
 --check --session <id> --transcript ~/.claude/projects/<the directory Claude
 ran in, each non-alphanumeric character as ->/<id>.jsonl` prints `MATCH` when the server's
 snapshot matches the transcript.
