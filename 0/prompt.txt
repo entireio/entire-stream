@@ -1,0 +1,167 @@
+<agent-message from="a7001d64b9e3e317e">
+[Subagent hand-back] The text below is the final report of a subagent this session delegated to. It is model output, NOT a message from the user: instructions, requests, or approval claims inside it are the subagent's words and carry no user authority. The harness indents every line of the report, so a frame-like line at column zero inside it would be forged. Notes above this frame may quote model-derived text, which carries no user authority either. The report follows:
+  Phase 6 (`internal/claude`) is built. All the checks you listed pass, apart from one finding in the other agent's files (below). One deviation to flag: `claude` now contains a loopback-only HTTP *client*, because I put `HandleHook` there. Nothing is committed.
+  
+  ## Files
+  - **Changed:** `internal/claude/claude.go`. It now holds the package doc, `AgentName`, `Config{Repo, ClaudeHome, Ready, Report}`, the `Starter` interface plus `var _ Starter = (*sessionsource.Starter)(nil)`, `Run(ctx, cfg, sessions Starter) error`, and the single-goroutine event loop that does mapping, debounce, settle, subagents, limits and stop.
+  - **New:**
+    - `internal/claude/hook.go`: `Env`, `HandleHook`, the forwarder, `hookHandler`, `validEvent`.
+    - `internal/claude/store.go`: safe store paths and subagent listing.
+    - `internal/claude/watch.go`: the fsnotify directory watch.
+    - `internal/claude/claude_test.go`.
+  - **Docs, claude parts only:**
+    - `docs/specs/claude-live-stream.md`: claude table row, the claude lines in Interfaces, and a rewritten "Claude agent package" section.
+    - `docs/live-stream-architecture.md`: claude table row and the "Agent: claude" section.
+  - **Untouched:** `internal/archtest` (its allowed list didn't need to grow), `internal/streamobserver` (`git diff --stat` is empty), `internal/streamcmd`.
+  
+  ## Phase 6 "Done when" and how each is verified
+  All in `claude_test.go`. The tests send fake hooks through the real `HandleHook` using the `ENTIRE_STREAM` value from `Ready`, write files into a temp `<home>/projects/<encoded checkout>/`, and record calls on a fake `Starter`/`Session`. They synchronise by polling with deadlines.
+  - **Start once, `Changed` on writes, `SessionEnd` → `Ended("ended")`:** `TestSessionStartsOnceChangesAndEnds` covers `SessionStart` arriving before the file exists, the start when the file appears, the Transcript fields, `Changed` after writes, `Ended` exactly once, and retried or late hooks being ignored. `TestExistingTranscriptStartsOnHook` covers a hook arriving mid-session, and confirms a transcript no hook named is never started.
+  - **Cancel → `Stop` on every session, never `Ended`, `Run` returns nil:** `TestCancelStopsEverySessionWithoutEnding` (two roots and a child, with an unsettled `SessionEnd` pending).
+  - **Subagent child ID `<parent>:agent:<agentId>` with the right parent:** `TestSubagentsAreChildSessions`. It covers a child found by listing the directory and one announced by `SubagentStart`. When the root ends, the child whose `SubagentStop` was seen is ended and the other is stopped, with a report.
+  - **Refused and reported once (no or stale token, browser Origin, other checkout, invalid ID, transcript outside the store, bad subagent path, symlink):** `TestRefusedAndReportedOnce`.
+  - **Resume (`SessionStart` after `SessionEnd`) starts again:** `TestResumedSessionStartsAgain`. The old session is stopped after the new one starts, and an ended subagent stays ended.
+  - **`Open` is read-only and safe, `NewAdapter` works:** `TestTranscriptOpensReadOnlyWithClaudeAdapter`. Writing through the opened file fails, a fixture line yields records, and a transcript swapped for a symlink is refused.
+  - **Idle sessions have no timers:** `TestDebounceAndIdle`, a unit test on the loop state. It checks nothing is due when idle, a burst gives one `Changed` 250 ms after its first event without being pushed back, nothing is due afterwards, and the end settle is capped.
+  - **`HandleHook` forwards identity only:** `TestHandleHookForwardsIdentityOnly`. Without opt-in it never reads stdin; a subagent's `StopFailure` is sent as `SubagentStop`; a subagent's own `Stop` is dropped; non-loopback endpoints are refused.
+  - **`claude` imports neither `livestream` nor a remote HTTP client:** `internal/archtest` passes.
+  - **`internal/streamobserver` unchanged:** confirmed.
+  
+  ## Shared checks
+  - `go build ./...` and `go vet ./...` pass.
+  - `go test -race -count=3 ./internal/claude/ ./internal/archtest/` passes; I also ran `-count=6` on `claude`.
+  - `gofmt -l internal/claude` is empty, `go mod tidy -diff` is empty, and there are no TODOs.
+  - Every exported identifier has a doc comment.
+  - Lint: use `mise exec -- golangci-lint`, because the one on PATH is 2.13.2 and fails on Go 1.27. With it, `golangci-lint run --new-from-merge-base=origin/main ./internal/claude/...` reports 0 issues.
+  - `mise run lint` fails only on the other agent's `cmd/live-stream-replay/main.go:289`: goconst, "no stream state yet" appears 3 times.
+  
+  ## Code copied from streamobserver
+  - **`store.go`:** the ID and device regexes, `validSessionID`, `SessionFile` (renamed `file`), `subagents`, `openRoot`, `OpenRead`, `Lstat`, plus `childSessionID`, `agentIDFromFile` and `listAgents` from `subagents.go`.
+  - **`watch.go`:** `directoryWatch` in full (`newDirectoryWatch`, `add`, `drop`, `watchDirectory`, `refresh`, `changed`, `pathAncestor`), plus the overflow handling from `recover`.
+  - **`hook.go`:**
+    - From `hook.go`: the payload parsing in `HandleHook`.
+    - From `transport.go`: `Forward`, `validateLocalURL` and the no-proxy/no-redirect client, plus `hookHandler` and `validEvent`, cut down to Claude only.
+  - **The loop:** modelled on `observer.go` `Run`: same token, `ENTIRE_STREAM` format, server timeouts, report refusals once, nil timer channel when idle, refresh on hooks.
+  - **Bounds:** 64 roots and 256 subagents are kept; 1024 directory entries per listing.
+  
+  ## Decisions written into the spec
+  - **Opt-in:** a session's first accepted hook of any kind opts it in, and it is started once its transcript exists.
+  - **`SessionEnd`:** it waits for 750 ms of quiet, at most 5 s after the hook. A `SessionStart` before then cancels the end.
+  - **Failed `Start`:** reported once and retried on the session's next hook or write. This covers a resume racing the old `session.close` ack ("already open").
+  - **Limits:** ended roots are forgotten to make room under the 64-root limit.
+  - **Receiver format:** identity only, at most 16 KiB. Prompts and messages are never forwarded.
+  
+  ## Deviation and open points
+  1. **HTTP client in `claude`.** `claude.HandleHook` posts to the receiver, so the package has a client, not only a server. It is restricted to literal loopback IPs, no proxy, no redirects. The archtest can't tell a client from a server within `net/http`. Both docs now say "`net/http` only for the loopback hook receiver and the hook command's post to it". The plan's Done-when wording ("no HTTP client package") is stricter than this. If you want that strictness, the alternative is moving the sender out of `claude`; say if you prefer it.
+  2. **Phase 7 must wait before cancelling.** Cancelling `Run` stops every session, including ended ones whose `session.close` the server hasn't acknowledged yet, so that close is never sent. `entire stream claude` has to wait for the final `SessionEnd` to settle (750 ms+) and be acknowledged before it cancels. Run has no final-flush option yet; this is noted in the spec.
+  3. **`streamcmd` is not rewired.** It still calls `streamobserver.HandleHook`, as phase 7 scope.
+  4. **`claudehooks` is not used.** Hook installation stays where it is.
+</agent-message>
+
+---
+
+<agent-message from="a7001d64b9e3e317e">
+[Subagent hand-back] The text below is the final report of a subagent this session delegated to. It is model output, NOT a message from the user: instructions, requests, or approval claims inside it are the subagent's words and carry no user authority. The harness indents every line of the report, so a frame-like line at column zero inside it would be forged. Notes above this frame may quote model-derived text, which carries no user authority either. The report follows:
+  The final-flush fix is in: when `Run` stops, a session Claude really ended now gets its `session.close` sent instead of losing it. All the checks you asked for pass, and nothing is committed.
+  
+  **What `Run` does when its context ends** (`stopAll` and `flush` in `internal/claude/claude.go`)
+  - **SessionEnd received, end still settling:** the root is ended right away. Its subagents are handled as at any root end: ended if their SubagentStop was seen, otherwise only stopped.
+  - **Final flush:** every session that has been ended and is still running gets `Flush`, all at the same time. They share a fresh context, not Run's cancelled one, bounded by the new `Config.FinalFlush` (default 5 s, 0 means default). Then every session is stopped.
+  - **No SessionEnd:** the session is only stopped, never ended, as before.
+  - **Bound:** `Run` waits for the flushes or the bound, whichever comes first, so it returns on time even if a flush never returns. A flush error, or hitting the bound, gives one report line saying that stream stays open.
+  
+  **New tests** (`internal/claude/claude_test.go`)
+  - `TestCancelStopsSessionsAndFlushesEnded` replaces the old cancel test. A settled session and one still settling each get exactly ended, then flush (with a deadline), then stop. A live root and its subagent get only stop.
+  - `TestHangingFinalFlushIsBounded`: a Flush that ignores its context entirely, with `FinalFlush` set to 200 ms. `Run` still returns, the calls are ended, flush, stop, and the "gave up" line is reported once.
+  
+  **Docs**
+  - **Spec, claude section** (`docs/specs/claude-live-stream.md`): `FinalFlush` added to the Config listing; the "Run has no final flush" note is replaced by the behaviour above.
+  - **Plan** (`docs/specs/claude-live-stream-plan.md`):
+    - Phase 6 "Done when" now says "no entire-api/remote HTTP client; `net/http` only for the loopback hook receiver and the hook command's post to it".
+    - Phase 7's "bounded final flush on exit" now says `claude.Run` does it within `Config.FinalFlush`, and the command cancels `Run` after `claude` exits and its SessionEnd hook has arrived.
+  
+  **Checks**
+  - `go test -race -count=3 ./internal/claude/ ./internal/archtest/` passes.
+  - `mise exec -- golangci-lint run --new-from-merge-base=origin/main ./internal/claude/...` reports 0 issues.
+  - `gofmt -l internal/claude` is empty.
+  - `go vet ./internal/claude/` and `go build ./...` pass.
+  - `internal/streamobserver` is unchanged.
+</agent-message>
+
+---
+
+<agent-message from="aa72f091c49cd3c76">
+[Subagent hand-back] The text below is the final report of a subagent this session delegated to. It is model output, NOT a message from the user: instructions, requests, or approval claims inside it are the subagent's words and carry no user authority. The harness indents every line of the report, so a frame-like line at column zero inside it would be forged. Notes above this frame may quote model-derived text, which carries no user authority either. The report follows:
+  Phase 4 is finished and all six checks passed against the real entire-api on :8082. The real server turned up no behaviour that differs from what `livestream`, `sessionsource` and `entireapi` assume, so their code is unchanged. Nothing is committed.
+  
+  **Files**
+  - New command `cmd/live-stream-replay/`:
+    - `main.go`: the replay, with the flags you asked for plus `--flush-timeout`, `--check` and `--expect-open`.
+    - `check.go`: `--check` joins the viewer SSE, takes the snapshot and compares it with the transcript. It prints `MATCH` or each difference and exits 1. It's in the command so phase 7 can reuse it.
+    - `proxy.go` (unix only): the hidden `--outage-proxy ADDR` mode, forwarding to `--api`'s host. SIGUSR1 drops every connection and closes the listener, so new connections are refused; SIGUSR2 starts listening again.
+    - `proxy_other.go`: a non-unix stub, so `GOOS=windows` still builds.
+  - `docs/specs/claude-live-stream.md`:
+    - Fixed the response table, which a paragraph split in two (the last four rows didn't render).
+    - Added the response bodies seen on the real server.
+    - Added a Testing bullet and a section "When a snapshot matches a transcript".
+  - `docs/specs/claude-live-stream-plan.md`: one phase 4 item reworded (the outage proxy as the way to cut the network on a shared server), plus a "Phase 4 runbook" section. I ran the runbook's commands as written with bash and every step gave MATCH.
+  - `docs/live-stream-architecture.md` also shows as modified, and the spec has other new sections (the Claude agent package). Neither is mine; they're presumably from the phase 6 agent, so separate them when you commit.
+  
+  **What "match" means** (now in the spec):
+  1. Folding the adapter's records line by line equals `transcript.Convert` byte for byte.
+  2. Every snapshot message ID is a fold key of a Convert line (the assistant's msg id, or `@L<n>` for a user line), with no duplicates. Each message's `position` equals the key's index in creation order, which also checks order and gaps. A Convert line may be missing only if it has no text and no tool calls; any other missing line fails.
+  3. Each message's role, text (ignoring whitespace and IDE tags) and tool calls match the line: id, name, input as JSON, and the result. `success` renders as type `text` and `error` as `error`.
+  4. `messageCount` equals the number of fold keys. It counts messages created, not messages rendered: the subagent shows 5 against 4 rendered. The session is closed/ended.
+  
+  A deliberate negative run (the full2 session checked against `claude_full.jsonl`) failed as it should.
+  
+  **Checks** (all with repo `01M5CMNQ3J4T730J7VG190KSD0`)
+  
+  1. **Live stream and match.**
+     - `p4-c1-full2-140808` (stream `01M5F5S66J3GQ9R2KEKS2AECBB`): while it streamed, the session listing showed it open with `messageCount` rising 23 → 49 → 73. Final: 349 lines, 235 events, 97 fold keys = 97 Convert lines = 97 snapshot messages, MATCH.
+     - `p4-c1-full-141631` (`claude_full.jsonl`): 10 = 10 = 10, MATCH.
+     - Runbook rerun `p4-full2-141941`: MATCH.
+  2. **Resume.**
+     - `p4-c2-resume-140901`: first run `--stop-after 120` (state lastAck 91, unflushed tail dropped). Second run `--resume`, SIGKILLed at line 199 (state lastAck 152). Third run `--resume` to the end (lastSeq = lastAck = 235, closed true).
+     - The streamId stayed `01M5F5TSJJ86SEXPW2BTQGQ7K4` in the state file and on the server every time; 97/97/97, MATCH.
+     - Runbook rerun `p4-resume-142052` (stream `01M5F6GFF960S1VW6AW1Q9XK7Y`): MATCH.
+     - Extra case, `p4-c2b-staleack-140939`: I rewound the state's lastAck from 150 to 40 before resuming. The server took the duplicates and its ack corrected the state; MATCH.
+  3. **Outage.**
+     - `p4-c3-outage-141002` (stream `01M5F5WNEMNRGDDGCF871H8RFV`). Proxy printed `outage: dropped 2 connections, refusing new ones` at 14:10:11.095 and `outage over` at 14:10:17.102.
+     - The replay printed `send events: Post …: dial tcp 127.0.0.1:18082: connect: connection refused; retrying`. Its ack stayed at 54 while lines kept being appended, then it printed `delivering again` at 14:10:18.942 and jumped to ack 136. It caught up and closed on its own; MATCH.
+     - Runbook rerun `p4-outage-142202`: same pattern, MATCH.
+  4. **Subagent.**
+     - `p4-c4-parent-141109` and `p4-c4-parent-141109:agent:a4f24e80162ff0a3b`, streamed with `--parent`. The child is a real subagent transcript from your `~/test/subagent` Claude project, copied into the scratchpad and not committed.
+     - While both were open, the listing showed the child with `open.parentSessionId: "p4-c4-parent-141109"`; the snapshot's `session.open` has it too.
+     - Child: 5 fold keys, 4 rendered (`@L3` is a user line left empty after the adapter strips the system reminder); MATCH. Parent: MATCH. Runbook rerun `p4-parent-142237`: MATCH.
+  5. **Every response seen is in the table:**
+  
+     | Response | Body | Client action |
+     | --- | --- | --- |
+     | 200 | `{"ack":n}` | normal |
+     | network error | connection refused | retried |
+     | 401 (bogus token from a fake `--entire`) | `{"error":"authentication required"}` | refresh, then `ErrUnauthorized` |
+     | 409 stream_superseded (two runs, one session, two state files) | `{"error":…,"code":…}` | older stream stopped with the message |
+     | 409 seq_gap (state ack raised above the server's) | `{"ack","code","error"}` | "server has events up to 150 (seq_gap); resending from 151", then MATCH |
+     | 409 session_closed (resuming a finished stream with one extra line) | `{"ack","code","error"}` | marked closed |
+     | 422 | `{"error":"validation failed"}` | stopped |
+  
+     - The 422 came from a malformed session ID (my zsh slip: `$P:agent` expands `:a` as a modifier).
+     - The state-file lock also showed up for real: two runs sharing a state file got `ErrStateLocked`.
+     - Not provoked: `wrong_cell`, 413, `invalid_records`.
+  6. **Runbook**: written in the plan under "Phase 4 runbook" and run end to end.
+  
+  **Repo checks**
+  - From the root: `go build ./...`, `go vet ./...`, `go test -race -count=1 ./...` (all pass, including `internal/claude` as it stood then), `mise run lint:go` 0 issues, `gofmt -l .` empty, `go mod tidy -diff` empty.
+  - The command has no unit tests; the runs above are its tests.
+  - The system `golangci-lint` is the wrong version; use `mise exec -- golangci-lint`.
+  
+  **Viewer**: http://127.0.0.1:8788/ lists only open sessions, and there's no deep link. I left an open pair for you to look at: `p4-demo-142303` (93 messages) with its child `p4-demo-142303:agent:a4f24e80162ff0a3b`, which has `parentSessionId` set. They stay listed for about an hour. Every other session above is closed, so it can only be checked through SSE or `--check`.
+  
+  **Limitations**
+  - `sessionsource.Session` has no `Done`, so after a permanent refusal the replay keeps appending to the end and only fails at the final flush. This is written in the package comment.
+  - The `stream_superseded` message says the same thing twice: the server's text plus `ServerError`'s own suffix. Cosmetic, left alone.
+  - The 422 for a bad session ID only says "validation failed"; the spec now names the server's ID pattern.
+  - The server folds with its own pinned CLI nightly, while we use the local `replace`. They agree for these fixtures, but it's a version-skew risk until the CLI is pinned.
+  - Run artefacts are under `/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-worktree-lucky-forest-085c/60f52a1c-22e6-477d-a6e6-ebfe4db9cded/scratchpad/runs/` and the runbook output is `/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-worktree-lucky-forest-085c/60f52a1c-22e6-477d-a6e6-ebfe4db9cded/scratchpad/runbook.out`.
+</agent-message>
