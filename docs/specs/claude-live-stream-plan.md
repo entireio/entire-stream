@@ -56,7 +56,7 @@ Done when:
 
 Work: transcript → event sequence. Complete lines only, `Feed` per line, one
 `records` event per producing line, `session.open` first, `Ended` → last
-`session.close`, `Seek`, size caps, shrunk-transcript detection, `Ready`
+`session.close`, `ResetTo`, size caps, shrunk-transcript detection, `Ready`
 signalling on `Changed`.
 
 Done when:
@@ -64,7 +64,7 @@ Done when:
 - [ ] On every Claude fixture (`testdata/` and the CLI's `transcript/testdata`),
       folding the streamed records with `transcript.Folder` equals
       `transcript.Convert` byte for byte.
-- [ ] `Seek(n)` then reading to the end equals reading straight through, for
+- [ ] `ResetTo(n)` then reading to the end equals reading straight through, for
       every `n` of every fixture.
 - [ ] Appending a fixture in random chunks (partial lines included) yields the
       same events as reading it whole; a partial last line is never emitted.
@@ -72,7 +72,7 @@ Done when:
       byte-identical across runs.
 - [ ] An oversized tool output gives the same capped event on every run, with a
       visible marker; no record exceeds 1 MiB and no event 2 MiB.
-- [ ] A truncated or replaced transcript makes `Seek` return the shrink error.
+- [ ] A truncated or replaced transcript makes `ResetTo` return the shrink error.
 - [ ] `Changed` signals `Ready`; `Ended` makes `session.close` the last event and
       nothing follows it.
 - [ ] The events of one fixture are reviewed by hand against the server's
@@ -93,7 +93,7 @@ Done when, against an `httptest` server that models entire-api's ingest
       `session_too_large`, other 4xx.
 - [ ] In every fault scenario the fake server ends with every event exactly
       once, in order, with no gap.
-- [ ] A lower ack mid-stream triggers `Seek(ack+1)` and a resend.
+- [ ] A lower ack mid-stream triggers `ResetTo(ack+1)` and a resend.
 - [ ] Both flush triggers work (timer and byte threshold); no POST exceeds 500
       events or 3 MiB; at most one POST is in flight per stream.
 - [ ] Several streams on one client progress independently (one stuck in backoff

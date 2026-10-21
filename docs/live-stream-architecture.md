@@ -43,7 +43,7 @@ protocol    │ livestream                                             │ ─�
 | Layer | Package | Imports | Must not know |
 | --- | --- | --- | --- |
 | Command | `internal/streamcmd` | everything below | any layer's internals |
-| Agent | `internal/claude` | `sessionsource`, `cli/transcript` (adapter constructor only), `claudehooks`, `localfs` | HTTP, seq/ack, event shapes |
+| Agent | `internal/claude` | `sessionsource`, `cli/transcript` (adapter constructor only), `claudehooks`, `localfs`, `fsnotify` | HTTP, seq/ack, event shapes |
 | Credentials | `internal/entireapi` | stdlib (`os/exec`) | everything else |
 | Transcript | `internal/sessionsource` | `livestream`, `cli/transcript` (`Record`) | which agent, hooks, file watching, HTTP |
 | Protocol | `internal/livestream` | stdlib | agents, transcripts, the CLI library, the `entire` binary |
@@ -55,7 +55,7 @@ one HTTP/2 connection.
 
 **Interface:** `NewClient(Config)`, `Client.Open(ctx, sessionID, Source)`,
 `Stream.Close(reason)`, `Stream.Stop()`, `Stream.Status()`. It consumes a
-`Source` (`Seek`, `Next`, `Ready`) and `Credentials` (`Token`, `Target`,
+`Source` (`ResetTo`, `Next`, `Ready`) and `Credentials` (`Token`, `Target`,
 `RefreshToken`, `RefreshTarget`).
 
 **Hides:**
@@ -86,7 +86,7 @@ opens the stream itself, so agent layers never see the protocol.
 - Reading complete lines incrementally, feeding the CLI adapter, and the event
   rule (`session.open`, one `records` event per producing line,
   `session.close`).
-- `Seek(n)`: rereading from line 1 with a fresh adapter, because adapter keys
+- `ResetTo(n)`: rereading from line 1 with a fresh adapter, because adapter keys
   are only stable from line 1.
 - Deterministic size caps, transcript shrink detection, the format version.
 - Later: redaction of each line before the adapter sees it.

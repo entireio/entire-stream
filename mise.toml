@@ -1,7 +1,7 @@
 [tools]
 # Please also keep the version aligned in the go.mod file
-go = { version = '1.27.1', postinstall = "go install gotest.tools/gotestsum@latest" }
-golangci-lint = '2.13.2'
+go = { version = '1.27.3', postinstall = "go install gotest.tools/gotestsum@latest" }
+golangci-lint = '2.15.0'
 shellcheck = 'latest'
 # The Pi extension's test (TestPiExtension) needs Node 22.18+ to load .ts
 # files; without it the test skips.

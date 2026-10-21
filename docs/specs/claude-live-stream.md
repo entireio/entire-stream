@@ -60,8 +60,8 @@ Dependencies point down only. No package imports a sibling or a package above it
 | Package | Owns | Must not know | Imports |
 | --- | --- | --- | --- |
 | `internal/livestream` | The protocol: seq, ack, send buffer, POSTs, retries, stream state file | Agents, transcripts, the CLI library, the `entire` binary | stdlib |
-| `internal/sessionsource` | Reading a transcript with an adapter, the event sequence, `Seek`, size caps | Claude, hooks, fsnotify, HTTP | `livestream`, `cli/transcript` (`Record`) |
-| `internal/claude` | Where Claude transcripts live, hooks, fsnotify, building the Claude adapter | HTTP, seq/ack, event shapes | `sessionsource`, `cli/transcript` (`NewClaudeAdapter`), `claudehooks`, `localfs` |
+| `internal/sessionsource` | Reading a transcript with an adapter, the event sequence, `ResetTo`, size caps | Claude, hooks, fsnotify, HTTP | `livestream`, `cli/transcript` (`Record`) |
+| `internal/claude` | Where Claude transcripts live, hooks, fsnotify, building the Claude adapter | HTTP, seq/ack, event shapes | `sessionsource`, `cli/transcript` (`NewClaudeAdapter`), `claudehooks`, `localfs`, `fsnotify` |
 | `internal/entireapi` | Token and repo target from the `entire` CLI, caching | Everything else | stdlib (`os/exec`) |
 | `internal/streamcmd` | `entire stream claude`, flags, wiring | Any internals | all of the above |
 
@@ -83,7 +83,7 @@ type Event struct {
 // Source is a deterministic event sequence: event N is always the same
 // content for the same transcript. The client numbers events (seq) itself.
 type Source interface {
-	Seek(seq int64) error              // the next event Next returns is `seq`
+	ResetTo(seq int64) error              // the next event Next returns is `seq`
 	Next() (Event, bool, error)        // false: nothing new yet
 	Ready() <-chan struct{}            // signalled when Next may return more
 }
@@ -106,7 +106,7 @@ type Adapter interface{ Feed(chunk []byte) []transcript.Record }
 
 type Transcript struct {
 	SessionID  string
-	NewAdapter func() Adapter            // a fresh adapter: Seek replays from line 1
+	NewAdapter func() Adapter            // a fresh adapter: ResetTo replays from line 1
 	Open       func() (*os.File, error)  // read-only, from the start
 	Parent     *ParentLink               // subagents: parent session ID
 }
@@ -136,10 +136,10 @@ again by re-reading the transcript:
 3. Last: `session.close` `{reason: "ended"}`, only when Claude's `SessionEnd`
    arrives. Stopping or crashing the observer never closes the stream.
 
-A trailing partial line is never read. `Seek(n)` reopens the transcript at line 1
+A trailing partial line is never read. `ResetTo(n)` reopens the transcript at line 1
 with a fresh adapter and discards events until the next one is `n` (adapter keys
 are stable only when fed from line 1). If the transcript ends before event `n`,
-`Seek` reports that the transcript shrank.
+`ResetTo` reports that the transcript shrank.
 
 Event `ts` is the line's own timestamp when it has one, else the read time.
 
@@ -176,7 +176,7 @@ Responses:
 | network error, 5xx, 429 | Retry with backoff (250 ms → 10 s), keep going; shown in status |
 | `401` | `RefreshToken`, retry once; a second 401 stops the client (login needed) |
 | `409 wrong_cell` | `RefreshTarget`, retry |
-| `409 seq_gap {ack}` (incl. `ack: 0`) | `lastSeq = ack`, drop buffer, `Seek(ack+1)`, resend |
+| `409 seq_gap {ack}` (incl. `ack: 0`) | `lastSeq = ack`, drop buffer, `ResetTo(ack+1)`, resend |
 | `409 session_closed` | Stream finished; stop it |
 | `409 stream_superseded` | Another stream owns the session; stop it with a message |
 | `413 session_too_large` | Stop that stream with a message; the checkpoint stays the full record |
@@ -202,8 +202,8 @@ clear message. Subagents have their own entries.
 
 | Situation | Action |
 | --- | --- |
-| Restart, state found, same format | Same `streamId`; `lastSeq = lastAck`; `Seek(lastAck+1)`; the first response gives the server's real ack |
-| Server ack lower than ours | Same `streamId`; `Seek(ack+1)` |
+| Restart, state found, same format | Same `streamId`; `lastSeq = lastAck`; `ResetTo(lastAck+1)`; the first response gives the server's real ack |
+| Server ack lower than ours | Same `streamId`; `ResetTo(ack+1)` |
 | No state for the session | New stream |
 | Format version differs (CLI library or our rules changed) | New stream |
 | Transcript shorter than `lastAck` events (truncated or replaced) | New stream |
@@ -251,7 +251,7 @@ Each package with fakes at its boundary:
 
 - `livestream`: fake server (drops, duplicates, gaps, lower ack, `ack: 0`, every
   refusal above) and a fake `Source`; restart from a state file.
-- `sessionsource`: real Claude transcript fixtures; `Seek(n)` equals reading
+- `sessionsource`: real Claude transcript fixtures; `ResetTo(n)` equals reading
   straight through; folding the streamed records equals `transcript.Convert`;
   caps are deterministic; a shrunk transcript is detected.
 - `claude`: fake hook events and files with a recording `Starter`.
