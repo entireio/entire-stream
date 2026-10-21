@@ -38,7 +38,7 @@ Prerequisites:
   `entire live hooks install` (`entire live hooks uninstall` removes them).
   Other settings and hooks, the ACP prototype's included, are kept.
 
-At the checkout root:
+In the checkout (its root or any folder inside it; Claude runs there):
 
 ```sh
 entire live claude                          # then use Claude as usual
@@ -65,8 +65,8 @@ entire live claude --context localhost:8180 --api http://localhost:8082 \
 ```
 
 There, `go run ./cmd/live-stream-replay <same --context/--api/--repo-id>
---check --session <id> --transcript ~/.claude/projects/<checkout path, each
-non-alphanumeric character as ->/<id>.jsonl` prints `MATCH` when the server's
+--check --session <id> --transcript ~/.claude/projects/<the directory Claude
+ran in, each non-alphanumeric character as ->/<id>.jsonl` prints `MATCH` when the server's
 snapshot matches the transcript.
 
 Status never lands in Claude's terminal UI. stderr shows the target and the

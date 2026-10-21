@@ -162,7 +162,7 @@ func runClaude(ctx context.Context, args []string, in io.Reader, out, errout io.
 		ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		return observe(ctx, project.Repo, home, starter, status, func(env string) {
-			fmt.Fprintf(out, "In another terminal at %q, set:\n\n  export %s='%s'\n\nThen start Claude normally (with the same config directory). Claude sessions started with the previous observer's value keep streaming.\nStop this observer with Ctrl-C (the streams stay open).\n", project.Repo, claude.Env, env)
+			fmt.Fprintf(out, "In another terminal inside %q (the checkout root or any folder in it), set:\n\n  export %s='%s'\n\nThen start Claude normally (with the same config directory). Claude sessions started with the previous observer's value keep streaming.\nStop this observer with Ctrl-C (the streams stay open).\n", project.Repo, claude.Env, env)
 		}, nil)
 	}
 	logPath := filepath.Join(project.Repo, statusLog)

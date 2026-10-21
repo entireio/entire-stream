@@ -14,7 +14,7 @@ import (
 )
 
 // Copied from internal/streamobserver/watch.go: one native watcher for the
-// project store and the opted-in roots' subagent stores.
+// project stores and the opted-in roots' subagent stores.
 
 type watchLocation struct {
 	path     string
@@ -65,12 +65,20 @@ func (w *directoryWatch) close() error {
 	return nil
 }
 
+// add watches a store. On failure (e.g. a store that is a symbolic link) it
+// is not watched, and the others are watched as before.
 func (w *directoryWatch) add(s *store) error {
 	if _, ok := w.targets[s]; ok {
 		return nil
 	}
 	w.targets[s] = &directoryTarget{store: s}
 	_, err := w.refresh()
+	if err != nil {
+		delete(w.targets, s)
+		if _, again := w.refresh(); again != nil {
+			return errors.Join(err, again)
+		}
+	}
 	return err
 }
 

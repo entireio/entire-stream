@@ -81,8 +81,8 @@ func hookingClaude(t *testing.T, dir, api, body string) (args []string, transcri
 LOG='`+filepath.Join(repo, statusLog)+`'
 `+body)
 	return []string{
-		claudeCmd, cwdFlag, dir, installFlag, "--entire", fakeEntire(t), "--claude", fake,
-		apiFlag, api, "--repo-id", testRepoID, "--claude-config-dir", home,
+		claudeCmd, cwdFlag, dir, installFlag, entireFlag, fakeEntire(t), claudeFlag, fake,
+		apiFlag, api, repoIDFlag, testRepoID, homeFlag, home,
 	}, transcript
 }
 
@@ -189,5 +189,55 @@ func TestSymlinkedStateIsRefused(t *testing.T) {
 				t.Errorf("wrote %d entries outside the checkout", len(entries))
 			}
 		})
+	}
+}
+
+// `entire live claude` run in a folder inside the checkout streams there
+// and launches claude there: claude keeps that folder's transcript in that
+// folder's Claude project directory and its hooks carry that cwd. The
+// session is streamed and closed; the state stays at the checkout root.
+func TestSessionInSubfolderStreams(t *testing.T) {
+	needCurl(t)
+	dir := checkout(t)
+	repo, err := filepath.EvalSymlinks(dir) // the checkout as git resolves it
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(repo, "sub", ".claude")
+	if err := os.MkdirAll(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(sub)
+	in, api := newIngest(t)
+	home := filepath.Join(t.TempDir(), "claude-home")
+	transcript := filepath.Join(home, "projects", regexp.MustCompile(`[^a-zA-Z0-9]`).ReplaceAllString(sub, "-"), "s1.jsonl")
+	if err := os.MkdirAll(filepath.Dir(transcript), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(transcript, []byte(userLine), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fake := script(t, "claude", `HOOK() {
+  curl -s -o /dev/null -H "Authorization: Bearer ${ENTIRE_LIVE#*#}" -d "{\"repo\":\"$(pwd -P)\",\"sessionId\":\"s1\",\"transcript\":\"`+transcript+`\",\"kind\":\"$1\"}" "${ENTIRE_LIVE%%#*}"
+}
+HOOK SessionStart
+HOOK SessionEnd
+`)
+	args := []string{claudeCmd, installFlag, entireFlag, fakeEntire(t), claudeFlag, fake, apiFlag, api, repoIDFlag, testRepoID, homeFlag, home}
+	var term syncBuffer
+	if err := Run(t.Context(), args, strings.NewReader(""), &term, &term, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := in.stored("s1"); len(got) == 0 || got[0] != "session.open" || got[len(got)-1] != "session.close" {
+		t.Fatalf("stored %v, want the session opened and closed\n%s", got, term.String())
+	}
+	if strings.Contains(term.String(), "Refused") {
+		t.Errorf("a hook was refused:\n%s", term.String())
+	}
+	if _, err := os.Stat(filepath.Join(repo, streamState)); err != nil {
+		t.Errorf("the stream state is not at the checkout root: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(sub, ".entire")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("state written in the subfolder: %v", err)
 	}
 }

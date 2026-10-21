@@ -381,8 +381,26 @@ Details:
   `SubagentStart`, `SubagentStop`) and file notifications only call `Start`,
   `Changed`, `Ended` or `Stop`. Opt-in: only processes with `ENTIRE_LIVE`
   are streamed.
-- Transcript: `<claude-home>/projects/<encoded checkout>/<sessionId>.jsonl`,
-  opened with the existing no-symlink rules.
+- Sessions may run in the checkout root or any directory inside it (Claude
+  started in a subfolder). Claude keys its project directory on its launch
+  directory, so the transcript is
+  `<claude-home>/projects/<encoded launch directory>/<sessionId>.jsonl`
+  (every non-ASCII-alphanumeric as `-`), opened with the existing no-symlink
+  rules. The launch directory is the hook's `cwd`, absolute and, after
+  cleaning, inside the checkout root (as configured or with links resolved;
+  `..` never escapes it); for a session not opted in yet, a parent of it up to
+  the root also qualifies (Claude may have changed directory since its
+  launch). The hook's `transcript_path` must equal the derived path: it is
+  only compared, never opened, and no read is rooted at its parent. Once
+  opted in, a session's later hooks must name the same store.
+- Every project store with an opted-in session is watched (with its
+  sessions' `subagents/` directories), with the same no-symlink rules; the
+  checkout root's always is. At most 32 project stores are watched at once
+  (`maxProjectStores`, the root's included; stores no tracked session uses
+  are dropped to make room, ended sessions forgotten first): past that, a
+  session in another directory is refused, reported once. A store that is a
+  symbolic link, or can't be watched, is refused and reported; the observer
+  keeps running.
 - Subagent: `<sessionId>/subagents/agent-<agentId>.jsonl` → its own session,
   `SessionID = <parentSessionId>:agent:<agentId>`, `ParentSessionID` set. Stored
   checkpoints key subagents by the launching `tool_use` id; that link
@@ -410,12 +428,17 @@ Hook receiver and opt-in:
   the prompt or messages) to a literal loopback address, within 150 ms. A
   subagent's `StopFailure` is sent as `SubagentStop`; a subagent's other
   common hooks are dropped so they never end or reopen the parent.
-- Refused, and reported once each: no or a wrong token, a browser `Origin`, a
-  `cwd` of another checkout (subagent hooks may carry a worktree `cwd`), an
-  invalid session or agent ID, a transcript path that is not this checkout's
-  store file, a symlinked or non-regular transcript.
+- Refused, and reported once each: no or a wrong token, a browser `Origin`,
+  or an invalid event (one report for these); a root session's `cwd` outside
+  the checkout (reported once per directory: "Refused a hook from <cwd>:
+  outside the checkout <root> this observer streams; start Claude inside the
+  checkout"; subagent hooks may carry a worktree `cwd`, and their parent
+  transcript must be an opted-in root's store file); an invalid session or
+  agent ID, a transcript path that is not the store file of its launch
+  directory, a symlinked or non-regular transcript.
 - Restarts (`Config.HookState`, `<checkout>/.entire/tmp/claude-hooks.json` in
-  the command: `{"port", "token", "sessions": [...], "ended": [...]}`, 0600,
+  the command: `{"port", "token", "sessions": [...], "dirs": {...},
+  "ended": [...]}`, 0600,
   atomic write, directory 0700, never through a symbolic link): a Claude
   process keeps the `ENTIRE_LIVE` value it was
   started with, so a restarted observer reuses the saved token and listens on
@@ -424,8 +447,11 @@ Hook receiver and opt-in:
   deliver their hooks (their transcripts still stream from file writes, but
   their end isn't seen). An unreadable or invalid file is reported and
   replaced. The file also lists the opted-in root sessions whose stream isn't
-  closed yet, in opt-in order (at most 64, the earliest dropped first): on
-  start they are opted in again and started at once, so writes made while no
+  closed yet, in opt-in order (at most 64, the earliest dropped first), and
+  in `dirs` each one's launch directory (missing: the checkout root;
+  validated on load like a hook's `cwd`, must be a clean absolute path, or
+  the session is dropped): on start they are opted in again, from their
+  launch directory's store, and started at once, so writes made while no
   observer ran are sent (resumed from the stream state) and later writes
   stream before any new hook arrives. A session Claude ended stays listed,
   marked in `ended`, until a `Flush` after its `Ended` succeeds (its

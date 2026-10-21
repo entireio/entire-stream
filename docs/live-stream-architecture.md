@@ -138,14 +138,16 @@ CLI adapter to build (`transcript.NewClaudeAdapter`). It also keeps its own
 small state across restarts (`Config.HookState`): the receiver's port and
 token, so Claude processes started with an earlier observer's
 `ENTIRE_LIVE` keep delivering hooks, and the opted-in sessions whose stream
-isn't closed yet, which are streamed again at once after a restart (those
+isn't closed yet (with the directory each was launched in), which are streamed again at once after a restart (those
 Claude ended are ended again at once, so their `session.close` is sent). `Config.Active`
 tells a caller that launched Claude when its sessions' `SessionEnd`
 arrived. It maps all of it onto
 `Start`, `Changed`, `Ended` and `Stop`. Its only HTTP is loopback: the
 receiver, and the hook command's post to it.
 
-**Promises:** only opted-in sessions of this checkout are started; a session is
+**Promises:** only opted-in sessions of this checkout (launched in its root or
+any directory inside it; each launch directory has its own Claude project
+store, at most 32 watched at once) are started; a session is
 ended only when the agent ends it. The installer changes only its own exact
 command: the ACP prototype's installer may keep its hooks (`entire stream
 hook`) in the same file, and each keeps the other's entries (they share the

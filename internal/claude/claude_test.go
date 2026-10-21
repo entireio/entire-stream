@@ -26,7 +26,11 @@ func TestMain(m *testing.M) {
 // record.
 const userLine = `{"parentUuid":null,"isSidechain":false,"type":"user","message":{"role":"user","content":"I need to revert a change to my last commit message"},"uuid":"55d2b925-6228-4ab1-9a5f-9c31fb9f4a29","timestamp":"2026-03-18T00:03:14.992Z","cwd":"/repo","sessionId":"s1"}` + "\n"
 
-const agentIDField = "agent_id"
+const (
+	agentIDField         = "agent_id"
+	transcriptPathField  = "transcript_path"
+	agentTranscriptField = "agent_transcript_path"
+)
 
 // endedFlushedStopped is the calls of a session Claude ended, as Run
 // leaves it when its context ends.
@@ -220,7 +224,7 @@ func (h *harness) agentTranscript(id, agent string) string {
 // `entire live hook` does.
 func (h *harness) hook(event, id string, extra map[string]string) {
 	h.t.Helper()
-	payload := map[string]string{"session_id": id, "transcript_path": h.transcript(id), "cwd": h.repo, "hook_event_name": event, "prompt": "PRIVATE"}
+	payload := map[string]string{"session_id": id, transcriptPathField: h.transcript(id), "cwd": h.repo, "hook_event_name": event, "prompt": "PRIVATE"}
 	for k, v := range extra {
 		payload[k] = v
 	}
@@ -439,7 +443,7 @@ func TestSubagentsAreChildSessions(t *testing.T) {
 		t.Fatalf("late child = %+v", late)
 	}
 	changedAfter(t, lateSession, h.agentTranscript(id, "late"))
-	h.hook(hookSubagentStop, id, map[string]string{agentIDField: "late", "agent_transcript_path": h.agentTranscript(id, "late")})
+	h.hook(hookSubagentStop, id, map[string]string{agentIDField: "late", agentTranscriptField: h.agentTranscript(id, "late")})
 
 	// The root ends: the child that reported its stop ends with it; the one
 	// that didn't is stopped (its stream stays open).
@@ -543,8 +547,8 @@ func TestRefusedAndReportedOnce(t *testing.T) {
 	// Accepted by the receiver, refused by the loop: never started.
 	for range 2 {
 		h.hook(hookSessionStart, "../escape", nil)
-		h.hook(hookSessionStart, "elsewhere", map[string]string{"transcript_path": "/tmp/elsewhere.jsonl"})
-		h.hook(hookSubagentStart, "ok", map[string]string{agentIDField: "a1", "agent_transcript_path": "/tmp/agent-a1.jsonl"})
+		h.hook(hookSessionStart, "elsewhere", map[string]string{transcriptPathField: "/tmp/elsewhere.jsonl"})
+		h.hook(hookSubagentStart, "ok", map[string]string{agentIDField: "a1", agentTranscriptField: "/tmp/agent-a1.jsonl"})
 	}
 	// A symlinked transcript is refused.
 	target := filepath.Join(t.TempDir(), "real.jsonl")
@@ -561,7 +565,8 @@ func TestRefusedAndReportedOnce(t *testing.T) {
 	eventually(t, "the refusal report", func() bool { return h.reports.count("Refused a hook event") == 1 })
 	h.stop()
 	for substr, want := range map[string]int{
-		"Refused a hook event":      1,
+		"Refused a hook event": 1,
+		"Refused a hook from \"/elsewhere\": outside the checkout": 1,
 		"invalid session ID":        1,
 		"not in this checkout":      1,
 		"invalid agent ID":          1,
@@ -666,8 +671,8 @@ func TestDebounceAndIdle(t *testing.T) {
 func TestHandleHookForwardsIdentityOnly(t *testing.T) {
 	t.Parallel()
 	got := make(chan hookEvent, 8)
-	refused := make(chan struct{}, 1)
-	handler := hookHandler(strings.Repeat("a", 64), "/repo", got, refused)
+	refused := make(chan string, 1)
+	handler := hookHandler(strings.Repeat("a", 64), newCheckout("/repo"), got, refused)
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: time.Second}
 	ln := listenLoopback(t)
 	go func() {

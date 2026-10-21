@@ -11,7 +11,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -175,14 +174,15 @@ func validateLocalURL(raw string) error {
 	return nil
 }
 
-// hookHandler is the loopback receiver. It refuses, and signals refused
-// (once per signal read), requests without the token, from a browser page
-// (an Origin header), or about another checkout. Accepted events go to
-// events; a full queue answers 503 rather than blocking Claude's hook.
-func hookHandler(token, repo string, events chan<- hookEvent, refused chan<- struct{}) http.Handler {
-	refuse := func(w http.ResponseWriter, status int) {
+// hookHandler is the loopback receiver. It refuses requests without the
+// token, from a browser page (an Origin header), or about a Claude launched
+// outside the checkout, and signals each refusal's report on refused
+// (dropped when it is full). Accepted events go to events; a full queue
+// answers 503 rather than blocking Claude's hook.
+func hookHandler(token string, repo checkout, events chan<- hookEvent, refused chan<- string) http.Handler {
+	refuse := func(w http.ResponseWriter, status int, report string) {
 		select {
-		case refused <- struct{}{}:
+		case refused <- report:
 		default:
 		}
 		w.WriteHeader(status)
@@ -194,13 +194,17 @@ func hookHandler(token, repo string, events chan<- hookEvent, refused chan<- str
 		}
 		if r.URL.Path != HookPath || r.Header.Get("Origin") != "" ||
 			subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
-			refuse(w, http.StatusForbidden)
+			refuse(w, http.StatusForbidden, refusedReport)
 			return
 		}
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxHookBytes))
 		var e hookEvent
-		if err != nil || json.Unmarshal(body, &e) != nil || !validEvent(e, repo) {
-			refuse(w, http.StatusBadRequest)
+		if err != nil || json.Unmarshal(body, &e) != nil {
+			refuse(w, http.StatusBadRequest, refusedReport)
+			return
+		}
+		if report := refusal(e, repo); report != "" {
+			refuse(w, http.StatusBadRequest, report)
 			return
 		}
 		select {
@@ -212,25 +216,34 @@ func hookHandler(token, repo string, events chan<- hookEvent, refused chan<- str
 	})
 }
 
-// validEvent checks an event's shape and checkout. A subagent hook may carry
-// a worktree cwd: its cwd is no storage authority, since the loop still
-// requires the exact parent transcript of this checkout's store.
-func validEvent(e hookEvent, repo string) bool {
+// refusedReport is reported once when the receiver refuses a request for
+// a reason it can't tell apart: Claude's side never shows delivery errors.
+const refusedReport = "Refused a hook event (a stale " + Env + " token, a browser page, or an older entire-live plugin running the hooks): start Claude inside the checkout with this observer's " + Env + " value ('entire live claude' sets it, --no-launch prints it); if the plugin is older, reinstall it with 'entire plugin install'."
+
+// refusal checks an event's shape and checkout, returning what to report
+// when it is refused (empty: accepted). A root session's hook must come
+// from the checkout root or a directory inside it. A subagent hook may
+// carry a worktree cwd: its cwd is no storage authority, since the loop
+// still requires the exact parent transcript of an opted-in root's store.
+func refusal(e hookEvent, repo checkout) string {
 	if e.SessionID == "" || e.Transcript == "" || e.Repo == "" {
-		return false
+		return refusedReport
 	}
 	switch e.Kind {
 	case hookSessionStart, hookSessionEnd, hookUserPromptSubmit, hookStop, hookStopFailure:
 		if e.AgentID != "" {
-			return false
+			return refusedReport
 		}
 	case hookSubagentStart, hookSubagentStop:
 		if e.AgentID == "" {
-			return false
+			return refusedReport
 		}
-		return true
+		return ""
 	default:
-		return false
+		return refusedReport
 	}
-	return filepath.Clean(e.Repo) == filepath.Clean(repo)
+	if !repo.contains(e.Repo) {
+		return fmt.Sprintf("Refused a hook from %q: outside the checkout %q this observer streams; start Claude inside the checkout.", e.Repo, repo.roots[0])
+	}
+	return ""
 }

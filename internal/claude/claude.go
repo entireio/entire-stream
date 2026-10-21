@@ -29,7 +29,9 @@ const AgentName = "Claude Code"
 
 // Config configures Run.
 type Config struct {
-	Repo       string // checkout root, absolute
+	// Repo is the checkout root, absolute. Claude sessions launched in it or
+	// in any directory inside it are streamed.
+	Repo       string
 	ClaudeHome string // Claude's config directory (~/.claude), absolute
 	// Ready receives the value of Env (http://127.0.0.1:PORT/live-hook#TOKEN)
 	// once the hook receiver listens: only Claude processes started with it
@@ -78,12 +80,11 @@ const (
 
 	maxRootSessions     = 64
 	maxSubagentSessions = 256
-	hookQueue           = 128
+	// maxProjectStores bounds the Claude project directories watched at once
+	// (one per launch directory with a session, the checkout root's always).
+	maxProjectStores = 32
+	hookQueue        = 128
 )
-
-// refusedReport is reported once when the receiver refuses a request: Claude's
-// side never shows delivery errors.
-const refusedReport = "Refused a hook event (a stale " + Env + " token, another checkout, a browser page, or an older entire-live plugin running the hooks): start Claude from the checkout root with this observer's " + Env + " value ('entire live claude' sets it, --no-launch prints it); if the plugin is older, reinstall it with 'entire plugin install'."
 
 // Run streams the checkout's opted-in Claude sessions, and their subagents,
 // until ctx ends. A session is started on sessions when an opted-in hook
@@ -115,15 +116,16 @@ func Run(ctx context.Context, cfg Config, sessions Starter) error {
 		return err
 	}
 	defer func() { _ = watch.close() }()
-	state := loadHookState(cfg.HookState, cfg.Report)
+	repo := newCheckout(cfg.Repo)
+	state := loadHookState(cfg.HookState, repo, cfg.Report)
 	listener, token, err := state.listen(ctx)
 	if err != nil {
 		return err
 	}
 	hooks := make(chan hookEvent, hookQueue)
-	refused := make(chan struct{}, 1)
+	refused := make(chan string, 8)
 	server := &http.Server{
-		Handler:           hookHandler(token, cfg.Repo, hooks, refused),
+		Handler:           hookHandler(token, repo, hooks, refused),
 		ReadHeaderTimeout: time.Second, ReadTimeout: time.Second, WriteTimeout: time.Second, IdleTimeout: time.Second,
 		MaxHeaderBytes: 8 << 10,
 	}
@@ -132,8 +134,9 @@ func Run(ctx context.Context, cfg Config, sessions Starter) error {
 	defer server.Close()
 
 	a := &agent{
-		ctx: ctx, cfg: cfg, starter: sessions, project: project, watch: watch, state: state,
-		roots: map[string]*session{}, bySubagents: map[*store]*session{}, reported: map[string]bool{},
+		ctx: ctx, cfg: cfg, starter: sessions, repo: repo, project: project, watch: watch, state: state,
+		stores: map[string]*store{project.dir: project},
+		roots:  map[string]*session{}, bySubagents: map[*store]*session{}, reported: map[string]bool{},
 		active: -1, closed: make(chan closedSession),
 	}
 	defer a.stopAll()
@@ -182,7 +185,9 @@ type agent struct {
 	ctx         context.Context // Run's: bounds every Start until it ends
 	cfg         Config
 	starter     Starter
-	project     *store
+	repo        checkout
+	project     *store            // the checkout root's project store, always watched
+	stores      map[string]*store // watched project stores by directory, project's included
 	watch       *directoryWatch
 	roots       map[string]*session // by session ID
 	bySubagents map[*store]*session // watched subagent stores → their root
@@ -200,7 +205,7 @@ type closedSession struct {
 	sess sessionsource.Session
 }
 
-func (a *agent) loop(hooks <-chan hookEvent, refused <-chan struct{}, served <-chan error) error {
+func (a *agent) loop(hooks <-chan hookEvent, refused <-chan string, served <-chan error) error {
 	timer := time.NewTimer(time.Hour)
 	timer.Stop()
 	defer timer.Stop()
@@ -225,9 +230,8 @@ func (a *agent) loop(hooks <-chan hookEvent, refused <-chan struct{}, served <-c
 			if err := a.apply(e); err != nil {
 				return err
 			}
-		case <-refused:
-			a.cfg.Report(refusedReport)
-			refused = nil // reported once
+		case report := <-refused:
+			a.reportOnce(report)
 		case event, ok := <-a.watch.watcher.Events:
 			if !ok {
 				return errors.New("claude: the file watcher stopped; restart 'entire live claude'")
@@ -321,24 +325,25 @@ func (a *agent) recover(err error) error {
 
 // hook applies one accepted hook event.
 func (a *agent) hook(e hookEvent) error {
-	name, path, ok := fileOf(a.project, e.SessionID)
-	if !ok {
+	if _, _, ok := fileOf(a.project, e.SessionID); !ok {
 		a.reportOnce("Ignored a Claude hook: invalid session ID.")
 		return nil
 	}
-	if path != filepath.Clean(e.Transcript) {
-		a.reportOnce("Ignored a Claude hook: its transcript is not in this checkout's Claude project directory (" + a.project.dir + ").")
+	r := a.roots[e.SessionID]
+	st := a.storeOf(e, r)
+	if st == nil {
+		a.reportOnce("Ignored a Claude hook: its transcript is not in this checkout's Claude project directories (" + filepath.Join(a.cfg.ClaudeHome, "projects") + ", one per directory Claude was launched in).")
 		return nil
 	}
+	name, _, _ := fileOf(st, e.SessionID)
 	var err error
-	r := a.roots[e.SessionID]
 	if r != nil && r.ended && e.Kind != hookSessionStart {
 		return nil // a late or repeated event of an ended session
 	}
 	now := time.Now()
 	switch {
 	case r == nil:
-		if r, err = a.register(e.SessionID, name); err != nil || r == nil {
+		if r, err = a.register(e.SessionID, name, st); err != nil || r == nil {
 			return err
 		}
 		a.wake(r, now)
@@ -395,16 +400,90 @@ func (a *agent) subagentHook(r *session, e hookEvent, now time.Time) {
 	a.wake(r, now)
 }
 
+// storeOf is the project store holding the transcript e names, derived
+// from the checkout, never from the hook's path: an opted-in root r's own
+// store; else that of e's directory, or of one of its parents up to the
+// checkout root (Claude may have changed directory since its launch); for a
+// subagent hook (whose cwd may be a worktree), else a watched store. Nil
+// when the transcript is in none of them.
+func (a *agent) storeOf(e hookEvent, r *session) *store {
+	if r != nil {
+		if r.store.holds(e.SessionID, e.Transcript) {
+			return r.store
+		}
+		return nil
+	}
+	for _, dir := range a.repo.dirs(e.Repo) {
+		st, err := projectStore(a.cfg.ClaudeHome, dir)
+		if err != nil || !st.holds(e.SessionID, e.Transcript) {
+			continue
+		}
+		if known := a.stores[st.dir]; known != nil {
+			return known
+		}
+		return st
+	}
+	if e.subagent() {
+		for _, st := range a.stores {
+			if st.holds(e.SessionID, e.Transcript) {
+				return st
+			}
+		}
+	}
+	return nil
+}
+
+// useStore watches project store st, unless it is already watched (then it
+// returns the watched one). Nil means it can't be (the limit was reached,
+// or it can't be watched, e.g. it is a symbolic link; reported).
+func (a *agent) useStore(st *store) *store {
+	if known := a.stores[st.dir]; known != nil {
+		return known
+	}
+	if len(a.stores) >= maxProjectStores {
+		a.evictEnded()
+		a.pruneStores()
+	}
+	if len(a.stores) >= maxProjectStores {
+		a.reportOnce(fmt.Sprintf("Not streaming Claude sessions in more directories: the limit is %d Claude project directories at once; restart 'entire live claude'.", maxProjectStores))
+		return nil
+	}
+	if err := a.watch.add(st); err != nil {
+		a.reportOnce(fmt.Sprintf("Not streaming Claude sessions in %q: cannot watch its Claude project directory: %v", st.launch, err))
+		return nil
+	}
+	a.stores[st.dir] = st
+	return st
+}
+
+// pruneStores stops watching the project stores no tracked root uses
+// (except the checkout root's).
+func (a *agent) pruneStores() {
+	used := map[*store]bool{a.project: true}
+	for _, r := range a.roots {
+		used[r.store] = true
+	}
+	for dir, st := range a.stores {
+		if used[st] {
+			continue
+		}
+		delete(a.stores, dir)
+		if err := a.watch.drop(st); err != nil {
+			a.reportOnce("Claude project directory " + st.dir + ": " + err.Error())
+		}
+	}
+}
+
 // fileOf is s.file(id), with ok false for an invalid ID.
 func fileOf(s *store, id string) (name, path string, ok bool) {
 	name, path, err := s.file(id)
 	return name, path, err == nil
 }
 
-// register opts a root session in and saves it in the hook state; it
-// watches its subagents directory. A nil session means the limit was reached
-// (reported).
-func (a *agent) register(id, name string) (*session, error) {
+// register opts a root session in, its transcript name in project store st,
+// and saves it in the hook state; it watches st and its subagents directory.
+// A nil session means a limit was reached or st can't be watched (reported).
+func (a *agent) register(id, name string, st *store) (*session, error) {
 	if len(a.roots) >= maxRootSessions {
 		a.evictEnded()
 	}
@@ -415,13 +494,16 @@ func (a *agent) register(id, name string) (*session, error) {
 		a.reportOnce(fmt.Sprintf("Not streaming more Claude sessions: the limit is %d at once; restart 'entire live claude'.", maxRootSessions))
 		return nil, nil //nolint:nilnil // limit reached, reported: the hook is ignored
 	}
-	subagents, err := a.project.subagents(id)
+	if st = a.useStore(st); st == nil {
+		return nil, nil //nolint:nilnil // reported: the hook is ignored
+	}
+	subagents, err := st.subagents(id)
 	if err != nil {
 		return nil, err
 	}
-	r := &session{id: id, name: name, store: a.project, subagents: subagents, children: map[string]*session{}}
+	r := &session{id: id, name: name, store: st, subagents: subagents, children: map[string]*session{}}
 	a.roots[id] = r
-	a.state.add(id)
+	a.state.add(id, st.launch)
 	a.cfg.Report("Streaming Claude session " + id)
 	// Subscribe before listing children or reading anything.
 	if err := a.watchSubagents(r); err != nil {
@@ -442,7 +524,7 @@ func (a *agent) watchSubagents(r *session) error {
 // subagents stay ended unless a SubagentStart names them.
 func (a *agent) reopen(r *session) error {
 	r.ended, r.restart = false, r.sess != nil
-	a.state.add(r.id)
+	a.state.add(r.id, r.store.launch)
 	a.state.setEnded(r.id, false)
 	a.cfg.Report("Streaming Claude session " + r.id + " again")
 	return a.watchSubagents(r)
@@ -497,14 +579,21 @@ func (a *agent) evictRestored() {
 func (a *agent) restore() error {
 	now := time.Now()
 	for _, id := range slices.Clone(a.state.file.Sessions) {
-		name, _, ok := fileOf(a.project, id)
+		st, err := projectStore(a.cfg.ClaudeHome, a.state.dir(id, a.cfg.Repo))
+		if err != nil {
+			return err
+		}
+		name, _, ok := fileOf(st, id)
 		if !ok {
 			continue
 		}
 		ended := a.state.isEnded(id)
-		r, err := a.register(id, name)
-		if err != nil || r == nil {
+		r, err := a.register(id, name, st)
+		if err != nil {
 			return err
+		}
+		if r == nil {
+			continue
 		}
 		r.restored = true
 		a.wake(r, now)
@@ -577,9 +666,9 @@ func (a *agent) discover(r *session) {
 func (a *agent) reconcile(changes []storeChange) {
 	now := time.Now()
 	for _, ch := range changes {
-		if ch.store == a.project {
+		if ch.store.parent == "" { // a project store
 			for _, r := range a.roots {
-				if ch.name == "" || ch.name == r.name {
+				if r.store == ch.store && (ch.name == "" || ch.name == r.name) {
 					a.wake(r, now)
 				}
 			}

@@ -17,20 +17,24 @@ import (
 )
 
 // maxHookStateBytes bounds the hook state file: a port, a token and at most
-// maxRootSessions session IDs.
-const maxHookStateBytes = 64 << 10
+// maxRootSessions session IDs with their launch directories.
+const maxHookStateBytes = 256 << 10
 
 // hookFile is Config.HookState's content: the receiver's endpoint, so a
 // restarted observer accepts the hooks of Claude processes started with the
 // previous one's Env value, and the opted-in root sessions whose stream isn't
 // closed yet, in opt-in order, so their transcripts stream again after a
-// restart. Ended lists those of them Claude ended: their session.close
-// wasn't acked yet, so a restart sends what's left and closes them.
+// restart. Dirs maps each of them to the directory Claude was launched in
+// (the checkout root or a directory inside it; missing: the root), whose
+// project store holds its transcript. Ended lists those of them Claude
+// ended: their session.close wasn't acked yet, so a restart sends what's
+// left and closes them.
 type hookFile struct {
-	Port     int      `json:"port"`
-	Token    string   `json:"token"`
-	Sessions []string `json:"sessions"`
-	Ended    []string `json:"ended,omitempty"`
+	Port     int               `json:"port"`
+	Token    string            `json:"token"`
+	Sessions []string          `json:"sessions"`
+	Dirs     map[string]string `json:"dirs,omitempty"`
+	Ended    []string          `json:"ended,omitempty"`
 }
 
 // hookState is the loaded hook state file; the loop goroutine owns it.
@@ -43,9 +47,10 @@ type hookState struct {
 
 // loadHookState reads path. A missing file is empty; an unreadable or
 // invalid one is reported and treated as empty (the next write replaces it).
-// Invalid entries are dropped, and at most maxRootSessions sessions are kept
-// (the latest).
-func loadHookState(path string, report func(string)) *hookState {
+// Invalid entries are dropped (a session whose directory is not a clean
+// absolute path inside repo too), and at most maxRootSessions sessions are
+// kept (the latest).
+func loadHookState(path string, repo checkout, report func(string)) *hookState {
 	h := &hookState{path: path, report: report}
 	if path == "" {
 		return h
@@ -66,12 +71,26 @@ func loadHookState(path string, report func(string)) *hookState {
 		h.file.Port, h.file.Token = 0, ""
 	}
 	var sessions []string
+	dirs := map[string]string{}
 	for _, id := range h.file.Sessions {
-		if validSessionID(id) == nil && !slices.Contains(sessions, id) {
-			sessions = append(sessions, id)
+		if validSessionID(id) != nil || slices.Contains(sessions, id) {
+			continue
 		}
+		if dir, ok := h.file.Dirs[id]; ok {
+			if dir != filepath.Clean(dir) || !repo.contains(dir) {
+				continue
+			}
+			dirs[id] = dir
+		}
+		sessions = append(sessions, id)
 	}
 	h.file.Sessions = sessions[max(0, len(sessions)-maxRootSessions):]
+	h.file.Dirs = map[string]string{}
+	for _, id := range h.file.Sessions {
+		if dir, ok := dirs[id]; ok {
+			h.file.Dirs[id] = dir
+		}
+	}
 	var ended []string
 	for _, id := range h.file.Ended {
 		if slices.Contains(h.file.Sessions, id) && !slices.Contains(ended, id) {
@@ -119,18 +138,35 @@ func validToken(s string) bool {
 	return err == nil && len(b) == 32
 }
 
-// add records root session id as opted in, if it isn't yet. Past
-// maxRootSessions the earliest entries are forgotten.
-func (h *hookState) add(id string) {
-	if slices.Contains(h.file.Sessions, id) {
+// add records root session id, launched in dir, as opted in, if it isn't
+// yet. Past maxRootSessions the earliest entries are forgotten.
+func (h *hookState) add(id, dir string) {
+	if slices.Contains(h.file.Sessions, id) && h.file.Dirs[id] == dir {
 		return
 	}
-	h.file.Sessions = append(h.file.Sessions, id)
+	if !slices.Contains(h.file.Sessions, id) {
+		h.file.Sessions = append(h.file.Sessions, id)
+	}
+	if h.file.Dirs == nil {
+		h.file.Dirs = map[string]string{}
+	}
+	h.file.Dirs[id] = dir
 	for len(h.file.Sessions) > maxRootSessions {
-		h.file.Ended = slices.DeleteFunc(h.file.Ended, func(e string) bool { return e == h.file.Sessions[0] })
+		first := h.file.Sessions[0]
+		h.file.Ended = slices.DeleteFunc(h.file.Ended, func(e string) bool { return e == first })
+		delete(h.file.Dirs, first)
 		h.file.Sessions = h.file.Sessions[1:]
 	}
 	h.save()
+}
+
+// dir is the directory opted-in root session id was launched in; repo
+// (the checkout root) when none was saved.
+func (h *hookState) dir(id, repo string) string {
+	if dir, ok := h.file.Dirs[id]; ok {
+		return dir
+	}
+	return repo
 }
 
 // isEnded reports whether root session id is recorded as ended by Claude.
@@ -154,6 +190,7 @@ func (h *hookState) setEnded(id string, ended bool) {
 func (h *hookState) remove(id string) {
 	if i := slices.Index(h.file.Sessions, id); i >= 0 {
 		h.file.Sessions = slices.Delete(h.file.Sessions, i, i+1)
+		delete(h.file.Dirs, id)
 		h.file.Ended = slices.DeleteFunc(h.file.Ended, func(e string) bool { return e == id })
 		h.save()
 	}

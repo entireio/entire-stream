@@ -22,6 +22,10 @@ const (
 	apiFlag     = "--api"
 	installFlag = "--install-hooks"
 	claudeCmd   = "claude"
+	claudeFlag  = "--claude"
+	homeFlag    = "--claude-config-dir"
+	entireFlag  = "--entire"
+	repoIDFlag  = "--repo-id"
 )
 
 // checkout is a new git checkout, away from the developer's git config and
@@ -79,8 +83,8 @@ func fakeEntire(t *testing.T) string {
 func claudeCommand(t *testing.T, dir, fake string) []string {
 	t.Helper()
 	return []string{
-		claudeCmd, cwdFlag, dir, installFlag, "--entire", fakeEntire(t), "--claude", fake,
-		apiFlag, "http://127.0.0.1:1", "--repo-id", testRepoID, "--claude-config-dir", filepath.Join(t.TempDir(), "claude-home"),
+		claudeCmd, cwdFlag, dir, installFlag, entireFlag, fakeEntire(t), claudeFlag, fake,
+		apiFlag, "http://127.0.0.1:1", repoIDFlag, testRepoID, homeFlag, filepath.Join(t.TempDir(), "claude-home"),
 	}
 }
 
@@ -223,7 +227,7 @@ echo END
 		t.Fatalf("the log path is not announced before and after claude:\n%s", out)
 	}
 	data, err := os.ReadFile(logPath)
-	if err != nil || !strings.Contains(string(data), "Refused a hook event") {
+	if err != nil || !strings.Contains(string(data), `Refused a hook from "/elsewhere": outside the checkout`) {
 		t.Fatalf("status log = %q, %v; want the refused hook", data, err)
 	}
 	if info, err := os.Stat(logPath); err != nil || info.Mode().Perm() != 0o600 {
