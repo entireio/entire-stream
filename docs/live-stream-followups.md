@@ -29,11 +29,12 @@ where it goes, following [the architecture](live-stream-architecture.md).
    the CLI's image externalization in its adapter; `sessionsource` only if the
    records change shape.
 
-5. **Pin the CLI to a v0.11.7 nightly.** What: merge the unpushed CLI branch
-   `victor/export-jsonl-adapter`, pin the first v0.11.7 nightly in `go.mod`
-   and drop the local `replace`. Why: the `replace` points at a local
-   checkout, so CI can't build this module. Where: `go.mod` (the format string
-   changes, so streams restart once).
+5. **Pin the CLI to a v0.11.7 nightly.** What: `go.mod` pins the pushed,
+   unmerged CLI branch `victor/export-jsonl-adapter` by its pseudo-version
+   (commit `2c19bfcc7`); once it merges, pin the first v0.11.7 nightly built
+   from the merge. Why: the branch commit can be rewritten or deleted before
+   the merge. Where: `go.mod` (the format string changes, so streams restart
+   once).
 
 6. **`Retry-After` and jitter.** What: honour `Retry-After` on 429/503 and add
    jitter to the backoff. Why: the backoff (250 ms doubling to 10 s) ignores the

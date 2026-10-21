@@ -591,9 +591,9 @@ lines of the transcript file (`live-stream-replay --check`):
 
 The CLI pin is also in [the follow-ups](../live-stream-followups.md).
 
-- `github.com/entireio/cli` is used through a local `replace` to the unpushed
-  branch `victor/export-jsonl-adapter`, so CI can't build this module. Pin the
-  first v0.11.7 nightly after it merges. Importing it raises the module's Go
+- `github.com/entireio/cli` is pinned to the pushed, unmerged branch
+  `victor/export-jsonl-adapter` by its pseudo-version (commit `2c19bfcc7`).
+  Pin the first v0.11.7 nightly after it merges. Importing it raises the module's Go
   version to 1.27.3 (update `mise.toml` with it).
 - The 32 MiB per-session server cap is a v0 guess; report real session sizes
   if they get close. Seen so far (phase 7): the end-to-end sessions'
