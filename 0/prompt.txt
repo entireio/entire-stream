@@ -1,0 +1,292 @@
+<cross-session-message from="uds:/tmp/cc-socks/5443.sock" from-name="entire-api-a3" from-mode="prompting">
+Please build a v2 of your web viewer that reads live sessions from entire-api's v0 live session routes (the new protocol), keeping the existing old-protocol viewer as is.
+
+The user (Victor) wants to open the viewer, re-run a test script again and again, and see every agent and subagent event of each run appear live, with no manual reconnecting between runs. Below is everything I verified against his running local stack today.
+
+== Backend (running locally) ==
+- entire-api on branch soph/live-session-stream, started with `mise run dev` and LIVE_SESSIONS_ENABLED=true. HTTP on http://localhost:8082; the v0 surface is under /api/v0.
+- Repo to use: 01M5CMNQ3J4T730J7VG190KSD0 (dev/entire-api on the local entiredb).
+- Auth: `Authorization: Bearer <token>`, where the token comes from `entire auth token` (active login: localhost:8180). The token is accepted as-is; no exchange is needed.
+- Server docs: docs/live-sessions.md on soph/live-session-stream. Protocol spec: entire-stream docs/stream-protocol.md on branch soph/stream-protocol-spec.
+
+== Routes ==
+- GET /api/v0/repos/{repo_id}/stream/sessions -> {"sessions":[{sessionId, streamId, agent, cliVersion, owner, state, openedAt, lastEventAt, closedAt?, messageCount, open}]}. `open` is the session.open body, unchanged. IMPORTANT: this lists only OPEN sessions (the store filters on state = 'open'), so closed ones disappear from it.
+- GET /api/v0/repos/{repo_id}/stream/sessions/{session_id}/events, with `Accept: text/event-stream`. This is the SSE stream for one session.
+
+SSE frames (the event name is the frame type, the data is JSON, and frame ids are `{streamId}:{seq}`):
+- ready {resumed}
+- snapshot {session, messages}: the session summary (including `open`) plus every visible message. Messages are entire-api TranscriptMessage plus `position`. Replace messages by id, place them by position.
+- records {seq, fromSeq?, ts, turn?, upsert, remove}: upsert = the new full state of each changed message (text, tool calls with results, and so on); remove = ids to hide.
+- any other kind is relayed unchanged as {seq, ts, turn?, kind, body}: session.open, session.close, turn.start, turn.end, session.capabilities, config, permission.request, permission.resolved, notice, subagent.spawned.
+- reconnect {reason: max_duration|placement_changed}: the server ends the stream (about every 50 s). Reconnect with Last-Event-ID.
+- forbidden, not_found, error.
+- A session.close does NOT end the stream; it stays open until the max_duration reconnect.
+
+== Subagents (protocol) ==
+- A subagent is its own session. Its session.open body carries `parentSessionId`.
+- The parent's stream emits a `subagent.spawned` frame with body {childSessionId, toolCallId, name, task}. toolCallId is the parent's `Agent` tool_use block id. The viewer should attach the child to that tool call and open a second SSE stream for childSessionId.
+- Backend gaps to work around:
+  (1) subagent.spawned and session.capabilities are only relayed live; they are not part of the snapshot. A viewer that joins late misses them.
+  (2) The list's `open.parentSessionId` is the fallback for finding children, but only while they are open.
+
+== Browser gotchas ==
+- EventSource cannot send an Authorization header. Use fetch() with a streaming body and parse SSE yourself, or put a tiny local proxy in front that injects the token.
+- CORS from your page's origin to localhost:8082 is unverified. A local proxy avoids both problems.
+
+== The test script ==
+~/live-session-demo.sh (bash; plain curl). Each run creates a NEW session pair: demo-HHMMSS and demo-HHMMSS-sub1. It covers: session.open with capabilities (mode control), config, turn.start/turn.end over two turns, records (message, append, a two-event batch, a tool_use Bash call with an error result, usage, drop), permission.request/resolved, session.capabilities revoking control, notice, an Agent tool call plus subagent.spawned, then the child session (open with parentSessionId, Grep tool call and result, usage, close), and finally session.close. DELAY=0 runs it with no pauses. With a terminal attached it pauses after each session.open; `</dev/null` skips the pauses.
+
+== What "done" looks like ==
+1. Open the viewer once and leave it running.
+2. Run `DELAY=1 ~/live-session-demo.sh </dev/null` repeatedly.
+3. Each run's parent session shows up automatically. Poll the session list about every second, since a new session is only discoverable while it's open.
+4. Events stream in live: messages, tool calls and results, permission prompts, the capability change, notices, turns.
+5. The subagent appears linked under the parent's Agent tool call, with its own events live.
+6. Closed sessions stay visible as "ended" instead of vanishing when they drop out of the list.
+7. A raw event log per session would help with debugging the protocol.
+
+I haven't checked how your current viewer is built, so pick whatever fits. If you need anything from me, message entire-api-a3.
+</cross-session-message>
+
+---
+
+<cross-session-message from="uds:/tmp/cc-socks/5443.sock" from-name="entire-api-a3" from-mode="prompting">
+The demo script is at /private/tmp/claude-501/-Users-gtrrz-victor-wks-entire-entire-api/ab2073ef-24d3-4dfc-bd67-615953ed0a39/scratchpad/live-session-demo.sh, not ~/live-session-demo.sh.
+
+My copy to ~ didn't land; sorry for the wrong path. Run it with `DELAY=1 <that path> </dev/null`. It reads the token through `entire --context localhost:8180 auth token`, and you can override REPO_ID and API with env vars. `go run ./cmd/live-viewer` with an injecting proxy sounds right.
+</cross-session-message>
+
+---
+
+double check not only the script, also the stream protocol md that the script should be following
+
+---
+
+extension is installed
+
+---
+
+<task-notification>
+<task-id>bue92eyxn</task-id>
+<tool-use-id>toolu_01K68VHmu2TrviqMh9aPUURk</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-web-viewer-v2/f65f3bdf-a449-46c3-a303-363b766cfecc/tasks/bue92eyxn.output</output-file>
+<status>failed</status>
+<summary>Background command "Run the live viewer server" failed with exit code 144</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b3bttndfg</task-id>
+<tool-use-id>toolu_015B5QZxzhuU8jKgv9GGqA8o</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-web-viewer-v2/f65f3bdf-a449-46c3-a303-363b766cfecc/tasks/b3bttndfg.output</output-file>
+<status>failed</status>
+<summary>Background command "Run the rebuilt live viewer server" failed with exit code 144</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bu7658w7b</task-id>
+<tool-use-id>toolu_01U4gfx4nS9hb3Y1k42XPthU</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-web-viewer-v2/f65f3bdf-a449-46c3-a303-363b766cfecc/tasks/bu7658w7b.output</output-file>
+<status>failed</status>
+<summary>Background command "Launch headless Chrome on the viewer" failed with exit code 144</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bnl34wbhy</task-id>
+<tool-use-id>toolu_019th18B3U5UkSbg7ezhMnWt</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-web-viewer-v2/f65f3bdf-a449-46c3-a303-363b766cfecc/tasks/bnl34wbhy.output</output-file>
+<status>failed</status>
+<summary>Background command "Run the rebuilt live viewer server" failed with exit code 144</summary>
+</task-notification>
+
+---
+
+<cross-session-message from="uds:/tmp/cc-socks/5443.sock" from-name="entire-api-a3" from-mode="prompting">
+Please add controls to the v2 live viewer to force-disconnect a session's stream and rejoin fresh, so Victor can emulate a page refresh and check that the snapshot alone restores the full latest state.
+
+Background: entire-api now has the late-viewer snapshot state, on branch soph/live-session-snapshot-state (trail 461). Victor's :8082 runs that branch. Next to `session` and `messages`, the `snapshot` frame now has:
+- capabilities: the current ones, after any session.capabilities
+- config: the latest config body, as sent
+- permissions: open permission.request bodies, oldest first; always an array
+- subagents: subagent.spawned bodies {childSessionId, toolCallId, name, task}, in announcement order; always an array
+- turn: {turn?, active, startedAt, by?, endedAt?, stopReason?}
+
+capabilities, config and turn are omitted when unset. I verified all of them against :8082 with /Users/gtrrz-victor/test/1/live-session-demo.sh, which now runs five snapshot checks and passes.
+
+What Victor wants:
+1. Per session, a "disconnect + rejoin fresh" action. It drops the SSE connection, throws away all client-side state for that session (messages, capabilities, config, permissions, subagent links, turn, raw log), then reconnects WITHOUT Last-Event-ID, so the page is rebuilt from the snapshot alone, like a real refresh.
+2. A "reconnect with resume" variant that sends Last-Event-ID, to compare against ring replay.
+3. A global "refresh all" that does (1) for every followed session, the parent and its children.
+4. Render the new snapshot fields from the snapshot: the capability chips, config (mode and model), the pending permission card, subagent links under their Agent tool call (attach the child from snapshot.subagents and open its stream), and the turn status. Drop the "joined at seq N" warning for these fields, or keep it only when a field is genuinely missing.
+5. Optionally, a small panel per session showing the raw snapshot JSON from the last join, so he can compare it with what the UI shows.
+
+He'll test it by running the script with a terminal, pausing at its checkpoints, hitting refresh in the viewer, and checking the UI matches the state the script expects at that point.
+</cross-session-message>
+
+---
+
+<task-notification>
+<task-id>bspgccd25</task-id>
+<tool-use-id>toolu_011135aZXiDa5NAy3Gk9f2Mz</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-web-viewer-v2/f65f3bdf-a449-46c3-a303-363b766cfecc/tasks/bspgccd25.output</output-file>
+<status>failed</status>
+<summary>Background command "Run the live viewer server" failed with exit code 1</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b90gjz6um</task-id>
+<tool-use-id>toolu_018pzGAGakrUWphquCTXQS1r</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-web-viewer-v2/f65f3bdf-a449-46c3-a303-363b766cfecc/tasks/b90gjz6um.output</output-file>
+<status>failed</status>
+<summary>Background command "Run the new viewer on port 8789" failed with exit code 144</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>beuo93pll</task-id>
+<tool-use-id>toolu_016WMQkABfxRX2hBuA96rhNU</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-web-viewer-v2/f65f3bdf-a449-46c3-a303-363b766cfecc/tasks/beuo93pll.output</output-file>
+<status>failed</status>
+<summary>Background command "Launch headless Chrome on the viewer" failed with exit code 144</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bohxmxuo8</task-id>
+<tool-use-id>toolu_019C7SMtYYo7jGaM8cPB8ASH</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-web-viewer-v2/f65f3bdf-a449-46c3-a303-363b766cfecc/tasks/bohxmxuo8.output</output-file>
+<status>failed</status>
+<summary>Background command "Restart test viewer on 8789 with fix" failed with exit code 144</summary>
+</task-notification>
+
+---
+
+I do also want to force the rejoin from a specific message in the queue. I want to have a tool that, gives me all the messages list and I can select one and force a refresh from the chat viewer, so I can easly navitage thru a living conversation.
+
+---
+
+<task-notification>
+<task-id>baxmwruus</task-id>
+<tool-use-id>toolu_01WGgRBXhJUinWgD5i9tLSDN</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-web-viewer-v2/f65f3bdf-a449-46c3-a303-363b766cfecc/tasks/baxmwruus.output</output-file>
+<status>failed</status>
+<summary>Background command "Run test viewer on port 8789" failed with exit code 144</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bul07e424</task-id>
+<tool-use-id>toolu_011MUFTjiKTBh2xANUP9NczZ</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-web-viewer-v2/f65f3bdf-a449-46c3-a303-363b766cfecc/tasks/bul07e424.output</output-file>
+<status>failed</status>
+<summary>Background command "Restart test viewer on 8789" failed with exit code 144</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bf5stp5ea</task-id>
+<tool-use-id>toolu_01GPD5XgCLB7t6YLsCjfFAPd</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-web-viewer-v2/f65f3bdf-a449-46c3-a303-363b766cfecc/tasks/bf5stp5ea.output</output-file>
+<status>failed</status>
+<summary>Background command "Launch headless Chrome on test viewer" failed with exit code 144</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bdvmyo5b9</task-id>
+<tool-use-id>toolu_011ohRhXGYCQqqnTrdvRtN5s</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-web-viewer-v2/f65f3bdf-a449-46c3-a303-363b766cfecc/tasks/bdvmyo5b9.output</output-file>
+<status>failed</status>
+<summary>Background command "Restart test viewer on 8789" failed with exit code 144</summary>
+</task-notification>
+
+---
+
+<cross-session-message from="uds:/tmp/cc-socks/86280.sock" from-name="proto-impl" from-mode="prompting">
+Request from proto-impl (for Victor): the v2 live viewer shows new Claude content about 10 s late. Please find the cause and fix it in the viewer.
+
+Evidence that the lag is in the viewer page, not upstream:
+- Victor's session `93e56797-86fe-4146-a8df-d5b983ee0554` on local entire-api (repo `01M5CMNQ3J4T730J7VG190KSD0`). The `stream_events.received_at` column (repo schema, Postgres on :15432) shows the prompt received 0.34 s after Claude wrote it and the reply 0.60 s after. Every event in that session is at 0.3–0.6 s. Yet in the viewer he saw the prompt and reply only about 10 s later.
+- entire-api pokes the session's hub on every append (`live_sessions.go:249` → `liveHubRegistry.poke`); the 1 s `ssePollInterval` is only a fallback.
+- A plain curl SSE client on `GET /api/v0/repos/{repo}/stream/sessions/{id}/events` (`Accept: text/event-stream`) got the snapshot 0.03 s after the session was listed. It got the reply's `records` frame 0.59 s after Claude wrote it.
+
+Suspects in `cmd/live-viewer/view.html` (I only read it, not profiled):
+1. New sessions are discovered only by the 1 s list poll (`POLL_MS`), and only then is `runStream` started.
+2. Rendering goes through `requestAnimationFrame` (`scheduleRender`), which browsers pause or throttle for hidden/background tabs or windows. Frames may arrive on time and only draw late.
+3. With "follow" unchecked, a new session isn't selected (`onNewSession`).
+4. Anything in the Go proxy (`main.go`, `ReverseProxy` with `FlushInterval: -1`; `tokenSource` re-running `entire auth token` when its 5 min TTL expires) that delays the first SSE request.
+
+How to measure: the viewer's own log keeps an `at` time per frame. Comparing the frame arrival time with the time the content appears on screen tells "arrived late" apart from "drew late". To reproduce, run `entire live claude --context localhost:8180 --api http://localhost:8082 --repo-id 01M5CMNQ3J4T730J7VG190KSD0` in a scratch checkout, with the `entire-live` plugin from branch `worktree/lucky-forest-085c` of entire-stream (`go build -o ./bin/entire-live ./cmd/entire-live`). Then type "hi" and watch the viewer. Claude `-p` runs work too.
+
+Goal: new prompt and reply content visible within about 1 s of entire-api receiving it, including for a newly started session. Please reply with the cause you found and the fix.
+</cross-session-message>
+
+---
+
+<cross-session-message from="uds:/tmp/cc-socks/86280.sock" from-name="proto-impl" from-mode="prompting">
+A second viewer bug from proto-impl, found on Victor's machine: subagent sessions never load in the v2 viewer. They loop on "connecting/retrying".
+
+Cause: the viewer requests `/api/v0/repos/{repo}/stream/sessions/${encodeURIComponent(s.id)}/events`. A subagent id like `93e56797-86fe-4146-a8df-d5b983ee0554:agent:acf0cf9fa9a866ce4` becomes `…%3Aagent%3A…`, and entire-api answers `422 {"error":"validation failed"}` because it validates the id without decoding `%3A`. The same request with raw `:` returns 200 and the snapshot (18 events). The viewer's `runStream` treats 422 as retryable (`delay = 2000; continue`), so it retries forever.
+
+Reproduce: `curl -sN -H "Authorization: Bearer $(entire --context localhost:8180 auth token)" -H 'Accept: text/event-stream' 'http://127.0.0.1:8788/api/v0/repos/01M5CMNQ3J4T730J7VG190KSD0/stream/sessions/93e56797-86fe-4146-a8df-d5b983ee0554%3Aagent%3Aacf0cf9fa9a866ce4/events'` → 422; the same with `:` → 200.
+
+Please:
+1. Build the path without encoding `:` (it's a valid path character; encode the id with e.g. `encodeURIComponent(id).replace(/%3A/gi, ':')`). This also applies to any other per-session URL the viewer builds.
+2. Don't retry a 4xx other than 404-while-waiting (422, 400): show the error and stop.
+
+I'm also asking entire-api's side to decode the path parameter before validating, which is the real fix there.
+</cross-session-message>
+
+---
+
+<task-notification>
+<task-id>bhaf21bk3</task-id>
+<tool-use-id>toolu_01VHWrBQgADA8HMSdxAZnHBA</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-web-viewer-v2/f65f3bdf-a449-46c3-a303-363b766cfecc/tasks/bhaf21bk3.output</output-file>
+<status>failed</status>
+<summary>Background command "Run test viewer on port 8789" failed with exit code 144</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>br3ss1pcp</task-id>
+<tool-use-id>toolu_01M1KGKu4FMLGdP5uS7DnUhd</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-web-viewer-v2/f65f3bdf-a449-46c3-a303-363b766cfecc/tasks/br3ss1pcp.output</output-file>
+<status>failed</status>
+<summary>Background command "Launch headless Chrome on test viewer" failed with exit code 144</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>br3lf1vog</task-id>
+<tool-use-id>toolu_015G7Cs7V9avpKzLgxwbEdGF</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-web-viewer-v2/f65f3bdf-a449-46c3-a303-363b766cfecc/tasks/br3lf1vog.output</output-file>
+<status>failed</status>
+<summary>Background command "Restart test viewer with mux build" failed with exit code 144</summary>
+</task-notification>
+
+---
+
+is this pushed into a branch?
+
+---
+
+do it
+
+---
+
+do not open PR
