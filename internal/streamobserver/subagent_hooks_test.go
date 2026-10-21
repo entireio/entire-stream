@@ -9,6 +9,8 @@ import (
 	"testing"
 )
 
+const testRepoPath = "/repo"
+
 func TestNativeSubagentHooksCarryOnlyIdentity(t *testing.T) {
 	t.Parallel()
 	received := make(chan string, 8)
@@ -24,7 +26,7 @@ func TestNativeSubagentHooksCarryOnlyIdentity(t *testing.T) {
 	defer server.Close()
 	endpoint := server.URL + "#" + strings.Repeat("a", 64)
 	for _, kind := range []string{eventSubagentStart, eventSubagentStop, eventStopFailure} {
-		payload := map[string]any{"session_id": "parent", "cwd": "/repo", "transcript_path": "/parent.jsonl", "hook_event_name": kind, "agent_id": "a", "agent_type": testAgentType, "prompt": "PRIVATE", "last_assistant_message": "PRIVATE"}
+		payload := map[string]any{"session_id": "parent", "cwd": testRepoPath, "transcript_path": "/parent.jsonl", "hook_event_name": kind, "agent_id": "a", "agent_type": testAgentType, "prompt": "PRIVATE", "last_assistant_message": "PRIVATE"} //nolint:goconst // Claude hook payload fields, unrelated to Pi's prompt entry ID.
 		if kind != eventSubagentStart {
 			payload["agent_transcript_path"] = "/parent/subagents/agent-a.jsonl"
 		}

@@ -7,6 +7,8 @@ import (
 
 const observerProducer = "producer"
 
+const testRootID = "root"
+
 const observerFlag = `{"sessionUpdate":"session_info_update","_meta":{"entire":{"observer":{"readOnly":true}}}}`
 const observerReplayStart = `{"sessionUpdate":"session_info_update","_meta":{"entire":{"replay":{"state":"start","method":"transcript"}}}}`
 const observerReplayEnd = `{"sessionUpdate":"session_info_update","_meta":{"entire":{"replay":{"state":"end"}}}}`
@@ -20,15 +22,15 @@ func TestObserverChildrenInheritReadOnly(t *testing.T) {
 			tr := newTestTracker()
 			producer := call{Conn: observerProducer, Who: alice}
 			if !late {
-				feed(tr, producer, "root", observerFlag)
+				feed(tr, producer, testRootID, observerFlag)
 			}
-			feed(tr, producer, "root", observerSpawn)
+			feed(tr, producer, testRootID, observerSpawn)
 			feed(tr, producer, "child", `{"sessionUpdate":"subagent_spawned","subagentSessionId":"grandchild"}`)
 			if late {
-				feed(tr, producer, "root", observerReplayStart)
-				feed(tr, producer, "root", observerFlag)
+				feed(tr, producer, testRootID, observerReplayStart)
+				feed(tr, producer, testRootID, observerFlag)
 			}
-			for _, id := range []string{"root", "child", "grandchild"} {
+			for _, id := range []string{testRootID, "child", "grandchild"} {
 				if !snapOf(tr, id).ReadOnly {
 					t.Fatalf("%s did not inherit read-only", id)
 				}
@@ -52,29 +54,29 @@ func TestObserverBackfillKeepsChildLinksAndHistory(t *testing.T) {
 	t.Parallel()
 	tr := newTestTracker()
 	c := call{Conn: observerProducer, Who: alice}
-	feed(tr, c, "root", observerFlag)
-	feed(tr, c, "root", observerReplayStart)
-	if tr.sessions["root"].replayDup {
+	feed(tr, c, testRootID, observerFlag)
+	feed(tr, c, testRootID, observerReplayStart)
+	if tr.sessions[testRootID].replayDup {
 		t.Fatal("observer setup mistaken for previously replayed transcript")
 	}
-	feed(tr, c, "root", observerSpawn)
+	feed(tr, c, testRootID, observerSpawn)
 	child := snapOf(tr, "child")
-	if child.Parent != "root" || !child.ReadOnly {
+	if child.Parent != testRootID || !child.ReadOnly {
 		t.Fatal("parent replay swallowed child linkage/protection")
 	}
 	feed(tr, c, "child", observerFlag)
 	feed(tr, c, "child", observerReplayStart)
 	feed(tr, c, "child", `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"child history"}}`)
 	feed(tr, c, "child", observerReplayEnd)
-	feed(tr, c, "root", `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"root history"}}`)
+	feed(tr, c, testRootID, `{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"root history"}}`)
 	// Child lifecycle is live even while the parent is still replaying history.
-	feed(tr, c, "root", `{"sessionUpdate":"subagent_state_update","subagentSessionId":"child","state":"completed"}`)
+	feed(tr, c, testRootID, `{"sessionUpdate":"subagent_state_update","subagentSessionId":"child","state":"completed"}`)
 	if snapOf(tr, "child").Status != statusEnded {
 		t.Fatal("parent replay swallowed child completion")
 	}
-	feed(tr, c, "root", observerReplayEnd)
+	feed(tr, c, testRootID, observerReplayEnd)
 	tr.mu.Lock()
-	history, _ := tr.replayLocked(tr.sessions["root"])
+	history, _ := tr.replayLocked(tr.sessions[testRootID])
 	tr.mu.Unlock()
 	var joined strings.Builder
 	for _, raw := range history {
@@ -83,7 +85,7 @@ func TestObserverBackfillKeepsChildLinksAndHistory(t *testing.T) {
 	if !strings.Contains(joined.String(), "child history") || !strings.Contains(joined.String(), "root history") {
 		t.Fatalf("missing backfill: %s", joined.String())
 	}
-	if len(snapOf(tr, "root").Turns) != 0 || len(snapOf(tr, "child").Turns) != 0 {
+	if len(snapOf(tr, testRootID).Turns) != 0 || len(snapOf(tr, "child").Turns) != 0 {
 		t.Fatal("backfill opened live turns")
 	}
 }
