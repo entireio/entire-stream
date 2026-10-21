@@ -1,0 +1,888 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live sessions v2</title>
+<style>
+:root {
+  --bg: #ffffff; --fg: #1c1e21; --dim: #4b5563; --border: #d9dce1; --panel: #f5f6f8;
+  --sel: #e3edff; --you: #e8f0fe; --agent: #f1f3f5; --accent: #2563eb;
+  --ok: #15803d; --warn: #b45309; --bad: #b91c1c;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14161a; --fg: #e5e7eb; --dim: #a3abb8; --border: #2d323b; --panel: #1b1e24;
+    --sel: #23324d; --you: #1f2f4d; --agent: #22262d; --accent: #6ea0ff;
+    --ok: #4ade80; --warn: #fbbf24; --bad: #f87171;
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, sans-serif; display: flex; flex-direction: column; }
+header { display: flex; align-items: center; gap: 12px; padding: 8px 14px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+header h1 { font-size: 15px; margin: 0; flex: 1; }
+header label { font-size: 12px; color: var(--dim); display: flex; gap: 4px; align-items: center; cursor: pointer; }
+#poll { font-size: 12px; color: var(--dim); }
+#poll::before { content: "\25CF "; }
+#poll.ok { color: var(--ok); } #poll.bad { color: var(--bad); }
+main { flex: 1; min-height: 0; display: flex; }
+#list { width: 320px; flex: none; overflow-y: auto; border-right: 1px solid var(--border); background: var(--panel); }
+#view { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
+#head { padding: 8px 14px; border-bottom: 1px solid var(--border); background: var(--panel); }
+#head .t { font-weight: 600; overflow-wrap: anywhere; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+#head .o { font-size: 12px; color: var(--dim); overflow-wrap: anywhere; margin-top: 2px; }
+#head .o a { color: var(--accent); cursor: pointer; }
+#head .ctl { display: flex; gap: 6px; margin-top: 4px; }
+#head .ctl button, header button.small { font: inherit; font-size: 12px; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 2px 10px; cursor: pointer; }
+#head .ctl button:hover, header button.small:hover { border-color: var(--accent); }
+#head .ctl.frames select { font: 12px ui-monospace, monospace; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 2px 4px; flex: 1; min-width: 0; }
+#head .ctl button:disabled { opacity: .4; cursor: default; }
+#head .pausebar { margin-top: 4px; padding: 4px 8px; font-size: 12px; border: 1px solid var(--warn); border-radius: 6px; color: var(--warn); }
+.badge.paused { color: var(--warn); border-color: var(--warn); }
+#pane { flex: 1; overflow-y: auto; padding: 10px 14px; overflow-anchor: none; }
+.row { display: block; width: 100%; text-align: left; font: inherit; color: inherit; background: none; border: 0; border-bottom: 1px solid var(--border); padding: 7px 10px; cursor: pointer; }
+.row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.row.sub { padding-left: 28px; }
+.row.sel { background: var(--sel); }
+.row .top { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.row .id { font-family: ui-monospace, monospace; font-size: 12px; }
+.row .meta { display: block; font-size: 12px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.badge { font-size: 11px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--border); color: var(--dim); white-space: nowrap; }
+.badge.open, .badge.live { color: var(--ok); border-color: var(--ok); }
+.badge.turn { color: var(--accent); border-color: var(--accent); }
+.badge.ended { color: var(--dim); }
+.badge.connecting, .badge.retrying, .badge.waiting { color: var(--warn); border-color: var(--warn); }
+.badge.error, .badge.gone, .badge.forbidden { color: var(--bad); border-color: var(--bad); }
+.empty { padding: 14px; color: var(--dim); }
+.bubble { margin: 6px 0; padding: 8px 10px; border-radius: 8px; overflow-wrap: anywhere; background: var(--agent); }
+.bubble.user { background: var(--you); }
+.bubble .who { display: block; font-size: 11px; font-weight: 600; color: var(--dim); margin-bottom: 2px; }
+.bubble .who .mid { font-weight: 400; font-family: ui-monospace, monospace; }
+.bubble .txt { white-space: pre-wrap; }
+.bubble.flash { outline: 2px solid var(--accent); }
+details.tool { margin: 6px 0 2px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); }
+details.tool > summary { cursor: pointer; padding: 4px 8px; font-size: 13px; display: flex; gap: 6px; align-items: baseline; }
+details.tool > summary .nm { font-weight: 600; }
+details.tool > summary .arg { color: var(--dim); font-family: ui-monospace, monospace; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.st { font-size: 11px; white-space: nowrap; }
+.st.pending { color: var(--warn); } .st.ok { color: var(--ok); } .st.err { color: var(--bad); }
+.io { padding: 0 8px 6px; }
+.io .k { font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: .04em; margin-top: 4px; }
+pre.code { margin: 2px 0; padding: 6px 8px; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; font: 12px/1.4 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow-y: auto; color: var(--fg); }
+pre.code.err { color: var(--bad); }
+.child { margin: 6px 0 2px; border-left: 3px solid var(--accent); padding: 4px 0 4px 10px; }
+.child .ch { font-size: 12px; color: var(--dim); display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.child .ch a { color: var(--accent); cursor: pointer; font-family: ui-monospace, monospace; }
+.ev { margin: 6px 0; font-size: 13px; color: var(--dim); overflow-wrap: anywhere; }
+.ev .tag { font-size: 11px; font-family: ui-monospace, monospace; border: 1px solid var(--border); border-radius: 6px; padding: 0 5px; margin-right: 6px; }
+.ev.turn { border-top: 1px dashed var(--border); padding-top: 4px; }
+.ev.turnend { color: var(--ok); }
+.ev.notice-warning, .ev.notice-warn { color: var(--warn); }
+.ev.notice-error { color: var(--bad); }
+.ev.closed { color: var(--fg); font-weight: 600; }
+.perm { margin: 6px 0; padding: 6px 10px; border: 1px solid var(--warn); border-radius: 8px; font-size: 13px; }
+.perm.done { border-color: var(--border); color: var(--dim); }
+.perm .opts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.perm .opts span { font-size: 12px; border: 1px solid var(--border); border-radius: 6px; padding: 1px 8px; }
+.perm .opts span.chosen { border-color: var(--ok); color: var(--ok); font-weight: 600; }
+.chips { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.chip { font-size: 11px; border: 1px solid var(--border); border-radius: 6px; padding: 0 5px; }
+.chip.on { color: var(--ok); border-color: var(--ok); } .chip.off { color: var(--dim); text-decoration: line-through; }
+.tabs { display: flex; gap: 4px; }
+.tabs button { font: inherit; font-size: 13px; color: var(--dim); background: none; border: 1px solid transparent; border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+.tabs button[aria-selected="true"] { color: var(--fg); border-color: var(--border); background: var(--panel); }
+.le { border-bottom: 1px solid var(--border); padding: 3px 0; font: 12px/1.45 ui-monospace, monospace; }
+.le > a { float: right; color: var(--accent); cursor: pointer; font-size: 11px; margin-left: 8px; }
+.le .h { display: flex; gap: 8px; cursor: pointer; }
+.le .h .n { font-weight: 600; min-width: 140px; }
+.le .h .i { color: var(--dim); }
+.le.local .h .n { color: var(--warn); }
+.le pre { margin: 2px 0 2px 16px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--dim); }
+.jump { position: absolute; right: 22px; bottom: 14px; font: inherit; font-size: 12px; color: var(--bg); background: var(--accent); border: 0; border-radius: 14px; padding: 4px 12px; cursor: pointer; }
+.jump[hidden] { display: none; }
+@media (max-width: 700px) {
+  main { flex-direction: column; }
+  #list { width: auto; max-height: 35%; border-right: 0; border-bottom: 1px solid var(--border); }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>Live sessions v2 <span id="repo" style="font-weight:400;font-size:12px;color:var(--dim)"></span></h1>
+  <div class="tabs" role="tablist">
+    <button type="button" role="tab" id="tab-convo" aria-selected="true">Conversation</button>
+    <button type="button" role="tab" id="tab-log" aria-selected="false">Raw events</button>
+    <button type="button" role="tab" id="tab-snap" aria-selected="false">Last snapshot</button>
+  </div>
+  <label><input type="checkbox" id="follow" checked> follow new sessions</label>
+  <button type="button" class="small" id="refresh-all" title="Rejoin fresh: every session, as after a page refresh">Refresh all</button>
+  <button type="button" class="small" id="clear">Clear ended</button>
+  <span id="poll">starting…</span>
+</header>
+<main>
+  <div id="list"></div>
+  <div id="view">
+    <div id="head"></div>
+    <div id="pane"></div>
+    <button type="button" class="jump" id="jump" hidden>Jump to latest ↓</button>
+  </div>
+</main>
+<script>
+'use strict';
+
+// ---- state ----------------------------------------------------------------
+
+const POLL_MS = 1000;
+const LOG_MAX = 2000;           // raw frames kept per session
+const CHILD_WAIT_MS = 60000;    // how long a spawned child may 404 before it shows up
+let repo = '';
+const sessions = new Map();     // sessionId -> session
+let selected = null;
+let tab = 'convo';
+const openState = new Map();    // details key -> open?
+let renderQueued = false;
+
+function session(id) {
+  let s = sessions.get(id);
+  if (s) return s;
+  // parentId, toolCallId, name and task are the parent's knowledge of this
+  // child (subagent.spawned), so rejoining the child itself keeps them.
+  s = { id, firstSeen: Date.now(), parentId: null, toolCallId: null, name: null, task: null,
+        listed: false, ctrl: null, stopped: false, gen: 0 };
+  clearState(s);
+  sessions.set(id, s);
+  runStream(s);
+  return s;
+}
+
+// clearState forgets everything learned from the session's stream, so the
+// next join rebuilds it from the snapshot alone.
+function clearState(s) {
+  Object.assign(s, {
+    summary: null, open: null,
+    state: 'open', closeReason: null, caps: null, config: null, turn: null, turnActive: false,
+    turnInfo: null, msgs: new Map(), events: [], seenSeq: new Set(), streamId: null,
+    perms: new Map(), log: [], conn: 'connecting', connNote: '', lastId: null, snapshot: null,
+    paused: null,
+  });
+}
+
+// forgetChildLinks drops what s told us about its subagents; its snapshot
+// (or a replayed subagent.spawned) brings them back.
+function forgetChildLinks(s) {
+  for (const c of sessions.values()) if (c.parentId === s.id) { c.toolCallId = null; c.name = null; c.task = null; }
+}
+
+// frames returns the SSE frames this session received, in order: what the
+// frame navigator lists and replays. While paused, the frames recorded before
+// pausing, so stepping forward still works.
+function frames(s) {
+  return s.paused ? s.paused.history : s.log.filter(e => !e.local && e.raw != null);
+}
+
+// goToFrame shows the session as it was right after history[i]: it drops the
+// connection, clears the state and replays the recorded frames up to i
+// locally. The stream stays paused until rejoinFromFrame or a rejoin.
+function goToFrame(s, history, i) {
+  i = Math.max(0, Math.min(i, history.length - 1));
+  s.gen++;
+  s.ctrl?.abort();
+  s.ctrl = null;
+  clearState(s);
+  forgetChildLinks(s);
+  for (const e of history.slice(0, i + 1)) onFrame(s, { event: e.event, id: e.id, data: e.raw, at: e.at });
+  s.paused = { history, i };
+  s.conn = 'paused';
+  s.connNote = '';
+  scheduleRender();
+}
+
+// rejoinFromFrame resumes a paused session from the frame it shows: the state
+// is already rebuilt up to there, so it reconnects with that Last-Event-ID and
+// the server replays what came after (or sends a snapshot when it can't).
+function rejoinFromFrame(s) {
+  if (!s.paused) return;
+  s.paused = null;
+  s.stopped = false;
+  logLocal(s, 'rejoin', `from frame ${s.lastId || '(none: no Last-Event-ID)'}`);
+  runStream(s);
+  scheduleRender();
+}
+
+// rejoin drops the session's SSE connection and opens a new one. fresh: clear
+// all client state and connect without Last-Event-ID, like a page refresh.
+// Otherwise keep the state and resume after the last frame id.
+function rejoin(s, fresh) {
+  s.gen++;
+  s.ctrl?.abort();
+  s.stopped = false;
+  if (fresh) {
+    clearState(s);
+    forgetChildLinks(s);
+    logLocal(s, 'rejoin', 'fresh: client state cleared, no Last-Event-ID');
+  } else {
+    s.paused = null;
+    logLocal(s, 'rejoin', `resume after ${s.lastId || '(nothing)'}`);
+  }
+  runStream(s);
+  scheduleRender();
+}
+
+function setParent(s, parentId, toolCallId) {
+  if (parentId && !s.parentId) s.parentId = parentId;
+  if (toolCallId && !s.toolCallId) s.toolCallId = toolCallId;
+}
+
+// ---- session list polling ---------------------------------------------------
+
+async function poll() {
+  const pollEl = document.getElementById('poll');
+  try {
+    const res = await fetch(`/api/v0/repos/${repo}/stream/sessions`, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
+    const body = await res.json();
+    const listed = new Set();
+    for (const sum of body.sessions || []) {
+      listed.add(sum.sessionId);
+      const isNew = !sessions.has(sum.sessionId);
+      const s = session(sum.sessionId);
+      s.summary = sum; s.listed = true;
+      if (sum.open) { s.open = s.open || sum.open; setParent(s, sum.open.parentSessionId); }
+      if (!s.caps && sum.open?.capabilities) s.caps = sum.open.capabilities;
+      if (isNew) onNewSession(s);
+    }
+    for (const s of sessions.values()) if (!listed.has(s.id)) s.listed = false;
+    pollEl.className = 'ok';
+    pollEl.textContent = `polling · ${listed.size} open`;
+  } catch (e) {
+    pollEl.className = 'bad';
+    pollEl.textContent = `list failed: ${e.message}`;
+  }
+  scheduleRender();
+  setTimeout(poll, POLL_MS);
+}
+
+function onNewSession(s) {
+  if (document.getElementById('follow').checked && !s.parentId) selected = s.id;
+  if (!selected) selected = s.id;
+}
+
+// ---- SSE stream per session -------------------------------------------------
+
+function logLocal(s, name, data) {
+  pushLog(s, { local: true, event: name, id: '', data });
+}
+function pushLog(s, entry) {
+  entry.at = entry.at || new Date();
+  s.log.push(entry);
+  if (s.log.length > LOG_MAX) s.log.splice(0, s.log.length - LOG_MAX);
+}
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function runStream(s) {
+  const gen = s.gen;
+  const current = () => !s.stopped && s.gen === gen; // false once rejoin replaced this loop
+  let delay = 0;
+  while (current()) {
+    if (delay) { await sleep(delay); if (!current()) break; }
+    s.conn = 'connecting'; scheduleRender();
+    s.ctrl = new AbortController();
+    let ended = null; // why the response ended, from a terminal frame
+    try {
+      logLocal(s, 'connect', s.lastId ? `Last-Event-ID: ${s.lastId}` : 'fresh');
+      const r = await muxStream(s.id, s.lastId, s.ctrl.signal,
+        () => { if (current()) { s.conn = 'live'; s.connNote = ''; scheduleRender(); } },
+        f => current() ? onFrame(s, f) : 'stale');
+      if (!current()) break;
+      if (r.status && r.status !== 200) {
+        logLocal(s, `http ${r.status}`, (r.body || '').slice(0, 300));
+        if (r.status === 404 && Date.now() - s.firstSeen < CHILD_WAIT_MS) {
+          s.conn = 'waiting'; s.connNote = 'not open yet'; delay = 1000; continue;
+        }
+        if (r.status === 404 || r.status === 403) { s.conn = 'gone'; s.connNote = `HTTP ${r.status}`; break; }
+        // Other client errors (400, 422) won't change by retrying; 401 may
+        // (the proxy fetches a new token).
+        if (r.status >= 400 && r.status < 500 && r.status !== 401) {
+          s.conn = 'error'; s.connNote = `HTTP ${r.status} ${(r.body || '').slice(0, 120)}`; break;
+        }
+        s.conn = 'retrying'; s.connNote = `HTTP ${r.status}`; delay = 2000; continue;
+      }
+      if (r.error) { logLocal(s, 'error', r.error); s.conn = 'retrying'; s.connNote = r.error; delay = 2000; continue; }
+      ended = r.stopped || null;
+    } catch (e) {
+      if (e.name === 'AbortError' || !current()) { /* we closed it */ }
+      else { logLocal(s, 'error', String(e)); s.conn = 'retrying'; s.connNote = String(e.message || e); delay = 2000; }
+    }
+    if (!current()) return; // the replacing loop owns s.conn and s.ctrl now
+    if (s.state === 'closed') { s.conn = 'ended'; s.connNote = ''; break; }
+    if (ended === 'forbidden' || ended === 'not_found') { s.conn = ended === 'forbidden' ? 'forbidden' : 'gone'; break; }
+    if (ended === 'reconnect') { delay = 0; continue; }
+    if (s.conn === 'live') { logLocal(s, 'eof', 'stream ended without a reconnect frame'); s.conn = 'retrying'; delay = 1000; }
+  }
+  if (s.gen === gen) s.ctrl = null;
+  scheduleRender();
+}
+
+// ---- mux: all session streams over one connection --------------------------
+//
+// A browser opens at most six HTTP/1.1 connections per origin. One SSE
+// connection per session would starve the list poll and new sessions' streams
+// once six sessions are open, until the server ended one (~50 s). So the page
+// keeps one /mux stream, and live-viewer opens the upstream session streams
+// and relays their frames over it.
+
+const muxState = { id: null, waiters: [], subs: new Map(), next: 1 };
+
+function muxReady() {
+  return muxState.id ? Promise.resolve(muxState.id) : new Promise(r => muxState.waiters.push(r));
+}
+
+async function runMux() {
+  for (;;) {
+    try {
+      const res = await fetch('/mux', { cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      await readSSE(res.body, f => {
+        const d = JSON.parse(f.data);
+        if (f.event === 'hello') { muxState.id = d.id; muxState.waiters.splice(0).forEach(r => r(d.id)); return null; }
+        const sub = muxState.subs.get(d.sub);
+        if (!sub) return null; // closed by the page
+        if (f.event === 'start') sub.onStart();
+        else if (f.event === 'frame') sub.onFrame({ event: d.event, id: d.id || null, data: d.data });
+        else if (f.event === 'end') sub.finish(d);
+        return null;
+      });
+    } catch (e) { console.warn('mux', e); }
+    muxState.id = null;
+    for (const sub of [...muxState.subs.values()]) sub.finish({ error: 'viewer mux connection lost' });
+    await sleep(1000);
+  }
+}
+
+const muxPost = (id, op, body) => fetch(`/mux/${id}/${op}`,
+  { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+// muxStream follows one session's event stream through the mux. onFrame
+// returns a truthy value to stop. It resolves when the stream ends, to
+// {status?, body?, error?, stopped?}, and rejects with an AbortError on abort.
+async function muxStream(session, lastEventId, signal, onStart, onFrame) {
+  const id = await muxReady();
+  if (signal.aborted) throw new DOMException('aborted', 'AbortError');
+  const sub = muxState.next++;
+  return new Promise((resolve, reject) => {
+    const close = () => muxPost(id, 'close', { sub }).catch(() => {});
+    const abort = () => {
+      if (!muxState.subs.delete(sub)) return;
+      close();
+      reject(new DOMException('aborted', 'AbortError'));
+    };
+    const s = {
+      onStart,
+      onFrame: f => { const stop = onFrame(f); if (stop) { close(); s.finish({ status: 200, stopped: stop }); } },
+      finish: r => {
+        if (!muxState.subs.delete(sub)) return;
+        signal.removeEventListener('abort', abort);
+        resolve(r);
+      },
+    };
+    muxState.subs.set(sub, s);
+    signal.addEventListener('abort', abort);
+    muxPost(id, 'open', { sub, session, lastEventId: lastEventId || '' })
+      .then(res => { if (!res.ok) s.finish({ error: `mux open: HTTP ${res.status}` }); })
+      .catch(e => s.finish({ error: `mux open: ${e.message || e}` }));
+  });
+}
+
+// readSSE parses an SSE body; onFrame returns a truthy value to stop reading.
+async function readSSE(body, onFrame) {
+  const reader = body.pipeThrough(new TextDecoderStream()).getReader();
+  let buf = '', ev = '', data = [], id = null;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return null;
+      buf += value;
+      let nl;
+      while ((nl = buf.search(/\r\n|\r|\n/)) >= 0) {
+        const line = buf.slice(0, nl);
+        buf = buf.slice(nl + (buf[nl] === '\r' && buf[nl + 1] === '\n' ? 2 : 1));
+        if (line === '') {
+          if (data.length) {
+            const stop = onFrame({ event: ev || 'message', id, data: data.join('\n') });
+            if (stop) { reader.cancel().catch(() => {}); return stop; }
+          }
+          ev = ''; data = []; id = null;
+          continue;
+        }
+        if (line[0] === ':') continue;
+        const c = line.indexOf(':');
+        const field = c < 0 ? line : line.slice(0, c);
+        let val = c < 0 ? '' : line.slice(c + 1);
+        if (val[0] === ' ') val = val.slice(1);
+        if (field === 'event') ev = val;
+        else if (field === 'data') data.push(val);
+        else if (field === 'id') id = val;
+      }
+    }
+  } finally { reader.releaseLock?.(); }
+}
+
+// onFrame applies one SSE frame. It returns why the stream should stop, if it should.
+function onFrame(s, f) {
+  let d = null;
+  try { d = JSON.parse(f.data); } catch { d = f.data; }
+  pushLog(s, { event: f.event, id: f.id || '', data: d, raw: f.data, at: f.at });
+  if (f.id) {
+    s.lastId = f.id;
+    const sid = f.id.slice(0, f.id.lastIndexOf(':'));
+    if (s.streamId && sid !== s.streamId) { s.seenSeq.clear(); }
+    s.streamId = sid;
+  }
+  scheduleRender();
+  switch (f.event) {
+    case 'ready': return null;
+    case 'snapshot': {
+      s.msgs.clear();
+      for (const m of d.messages || []) s.msgs.set(m.id, m);
+      applySummary(s, d.session);
+      applySnapshotState(s, d);
+      const seq = f.id ? +f.id.slice(f.id.lastIndexOf(':') + 1) : null;
+      if (!s.events.length) {
+        if (s.open) s.events.push({ kind: 'session.open', body: s.open, seq: null, ts: 'from snapshot', afterPos: -1 });
+        // capabilities, config and turn are omitted when unset; the arrays
+        // are always there in a snapshot that carries session state.
+        const missing = Array.isArray(d.permissions) && Array.isArray(d.subagents) ? []
+          : ['capabilities', 'config', 'permissions', 'subagents', 'turn'];
+        s.events.push({ kind: 'viewer.joined', body: { seq, missing }, seq: null, afterPos: maxPos(s) });
+      }
+      // Pending permissions are part of the state, so show their cards even
+      // when we joined after the permission.request frame.
+      for (const p of d.permissions || []) {
+        if (s.events.some(e => e.kind === 'permission.request' && e.body?.id === p.id)) continue;
+        s.events.push({ kind: 'permission.request', body: p, seq: null, ts: 'from snapshot', afterPos: maxPos(s) });
+      }
+      return s.state === 'closed' ? 'closed' : null;
+    }
+    case 'records': {
+      for (const id of d.remove || []) s.msgs.delete(id);
+      for (const m of d.upsert || []) s.msgs.set(m.id, m);
+      if (d.turn != null) s.turn = d.turn;
+      return null;
+    }
+    case 'reconnect': return 'reconnect';
+    case 'forbidden': return 'forbidden';
+    case 'not_found': return 'not_found';
+    case 'error': s.connNote = 'server degraded: ' + JSON.stringify(d); return null;
+    case 'ping': return null;
+    default: return onEvent(s, d);
+  }
+}
+
+function applySummary(s, sum) {
+  if (!sum) return;
+  s.summary = sum;
+  if (sum.open) {
+    s.open = sum.open;
+    setParent(s, sum.open.parentSessionId);
+    if (!s.caps) s.caps = sum.open.capabilities || null;
+  }
+  if (sum.state && sum.state !== 'open') s.state = 'closed';
+}
+
+// applySnapshotState takes the session state a snapshot carries beside its
+// messages: it replaces whatever the relayed events had built up.
+function applySnapshotState(s, d) {
+  s.snapshot = d;
+  if ('capabilities' in d) s.caps = d.capabilities;
+  if ('config' in d) s.config = d.config;
+  else if ('permissions' in d) s.config = null; // a stateful snapshot with no config: none was sent
+  if (Array.isArray(d.permissions)) {
+    const open = new Set(d.permissions.map(p => p.id));
+    for (const [id, p] of s.perms) if (!p.res && !open.has(id)) p.res = { outcome: { outcome: '(gone from snapshot)' }, by: '?' };
+    for (const p of d.permissions) if (!s.perms.has(p.id)) s.perms.set(p.id, { req: p, res: null });
+  }
+  for (const sa of d.subagents || []) {
+    const c = session(sa.childSessionId);
+    setParent(c, s.id, sa.toolCallId);
+    c.name = sa.name || c.name; c.task = sa.task || c.task;
+  }
+  if ('turn' in d) {
+    const t = d.turn;
+    s.turnInfo = t;
+    if (t.turn != null) s.turn = t.turn;
+    s.turnActive = !!t.active;
+  }
+  if (d.session?.closeReason) s.closeReason = d.session.closeReason;
+}
+
+// onEvent handles a relayed upstream event {seq, ts, turn?, kind, body}.
+function onEvent(s, d) {
+  if (!d || typeof d !== 'object' || !d.kind) return null;
+  if (d.seq != null) {
+    if (s.seenSeq.has(d.seq)) return null;
+    s.seenSeq.add(d.seq);
+  }
+  const b = d.body || {};
+  if (d.turn != null) s.turn = d.turn;
+  d.afterPos = maxPos(s);
+  switch (d.kind) {
+    case 'session.open':
+      s.open = b; s.state = 'open'; s.closeReason = null;
+      setParent(s, b.parentSessionId);
+      if (b.capabilities) s.caps = b.capabilities;
+      break;
+    case 'session.capabilities': s.caps = b.capabilities || b; break;
+    case 'config': s.config = b; break;
+    case 'turn.start':
+      s.turnActive = true;
+      s.turnInfo = { turn: d.turn, active: true, startedAt: d.ts, by: b.by };
+      break;
+    case 'turn.end':
+      s.turnActive = false;
+      s.turnInfo = { ...(s.turnInfo || { turn: d.turn }), active: false, endedAt: d.ts, stopReason: b.stopReason };
+      break;
+    case 'permission.request': s.perms.set(b.id, { req: b, res: null }); break;
+    case 'permission.resolved': {
+      const p = s.perms.get(b.id) || { req: null, res: null };
+      p.res = b; s.perms.set(b.id, p);
+      break;
+    }
+    case 'subagent.spawned': {
+      const c = session(b.childSessionId);
+      setParent(c, s.id, b.toolCallId);
+      c.name = b.name || c.name; c.task = b.task || c.task;
+      break;
+    }
+    case 'session.close':
+      s.state = 'closed'; s.closeReason = b.reason || 'closed'; s.turnActive = false;
+      s.events.push(d);
+      return 'closed';
+  }
+  s.events.push(d);
+  return null;
+}
+
+function maxPos(s) {
+  let p = -1;
+  for (const m of s.msgs.values()) if (m.position > p) p = m.position;
+  return p;
+}
+
+// ---- rendering --------------------------------------------------------------
+
+function el(tag, attrs, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') n.className = v;
+    else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v === true ? '' : v);
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) n.append(k instanceof Node ? k : String(k));
+  return n;
+}
+
+function scheduleRender() {
+  if (renderQueued) return;
+  renderQueued = true;
+  requestAnimationFrame(() => { renderQueued = false; render(); });
+}
+
+function render() {
+  renderList();
+  const pane = document.getElementById('pane');
+  const atBottom = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 40;
+  const prevTop = pane.scrollTop;
+  const s = sessions.get(selected);
+  // Re-rendering would close the frame list while it is open.
+  if (document.activeElement?.id !== 'frame-pick') renderHead(s);
+  const body = !s ? [el('div', { class: 'empty' }, 'Waiting for a live session… run the demo script.')]
+    : tab === 'log' ? renderLog(s) : tab === 'snap' ? renderSnapshot(s) : renderTimeline(s, 0);
+  pane.replaceChildren(...body);
+  if (atBottom) pane.scrollTop = pane.scrollHeight; else pane.scrollTop = prevTop;
+  document.getElementById('jump').hidden = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 40;
+}
+
+function sessionBadges(s) {
+  const out = [];
+  out.push(el('span', { class: 'badge ' + (s.state === 'closed' ? 'ended' : 'open') }, s.state === 'closed' ? `ended${s.closeReason && s.closeReason !== 'ended' ? ' · ' + s.closeReason : ''}` : 'open'));
+  if (s.turnActive) out.push(el('span', { class: 'badge turn' }, `turn ${s.turn ?? ''}`));
+  if (s.conn !== 'ended') out.push(el('span', { class: 'badge ' + s.conn, title: s.connNote || '' }, s.conn));
+  return out;
+}
+
+function renderList() {
+  const list = document.getElementById('list');
+  const roots = [...sessions.values()].filter(s => !s.parentId || !sessions.has(s.parentId));
+  roots.sort((a, b) => b.firstSeen - a.firstSeen);
+  if (!roots.length) { list.replaceChildren(el('div', { class: 'empty' }, 'No live sessions yet.')); return; }
+  const rows = [];
+  const add = (s, depth) => {
+    const meta = [s.open?.agent, s.open?.model, s.name, s.summary?.owner?.login].filter(Boolean).join(' · ');
+    rows.push(el('button', {
+      type: 'button', class: 'row' + (depth ? ' sub' : '') + (s.id === selected ? ' sel' : ''),
+      style: depth > 1 ? `padding-left:${10 + 18 * depth}px` : null,
+      onclick: () => { selected = s.id; render(); },
+    }, el('span', { class: 'top' }, el('span', { class: 'id' }, (depth ? '↳ ' : '') + s.id), ...sessionBadges(s)),
+       el('span', { class: 'meta' }, `${s.msgs.size} msgs · ${s.events.length} events${meta ? ' · ' + meta : ''}`)));
+    for (const c of children(s)) add(c, depth + 1);
+  };
+  for (const r of roots) add(r, 0);
+  list.replaceChildren(...rows);
+}
+
+function children(s) {
+  return [...sessions.values()].filter(c => c.parentId === s.id).sort((a, b) => a.firstSeen - b.firstSeen);
+}
+
+function capChips(caps) {
+  if (!caps) return null;
+  return el('span', { class: 'chips' }, el('span', { class: 'chip' }, caps.mode || '?'),
+    ...['prompt', 'cancel', 'permissions', 'config'].map(k => el('span', { class: 'chip ' + (caps[k] ? 'on' : 'off') }, k)));
+}
+
+function renderHead(s) {
+  const head = document.getElementById('head');
+  if (!s) { head.replaceChildren(el('div', { class: 't' }, 'No session selected')); return; }
+  const o = s.open || {};
+  const link = id => el('a', { onclick: () => { selected = id; render(); } }, id);
+  const kids = children(s);
+  head.replaceChildren(
+    el('div', { class: 't' }, s.id, ...sessionBadges(s), capChips(s.caps)),
+    el('div', { class: 'o' }, [o.agent, o.cliVersion && 'cli ' + o.cliVersion, o.model, o.branch && 'branch ' + o.branch, o.cwd, o.startedBy && 'started by ' + o.startedBy, s.summary?.owner?.login].filter(Boolean).join(' · ')),
+    el('div', { class: 'o' },
+      s.config ? `mode ${s.config.modes?.currentModeId ?? '?'} · model ${s.config.models?.currentModelId ?? '?'} · ` : '',
+      `stream ${s.streamId || '?'} · last id ${s.lastId || '—'}`,
+      s.connNote ? ` · ${s.connNote}` : '',
+      s.parentId ? [' · parent ', link(s.parentId)] : '',
+      kids.length ? [' · subagents ', ...kids.flatMap((k, i) => [i ? ', ' : '', link(k.id)])] : ''),
+    el('div', { class: 'o' }, turnText(s.turnInfo)),
+    el('div', { class: 'ctl' },
+      el('button', { type: 'button', onclick: () => rejoin(s, true), title: 'Drop the connection, clear everything for this session, reconnect without Last-Event-ID' }, 'Rejoin fresh'),
+      el('button', { type: 'button', onclick: () => rejoin(s, false), title: 'Drop the connection and reconnect with Last-Event-ID, keeping the current state' }, 'Reconnect (resume)')),
+    ...[renderFramePicker(s) ?? []].flat(),
+  );
+}
+
+// renderFramePicker lists every frame received; picking one shows the session
+// as of that frame (paused), from where it can rejoin.
+function renderFramePicker(s) {
+  const hist = frames(s);
+  if (!hist.length) return null;
+  const cur = s.paused ? s.paused.i : hist.length - 1;
+  const go = i => goToFrame(s, hist, i);
+  const pick = el('select', { id: 'frame-pick', 'aria-label': 'frame', onchange: e => { e.target.blur(); go(+e.target.value); } },
+    ...hist.map((e, i) => el('option', { value: i, selected: i === cur }, frameLabel(e, i))));
+  const row = el('div', { class: 'ctl frames' },
+    el('button', { type: 'button', onclick: () => go(cur - 1), disabled: cur <= 0, title: 'Previous frame (←)' }, '◀'),
+    pick,
+    el('button', { type: 'button', onclick: () => go(cur + 1), disabled: !s.paused || cur >= hist.length - 1, title: 'Next frame (→)' }, '▶'));
+  if (!s.paused) return row;
+  return [row, el('div', { class: 'pausebar' },
+    `Paused at frame ${cur + 1}/${hist.length}${hist[cur].id ? ' (' + hist[cur].id + ')' : ''}: the view is rebuilt from the frames up to here; the stream is disconnected. `,
+    el('button', { type: 'button', onclick: () => rejoinFromFrame(s), title: `Reconnect with Last-Event-ID ${s.lastId || '(none)'}: the server replays what came after, or sends a fresh snapshot` }, 'Rejoin from here'),
+    ' ',
+    el('button', { type: 'button', onclick: () => rejoin(s, true) }, 'Rejoin fresh'))];
+}
+
+function frameLabel(e, i) {
+  const seq = e.id ? e.id.slice(e.id.lastIndexOf(':') + 1) : '—';
+  return `${i + 1}. seq ${seq} · ${e.at.toLocaleTimeString()} · ${e.event} · ${summarize(e).slice(0, 80)}`;
+}
+
+function turnText(t) {
+  if (!t) return 'turn: none yet';
+  const by = typeof t.by === 'object' ? JSON.stringify(t.by) : t.by;
+  return `turn ${t.turn ?? '?'}: ${t.active ? 'running' : 'ended' + (t.stopReason ? ' (' + t.stopReason + ')' : '')}` +
+    (by ? ` · by ${by}` : '') + (t.startedAt ? ` · started ${t.startedAt}` : '') + (t.endedAt ? ` · ended ${t.endedAt}` : '');
+}
+
+// renderTimeline interleaves messages (by position) with relayed events (placed
+// after the last message that existed when they arrived).
+function renderTimeline(s, depth) {
+  const msgs = [...s.msgs.values()].sort((a, b) => a.position - b.position);
+  const evs = s.events.slice();
+  const out = [];
+  let ei = 0;
+  const flush = upTo => { while (ei < evs.length && evs[ei].afterPos <= upTo) out.push(renderEvent(s, evs[ei++], depth)); };
+  flush(-1);
+  for (const m of msgs) { out.push(renderMessage(s, m, depth)); flush(m.position); }
+  flush(Infinity);
+  if (!out.length) out.push(el('div', { class: 'empty' }, s.conn === 'waiting' ? 'Waiting for the session to open…' : 'No messages yet.'));
+  return out.filter(Boolean);
+}
+
+function renderMessage(s, m, depth) {
+  const role = m.role || 'assistant';
+  return el('div', { class: 'bubble ' + role },
+    el('span', { class: 'who' }, role, ' ', el('span', { class: 'mid' }, `#${m.position} ${m.id}`), m.timestamp ? ' · ' + m.timestamp : ''),
+    m.content ? el('div', { class: 'txt' }, m.content) : null,
+    ...(m.toolCalls || []).map(tc => renderTool(s, m, tc, depth)));
+}
+
+function toolArg(tc) {
+  const i = tc.input || {};
+  return i.command || i.description || i.pattern || i.file_path || i.path || i.prompt || JSON.stringify(i);
+}
+
+function details(key, defOpen, cls, summary, ...body) {
+  const open = openState.has(key) ? openState.get(key) : defOpen;
+  const d = el('details', { class: cls, open }, el('summary', null, ...summary), ...body);
+  d.addEventListener('toggle', () => openState.set(key, d.open));
+  return d;
+}
+
+function renderTool(s, m, tc, depth) {
+  const r = tc.result;
+  const st = !r ? ['pending', 'running…'] : r.type === 'error' ? ['err', 'error'] : ['ok', r.matchCount != null ? `done · ${r.matchCount} matches` : 'done'];
+  const child = [...sessions.values()].find(c => c.parentId === s.id && c.toolCallId === tc.id);
+  const body = [el('div', { class: 'io' },
+    el('div', { class: 'k' }, 'input'), el('pre', { class: 'code' }, JSON.stringify(tc.input ?? {}, null, 2)),
+    r ? [el('div', { class: 'k' }, r.type === 'error' ? 'error' : 'result'),
+         el('pre', { class: 'code' + (r.type === 'error' ? ' err' : '') }, r.error || r.output || JSON.stringify(r, null, 2))] : null)];
+  if (child) body.push(renderChild(child, depth + 1));
+  return details(`${s.id}/${tc.id}`, !!child, 'tool',
+    [el('span', { class: 'nm' }, tc.name || 'tool'), el('span', { class: 'arg' }, toolArg(tc)),
+     child ? el('span', { class: 'badge turn' }, 'subagent') : null, el('span', { class: 'st ' + st[0] }, st[1])], ...body);
+}
+
+function renderChild(c, depth) {
+  return el('div', { class: 'child' },
+    el('div', { class: 'ch' }, '↳ subagent', el('a', { onclick: () => { selected = c.id; render(); } }, c.id),
+      c.name ? `(${c.name})` : '', ...sessionBadges(c)),
+    c.task ? el('div', { class: 'ev' }, 'task: ' + c.task) : null,
+    ...(depth > 3 ? [el('div', { class: 'ev' }, 'nested too deep; open it from the list')] : renderTimeline(c, depth)));
+}
+
+function renderEvent(s, d, depth) {
+  const b = d.body || {};
+  const tag = el('span', { class: 'tag' }, d.kind);
+  const line = (cls, ...kids) => el('div', { class: 'ev ' + cls, title: `seq ${d.seq} · ${d.ts}` }, tag, ...kids);
+  switch (d.kind) {
+    case 'session.open':
+      return line('', [b.agent, b.model, b.startedBy && 'started by ' + b.startedBy, b.parentSessionId && 'parent ' + b.parentSessionId].filter(Boolean).join(' · '), ' ', capChips(b.capabilities));
+    case 'session.close':
+      return line('closed', `Session ended: ${b.reason || '?'}`, b.error ? ` — ${JSON.stringify(b.error)}` : '',
+        b.stderrTail ? el('pre', { class: 'code err' }, b.stderrTail) : null);
+    case 'command.result':
+      return line(b.ok ? '' : 'notice-error', `Command ${b.command ?? '?'} ${b.ok ? 'ok' : 'failed'}`,
+        b.error ? `: ${b.error.code ?? ''} ${b.error.message ?? JSON.stringify(b.error)}` : '');
+    case 'session.capabilities':
+      return line('notice-warning', 'Capabilities changed ', capChips(b.capabilities || b));
+    case 'config':
+      return line('', `mode ${b.modes?.currentModeId ?? '?'} (${(b.modes?.availableModes || []).map(x => x.id).join(', ')}) · model ${b.models?.currentModelId ?? '?'}`);
+    case 'turn.start':
+      return line('turn', `Turn ${d.turn ?? '?'} started by ${typeof b.by === 'object' ? JSON.stringify(b.by) : b.by ?? '?'}`, b.command != null ? ` (command ${b.command})` : '');
+    case 'turn.end':
+      return line('turnend', `Turn ${d.turn ?? '?'} ended: ${b.stopReason ?? '?'}`, b.error ? ` — ${JSON.stringify(b.error)}` : '');
+    case 'notice':
+      return line('notice-' + (b.level || 'info'), `${b.level || 'info'}: ${b.text ?? JSON.stringify(b)}`);
+    case 'permission.request': {
+      const p = s.perms.get(b.id) || {};
+      const chosen = p.res?.outcome?.optionId;
+      return el('div', { class: 'perm' + (p.res ? ' done' : '') },
+        tag, `Permission ${b.id}: ${b.toolCall?.title ?? b.toolCall?.toolCallId ?? ''}`,
+        b.toolCall?.kind ? ` (${b.toolCall.kind})` : '',
+        el('div', { class: 'opts' }, ...(b.options || []).map(o => el('span', { class: o.optionId === chosen ? 'chosen' : '' }, `${o.name} [${o.kind}]`))),
+        el('div', { class: 'ev' }, p.res ? `resolved: ${p.res.outcome?.outcome ?? '?'}${chosen ? ' → ' + chosen : ''} by ${p.res.by ?? '?'}` : 'waiting for an answer (view only)'));
+    }
+    case 'permission.resolved':
+      return line('', `Permission ${b.id} resolved: ${b.outcome?.outcome ?? '?'}${b.outcome?.optionId ? ' → ' + b.outcome.optionId : ''} by ${b.by ?? '?'}`);
+    case 'viewer.joined':
+      return line(b.missing?.length ? 'notice-warning' : '', `Joined at seq ${b.seq ?? '?'} from the snapshot`,
+        b.missing?.length ? `; the snapshot has no ${b.missing.join(', ')}, so state from relayed events before this point is unknown` : '; session state restored from it');
+    case 'subagent.spawned':
+      return line('', `Spawned subagent ${b.name ?? ''} → `, el('a', { style: 'color:var(--accent);cursor:pointer', onclick: () => { selected = b.childSessionId; render(); } }, b.childSessionId), b.toolCallId ? ` (tool call ${b.toolCallId})` : '');
+    default:
+      return line('', JSON.stringify(b));
+  }
+}
+
+function renderLog(s) {
+  if (!s.log.length) return [el('div', { class: 'empty' }, 'No frames yet.')];
+  let fi = -1; // the entry's index among replayable frames, as frames(s) orders them
+  return s.log.map((e, i) => {
+    const key = `log/${s.id}/${i}`;
+    const idx = !e.local && e.raw != null ? ++fi : -1;
+    const row = el('div', { class: 'le' + (e.local ? ' local' : '') },
+      idx >= 0 ? el('a', { title: 'Show the session as of this frame (pauses the stream)', onclick: () => { goToFrame(s, frames(s), idx); setTab('convo'); } }, 'go to') : null,
+      el('div', { class: 'h', onclick: () => { openState.set(key, !openState.get(key)); render(); } },
+        el('span', { class: 'i' }, e.at.toLocaleTimeString()), el('span', { class: 'n' }, e.local ? `[${e.event}]` : e.event),
+        el('span', { class: 'i' }, e.id), el('span', { class: 'i' }, typeof e.data === 'string' ? e.data.slice(0, 120) : summarize(e))));
+    if (openState.get(key)) row.append(el('pre', null, typeof e.data === 'string' ? e.data : JSON.stringify(e.data, null, 2)));
+    return row;
+  });
+}
+
+function summarize(e) {
+  const d = e.data || {};
+  if (e.event === 'snapshot') return `${(d.messages || []).length} messages · state ${d.session?.state}`;
+  if (e.event === 'records') return `seq ${d.fromSeq != null ? d.fromSeq + '..' : ''}${d.seq} · upsert ${(d.upsert || []).map(m => m.id).join(',') || '—'} · remove ${(d.remove || []).join(',') || '—'}`;
+  if (d.kind) return `seq ${d.seq} · ${JSON.stringify(d.body).slice(0, 140)}`;
+  return JSON.stringify(d).slice(0, 140);
+}
+
+// ---- wiring -----------------------------------------------------------------
+
+// renderSnapshot shows the last snapshot frame's state fields as received,
+// then the messages, so it can be compared with what the timeline shows.
+function renderSnapshot(s) {
+  const d = s.snapshot;
+  if (!d) return [el('div', { class: 'empty' }, 'No snapshot received yet.')];
+  const { messages, ...state } = d;
+  return [
+    el('div', { class: 'ev' }, `snapshot at ${s.log.findLast?.(e => e.event === 'snapshot')?.id || '?'}`),
+    el('pre', { class: 'code', style: 'max-height:none' }, JSON.stringify(state, null, 2)),
+    details(`snap/${s.id}/messages`, false, 'tool', [el('span', { class: 'nm' }, `messages (${(messages || []).length})`)],
+      el('pre', { class: 'code', style: 'max-height:none' }, JSON.stringify(messages, null, 2))),
+  ];
+}
+
+function setTab(t) {
+  tab = t;
+  for (const k of ['convo', 'log', 'snap']) document.getElementById('tab-' + k).setAttribute('aria-selected', t === k);
+  render();
+}
+document.getElementById('tab-convo').onclick = () => setTab('convo');
+document.getElementById('tab-log').onclick = () => setTab('log');
+document.getElementById('tab-snap').onclick = () => setTab('snap');
+// ← / → step through frames of the selected session.
+document.addEventListener('keydown', e => {
+  if (e.target.closest?.('input, select, textarea') || e.metaKey || e.ctrlKey || e.altKey) return;
+  const s = sessions.get(selected);
+  if (!s || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+  const hist = frames(s);
+  if (!hist.length) return;
+  const cur = s.paused ? s.paused.i : hist.length - 1;
+  if (e.key === 'ArrowRight' && !s.paused) return;
+  e.preventDefault();
+  goToFrame(s, hist, cur + (e.key === 'ArrowLeft' ? -1 : 1));
+});
+document.getElementById('refresh-all').onclick = () => {
+  for (const s of [...sessions.values()]) rejoin(s, true);
+};
+document.getElementById('jump').onclick = () => { const p = document.getElementById('pane'); p.scrollTop = p.scrollHeight; render(); };
+document.getElementById('pane').addEventListener('scroll', () => {
+  const p = document.getElementById('pane');
+  document.getElementById('jump').hidden = p.scrollHeight - p.scrollTop - p.clientHeight < 40;
+});
+document.getElementById('clear').onclick = () => {
+  for (const s of [...sessions.values()]) {
+    if (s.state === 'closed' && !s.ctrl) { s.stopped = true; sessions.delete(s.id); }
+  }
+  if (!sessions.has(selected)) selected = [...sessions.keys()].pop() || null;
+  render();
+};
+
+(async () => {
+  const cfg = await (await fetch('/config')).json();
+  repo = cfg.repo;
+  document.getElementById('repo').textContent = `repo ${cfg.repo} via ${cfg.api}`;
+  runMux();
+  poll();
+})();
+</script>
+</body>
+</html>

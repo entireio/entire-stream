@@ -339,6 +339,45 @@ happened during the outage is missing). A 404 again right after a fresh
 initialize means the server will not serve the stream: acp-chat says so and
 stops retrying.
 
+## Live viewer v2 (entire-api stream protocol)
+
+`live-viewer` follows live sessions from entire-api's v0 routes
+(`/api/v0/repos/{repo}/stream/sessions` and `.../{session}/events`), the
+[stream protocol](https://github.com/entireio/entire-stream/blob/soph/stream-protocol-spec/docs/stream-protocol.md).
+The `/debug/view` page above is unchanged and still reads acp-debug-server.
+
+```sh
+go run ./cmd/live-viewer [-api http://localhost:8082] [-repo <repo ULID>] [-context localhost:8180]
+```
+
+Open <http://127.0.0.1:8788/> and leave it open. It polls the session list every
+second, opens one SSE stream per open session, and follows subagents
+(`subagent.spawned`, or `open.parentSessionId` in the list) under the parent's
+tool call. It reconnects with `Last-Event-ID` on `reconnect`, and keeps closed
+sessions as "ended". The "Raw events" tab shows every frame per session, and
+"Last snapshot" the state fields of the last `snapshot` frame.
+
+To check that a snapshot alone restores a session, use "Rejoin fresh" on a
+session (drop the stream, clear its client state, reconnect without
+`Last-Event-ID`) or "Refresh all" for every session. "Reconnect (resume)" keeps
+the state and reconnects with `Last-Event-ID`, to compare with the replay.
+
+To move through a conversation, pick any received frame in the frame list
+above the timeline (or "go to" in "Raw events"; ←/→ step). The session is shown
+as it was right after that frame, rebuilt locally from the recorded frames, and
+its stream pauses. "Rejoin from here" reconnects with that frame's id as
+`Last-Event-ID`: the server replays what came after, or sends a snapshot when
+its buffer no longer has the frame (the "Raw events" tab shows `resumed`).
+
+The page reads every session stream over one `/mux` SSE connection: the server
+opens the upstream streams and relays their frames, since a browser allows only
+six HTTP/1.1 connections per origin and would otherwise stall once six sessions
+are open. It proxies only the list and events GET routes and adds `Authorization: Bearer` from
+`entire --context <context> auth token` (or `ENTIRE_TOKEN`), so it listens on
+loopback only. Capabilities, config, open permission requests, subagents and the
+turn come from the snapshot; against a backend whose snapshot lacks them, the
+timeline warns that state from before the join is unknown.
+
 ## acp-debug-server
 
 A local ACP [Streamable HTTP](https://agentclientprotocol.com/rfds/streamable-http-websocket-transport)
