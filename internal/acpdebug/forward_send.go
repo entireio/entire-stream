@@ -84,6 +84,12 @@ func (s *liveSender) enqueue(last bool, events ...json.RawMessage) {
 func (s *liveSender) failLocked(why string, auth bool) {
 	s.failed, s.pending, s.bytes = true, nil, 0
 	s.onFail(why, auth)
+	// Wake run, so it sees the failure and returns: a failure in enqueue
+	// sends no other wake-up.
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
 }
 
 // run sends until ctx ends or the stream's last event is acked; then it makes

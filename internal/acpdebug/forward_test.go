@@ -306,6 +306,27 @@ func TestLiveSender(t *testing.T) {
 	}
 }
 
+// A sender that fails in enqueue (over the queue limit) stops its run loop
+// instead of staying parked until the server closes.
+func TestLiveSenderStopsOnQueueOverflow(t *testing.T) {
+	failed := make(chan string, 1)
+	s := newLiveSender(http.DefaultClient, "http://127.0.0.1:1/unused", "tok", time.Millisecond, func(string, ...any) {}, func(why string, _ bool) { failed <- why })
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.run(t.Context(), time.Second)
+	}()
+	s.enqueue(false, json.RawMessage(strings.Repeat("x", maxQueuedBytes+1)))
+	if why := <-failed; !strings.Contains(why, "unacked") {
+		t.Fatalf("failed with %q", why)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("sender kept running after it failed")
+	}
+}
+
 // TestForwardAuthFailureIsGlobal: a 401 on one session stops forwarding for
 // the process, says so once, opens no later session, and shows in
 // /debug/sessions while the debug server keeps working.
