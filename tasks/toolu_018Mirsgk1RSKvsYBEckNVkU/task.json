@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_018Mirsgk1RSKvsYBEckNVkU",
+  "agent_id": "a686ec29ee289cada",
+  "subagent_type": "general-purpose",
+  "task_description": "Correctness review",
+  "token_usage": {
+    "input_tokens": 98,
+    "cache_creation_tokens": 199767,
+    "cache_read_tokens": 6572568,
+    "output_tokens": 568,
+    "api_call_count": 49
+  },
+  "started_at": "2026-10-21T15:12:03.218823+02:00",
+  "completed_at": "2026-10-21T15:22:25.136574+02:00"
+}
