@@ -56,24 +56,30 @@ type claudeOptions struct {
 	args                                                    []string
 }
 
-func parseClaudeFlags(args []string, errout io.Writer) (claudeOptions, error) {
-	var o claudeOptions
+// claudeFlags defines `entire stream claude`'s flags on o.
+func claudeFlags(o *claudeOptions, errout io.Writer) *flag.FlagSet {
 	flags := flag.NewFlagSet("entire stream claude", flag.ContinueOnError)
 	flags.SetOutput(errout)
 	flags.Usage = func() {
-		fmt.Fprintln(errout, "Usage: entire stream claude [flags] [-- claude-args...]  (see 'entire stream agent-help')")
+		fmt.Fprintf(errout, "Usage: entire stream claude [flags] [-- claude-args...]\n\n%s\nFlags:\n", claudeAbout)
 		flags.PrintDefaults()
 	}
-	flags.StringVar(&o.cwd, "cwd", ".", "Checkout to stream")
+	flags.StringVar(&o.cwd, "cwd", ".", "checkout `DIR` to stream")
 	flags.StringVar(&o.context, "context", "", "entire CLI login context `NAME` (default: the active one)")
 	flags.StringVar(&o.entire, "entire", "entire", "the entire CLI `BIN` that gives the token and the repo target")
-	flags.StringVar(&o.api, "api", "", "entire-api base `URL` (default: from 'entire repo view --json')")
-	flags.StringVar(&o.repoID, "repo-id", "", "repo `ULID` (default: from 'entire repo view --json')")
-	flags.StringVar(&o.home, "claude-config-dir", os.Getenv("CLAUDE_CONFIG_DIR"), "Claude home (default ~/.claude)")
+	flags.StringVar(&o.api, "api", "", "entire-api base `URL`, e.g. http://localhost:8082 (default: from 'entire repo view --json')")
+	flags.StringVar(&o.repoID, "repo-id", "", "repo `ULID` (default: from 'entire repo view --json'; with --api as well, it is not run)")
+	flags.StringVar(&o.home, "claude-config-dir", os.Getenv("CLAUDE_CONFIG_DIR"), "Claude home `DIR` (default $CLAUDE_CONFIG_DIR, then ~/.claude)")
 	flags.StringVar(&o.claude, "claude", "claude", "the claude `BIN` to run")
-	flags.BoolVar(&o.install, "install-hooks", false, "Consent to installing the local hooks before starting")
-	flags.BoolVar(&o.noLaunch, "no-launch", false, "Run only the observer and print the "+claude.Env+" value (restarts an observer for a running Claude)")
+	flags.BoolVar(&o.install, "install-hooks", false, "consent to installing (or refresh) the local hooks without asking")
+	flags.BoolVar(&o.noLaunch, "no-launch", false, "run only the observer and print the "+claude.Env+" export until Ctrl-C (restarts an observer for a running Claude)")
 	flags.StringVar(&o.viewer, "viewer", "", "live viewer `URL` to print with each session")
+	return flags
+}
+
+func parseClaudeFlags(args []string, errout io.Writer) (claudeOptions, error) {
+	var o claudeOptions
+	flags := claudeFlags(&o, errout)
 	if err := flags.Parse(args); err != nil {
 		return o, err //nolint:wrapcheck // flag printed it; ErrHelp must stay recognizable
 	}
@@ -145,7 +151,9 @@ func runClaude(ctx context.Context, args []string, in io.Reader, out, errout io.
 		Report:      status.line,
 	})
 	defer client.Close()
-	if err := client.Err(); err != nil {
+	if err := client.Err(); errors.Is(err, livestream.ErrStateLocked) {
+		return fmt.Errorf("start the live stream: %w; stop that 'entire stream claude' first (for several Claudes in one checkout, run one 'entire stream claude --no-launch' and start each claude with its export)", err)
+	} else if err != nil {
 		return fmt.Errorf("start the live stream: %w", err)
 	}
 	starter := &linkStarter{
@@ -289,7 +297,7 @@ func launch(ctx context.Context, c launchConfig) error {
 				_ = cmd.Process.Signal(sig) //nolint:errcheck // claude may have exited already
 			}
 		case err := <-observed:
-			c.status.printf("streaming stopped: %v; claude keeps running unobserved", err)
+			c.status.printf("streaming stopped: %v; claude keeps running unobserved (run 'entire stream claude --no-launch' in another terminal at the checkout to stream it again)", err)
 			observed = nil
 		}
 	}
@@ -303,7 +311,7 @@ func launch(ctx context.Context, c launchConfig) error {
 		select {
 		case <-idle:
 		case <-time.After(sessionEndMax):
-			c.status.printf("no SessionEnd from claude within %v; its stream stays open", sessionEndMax)
+			c.status.printf("no SessionEnd from claude within %v; its stream stays open and resumes on the next 'entire stream claude' in this checkout", sessionEndMax)
 		case <-signals:
 		}
 	}

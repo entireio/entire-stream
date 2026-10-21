@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"flag"
 	"io"
 	"net"
 	"net/http"
@@ -15,6 +16,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/entireio/entire-stream/internal/livestream"
 )
 
 const testRepoID = "01M5CMNQ3J4T730J7VG190KSD0"
@@ -107,6 +110,26 @@ func TestClaudeRunsOptedInAndPassesItsExitCode(t *testing.T) {
 
 	if _, _, err := runFakeClaude(t, dir, "0"); err != nil {
 		t.Fatalf("exit 0: err = %v", err)
+	}
+}
+
+// A second observer on the checkout fails before claude starts, saying what
+// to do.
+func TestSecondObserverFailsWithWhatToDo(t *testing.T) {
+	dir := checkout(t)
+	held := livestream.NewClient(livestream.Config{StatePath: filepath.Join(dir, streamState)})
+	defer held.Close()
+	if err := held.Err(); err != nil {
+		t.Fatal(err)
+	}
+	ran := filepath.Join(t.TempDir(), "ran")
+	fake := script(t, "claude", "touch '"+ran+"'\n")
+	err := Run(t.Context(), claudeCommand(t, dir, fake), strings.NewReader(""), io.Discard, io.Discard, false)
+	if !errors.Is(err, livestream.ErrStateLocked) || !strings.Contains(err.Error(), "entire stream claude --no-launch") {
+		t.Fatalf("err = %v, want the lock error and what to do", err)
+	}
+	if _, err := os.Stat(ran); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("claude ran: %v", err)
 	}
 }
 
@@ -255,5 +278,39 @@ func TestStatusLogRotatesAndKeepsStops(t *testing.T) {
 	s.summary(nil, filepath.Join(t.TempDir(), "none.json"), path)
 	if !strings.Contains(term.String(), "live stream s1 stopped: refused") {
 		t.Fatalf("summary = %q", term.String())
+	}
+}
+
+// agent-help (text and --json) and `claude -h` document `entire stream
+// claude` and every one of its flags.
+func TestClaudeHelpNamesEveryFlag(t *testing.T) {
+	t.Parallel()
+	run := func(args ...string) string {
+		var out, errout bytes.Buffer
+		if err := Run(t.Context(), args, strings.NewReader(""), &out, &errout, false); err != nil {
+			t.Fatalf("%q: %v", args, err)
+		}
+		return out.String() + errout.String() // -h writes to stderr
+	}
+	const agentHelp, claudeHelp = "agent-help", "claude -h"
+	text, h := run(agentHelp), run(strings.Fields(claudeHelp)...)
+	var decoded struct {
+		Help string `json:"help"`
+	}
+	if err := json.Unmarshal([]byte(run(agentHelp, "--json")), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	claudeFlags(&claudeOptions{}, io.Discard).VisitAll(func(f *flag.Flag) { names = append(names, f.Name) })
+	for name, help := range map[string]string{agentHelp: text, agentHelp + " --json": decoded.Help, claudeHelp: h} {
+		if !strings.Contains(help, "entire stream claude") || !strings.Contains(help, "stream.log") {
+			t.Errorf("%s does not describe entire stream claude:\n%s", name, help)
+		}
+		for _, f := range names {
+			// agent-help writes --flag; the flag package's -h writes -flag.
+			if !strings.Contains(help, "--"+f+" ") && !strings.Contains(help, "  -"+f+" ") && !strings.Contains(help, "  -"+f+"\n") {
+				t.Errorf("%s does not document --%s", name, f)
+			}
+		}
 	}
 }

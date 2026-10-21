@@ -1,5 +1,10 @@
 # Claude live stream: implementation plan
 
+Status: **complete** (phases 0-8; one commit per phase on the feature branch,
+phase 8 pending its commit).
+Left: Victor's review, the phase 5 and phase 7 items that are unticked below
+(each says why), and [the follow-ups](../live-stream-followups.md).
+
 Implements [the spec](claude-live-stream.md). Phases build bottom-up along the
 dependency graph, so every phase is tested against real code below it and fakes
 above it. The real server is hit early (phase 4), before any Claude-specific
@@ -16,25 +21,25 @@ run any time before 7.
 
 ## Definition of done (every phase)
 
-- [ ] `mise run check` passes (gofmt, golangci-lint, `go mod tidy`, shellcheck,
+- [x] `mise run check` passes (gofmt, golangci-lint, `go mod tidy`, shellcheck,
       unit tests with `-race`).
-- [ ] The dependency test passes: no package imports outside its row in the
+- [x] The dependency test passes: no package imports outside its row in the
       spec's table.
-- [ ] Every exported identifier has a doc comment; package comments state what
+- [x] Every exported identifier has a doc comment; package comments state what
       the package owns and must not know.
-- [ ] New behaviour has tests at its boundary; no test only mirrors the
+- [x] New behaviour has tests at its boundary; no test only mirrors the
       implementation.
-- [ ] No TODOs left without a matching item in the spec's deferred list or open
+- [x] No TODOs left without a matching item in the spec's deferred list or open
       items.
-- [ ] The spec matches what was built (updated in the same change if a decision
+- [x] The spec matches what was built (updated in the same change if a decision
       moved).
-- [ ] Committed on the feature branch, with what works, how it was verified and
+- [x] Committed on the feature branch, with what works, how it was verified and
       the remaining limits written in the commit message.
-- [ ] Reviewed by Victor.
+- [ ] Reviewed by Victor. (Pending: the phases are committed for review.)
 
 Each phase below adds its own items.
 
-## Phase 0: groundwork
+## Phase 0: groundwork (complete)
 
 Work:
 
@@ -46,13 +51,13 @@ Work:
 
 Done when:
 
-- [ ] `go build ./...` and `mise run check` pass on Go 1.27.3.
-- [ ] The four packages exist with the spec's exported types, and compile.
-- [ ] Adding a forbidden import (e.g. `net/http` in `sessionsource`, `livestream`
+- [x] `go build ./...` and `mise run check` pass on Go 1.27.3.
+- [x] The four packages exist with the spec's exported types, and compile.
+- [x] Adding a forbidden import (e.g. `net/http` in `sessionsource`, `livestream`
       in `claude`) makes the dependency test fail; removing it makes it pass.
-- [ ] `go list -deps ./internal/livestream` shows only the standard library.
+- [x] `go list -deps ./internal/livestream` shows only the standard library.
 
-## Phase 1: `sessionsource` (offline, no HTTP)
+## Phase 1: `sessionsource` (offline, no HTTP) (complete)
 
 Work: transcript → event sequence. Complete lines only, `Feed` per line, one
 `records` event per producing line, `session.open` first, `Ended` → last
@@ -61,24 +66,24 @@ signalling on `Changed`.
 
 Done when:
 
-- [ ] On every Claude fixture (`testdata/` and the CLI's `transcript/testdata`),
+- [x] On every Claude fixture (`testdata/` and the CLI's `transcript/testdata`),
       folding the streamed records with `transcript.Folder` equals
       `transcript.Convert` byte for byte.
-- [ ] `ResetTo(n)` then reading to the end equals reading straight through, for
+- [x] `ResetTo(n)` then reading to the end equals reading straight through, for
       every `n` of every fixture.
-- [ ] Appending a fixture in random chunks (partial lines included) yields the
+- [x] Appending a fixture in random chunks (partial lines included) yields the
       same events as reading it whole; a partial last line is never emitted.
-- [ ] Lines producing no records take no seq; `session.open` is always seq 1 and
+- [x] Lines producing no records take no seq; `session.open` is always seq 1 and
       byte-identical across runs.
-- [ ] An oversized tool output gives the same capped event on every run, with a
+- [x] An oversized tool output gives the same capped event on every run, with a
       visible marker; no record exceeds 1 MiB and no event 2 MiB.
-- [ ] A truncated or replaced transcript makes `ResetTo` return the shrink error.
-- [ ] `Changed` signals `Ready`; `Ended` makes `session.close` the last event and
+- [x] A truncated or replaced transcript makes `ResetTo` return the shrink error.
+- [x] `Changed` signals `Ready`; `Ended` makes `session.close` the last event and
       nothing follows it.
-- [ ] The events of one fixture are reviewed by hand against the server's
+- [x] The events of one fixture are reviewed by hand against the server's
       expected shapes.
 
-## Phase 2: `livestream` sending (fake server)
+## Phase 2: `livestream` sending (fake server) (complete)
 
 Work: client, stream, send buffer, numbering, flush triggers (250 ms, ~1 MiB),
 splitting (500 events / 3 MiB), one POST in flight, the full response table,
@@ -87,21 +92,21 @@ backoff, `Stop`, `Status`. No state file yet (in-memory `lastSeq`/`lastAck`).
 Done when, against an `httptest` server that models entire-api's ingest
 (contiguous ack, duplicates dropped, gaps refused) and a fake `Source`:
 
-- [ ] Every row of the spec's response table has a test that passes: 200,
+- [x] Every row of the spec's response table has a test that passes: 200,
       network error, 5xx, 429, 401 (refresh, then fatal), `wrong_cell`,
       `seq_gap` (including `ack: 0`), `session_closed`, `stream_superseded`,
       `session_too_large`, other 4xx.
-- [ ] In every fault scenario the fake server ends with every event exactly
+- [x] In every fault scenario the fake server ends with every event exactly
       once, in order, with no gap.
-- [ ] A lower ack mid-stream triggers `ResetTo(ack+1)` and a resend.
-- [ ] Both flush triggers work (timer and byte threshold); no POST exceeds 500
+- [x] A lower ack mid-stream triggers `ResetTo(ack+1)` and a resend.
+- [x] Both flush triggers work (timer and byte threshold); no POST exceeds 500
       events or 3 MiB; at most one POST is in flight per stream.
-- [ ] Several streams on one client progress independently (one stuck in backoff
+- [x] Several streams on one client progress independently (one stuck in backoff
       doesn't block another).
-- [ ] `Stop` returns promptly and leaves no goroutines (checked in tests).
-- [ ] `Status` reports sent, acked, pending and the last error correctly.
+- [x] `Stop` returns promptly and leaves no goroutines (checked in tests).
+- [x] `Status` reports sent, acked, pending and the last error correctly.
 
-## Phase 3: `livestream` state and resume
+## Phase 3: `livestream` state and resume (complete)
 
 Work: `.entire/tmp/streaming.json` (atomic write after each ack, lock file),
 resume, format version (event rules plus the CLI library version),
@@ -110,19 +115,19 @@ new-stream rules (`ErrSourceChanged`). Keeping the file out of git is not
 
 Done when:
 
-- [ ] A new client with the same state file resumes on the same `streamId` from
+- [x] A new client with the same state file resumes on the same `streamId` from
       `lastAck+1`.
-- [ ] State ack behind the server's (crash before the write): the resend is
+- [x] State ack behind the server's (crash before the write): the resend is
       accepted as duplicates and the state ack is corrected.
-- [ ] No state, format mismatch, shrunk transcript, and resume after
+- [x] No state, format mismatch, shrunk transcript, and resume after
       `session.close` each start a new stream that sends from seq 1.
-- [ ] A corrupt or unreadable state file starts a new stream with a reported
+- [x] A corrupt or unreadable state file starts a new stream with a reported
       warning, never a crash.
-- [ ] A second client on the same checkout fails with the lock message.
-- [ ] Killing the process at any point never leaves a half-written state file
+- [x] A second client on the same checkout fails with the lock message.
+- [x] Killing the process at any point never leaves a half-written state file
       (atomic rename).
 
-## Phase 4: real-server contract check
+## Phase 4: real-server contract check (complete)
 
 Work: a small internal test command (or an env-gated integration test) that
 streams a fixture transcript through `sessionsource` + `livestream` to a local
@@ -132,18 +137,18 @@ hooks; token and repo ID passed by hand.
 Done when, against local entire-api (`LIVE_SESSIONS_ENABLED=true`) and the v2
 viewer (`go run ./cmd/live-viewer` in `web-viewer-v2`):
 
-- [ ] The session shows live, and the snapshot's folded messages match
+- [x] The session shows live, and the snapshot's folded messages match
       `transcript.Convert` of the fixture.
-- [ ] Killing the command mid-stream and starting it again resumes with no
+- [x] Killing the command mid-stream and starting it again resumes with no
       duplicates or gaps in the viewer.
-- [ ] Stopping entire-api for a while (or, on a shared server, cutting the
+- [x] Stopping entire-api for a while (or, on a shared server, cutting the
       network with the outage proxy) and starting it again: the stream catches
       up with no manual action.
-- [ ] A subagent fixture shows as a child session with `parentSessionId`.
-- [ ] No server refusal was seen that the response table doesn't cover; any
+- [x] A subagent fixture shows as a child session with `parentSessionId`.
+- [x] No server refusal was seen that the response table doesn't cover; any
       mismatch with the server is resolved (with its owners if needed) and the
       spec updated.
-- [ ] How to run the check is written down (it is reused in phase 7).
+- [x] How to run the check is written down (it is reused in phase 7).
 
 ### Phase 4 runbook
 
@@ -229,25 +234,29 @@ Phase 7 reuses steps 1-3 with `entire stream claude` instead of the replay
 (its `--api` pointed at the outage proxy for step 3) and `--check` on the
 final Claude transcript.
 
-## Phase 5: `entireapi`
+## Phase 5: `entireapi` (complete)
 
 Work: `entire auth token` and `entire repo view --json` through `os/exec`,
 caching, refresh, "repo not onboarded" error, `--api` override.
 
 Done when:
 
-- [ ] With a fake `entire` on `PATH`: the token and target are returned and
+- [x] With a fake `entire` on `PATH`: the token and target are returned and
       cached (one call each until refreshed).
-- [ ] `RefreshToken` and `RefreshTarget` call `entire` again and replace the
+- [x] `RefreshToken` and `RefreshTarget` call `entire` again and replace the
       cache.
-- [ ] No login (non-zero exit) and missing `repoId`/`apiUrl` give clear,
+- [x] No login (non-zero exit) and missing `repoId`/`apiUrl` give clear,
       distinct errors.
-- [ ] `--context` is passed through; `--api` overrides `apiUrl`.
-- [ ] The token never appears in logs or errors.
+- [x] `--context` is passed through; `--api` overrides `apiUrl`.
+- [x] The token never appears in logs or errors.
 - [ ] A manual run against the real `entire` with the local login returns the
-      seeded repo's `repoId` and `apiUrl`.
+      seeded repo's `repoId` and `apiUrl`. Not possible: the local core's
+      `repo view` can't resolve the checkout, so phase 5 ran the real `entire`
+      with `--api` and `--repo-id` (its token was accepted by local
+      entire-api); `repo view` parsing is covered with a fake `entire`, and
+      phase 8 saw the real "no repo matching" error.
 
-## Phase 6: `claude` agent package
+## Phase 6: `claude` agent package (complete)
 
 Work: hook receiver, fsnotify directory watch, safe transcript paths, opt-in
 (`ENTIRE_STREAM`), subagent discovery, building `NewClaudeAdapter`, mapping
@@ -257,20 +266,20 @@ needed code from `internal/streamobserver`; don't import it.
 Done when, with fake hook POSTs and files in a temp Claude home and a recording
 `Starter`:
 
-- [ ] `SessionStart` or a new transcript starts exactly one session; writes call
+- [x] `SessionStart` or a new transcript starts exactly one session; writes call
       `Changed`; `SessionEnd` calls `Ended`.
-- [ ] Stopping the package calls `Stop` on every session and never `Ended`.
-- [ ] A subagent file starts a child session with ID
+- [x] Stopping the package calls `Stop` on every session and never `Ended`.
+- [x] A subagent file starts a child session with ID
       `<parent>:agent:<agentId>` and the right parent.
-- [ ] Sessions without opt-in, other checkouts, symlinks and invalid IDs are
+- [x] Sessions without opt-in, other checkouts, symlinks and invalid IDs are
       refused and reported once.
-- [ ] A resumed Claude session (`SessionStart` after `SessionEnd`) starts again.
-- [ ] The dependency test confirms `claude` imports neither `livestream` nor any
+- [x] A resumed Claude session (`SessionStart` after `SessionEnd`) starts again.
+- [x] The dependency test confirms `claude` imports neither `livestream` nor any
       entire-api/remote HTTP client; `net/http` only for the loopback hook
       receiver and the hook command's post to it.
-- [ ] `internal/streamobserver` is unchanged.
+- [x] `internal/streamobserver` is unchanged.
 
-## Phase 7: `entire stream claude` and end to end
+## Phase 7: `entire stream claude` and end to end (complete)
 
 Work: wiring in `streamcmd`, the live link, running `claude` with
 `ENTIRE_STREAM` in the same terminal, bounded final flush on exit (`claude.Run`
@@ -417,7 +426,7 @@ jq -c --arg id "$ID" '.[$id]' .entire/tmp/streaming.json                  # stre
    in this checkout (rule `/.entire/tmp/` added to `info/exclude`) and in one
    whose `.entire/.gitignore` has `tmp/` (no rule added).
 
-## Phase 8: finish
+## Phase 8: finish (complete)
 
 Work: README section, `entire stream agent-help`, status messages reviewed,
 spec updated to what was built, follow-ups filed (redaction, lifecycle markers,
@@ -425,9 +434,24 @@ heartbeat, images, CLI pin).
 
 Done when:
 
-- [ ] A fresh checkout reaches a working stream by following the README alone.
-- [ ] `entire stream agent-help` documents `entire stream claude` and its flags.
-- [ ] Every user-visible error says what happened and what to do.
-- [ ] The spec describes what was built; the plan is marked complete.
-- [ ] The follow-ups are filed and agreed: redaction, lifecycle markers,
-      heartbeat, images, CLI pin to a v0.11.7 nightly.
+- [x] A fresh checkout reaches a working stream by following the README alone
+      (a copy of the working tree in a scratch directory, the plugin
+      installed with `ENTIRE_PLUGIN_DIR` set, a new git checkout, `entire
+      stream claude` with the local overrides and a real `claude -p`, then
+      `--resume` of the ended session: both runs `closed`, the second on a new
+      stream, `live-stream-replay --check` MATCH, `git status` clean).
+- [x] `entire stream agent-help` documents `entire stream claude` and its flags
+      (and `entire stream claude -h`; `TestClaudeHelpNamesEveryFlag` checks
+      both, and `--json`, against the flag set).
+- [x] Every user-visible error says what happened and what to do (reviewed:
+      login and onboarding errors name the command to run, the lock error
+      says to stop the other observer or share one `--no-launch`,
+      `stream_superseded` no longer repeats the server's text,
+      `session_too_large` says the checkpoint keeps the full record, refused
+      hooks say which value to start Claude with and to reinstall an older
+      plugin).
+- [x] The spec describes what was built; the plan is marked complete.
+- [x] The follow-ups are filed: redaction, lifecycle markers, heartbeat,
+      images, CLI pin to a v0.11.7 nightly, and more, in
+      [docs/live-stream-followups.md](../live-stream-followups.md). Agreeing
+      them is part of Victor's review.

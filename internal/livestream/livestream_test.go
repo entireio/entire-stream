@@ -148,7 +148,7 @@ func TestRefusalsStopTheStream(t *testing.T) {
 				fs.session("s1").streamID = "7ZZZZZZZZZZZZZZZZZZZZZZZZZ" // a newer stream
 				fs.mu.Unlock()
 			},
-			wantStatus: 409, wantCode: "stream_superseded", wantText: "another stream",
+			wantStatus: 409, wantCode: "stream_superseded", wantText: "another observer",
 		},
 		{
 			name:       "session_too_large",

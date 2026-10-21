@@ -125,9 +125,10 @@ func (e *ServerError) Error() string {
 	}
 	switch e.Code {
 	case codeStreamSuperseded:
-		what += "; another stream now carries this session"
+		// The server's message already says a newer stream has it.
+		what += " (another observer, on another checkout or machine, streams this session now; this one leaves it to that one)"
 	case codeSessionTooLarge:
-		what += "; the session is too large to stream live, its checkpoint keeps the full record"
+		what += "; the session is too large to stream live: the viewer keeps what was sent, and the session's checkpoint keeps the full record"
 	}
 	return what
 }

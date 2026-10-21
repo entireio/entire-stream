@@ -411,7 +411,12 @@ func TestSubagentsAreChildSessions(t *testing.T) {
 	// The root ends: the child that reported its stop ends with it; the one
 	// that didn't is stopped (its stream stays open).
 	h.hook(hookSessionEnd, id, nil)
-	eventually(t, "root Ended", func() bool { _, ended, _ := rootSession.state(); return len(ended) == 1 })
+	// The root's Ended comes before its children are handled; the report
+	// comes after.
+	eventually(t, "root ended", func() bool { return h.reports.count("Claude session "+id+" ended") == 1 })
+	if _, ended, _ := rootSession.state(); len(ended) != 1 {
+		t.Fatalf("root ended %v, want once", ended)
+	}
 	if _, ended, _ := lateSession.state(); len(ended) != 1 {
 		t.Fatalf("stopped child ended %v, want once", ended)
 	}

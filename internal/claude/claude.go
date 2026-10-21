@@ -83,7 +83,7 @@ const (
 
 // refusedReport is reported once when the receiver refuses a request: Claude's
 // side never shows delivery errors.
-const refusedReport = "Refused a hook event (stale token, another checkout, or a browser page?): start Claude from the checkout root with the " + Env + " value this run printed."
+const refusedReport = "Refused a hook event (a stale " + Env + " token, another checkout, a browser page, or an older entire-stream plugin running the hooks): start Claude from the checkout root with this observer's " + Env + " value ('entire stream claude' sets it, --no-launch prints it); if the plugin is older, reinstall it with 'entire plugin install'."
 
 // Run streams the checkout's opted-in Claude sessions, and their subagents,
 // until ctx ends. A session is started on sessions when an opted-in hook
@@ -218,7 +218,7 @@ func (a *agent) loop(hooks <-chan hookEvent, refused <-chan struct{}, served <-c
 			refused = nil // reported once
 		case event, ok := <-a.watch.watcher.Events:
 			if !ok {
-				return errors.New("claude: the file watcher stopped; restart entire stream")
+				return errors.New("claude: the file watcher stopped; restart 'entire stream claude'")
 			}
 			changes, err := a.watch.changed(event)
 			if err != nil {
@@ -229,7 +229,7 @@ func (a *agent) loop(hooks <-chan hookEvent, refused <-chan struct{}, served <-c
 			}
 		case err, ok := <-a.watch.watcher.Errors:
 			if !ok {
-				return errors.New("claude: the file watcher stopped; restart entire stream")
+				return errors.New("claude: the file watcher stopped; restart 'entire stream claude'")
 			}
 			if err := a.recover(err); err != nil {
 				return err
@@ -369,7 +369,7 @@ func (a *agent) register(id, name string) (*session, error) {
 		a.evictRestored()
 	}
 	if len(a.roots) >= maxRootSessions {
-		a.reportOnce(fmt.Sprintf("Not streaming more Claude sessions: the limit is %d at once; restart entire stream.", maxRootSessions))
+		a.reportOnce(fmt.Sprintf("Not streaming more Claude sessions: the limit is %d at once; restart 'entire stream claude'.", maxRootSessions))
 		return nil, nil //nolint:nilnil // limit reached, reported: the hook is ignored
 	}
 	subagents, err := a.project.subagents(id)
@@ -489,7 +489,7 @@ func (a *agent) notifyActive() {
 // exists. It returns nil when the limit is reached (reported).
 func (a *agent) child(r *session, agentID string) *session {
 	if a.children >= maxSubagentSessions {
-		a.reportOnce(fmt.Sprintf("Not streaming more Claude subagents: the limit is %d; restart entire stream.", maxSubagentSessions))
+		a.reportOnce(fmt.Sprintf("Not streaming more Claude subagents: the limit is %d; restart 'entire stream claude'.", maxSubagentSessions))
 		return nil
 	}
 	name, _, err := r.subagents.file(agentID)

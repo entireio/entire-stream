@@ -21,6 +21,25 @@ import (
 
 const installAction = "install"
 
+// claudeAbout describes 'entire stream claude', in 'entire stream
+// agent-help' and in 'entire stream claude -h'.
+const claudeAbout = `claude streams this checkout's Claude Code sessions, and their subagents, to
+entire-api's live sessions (entire.io shows them live, read-only), then runs
+claude with the arguments after -- in this terminal, opted in through
+ENTIRE_STREAM, and exits with claude's exit code. It needs an 'entire login'
+and a repo onboarded to Entire (a GitHub origin remote). On first use it
+offers to install the local hooks into .claude/settings.local.json (or pass
+--install-hooks). Content is NOT redacted yet: use it only in local or
+trusted environments.
+
+Status goes to stderr before claude starts and after it exits (a summary per
+session); while claude runs it goes to .entire/tmp/stream.log, never into
+Claude's terminal. Stream state is kept in .entire/tmp/ (kept out of git).
+Stopping or restarting never closes a stream: the next run resumes it without
+loss. Only Claude's SessionEnd closes it; resuming an ended session
+(-- --resume ID) starts a new stream.
+`
+
 const usage = `Usage: entire stream [--cwd DIR] [--server URL] [--install-hooks] [--pi-agent-dir DIR] [--pi-session-dir DIR]
        entire stream hooks install|uninstall [--cwd DIR]
        entire stream list [--cwd DIR] [--claude-config-dir DIR]
@@ -38,14 +57,15 @@ On first use, offer to install local Claude hooks and a Pi extension. Use
 shared settings, other extensions and checkpoint hooks are untouched. Local git
 exclusions keep both uncommitted.
 
-Start the ACP debug server first. The observer prints an ENTIRE_STREAM export;
-set it in a second terminal at the checkout root and start Claude or Pi
-normally. Only opted-in processes are observed. Nothing can prompt or control
+Without a subcommand, entire stream is the ACP prototype's observer (for
+entire-api, see claude below). Start the ACP debug server first. The observer
+prints an ENTIRE_STREAM export; set it in a second terminal at the checkout
+root and start Claude or Pi normally. Only opted-in processes are observed. Nothing can prompt or control
 Claude or Pi. --pi-agent-dir selects Pi's agent directory (default
 $PI_CODING_AGENT_DIR, then ~/.pi/agent); --pi-session-dir names Pi's custom
 session directory, if Pi is configured with one.
 
-Content is UNREDACTED; only localhost endpoints are accepted. No automatic
+Its content is UNREDACTED; only localhost endpoints are accepted. No automatic
 reconnect yet. --claude-config-dir selects a custom Claude home; when invoking
 via Entire, forward CLAUDE_CONFIG_DIR with ENTIRE_PLUGIN_ENV=CLAUDE_CONFIG_DIR
 or use the flag (Entire otherwise filters that environment variable).
@@ -54,18 +74,27 @@ list shows Claude transcripts of the checkout and Codex threads loaded in the
 shared Codex app-server daemon, with the supported action for each. It is
 read-only: it installs no hooks and starts no capture.
 
-claude streams this checkout's Claude Code sessions, and their subagents, to
-entire-api's live sessions (entire.io shows them live), then runs claude with
-the arguments after -- in this terminal, opted in through ENTIRE_STREAM, and
-exits with claude's exit code. The token and the repo come from 'entire auth
-token' and 'entire repo view --json' (--entire BIN, --context NAME); --api and
---repo-id override the target for a local entire-api. Hooks are installed as
-above (first-use consent, or --install-hooks). Stream state is kept in
-.entire/tmp/ (kept out of git): stopping or restarting the observer leaves the
-streams open and resumes them without loss. --no-launch runs only the
-observer and prints the ENTIRE_STREAM export, e.g. to restart it while a
-Claude it started keeps running. Content is NOT redacted yet. --viewer URL is
-printed with each session's ID.
+` + claudeAbout + `
+  --cwd DIR                checkout to stream (default .)
+  --context NAME           entire CLI login context (default: the active one)
+  --entire BIN             the entire CLI that gives the token ('entire auth
+                           token') and the repo target ('entire repo view
+                           --json'; default entire)
+  --api URL                entire-api base URL instead of the repo's cell, for
+                           a local entire-api (e.g. http://localhost:8082)
+  --repo-id ULID           repo ID instead of the resolved one; with --api as
+                           well, 'entire repo view' is not run
+  --claude BIN             the claude to run (default claude on PATH)
+  --claude-config-dir DIR  Claude home (default $CLAUDE_CONFIG_DIR, then
+                           ~/.claude; Entire filters CLAUDE_CONFIG_DIR unless
+                           ENTIRE_PLUGIN_ENV=CLAUDE_CONFIG_DIR)
+  --install-hooks          consent to installing the local hooks (or refresh
+                           them) without asking
+  --viewer URL             a live viewer URL printed with each session's ID
+  --no-launch              run only the observer and print the ENTIRE_STREAM
+                           export until Ctrl-C: start Claude with it yourself,
+                           restart an observer for a Claude that keeps
+                           running, or serve several Claudes in one checkout
 
 codex:<thread-id> streams that Codex thread and the subagents it spawned:
 their history, then new content, until stopped (Ctrl-C, or [q]/[s] on the

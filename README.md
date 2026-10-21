@@ -1,9 +1,108 @@
 # entire-stream
 
-Tooling for streaming live agent sessions in Entire over the
-[Agent Client Protocol](https://agentclientprotocol.com) (ACP).
+Tooling for streaming live agent sessions in Entire: Claude Code sessions to
+entire-api's live sessions (first section), and the earlier prototype over the
+[Agent Client Protocol](https://agentclientprotocol.com) (ACP, the other sections).
+
+## Stream Claude sessions to Entire (live, read-only)
+
+`entire stream claude` runs `claude` in your terminal and streams this
+checkout's Claude Code sessions, and their subagents (as linked child
+sessions), to entire-api, so entire.io shows them live. The content is
+Claude's own transcript, converted with the CLI's transcript library, so the
+live view folds like the checkpoint. Nothing can prompt or control Claude.
+This path doesn't use the ACP prototype below.
+
+Prerequisites:
+
+- `entire login` (or `entire login --context NAME`), and the checkout's repo
+  onboarded to Entire: `entire repo view --json` shows its `repoId` and
+  `apiUrl`. Only a GitHub `origin` remote resolves.
+- The plugin, built from this repository:
+
+  ```sh
+  go build -o ./bin/entire-stream ./cmd/entire-stream
+  entire plugin install ./bin/entire-stream
+  ```
+
+  Claude's hooks run `entire stream hook`, which is the installed plugin (a
+  link to that file, so rebuilding it in place upgrades it). A plugin
+  installed from another checkout, or an older build, keeps handling the hooks
+  until you reinstall from this one, and the observer reports refused hook
+  events. To try a build without replacing the installed one, set
+  `ENTIRE_PLUGIN_DIR` to a scratch directory before installing and keep it set
+  while streaming.
+- The local hooks in `.claude/settings.local.json`, the same ones as the ACP
+  observer below: offered on first use, or pass `--install-hooks`.
+
+At the checkout root:
+
+```sh
+entire stream claude                          # then use Claude as usual
+entire stream claude -- --resume <session>    # everything after -- goes to claude
+```
+
+It checks the login and the repo, runs `claude` opted in (`ENTIRE_STREAM`) and
+exits with its exit code. Ctrl-C goes to Claude. `--no-launch` runs only the
+observer and prints an `export ENTIRE_STREAM='…'` line instead: start `claude`
+with it yourself (several Claudes in one checkout share one observer), and stop
+the observer with Ctrl-C.
+
+Flags: `--cwd DIR`, `--context NAME` (the `entire` login context), `--entire
+BIN`, `--claude BIN`, `--claude-config-dir DIR`, `--install-hooks`,
+`--viewer URL` (printed with each session ID) and `--no-launch`; see
+`entire stream claude -h`. For a local entire-api, `--api URL` and `--repo-id
+ULID` replace the resolved target (with both, `entire repo view` isn't run):
+
+```sh
+entire stream claude --context localhost:8180 --api http://localhost:8082 \
+  --repo-id 01M5CMNQ3J4T730J7VG190KSD0 --viewer http://127.0.0.1:8788
+```
+
+There, `go run ./cmd/live-stream-replay <same --context/--api/--repo-id>
+--check --session <id> --transcript ~/.claude/projects/<checkout path, each
+non-alphanumeric character as ->/<id>.jsonl` prints `MATCH` when the server's
+snapshot matches the transcript.
+
+Status never lands in Claude's terminal UI. stderr shows the target and the
+log path before `claude` starts, and after it exits a summary per session
+(`session <id>: closed, N events acked`, or open, plus anything that stopped
+streaming). While it runs, status (each session's live link, retries,
+refusals) goes to `.entire/tmp/stream.log`. `--no-launch` prints to stderr.
+
+Stopping never closes a stream: Ctrl-C on `--no-launch`, a crash, or Claude
+exiting without its `SessionEnd` leave it open, and the next `entire stream
+claude` in the checkout resumes it from the last acked event, with nothing lost
+or duplicated. Network and server failures are retried. Only Claude's
+`SessionEnd` closes a stream; resuming an ended session (`entire stream claude
+-- --resume <session>`) starts a new stream that sends the whole transcript.
+
+Files, in `.entire/tmp/` (kept out of git: `/.entire/tmp/` is added to
+`.git/info/exclude` unless the CLI's `.entire/.gitignore` ignores it already):
+`streaming.json` and its `.lock` (each session's stream ID and acked events;
+one observer per checkout), `claude-hooks.json` (the hook receiver's port and
+token and the sessions not ended, so a restarted observer keeps getting
+Claude's hooks), `stream.log` and `stream.log.1`.
+
+Limits:
+
+- **Content is not redacted yet**: use it only in local or trusted environments.
+- No turn or subagent cards (lifecycle events); subagents are child sessions.
+- Repo resolution needs a GitHub `origin` remote (or `--api` and `--repo-id`).
+- Open sessions idle for 1 h drop off the session list (no heartbeat yet);
+  they stay reachable by ID.
+- The server caps a session at 32 MiB: past it that stream stops
+  (`session_too_large`), and the checkpoint keeps the full record.
+- No images.
+
+Details: [the spec](docs/specs/claude-live-stream.md),
+[the architecture](docs/live-stream-architecture.md) and
+[the follow-ups](docs/live-stream-followups.md).
 
 ## Observe ordinary Claude Code sessions (read-only)
+
+This and the following sections are the **ACP prototype** (`entire stream`
+without a subcommand, `acp-debug-server`, `acp-chat`).
 
 `entire stream` is an **external command built in this repository**, not a
 built-in CLI feature. An ordinary Entire CLI dispatches it to `entire-stream`.

@@ -23,12 +23,15 @@ import (
 
 // ErrNotLoggedIn means `entire auth token` reported that there is no login for
 // the selected context.
-var ErrNotLoggedIn = errors.New("not logged in to Entire (run 'entire login')")
+var ErrNotLoggedIn = errors.New("not logged in to Entire")
 
 // ErrRepoNotOnboarded means `entire repo view --json` could not resolve the
 // checkout to an entire-api repo: the repo is not onboarded, or its origin
 // remote is not a GitHub or Entire repository.
 var ErrRepoNotOnboarded = errors.New("repo not onboarded to Entire")
+
+// onboardHint says what to do about ErrRepoNotOnboarded.
+const onboardHint = "only a GitHub origin remote resolves; onboard it with 'entire repo mirror add /gh/OWNER/REPO'"
 
 // CommandError is a failed run of the entire binary. It carries the arguments
 // and the tail of stderr, never stdout, so it cannot carry the token.
@@ -158,7 +161,7 @@ func (r *Resolver) fetchToken(ctx context.Context) (string, error) {
 	if err != nil {
 		var cerr *CommandError
 		if errors.As(err, &cerr) && strings.Contains(strings.ToLower(cerr.Stderr), "not logged in") {
-			return "", fmt.Errorf("%w: %w", ErrNotLoggedIn, err)
+			return "", fmt.Errorf("%w (%w); run '%s', then start again", ErrNotLoggedIn, err, r.command("login"))
 		}
 		return "", fmt.Errorf("get Entire token: %w", err)
 	}
@@ -176,7 +179,7 @@ func (r *Resolver) fetchTarget(ctx context.Context) (target, error) {
 	if err != nil {
 		var cerr *CommandError
 		if errors.As(err, &cerr) && strings.Contains(cerr.Stderr, "no repo matching") {
-			return target{}, fmt.Errorf("%w: %w", ErrRepoNotOnboarded, err)
+			return target{}, fmt.Errorf("%w (%w); %s", ErrRepoNotOnboarded, err, onboardHint)
 		}
 		return target{}, fmt.Errorf("resolve Entire repo: %w", err)
 	}
@@ -195,7 +198,7 @@ func (r *Resolver) fetchTarget(ctx context.Context) (target, error) {
 		t.repoID = r.repoID
 	}
 	if t.repoID == "" || t.apiURL == "" {
-		return target{}, fmt.Errorf("%w: %s in %s gave no repoId/apiUrl", ErrRepoNotOnboarded, r.command(args...), r.repoDir)
+		return target{}, fmt.Errorf("%w (%s in %s gave no repoId/apiUrl); %s", ErrRepoNotOnboarded, r.command(args...), r.repoDir, onboardHint)
 	}
 	if r.apiURL != "" {
 		t.apiURL = r.apiURL

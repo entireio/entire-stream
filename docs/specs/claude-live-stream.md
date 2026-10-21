@@ -1,9 +1,13 @@
 # Claude live stream to entire-api
 
-Status: implemented through phase 7 (`entire stream claude`, checked end to
-end against a local entire-api); phase 8 (finish) is open. This is a new path, not an
-extension of the ACP prototype (`internal/streamobserver`, `acp-debug-server`):
-nothing here depends on it, and it can be deleted independently.
+Status: implemented (all phases of [the plan](claude-live-stream-plan.md);
+`entire stream claude` checked end to end with real Claude against a local
+entire-api). Still open: the [open items](#open-items) below, Claude's
+interactive TUI and permission prompts under `entire stream claude` (a human
+check), and [the follow-ups](../live-stream-followups.md). Usage is in the
+README. This is a new path, not an extension of the ACP prototype
+(`internal/streamobserver`, `acp-debug-server`): nothing here depends on it,
+and it can be deleted independently.
 
 ## Goal
 
@@ -31,7 +35,7 @@ In:
 - Resume after network failures and process restarts without losing or
   duplicating anything.
 
-Deferred (tracked, not forgotten):
+Deferred (tracked, not forgotten; the first four are in [the follow-ups](../live-stream-followups.md), with more found while building):
 
 | Item | Why deferred | How it comes back |
 | --- | --- | --- |
@@ -97,13 +101,22 @@ type Credentials interface {
 	RefreshTarget(ctx context.Context) error
 }
 
-func NewClient(cfg Config) *Client // Credentials, state file, limits, Report
+type Config struct {
+	Credentials Credentials
+	StatePath   string       // stream state file; "" keeps it in memory
+	Report      func(string) // status lines, serialized; nil discards them
+	HTTPClient  *http.Client // nil: its own, one HTTP/2 connection for all streams
+	FlushDelay, MinBackoff, MaxBackoff time.Duration // 0: 250 ms, 250 ms, 10 s
+}
+
+func NewClient(cfg Config) *Client                // locks and loads StatePath at once
+func (c *Client) Err() error                      // why the state could not be opened (ErrStateLocked); every Open then fails
 func (c *Client) Open(ctx context.Context, sessionID string, src Source) (*Stream, error)
 func (c *Client) Close()                          // stop every stream (as Stop), release the state lock
 func (s *Stream) Flush(ctx context.Context) error // send all the source has now; wait for the acks
 func (s *Stream) Stop()                           // stop sending; the stream stays open for a later resume
 func (s *Stream) Done() <-chan struct{}           // closed once session.close is acked, the stream failed, or Stop
-func (s *Stream) Status() Status                  // sent, acked, pending, last error
+func (s *Stream) Status() Status                  // {Sent, Acked int64; Pending int; Err error}
 
 // The source ends a stream: session.close is its last event, and the stream
 // is finished once the server acks it.
@@ -132,7 +145,15 @@ type Options struct{ CLIVersion string } // session.open cliVersion: the entire-
 func NewStarter(c *livestream.Client, opts Options) *Starter
 func (s *Starter) Start(ctx context.Context, t Transcript) (Session, error)
 
+// entireapi (satisfies livestream.Credentials without importing it)
+func New(bin, contextName, repoDir string, opts ...Option) *Resolver // WithAPIURL, WithRepoID, WithTimeout
+
 // claude
+const (
+	AgentName = "Claude Code"
+	Env       = "ENTIRE_STREAM" // the opt-in variable, shared with the ACP observer
+	HookPath  = "/live-hook"    // the receiver's path in Env; the ACP observer uses /hook
+)
 type Starter interface { // *sessionsource.Starter satisfies it; tests use a fake
 	Start(ctx context.Context, t sessionsource.Transcript) (sessionsource.Session, error)
 }
@@ -327,10 +348,12 @@ Details:
   login on a plain-HTTP core must be fixed on the `entire` side.
 - `apiUrl` is trimmed of trailing slashes and must be an `http(s)` URL.
 - Errors: `ErrNotLoggedIn` when `auth token` fails with "Not logged in" on
-  stderr; `ErrRepoNotOnboarded` when `repo view --json` omits `repoId`/`apiUrl`
-  or fails with "no repo matching"; any other failure is a `*CommandError`
-  with the command and the last 4 KiB of stderr. stdout (where the token is) is
-  never put in an error.
+  stderr (it names the login command, with `--context` when one was given);
+  `ErrRepoNotOnboarded` when `repo view --json` omits `repoId`/`apiUrl` or
+  fails with "no repo matching" (it says only a GitHub origin resolves and how
+  to onboard it); any other failure is a `*CommandError` with the command and
+  the last 4 KiB of stderr. stdout (where the token is) is never put in an
+  error.
 - Each run is bounded by 15 s under the caller's context (`WithTimeout`), stdout
   by 1 MiB. Concurrent callers share one run; a refresh during a run keeps that
   run's result out of the cache. Failures are not cached.
@@ -447,8 +470,9 @@ When:
    retried by the client.
 5. `livestream.NewClient` with `<checkout>/.entire/tmp/streaming.json`; when
    another observer holds its lock (`Client.Err`, `ErrStateLocked`) it fails
-   before touching the hook state. One observer per checkout: a second
-   Claude in the same checkout uses `--no-launch`'s export.
+   before touching the hook state, saying to stop that one first. One
+   observer per checkout: a second Claude in the same checkout uses
+   `--no-launch`'s export.
 6. Runs `claude.Run` (hook state `<checkout>/.entire/tmp/claude-hooks.json`,
    `FinalFlush` 5 s) and, once it is ready, `claude` with the remaining
    arguments, the inherited stdin/stdout/stderr and environment plus
@@ -526,10 +550,12 @@ lines of the transcript file (`live-stream-replay --check`):
 
 ## Open items
 
+The CLI pin is also in [the follow-ups](../live-stream-followups.md).
+
 - `github.com/entireio/cli` is used through a local `replace` to the unpushed
-  branch `victor/export-jsonl-adapter`. Pin the first v0.11.7 nightly after it
-  merges. Importing it raises the module's Go version to 1.27.3 (update
-  `mise.toml` with it).
+  branch `victor/export-jsonl-adapter`, so CI can't build this module. Pin the
+  first v0.11.7 nightly after it merges. Importing it raises the module's Go
+  version to 1.27.3 (update `mise.toml` with it).
 - The 32 MiB per-session server cap is a v0 guess; report real session sizes
   if they get close. Seen so far (phase 7): the end-to-end sessions'
   transcripts were 0.2-0.4 MiB, and the largest of 303 local Claude

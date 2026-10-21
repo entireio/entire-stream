@@ -225,11 +225,14 @@ func TestErrors(t *testing.T) {
 		call    func(*entireapi.Resolver) error
 		want    error // nil: neither sentinel
 		wantMsg string
+		ctxName string // the login context; "" for the active one
 	}{
 		{
-			name:  "not logged in",
-			files: map[string]string{"token.out": "", "token.err": "Not logged in. Run 'entire login' to authenticate.\n", "token.code": "1"},
-			call:  tokenErr, want: entireapi.ErrNotLoggedIn, wantMsg: "Not logged in",
+			// The error says how to log in to the context that was used.
+			name:    "not logged in",
+			files:   map[string]string{"token.out": "", "token.err": "Not logged in. Run 'entire login' to authenticate.\n", "token.code": "1"},
+			ctxName: "localhost:8180",
+			call:    tokenErr, want: entireapi.ErrNotLoggedIn, wantMsg: "--context localhost:8180 login', then start again",
 		},
 		{
 			name: "token command fails otherwise",
@@ -250,7 +253,7 @@ func TestErrors(t *testing.T) {
 		{
 			name:  "repo unknown to the login",
 			files: map[string]string{viewOut: "", "view.err": `no repo matching "acme/web" visible from your login` + "\n", "view.code": "1"},
-			call:  targetErr, want: entireapi.ErrRepoNotOnboarded, wantMsg: "no repo matching",
+			call:  targetErr, want: entireapi.ErrRepoNotOnboarded, wantMsg: "no repo matching \"acme/web\" visible from your login); only a GitHub origin remote resolves; onboard it with 'entire repo mirror add",
 		},
 		{
 			name:  "repo view fails otherwise",
@@ -269,7 +272,7 @@ func TestErrors(t *testing.T) {
 			for name, content := range tt.files {
 				f.set(name, content)
 			}
-			err := tt.call(entireapi.New(f.bin, "", realDir(t)))
+			err := tt.call(entireapi.New(f.bin, tt.ctxName, realDir(t)))
 			if err == nil {
 				t.Fatal("no error")
 			}

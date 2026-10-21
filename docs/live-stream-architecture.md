@@ -53,9 +53,11 @@ protocol    │ livestream                                             │ ─�
 **Does:** speaks entire-api's live-session ingest for any number of streams on
 one HTTP/2 connection.
 
-**Interface:** `NewClient(Config)`, `Client.Open(ctx, sessionID, Source)`,
-`Client.Close()`, `Stream.Flush(ctx)`, `Stream.Stop()`, `Stream.Done()`,
-`Stream.Status()`. It consumes a `Source` (`ResetTo`, `Next`, `Ready`, `Format`;
+**Interface:** `NewClient(Config)` (`Credentials`, `StatePath`, `Report`, and
+for tests `HTTPClient`, `FlushDelay`, `MinBackoff`, `MaxBackoff`),
+`Client.Err()` (the state lock failed: `ErrStateLocked`), `Client.Open(ctx,
+sessionID, Source)`, `Client.Close()`, `Stream.Flush(ctx)`, `Stream.Stop()`,
+`Stream.Done()`, `Stream.Status()`. It consumes a `Source` (`ResetTo`, `Next`, `Ready`, `Format`;
 an error matching `ErrSourceChanged` starts a new stream) and `Credentials`
 (`Token`, `Target`, `RefreshToken`, `RefreshTarget`).
 
@@ -102,8 +104,11 @@ opens the stream itself, so agent layers never see the protocol.
 **Interface:** `Run(ctx, Config, Starter)`, where `Starter` is its own
 one-method interface (`Start(ctx, Transcript) (Session, error)`) that
 `*sessionsource.Starter` satisfies, so the package is tested with a fake.
-`Config.Ready` receives the `ENTIRE_STREAM` value; `HandleHook` is the
-`entire stream hook` callback that sends to it.
+`Config` holds `Repo`, `ClaudeHome`, `Ready` (receives the `ENTIRE_STREAM`
+value, whose path is `HookPath`, `/live-hook`), `HookState`, `Active`,
+`Report` and `FinalFlush` (the bound for flushing ended sessions when `Run`'s
+context ends). `HandleHook` is the `entire stream hook` callback that sends
+to it.
 
 **Hides:** the hook receiver and opt-in token, native file notifications, safe
 transcript paths, subagent discovery, debouncing and the end settle, and which
@@ -125,9 +130,10 @@ ended only when the agent ends it.
 **Does:** gets a bearer token and the repo's ID and cell URL from the `entire`
 CLI.
 
-**Interface:** `New(entireBin, context, repoDir)` with `Token`, `Target`,
+**Interface:** `New(entireBin, context, repoDir, opts...)` (`WithAPIURL`,
+`WithRepoID` for a local entire-api, `WithTimeout`) with `Token`, `Target`,
 `RefreshToken`, `RefreshTarget` (satisfies `livestream.Credentials` without
-importing it).
+importing it); `ErrNotLoggedIn`, `ErrRepoNotOnboarded`.
 
 **Hides:** running `entire auth token` and `entire repo view --json`, caching,
 and turning their failures into clear errors.

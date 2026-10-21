@@ -12,7 +12,7 @@ import (
 
 // ErrStateLocked is Open's error when another client (another observer on
 // the same checkout) holds the stream state file's lock.
-var ErrStateLocked = errors.New("another live stream observer is running on this checkout (its stream state is locked); stop it first")
+var ErrStateLocked = errors.New("another observer is streaming this checkout (it holds the stream state lock)")
 
 // ErrSourceChanged is what a Source's ResetTo or Next returns, wrapped or as
 // is, when it can no longer produce the events the stream already has (its
