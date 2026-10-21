@@ -1,0 +1,45 @@
+{
+  "cli_version": "0.11.6-nightly.202610180623.a334cb698.0.20261019104705-f36367e6fd2f",
+  "checkpoint_id": "01M5FE45F7VTN220373DK9R6WA",
+  "strategy": "manual-commit",
+  "branch": "worktree/lucky-forest-085c",
+  "checkpoints_count": 9,
+  "files_touched": [
+    "README.md",
+    "docs/live-stream-architecture.md",
+    "docs/specs/claude-live-stream.md",
+    "internal/claude/claude.go",
+    "internal/claude/claude_test.go",
+    "internal/claude/hook.go",
+    "internal/claude/hookstate.go",
+    "internal/claude/store.go",
+    "internal/claude/subfolder_test.go",
+    "internal/claude/watch.go",
+    "internal/livecmd/claude.go",
+    "internal/livecmd/claude_test.go",
+    "internal/livecmd/launch_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 86,
+    "cache_creation_tokens": 49547,
+    "cache_read_tokens": 19427255,
+    "output_tokens": 32753,
+    "api_call_count": 42,
+    "subagent_tokens": {
+      "input_tokens": 80,
+      "cache_creation_tokens": 150781,
+      "cache_read_tokens": 4243944,
+      "output_tokens": 10421,
+      "api_call_count": 40
+    }
+  }
+}

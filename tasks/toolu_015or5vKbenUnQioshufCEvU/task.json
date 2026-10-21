@@ -1,0 +1,18 @@
+{
+  "tool_use_id": "toolu_015or5vKbenUnQioshufCEvU",
+  "agent_id": "a7314ea7fc1f68e43",
+  "subagent_type": "general-purpose",
+  "task_description": "Fix sessions started in a subfolder",
+  "files": [
+    "internal/claude/subfolder_test.go"
+  ],
+  "token_usage": {
+    "input_tokens": 84,
+    "cache_creation_tokens": 153533,
+    "cache_read_tokens": 4546025,
+    "output_tokens": 10437,
+    "api_call_count": 42
+  },
+  "started_at": "2026-10-21T16:22:21.813524+02:00",
+  "completed_at": "2026-10-21T16:32:29.227752+02:00"
+}
