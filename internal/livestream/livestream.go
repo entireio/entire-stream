@@ -9,11 +9,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"sync"
 	"time"
 )
-
-// errNotImplemented marks the phase-0 skeleton.
-var errNotImplemented = errors.New("livestream: not implemented")
 
 // Event is one stream event before it is numbered. The client assigns seq.
 type Event struct {
@@ -23,8 +23,14 @@ type Event struct {
 	Body json.RawMessage
 }
 
+// Event kinds the client treats specially.
+const (
+	kindClose = "session.close"
+)
+
 // Source is a deterministic event sequence: for the same input, event N is
 // always the same content, so the client can resend from any seq by seeking.
+// The client calls a Source from one goroutine only.
 type Source interface {
 	// ResetTo positions the source so that the next event Next returns is seq
 	// (1-based).
@@ -39,7 +45,8 @@ type Source interface {
 	Format() string
 }
 
-// Credentials provides the bearer token and the repo's API target.
+// Credentials provides the bearer token and the repo's API target. Every
+// stream of a Client calls it, so it must be safe for concurrent use.
 type Credentials interface {
 	Token(ctx context.Context) (string, error)
 	Target(ctx context.Context) (apiURL, repoID string, err error)
@@ -53,38 +60,195 @@ type Credentials interface {
 type Config struct {
 	Credentials Credentials
 	StatePath   string       // stream state file, e.g. <checkout>/.entire/tmp/streaming.json
-	Report      func(string) // user-visible status lines; nil discards them
+	Report      func(string) // user-visible status lines; nil discards them. Calls are serialized.
+
+	// HTTPClient sends the POSTs. Nil uses a client of its own whose
+	// transport carries every stream over one HTTP/2 connection.
+	HTTPClient *http.Client
+	// FlushDelay is how long the first unsent event waits for others to
+	// batch with; zero means 250 ms.
+	FlushDelay time.Duration
+	// MinBackoff is the first retry delay after a network error, 5xx or
+	// 429; it doubles up to MaxBackoff. Zero means 250 ms and 10 s.
+	MinBackoff time.Duration
+	// MaxBackoff caps the retry delay; see MinBackoff.
+	MaxBackoff time.Duration
+}
+
+// Defaults and the server's limits (with headroom: its body limit is 4 MiB).
+const (
+	defaultFlushDelay = 250 * time.Millisecond
+	defaultMinBackoff = 250 * time.Millisecond
+	defaultMaxBackoff = 10 * time.Second
+
+	flushBytes       = 1 << 20 // buffered bytes that trigger a flush right away
+	maxBatchEvents   = 500     // events per POST
+	maxBatchBytes    = 3 << 20 // body bytes per POST
+	maxResponseBytes = 64 << 10
+	requestTimeout   = time.Minute
+)
+
+// ErrStopped is a stream's error after Stop.
+var ErrStopped = errors.New("live stream stopped")
+
+// ErrUnauthorized stops every stream of a Client: the server refused the
+// token twice in a row, also after refreshing it. Logging in again and
+// restarting fixes it.
+var ErrUnauthorized = errors.New("the server refused the login (401 after a token refresh); log in again and restart")
+
+// ServerError is a refusal from the server that stops a stream.
+type ServerError struct {
+	StatusCode int    // HTTP status
+	Code       string // the server's error code, e.g. "stream_superseded"; may be empty
+	Message    string // the server's message, or the start of its response body
+}
+
+// Error describes the refusal and, for the expected ones, what it means.
+func (e *ServerError) Error() string {
+	what := fmt.Sprintf("server refused the events: %d %s", e.StatusCode, http.StatusText(e.StatusCode))
+	if e.Code != "" {
+		what += " (" + e.Code + ")"
+	}
+	if e.Message != "" {
+		what += ": " + e.Message
+	}
+	switch e.Code {
+	case codeStreamSuperseded:
+		what += "; another stream now carries this session"
+	case codeSessionTooLarge:
+		what += "; the session is too large to stream live, its checkpoint keeps the full record"
+	}
+	return what
 }
 
 // Client carries every stream of one process over one connection.
 type Client struct {
-	cfg Config
+	cfg  Config
+	http *http.Client
+
+	// ctx is cancelled with the client's fatal error (ErrUnauthorized); every
+	// stream's context derives from it.
+	ctx  context.Context
+	fail context.CancelCauseFunc
+
+	mu       sync.Mutex
+	sessions map[string]*Stream // open streams by session ID
+
+	reportMu sync.Mutex
 }
 
 // NewClient returns a client for cfg.
 func NewClient(cfg Config) *Client {
-	return &Client{cfg: cfg}
+	if cfg.FlushDelay <= 0 {
+		cfg.FlushDelay = defaultFlushDelay
+	}
+	if cfg.MinBackoff <= 0 {
+		cfg.MinBackoff = defaultMinBackoff
+	}
+	if cfg.MaxBackoff <= 0 {
+		cfg.MaxBackoff = defaultMaxBackoff
+	}
+	cfg.MaxBackoff = max(cfg.MaxBackoff, cfg.MinBackoff)
+	hc := cfg.HTTPClient
+	if hc == nil {
+		tr := &http.Transport{Proxy: http.ProxyFromEnvironment, ForceAttemptHTTP2: true}
+		if dt, ok := http.DefaultTransport.(*http.Transport); ok {
+			tr = dt.Clone()
+		}
+		hc = &http.Client{Transport: tr}
+	}
+	ctx, fail := context.WithCancelCause(context.Background())
+	return &Client{cfg: cfg, http: hc, ctx: ctx, fail: fail, sessions: map[string]*Stream{}}
 }
 
 // Open starts (or resumes) the stream of sessionID, reading events from src.
-func (c *Client) Open(_ context.Context, _ string, _ Source) (*Stream, error) {
-	return nil, errNotImplemented
+// ctx bounds only the opening: the stream runs until Stop, its end, or the
+// client's failure. A session has at most one open stream per client.
+func (c *Client) Open(ctx context.Context, sessionID string, src Source) (*Stream, error) {
+	switch {
+	case sessionID == "":
+		return nil, errors.New("open live stream: empty session id")
+	case src == nil:
+		return nil, errors.New("open live stream: nil source")
+	case c.cfg.Credentials == nil:
+		return nil, errors.New("open live stream: no credentials")
+	}
+	if err := context.Cause(c.ctx); err != nil {
+		return nil, fmt.Errorf("open live stream %s: %w", sessionID, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("open live stream %s: %w", sessionID, err)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, open := c.sessions[sessionID]; open {
+		return nil, fmt.Errorf("open live stream %s: already open", sessionID)
+	}
+	st, err := c.begin(src)
+	if err != nil {
+		return nil, fmt.Errorf("open live stream %s: %w", sessionID, err)
+	}
+	s := newStream(c, sessionID, src, st)
+	c.sessions[sessionID] = s
+	go s.run()
+	return s, nil
 }
 
-// Stream is one session's stream. The source ends it: session.close is its
-// last event, and the stream is finished once the server acks it.
-type Stream struct{}
+// streamState is what a stream needs to start sending: which stream carries
+// the session, and the last seq the server is known to have.
+type streamState struct {
+	streamID string
+	lastAck  int64
+}
 
-// Flush sends every event the source has now and waits until the server has
-// acked them, or ctx ends.
-func (s *Stream) Flush(_ context.Context) error { return errNotImplemented }
+// begin decides how the stream of a session starts and positions src there.
+// Without a state file every stream is new: a fresh ULID from seq 1.
+func (c *Client) begin(src Source) (streamState, error) {
+	id, err := ulids.next(time.Now())
+	if err != nil {
+		return streamState{}, err
+	}
+	if err := src.ResetTo(1); err != nil {
+		return streamState{}, fmt.Errorf("read events from the start: %w", err)
+	}
+	return streamState{streamID: id}, nil
+}
 
-// Stop stops sending and leaves the stream open, so a later run resumes it.
-func (s *Stream) Stop() {}
+// forget removes an ended stream from the open sessions.
+func (c *Client) forget(s *Stream) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.sessions[s.sessionID] == s {
+		delete(c.sessions, s.sessionID)
+	}
+}
 
-// Done is closed once session.close is acked, or the stream failed (see
-// Status).
-func (s *Stream) Done() <-chan struct{} { return nil }
+// report sends a user-visible line to Config.Report.
+func (c *Client) report(format string, args ...any) {
+	if c.cfg.Report == nil {
+		return
+	}
+	c.reportMu.Lock()
+	defer c.reportMu.Unlock()
+	c.cfg.Report(fmt.Sprintf(format, args...))
+}
+
+// unauthorized stops the client and all its streams with ErrUnauthorized.
+func (c *Client) unauthorized() {
+	if context.Cause(c.ctx) == nil {
+		c.report("live stream: %v", ErrUnauthorized)
+	}
+	c.fail(ErrUnauthorized)
+}
+
+// backoff is the delay before retry n (1-based).
+func (c *Client) backoff(n int) time.Duration {
+	d := c.cfg.MinBackoff
+	for i := 1; i < n && d < c.cfg.MaxBackoff; i++ {
+		d *= 2
+	}
+	return min(d, c.cfg.MaxBackoff)
+}
 
 // Status is a stream's delivery state.
 type Status struct {
@@ -93,6 +257,3 @@ type Status struct {
 	Pending int   // events buffered, not yet acked
 	Err     error // last error, nil when healthy
 }
-
-// Status reports the stream's delivery state.
-func (s *Stream) Status() Status { return Status{} }

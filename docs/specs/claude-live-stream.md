@@ -100,7 +100,7 @@ func NewClient(cfg Config) *Client // Credentials, state file, limits, Report
 func (c *Client) Open(ctx context.Context, sessionID string, src Source) (*Stream, error)
 func (s *Stream) Flush(ctx context.Context) error // send all the source has now; wait for the acks
 func (s *Stream) Stop()                           // stop sending; the stream stays open for a later resume
-func (s *Stream) Done() <-chan struct{}           // closed once session.close is acked, or the stream failed
+func (s *Stream) Done() <-chan struct{}           // closed once session.close is acked, the stream failed, or Stop
 func (s *Stream) Status() Status                  // sent, acked, pending, last error
 
 // The source ends a stream: session.close is its last event, and the stream
@@ -146,12 +146,22 @@ again by re-reading the transcript:
 3. Last: `session.close` `{reason: "ended"}`, only when Claude's `SessionEnd`
    arrives. Stopping or crashing the observer never closes the stream.
 
-A trailing partial line is never read. `ResetTo(n)` reopens the transcript at line 1
-with a fresh adapter and discards events until the next one is `n` (adapter keys
-are stable only when fed from line 1). If the transcript ends before event `n`,
-`ResetTo` reports that the transcript shrank.
+A trailing partial line is never fed to the adapter (`Flush` is never called).
+`ResetTo(n)` reopens the transcript at line 1 with a fresh adapter and discards
+events until the next one is `n` (adapter keys are stable only when fed from
+line 1). If the transcript ends before event `n`, `ResetTo` returns
+`sessionsource.ErrTranscriptShrunk`. `Next` returns the same error when, at the
+end of what it has read, the transcript is shorter than that or a different file
+is at its path (truncated or replaced while streaming).
 
-Event `ts` is the line's own timestamp when it has one, else the read time.
+Event `ts` is the timestamp of the line's first record that has one, when it
+parses as RFC 3339; else the read time (always for `session.open` and
+`session.close`). `turn` is 0. `Ended("")` closes with reason `"ended"`; the first
+reason wins.
+
+`Source.Format()` is `sessionsource/1` (`sessionsource.Format`); the caller adds
+the CLI library version. Any change to which events a transcript produces or to
+their bodies (kinds, `session.open` fields, caps, markers) bumps it.
 
 ### Size caps
 
@@ -159,9 +169,15 @@ A refused event blocks the stream for good, so content is capped
 deterministically (same input → same output):
 
 - Text, thinking, tool input strings and `result.output` longer than 256 KiB are
-  cut, with a visible truncation marker.
-- A record still over 1 MiB, or an event over 2 MiB, has its content replaced by
-  a placeholder block.
+  cut on a rune boundary, with a visible marker
+  (`[entire-stream: truncated N of M bytes]`).
+- A record still over 1 MiB has its content replaced by one text block (and its
+  `result.output` by a string) saying `[entire-stream: N bytes omitted, over the
+  live stream's record size limit]`. While an event is over 2 MiB, its largest
+  record not yet replaced gets the same placeholder (`event size limit`).
+- A record no cap applies to is encoded as the adapter returned it, so folding
+  stays byte-identical to `transcript.Convert`; a capped record's re-encoded
+  blocks have sorted keys.
 
 ## Protocol client (`livestream`)
 
@@ -177,16 +193,30 @@ Sending:
   the buffer is empty.
 - The buffer holds only unacked events of the running process. It is a cache:
   dropping it is always safe because the source can produce them again.
+  It takes from the source only up to ~1 MiB or 500 events, so memory stays
+  bounded during an outage; the rest waits in the source. An event too big
+  for a 3 MiB POST goes alone (the server decides).
+- Event `ts` is RFC 3339 in UTC with milliseconds; a zero `TS` is sent as the
+  time the client took the event.
+- `Open`'s context bounds only the opening; a stream runs until `Stop`, its
+  end, or the client's failure. A client has at most one open stream per
+  session. `Done` is closed when the stream ends for any reason; `Status().Err`
+  says which: nil (session.close acked or `session_closed`), `ErrStopped`,
+  `ErrUnauthorized`, a `*ServerError` refusal, or a source error (`Next` or
+  `ResetTo` failing, e.g. a shrunk transcript), which stops the stream.
 
 Responses:
 
 | Response | Action |
 | --- | --- |
-| `200 {ack}` | `lastAck = ack`, drop acked events, persist state |
-| network error, 5xx, 429 | Retry with backoff (250 ms → 10 s), keep going; shown in status |
-| `401` | `RefreshToken`, retry once; a second 401 stops the client (login needed) |
+| `200 {ack}` | `lastAck = ack`, drop acked events, persist state; an ack below the POST's last seq (or above what was sent) is handled like `seq_gap` |
+| network error, 5xx, 429 | Retry with backoff (250 ms → 10 s), keep going; shown in status. `Token`/`Target` errors are retried the same way |
+| `401` | `RefreshToken`, retry once; a second 401 in a row stops the client and all its streams (`ErrUnauthorized`, login needed) |
 | `409 wrong_cell` | `RefreshTarget`, retry |
 | `409 seq_gap {ack}` (incl. `ack: 0`) | `lastSeq = ack`, drop buffer, `ResetTo(ack+1)`, resend |
+
+The first `401`, `wrong_cell` or `seq_gap` in a row is retried at once;
+repeats back off like network errors, so a confused server is never hammered.
 | `409 session_closed` | Stream finished; stop it |
 | `409 stream_superseded` | Another stream owns the session; stop it with a message |
 | `413 session_too_large` | Stop that stream with a message; the checkpoint stays the full record |
