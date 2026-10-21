@@ -12,7 +12,7 @@ import (
 const SettingsPath = ".claude/settings.local.json"
 const Command = "entire stream hook"
 
-var events = []string{"SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "SessionEnd"}
+var events = []string{"SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "SessionEnd", "SubagentStart", "SubagentStop"}
 
 type rawObject = map[string]json.RawMessage
 

@@ -52,7 +52,7 @@ type watched struct {
 	skip        func(context.Context) error // reports a skipped record
 
 	pi             *piDecoder      // Pi sessions only
-	parent         string          // Pi subagent: the parent's session id
+	parent         string          // subagent: the parent's session id
 	fileless       bool            // Pi subagent started with --no-session: content arrives as Message events
 	linked         bool            // subagent_spawned sent on the parent
 	callID         string          // the parent's tool call that started it ("" = unknown)
@@ -62,6 +62,9 @@ type watched struct {
 	incomplete     map[string]bool // reasons already reported
 	children       []*watched      // Pi parent: its file-less subagents still open
 	forgotReported bool
+
+	agentType     string // Claude subagent: its agent_type, for its label
+	childFinished bool   // Claude subagent: its stop was reported on the parent
 }
 
 // Run serves hook discovery and native filesystem notifications until cancelled
@@ -86,7 +89,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	defer client.CloseIdleConnections()
 	out := &sink{url: cfg.Server, client: client}
-	o := &observer{cfg: cfg, out: out, stores: map[string]*sessionStore{agentClaude: store}, sessions: map[string]*watched{}}
+	o := &observer{cfg: cfg, out: out, stores: map[string]*sessionStore{agentClaude: store}, sessions: map[string]*watched{}, dirs: watch, children: map[string]*sessionStore{}}
 	var piWatch *directoryWatch
 	if cfg.PiHome != "" {
 		// Pi is optional: a Pi store that can't be watched at startup (a
@@ -131,15 +134,19 @@ func Run(ctx context.Context, cfg Config) error {
 		if err != nil {
 			return err
 		}
+		if changed {
+			if err := o.reconcile(ctx, watch.allChanges()); err != nil {
+				return err
+			}
+		}
 		if piWatch != nil {
-			piChanged, err := piWatch.refresh()
+			changed, err := piWatch.refresh()
 			if err != nil {
 				return err
 			}
-			changed = changed || piChanged
-		}
-		if changed {
-			wakeSessions(o.sessions, "", true, time.Now())
+			if changed {
+				wakeSessions(o.sessions, "", true, time.Now())
+			}
 		}
 		return o.handle(ctx, e)
 	}
@@ -171,11 +178,13 @@ func Run(ctx context.Context, cfg Config) error {
 			if !ok {
 				return errors.New("filesystem watcher event channel closed; restart observer")
 			}
-			name, all, err := watch.changed(event)
+			changes, err := watch.changed(event)
 			if err != nil {
 				return err
 			}
-			wakeSessions(o.sessions, name, all, time.Now())
+			if err := o.reconcile(ctx, changes); err != nil {
+				return err
+			}
 		case err, ok := <-watch.watcher.Errors:
 			if !ok {
 				return errors.New("filesystem watcher error channel closed; restart observer")
@@ -183,15 +192,21 @@ func Run(ctx context.Context, cfg Config) error {
 			if err := watch.recover(err, o.sessions, cfg.Report); err != nil {
 				return err
 			}
+			// Overflow may have hidden a child transcript's creation.
+			if err := o.reconcile(ctx, watch.allChanges()); err != nil {
+				return err
+			}
 		case event, ok := <-piWatch.events():
 			if !ok {
 				return errors.New("filesystem watcher event channel closed; restart observer")
 			}
-			name, all, err := piWatch.changed(event)
+			changes, err := piWatch.changed(event)
 			if err != nil {
 				return err
 			}
-			wakeSessions(o.sessions, name, all, time.Now())
+			if err := o.reconcile(ctx, changes); err != nil {
+				return err
+			}
 		case err, ok := <-piWatch.errors():
 			if !ok {
 				return errors.New("filesystem watcher error channel closed; restart observer")
@@ -214,8 +229,9 @@ func Run(ctx context.Context, cfg Config) error {
 			}
 		case <-due:
 			now := time.Now()
-			// Only this loop reads/forwards transcripts: at most one reader per session
-			// (and globally), with no goroutines racing on offsets or turn boundaries.
+			// Only this loop reads/forwards transcripts, including child transcripts: at
+			// most one reader per session (and globally), with no goroutines racing on
+			// offsets or turn boundaries.
 			for _, w := range o.sessions {
 				if w.ended || w.nextRead.IsZero() || w.nextRead.After(now) {
 					continue
@@ -237,24 +253,27 @@ type observer struct {
 	sessions map[string]*watched      // by sessionKey
 	gone     []string                 // recently ended file-less subagents (sessionKey): their late events are dropped
 	noFile   []string                 // Pi sessions reported as having no session file (bounded)
+	dirs     *directoryWatch          // Claude: the project store and its roots' subagent stores
+	children map[string]*sessionStore // Claude: subagent stores by opted-in root session ID
 }
 
 // handle applies one receiver event: the first event of an unknown session
 // registers it; lifecycle kinds then drive the turn and session ends.
 func (o *observer) handle(ctx context.Context, e Event) error {
+	if agentOf(e.Agent) == agentClaude {
+		w, err := o.hook(ctx, e)
+		if err != nil || w == nil {
+			return err
+		}
+		return o.lifecycle(ctx, w, e)
+	}
 	w := o.sessions[sessionKey(e.Agent, e.SessionID)]
 	if w == nil {
 		if slices.Contains(o.gone, sessionKey(e.Agent, e.SessionID)) {
 			return nil
 		}
 		var err error
-		switch agentOf(e.Agent) {
-		case agentPi:
-			w, err = o.registerPi(ctx, e)
-		default:
-			w, err = o.registerClaude(ctx, e)
-		}
-		if err != nil || w == nil {
+		if w, err = o.registerPi(ctx, e); err != nil || w == nil {
 			return err
 		}
 	}
@@ -266,6 +285,12 @@ func (o *observer) handle(ctx context.Context, e Event) error {
 	case w.fileless:
 		return o.filelessLifecycle(ctx, w, e)
 	}
+	return o.lifecycle(ctx, w, e)
+}
+
+// lifecycle applies a lifecycle kind to an observed session: turn, session
+// and Claude subagent ends wait out the quiet window before they're sent.
+func (o *observer) lifecycle(ctx context.Context, w *watched, e Event) error {
 	if w.ended && e.Kind != eventSessionStart {
 		return nil // a closed session's late or repeated event (a retried SessionEnd)
 	}
@@ -316,8 +341,9 @@ func (o *observer) handle(ctx context.Context, e Event) error {
 			w.turnOpen = false
 		}
 	}
-	if e.Kind == eventTurnEnd || e.Kind == eventSessionEnd {
-		// A session end right after a failed turn's end (pi -p) keeps it failed.
+	if e.Kind == eventTurnEnd || e.Kind == eventSessionEnd || e.Kind == eventSubagentStop {
+		// A session end right after a failed turn's end (pi -p) keeps it failed;
+		// a later ordinary SubagentStop doesn't erase a pending StopFailure.
 		w.failed = e.Failed || (w.pendingEnd != "" && w.failed)
 		if e.Kind == eventSessionEnd {
 			w.endOwesTurn = w.turnOpen || w.pendingEnd == eventTurnEnd
@@ -346,23 +372,15 @@ func claudeSession(store *sessionStore, e Event) (string, bool) {
 	return name, err == nil && filepath.Clean(expected) == filepath.Clean(e.Transcript)
 }
 
-func (o *observer) registerClaude(ctx context.Context, e Event) (*watched, error) {
-	store := o.stores[agentClaude]
-	name, ok := claudeSession(store, e)
-	if !ok {
-		o.cfg.Report("Ignored hook: transcript does not match this checkout's Claude session store.")
-		return nil, nil //nolint:nilnil // nil watched: hook ignored (reported)
-	}
-	return o.watch(ctx, e, store, name, decodeLine, "Claude Code (hooks)")
-}
-
 // watch starts observing a session: name is its file in store ("" for a Pi
 // subagent with no file). It announces the session before any content.
 func (o *observer) watch(ctx context.Context, e Event, store *sessionStore, name string, decode func([]byte) ([]object, error), agentName string) (*watched, error) {
-	if len(o.sessions) >= maxSessions {
-		o.evictEnded()
+	if o.rootSessions() >= maxSessions {
+		if err := o.evictEnded(); err != nil {
+			return nil, err
+		}
 	}
-	if len(o.sessions) >= maxSessions {
+	if o.rootSessions() >= maxSessions {
 		return nil, errors.New("observer session limit reached (64); restart entire stream")
 	}
 	w := &watched{id: e.SessionID, name: name, store: store, decode: decode}
@@ -382,21 +400,27 @@ func (o *observer) watch(ctx context.Context, e Event, store *sessionStore, name
 		}
 	}
 	o.sessions[sessionKey(e.Agent, e.SessionID)] = w
-	if err := o.out.update(ctx, w.id, infoEvent("observer", object{"readOnly": true})); err != nil {
+	if err := o.announce(ctx, w, agentName); err != nil {
 		return nil, err
+	}
+	o.cfg.Report("Observing " + store.label + " session " + e.SessionID)
+	return w, nil
+}
+
+// announce marks a new session read-only and names its agent, before any content.
+func (o *observer) announce(ctx context.Context, w *watched, agentName string) error {
+	if err := o.out.update(ctx, w.id, infoEvent("observer", object{"readOnly": true})); err != nil {
+		return err
 	}
 	if err := o.out.update(ctx, w.id, infoEvent("agent", object{
 		"initialize": object{"agentInfo": object{fieldName: agentName}}, "sessionParams": object{"cwd": o.cfg.Repo},
 	})); err != nil {
-		return nil, err
+		return err
 	}
-	if w.replaying {
-		if err := o.out.update(ctx, w.id, infoEvent("replay", object{fieldState: "start", "method": "transcript"})); err != nil {
-			return nil, err
-		}
+	if !w.replaying {
+		return nil
 	}
-	o.cfg.Report("Observing " + store.label + " session " + e.SessionID)
-	return w, nil
+	return o.out.update(ctx, w.id, infoEvent("replay", object{fieldState: "start", "method": "transcript"}))
 }
 
 // reopen announces a closed session again when its agent starts it again
@@ -412,17 +436,39 @@ func (o *observer) reopen(ctx context.Context, w *watched) error {
 }
 
 // maxSessions bounds the sessions observed at once (AGENTS.md: bounded memory).
+// Claude subagents have their own bound (maxSubagentSessions).
 const maxSessions = 64
+
+func (o *observer) rootSessions() int {
+	n := 0
+	for _, w := range o.sessions {
+		if !w.claudeChild() {
+			n++
+		}
+	}
+	return n
+}
 
 // evictEnded frees the slots of closed sessions. A later event for one
 // registers it again: its file is replayed from the start, and the server
-// keeps that replay out of a session it already has (replayDup).
-func (o *observer) evictEnded() {
+// keeps that replay out of a session it already has (replayDup). A closed
+// Claude root keeps its slot while any of its subagents may still be running.
+func (o *observer) evictEnded() error {
 	for key, w := range o.sessions {
-		if w.ended {
-			delete(o.sessions, key)
+		if !w.ended {
+			continue
 		}
+		if store := o.children[w.id]; store != nil && w.store == o.stores[agentClaude] {
+			if !o.childrenFinished(store) {
+				continue
+			}
+			if err := o.forgetChildren(store); err != nil {
+				return err
+			}
+		}
+		delete(o.sessions, key)
 	}
+	return nil
 }
 
 func (w *directoryWatch) recover(err error, sessions map[string]*watched, report func(string)) error {

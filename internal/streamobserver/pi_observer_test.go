@@ -858,7 +858,9 @@ func TestPiReopenWithServer(t *testing.T) {
 	}
 	handleAll(t, o, ev(eventSessionEnd))
 	endNow(t, o, w)
-	o.evictEnded()
+	if err := o.evictEnded(); err != nil {
+		t.Fatal(err)
+	}
 	handleAll(t, o, ev(eventSessionStart))
 	if err := o.drain(t.Context(), o.sessions[sessionKey(agentPi, id)]); err != nil {
 		t.Fatal(err)

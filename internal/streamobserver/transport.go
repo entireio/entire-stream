@@ -27,20 +27,24 @@ const maxHookBytes = 16 << 10
 // the Pi extension. Content comes from the session file, except a
 // file-less Pi subagent's finished messages (Message), live previews
 // (never stored) and a new Pi session's first prompt (TurnStart, sent
-// before Pi writes its file). Repo is checked against the observed checkout.
+// before Pi writes its file). Repo is checked against the observed checkout,
+// except for Claude child hooks (see validEvent).
 type Event struct {
-	Repo       string          `json:"repo"`
-	SessionID  string          `json:"sessionId"`
-	Transcript string          `json:"transcript"`
-	Kind       string          `json:"kind"`
-	Failed     bool            `json:"failed,omitempty"`
-	Agent      string          `json:"agent,omitempty"`   // "claude" (also when empty) or "pi"
-	Parent     string          `json:"parent,omitempty"`  // Pi subagent: the parent's session id
-	Seq        int             `json:"seq,omitempty"`     // Pi subagent: Message number; on SessionEnd, the last one
-	Preview    *Preview        `json:"preview,omitempty"` // Preview
-	Message    json.RawMessage `json:"message,omitempty"` // Message: a Pi message (message_end)
-	Leaf       *Leaf           `json:"leaf,omitempty"`    // Branch: Pi's session_tree leaf ids
-	Prompt     string          `json:"prompt,omitempty"`  // Pi TurnStart: the prompt (a new session's first is sent at once)
+	Repo            string          `json:"repo"`
+	SessionID       string          `json:"sessionId"`
+	Transcript      string          `json:"transcript"`
+	Kind            string          `json:"kind"`
+	Failed          bool            `json:"failed,omitempty"`
+	Agent           string          `json:"agent,omitempty"`           // "claude" (also when empty) or "pi"
+	Parent          string          `json:"parent,omitempty"`          // Pi subagent: the parent's session id
+	Seq             int             `json:"seq,omitempty"`             // Pi subagent: Message number; on SessionEnd, the last one
+	Preview         *Preview        `json:"preview,omitempty"`         // Preview
+	Message         json.RawMessage `json:"message,omitempty"`         // Message: a Pi message (message_end)
+	Leaf            *Leaf           `json:"leaf,omitempty"`            // Branch: Pi's session_tree leaf ids
+	Prompt          string          `json:"prompt,omitempty"`          // Pi TurnStart: the prompt (a new session's first is sent at once)
+	AgentID         string          `json:"agentId,omitempty"`         // Claude subagent hooks
+	AgentType       string          `json:"agentType,omitempty"`       // Claude subagent hooks
+	AgentTranscript string          `json:"agentTranscript,omitempty"` // Claude subagent hooks
 }
 
 // Preview is a message still being written, or a tool's partial output.
@@ -255,10 +259,17 @@ func mayBeLarge(e Event) bool {
 // names its parent instead; a Pi session with neither (pi --no-session) is
 // accepted only so the observer can report it.
 func validEvent(e Event, repo string, size int) bool {
-	if e.Repo == "" || filepath.Clean(e.Repo) != filepath.Clean(repo) || e.SessionID == "" {
+	if e.Repo == "" || e.SessionID == "" {
 		return false
 	}
 	pi := agentOf(e.Agent) == agentPi
+	// Claude child hooks may have a worktree cwd. Their cwd is not a storage
+	// authority: the event loop still requires the exact parent transcript
+	// derived from this observer's checkout.
+	claudeChild := !pi && (e.Kind == eventSubagentStart || e.Kind == eventSubagentStop) && e.AgentID != ""
+	if filepath.Clean(e.Repo) != filepath.Clean(repo) && !claudeChild {
+		return false
+	}
 	if size > maxHookBytes && !mayBeLarge(e) {
 		return false
 	}

@@ -61,9 +61,9 @@ func TestStoreWithoutFolders(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.Close()
-	path, _, atStore, err := s.watchDirectory()
-	if err != nil || !atStore {
-		t.Fatalf("watch %q at store %v: %v", path, atStore, err)
+	loc, err := s.watchDirectory()
+	if err != nil || !loc.atStore {
+		t.Fatalf("watch %q at store %v: %v", loc.path, loc.atStore, err)
 	}
 }
 

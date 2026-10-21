@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,6 +28,7 @@ type sessionStore struct {
 	dir        string
 	label      string // "Claude", "Pi": for messages
 	flat       bool   // Pi only: one folder for every checkout (see headerCwd)
+	parent     string // Claude subagent store: the root session that owns it
 }
 
 func newStore(home, repo, label string, folders ...string) *sessionStore {
@@ -43,17 +45,41 @@ func claudeStore(home, repo string) (*sessionStore, error) {
 	return newStore(home, repo, "Claude", "projects", nonAlphanumeric.ReplaceAllString(repo, "-")), nil
 }
 
-func (s *sessionStore) SessionFile(id string) (name, path string, err error) {
+func validSessionID(id string) error {
 	// IDs cannot become paths, device names, or terminal escapes.
 	if !sessionIDPattern.MatchString(id) {
-		return "", "", errors.New("invalid Claude session ID")
+		return errors.New("invalid Claude session ID")
 	}
 	upper := strings.ToUpper(id)
 	if upper == "CON" || upper == "PRN" || upper == "AUX" || upper == "NUL" || deviceName.MatchString(upper) {
-		return "", "", errors.New("reserved session ID")
+		return errors.New("reserved session ID")
+	}
+	return nil
+}
+
+func (s *sessionStore) SessionFile(id string) (name, path string, err error) {
+	if err := validSessionID(id); err != nil {
+		return "", "", err
 	}
 	name = id + ".jsonl"
+	if s.parent != "" {
+		name = "agent-" + name
+	}
 	return name, filepath.Join(s.dir, name), nil
+}
+
+// subagents is a root session's standard child transcript store
+// (<session-id>/subagents), derived from this store, never from a hook path.
+func (s *sessionStore) subagents(parent string) (*sessionStore, error) {
+	if err := validSessionID(parent); err != nil {
+		return nil, err
+	}
+	if s.parent != "" {
+		return nil, errors.New("subagent stores must be anchored at the root session")
+	}
+	child := newStore(s.home, s.repo, s.label, append(slices.Clone(s.folders), parent, "subagents")...)
+	child.parent = parent
+	return child, nil
 }
 
 func (s *sessionStore) openRoot() (*os.Root, error) {
