@@ -70,9 +70,10 @@ one HTTP/2 connection.
 
 **Interface:** `NewClient(Config)` (`Credentials`, `StatePath`, `Report`, and
 for tests `HTTPClient`, `FlushDelay`, `MinBackoff`, `MaxBackoff`),
-`Client.Err()` (the state lock failed: `ErrStateLocked`), `Client.Open(ctx,
-sessionID, Source)`, `Client.Close()`, `Stream.Flush(ctx)`, `Stream.Stop()`,
-`Stream.Done()`, `Stream.Status()`. It consumes a `Source` (`ResetTo`, `Next`, `Ready`, `Format`;
+`Client.Err()` (the state lock failed: `ErrStateLocked`, or a symbolic link
+where the state goes), `Client.Open(ctx, sessionID, Source)`,
+`Client.Close()`, `Stream.Flush(ctx)` (once the stream ended, why),
+`Stream.Stop()`, `Stream.Done()`. It consumes a `Source` (`ResetTo`, `Next`, `Ready`, `Format`;
 an error matching `ErrSourceChanged` starts a new stream) and `Credentials`
 (`Token`, `Target`, `RefreshToken`, `RefreshTarget`).
 
@@ -83,8 +84,10 @@ an error matching `ErrSourceChanged` starts a new stream) and `Credentials`
 - Every server response: acks, retries with backoff, token refresh on 401,
   re-routing on `wrong_cell`, resending from a lower ack by seeking the source,
   terminal refusals.
-- The thin stream state on disk (`.entire/tmp/streaming.json`), its lock,
-  resuming after a restart, and deciding when a new stream is needed.
+- The thin stream state on disk (`.entire/tmp/streaming.json`), its lock
+  (neither ever used through a symbolic link), resuming after a restart, and
+  deciding when a new stream is needed (also when the server holds an
+  earlier run's `session.close` whose ack was lost).
 
 **Promises:** the server ends up with the source's events exactly once, in
 order, or the stream stops with a visible reason.
@@ -96,7 +99,7 @@ N is always the same content for the same transcript.
 
 **Interface:** `NewStarter(client, Options)`, `Starter.Start(ctx, Transcript)` returning a
 `Session` (`Changed`, `Ended`, `Flush`, `Stop`). `Transcript` is `{SessionID,
-Agent, CWD, NewAdapter, Open, Parent}`. It implements `livestream.Source` internally and
+Agent, CWD, NewAdapter, Open, ParentSessionID}`. It implements `livestream.Source` internally and
 opens the stream itself, so agent layers never see the protocol.
 
 **Hides:**
@@ -119,8 +122,8 @@ opens the stream itself, so agent layers never see the protocol.
 **Interface:** `Run(ctx, Config, Starter)`, where `Starter` is its own
 one-method interface (`Start(ctx, Transcript) (Session, error)`) that
 `*sessionsource.Starter` satisfies, so the package is tested with a fake.
-`Config` holds `Repo`, `ClaudeHome`, `Ready` (receives the `ENTIRE_STREAM`
-value, whose path is `HookPath`, `/live-hook`), `HookState`, `Active`,
+`Config` holds `Repo`, `ClaudeHome`, `Ready` (receives the `ENTIRE_LIVE`
+value, `claude.Env`, whose path is `HookPath`, `/live-hook`), `HookState`, `Active`,
 `Report` and `FinalFlush` (the bound for flushing ended sessions when `Run`'s
 context ends). `HandleHook` is the `entire live hook` callback that sends
 to it. The hook installer is here too, because where Claude's hooks go is
@@ -134,8 +137,9 @@ transcript paths, subagent discovery, debouncing and the end settle, and which
 CLI adapter to build (`transcript.NewClaudeAdapter`). It also keeps its own
 small state across restarts (`Config.HookState`): the receiver's port and
 token, so Claude processes started with an earlier observer's
-`ENTIRE_STREAM` keep delivering hooks, and the opted-in sessions not ended
-yet, which are streamed again at once after a restart. `Config.Active`
+`ENTIRE_LIVE` keep delivering hooks, and the opted-in sessions whose stream
+isn't closed yet, which are streamed again at once after a restart (those
+Claude ended are ended again at once, so their `session.close` is sent). `Config.Active`
 tells a caller that launched Claude when its sessions' `SessionEnd`
 arrived. It maps all of it onto
 `Start`, `Changed`, `Ended` and `Stop`. Its only HTTP is loopback: the
@@ -153,7 +157,7 @@ lock file's name, so they never write it at once).
 CLI.
 
 **Interface:** `New(entireBin, context, repoDir, opts...)` (`WithAPIURL`,
-`WithRepoID` for a local entire-api, `WithTimeout`) with `Token`, `Target`,
+`WithRepoID` for a local entire-api) with `Token`, `Target`,
 `RefreshToken`, `RefreshTarget` (satisfies `livestream.Credentials` without
 importing it); `ErrNotLoggedIn`, `ErrRepoNotOnboarded`.
 
@@ -168,9 +172,10 @@ printing status: hook consent (`--install-hooks`, or the first-use prompt on
 a terminal), `entire live hooks install|uninstall`, keeping `.entire/tmp/` out
 of git, running `claude` in the same terminal with its exit code, the bounded
 wait for its `SessionEnd`, the status log while claude runs, the summary, and
-`entire live hook` (to `claude.HandleHook`, only for an `ENTIRE_STREAM` value
-whose path is `claude.HookPath`, so a value meant for the ACP observer is
-ignored). `cmd/entire-live` is its `main`: it detects a terminal and exits
+`entire live hook` (to `claude.HandleHook`, reading only `ENTIRE_LIVE`,
+never the ACP observer's `ENTIRE_STREAM`, and only for a value whose path is
+`claude.HookPath`). It refuses a symbolic link at `.entire` or
+`.entire/tmp`, and writes the status log without following one. `cmd/entire-live` is its `main`: it detects a terminal and exits
 with claude's exit code.
 
 ## Where future additions go

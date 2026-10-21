@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"strings"
 
 	"github.com/entireio/entire-stream/internal/claude"
 )
@@ -37,9 +38,13 @@ loss. Only Claude's SessionEnd closes it; resuming an ended session
 (-- --resume ID) starts a new stream.
 `
 
-const usage = `Usage: entire live claude [--cwd DIR] [--context NAME] [--api URL] [--repo-id ULID]
-                         [--entire BIN] [--claude BIN] [--claude-config-dir DIR]
-                         [--install-hooks] [--viewer URL] [--no-launch] [-- claude-args...]
+// usage is the command's help: the synopsis, what `entire live claude` does
+// and its flags, as its flag set prints them.
+func usage() string {
+	var flags strings.Builder
+	set := claudeFlags(&claudeOptions{}, &flags)
+	set.PrintDefaults()
+	return `Usage: entire live claude [flags] [-- claude-args...]
        entire live hooks install|uninstall [--cwd DIR]
        entire live agent-help [--json]
 
@@ -48,32 +53,14 @@ installer (or put it on PATH). Claude's hooks run 'entire live hook', so the
 installed entire-live must be this build.
 
 ` + claudeAbout + `
-  --cwd DIR                checkout to stream (default .)
-  --context NAME           entire CLI login context (default: the active one)
-  --entire BIN             the entire CLI that gives the token ('entire auth
-                           token') and the repo target ('entire repo view
-                           --json'; default entire)
-  --api URL                entire-api base URL instead of the repo's cell, for
-                           a local entire-api (e.g. http://localhost:8082)
-  --repo-id ULID           repo ID instead of the resolved one; with --api as
-                           well, 'entire repo view' is not run
-  --claude BIN             the claude to run (default claude on PATH)
-  --claude-config-dir DIR  Claude home (default $CLAUDE_CONFIG_DIR, then
-                           ~/.claude; Entire filters CLAUDE_CONFIG_DIR unless
-                           ENTIRE_PLUGIN_ENV=CLAUDE_CONFIG_DIR)
-  --install-hooks          consent to installing the local hooks (or refresh
-                           them) without asking
-  --viewer URL             a live viewer URL printed with each session's ID
-  --no-launch              run only the observer and print the ` + claude.Env + `
-                           export until Ctrl-C: start Claude with it yourself,
-                           restart an observer for a Claude that keeps
-                           running, or serve several Claudes in one checkout
-
+Flags of entire live claude:
+` + flags.String() + `
 hooks install|uninstall adds or removes only the live stream's hooks ('entire
 live hook') in .claude/settings.local.json, keeping every other setting and
 hook (the ACP prototype's included), and keeps the file out of git through
 .git/info/exclude.
 `
+}
 
 const installAction = "install"
 
@@ -87,7 +74,7 @@ func (e *ExitCodeError) Error() string { return fmt.Sprintf("claude exited with 
 // interactive says whether in is a terminal, for the hook consent prompt.
 func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer, interactive bool) error {
 	if len(args) == 0 {
-		fmt.Fprint(errout, usage)
+		fmt.Fprint(errout, usage())
 		return errors.New("missing subcommand")
 	}
 	switch args[0] {
@@ -97,21 +84,21 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 	case "agent-help":
 		return agentHelp(args[1:], out)
 	case "-h", "-help", "--help", "help":
-		fmt.Fprint(out, usage)
+		fmt.Fprint(out, usage())
 		return nil
 	case "claude":
 		return runClaude(ctx, args[1:], in, out, errout, interactive)
 	case "hooks":
 		return runHooks(ctx, args[1:], out, errout)
 	}
-	fmt.Fprint(errout, usage)
+	fmt.Fprint(errout, usage())
 	return fmt.Errorf("unknown subcommand %q", args[0])
 }
 
-// hook is `entire live hook`, Claude's hook callback. It sends only to a
-// live stream receiver (a value of env whose path is claude.HookPath): a
-// value set for the ACP prototype's observer, which uses the same variable,
-// is ignored. Without env it returns without reading in. It never prints and
+// hook is `entire live hook`, Claude's hook callback. It reads only
+// claude.Env (ENTIRE_LIVE, never the ACP prototype's ENTIRE_STREAM) and
+// sends only to a live stream receiver (a value whose path is
+// claude.HookPath). Without env it returns without reading in. It never prints and
 // never fails: observing must never change Claude's hook decisions or
 // output.
 func hook(ctx context.Context, in io.Reader, env string) {
@@ -123,12 +110,12 @@ func hook(ctx context.Context, in io.Reader, env string) {
 
 func agentHelp(args []string, out io.Writer) error {
 	if len(args) > 0 && args[len(args)-1] == "--json" {
-		if err := json.NewEncoder(out).Encode(map[string]any{"name": "live", "audience": "user-owned", "help": usage}); err != nil {
+		if err := json.NewEncoder(out).Encode(map[string]any{"name": "live", "audience": "user-owned", "help": usage()}); err != nil {
 			return fmt.Errorf("write agent help: %w", err)
 		}
 		return nil
 	}
-	if _, err := io.WriteString(out, usage); err != nil {
+	if _, err := io.WriteString(out, usage()); err != nil {
 		return fmt.Errorf("write help: %w", err)
 	}
 	return nil

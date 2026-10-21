@@ -61,16 +61,14 @@ where it goes, following [the architecture](live-stream-architecture.md).
     stream`), `internal/streamcmd`, `internal/claudehooks`,
     `internal/streamobserver`, `internal/stream`, `acp-debug-server`,
     `acp-chat`, and the README's ACP sections; `internal/archtest`'s
-    prototype list and its installer coexistence test go with them. Why:
-    the two paths share `ENTIRE_STREAM` and `.claude/settings.local.json`
-    (each with its own hooks); with both installed in one checkout, every
-    Claude hook runs both commands, and `entire stream hook` also posts to
-    the live receiver named by a live stream value: its session and subagent
-    start and end events arrive twice there, and its turn events are refused
-    (one "Refused a hook event" report). `entire live hook` ignores an ACP
-    observer's value. A separate opt-in variable for the live stream would
-    end the overlap. Where: once this path replaces it; Pi and Codex still stream only
-    through it, so they need agent packages here first.
+    prototype list and its installer and opt-in coexistence tests go with
+    them. Why: two paths stay to maintain. They no longer interfere: each has
+    its own opt-in variable (`ENTIRE_LIVE` for `entire live`,
+    `ENTIRE_STREAM` for `entire stream`), so with both hook sets installed in
+    `.claude/settings.local.json` every Claude hook runs both commands, but
+    each posts only to its own observer. Where: once this path replaces it;
+    Pi and Codex still stream only through it, so they need agent packages
+    here first.
 
 11. **Large snapshots stall without `Accept: text/event-stream`** (for
     entire-api's owners). What: the viewer stream's `snapshot` frame of a
@@ -91,3 +89,10 @@ where it goes, following [the architecture](live-stream-architecture.md).
     Claude starts). Why: today it is reported as transient ("retrying while
     streaming"), with the CLI's own hint (`entire auth contexts`), and the
     observer keeps retrying. Where: `entireapi` (`fetchToken`).
+
+14. **Restore an ended session's subagents.** What: when an ended root is
+    restored from the hook state (its `session.close` wasn't acked before the
+    observer stopped), also restore the subagents that had reported their
+    stop and end them. Why: only the root's tail and close are resent; an
+    ended subagent whose final flush failed stays open on the server. Where:
+    `claude` (hook state, `restore`).

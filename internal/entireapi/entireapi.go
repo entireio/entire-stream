@@ -82,16 +82,6 @@ func WithRepoID(repoID string) Option {
 	return func(r *Resolver) { r.repoID = strings.TrimSpace(repoID) }
 }
 
-// WithTimeout bounds each run of entire to d instead of 15 s. Non-positive d is
-// ignored.
-func WithTimeout(d time.Duration) Option {
-	return func(r *Resolver) {
-		if d > 0 {
-			r.timeout = d
-		}
-	}
-}
-
 // Resolver resolves credentials through the entire binary. It is safe for
 // concurrent use; concurrent calls share one run of entire.
 type Resolver struct {
@@ -100,7 +90,7 @@ type Resolver struct {
 	repoDir string
 	apiURL  string
 	repoID  string
-	timeout time.Duration
+	timeout time.Duration // defaultTimeout; tests shorten it
 
 	token  cache[string]
 	target cache[target]

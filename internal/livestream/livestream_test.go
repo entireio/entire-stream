@@ -21,12 +21,12 @@ func streamLive(t *testing.T, h *harness, id string) *fakeSource {
 	all := session(6, true)
 	src := newFakeSource(all[:4]...)
 	s := h.open(id, src)
-	eventually(t, "first acks", func() bool { return s.Status().Acked >= 4 })
+	storedAtLeast(t, h.fs, id, 4)
 	src.add(all[4:7]...)
-	eventually(t, "second acks", func() bool { return s.Status().Acked >= 7 })
+	storedAtLeast(t, h.fs, id, 7)
 	src.add(all[7])
-	if st := waitDone(t, s); st.Err != nil || st.Acked != 8 || st.Sent != 8 || st.Pending != 0 {
-		t.Fatalf("final status %+v, want 8 sent and acked, nothing pending, no error", st)
+	if err := waitDone(t, s); err != nil {
+		t.Fatalf("stream ended with %v, want finished on its acked session.close", err)
 	}
 	checkStored(t, h.fs, id, all)
 	return src
@@ -91,9 +91,9 @@ func Test401TwiceStopsTheClient(t *testing.T) {
 	h.creds.token = "revoked"
 	idle := h.open("idle", newFakeSource())
 	s := h.open("s1", newFakeSource(session(2, false)...))
-	for _, st := range []livestream.Status{waitDone(t, s), waitDone(t, idle)} {
-		if !errors.Is(st.Err, livestream.ErrUnauthorized) {
-			t.Errorf("stream error %v, want ErrUnauthorized", st.Err)
+	for _, err := range []error{waitDone(t, s), waitDone(t, idle)} {
+		if !errors.Is(err, livestream.ErrUnauthorized) {
+			t.Errorf("stream error %v, want ErrUnauthorized", err)
 		}
 	}
 	if tok, _ := h.creds.refreshes(); tok != 1 {
@@ -116,12 +116,14 @@ func TestWrongCellRefreshesTarget(t *testing.T) {
 	}
 }
 
+// A session_closed whose ack covers this run's session.close means the
+// server has it: the stream is finished.
 func TestSessionClosedFinishes(t *testing.T) {
 	h := newHarness(t)
-	h.fs.script("s1", fault{status: 409, body: `{"ack":3,"code":"session_closed"}`})
-	s := h.open("s1", newFakeSource(session(2, false)...))
-	if st := waitDone(t, s); st.Err != nil {
-		t.Fatalf("status %+v, want finished without error", st)
+	h.fs.script("s1", fault{status: 409, body: `{"ack":4,"code":"session_closed"}`})
+	s := h.open("s1", newFakeSource(session(2, true)...))
+	if err := waitDone(t, s); err != nil {
+		t.Fatalf("stream ended with %v, want finished without error", err)
 	}
 	if err := s.Flush(t.Context()); err != nil {
 		t.Errorf("Flush on a finished stream: %v", err)
@@ -186,10 +188,10 @@ func TestRefusalsStopTheStream(t *testing.T) {
 				events = session(2, false)
 			}
 			s := h.open("s1", newFakeSource(events...))
-			st := waitDone(t, s)
-			se := serverError(st.Err)
+			err := waitDone(t, s)
+			se := serverError(err)
 			if se == nil || se.StatusCode != tt.wantStatus || se.Code != tt.wantCode {
-				t.Fatalf("stream error %v, want a %d %q refusal", st.Err, tt.wantStatus, tt.wantCode)
+				t.Fatalf("stream error %v, want a %d %q refusal", err, tt.wantStatus, tt.wantCode)
 			}
 			if !strings.Contains(se.Error(), tt.wantText) {
 				t.Errorf("error %q, want it to mention %q", se.Error(), tt.wantText)
@@ -216,10 +218,10 @@ func TestFlushTimerBatchesABurst(t *testing.T) {
 	h := newHarness(t, func(c *livestream.Config) { c.FlushDelay = delay })
 	src := newFakeSource(openEvent())
 	start := time.Now()
-	s := h.open("s1", src)
+	h.open("s1", src)
 	src.add(recordEvent(1))
 	src.add(recordEvent(2))
-	eventually(t, "acks", func() bool { return s.Status().Acked == 3 })
+	storedAtLeast(t, h.fs, "s1", 3)
 	posts := h.fs.postsOfS1()
 	if len(posts) != 1 || posts[0].events != 3 {
 		t.Fatalf("POSTs %+v, want one with the 3 events", posts)
@@ -236,9 +238,10 @@ func TestFlushByteThresholdSendsAtOnce(t *testing.T) {
 		events = append(events, bigEvent(i, 100<<10))
 	}
 	s := h.open("s1", newFakeSource(events...))
-	eventually(t, "a POST without the timer", func() bool { return s.Status().Acked > 0 })
-	if st := s.Status(); st.Pending == 0 {
-		t.Errorf("status %+v: the tail under 1 MiB should wait for the timer", st)
+	storedAtLeast(t, h.fs, "s1", 1) // a POST without the timer
+	time.Sleep(20 * time.Millisecond)
+	if n := len(h.fs.stored("s1")); n >= len(events) {
+		t.Errorf("%d of %d events stored: the tail under 1 MiB should wait for the timer", n, len(events))
 	}
 	if err := s.Flush(t.Context()); err != nil {
 		t.Fatal(err)
@@ -281,9 +284,8 @@ func TestStreamsProgressIndependently(t *testing.T) {
 	h.fs.setDown("stuck", true)
 	stuck := h.open("stuck", newFakeSource(session(2, false)...))
 	streamLive(t, h, "ok")
-	st := stuck.Status()
-	if st.Err == nil || st.Acked != 0 {
-		t.Fatalf("stuck stream %+v, want it retrying", st)
+	if !h.reported("live stream stuck: ") || len(h.fs.stored("stuck")) != 0 {
+		t.Fatalf("reports %q, stored %d; want the stuck stream retrying", h.reports, len(h.fs.stored("stuck")))
 	}
 	select {
 	case <-stuck.Done():
@@ -297,17 +299,16 @@ func TestStreamsProgressIndependently(t *testing.T) {
 	checkStored(t, h.fs, "stuck", session(2, false))
 }
 
-func TestStatusReportsDelivery(t *testing.T) {
+// An outage is reported once as retrying and its end as delivering again;
+// the events reach the server exactly once.
+func TestOutageIsReportedAndDeliveredOnce(t *testing.T) {
 	h := newHarness(t)
 	h.fs.setDown("s1", true)
 	events := session(4, false)
 	s := h.open("s1", newFakeSource(events...))
-	eventually(t, "the error in status", func() bool { return s.Status().Err != nil })
-	if st := s.Status(); st.Sent != 5 || st.Acked != 0 || st.Pending != 5 {
-		t.Errorf("status while down %+v, want 5 sent, 0 acked, 5 pending", st)
-	}
-	if !h.reported("retrying") {
-		t.Errorf("reports %q, want the retry", h.reports)
+	eventually(t, "the retry report", func() bool { return h.reported("retrying") })
+	if n := len(h.fs.stored("s1")); n != 0 {
+		t.Errorf("%d events stored while down", n)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
 	defer cancel()
@@ -317,9 +318,6 @@ func TestStatusReportsDelivery(t *testing.T) {
 	h.fs.setDown("s1", false)
 	if err := s.Flush(t.Context()); err != nil {
 		t.Fatal(err)
-	}
-	if st := s.Status(); st != (livestream.Status{Sent: 5, Acked: 5}) {
-		t.Errorf("status after recovery %+v, want 5 sent and acked, healthy", st)
 	}
 	if !h.reported("delivering again") {
 		t.Errorf("reports %q, want the recovery", h.reports)
@@ -337,16 +335,13 @@ func TestStopIsPromptAndLeavesNoGoroutines(t *testing.T) {
 	<-h.fs.hung
 	h.fs.script("backoff", fault{status: 503})
 	backoff := h.open("backoff", newFakeSource(session(1, false)...))
-	eventually(t, "the backoff", func() bool { return backoff.Status().Err != nil })
+	eventually(t, "the backoff", func() bool { return h.reported("live stream backoff: ") })
 
 	for name, s := range map[string]*livestream.Stream{"idle": idle, "in flight": inflight, "in backoff": backoff} {
 		start := time.Now()
 		s.Stop()
 		if d := time.Since(start); d > time.Second {
 			t.Errorf("Stop %s took %v", name, d)
-		}
-		if st := s.Status(); !errors.Is(st.Err, livestream.ErrStopped) {
-			t.Errorf("status after Stop %s: %+v, want ErrStopped", name, st)
 		}
 		if err := s.Flush(t.Context()); !errors.Is(err, livestream.ErrStopped) {
 			t.Errorf("Flush after Stop %s: %v, want ErrStopped", name, err)

@@ -162,7 +162,7 @@ func TestResetToEverySeqEqualsStraightRead(t *testing.T) {
 		t.Run(filepath.Base(path), func(t *testing.T) {
 			t.Parallel()
 			s := newTestSource(t, fileTranscript(path))
-			s.Ended("ended")
+			s.Ended()
 			straight := drain(t, s)
 			if last := straight[len(straight)-1]; last.Kind != kindClose {
 				t.Fatalf("last event %q, want %q", last.Kind, kindClose)
@@ -234,7 +234,7 @@ func TestPartialLastLineIsNeverEmitted(t *testing.T) {
 	requireSameEvents(t, drain(t, s), whole[:len(whole)-1])
 
 	// Ending the session does not emit it either: session.close follows.
-	s.Ended("ended")
+	s.Ended()
 	rest := drain(t, s)
 	if len(rest) != 1 || rest[0].Kind != kindClose {
 		t.Fatalf("after Ended: %d events, want only session.close", len(rest))
@@ -283,7 +283,7 @@ func TestSessionOpenIsFirstAndStable(t *testing.T) {
 	}
 
 	tr.SessionID += ":agent:a1"
-	tr.Parent = &ParentLink{SessionID: "8b89dece-0f9b-4965-8436-fcec80f5ea06"}
+	tr.ParentSessionID = "8b89dece-0f9b-4965-8436-fcec80f5ea06"
 	sub := drain(t, newTestSource(t, tr))[0]
 	const wantSub = `{"agent":"Claude Code","cliVersion":"0.1.0","cwd":"/work/repo","parentSessionId":"8b89dece-0f9b-4965-8436-fcec80f5ea06"}`
 	if string(sub.Body) != wantSub {
@@ -523,7 +523,7 @@ func TestChangedAndEndedSignalReady(t *testing.T) {
 	if ready(s) {
 		t.Fatal("Ready signalled twice for one burst of changes")
 	}
-	s.Ended("ended")
+	s.Ended()
 	if !ready(s) {
 		t.Fatal("Ended did not signal Ready")
 	}
@@ -539,7 +539,7 @@ func TestEndedMakesSessionCloseLast(t *testing.T) {
 	got := drain(t, s)
 	// Lines written before Ended are all emitted before session.close.
 	appendFile(t, path, data[cut:])
-	s.Ended("ended")
+	s.Ended()
 	got = append(got, drain(t, s)...)
 	requireSameEvents(t, got[:len(got)-1], whole)
 	if last := got[len(got)-1]; last.Kind != kindClose || string(last.Body) != `{"reason":"ended"}` {
@@ -576,7 +576,7 @@ func TestSignalsRaceWithReads(t *testing.T) {
 			}
 			s.Changed()
 		}
-		s.Ended("ended")
+		s.Ended()
 	})
 	var got []livestream.Event
 	timeout := time.After(10 * time.Second)

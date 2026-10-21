@@ -195,9 +195,8 @@ func replay(ctx context.Context, o options, out io.Writer) error {
 		CWD:        cwd,
 		NewAdapter: func() sessionsource.Adapter { return transcript.NewClaudeAdapter() },
 		Open:       func() (*os.File, error) { return os.Open(work.Name()) }, //nolint:gosec // the working file this command created
-	}
-	if o.parent != "" {
-		t.Parent = &sessionsource.ParentLink{SessionID: o.parent}
+
+		ParentSessionID: o.parent,
 	}
 	sess, err := sessionsource.NewStarter(client, sessionsource.Options{CLIVersion: version()}).Start(ctx, t)
 	if err != nil {
@@ -238,7 +237,7 @@ func replay(ctx context.Context, o options, out io.Writer) error {
 		return nil
 	}
 
-	sess.Ended("ended")
+	sess.Ended()
 	fctx, cancel := context.WithTimeout(ctx, o.flushTimeout)
 	defer cancel()
 	ferr := sess.Flush(fctx)

@@ -28,6 +28,10 @@ const userLine = `{"parentUuid":null,"isSidechain":false,"type":"user","message"
 
 const agentIDField = "agent_id"
 
+// endedFlushedStopped is the calls of a session Claude ended, as Run
+// leaves it when its context ends.
+const endedFlushedStopped = "ended,flush,stop"
+
 // fakeSession records what the agent package asks of one started session.
 type fakeSession struct {
 	mu      sync.Mutex
@@ -41,9 +45,9 @@ type fakeSession struct {
 }
 
 func (s *fakeSession) Changed() { s.mu.Lock(); s.changed++; s.mu.Unlock() }
-func (s *fakeSession) Ended(reason string) {
+func (s *fakeSession) Ended() {
 	s.mu.Lock()
-	s.ended = append(s.ended, reason)
+	s.ended = append(s.ended, "ended")
 	s.calls = append(s.calls, "ended")
 	s.mu.Unlock()
 }
@@ -82,12 +86,16 @@ func (s *fakeSession) log() (calls string, deadline bool) {
 // fakeStarter records every Start.
 type fakeStarter struct {
 	hang     chan struct{} // given to every session's Flush
+	gate     chan struct{} // non-nil: Start waits until it is closed
 	mu       sync.Mutex
 	starts   []sessionsource.Transcript
 	sessions []*fakeSession
 }
 
 func (f *fakeStarter) Start(_ context.Context, t sessionsource.Transcript) (sessionsource.Session, error) {
+	if f.gate != nil {
+		<-f.gate
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	s := &fakeSession{hang: f.hang}
@@ -137,7 +145,7 @@ type harness struct {
 	home     string
 	repo     string
 	project  string // the checkout's Claude project directory
-	env      string // the ENTIRE_STREAM value
+	env      string // the ENTIRE_LIVE value
 	starter  *fakeStarter
 	reports  *reports
 	cancel   context.CancelFunc
@@ -286,7 +294,7 @@ func TestSessionStartsOnceChangesAndEnds(t *testing.T) {
 	h.hook(hookUserPromptSubmit, id, nil)
 	appendLine(t, h.transcript(id))
 	tr, s := h.startedOnce(id)
-	if tr.Agent != "Claude Code" || tr.CWD != h.repo || tr.Parent != nil || tr.NewAdapter == nil || tr.Open == nil {
+	if tr.Agent != "Claude Code" || tr.CWD != h.repo || tr.ParentSessionID != "" || tr.NewAdapter == nil || tr.Open == nil {
 		t.Fatalf("transcript = %+v", tr)
 	}
 	changedAfter(t, s, h.transcript(id))
@@ -352,15 +360,40 @@ func TestCancelStopsSessionsAndFlushesEnded(t *testing.T) {
 	h.hook(hookStop, "pending", nil)       // handled after the SessionEnd
 	eventually(t, "the pending hooks", func() bool { n, _, _ := pending.state(); return n > 0 })
 	h.stop()
-	for name, s := range map[string]*fakeSession{"pending": pending, "settled": settled} {
-		if calls, deadline := s.log(); calls != "ended,flush,stop" || !deadline {
-			t.Errorf("%s: calls %q, flush deadline %v; want ended,flush,stop with a deadline", name, calls, deadline)
-		}
+	if calls, deadline := pending.log(); calls != endedFlushedStopped || !deadline {
+		t.Errorf("pending: calls %q, flush deadline %v; want ended,flush,stop with a deadline", calls, deadline)
+	}
+	// The settled one was flushed when it ended (until its close is acked),
+	// and perhaps again by the final flush.
+	if calls, _ := settled.log(); !strings.HasPrefix(calls, "ended,flush,") || !strings.HasSuffix(calls, ",stop") {
+		t.Errorf("settled: calls %q, want ended, flush, then stop", calls)
 	}
 	for name, s := range map[string]*fakeSession{"live": live, "child": child} {
 		if calls, _ := s.log(); calls != "stop" {
 			t.Errorf("%s: calls %q, want only stop", name, calls)
 		}
+	}
+}
+
+// Hooks the receiver accepted (202) before Run's context ended are still
+// handled: a SessionEnd queued behind others ends its session and the final
+// flush sends its session.close.
+func TestAcceptedHooksAreHandledAfterCancel(t *testing.T) {
+	t.Parallel()
+	gate := make(chan struct{})
+	h := newHarnessWith(t, Config{}, &fakeStarter{gate: gate})
+	appendLine(t, h.transcript("s"))
+	h.hook(hookSessionStart, "s", nil) // the loop waits in Start
+	for range 10 {
+		h.hook(hookUserPromptSubmit, "s", nil)
+	}
+	h.hook(hookSessionEnd, "s", nil)
+	h.cancel()
+	close(gate)
+	h.stop()
+	_, s := h.startedOnce("s")
+	if calls, deadline := s.log(); calls != endedFlushedStopped || !deadline {
+		t.Fatalf("calls %q, flush deadline %v; want ended,flush,stop: the queued SessionEnd handled", calls, deadline)
 	}
 }
 
@@ -378,7 +411,7 @@ func TestHangingFinalFlushIsBounded(t *testing.T) {
 	if took := time.Since(start); took > 5*time.Second {
 		t.Fatalf("Run took %v to return", took)
 	}
-	if calls, _ := s.log(); calls != "ended,flush,stop" {
+	if calls, _ := s.log(); calls != endedFlushedStopped {
 		t.Fatalf("calls %q", calls)
 	}
 	if h.reports.count("Gave up sending") != 1 {
@@ -395,14 +428,14 @@ func TestSubagentsAreChildSessions(t *testing.T) {
 	h.hook(hookSessionStart, id, nil)
 	_, rootSession := h.startedOnce(id)
 	early, earlySession := h.startedOnce(id + ":agent:early")
-	if early.Parent == nil || early.Parent.SessionID != id || early.Agent != "Claude Code" {
+	if early.ParentSessionID != id || early.Agent != "Claude Code" {
 		t.Fatalf("early child = %+v", early)
 	}
 
 	h.hook(hookSubagentStart, id, map[string]string{agentIDField: "late", "agent_type": "Explore"})
 	appendLine(t, h.agentTranscript(id, "late"))
 	late, lateSession := h.startedOnce(id + ":agent:late")
-	if late.Parent == nil || late.Parent.SessionID != id {
+	if late.ParentSessionID != id {
 		t.Fatalf("late child = %+v", late)
 	}
 	changedAfter(t, lateSession, h.agentTranscript(id, "late"))
@@ -521,8 +554,8 @@ func TestRefusedAndReportedOnce(t *testing.T) {
 	}
 	h.hook(hookSessionStart, "linked", nil)
 	h.hook(hookUserPromptSubmit, "linked", nil)
-	// The subagent hook above opted "ok" in; this hook is handled after
-	// everything above.
+	// The subagent hook above opted "ok" in. Every hook above was accepted
+	// (202), so Run handles it before returning, even when stop comes first.
 	h.hook(hookStop, "ok", nil)
 	h.startedOnce("ok")
 	eventually(t, "the refusal report", func() bool { return h.reports.count("Refused a hook event") == 1 })
@@ -591,7 +624,7 @@ func TestDebounceAndIdle(t *testing.T) {
 	t.Parallel()
 	s := &fakeSession{}
 	r := &session{id: "r", sess: s, children: map[string]*session{}}
-	a := &agent{roots: map[string]*session{"r": r}}
+	a := &agent{ctx: t.Context(), roots: map[string]*session{"r": r}}
 	now := time.Now()
 	if !a.nextDue().IsZero() {
 		t.Fatal("an idle session has a timer")

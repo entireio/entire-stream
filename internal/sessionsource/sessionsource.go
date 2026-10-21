@@ -34,21 +34,18 @@ type Transcript struct {
 	NewAdapter func() Adapter
 	// Open opens the transcript read-only, positioned at its start.
 	Open func() (*os.File, error)
-	// Parent is set for a subagent's transcript.
-	Parent *ParentLink
-}
-
-// ParentLink ties a subagent session to its parent.
-type ParentLink struct {
-	SessionID string
+	// ParentSessionID is the parent session of a subagent's transcript;
+	// empty for a root session.
+	ParentSessionID string
 }
 
 // Session is a started transcript stream, driven by the agent layer.
 type Session interface {
 	// Changed reports that the transcript may have new content.
 	Changed()
-	// Ended reports that the agent session ended: the stream is closed.
-	Ended(reason string)
+	// Ended reports that the agent session ended: the stream is closed
+	// (session.close, reason "ended").
+	Ended()
 	// Flush sends what the transcript has now and waits for the acks.
 	Flush(ctx context.Context) error
 	// Stop stops reading and sending; the stream stays open for a resume.
@@ -94,8 +91,8 @@ type session struct {
 	stream *livestream.Stream
 }
 
-func (s *session) Changed()            { s.src.Changed() }
-func (s *session) Ended(reason string) { s.src.Ended(reason) }
+func (s *session) Changed() { s.src.Changed() }
+func (s *session) Ended()   { s.src.Ended() }
 
 func (s *session) Flush(ctx context.Context) error {
 	if err := s.stream.Flush(ctx); err != nil {

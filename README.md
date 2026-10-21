@@ -45,9 +45,11 @@ entire live claude                          # then use Claude as usual
 entire live claude -- --resume <session>    # everything after -- goes to claude
 ```
 
-It checks the login and the repo, runs `claude` opted in (`ENTIRE_STREAM`) and
-exits with its exit code. Ctrl-C goes to Claude. `--no-launch` runs only the
-observer and prints an `export ENTIRE_STREAM='…'` line instead: start `claude`
+It checks the login and the repo, runs `claude` opted in (`ENTIRE_LIVE`; the
+ACP prototype's `entire stream` uses `ENTIRE_STREAM`, so the two never post to
+each other's observer) and exits with its exit code. Ctrl-C goes to Claude.
+`--no-launch` runs only the observer and prints an `export ENTIRE_LIVE='…'`
+line instead: start `claude`
 with it yourself (several Claudes in one checkout share one observer), and stop
 the observer with Ctrl-C.
 
@@ -76,7 +78,9 @@ refusals) goes to `.entire/tmp/stream.log`. `--no-launch` prints to stderr.
 Stopping never closes a stream: Ctrl-C on `--no-launch`, a crash, or Claude
 exiting without its `SessionEnd` leave it open, and the next `entire live
 claude` in the checkout resumes it from the last acked event, with nothing lost
-or duplicated. Network and server failures are retried. Only Claude's
+or duplicated. A session Claude ended whose last events or `session.close`
+couldn't be sent (the server was down when it exited) is sent and closed by
+the next run. Network and server failures are retried. Only Claude's
 `SessionEnd` closes a stream; resuming an ended session (`entire live claude
 -- --resume <session>`) starts a new stream that sends the whole transcript.
 
@@ -84,8 +88,9 @@ Files, in `.entire/tmp/` (kept out of git: `/.entire/tmp/` is added to
 `.git/info/exclude` unless the CLI's `.entire/.gitignore` ignores it already):
 `streaming.json` and its `.lock` (each session's stream ID and acked events;
 one observer per checkout), `claude-hooks.json` (the hook receiver's port and
-token and the sessions not ended, so a restarted observer keeps getting
-Claude's hooks), `stream.log` and `stream.log.1`.
+token and the sessions whose stream isn't closed, so a restarted observer
+keeps getting Claude's hooks), `stream.log` and `stream.log.1`. A symbolic
+link at `.entire`, `.entire/tmp` or one of these files is refused.
 
 Limits:
 

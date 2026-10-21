@@ -540,15 +540,22 @@ func (h *harness) reported(substr string) bool {
 	return false
 }
 
-// waitDone waits for the stream to end and returns its final status.
-func waitDone(t *testing.T, s *livestream.Stream) livestream.Status {
+// waitDone waits for the stream to end and returns why: nil once its
+// session.close is acked, as Flush on an ended stream returns.
+func waitDone(t *testing.T, s *livestream.Stream) error {
 	t.Helper()
 	select {
 	case <-s.Done():
 	case <-time.After(10 * time.Second):
-		t.Fatalf("stream did not end; status %+v", s.Status())
+		t.Fatal("stream did not end")
 	}
-	return s.Status()
+	return s.Flush(t.Context())
+}
+
+// storedAtLeast waits until the server stored n events of session id.
+func storedAtLeast(t *testing.T, fs *fakeServer, id string, n int) {
+	t.Helper()
+	eventually(t, fmt.Sprintf("%d events of %s stored", n, id), func() bool { return len(fs.stored(id)) >= n })
 }
 
 // eventually polls cond for up to 10 s.

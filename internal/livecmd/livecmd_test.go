@@ -25,7 +25,7 @@ func (r errReader) Read([]byte) (int, error) {
 
 // `entire live hook` sends a Claude hook's identity to the live stream's
 // receiver and prints nothing; it ignores a value set for the ACP
-// prototype's observer (path /hook) and, without ENTIRE_STREAM, doesn't read
+// prototype's observer (path /hook) and, without ENTIRE_LIVE, doesn't read
 // stdin.
 func TestHookSendsOnlyToTheLiveReceiver(t *testing.T) {
 	type delivery struct{ path, kind string }

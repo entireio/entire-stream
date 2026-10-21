@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/url"
 	"os"
 	"os/exec"
@@ -23,6 +24,7 @@ import (
 	"github.com/entireio/entire-stream/internal/claude"
 	"github.com/entireio/entire-stream/internal/entireapi"
 	"github.com/entireio/entire-stream/internal/livestream"
+	"github.com/entireio/entire-stream/internal/localfs"
 	"github.com/entireio/entire-stream/internal/sessionsource"
 )
 
@@ -38,7 +40,6 @@ const (
 	excludeRule   = "/.entire/tmp/"
 	statusPrefix  = "entire live: "
 	sessionEndMax = 2 * time.Second // how long to wait for Claude's SessionEnd after it exits
-	finalFlush    = 5 * time.Second // claude.Config.FinalFlush
 )
 
 // claudeOptions are `entire live claude`'s flags and the arguments after
@@ -59,14 +60,14 @@ func claudeFlags(o *claudeOptions, errout io.Writer) *flag.FlagSet {
 	}
 	flags.StringVar(&o.cwd, "cwd", ".", "checkout `DIR` to stream")
 	flags.StringVar(&o.context, "context", "", "entire CLI login context `NAME` (default: the active one)")
-	flags.StringVar(&o.entire, "entire", "entire", "the entire CLI `BIN` that gives the token and the repo target")
-	flags.StringVar(&o.api, "api", "", "entire-api base `URL`, e.g. http://localhost:8082 (default: from 'entire repo view --json')")
-	flags.StringVar(&o.repoID, "repo-id", "", "repo `ULID` (default: from 'entire repo view --json'; with --api as well, it is not run)")
-	flags.StringVar(&o.home, "claude-config-dir", os.Getenv("CLAUDE_CONFIG_DIR"), "Claude home `DIR` (default $CLAUDE_CONFIG_DIR, then ~/.claude)")
-	flags.StringVar(&o.claude, "claude", "claude", "the claude `BIN` to run")
-	flags.BoolVar(&o.install, "install-hooks", false, "consent to installing (or refresh) the local hooks without asking")
-	flags.BoolVar(&o.noLaunch, "no-launch", false, "run only the observer and print the "+claude.Env+" export until Ctrl-C (restarts an observer for a running Claude)")
-	flags.StringVar(&o.viewer, "viewer", "", "live viewer `URL` to print with each session")
+	flags.StringVar(&o.entire, "entire", "entire", "the entire CLI `BIN` that gives the token ('entire auth token') and the repo target ('entire repo view --json')")
+	flags.StringVar(&o.api, "api", "", "entire-api base `URL` instead of the repo's cell, for a local entire-api (e.g. http://localhost:8082)")
+	flags.StringVar(&o.repoID, "repo-id", "", "repo `ULID` instead of the resolved one; with --api as well, 'entire repo view' is not run")
+	flags.StringVar(&o.home, "claude-config-dir", os.Getenv("CLAUDE_CONFIG_DIR"), "Claude home `DIR` (default $CLAUDE_CONFIG_DIR, then ~/.claude; Entire filters CLAUDE_CONFIG_DIR unless ENTIRE_PLUGIN_ENV=CLAUDE_CONFIG_DIR)")
+	flags.StringVar(&o.claude, "claude", "claude", "the claude `BIN` to run (on PATH)")
+	flags.BoolVar(&o.install, "install-hooks", false, "consent to installing the local hooks (or refresh them) without asking")
+	flags.BoolVar(&o.noLaunch, "no-launch", false, "run only the observer and print the "+claude.Env+" export until Ctrl-C: start Claude with it yourself, restart an observer for a Claude that keeps running, or serve several Claudes in one checkout")
+	flags.StringVar(&o.viewer, "viewer", "", "a live viewer `URL` printed with each session's ID")
 	return flags
 }
 
@@ -117,6 +118,9 @@ func runClaude(ctx context.Context, args []string, in io.Reader, out, errout io.
 		if _, err := project.ChangeHooks(ctx, true); err != nil {
 			return fmt.Errorf("install live stream hooks: %w", err)
 		}
+	}
+	if err := ensureStateDir(project.Repo); err != nil {
+		return err
 	}
 	if err := project.EnsureExcluded(ctx, streamState, excludeRule, "# Live stream state (entire-live)"); err != nil {
 		return fmt.Errorf("keep %s out of git: %w", stateDir, err)
@@ -241,21 +245,10 @@ func launch(ctx context.Context, c launchConfig) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	ready := make(chan string, 1)
-	var activeMu sync.Mutex
-	active, idle := 0, make(chan struct{}, 1)
+	active := newActiveSessions()
 	observed := make(chan error, 1)
 	go func() {
-		observed <- observe(ctx, c.repo, c.home, c.starter, c.status, func(env string) { ready <- env }, func(n int) {
-			activeMu.Lock()
-			active = n
-			activeMu.Unlock()
-			if n == 0 {
-				select {
-				case idle <- struct{}{}:
-				default:
-				}
-			}
-		})
+		observed <- observe(ctx, c.repo, c.home, c.starter, c.status, func(env string) { ready <- env }, active.set)
 	}()
 	var env string
 	select {
@@ -272,7 +265,9 @@ func launch(ctx context.Context, c launchConfig) error {
 	cmd.Env = append(withoutEnv(os.Environ(), claude.Env), claude.Env+"="+env)
 	// Claude owns the terminal from now until it exits: status goes to the
 	// log, never into its TUI.
-	c.status.toLog(c.log)
+	if err := c.status.toLog(c.log); err != nil {
+		return fmt.Errorf("the status log: %w", err)
+	}
 	if err := cmd.Start(); err != nil {
 		c.status.toTerminal()
 		return fmt.Errorf("start claude: %w", err)
@@ -297,10 +292,7 @@ func launch(ctx context.Context, c launchConfig) error {
 
 	// Claude ran its SessionEnd hook before exiting; give the observer a
 	// moment to take it (or to receive it, if Claude didn't wait for it).
-	activeMu.Lock()
-	pending := active > 0
-	activeMu.Unlock()
-	if pending && observed != nil {
+	if idle := active.idle(); idle != nil && observed != nil {
 		select {
 		case <-idle:
 		case <-time.After(sessionEndMax):
@@ -317,15 +309,80 @@ func launch(ctx context.Context, c launchConfig) error {
 	return exitCode(waitErr)
 }
 
+// activeSessions is the count claude.Config.Active reports: the sessions
+// that got a hook and no SessionEnd yet.
+type activeSessions struct {
+	mu   sync.Mutex
+	n    int
+	zero chan struct{} // closed while n is 0; replaced when n rises
+}
+
+func newActiveSessions() *activeSessions {
+	zero := make(chan struct{})
+	close(zero)
+	return &activeSessions{zero: zero}
+}
+
+// set is claude.Config.Active.
+func (a *activeSessions) set(n int) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	switch {
+	case n == 0 && a.n > 0:
+		close(a.zero)
+	case n > 0 && a.n == 0:
+		a.zero = make(chan struct{})
+	}
+	a.n = n
+}
+
+// idle returns nil when no session is active, else a channel closed once
+// none is: a 0 reported before the current sessions became active never
+// satisfies it.
+func (a *activeSessions) idle() <-chan struct{} {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.n == 0 {
+		return nil
+	}
+	return a.zero
+}
+
+// ensureStateDir creates <repo>/.entire/tmp (0700) if missing, and refuses
+// it when .entire or .entire/tmp is a symbolic link: the stream state, its
+// lock, the hook state and the status log go there, and a link committed to
+// a cloned checkout must not send them elsewhere.
+func ensureStateDir(repo string) error {
+	dir, err := os.OpenRoot(repo)
+	if err != nil {
+		return fmt.Errorf("open the checkout: %w", err)
+	}
+	rel := ""
+	for _, name := range strings.Split(stateDir, "/") {
+		rel = filepath.Join(rel, name)
+		if err := dir.Mkdir(name, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+			_ = dir.Close()
+			return fmt.Errorf("create %s: %w", filepath.Join(repo, rel), err)
+		}
+		child, err := localfs.Child(dir, name)
+		_ = dir.Close()
+		if err != nil {
+			return fmt.Errorf("refusing the live stream's state directory %s: %w; remove it (a symbolic link there would write outside the checkout)", filepath.Join(repo, rel), err)
+		}
+		dir = child
+	}
+	_ = dir.Close()
+	return nil
+}
+
 // observe runs the Claude agent package on the checkout until ctx ends.
 func observe(ctx context.Context, repo, home string, starter claude.Starter, status *statusWriter, ready func(string), active func(int)) error {
 	err := claude.Run(ctx, claude.Config{
 		Repo: repo, ClaudeHome: home,
-		HookState:  filepath.Join(repo, hookState),
-		Ready:      ready,
-		Active:     active,
-		Report:     status.line,
-		FinalFlush: finalFlush,
+		HookState: filepath.Join(repo, hookState),
+		Ready:     ready,
+		Active:    active,
+		Report:    status.line,
 	}, starter)
 	if err != nil {
 		return fmt.Errorf("observe Claude sessions: %w", err)
@@ -415,6 +472,7 @@ type statusWriter struct {
 	mu      sync.Mutex
 	w       io.Writer // the terminal
 	log     *os.File  // non-nil while claude runs
+	dir     *os.Root  // the log's directory, while claude runs
 	logPath string
 	logSize int64
 	logErr  error    // the log couldn't be written: lines are dropped
@@ -436,27 +494,62 @@ func (s *statusWriter) line(msg string) {
 
 func (s *statusWriter) printf(format string, args ...any) { s.line(fmt.Sprintf(format, args...)) }
 
-// toLog sends the lines to path (appended, 0600) until toTerminal.
-func (s *statusWriter) toLog(path string) {
+// toLog sends the lines to path (appended, 0600) until toTerminal. It
+// fails, keeping the lines on the terminal, when path can't be opened: its
+// directory or path itself is a symbolic link (refused), or it can't be
+// created.
+func (s *statusWriter) toLog(path string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.logPath = path
+	dir := filepath.Dir(path)
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return fmt.Errorf("inspect the status log's directory: %w", err)
+	}
+	if info.Mode().Type() != fs.ModeDir {
+		return fmt.Errorf("%s must be a real directory (symbolic links are refused)", dir)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", dir, err)
+	}
+	s.dir, s.logPath = root, path
 	s.openLog()
+	if s.log == nil {
+		err := s.logErr
+		s.closeLog()
+		return err
+	}
+	return nil
 }
 
 // toTerminal sends the lines to the terminal again.
 func (s *statusWriter) toTerminal() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.closeLog()
+}
+
+func (s *statusWriter) closeLog() {
 	if s.log != nil {
 		_ = s.log.Close()
 		s.log = nil
 	}
+	if s.dir != nil {
+		_ = s.dir.Close()
+		s.dir = nil
+	}
 	s.logPath = ""
 }
 
+// openLog opens the log for appending, never through a symbolic link.
 func (s *statusWriter) openLog() {
-	f, err := os.OpenFile(s.logPath, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	name := filepath.Base(s.logPath)
+	if info, err := s.dir.Lstat(name); err == nil && !info.Mode().IsRegular() {
+		s.logErr = fmt.Errorf("%s is not a regular file (symbolic links are refused); remove it", s.logPath)
+		return
+	}
+	f, err := s.dir.OpenFile(name, os.O_WRONLY|os.O_APPEND|os.O_CREATE|noFollow, 0o600)
 	if err != nil {
 		s.logErr = err
 		return
@@ -475,7 +568,9 @@ func (s *statusWriter) writeLog(text string) {
 	if s.log != nil && s.logSize+int64(len(text)) > maxLogBytes {
 		_ = s.log.Close()
 		s.log = nil
-		if err := os.Rename(s.logPath, s.logPath+".1"); err != nil {
+		// Rename replaces the name itself, never a link's target.
+		name := filepath.Base(s.logPath)
+		if err := s.dir.Rename(name, name+".1"); err != nil {
 			s.logErr = err
 		}
 		s.openLog()

@@ -68,7 +68,8 @@ type Config struct {
 	// <checkout>/.entire/tmp/streaming.json: each session's stream and last
 	// ack, so a new client resumes it. The client creates its directory
 	// (0700) if missing, writes it 0600, and holds <StatePath>.lock until
-	// Close. Keeping the file out of git is the caller's job. Empty keeps
+	// Close; a symbolic link at the directory, the file or the lock is
+	// refused (Err). Keeping the file out of git is the caller's job. Empty keeps
 	// the state in memory: every client starts new streams.
 	StatePath string
 	Report    func(string) // user-visible status lines; nil discards them. Calls are serialized.
@@ -174,11 +175,7 @@ func NewClient(cfg Config) *Client {
 	cfg.MaxBackoff = max(cfg.MaxBackoff, cfg.MinBackoff)
 	hc := cfg.HTTPClient
 	if hc == nil {
-		tr := &http.Transport{Proxy: http.ProxyFromEnvironment, ForceAttemptHTTP2: true}
-		if dt, ok := http.DefaultTransport.(*http.Transport); ok {
-			tr = dt.Clone()
-		}
-		hc = &http.Client{Transport: tr}
+		hc = &http.Client{Transport: http.DefaultTransport.(*http.Transport).Clone()} //nolint:errcheck,forcetypeassert // the standard library's DefaultTransport is an *http.Transport
 	}
 	ctx, fail := context.WithCancelCause(context.Background())
 	c := &Client{cfg: cfg, http: hc, ctx: ctx, fail: fail, sessions: map[string]*Stream{}}
@@ -330,12 +327,4 @@ func (c *Client) backoff(n int) time.Duration {
 		d *= 2
 	}
 	return min(d, c.cfg.MaxBackoff)
-}
-
-// Status is a stream's delivery state.
-type Status struct {
-	Sent    int64 // last seq sent
-	Acked   int64 // last seq acked by the server
-	Pending int   // events buffered, not yet acked
-	Err     error // last error, nil when healthy
 }

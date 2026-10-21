@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -43,7 +42,6 @@ type Stream struct {
 	cancel   context.CancelFunc
 	flushReq chan *flushWaiter
 	done     chan struct{}
-	result   error // the stream's end; readable once done is closed
 
 	// Owned by the run goroutine.
 	streamID    string    // replaced when the source changed
@@ -57,11 +55,8 @@ type Stream struct {
 	fails       int       // failed attempts since the last 200
 	retryAt     time.Time // non-zero: send again at this time, regardless of FlushDelay
 	authRetried bool      // the last response was a 401 and the token was refreshed
-	lastErr     error
-	reported    string // the last retry error reported, to report each one once
-
-	mu     sync.Mutex
-	status Status
+	lastErr     error     // the last retry error; once done is closed, the stream's end
+	reported    string    // the last retry error reported, to report each one once
 }
 
 // pending is one encoded event in the send buffer.
@@ -106,7 +101,6 @@ func newStream(c *Client, sessionID, format string, src Source, st streamState) 
 		done:     make(chan struct{}),
 		lastSeq:  st.lastAck, lastAck: st.lastAck, sent: st.lastAck,
 	}
-	s.publish()
 	return s
 }
 
@@ -118,7 +112,7 @@ func (s *Stream) Flush(ctx context.Context) error {
 	select {
 	case s.flushReq <- w:
 	case <-s.done:
-		return s.result
+		return s.lastErr
 	case <-ctx.Done():
 		return fmt.Errorf("flush live stream %s: %w", s.sessionID, ctx.Err())
 	}
@@ -138,24 +132,10 @@ func (s *Stream) Stop() {
 	<-s.done
 }
 
-// Done is closed once the stream ended: session.close is acked (Status.Err
-// is nil), the stream failed (Status.Err says why), or Stop was called
+// Done is closed once the stream ended: session.close is acked (Flush then
+// returns nil), the stream failed (Flush returns why), or Stop was called
 // (ErrStopped).
 func (s *Stream) Done() <-chan struct{} { return s.done }
-
-// Status reports the stream's delivery state.
-func (s *Stream) Status() Status {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.status
-}
-
-// publish copies the run goroutine's state into the Status snapshot.
-func (s *Stream) publish() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.status = Status{Sent: s.sent, Acked: s.lastAck, Pending: len(s.buf), Err: s.lastErr}
-}
 
 func (s *Stream) run() {
 	err := s.loop()
@@ -167,8 +147,6 @@ func (s *Stream) run() {
 		s.c.report("live stream %s stopped: %v", s.sessionID, err)
 	}
 	s.lastErr = err
-	s.result = err
-	s.publish()
 	for _, w := range s.waiters {
 		w.ch <- err
 	}
@@ -187,7 +165,6 @@ func (s *Stream) loop() error {
 		if err := s.take(); err != nil {
 			return err
 		}
-		s.publish()
 		s.resolveWaiters()
 		if s.closeSeq > 0 && s.lastAck >= s.closeSeq {
 			return nil
@@ -355,7 +332,6 @@ func (s *Stream) batch() (body []byte, last int64) {
 func (s *Stream) send() error {
 	body, last := s.batch()
 	s.sent = max(s.sent, last)
-	s.publish()
 	res, err := s.post(body)
 	if err != nil {
 		if s.ctx.Err() != nil {
@@ -397,10 +373,18 @@ func (s *Stream) send() error {
 		}
 		s.retry(fmt.Errorf("server has events up to %d (seq_gap); resending from %d", res.ack, res.ack+1), true)
 	case res.status == http.StatusConflict && res.code == codeSessionClosed:
-		s.c.report("live stream %s: the server already closed this session", s.sessionID)
+		ack := s.lastAck
 		if res.hasAck {
-			s.lastAck = res.ack
+			ack = res.ack
 		}
+		if s.closeSeq == 0 || s.closeSeq > ack {
+			// The close the server has is not this run's: an earlier run's
+			// session.close was stored but its ack lost, and the session
+			// went on (claude --resume). Its new events need a new stream.
+			return s.restart(errors.New("the server closed this stream with an earlier run's session.close"))
+		}
+		s.c.report("live stream %s: the server already closed this session", s.sessionID)
+		s.lastAck = ack
 		s.save(true)
 		return errClosedByServer
 	case res.status == http.StatusTooManyRequests || res.status >= http.StatusInternalServerError:
@@ -425,7 +409,6 @@ func (s *Stream) retry(err error, soon bool) {
 		s.reported = msg
 		s.c.report("live stream %s: %s; retrying", s.sessionID, msg)
 	}
-	s.publish()
 }
 
 // acked applies a 200's ack for a POST that ended at seq last.
@@ -491,7 +474,6 @@ func (s *Stream) restart(cause error) error {
 	for _, w := range s.waiters {
 		w.target = -1 // what they wait for is numbered anew
 	}
-	s.publish()
 	return nil
 }
 

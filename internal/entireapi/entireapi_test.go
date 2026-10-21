@@ -305,7 +305,8 @@ func targetErr(r *entireapi.Resolver) error {
 func TestTimeout(t *testing.T) {
 	f := newFakeEntire(t)
 	f.set("token.sleep", "5")
-	r := entireapi.New(f.bin, "", realDir(t), entireapi.WithTimeout(100*time.Millisecond))
+	r := entireapi.New(f.bin, "", realDir(t))
+	entireapi.SetTimeout(r, 100*time.Millisecond)
 	start := time.Now()
 	_, err := r.Token(t.Context())
 	if !errors.Is(err, context.DeadlineExceeded) {

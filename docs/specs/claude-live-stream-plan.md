@@ -261,7 +261,8 @@ Done when:
 ## Phase 6: `claude` agent package (complete)
 
 Work: hook receiver, fsnotify directory watch, safe transcript paths, opt-in
-(`ENTIRE_STREAM`), subagent discovery, building `NewClaudeAdapter`, mapping
+(`ENTIRE_LIVE`; it was `ENTIRE_STREAM`, shared with the ACP prototype,
+until the two paths got separate variables), subagent discovery, building `NewClaudeAdapter`, mapping
 hooks and file events to `Start` / `Changed` / `Ended` / `Stop`. Copy the
 needed code from `internal/streamobserver`; don't import it.
 
@@ -284,7 +285,7 @@ Done when, with fake hook POSTs and files in a temp Claude home and a recording
 ## Phase 7: `entire stream claude` and end to end (complete)
 
 Work: wiring in `streamcmd`, the live link, running `claude` with
-`ENTIRE_STREAM` in the same terminal, bounded final flush on exit (`claude.Run`
+`ENTIRE_LIVE` in the same terminal, bounded final flush on exit (`claude.Run`
 flushes the sessions Claude ended within `Config.FinalFlush` once its context
 ends; the command cancels it after `claude` exits and its `SessionEnd` hook
 arrived), status
@@ -318,7 +319,7 @@ v2 viewer:
       and in one without it (exclude rule added).
 
 Design addition (phase 7): a restarted observer gets a new port and token, so
-a running Claude's `ENTIRE_STREAM` would be stale and its `SessionEnd`
+a running Claude's `ENTIRE_LIVE` would be stale and its `SessionEnd`
 refused. `claude.Config.HookState` (`.entire/tmp/claude-hooks.json`) keeps
 the endpoint and the opted-in sessions not ended yet; see the spec's Claude
 agent package section.
@@ -374,13 +375,13 @@ jq -c --arg id "$ID" '.[$id]' .entire/tmp/streaming.json                  # stre
    ```
 
 3. Kill the observer mid-session, restart it while Claude works: the
-   restarted `--no-launch` prints the same `ENTIRE_STREAM` value, the
+   restarted `--no-launch` prints the same `ENTIRE_LIVE` value, the
    `streamId` stays, and the `SessionEnd` reaches the new observer (`closed`).
 
    ```sh
    entire-live claude "${R[@]}" --no-launch >o1.out 2>o1.err & O=$!; sleep 2
-   ENV=$(sed -n "s/.*export ENTIRE_STREAM='\(.*\)'/\1/p" o1.out)
-   ENTIRE_STREAM=$ENV claude -p "Run these as three separate Bash tool calls, one at a time: 'sleep 4; echo one', then 'sleep 4; echo two', then 'sleep 4; echo three'. Then reply with the three outputs on one line." --allowedTools "Bash(sleep:*)" </dev/null & C=$!
+   ENV=$(sed -n "s/.*export ENTIRE_LIVE='\(.*\)'/\1/p" o1.out)
+   ENTIRE_LIVE=$ENV claude -p "Run these as three separate Bash tool calls, one at a time: 'sleep 4; echo one', then 'sleep 4; echo two', then 'sleep 4; echo three'. Then reply with the three outputs on one line." --allowedTools "Bash(sleep:*)" </dev/null & C=$!
    sleep 9; kill -9 $O; sleep 3
    entire-live claude "${R[@]}" --no-launch >o2.out 2>o2.err & O2=$!
    wait $C; sleep 3; kill -INT $O2
@@ -402,8 +403,8 @@ jq -c --arg id "$ID" '.[$id]' .entire/tmp/streaming.json                  # stre
 
    ```sh
    entire-live claude "${R[@]}" --no-launch >o.out 2>o.err & O=$!; sleep 2
-   ENV=$(sed -n "s/.*export ENTIRE_STREAM='\(.*\)'/\1/p" o.out)
-   ENTIRE_STREAM=$ENV claude -p "Run 'sleep 4; echo first' and then 'sleep 4; echo second' as two separate Bash tool calls, then reply with both outputs." --allowedTools "Bash(sleep:*)" </dev/null & C=$!
+   ENV=$(sed -n "s/.*export ENTIRE_LIVE='\(.*\)'/\1/p" o.out)
+   ENTIRE_LIVE=$ENV claude -p "Run 'sleep 4; echo first' and then 'sleep 4; echo second' as two separate Bash tool calls, then reply with both outputs." --allowedTools "Bash(sleep:*)" </dev/null & C=$!
    sleep 7; kill -INT $O; wait $C
    entire-live claude "${R[@]}" -- -p --resume "$ID" "Now run 'echo third' with Bash and reply with its output." --allowedTools "Bash(echo:*)" </dev/null
    ```

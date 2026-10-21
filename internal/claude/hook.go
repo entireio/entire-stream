@@ -18,12 +18,15 @@ import (
 
 // Env names the variable that opts a Claude process in: only processes that
 // inherit it are streamed. Its value is what Config.Ready receives,
-// http://127.0.0.1:PORT/live-hook#TOKEN.
-const Env = "ENTIRE_STREAM"
+// http://127.0.0.1:PORT/live-hook#TOKEN. It is not the ACP prototype's
+// ENTIRE_STREAM, so with both paths' hooks installed in one checkout each
+// hook command posts only to its own observer. Entire's external-command
+// dispatcher forwards it (it forwards ENTIRE_*).
+const Env = "ENTIRE_LIVE"
 
 // HookPath is the receiver's URL path in Env's value. It differs from the
-// ACP prototype observer's (/hook), which uses the same variable, so `entire
-// live hook` ignores a value meant for that observer.
+// ACP prototype observer's (/hook), so `entire live hook` also ignores a
+// value meant for that observer.
 const HookPath = "/live-hook"
 
 // Claude's hook event names (hook_event_name).

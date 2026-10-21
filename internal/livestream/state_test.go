@@ -85,8 +85,8 @@ func sendPart(t *testing.T, h *harness, id string, events []livestream.Event) {
 // finish waits for the stream to end on its session.close.
 func finish(t *testing.T, s *livestream.Stream) {
 	t.Helper()
-	if st := waitDone(t, s); st.Err != nil {
-		t.Fatalf("stream ended with %v", st.Err)
+	if err := waitDone(t, s); err != nil {
+		t.Fatalf("stream ended with %v", err)
 	}
 }
 
@@ -410,5 +410,85 @@ func TestSessionsShareTheStateFile(t *testing.T) {
 		if !saved[id].Closed {
 			t.Errorf("saved %s = %+v, want closed", id, saved[id])
 		}
+	}
+}
+
+// The server stored run 1's session.close but its ack was lost; Claude then
+// resumed the session. The server refuses the resumed events as
+// session_closed: a new stream carries the whole new sequence instead of the
+// stream ending as finished.
+func TestLostCloseAckThenResumeStartsANewStream(t *testing.T) {
+	path := statePath(t)
+	h := newHarness(t, withState(path))
+	finish(t, h.open("s1", newFakeSource(session(3, true)...)))
+	oldID := h.fs.streamID("s1")
+	h.c.Close()
+	m := readState(t, path)
+	e := m["s1"]
+	e.LastAck, e.LastSeq, e.Closed = 4, 5, false
+	m["s1"] = e
+	writeState(t, path, m)
+
+	h.restart()
+	want := session(6, false)
+	s := h.open("s1", newFakeSource(want...))
+	if err := s.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if newID := h.fs.streamID("s1"); newID <= oldID {
+		t.Errorf("stream %q, want a new one after %q", newID, oldID)
+	}
+	checkStored(t, h.fs, "s1", want)
+	if !h.reported("earlier run's session.close; starting a new stream") {
+		t.Errorf("reports %q, want the new stream explained", h.reports)
+	}
+	select {
+	case <-s.Done():
+		t.Error("the resumed stream ended")
+	default:
+	}
+}
+
+// A symbolic link planted where the state directory, the state file or its
+// lock go is refused, and nothing is written through it.
+func TestSymlinkedStateIsRefused(t *testing.T) {
+	if runtime.GOOS == windows {
+		t.Skip("symbolic links need privileges on Windows")
+	}
+	for _, tt := range []struct {
+		name string
+		link func(t *testing.T, path, outside string) // plants the link
+	}{
+		{"state file", func(t *testing.T, path, outside string) { symlink(t, outside, path) }},
+		{"lock file", func(t *testing.T, path, outside string) { symlink(t, outside, path+".lock") }},
+		{"state directory", func(t *testing.T, path, outside string) {
+			if err := os.Remove(filepath.Dir(path)); err != nil {
+				t.Fatal(err)
+			}
+			symlink(t, filepath.Dir(outside), filepath.Dir(path))
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := statePath(t)
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			outside := filepath.Join(t.TempDir(), "outside")
+			tt.link(t, path, outside)
+			h := newHarness(t, withState(path))
+			if err := h.c.Err(); err == nil || !strings.Contains(err.Error(), "symbolic links are refused") {
+				t.Fatalf("Err() = %v, want the link refused", err)
+			}
+			if entries, err := os.ReadDir(filepath.Dir(outside)); err != nil || len(entries) != 0 {
+				t.Fatalf("written outside the checkout: %v %v", entries, err)
+			}
+		})
+	}
+}
+
+func symlink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
 	}
 }

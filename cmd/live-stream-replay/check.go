@@ -17,13 +17,9 @@ import (
 	"time"
 
 	"github.com/entireio/cli/transcript"
-)
 
-// credentials is what the check needs of entireapi.Resolver.
-type credentials interface {
-	Token(ctx context.Context) (string, error)
-	Target(ctx context.Context) (apiURL, repoID string, err error)
-}
+	"github.com/entireio/entire-stream/internal/entireapi"
+)
 
 // errMismatch is --check's error when the snapshot does not match.
 var errMismatch = errors.New("the snapshot does not match the transcript")
@@ -71,7 +67,7 @@ type expectation struct {
 // transcript file; see docs/specs/claude-live-stream-plan.md (phase 4) for
 // the rules. It prints what it compared and returns errMismatch on a
 // difference.
-func checkSnapshot(ctx context.Context, o options, creds credentials, out io.Writer) error {
+func checkSnapshot(ctx context.Context, o options, creds *entireapi.Resolver, out io.Writer) error {
 	src, err := readTranscript(o.transcript)
 	if err != nil {
 		return err
@@ -326,7 +322,7 @@ func compactJSON(b []byte) string {
 
 // fetchSnapshot joins session's viewer stream and returns its first frame,
 // the snapshot.
-func fetchSnapshot(ctx context.Context, creds credentials, session string) ([]byte, error) {
+func fetchSnapshot(ctx context.Context, creds *entireapi.Resolver, session string) ([]byte, error) {
 	token, err := creds.Token(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("get the token: %w", err)

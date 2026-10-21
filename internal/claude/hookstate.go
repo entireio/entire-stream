@@ -22,12 +22,15 @@ const maxHookStateBytes = 64 << 10
 
 // hookFile is Config.HookState's content: the receiver's endpoint, so a
 // restarted observer accepts the hooks of Claude processes started with the
-// previous one's Env value, and the opted-in root sessions not ended yet, in
-// opt-in order, so their transcripts stream again after a restart.
+// previous one's Env value, and the opted-in root sessions whose stream isn't
+// closed yet, in opt-in order, so their transcripts stream again after a
+// restart. Ended lists those of them Claude ended: their session.close
+// wasn't acked yet, so a restart sends what's left and closes them.
 type hookFile struct {
 	Port     int      `json:"port"`
 	Token    string   `json:"token"`
 	Sessions []string `json:"sessions"`
+	Ended    []string `json:"ended,omitempty"`
 }
 
 // hookState is the loaded hook state file; the loop goroutine owns it.
@@ -69,16 +72,45 @@ func loadHookState(path string, report func(string)) *hookState {
 		}
 	}
 	h.file.Sessions = sessions[max(0, len(sessions)-maxRootSessions):]
+	var ended []string
+	for _, id := range h.file.Ended {
+		if slices.Contains(h.file.Sessions, id) && !slices.Contains(ended, id) {
+			ended = append(ended, id)
+		}
+	}
+	h.file.Ended = ended
 	return h
 }
 
 func readHookFile(path string) ([]byte, error) {
-	root, err := os.OpenRoot(filepath.Dir(path))
+	root, err := openDir(filepath.Dir(path))
 	if err != nil {
-		return nil, err //nolint:wrapcheck // reported with the path by the caller; ErrNotExist must stay recognizable
+		return nil, err
 	}
 	defer root.Close()
 	return localfs.Read(root, filepath.Base(path), maxHookStateBytes) //nolint:wrapcheck // as above
+}
+
+// openDir opens the hook state's directory, refusing a symbolic link there:
+// a link committed to the checkout must not send the state elsewhere. The
+// file itself is never followed either (localfs).
+func openDir(dir string) (*os.Root, error) {
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // reported with the path by the caller; ErrNotExist must stay recognizable
+	}
+	if info.Mode().Type() != os.ModeDir {
+		return nil, fmt.Errorf("its directory %s is not a real directory (symbolic links are refused)", dir)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // as above
+	}
+	if after, err := root.Stat("."); err != nil || !os.SameFile(info, after) {
+		_ = root.Close()
+		return nil, fmt.Errorf("its directory %s changed while opening it", dir)
+	}
+	return root, nil
 }
 
 // validToken accepts the receiver's own tokens: 32 random bytes in hex.
@@ -87,18 +119,42 @@ func validToken(s string) bool {
 	return err == nil && len(b) == 32
 }
 
-// add records root session id as opted in, if it isn't yet.
+// add records root session id as opted in, if it isn't yet. Past
+// maxRootSessions the earliest entries are forgotten.
 func (h *hookState) add(id string) {
-	if !slices.Contains(h.file.Sessions, id) {
-		h.file.Sessions = append(h.file.Sessions, id)
-		h.save()
+	if slices.Contains(h.file.Sessions, id) {
+		return
 	}
+	h.file.Sessions = append(h.file.Sessions, id)
+	for len(h.file.Sessions) > maxRootSessions {
+		h.file.Ended = slices.DeleteFunc(h.file.Ended, func(e string) bool { return e == h.file.Sessions[0] })
+		h.file.Sessions = h.file.Sessions[1:]
+	}
+	h.save()
 }
 
-// remove forgets root session id (ended or evicted).
+// isEnded reports whether root session id is recorded as ended by Claude.
+func (h *hookState) isEnded(id string) bool { return slices.Contains(h.file.Ended, id) }
+
+// setEnded records whether Claude ended opted-in root session id (its
+// session.close isn't acked yet).
+func (h *hookState) setEnded(id string, ended bool) {
+	if !slices.Contains(h.file.Sessions, id) || h.isEnded(id) == ended {
+		return
+	}
+	if ended {
+		h.file.Ended = append(h.file.Ended, id)
+	} else {
+		h.file.Ended = slices.DeleteFunc(h.file.Ended, func(e string) bool { return e == id })
+	}
+	h.save()
+}
+
+// remove forgets root session id (its stream closed, or evicted).
 func (h *hookState) remove(id string) {
 	if i := slices.Index(h.file.Sessions, id); i >= 0 {
 		h.file.Sessions = slices.Delete(h.file.Sessions, i, i+1)
+		h.file.Ended = slices.DeleteFunc(h.file.Ended, func(e string) bool { return e == id })
 		h.save()
 	}
 }
@@ -126,9 +182,9 @@ func (h *hookState) write() error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create its directory: %w", err)
 	}
-	root, err := os.OpenRoot(dir)
+	root, err := openDir(dir)
 	if err != nil {
-		return fmt.Errorf("open its directory: %w", err)
+		return err
 	}
 	defer root.Close()
 	return localfs.WriteAtomic(root, filepath.Base(h.path), append(data, '\n'), 0o600) //nolint:wrapcheck // the caller adds the path

@@ -73,6 +73,9 @@ const (
 	kindClose   = "session.close"
 )
 
+// closeBody is session.close's body: the agent ended the session.
+var closeBody = json.RawMessage(`{"reason":"ended"}`)
+
 // readChunk is how much of the transcript one read takes.
 const readChunk = 64 << 10
 
@@ -86,9 +89,8 @@ type source struct {
 	ready    chan struct{}
 	now      func() time.Time
 
-	endMu  sync.Mutex
-	ended  bool
-	reason string
+	endMu sync.Mutex
+	ended bool
 
 	mu      sync.Mutex
 	f       *os.File
@@ -118,10 +120,7 @@ func newSource(t Transcript, opts Options) (*source, error) {
 	if t.Open == nil || t.NewAdapter == nil {
 		return nil, fmt.Errorf("sessionsource: transcript of session %s needs Open and NewAdapter", t.SessionID)
 	}
-	fields := openFields{Agent: t.Agent, CLIVersion: opts.CLIVersion, CWD: t.CWD}
-	if t.Parent != nil {
-		fields.ParentSessionID = t.Parent.SessionID
-	}
+	fields := openFields{Agent: t.Agent, CLIVersion: opts.CLIVersion, CWD: t.CWD, ParentSessionID: t.ParentSessionID}
 	body, err := json.Marshal(fields)
 	if err != nil {
 		return nil, fmt.Errorf("sessionsource: encoding session.open: %w", err)
@@ -139,15 +138,10 @@ func newSource(t Transcript, opts Options) (*source, error) {
 func (s *source) Changed() { s.signal() }
 
 // Ended makes session.close the last event, once every complete line has
-// been produced. The first reason wins; an empty one is "ended".
-func (s *source) Ended(reason string) {
-	if reason == "" {
-		reason = "ended"
-	}
+// been produced.
+func (s *source) Ended() {
 	s.endMu.Lock()
-	if !s.ended {
-		s.ended, s.reason = true, reason
-	}
+	s.ended = true
 	s.endMu.Unlock()
 	s.signal()
 }
@@ -159,10 +153,10 @@ func (s *source) signal() {
 	}
 }
 
-func (s *source) endState() (bool, string) {
+func (s *source) endState() bool {
 	s.endMu.Lock()
 	defer s.endMu.Unlock()
-	return s.ended, s.reason
+	return s.ended
 }
 
 // Ready implements livestream.Source.
@@ -250,7 +244,7 @@ func (s *source) produce(build bool) (livestream.Event, bool, error) {
 	}
 	// Read the end state before reading: lines written before Ended was
 	// called are then always read before session.close is produced.
-	ended, reason := s.endState()
+	ended := s.endState()
 	for {
 		line, ok, err := s.line()
 		if err != nil {
@@ -276,15 +270,9 @@ func (s *source) produce(build bool) (livestream.Event, bool, error) {
 	if !ended {
 		return livestream.Event{}, false, nil
 	}
-	body, err := json.Marshal(struct {
-		Reason string `json:"reason"`
-	}{reason})
-	if err != nil {
-		return livestream.Event{}, false, fmt.Errorf("sessionsource: encoding session.close: %w", err)
-	}
 	s.next++
 	s.closed = true
-	return livestream.Event{Kind: kindClose, TS: s.now(), Body: body}, true, nil
+	return livestream.Event{Kind: kindClose, TS: s.now(), Body: closeBody}, true, nil
 }
 
 // line returns the next complete line, reading more of the transcript as

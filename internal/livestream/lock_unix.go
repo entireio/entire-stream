@@ -6,16 +6,21 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"syscall"
 )
 
-// lockFile opens path and takes an exclusive, non-blocking flock on it. The
-// lock lasts until the file is closed or the process exits, so a crashed
-// observer never leaves the checkout locked.
-func lockFile(path string) (*os.File, error) {
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600) //nolint:gosec // the path is the caller's state path
+// noFollow makes opening a symbolic link fail instead of following it.
+const noFollow = syscall.O_NOFOLLOW
+
+// lockFile opens name in dir and takes an exclusive, non-blocking flock on
+// it. The lock lasts until the file is closed or the process exits, so a
+// crashed observer never leaves the checkout locked.
+func lockFile(dir *os.Root, name string) (*os.File, error) {
+	path := filepath.Join(dir.Name(), name)
+	f, err := openFile(dir, name, os.O_RDWR|os.O_CREATE)
 	if err != nil {
-		return nil, fmt.Errorf("open the stream state lock: %w", err)
+		return nil, fmt.Errorf("open the stream state lock %s: %w", path, err)
 	}
 	for {
 		err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)

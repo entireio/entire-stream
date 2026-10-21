@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 const liveID = "live"
@@ -53,7 +54,7 @@ func (a *activeCounts) last() int {
 }
 
 // A restarted observer listens on the same port with the same token: a
-// Claude started with the first observer's ENTIRE_STREAM still delivers its
+// Claude started with the first observer's ENTIRE_LIVE still delivers its
 // hooks, SessionEnd included.
 func TestRestartKeepsTheHookEndpoint(t *testing.T) {
 	t.Parallel()
@@ -75,8 +76,10 @@ func TestRestartKeepsTheHookEndpoint(t *testing.T) {
 	_, s := second.startedOnce("s")
 	second.hook(hookSessionEnd, "s", nil)
 	eventually(t, "Ended after the restart", func() bool { _, ended, _ := s.state(); return len(ended) == 1 })
-	if f := readHookState(t, statePath); len(f.Sessions) != 0 || f.Token == "" || f.Port == 0 {
-		t.Fatalf("hook state after the end = %+v, want no sessions and the endpoint", f)
+	// It leaves the hook state once its flush after Ended succeeded.
+	eventually(t, "the session to leave the hook state", func() bool { return len(readHookState(t, statePath).Sessions) == 0 })
+	if f := readHookState(t, statePath); f.Token == "" || f.Port == 0 {
+		t.Fatalf("hook state after the end = %+v, want the endpoint", f)
 	}
 	if n := active.last(); n != 0 {
 		t.Fatalf("active = %d after SessionEnd, want 0", n)
@@ -150,5 +153,54 @@ func TestRestoredSessionsStreamOnWrites(t *testing.T) {
 	changedAfter(t, live, second.transcript(liveID)) // the write to done was handled before
 	if n := second.startCount("done"); n != 0 {
 		t.Fatalf("an ended session started %d times after the restart", n)
+	}
+}
+
+// An ended session whose final flush failed (the server was down when the
+// observer stopped) stays in the hook state, marked ended: the next run
+// starts it, ends it at once and flushes it, so its tail and session.close
+// are sent; then it leaves the hook state.
+func TestEndedSessionIsClosedOnTheNextRun(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	statePath := filepath.Join(base, "claude-hooks.json")
+	hang := make(chan struct{})
+	t.Cleanup(func() { close(hang) })
+	first := newHarnessAt(t, base, Config{HookState: statePath, FinalFlush: 100 * time.Millisecond}, &fakeStarter{hang: hang})
+	appendLine(t, first.transcript("s"))
+	first.hook(hookSessionStart, "s", nil)
+	first.startedOnce("s")
+	first.hook(hookSessionEnd, "s", nil)
+	first.stop()
+	if f := readHookState(t, statePath); !slices.Equal(f.Sessions, []string{"s"}) || !slices.Equal(f.Ended, []string{"s"}) {
+		t.Fatalf("saved %+v, want s kept, marked ended", f)
+	}
+
+	second := newHarnessAt(t, base, Config{HookState: statePath}, &fakeStarter{})
+	_, s := second.startedOnce("s")
+	eventually(t, "Ended and flushed", func() bool { calls, _ := s.log(); return strings.HasPrefix(calls, "ended,flush") })
+	eventually(t, "s to leave the hook state", func() bool { return len(readHookState(t, statePath).Sessions) == 0 })
+	second.stop()
+	if n := second.startCount("s"); n != 1 {
+		t.Fatalf("started %d times, want 1", n)
+	}
+}
+
+// A symbolic link where the hook state goes is refused (reported), and
+// nothing is written through it.
+func TestSymlinkedHookStateIsRefused(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir()
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(base, "tmp")); err != nil {
+		t.Fatal(err)
+	}
+	h := newHarnessAt(t, base, Config{HookState: filepath.Join(base, "tmp", "claude-hooks.json")}, &fakeStarter{})
+	h.stop()
+	if h.reports.count("symbolic links are refused") == 0 {
+		t.Errorf("reports %v, want the link refused", h.reports.lines)
+	}
+	if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
+		t.Errorf("wrote %v outside (%v)", entries, err)
 	}
 }

@@ -1,9 +1,12 @@
 package livestream
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -35,6 +38,8 @@ type stateEntry struct {
 // keeps the entries in memory only.
 type stateStore struct {
 	path string
+	dir  *os.Root // the state file's directory; nil without a path
+	name string   // the state file's name in dir
 
 	mu      sync.Mutex
 	entries map[string]stateEntry
@@ -42,25 +47,35 @@ type stateStore struct {
 	lastErr string   // the last write error reported, to report each one once
 }
 
+// maxStateBytes bounds the state file: an entry per session is small.
+const maxStateBytes = 16 << 20
+
 // openState locks and loads the state file at path. An unreadable or corrupt
 // file is reported through warn and treated as empty; the next write
-// replaces it.
+// replaces it. Its directory, the file and its lock are never used through a
+// symbolic link: a link planted in the checkout is refused, so nothing is
+// written outside it.
 func openState(path string, warn func(format string, args ...any)) (*stateStore, error) {
-	st := &stateStore{path: path, entries: map[string]stateEntry{}}
+	st := &stateStore{path: path, name: filepath.Base(path), entries: map[string]stateEntry{}}
 	if path == "" {
 		return st, nil
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, fmt.Errorf("create the stream state directory: %w", err)
-	}
-	lock, err := lockFile(path + ".lock")
+	dir, err := openDir(filepath.Dir(path))
 	if err != nil {
 		return nil, err
 	}
-	st.lock = lock
-	data, err := os.ReadFile(path) //nolint:gosec // the path is the caller's state path
+	lock, err := lockFile(dir, st.name+".lock")
+	if err != nil {
+		_ = dir.Close()
+		return nil, err
+	}
+	st.dir, st.lock = dir, lock
+	data, err := readState(dir, st.name)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
+	case errors.Is(err, errNotRegular):
+		st.close()
+		return nil, fmt.Errorf("the stream state %s: %w", path, err)
 	case err != nil:
 		warn("live stream: cannot read the stream state %s, starting new streams: %v", path, err)
 	default:
@@ -76,6 +91,64 @@ func openState(path string, warn func(format string, args ...any)) (*stateStore,
 		}
 	}
 	return st, nil
+}
+
+// errNotRegular refuses a state file, lock or directory that is a symbolic
+// link (or another non-regular file).
+var errNotRegular = errors.New("not a regular file or directory (symbolic links are refused)")
+
+// openDir creates dir (0700) if missing and opens it as a root, refusing it
+// when it is a symbolic link.
+func openDir(dir string) (*os.Root, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("create the stream state directory: %w", err)
+	}
+	before, err := os.Lstat(dir)
+	if err != nil {
+		return nil, fmt.Errorf("inspect the stream state directory: %w", err)
+	}
+	if before.Mode().Type() != fs.ModeDir {
+		return nil, fmt.Errorf("the stream state directory %s: %w", dir, errNotRegular)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, fmt.Errorf("open the stream state directory: %w", err)
+	}
+	if after, err := root.Stat("."); err != nil || !os.SameFile(before, after) {
+		_ = root.Close()
+		return nil, fmt.Errorf("the stream state directory %s changed while opening it", dir)
+	}
+	return root, nil
+}
+
+// openFile opens name in dir without following a symbolic link: an existing
+// name must be a regular file.
+func openFile(dir *os.Root, name string, flag int) (*os.File, error) {
+	if info, err := dir.Lstat(name); err == nil && !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s: %w", name, errNotRegular)
+	}
+	f, err := dir.OpenFile(name, flag|noFollow, 0o600)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // the callers say which file; ErrNotExist must stay recognizable
+	}
+	return f, nil
+}
+
+// readState reads the state file name in dir.
+func readState(dir *os.Root, name string) ([]byte, error) {
+	f, err := openFile(dir, name, os.O_RDONLY)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxStateBytes+1))
+	if err != nil {
+		return nil, err //nolint:wrapcheck // reported with the path
+	}
+	if len(data) > maxStateBytes {
+		return nil, fmt.Errorf("larger than %d bytes", maxStateBytes)
+	}
+	return data, nil
 }
 
 // get returns the saved stream of session id.
@@ -94,7 +167,7 @@ func (st *stateStore) put(id string, e stateEntry, warn func(format string, args
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	st.entries[id] = e
-	if st.path == "" {
+	if st.dir == nil { // no path, or closed
 		return
 	}
 	if err := st.write(); err != nil {
@@ -116,31 +189,41 @@ func (st *stateStore) write() error {
 	if err != nil {
 		return fmt.Errorf("encode the stream state: %w", err)
 	}
-	dir, base := filepath.Split(st.path)
-	tmp, err := os.CreateTemp(dir, base+".*.tmp") // mode 0600
+	var id [8]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return fmt.Errorf("write the stream state: %w", err)
+	}
+	tmp := st.name + "." + hex.EncodeToString(id[:]) + ".tmp"
+	f, err := openFile(st.dir, tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
 	if err != nil {
 		return fmt.Errorf("write the stream state: %w", err)
 	}
-	_, werr := tmp.Write(append(data, '\n'))
-	cerr := tmp.Close()
+	_, werr := f.Write(append(data, '\n'))
+	cerr := f.Close()
 	if err := errors.Join(werr, cerr); err != nil {
-		_ = os.Remove(tmp.Name())
+		_ = st.dir.Remove(tmp) //nolint:errcheck // best effort; the write failed already
 		return fmt.Errorf("write the stream state: %w", err)
 	}
-	if err := os.Rename(tmp.Name(), st.path); err != nil {
-		_ = os.Remove(tmp.Name())
+	// Rename replaces the name itself: a link planted there is replaced, not
+	// followed.
+	if err := st.dir.Rename(tmp, st.name); err != nil {
+		_ = st.dir.Remove(tmp) //nolint:errcheck // best effort; the write failed already
 		return fmt.Errorf("write the stream state: %w", err)
 	}
 	return nil
 }
 
-// close releases the lock.
+// close releases the lock and the directory.
 func (st *stateStore) close() {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if st.lock != nil {
 		_ = st.lock.Close() // closing the file releases its lock
 		st.lock = nil
+	}
+	if st.dir != nil {
+		_ = st.dir.Close()
+		st.dir = nil
 	}
 }
 
