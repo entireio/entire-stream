@@ -1,0 +1,1 @@
+you should spawn a subagent that does the phase impl and you should double check if passes the dod if not, fix that in that subagent, if it passes spawn a new subagent to do the next phase. I should not validate nothing in between, we have the specs and everything is already defined. Smash it!
