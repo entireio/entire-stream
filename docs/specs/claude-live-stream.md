@@ -420,6 +420,12 @@ Details:
 
 ## Claude agent package
 
+> **Being replaced** by the hook-free shape in [`entire live`: hook-free command
+> shape](live-command.md): `entire live claude` launches Claude with
+> `--session-id`, `entire live attach claude:<id>` follows an open session, and
+> hooks, `ENTIRE_LIVE` and the loopback receiver go away. This section describes
+> what is implemented today.
+
 - Hooks (`SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`, `SessionEnd`,
   `SubagentStart`, `SubagentStop`) and file notifications only call `Start`,
   `Changed`, `Ended` or `Stop`. Opt-in: only processes with `ENTIRE_LIVE`

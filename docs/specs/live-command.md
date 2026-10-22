@@ -1,0 +1,212 @@
+# `entire live`: hook-free command shape
+
+Status: agreed, not implemented. This replaces how the Claude agent package
+finds and follows sessions (hooks, `ENTIRE_LIVE`, the loopback receiver). The
+transcript, protocol and credential layers (`sessionsource`, `livestream`,
+`entireapi`) and the event sequence of
+[the Claude live stream spec](claude-live-stream.md) are unchanged.
+
+## Why
+
+Today Claude sessions are found through Claude's hooks: `entire live hook` in
+`.claude/settings.local.json`, an `ENTIRE_LIVE` opt-in variable, a token-protected
+loopback receiver, and a hook state file. Those exist only to learn *which*
+session to stream and *when it ends*. Content changes are already detected by
+file notifications. Two facts make the hooks unnecessary:
+
+- Claude accepts `--session-id <uuid>` ("must be a valid UUID"), so a launched
+  session's id, and therefore its transcript path, is known before Claude starts.
+- Every transcript line carries the session's `sessionId`, and its
+  conversation lines carry `cwd`, so an existing session can be found by id and
+  checked against the checkout without hooks.
+
+The result: nothing is written into the user's Claude settings, and opt-in is
+explicit (you launched Claude through `entire live`, or named a session to
+attach).
+
+## Commands
+
+```text
+entire live claude [flags] [-- claude-args…]   start a new Claude session and stream it
+entire live attach claude:<session-id> [flags]  stream a session that is already open
+entire live list [flags]                        recent sessions of this checkout, as claude:<id>
+entire live agent-help [--json]
+```
+
+Shared flags: `--cwd DIR`, `--context NAME`, `--claude-config-dir DIR`, and the
+local-development overrides `--api URL`, `--repo-id ULID`, `--entire BIN`,
+`--viewer URL`. `entire live claude` also takes `--claude BIN`.
+
+Removed: `entire live claude --no-launch`, `entire live hooks install|uninstall`,
+the first-use hook consent, `--install-hooks`, and `ENTIRE_LIVE`. `entire live
+hook` stays as a hidden no-op for one release (see Migration).
+
+### `entire live claude`
+
+1. Resolve the checkout (git root of `--cwd`) and credentials, as today; fail
+   before launching on no login or a repo that isn't onboarded.
+2. Choose the session id from the arguments after `--`:
+   - none of the flags below: generate a UUID and add `--session-id <uuid>`;
+   - `--session-id <uuid>`: use it;
+   - `--resume <id>` / `-r <id>`: use `<id>` (a resume after a close starts a
+     new stream, as today);
+   - `--continue` / `-c`: resolve it to the newest transcript in the cwd's
+     project store and pass `--resume <that id>` instead;
+   - `--resume` / `-r` without an id (the picker), or `--fork-session`
+     without `--session-id`: refuse, with a hint to pass an id.
+3. Start following the session (below), then run `claude` with the arguments,
+   in this terminal, inheriting stdio. Ctrl-C is left to Claude; SIGTERM and
+   SIGHUP are forwarded.
+4. When `claude` exits: read the transcript's remaining lines (settle 750 ms of
+   quiet, at most 5 s), send `session.close`, flush within 5 s, and exit with
+   Claude's exit code. Status goes to stderr before and after, and to
+   `.entire/tmp/stream.log` while Claude runs, as today.
+
+### `entire live attach claude:<session-id>`
+
+1. The reference is `<agent>:<id>`; only `claude:` exists now. A bare id is
+   refused ("use claude:<id>"), and so is a subagent id (`…:agent:…`), with a
+   hint to attach its root.
+2. Find `<id>.jsonl` in `<claude-home>/projects/*/`, and check that its
+   transcript's `cwd` is the checkout or a folder inside it. Otherwise refuse
+   with what was found.
+3. Stream it: history from line 1, then live writes, with its subagents. Status
+   goes to stderr.
+4. Run until Ctrl-C. Stopping never sends `session.close`: the stream stays
+   open, and the next `attach` (or an `entire live claude -- --resume <id>`)
+   resumes it. There is no end signal for a session someone else started.
+
+### `entire live list`
+
+The checkout's Claude sessions, newest first. It scans the project stores
+whose encoded name starts with the checkout's encoded path, and keeps only
+transcripts whose `cwd` is inside the checkout (the encoding is lossy:
+`/repo` and `/repo-other` share a prefix). For each it prints the reference
+`claude:<id>`, the folder it ran in, its last write, its size, and whether it
+has a live stream in this checkout (from `.entire/tmp/streaming.json`). Read
+only.
+
+## Layers
+
+Unchanged: `sessionsource`, `livestream`, `entireapi`, the event sequence,
+`subagent.spawned`, the stream state and resume.
+
+`internal/claude` becomes "find this session's transcript, watch it and its
+subagents, say when it changed or ended":
+
+```go
+// Locate finds a session's transcript: by id in any project store, checked
+// against the checkout (attach), or in the store of dir (launch).
+func Locate(cfg Config, id string) (Session, error)
+func Expect(cfg Config, dir, id string) Session   // launch: the file may not exist yet
+func List(cfg Config) ([]Listed, error)
+
+// Follow streams the session and its subagents until ctx ends (Stop, the
+// stream stays open) or end is closed (Ended, then a bounded final flush).
+func Follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-chan struct{}) error
+```
+
+`Follow` keeps today's mechanics: fsnotify on the session's project store and
+its `subagents/` folder, the 250 ms debounce, starting the stream once the
+transcript exists, child streams `<parent>:agent:<agentId>`, the
+`Transcript.Subagents` naming, the safe no-symlink opens, and the final flush.
+
+Removed from `internal/claude`: `hook.go` (receiver, `HandleHook`,
+`ENTIRE_LIVE`), `hookstate.go`, `install.go`, the opt-in and refusal logic, and
+the multi-store bookkeeping for unknown sessions. `internal/livecmd` gains
+`attach` and `list`, and loses `hooks`, consent and `--no-launch`.
+
+## Migration
+
+Checkouts where an earlier `entire live` installed hooks still run `entire live
+hook` from `.claude/settings.local.json`. So:
+
+- `entire live hook` stays as a hidden command that reads nothing and exits 0,
+  so those hooks never fail Claude.
+- On start, `entire live claude` and `attach` remove the old `entire live hook`
+  entries from the checkout's `.claude/settings.local.json` (only those exact
+  entries; other hooks, including the ACP prototype's, stay), and say so once.
+  `.entire/tmp/claude-hooks.json` is deleted.
+- The no-op `hook` command is removed in a later release.
+
+## Limits
+
+- `/clear`, or `/resume` of another conversation inside a running Claude,
+  switches to a new session id that isn't followed; the first session's stream
+  goes quiet. `list` shows the new id at the top, to `attach` it.
+- An attached session never gets `session.close` (no end signal). It stays open
+  until the next run or the server's retention; after 1 h of silence it drops
+  out of the server's session list, still reachable by id.
+- The `--resume` picker and `--fork-session` without an id are refused.
+
+## Plan
+
+Each phase follows the shared definition of done of
+[the implementation plan](claude-live-stream-plan.md#definition-of-done-every-phase).
+
+### Phase A: `internal/claude` follows one known session
+
+Work: `Locate`, `Expect`, `List`, `Follow` as above; delete the hook receiver,
+hook state, installer and opt-in logic. Keep the copied path-safety and watch
+code.
+
+Done when:
+
+- [ ] `Follow` on a transcript written line by line calls `Start` once,
+      `Changed` per write burst (debounced), and nothing while idle.
+- [ ] `Expect` for a file that doesn't exist yet starts the stream once the
+      file appears.
+- [ ] A subagent file under `subagents/` starts a child `<parent>:agent:<id>`
+      with `ParentSessionID`, and the root gets `Transcript.Subagents`.
+- [ ] Closing `end` calls `Ended()` after the settle, then a bounded flush;
+      cancelling ctx calls only `Stop()`.
+- [ ] `Locate` finds a session in a subfolder's store, refuses one whose `cwd`
+      is outside the checkout, a symlinked transcript, an unknown id, and a
+      subagent id, each with a clear error.
+- [ ] `List` returns only sessions inside the checkout (a `/repo-other`
+      sibling is excluded), newest first.
+- [ ] `hook.go`, `hookstate.go`, `install.go` are gone; `internal/archtest`'s
+      opt-in and installer-coexistence tests are removed or rewritten.
+
+### Phase B: `internal/livecmd` commands
+
+Work: `claude` with `--session-id` handling, `attach`, `list`, the hidden
+no-op `hook`, the old-hook cleanup; remove `hooks`, consent, `--no-launch`.
+
+Done when:
+
+- [ ] With a fake `claude`, the launched arguments get `--session-id <uuid>`
+      when none was given, keep a given `--session-id`, map `--resume <id>` to
+      that id, turn `--continue` into `--resume <newest id>`, and refuse the
+      picker and an id-less `--fork-session`.
+- [ ] Claude's exit code and stdio pass through; no status bytes reach the
+      terminal while it runs; the summary prints after.
+- [ ] `attach claude:<id>` streams history then live, refuses a bare id, a
+      subagent id, another checkout's session, and an unknown id; Ctrl-C
+      leaves the stream open and a second `attach` resumes it.
+- [ ] `list` prints `claude:<id>` references that `attach` accepts.
+- [ ] `entire live hook` exits 0 without reading stdin; starting `claude` or
+      `attach` removes old `entire live hook` entries and keeps every other
+      hook.
+- [ ] `entire live claude` writes nothing to `.claude/settings.local.json` in
+      a checkout that never had the old hooks.
+
+### Phase C: docs and end to end
+
+Done when:
+
+- [ ] README, `agent-help`, the architecture doc, the Claude live stream spec's
+      agent-package section, AGENTS.md and the follow-ups describe the new
+      shape; follow-up items that existed only for hooks are removed.
+- [ ] Real runs against local entire-api, each ending with a
+      `live-stream-replay --check` MATCH:
+      1. `entire live claude -- -p "…"` (session closed on exit);
+      2. interactive `entire live claude` (checked by a person: TUI, permission
+         prompts, Ctrl-C, `/exit`);
+      3. a Claude started without `entire live`, then
+         `entire live attach claude:<id>` mid-session: history then live;
+      4. Ctrl-C the attach and attach again: resumes, no duplicates or gaps;
+      5. a subagent in a launched session: `subagent.spawned` and the child
+         stream;
+      6. `entire live claude -- --resume <id>` of a closed session: new stream;
+      7. a checkout with old hooks: they're removed, the prototype's stay.
