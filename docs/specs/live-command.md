@@ -297,3 +297,23 @@ Done when:
       `live-stream-replay --check` MATCH.
 - [ ] The follow-ups list Codex and Pi on the final path as the way back to
       streaming them.
+
+### Phase E: rename `entire live` to `entire stream`
+
+After Phase D frees the name. Work: `cmd/entire-live` becomes
+`cmd/entire-stream` (binary `entire-stream`, run as `entire stream`),
+`internal/livecmd` becomes `internal/streamcmd`, the status prefix becomes
+`entire stream:`, `ENTIRE_LIVE_API` / `ENTIRE_LIVE_REPO_ID` become
+`ENTIRE_STREAM_API` / `ENTIRE_STREAM_REPO_ID`, and every doc, help text,
+runbook, `AGENTS.md` and `internal/archtest` list uses the new names. The
+protocol layers (`livestream`, `sessionsource`, `claude`, `entireapi`), the
+state files and the wire format are unchanged.
+
+Done when:
+
+- [ ] No reference to `entire live`, `entire-live`, `livecmd` or
+      `ENTIRE_LIVE` remains (code, tests, docs, `mise.toml`, CI).
+- [ ] `go build ./...`, `go vet ./...`, `go test -race ./...`, `mise run check`
+      pass, and CI is green.
+- [ ] `entire stream claude -- -p "…"` against local entire-api gives a
+      `live-stream-replay --check` MATCH.
