@@ -96,6 +96,12 @@ func Follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-
 	if cfg.FinalFlush <= 0 {
 		cfg.FinalFlush = defaultFinalFlush
 	}
+	if s.store.prefix != "" {
+		found, err := awaitStore(ctx, cfg, &s, end)
+		if err != nil || !found {
+			return err
+		}
+	}
 	subagents, err := s.store.subagents(s.ID)
 	if err != nil {
 		return err
@@ -125,6 +131,77 @@ func Follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-
 	}
 	f.discover()
 	return f.loop(end)
+}
+
+// awaitStore waits until the project store of s, known only by its prefix
+// (a launch folder with a long store name), holds s's transcript, and sets
+// s to it. It watches the projects directory and every store with that
+// prefix, since Claude may create the store before the transcript. found is
+// false when ctx ends first, or end is closed with no transcript yet
+// (reported, as when a known store gets none).
+func awaitStore(ctx context.Context, cfg Config, s *Session, end <-chan struct{}) (found bool, err error) {
+	name, _, err := s.store.file(s.ID)
+	if err != nil {
+		return false, err
+	}
+	watch, err := newDirectoryWatch(newStore(s.store.home, "projects"))
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = watch.close() }()
+	cfg.Report("Waiting for Claude session " + s.ID + "'s transcript " + s.Transcript)
+	watched := map[string]bool{}
+	resolve := func() bool {
+		st, candidates, err := s.store.findLong(name)
+		if st != nil {
+			s.store, s.Transcript = st, filepath.Join(st.dir, name)
+			return true
+		}
+		if err != nil {
+			return false // the projects directory doesn't exist yet: watched
+		}
+		for _, c := range candidates {
+			if !watched[c.dir] {
+				watched[c.dir] = true
+				if err := watch.add(c); err != nil {
+					cfg.Report("Claude session " + s.ID + ": cannot watch " + c.dir + ": " + err.Error())
+				}
+			}
+		}
+		return false
+	}
+	for {
+		if resolve() {
+			return true, nil
+		}
+		select {
+		case <-ctx.Done():
+			return false, nil
+		case <-end:
+			if resolve() {
+				return true, nil
+			}
+			cfg.Report("Claude session " + s.ID + " wrote no transcript; nothing was streamed.")
+			return false, nil
+		case event, ok := <-watch.watcher.Events:
+			if !ok {
+				return false, errors.New(watchStopped)
+			}
+			if _, err := watch.changed(event); err != nil {
+				return false, err
+			}
+		case err, ok := <-watch.watcher.Errors:
+			if !ok {
+				return false, errors.New(watchStopped)
+			}
+			if !errors.Is(err, fsnotify.ErrEventOverflow) {
+				return false, fmt.Errorf("claude: the file watcher failed (no polling fallback): %w", err)
+			}
+			if err := watch.refresh(); err != nil {
+				return false, err
+			}
+		}
+	}
 }
 
 // tracked is one transcript: the root session or a subagent.
@@ -435,6 +512,10 @@ func (f *follower) flush(sessions []*tracked) {
 				f.cfg.Report("Claude session " + r.id + ": its last events were not all sent: " + r.err.Error())
 			}
 		case <-ctx.Done():
+			if f.ctx.Err() != nil { // Follow's ctx ended: stopped, not timed out
+				f.cfg.Report(fmt.Sprintf("Stopped sending the last events of Claude session %s; streams not closed yet stay open.", f.root.id))
+				return
+			}
 			f.cfg.Report(fmt.Sprintf("Gave up sending the last events of Claude session %s after %v; streams not closed yet stay open.", f.root.id, f.cfg.FinalFlush))
 			return
 		}

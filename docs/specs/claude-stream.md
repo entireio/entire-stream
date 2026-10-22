@@ -303,7 +303,7 @@ Responses:
 
 | Response | Action |
 | --- | --- |
-| `200 {ack}` | `lastAck = ack`, drop acked events, persist state; an ack below the POST's last seq (or above what was sent) is handled like `seq_gap` |
+| `200 {ack}` | `lastAck = ack`, drop acked events, persist state; an ack below the POST's last seq (or above what was sent) is handled like `seq_gap`, retries included |
 | network error, 5xx, 429 | Retry with backoff (250 ms → 10 s), keep going; shown in status. `Token`/`Target` errors are retried the same way |
 | `401` | `RefreshToken`, retry once; a second 401 in a row stops the client and all its streams (`ErrUnauthorized`, login needed) |
 | `409 wrong_cell` | `RefreshTarget`, retry |
@@ -313,8 +313,10 @@ Responses:
 | `413 session_too_large` | Stop that stream with a message; the checkpoint stays the full record |
 | other 4xx (`400 invalid_*`, `403`, `404`, `422`, `413 batch_too_large`) | Stop that stream with the server's error (a bug or a permission problem) |
 
-The first `401`, `wrong_cell` or `seq_gap` in a row is retried at once;
-repeats back off like network errors, so a confused server is never hammered.
+The first `401`, `wrong_cell`, `seq_gap` or low ack in a row is retried at
+once; repeats back off like network errors, reported, so a confused server is
+never hammered. Only a `200` whose ack covers the POST's last seq ends a run
+of failures.
 
 Response bodies, as checked against entire-api (`soph/live-session-snapshot-state`,
 phase 4): `200` is `{"ack": n}`; `409 seq_gap` and `409 session_closed` are
@@ -423,25 +425,39 @@ so a session is found and checked without hooks.
 
 - Where: Claude keys its project store on its launch directory, so a
   transcript is `<claude-home>/projects/<encoded launch directory>/<id>.jsonl`
-  (every non-ASCII-alphanumeric as `-`), opened with the no-symlink rules
-  below the Claude home. The encoding is lossy (`/repo` and `/repo-other`
-  share a prefix), so a session belongs to the checkout only when its
-  transcript's `cwd` is the checkout root or a folder inside it (as
-  configured or with links resolved; `..` never escapes it).
+  (every UTF-16 code unit that isn't an ASCII letter or digit as `-`, so an
+  emoji is `--`), opened with the no-symlink rules below the Claude home. An
+  encoded name over 200 characters is cut to 200 and gets `-<hash>` (Claude
+  2.1.308; the hash differs between Claude's builds), so such a store is
+  found by its prefix, `<first 200>-`, as Claude's own lookup does. The
+  encoding is lossy (`/repo` and `/repo-other` share a prefix), so a session
+  belongs to the checkout only when its transcript's `cwd` is the checkout
+  root or a folder inside it (as configured or with links resolved; `..`
+  never escapes it).
 - `Expect(cfg, dir, id)` (launch): `dir`'s store, where Claude will create
   the transcript; it refuses an invalid or subagent ID and a `dir` outside
-  the checkout, before anything is launched.
+  the checkout, before anything is launched. For a long store name it is
+  the store with the prefix that holds `<id>.jsonl`; when none does yet,
+  `Follow` watches `projects/` and the stores with the prefix until one
+  gets it.
 - `Locate(cfg, id)` (attach): `<id>.jsonl` in any project store (at most
   16 384 stores), its `cwd` read from the first lines (at most 100 lines,
   16 MiB); several stores with it: the newest written one inside the checkout.
+  A copy whose `cwd` can't be read is skipped; when it is the only one, its
+  read problem is the refusal (`ErrUnreadable`).
   Refusals wrap one exported error each: `ErrInvalidID`, `ErrSubagentID`
   (naming the root to use), `ErrUnknownSession`, `ErrOutsideCheckout` (saying
-  where it ran) and `ErrNotRegular` (a symlinked transcript or store).
+  where it ran), `ErrNotRegular` (a symlinked transcript or store) and
+  `ErrUnreadable`. `attach` refuses on all of them; `claude -- --resume <id>`
+  launches in the current folder on `ErrUnknownSession` and `ErrUnreadable`
+  (claude still resumes such a session) and refuses on the others.
 - `List(cfg)`: the stores whose name starts with the checkout's encoded path
-  (at most 256), the newest 500 transcripts' first lines read, those inside
-  the checkout returned newest first. `Latest(cfg, dir)`: the newest
-  transcript of `dir`'s own store, which is what `claude --continue` in
-  `dir` continues.
+  (cut to 200 characters; at most 256 stores), the newest 500 transcripts'
+  first lines read, those inside the checkout returned newest first.
+  `Latest(cfg, dir)`: the newest transcript of `dir`'s own store, which is
+  what `claude --continue` in `dir` continues; for a long store name, the
+  newest transcript of the stores with its prefix whose `cwd` encodes as
+  `dir` does (Claude's rule for such stores).
 - `Follow(ctx, cfg, s, starter, end)`: fsnotify on the session's store and
   its `subagents/` folder (subscribed before anything is read); the root's
   stream starts once its transcript exists ("Waiting for Claude session …"
@@ -493,7 +509,8 @@ development, `ENTIRE_STREAM_API` and `ENTIRE_STREAM_REPO_ID` (above).
 ### `entire stream claude`
 
 1. Resolves the checkout (git's root of the current folder), the Claude
-   home and `claude`. Claude runs in the current folder.
+   home and `claude`. Claude runs in the current folder, except for a
+   `--resume` (below).
 2. Chooses the session from the arguments after `--`, read the way claude's
    parser reads them (values attached, `--resume=<id>`, `-r<id>`, or
    separate; other options' values, which may look like options, skipped;
@@ -508,8 +525,13 @@ development, `ENTIRE_STREAM_API` and `ENTIRE_STREAM_REPO_ID` (above).
    - refused, with a hint: `--resume` / `-r` without an ID (the picker),
      `--fork-session` without `--session-id`, and `--resume` with
      `--continue`.
-   Then `claude.Expect` for that folder and ID. A refusal runs nothing and
-   writes nothing.
+   Then `claude.Expect` for that folder and ID, except for `--resume <id>`
+   of an existing session: `claude.Locate` finds it, and claude runs in the
+   folder it ran in (reported when that isn't the current folder), whose
+   store holds its transcript (Claude 2.1.308 resumes a session from any
+   folder but appends to that transcript). One outside the checkout is
+   refused, as `attach` refuses it. A refusal runs nothing and writes
+   nothing.
 3. Creates `.entire/tmp/` (0700) and refuses to go on when `.entire` or
    `.entire/tmp` is a symbolic link (a cloned checkout could commit one to
    make the stream state or status log land outside it). Keeps
@@ -541,10 +563,13 @@ open with its acked events (from the stream state), the lines logged while
 `claude` ran that mean streaming stopped (a stream stopped by the server, a
 login refused, a session that couldn't start, the watch failing), and the
 log's path. While `claude` runs, Ctrl-C is left to it (the terminal delivers
-it to `claude`; the command ignores it) and SIGTERM/SIGHUP are forwarded.
+it to `claude`; the command ignores it); the first SIGTERM or SIGHUP is
+forwarded, and a second one kills a `claude` that ignored the first.
 When `claude` exits the command closes `Follow`'s `end` (the settle, then
 `session.close` flushed within 5 s), closes the client and exits with
-`claude`'s exit code (128+N when a signal killed it). Unacked events are
+`claude`'s exit code (128+N when a signal killed it). A SIGINT, SIGTERM or
+SIGHUP during that wind-down stops the streams at once, without closing
+them: the next run resumes them. Unacked events are
 resent on the next run; a resume of a closed session starts a new stream
 that sends the whole transcript.
 

@@ -175,3 +175,29 @@ func TestLatest(t *testing.T) {
 		t.Fatalf("latest = %+v, %v; want l-new in %s", l, err, e.repo)
 	}
 }
+
+// A copy of the session whose cwd can't be read (no cwd in its first lines,
+// or a first line over the read limit) is skipped like one outside the
+// checkout; when it is the only copy, its read problem is the refusal.
+func TestLocateSkipsAnUnreadableCopy(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	good := filepath.Join(e.repo, "good")
+	write(t, e.transcript(filepath.Join(e.repo, "a"), sessionID), snapshotLine)
+	write(t, e.transcript(good, sessionID), userLine(good, sessionID))
+	write(t, e.transcript(filepath.Join(e.repo, "z"), sessionID), strings.Repeat("x", maxCWDBytes+1))
+	s, err := Locate(e.cfg, sessionID)
+	if err != nil {
+		t.Fatalf("Locate: %v", err)
+	}
+	if s.Dir != good {
+		t.Fatalf("located %+v, want the copy in %s", s, good)
+	}
+
+	const only = "0d4c8a7e-0000-4000-8000-00000000000a"
+	write(t, e.transcript(e.repo, only), snapshotLine)
+	_, err = Locate(e.cfg, only)
+	if err == nil || !strings.Contains(err.Error(), "no working directory") || !strings.Contains(err.Error(), e.transcript(e.repo, only)) {
+		t.Fatalf("err = %v, want the read problem with the transcript's path", err)
+	}
+}

@@ -134,10 +134,11 @@ the package is tested with a fake. `Config` holds `Repo`, `ClaudeHome`,
 `ErrInvalidID`, `ErrSubagentID`, `ErrUnknownSession`, `ErrOutsideCheckout`,
 `ErrNotRegular`.
 
-**Hides:** how Claude encodes a launch folder into a project store name (and
-that it is lossy: `/repo-other` shares `/repo`'s prefix, so a session counts
-only when its transcript's `cwd` is inside the checkout), native file
-notifications on the store and the session's `subagents/` folder, safe
+**Hides:** how Claude encodes a launch folder into a project store name (per
+UTF-16 code unit; a name over 200 characters cut and hashed, so found by its
+prefix), and that it is lossy (`/repo-other` shares `/repo`'s prefix, so a
+session counts only when its transcript's `cwd` is inside the checkout),
+native file notifications on the store and the session's `subagents/` folder, safe
 transcript paths (no symbolic link below the Claude home), subagent
 discovery, the 250 ms debounce and the end settle, which CLI adapter to build
 (`transcript.NewClaudeAdapter`), and how a root's subagents are named
@@ -171,9 +172,10 @@ own beyond wiring and printing status:
 - `entire stream claude`: chooses the session from claude's arguments (a new
   `--session-id`, a given `--session-id` or `--resume <id>`, `--continue`
   turned into `--resume <newest id>`; the picker and an ID-less
-  `--fork-session` refused), `claude.Expect`, then runs `claude` in the same
-  terminal with its exit code while `claude.Follow` streams, and closes
-  `Follow`'s `end` when it exits. Status goes to `.entire/tmp/stream.log`
+  `--fork-session` refused), `claude.Expect` (or `claude.Locate` for
+  `--resume <id>`, running `claude` in the folder the session ran in), then
+  runs `claude` in the same terminal with its exit code while
+  `claude.Follow` streams, and closes `Follow`'s `end` when it exits. Status goes to `.entire/tmp/stream.log`
   while claude runs, and a summary follows.
 - `entire stream attach claude:<id>`: parses the reference (a bare ID, another
   agent and a subagent are refused), `claude.Locate`, then `claude.Follow`

@@ -153,51 +153,53 @@ func scanClaudeArgs(args []string) sessionChoice {
 var errPicker = errors.New("entire stream claude must know the session's ID before claude starts")
 
 // chooseSession maps claude's arguments to the session it will run and the
-// arguments to run it with:
+// arguments to run it with, and says whether --resume chose it (resumed):
 //
 //   - --session-id <uuid>: that session, the arguments unchanged;
-//   - --resume <id> (-r, --resume=<id>): that session, unchanged;
+//   - --resume <id> (-r, --resume=<id>): that session, unchanged, resumed;
 //   - --continue (-c): the newest session of the launch folder (latest),
 //     passed as --resume <id> instead;
 //   - none of them: a new session, newID, with --session-id <id> added first.
 //
 // It refuses the picker (--resume without an ID, or with a search term) and
 // --fork-session without --session-id: the session's ID would be unknown.
-func chooseSession(args []string, latest, newID func() (string, error)) (id string, claudeArgs []string, err error) {
+func chooseSession(args []string, latest, newID func() (string, error)) (id string, claudeArgs []string, resumed bool, err error) {
 	c := scanClaudeArgs(args)
 	switch {
 	case c.sessionID != "":
 		if !uuidPattern.MatchString(c.sessionID) {
-			return "", nil, fmt.Errorf("--session-id %q is not a UUID (claude needs one)", c.sessionID)
+			return "", nil, false, fmt.Errorf("--session-id %q is not a UUID (claude needs one)", c.sessionID)
 		}
-		return c.sessionID, args, nil
+		return c.sessionID, args, false, nil
 	case c.hasFork:
-		return "", nil, fmt.Errorf("%w: --fork-session gives the session a new ID; add --session-id <uuid> to choose it", errPicker)
+		return "", nil, false, fmt.Errorf("%w: --fork-session gives the session a new ID; add --session-id <uuid> to choose it", errPicker)
 	case c.hasResume && len(c.continues) > 0:
-		return "", nil, errors.New("pass either --resume <id> or --continue to claude, not both")
+		return "", nil, false, errors.New("pass either --resume <id> or --continue to claude, not both")
 	case c.hasResume && c.resume == "":
-		return "", nil, fmt.Errorf("%w: --resume without an ID opens claude's session picker; pass --resume <session-id> (see 'entire stream list')", errPicker)
+		return "", nil, false, fmt.Errorf("%w: --resume without an ID opens claude's session picker; pass --resume <session-id> (see 'entire stream list')", errPicker)
 	case c.hasResume:
 		if !uuidPattern.MatchString(c.resume) {
-			return "", nil, fmt.Errorf("%w: --resume %q is not a session ID (claude would open its picker to search for it); pass --resume <session-id> (see 'entire stream list')", errPicker, c.resume)
+			return "", nil, false, fmt.Errorf("%w: --resume %q is not a session ID (claude would open its picker to search for it); pass --resume <session-id> (see 'entire stream list')", errPicker, c.resume)
 		}
-		return c.resume, args, nil
+		return c.resume, args, true, nil
 	case len(c.continues) > 0:
 		id, err := latest()
 		if err != nil {
-			return "", nil, err
+			return "", nil, false, err
 		}
-		return id, replaceContinue(args, c.continues, id), nil
+		return id, replaceContinue(args, c.continues, id), false, nil
 	}
 	id, err = newID()
 	if err != nil {
-		return "", nil, err
+		return "", nil, false, err
 	}
-	return id, append([]string{sessionIDOption, id}, args...), nil
+	return id, append([]string{sessionIDOption, id}, args...), false, nil
 }
 
 // replaceContinue replaces each --continue (or -c, also in a group of
-// short options) at with --resume <id>.
+// short options) at with --resume <id>. In a group, --resume <id> goes
+// first: the group's last option may take the next argument as its value
+// (-cn name is --resume <id> -n name).
 func replaceContinue(args []string, at []argAt, id string) []string {
 	out := make([]string, 0, len(args)+2)
 	for i, a := range args {
@@ -211,6 +213,7 @@ func replaceContinue(args []string, at []argAt, id string) []string {
 			out = append(out, a)
 			continue
 		}
+		out = append(out, resumeOption, id)
 		if !slices.Contains(letters, -1) {
 			// -c takes no value: removing it from its group leaves the
 			// other options as they were.
@@ -224,7 +227,6 @@ func replaceContinue(args []string, at []argAt, id string) []string {
 				out = append(out, "-"+string(rest))
 			}
 		}
-		out = append(out, resumeOption, id)
 	}
 	return out
 }

@@ -79,7 +79,11 @@ func openState(path string, warn func(format string, args ...any)) (*stateStore,
 	case err != nil:
 		warn("live stream: cannot read the stream state %s, starting new streams: %v", path, err)
 	default:
-		if err := json.Unmarshal(data, &st.entries); err != nil {
+		err := json.Unmarshal(data, &st.entries)
+		if err == nil && st.entries == nil {
+			err = errors.New("it holds null")
+		}
+		if err != nil {
 			warn("live stream: the stream state %s is corrupt, starting new streams: %v", path, err)
 			st.entries = map[string]stateEntry{}
 		}

@@ -265,6 +265,29 @@ func TestCorruptStateStartsNewStreams(t *testing.T) {
 	}
 }
 
+// A state file holding JSON null decodes without an error but to no map: it
+// is treated as corrupt, and the next write replaces it.
+func TestNullStateStartsNewStreams(t *testing.T) {
+	path := statePath(t)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("null\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness(t, withState(path))
+	if !h.reported("corrupt") {
+		t.Errorf("reports %q, want the corrupt state", h.reports)
+	}
+	if err := h.open("s1", newFakeSource(session(2, false)...)).Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	checkStored(t, h.fs, "s1", session(2, false))
+	if got := readState(t, path)["s1"]; got.LastAck != 3 {
+		t.Errorf("saved %+v, want the null file replaced with ack 3", got)
+	}
+}
+
 func TestSecondClientOnTheSameStateIsRefused(t *testing.T) {
 	path := statePath(t)
 	h := newHarness(t, withState(path))

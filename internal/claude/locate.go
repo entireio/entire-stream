@@ -31,6 +31,10 @@ var (
 	// ErrNotRegular: its transcript, or the project store holding it, is a
 	// symbolic link or not a regular file or directory.
 	ErrNotRegular = errors.New("the Claude transcript or its project directory is a symbolic link or not a regular file")
+	// ErrUnreadable means the session's only transcript copy couldn't be
+	// read far enough to know where it ran (no cwd in its first lines, or
+	// a first line over the read limit).
+	ErrUnreadable = errors.New("the Claude transcript's first lines don't say where it ran")
 )
 
 const (
@@ -79,7 +83,9 @@ func checkConfig(cfg Config) error {
 
 // Expect is session id that is about to be launched in dir (the checkout
 // root or a folder inside it): its transcript may not exist yet. It is in
-// dir's project store, where Claude will create it.
+// dir's project store, where Claude will create it. When that store's name
+// is long (Claude cuts it and adds a hash), the store holding the
+// transcript is used if there is one, else Follow waits for it.
 func Expect(cfg Config, dir, id string) (Session, error) {
 	if err := checkConfig(cfg); err != nil {
 		return Session{}, err
@@ -94,9 +100,14 @@ func Expect(cfg Config, dir, id string) (Session, error) {
 	if err != nil {
 		return Session{}, err
 	}
-	_, path, err := st.file(id)
+	name, path, err := st.file(id)
 	if err != nil {
 		return Session{}, err
+	}
+	if st.prefix != "" {
+		if found, _, err := st.findLong(name); err == nil && found != nil {
+			st, path = found, filepath.Join(found.dir, name)
+		}
 	}
 	return Session{ID: id, Dir: filepath.Clean(dir), Transcript: path, store: st}, nil
 }
@@ -105,9 +116,11 @@ func Expect(cfg Config, dir, id string) (Session, error) {
 // store of the Claude home, and checks that the session ran in the
 // checkout: its transcript's cwd (from its first lines) is the checkout
 // root or a folder inside it. If several stores have it, the newest written
-// one inside the checkout is used. It refuses, each with its own error (see
-// ErrInvalidID and the others), an invalid ID, a subagent's ID, an unknown
-// session, one outside the checkout, and a symbolic link.
+// one inside the checkout is used; a copy whose cwd can't be read is
+// skipped. It refuses, each with its own error (see ErrInvalidID and the
+// others), an invalid ID, a subagent's ID, an unknown session, one outside
+// the checkout, and a symbolic link; when the only copies can't be read, it
+// says why.
 func Locate(cfg Config, id string) (Session, error) {
 	if err := checkConfig(cfg); err != nil {
 		return Session{}, err
@@ -131,6 +144,7 @@ func Locate(cfg Config, id string) (Session, error) {
 	}
 	var inside []found
 	var outside, linked string
+	var unreadable error // the last copy whose cwd couldn't be read
 	repo := newCheckout(cfg.Repo)
 	for _, e := range names {
 		file := id + ".jsonl"
@@ -156,7 +170,8 @@ func Locate(cfg Config, id string) (Session, error) {
 		}
 		cwd, err := st.cwd(file)
 		if err != nil {
-			return Session{}, fmt.Errorf("claude: session %s (%s): %w", id, path, err)
+			unreadable = fmt.Errorf("claude: session %s (%s): %w: %w", id, path, ErrUnreadable, err)
+			continue
 		}
 		if !repo.contains(cwd) {
 			outside = cwd
@@ -170,6 +185,8 @@ func Locate(cfg Config, id string) (Session, error) {
 		return slices.MaxFunc(inside, func(a, b found) int { return a.modified.Compare(b.modified) }).session, nil
 	case outside != "":
 		return Session{}, fmt.Errorf("claude: %w: session %s ran in %q, outside %q", ErrOutsideCheckout, id, outside, cfg.Repo)
+	case unreadable != nil:
+		return Session{}, unreadable
 	case linked != "":
 		return Session{}, fmt.Errorf("claude: session %s: %w: %s", id, ErrNotRegular, linked)
 	}
@@ -245,9 +262,12 @@ func List(cfg Config) ([]Listed, error) {
 
 // Latest is the newest session launched in dir (the checkout root or a
 // folder inside it): the most recently written transcript in dir's project
-// store, the one `claude --continue` run in dir continues. It wraps
-// ErrUnknownSession when that store has none, and ErrOutsideCheckout when
-// dir is outside the checkout. Symbolic links are skipped.
+// store, the one `claude --continue` run in dir continues. When that
+// store's name is long (Claude cuts it and adds a hash), it is the newest
+// transcript of the stores with its prefix whose cwd encodes as dir does, as
+// Claude decides. It wraps ErrUnknownSession when there is none, and
+// ErrOutsideCheckout when dir is outside the checkout. Symbolic links are
+// skipped.
 func Latest(cfg Config, dir string) (Listed, error) {
 	if err := checkConfig(cfg); err != nil {
 		return Listed{}, err
@@ -258,6 +278,9 @@ func Latest(cfg Config, dir string) (Listed, error) {
 	st, err := projectStore(cfg.ClaudeHome, dir)
 	if err != nil {
 		return Listed{}, err
+	}
+	if st.prefix != "" {
+		return latestLong(cfg, st)
 	}
 	files, err := st.readDir(maxStoreFiles)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -284,6 +307,54 @@ func Latest(cfg Config, dir string) (Listed, error) {
 		return Listed{}, fmt.Errorf("claude: %w launched in %s (none in %s)", ErrUnknownSession, dir, st.dir)
 	}
 	return newest, nil
+}
+
+// latestLong is Latest for a launch directory whose project store is known
+// only by its prefix (st.prefix): of the transcripts in the stores with that
+// prefix, newest first (at most maxListed read), the first whose cwd has
+// the launch directory's encoded name.
+func latestLong(cfg Config, st *store) (Listed, error) {
+	_, stores, err := st.findLong("")
+	if errors.Is(err, fs.ErrNotExist) {
+		return Listed{}, fmt.Errorf("claude: %w launched in %s (%s does not exist)", ErrUnknownSession, st.launch, projectsDir(cfg.ClaudeHome))
+	}
+	if err != nil {
+		return Listed{}, err
+	}
+	type candidate struct {
+		store *store
+		id    string
+		info  fs.FileInfo
+	}
+	var candidates []candidate
+	for _, s := range stores {
+		files, err := s.readDir(maxStoreFiles)
+		if err != nil {
+			continue // removed since, or unreadable: not this folder's
+		}
+		for _, file := range files {
+			id, ok := strings.CutSuffix(file.Name(), ".jsonl")
+			if !ok || !file.Type().IsRegular() || validSessionID(id) != nil {
+				continue
+			}
+			if info, err := file.Info(); err == nil {
+				candidates = append(candidates, candidate{s, id, info})
+			}
+		}
+	}
+	slices.SortFunc(candidates, func(a, b candidate) int {
+		return cmp.Or(b.info.ModTime().Compare(a.info.ModTime()), strings.Compare(a.id, b.id))
+	})
+	want := encodeDir(st.launch)
+	for i, c := range candidates {
+		if i >= maxListed {
+			break
+		}
+		if cwd, err := c.store.cwd(c.id + ".jsonl"); err == nil && encodeDir(filepath.Clean(cwd)) == want {
+			return Listed{ID: c.id, Dir: st.launch, Modified: c.info.ModTime(), Size: c.info.Size()}, nil
+		}
+	}
+	return Listed{}, fmt.Errorf("claude: %w launched in %s (none in %s)", ErrUnknownSession, st.launch, st.dir)
 }
 
 // storeNames lists the entries of <home>/projects, at most limit+1 of them.

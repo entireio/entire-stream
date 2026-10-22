@@ -65,18 +65,20 @@ variable.
    - none of the flags below: generate a UUID and add `--session-id <uuid>`;
    - `--session-id <uuid>`: use it;
    - `--resume <id>` / `-r <id>`: use `<id>` (a resume after a close starts a
-     new stream, as today);
+     new stream, as today); an existing session is located like `attach`'s,
+     and Claude runs in the folder it ran in;
    - `--continue` / `-c`: resolve it to the newest transcript in the cwd's
      project store and pass `--resume <that id>` instead;
    - `--resume` / `-r` without an id (the picker), or `--fork-session`
      without `--session-id`: refuse, with a hint to pass an id.
 3. Start following the session (below), then run `claude` with the arguments,
-   in this terminal, inheriting stdio. Ctrl-C is left to Claude; SIGTERM and
-   SIGHUP are forwarded.
+   in this terminal, inheriting stdio. Ctrl-C is left to Claude; the first
+   SIGTERM or SIGHUP is forwarded, a second one kills Claude.
 4. When `claude` exits: read the transcript's remaining lines (settle 750 ms of
    quiet, at most 5 s), send `session.close`, flush within 5 s, and exit with
-   Claude's exit code. Status goes to stderr before and after, and to
-   `.entire/tmp/stream.log` while Claude runs, as today.
+   Claude's exit code. A SIGINT, SIGTERM or SIGHUP meanwhile stops the
+   streams at once, leaving them open. Status goes to stderr before and
+   after, and to `.entire/tmp/stream.log` while Claude runs, as today.
 
 ### `entire stream attach claude:<session-id>`
 
@@ -95,7 +97,8 @@ variable.
 ### `entire stream list`
 
 The checkout's Claude sessions, newest first. It scans the project stores
-whose encoded name starts with the checkout's encoded path, and keeps only
+whose encoded name starts with the checkout's encoded path (cut to Claude's
+200 characters), and keeps only
 transcripts whose `cwd` is inside the checkout (the encoding is lossy:
 `/repo` and `/repo-other` share a prefix). For each it prints the reference
 `claude:<id>`, the folder it ran in, its last write, its size, and whether it

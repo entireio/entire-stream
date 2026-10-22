@@ -47,7 +47,13 @@ func TestChooseSession(t *testing.T) {
 		{args: []string{"-pr", givenID}, id: givenID},
 		{args: []string{continueOption, printArg, promptX}, id: latestID, want: []string{resumeOption, latestID, printArg, promptX}},
 		{args: []string{"-c"}, id: latestID, want: []string{resumeOption, latestID}},
-		{args: []string{"-pc", promptX}, id: latestID, want: []string{printArg, resumeOption, latestID, promptX}},
+		// -c in a group: --resume <id> goes before the rest of the group,
+		// whose last option may take the next argument as its value.
+		{args: []string{"-pc", promptX}, id: latestID, want: []string{resumeOption, latestID, printArg, promptX}},
+		{args: []string{"-cp", promptX}, id: latestID, want: []string{resumeOption, latestID, printArg, promptX}},
+		{args: []string{"-cn", "myname", printArg, promptX}, id: latestID, want: []string{resumeOption, latestID, "-n", "myname", printArg, promptX}},
+		{args: []string{"-cd", "api"}, id: latestID, want: []string{resumeOption, latestID, "-d", "api"}},
+		{args: []string{"-cnfoo"}, id: latestID, want: []string{resumeOption, latestID, "-nfoo"}},
 		{args: []string{"--allowedTools", "Bash", "Read", "-c"}, id: latestID, want: []string{"--allowedTools", "Bash", "Read", resumeOption, latestID}},
 		{args: []string{forkOption, continueOption, sessionIDOption, givenID}, id: givenID},
 		// Values of other options are not options.
@@ -63,7 +69,7 @@ func TestChooseSession(t *testing.T) {
 		{args: []string{forkOption, resumeOption, givenID}, refused: forkOption},
 		{args: []string{resumeOption, givenID, "-c"}, refused: "not both"},
 	} {
-		id, got, err := chooseSession(tt.args, func() (string, error) { return latestID, nil }, func() (string, error) { return newID, nil })
+		id, got, _, err := chooseSession(tt.args, func() (string, error) { return latestID, nil }, func() (string, error) { return newID, nil })
 		if tt.refused != "" {
 			if err == nil || !strings.Contains(err.Error(), tt.refused) {
 				t.Errorf("%q: err = %v, want a refusal with %q", tt.args, err, tt.refused)
@@ -78,7 +84,7 @@ func TestChooseSession(t *testing.T) {
 			t.Errorf("%q: %q %q %v, want %q %q", tt.args, id, got, err, tt.id, want)
 		}
 	}
-	_, _, err := chooseSession([]string{"-c"}, func() (string, error) { return "", errors.New("none here") }, nil)
+	_, _, _, err := chooseSession([]string{"-c"}, func() (string, error) { return "", errors.New("none here") }, nil)
 	if err == nil || !strings.Contains(err.Error(), "none here") {
 		t.Fatalf("--continue without a session: %v", err)
 	}
@@ -120,7 +126,8 @@ func TestClaudeLaunchesTheChosenSession(t *testing.T) {
 				if err := os.MkdirAll(store, 0o700); err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(filepath.Join(store, tt.previous+".jsonl"), []byte(userLine), 0o600); err != nil {
+				line := strings.Replace(userLine, `"cwd":"/repo"`, `"cwd":"`+repo+`"`, 1) // it ran in the checkout
+				if err := os.WriteFile(filepath.Join(store, tt.previous+".jsonl"), []byte(line), 0o600); err != nil {
 					t.Fatal(err)
 				}
 			}

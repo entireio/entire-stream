@@ -259,3 +259,104 @@ func TestSessionInSubfolderStreams(t *testing.T) {
 		t.Errorf("state written in the subfolder: %v", err)
 	}
 }
+
+// `entire stream claude -- --resume <id>` run at the checkout root, for a
+// session that ran in a folder inside it, launches claude in that folder
+// and says so. Claude (2.1.308) resumes such a session from any folder and
+// appends to its transcript where it is, as the fake claude does: run in
+// the root, the stream would wait for a transcript in the root's store.
+func TestResumeLaunchesWhereTheSessionRan(t *testing.T) {
+	dir := checkout(t)
+	repo, err := filepath.EvalSymlinks(dir) // the checkout as git resolves it
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(repo, "sub")
+	if err := os.MkdirAll(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ranIn := filepath.Join(t.TempDir(), "pwd")
+	in, api := newIngest(t)
+	r := writingClaude(t, dir, api, `pwd -P > '`+ranIn+`'
+FOUND=$(find "$(dirname "$STORE")" -maxdepth 2 -name "$ID.jsonl" | head -n 1)
+[ -n "$FOUND" ] && TRANSCRIPT=$FOUND
+printf '%s\n' "$LINE" >> "$TRANSCRIPT"
+`)
+	line := strings.Replace(userLine, `"cwd":"/repo"`, `"cwd":"`+sub+`"`, 1)
+	previous := filepath.Join(r.home, "projects", encode(sub), givenID+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(previous), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(previous, []byte(line), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var term syncBuffer
+	err = Run(t.Context(), append(r.args, "--", resumeOption, givenID, printArg, promptX), strings.NewReader(""), &term, &term)
+	if err != nil {
+		t.Fatalf("err = %v\n%s", err, term.String())
+	}
+	if got, err := os.ReadFile(ranIn); err != nil || strings.TrimSpace(string(got)) != sub {
+		t.Errorf("claude ran in %q (%v), want %s where the session ran", got, err, sub)
+	}
+	if got := in.stored(givenID); len(got) < 3 || got[0] != kindOpen || got[len(got)-1] != kindClose {
+		t.Fatalf("stored %v, want the session's two lines, opened and closed\n%s", got, term.String())
+	}
+	if out := term.String(); !strings.Contains(out, "in sub, where it ran") {
+		t.Errorf("the launch folder is not reported:\n%s", out)
+	}
+}
+
+// A --resume of a session whose transcript doesn't say where it ran (a
+// first line over the read limit) still launches claude in the current
+// folder and streams it, as it did before --resume looked the session up:
+// claude.Locate can't place it, but claude resumes it.
+func TestResumeOfAnUnreadableSessionLaunchesHere(t *testing.T) {
+	dir := checkout(t)
+	repo, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, api := newIngest(t)
+	r := writingClaude(t, dir, api, "")
+	previous := filepath.Join(r.home, "projects", encode(repo), givenID+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(previous), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	big := strings.Replace(userLine, `"cwd":"/repo"`, `"cwd":"`+repo+`","pad":"`+strings.Repeat("x", 17<<20)+`"`, 1)
+	if err := os.WriteFile(previous, []byte(big), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var term syncBuffer
+	err = Run(t.Context(), append(r.args, "--", resumeOption, givenID, printArg, promptX), strings.NewReader(""), &term, &term)
+	if err != nil {
+		t.Fatalf("err = %v\n%s", err, term.String())
+	}
+	if got := r.claudeArgs(t); !slices.Contains(got, givenID) {
+		t.Fatalf("claude ran with %q, want --resume %s", got, givenID)
+	}
+	if got := in.stored(givenID); len(got) < 2 || got[0] != kindOpen || got[len(got)-1] != kindClose {
+		t.Fatalf("stored %v, want the session opened and closed\n%s", got, term.String())
+	}
+}
+
+// A --resume of a session that ran outside the checkout is refused, as
+// attach refuses it, before claude runs: it would be streamed to this
+// checkout's repo.
+func TestResumeOfAnotherCheckoutsSessionIsRefused(t *testing.T) {
+	dir := checkout(t)
+	r := writingClaude(t, dir, "http://127.0.0.1:1", "")
+	previous := filepath.Join(r.home, "projects", encode("/elsewhere"), givenID+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(previous), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(previous, []byte(strings.Replace(userLine, `"cwd":"/repo"`, `"cwd":"/elsewhere"`, 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := Run(t.Context(), append(r.args, "--", resumeOption, givenID), strings.NewReader(""), io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "not in this checkout") {
+		t.Fatalf("err = %v, want the refusal", err)
+	}
+	if got := r.claudeArgs(t); got != nil {
+		t.Errorf("claude ran with %q", got)
+	}
+}

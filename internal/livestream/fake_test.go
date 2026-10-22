@@ -38,7 +38,8 @@ type fakeSession struct {
 	streamID string
 	events   []storedEvent
 	closed   bool
-	down     bool // answer 503 to every POST
+	down     bool   // answer 503 to every POST
+	lowAck   *int64 // answer 200 with this ack to every POST, storing nothing
 	faults   []fault
 	inFlight int
 }
@@ -116,6 +117,14 @@ func (fs *fakeServer) setDown(id string, down bool) {
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
 	fs.session(id).down = down
+}
+
+// setLowAck makes every POST of session id answer 200 with ack, storing
+// nothing (a confused server), or, with nil, handled normally again.
+func (fs *fakeServer) setLowAck(id string, ack *int64) {
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
+	fs.session(id).lowAck = ack
 }
 
 // stored returns a copy of session id's events.
@@ -224,6 +233,12 @@ func (fs *fakeServer) handle(w http.ResponseWriter, r *http.Request) {
 	defer fs.mu.Unlock()
 	if f.before != nil {
 		f.before(s)
+	}
+	if s.lowAck != nil {
+		writeJSON(w, http.StatusOK, struct {
+			Ack int64 `json:"ack"`
+		}{*s.lowAck})
+		return
 	}
 	switch {
 	case r.Header.Get("Authorization") != "Bearer "+goodToken:

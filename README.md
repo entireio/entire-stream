@@ -48,9 +48,10 @@ entire stream attach claude:<session>         # a Claude started without entire 
 with its exit code. Ctrl-C goes to Claude. The session's ID must be known
 before Claude starts, so it comes from Claude's arguments: none given adds
 `--session-id <new uuid>`; `--session-id <uuid>` and `--resume <id>` (`-r`)
-are used as given; `--continue` (`-c`) becomes `--resume <the newest session
-of that folder>`. The picker (`--resume` without an ID) and `--fork-session`
-without `--session-id` are refused.
+are used as given (Claude runs in the folder a resumed session ran in);
+`--continue` (`-c`) becomes `--resume <the newest session of that folder>`.
+The picker (`--resume` without an ID) and `--fork-session` without
+`--session-id` are refused.
 
 `entire stream attach claude:<id>` streams a session that is already running
 (or ran) in this checkout: its history, then what it writes, until Ctrl-C.

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -108,6 +109,10 @@ func (f *fakeStarter) started(id string) ([]sessionsource.Transcript, []*fakeSes
 	}
 	return ts, ss
 }
+
+// nonAlphanumeric is what Claude replaces with '-' in a launch folder's
+// ASCII path to name its project store.
+var nonAlphanumeric = regexp.MustCompile(`[^a-zA-Z0-9]`)
 
 // env is a temporary Claude home and checkout.
 type env struct {

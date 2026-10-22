@@ -325,6 +325,51 @@ func TestOutageIsReportedAndDeliveredOnce(t *testing.T) {
 	checkStored(t, h.fs, "s1", events)
 }
 
+// A server that keeps acking less than it was sent is handled like a
+// seq_gap: the events are resent at once the first time, then with backoff,
+// reported, so it is never hammered (even with a Flush waiting); once it
+// stores them again they are delivered exactly once.
+func TestRepeatedLowAckBacksOff(t *testing.T) {
+	h := newHarness(t, func(c *livestream.Config) { c.MinBackoff, c.MaxBackoff = 20*time.Millisecond, 50*time.Millisecond })
+	events := session(3, true)
+	ack := int64(0)
+	h.fs.setLowAck("s1", &ack)
+	s := h.open("s1", newFakeSource(events...))
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	if err := s.Flush(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Flush against a low ack: %v, want the deadline", err)
+	}
+	if n := len(h.fs.postsOfS1()); n > 30 {
+		t.Errorf("%d POSTs in 300 ms against a low ack, want backoff", n)
+	}
+	if !h.reported("retrying") {
+		t.Errorf("reports %q, want the low ack reported", h.reports)
+	}
+	h.fs.setLowAck("s1", nil)
+	if err := waitDone(t, s); err != nil {
+		t.Fatal(err)
+	}
+	checkStored(t, h.fs, "s1", events)
+	if !h.reported("delivering again") {
+		t.Errorf("reports %q, want the recovery", h.reports)
+	}
+}
+
+// One lower ack is resent at once, without waiting for a backoff.
+func TestSingleLowAckResendsAtOnce(t *testing.T) {
+	h := newHarness(t, func(c *livestream.Config) { c.MinBackoff, c.MaxBackoff = time.Hour, time.Hour })
+	h.fs.script("s1", fault{afterStore: func(s *fakeSession) { s.events = s.events[:1] }})
+	events := session(3, true)
+	s := h.open("s1", newFakeSource(events...))
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := s.Flush(ctx); err != nil {
+		t.Fatalf("Flush after one low ack: %v", err)
+	}
+	checkStored(t, h.fs, "s1", events)
+}
+
 func TestStopIsPromptAndLeavesNoGoroutines(t *testing.T) {
 	h := newHarness(t, func(c *livestream.Config) { c.MinBackoff, c.MaxBackoff = time.Hour, time.Hour })
 	before := runtime.NumGoroutine()

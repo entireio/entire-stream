@@ -413,15 +413,20 @@ func (s *Stream) retry(err error, soon bool) {
 
 // acked applies a 200's ack for a POST that ended at seq last.
 func (s *Stream) acked(ack, last int64) error {
+	if ack < last || ack > s.lastSeq {
+		// The server has fewer events than it was just sent, or more than
+		// were taken: produce them again from where it is. As for a
+		// seq_gap, at once the first time, with backoff when it repeats.
+		if err := s.resync(ack); err != nil {
+			return err
+		}
+		s.retry(fmt.Errorf("server acked up to %d after events up to %d; resending from %d", ack, last, ack+1), true)
+		return nil
+	}
 	if s.fails > 0 && s.reported != "" {
 		s.c.report("live stream %s: delivering again", s.sessionID)
 	}
 	s.fails, s.retryAt, s.lastErr, s.reported = 0, time.Time{}, nil, ""
-	if ack < last || ack > s.lastSeq {
-		// The server has fewer events than it was just sent, or more than
-		// were taken: produce them again from where it is.
-		return s.resync(ack)
-	}
 	if ack != s.lastAck {
 		s.lastAck = ack
 		s.save(s.closeSeq > 0 && ack >= s.closeSeq)

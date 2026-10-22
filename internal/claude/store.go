@@ -18,14 +18,19 @@ import (
 // only.
 
 var (
-	nonAlphanumeric  = regexp.MustCompile(`[^a-zA-Z0-9]`)
 	sessionIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$`)
 	deviceName       = regexp.MustCompile(`^(COM|LPT)[0-9]$`)
 )
 
-// maxSubagentEntries bounds the metadata work of listing one subagents
-// directory.
-const maxSubagentEntries = 1024
+const (
+	// maxSubagentEntries bounds the subagent transcripts (agent-<id>.jsonl)
+	// listed from one subagents directory.
+	maxSubagentEntries = 1024
+	// maxSubagentDirEntries bounds the entries read from it: Claude writes up
+	// to four files per subagent (.jsonl, .meta.json, .forked-skill.json,
+	// .forked-skill.marker.json), and other files are skipped.
+	maxSubagentDirEntries = 1 << 14
+)
 
 // store is a directory of Claude transcripts, resolved from the configured
 // home and a launch directory or a listed store name, never from a path
@@ -37,27 +42,100 @@ type store struct {
 	dir     string
 	parent  string // subagent store: the root session that owns it
 	launch  string // project store: the Claude launch directory it is encoded from
+	// prefix is set, and dir is not a real path, while a project store's name
+	// is known only by its start: its launch directory's encoded name is
+	// over maxStoreName (see projectStore). findLong resolves it.
+	prefix string
 }
 
 func newStore(home string, folders ...string) *store {
 	return &store{home: home, folders: folders, dir: filepath.Join(append([]string{home}, folders...)...)}
 }
 
-// projectStore is the Claude project directory of sessions launched in dir.
-// Claude encodes its launch directory by replacing non-ASCII-alphanumerics
-// with '-'.
+// maxStoreName is the longest project store name Claude uses as encoded.
+const maxStoreName = 200
+
+// projectStore is the Claude project directory of sessions launched in dir,
+// named encodeDir(dir). A name over maxStoreName characters Claude cuts to
+// that and appends '-' and a hash of dir, which differs between Claude's
+// builds (Bun's and Node's): that store is returned with only its prefix
+// known, and found by findLong, as Claude's own lookup does.
 func projectStore(home, dir string) (*store, error) {
 	if !filepath.IsAbs(home) || !filepath.IsAbs(dir) {
 		return nil, errors.New("claude: the Claude home and the checkout must be absolute paths")
 	}
 	dir = filepath.Clean(dir)
-	s := newStore(home, "projects", encodeDir(dir))
-	s.launch = dir
+	name := encodeDir(dir)
+	if len(name) <= maxStoreName {
+		s := newStore(home, "projects", name)
+		s.launch = dir
+		return s, nil
+	}
+	prefix := name[:maxStoreName] + "-"
+	s := newStore(home, "projects", prefix+"*") // for messages only: never opened
+	s.launch, s.prefix = dir, prefix
 	return s, nil
 }
 
-// encodeDir is Claude's project store name for launch directory dir.
-func encodeDir(dir string) string { return nonAlphanumeric.ReplaceAllString(dir, "-") }
+// encodeDir is Claude's encoding of launch directory dir, its project store
+// name up to maxStoreName characters: each UTF-16 code unit that isn't an
+// ASCII letter or digit becomes '-', so a character outside the BMP (an
+// emoji) becomes "--".
+func encodeDir(dir string) string {
+	var b strings.Builder
+	for _, r := range dir {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+		case r > 0xFFFF:
+			b.WriteString("--")
+		default:
+			b.WriteByte('-')
+		}
+	}
+	return b.String()
+}
+
+// storePrefix is how the project store names of dir and of every folder
+// inside it start: its encoded name, cut as Claude cuts a long one.
+func storePrefix(dir string) string {
+	name := encodeDir(dir)
+	return name[:min(len(name), maxStoreName)]
+}
+
+// findLong resolves s, a project store known only by its prefix: the store
+// with that prefix holding transcript name, the newest written if several
+// do, or nil when none does yet (or name is ""). It also returns every store
+// with that prefix (at most maxListStores; links skipped).
+func (s *store) findLong(name string) (found *store, candidates []*store, err error) {
+	names, err := storeNames(s.home, maxStores)
+	if err != nil {
+		return nil, nil, err
+	}
+	var newest os.FileInfo
+	for _, e := range names {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), s.prefix) {
+			continue
+		}
+		if len(candidates) == maxListStores {
+			break
+		}
+		st := newStore(s.home, "projects", e.Name())
+		st.launch = s.launch
+		candidates = append(candidates, st)
+		if name == "" {
+			continue
+		}
+		info, err := st.lstat(name)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if newest == nil || info.ModTime().After(newest.ModTime()) {
+			found, newest = st, info
+		}
+	}
+	return found, candidates, nil
+}
 
 // checkout is the directory tree Claude sessions must be launched in: the
 // checkout root as configured and, if it differs, with links resolved.
@@ -87,14 +165,15 @@ func (c checkout) contains(dir string) bool {
 	return false
 }
 
-// encoded returns the project store names of the checkout root, as
-// configured and with links resolved: a store whose name starts with one of
-// them may hold the checkout's sessions (the encoding is lossy, so it may
-// also hold a sibling's, e.g. /repo-other's for /repo).
+// encoded returns how the project store names of the checkout root and its
+// folders start, for the root as configured and with links resolved: a
+// store whose name starts with one of them may hold the checkout's sessions
+// (the encoding is lossy and long names are cut, so it may also hold a
+// sibling's, e.g. /repo-other's for /repo).
 func (c checkout) encoded() []string {
 	names := make([]string, 0, len(c.roots))
 	for _, root := range c.roots {
-		names = append(names, encodeDir(root))
+		names = append(names, storePrefix(root))
 	}
 	return names
 }
@@ -235,17 +314,25 @@ func (s *store) listAgents() ([]string, error) {
 		return nil, fmt.Errorf("open subagent directory: %w", err)
 	}
 	defer dir.Close()
-	entries, err := dir.ReadDir(maxSubagentEntries + 1)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("list subagent transcripts: %w", err)
-	}
-	if len(entries) > maxSubagentEntries {
-		return nil, fmt.Errorf("subagent directory entry limit reached (%d)", maxSubagentEntries)
-	}
 	var ids []string
-	for _, entry := range entries {
-		if id := agentIDFromFile(entry.Name()); id != "" {
-			ids = append(ids, id)
+	for read := 0; ; {
+		entries, err := dir.ReadDir(256)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("list subagent transcripts: %w", err)
+		}
+		if read += len(entries); read > maxSubagentDirEntries {
+			return nil, fmt.Errorf("subagent directory entry limit reached (%d)", maxSubagentDirEntries)
+		}
+		for _, entry := range entries {
+			if id := agentIDFromFile(entry.Name()); id != "" {
+				ids = append(ids, id)
+			}
+		}
+		if len(ids) > maxSubagentEntries {
+			return nil, fmt.Errorf("subagent transcript limit reached (%d)", maxSubagentEntries)
 		}
 	}
 	slices.Sort(ids)

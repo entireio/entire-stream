@@ -100,13 +100,13 @@ func runClaude(ctx context.Context, args []string, in io.Reader, out, errout io.
 		}
 		return l.ID, nil
 	}
-	id, claudeArgs, err := chooseSession(o.args, latest, newSessionID)
+	id, claudeArgs, resumed, err := chooseSession(o.args, latest, newSessionID)
 	if err != nil {
 		return err
 	}
-	session, err := claude.Expect(cfg, dir, id)
+	session, err := resumeSession(cfg, id, resumed, &dir, status)
 	if err != nil {
-		return fmt.Errorf("the Claude session to launch: %w", err)
+		return err
 	}
 
 	s, err := startStreaming(ctx, o.streamOptions, project, status)
@@ -123,6 +123,36 @@ func runClaude(ctx context.Context, args []string, in io.Reader, out, errout io.
 	s.client.Close() // its last reports go to stderr, before the summary
 	status.summary(s.starter.started(), s.statePath, logPath)
 	return err
+}
+
+// resumeSession is the session claude is launched with in *dir. A session
+// --resume names is found where it is (claude.Locate), and claude runs in
+// the folder it ran in, whose project store holds its transcript (claude
+// resumes it from any folder but keeps appending to that transcript); *dir
+// becomes that folder when it differs and still exists, which is reported.
+// It must be in the checkout. One that doesn't exist yet, one whose
+// transcript doesn't say where it ran (claude.ErrUnreadable: claude still
+// resumes it, so it isn't refused), and any other session, is expected in
+// *dir (claude.Expect).
+func resumeSession(cfg claude.Config, id string, resumed bool, dir *string, status *statusWriter) (claude.Session, error) {
+	if resumed {
+		session, err := claude.Locate(cfg, id)
+		switch {
+		case err == nil:
+			if info, err := os.Stat(session.Dir); err == nil && info.IsDir() && resolved(session.Dir) != resolved(*dir) {
+				*dir = session.Dir
+				status.printf("resuming Claude session %s in %s, where it ran", id, relativeDir(cfg.Repo, session.Dir))
+			}
+			return session, nil
+		case !errors.Is(err, claude.ErrUnknownSession) && !errors.Is(err, claude.ErrUnreadable):
+			return claude.Session{}, fmt.Errorf("the Claude session to resume: %w", err)
+		}
+	}
+	session, err := claude.Expect(cfg, *dir, id)
+	if err != nil {
+		return claude.Session{}, fmt.Errorf("the Claude session to launch: %w", err)
+	}
+	return session, nil
 }
 
 // checkCredentials gets the token and the target once before anything
@@ -159,10 +189,12 @@ type launchConfig struct {
 }
 
 // launch runs claude in this terminal and follows its session. Ctrl-C
-// reaches claude from the terminal and is left to it; SIGTERM and SIGHUP
-// are forwarded. When claude exits, the session's last lines are read, it
-// is closed and flushed (claude.Follow's end), and claude's exit code is
-// returned.
+// reaches claude from the terminal and is left to it; the first SIGTERM or
+// SIGHUP is forwarded, and a second one kills claude. When claude exits, the
+// session's last lines are read, it is closed and flushed (claude.Follow's
+// end), and claude's exit code is returned. A SIGINT, SIGTERM or SIGHUP
+// during that wind-down stops the streams at once, leaving them open for
+// the next run.
 func launch(ctx context.Context, c launchConfig) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -194,14 +226,22 @@ func launch(ctx context.Context, c launchConfig) error {
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
 	var waitErr error
+	forwarded := false
 	for running := true; running; {
 		select {
 		case waitErr = <-exited:
 			running = false
 			c.status.toTerminal()
 		case sig := <-signals:
-			if sig != os.Interrupt { // Ctrl-C reached claude from the terminal
+			switch {
+			case sig == os.Interrupt: // Ctrl-C reached claude from the terminal
+			case !forwarded:
+				forwarded = true
 				_ = cmd.Process.Signal(sig) //nolint:errcheck // claude may have exited already
+			default:
+				// Claude ignored the first one: whoever sent them wants it gone.
+				c.status.printf("%v again: killing claude", sig)
+				_ = cmd.Process.Kill() //nolint:errcheck // claude may have exited already
 			}
 		case err := <-observed:
 			c.status.printf("streaming stopped: %v; claude keeps running unobserved", err)
@@ -209,9 +249,18 @@ func launch(ctx context.Context, c launchConfig) error {
 		}
 	}
 	close(end)
-	if observed != nil {
-		if err := <-observed; err != nil {
-			c.status.printf("%v", err)
+	for observed != nil {
+		select {
+		case err := <-observed:
+			if err != nil {
+				c.status.printf("%v", err)
+			}
+			observed = nil
+		case sig := <-signals:
+			// Claude has exited: stop streaming now rather than after the
+			// settle and the final flush. Follow only stops the streams.
+			c.status.printf("%v: stopping the streams without closing them; the next run resumes them", sig)
+			cancel()
 		}
 	}
 	return exitCode(waitErr)
