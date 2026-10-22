@@ -27,7 +27,8 @@ var (
 const maxSubagentEntries = 1024
 
 // store is a directory of Claude transcripts, resolved from the configured
-// home and checkout, never from a hook-supplied path. The home may be a
+// home and a launch directory or a listed store name, never from a path
+// found in a transcript. The home may be a
 // user-managed symlink; the folders below it may not.
 type store struct {
 	home    string
@@ -49,17 +50,13 @@ func projectStore(home, dir string) (*store, error) {
 		return nil, errors.New("claude: the Claude home and the checkout must be absolute paths")
 	}
 	dir = filepath.Clean(dir)
-	s := newStore(home, "projects", nonAlphanumeric.ReplaceAllString(dir, "-"))
+	s := newStore(home, "projects", encodeDir(dir))
 	s.launch = dir
 	return s, nil
 }
 
-// holds reports whether transcript is session id's file in s: the
-// hook-supplied path is only compared with the derived one, never opened.
-func (s *store) holds(id, transcript string) bool {
-	_, path, err := s.file(id)
-	return err == nil && path == filepath.Clean(transcript)
-}
+// encodeDir is Claude's project store name for launch directory dir.
+func encodeDir(dir string) string { return nonAlphanumeric.ReplaceAllString(dir, "-") }
 
 // checkout is the directory tree Claude sessions must be launched in: the
 // checkout root as configured and, if it differs, with links resolved.
@@ -74,32 +71,32 @@ func newCheckout(repo string) checkout {
 	return c
 }
 
-// dirs returns dir, cleaned, and its ancestors up to the checkout root,
-// innermost first, or nil when dir is not an absolute path inside the
-// checkout (after cleaning, so .. never escapes it). It only compares paths.
-func (c checkout) dirs(dir string) []string {
+// contains reports whether dir is an absolute path, after cleaning (so ..
+// never escapes), at the checkout root or inside it. It only compares paths.
+func (c checkout) contains(dir string) bool {
 	if !filepath.IsAbs(dir) {
-		return nil
+		return false
 	}
 	dir = filepath.Clean(dir)
 	for _, root := range c.roots {
-		rel, err := filepath.Rel(root, dir)
-		if err != nil || !filepath.IsLocal(rel) {
-			continue
-		}
-		var dirs []string
-		for d := dir; ; d = filepath.Dir(d) {
-			dirs = append(dirs, d)
-			if d == root || d == filepath.Dir(d) {
-				return dirs
-			}
+		if rel, err := filepath.Rel(root, dir); err == nil && filepath.IsLocal(rel) {
+			return true
 		}
 	}
-	return nil
+	return false
 }
 
-// contains reports whether dir is the checkout root or inside it.
-func (c checkout) contains(dir string) bool { return c.dirs(dir) != nil }
+// encoded returns the project store names of the checkout root, as
+// configured and with links resolved: a store whose name starts with one of
+// them may hold the checkout's sessions (the encoding is lossy, so it may
+// also hold a sibling's, e.g. /repo-other's for /repo).
+func (c checkout) encoded() []string {
+	names := make([]string, 0, len(c.roots))
+	for _, root := range c.roots {
+		names = append(names, encodeDir(root))
+	}
+	return names
+}
 
 // validSessionID refuses IDs that could become paths, device names or
 // terminal escapes.

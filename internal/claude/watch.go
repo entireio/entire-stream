@@ -13,8 +13,8 @@ import (
 	"github.com/entireio/entire-stream/internal/localfs"
 )
 
-// Copied from internal/streamobserver/watch.go: one native watcher for the
-// project stores and the opted-in roots' subagent stores.
+// Copied from internal/streamobserver/watch.go: one native watcher for a
+// session's project store and its subagents/ folder.
 
 type watchLocation struct {
 	path     string
@@ -52,7 +52,7 @@ func newDirectoryWatch(s *store) (*directoryWatch, error) {
 	}
 	root := &directoryTarget{store: s}
 	w := &directoryWatch{watcher: native, root: root, targets: map[*store]*directoryTarget{s: root}, paths: map[string]os.FileInfo{}}
-	if _, err := w.refresh(); err != nil {
+	if err := w.refresh(); err != nil {
 		return nil, errors.Join(err, native.Close())
 	}
 	return w, nil
@@ -72,23 +72,13 @@ func (w *directoryWatch) add(s *store) error {
 		return nil
 	}
 	w.targets[s] = &directoryTarget{store: s}
-	_, err := w.refresh()
+	err := w.refresh()
 	if err != nil {
 		delete(w.targets, s)
-		if _, again := w.refresh(); again != nil {
+		if again := w.refresh(); again != nil {
 			return errors.Join(err, again)
 		}
 	}
-	return err
-}
-
-// drop stops watching a store (an ended root's subagents).
-func (w *directoryWatch) drop(s *store) error {
-	if _, ok := w.targets[s]; !ok || s == w.root.store {
-		return nil
-	}
-	delete(w.targets, s)
-	_, err := w.refresh()
 	return err
 }
 
@@ -150,18 +140,14 @@ func watchDirectoryInfo(root *os.Root, path, full string, atStore bool) (watchLo
 
 // refresh attaches the watches before the caller scans. It reconciles
 // subscriptions as a set, so moving one store's watch off a shared ancestor
-// never detaches the others. It reports whether any location changed.
-func (w *directoryWatch) refresh() (bool, error) {
+// never detaches the others.
+func (w *directoryWatch) refresh() error {
 	locations := make(map[*directoryTarget]watchLocation)
 	desired := make(map[string]os.FileInfo)
-	changed := false
 	for _, target := range w.targets {
 		loc, err := target.store.watchDirectory()
 		if err != nil {
-			return false, err
-		}
-		if target.location.path != loc.path || target.location.info == nil || !os.SameFile(target.location.info, loc.info) {
-			changed = true
+			return err
 		}
 		locations[target] = loc
 		desired[loc.path] = loc.info
@@ -174,22 +160,21 @@ func (w *directoryWatch) refresh() (bool, error) {
 		}
 		if slices.Contains(current, path) {
 			if err := w.remove(path); err != nil {
-				return false, err
+				return err
 			}
 		}
 		if err := w.watcher.Add(path); err != nil {
-			return false, fmt.Errorf("watch the Claude session directory (check filesystem support and open-file/watch limits): %w", err)
+			return fmt.Errorf("watch the Claude session directory (check filesystem support and open-file/watch limits): %w", err)
 		}
 		after, err := os.Lstat(path)
 		if err != nil || !after.IsDir() || after.Mode()&os.ModeSymlink != 0 || !os.SameFile(info, after) {
-			return false, errors.New("claude: a transcript watch directory changed while attaching; restart 'entire live claude'")
+			return errors.New("claude: a transcript watch directory changed while attaching; restart 'entire live'")
 		}
-		changed = true
 	}
 	for path := range w.paths {
 		if _, ok := desired[path]; !ok {
 			if err := w.remove(path); err != nil {
-				return false, err
+				return err
 			}
 		}
 	}
@@ -197,7 +182,7 @@ func (w *directoryWatch) refresh() (bool, error) {
 		target.location = loc
 	}
 	w.paths = desired
-	return changed, nil
+	return nil
 }
 
 func (w *directoryWatch) remove(path string) error {
@@ -225,7 +210,7 @@ func (w *directoryWatch) changed(event fsnotify.Event) ([]storeChange, error) {
 	for _, target := range w.targets {
 		loc := target.location
 		if path == loc.path || pathAncestor(path, loc.fullPath) {
-			if _, err := w.refresh(); err != nil {
+			if err := w.refresh(); err != nil {
 				return nil, err
 			}
 			// Directory-level events differ by OS. Conservatively reconcile

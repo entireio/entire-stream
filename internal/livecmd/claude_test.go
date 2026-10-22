@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -89,11 +90,10 @@ func claudeCommand(t *testing.T, dir, fake string) []string {
 }
 
 // runFakeClaude runs `entire live claude` with a fake claude that reports
-// its arguments, its stdin and whether it was opted in, then exits with code.
+// its arguments and its stdin, then exits with code.
 func runFakeClaude(t *testing.T, dir, code string) (stdout, stderr string, err error) {
 	t.Helper()
-	fake := script(t, "claude", `case "$ENTIRE_LIVE" in http://127.0.0.1:*/live-hook#*) echo opted-in;; *) echo "not opted in";; esac
-printf 'args:'; for a in "$@"; do printf ' [%s]' "$a"; done; echo
+	fake := script(t, "claude", `printf 'args:'; for a in "$@"; do printf ' [%s]' "$a"; done; echo
 cat
 echo to-stderr >&2
 exit `+code+"\n")
@@ -102,8 +102,8 @@ exit `+code+"\n")
 	return out.String(), errout.String(), err
 }
 
-// claude's exit code, arguments and stdio pass through, opted in; the state
-// directory is kept out of git through info/exclude.
+// claude's exit code, arguments and stdio pass through, with a new session
+// ID; the state directory is kept out of git through info/exclude.
 func TestClaudeRunsOptedInAndPassesItsExitCode(t *testing.T) {
 	dir := checkout(t)
 	stdout, stderr, err := runFakeClaude(t, dir, "7")
@@ -111,8 +111,8 @@ func TestClaudeRunsOptedInAndPassesItsExitCode(t *testing.T) {
 	if !errors.As(err, &exit) || exit.Code != 7 {
 		t.Fatalf("err = %v, want claude's exit code 7", err)
 	}
-	if want := "opted-in\nargs: [-p] [a b]\nfrom-stdin\n"; stdout != want {
-		t.Fatalf("stdout = %q, want %q", stdout, want)
+	if want := regexp.MustCompile(`^args: \[--session-id\] \[[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\] \[-p\] \[a b\]\nfrom-stdin\n$`); !want.MatchString(stdout) {
+		t.Fatalf("stdout = %q, want %s", stdout, want)
 	}
 	if !strings.Contains(stderr, "to-stderr") || strings.Contains(stderr, "SECRET") {
 		t.Fatalf("stderr = %q", stderr)
@@ -123,9 +123,6 @@ func TestClaudeRunsOptedInAndPassesItsExitCode(t *testing.T) {
 	}
 	if out, err := exec.CommandContext(t.Context(), "git", "-C", dir, "status", "--porcelain", "--untracked-files=all").CombinedOutput(); err != nil || len(out) != 0 {
 		t.Fatalf("git status = %q, %v; want clean", out, err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, hookState)); err != nil {
-		t.Fatalf("hook state: %v", err)
 	}
 
 	if _, _, err := runFakeClaude(t, dir, "0"); err != nil {
@@ -145,7 +142,7 @@ func TestSecondObserverFailsWithWhatToDo(t *testing.T) {
 	ran := filepath.Join(t.TempDir(), "ran")
 	fake := script(t, "claude", "touch '"+ran+"'\n")
 	err := Run(t.Context(), claudeCommand(t, dir, fake), strings.NewReader(""), io.Discard, io.Discard, false)
-	if !errors.Is(err, livestream.ErrStateLocked) || !strings.Contains(err.Error(), "entire live claude --no-launch") {
+	if !errors.Is(err, livestream.ErrStateLocked) || !strings.Contains(err.Error(), "stop that 'entire live claude' first") {
 		t.Fatalf("err = %v, want the lock error and what to do", err)
 	}
 	if _, err := os.Stat(ran); !errors.Is(err, os.ErrNotExist) {
@@ -195,20 +192,17 @@ func (b *syncBuffer) String() string {
 }
 
 // While claude runs no status line reaches the terminal: a status line
-// caused meanwhile (a refused hook) goes to the log, and the summary follows
-// claude's exit.
+// caused meanwhile (its session starting) goes to the log, and the summary
+// follows claude's exit.
 func TestNoStatusWhileClaudeRuns(t *testing.T) {
-	if _, err := exec.LookPath("curl"); err != nil {
-		t.Skip("needs curl for the fake claude's hook")
-	}
 	dir := checkout(t)
-	fake := script(t, "claude", `echo START
-curl -s -o /dev/null -H "Authorization: Bearer ${ENTIRE_LIVE#*#}" -d '{"repo":"/elsewhere","sessionId":"s1","transcript":"/t/s1.jsonl","kind":"SessionStart"}' "${ENTIRE_LIVE%%#*}"
-sleep 1
+	args, _ := writingClaude(t, dir, "http://127.0.0.1:1", `echo START
+printf '%s\n' "$LINE" > "$TRANSCRIPT"
+for i in $(seq 200); do grep -q 'Streaming Claude session' "$LOG" 2>/dev/null && break; sleep 0.05; done
 echo END
 `)
 	var term syncBuffer
-	err := Run(t.Context(), claudeCommand(t, dir, fake), strings.NewReader(""), &term, &term, false)
+	err := Run(t.Context(), args, strings.NewReader(""), &term, &term, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,8 +221,8 @@ echo END
 		t.Fatalf("the log path is not announced before and after claude:\n%s", out)
 	}
 	data, err := os.ReadFile(logPath)
-	if err != nil || !strings.Contains(string(data), `Refused a hook from "/elsewhere": outside the checkout`) {
-		t.Fatalf("status log = %q, %v; want the refused hook", data, err)
+	if err != nil || !strings.Contains(string(data), "Streaming Claude session") {
+		t.Fatalf("status log = %q, %v; want the session's start", data, err)
 	}
 	if info, err := os.Stat(logPath); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("status log mode: %v %v", info, err)

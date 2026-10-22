@@ -44,7 +44,7 @@ var layers = []layer{
 		module + "/internal/localfs",
 		"github.com/entireio/cli/transcript",
 		"github.com/fsnotify/fsnotify",
-	}},
+	}, forbidden: []string{netHTTP}},
 	{pkg: module + "/internal/entireapi"},
 	{pkg: module + "/internal/livecmd", allowed: []string{
 		module + "/internal/claude",

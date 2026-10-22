@@ -38,8 +38,8 @@ local-development overrides `--api URL`, `--repo-id ULID`, `--entire BIN`,
 `--viewer URL`. `entire live claude` also takes `--claude BIN`.
 
 Removed: `entire live claude --no-launch`, `entire live hooks install|uninstall`,
-the first-use hook consent, `--install-hooks`, and `ENTIRE_LIVE`. `entire live
-hook` stays as a hidden no-op for one release (see Migration).
+`entire live hook`, the first-use hook consent, `--install-hooks`, and
+`ENTIRE_LIVE`.
 
 ### `entire live claude`
 
@@ -111,6 +111,29 @@ its `subagents/` folder, the 250 ms debounce, starting the stream once the
 transcript exists, child streams `<parent>:agent:<agentId>`, the
 `Transcript.Subagents` naming, the safe no-symlink opens, and the final flush.
 
+As built in Phase A (where it differs from the sketch above):
+
+- `Expect` returns `(Session, error)`: it refuses an invalid or subagent id,
+  and a `dir` outside the checkout, before anything is launched.
+- `Session` has `ID`, `Dir` (the transcript's `cwd` for `Locate`, the launch
+  folder for `Expect`) and `Transcript` (the path, for messages only), plus
+  its project store, unexported. `Listed` has `ID`, `Dir`, `Modified` and
+  `Size`. `Config` keeps `Repo`, `ClaudeHome`, `Report` and `FinalFlush`.
+- `Locate`'s refusals wrap exported errors, one each: `ErrInvalidID`,
+  `ErrSubagentID` (the message names the root to use), `ErrUnknownSession`,
+  `ErrOutsideCheckout` (the message says where it ran) and `ErrNotRegular`
+  (a symlinked transcript or project store). It reads at most the first 100
+  lines (16 MiB) for a `cwd`. If several stores have the id, the newest
+  written one inside the checkout is used.
+- `List` scans at most 256 matching stores and reads the first lines of the
+  newest 500 transcripts, so it lists at most 500 sessions.
+- `Follow` reports "Waiting for Claude session …" when the transcript doesn't
+  exist yet. Children are ended with the root (there is no `SubagentStop`).
+- The git helpers that lived in the installer (`ResolveCheckout`,
+  `EnsureExcluded`) moved to `internal/livecmd/checkout.go`: they are the
+  command's concern, and `internal/claude` no longer runs git or imports
+  `net/http` (`internal/archtest` now forbids it).
+
 Removed from `internal/claude`: `hook.go` (receiver, `HandleHook`,
 `ENTIRE_LIVE`), `hookstate.go`, `install.go`, the opt-in and refusal logic, and
 the multi-store bookkeeping for unknown sessions. `internal/livecmd` gains
@@ -118,16 +141,10 @@ the multi-store bookkeeping for unknown sessions. `internal/livecmd` gains
 
 ## Migration
 
-Checkouts where an earlier `entire live` installed hooks still run `entire live
-hook` from `.claude/settings.local.json`. So:
-
-- `entire live hook` stays as a hidden command that reads nothing and exits 0,
-  so those hooks never fail Claude.
-- On start, `entire live claude` and `attach` remove the old `entire live hook`
-  entries from the checkout's `.claude/settings.local.json` (only those exact
-  entries; other hooks, including the ACP prototype's, stay), and say so once.
-  `.entire/tmp/claude-hooks.json` is deleted.
-- The no-op `hook` command is removed in a later release.
+None. `entire live` was never released, so no checkout depends on its old
+hooks: `entire live hook` is removed outright, and nothing cleans up hook
+entries an earlier development build may have written (remove them by hand if
+needed).
 
 ## Limits
 
@@ -165,13 +182,13 @@ Done when:
       subagent id, each with a clear error.
 - [ ] `List` returns only sessions inside the checkout (a `/repo-other`
       sibling is excluded), newest first.
-- [ ] `hook.go`, `hookstate.go`, `install.go` are gone; `internal/archtest`'s
-      opt-in and installer-coexistence tests are removed or rewritten.
+- [ ] `hook.go`, `hookstate.go`, `install.go` are gone, with their tests and
+      `internal/archtest`'s opt-in and installer-coexistence tests.
 
 ### Phase B: `internal/livecmd` commands
 
-Work: `claude` with `--session-id` handling, `attach`, `list`, the hidden
-no-op `hook`, the old-hook cleanup; remove `hooks`, consent, `--no-launch`.
+Work: `claude` with `--session-id` handling, `attach`, `list`; remove `hook`,
+`hooks`, consent, `--no-launch`.
 
 Done when:
 
@@ -185,11 +202,7 @@ Done when:
       subagent id, another checkout's session, and an unknown id; Ctrl-C
       leaves the stream open and a second `attach` resumes it.
 - [ ] `list` prints `claude:<id>` references that `attach` accepts.
-- [ ] `entire live hook` exits 0 without reading stdin; starting `claude` or
-      `attach` removes old `entire live hook` entries and keeps every other
-      hook.
-- [ ] `entire live claude` writes nothing to `.claude/settings.local.json` in
-      a checkout that never had the old hooks.
+- [ ] `entire live claude` and `attach` write nothing to `.claude/`.
 
 ### Phase C: docs and end to end
 
@@ -208,5 +221,34 @@ Done when:
       4. Ctrl-C the attach and attach again: resumes, no duplicates or gaps;
       5. a subagent in a launched session: `subagent.spawned` and the child
          stream;
-      6. `entire live claude -- --resume <id>` of a closed session: new stream;
-      7. a checkout with old hooks: they're removed, the prototype's stay.
+      6. `entire live claude -- --resume <id>` of a closed session: new stream.
+
+### Phase D: delete the ACP prototype
+
+Everything the prototype needs is recoverable from git history; nothing of it
+is kept. Codex and Pi then don't stream until they get agent packages on this
+path (a follow-up, copying from history).
+
+Work: delete `cmd/entire-stream`, `cmd/acp-debug-server`, `cmd/acp-chat`,
+`internal/streamcmd`, `internal/claudehooks`, `internal/streamobserver`,
+`internal/stream`, `internal/acpdebug`, `internal/acpchat`,
+`internal/acpclient`; the prototype-only scripts and fixtures (smoke, interop,
+observer smoke, `with-server.sh`, their `testdata/`); their `mise` tasks and
+tools (`dev`, `test:smoke`, `test:interop`, `deps:interop`, Python and uv) and
+CI steps; `docs/observer.md`, `docs/subagents-followups.md`, the README's ACP
+sections and the prototype half of `AGENTS.md`; `internal/archtest`'s
+prototype list and rules. `internal/localfs` stays only if the final path
+still uses it.
+
+Done when:
+
+- [ ] `go build ./...`, `go vet ./...`, `go test -race ./...`, `mise run lint`
+      and `mise run check` pass, and CI is green.
+- [ ] `go mod tidy` has dropped the dependencies only the prototype used.
+- [ ] `grep` finds no reference to a deleted path or command (`entire stream`,
+      `acp-debug-server`, `acp-chat`, `ENTIRE_STREAM`, `streamobserver`, …) in
+      code, docs, `mise.toml`, CI or `.golangci.yaml`.
+- [ ] `entire live claude -- -p "…"` against local entire-api still gives a
+      `live-stream-replay --check` MATCH.
+- [ ] The follow-ups list Codex and Pi on the final path as the way back to
+      streaming them.

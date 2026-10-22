@@ -1,8 +1,9 @@
 package livecmd
 
 import (
-	"bufio"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -31,14 +32,12 @@ import (
 // ignored by the CLI's .entire/.gitignore; without it, excludeRule goes into
 // git's info/exclude.
 const (
-	stateDir      = ".entire/tmp"
-	streamState   = stateDir + "/streaming.json"
-	hookState     = stateDir + "/claude-hooks.json"
-	statusLog     = stateDir + "/stream.log" // status while claude runs
-	maxLogBytes   = 1 << 20                  // then stream.log moves to stream.log.1
-	excludeRule   = "/.entire/tmp/"
-	statusPrefix  = "entire live: "
-	sessionEndMax = 2 * time.Second // how long to wait for Claude's SessionEnd after it exits
+	stateDir     = ".entire/tmp"
+	streamState  = stateDir + "/streaming.json"
+	statusLog    = stateDir + "/stream.log" // status while claude runs
+	maxLogBytes  = 1 << 20                  // then stream.log moves to stream.log.1
+	excludeRule  = "/.entire/tmp/"
+	statusPrefix = "entire live: "
 )
 
 // claudeOptions are `entire live claude`'s flags and the arguments after
@@ -64,8 +63,8 @@ func claudeFlags(o *claudeOptions, errout io.Writer) *flag.FlagSet {
 	flags.StringVar(&o.repoID, "repo-id", "", "repo `ULID` instead of the resolved one; with --api as well, 'entire repo view' is not run")
 	flags.StringVar(&o.home, "claude-config-dir", os.Getenv("CLAUDE_CONFIG_DIR"), "Claude home `DIR` (default $CLAUDE_CONFIG_DIR, then ~/.claude; Entire filters CLAUDE_CONFIG_DIR unless ENTIRE_PLUGIN_ENV=CLAUDE_CONFIG_DIR)")
 	flags.StringVar(&o.claude, "claude", "claude", "the claude `BIN` to run (on PATH)")
-	flags.BoolVar(&o.install, "install-hooks", false, "consent to installing the local hooks (or refresh them) without asking")
-	flags.BoolVar(&o.noLaunch, "no-launch", false, "run only the observer and print the "+claude.Env+" export until Ctrl-C: start Claude with it yourself, restart an observer for a Claude that keeps running, or serve several Claudes in one checkout")
+	flags.BoolVar(&o.install, "install-hooks", false, "ignored: entire live no longer installs hooks")
+	flags.BoolVar(&o.noLaunch, "no-launch", false, "no longer supported")
 	flags.StringVar(&o.viewer, "viewer", "", "a live viewer `URL` printed with each session's ID")
 	return flags
 }
@@ -83,11 +82,13 @@ func parseClaudeFlags(args []string, errout io.Writer) (claudeOptions, error) {
 	return o, nil
 }
 
-// runClaude is `entire live claude`: it streams the checkout's opted-in
-// Claude sessions to entire-api and runs claude opted in, in this terminal,
-// exiting with claude's exit code (an *ExitCodeError when it isn't 0). With
-// --no-launch it runs only the observer until interrupted.
-func runClaude(ctx context.Context, args []string, in io.Reader, out, errout io.Writer, interactive bool) error {
+// runClaude is `entire live claude`: it runs claude in this terminal with a
+// new session ID (--session-id) and streams that session to entire-api,
+// exiting with claude's exit code (an *ExitCodeError when it isn't 0).
+//
+// Interim (docs/specs/live-command.md, Phase B rewrites it): the ID is always
+// added, --no-launch and --install-hooks are accepted but do nothing more.
+func runClaude(ctx context.Context, args []string, in io.Reader, out, errout io.Writer) error {
 	o, err := parseClaudeFlags(args, errout)
 	if errors.Is(err, flag.ErrHelp) {
 		return nil
@@ -95,13 +96,14 @@ func runClaude(ctx context.Context, args []string, in io.Reader, out, errout io.
 	if err != nil {
 		return fmt.Errorf("parse live claude flags: %w", err)
 	}
-	claudeBin := ""
-	if !o.noLaunch {
-		if claudeBin, err = exec.LookPath(o.claude); err != nil {
-			return fmt.Errorf("find claude (pass --claude BIN): %w", err)
-		}
+	if o.noLaunch {
+		return errors.New("--no-launch is no longer supported: run claude through 'entire live claude'")
 	}
-	project, err := claude.ResolveCheckout(ctx, o.cwd)
+	claudeBin, err := exec.LookPath(o.claude)
+	if err != nil {
+		return fmt.Errorf("find claude (pass --claude BIN): %w", err)
+	}
+	project, err := resolveCheckout(ctx, o.cwd)
 	if err != nil {
 		return fmt.Errorf("resolve checkout: %w", err)
 	}
@@ -109,19 +111,10 @@ func runClaude(ctx context.Context, args []string, in io.Reader, out, errout io.
 	if err != nil {
 		return err
 	}
-	install, err := hooksConsent(ctx, project, o.install, interactive, in, errout)
-	if err != nil {
-		return err
-	}
-	if install {
-		if _, err := project.ChangeHooks(ctx, true); err != nil {
-			return fmt.Errorf("install live stream hooks: %w", err)
-		}
-	}
 	if err := ensureStateDir(project.Repo); err != nil {
 		return err
 	}
-	if err := project.EnsureExcluded(ctx, streamState, excludeRule, "# Live stream state (entire-live)"); err != nil {
+	if err := project.ensureExcluded(ctx, streamState, excludeRule, "# Live stream state (entire-live)"); err != nil {
 		return fmt.Errorf("keep %s out of git: %w", stateDir, err)
 	}
 
@@ -148,7 +141,7 @@ func runClaude(ctx context.Context, args []string, in io.Reader, out, errout io.
 	})
 	defer client.Close()
 	if err := client.Err(); errors.Is(err, livestream.ErrStateLocked) {
-		return fmt.Errorf("start the live stream: %w; stop that 'entire live claude' first (for several Claudes in one checkout, run one 'entire live claude --no-launch' and start each claude with its export)", err)
+		return fmt.Errorf("start the live stream: %w; stop that 'entire live claude' first", err)
 	} else if err != nil {
 		return fmt.Errorf("start the live stream: %w", err)
 	}
@@ -157,13 +150,6 @@ func runClaude(ctx context.Context, args []string, in io.Reader, out, errout io.
 		link:    func(id string) { status.line(liveLink(id, o.viewer, apiURL, repoID)) },
 	}
 
-	if o.noLaunch {
-		ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		return observe(ctx, project.Repo, home, starter, status, func(env string) {
-			fmt.Fprintf(out, "In another terminal inside %q (the checkout root or any folder in it), set:\n\n  export %s='%s'\n\nThen start Claude normally (with the same config directory). Claude sessions started with the previous observer's value keep streaming.\nStop this observer with Ctrl-C (the streams stay open).\n", project.Repo, claude.Env, env)
-		}, nil)
-	}
 	logPath := filepath.Join(project.Repo, statusLog)
 	status.printf("status while claude runs: %s", logPath)
 	err = launch(ctx, launchConfig{
@@ -173,34 +159,6 @@ func runClaude(ctx context.Context, args []string, in io.Reader, out, errout io.
 	client.Close() // its last reports go to stderr, before the summary
 	status.summary(starter.started(), filepath.Join(project.Repo, streamState), logPath)
 	return err
-}
-
-// hooksConsent says whether to install the local hooks: they are missing
-// and the user consented (--install-hooks, or yes at the prompt on a
-// terminal), or --install-hooks asks to refresh them. It fails when they are
-// missing without consent.
-func hooksConsent(ctx context.Context, project *claude.Checkout, install, interactive bool, in io.Reader, errout io.Writer) (bool, error) {
-	installed, err := project.HooksInstalled(ctx)
-	if err != nil {
-		return false, fmt.Errorf("inspect live stream hook installation: %w", err)
-	}
-	if installed || install {
-		return install, nil
-	}
-	if !interactive {
-		return false, errors.New("live stream hooks are not installed; run 'entire live hooks install' or pass --install-hooks")
-	}
-	fmt.Fprintf(errout, "Install the live stream's read-only hooks ('%s') into %s? Existing settings and hooks are preserved; a local git exclusion will be added. [y/N]\n", claude.HookCommand, claude.SettingsPath)
-	answer, err := confirm(ctx, in)
-	if err != nil {
-		return false, err
-	}
-	switch strings.ToLower(strings.TrimSpace(answer)) {
-	case "y", "yes":
-		return true, nil
-	default:
-		return false, errors.New("hook installation declined; nothing changed")
-	}
 }
 
 // checkCredentials gets the token and the target once before anything
@@ -234,34 +192,41 @@ type launchConfig struct {
 	log         string // status log while claude runs
 }
 
-// launch runs the observer and, once its receiver listens, claude opted in,
-// sharing the terminal. Ctrl-C reaches claude from the terminal and is left
-// to it; SIGTERM and SIGHUP are forwarded. When claude exits it waits up to
-// sessionEndMax for its SessionEnd hook, stops the observer (which sends
-// the ended sessions' last events within finalFlush) and returns claude's
-// exit code.
+// launch runs claude in this terminal as a new session with its own ID
+// (--session-id, added before the user's arguments) and follows that
+// session. Ctrl-C reaches claude from the terminal and is left to it;
+// SIGTERM and SIGHUP are forwarded. When claude exits, the session's last
+// lines are read, it is closed and flushed (claude.Follow's end), and
+// claude's exit code is returned.
 func launch(ctx context.Context, c launchConfig) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	ready := make(chan string, 1)
-	active := newActiveSessions()
-	observed := make(chan error, 1)
-	go func() {
-		observed <- observe(ctx, c.repo, c.home, c.starter, c.status, func(env string) { ready <- env }, active.set)
-	}()
-	var env string
-	select {
-	case env = <-ready:
-	case err := <-observed:
+	id, err := newSessionID()
+	if err != nil {
 		return err
 	}
+	dir := launchDir(c.repo)
+	cfg := claude.Config{Repo: c.repo, ClaudeHome: c.home, Report: c.status.line}
+	session, err := claude.Expect(cfg, dir, id)
+	if err != nil {
+		return fmt.Errorf("the Claude session to launch: %w", err)
+	}
+	end := make(chan struct{})
+	observed := make(chan error, 1)
+	go func() {
+		if err := claude.Follow(ctx, cfg, session, c.starter, end); err != nil {
+			observed <- fmt.Errorf("follow Claude session %s: %w", id, err)
+			return
+		}
+		observed <- nil
+	}()
 
 	signals := make(chan os.Signal, 4)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(signals)
-	cmd := exec.CommandContext(context.WithoutCancel(ctx), c.bin, c.args...) //nolint:gosec // the user's claude and arguments
+	cmd := exec.CommandContext(context.WithoutCancel(ctx), c.bin, append([]string{"--session-id", id}, c.args...)...) //nolint:gosec // the user's claude and arguments
+	cmd.Dir = dir
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = c.in, c.out, c.errout
-	cmd.Env = append(withoutEnv(os.Environ(), claude.Env), claude.Env+"="+env)
 	// Claude owns the terminal from now until it exits: status goes to the
 	// log, never into its TUI.
 	if err := c.status.toLog(c.log); err != nil {
@@ -284,22 +249,11 @@ func launch(ctx context.Context, c launchConfig) error {
 				_ = cmd.Process.Signal(sig) //nolint:errcheck // claude may have exited already
 			}
 		case err := <-observed:
-			c.status.printf("streaming stopped: %v; claude keeps running unobserved (run 'entire live claude --no-launch' in another terminal at the checkout to stream it again)", err)
+			c.status.printf("streaming stopped: %v; claude keeps running unobserved", err)
 			observed = nil
 		}
 	}
-
-	// Claude ran its SessionEnd hook before exiting; give the observer a
-	// moment to take it (or to receive it, if Claude didn't wait for it).
-	if idle := active.idle(); idle != nil && observed != nil {
-		select {
-		case <-idle:
-		case <-time.After(sessionEndMax):
-			c.status.printf("no SessionEnd from claude within %v; its stream stays open and resumes on the next 'entire live claude' in this checkout", sessionEndMax)
-		case <-signals:
-		}
-	}
-	cancel()
+	close(end)
 	if observed != nil {
 		if err := <-observed; err != nil {
 			c.status.printf("%v", err)
@@ -308,48 +262,43 @@ func launch(ctx context.Context, c launchConfig) error {
 	return exitCode(waitErr)
 }
 
-// activeSessions is the count claude.Config.Active reports: the sessions
-// that got a hook and no SessionEnd yet.
-type activeSessions struct {
-	mu   sync.Mutex
-	n    int
-	zero chan struct{} // closed while n is 0; replaced when n rises
-}
-
-func newActiveSessions() *activeSessions {
-	zero := make(chan struct{})
-	close(zero)
-	return &activeSessions{zero: zero}
-}
-
-// set is claude.Config.Active.
-func (a *activeSessions) set(n int) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	switch {
-	case n == 0 && a.n > 0:
-		close(a.zero)
-	case n > 0 && a.n == 0:
-		a.zero = make(chan struct{})
+// launchDir is where claude runs: this process's directory when it is in
+// the checkout, else the checkout root.
+func launchDir(repo string) string {
+	wd, err := os.Getwd()
+	if err != nil {
+		return repo
 	}
-	a.n = n
+	for _, d := range []string{wd, resolved(wd)} {
+		if rel, err := filepath.Rel(repo, d); err == nil && filepath.IsLocal(rel) {
+			return d
+		}
+	}
+	return repo
 }
 
-// idle returns nil when no session is active, else a channel closed once
-// none is: a 0 reported before the current sessions became active never
-// satisfies it.
-func (a *activeSessions) idle() <-chan struct{} {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.n == 0 {
-		return nil
+func resolved(path string) string {
+	if r, err := filepath.EvalSymlinks(path); err == nil {
+		return r
 	}
-	return a.zero
+	return path
+}
+
+// newSessionID is a random (version 4) UUID, as claude's --session-id needs.
+func newSessionID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("generate a session ID: %w", err)
+	}
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	h := hex.EncodeToString(b[:])
+	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:], nil
 }
 
 // ensureStateDir creates <repo>/.entire/tmp (0700) if missing, and refuses
 // it when .entire or .entire/tmp is a symbolic link: the stream state, its
-// lock, the hook state and the status log go there, and a link committed to
+// lock and the status log go there, and a link committed to
 // a cloned checkout must not send them elsewhere.
 func ensureStateDir(repo string) error {
 	dir, err := os.OpenRoot(repo)
@@ -374,21 +323,6 @@ func ensureStateDir(repo string) error {
 	return nil
 }
 
-// observe runs the Claude agent package on the checkout until ctx ends.
-func observe(ctx context.Context, repo, home string, starter claude.Starter, status *statusWriter, ready func(string), active func(int)) error {
-	err := claude.Run(ctx, claude.Config{
-		Repo: repo, ClaudeHome: home,
-		HookState: filepath.Join(repo, hookState),
-		Ready:     ready,
-		Active:    active,
-		Report:    status.line,
-	}, starter)
-	if err != nil {
-		return fmt.Errorf("observe Claude sessions: %w", err)
-	}
-	return nil
-}
-
 // exitCode turns claude's Wait result into the command's result: nil for
 // status 0, an *ExitCodeError otherwise (128+N when a signal killed it).
 func exitCode(err error) error {
@@ -403,17 +337,6 @@ func exitCode(err error) error {
 		return &ExitCodeError{Code: 128 + int(ws.Signal())}
 	}
 	return &ExitCodeError{Code: exit.ExitCode()}
-}
-
-// withoutEnv drops name from env.
-func withoutEnv(env []string, name string) []string {
-	kept := env[:0:0]
-	for _, e := range env {
-		if !strings.HasPrefix(e, name+"=") {
-			kept = append(kept, e)
-		}
-	}
-	return kept
 }
 
 // linkStarter prints a session's live link the first time it starts and
@@ -668,22 +591,4 @@ func claudeHome(home string) (string, error) {
 		return "", fmt.Errorf("resolve Claude home: %w", err)
 	}
 	return abs, nil
-}
-
-// confirm reads one answer line synchronously: an arbitrary caller-owned
-// io.Reader cannot be interrupted by context cancellation, so cancellation is
-// checked before and after the read, and no goroutine is left blocked on
-// input. Ctrl-C keeps its normal process exit during consent.
-func confirm(ctx context.Context, in io.Reader) (string, error) {
-	if err := ctx.Err(); err != nil {
-		return "", fmt.Errorf("confirm hook installation: %w", err)
-	}
-	text, readErr := bufio.NewReader(io.LimitReader(in, 1024)).ReadString('\n')
-	if err := ctx.Err(); err != nil {
-		return "", fmt.Errorf("confirm hook installation: %w", err)
-	}
-	if readErr != nil {
-		return "", errors.New("hook installation was not confirmed")
-	}
-	return text, nil
 }

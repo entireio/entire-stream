@@ -7,13 +7,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 )
 
 // userLine is a Claude transcript line the adapter turns into a record.
@@ -63,78 +61,60 @@ func (in *ingest) stored(id string) []string {
 	return append([]string(nil), in.kinds[id]...)
 }
 
-// hookingClaude is `entire live claude` on dir against api, with a fake
-// claude that runs body with HOOK KIND posting a hook of session s1 to the
-// observer as `entire live hook` would. It returns the command's arguments
-// and s1's transcript path.
-func hookingClaude(t *testing.T, dir, api, body string) (args []string, transcript string) {
+// ids returns the sessions the ingest has events of.
+func (in *ingest) ids() []string {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	var ids []string
+	for id := range in.kinds {
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+// writingClaude is `entire live claude` on dir against api, with a fake
+// claude that runs body with TRANSCRIPT set to its session's transcript
+// (in the project store of the folder it runs in, from its --session-id),
+// LINE to a transcript line and LOG to the status log. It returns the
+// command's arguments and the Claude home.
+func writingClaude(t *testing.T, dir, api, body string) (args []string, home string) {
 	t.Helper()
 	repo, err := filepath.EvalSymlinks(dir) // the checkout as git resolves it
 	if err != nil {
 		t.Fatal(err)
 	}
-	home := filepath.Join(t.TempDir(), "claude-home")
-	transcript = filepath.Join(home, "projects", regexp.MustCompile(`[^a-zA-Z0-9]`).ReplaceAllString(repo, "-"), "s1.jsonl")
-	fake := script(t, "claude", `HOOK() {
-  curl -s -o /dev/null -H "Authorization: Bearer ${ENTIRE_LIVE#*#}" -d "{\"repo\":\"`+repo+`\",\"sessionId\":\"s1\",\"transcript\":\"`+transcript+`\",\"kind\":\"$1\"}" "${ENTIRE_LIVE%%#*}"
-}
+	home = filepath.Join(t.TempDir(), "claude-home")
+	fake := script(t, "claude", `[ "$1" = --session-id ] || { echo "no --session-id" >&2; exit 3; }
+STORE='`+home+`/projects/'"$(pwd -P | sed 's/[^a-zA-Z0-9]/-/g')"
+mkdir -p "$STORE"
+TRANSCRIPT="$STORE/$2.jsonl"
+LINE='`+strings.TrimSuffix(userLine, "\n")+`'
 LOG='`+filepath.Join(repo, statusLog)+`'
 `+body)
 	return []string{
-		claudeCmd, cwdFlag, dir, installFlag, entireFlag, fakeEntire(t), claudeFlag, fake,
+		claudeCmd, cwdFlag, dir, entireFlag, fakeEntire(t), claudeFlag, fake,
 		apiFlag, api, repoIDFlag, testRepoID, homeFlag, home,
-	}, transcript
+	}, home
 }
 
-func needCurl(t *testing.T) {
-	t.Helper()
-	if _, err := exec.LookPath("curl"); err != nil {
-		t.Skip("needs curl for the fake claude's hooks")
-	}
-}
-
-// Claude exits with its session active and no SessionEnd: the command waits
-// sessionEndMax for it, then says so; the stream stays open.
-func TestWaitsForAMissingSessionEnd(t *testing.T) {
-	needCurl(t)
-	dir := checkout(t)
-	args, _ := hookingClaude(t, dir, "http://127.0.0.1:1", `HOOK SessionStart
-for i in $(seq 200); do grep -q 'Streaming Claude session s1' "$LOG" 2>/dev/null && break; sleep 0.05; done
-`)
-	var term syncBuffer
-	start := time.Now()
-	if err := Run(t.Context(), args, strings.NewReader(""), &term, &term, false); err != nil {
-		t.Fatal(err)
-	}
-	if took := time.Since(start); took < sessionEndMax {
-		t.Errorf("returned after %v, want the %v wait for SessionEnd", took, sessionEndMax)
-	}
-	if !strings.Contains(term.String(), "no SessionEnd from claude within "+sessionEndMax.String()) {
-		t.Errorf("output does not report the missing SessionEnd:\n%s", term.String())
-	}
-}
-
-// Claude sends SessionEnd just before exiting: the session is closed on the
-// server, its session.close acked.
-func TestSessionEndJustBeforeExitCloses(t *testing.T) {
-	needCurl(t)
+// Claude writes its transcript and exits: the session is streamed and
+// closed on the server, its session.close acked.
+func TestClaudeExitClosesTheSession(t *testing.T) {
 	dir := checkout(t)
 	in, api := newIngest(t)
-	args, transcript := hookingClaude(t, dir, api, "HOOK SessionStart\nHOOK SessionEnd\n")
-	if err := os.MkdirAll(filepath.Dir(transcript), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(transcript, []byte(userLine), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	args, _ := writingClaude(t, dir, api, `printf '%s\n' "$LINE" > "$TRANSCRIPT"`+"\n")
 	var term syncBuffer
 	if err := Run(t.Context(), args, strings.NewReader(""), &term, &term, false); err != nil {
 		t.Fatal(err)
 	}
-	if got := in.stored("s1"); len(got) == 0 || got[len(got)-1] != "session.close" {
-		t.Fatalf("stored %v, want the session closed\n%s", got, term.String())
+	ids := in.ids()
+	if len(ids) != 1 {
+		t.Fatalf("sessions %v, want one\n%s", ids, term.String())
 	}
-	if !strings.Contains(term.String(), "session s1: closed") {
+	if got := in.stored(ids[0]); len(got) == 0 || got[0] != "session.open" || got[len(got)-1] != "session.close" {
+		t.Fatalf("stored %v, want the session opened and closed\n%s", got, term.String())
+	}
+	if !strings.Contains(term.String(), "session "+ids[0]+": closed") {
 		t.Errorf("summary does not report the closed session:\n%s", term.String())
 	}
 }
@@ -192,12 +172,11 @@ func TestSymlinkedStateIsRefused(t *testing.T) {
 	}
 }
 
-// `entire live claude` run in a folder inside the checkout streams there
-// and launches claude there: claude keeps that folder's transcript in that
-// folder's Claude project directory and its hooks carry that cwd. The
-// session is streamed and closed; the state stays at the checkout root.
+// `entire live claude` run in a folder inside the checkout launches claude
+// there: claude keeps its transcript in that folder's Claude project
+// directory, and the session is streamed and closed from there; the state
+// stays at the checkout root.
 func TestSessionInSubfolderStreams(t *testing.T) {
-	needCurl(t)
 	dir := checkout(t)
 	repo, err := filepath.EvalSymlinks(dir) // the checkout as git resolves it
 	if err != nil {
@@ -209,30 +188,22 @@ func TestSessionInSubfolderStreams(t *testing.T) {
 	}
 	t.Chdir(sub)
 	in, api := newIngest(t)
-	home := filepath.Join(t.TempDir(), "claude-home")
-	transcript := filepath.Join(home, "projects", regexp.MustCompile(`[^a-zA-Z0-9]`).ReplaceAllString(sub, "-"), "s1.jsonl")
-	if err := os.MkdirAll(filepath.Dir(transcript), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(transcript, []byte(userLine), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	fake := script(t, "claude", `HOOK() {
-  curl -s -o /dev/null -H "Authorization: Bearer ${ENTIRE_LIVE#*#}" -d "{\"repo\":\"$(pwd -P)\",\"sessionId\":\"s1\",\"transcript\":\"`+transcript+`\",\"kind\":\"$1\"}" "${ENTIRE_LIVE%%#*}"
-}
-HOOK SessionStart
-HOOK SessionEnd
-`)
-	args := []string{claudeCmd, installFlag, entireFlag, fakeEntire(t), claudeFlag, fake, apiFlag, api, repoIDFlag, testRepoID, homeFlag, home}
+	args, home := writingClaude(t, dir, api, `printf '%s\n' "$LINE" > "$TRANSCRIPT"`+"\n")
+	args = append(args[:1], args[3:]...) // no --cwd: the checkout of the current folder
 	var term syncBuffer
 	if err := Run(t.Context(), args, strings.NewReader(""), &term, &term, false); err != nil {
 		t.Fatal(err)
 	}
-	if got := in.stored("s1"); len(got) == 0 || got[0] != "session.open" || got[len(got)-1] != "session.close" {
+	ids := in.ids()
+	if len(ids) != 1 {
+		t.Fatalf("sessions %v, want one\n%s", ids, term.String())
+	}
+	if got := in.stored(ids[0]); len(got) == 0 || got[0] != "session.open" || got[len(got)-1] != "session.close" {
 		t.Fatalf("stored %v, want the session opened and closed\n%s", got, term.String())
 	}
-	if strings.Contains(term.String(), "Refused") {
-		t.Errorf("a hook was refused:\n%s", term.String())
+	store := filepath.Join(home, "projects", regexp.MustCompile(`[^a-zA-Z0-9]`).ReplaceAllString(sub, "-"))
+	if _, err := os.Stat(filepath.Join(store, ids[0]+".jsonl")); err != nil {
+		t.Errorf("the transcript is not in the subfolder's store: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(repo, streamState)); err != nil {
 		t.Errorf("the stream state is not at the checkout root: %v", err)
