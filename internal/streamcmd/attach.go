@@ -1,4 +1,4 @@
-package livecmd
+package streamcmd
 
 import (
 	"context"
@@ -14,9 +14,9 @@ import (
 	"github.com/entireio/entire-stream/internal/claude"
 )
 
-// attachFlags defines `entire live attach`'s flags on o.
+// attachFlags defines `entire stream attach`'s flags on o.
 func attachFlags(o *streamOptions, errout io.Writer) *flag.FlagSet {
-	flags := newFlagSet("entire live attach", attachUsage, attachAbout, errout)
+	flags := newFlagSet("entire stream attach", attachUsage, attachAbout, errout)
 	o.define(flags)
 	return flags
 }
@@ -36,7 +36,7 @@ func parseAttachFlags(args []string, errout io.Writer) (o streamOptions, ref str
 	}
 	switch {
 	case ref == "":
-		return o, "", errors.New("missing the session to attach: entire live attach claude:<session-id> ('entire live list' shows them)")
+		return o, "", errors.New("missing the session to attach: entire stream attach claude:<session-id> ('entire stream list' shows them)")
 	case len(rest) > 0:
 		return o, "", fmt.Errorf("unexpected arguments %q: attach takes one session", rest)
 	}
@@ -47,7 +47,7 @@ func parseAttachFlags(args []string, errout io.Writer) (o streamOptions, ref str
 func parseRef(ref string) (string, error) {
 	agent, id, ok := strings.Cut(ref, ":")
 	if root, _, sub := strings.Cut(strings.TrimPrefix(ref, "claude:"), ":agent:"); sub {
-		return "", fmt.Errorf("%q is a subagent, which streams with its root session: entire live attach claude:%s", ref, root)
+		return "", fmt.Errorf("%q is a subagent, which streams with its root session: entire stream attach claude:%s", ref, root)
 	}
 	switch {
 	case !ok:
@@ -60,7 +60,7 @@ func parseRef(ref string) (string, error) {
 	return id, nil
 }
 
-// runAttach is `entire live attach claude:<id>`: it streams the session's
+// runAttach is `entire stream attach claude:<id>`: it streams the session's
 // history, then what it writes, until Ctrl-C (SIGINT) or SIGTERM, which
 // stop streaming and leave the stream open.
 func runAttach(ctx context.Context, args []string, errout io.Writer) error {
@@ -69,7 +69,7 @@ func runAttach(ctx context.Context, args []string, errout io.Writer) error {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("parse live attach flags: %w", err)
+		return fmt.Errorf("parse stream attach flags: %w", err)
 	}
 	id, err := parseRef(ref)
 	if err != nil {

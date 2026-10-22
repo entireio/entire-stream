@@ -152,7 +152,7 @@ type follower struct {
 	endAt, endBy time.Time
 }
 
-const watchStopped = "claude: the file watcher stopped; restart 'entire live'"
+const watchStopped = "claude: the file watcher stopped; restart 'entire stream'"
 
 func (f *follower) loop(end <-chan struct{}) error {
 	timer := time.NewTimer(time.Hour)

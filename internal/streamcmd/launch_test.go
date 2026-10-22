@@ -1,4 +1,4 @@
-package livecmd
+package streamcmd
 
 import (
 	"encoding/json"
@@ -91,14 +91,14 @@ func (in *ingest) ids() []string {
 	return ids
 }
 
-// fakeRun is `entire live claude` with a fake claude (writingClaude).
+// fakeRun is `entire stream claude` with a fake claude (writingClaude).
 type fakeRun struct {
 	args     []string // the command's arguments, without "-- claude-args"
 	home     string   // the Claude home
 	argsFile string   // claude's arguments, one per line, once it ran
 }
 
-// writingClaude is `entire live claude` on dir against api (liveEnv), with a fake
+// writingClaude is `entire stream claude` on dir against api (liveEnv), with a fake
 // claude that records its arguments, then runs body with ID set to its
 // session (its --session-id, --resume or -r), TRANSCRIPT to that session's
 // transcript (in the project store of the folder it runs in), LINE to a
@@ -220,7 +220,7 @@ func TestSymlinkedStateIsRefused(t *testing.T) {
 	}
 }
 
-// `entire live claude` run in a folder inside the checkout launches claude
+// `entire stream claude` run in a folder inside the checkout launches claude
 // there: claude keeps its transcript in that folder's Claude project
 // directory, and the session is streamed and closed from there; the state
 // stays at the checkout root.

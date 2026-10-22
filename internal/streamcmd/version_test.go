@@ -1,4 +1,4 @@
-package livecmd
+package streamcmd
 
 import (
 	"strings"

@@ -45,7 +45,7 @@ var layers = []layer{
 		"github.com/fsnotify/fsnotify",
 	}, forbidden: []string{netHTTP}},
 	{pkg: module + "/internal/entireapi"},
-	{pkg: module + "/internal/livecmd", allowed: []string{
+	{pkg: module + "/internal/streamcmd", allowed: []string{
 		module + "/internal/claude",
 		module + "/internal/sessionsource",
 		module + "/internal/livestream",
@@ -57,12 +57,12 @@ var layers = []layer{
 // final lists the final implementation's packages: the live stream to
 // entire-api and its commands.
 var final = []string{
-	module + "/internal/livecmd",
+	module + "/internal/streamcmd",
 	module + "/internal/claude",
 	module + "/internal/sessionsource",
 	module + "/internal/livestream",
 	module + "/internal/entireapi",
-	module + "/cmd/entire-live",
+	module + "/cmd/entire-stream",
 	module + "/tools/live-stream-replay",
 }
 

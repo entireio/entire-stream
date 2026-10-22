@@ -1,4 +1,4 @@
-package livecmd
+package streamcmd
 
 import (
 	"context"
@@ -37,12 +37,12 @@ const (
 	statusLog    = stateDir + "/stream.log" // status while claude runs
 	maxLogBytes  = 1 << 20                  // then stream.log moves to stream.log.1
 	excludeRule  = "/.entire/tmp/"
-	statusPrefix = "entire live: "
+	statusPrefix = "entire stream: "
 	// claudeBinName is the claude launched, from PATH.
 	claudeBinName = "claude"
 )
 
-// claudeOptions are `entire live claude`'s flags and the arguments after
+// claudeOptions are `entire stream claude`'s flags and the arguments after
 // them, which go to claude.
 type claudeOptions struct {
 	streamOptions
@@ -50,9 +50,9 @@ type claudeOptions struct {
 	args []string
 }
 
-// claudeFlags defines `entire live claude`'s flags on o.
+// claudeFlags defines `entire stream claude`'s flags on o.
 func claudeFlags(o *claudeOptions, errout io.Writer) *flag.FlagSet {
-	flags := newFlagSet("entire live claude", claudeUsage, claudeAbout, errout)
+	flags := newFlagSet("entire stream claude", claudeUsage, claudeAbout, errout)
 	o.define(flags) // streamOptions'
 	return flags
 }
@@ -67,7 +67,7 @@ func parseClaudeFlags(args []string, errout io.Writer) (claudeOptions, error) {
 	return o, nil
 }
 
-// runClaude is `entire live claude`: it runs claude in this terminal and
+// runClaude is `entire stream claude`: it runs claude in this terminal and
 // streams the session claude's arguments choose (chooseSession) to
 // entire-api, exiting with claude's exit code (an *ExitCodeError when it
 // isn't 0).
@@ -77,7 +77,7 @@ func runClaude(ctx context.Context, args []string, in io.Reader, out, errout io.
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("parse live claude flags: %w", err)
+		return fmt.Errorf("parse stream claude flags: %w", err)
 	}
 	claudeBin, err := exec.LookPath(claudeBinName)
 	if err != nil {

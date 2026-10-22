@@ -1,6 +1,6 @@
 //go:build unix
 
-package livecmd
+package streamcmd
 
 import "syscall"
 

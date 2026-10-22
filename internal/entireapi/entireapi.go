@@ -67,14 +67,14 @@ type Option func(*Resolver)
 
 // WithAPIURL makes Target return apiURL (trailing slashes dropped) instead of
 // the cell URL `entire repo view` reports; the repo ID still comes from entire.
-// It is `entire live`'s ENTIRE_LIVE_API override, for local development. An
+// It is `entire stream`'s ENTIRE_STREAM_API override, for local development. An
 // empty apiURL is ignored.
 func WithAPIURL(apiURL string) Option {
 	return func(r *Resolver) { r.apiURL = strings.TrimRight(strings.TrimSpace(apiURL), "/") }
 }
 
 // WithRepoID makes Target return repoID instead of the repo ID `entire repo
-// view` reports. It is `entire live`'s ENTIRE_LIVE_REPO_ID override, for local
+// view` reports. It is `entire stream`'s ENTIRE_STREAM_REPO_ID override, for local
 // development, for a core whose `repo view` cannot resolve the checkout. With WithAPIURL as well,
 // Target never runs entire and RefreshTarget keeps both. repoID must be a ULID
 // (26 Crockford base32 characters); Target fails otherwise. An empty repoID is

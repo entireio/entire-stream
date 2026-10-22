@@ -25,7 +25,7 @@ and where future additions go. The behaviour itself is specified in
 
 ```text
             ┌────────────────────────────────────────────────────────────┐
-command     │ livecmd       flags, `entire live claude|attach|list`      │
+command     │ streamcmd     flags, `entire stream claude|attach|list`    │
             └───────┬───────────────┬────────────────────────┬───────────┘
                     │               │                        │
             ┌───────▼──────┐        │                ┌───────▼───────┐
@@ -44,7 +44,7 @@ protocol    │ livestream                                             │ ─�
 
 | Layer | Package | Imports | Must not know |
 | --- | --- | --- | --- |
-| Command | `internal/livecmd` (binary `cmd/entire-live`) | everything below, `localfs` | any layer's internals |
+| Command | `internal/streamcmd` (binary `cmd/entire-stream`) | everything below, `localfs` | any layer's internals |
 | Agent | `internal/claude` | `sessionsource`, `cli/transcript` (adapter constructor only), `localfs`, `fsnotify` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings |
 | Credentials | `internal/entireapi` | stdlib (`os/exec`) | everything else |
 | Transcript | `internal/sessionsource` | `livestream`, `cli/transcript` (`Record`) | which agent, hooks, file watching, HTTP |
@@ -52,7 +52,7 @@ protocol    │ livestream                                             │ ─�
 | Shared | `internal/localfs` | stdlib | everything: rooted file helpers only |
 
 `internal/archtest` checks each row. Every package of the module must be
-listed in it as final (the layers, `cmd/entire-live`,
+listed in it as final (the layers, `cmd/entire-stream`,
 `tools/live-stream-replay`) or shared (`localfs`, the test itself), so a new
 one is placed on purpose.
 
@@ -163,42 +163,42 @@ importing it); `ErrNotLoggedIn`, `ErrRepoNotOnboarded`.
 **Hides:** running `entire auth token` and `entire repo view --json`, caching,
 and turning their failures into clear errors.
 
-### Command: `livecmd`
+### Command: `streamcmd`
 
 **Does:** parses flags, builds the layers and connects them. No logic of its
 own beyond wiring and printing status:
 
-- `entire live claude`: chooses the session from claude's arguments (a new
+- `entire stream claude`: chooses the session from claude's arguments (a new
   `--session-id`, a given `--session-id` or `--resume <id>`, `--continue`
   turned into `--resume <newest id>`; the picker and an ID-less
   `--fork-session` refused), `claude.Expect`, then runs `claude` in the same
   terminal with its exit code while `claude.Follow` streams, and closes
   `Follow`'s `end` when it exits. Status goes to `.entire/tmp/stream.log`
   while claude runs, and a summary follows.
-- `entire live attach claude:<id>`: parses the reference (a bare ID, another
+- `entire stream attach claude:<id>`: parses the reference (a bare ID, another
   agent and a subagent are refused), `claude.Locate`, then `claude.Follow`
   with no end until Ctrl-C or SIGTERM, which leave the stream open.
-- `entire live list`: `claude.List`, printed with the stream state's marks;
+- `entire stream list`: `claude.List`, printed with the stream state's marks;
   read only, without credentials.
 
 Its only flag is `--context NAME` (on `claude` and `attach`); everything else
 comes from the environment: the checkout is the git root of the current
 folder, `claude` and `entire` are run from `PATH`, Claude's home is
 `$CLAUDE_CONFIG_DIR` (else `~/.claude`), and a local entire-api target is
-`ENTIRE_LIVE_API` and `ENTIRE_LIVE_REPO_ID`.
+`ENTIRE_STREAM_API` and `ENTIRE_STREAM_REPO_ID`.
 
 Both streaming commands resolve the checkout (git), keep `.entire/tmp/` out
 of git (`info/exclude`), check the credentials before anything starts, and
 share one stream state per checkout (its lock allows one of them at a time).
 It refuses a symbolic link at `.entire` or `.entire/tmp`, and writes the
-status log without following one. `cmd/entire-live` is its `main`: it exits
+status log without following one. `cmd/entire-stream` is its `main`: it exits
 with claude's exit code.
 
 ## Where future additions go
 
 | Addition | Where | What changes elsewhere |
 | --- | --- | --- |
-| A new agent that writes a JSONL transcript the CLI has an adapter for (Cursor, Droid) | A new agent package next to `claude`: its paths, its triggers, its adapter constructor | Nothing; `livecmd` wires it |
+| A new agent that writes a JSONL transcript the CLI has an adapter for (Cursor, Droid) | A new agent package next to `claude`: its paths, its triggers, its adapter constructor | Nothing; `streamcmd` wires it |
 | A new agent whose transcript the CLI can't adapt yet (Codex, Pi, OpenCode) | First an adapter in the CLI's `transcript` package, then an agent package | Nothing here beyond the agent package |
 | An agent driven over ACP | An agent package whose trigger is the ACP connection instead of file watching | Nothing; it calls the same `Changed` / `Ended` |
 | Redaction | `sessionsource`, on each complete line before `Feed` | Format version bump (streams restart once) |

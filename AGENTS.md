@@ -3,12 +3,12 @@
 This repository streams live agent sessions to entire-api. It is production
 code: the Claude live stream.
 
-- `cmd/entire-live`: the `entire live` external command (`entire live claude`,
-  `entire live attach claude:<id>`, `entire live list`, `entire live
-  agent-help`). It installs no hooks.
+- `cmd/entire-stream`: the `entire stream` external command (`entire stream
+  claude`, `entire stream attach claude:<id>`, `entire stream list`, `entire
+  stream agent-help`). It installs no hooks.
 - `tools/live-stream-replay`: developer tool, not shipped. It replays a
   transcript to entire-api and checks the server's snapshot (`--check`).
-- `internal/livecmd` (command), `internal/claude` (agent: finds and follows
+- `internal/streamcmd` (command), `internal/claude` (agent: finds and follows
   one session's transcript), `internal/sessionsource` (transcript),
   `internal/livestream` (protocol), `internal/entireapi` (credentials).
 - `internal/localfs`: rooted file helpers, with no live stream behaviour.
@@ -25,7 +25,7 @@ stream state and the tests the spec lists are in scope.
   package. `internal/archtest` enforces the table and that every package of
   the module is classified (add a new one to its lists and here).
 - A new agent (Codex, Pi) is a new agent package next to `internal/claude`
-  and a `livecmd` subcommand; `sessionsource` and `livestream` don't change.
+  and a `streamcmd` subcommand; `sessionsource` and `livestream` don't change.
   The earlier ACP prototype streamed Codex and Pi; its code is in git
   history (up to `ef1e35c`) to copy from, never to restore as a dependency.
 

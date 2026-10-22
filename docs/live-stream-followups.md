@@ -65,10 +65,10 @@ where it goes, following [the architecture](live-stream-architecture.md).
 
 9. **Codex and Pi on the final path.** What: an agent package for each, next
    to `internal/claude`: where its transcripts live, when they change (its
-   hooks or file events), and which CLI adapter to build. Why: `entire live`
+   hooks or file events), and which CLI adapter to build. Why: `entire stream`
    streams only Claude. Codex and Pi were streamed by the ACP prototype,
    which is deleted; nothing streams them now. Where: new `internal/codex`,
-   `internal/pi`, and `livecmd` subcommands; nothing changes in
+   `internal/pi`, and `streamcmd` subcommands; nothing changes in
    `sessionsource` or `livestream`. Copy what helps from git history: commit
    `ef1e35c` is the last with the prototype: its `internal/streamobserver`
    (Pi session discovery and watching, Pi's branch handling, Pi fixtures in
@@ -98,25 +98,25 @@ where it goes, following [the architecture](live-stream-architecture.md).
 
 13. **An unknown `--context` or `ENTIRE_CONTEXT` doesn't fail fast.** What:
     treat `entire` failing because the context isn't saved like a missing
-    login: refuse before Claude starts. Why: today `entire live claude`
+    login: refuse before Claude starts. Why: today `entire stream claude`
     prints it as transient ("cannot get a token yet (retrying while
     streaming)", with the CLI's own hint `entire auth contexts`), then
     launches Claude anyway, and nothing is ever sent: the retries keep
     failing for the whole session. Where: `entireapi` (`fetchToken`: a
     distinct error for an unknown context, like `ErrNotLoggedIn`), which
-    `livecmd` already refuses before launching.
+    `streamcmd` already refuses before launching.
 
 14. **Windows.** What: enforce the state-file lock and refuse symlinks on
     Windows, and run the suite there. Why: the lock is a no-op and
     `O_NOFOLLOW` is Unix only (`os.Root` still blocks escapes), and nothing
     was tested on Windows. Where: `livestream` (`lock_other.go`, state), and
-    `livecmd` (`nofollow_other.go`).
+    `streamcmd` (`nofollow_other.go`).
 
 15. **Human check of the interactive TUI.** What: check permission prompts,
-    Ctrl-C and `/resume` under `entire live claude` behave exactly as without
-    it. Why: interactive sessions stream (checked by hand), but these
+    Ctrl-C and `/resume` under `entire stream claude` behave exactly as
+    without it. Why: interactive sessions stream (checked by hand), but these
     interactions were never checked. Where: the plan's phase 7 item; fix in
-    `livecmd` (`launch`) if anything differs.
+    `streamcmd` (`launch`) if anything differs.
 
 ## Dependencies, release and cleanup
 
@@ -143,13 +143,13 @@ where it goes, following [the architecture](live-stream-architecture.md).
 
 19. **Viewers.** What: commit the v2 viewer's fixes (one multiplexed
     connection instead of one per session; subagent ids sent with plain `:`),
-    give it per-session URLs so `livecmd` can print a deep link, and have
+    give it per-session URLs so `streamcmd` can print a deep link, and have
     entire.io's production viewer render live sessions. Why: the v2 fixes are
     uncommitted in `web-viewer-v2`, the live link today is the API's event
     stream URL, and production has no live view yet. Where: `web-viewer-v2`,
-    then `livecmd` (`liveLink`), and entire.io.
+    then `streamcmd` (`liveLink`), and entire.io.
 
-20. **Distribution.** What: build and publish `entire-live` for users (or
+20. **Distribution.** What: build and publish `entire-stream` for users (or
     bundle it with the CLI's managed plugins). Why: today it is `go build`
     plus `entire plugin install` from a checkout. Where: release automation,
     decided with the CLI's owners.
@@ -176,28 +176,28 @@ where it goes, following [the architecture](live-stream-architecture.md).
 24. **`/clear` and `/resume` inside Claude switch sessions.** What: follow
     the session Claude switches to. Why: `/clear`, or `/resume` of another
     conversation inside a running Claude, starts a new session ID that
-    `entire live claude` doesn't follow; the first session's stream goes
-    quiet (`entire live list` shows the new ID at the top, to `attach` it by
+    `entire stream claude` doesn't follow; the first session's stream goes
+    quiet (`entire stream list` shows the new ID at the top, to `attach` it by
     hand). Where: `claude` (`Follow`: notice a new transcript in the store
-    whose first lines continue the followed one) and `livecmd`; needs
+    whose first lines continue the followed one) and `streamcmd`; needs
     evidence of what Claude writes on a switch.
 
 25. **Attached sessions are never closed.** What: an end signal for a
-    session `entire live attach` follows. Why: a session someone else
+    session `entire stream attach` follows. Why: a session someone else
     started has none, so its stream stays open until the next run or the
     server's retention, and drops out of the session list after 1 h of
     silence (still reachable by ID). Where: `claude` (e.g. Claude's process
     gone and the transcript quiet) or the server's heartbeat (item 8).
 
 26. **The `--resume` picker and an ID-less `--fork-session`.** What: support
-    them under `entire live claude`. Why: both are refused, since the
-    session's ID must be known before Claude starts. Where: `livecmd` plus
+    them under `entire stream claude`. Why: both are refused, since the
+    session's ID must be known before Claude starts. Where: `streamcmd` plus
     `claude` (follow the transcript that appears in the store after launch),
     if users need them.
 
 27. **Other claude options that change where the session is.** What:
     decide for `--worktree` (`-w`), `--from-pr`, `--teleport`, `--cloud`,
     `--bg` and `--no-session-persistence`. Why: they run the session in
-    another folder, elsewhere, or without a transcript; `entire live claude`
+    another folder, elsewhere, or without a transcript; `entire stream claude`
     passes them through and then streams nothing ("wrote no transcript").
-    Where: `livecmd` (`chooseSession`: refuse them with a hint, or follow).
+    Where: `streamcmd` (`chooseSession`: refuse them with a hint, or follow).

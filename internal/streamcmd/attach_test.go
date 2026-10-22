@@ -1,4 +1,4 @@
-package livecmd
+package streamcmd
 
 import (
 	"context"
@@ -86,7 +86,7 @@ func (e *attachEnv) args(cmd string, more ...string) []string {
 	return append([]string{cmd}, more...)
 }
 
-// attach runs `entire live attach ref` until stop is called (Ctrl-C), and
+// attach runs `entire stream attach ref` until stop is called (Ctrl-C), and
 // returns its result and stderr.
 func (e *attachEnv) attach(t *testing.T, ref string) (stop func() (string, error)) {
 	t.Helper()

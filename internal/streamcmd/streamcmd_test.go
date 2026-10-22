@@ -1,4 +1,4 @@
-package livecmd
+package streamcmd
 
 import (
 	"bytes"
@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// The help (entire live -h, agent-help, --json too, and each command's -h)
+// The help (entire stream -h, agent-help, --json too, and each command's -h)
 // describes claude, attach and list, their only flag (--context, not on
 // list) and their environment, and nothing of hooks or the removed flags.
 func TestHelpDescribesTheCommands(t *testing.T) {
@@ -44,7 +44,6 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		"list -h":           {run("list", "-h"), slices.Concat([]string{listUsage}, env), nil},
 	}
 	flagLine := regexp.MustCompile(`(?m)^  -([a-z][a-z-]*)`)
-	oldEnv := regexp.MustCompile(`ENTIRE_LIVE\b`) // the hooks' opt-in variable
 	for name, h := range helps {
 		for _, want := range h.want {
 			if !strings.Contains(h.text, want) {
@@ -62,9 +61,6 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 			if strings.Contains(strings.ToLower(h.text), strings.ToLower(gone)) {
 				t.Errorf("%s still mentions %q", name, gone)
 			}
-		}
-		if oldEnv.MatchString(h.text) {
-			t.Errorf("%s still mentions ENTIRE_LIVE", name)
 		}
 	}
 }

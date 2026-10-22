@@ -1,9 +1,9 @@
-// Package livecmd is `entire live`, the Entire external command that streams
+// Package streamcmd is `entire stream`, the Entire external command that streams
 // Claude Code sessions to entire-api's live sessions: it parses flags, builds
 // the live stream's layers (claude, sessionsource, livestream, entireapi) and
 // connects them. Its commands launch a new Claude session (claude), stream
 // one that is already open (attach) and list the checkout's sessions (list).
-package livecmd
+package streamcmd
 
 import (
 	"context"
@@ -22,16 +22,16 @@ import (
 )
 
 const (
-	claudeUsage = "entire live claude [--context NAME] [-- claude-args...]"
-	attachUsage = "entire live attach claude:<session-id> [--context NAME]"
-	listUsage   = "entire live list"
+	claudeUsage = "entire stream claude [--context NAME] [-- claude-args...]"
+	attachUsage = "entire stream attach claude:<session-id> [--context NAME]"
+	listUsage   = "entire stream list"
 )
 
 // The local-development overrides of the stream target, from the
 // environment only (the dispatcher forwards ENTIRE_* to plugins).
 const (
-	apiEnv    = "ENTIRE_LIVE_API"     // entire-api base URL instead of the repo's cell
-	repoIDEnv = "ENTIRE_LIVE_REPO_ID" // repo ULID instead of the resolved one
+	apiEnv    = "ENTIRE_STREAM_API"     // entire-api base URL instead of the repo's cell
+	repoIDEnv = "ENTIRE_STREAM_REPO_ID" // repo ULID instead of the resolved one
 )
 
 // claudeHomeEnv selects Claude's home, as it does for claude.
@@ -47,8 +47,8 @@ const environmentAbout = `Environment:
   launched and the observer see the same value. The login context is
   --context NAME, or ENTIRE_CONTEXT=NAME (forwarded to entire); the CLI's own
   'entire --context NAME live ...' fails: it is not passed to plugins.
-  Local development: ENTIRE_LIVE_API=URL streams to that entire-api (e.g.
-  http://localhost:8082) instead of the repo's cell, ENTIRE_LIVE_REPO_ID=ULID
+  Local development: ENTIRE_STREAM_API=URL streams to that entire-api (e.g.
+  http://localhost:8082) instead of the repo's cell, ENTIRE_STREAM_REPO_ID=ULID
   uses that repo ID; with both, 'entire repo view' is not run.
 `
 
@@ -56,12 +56,12 @@ const environmentAbout = `Environment:
 const streamingAbout = `It needs an 'entire login' and a repo onboarded to Entire (a GitHub origin
 remote). Content is NOT redacted yet: use it only in local or trusted
 environments. Nothing is written to Claude's settings or files. Stream state
-is kept in .entire/tmp/ (kept out of git); one 'entire live claude' or
+is kept in .entire/tmp/ (kept out of git); one 'entire stream claude' or
 'attach' streams a checkout at a time.
 `
 
-// claudeAbout describes `entire live claude`, in `entire live agent-help`
-// and in `entire live claude -h`.
+// claudeAbout describes `entire stream claude`, in `entire stream agent-help`
+// and in `entire stream claude -h`.
 const claudeAbout = `claude runs claude with the arguments after -- in this terminal and streams
 its session, and its subagents, to entire-api's live sessions (entire.io shows
 them live, read-only). It exits with claude's exit code. Claude runs in the
@@ -75,29 +75,29 @@ The session's ID must be known before claude starts, from claude's arguments:
                        --resume <id> instead
 Refused: --resume without an ID (claude's picker) and --fork-session without
 --session-id. /clear or /resume inside claude switch to a session that isn't
-followed: attach it ('entire live list' shows it first).
+followed: attach it ('entire stream list' shows it first).
 
 ` + streamingAbout + `
 Status goes to stderr before claude starts and after it exits (a summary per
 session); while claude runs it goes to .entire/tmp/stream.log, never into
-Claude's terminal. Claude exiting closes the stream; stopping entire live
+Claude's terminal. Claude exiting closes the stream; stopping entire stream
 otherwise leaves it open, and the next run resumes it without loss.
 `
 
-// attachAbout describes `entire live attach`.
+// attachAbout describes `entire stream attach`.
 const attachAbout = `attach streams a Claude session that is already open (or was), and its
 subagents: its history from the first line, then what it writes, until
-Ctrl-C. The reference is claude:<session-id>, as 'entire live list' prints it;
+Ctrl-C. The reference is claude:<session-id>, as 'entire stream list' prints it;
 the session must have run in this checkout (its root or a folder inside it).
 A subagent streams with its root session: attach the root.
 
 ` + streamingAbout + `
 Status goes to stderr. Ctrl-C stops streaming and leaves the stream open (an
 attached session has no end signal, so it is never closed): the next attach,
-or 'entire live claude -- --resume <id>', resumes it without loss.
+or 'entire stream claude -- --resume <id>', resumes it without loss.
 `
 
-// listAbout describes `entire live list`.
+// listAbout describes `entire stream list`.
 const listAbout = `list prints this checkout's Claude sessions, newest first, one per line: the
 reference to attach (claude:<session-id>), the folder it ran in (relative to
 the checkout root), its last write, its transcript's size, and whether it
@@ -154,22 +154,22 @@ func usage() string {
          stream a session that is already open, until Ctrl-C
        ` + listUsage + `
          this checkout's Claude sessions, as claude:<session-id>
-       entire live agent-help [--json]
+       entire stream agent-help [--json]
 
-External command: install the entire-live binary with Entire's plugin
+External command: install the entire-stream binary with Entire's plugin
 installer (or put it on PATH).
 
 ` + claudeAbout + `
-Flags of entire live claude:
+Flags of entire stream claude:
 ` + defaults(claude) + `
 ` + attachAbout + `
-Flags of entire live attach:
+Flags of entire stream attach:
 ` + defaults(attach) + `
 ` + listAbout + defaults(list) + `
 ` + environmentAbout
 }
 
-// ExitCodeError carries the exit code of the claude process `entire live
+// ExitCodeError carries the exit code of the claude process `entire stream
 // claude` ran, so the command exits with it. It is never 0.
 type ExitCodeError struct{ Code int }
 
@@ -204,7 +204,7 @@ func agentHelp(args []string, out io.Writer) error {
 			Name     string `json:"name"`
 			Audience string `json:"audience"`
 			Help     string `json:"help"`
-		}{"live", "user-owned", usage()}
+		}{"stream", "user-owned", usage()}
 		if err := json.NewEncoder(out).Encode(help); err != nil {
 			return fmt.Errorf("write agent help: %w", err)
 		}
@@ -245,7 +245,7 @@ func startStreaming(ctx context.Context, o streamOptions, project *gitCheckout, 
 	if err := ensureStateDir(project.Repo); err != nil {
 		return nil, err
 	}
-	if err := project.ensureExcluded(ctx, streamState, excludeRule, "# Live stream state (entire-live)"); err != nil {
+	if err := project.ensureExcluded(ctx, streamState, excludeRule, "# Live stream state (entire-stream)"); err != nil {
 		return nil, fmt.Errorf("keep %s out of git: %w", stateDir, err)
 	}
 	var opts []entireapi.Option
@@ -272,7 +272,7 @@ func startStreaming(ctx context.Context, o streamOptions, project *gitCheckout, 
 	if err := client.Err(); err != nil {
 		client.Close()
 		if errors.Is(err, livestream.ErrStateLocked) {
-			return nil, fmt.Errorf("start the live stream: %w; stop the other 'entire live claude' or 'entire live attach' of this checkout first", err)
+			return nil, fmt.Errorf("start the live stream: %w; stop the other 'entire stream claude' or 'entire stream attach' of this checkout first", err)
 		}
 		return nil, fmt.Errorf("start the live stream: %w", err)
 	}

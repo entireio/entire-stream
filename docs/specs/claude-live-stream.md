@@ -1,14 +1,15 @@
 # Claude live stream to entire-api
 
 Status: implemented (all phases of [the plan](claude-live-stream-plan.md);
-`entire live claude` checked end to end with real Claude against a local
+`entire stream claude` checked end to end with real Claude against a local
 entire-api). Still open: the [open items](#open-items) below, Claude's
-interactive TUI and permission prompts under `entire live claude` (a human
+interactive TUI and permission prompts under `entire stream claude` (a human
 check), and [the follow-ups](../live-stream-followups.md). Usage is in the
-README. This is the final implementation, with its own command (`entire live`,
-binary `cmd/entire-live`). It was built next to an earlier ACP prototype and
-never imported it; the prototype was deleted after `ef1e35c` (Phase D of
-[the command shape spec](live-command.md)), and the references to it below
+README. This is the final implementation, with its own command
+(`entire stream`, binary `cmd/entire-stream`, named so in Phase E of
+[the command shape spec](live-command.md)). It was built next to an earlier ACP
+prototype and never imported it; the prototype (whose command had the same
+name) was deleted after `ef1e35c` (Phase D), and the references to it below
 are historical.
 
 ## Goal
@@ -32,10 +33,10 @@ In:
 
 - Claude Code sessions in the current checkout, and their subagent
   transcripts, followed by native file notifications: one launched through
-  `entire live claude` (its ID known before it starts) or one named with
-  `entire live attach claude:<id>`. No hooks.
-- `entire live claude`: start the stream and run `claude` in the same
-  terminal; `entire live attach`, `entire live list`.
+  `entire stream claude` (its ID known before it starts) or one named with
+  `entire stream attach claude:<id>`. No hooks.
+- `entire stream claude`: start the stream and run `claude` in the same
+  terminal; `entire stream attach`, `entire stream list`.
 - Resume after network failures and process restarts without losing or
   duplicating anything.
 
@@ -57,7 +58,7 @@ The layers, what each one hides, and where future additions go are described in
 Dependencies point down only. No package imports a sibling or a package above it.
 
 ```text
-                  livecmd             wiring only: flags, builds and connects the rest
+                 streamcmd            wiring only: flags, builds and connects the rest
                 /     |     \     \
            claude     |      \    entireapi
               \       |       \
@@ -72,7 +73,7 @@ Dependencies point down only. No package imports a sibling or a package above it
 | `internal/sessionsource` | Reading a transcript with an adapter, the event sequence, `ResetTo`, size caps | Claude, fsnotify, HTTP | `livestream`, `cli/transcript` (`Record`) |
 | `internal/claude` | Where Claude transcripts live (finding a session, listing the checkout's), fsnotify, building the Claude adapter | HTTP, git, seq/ack, event shapes, Claude's settings | `sessionsource`, `cli/transcript` (`NewClaudeAdapter`), `localfs`, `fsnotify` (no `net/http`) |
 | `internal/entireapi` | Token and repo target from the `entire` CLI, caching | Everything else | stdlib (`os/exec`) |
-| `internal/livecmd` | `entire live` (`claude`, `attach`, `list`, `agent-help`), flags, git, wiring | Any internals | all of the above, `localfs` |
+| `internal/streamcmd` | `entire stream` (`claude`, `attach`, `list`, `agent-help`), flags, git, wiring | Any internals | all of the above, `localfs` |
 
 The agent package's only jobs are *where* the transcript is and *when* it
 changed. Code it took from the prototype's `internal/streamobserver` (safe
@@ -330,7 +331,7 @@ must match `[A-Za-z0-9._:-]{1,128}` (Claude's UUIDs and
 `Config.StatePath`, `<checkout>/.entire/tmp/streaming.json` in the command.
 `livestream` knows nothing about git: keeping the file out of git is the
 caller's job (`.entire/tmp/` is ignored by the CLI's `.entire/.gitignore`; if a
-repo lacks that rule, `livecmd` adds `/.entire/tmp/` to git's local
+repo lacks that rule, `streamcmd` adds `/.entire/tmp/` to git's local
 `info/exclude`). An empty `StatePath` keeps the state in memory only.
 
 ```json
@@ -380,7 +381,7 @@ old stream's events.
 
 ## Credentials and routing (`entireapi`)
 
-Shell out to the `entire` binary on `PATH`, with `entire live`'s `--context`
+Shell out to the `entire` binary on `PATH`, with `entire stream`'s `--context`
 (or none, and then `ENTIRE_CONTEXT`, which the dispatcher forwards and
 `entire` honours, or the active context):
 
@@ -389,8 +390,8 @@ Shell out to the `entire` binary on `PATH`, with `entire live`'s `--context`
   refreshed on `409 wrong_cell`). Missing fields mean the repo isn't onboarded:
   fail with that message. Only GitHub-hosted `origin` remotes resolve.
 - Local development overrides, from the environment only:
-  `ENTIRE_LIVE_API=URL` replaces `apiUrl` (`http://localhost:8082`,
-  `entireapi.WithAPIURL`) and `ENTIRE_LIVE_REPO_ID=ULID` replaces `repoId` (`entireapi.WithRepoID`; must be 26 Crockford base32
+  `ENTIRE_STREAM_API=URL` replaces `apiUrl` (`http://localhost:8082`,
+  `entireapi.WithAPIURL`) and `ENTIRE_STREAM_REPO_ID=ULID` replaces `repoId` (`entireapi.WithRepoID`; must be 26 Crockford base32
   characters, else `Target` fails). With only one set, `repo view --json` still
   supplies the other. With both set, `repo view` is never run (a local core
   whose `repo view` can't resolve the checkout doesn't block streaming) and
@@ -470,13 +471,13 @@ The safe paths, directory watch and subagent naming were copied from the
 prototype's `internal/streamobserver` (`store.go`, `watch.go`,
 `subagents.go`; historical, deleted after `ef1e35c`), not imported.
 
-## `entire live`
+## `entire stream`
 
 ```text
-entire live claude [--context NAME] [-- claude-args…]   start a Claude session and stream it
-entire live attach claude:<session-id> [--context NAME]  stream a session that is already open
-entire live list                                         recent sessions of this checkout, as claude:<id>
-entire live agent-help [--json]
+entire stream claude [--context NAME] [-- claude-args…]   start a Claude session and stream it
+entire stream attach claude:<session-id> [--context NAME]  stream a session that is already open
+entire stream list                                         recent sessions of this checkout, as claude:<id>
+entire stream agent-help [--json]
 ```
 
 The only flag is `--context NAME`, on `claude` and `attach` (`ENTIRE_CONTEXT`
@@ -487,9 +488,9 @@ the environment: the checkout is the git root of the current folder;
 `$CLAUDE_CONFIG_DIR`, else `~/.claude` (Entire's dispatcher filters
 `CLAUDE_CONFIG_DIR` unless `ENTIRE_PLUGIN_ENV=CLAUDE_CONFIG_DIR` forwards it,
 so the launched claude and the observer see the same value); and, for local
-development, `ENTIRE_LIVE_API` and `ENTIRE_LIVE_REPO_ID` (above).
+development, `ENTIRE_STREAM_API` and `ENTIRE_STREAM_REPO_ID` (above).
 
-### `entire live claude`
+### `entire stream claude`
 
 1. Resolves the checkout (git's root of the current folder), the Claude
    home and `claude`. Claude runs in the current folder.
@@ -515,18 +516,18 @@ development, `ENTIRE_LIVE_API` and `ENTIRE_LIVE_REPO_ID` (above).
    `.entire/tmp/` out of git: nothing when git already ignores
    `.entire/tmp/streaming.json` (the CLI's `.entire/.gitignore` has `tmp/`),
    else `/.entire/tmp/` is added to git's `info/exclude`.
-4. Builds `entireapi.New("entire", --context, checkout, ENTIRE_LIVE_API/ENTIRE_LIVE_REPO_ID)` and
+4. Builds `entireapi.New("entire", --context, checkout, ENTIRE_STREAM_API/ENTIRE_STREAM_REPO_ID)` and
    gets the token and the target once: not logged in or a repo that isn't
    onboarded fails before Claude starts; other failures are reported and
    retried by the client.
 5. `livestream.NewClient` with `<checkout>/.entire/tmp/streaming.json`; when
-   another `entire live claude` or `attach` holds its lock (`Client.Err`,
+   another `entire stream claude` or `attach` holds its lock (`Client.Err`,
    `ErrStateLocked`) it fails, saying to stop that one first. One per
    checkout at a time.
 6. Starts `claude.Follow` and runs `claude` with the arguments, the
    inherited stdin/stdout/stderr and environment.
 
-Status lines are prefixed `entire live: ` and never carry content or the
+Status lines are prefixed `entire stream: ` and never carry content or the
 token: the target, each session's live link the first time it starts
 (the API's viewer stream URL; a viewer deep link is a follow-up),
 retries and refusals. They never land in Claude's terminal UI: they go to
@@ -547,7 +548,7 @@ When `claude` exits the command closes `Follow`'s `end` (the settle, then
 resent on the next run; a resume of a closed session starts a new stream
 that sends the whole transcript.
 
-### `entire live attach claude:<session-id>`
+### `entire stream attach claude:<session-id>`
 
 1. The reference is `<agent>:<id>`; only `claude:` exists. A bare ID is
    refused ("use claude:<id>"), so is another agent, and so is a subagent
@@ -560,10 +561,10 @@ that sends the whole transcript.
    Status goes to stderr.
 4. Ctrl-C (SIGINT) or SIGTERM stops it: the streams are stopped, never
    closed (there is no end signal for a session someone else started), and
-   the summary says so. The next `attach`, or `entire live claude -- --resume
+   the summary says so. The next `attach`, or `entire stream claude -- --resume
    <id>`, resumes the same stream.
 
-### `entire live list`
+### `entire stream list`
 
 `claude.List`, printed one per line, newest first: `claude:<id>`, the folder
 it ran in relative to the checkout root (`.` for the root), the last write
@@ -586,7 +587,7 @@ Each package with fakes at its boundary:
   per tool call, and none with a nil `Subagents`.
 - `claude`: transcript files written line by line, with a recording
   `Starter`.
-- `livecmd`: a fake `claude` script (recording its arguments, writing a
+- `streamcmd`: a fake `claude` script (recording its arguments, writing a
   transcript for its `--session-id` or `--resume`) and a fake ingest.
 - Real server (phase 4): `tools/live-stream-replay` replays a transcript file
   through `sessionsource`, `livestream` and `entireapi` to a local entire-api,

@@ -1,4 +1,4 @@
-package livecmd
+package streamcmd
 
 // The checkout as git resolves it, and keeping the live stream's state out
 // of git.
@@ -77,7 +77,7 @@ func resolveCheckout(ctx context.Context, cwd string) (*gitCheckout, error) {
 func lockDir(root *os.Root) (func() error, error) {
 	f, err := root.OpenFile(excludeLock, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return nil, fmt.Errorf("acquire %s (another entire live may be writing git's info/exclude; remove a stale lock only after it exits): %w", excludeLock, err)
+		return nil, fmt.Errorf("acquire %s (another entire stream may be writing git's info/exclude; remove a stale lock only after it exits): %w", excludeLock, err)
 	}
 	if err := f.Close(); err != nil {
 		return nil, fmt.Errorf("close lock file: %w", errors.Join(err, root.Remove(excludeLock)))

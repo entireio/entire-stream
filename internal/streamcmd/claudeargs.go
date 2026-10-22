@@ -1,6 +1,6 @@
-package livecmd
+package streamcmd
 
-// Which Claude session `entire live claude` launches, from the arguments it
+// Which Claude session `entire stream claude` launches, from the arguments it
 // passes to claude: the session's ID must be known before claude starts, so
 // its transcript can be followed from its first line.
 
@@ -150,7 +150,7 @@ func scanClaudeArgs(args []string) sessionChoice {
 }
 
 // errPicker is the refusal of claude's interactive session picker.
-var errPicker = errors.New("entire live claude must know the session's ID before claude starts")
+var errPicker = errors.New("entire stream claude must know the session's ID before claude starts")
 
 // chooseSession maps claude's arguments to the session it will run and the
 // arguments to run it with:
@@ -176,10 +176,10 @@ func chooseSession(args []string, latest, newID func() (string, error)) (id stri
 	case c.hasResume && len(c.continues) > 0:
 		return "", nil, errors.New("pass either --resume <id> or --continue to claude, not both")
 	case c.hasResume && c.resume == "":
-		return "", nil, fmt.Errorf("%w: --resume without an ID opens claude's session picker; pass --resume <session-id> (see 'entire live list')", errPicker)
+		return "", nil, fmt.Errorf("%w: --resume without an ID opens claude's session picker; pass --resume <session-id> (see 'entire stream list')", errPicker)
 	case c.hasResume:
 		if !uuidPattern.MatchString(c.resume) {
-			return "", nil, fmt.Errorf("%w: --resume %q is not a session ID (claude would open its picker to search for it); pass --resume <session-id> (see 'entire live list')", errPicker, c.resume)
+			return "", nil, fmt.Errorf("%w: --resume %q is not a session ID (claude would open its picker to search for it); pass --resume <session-id> (see 'entire stream list')", errPicker, c.resume)
 		}
 		return c.resume, args, nil
 	case len(c.continues) > 0:

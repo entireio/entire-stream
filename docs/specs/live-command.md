@@ -1,16 +1,16 @@
-# `entire live`: hook-free command shape
+# `entire stream`: hook-free command shape
 
-Status: phases A, B and D implemented, Phase C done except run 2 (the
-interactive TUI, a human check); Phase E (the rename) next. This replaces how the Claude agent package
-finds and follows sessions (hooks, `ENTIRE_LIVE`, the loopback receiver). The
+Status: phases A, B, D and E implemented, Phase C done except run 2 (the
+interactive TUI, a human check). This replaces how the Claude agent package
+finds and follows sessions (hooks, an opt-in variable, the loopback receiver). The
 transcript, protocol and credential layers (`sessionsource`, `livestream`,
 `entireapi`) and the event sequence of
 [the Claude live stream spec](claude-live-stream.md) are unchanged.
 
 ## Why
 
-Today Claude sessions are found through Claude's hooks: `entire live hook` in
-`.claude/settings.local.json`, an `ENTIRE_LIVE` opt-in variable, a token-protected
+Before this spec, Claude sessions were found through Claude's hooks: a `hook`
+subcommand in `.claude/settings.local.json`, an opt-in variable, a token-protected
 loopback receiver, and a hook state file. Those exist only to learn *which*
 session to stream and *when it ends*. Content changes are already detected by
 file notifications. Two facts make the hooks unnecessary:
@@ -22,16 +22,16 @@ file notifications. Two facts make the hooks unnecessary:
   checked against the checkout without hooks.
 
 The result: nothing is written into the user's Claude settings, and opt-in is
-explicit (you launched Claude through `entire live`, or named a session to
+explicit (you launched Claude through `entire stream`, or named a session to
 attach).
 
 ## Commands
 
 ```text
-entire live claude [--context NAME] [-- claude-args…]   start a new Claude session and stream it
-entire live attach claude:<session-id> [--context NAME]  stream a session that is already open
-entire live list                                         recent sessions of this checkout, as claude:<id>
-entire live agent-help [--json]
+entire stream claude [--context NAME] [-- claude-args…]   start a new Claude session and stream it
+entire stream attach claude:<session-id> [--context NAME]  stream a session that is already open
+entire stream list                                         recent sessions of this checkout, as claude:<id>
+entire stream agent-help [--json]
 ```
 
 The only flag is `--context NAME` (the `entire` login context), on `claude`
@@ -49,15 +49,15 @@ runs a plugin named by the first argument, so cobra parses it and rejects
   dispatcher filters `CLAUDE_CONFIG_DIR` unless
   `ENTIRE_PLUGIN_ENV=CLAUDE_CONFIG_DIR` forwards it, so the launched claude
   and the observer see the same value;
-- local development: `ENTIRE_LIVE_API=URL` (entire-api base URL,
-  `entireapi.WithAPIURL`) and `ENTIRE_LIVE_REPO_ID=ULID`
+- local development: `ENTIRE_STREAM_API=URL` (entire-api base URL,
+  `entireapi.WithAPIURL`) and `ENTIRE_STREAM_REPO_ID=ULID`
   (`entireapi.WithRepoID`); with both, `entire repo view` isn't run.
 
-Removed: `entire live claude --no-launch`, `entire live hooks install|uninstall`,
-`entire live hook`, the first-use hook consent, `--install-hooks`, and
-`ENTIRE_LIVE`.
+Removed from this command: `claude --no-launch`, `hooks install|uninstall`,
+`hook`, the first-use hook consent, `--install-hooks`, and the opt-in
+variable.
 
-### `entire live claude`
+### `entire stream claude`
 
 1. Resolve the checkout (git root of the current folder) and credentials, as today; fail
    before launching on no login or a repo that isn't onboarded.
@@ -78,7 +78,7 @@ Removed: `entire live claude --no-launch`, `entire live hooks install|uninstall`
    Claude's exit code. Status goes to stderr before and after, and to
    `.entire/tmp/stream.log` while Claude runs, as today.
 
-### `entire live attach claude:<session-id>`
+### `entire stream attach claude:<session-id>`
 
 1. The reference is `<agent>:<id>`; only `claude:` exists now. A bare id is
    refused ("use claude:<id>"), and so is a subagent id (`…:agent:…`), with a
@@ -89,10 +89,10 @@ Removed: `entire live claude --no-launch`, `entire live hooks install|uninstall`
 3. Stream it: history from line 1, then live writes, with its subagents. Status
    goes to stderr.
 4. Run until Ctrl-C. Stopping never sends `session.close`: the stream stays
-   open, and the next `attach` (or an `entire live claude -- --resume <id>`)
+   open, and the next `attach` (or an `entire stream claude -- --resume <id>`)
    resumes it. There is no end signal for a session someone else started.
 
-### `entire live list`
+### `entire stream list`
 
 The checkout's Claude sessions, newest first. It scans the project stores
 whose encoded name starts with the checkout's encoded path, and keeps only
@@ -146,21 +146,21 @@ As built in Phase A (where it differs from the sketch above):
 - `Follow` reports "Waiting for Claude session …" when the transcript doesn't
   exist yet. Children are ended with the root (there is no `SubagentStop`).
 - The git helpers that lived in the installer (`ResolveCheckout`,
-  `EnsureExcluded`) moved to `internal/livecmd/checkout.go`: they are the
+  `EnsureExcluded`) moved to `internal/streamcmd/checkout.go`: they are the
   command's concern, and `internal/claude` no longer runs git or imports
   `net/http` (`internal/archtest` now forbids it).
 
-Removed from `internal/claude`: `hook.go` (receiver, `HandleHook`,
-`ENTIRE_LIVE`), `hookstate.go`, `install.go`, the opt-in and refusal logic, and
-the multi-store bookkeeping for unknown sessions. `internal/livecmd` gains
+Removed from `internal/claude`: `hook.go` (receiver, `HandleHook`, the opt-in
+variable), `hookstate.go`, `install.go`, the opt-in and refusal logic, and the
+multi-store bookkeeping for unknown sessions. `internal/streamcmd` gains
 `attach` and `list`, and loses `hooks`, consent and `--no-launch`.
 
 ## Migration
 
-None. `entire live` was never released, so no checkout depends on its old
-hooks: `entire live hook` is removed outright, and nothing cleans up hook
-entries an earlier development build may have written (remove them by hand if
-needed).
+None. This command was never released, so no checkout depends on its old
+hooks: its `hook` subcommand is removed outright, and nothing cleans up hook
+entries an earlier development build (of it, or of the ACP prototype's
+`entire stream`) may have written (remove them by hand if needed).
 
 ## Limits
 
@@ -201,7 +201,7 @@ Done when:
 - [ ] `hook.go`, `hookstate.go`, `install.go` are gone, with their tests and
       `internal/archtest`'s opt-in and installer-coexistence tests.
 
-### Phase B: `internal/livecmd` commands
+### Phase B: `internal/streamcmd` commands
 
 Work: `claude` with `--session-id` handling, `attach`, `list`; remove `hook`,
 `hooks`, consent, `--no-launch`.
@@ -218,7 +218,7 @@ Done when:
       subagent id, another checkout's session, and an unknown id; Ctrl-C
       leaves the stream open and a second `attach` resumes it.
 - [x] `list` prints `claude:<id>` references that `attach` accepts.
-- [x] `entire live claude` and `attach` write nothing to `.claude/`.
+- [x] `entire stream claude` and `attach` write nothing to `.claude/`.
 
 As built in Phase B (where it differs from the sketch above):
 
@@ -234,18 +234,18 @@ As built in Phase B (where it differs from the sketch above):
 - A refusal runs nothing and writes nothing; `attach` checks the reference
   and `Locate`s the session before it creates `.entire/tmp/` or checks the
   credentials.
-- One `entire live claude` or `attach` per checkout at a time: they share
+- One `entire stream claude` or `attach` per checkout at a time: they share
   the stream state's lock.
 - The `entire` dispatcher, on SIGINT, prints "Interrupting…" and
-  "Failed to run plugin entire-live: context canceled" and exits 1 after
-  `attach` stopped cleanly; `entire-live attach` run directly exits 0.
+  "Failed to run plugin entire-stream: context canceled" and exits 1 after
+  `attach` stopped cleanly; `entire-stream attach` run directly exits 0.
 
 As built after Phase B, the flags were cut to `--context NAME` alone (Victor's
 decision): `--cwd`, `--claude`, `--claude-config-dir`, `--api`, `--repo-id`,
 `--entire` and `--viewer` are gone. The checkout is the current folder's git
 root, `claude` and `entire` come from `PATH` (tests put fakes first on it),
 Claude's home from `CLAUDE_CONFIG_DIR`, and the local-development target from
-`ENTIRE_LIVE_API` and `ENTIRE_LIVE_REPO_ID`. `list` has no flags (it would not
+`ENTIRE_STREAM_API` and `ENTIRE_STREAM_REPO_ID`. `list` has no flags (it would not
 use `--context`). The live link is the API's event stream URL; a viewer deep
 link stays a follow-up.
 
@@ -258,22 +258,22 @@ Done when:
       shape; follow-up items that existed only for hooks are removed.
 - [ ] Real runs against local entire-api, each ending with a
       `live-stream-replay --check` MATCH (all but run 2 done):
-      1. [x] `entire live claude -- -p "…"` (session closed on exit);
-      2. [ ] interactive `entire live claude` (checked by a person: TUI, permission
+      1. [x] `entire stream claude -- -p "…"` (session closed on exit);
+      2. [ ] interactive `entire stream claude` (checked by a person: TUI, permission
          prompts, Ctrl-C, `/exit`);
-      3. [x] a Claude started without `entire live`, then
-         `entire live attach claude:<id>` mid-session: history then live;
+      3. [x] a Claude started without `entire stream`, then
+         `entire stream attach claude:<id>` mid-session: history then live;
       4. [x] Ctrl-C the attach and attach again: resumes, no duplicates or gaps;
       5. [x] a subagent in a launched session: `subagent.spawned` and the child
          stream;
-      6. [x] `entire live claude -- --resume <id>` of a closed session: new stream.
+      6. [x] `entire stream claude -- --resume <id>` of a closed session: new stream.
 - [x] The plan's runbooks use the hook-free commands (the phase 7 runbook is
       rewritten; the phases themselves are marked historical).
 
-Run 5, as run: `entire live claude --context localhost:8180 -- -p "Use the
+Run 5, as run: `entire stream claude --context localhost:8180 -- -p "Use the
 Agent tool to launch one general-purpose subagent (run_in_background true)
 that lists the files in this repo, then summarize its answer." --allowedTools
-"Agent,Read,Glob"` (with `ENTIRE_LIVE_API` and `ENTIRE_LIVE_REPO_ID`, the
+"Agent,Read,Glob"` (with `ENTIRE_STREAM_API` and `ENTIRE_STREAM_REPO_ID`, the
 plugin from a scratch `ENTIRE_PLUGIN_DIR`). Parent
 `bc4f4a0d-ea36-4a4c-883a-e7b3d924939a` (10 events) has at seq 5
 `subagent.spawned {"childSessionId":"bc4f4a0d-…:agent:a4309c641c0370017",
@@ -288,9 +288,9 @@ Everything the prototype needs is recoverable from git history; nothing of it
 is kept. Codex and Pi then don't stream until they get agent packages on this
 path (a follow-up, copying from history).
 
-Work: delete `cmd/entire-stream`, `cmd/acp-debug-server`, `cmd/acp-chat`,
-`internal/streamcmd`, `internal/claudehooks`, `internal/streamobserver`,
-`internal/stream`, `internal/acpdebug`, `internal/acpchat`,
+Work: delete the ACP prototype's `cmd/entire-stream`, `cmd/acp-debug-server`,
+`cmd/acp-chat`, `internal/streamcmd`, `internal/claudehooks`,
+`internal/streamobserver`, `internal/stream`, `internal/acpdebug`, `internal/acpchat`,
 `internal/acpclient`; the prototype-only scripts and fixtures (smoke, interop,
 observer smoke, `with-server.sh`, their `testdata/`); their `mise` tasks and
 tools (`dev`, `test:smoke`, `test:interop`, `deps:interop`, Python and uv) and
@@ -306,11 +306,12 @@ Done when:
       run yet.)
 - [x] `go mod tidy` has dropped the dependencies only the prototype used
       (`github.com/coder/websocket`, `golang.org/x/term`).
-- [x] `grep` finds no reference to a deleted path or command (`entire stream`,
-      `acp-debug-server`, `acp-chat`, `ENTIRE_STREAM`, `streamobserver`, …) in
+- [x] `grep` finds no reference to a deleted path or command (the ACP prototype's
+      `entire stream`, `acp-debug-server`, `acp-chat`, `ENTIRE_STREAM`,
+      `streamobserver`, …) in
       code, docs, `mise.toml`, CI or `.golangci.yaml`, outside the specs'
       history and the follow-up that says where to copy Codex and Pi from.
-- [x] `entire live claude -- -p "…"` against local entire-api still gives a
+- [x] `entire stream claude -- -p "…"` against local entire-api still gives a
       `live-stream-replay --check` MATCH.
 - [x] The follow-ups list Codex and Pi on the final path as the way back to
       streaming them.
@@ -335,9 +336,27 @@ state files and the wire format are unchanged.
 
 Done when:
 
-- [ ] No reference to `entire live`, `entire-live`, `livecmd` or
-      `ENTIRE_LIVE` remains (code, tests, docs, `mise.toml`, CI).
+- [x] No reference to `entire live`, `entire-live`, `livecmd` or
+      `ENTIRE_LIVE` remains (code, tests, docs, `mise.toml`, CI), outside this
+      section, which names what was renamed. Where history means the ACP
+      prototype's `entire stream`, it says so.
 - [ ] `go build ./...`, `go vet ./...`, `go test -race ./...`, `mise run check`
-      pass, and CI is green.
-- [ ] `entire stream claude -- -p "…"` against local entire-api gives a
+      pass, and CI is green. (All pass locally, `-race -count=2` too, and
+      `mise run check` in a committed scratch copy; CI not run yet.)
+- [x] `entire stream claude -- -p "…"` against local entire-api gives a
       `live-stream-replay --check` MATCH.
+
+As built in Phase E: `git mv` kept the history of `cmd/entire-stream` and
+`internal/streamcmd` (`livecmd.go` is now `streamcmd.go`). Also renamed: the
+error prefix (`entire-stream:`), `agent-help --json`'s `name` (`stream`), the
+`info/exclude` comment (`# Live stream state (entire-stream)`; the rule is
+unchanged), `parse stream … flags` errors, and the real-`entire` test's
+`ENTIRE_STREAM_REAL_*` variables. The help test no longer checks for the
+hooks' old opt-in variable. Unchanged: the state files in `.entire/tmp/`, the
+lock file names, `sessionsource.Format`, and the wire format, including the
+`[entire-stream: …]` truncation markers. Run 1 again, from a scratch
+`ENTIRE_PLUGIN_DIR` holding `bin/entire-stream`, dispatched as `entire
+stream`: session `40ca917f-4e1a-4c03-9ab7-ee9701f4eb17` (stderr prefixed
+`entire stream: `), `closed, 4 events acked`, `--check` MATCH; `entire stream
+list` shows it as `stream closed`; `attach` refuses a bare ID, a subagent ID
+and an unknown session.

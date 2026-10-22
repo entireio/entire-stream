@@ -5,15 +5,18 @@ phase 8 pending its commit).
 Left: Victor's review, the phase 5 and phase 7 items that are unticked below
 (each says why), and [the follow-ups](../live-stream-followups.md).
 
-History after phase 8: the live stream got its own entry point, `entire live`
-(`cmd/entire-live`, `internal/livecmd`); [the command shape
-spec](live-command.md) then removed its hooks (`entire live hook`,
-`ENTIRE_LIVE`, the loopback receiver, `--no-launch`, `--install-hooks`, the
-flags other than `--context`), and its Phase D deleted the ACP prototype
+History after phase 8: the live stream got its own entry point, separate
+from the ACP prototype's `entire stream`; [the command shape
+spec](live-command.md) then removed its hooks (the `hook` subcommand, the
+opt-in variable, the loopback receiver, `--no-launch`, `--install-hooks`, the
+flags other than `--context`), its Phase D deleted the ACP prototype
 (`cmd/entire-stream`, `streamcmd`, `claudehooks`, `streamobserver`, …; in git
-history up to `ef1e35c`). The phases below are historical: they name what
-was built then (hooks, `ENTIRE_LIVE`, `entire stream claude`). The runbooks
-use today's commands.
+history up to `ef1e35c`), and its Phase E gave the live stream's command the
+freed name: `entire stream` (`cmd/entire-stream`, `internal/streamcmd`). The
+phases below are historical: they name what was built then (hooks, the
+opt-in variable, and in phases 7 and 8 the ACP prototype's `entire stream
+claude`, which the live stream first ran under). The runbooks use today's
+commands.
 
 Implements [the spec](claude-live-stream.md). Phases build bottom-up along the
 dependency graph, so every phase is tested against real code below it and fakes
@@ -240,7 +243,7 @@ In zsh, write `${S}:agent:…`, not `$S:agent:…` (`:a` is a modifier).
    of a stopped run before `--resume`; `session_closed` by clearing `closed`
    and lowering `lastAck` of a finished run and resuming it with one more line.
 
-Phase 7 reuses steps 1-3 with `entire live claude` instead of the replay
+Phase 7 reuses steps 1-3 with `entire stream claude` instead of the replay
 (its `--api` pointed at the outage proxy for step 3) and `--check` on the
 final Claude transcript.
 
@@ -269,8 +272,8 @@ Done when:
 ## Phase 6: `claude` agent package (complete)
 
 Work: hook receiver, fsnotify directory watch, safe transcript paths, opt-in
-(`ENTIRE_LIVE`; it was `ENTIRE_STREAM`, shared with the ACP prototype,
-until the two paths got separate variables), subagent discovery, building `NewClaudeAdapter`, mapping
+(an environment variable: `ENTIRE_STREAM`, shared with the ACP prototype,
+until the two paths got separate variables; removed with the hooks), subagent discovery, building `NewClaudeAdapter`, mapping
 hooks and file events to `Start` / `Changed` / `Ended` / `Stop`. Copy the
 needed code from `internal/streamobserver`; don't import it.
 
@@ -290,10 +293,10 @@ Done when, with fake hook POSTs and files in a temp Claude home and a recording
       receiver and the hook command's post to it.
 - [x] `internal/streamobserver` is unchanged.
 
-## Phase 7: `entire stream claude` and end to end (complete)
+## Phase 7: `entire stream claude` (ACP prototype's command) and end to end (complete)
 
 Work: wiring in `streamcmd`, the live link, running `claude` with
-`ENTIRE_LIVE` in the same terminal, bounded final flush on exit (`claude.Run`
+the opt-in variable in the same terminal, bounded final flush on exit (`claude.Run`
 flushes the sessions Claude ended within `Config.FinalFlush` once its context
 ends; the command cancels it after `claude` exits and its `SessionEnd` hook
 arrived), status
@@ -317,7 +320,7 @@ v2 viewer:
       256 KiB to its transcript: it keeps 150 000 bytes of stdout and persists
       the rest to a file; the cap was shown on a synthetic transcript).
 - [ ] Claude's own terminal UI, permissions and exit code are unchanged by
-      running under `entire live claude`. Exit code, arguments and stdio
+      running under `entire stream claude`. Exit code, arguments and stdio
       checked, and no status byte reaches the terminal while `claude` runs
       (status goes to `.entire/tmp/stream.log`); the interactive TUI and
       permission prompts need a human check.
@@ -327,7 +330,7 @@ v2 viewer:
       and in one without it (exclude rule added).
 
 Design addition (phase 7): a restarted observer gets a new port and token, so
-a running Claude's `ENTIRE_LIVE` would be stale and its `SessionEnd`
+a running Claude's opt-in variable would be stale and its `SessionEnd`
 refused. `claude.Config.HookState` (`.entire/tmp/claude-hooks.json`) keeps
 the endpoint and the opted-in sessions not ended yet; see the spec's Claude
 agent package section.
@@ -339,20 +342,20 @@ spec](live-command.md)); the runs that phase 7 ticked used hooks and
 `--no-launch`. Phase C of that spec reran steps 1, 2, 3 and 5 in this form.
 
 Setup: local entire-api on :8082 (`LIVE_SESSIONS_ENABLED=true`), a login for
-its core (`localhost:8180`), the seeded repo. `entire live` runs the
-`entire-live` that `entire` finds first, and its managed plugin directory
+its core (`localhost:8180`), the seeded repo. `entire stream` runs the
+`entire-stream` that `entire` finds first, and its managed plugin directory
 comes before `PATH`: point `ENTIRE_PLUGIN_DIR` at a directory whose
-`bin/entire-live` is this build (never the installed plugin's), else an
+`bin/entire-stream` is this build (never the installed plugin's), else an
 older build runs.
 
 ```sh
 mkdir -p "$W/bin" "$W/plugins/bin"                    # W: a scratch directory
-go build -o "$W/plugins/bin/entire-live" ./cmd/entire-live
+go build -o "$W/plugins/bin/entire-stream" ./cmd/entire-stream
 go build -o "$W/bin/replay" ./tools/live-stream-replay
 export ENTIRE_PLUGIN_DIR=$W/plugins PATH=$W/bin:$PATH
-R=(--api http://localhost:8082 --repo-id 01M5CMNQ3J4T730J7VG190KSD0 --context localhost:8180)  # replay's flags
-export ENTIRE_LIVE_API=http://localhost:8082 ENTIRE_LIVE_REPO_ID=01M5CMNQ3J4T730J7VG190KSD0  # entire live's target
-L=(--context localhost:8180)                                                                 # entire live's only flag
+R=(--api http://localhost:8082 --repo-id 01M5CMNQ3J4T730J7VG190KSD0 --context localhost:8180)    # replay's flags
+export ENTIRE_STREAM_API=http://localhost:8082 ENTIRE_STREAM_REPO_ID=01M5CMNQ3J4T730J7VG190KSD0  # entire stream's target
+L=(--context localhost:8180)                                                                     # entire stream's only flag
 P=$W/repo   # a git checkout (git init, a couple of files, one commit); use its real path (pwd -P)
 PROJ=$HOME/.claude/projects/$(echo "$P" | sed 's/[^a-zA-Z0-9]/-/g')
 cd "$P"
@@ -363,7 +366,7 @@ target and the log path before `claude` starts and a summary after it exits
 (`session <id>: closed, N events acked`, one line per session, children
 included); everything in between, `Streaming Claude session <id>` and the
 live link included, is in `.entire/tmp/stream.log`. `attach` prints status
-to stderr. `ID` below is the session ID (from the summary, or `entire live
+to stderr. `ID` below is the session ID (from the summary, or `entire stream
 list`). The check after each step is
 
 ```sh
@@ -375,8 +378,8 @@ jq -c --arg id "$ID" '.[$id]' .entire/tmp/streaming.json                  # stre
    that resends from line 1:
 
    ```sh
-   entire live claude "${L[@]}" -- -p "Read README.md and pkg/greet/greet.go, then run 'go run ./cmd/hello' with the Bash tool and tell me its output in one line." --allowedTools "Read,Bash(go run:*)" </dev/null
-   entire live claude "${L[@]}" -- -p --resume "$ID" "Grep for 'func ' across the repo and list the functions." --allowedTools "Read,Grep" </dev/null
+   entire stream claude "${L[@]}" -- -p "Read README.md and pkg/greet/greet.go, then run 'go run ./cmd/hello' with the Bash tool and tell me its output in one line." --allowedTools "Read,Bash(go run:*)" </dev/null
+   entire stream claude "${L[@]}" -- -p --resume "$ID" "Grep for 'func ' across the repo and list the functions." --allowedTools "Read,Grep" </dev/null
    ```
 
 2. Subagent: the parent's `subagent.spawned` names the child stream
@@ -387,7 +390,7 @@ jq -c --arg id "$ID" '.[$id]' .entire/tmp/streaming.json                  # stre
    `parentSessionId`).
 
    ```sh
-   entire live claude "${L[@]}" -- -p "Use the Agent tool to launch one general-purpose subagent (run_in_background true) that lists the files in this repo, then summarize its answer." --allowedTools "Agent,Read,Glob" </dev/null
+   entire stream claude "${L[@]}" -- -p "Use the Agent tool to launch one general-purpose subagent (run_in_background true) that lists the files in this repo, then summarize its answer." --allowedTools "Agent,Read,Glob" </dev/null
    ```
 
 3. Attach mid-session, kill the observer, attach again while Claude works:
@@ -397,9 +400,9 @@ jq -c --arg id "$ID" '.[$id]' .entire/tmp/streaming.json                  # stre
    ```sh
    ID=$(uuidgen | tr A-Z a-z)
    claude --session-id "$ID" -p "Run these as three separate Bash tool calls, one at a time: 'sleep 4; echo one', then 'sleep 4; echo two', then 'sleep 4; echo three'. Then reply with the three outputs on one line." --allowedTools "Bash(sleep:*)" </dev/null & C=$!
-   sleep 5; entire live attach "claude:$ID" "${L[@]}" 2>a1.err & O=$!
+   sleep 5; entire stream attach "claude:$ID" "${L[@]}" 2>a1.err & O=$!
    sleep 4; kill -9 $O; sleep 2
-   entire live attach "claude:$ID" "${L[@]}" 2>a2.err & O2=$!
+   entire stream attach "claude:$ID" "${L[@]}" 2>a2.err & O2=$!
    wait $C; sleep 3; kill -INT $O2
    ```
 
@@ -407,7 +410,7 @@ jq -c --arg id "$ID" '.[$id]' .entire/tmp/streaming.json                  # stre
 
    ```sh
    replay --outage-proxy 127.0.0.1:18082 --api http://localhost:8082 & X=$!
-   ENTIRE_LIVE_API=http://127.0.0.1:18082 entire live claude "${L[@]}" -- -p "Run these as four separate Bash tool calls, one at a time: 'sleep 3; echo a', 'sleep 3; echo b', 'sleep 3; echo c', 'sleep 3; echo d'. Then reply with the outputs on one line." --allowedTools "Bash(sleep:*)" </dev/null & C=$!
+   ENTIRE_STREAM_API=http://127.0.0.1:18082 entire stream claude "${L[@]}" -- -p "Run these as four separate Bash tool calls, one at a time: 'sleep 3; echo a', 'sleep 3; echo b', 'sleep 3; echo c', 'sleep 3; echo d'. Then reply with the outputs on one line." --allowedTools "Bash(sleep:*)" </dev/null & C=$!
    sleep 6; kill -USR1 $X; sleep 8; kill -USR2 $X; wait $C; kill $X
    ```
 
@@ -418,8 +421,8 @@ jq -c --arg id "$ID" '.[$id]' .entire/tmp/streaming.json                  # stre
    launched resume continues the same `streamId` and closes it:
 
    ```sh
-   entire live attach "claude:$ID" "${L[@]}" & O=$!; sleep 5; kill -INT $O
-   entire live claude "${L[@]}" -- -p --resume "$ID" "Now run 'echo third' with Bash and reply with its output." --allowedTools "Bash(echo:*)" </dev/null
+   entire stream attach "claude:$ID" "${L[@]}" & O=$!; sleep 5; kill -INT $O
+   entire stream claude "${L[@]}" -- -p --resume "$ID" "Now run 'echo third' with Bash and reply with its output." --allowedTools "Bash(echo:*)" </dev/null
    ```
 
 6. Large tool output: `cat` of a 432 000-byte file outside the checkout
@@ -433,16 +436,16 @@ jq -c --arg id "$ID" '.[$id]' .entire/tmp/streaming.json                  # stre
    `[entire-stream: truncated 169856 of 432000 bytes]`.
 
 7. Exit code and stdio: a fake `claude` script first on `PATH` that exits 3
-   gives 3; SIGINT to `entire-live` alone is ignored (claude finishes, 3);
+   gives 3; SIGINT to `entire-stream` alone is ignored (claude finishes, 3);
    SIGTERM is forwarded (the script's trap exits 42, so does the command);
-   `entire live claude -- --version` prints the same bytes as `claude
+   `entire stream claude -- --version` prints the same bytes as `claude
    --version`; `-- --no-such-flag` exits 1 like `claude`.
 
 8. `git status --porcelain --untracked-files=all` is empty after these runs,
    in this checkout (rule `/.entire/tmp/` added to `info/exclude`) and in one
    whose `.entire/.gitignore` has `tmp/` (no rule added).
 
-## Phase 8: finish (complete)
+## Phase 8: finish (complete; `entire stream` here is the ACP prototype's command)
 
 Work: README section, `entire stream agent-help`, status messages reviewed,
 spec updated to what was built, follow-ups filed (redaction, lifecycle markers,

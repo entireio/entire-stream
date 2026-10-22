@@ -1,4 +1,4 @@
-package livecmd
+package streamcmd
 
 import (
 	"bytes"
@@ -73,10 +73,10 @@ func fakeEntire(t *testing.T) string {
 	return script(t, "entire", `for a in "$@"; do [ "$a" = token ] && { echo tok-SECRET-123; exit 0; }; done; echo "unexpected $*" >&2; exit 2`+"\n")
 }
 
-// liveEnv is the environment `entire live` runs in: the current folder is
+// liveEnv is the environment `entire stream` runs in: the current folder is
 // dir, a fake entire and fakeClaude (unless "") are first on PATH, Claude's
-// home is home and the stream goes to api, as ENTIRE_LIVE_API and
-// ENTIRE_LIVE_REPO_ID say. Tests using it don't run in parallel.
+// home is home and the stream goes to api, as ENTIRE_STREAM_API and
+// ENTIRE_STREAM_REPO_ID say. Tests using it don't run in parallel.
 func liveEnv(t *testing.T, dir, fakeClaude, api, home string) {
 	t.Helper()
 	path := filepath.Dir(fakeEntire(t))
@@ -90,7 +90,7 @@ func liveEnv(t *testing.T, dir, fakeClaude, api, home string) {
 	t.Chdir(dir)
 }
 
-// claudeCommand is `entire live claude` on dir with fake as claude, a fake
+// claudeCommand is `entire stream claude` on dir with fake as claude, a fake
 // entire and an unreachable API (no session starts, so nothing is sent).
 func claudeCommand(t *testing.T, dir, fake string) []string {
 	t.Helper()
@@ -98,7 +98,7 @@ func claudeCommand(t *testing.T, dir, fake string) []string {
 	return []string{claudeCmd}
 }
 
-// runFakeClaude runs `entire live claude` with a fake claude that reports
+// runFakeClaude runs `entire stream claude` with a fake claude that reports
 // its arguments and its stdin, then exits with code.
 func runFakeClaude(t *testing.T, dir, code string) (stdout, stderr string, err error) {
 	t.Helper()
@@ -151,7 +151,7 @@ func TestSecondObserverFailsWithWhatToDo(t *testing.T) {
 	ran := filepath.Join(t.TempDir(), "ran")
 	fake := script(t, "claude", "touch '"+ran+"'\n")
 	err := Run(t.Context(), claudeCommand(t, dir, fake), strings.NewReader(""), io.Discard, io.Discard)
-	if !errors.Is(err, livestream.ErrStateLocked) || !strings.Contains(err.Error(), "stop the other 'entire live claude' or 'entire live attach' of this checkout first") {
+	if !errors.Is(err, livestream.ErrStateLocked) || !strings.Contains(err.Error(), "stop the other 'entire stream claude' or 'entire stream attach' of this checkout first") {
 		t.Fatalf("err = %v, want the lock error and what to do", err)
 	}
 	if _, err := os.Stat(ran); !errors.Is(err, os.ErrNotExist) {
