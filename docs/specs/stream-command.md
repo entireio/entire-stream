@@ -5,7 +5,7 @@ interactive TUI, a human check). This replaces how the Claude agent package
 finds and follows sessions (hooks, an opt-in variable, the loopback receiver). The
 transcript, protocol and credential layers (`sessionsource`, `livestream`,
 `entireapi`) and the event sequence of
-[the Claude live stream spec](claude-live-stream.md) are unchanged.
+[the Claude stream spec](claude-stream.md) are unchanged.
 
 ## Why
 
@@ -175,7 +175,7 @@ entries an earlier development build (of it, or of the ACP prototype's
 ## Plan
 
 Each phase follows the shared definition of done of
-[the implementation plan](claude-live-stream-plan.md#definition-of-done-every-phase).
+[the implementation plan](claude-stream-plan.md#definition-of-done-every-phase).
 
 ### Phase A: `internal/claude` follows one known session
 
@@ -253,11 +253,11 @@ link stays a follow-up.
 
 Done when:
 
-- [x] README, `agent-help`, the architecture doc, the Claude live stream spec's
+- [x] README, `agent-help`, the architecture doc, the Claude stream spec's
       agent-package section, AGENTS.md and the follow-ups describe the new
       shape; follow-up items that existed only for hooks are removed.
 - [ ] Real runs against local entire-api, each ending with a
-      `live-stream-replay --check` MATCH (all but run 2 done):
+      `stream-replay --check` MATCH (all but run 2 done):
       1. [x] `entire stream claude -- -p "…"` (session closed on exit);
       2. [ ] interactive `entire stream claude` (checked by a person: TUI, permission
          prompts, Ctrl-C, `/exit`);
@@ -312,7 +312,7 @@ Done when:
       code, docs, `mise.toml`, CI or `.golangci.yaml`, outside the specs'
       history and the follow-up that says where to copy Codex and Pi from.
 - [x] `entire stream claude -- -p "…"` against local entire-api still gives a
-      `live-stream-replay --check` MATCH.
+      `stream-replay --check` MATCH.
 - [x] The follow-ups list Codex and Pi on the final path as the way back to
       streaming them.
 
@@ -344,7 +344,7 @@ Done when:
       pass, and CI is green. (All pass locally, `-race -count=2` too, and
       `mise run check` in a committed scratch copy; CI not run yet.)
 - [x] `entire stream claude -- -p "…"` against local entire-api gives a
-      `live-stream-replay --check` MATCH.
+      `stream-replay --check` MATCH.
 
 As built in Phase E: `git mv` kept the history of `cmd/entire-stream` and
 `internal/streamcmd` (`livecmd.go` is now `streamcmd.go`). Also renamed: the

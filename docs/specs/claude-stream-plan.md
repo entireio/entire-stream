@@ -1,13 +1,13 @@
-# Claude live stream: implementation plan
+# Claude stream: implementation plan
 
 Status: **complete** (phases 0-8; one commit per phase on the feature branch,
 phase 8 pending its commit).
 Left: Victor's review, the phase 5 and phase 7 items that are unticked below
-(each says why), and [the follow-ups](../live-stream-followups.md).
+(each says why), and [the follow-ups](../stream-followups.md).
 
 History after phase 8: the live stream got its own entry point, separate
 from the ACP prototype's `entire stream`; [the command shape
-spec](live-command.md) then removed its hooks (the `hook` subcommand, the
+spec](stream-command.md) then removed its hooks (the `hook` subcommand, the
 opt-in variable, the loopback receiver, `--no-launch`, `--install-hooks`, the
 flags other than `--context`), its Phase D deleted the ACP prototype
 (`cmd/entire-stream`, `streamcmd`, `claudehooks`, `streamobserver`, …; in git
@@ -18,7 +18,7 @@ opt-in variable, and in phases 7 and 8 the ACP prototype's `entire stream
 claude`, which the live stream first ran under). The runbooks use today's
 commands.
 
-Implements [the spec](claude-live-stream.md). Phases build bottom-up along the
+Implements [the spec](claude-stream.md). Phases build bottom-up along the
 dependency graph, so every phase is tested against real code below it and fakes
 above it. The real server is hit early (phase 4), before any Claude-specific
 code exists. A phase starts only when the previous one is done.
@@ -165,11 +165,11 @@ viewer (`go run ./cmd/live-viewer` in `web-viewer-v2`):
 
 ### Phase 4 runbook
 
-`tools/live-stream-replay` replays a Claude transcript into a working file line
+`tools/stream-replay` replays a Claude transcript into a working file line
 by line (`--interval`, default 200 ms) and streams that file; after the last
 line it sends `session.close` and waits for the acks. `--check` replays
 nothing: it joins the session's viewer stream and compares the snapshot with
-the transcript by [the spec's rules](claude-live-stream.md#when-a-snapshot-matches-a-transcript),
+the transcript by [the spec's rules](claude-stream.md#when-a-snapshot-matches-a-transcript),
 printing `MATCH` or the differences (exit 1). Every run prints the session's
 stream state (`streamId`, `lastSeq`, `lastAck`, `closed`) once a second, and
 the client's retry and refusal messages as they happen.
@@ -179,7 +179,7 @@ for its core, a repo that login can push to; the v2 viewer at
 `http://127.0.0.1:8788/` lists the repo's open sessions):
 
 ```sh
-go build -o /tmp/replay ./tools/live-stream-replay
+go build -o /tmp/replay ./tools/stream-replay
 F=internal/sessionsource/testdata
 R=(--context localhost:8180 --repo-id 01M5CMNQ3J4T730J7VG190KSD0)  # bash or zsh
 W=$(mktemp -d)
@@ -338,7 +338,7 @@ agent package section.
 ### Phase 7 runbook
 
 Rewritten for the hook-free commands ([the command shape
-spec](live-command.md)); the runs that phase 7 ticked used hooks and
+spec](stream-command.md)); the runs that phase 7 ticked used hooks and
 `--no-launch`. Phase C of that spec reran steps 1, 2, 3 and 5 in this form.
 
 Setup: local entire-api on :8082 (`LIVE_SESSIONS_ENABLED=true`), a login for
@@ -351,7 +351,7 @@ older build runs.
 ```sh
 mkdir -p "$W/bin" "$W/plugins/bin"                    # W: a scratch directory
 go build -o "$W/plugins/bin/entire-stream" ./cmd/entire-stream
-go build -o "$W/bin/replay" ./tools/live-stream-replay
+go build -o "$W/bin/replay" ./tools/stream-replay
 export ENTIRE_PLUGIN_DIR=$W/plugins PATH=$W/bin:$PATH
 R=(--api http://localhost:8082 --repo-id 01M5CMNQ3J4T730J7VG190KSD0 --context localhost:8180)    # replay's flags
 export ENTIRE_STREAM_API=http://localhost:8082 ENTIRE_STREAM_REPO_ID=01M5CMNQ3J4T730J7VG190KSD0  # entire stream's target
@@ -458,7 +458,7 @@ Done when:
       installed with `ENTIRE_PLUGIN_DIR` set, a new git checkout, `entire
       stream claude` with the local overrides and a real `claude -p`, then
       `--resume` of the ended session: both runs `closed`, the second on a new
-      stream, `live-stream-replay --check` MATCH, `git status` clean).
+      stream, `stream-replay --check` MATCH, `git status` clean).
 - [x] `entire stream agent-help` documents `entire stream claude` and its flags
       (and `entire stream claude -h`; `TestClaudeHelpNamesEveryFlag` checks
       both, and `--json`, against the flag set).
@@ -472,5 +472,5 @@ Done when:
 - [x] The spec describes what was built; the plan is marked complete.
 - [x] The follow-ups are filed: redaction, lifecycle markers, heartbeat,
       images, CLI pin to a v0.11.7 nightly, and more, in
-      [docs/live-stream-followups.md](../live-stream-followups.md). Agreeing
+      [docs/stream-followups.md](../stream-followups.md). Agreeing
       them is part of Victor's review.

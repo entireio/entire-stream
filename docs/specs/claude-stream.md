@@ -1,13 +1,13 @@
-# Claude live stream to entire-api
+# Claude stream to entire-api
 
-Status: implemented (all phases of [the plan](claude-live-stream-plan.md);
+Status: implemented (all phases of [the plan](claude-stream-plan.md);
 `entire stream claude` checked end to end with real Claude against a local
 entire-api). Still open: the [open items](#open-items) below, Claude's
 interactive TUI and permission prompts under `entire stream claude` (a human
-check), and [the follow-ups](../live-stream-followups.md). Usage is in the
+check), and [the follow-ups](../stream-followups.md). Usage is in the
 README. This is the final implementation, with its own command
 (`entire stream`, binary `cmd/entire-stream`, named so in Phase E of
-[the command shape spec](live-command.md)). It was built next to an earlier ACP
+[the command shape spec](stream-command.md)). It was built next to an earlier ACP
 prototype and never imported it; the prototype (whose command had the same
 name) was deleted after `ef1e35c` (Phase D), and the references to it below
 are historical.
@@ -40,7 +40,7 @@ In:
 - Resume after network failures and process restarts without losing or
   duplicating anything.
 
-Deferred (tracked, not forgotten; the first four are in [the follow-ups](../live-stream-followups.md), with more found while building):
+Deferred (tracked, not forgotten; the first four are in [the follow-ups](../stream-followups.md), with more found while building):
 
 | Item | Why deferred | How it comes back |
 | --- | --- | --- |
@@ -53,7 +53,7 @@ Deferred (tracked, not forgotten; the first four are in [the follow-ups](../live
 ## Architecture
 
 The layers, what each one hides, and where future additions go are described in
-[the live stream architecture](../live-stream-architecture.md).
+[the stream architecture](../stream-architecture.md).
 
 Dependencies point down only. No package imports a sibling or a package above it.
 
@@ -589,10 +589,10 @@ Each package with fakes at its boundary:
   `Starter`.
 - `streamcmd`: a fake `claude` script (recording its arguments, writing a
   transcript for its `--session-id` or `--resume`) and a fake ingest.
-- Real server (phase 4): `tools/live-stream-replay` replays a transcript file
+- Real server (phase 4): `tools/stream-replay` replays a transcript file
   through `sessionsource`, `livestream` and `entireapi` to a local entire-api,
   and `--check` compares the session's snapshot with the transcript (below).
-  The runbook is in [the plan](claude-live-stream-plan.md#phase-4-runbook).
+  The runbook is in [the plan](claude-stream-plan.md#phase-4-runbook).
 - End to end: a real Claude session against a local entire-api with
   `LIVE_SESSIONS_ENABLED=true`, watched in the v2 viewer; kill and restart the
   observer mid-session; drop the network.
@@ -602,7 +602,7 @@ Each package with fakes at its boundary:
 The viewer stream's first frame, `snapshot`, carries the session's messages as
 entire-api renders them (`TranscriptMessage` plus `position`), not compact
 lines, so "the snapshot matches `transcript.Convert`" means, for the complete
-lines of the transcript file (`live-stream-replay --check`):
+lines of the transcript file (`stream-replay --check`):
 
 1. Folding the Claude adapter's records, fed one line at a time, equals
    `transcript.Convert` byte for byte (the reference).
@@ -624,7 +624,7 @@ lines of the transcript file (`live-stream-replay --check`):
 
 ## Open items
 
-The CLI pin is also in [the follow-ups](../live-stream-followups.md).
+The CLI pin is also in [the follow-ups](../stream-followups.md).
 
 - `github.com/entireio/cli` is pinned to the pushed, unmerged branch
   `victor/export-jsonl-adapter` by its pseudo-version (commit `6238ba530`: the

@@ -64,7 +64,7 @@ type expectation struct {
 }
 
 // checkSnapshot compares session's snapshot on the server with the
-// transcript file; see docs/specs/claude-live-stream-plan.md (phase 4) for
+// transcript file; see docs/specs/claude-stream-plan.md (phase 4) for
 // the rules. It prints what it compared and returns errMismatch on a
 // difference.
 func checkSnapshot(ctx context.Context, o options, creds *entireapi.Resolver, out io.Writer) error {

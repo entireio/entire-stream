@@ -1,8 +1,8 @@
-# Live stream follow-ups
+# Stream follow-ups
 
-What is left after [the Claude live stream](specs/claude-live-stream.md)
-([plan](specs/claude-live-stream-plan.md)). Each item says what, why, and
-where it goes, following [the architecture](live-stream-architecture.md).
+What is left after [the Claude stream spec](specs/claude-stream.md)
+([plan](specs/claude-stream-plan.md)). Each item says what, why, and
+where it goes, following [the architecture](stream-architecture.md).
 
 ## Protocol and content
 
@@ -165,11 +165,11 @@ where it goes, following [the architecture](live-stream-architecture.md).
     it, but its card isn't linked. Where: `claude` (`start`: pass the naming
     for child sessions too, with the child's id as the parent).
 
-23. **Spawns in the replay tool.** What: have `tools/live-stream-replay` set
+23. **Spawns in the replay tool.** What: have `tools/stream-replay` set
     `Subagents` and `--check` compare the snapshot's `subagents` list with the
     transcript's `result.agent.id`s. Why: replays send no `subagent.spawned`
     today, so the contract check doesn't cover it. Where:
-    `tools/live-stream-replay` (`main.go`, `check.go`).
+    `tools/stream-replay` (`main.go`, `check.go`).
 
 ## Command shape
 

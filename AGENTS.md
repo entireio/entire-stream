@@ -6,16 +6,16 @@ code: the Claude live stream.
 - `cmd/entire-stream`: the `entire stream` external command (`entire stream
   claude`, `entire stream attach claude:<id>`, `entire stream list`, `entire
   stream agent-help`). It installs no hooks.
-- `tools/live-stream-replay`: developer tool, not shipped. It replays a
+- `tools/stream-replay`: developer tool, not shipped. It replays a
   transcript to entire-api and checks the server's snapshot (`--check`).
 - `internal/streamcmd` (command), `internal/claude` (agent: finds and follows
   one session's transcript), `internal/sessionsource` (transcript),
   `internal/livestream` (protocol), `internal/entireapi` (credentials).
 - `internal/localfs`: rooted file helpers, with no live stream behaviour.
 
-Follow [the spec](docs/specs/claude-live-stream.md),
-[the architecture](docs/live-stream-architecture.md) and
-[the follow-ups](docs/live-stream-followups.md). Automatic resume, persisted
+Follow [the spec](docs/specs/claude-stream.md),
+[the architecture](docs/stream-architecture.md) and
+[the follow-ups](docs/stream-followups.md). Automatic resume, persisted
 stream state and the tests the spec lists are in scope.
 
 ## Boundaries
@@ -39,7 +39,7 @@ stream state and the tests the spec lists are in scope.
   no lost or duplicated events, and honest delivery status.
 - Test the uncertain behaviour and the real integration boundaries (fake
   `claude` and `entire` on `PATH`, an `httptest` model of entire-api, and
-  runs against a local entire-api checked with `live-stream-replay --check`).
+  runs against a local entire-api checked with `stream-replay --check`).
   Avoid tests that only mirror the implementation.
 - Keep the spec in step with what is built, and file what is left as a
   follow-up with what, why and where.

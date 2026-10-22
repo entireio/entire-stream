@@ -1,4 +1,4 @@
-// Command live-stream-replay streams a Claude transcript file to entire-api's
+// Command stream-replay streams a Claude transcript file to entire-api's
 // live-session ingest as if a Claude session were writing it: it copies the
 // transcript into a working file line by line at a steady pace and streams
 // that file through sessionsource and livestream, with the token and repo
@@ -6,7 +6,7 @@
 // the stream against a real server (plan phase 4) and has no Claude, hooks or
 // file watching.
 //
-//	live-stream-replay --transcript internal/sessionsource/testdata/claude_full2.jsonl \
+//	stream-replay --transcript internal/sessionsource/testdata/claude_full2.jsonl \
 //	    --context localhost:8180 --api http://localhost:8082 --repo-id 01M5CMNQ3J4T730J7VG190KSD0
 //
 // After the last line it closes the session (session.close), waits a bounded
@@ -14,7 +14,7 @@
 // working file has N lines; running again with --resume and the same --work
 // keeps appending to that file and resumes the same stream from the state
 // file. --check replays nothing: it compares the session's snapshot on the
-// server with the transcript (the rules are in docs/specs/claude-live-stream.md,
+// server with the transcript (the rules are in docs/specs/claude-stream.md,
 // "When a snapshot matches a transcript").
 //
 // A stream the server refused for good is reported when it happens, but the
@@ -77,14 +77,14 @@ func main() {
 	err := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
 	stop()
 	if err != nil && !errors.Is(err, flag.ErrHelp) {
-		fmt.Fprintln(os.Stderr, "live-stream-replay:", err)
+		fmt.Fprintln(os.Stderr, "stream-replay:", err)
 		os.Exit(1)
 	}
 }
 
 func parseFlags(args []string, stderr io.Writer) (options, error) {
 	var o options
-	fs := flag.NewFlagSet("live-stream-replay", flag.ContinueOnError)
+	fs := flag.NewFlagSet("stream-replay", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.StringVar(&o.transcript, "transcript", "", "Claude transcript `FILE` to replay (required)")
 	fs.StringVar(&o.work, "work", "", "working transcript `FILE` the replay appends to (default: a new temporary directory); required with --resume")
@@ -103,7 +103,7 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	fs.BoolVar(&o.expectOpen, "expect-open", false, "with --check: the session is still open (no session.close yet)")
 	fs.StringVar(&o.outageProxy, "outage-proxy", "", "run only an outage proxy listening on `ADDR`, forwarding to --api's host")
 	fs.Usage = func() {
-		fmt.Fprintf(stderr, "Usage: live-stream-replay --transcript FILE [flags]\n\n"+
+		fmt.Fprintf(stderr, "Usage: stream-replay --transcript FILE [flags]\n\n"+
 			"Replays a Claude transcript into a working file line by line and streams it\n"+
 			"to entire-api's live-session ingest, imitating a live session.\n\nFlags:\n")
 		fs.VisitAll(func(f *flag.Flag) {
@@ -262,7 +262,7 @@ func resolver(o options, dir string) *entireapi.Resolver {
 func openWork(o options, src []byte) (*os.File, int, error) {
 	path := o.work
 	if path == "" {
-		dir, err := os.MkdirTemp("", "live-stream-replay-")
+		dir, err := os.MkdirTemp("", "stream-replay-")
 		if err != nil {
 			return nil, 0, fmt.Errorf("create the working directory: %w", err)
 		}
@@ -327,7 +327,7 @@ func stateLine(path, session string) string {
 // version is session.open's cliVersion: this binary's module version.
 func version() string {
 	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
-		return "live-stream-replay " + info.Main.Version
+		return "stream-replay " + info.Main.Version
 	}
-	return "live-stream-replay (devel)"
+	return "stream-replay (devel)"
 }

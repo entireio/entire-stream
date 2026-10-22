@@ -78,7 +78,7 @@ ENTIRE_STREAM_API=http://localhost:8082 ENTIRE_STREAM_REPO_ID=01M5CMNQ3J4T730J7V
   entire stream claude --context localhost:8180
 ```
 
-There, `go run ./tools/live-stream-replay --context localhost:8180 --api
+There, `go run ./tools/stream-replay --context localhost:8180 --api
 http://localhost:8082 --repo-id 01M5CMNQ3J4T730J7VG190KSD0 --check --session <id> --transcript ~/.claude/projects/<the directory Claude
 ran in, each non-alphanumeric character as ->/<id>.jsonl` prints `MATCH` when the server's
 snapshot matches the transcript (add `--expect-open` for an attached session,
@@ -127,9 +127,9 @@ Limits:
   (`session_too_large`), and the checkpoint keeps the full record.
 - No images.
 
-Details: [the spec](docs/specs/claude-live-stream.md),
-[the architecture](docs/live-stream-architecture.md) and
-[the follow-ups](docs/live-stream-followups.md).
+Details: [the spec](docs/specs/claude-stream.md),
+[the architecture](docs/stream-architecture.md) and
+[the follow-ups](docs/stream-followups.md).
 
 ## Development
 
@@ -137,7 +137,7 @@ Tooling is pinned in `mise.toml` (Go, golangci-lint, shellcheck); `mise
 install` sets it up.
 
 ```sh
-mise run build     # entire-stream and live-stream-replay into bin/
+mise run build     # entire-stream and stream-replay into bin/
 mise run test      # unit tests
 mise run test:ci   # unit tests with -race (what CI runs)
 mise run lint      # golangci-lint, gofmt, go mod tidy, shellcheck, mise.toml
@@ -149,7 +149,7 @@ introduced since the merge base with `origin/main` (see `.golangci.yaml`);
 run `git fetch origin main` if it complains that the ref is missing.
 
 `internal/archtest` enforces the layering of
-[the architecture](docs/live-stream-architecture.md). Codex and Pi sessions
+[the architecture](docs/stream-architecture.md). Codex and Pi sessions
 were streamed by an earlier prototype over the
 [Agent Client Protocol](https://agentclientprotocol.com); it was removed, and
-bringing them to this path is [a follow-up](docs/live-stream-followups.md).
+bringing them to this path is [a follow-up](docs/stream-followups.md).

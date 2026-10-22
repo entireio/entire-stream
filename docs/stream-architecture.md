@@ -1,8 +1,8 @@
-# Live stream architecture
+# Stream architecture
 
 How the live stream to entire-api is layered, what each layer does and hides,
 and where future additions go. The behaviour itself is specified in
-[the Claude live stream spec](specs/claude-live-stream.md).
+[the Claude stream spec](specs/claude-stream.md).
 
 ## Principles
 
@@ -53,7 +53,7 @@ protocol    │ livestream                                             │ ─�
 
 `internal/archtest` checks each row. Every package of the module must be
 listed in it as final (the layers, `cmd/entire-stream`,
-`tools/live-stream-replay`) or shared (`localfs`, the test itself), so a new
+`tools/stream-replay`) or shared (`localfs`, the test itself), so a new
 one is placed on purpose.
 
 ### Protocol: `livestream`

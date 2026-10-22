@@ -1,5 +1,5 @@
 // Package archtest enforces the live stream's layering
-// (docs/live-stream-architecture.md): dependencies point down only, each
+// (docs/stream-architecture.md): dependencies point down only, each
 // layer imports only what its row in the architecture's table allows, and
 // every package of the module is placed on purpose.
 package archtest
@@ -63,7 +63,7 @@ var final = []string{
 	module + "/internal/livestream",
 	module + "/internal/entireapi",
 	module + "/cmd/entire-stream",
-	module + "/tools/live-stream-replay",
+	module + "/tools/stream-replay",
 }
 
 // shared lists the packages that are not part of the live stream's
@@ -127,7 +127,7 @@ func TestLayerImports(t *testing.T) {
 		t.Run(strings.TrimPrefix(ly.pkg, module+"/"), func(t *testing.T) {
 			t.Parallel()
 			for _, v := range violations(ly, goList(t, ly.pkg)) {
-				t.Errorf("%s %s (not allowed by docs/live-stream-architecture.md)", ly.pkg, v)
+				t.Errorf("%s %s (not allowed by docs/stream-architecture.md)", ly.pkg, v)
 			}
 		})
 	}
