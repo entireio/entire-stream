@@ -4,6 +4,8 @@ What is left after [the Claude live stream](specs/claude-live-stream.md)
 ([plan](specs/claude-live-stream-plan.md)). Each item says what, why, and
 where it goes, following [the architecture](live-stream-architecture.md).
 
+## Protocol and content
+
 1. **Redaction.** Required before any non-local environment. What: redact each
    complete transcript line (`redact.JSONLBytes`) before the adapter sees it;
    later a CLI helper that applies the repo's settings. Why: content is sent
@@ -11,79 +13,87 @@ where it goes, following [the architecture](live-stream-architecture.md).
    Where: `sessionsource`, before `Feed`; bump `sessionsource.Format` (streams
    restart once).
 
-2. **Lifecycle markers from the CLI adapter.** What: `turn.start`, `turn.end`
-   and `subagent.spawned` events, with `subagent.spawned.toolCallId` linking a
-   child session to the `tool_use` that launched it (the key checkpoints use).
-   Why: the viewer shows no turn or subagent cards, and live subagents can't
-   be matched to stored ones. Where: the CLI's `transcript` adapter returns
-   markers next to records; `sessionsource` turns them into events; format
-   bump; agent packages unchanged.
+2. **Turn and subagent events.** What: send `turn.start`, `turn.end` and
+   `subagent.spawned` (`childSessionId`, `toolCallId`, `name`, `task`). Why:
+   the viewer shows "turn: none yet" and no linked subagent cards, and live
+   subagents can't be joined to stored ones (checkpoints key them by the
+   launching `tool_use` id). Where: in progress in the CLI's transcript
+   library, for every agent it converts: a `turn_end` line
+   (`stop_reason`, optional `duration_ms`, `"content":null`, a new record op)
+   and `result.agent.id` (the agent's native child id) on the launching tool
+   call. Then `sessionsource` derives the three events generically from the
+   records: `turn.start` from user messages, `turn.end` from `turn_end`,
+   `subagent.spawned` from `result.agent.id` (`childSessionId =
+   <parent>:agent:<id>`). Format bump; agent packages unchanged.
 
-3. **Heartbeat.** What: a seq-less liveness signal for open sessions. Why:
-   open sessions silent for more than 1 h drop out of the session list (still
-   reachable by ID). Where: entire-api first (the server side's empty-batch
-   proposal), then `livestream`, outside the seq space.
+3. **Live and stored must not differ for oversized content.** What: today
+   `sessionsource` cuts strings over 256 KiB and replaces records over 1 MiB
+   or events over 2 MiB with placeholders, while checkpoints keep the full
+   content, so a session with a huge tool output renders differently live and
+   stored. Decide: apply the same caps in the CLI library when it writes
+   checkpoints (identical by construction), or have entire-api raise its
+   per-record and 32 MiB per-session limits. Where: the CLI's transcript
+   library, or entire-api's ingest limits.
 
-4. **Images.** What: stream image content. Why: inline base64 would bloat
+4. **`session.open` capabilities and repo.** What: send
+   `capabilities: {mode: "observe", prompt: false, cancel: false,
+   permissions: false, config: false}` and `repo` (the repo ID). Why: the
+   protocol has every session declare its capabilities and the server puts
+   them in the snapshot for viewers; `repo` catches misrouting. Where:
+   `sessionsource` (`session.open` body); format bump.
+
+5. **`notice` events.** What: send the stream's user-relevant diagnostics as
+   `notice {level, text}`: content capped, transcript replaced (new stream),
+   stream refused. Why: today they only reach the local `stream.log`, so a
+   viewer can't tell why content is missing. Where: `sessionsource` and
+   `livestream` emit; never transcript content.
+
+6. **Model.** What: show which model ran. Why: `session.open` leaves it out
+   (it must be identical on every run, and the model is only known after the
+   first reply), and the compact format has no model field, so neither live
+   nor stored sessions show it. Where: an optional field in the CLI's
+   transcript format (e.g. on assistant lines); nothing on our side beyond
+   the record.
+
+7. **Images.** What: stream image content. Why: inline base64 would bloat
    records and hit the size caps, so images are not streamed. Where: follow
    the CLI's image externalization in its adapter; `sessionsource` only if the
    records change shape.
 
-5. **Pin the CLI to a v0.11.7 nightly.** What: `go.mod` pins the pushed,
-   unmerged CLI branch `victor/export-jsonl-adapter` by its pseudo-version
-   (commit `2c19bfcc7`); once it merges, pin the first v0.11.7 nightly built
-   from the merge. Why: the branch commit can be rewritten or deleted before
-   the merge. Where: `go.mod` (the format string changes, so streams restart
-   once).
+8. **Heartbeat.** What: a seq-less liveness signal for open sessions. Why:
+   open sessions silent for more than 1 h drop out of the session list (still
+   reachable by ID). Where: entire-api first (the server side's empty-batch
+   proposal), then `livestream`, outside the seq space.
 
-6. **`Retry-After` and jitter.** What: honour `Retry-After` on 429/503 and add
-   jitter to the backoff. Why: the backoff (250 ms doubling to 10 s) ignores the
-   server's hint, and many clients after an outage retry in lockstep. Where:
-   `livestream` (`Stream.retry`, `Client.backoff`).
+## Other agents
 
-7. **A refused stream is resumed on every run.** What: remember a terminal
-   refusal (`stream_superseded`, `session_too_large`, other 4xx) in the stream
-   state, and decide per code whether a later run skips the session or starts
-   a new stream. Why: the state entry stays open, so every restart resumes the
-   refused stream and is refused again, with the same message. Where:
-   `livestream` (state entry and `begin`).
+9. **Codex and Pi on the final path.** What: an agent package for each, next
+   to `internal/claude`: where its transcripts live, when they change (its
+   hooks or file events), and which CLI adapter to build. Why: `entire live`
+   streams only Claude; Codex and Pi still stream only through the ACP
+   prototype, and the CLI's transcript library is being aligned for all
+   agents. Where: new `internal/codex`, `internal/pi` (copy, don't import,
+   from the prototype); `livecmd` subcommands. Nothing changes in
+   `sessionsource` or `livestream`.
 
-8. **`begin` rereads the transcript under the client mutex.** What: position
-   the source (`ResetTo(lastAck+1)`, which rereads from line 1) outside
-   `Client.mu`. Why: resuming a large session blocks every other `Open` until
-   the reread ends. Where: `livestream.Client.Open`/`begin`.
+## Client robustness
 
-9. **Viewer deep link.** What: print each session's entire.io viewer URL.
-   Why: the live link is the API's event stream URL, or `--viewer URL` plus
-   the session ID, since the viewer has no per-session URL yet. Where:
-   `livecmd` (`liveLink`), once the viewer has one.
+10. **`Retry-After` and jitter.** What: honour `Retry-After` on 429/503 and add
+    jitter to the backoff. Why: the backoff (250 ms doubling to 10 s) ignores
+    the server's hint, and many clients after an outage retry in lockstep.
+    Where: `livestream` (`Stream.retry`, `Client.backoff`).
 
-10. **Delete the ACP prototype path.** What: `cmd/entire-stream` (`entire
-    stream`), `internal/streamcmd`, `internal/claudehooks`,
-    `internal/streamobserver`, `internal/stream`, `acp-debug-server`,
-    `acp-chat`, and the README's ACP sections; `internal/archtest`'s
-    prototype list and its installer and opt-in coexistence tests go with
-    them. Why: two paths stay to maintain. They no longer interfere: each has
-    its own opt-in variable (`ENTIRE_LIVE` for `entire live`,
-    `ENTIRE_STREAM` for `entire stream`), so with both hook sets installed in
-    `.claude/settings.local.json` every Claude hook runs both commands, but
-    each posts only to its own observer. Where: once this path replaces it;
-    Pi and Codex still stream only through it, so they need agent packages
-    here first.
+11. **A refused stream is resumed on every run.** What: remember a terminal
+    refusal (`stream_superseded`, `session_too_large`, other 4xx) in the stream
+    state, and decide per code whether a later run skips the session or starts
+    a new stream. Why: the state entry stays open, so every restart resumes the
+    refused stream and is refused again, with the same message. Where:
+    `livestream` (state entry and `begin`).
 
-11. **Large snapshots stall without `Accept: text/event-stream`** (for
-    entire-api's owners). What: the viewer stream's `snapshot` frame of a
-    large session (phase 7's large-output check, a 432 000-byte tool output)
-    didn't arrive when the request had no `Accept: text/event-stream`; with
-    it, it did. Why: a client that leaves the header out hangs without an
-    error. Where: entire-api's viewer stream handler.
-
-12. **Human check of the interactive TUI.** What: run `entire live claude`
-    interactively and check Claude's TUI, permission prompts, Ctrl-C and
-    `/resume` behave exactly as without it. Why: the end-to-end runs used
-    `claude -p` (exit code, arguments and stdio checked); a TUI can only be
-    judged by a person. Where: the plan's phase 7 item; fix in `livecmd`
-    (`launch`) if anything differs.
+12. **`begin` rereads the transcript under the client mutex.** What: position
+    the source (`ResetTo(lastAck+1)`, which rereads from line 1) outside
+    `Client.mu`. Why: resuming a large session blocks every other `Open` until
+    the reread ends. Where: `livestream.Client.Open`/`begin`.
 
 13. **An unknown `--context` is retried, not refused.** What: treat `entire`
     failing because the context isn't saved like a missing login (fail before
@@ -97,3 +107,64 @@ where it goes, following [the architecture](live-stream-architecture.md).
     stop and end them. Why: only the root's tail and close are resent; an
     ended subagent whose final flush failed stays open on the server. Where:
     `claude` (hook state, `restore`).
+
+15. **Windows.** What: enforce the state-file lock and refuse symlinks on
+    Windows, and run the suite there. Why: the lock is a no-op and
+    `O_NOFOLLOW` is Unix only (`os.Root` still blocks escapes), and nothing
+    was tested on Windows. Where: `livestream` (`lock_other.go`, state), and
+    `livecmd` (`nofollow_other.go`).
+
+16. **Human check of the interactive TUI.** What: check permission prompts,
+    Ctrl-C and `/resume` under `entire live claude` behave exactly as without
+    it. Why: interactive sessions stream (checked by hand), but these
+    interactions were never checked. Where: the plan's phase 7 item; fix in
+    `livecmd` (`launch`) if anything differs.
+
+## Dependencies, release and cleanup
+
+17. **Pin released dependencies.** What: `go.mod` pins the pushed, unmerged
+    CLI branch `victor/export-jsonl-adapter` (commit `2c19bfcc7`); the
+    transcript-format work for item 2 goes on that same branch. Pin its new
+    commit when it's ready, and once the branch merges, pin the first nightly
+    built from the merge. Why: branch commits can be rewritten
+    or deleted before they merge. Where: `go.mod` (the format string changes,
+    so streams restart once).
+
+18. **Server branches merged and deployed** (for entire-api's owners). What:
+    the live-session ingest and viewer routes (`soph/live-session-stream`,
+    `soph/live-session-snapshot-state`, including the percent-encoded session
+    ID fix `1107756b3`), the live-to-stored handover once a checkpoint lands,
+    and deleting live rows after it. Why: the stream only works against a
+    server running those branches. Where: entire-api.
+
+19. **Large snapshots stall without `Accept: text/event-stream`** (for
+    entire-api's owners). What: the viewer stream's `snapshot` frame of a
+    large session (a 432 000-byte tool output) didn't arrive when the request
+    had no `Accept: text/event-stream`; with it, it did. Why: a client that
+    leaves the header out hangs without an error. Where: entire-api's viewer
+    stream handler.
+
+20. **Viewers.** What: commit the v2 viewer's fixes (one multiplexed
+    connection instead of one per session; subagent ids sent with plain `:`),
+    give it per-session URLs so `livecmd` can print a deep link, and have
+    entire.io's production viewer render live sessions. Why: the v2 fixes are
+    uncommitted in `web-viewer-v2`, the live link today is the API's event
+    stream URL, and production has no live view yet. Where: `web-viewer-v2`,
+    then `livecmd` (`liveLink`), and entire.io.
+
+21. **Distribution.** What: build and publish `entire-live` for users (or
+    bundle it with the CLI's managed plugins). Why: today it is `go build`
+    plus `entire plugin install` from a checkout. Where: release automation,
+    decided with the CLI's owners.
+
+22. **Pull request.** What: open a PR for this branch (the trail exists) once
+    item 17's dependency is merged, since CI pins it. Where: entire-stream.
+
+23. **Delete the ACP prototype path.** What: `cmd/entire-stream` (`entire
+    stream`), `internal/streamcmd`, `internal/claudehooks`,
+    `internal/streamobserver`, `internal/stream`, `acp-debug-server`,
+    `acp-chat`, and the README's ACP sections; `internal/archtest`'s
+    prototype list and its installer and opt-in coexistence tests go with
+    them. Why: two paths stay to maintain. They don't interfere (each has its
+    own opt-in variable, `ENTIRE_LIVE` and `ENTIRE_STREAM`). Where: once item
+    9 lets this path replace it.
