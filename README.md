@@ -58,7 +58,7 @@ A bare ID, a subagent's ID and another checkout's session are refused.
 
 The only flag is `--context NAME` (the `entire` login context), on `claude`
 and `attach`; `ENTIRE_CONTEXT=NAME entire stream …` works too (the dispatcher
-forwards `ENTIRE_*`), but the CLI's global form `entire --context NAME live …`
+forwards `ENTIRE_*`), but the CLI's global form `entire --context NAME stream …`
 does not: the CLI rejects `live` as an unknown command. Everything else comes
 from the environment:
 
@@ -93,7 +93,7 @@ status to stderr.
 
 Only Claude exiting under `entire stream claude` closes a stream. Stopping
 otherwise (Ctrl-C on `attach`, a crash) leaves it open, and the next `entire
-live claude -- --resume <id>` or `attach` resumes it from the last acked event,
+stream claude -- --resume <id>` or `attach` resumes it from the last acked event,
 with nothing lost or duplicated. Network and server failures are retried.
 Resuming a closed session starts a new stream that sends the whole transcript.
 

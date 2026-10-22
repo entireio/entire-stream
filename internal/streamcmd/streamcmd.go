@@ -46,7 +46,7 @@ const environmentAbout = `Environment:
   ENTIRE_PLUGIN_ENV=CLAUDE_CONFIG_DIR forwards it; either way the claude
   launched and the observer see the same value. The login context is
   --context NAME, or ENTIRE_CONTEXT=NAME (forwarded to entire); the CLI's own
-  'entire --context NAME live ...' fails: it is not passed to plugins.
+  'entire --context NAME stream ...' fails: it is not passed to plugins.
   Local development: ENTIRE_STREAM_API=URL streams to that entire-api (e.g.
   http://localhost:8082) instead of the repo's cell, ENTIRE_STREAM_REPO_ID=ULID
   uses that repo ID; with both, 'entire repo view' is not run.

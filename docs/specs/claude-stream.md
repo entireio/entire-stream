@@ -481,7 +481,7 @@ entire stream agent-help [--json]
 ```
 
 The only flag is `--context NAME`, on `claude` and `attach` (`ENTIRE_CONTEXT`
-works too; the CLI's global `entire --context NAME live …` does not reach
+works too; the CLI's global `entire --context NAME stream …` does not reach
 plugins). `list` needs no credentials and has no flags. The rest comes from
 the environment: the checkout is the git root of the current folder;
 `claude` and `entire` are run from `PATH`; Claude's home is
