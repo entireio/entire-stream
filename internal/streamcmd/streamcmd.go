@@ -37,73 +37,21 @@ const (
 // claudeHomeEnv selects Claude's home, as it does for claude.
 const claudeHomeEnv = "CLAUDE_CONFIG_DIR"
 
-// environmentAbout is how every command finds the checkout, Claude and the
-// entire CLI, in the help.
-const environmentAbout = `Environment:
-  The checkout is the git root of the current folder. claude and entire are
-  run from PATH. Claude's home is $CLAUDE_CONFIG_DIR, else ~/.claude. Entire
-  filters CLAUDE_CONFIG_DIR out of a plugin's environment unless
-  ENTIRE_PLUGIN_ENV=CLAUDE_CONFIG_DIR forwards it; either way the claude
-  launched and the observer see the same value. The login context is
-  --context NAME, or ENTIRE_CONTEXT=NAME (forwarded to entire); the CLI's own
-  'entire --context NAME stream ...' fails: it is not passed to plugins.
-  Local development: ENTIRE_STREAM_API=URL streams to that entire-api (e.g.
-  http://localhost:8082) instead of the repo's cell, ENTIRE_STREAM_REPO_ID=ULID
-  uses that repo ID; with both, 'entire repo view' is not run.
+// claudeAbout describes `entire stream claude` in its -h.
+const claudeAbout = `Runs Claude in this terminal and streams its session, and its subagents, to
+Entire. Exits with Claude's exit code. Arguments after -- go to Claude:
+--resume <id> and --continue resume a session (the --resume picker isn't
+supported). While Claude runs, status goes to .entire/tmp/stream.log.
 `
 
-// streamingAbout is what claude and attach share, in their help.
-const streamingAbout = `It needs an 'entire login' and a repo onboarded to Entire (a GitHub origin
-remote). Content is NOT redacted yet: use it only in local or trusted
-environments. Nothing is written to Claude's settings or files. Stream state
-is kept in .entire/tmp/ (kept out of git); one 'entire stream claude' or
-'attach' streams a checkout at a time.
+// attachAbout describes `entire stream attach` in its -h.
+const attachAbout = `Streams a session that is already open, history first, then live, until
+Ctrl-C. Ctrl-C leaves the stream open: the next attach resumes it. Get the
+reference from 'entire stream list'.
 `
 
-// claudeAbout describes `entire stream claude`, in `entire stream agent-help`
-// and in `entire stream claude -h`.
-const claudeAbout = `claude runs claude with the arguments after -- in this terminal and streams
-its session, and its subagents, to entire-api's live sessions (entire.io shows
-them live, read-only). It exits with claude's exit code. Claude runs in the
-current folder.
-
-The session's ID must be known before claude starts, from claude's arguments:
-  none of these        a new session: --session-id <new uuid> is added
-  --session-id <uuid>  that session
-  --resume <id>, -r    that session (a closed one gets a new stream)
-  --continue, -c       the newest session of claude's folder, passed as
-                       --resume <id> instead
-Refused: --resume without an ID (claude's picker) and --fork-session without
---session-id. /clear or /resume inside claude switch to a session that isn't
-followed: attach it ('entire stream list' shows it first).
-
-` + streamingAbout + `
-Status goes to stderr before claude starts and after it exits (a summary per
-session); while claude runs it goes to .entire/tmp/stream.log, never into
-Claude's terminal. Claude exiting closes the stream; stopping entire stream
-otherwise leaves it open, and the next run resumes it without loss.
-`
-
-// attachAbout describes `entire stream attach`.
-const attachAbout = `attach streams a Claude session that is already open (or was), and its
-subagents: its history from the first line, then what it writes, until
-Ctrl-C. The reference is claude:<session-id>, as 'entire stream list' prints it;
-the session must have run in this checkout (its root or a folder inside it).
-A subagent streams with its root session: attach the root.
-
-` + streamingAbout + `
-Status goes to stderr. Ctrl-C stops streaming and leaves the stream open (an
-attached session has no end signal, so it is never closed): the next attach,
-or 'entire stream claude -- --resume <id>', resumes it without loss.
-`
-
-// listAbout describes `entire stream list`.
-const listAbout = `list prints this checkout's Claude sessions, newest first, one per line: the
-reference to attach (claude:<session-id>), the folder it ran in (relative to
-the checkout root), its last write, its transcript's size, and whether it
-has a live stream in this checkout (stream open or stream closed). It reads
-Claude's transcripts and .entire/tmp/streaming.json only: it needs no login
-and changes nothing.
+// listAbout describes `entire stream list` in its -h.
+const listAbout = `Lists this checkout's Claude sessions, newest first, as claude:<session-id>.
 `
 
 // newFlagSet is a command's flag set; -h prints its synopsis, about,
@@ -116,7 +64,6 @@ func newFlagSet(name, synopsis, about string, errout io.Writer) *flag.FlagSet {
 		if d := defaults(flags); d != "" {
 			fmt.Fprintf(errout, "\nFlags:\n%s", d)
 		}
-		fmt.Fprintf(errout, "\n%s", environmentAbout)
 	}
 	return flags
 }
@@ -139,34 +86,22 @@ const entireBin = "entire"
 type streamOptions struct{ context string }
 
 func (o *streamOptions) define(flags *flag.FlagSet) {
-	flags.StringVar(&o.context, "context", "", "entire CLI login context `NAME` (default: $ENTIRE_CONTEXT, then the active one)")
+	flags.StringVar(&o.context, "context", "", "Entire login `NAME` (default: $ENTIRE_CONTEXT, then the active one)")
 }
 
-// usage is the command's help: the synopsis, then each command's
-// description and flags, as its flag set prints them.
+// usage is the command's help: what it does, its commands and its flag.
 func usage() string {
-	claude := claudeFlags(&claudeOptions{}, io.Discard)
-	attach := attachFlags(&streamOptions{}, io.Discard)
-	list := listFlags(io.Discard)
-	return `Usage: ` + claudeUsage + `
-         run Claude in this terminal and stream its session
-       ` + attachUsage + `
-         stream a session that is already open, until Ctrl-C
-       ` + listUsage + `
-         this checkout's Claude sessions, as claude:<session-id>
-       entire stream agent-help [--json]
+	return `Stream Claude Code sessions to Entire, live.
 
-External command: install the entire-stream binary with Entire's plugin
-installer (or put it on PATH).
+Usage:
+  ` + claudeUsage + `   run Claude here and stream it
+  ` + attachUsage + `  stream an open session until Ctrl-C
+  ` + listUsage + `                                         this checkout's sessions
 
-` + claudeAbout + `
-Flags of entire stream claude:
-` + defaults(claude) + `
-` + attachAbout + `
-Flags of entire stream attach:
-` + defaults(attach) + `
-` + listAbout + defaults(list) + `
-` + environmentAbout
+Flags:
+` + defaults(attachFlags(&streamOptions{}, io.Discard)) + `
+Run 'entire stream <command> -h' for details. Content is not redacted yet.
+`
 }
 
 // ExitCodeError carries the exit code of the claude process `entire stream

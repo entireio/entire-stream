@@ -27,21 +27,19 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 	if err := json.Unmarshal([]byte(run("agent-help", "--json")), &decoded); err != nil {
 		t.Fatal(err)
 	}
-	env := []string{apiEnv, repoIDEnv, claudeHomeEnv, "ENTIRE_PLUGIN_ENV=CLAUDE_CONFIG_DIR", "ENTIRE_CONTEXT", "from PATH", "git root of the current folder"}
 	streaming := []string{"context"} // claude's and attach's flags
-	both := slices.Concat(streaming, streaming)
-	all := slices.Concat([]string{claudeUsage, attachUsage, listUsage, continueOption, "stream.log"}, env)
+	top := []string{claudeUsage, attachUsage, listUsage, "-h' for details", "not redacted"}
 	helps := map[string]struct {
 		text  string
 		want  []string
 		flags []string // the flags it lists
 	}{
-		"-h":                {run("-h"), all, both},
-		"agent-help":        {run("agent-help"), all, both},
-		"agent-help --json": {decoded.Help, all, both},
-		"claude -h":         {run("claude", "-h"), slices.Concat([]string{claudeUsage, "--session-id", continueOption, "stream.log"}, env), streaming},
-		"attach -h":         {run("attach", "-h"), slices.Concat([]string{attachUsage, "Ctrl-C"}, env), streaming},
-		"list -h":           {run("list", "-h"), slices.Concat([]string{listUsage}, env), nil},
+		"-h":                {run("-h"), top, streaming},
+		"agent-help":        {run("agent-help"), top, streaming},
+		"agent-help --json": {decoded.Help, top, streaming},
+		"claude -h":         {run("claude", "-h"), []string{claudeUsage, "--resume <id>", "--continue", "stream.log"}, streaming},
+		"attach -h":         {run("attach", "-h"), []string{attachUsage, "Ctrl-C", "entire stream list"}, streaming},
+		"list -h":           {run("list", "-h"), []string{listUsage, "claude:<session-id>"}, nil},
 	}
 	flagLine := regexp.MustCompile(`(?m)^  -([a-z][a-z-]*)`)
 	for name, h := range helps {
