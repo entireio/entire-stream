@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01X4NZwMrpiyTqP3fqZsbYVP",
+  "agent_id": "aacf3adbcae287d35",
+  "subagent_type": "general-purpose",
+  "task_description": "Check turn_end and subagent fit per agent",
+  "token_usage": {
+    "input_tokens": 50,
+    "cache_creation_tokens": 169693,
+    "cache_read_tokens": 747451,
+    "output_tokens": 769,
+    "api_call_count": 16
+  },
+  "started_at": "2026-10-22T11:33:37.330831+02:00",
+  "completed_at": "2026-10-22T11:34:52.251055+02:00"
+}

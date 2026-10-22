@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_014FcuXRNXQSDhP23BbaXgnF",
+  "agent_id": "a52ae861736cc7312",
+  "subagent_type": "general-purpose",
+  "task_description": "Research Claude/Cursor/Droid signals",
+  "token_usage": {
+    "input_tokens": 80,
+    "cache_creation_tokens": 111084,
+    "cache_read_tokens": 3443013,
+    "output_tokens": 324,
+    "api_call_count": 40
+  },
+  "started_at": "2026-10-22T11:34:42.961936+02:00",
+  "completed_at": "2026-10-22T11:41:17.021978+02:00"
+}

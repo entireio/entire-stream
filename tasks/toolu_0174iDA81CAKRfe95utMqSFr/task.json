@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_0174iDA81CAKRfe95utMqSFr",
+  "agent_id": "a180e73e939f97cca",
+  "subagent_type": "general-purpose",
+  "task_description": "Research Codex turn/subagent signals",
+  "token_usage": {
+    "input_tokens": 38,
+    "cache_creation_tokens": 69525,
+    "cache_read_tokens": 1102249,
+    "output_tokens": 271,
+    "api_call_count": 19
+  },
+  "started_at": "2026-10-22T11:34:42.960246+02:00",
+  "completed_at": "2026-10-22T11:38:02.267003+02:00"
+}

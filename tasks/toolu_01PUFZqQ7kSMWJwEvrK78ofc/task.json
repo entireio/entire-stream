@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01PUFZqQ7kSMWJwEvrK78ofc",
+  "agent_id": "a136146b158df71b1",
+  "subagent_type": "general-purpose",
+  "task_description": "Research Copilot/Gemini/Antigravity signals",
+  "token_usage": {
+    "input_tokens": 70,
+    "cache_creation_tokens": 86517,
+    "cache_read_tokens": 2488560,
+    "output_tokens": 366,
+    "api_call_count": 35
+  },
+  "started_at": "2026-10-22T11:34:42.961761+02:00",
+  "completed_at": "2026-10-22T11:38:19.182051+02:00"
+}

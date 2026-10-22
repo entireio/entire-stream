@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01UuBDYQHvLbVVxeXvV7jiyD",
+  "agent_id": "a833a95feaf7ee01e",
+  "subagent_type": "general-purpose",
+  "task_description": "Research OpenCode and Pi signals",
+  "token_usage": {
+    "input_tokens": 84,
+    "cache_creation_tokens": 91035,
+    "cache_read_tokens": 3178145,
+    "output_tokens": 486,
+    "api_call_count": 42
+  },
+  "started_at": "2026-10-22T11:34:42.961168+02:00",
+  "completed_at": "2026-10-22T11:39:35.359987+02:00"
+}
