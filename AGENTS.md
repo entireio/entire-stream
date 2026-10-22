@@ -5,12 +5,12 @@
 These packages and commands are the **final implementation**, not a PoC:
 
 - `cmd/entire-live`: the `entire live` external command (`entire live claude`,
-  `entire live claude --no-launch`, `entire live hooks install|uninstall`,
-  `entire live hook`, `entire live agent-help`).
+  `entire live attach claude:<id>`, `entire live list`, `entire live
+  agent-help`). It installs no hooks.
 - `tools/live-stream-replay`: developer tool, not shipped. It replays a
   transcript to entire-api and checks the server's snapshot (`--check`).
-- `internal/livecmd` (command), `internal/claude` (agent, including its own
-  hook installer), `internal/sessionsource` (transcript),
+- `internal/livecmd` (command), `internal/claude` (agent: finds and follows
+  one session's transcript), `internal/sessionsource` (transcript),
   `internal/livestream` (protocol), `internal/entireapi` (credentials).
 
 Follow [its spec](docs/specs/claude-live-stream.md) and

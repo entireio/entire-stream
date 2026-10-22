@@ -243,6 +243,49 @@ func List(cfg Config) ([]Listed, error) {
 	return listed, nil
 }
 
+// Latest is the newest session launched in dir (the checkout root or a
+// folder inside it): the most recently written transcript in dir's project
+// store, the one `claude --continue` run in dir continues. It wraps
+// ErrUnknownSession when that store has none, and ErrOutsideCheckout when
+// dir is outside the checkout. Symbolic links are skipped.
+func Latest(cfg Config, dir string) (Listed, error) {
+	if err := checkConfig(cfg); err != nil {
+		return Listed{}, err
+	}
+	if !newCheckout(cfg.Repo).contains(dir) {
+		return Listed{}, fmt.Errorf("claude: %w: %q is not inside %q", ErrOutsideCheckout, dir, cfg.Repo)
+	}
+	st, err := projectStore(cfg.ClaudeHome, dir)
+	if err != nil {
+		return Listed{}, err
+	}
+	files, err := st.readDir(maxStoreFiles)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Listed{}, fmt.Errorf("claude: %w launched in %s (%s does not exist)", ErrUnknownSession, dir, st.dir)
+	}
+	if err != nil {
+		return Listed{}, err
+	}
+	var newest Listed
+	for _, file := range files {
+		id, ok := strings.CutSuffix(file.Name(), ".jsonl")
+		if !ok || !file.Type().IsRegular() || validSessionID(id) != nil {
+			continue
+		}
+		info, err := file.Info()
+		if err != nil {
+			continue // removed since
+		}
+		if newest.ID == "" || info.ModTime().After(newest.Modified) {
+			newest = Listed{ID: id, Dir: filepath.Clean(dir), Modified: info.ModTime(), Size: info.Size()}
+		}
+	}
+	if newest.ID == "" {
+		return Listed{}, fmt.Errorf("claude: %w launched in %s (none in %s)", ErrUnknownSession, dir, st.dir)
+	}
+	return newest, nil
+}
+
 // storeNames lists the entries of <home>/projects, at most limit+1 of them.
 func storeNames(home string, limit int) ([]fs.DirEntry, error) {
 	return newStore(home, "projects").readDir(limit)

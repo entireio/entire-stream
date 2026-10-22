@@ -9,24 +9,33 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+)
+
+// Event kinds the ingest stores.
+const (
+	kindOpen  = "session.open"
+	kindClose = "session.close"
 )
 
 // userLine is a Claude transcript line the adapter turns into a record.
 const userLine = `{"parentUuid":null,"isSidechain":false,"type":"user","message":{"role":"user","content":"hello"},"uuid":"55d2b925-6228-4ab1-9a5f-9c31fb9f4a29","timestamp":"2026-03-18T00:03:14.992Z","cwd":"/repo","sessionId":"s1"}` + "\n"
 
 // ingest is a minimal entire-api live-session ingest: it stores each
-// session's events in order and acks them.
+// session's events in order, drops duplicates, acks them, and records the
+// streams they came on.
 type ingest struct {
-	mu    sync.Mutex
-	kinds map[string][]string // by session ID
+	mu      sync.Mutex
+	kinds   map[string][]string // by session ID
+	streams map[string][]string // by session ID, each stream ID once
 }
 
 func newIngest(t *testing.T) (*ingest, string) {
 	t.Helper()
-	in := &ingest{kinds: map[string][]string{}}
+	in := &ingest{kinds: map[string][]string{}, streams: map[string][]string{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v0/repos/{repo}/stream/sessions/{session}/streams/{stream}/events", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
@@ -41,7 +50,10 @@ func newIngest(t *testing.T) (*ingest, string) {
 		}
 		in.mu.Lock()
 		defer in.mu.Unlock()
-		id := r.PathValue("session")
+		id, stream := r.PathValue("session"), r.PathValue("stream")
+		if !slices.Contains(in.streams[id], stream) {
+			in.streams[id] = append(in.streams[id], stream)
+		}
 		for _, e := range req.Events {
 			if e.Seq == len(in.kinds[id])+1 {
 				in.kinds[id] = append(in.kinds[id], e.Kind)
@@ -61,6 +73,13 @@ func (in *ingest) stored(id string) []string {
 	return append([]string(nil), in.kinds[id]...)
 }
 
+// streamIDs returns the streams session id's events came on.
+func (in *ingest) streamIDs(id string) []string {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	return append([]string(nil), in.streams[id]...)
+}
+
 // ids returns the sessions the ingest has events of.
 func (in *ingest) ids() []string {
 	in.mu.Lock()
@@ -72,29 +91,60 @@ func (in *ingest) ids() []string {
 	return ids
 }
 
+// fakeRun is `entire live claude` with a fake claude (writingClaude).
+type fakeRun struct {
+	args     []string // the command's arguments, without "-- claude-args"
+	home     string   // the Claude home
+	argsFile string   // claude's arguments, one per line, once it ran
+}
+
 // writingClaude is `entire live claude` on dir against api, with a fake
-// claude that runs body with TRANSCRIPT set to its session's transcript
-// (in the project store of the folder it runs in, from its --session-id),
-// LINE to a transcript line and LOG to the status log. It returns the
-// command's arguments and the Claude home.
-func writingClaude(t *testing.T, dir, api, body string) (args []string, home string) {
+// claude that records its arguments, then runs body with ID set to its
+// session (its --session-id, --resume or -r), TRANSCRIPT to that session's
+// transcript (in the project store of the folder it runs in), LINE to a
+// transcript line and LOG to the status log.
+func writingClaude(t *testing.T, dir, api, body string) fakeRun {
 	t.Helper()
 	repo, err := filepath.EvalSymlinks(dir) // the checkout as git resolves it
 	if err != nil {
 		t.Fatal(err)
 	}
-	home = filepath.Join(t.TempDir(), "claude-home")
-	fake := script(t, "claude", `[ "$1" = --session-id ] || { echo "no --session-id" >&2; exit 3; }
-STORE='`+home+`/projects/'"$(pwd -P | sed 's/[^a-zA-Z0-9]/-/g')"
+	base := t.TempDir()
+	r := fakeRun{home: filepath.Join(base, "claude-home"), argsFile: filepath.Join(base, "args")}
+	fake := script(t, "claude", `printf '%s\n' "$@" > '`+r.argsFile+`'
+ID=
+prev=
+for a in "$@"; do
+	case "$prev" in --session-id|--resume|-r) ID=$a;; esac
+	case "$a" in --resume=*) ID=${a#--resume=};; esac
+	prev=$a
+done
+[ -n "$ID" ] || { echo "no session ID" >&2; exit 3; }
+STORE='`+r.home+`/projects/'"$(pwd -P | sed 's/[^a-zA-Z0-9]/-/g')"
 mkdir -p "$STORE"
-TRANSCRIPT="$STORE/$2.jsonl"
+TRANSCRIPT="$STORE/$ID.jsonl"
 LINE='`+strings.TrimSuffix(userLine, "\n")+`'
 LOG='`+filepath.Join(repo, statusLog)+`'
 `+body)
-	return []string{
+	r.args = []string{
 		claudeCmd, cwdFlag, dir, entireFlag, fakeEntire(t), claudeFlag, fake,
-		apiFlag, api, repoIDFlag, testRepoID, homeFlag, home,
-	}, home
+		apiFlag, api, repoIDFlag, testRepoID, homeFlag, r.home,
+	}
+	return r
+}
+
+// claudeArgs returns the arguments the fake claude ran with, or nil when it
+// didn't run.
+func (r fakeRun) claudeArgs(t *testing.T) []string {
+	t.Helper()
+	data, err := os.ReadFile(r.argsFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
 }
 
 // Claude writes its transcript and exits: the session is streamed and
@@ -102,16 +152,16 @@ LOG='`+filepath.Join(repo, statusLog)+`'
 func TestClaudeExitClosesTheSession(t *testing.T) {
 	dir := checkout(t)
 	in, api := newIngest(t)
-	args, _ := writingClaude(t, dir, api, `printf '%s\n' "$LINE" > "$TRANSCRIPT"`+"\n")
+	r := writingClaude(t, dir, api, `printf '%s\n' "$LINE" > "$TRANSCRIPT"`+"\n")
 	var term syncBuffer
-	if err := Run(t.Context(), args, strings.NewReader(""), &term, &term, false); err != nil {
+	if err := Run(t.Context(), r.args, strings.NewReader(""), &term, &term); err != nil {
 		t.Fatal(err)
 	}
 	ids := in.ids()
 	if len(ids) != 1 {
 		t.Fatalf("sessions %v, want one\n%s", ids, term.String())
 	}
-	if got := in.stored(ids[0]); len(got) == 0 || got[0] != "session.open" || got[len(got)-1] != "session.close" {
+	if got := in.stored(ids[0]); len(got) == 0 || got[0] != kindOpen || got[len(got)-1] != kindClose {
 		t.Fatalf("stored %v, want the session opened and closed\n%s", got, term.String())
 	}
 	if !strings.Contains(term.String(), "session "+ids[0]+": closed") {
@@ -150,7 +200,7 @@ func TestSymlinkedStateIsRefused(t *testing.T) {
 			}
 			ran := filepath.Join(t.TempDir(), "ran")
 			fake := script(t, "claude", "touch '"+ran+"'\n")
-			err := Run(t.Context(), claudeCommand(t, dir, fake), strings.NewReader(""), io.Discard, io.Discard, false)
+			err := Run(t.Context(), claudeCommand(t, dir, fake), strings.NewReader(""), io.Discard, io.Discard)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("err = %v, want %q", err, tt.want)
 			}
@@ -188,20 +238,20 @@ func TestSessionInSubfolderStreams(t *testing.T) {
 	}
 	t.Chdir(sub)
 	in, api := newIngest(t)
-	args, home := writingClaude(t, dir, api, `printf '%s\n' "$LINE" > "$TRANSCRIPT"`+"\n")
-	args = append(args[:1], args[3:]...) // no --cwd: the checkout of the current folder
+	r := writingClaude(t, dir, api, `printf '%s\n' "$LINE" > "$TRANSCRIPT"`+"\n")
+	args := slices.Concat(r.args[:1], r.args[3:]) // no --cwd: the checkout of the current folder
 	var term syncBuffer
-	if err := Run(t.Context(), args, strings.NewReader(""), &term, &term, false); err != nil {
+	if err := Run(t.Context(), args, strings.NewReader(""), &term, &term); err != nil {
 		t.Fatal(err)
 	}
 	ids := in.ids()
 	if len(ids) != 1 {
 		t.Fatalf("sessions %v, want one\n%s", ids, term.String())
 	}
-	if got := in.stored(ids[0]); len(got) == 0 || got[0] != "session.open" || got[len(got)-1] != "session.close" {
+	if got := in.stored(ids[0]); len(got) == 0 || got[0] != kindOpen || got[len(got)-1] != kindClose {
 		t.Fatalf("stored %v, want the session opened and closed\n%s", got, term.String())
 	}
-	store := filepath.Join(home, "projects", regexp.MustCompile(`[^a-zA-Z0-9]`).ReplaceAllString(sub, "-"))
+	store := filepath.Join(r.home, "projects", regexp.MustCompile(`[^a-zA-Z0-9]`).ReplaceAllString(sub, "-"))
 	if _, err := os.Stat(filepath.Join(store, ids[0]+".jsonl")); err != nil {
 		t.Errorf("the transcript is not in the subfolder's store: %v", err)
 	}

@@ -6,57 +6,62 @@ entire-api's live sessions (first section), and the earlier prototype over the
 
 ## Stream Claude sessions to Entire (live, read-only)
 
-`entire live claude` runs `claude` in your terminal and streams this
-checkout's Claude Code sessions, and their subagents (as linked child
-sessions), to entire-api, so entire.io shows them live. The content is
-Claude's own transcript, converted with the CLI's transcript library, so the
-live view folds like the checkpoint. Nothing can prompt or control Claude.
-It is the final implementation, with its own command (`entire live`, the
-`entire-live` binary from `cmd/entire-live`); it shares nothing with the ACP
-prototype below (`entire stream`).
+`entire live` streams this checkout's Claude Code sessions, and their
+subagents (as linked child sessions), to entire-api, so entire.io shows them
+live. The content is Claude's own transcript, converted with the CLI's
+transcript library, so the live view folds like the checkpoint. Nothing can
+prompt or control Claude, and nothing is written to Claude's settings or
+files: no hooks. It is the final implementation, with its own command
+(`entire live`, the `entire-live` binary from `cmd/entire-live`); it shares
+nothing with the ACP prototype below (`entire stream`).
+
+```text
+entire live claude [flags] [-- claude-args…]   start a Claude session and stream it
+entire live attach claude:<session-id> [flags]  stream a session that is already open
+entire live list [flags]                        recent sessions of this checkout, as claude:<id>
+entire live agent-help [--json]
+```
 
 Prerequisites:
 
 - `entire login` (or `entire login --context NAME`), and the checkout's repo
   onboarded to Entire: `entire repo view --json` shows its `repoId` and
-  `apiUrl`. Only a GitHub `origin` remote resolves.
+  `apiUrl`. Only a GitHub `origin` remote resolves. (`list` needs neither.)
 - The plugin, built from this repository:
 
   ```sh
   go build -o ./bin/entire-live ./cmd/entire-live && entire plugin install ./bin/entire-live
   ```
 
-  Claude's hooks run `entire live hook`, which is the installed plugin (a
-  link to that file, so rebuilding it in place upgrades it). A plugin
-  installed from another checkout, or an older build, keeps handling the hooks
-  until you reinstall from this one, and the observer reports refused hook
-  events. To try a build without replacing the installed one, set
-  `ENTIRE_PLUGIN_DIR` to a scratch directory before installing and keep it set
-  while streaming.
-- The local hooks in `.claude/settings.local.json` (each runs `entire live
-  hook`): offered on first use, or pass `--install-hooks`, or run
-  `entire live hooks install` (`entire live hooks uninstall` removes them).
-  Other settings and hooks, the ACP prototype's included, are kept.
+  To try a build without replacing the installed one, set `ENTIRE_PLUGIN_DIR`
+  to a scratch directory before installing and keep it set while running it.
 
 In the checkout (its root or any folder inside it; Claude runs there):
 
 ```sh
-entire live claude                          # then use Claude as usual
+entire live claude                          # a new session; then use Claude as usual
 entire live claude -- --resume <session>    # everything after -- goes to claude
+entire live claude -- --continue            # the newest session of this folder
+entire live list                            # claude:<id>, folder, last write, size, stream
+entire live attach claude:<session>         # a Claude started without entire live; Ctrl-C stops
 ```
 
-It checks the login and the repo, runs `claude` opted in (`ENTIRE_LIVE`; the
-ACP prototype's `entire stream` uses `ENTIRE_STREAM`, so the two never post to
-each other's observer) and exits with its exit code. Ctrl-C goes to Claude.
-`--no-launch` runs only the observer and prints an `export ENTIRE_LIVE='…'`
-line instead: start `claude`
-with it yourself (several Claudes in one checkout share one observer), and stop
-the observer with Ctrl-C.
+`entire live claude` checks the login and the repo, runs `claude` and exits
+with its exit code. Ctrl-C goes to Claude. The session's ID must be known
+before Claude starts, so it comes from Claude's arguments: none given adds
+`--session-id <new uuid>`; `--session-id <uuid>` and `--resume <id>` (`-r`)
+are used as given; `--continue` (`-c`) becomes `--resume <the newest session
+of that folder>`. The picker (`--resume` without an ID) and `--fork-session`
+without `--session-id` are refused.
+
+`entire live attach claude:<id>` streams a session that is already running
+(or ran) in this checkout: its history, then what it writes, until Ctrl-C.
+A bare ID, a subagent's ID and another checkout's session are refused.
 
 Flags: `--cwd DIR`, `--context NAME` (the `entire` login context), `--entire
-BIN`, `--claude BIN`, `--claude-config-dir DIR`, `--install-hooks`,
-`--viewer URL` (printed with each session ID) and `--no-launch`; see
-`entire live claude -h`. For a local entire-api, `--api URL` and `--repo-id
+BIN`, `--claude-config-dir DIR` and `--viewer URL` (printed with each session
+ID); `claude` also takes `--claude BIN`; see `entire live claude -h` and
+`entire live attach -h`. For a local entire-api, `--api URL` and `--repo-id
 ULID` replace the resolved target (with both, `entire repo view` isn't run):
 
 ```sh
@@ -67,34 +72,42 @@ entire live claude --context localhost:8180 --api http://localhost:8082 \
 There, `go run ./tools/live-stream-replay <same --context/--api/--repo-id>
 --check --session <id> --transcript ~/.claude/projects/<the directory Claude
 ran in, each non-alphanumeric character as ->/<id>.jsonl` prints `MATCH` when the server's
-snapshot matches the transcript.
+snapshot matches the transcript (add `--expect-open` for an attached session,
+which stays open).
 
-Status never lands in Claude's terminal UI. stderr shows the target and the
-log path before `claude` starts, and after it exits a summary per session
-(`session <id>: closed, N events acked`, or open, plus anything that stopped
-streaming). While it runs, status (each session's live link, retries,
-refusals) goes to `.entire/tmp/stream.log`. `--no-launch` prints to stderr.
+Status never lands in Claude's terminal UI. `entire live claude`'s stderr
+shows the target and the log path before `claude` starts, and after it exits
+a summary per session (`session <id>: closed, N events acked`, or open, plus
+anything that stopped streaming). While it runs, status (each session's live
+link, retries, refusals) goes to `.entire/tmp/stream.log`. `attach` prints
+status to stderr.
 
-Stopping never closes a stream: Ctrl-C on `--no-launch`, a crash, or Claude
-exiting without its `SessionEnd` leave it open, and the next `entire live
-claude` in the checkout resumes it from the last acked event, with nothing lost
-or duplicated. A session Claude ended whose last events or `session.close`
-couldn't be sent (the server was down when it exited) is sent and closed by
-the next run. Network and server failures are retried. Only Claude's
-`SessionEnd` closes a stream; resuming an ended session (`entire live claude
--- --resume <session>`) starts a new stream that sends the whole transcript.
+Only Claude exiting under `entire live claude` closes a stream. Stopping
+otherwise (Ctrl-C on `attach`, a crash) leaves it open, and the next `entire
+live claude -- --resume <id>` or `attach` resumes it from the last acked event,
+with nothing lost or duplicated. Network and server failures are retried.
+Resuming a closed session starts a new stream that sends the whole transcript.
 
 Files, in `.entire/tmp/` (kept out of git: `/.entire/tmp/` is added to
 `.git/info/exclude` unless the CLI's `.entire/.gitignore` ignores it already):
 `streaming.json` and its `.lock` (each session's stream ID and acked events;
-one observer per checkout), `claude-hooks.json` (the hook receiver's port and
-token and the sessions whose stream isn't closed, so a restarted observer
-keeps getting Claude's hooks), `stream.log` and `stream.log.1`. A symbolic
-link at `.entire`, `.entire/tmp` or one of these files is refused.
+one `entire live claude` or `attach` per checkout at a time), `stream.log` and
+`stream.log.1`. A symbolic link at `.entire`, `.entire/tmp` or one of these
+files is refused.
 
 Limits:
 
 - **Content is not redacted yet**: use it only in local or trusted environments.
+- `/clear`, or `/resume` of another conversation inside a running Claude,
+  switches to a new session ID that isn't followed; the first session's
+  stream goes quiet. `entire live list` shows the new ID at the top, to
+  `attach` it.
+- An attached session never gets `session.close` (there is no end signal): it
+  stays open until the next run or the server's retention.
+- The `--resume` picker and `--fork-session` without `--session-id` are
+  refused.
+- One `entire live claude` or `attach` per checkout at a time (the stream
+  state's lock).
 - No turn or subagent cards (lifecycle events); subagents are child sessions.
 - Repo resolution needs a GitHub `origin` remote (or `--api` and `--repo-id`).
 - Open sessions idle for 1 h drop off the session list (no heartbeat yet);

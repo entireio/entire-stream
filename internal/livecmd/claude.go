@@ -43,29 +43,17 @@ const (
 // claudeOptions are `entire live claude`'s flags and the arguments after
 // them, which go to claude.
 type claudeOptions struct {
-	cwd, context, entire, api, repoID, home, claude, viewer string
-	install, noLaunch                                       bool
-	args                                                    []string
+	streamOptions
+
+	claude string
+	args   []string
 }
 
 // claudeFlags defines `entire live claude`'s flags on o.
 func claudeFlags(o *claudeOptions, errout io.Writer) *flag.FlagSet {
-	flags := flag.NewFlagSet("entire live claude", flag.ContinueOnError)
-	flags.SetOutput(errout)
-	flags.Usage = func() {
-		fmt.Fprintf(errout, "Usage: entire live claude [flags] [-- claude-args...]\n\n%s\nFlags:\n", claudeAbout)
-		flags.PrintDefaults()
-	}
-	flags.StringVar(&o.cwd, "cwd", ".", "checkout `DIR` to stream")
-	flags.StringVar(&o.context, "context", "", "entire CLI login context `NAME` (default: the active one)")
-	flags.StringVar(&o.entire, "entire", "entire", "the entire CLI `BIN` that gives the token ('entire auth token') and the repo target ('entire repo view --json')")
-	flags.StringVar(&o.api, "api", "", "entire-api base `URL` instead of the repo's cell, for a local entire-api (e.g. http://localhost:8082)")
-	flags.StringVar(&o.repoID, "repo-id", "", "repo `ULID` instead of the resolved one; with --api as well, 'entire repo view' is not run")
-	flags.StringVar(&o.home, "claude-config-dir", os.Getenv("CLAUDE_CONFIG_DIR"), "Claude home `DIR` (default $CLAUDE_CONFIG_DIR, then ~/.claude; Entire filters CLAUDE_CONFIG_DIR unless ENTIRE_PLUGIN_ENV=CLAUDE_CONFIG_DIR)")
+	flags := newFlagSet("entire live claude", claudeUsage, claudeAbout, errout)
+	o.define(flags) // streamOptions'
 	flags.StringVar(&o.claude, "claude", "claude", "the claude `BIN` to run (on PATH)")
-	flags.BoolVar(&o.install, "install-hooks", false, "ignored: entire live no longer installs hooks")
-	flags.BoolVar(&o.noLaunch, "no-launch", false, "no longer supported")
-	flags.StringVar(&o.viewer, "viewer", "", "a live viewer `URL` printed with each session's ID")
 	return flags
 }
 
@@ -76,18 +64,13 @@ func parseClaudeFlags(args []string, errout io.Writer) (claudeOptions, error) {
 		return o, err //nolint:wrapcheck // flag printed it; ErrHelp must stay recognizable
 	}
 	o.args = flags.Args()
-	if o.noLaunch && len(o.args) > 0 {
-		return o, fmt.Errorf("--no-launch runs no claude; unexpected arguments %q", o.args)
-	}
 	return o, nil
 }
 
-// runClaude is `entire live claude`: it runs claude in this terminal with a
-// new session ID (--session-id) and streams that session to entire-api,
-// exiting with claude's exit code (an *ExitCodeError when it isn't 0).
-//
-// Interim (docs/specs/live-command.md, Phase B rewrites it): the ID is always
-// added, --no-launch and --install-hooks are accepted but do nothing more.
+// runClaude is `entire live claude`: it runs claude in this terminal and
+// streams the session claude's arguments choose (chooseSession) to
+// entire-api, exiting with claude's exit code (an *ExitCodeError when it
+// isn't 0).
 func runClaude(ctx context.Context, args []string, in io.Reader, out, errout io.Writer) error {
 	o, err := parseClaudeFlags(args, errout)
 	if errors.Is(err, flag.ErrHelp) {
@@ -96,68 +79,49 @@ func runClaude(ctx context.Context, args []string, in io.Reader, out, errout io.
 	if err != nil {
 		return fmt.Errorf("parse live claude flags: %w", err)
 	}
-	if o.noLaunch {
-		return errors.New("--no-launch is no longer supported: run claude through 'entire live claude'")
-	}
 	claudeBin, err := exec.LookPath(o.claude)
 	if err != nil {
 		return fmt.Errorf("find claude (pass --claude BIN): %w", err)
 	}
-	project, err := resolveCheckout(ctx, o.cwd)
-	if err != nil {
-		return fmt.Errorf("resolve checkout: %w", err)
-	}
-	home, err := claudeHome(o.home)
+	project, home, err := checkoutAndHome(ctx, o.localOptions)
 	if err != nil {
 		return err
 	}
-	if err := ensureStateDir(project.Repo); err != nil {
-		return err
-	}
-	if err := project.ensureExcluded(ctx, streamState, excludeRule, "# Live stream state (entire-live)"); err != nil {
-		return fmt.Errorf("keep %s out of git: %w", stateDir, err)
-	}
-
 	status := &statusWriter{w: errout}
-	var opts []entireapi.Option
-	if o.api != "" {
-		opts = append(opts, entireapi.WithAPIURL(o.api))
+	dir := launchDir(project.Repo)
+	cfg := claude.Config{Repo: project.Repo, ClaudeHome: home, Report: status.line}
+	latest := func() (string, error) {
+		l, err := claude.Latest(cfg, dir)
+		if errors.Is(err, claude.ErrUnknownSession) {
+			return "", fmt.Errorf("--continue: there is no Claude session to continue in %s; start one without --continue: %w", dir, err)
+		}
+		if err != nil {
+			return "", fmt.Errorf("--continue: %w", err)
+		}
+		return l.ID, nil
 	}
-	if o.repoID != "" {
-		opts = append(opts, entireapi.WithRepoID(o.repoID))
-	}
-	creds := entireapi.New(o.entire, o.context, project.Repo, opts...)
-	apiURL, repoID, err := checkCredentials(ctx, creds, status)
+	id, claudeArgs, err := chooseSession(o.args, latest, newSessionID)
 	if err != nil {
 		return err
 	}
-	if apiURL != "" {
-		status.printf("streaming Claude sessions of %s to %s (repo %s); content is NOT redacted", project.Repo, apiURL, repoID)
-	}
-	client := livestream.NewClient(livestream.Config{
-		Credentials: creds,
-		StatePath:   filepath.Join(project.Repo, streamState),
-		Report:      status.line,
-	})
-	defer client.Close()
-	if err := client.Err(); errors.Is(err, livestream.ErrStateLocked) {
-		return fmt.Errorf("start the live stream: %w; stop that 'entire live claude' first", err)
-	} else if err != nil {
-		return fmt.Errorf("start the live stream: %w", err)
-	}
-	starter := &linkStarter{
-		Starter: sessionsource.NewStarter(client, sessionsource.Options{CLIVersion: cliVersion(ctx, creds, status.line)}),
-		link:    func(id string) { status.line(liveLink(id, o.viewer, apiURL, repoID)) },
+	session, err := claude.Expect(cfg, dir, id)
+	if err != nil {
+		return fmt.Errorf("the Claude session to launch: %w", err)
 	}
 
+	s, err := startStreaming(ctx, o.streamOptions, project, status)
+	if err != nil {
+		return err
+	}
+	defer s.client.Close()
 	logPath := filepath.Join(project.Repo, statusLog)
 	status.printf("status while claude runs: %s", logPath)
 	err = launch(ctx, launchConfig{
-		bin: claudeBin, args: o.args, in: in, out: out, errout: errout,
-		repo: project.Repo, home: home, starter: starter, status: status, log: logPath,
+		bin: claudeBin, args: claudeArgs, dir: dir, in: in, out: out, errout: errout,
+		cfg: cfg, session: session, starter: s.starter, status: status, log: logPath,
 	})
-	client.Close() // its last reports go to stderr, before the summary
-	status.summary(starter.started(), filepath.Join(project.Repo, streamState), logPath)
+	s.client.Close() // its last reports go to stderr, before the summary
+	status.summary(s.starter.started(), s.statePath, logPath)
 	return err
 }
 
@@ -183,39 +147,30 @@ func checkCredentials(ctx context.Context, creds *entireapi.Resolver, status *st
 // launchConfig is what launch needs.
 type launchConfig struct {
 	bin         string
-	args        []string
+	args        []string // claude's, chosen by chooseSession
+	dir         string   // claude's working directory
 	in          io.Reader
 	out, errout io.Writer
-	repo, home  string
+	cfg         claude.Config
+	session     claude.Session
 	starter     claude.Starter
 	status      *statusWriter
 	log         string // status log while claude runs
 }
 
-// launch runs claude in this terminal as a new session with its own ID
-// (--session-id, added before the user's arguments) and follows that
-// session. Ctrl-C reaches claude from the terminal and is left to it;
-// SIGTERM and SIGHUP are forwarded. When claude exits, the session's last
-// lines are read, it is closed and flushed (claude.Follow's end), and
-// claude's exit code is returned.
+// launch runs claude in this terminal and follows its session. Ctrl-C
+// reaches claude from the terminal and is left to it; SIGTERM and SIGHUP
+// are forwarded. When claude exits, the session's last lines are read, it
+// is closed and flushed (claude.Follow's end), and claude's exit code is
+// returned.
 func launch(ctx context.Context, c launchConfig) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	id, err := newSessionID()
-	if err != nil {
-		return err
-	}
-	dir := launchDir(c.repo)
-	cfg := claude.Config{Repo: c.repo, ClaudeHome: c.home, Report: c.status.line}
-	session, err := claude.Expect(cfg, dir, id)
-	if err != nil {
-		return fmt.Errorf("the Claude session to launch: %w", err)
-	}
 	end := make(chan struct{})
 	observed := make(chan error, 1)
 	go func() {
-		if err := claude.Follow(ctx, cfg, session, c.starter, end); err != nil {
-			observed <- fmt.Errorf("follow Claude session %s: %w", id, err)
+		if err := claude.Follow(ctx, c.cfg, c.session, c.starter, end); err != nil {
+			observed <- fmt.Errorf("follow Claude session %s: %w", c.session.ID, err)
 			return
 		}
 		observed <- nil
@@ -224,8 +179,8 @@ func launch(ctx context.Context, c launchConfig) error {
 	signals := make(chan os.Signal, 4)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(signals)
-	cmd := exec.CommandContext(context.WithoutCancel(ctx), c.bin, append([]string{"--session-id", id}, c.args...)...) //nolint:gosec // the user's claude and arguments
-	cmd.Dir = dir
+	cmd := exec.CommandContext(context.WithoutCancel(ctx), c.bin, c.args...) //nolint:gosec // the user's claude and arguments
+	cmd.Dir = c.dir
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = c.in, c.out, c.errout
 	// Claude owns the terminal from now until it exits: status goes to the
 	// log, never into its TUI.
@@ -518,9 +473,9 @@ func stopsStreaming(msg string) bool {
 	return false
 }
 
-// summary prints, after claude exited, each streamed session's delivery
+// summary prints, once streaming stopped, each streamed session's delivery
 // from the stream state, the lines that meant streaming stopped while
-// claude ran, and where the full log is.
+// claude ran, and where the full log is (logPath, "" when there is none).
 func (s *statusWriter) summary(ids []string, statePath, logPath string) {
 	s.mu.Lock()
 	serious, logErr := s.serious, s.logErr
@@ -544,15 +499,17 @@ func (s *statusWriter) summary(ids []string, statePath, logPath string) {
 		case e.Closed:
 			s.printf("session %s: closed, %d events acked", id, e.LastAck)
 		default:
-			s.printf("session %s: open (resumes on the next run), %d of %d events acked", id, e.LastAck, e.LastSeq)
+			s.printf("session %s: open (the next run or attach resumes it), %d of %d events acked", id, e.LastAck, e.LastSeq)
 		}
 	}
 	for _, msg := range serious {
 		s.line(msg)
 	}
-	if logErr != nil {
+	switch {
+	case logPath == "": // nothing went to a log
+	case logErr != nil:
 		s.printf("the status log %s could not be written: %v", logPath, logErr)
-	} else {
+	default:
 		s.printf("status while claude ran: %s", logPath)
 	}
 }

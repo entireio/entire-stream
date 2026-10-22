@@ -1,6 +1,7 @@
 # `entire live`: hook-free command shape
 
-Status: agreed, not implemented. This replaces how the Claude agent package
+Status: phases A and B implemented (Phase C's docs and the e2e runs 1, 3, 4
+and 6 done with Phase B; runs 2 and 5 left). This replaces how the Claude agent package
 finds and follows sessions (hooks, `ENTIRE_LIVE`, the loopback receiver). The
 transcript, protocol and credential layers (`sessionsource`, `livestream`,
 `entireapi`) and the event sequence of
@@ -192,23 +193,43 @@ Work: `claude` with `--session-id` handling, `attach`, `list`; remove `hook`,
 
 Done when:
 
-- [ ] With a fake `claude`, the launched arguments get `--session-id <uuid>`
+- [x] With a fake `claude`, the launched arguments get `--session-id <uuid>`
       when none was given, keep a given `--session-id`, map `--resume <id>` to
       that id, turn `--continue` into `--resume <newest id>`, and refuse the
       picker and an id-less `--fork-session`.
-- [ ] Claude's exit code and stdio pass through; no status bytes reach the
+- [x] Claude's exit code and stdio pass through; no status bytes reach the
       terminal while it runs; the summary prints after.
-- [ ] `attach claude:<id>` streams history then live, refuses a bare id, a
+- [x] `attach claude:<id>` streams history then live, refuses a bare id, a
       subagent id, another checkout's session, and an unknown id; Ctrl-C
       leaves the stream open and a second `attach` resumes it.
-- [ ] `list` prints `claude:<id>` references that `attach` accepts.
-- [ ] `entire live claude` and `attach` write nothing to `.claude/`.
+- [x] `list` prints `claude:<id>` references that `attach` accepts.
+- [x] `entire live claude` and `attach` write nothing to `.claude/`.
+
+As built in Phase B (where it differs from the sketch above):
+
+- `list` takes only `--cwd` and `--claude-config-dir`: it needs no
+  credentials, so the credential flags would do nothing there.
+- Claude's arguments are read as its parser (commander) reads them: values
+  attached or separate, other options' values skipped (a table of claude's
+  value-taking options), short options combined (`-pc`), nothing after `--`.
+  `--resume` with a value that isn't a UUID is refused too (claude treats it
+  as a picker search), and so is `--resume` together with `--continue`.
+  `--continue` resolves through `claude.Latest(cfg, dir)` (new: the newest
+  transcript of `dir`'s own store).
+- A refusal runs nothing and writes nothing; `attach` checks the reference
+  and `Locate`s the session before it creates `.entire/tmp/` or checks the
+  credentials.
+- One `entire live claude` or `attach` per checkout at a time: they share
+  the stream state's lock.
+- The `entire` dispatcher, on SIGINT, prints "Interrupting…" and
+  "Failed to run plugin entire-live: context canceled" and exits 1 after
+  `attach` stopped cleanly; `entire-live attach` run directly exits 0.
 
 ### Phase C: docs and end to end
 
 Done when:
 
-- [ ] README, `agent-help`, the architecture doc, the Claude live stream spec's
+- [x] README, `agent-help`, the architecture doc, the Claude live stream spec's
       agent-package section, AGENTS.md and the follow-ups describe the new
       shape; follow-up items that existed only for hooks are removed.
 - [ ] Real runs against local entire-api, each ending with a

@@ -1,8 +1,7 @@
 package livecmd
 
 // The checkout as git resolves it, and keeping the live stream's state out
-// of git. Moved here from internal/claude's former hook installer (its lock
-// file name is unchanged).
+// of git.
 
 import (
 	"context"
@@ -19,7 +18,9 @@ import (
 
 const (
 	maxExcludeBytes = 1 << 20
-	installLock     = ".entire-stream-hooks.lock"
+	// excludeLock serializes writes to info/exclude. Its name is the ACP
+	// prototype's, which writes there too, so the two never interleave.
+	excludeLock = ".entire-stream-hooks.lock"
 )
 
 // gitCheckout is the git checkout the live stream runs in.
@@ -30,7 +31,7 @@ type gitCheckout struct {
 }
 
 // gitCmd runs git on dir, ignoring git's repository environment variables
-// (-C selects the checkout, even when called from a git hook).
+// (-C selects the checkout, whatever the environment says).
 func gitCmd(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -73,15 +74,15 @@ func resolveCheckout(ctx context.Context, cwd string) (*gitCheckout, error) {
 // lockDir takes the lock file in root; the returned function
 // releases it.
 func lockDir(root *os.Root) (func() error, error) {
-	f, err := root.OpenFile(installLock, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	f, err := root.OpenFile(excludeLock, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return nil, fmt.Errorf("acquire %s (another installer may be running; remove a stale lock only after it exits): %w", installLock, err)
+		return nil, fmt.Errorf("acquire %s (another entire live or entire stream may be writing git's info/exclude; remove a stale lock only after it exits): %w", excludeLock, err)
 	}
 	if err := f.Close(); err != nil {
-		return nil, fmt.Errorf("close lock file: %w", errors.Join(err, root.Remove(installLock)))
+		return nil, fmt.Errorf("close lock file: %w", errors.Join(err, root.Remove(excludeLock)))
 	}
 	return func() error {
-		if err := root.Remove(installLock); err != nil {
+		if err := root.Remove(excludeLock); err != nil {
 			return fmt.Errorf("remove lock file: %w", err)
 		}
 		return nil

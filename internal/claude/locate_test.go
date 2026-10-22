@@ -143,3 +143,35 @@ func TestList(t *testing.T) {
 		t.Fatalf("listed %v, %v", listed, err)
 	}
 }
+
+// Latest is the newest transcript of the folder's own store (what claude
+// --continue continues there): not a subfolder's, not a link; none is
+// ErrUnknownSession.
+func TestLatest(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	_, err := Latest(e.cfg, e.repo)
+	errorIs(t, "no store yet", err, ErrUnknownSession)
+	_, err = Latest(e.cfg, e.repo+"-other")
+	errorIs(t, "a sibling folder", err, ErrOutsideCheckout)
+	now := time.Now().Truncate(time.Second)
+	for _, s := range []struct {
+		dir, id string
+		age     time.Duration
+	}{{e.repo, "l-old", time.Hour}, {e.repo, "l-new", time.Minute}, {filepath.Join(e.repo, "sub"), "l-sub", 0}} {
+		path := e.transcript(s.dir, s.id)
+		write(t, path, userLine(s.dir, s.id))
+		if err := os.Chtimes(path, now.Add(-s.age), now.Add(-s.age)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	target := filepath.Join(t.TempDir(), "x.jsonl")
+	write(t, target, userLine(e.repo, "linked"))
+	if err := os.Symlink(target, e.transcript(e.repo, "linked")); err != nil {
+		t.Fatal(err)
+	}
+	l, err := Latest(e.cfg, e.repo)
+	if err != nil || l.ID != "l-new" || l.Dir != e.repo {
+		t.Fatalf("latest = %+v, %v; want l-new in %s", l, err, e.repo)
+	}
+}

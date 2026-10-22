@@ -95,22 +95,15 @@ where it goes, following [the architecture](live-stream-architecture.md).
     failing because the context isn't saved like a missing login (fail before
     Claude starts). Why: today it is reported as transient ("retrying while
     streaming"), with the CLI's own hint (`entire auth contexts`), and the
-    observer keeps retrying. Where: `entireapi` (`fetchToken`).
+    command keeps retrying. Where: `entireapi` (`fetchToken`).
 
-14. **Restore an ended session's subagents.** What: when an ended root is
-    restored from the hook state (its `session.close` wasn't acked before the
-    observer stopped), also restore the subagents that had reported their
-    stop and end them. Why: only the root's tail and close are resent; an
-    ended subagent whose final flush failed stays open on the server. Where:
-    `claude` (hook state, `restore`).
-
-15. **Windows.** What: enforce the state-file lock and refuse symlinks on
+14. **Windows.** What: enforce the state-file lock and refuse symlinks on
     Windows, and run the suite there. Why: the lock is a no-op and
     `O_NOFOLLOW` is Unix only (`os.Root` still blocks escapes), and nothing
     was tested on Windows. Where: `livestream` (`lock_other.go`, state), and
     `livecmd` (`nofollow_other.go`).
 
-16. **Human check of the interactive TUI.** What: check permission prompts,
+15. **Human check of the interactive TUI.** What: check permission prompts,
     Ctrl-C and `/resume` under `entire live claude` behave exactly as without
     it. Why: interactive sessions stream (checked by hand), but these
     interactions were never checked. Where: the plan's phase 7 item; fix in
@@ -118,28 +111,28 @@ where it goes, following [the architecture](live-stream-architecture.md).
 
 ## Dependencies, release and cleanup
 
-17. **Pin released dependencies.** What: `go.mod` pins the pushed, unmerged
+16. **Pin released dependencies.** What: `go.mod` pins the pushed, unmerged
     CLI branch `victor/export-jsonl-adapter` (commit `6238ba530`: the adapter
     export, `result.agent.id`, and tool results attached by id). Once the
     branch merges, pin the first nightly built from the merge. Why: branch commits can be rewritten
     or deleted before they merge. Where: `go.mod` (the format string changes,
     so streams restart once).
 
-18. **Server branches merged and deployed** (for entire-api's owners). What:
+17. **Server branches merged and deployed** (for entire-api's owners). What:
     the live-session ingest and viewer routes (`soph/live-session-stream`,
     `soph/live-session-snapshot-state`, including the percent-encoded session
     ID fix `1107756b3`), the live-to-stored handover once a checkpoint lands,
     and deleting live rows after it. Why: the stream only works against a
     server running those branches. Where: entire-api.
 
-19. **Large snapshots stall without `Accept: text/event-stream`** (for
+18. **Large snapshots stall without `Accept: text/event-stream`** (for
     entire-api's owners). What: the viewer stream's `snapshot` frame of a
     large session (a 432 000-byte tool output) didn't arrive when the request
     had no `Accept: text/event-stream`; with it, it did. Why: a client that
     leaves the header out hangs without an error. Where: entire-api's viewer
     stream handler.
 
-20. **Viewers.** What: commit the v2 viewer's fixes (one multiplexed
+19. **Viewers.** What: commit the v2 viewer's fixes (one multiplexed
     connection instead of one per session; subagent ids sent with plain `:`),
     give it per-session URLs so `livecmd` can print a deep link, and have
     entire.io's production viewer render live sessions. Why: the v2 fixes are
@@ -147,33 +140,63 @@ where it goes, following [the architecture](live-stream-architecture.md).
     stream URL, and production has no live view yet. Where: `web-viewer-v2`,
     then `livecmd` (`liveLink`), and entire.io.
 
-21. **Distribution.** What: build and publish `entire-live` for users (or
+20. **Distribution.** What: build and publish `entire-live` for users (or
     bundle it with the CLI's managed plugins). Why: today it is `go build`
     plus `entire plugin install` from a checkout. Where: release automation,
     decided with the CLI's owners.
 
-22. **Pull request.** What: open a PR for this branch (the trail exists) once
-    item 17's dependency is merged, since CI pins it. Where: entire-stream.
+21. **Pull request.** What: open a PR for this branch (the trail exists) once
+    item 16's dependency is merged, since CI pins it. Where: entire-stream.
 
-23. **Delete the ACP prototype path.** What: `cmd/entire-stream` (`entire
+22. **Delete the ACP prototype path.** What: `cmd/entire-stream` (`entire
     stream`), `internal/streamcmd`, `internal/claudehooks`,
     `internal/streamobserver`, `internal/stream`, `acp-debug-server`,
     `acp-chat`, and the README's ACP sections; `internal/archtest`'s
-    prototype list and its installer and opt-in coexistence tests go with
-    them. Why: two paths stay to maintain. They don't interfere (each has its
-    own opt-in variable, `ENTIRE_LIVE` and `ENTIRE_STREAM`). Where: once item
-    9 lets this path replace it.
+    prototype list goes with them. Why: two paths stay to maintain. They
+    don't interfere (`entire live` installs no hooks and reads no opt-in
+    variable). Where: once item 9 lets this path replace it.
 
 ## Subagents
 
-24. **Subagents of subagents.** What: link a subagent's own launches
+23. **Subagents of subagents.** What: link a subagent's own launches
     (`subagent.spawned` on the child's stream). Why: only root sessions get
     `Transcript.Subagents`, so a subagent that launches another one streams
     it, but its card isn't linked. Where: `claude` (`start`: pass the naming
     for child sessions too, with the child's id as the parent).
 
-25. **Spawns in the replay tool.** What: have `tools/live-stream-replay` set
+24. **Spawns in the replay tool.** What: have `tools/live-stream-replay` set
     `Subagents` and `--check` compare the snapshot's `subagents` list with the
     transcript's `result.agent.id`s. Why: replays send no `subagent.spawned`
     today, so the contract check doesn't cover it. Where:
     `tools/live-stream-replay` (`main.go`, `check.go`).
+
+## Command shape
+
+25. **`/clear` and `/resume` inside Claude switch sessions.** What: follow
+    the session Claude switches to. Why: `/clear`, or `/resume` of another
+    conversation inside a running Claude, starts a new session ID that
+    `entire live claude` doesn't follow; the first session's stream goes
+    quiet (`entire live list` shows the new ID at the top, to `attach` it by
+    hand). Where: `claude` (`Follow`: notice a new transcript in the store
+    whose first lines continue the followed one) and `livecmd`; needs
+    evidence of what Claude writes on a switch.
+
+26. **Attached sessions are never closed.** What: an end signal for a
+    session `entire live attach` follows. Why: a session someone else
+    started has none, so its stream stays open until the next run or the
+    server's retention, and drops out of the session list after 1 h of
+    silence (still reachable by ID). Where: `claude` (e.g. Claude's process
+    gone and the transcript quiet) or the server's heartbeat (item 8).
+
+27. **The `--resume` picker and an ID-less `--fork-session`.** What: support
+    them under `entire live claude`. Why: both are refused, since the
+    session's ID must be known before Claude starts. Where: `livecmd` plus
+    `claude` (follow the transcript that appears in the store after launch),
+    if users need them.
+
+28. **Other claude options that change where the session is.** What:
+    decide for `--worktree` (`-w`), `--from-pr`, `--teleport`, `--cloud`,
+    `--bg` and `--no-session-persistence`. Why: they run the session in
+    another folder, elsewhere, or without a transcript; `entire live claude`
+    passes them through and then streams nothing ("wrote no transcript").
+    Where: `livecmd` (`chooseSession`: refuse them with a hint, or follow).

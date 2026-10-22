@@ -30,10 +30,12 @@ References:
 
 In:
 
-- Claude Code sessions in the current checkout, discovered by hooks and native
-  file notifications, and their subagent transcripts.
-- `entire live claude`: start the stream and run `claude` opted in, in the same
-  terminal.
+- Claude Code sessions in the current checkout, and their subagent
+  transcripts, followed by native file notifications: one launched through
+  `entire live claude` (its ID known before it starts) or one named with
+  `entire live attach claude:<id>`. No hooks.
+- `entire live claude`: start the stream and run `claude` in the same
+  terminal; `entire live attach`, `entire live list`.
 - Resume after network failures and process restarts without losing or
   duplicating anything.
 
@@ -67,15 +69,14 @@ Dependencies point down only. No package imports a sibling or a package above it
 | Package | Owns | Must not know | Imports |
 | --- | --- | --- | --- |
 | `internal/livestream` | The protocol: seq, ack, send buffer, POSTs, retries, stream state file | Agents, transcripts, the CLI library, the `entire` binary | stdlib |
-| `internal/sessionsource` | Reading a transcript with an adapter, the event sequence, `ResetTo`, size caps | Claude, hooks, fsnotify, HTTP | `livestream`, `cli/transcript` (`Record`) |
-| `internal/claude` | Where Claude transcripts live, hooks, fsnotify, building the Claude adapter | Remote HTTP, seq/ack, event shapes | `sessionsource`, `cli/transcript` (`NewClaudeAdapter`), `localfs`, `fsnotify`; `net/http` only for the loopback hook receiver and `entire live hook`'s send to it |
+| `internal/sessionsource` | Reading a transcript with an adapter, the event sequence, `ResetTo`, size caps | Claude, fsnotify, HTTP | `livestream`, `cli/transcript` (`Record`) |
+| `internal/claude` | Where Claude transcripts live (finding a session, listing the checkout's), fsnotify, building the Claude adapter | HTTP, git, seq/ack, event shapes, Claude's settings | `sessionsource`, `cli/transcript` (`NewClaudeAdapter`), `localfs`, `fsnotify` (no `net/http`) |
 | `internal/entireapi` | Token and repo target from the `entire` CLI, caching | Everything else | stdlib (`os/exec`) |
-| `internal/livecmd` | `entire live` (`claude`, `hooks`, `hook`, `agent-help`), flags, wiring | Any internals | all of the above, `localfs` |
+| `internal/livecmd` | `entire live` (`claude`, `attach`, `list`, `agent-help`), flags, git, wiring | Any internals | all of the above, `localfs` |
 
 The agent package's only jobs are *where* the transcript is and *when* it
 changed. Code it needs from `internal/streamobserver` (safe paths, directory
-watch, hook receiver) and `internal/claudehooks` (the hook installer) is
-copied, not shared, so the two paths stay independent; only
+watch) is copied, not shared, so the two paths stay independent; only
 `internal/localfs` (rooted file helpers) is shared.
 
 ### Interfaces
@@ -160,34 +161,27 @@ func (s *Starter) Start(ctx context.Context, t Transcript) (Session, error)
 func New(bin, contextName, repoDir string, opts ...Option) *Resolver // WithAPIURL, WithRepoID
 
 // claude
-const (
-	AgentName = "Claude Code"
-	Env       = "ENTIRE_LIVE" // the opt-in variable; the ACP observer's is ENTIRE_STREAM
-	HookPath  = "/live-hook"  // the receiver's path in Env; the ACP observer uses /hook
-)
+const AgentName = "Claude Code"
 type Starter interface { // *sessionsource.Starter satisfies it; tests use a fake
 	Start(ctx context.Context, t sessionsource.Transcript) (sessionsource.Session, error)
 }
 type Config struct {
 	Repo, ClaudeHome string    // absolute
-	Ready  func(env string)    // the ENTIRE_LIVE value, once the receiver listens
 	Report func(string)        // status lines, never content
-	FinalFlush time.Duration   // bound for flushing ended sessions on cancel; 0 = 5 s
-	HookState string           // receiver port + token and opted-in sessions not closed yet, kept across restarts
-	Active func(n int)         // roots hooked in this run with no SessionEnd yet, on change
+	FinalFlush time.Duration   // bound for flushing once end is closed; 0 = 5 s
 }
-func Run(ctx context.Context, cfg Config, sessions Starter) error
-func HandleHook(ctx context.Context, in io.Reader, endpoint string) error // `entire live hook`
-
-// claude: the hook installer
-const (
-	SettingsPath = ".claude/settings.local.json"
-	HookCommand  = "entire live hook" // one per hook event, timeout 2 s
-)
-func ResolveCheckout(ctx context.Context, cwd string) (*Checkout, error) // Checkout.Repo
-func (c *Checkout) HooksInstalled(ctx context.Context) (bool, error)
-func (c *Checkout) ChangeHooks(ctx context.Context, install bool) (changed bool, err error)
-func (c *Checkout) EnsureExcluded(ctx context.Context, path, rule, comment string) error
+type Session struct{ ID, Dir, Transcript string } // and its project store, unexported
+type Listed struct {
+	ID, Dir  string
+	Modified time.Time
+	Size     int64
+}
+func Locate(cfg Config, id string) (Session, error)          // attach: by ID in any store, checked against the checkout
+func Expect(cfg Config, dir, id string) (Session, error)     // launch in dir: the transcript may not exist yet
+func List(cfg Config) ([]Listed, error)                      // the checkout's sessions, newest first
+func Latest(cfg Config, dir string) (Listed, error)          // the newest session of dir's store (--continue)
+func Follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-chan struct{}) error
+var ErrInvalidID, ErrSubagentID, ErrUnknownSession, ErrOutsideCheckout, ErrNotRegular error
 ```
 
 ## Event sequence
@@ -420,161 +414,100 @@ Details:
 
 ## Claude agent package
 
-> **Being replaced** by the hook-free shape in [`entire live`: hook-free command
-> shape](live-command.md): `entire live claude` launches Claude with
-> `--session-id`, `entire live attach claude:<id>` follows an open session, and
-> hooks, `ENTIRE_LIVE` and the loopback receiver go away. This section describes
-> what is implemented today.
+The package is told which session to follow; it never discovers sessions on
+its own and never writes to Claude's files or settings. Every transcript line
+carries the session's `sessionId`, and its conversation lines carry `cwd`,
+so a session is found and checked without hooks.
 
-- Hooks (`SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`, `SessionEnd`,
-  `SubagentStart`, `SubagentStop`) and file notifications only call `Start`,
-  `Changed`, `Ended` or `Stop`. Opt-in: only processes with `ENTIRE_LIVE`
-  are streamed.
-- Sessions may run in the checkout root or any directory inside it (Claude
-  started in a subfolder). Claude keys its project directory on its launch
-  directory, so the transcript is
-  `<claude-home>/projects/<encoded launch directory>/<sessionId>.jsonl`
-  (every non-ASCII-alphanumeric as `-`), opened with the existing no-symlink
-  rules. The launch directory is the hook's `cwd`, absolute and, after
-  cleaning, inside the checkout root (as configured or with links resolved;
-  `..` never escapes it); for a session not opted in yet, a parent of it up to
-  the root also qualifies (Claude may have changed directory since its
-  launch). The hook's `transcript_path` must equal the derived path: it is
-  only compared, never opened, and no read is rooted at its parent. Once
-  opted in, a session's later hooks must name the same store.
-- Every project store with an opted-in session is watched (with its
-  sessions' `subagents/` directories), with the same no-symlink rules; the
-  checkout root's always is. At most 32 project stores are watched at once
-  (`maxProjectStores`, the root's included; stores no tracked session uses
-  are dropped to make room, ended sessions forgotten first): past that, a
-  session in another directory is refused, reported once. A store that is a
-  symbolic link, or can't be watched, is refused and reported; the observer
-  keeps running.
-- Subagent: `<sessionId>/subagents/agent-<agentId>.jsonl` → its own session,
+- Where: Claude keys its project store on its launch directory, so a
+  transcript is `<claude-home>/projects/<encoded launch directory>/<id>.jsonl`
+  (every non-ASCII-alphanumeric as `-`), opened with the no-symlink rules
+  below the Claude home. The encoding is lossy (`/repo` and `/repo-other`
+  share a prefix), so a session belongs to the checkout only when its
+  transcript's `cwd` is the checkout root or a folder inside it (as
+  configured or with links resolved; `..` never escapes it).
+- `Expect(cfg, dir, id)` (launch): `dir`'s store, where Claude will create
+  the transcript; it refuses an invalid or subagent ID and a `dir` outside
+  the checkout, before anything is launched.
+- `Locate(cfg, id)` (attach): `<id>.jsonl` in any project store (at most
+  16 384 stores), its `cwd` read from the first lines (at most 100 lines,
+  16 MiB); several stores with it: the newest written one inside the checkout.
+  Refusals wrap one exported error each: `ErrInvalidID`, `ErrSubagentID`
+  (naming the root to use), `ErrUnknownSession`, `ErrOutsideCheckout` (saying
+  where it ran) and `ErrNotRegular` (a symlinked transcript or store).
+- `List(cfg)`: the stores whose name starts with the checkout's encoded path
+  (at most 256), the newest 500 transcripts' first lines read, those inside
+  the checkout returned newest first. `Latest(cfg, dir)`: the newest
+  transcript of `dir`'s own store, which is what `claude --continue` in
+  `dir` continues.
+- `Follow(ctx, cfg, s, starter, end)`: fsnotify on the session's store and
+  its `subagents/` folder (subscribed before anything is read); the root's
+  stream starts once its transcript exists ("Waiting for Claude session …"
+  until then); writes call `Changed` 250 ms after the first of a burst (a
+  pending `Changed` is not pushed back). Other sessions' transcripts in the
+  store are ignored, never read. No polling: idle sessions have no timers
+  and no reads. A watcher overflow rechecks everything; any other watcher
+  error ends `Follow` with it.
+- Subagent: `<id>/subagents/agent-<agentId>.jsonl` → its own session,
   `SessionID = <parentSessionId>:agent:<agentId>`, `ParentSessionID` set. Stored
   checkpoints key subagents by the launching `tool_use` id; the root's stream
   links the two with `subagent.spawned` (`toolCallId`, `childSessionId`):
   a root's `Transcript.Subagents` names children with the same
   `<parent>:agent:<agentId>` and describes Claude's `Agent` input (above).
-  A subagent's own transcript gets none.
+  A subagent's own transcript gets none. At most 256 subagents per root.
+- End: closing `end` (Claude exited) waits until the transcripts have been
+  quiet for 750 ms (Claude may still flush), at most 5 s, then ends the root
+  and its subagents (`Ended`: `session.close`; a subagent's own end isn't
+  seen, so they end with the root), flushes them concurrently within
+  `Config.FinalFlush` (default 5 s) and stops them. Cancelling `ctx` only
+  stops every stream: it stays open for a resume. A nil `end` never closes
+  (attach).
 - Adapter: `transcript.NewClaudeAdapter()`; `Agent` is `"Claude Code"`
   (`claude.AgentName`), `CWD` the checkout root.
 
-The safe paths, directory watch and hook receiver are copied from
-`internal/streamobserver` (`store.go`, `watch.go`, `transport.go`, `hook.go`,
-`subagents.go`), not imported.
+The safe paths, directory watch and subagent naming are copied from
+`internal/streamobserver` (`store.go`, `watch.go`, `subagents.go`), not
+imported.
 
-Hook receiver and opt-in:
+## `entire live`
 
-- `Run` listens on `127.0.0.1:PORT` with a random 32-byte token and hands
-  `http://127.0.0.1:PORT/live-hook#TOKEN` to `Config.Ready`; that is the
-  `ENTIRE_LIVE` value. It is not the ACP observer's `ENTIRE_STREAM`, so with
-  both paths' hooks installed in one checkout each hook command posts only
-  to its own observer (Entire's external-command dispatcher forwards both:
-  it forwards `ENTIRE_*`). The path `/live-hook` (`claude.HookPath`) also
-  differs from the ACP observer's `/hook`: `entire live hook` sends to
-  `claude.HandleHook` only for a `/live-hook` value. `claude.HandleHook` is the
-  `entire live hook` callback: without `ENTIRE_LIVE` it returns without reading stdin;
-  otherwise it posts only the session's identity (checkout, session ID,
-  transcript path, event, agent ID and transcript path; at most 16 KiB, never
-  the prompt or messages) to a literal loopback address, within 150 ms. A
-  subagent's `StopFailure` is sent as `SubagentStop`; a subagent's other
-  common hooks are dropped so they never end or reopen the parent.
-- Refused, and reported once each: no or a wrong token, a browser `Origin`,
-  or an invalid event (one report for these); a root session's `cwd` outside
-  the checkout (reported once per directory: "Refused a hook from <cwd>:
-  outside the checkout <root> this observer streams; start Claude inside the
-  checkout"; subagent hooks may carry a worktree `cwd`, and their parent
-  transcript must be an opted-in root's store file); an invalid session or
-  agent ID, a transcript path that is not the store file of its launch
-  directory, a symlinked or non-regular transcript.
-- Restarts (`Config.HookState`, `<checkout>/.entire/tmp/claude-hooks.json` in
-  the command: `{"port", "token", "sessions": [...], "dirs": {...},
-  "ended": [...]}`, 0600,
-  atomic write, directory 0700, never through a symbolic link): a Claude
-  process keeps the `ENTIRE_LIVE` value it was
-  started with, so a restarted observer reuses the saved token and listens on
-  the saved port first. If that port is taken it listens on a new one (same
-  token) and reports that Claude sessions started before the restart can't
-  deliver their hooks (their transcripts still stream from file writes, but
-  their end isn't seen). An unreadable or invalid file is reported and
-  replaced. The file also lists the opted-in root sessions whose stream isn't
-  closed yet, in opt-in order (at most 64, the earliest dropped first), and
-  in `dirs` each one's launch directory (missing: the checkout root;
-  validated on load like a hook's `cwd`, must be a clean absolute path, or
-  the session is dropped): on start they are opted in again, from their
-  launch directory's store, and started at once, so writes made while no
-  observer ran are sent (resumed from the stream state) and later writes
-  stream before any new hook arrives. A session Claude ended stays listed,
-  marked in `ended`, until a `Flush` after its `Ended` succeeds (its
-  `session.close` is acked); a restart before that (e.g. the server was down
-  during the final flush) starts it and calls `Ended` at once, so its tail
-  and `session.close` are sent. Its subagents are not restored. When 64 roots are tracked, ended
-  ones are forgotten first, then the earliest restored root that has had no
-  hook in this run (its Claude most likely exited while no observer ran; its
-  stream stays open).
-- A session is opted in by its first accepted hook, of any kind (the observer
-  may start mid-session). It is started, once, as soon as its transcript
-  exists: at that hook, or when the file appears. Transcripts no hook named
-  are never read.
+```text
+entire live claude [flags] [-- claude-args…]   start a Claude session and stream it
+entire live attach claude:<session-id> [flags]  stream a session that is already open
+entire live list [flags]                        recent sessions of this checkout, as claude:<id>
+entire live agent-help [--json]
+```
 
-When:
+`claude` and `attach` take `--cwd DIR`, `--claude-config-dir DIR` (default
+`CLAUDE_CONFIG_DIR`, then `~/.claude`), `--context NAME`, `--entire BIN`,
+`--api URL`, `--repo-id ULID` and `--viewer URL`; `claude` also takes
+`--claude BIN` (default `claude` on `PATH`). `list` takes only `--cwd` and
+`--claude-config-dir`: it needs no credentials.
 
-- Hooks and file writes of a started session call `Changed` 250 ms after the
-  first of a burst; a pending `Changed` is not pushed back by later ones.
-  There is no polling: idle sessions have no timers and no reads (the only
-  file access outside sessionsource is an `lstat` when a hook or write names a
-  session not started yet).
-- `SessionEnd` calls `Ended()` once the transcript has been quiet for
-  750 ms (Claude may flush after the hook), at most 5 s after the hook. A
-  `SessionStart` before then cancels it. Other hooks of an ended session are
-  ignored.
-- `SessionStart` of an ended session (Claude resume) starts it again;
-  livestream decides between resuming and a new stream. The ended session is
-  stopped once its replacement started. A failed `Start` (e.g. the previous
-  `session.close` not acked yet: "already open") is reported once and retried
-  at the session's next hook or write.
-- Subagents of an opted-in root are found by watching its `subagents/`
-  directory (listed when the root is opted in or started again, and on
-  directory-level notifications) and by `SubagentStart`/`SubagentStop`.
-  When the root ends, its subagents whose `SubagentStop` was seen are ended;
-  the others are stopped (their end is unknown, so their streams stay open;
-  reported) and the directory is no longer watched. On a resume, ended
-  subagents stay ended unless a `SubagentStart` names them; stopped ones are
-  started again.
-- At most 64 root sessions (ended ones are forgotten to make room) and 256
-  subagents are tracked; past that, new ones are refused with a report.
-- When `Run`'s context ends, the receiver stops accepting hooks and those it
-  already accepted (answered 202) are applied first, so a `SessionEnd`
-  Claude sent just before exiting still ends its session. Then sessions
-  Claude ended (`SessionEnd` received,
-  settled or still settling; their subagents as when the root ends) are
-  ended now if they aren't yet, then flushed concurrently under a fresh
-  context bounded by `Config.FinalFlush` (default 5 s), so their
-  `session.close` is sent and acked. Then every started session is stopped.
-  A session without a `SessionEnd` is only stopped, never ended (its stream
-  stays open for a resume). `Run` returns nil by the end of that bound, even
-  if a flush doesn't; what was not acked by then is reported, and that
-  stream stays open.
+### `entire live claude`
 
-## `entire live claude`
-
-`entire live claude [flags] [-- claude-args...]`:
-
-1. Resolves the checkout (`--cwd`), the Claude home (`--claude-config-dir`,
-   `CLAUDE_CONFIG_DIR`, `~/.claude`) and, unless `--no-launch`, `claude`
-   (`--claude BIN`, default `claude` on `PATH`).
-2. Installs the hooks (`claude.Checkout.ChangeHooks`: `entire live hook` for
-   `SessionStart`, `UserPromptSubmit`, `Stop`, `StopFailure`, `SessionEnd`,
-   `SubagentStart` and `SubagentStop` in `.claude/settings.local.json`, kept
-   out of git through `info/exclude`) after first-use consent: a prompt on a
-   terminal, else `--install-hooks` (which also refreshes them). `entire live
-   hooks install|uninstall` does the same on its own. Only the exact `entire
-   live hook` entries are added or removed: the ACP prototype's (`entire
-   stream hook`) and any other hooks in the file are kept.
+1. Resolves the checkout (git's root of `--cwd`), the Claude home and
+   `claude`. Claude runs in the current folder if it is inside the
+   checkout, else in the checkout root.
+2. Chooses the session from the arguments after `--`, read the way claude's
+   parser reads them (values attached, `--resume=<id>`, `-r<id>`, or
+   separate; other options' values, which may look like options, skipped;
+   short options combined, `-pc`; nothing after `--`):
+   - none of the flags below: a new UUID, added as `--session-id <uuid>`
+     before the user's arguments;
+   - `--session-id <uuid>`: that session (it must be a UUID);
+   - `--resume <id>` / `-r <id>`: that session (it must be a UUID: another
+     value is claude's picker search);
+   - `--continue` / `-c`: the newest session of claude's folder's store
+     (`claude.Latest`), passed as `--resume <id>` instead; none is refused;
+   - refused, with a hint: `--resume` / `-r` without an ID (the picker),
+     `--fork-session` without `--session-id`, and `--resume` with
+     `--continue`.
+   Then `claude.Expect` for that folder and ID. A refusal runs nothing and
+   writes nothing.
 3. Creates `.entire/tmp/` (0700) and refuses to go on when `.entire` or
    `.entire/tmp` is a symbolic link (a cloned checkout could commit one to
-   make the stream state, hook state or status log land outside it). Keeps
+   make the stream state or status log land outside it). Keeps
    `.entire/tmp/` out of git: nothing when git already ignores
    `.entire/tmp/streaming.json` (the CLI's `.entire/.gitignore` has `tmp/`),
    else `/.entire/tmp/` is added to git's `info/exclude`.
@@ -583,14 +516,11 @@ When:
    onboarded fails before Claude starts; other failures are reported and
    retried by the client.
 5. `livestream.NewClient` with `<checkout>/.entire/tmp/streaming.json`; when
-   another observer holds its lock (`Client.Err`, `ErrStateLocked`) it fails
-   before touching the hook state, saying to stop that one first. One
-   observer per checkout: a second Claude in the same checkout uses
-   `--no-launch`'s export.
-6. Runs `claude.Run` (hook state `<checkout>/.entire/tmp/claude-hooks.json`,
-   the default `FinalFlush`, 5 s) and, once it is ready, `claude` with the
-   remaining arguments, the inherited stdin/stdout/stderr and environment plus
-   `ENTIRE_LIVE`.
+   another `entire live claude` or `attach` holds its lock (`Client.Err`,
+   `ErrStateLocked`) it fails, saying to stop that one first. One per
+   checkout at a time.
+6. Starts `claude.Follow` and runs `claude` with the arguments, the
+   inherited stdin/stdout/stderr and environment.
 
 Status lines are prefixed `entire live: ` and never carry content or the
 token: the target, each session's live link the first time it starts
@@ -604,23 +534,39 @@ one there fails the command before `claude` starts; past 1 MiB it moves to
 prints a summary on stderr: each session streamed in this run, closed or
 open with its acked events (from the stream state), the lines logged while
 `claude` ran that mean streaming stopped (a stream stopped by the server, a
-login refused, a session that couldn't start, the observer failing), and
-the log's path. `--no-launch` prints everything to stderr. While `claude` runs, Ctrl-C is left to it (the terminal
-delivers it to `claude`; the command ignores it) and SIGTERM/SIGHUP are
-forwarded. When `claude` exits the command waits up to 2 s for the sessions
-hooked in this run to have their `SessionEnd` (the current `Config.Active`
-count reaching 0; a 0 reported before they became active doesn't count),
-and reports when it doesn't arrive,
-cancels `claude.Run` (which flushes the ended sessions' last events and
-`session.close` within `FinalFlush`), closes the client and exits with
+login refused, a session that couldn't start, the watch failing), and the
+log's path. While `claude` runs, Ctrl-C is left to it (the terminal delivers
+it to `claude`; the command ignores it) and SIGTERM/SIGHUP are forwarded.
+When `claude` exits the command closes `Follow`'s `end` (the settle, then
+`session.close` flushed within 5 s), closes the client and exits with
 `claude`'s exit code (128+N when a signal killed it). Unacked events are
-resent on the next run.
+resent on the next run; a resume of a closed session starts a new stream
+that sends the whole transcript.
 
-`--no-launch` runs only the observer and prints the `export ENTIRE_LIVE=…`
-line until Ctrl-C (the streams stay open). It is how an observer is
-restarted for a Claude that keeps running: thanks to the hook state it
-listens on the same endpoint, so that Claude's later hooks, `SessionEnd`
-included, arrive.
+### `entire live attach claude:<session-id>`
+
+1. The reference is `<agent>:<id>`; only `claude:` exists. A bare ID is
+   refused ("use claude:<id>"), so is another agent, and so is a subagent
+   (`…:agent:…`), with the root to attach. The reference may come before or
+   after the flags.
+2. `claude.Locate`: the session must have run in the checkout; a refusal
+   says what was found and touches nothing.
+3. Steps 3 to 5 above, then `claude.Follow` with no end: history from line 1
+   (or resumed from the stream state), then live writes, with its subagents.
+   Status goes to stderr.
+4. Ctrl-C (SIGINT) or SIGTERM stops it: the streams are stopped, never
+   closed (there is no end signal for a session someone else started), and
+   the summary says so. The next `attach`, or `entire live claude -- --resume
+   <id>`, resumes the same stream.
+
+### `entire live list`
+
+`claude.List`, printed one per line, newest first: `claude:<id>`, the folder
+it ran in relative to the checkout root (`.` for the root), the last write
+(local time), the transcript's size, and `stream open` or `stream closed`
+when `.entire/tmp/streaming.json` has the session. Empty: "no Claude
+sessions in this checkout". Read only: no credentials, no state written, the
+stream state read without its lock and never through a symbolic link.
 
 ## Testing
 
@@ -634,7 +580,10 @@ Each package with fakes at its boundary:
   Claude-shaped fixture with `Agent` calls gives `records` then
   `subagent.spawned` with the exact body, every `ResetTo(n)` included, once
   per tool call, and none with a nil `Subagents`.
-- `claude`: fake hook events and files with a recording `Starter`.
+- `claude`: transcript files written line by line, with a recording
+  `Starter`.
+- `livecmd`: a fake `claude` script (recording its arguments, writing a
+  transcript for its `--session-id` or `--resume`) and a fake ingest.
 - Real server (phase 4): `tools/live-stream-replay` replays a transcript file
   through `sessionsource`, `livestream` and `entireapi` to a local entire-api,
   and `--check` compares the session's snapshot with the transcript (below).

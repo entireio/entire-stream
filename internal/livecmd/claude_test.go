@@ -2,7 +2,6 @@ package livecmd
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"io"
 	"os"
@@ -18,15 +17,14 @@ import (
 )
 
 const (
-	testRepoID  = "01M5CMNQ3J4T730J7VG190KSD0"
-	cwdFlag     = "--cwd"
-	apiFlag     = "--api"
-	installFlag = "--install-hooks"
-	claudeCmd   = "claude"
-	claudeFlag  = "--claude"
-	homeFlag    = "--claude-config-dir"
-	entireFlag  = "--entire"
-	repoIDFlag  = "--repo-id"
+	testRepoID = "01M5CMNQ3J4T730J7VG190KSD0"
+	cwdFlag    = "--cwd"
+	apiFlag    = "--api"
+	claudeCmd  = "claude"
+	claudeFlag = "--claude"
+	homeFlag   = "--claude-config-dir"
+	entireFlag = "--entire"
+	repoIDFlag = "--repo-id"
 )
 
 // checkout is a new git checkout, away from the developer's git config and
@@ -45,18 +43,20 @@ func checkout(t *testing.T) string {
 
 func TestParseClaudeFlags(t *testing.T) {
 	t.Parallel()
-	o, err := parseClaudeFlags([]string{apiFlag, "http://localhost:8082", installFlag, "--", "-p", "hi there", "--resume", "abc"}, io.Discard)
+	o, err := parseClaudeFlags([]string{apiFlag, "http://localhost:8082", "--viewer", "http://v", "--", "-p", "hi there", resumeOption, badID}, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o.api != "http://localhost:8082" || !o.install || o.claude != claudeCmd || o.entire != "entire" {
+	if o.api != "http://localhost:8082" || o.viewer != "http://v" || o.claude != claudeCmd || o.entire != "entire" {
 		t.Fatalf("options = %+v", o)
 	}
-	if want := []string{"-p", "hi there", "--resume", "abc"}; !slices.Equal(o.args, want) {
+	if want := []string{"-p", "hi there", resumeOption, badID}; !slices.Equal(o.args, want) {
 		t.Fatalf("claude args = %q, want %q", o.args, want)
 	}
-	if _, err := parseClaudeFlags([]string{"--no-launch", "--", "-p", "x"}, io.Discard); err == nil {
-		t.Fatal("--no-launch accepted claude arguments")
+	for _, removed := range []string{"--no-launch", "--install-hooks"} {
+		if _, err := parseClaudeFlags([]string{removed}, io.Discard); err == nil {
+			t.Errorf("%s is still accepted", removed)
+		}
 	}
 	if _, err := parseClaudeFlags([]string{"-p", "x"}, io.Discard); err == nil {
 		t.Fatal("a claude flag before -- was accepted")
@@ -84,7 +84,7 @@ func fakeEntire(t *testing.T) string {
 func claudeCommand(t *testing.T, dir, fake string) []string {
 	t.Helper()
 	return []string{
-		claudeCmd, cwdFlag, dir, installFlag, entireFlag, fakeEntire(t), claudeFlag, fake,
+		claudeCmd, cwdFlag, dir, entireFlag, fakeEntire(t), claudeFlag, fake,
 		apiFlag, "http://127.0.0.1:1", repoIDFlag, testRepoID, homeFlag, filepath.Join(t.TempDir(), "claude-home"),
 	}
 }
@@ -98,13 +98,13 @@ cat
 echo to-stderr >&2
 exit `+code+"\n")
 	var out, errout bytes.Buffer
-	err = Run(t.Context(), append(claudeCommand(t, dir, fake), "--", "-p", "a b"), strings.NewReader("from-stdin\n"), &out, &errout, false)
+	err = Run(t.Context(), append(claudeCommand(t, dir, fake), "--", "-p", "a b"), strings.NewReader("from-stdin\n"), &out, &errout)
 	return out.String(), errout.String(), err
 }
 
 // claude's exit code, arguments and stdio pass through, with a new session
 // ID; the state directory is kept out of git through info/exclude.
-func TestClaudeRunsOptedInAndPassesItsExitCode(t *testing.T) {
+func TestClaudePassesItsExitCodeAndStdio(t *testing.T) {
 	dir := checkout(t)
 	stdout, stderr, err := runFakeClaude(t, dir, "7")
 	var exit *ExitCodeError
@@ -141,8 +141,8 @@ func TestSecondObserverFailsWithWhatToDo(t *testing.T) {
 	}
 	ran := filepath.Join(t.TempDir(), "ran")
 	fake := script(t, "claude", "touch '"+ran+"'\n")
-	err := Run(t.Context(), claudeCommand(t, dir, fake), strings.NewReader(""), io.Discard, io.Discard, false)
-	if !errors.Is(err, livestream.ErrStateLocked) || !strings.Contains(err.Error(), "stop that 'entire live claude' first") {
+	err := Run(t.Context(), claudeCommand(t, dir, fake), strings.NewReader(""), io.Discard, io.Discard)
+	if !errors.Is(err, livestream.ErrStateLocked) || !strings.Contains(err.Error(), "stop the other 'entire live claude' or 'entire live attach' of this checkout first") {
 		t.Fatalf("err = %v, want the lock error and what to do", err)
 	}
 	if _, err := os.Stat(ran); !errors.Is(err, os.ErrNotExist) {
@@ -196,13 +196,13 @@ func (b *syncBuffer) String() string {
 // follows claude's exit.
 func TestNoStatusWhileClaudeRuns(t *testing.T) {
 	dir := checkout(t)
-	args, _ := writingClaude(t, dir, "http://127.0.0.1:1", `echo START
+	r := writingClaude(t, dir, "http://127.0.0.1:1", `echo START
 printf '%s\n' "$LINE" > "$TRANSCRIPT"
 for i in $(seq 200); do grep -q 'Streaming Claude session' "$LOG" 2>/dev/null && break; sleep 0.05; done
 echo END
 `)
 	var term syncBuffer
-	err := Run(t.Context(), args, strings.NewReader(""), &term, &term, false)
+	err := Run(t.Context(), r.args, strings.NewReader(""), &term, &term)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,31 +256,5 @@ func TestStatusLogRotatesAndKeepsStops(t *testing.T) {
 	s.summary(nil, filepath.Join(t.TempDir(), "none.json"), path)
 	if !strings.Contains(term.String(), "live stream s1 stopped: refused") {
 		t.Fatalf("summary = %q", term.String())
-	}
-}
-
-// agent-help (text and --json) and `claude -h` document `entire live
-// claude`.
-func TestClaudeHelpDescribesTheCommand(t *testing.T) {
-	t.Parallel()
-	run := func(args ...string) string {
-		var out, errout bytes.Buffer
-		if err := Run(t.Context(), args, strings.NewReader(""), &out, &errout, false); err != nil {
-			t.Fatalf("%q: %v", args, err)
-		}
-		return out.String() + errout.String() // -h writes to stderr
-	}
-	const agentHelp, claudeHelp = "agent-help", "claude -h"
-	text, h := run(agentHelp), run(strings.Fields(claudeHelp)...)
-	var decoded struct {
-		Help string `json:"help"`
-	}
-	if err := json.Unmarshal([]byte(run(agentHelp, "--json")), &decoded); err != nil {
-		t.Fatal(err)
-	}
-	for name, help := range map[string]string{agentHelp: text, agentHelp + " --json": decoded.Help, claudeHelp: h} {
-		if !strings.Contains(help, "entire live claude") || !strings.Contains(help, "stream.log") || !strings.Contains(help, "-install-hooks") {
-			t.Errorf("%s does not describe entire live claude:\n%s", name, help)
-		}
 	}
 }
