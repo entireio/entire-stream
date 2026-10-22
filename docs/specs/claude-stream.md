@@ -652,7 +652,7 @@ lines of the transcript file (`stream-replay --check`):
 The CLI pin is also in [the follow-ups](../stream-followups.md).
 
 - `github.com/entireio/cli` is pinned to the pushed, unmerged branch
-  `victor/export-jsonl-adapter` by its pseudo-version (commit `6238ba530`: the
+  `victor/export-jsonl-adapter` by its pseudo-version (commit `9f1ad538c`: the
   adapter export plus `result.agent.id` and by-id tool results). Pin the
   first v0.11.7 nightly after it merges. Importing it raises the module's Go
   version to 1.27.3 (update `mise.toml` with it).

@@ -121,7 +121,7 @@ where it goes, following [the architecture](stream-architecture.md).
 ## Dependencies, release and cleanup
 
 16. **Pin released dependencies.** What: `go.mod` pins the pushed, unmerged
-    CLI branch `victor/export-jsonl-adapter` (commit `6238ba530`: the adapter
+    CLI branch `victor/export-jsonl-adapter` (commit `9f1ad538c`: the adapter
     export, `result.agent.id`, and tool results attached by id). Once the
     branch merges, pin the first nightly built from the merge. Why: branch commits can be rewritten
     or deleted before they merge. Where: `go.mod` (the format string changes,

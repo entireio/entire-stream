@@ -6,8 +6,8 @@ github.com/cloudflare/circl v1.6.3 h1:9GPOhQGF9MCYUeXyMYlqTR6a5gTrgR/fBLXvUgtVcg
 github.com/cloudflare/circl v1.6.3/go.mod h1:2eXP6Qfat4O/Yhh8BznvKnJ+uzEoTQ6jVKJRn81BiS4=
 github.com/emirpasic/gods v1.18.1 h1:FXtiHYKDGKCW2KzwZKx0iC0PQmdlorYgdFG9jPXJ1Bc=
 github.com/emirpasic/gods v1.18.1/go.mod h1:8tpGGwCnJ5H4r6BWwaV6OrWmMoPhUl5jm/FMNAnJvWQ=
-github.com/entireio/cli v0.11.7-nightly.202610210625.fedd31ca1.0.20261022104936-6238ba530885 h1:FbCgATDvfluFoPuDxHFUts45Zmv6OQ7bBLLsBGSYWxU=
-github.com/entireio/cli v0.11.7-nightly.202610210625.fedd31ca1.0.20261022104936-6238ba530885/go.mod h1:5mTMslTW3JIOcgx9CQRu356TvZPrCkOya65iTUqLl+0=
+github.com/entireio/cli v0.11.7-nightly.202610210625.fedd31ca1.0.20261022151712-9f1ad538c023 h1:qCH1lufFTGZ6xFVJ+T3vNQ2QRMz2oAg0YpWE7dicszQ=
+github.com/entireio/cli v0.11.7-nightly.202610210625.fedd31ca1.0.20261022151712-9f1ad538c023/go.mod h1:5mTMslTW3JIOcgx9CQRu356TvZPrCkOya65iTUqLl+0=
 github.com/fsnotify/fsnotify v1.10.1 h1:b0/UzAf9yR5rhf3RPm9gf3ehBPpf0oZKIjtpKrx59Ho=
 github.com/fsnotify/fsnotify v1.10.1/go.mod h1:TLheqan6HD6GBK6PrDWyDPBaEV8LspOxvPSjC+bVfgo=
 github.com/go-git/gcfg/v2 v2.0.2 h1:MY5SIIfTGGEMhdA7d7JePuVVxtKL7Hp+ApGDJAJ7dpo=
