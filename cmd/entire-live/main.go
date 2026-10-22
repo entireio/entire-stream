@@ -1,6 +1,6 @@
 // Command entire-live is the Entire external command `entire live`: it
 // streams Claude Code sessions to entire-api's live sessions
-// (internal/livecmd). It is separate from the ACP prototype's entire-stream.
+// (internal/livecmd).
 package main
 
 import (

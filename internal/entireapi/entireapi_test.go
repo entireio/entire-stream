@@ -353,18 +353,18 @@ func TestConcurrentCallsShareOneRun(t *testing.T) {
 }
 
 // TestRealEntire checks the resolver against the installed entire and a real
-// login. It runs only when ENTIRE_STREAM_REAL_REPO names a checkout;
-// ENTIRE_STREAM_REAL_CONTEXT picks the login context, and
-// ENTIRE_STREAM_REAL_API / ENTIRE_STREAM_REAL_REPO_ID set the overrides. With a
+// login. It runs only when ENTIRE_LIVE_REAL_REPO names a checkout;
+// ENTIRE_LIVE_REAL_CONTEXT picks the login context, and
+// ENTIRE_LIVE_REAL_API / ENTIRE_LIVE_REAL_REPO_ID set the overrides. With a
 // target it GETs the repo's stream sessions to check the token is accepted.
 func TestRealEntire(t *testing.T) {
-	repo := os.Getenv("ENTIRE_STREAM_REAL_REPO")
+	repo := os.Getenv("ENTIRE_LIVE_REAL_REPO")
 	if repo == "" {
-		t.Skip("set ENTIRE_STREAM_REAL_REPO to a checkout to run against the real entire")
+		t.Skip("set ENTIRE_LIVE_REAL_REPO to a checkout to run against the real entire")
 	}
-	r := entireapi.New("entire", os.Getenv("ENTIRE_STREAM_REAL_CONTEXT"), repo,
-		entireapi.WithAPIURL(os.Getenv("ENTIRE_STREAM_REAL_API")),
-		entireapi.WithRepoID(os.Getenv("ENTIRE_STREAM_REAL_REPO_ID")))
+	r := entireapi.New("entire", os.Getenv("ENTIRE_LIVE_REAL_CONTEXT"), repo,
+		entireapi.WithAPIURL(os.Getenv("ENTIRE_LIVE_REAL_API")),
+		entireapi.WithRepoID(os.Getenv("ENTIRE_LIVE_REAL_REPO_ID")))
 	tok, err := r.Token(t.Context())
 	t.Logf("token: %d bytes, err %v", len(tok), err)
 	apiURL, repoID, err := r.Target(t.Context())

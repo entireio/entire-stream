@@ -13,8 +13,9 @@ import (
 	"github.com/entireio/entire-stream/internal/localfs"
 )
 
-// Copied from internal/streamobserver/store.go and subagents.go (Claude
-// parts only): the two paths stay independent.
+// Copied from the earlier ACP prototype's Claude observer (removed; its
+// store.go and subagents.go are in git history up to ef1e35c), Claude parts
+// only.
 
 var (
 	nonAlphanumeric  = regexp.MustCompile(`[^a-zA-Z0-9]`)

@@ -3,7 +3,6 @@
 // the live stream's layers (claude, sessionsource, livestream, entireapi) and
 // connects them. Its commands launch a new Claude session (claude), stream
 // one that is already open (attach) and list the checkout's sessions (list).
-// It has nothing to do with the ACP prototype (`entire stream`).
 package livecmd
 
 import (

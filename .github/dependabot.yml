@@ -6,11 +6,3 @@ updates:
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5
-
-  # The interop client pins the ACP Python SDK; bumps show up as PRs and the
-  # test-interop job checks the server against the new version.
-  - package-ecosystem: "pip"
-    directory: "/scripts/interop"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 5

@@ -66,11 +66,16 @@ where it goes, following [the architecture](live-stream-architecture.md).
 9. **Codex and Pi on the final path.** What: an agent package for each, next
    to `internal/claude`: where its transcripts live, when they change (its
    hooks or file events), and which CLI adapter to build. Why: `entire live`
-   streams only Claude; Codex and Pi still stream only through the ACP
-   prototype, and the CLI's transcript library is being aligned for all
-   agents. Where: new `internal/codex`, `internal/pi` (copy, don't import,
-   from the prototype); `livecmd` subcommands. Nothing changes in
-   `sessionsource` or `livestream`.
+   streams only Claude. Codex and Pi were streamed by the ACP prototype,
+   which is deleted; nothing streams them now. Where: new `internal/codex`,
+   `internal/pi`, and `livecmd` subcommands; nothing changes in
+   `sessionsource` or `livestream`. Copy what helps from git history: commit
+   `ef1e35c` is the last with the prototype: its `internal/streamobserver`
+   (Pi session discovery and watching, Pi's branch handling, Pi fixtures in
+   its `testdata/`), `internal/stream` (Codex attachment over its app-server,
+   Codex event mapping; native Codex fixtures in the root `testdata/stream/`)
+   and `internal/claudehooks` (the Pi extension). Copy, don't restore them as
+   packages.
 
 ## Client robustness
 
@@ -91,11 +96,15 @@ where it goes, following [the architecture](live-stream-architecture.md).
     `Client.mu`. Why: resuming a large session blocks every other `Open` until
     the reread ends. Where: `livestream.Client.Open`/`begin`.
 
-13. **An unknown `--context` is retried, not refused.** What: treat `entire`
-    failing because the context isn't saved like a missing login (fail before
-    Claude starts). Why: today it is reported as transient ("retrying while
-    streaming"), with the CLI's own hint (`entire auth contexts`), and the
-    command keeps retrying. Where: `entireapi` (`fetchToken`).
+13. **An unknown `--context` or `ENTIRE_CONTEXT` doesn't fail fast.** What:
+    treat `entire` failing because the context isn't saved like a missing
+    login: refuse before Claude starts. Why: today `entire live claude`
+    prints it as transient ("cannot get a token yet (retrying while
+    streaming)", with the CLI's own hint `entire auth contexts`), then
+    launches Claude anyway, and nothing is ever sent: the retries keep
+    failing for the whole session. Where: `entireapi` (`fetchToken`: a
+    distinct error for an unknown context, like `ErrNotLoggedIn`), which
+    `livecmd` already refuses before launching.
 
 14. **Windows.** What: enforce the state-file lock and refuse symlinks on
     Windows, and run the suite there. Why: the lock is a no-op and
@@ -148,23 +157,15 @@ where it goes, following [the architecture](live-stream-architecture.md).
 21. **Pull request.** What: open a PR for this branch (the trail exists) once
     item 16's dependency is merged, since CI pins it. Where: entire-stream.
 
-22. **Delete the ACP prototype path.** What: `cmd/entire-stream` (`entire
-    stream`), `internal/streamcmd`, `internal/claudehooks`,
-    `internal/streamobserver`, `internal/stream`, `acp-debug-server`,
-    `acp-chat`, and the README's ACP sections; `internal/archtest`'s
-    prototype list goes with them. Why: two paths stay to maintain. They
-    don't interfere (`entire live` installs no hooks and reads no opt-in
-    variable). Where: once item 9 lets this path replace it.
-
 ## Subagents
 
-23. **Subagents of subagents.** What: link a subagent's own launches
+22. **Subagents of subagents.** What: link a subagent's own launches
     (`subagent.spawned` on the child's stream). Why: only root sessions get
     `Transcript.Subagents`, so a subagent that launches another one streams
     it, but its card isn't linked. Where: `claude` (`start`: pass the naming
     for child sessions too, with the child's id as the parent).
 
-24. **Spawns in the replay tool.** What: have `tools/live-stream-replay` set
+23. **Spawns in the replay tool.** What: have `tools/live-stream-replay` set
     `Subagents` and `--check` compare the snapshot's `subagents` list with the
     transcript's `result.agent.id`s. Why: replays send no `subagent.spawned`
     today, so the contract check doesn't cover it. Where:
@@ -172,7 +173,7 @@ where it goes, following [the architecture](live-stream-architecture.md).
 
 ## Command shape
 
-25. **`/clear` and `/resume` inside Claude switch sessions.** What: follow
+24. **`/clear` and `/resume` inside Claude switch sessions.** What: follow
     the session Claude switches to. Why: `/clear`, or `/resume` of another
     conversation inside a running Claude, starts a new session ID that
     `entire live claude` doesn't follow; the first session's stream goes
@@ -181,20 +182,20 @@ where it goes, following [the architecture](live-stream-architecture.md).
     whose first lines continue the followed one) and `livecmd`; needs
     evidence of what Claude writes on a switch.
 
-26. **Attached sessions are never closed.** What: an end signal for a
+25. **Attached sessions are never closed.** What: an end signal for a
     session `entire live attach` follows. Why: a session someone else
     started has none, so its stream stays open until the next run or the
     server's retention, and drops out of the session list after 1 h of
     silence (still reachable by ID). Where: `claude` (e.g. Claude's process
     gone and the transcript quiet) or the server's heartbeat (item 8).
 
-27. **The `--resume` picker and an ID-less `--fork-session`.** What: support
+26. **The `--resume` picker and an ID-less `--fork-session`.** What: support
     them under `entire live claude`. Why: both are refused, since the
     session's ID must be known before Claude starts. Where: `livecmd` plus
     `claude` (follow the transcript that appears in the store after launch),
     if users need them.
 
-28. **Other claude options that change where the session is.** What:
+27. **Other claude options that change where the session is.** What:
     decide for `--worktree` (`-w`), `--from-pr`, `--teleport`, `--cloud`,
     `--bg` and `--no-session-persistence`. Why: they run the session in
     another folder, elsewhere, or without a transcript; `entire live claude`

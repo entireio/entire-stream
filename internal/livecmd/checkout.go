@@ -18,8 +18,9 @@ import (
 
 const (
 	maxExcludeBytes = 1 << 20
-	// excludeLock serializes writes to info/exclude. Its name is the ACP
-	// prototype's, which writes there too, so the two never interleave.
+	// excludeLock serializes writes to info/exclude. Its name is kept from
+	// the earlier prototype, so a checkout that still has a build of it never
+	// interleaves the two.
 	excludeLock = ".entire-stream-hooks.lock"
 )
 
@@ -76,7 +77,7 @@ func resolveCheckout(ctx context.Context, cwd string) (*gitCheckout, error) {
 func lockDir(root *os.Root) (func() error, error) {
 	f, err := root.OpenFile(excludeLock, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return nil, fmt.Errorf("acquire %s (another entire live or entire stream may be writing git's info/exclude; remove a stale lock only after it exits): %w", excludeLock, err)
+		return nil, fmt.Errorf("acquire %s (another entire live may be writing git's info/exclude; remove a stale lock only after it exits): %w", excludeLock, err)
 	}
 	if err := f.Close(); err != nil {
 		return nil, fmt.Errorf("close lock file: %w", errors.Join(err, root.Remove(excludeLock)))

@@ -13,7 +13,8 @@ import (
 	"github.com/entireio/entire-stream/internal/localfs"
 )
 
-// Copied from internal/streamobserver/watch.go: one native watcher for a
+// Copied from the earlier ACP prototype's Claude observer (removed; its
+// watch.go is in git history up to ef1e35c): one native watcher for a
 // session's project store and its subagents/ folder.
 
 type watchLocation struct {

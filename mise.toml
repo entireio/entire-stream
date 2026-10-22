@@ -3,51 +3,21 @@
 go = { version = '1.27.3', postinstall = "go install gotest.tools/gotestsum@latest" }
 golangci-lint = '2.15.0'
 shellcheck = 'latest'
-# The Pi extension's test (TestPiExtension) needs Node 22.18+ to load .ts
-# files; without it the test skips.
-node = '24'
-# scripts/interop/client.py needs 3.12+ (the ACP Python SDK's floor)
-python = '3.12'
-# Creates .venv (mise uses it when present) and installs the interop deps
-uv = 'latest'
-
-[env]
-# Project-local venv for the interop client's dependencies, so nothing lands in
-# the global site-packages. Packages are pinned in scripts/interop/requirements.txt
-# and installed by `mise run deps:interop`.
-_.python.venv = { path = ".venv", create = true }
 
 [tasks.fmt]
 description = "Run gofmt"
 run = "gofmt -s -w ."
 
 [tasks.build]
-description = "Build acp-debug-server and acp-chat into bin/"
-run = "go build -o bin/ ./cmd/..."
-
-[tasks.dev]
-description = "Run acp-debug-server on the default address"
-run = "go run ./cmd/acp-debug-server"
+description = "Build entire-live and live-stream-replay into bin/"
+run = "go build -o bin/ ./cmd/... ./tools/..."
 
 [tasks.test]
 description = "Run unit tests"
 run = "gotestsum --format pkgname --format-icons text --format-hide-empty-pkg --hide-summary skipped -- ./..."
 
-[tasks."test:smoke"]
-description = "Replay a session against a fresh acp-debug-server with scripts/smoke.sh"
-run = "scripts/with-server.sh scripts/smoke.sh"
-
-[tasks."test:interop"]
-description = "Drive a fresh acp-debug-server with the official ACP Python SDK"
-depends = ["deps:interop"]
-run = "scripts/with-server.sh python scripts/interop/client.py"
-
 [tasks."test:ci"]
-description = "Run unit tests with race detection, the smoke replay, and the SDK interop check"
-depends = ["test:ci:unit", "test:smoke", "test:interop"]
-
-[tasks."test:ci:unit"]
-description = "Run unit tests with race detection"
+description = "Run unit tests with race detection (what CI runs)"
 run = "go test -race -count=1 ./..."
 
 [tasks.check]

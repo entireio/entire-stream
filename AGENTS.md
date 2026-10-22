@@ -1,8 +1,7 @@
-# Session streaming implementation guidance
+# Live stream implementation guidance
 
-## Final implementation: Claude live stream to entire-api
-
-These packages and commands are the **final implementation**, not a PoC:
+This repository streams live agent sessions to entire-api. It is production
+code: the Claude live stream.
 
 - `cmd/entire-live`: the `entire live` external command (`entire live claude`,
   `entire live attach claude:<id>`, `entire live list`, `entire live
@@ -12,62 +11,39 @@ These packages and commands are the **final implementation**, not a PoC:
 - `internal/livecmd` (command), `internal/claude` (agent: finds and follows
   one session's transcript), `internal/sessionsource` (transcript),
   `internal/livestream` (protocol), `internal/entireapi` (credentials).
+- `internal/localfs`: rooted file helpers, with no live stream behaviour.
 
-Follow [its spec](docs/specs/claude-live-stream.md) and
-[architecture](docs/live-stream-architecture.md): automatic resume, persisted
-stream state and the tests it lists are in scope, and the PoC limits below (no
-durable state, no automatic recovery, stop on a failed POST) do not apply to
-it. Keep its package boundaries: dependencies point down only, agent-specific
-code stays in the agent package, and it never imports the ACP prototype, nor
-the prototype it (`internal/archtest` enforces both, directly and
-transitively). What it needs from the prototype is copied, not imported.
-`internal/localfs` is a small helper shared by both, with no behaviour of
-either.
+Follow [the spec](docs/specs/claude-live-stream.md),
+[the architecture](docs/live-stream-architecture.md) and
+[the follow-ups](docs/live-stream-followups.md). Automatic resume, persisted
+stream state and the tests the spec lists are in scope.
 
-## ACP prototype
+## Boundaries
 
-Everything else is the ACP prototype (the PoC): `cmd/entire-stream` (`entire
-stream`, its hooks, `list`, `codex:`), `cmd/acp-debug-server`, `cmd/acp-chat`,
-`internal/streamcmd`, `internal/claudehooks`, `internal/streamobserver`,
-`internal/stream`, `internal/acpdebug`, `internal/acpchat`,
-`internal/acpclient`.
+- Dependencies point down only, each layer imports only what its row in the
+  architecture's table allows, and agent-specific code stays in its agent
+  package. `internal/archtest` enforces the table and that every package of
+  the module is classified (add a new one to its lists and here).
+- A new agent (Codex, Pi) is a new agent package next to `internal/claude`
+  and a `livecmd` subcommand; `sessionsource` and `livestream` don't change.
+  The earlier ACP prototype streamed Codex and Pi; its code is in git
+  history (up to `ef1e35c`) to copy from, never to restore as a dependency.
 
-The rest of these instructions apply to the session streaming PoC. This repository is a
-monorepo; preserve unrelated projects and existing conventions.
+## Working rules
 
-## Goal
+- Prefer a few concrete functions and files over frameworks, generic
+  registries, or abstractions for hypothetical requirements. Add dependencies
+  only when they simplify required work.
+- Preserve the essential behaviour: passive observation (nothing prompts or
+  controls the agent, nothing is written to its settings), session isolation,
+  no lost or duplicated events, and honest delivery status.
+- Test the uncertain behaviour and the real integration boundaries (fake
+  `claude` and `entire` on `PATH`, an `httptest` model of entire-api, and
+  runs against a local entire-api checked with `live-stream-replay --check`).
+  Avoid tests that only mirror the implementation.
+- Keep the spec in step with what is built, and file what is left as a
+  follow-up with what, why and where.
+- `mise run check` (gofmt, golangci-lint, `go mod tidy`, shellcheck, unit
+  tests with `-race`) passes before every commit.
 
-**Validate the feature idea with the smallest working end-to-end implementation.**
-Success is an existing Claude/Codex session producing new content in the remote
-ACP server's chat viewer, with understandable status and working stop controls.
-Production readiness is not the goal.
-
-Start with the [tasks](docs/specs/session-streaming-tasks.md),
-[spec](docs/specs/session-streaming.md), and
-[exploration findings](docs/specs/streaming-exploration-review.md).
-
-## Keep it simple
-
-- Reuse the existing server, viewer, Go module, and explored capture mechanics.
-  Prefer a few concrete functions and files over frameworks, generic provider
-  registries, or abstractions for hypothetical future requirements.
-- Complete one provider-to-viewer path before polishing the TUI. Implement only
-  what the current task and end-to-end demo need; park other ideas as follow-ups.
-- Keep one foreground process per selected session, Claude transcript batches,
-  Codex native events, server-side parsing, and a small status TUI.
-- Use bounded memory and visible errors with manual restart. Do not add workers,
-  services, durable queues, automatic recovery, receipt protocols, or live Claude
-  previews. Keep local hook/stop plumbing narrow.
-- Avoid unrelated refactors, new module layouts, production deployment systems,
-  and release automation. Add dependencies only when they simplify required work.
-- Preserve the essential behavior: new-only capture, session isolation, passive
-  observation, prompt stop, and honest delivery status. Simplicity does not mean
-  silently losing data or interfering with the original agent.
-- Test the uncertain behavior and actual integration boundaries. Reuse fixtures
-  and existing checks; avoid exhaustive matrices, speculative edge-case suites,
-  and tests that merely mirror implementation.
-- When a missing provider capability blocks the demo, report the evidence and
-  propose the smallest adjustment. Do not hide it behind additional architecture.
-
-For each task, report what works, how it was verified, and remaining limitations.
-Stop when its PoC acceptance criteria are met; leave hardening for later.
+For each change, report what works, how it was verified, and what remains.

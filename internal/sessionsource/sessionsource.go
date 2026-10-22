@@ -57,7 +57,7 @@ type Session interface {
 
 // Options configures a Starter.
 type Options struct {
-	// CLIVersion is session.open's cliVersion: the entire-stream version.
+	// CLIVersion is session.open's cliVersion: the installed entire CLI's version.
 	CLIVersion string
 }
 

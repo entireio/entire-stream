@@ -1,7 +1,7 @@
 # `entire live`: hook-free command shape
 
-Status: phases A and B implemented (Phase C's docs and the e2e runs 1, 3, 4
-and 6 done with Phase B; runs 2 and 5 left). This replaces how the Claude agent package
+Status: phases A, B and D implemented, Phase C done except run 2 (the
+interactive TUI, a human check); Phase E (the rename) next. This replaces how the Claude agent package
 finds and follows sessions (hooks, `ENTIRE_LIVE`, the loopback receiver). The
 transcript, protocol and credential layers (`sessionsource`, `livestream`,
 `entireapi`) and the event sequence of
@@ -257,16 +257,30 @@ Done when:
       agent-package section, AGENTS.md and the follow-ups describe the new
       shape; follow-up items that existed only for hooks are removed.
 - [ ] Real runs against local entire-api, each ending with a
-      `live-stream-replay --check` MATCH:
-      1. `entire live claude -- -p "…"` (session closed on exit);
-      2. interactive `entire live claude` (checked by a person: TUI, permission
+      `live-stream-replay --check` MATCH (all but run 2 done):
+      1. [x] `entire live claude -- -p "…"` (session closed on exit);
+      2. [ ] interactive `entire live claude` (checked by a person: TUI, permission
          prompts, Ctrl-C, `/exit`);
-      3. a Claude started without `entire live`, then
+      3. [x] a Claude started without `entire live`, then
          `entire live attach claude:<id>` mid-session: history then live;
-      4. Ctrl-C the attach and attach again: resumes, no duplicates or gaps;
-      5. a subagent in a launched session: `subagent.spawned` and the child
+      4. [x] Ctrl-C the attach and attach again: resumes, no duplicates or gaps;
+      5. [x] a subagent in a launched session: `subagent.spawned` and the child
          stream;
-      6. `entire live claude -- --resume <id>` of a closed session: new stream.
+      6. [x] `entire live claude -- --resume <id>` of a closed session: new stream.
+- [x] The plan's runbooks use the hook-free commands (the phase 7 runbook is
+      rewritten; the phases themselves are marked historical).
+
+Run 5, as run: `entire live claude --context localhost:8180 -- -p "Use the
+Agent tool to launch one general-purpose subagent (run_in_background true)
+that lists the files in this repo, then summarize its answer." --allowedTools
+"Agent,Read,Glob"` (with `ENTIRE_LIVE_API` and `ENTIRE_LIVE_REPO_ID`, the
+plugin from a scratch `ENTIRE_PLUGIN_DIR`). Parent
+`bc4f4a0d-ea36-4a4c-883a-e7b3d924939a` (10 events) has at seq 5
+`subagent.spawned {"childSessionId":"bc4f4a0d-…:agent:a4309c641c0370017",
+"toolCallId":"toolu_01V3af3jAbDu8fTZFi6arDPW","name":"general-purpose",
+"task":"List repo files"}`: the child stream's ID and the `Agent` tool_use's
+ID. The child (19 events) opened with `parentSessionId` the parent; both are
+`closed`/`ended`, and `--check` gives MATCH for each.
 
 ### Phase D: delete the ACP prototype
 
@@ -288,15 +302,25 @@ still uses it.
 Done when:
 
 - [ ] `go build ./...`, `go vet ./...`, `go test -race ./...`, `mise run lint`
-      and `mise run check` pass, and CI is green.
-- [ ] `go mod tidy` has dropped the dependencies only the prototype used.
-- [ ] `grep` finds no reference to a deleted path or command (`entire stream`,
+      and `mise run check` pass, and CI is green. (All pass locally; CI not
+      run yet.)
+- [x] `go mod tidy` has dropped the dependencies only the prototype used
+      (`github.com/coder/websocket`, `golang.org/x/term`).
+- [x] `grep` finds no reference to a deleted path or command (`entire stream`,
       `acp-debug-server`, `acp-chat`, `ENTIRE_STREAM`, `streamobserver`, …) in
-      code, docs, `mise.toml`, CI or `.golangci.yaml`.
-- [ ] `entire live claude -- -p "…"` against local entire-api still gives a
+      code, docs, `mise.toml`, CI or `.golangci.yaml`, outside the specs'
+      history and the follow-up that says where to copy Codex and Pi from.
+- [x] `entire live claude -- -p "…"` against local entire-api still gives a
       `live-stream-replay --check` MATCH.
-- [ ] The follow-ups list Codex and Pi on the final path as the way back to
+- [x] The follow-ups list Codex and Pi on the final path as the way back to
       streaming them.
+
+As built in Phase D: the last commit with the prototype is `ef1e35c`. Also
+removed: the root `testdata/` (the smoke replay's input and native Codex
+fixtures nothing read any more), `mise-tasks/deps/`, dependabot's pip entry,
+the prototype's `.gitignore` rules, and Python, uv and Node from `mise.toml`;
+`test:ci` is now the race unit tests alone (`test:ci:unit` is gone), and CI
+runs only that. `internal/localfs` stays (the final path imports it).
 
 ### Phase E: rename `entire live` to `entire stream`
 

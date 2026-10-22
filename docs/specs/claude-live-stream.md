@@ -6,10 +6,10 @@ entire-api). Still open: the [open items](#open-items) below, Claude's
 interactive TUI and permission prompts under `entire live claude` (a human
 check), and [the follow-ups](../live-stream-followups.md). Usage is in the
 README. This is the final implementation, with its own command (`entire live`,
-binary `cmd/entire-live`), not an extension of the ACP prototype (`entire
-stream`, `internal/streamcmd`, `internal/claudehooks`,
-`internal/streamobserver`, `acp-debug-server`): neither imports the other
-(`internal/archtest` checks it), and either can be deleted independently.
+binary `cmd/entire-live`). It was built next to an earlier ACP prototype and
+never imported it; the prototype was deleted after `ef1e35c` (Phase D of
+[the command shape spec](live-command.md)), and the references to it below
+are historical.
 
 ## Goal
 
@@ -75,9 +75,9 @@ Dependencies point down only. No package imports a sibling or a package above it
 | `internal/livecmd` | `entire live` (`claude`, `attach`, `list`, `agent-help`), flags, git, wiring | Any internals | all of the above, `localfs` |
 
 The agent package's only jobs are *where* the transcript is and *when* it
-changed. Code it needs from `internal/streamobserver` (safe paths, directory
-watch) is copied, not shared, so the two paths stay independent; only
-`internal/localfs` (rooted file helpers) is shared.
+changed. Code it took from the prototype's `internal/streamobserver` (safe
+paths, directory watch; historical, in git history up to `ef1e35c`) was
+copied, not shared; only `internal/localfs` (rooted file helpers) is shared.
 
 ### Interfaces
 
@@ -466,9 +466,9 @@ so a session is found and checked without hooks.
 - Adapter: `transcript.NewClaudeAdapter()`; `Agent` is `"Claude Code"`
   (`claude.AgentName`), `CWD` the checkout root.
 
-The safe paths, directory watch and subagent naming are copied from
-`internal/streamobserver` (`store.go`, `watch.go`, `subagents.go`), not
-imported.
+The safe paths, directory watch and subagent naming were copied from the
+prototype's `internal/streamobserver` (`store.go`, `watch.go`,
+`subagents.go`; historical, deleted after `ef1e35c`), not imported.
 
 ## `entire live`
 

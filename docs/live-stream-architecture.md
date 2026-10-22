@@ -16,14 +16,10 @@ and where future additions go. The behaviour itself is specified in
 - **The transcript is the source of truth.** Every event can be rebuilt from the
   agent's transcript, so the protocol layer keeps only a thin state
   (`streamId`, `lastSeq`, `lastAck`) and its buffer is a cache.
-- **No shared helpers across layers.** Code a layer needs from the ACP prototype
-  is copied, not imported; there is no common "utils" package. The one
-  exception is `internal/localfs`, a few rooted, no-symlink file helpers with no
-  behaviour of either side.
-- **The final implementation and the prototype are separate.** The live stream
-  (these layers, `cmd/entire-live`, `tools/live-stream-replay`) never imports the
-  ACP prototype, and the prototype never imports it, directly or transitively.
-  Each has its own command: `entire live` here, `entire stream` there.
+- **No shared helpers across layers.** There is no common "utils" package. The
+  one exception is `internal/localfs`, a few rooted, no-symlink file helpers
+  with no live stream behaviour. (Code taken from the earlier ACP prototype,
+  removed after `ef1e35c`, was copied into the layer that needed it.)
 
 ## Layers
 
@@ -53,15 +49,12 @@ protocol    │ livestream                                             │ ─�
 | Credentials | `internal/entireapi` | stdlib (`os/exec`) | everything else |
 | Transcript | `internal/sessionsource` | `livestream`, `cli/transcript` (`Record`) | which agent, hooks, file watching, HTTP |
 | Protocol | `internal/livestream` | stdlib | agents, transcripts, the CLI library, the `entire` binary |
-| Shared | `internal/localfs` | stdlib | everything: rooted file helpers only, used by both the live stream and the ACP prototype |
+| Shared | `internal/localfs` | stdlib | everything: rooted file helpers only |
 
-`internal/archtest` checks each row, and the separation from the ACP prototype
-(`internal/streamobserver`, `internal/acpdebug`, `internal/acpchat`,
-`internal/acpclient`, `internal/stream`, `internal/streamcmd`,
-`internal/claudehooks` and their commands): no package of the live stream
-depends on one of them, directly, transitively or in its tests, and none of
-them depends on the live stream. Every package of the module must be listed
-as final, prototype or shared, so a new one is placed on purpose.
+`internal/archtest` checks each row. Every package of the module must be
+listed in it as final (the layers, `cmd/entire-live`,
+`tools/live-stream-replay`) or shared (`localfs`, the test itself), so a new
+one is placed on purpose.
 
 ### Protocol: `livestream`
 
