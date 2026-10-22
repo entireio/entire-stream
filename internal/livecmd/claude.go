@@ -14,7 +14,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -154,7 +153,7 @@ func runClaude(ctx context.Context, args []string, in io.Reader, out, errout io.
 		return fmt.Errorf("start the live stream: %w", err)
 	}
 	starter := &linkStarter{
-		Starter: sessionsource.NewStarter(client, sessionsource.Options{CLIVersion: version()}),
+		Starter: sessionsource.NewStarter(client, sessionsource.Options{CLIVersion: cliVersion(ctx, creds, status.line)}),
 		link:    func(id string) { status.line(liveLink(id, o.viewer, apiURL, repoID)) },
 	}
 
@@ -635,12 +634,24 @@ func (s *statusWriter) summary(ids []string, statePath, logPath string) {
 	}
 }
 
-// version is session.open's cliVersion: this binary's module version.
-func version() string {
-	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
-		return "entire-live " + info.Main.Version
+// cliVersionEnv is set by the entire CLI's external-command dispatcher to its
+// own version when it runs a plugin.
+const cliVersionEnv = "ENTIRE_CLI_VERSION"
+
+// cliVersion is session.open's cliVersion: the version of the entire CLI
+// installed here, as checkpoints record it, not this plugin's. The
+// dispatcher passes it in ENTIRE_CLI_VERSION; run directly, the CLI is asked
+// (`entire version`), and "unknown" is used if that fails.
+func cliVersion(ctx context.Context, creds *entireapi.Resolver, report func(string)) string {
+	if v := strings.TrimSpace(os.Getenv(cliVersionEnv)); v != "" {
+		return v
 	}
-	return "entire-live (devel)"
+	v, err := creds.CLIVersion(ctx)
+	if err != nil {
+		report(fmt.Sprintf("session.open's cliVersion is unknown: %v", err))
+		return "unknown"
+	}
+	return v
 }
 
 // claudeHome resolves Claude's home: home, else ~/.claude.

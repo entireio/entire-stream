@@ -146,6 +146,24 @@ func (r *Resolver) RefreshTarget(_ context.Context) error { //nolint:unparam // 
 	return nil
 }
 
+// cliVersionPrefix starts the first line `entire version` prints.
+const cliVersionPrefix = "Entire CLI "
+
+// CLIVersion returns the entire CLI's version, as `entire version` prints it
+// on its first line ("Entire CLI <version>"). It is not cached.
+func (r *Resolver) CLIVersion(ctx context.Context) (string, error) {
+	out, err := r.run(ctx, "", "version")
+	if err != nil {
+		return "", fmt.Errorf("get the Entire CLI version: %w", err)
+	}
+	first, _, _ := strings.Cut(string(out), "\n")
+	v, ok := strings.CutPrefix(strings.TrimSpace(first), cliVersionPrefix)
+	if v = strings.TrimSpace(v); !ok || v == "" || strings.ContainsAny(v, " \t") {
+		return "", fmt.Errorf("get the Entire CLI version: %s printed no %q line", r.command("version"), cliVersionPrefix+"<version>")
+	}
+	return v, nil
+}
+
 func (r *Resolver) fetchToken(ctx context.Context) (string, error) {
 	out, err := r.run(ctx, "", "auth", "token")
 	if err != nil {

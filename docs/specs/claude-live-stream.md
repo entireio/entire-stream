@@ -143,7 +143,7 @@ type Session interface {
 	Stop()                          // observer stopping; leave the stream open
 }
 
-type Options struct{ CLIVersion string } // session.open cliVersion: the entire-live version
+type Options struct{ CLIVersion string } // session.open cliVersion: the installed entire CLI's version
 
 func NewStarter(c *livestream.Client, opts Options) *Starter
 func (s *Starter) Start(ctx context.Context, t Transcript) (Session, error)
@@ -188,6 +188,10 @@ The sequence is a pure function of the transcript, so any seq can be produced
 again by re-reading the transcript:
 
 1. seq 1: `session.open` `{agent: "Claude Code", cliVersion, cwd, parentSessionId?}`.
+   `cliVersion` is the installed entire CLI's version, the same value
+   checkpoints record as `cli_version`: `ENTIRE_CLI_VERSION`, which the CLI's
+   external-command dispatcher sets for plugins, else the first line of
+   `entire version`, else `unknown` (reported). It is not the plugin's version.
    Only stable values: no model, no branch (they change or arrive late).
 2. Then one `records` event per complete transcript line whose adapter output is
    non-empty, in file order: `{records: [...]}`. Lines producing nothing take no seq.

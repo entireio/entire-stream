@@ -45,6 +45,7 @@ printf '%s|%s\n' "$(pwd -P)" "$*" >> "$d/calls"
 case "$*" in
   *"auth token"*) n=token ;;
   *"repo view --json"*) n=view ;;
+  version|*" version") n=version ;;
   *) echo "unexpected args: $*" >&2; exit 64 ;;
 esac
 [ -f "$d/$n.sleep" ] && sleep "$(cat "$d/$n.sleep")"
@@ -383,4 +384,32 @@ func TestRealEntire(t *testing.T) {
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 512)) //nolint:errcheck // only logged
 	t.Logf("GET %s: %s %s", req.URL, resp.Status, body)
+}
+
+func TestCLIVersionReadsEntireVersion(t *testing.T) {
+	t.Parallel()
+	f := newFakeEntire(t)
+	f.set("version.out", "Entire CLI 0.11.6-nightly.202610180623.a334cb698\nGo version: go1.27.1\nOS/Arch: darwin/arm64\n")
+	r := entireapi.New(f.bin, "localhost:8180", t.TempDir())
+	got, err := r.CLIVersion(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "0.11.6-nightly.202610180623.a334cb698" {
+		t.Fatalf("CLIVersion = %q", got)
+	}
+	if calls := f.calls(); len(calls) != 1 || !strings.HasSuffix(calls[0], "|--context localhost:8180 version") {
+		t.Fatalf("calls = %q, want one `--context localhost:8180 version`", calls)
+	}
+}
+
+func TestCLIVersionRefusesUnexpectedOutput(t *testing.T) {
+	t.Parallel()
+	for _, out := range []string{"", "something else\n", "Entire CLI \n"} {
+		f := newFakeEntire(t)
+		f.set("version.out", out)
+		if v, err := entireapi.New(f.bin, "", t.TempDir()).CLIVersion(t.Context()); err == nil {
+			t.Errorf("output %q: CLIVersion = %q, want an error", out, v)
+		}
+	}
 }
