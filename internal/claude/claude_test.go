@@ -718,3 +718,42 @@ func listenLoopback(t *testing.T) net.Listener {
 type errReader struct{}
 
 func (errReader) Read([]byte) (int, error) { return 0, errors.New("stdin read") }
+
+// A root's stream links the subagents it launches: the child session it
+// names is the child stream started for that agent, and an Agent call is
+// described by its subagent type and description (else its prompt's first
+// line). A subagent's stream links none.
+func TestRootNamesItsSubagents(t *testing.T) {
+	t.Parallel()
+	const agentTool = "Agent"
+	h := newHarness(t)
+	const id = "root"
+	appendLine(t, h.transcript(id))
+	appendLine(t, h.agentTranscript(id, "a1"))
+	h.hook(hookSessionStart, id, nil)
+	root, _ := h.startedOnce(id)
+	child, _ := h.startedOnce(id + ":agent:a1")
+	if root.Subagents == nil || child.Subagents != nil {
+		t.Fatalf("Subagents: root %v, child %v; want the root's only", root.Subagents, child.Subagents)
+	}
+	if got := root.Subagents.ChildSessionID("a1"); got != child.SessionID {
+		t.Fatalf("ChildSessionID(a1) = %q, want the child stream's %q", got, child.SessionID)
+	}
+	if got := root.Subagents.ChildSessionID("../x"); got != "" {
+		t.Fatalf("ChildSessionID of an invalid agent ID = %q, want none", got)
+	}
+	for _, c := range []struct {
+		tool, input, name, task string
+	}{
+		{agentTool, `{"description":"List the repo files","subagent_type":"general-purpose","prompt":"List every file.","run_in_background":true}`, "general-purpose", "List the repo files"},
+		{agentTool, `{"subagent_type":"Explore","prompt":"  Find the tests.\nReport them."}`, "Explore", "Find the tests."},
+		{"Task", `{"prompt":"` + strings.Repeat("x", 300) + `"}`, "Task", strings.Repeat("x", maxTaskRunes-1) + "…"},
+		{"Read", `{"file_path":"/x"}`, "Read", ""},
+		{agentTool, `not json`, agentTool, ""},
+	} {
+		name, task := root.Subagents.Describe(c.tool, json.RawMessage(c.input))
+		if name != c.name || task != c.task {
+			t.Errorf("Describe(%s, %s) = %q, %q; want %q, %q", c.tool, c.input, name, task, c.name, c.task)
+		}
+	}
+}

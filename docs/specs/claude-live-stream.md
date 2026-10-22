@@ -42,7 +42,7 @@ Deferred (tracked, not forgotten; the first four are in [the follow-ups](../live
 | Item | Why deferred | How it comes back |
 | --- | --- | --- |
 | Redaction | Keep the first path small | `redact.JSONLBytes` per complete line in `sessionsource`, before `Feed`; later a CLI helper that applies repo settings. **Required before any non-local environment.** |
-| `turn.start` / `turn.end` / `subagent.spawned` | They come from Claude-specific lines the adapter drops; needs a CLI library change | The adapter returns lifecycle markers next to records; new event kinds, format version bump |
+| `turn.start` / `turn.end` | Postponed: the CLI library's turn markers are not settled | New event kinds from the records, format version bump; events keep `turn` 0 until then |
 | Heartbeat | Server has no seq-less liveness signal | Empty-batch heartbeat proposed by the server side; open sessions silent > 1 h drop out of the session list until then (still reachable by ID) |
 | Images | Inline base64 would bloat records | Follow the CLI's image externalization |
 | Other agents (Codex, Pi, ACP-driven) | One provider first | One new agent package next to `claude`; nothing else changes |
@@ -83,7 +83,7 @@ copied, not shared, so the two paths stay independent; only
 ```go
 // livestream
 type Event struct {
-	Kind string          // "session.open", "records", "session.close"
+	Kind string          // "session.open", "records", "subagent.spawned", "session.close"
 	Turn int             // 0 = none
 	TS   time.Time
 	Body json.RawMessage
@@ -134,6 +134,14 @@ type Transcript struct {
 	NewAdapter func() Adapter            // a fresh adapter: ResetTo replays from line 1
 	Open       func() (*os.File, error)  // read-only, from the start
 	ParentSessionID string               // subagents: parent session ID; "" for a root
+	Subagents  *SubagentNaming           // names launched subagents; nil: no subagent.spawned
+}
+
+// The agent-specific part of subagent.spawned. sessionsource finds launches
+// itself: a tool result whose `agent.id` is set (transcript.ToolResult.Agent).
+type SubagentNaming struct {
+	ChildSessionID func(agentID string) string                            // the child stream's session ID; "" skips it
+	Describe       func(toolName string, input json.RawMessage) (name, task string) // once per tool_use block, when first seen
 }
 
 type Session interface {
@@ -195,6 +203,8 @@ again by re-reading the transcript:
    Only stable values: no model, no branch (they change or arrive late).
 2. Then one `records` event per complete transcript line whose adapter output is
    non-empty, in file order: `{records: [...]}`. Lines producing nothing take no seq.
+   When that line's records carry a subagent launch, one `subagent.spawned`
+   event per launch follows its `records` event, in record order (below).
 3. Last: `session.close` `{reason: "ended"}`, only when Claude's `SessionEnd`
    arrives. Stopping or crashing the observer never closes the stream.
 
@@ -209,14 +219,43 @@ is at its path (truncated or replaced while streaming). It matches
 
 Event `ts` is the timestamp of the line's first record that has one, when it
 parses as RFC 3339; else the read time (always for `session.open` and
-`session.close`). `turn` is 0. `Ended()` closes with reason `"ended"`, the
+`session.close`); a `subagent.spawned` event has its line's `ts`. `turn` is 0
+for every event (turn events are postponed). `Ended()` closes with reason `"ended"`, the
 only reason so far.
 
-`Source.Format()` is the event rules' version `sessionsource/1`
-(`sessionsource.Format`) plus the `github.com/entireio/cli` module version this
+### `subagent.spawned`
+
+On the parent's stream: `{childSessionId, toolCallId, name, task}`, all four
+always present. The server stores the body as sent and keeps one per
+`childSessionId`. It is produced only when `Transcript.Subagents` is set
+(for Claude: root sessions), and found generically: a record whose tool
+result carries an agent ID, an `OpResult` with `result.agent`, or a
+`tool_use` block with an inline `result.agent` in `message`/`append`
+content. `sessionsource` knows no tool names or input fields:
+
+- `childSessionId` is `Subagents.ChildSessionID(agentId)`; when it is empty
+  nothing is sent. For Claude it is `<parent>:agent:<agentId>`, the
+  child stream's session ID.
+- `toolCallId` is the launching `tool_use` block's ID (the result's
+  `toolUseId`, or the message's last `tool_use` block when the result names
+  none).
+- `name` and `task` are `Subagents.Describe(toolName, input)` of that block,
+  called once when the block is first seen, each cut to 4 KiB with the
+  truncation marker. A result whose block was never seen (it shouldn't
+  happen) gets empty ones. For Claude: `name` is `input.subagent_type`
+  (else the tool's name), `task` is `input.description` (else the first line
+  of `input.prompt`), at most 200 characters.
+- At most one per tool call per stream: a restated result sends nothing
+  more. The state is the last 1024 tool calls by ID, rebuilt from line 1 by
+  `ResetTo`, and a reset that lands between a line's `records` event and its
+  spawns resumes exactly there.
+
+`Source.Format()` is the event rules' version `sessionsource/2`
+(`sessionsource.Format`; 2 added `subagent.spawned`, so `sessionsource/1`
+streams restart once) plus the `github.com/entireio/cli` module version this
 binary was built with, from `runtime/debug.ReadBuildInfo`:
-`sessionsource/1 cli@v0.11.6`, or with a `replace`
-`sessionsource/1 cli@v0.11.6=>/path/to/cli` (so a binary built from another
+`sessionsource/2 cli@v0.11.6`, or with a `replace`
+`sessionsource/2 cli@v0.11.6=>/path/to/cli` (so a binary built from another
 local CLI checkout starts new streams too); `cli@unknown` without build
 information. Any change to which events a transcript produces or to their
 bodies (kinds, `session.open` fields, caps, markers) bumps `sessionsource.Format`.
@@ -302,7 +341,7 @@ repo lacks that rule, `livecmd` adds `/.entire/tmp/` to git's local
 
 ```json
 {
-  "<sessionId>": {"streamId": "01J…", "lastSeq": 120, "lastAck": 118, "format": "sessionsource/1 cli@v0.11.6", "closed": false}
+  "<sessionId>": {"streamId": "01J…", "lastSeq": 120, "lastAck": 118, "format": "sessionsource/2 cli@v0.11.6", "closed": false}
 }
 ```
 
@@ -407,8 +446,11 @@ Details:
   keeps running.
 - Subagent: `<sessionId>/subagents/agent-<agentId>.jsonl` → its own session,
   `SessionID = <parentSessionId>:agent:<agentId>`, `ParentSessionID` set. Stored
-  checkpoints key subagents by the launching `tool_use` id; that link
-  (`subagent.spawned.toolCallId`) arrives with the deferred lifecycle markers.
+  checkpoints key subagents by the launching `tool_use` id; the root's stream
+  links the two with `subagent.spawned` (`toolCallId`, `childSessionId`):
+  a root's `Transcript.Subagents` names children with the same
+  `<parent>:agent:<agentId>` and describes Claude's `Agent` input (above).
+  A subagent's own transcript gets none.
 - Adapter: `transcript.NewClaudeAdapter()`; `Agent` is `"Claude Code"`
   (`claude.AgentName`), `CWD` the checkout root.
 
@@ -582,7 +624,10 @@ Each package with fakes at its boundary:
   refusal above) and a fake `Source`; restart from a state file.
 - `sessionsource`: real Claude transcript fixtures; `ResetTo(n)` equals reading
   straight through; folding the streamed records equals `transcript.Convert`;
-  caps are deterministic; a shrunk transcript is detected.
+  caps are deterministic; a shrunk transcript is detected; a synthetic
+  Claude-shaped fixture with `Agent` calls gives `records` then
+  `subagent.spawned` with the exact body, every `ResetTo(n)` included, once
+  per tool call, and none with a nil `Subagents`.
 - `claude`: fake hook events and files with a recording `Starter`.
 - Real server (phase 4): `tools/live-stream-replay` replays a transcript file
   through `sessionsource`, `livestream` and `entireapi` to a local entire-api,
@@ -622,8 +667,9 @@ lines of the transcript file (`live-stream-replay --check`):
 The CLI pin is also in [the follow-ups](../live-stream-followups.md).
 
 - `github.com/entireio/cli` is pinned to the pushed, unmerged branch
-  `victor/export-jsonl-adapter` by its pseudo-version (commit `2c19bfcc7`).
-  Pin the first v0.11.7 nightly after it merges. Importing it raises the module's Go
+  `victor/export-jsonl-adapter` by its pseudo-version (commit `6238ba530`: the
+  adapter export plus `result.agent.id` and by-id tool results). Pin the
+  first v0.11.7 nightly after it merges. Importing it raises the module's Go
   version to 1.27.3 (update `mise.toml` with it).
 - The 32 MiB per-session server cap is a v0 guess; report real session sizes
   if they get close. Seen so far (phase 7): the end-to-end sessions'

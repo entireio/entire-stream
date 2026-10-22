@@ -212,11 +212,15 @@ func cutAny(v any) (any, bool) {
 
 // cut shortens s to maxString bytes on a rune boundary and appends a
 // visible marker.
-func cut(s string) string {
-	if len(s) <= maxString {
+func cut(s string) string { return cutTo(s, maxString) }
+
+// cutTo shortens s to limit bytes on a rune boundary and appends a visible
+// marker.
+func cutTo(s string, limit int) string {
+	if len(s) <= limit {
 		return s
 	}
-	n := maxString
+	n := limit
 	for n > 0 && !utf8.RuneStart(s[n]) {
 		n--
 	}

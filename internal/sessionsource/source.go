@@ -20,15 +20,19 @@ import (
 // saved format, so any change to which events are produced from a transcript,
 // or to their bodies (event kinds, the session.open fields, caps, markers),
 // must bump it: a stream with a different format restarts from seq 1.
-const Format = "sessionsource/1"
+//
+// sessionsource/2 adds subagent.spawned events after the records event of a
+// line whose tool result names a launched subagent; streams of format
+// sessionsource/1 restart once.
+const Format = "sessionsource/2"
 
 // cliModule is the module of the CLI's transcript library, whose adapters
 // decide the records: its version is part of the stream format.
 const cliModule = "github.com/entireio/cli"
 
 // streamFormat is what the source's Format returns: Format plus the CLI
-// library this binary was built with, e.g. "sessionsource/1 cli@v0.11.6", or
-// with a replace "sessionsource/1 cli@v0.11.6=>../cli" (a different local
+// library this binary was built with, e.g. "sessionsource/2 cli@v0.11.6", or
+// with a replace "sessionsource/2 cli@v0.11.6=>../cli" (a different local
 // checkout of the library then starts new streams too). It is "cli@unknown"
 // without build information.
 var streamFormat = sync.OnceValue(func() string {
@@ -98,9 +102,11 @@ type source struct {
 	off     int64  // bytes read from f
 	buf     []byte // bytes read from f; buf[start:] is not consumed yet
 	start   int
-	next    int64 // seq of the next event produced
-	closed  bool  // session.close produced: nothing follows
-	stopped bool  // the session stopped: nothing is read any more
+	next    int64              // seq of the next event produced
+	spawns  *spawns            // nil without Transcript.Subagents
+	pending []livestream.Event // events of the line last read not produced yet
+	closed  bool               // session.close produced: nothing follows
+	stopped bool               // the session stopped: nothing is read any more
 }
 
 var _ livestream.Source = (*source)(nil)
@@ -216,6 +222,7 @@ func (s *source) openFile() error {
 		return fmt.Errorf("sessionsource: opening transcript of session %s: %w", s.t.SessionID, err)
 	}
 	s.f, s.off, s.buf, s.start, s.adapter = f, 0, s.buf[:0], 0, s.t.NewAdapter()
+	s.spawns, s.pending = newSpawns(s.t.Subagents), nil
 	return nil
 }
 
@@ -228,7 +235,8 @@ func (s *source) closeFile() {
 
 // produce returns the event numbered s.next, if the transcript has it yet.
 // Without build, it only advances past the event: ResetTo skips encoding the
-// events it discards.
+// records events it discards. A line gives its records event, then a
+// subagent.spawned event per launch in its records (pending until produced).
 func (s *source) produce(build bool) (livestream.Event, bool, error) {
 	if s.closed || s.stopped {
 		return livestream.Event{}, false, nil
@@ -236,6 +244,12 @@ func (s *source) produce(build bool) (livestream.Event, bool, error) {
 	if s.next == 1 {
 		s.next++
 		return livestream.Event{Kind: kindOpen, TS: s.now(), Body: s.openBody}, true, nil
+	}
+	if len(s.pending) > 0 {
+		e := s.pending[0]
+		s.pending = s.pending[1:]
+		s.next++
+		return e, true, nil
 	}
 	if s.f == nil {
 		if err := s.openFile(); err != nil {
@@ -257,7 +271,13 @@ func (s *source) produce(build bool) (livestream.Event, bool, error) {
 		if len(records) == 0 {
 			continue
 		}
+		spawned := s.spawns.feed(records)
 		s.next++
+		var ts time.Time
+		if build || len(spawned) > 0 {
+			ts = s.eventTime(records)
+		}
+		s.pending = spawnEvents(spawned, ts)
 		if !build {
 			return livestream.Event{}, true, nil
 		}
@@ -265,7 +285,7 @@ func (s *source) produce(build bool) (livestream.Event, bool, error) {
 		if err != nil {
 			return livestream.Event{}, false, fmt.Errorf("sessionsource: session %s: %w", s.t.SessionID, err)
 		}
-		return livestream.Event{Kind: kindRecords, TS: s.eventTime(records), Body: body}, true, nil
+		return livestream.Event{Kind: kindRecords, TS: ts, Body: body}, true, nil
 	}
 	if !ended {
 		return livestream.Event{}, false, nil

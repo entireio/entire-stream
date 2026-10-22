@@ -13,18 +13,14 @@ where it goes, following [the architecture](live-stream-architecture.md).
    Where: `sessionsource`, before `Feed`; bump `sessionsource.Format` (streams
    restart once).
 
-2. **Turn and subagent events.** What: send `turn.start`, `turn.end` and
-   `subagent.spawned` (`childSessionId`, `toolCallId`, `name`, `task`). Why:
-   the viewer shows "turn: none yet" and no linked subagent cards, and live
-   subagents can't be joined to stored ones (checkpoints key them by the
-   launching `tool_use` id). Where: in progress in the CLI's transcript
-   library, for every agent it converts: a `turn_end` line
-   (`stop_reason`, optional `duration_ms`, `"content":null`, a new record op)
-   and `result.agent.id` (the agent's native child id) on the launching tool
-   call. Then `sessionsource` derives the three events generically from the
-   records: `turn.start` from user messages, `turn.end` from `turn_end`,
-   `subagent.spawned` from `result.agent.id` (`childSessionId =
-   <parent>:agent:<id>`). Format bump; agent packages unchanged.
+2. **Turn events.** `subagent.spawned` is done (`sessionsource/2`: from
+   the CLI's `result.agent.id`, named through `Transcript.Subagents`; see
+   the spec). Postponed: `turn.start` and `turn.end`. What: send them, with
+   turn numbers on events (every event has `turn` 0 today). Why: the viewer
+   shows "turn: none yet". Where: once the CLI's transcript library has
+   settled turn markers (its first `turn_end` record op was withdrawn),
+   `sessionsource` derives the events generically from the records; format
+   bump; agent packages unchanged.
 
 3. **Live and stored must not differ for oversized content.** What: today
    `sessionsource` cuts strings over 256 KiB and replaces records over 1 MiB
@@ -123,10 +119,9 @@ where it goes, following [the architecture](live-stream-architecture.md).
 ## Dependencies, release and cleanup
 
 17. **Pin released dependencies.** What: `go.mod` pins the pushed, unmerged
-    CLI branch `victor/export-jsonl-adapter` (commit `2c19bfcc7`); the
-    transcript-format work for item 2 goes on that same branch. Pin its new
-    commit when it's ready, and once the branch merges, pin the first nightly
-    built from the merge. Why: branch commits can be rewritten
+    CLI branch `victor/export-jsonl-adapter` (commit `6238ba530`: the adapter
+    export, `result.agent.id`, and tool results attached by id). Once the
+    branch merges, pin the first nightly built from the merge. Why: branch commits can be rewritten
     or deleted before they merge. Where: `go.mod` (the format string changes,
     so streams restart once).
 
@@ -168,3 +163,17 @@ where it goes, following [the architecture](live-stream-architecture.md).
     them. Why: two paths stay to maintain. They don't interfere (each has its
     own opt-in variable, `ENTIRE_LIVE` and `ENTIRE_STREAM`). Where: once item
     9 lets this path replace it.
+
+## Subagents
+
+24. **Subagents of subagents.** What: link a subagent's own launches
+    (`subagent.spawned` on the child's stream). Why: only root sessions get
+    `Transcript.Subagents`, so a subagent that launches another one streams
+    it, but its card isn't linked. Where: `claude` (`start`: pass the naming
+    for child sessions too, with the child's id as the parent).
+
+25. **Spawns in the replay tool.** What: have `tools/live-stream-replay` set
+    `Subagents` and `--check` compare the snapshot's `subagents` list with the
+    transcript's `result.agent.id`s. Why: replays send no `subagent.spawned`
+    today, so the contract check doesn't cover it. Where:
+    `tools/live-stream-replay` (`main.go`, `check.go`).

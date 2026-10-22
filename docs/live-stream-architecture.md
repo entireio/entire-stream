@@ -99,16 +99,22 @@ N is always the same content for the same transcript.
 
 **Interface:** `NewStarter(client, Options)`, `Starter.Start(ctx, Transcript)` returning a
 `Session` (`Changed`, `Ended`, `Flush`, `Stop`). `Transcript` is `{SessionID,
-Agent, CWD, NewAdapter, Open, ParentSessionID}`. It implements `livestream.Source` internally and
+Agent, CWD, NewAdapter, Open, ParentSessionID, Subagents}`, where the optional
+`Subagents` (`SubagentNaming`: `ChildSessionID(agentID)`, `Describe(toolName,
+input)`) is the agent-specific part of `subagent.spawned`. It implements `livestream.Source` internally and
 opens the stream itself, so agent layers never see the protocol.
 
 **Hides:**
 
 - Reading complete lines incrementally, feeding the CLI adapter, and the event
-  rule (`session.open`, one `records` event per producing line,
+  rule (`session.open`, one `records` event per producing line, then one
+  `subagent.spawned` per subagent launch in that line's records,
   `session.close`).
+- Finding launches generically (a tool result with `agent.id`, never a tool
+  name or input field), remembering launching calls' descriptions (bounded),
+  and sending each launch once.
 - `ResetTo(n)`: rereading from line 1 with a fresh adapter, because adapter keys
-  are only stable from line 1.
+  are only stable from line 1, and resuming inside a line's events.
 - Deterministic size caps, transcript shrink detection, the format version.
 - Later: redaction of each line before the adapter sees it.
 
@@ -133,8 +139,10 @@ live hook`, per hook event in `.claude/settings.local.json`) and
 `EnsureExcluded` (git's local `info/exclude`).
 
 **Hides:** the hook receiver and opt-in token, native file notifications, safe
-transcript paths, subagent discovery, debouncing and the end settle, and which
-CLI adapter to build (`transcript.NewClaudeAdapter`). It also keeps its own
+transcript paths, subagent discovery, debouncing and the end settle, which
+CLI adapter to build (`transcript.NewClaudeAdapter`), and how a root's
+subagents are named (`<parent>:agent:<agentId>`, the child stream's ID) and
+described (`Agent` input's `subagent_type` and `description`). It also keeps its own
 small state across restarts (`Config.HookState`): the receiver's port and
 token, so Claude processes started with an earlier observer's
 `ENTIRE_LIVE` keep delivering hooks, and the opted-in sessions whose stream
@@ -188,7 +196,8 @@ with claude's exit code.
 | A new agent whose transcript the CLI can't adapt yet (Codex, Pi, OpenCode) | First an adapter in the CLI's `transcript` package, then an agent package | Nothing here beyond the agent package |
 | An agent driven over ACP | An agent package whose trigger is the ACP connection instead of file watching | Nothing; it calls the same `Changed` / `Ended` |
 | Redaction | `sessionsource`, on each complete line before `Feed` | Format version bump (streams restart once) |
-| Turn and subagent lifecycle (`turn.start`, `turn.end`, `subagent.spawned`) | Markers from the CLI adapter, turned into events in `sessionsource` | Format version bump; agent packages unchanged |
+| Turn lifecycle (`turn.start`, `turn.end`) | Markers from the CLI adapter, turned into events in `sessionsource` | Format version bump; agent packages unchanged |
+| `subagent.spawned` for another agent | Its agent package sets `Transcript.Subagents`; its CLI adapter sets `result.agent.id` | Nothing in `sessionsource` |
 | New event kinds in general | Produced in `sessionsource`, sent unchanged by `livestream` | `livestream` only if the kind needs special handling (it shouldn't) |
 | Heartbeat | `livestream` (outside the seq space) | Needs the server's empty-batch support first |
 | Remote control (v2 commands: prompt, cancel, permissions) | A downstream path in `livestream` delivering commands to the agent layer through a new small interface | Agent packages that can drive their agent implement it; observe-only ones don't |

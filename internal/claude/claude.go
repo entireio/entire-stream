@@ -746,6 +746,9 @@ func (a *agent) start(s *session) {
 	}
 	if s.root != nil {
 		t.ParentSessionID = s.root.id
+	} else {
+		// Only a root links the subagents it launches (to its child streams).
+		t.Subagents = subagentNaming(s.id)
 	}
 	ctx := a.ctx
 	if ctx.Err() != nil {

@@ -37,6 +37,9 @@ type Transcript struct {
 	// ParentSessionID is the parent session of a subagent's transcript;
 	// empty for a root session.
 	ParentSessionID string
+	// Subagents names the subagents this transcript's tool calls launch,
+	// for its subagent.spawned events; nil sends none.
+	Subagents *SubagentNaming
 }
 
 // Session is a started transcript stream, driven by the agent layer.
