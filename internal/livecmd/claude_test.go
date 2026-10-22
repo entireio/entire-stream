@@ -18,13 +18,7 @@ import (
 
 const (
 	testRepoID = "01M5CMNQ3J4T730J7VG190KSD0"
-	cwdFlag    = "--cwd"
-	apiFlag    = "--api"
 	claudeCmd  = "claude"
-	claudeFlag = "--claude"
-	homeFlag   = "--claude-config-dir"
-	entireFlag = "--entire"
-	repoIDFlag = "--repo-id"
 )
 
 // checkout is a new git checkout, away from the developer's git config and
@@ -43,18 +37,18 @@ func checkout(t *testing.T) string {
 
 func TestParseClaudeFlags(t *testing.T) {
 	t.Parallel()
-	o, err := parseClaudeFlags([]string{apiFlag, "http://localhost:8082", "--viewer", "http://v", "--", "-p", "hi there", resumeOption, badID}, io.Discard)
+	o, err := parseClaudeFlags([]string{"--context", "localhost:8180", "--", "-p", "hi there", resumeOption, badID}, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o.api != "http://localhost:8082" || o.viewer != "http://v" || o.claude != claudeCmd || o.entire != "entire" {
+	if o.context != "localhost:8180" {
 		t.Fatalf("options = %+v", o)
 	}
 	if want := []string{"-p", "hi there", resumeOption, badID}; !slices.Equal(o.args, want) {
 		t.Fatalf("claude args = %q, want %q", o.args, want)
 	}
-	for _, removed := range []string{"--no-launch", "--install-hooks"} {
-		if _, err := parseClaudeFlags([]string{removed}, io.Discard); err == nil {
+	for _, removed := range []string{"--no-launch", "--install-hooks", "--cwd", "--claude", "--claude-config-dir", "--api", "--repo-id", "--entire", "--viewer"} {
+		if _, err := parseClaudeFlags([]string{removed, "x"}, io.Discard); err == nil {
 			t.Errorf("%s is still accepted", removed)
 		}
 	}
@@ -79,14 +73,29 @@ func fakeEntire(t *testing.T) string {
 	return script(t, "entire", `for a in "$@"; do [ "$a" = token ] && { echo tok-SECRET-123; exit 0; }; done; echo "unexpected $*" >&2; exit 2`+"\n")
 }
 
+// liveEnv is the environment `entire live` runs in: the current folder is
+// dir, a fake entire and fakeClaude (unless "") are first on PATH, Claude's
+// home is home and the stream goes to api, as ENTIRE_LIVE_API and
+// ENTIRE_LIVE_REPO_ID say. Tests using it don't run in parallel.
+func liveEnv(t *testing.T, dir, fakeClaude, api, home string) {
+	t.Helper()
+	path := filepath.Dir(fakeEntire(t))
+	if fakeClaude != "" {
+		path = filepath.Dir(fakeClaude) + string(os.PathListSeparator) + path
+	}
+	t.Setenv("PATH", path+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv(claudeHomeEnv, home)
+	t.Setenv(apiEnv, api)
+	t.Setenv(repoIDEnv, testRepoID)
+	t.Chdir(dir)
+}
+
 // claudeCommand is `entire live claude` on dir with fake as claude, a fake
 // entire and an unreachable API (no session starts, so nothing is sent).
 func claudeCommand(t *testing.T, dir, fake string) []string {
 	t.Helper()
-	return []string{
-		claudeCmd, cwdFlag, dir, entireFlag, fakeEntire(t), claudeFlag, fake,
-		apiFlag, "http://127.0.0.1:1", repoIDFlag, testRepoID, homeFlag, filepath.Join(t.TempDir(), "claude-home"),
-	}
+	liveEnv(t, dir, fake, "http://127.0.0.1:1", filepath.Join(t.TempDir(), "claude-home"))
+	return []string{claudeCmd}
 }
 
 // runFakeClaude runs `entire live claude` with a fake claude that reports

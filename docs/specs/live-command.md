@@ -28,15 +28,30 @@ attach).
 ## Commands
 
 ```text
-entire live claude [flags] [-- claude-args…]   start a new Claude session and stream it
-entire live attach claude:<session-id> [flags]  stream a session that is already open
-entire live list [flags]                        recent sessions of this checkout, as claude:<id>
+entire live claude [--context NAME] [-- claude-args…]   start a new Claude session and stream it
+entire live attach claude:<session-id> [--context NAME]  stream a session that is already open
+entire live list                                         recent sessions of this checkout, as claude:<id>
 entire live agent-help [--json]
 ```
 
-Shared flags: `--cwd DIR`, `--context NAME`, `--claude-config-dir DIR`, and the
-local-development overrides `--api URL`, `--repo-id ULID`, `--entire BIN`,
-`--viewer URL`. `entire live claude` also takes `--claude BIN`.
+The only flag is `--context NAME` (the `entire` login context), on `claude`
+and `attach`; `list` needs no credentials and has no flags.
+`ENTIRE_CONTEXT=NAME` selects the context too (the dispatcher forwards
+`ENTIRE_*`, and the `entire` the plugin runs honours it); the CLI's global
+`entire --context NAME live …` does not reach plugins (the dispatcher only
+runs a plugin named by the first argument, so cobra parses it and rejects
+`live` as an unknown command). The rest comes from the environment:
+
+- the checkout is the git root of the current folder, and Claude runs in
+  the current folder;
+- `claude` and `entire` are run from `PATH`;
+- Claude's home is `$CLAUDE_CONFIG_DIR`, else `~/.claude`. Entire's
+  dispatcher filters `CLAUDE_CONFIG_DIR` unless
+  `ENTIRE_PLUGIN_ENV=CLAUDE_CONFIG_DIR` forwards it, so the launched claude
+  and the observer see the same value;
+- local development: `ENTIRE_LIVE_API=URL` (entire-api base URL,
+  `entireapi.WithAPIURL`) and `ENTIRE_LIVE_REPO_ID=ULID`
+  (`entireapi.WithRepoID`); with both, `entire repo view` isn't run.
 
 Removed: `entire live claude --no-launch`, `entire live hooks install|uninstall`,
 `entire live hook`, the first-use hook consent, `--install-hooks`, and
@@ -44,7 +59,7 @@ Removed: `entire live claude --no-launch`, `entire live hooks install|uninstall`
 
 ### `entire live claude`
 
-1. Resolve the checkout (git root of `--cwd`) and credentials, as today; fail
+1. Resolve the checkout (git root of the current folder) and credentials, as today; fail
    before launching on no login or a repo that isn't onboarded.
 2. Choose the session id from the arguments after `--`:
    - none of the flags below: generate a UUID and add `--session-id <uuid>`;
@@ -207,8 +222,8 @@ Done when:
 
 As built in Phase B (where it differs from the sketch above):
 
-- `list` takes only `--cwd` and `--claude-config-dir`: it needs no
-  credentials, so the credential flags would do nothing there.
+- `list` needs no credentials, so the credential flags would do nothing
+  there.
 - Claude's arguments are read as its parser (commander) reads them: values
   attached or separate, other options' values skipped (a table of claude's
   value-taking options), short options combined (`-pc`), nothing after `--`.
@@ -224,6 +239,15 @@ As built in Phase B (where it differs from the sketch above):
 - The `entire` dispatcher, on SIGINT, prints "Interrupting…" and
   "Failed to run plugin entire-live: context canceled" and exits 1 after
   `attach` stopped cleanly; `entire-live attach` run directly exits 0.
+
+As built after Phase B, the flags were cut to `--context NAME` alone (Victor's
+decision): `--cwd`, `--claude`, `--claude-config-dir`, `--api`, `--repo-id`,
+`--entire` and `--viewer` are gone. The checkout is the current folder's git
+root, `claude` and `entire` come from `PATH` (tests put fakes first on it),
+Claude's home from `CLAUDE_CONFIG_DIR`, and the local-development target from
+`ENTIRE_LIVE_API` and `ENTIRE_LIVE_REPO_ID`. `list` has no flags (it would not
+use `--context`). The live link is the API's event stream URL; a viewer deep
+link stays a follow-up.
 
 ### Phase C: docs and end to end
 

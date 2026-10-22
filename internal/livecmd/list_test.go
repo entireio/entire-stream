@@ -34,7 +34,7 @@ func TestListPrintsReferencesAttachAccepts(t *testing.T) {
 	}
 	list := func() string {
 		var out, errout bytes.Buffer
-		if err := Run(t.Context(), []string{listed, cwdFlag, e.repo, homeFlag, e.home}, strings.NewReader(""), &out, &errout); err != nil {
+		if err := Run(t.Context(), []string{listed}, strings.NewReader(""), &out, &errout); err != nil {
 			t.Fatalf("list: %v\n%s", err, errout.String())
 		}
 		return out.String()
@@ -71,8 +71,10 @@ func TestListPrintsReferencesAttachAccepts(t *testing.T) {
 // With no session, list says so.
 func TestListEmpty(t *testing.T) {
 	dir := checkout(t)
+	t.Setenv(claudeHomeEnv, filepath.Join(t.TempDir(), "none"))
+	t.Chdir(dir)
 	var out bytes.Buffer
-	if err := Run(t.Context(), []string{"list", cwdFlag, dir, homeFlag, filepath.Join(t.TempDir(), "none")}, strings.NewReader(""), &out, &out); err != nil {
+	if err := Run(t.Context(), []string{"list"}, strings.NewReader(""), &out, &out); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(out.String(), "no Claude sessions in this checkout") {

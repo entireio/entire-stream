@@ -23,10 +23,35 @@ import (
 )
 
 const (
-	claudeUsage = "entire live claude [flags] [-- claude-args...]"
-	attachUsage = "entire live attach claude:<session-id> [flags]"
-	listUsage   = "entire live list [flags]"
+	claudeUsage = "entire live claude [--context NAME] [-- claude-args...]"
+	attachUsage = "entire live attach claude:<session-id> [--context NAME]"
+	listUsage   = "entire live list"
 )
+
+// The local-development overrides of the stream target, from the
+// environment only (the dispatcher forwards ENTIRE_* to plugins).
+const (
+	apiEnv    = "ENTIRE_LIVE_API"     // entire-api base URL instead of the repo's cell
+	repoIDEnv = "ENTIRE_LIVE_REPO_ID" // repo ULID instead of the resolved one
+)
+
+// claudeHomeEnv selects Claude's home, as it does for claude.
+const claudeHomeEnv = "CLAUDE_CONFIG_DIR"
+
+// environmentAbout is how every command finds the checkout, Claude and the
+// entire CLI, in the help.
+const environmentAbout = `Environment:
+  The checkout is the git root of the current folder. claude and entire are
+  run from PATH. Claude's home is $CLAUDE_CONFIG_DIR, else ~/.claude. Entire
+  filters CLAUDE_CONFIG_DIR out of a plugin's environment unless
+  ENTIRE_PLUGIN_ENV=CLAUDE_CONFIG_DIR forwards it; either way the claude
+  launched and the observer see the same value. The login context is
+  --context NAME, or ENTIRE_CONTEXT=NAME (forwarded to entire); the CLI's own
+  'entire --context NAME live ...' fails: it is not passed to plugins.
+  Local development: ENTIRE_LIVE_API=URL streams to that entire-api (e.g.
+  http://localhost:8082) instead of the repo's cell, ENTIRE_LIVE_REPO_ID=ULID
+  uses that repo ID; with both, 'entire repo view' is not run.
+`
 
 // streamingAbout is what claude and attach share, in their help.
 const streamingAbout = `It needs an 'entire login' and a repo onboarded to Entire (a GitHub origin
@@ -41,7 +66,7 @@ is kept in .entire/tmp/ (kept out of git); one 'entire live claude' or
 const claudeAbout = `claude runs claude with the arguments after -- in this terminal and streams
 its session, and its subagents, to entire-api's live sessions (entire.io shows
 them live, read-only). It exits with claude's exit code. Claude runs in the
-current folder if it is inside the checkout, else in the checkout root.
+current folder.
 
 The session's ID must be known before claude starts, from claude's arguments:
   none of these        a new session: --session-id <new uuid> is added
@@ -82,49 +107,40 @@ Claude's transcripts and .entire/tmp/streaming.json only: it needs no login
 and changes nothing.
 `
 
-// newFlagSet is a command's flag set; -h prints its synopsis, about and
-// flags.
+// newFlagSet is a command's flag set; -h prints its synopsis, about,
+// flags (if any) and the environment.
 func newFlagSet(name, synopsis, about string, errout io.Writer) *flag.FlagSet {
 	flags := flag.NewFlagSet(name, flag.ContinueOnError)
 	flags.SetOutput(errout)
 	flags.Usage = func() {
-		fmt.Fprintf(errout, "Usage: %s\n\n%s\nFlags:\n", synopsis, about)
-		flags.PrintDefaults()
+		fmt.Fprintf(errout, "Usage: %s\n\n%s", synopsis, about)
+		if d := defaults(flags); d != "" {
+			fmt.Fprintf(errout, "\nFlags:\n%s", d)
+		}
+		fmt.Fprintf(errout, "\n%s", environmentAbout)
 	}
 	return flags
 }
 
 // defaults is what flags.PrintDefaults prints.
 func defaults(flags *flag.FlagSet) string {
+	out := flags.Output()
 	var b strings.Builder
 	flags.SetOutput(&b)
 	flags.PrintDefaults()
+	flags.SetOutput(out)
 	return b.String()
 }
 
-// localOptions are the flags of every command: where the checkout and
-// Claude's home are.
-type localOptions struct{ cwd, home string }
-
-func (o *localOptions) define(flags *flag.FlagSet) {
-	flags.StringVar(&o.cwd, "cwd", ".", "a `DIR` in the checkout (its git root is the checkout)")
-	flags.StringVar(&o.home, "claude-config-dir", os.Getenv("CLAUDE_CONFIG_DIR"), "Claude home `DIR` (default $CLAUDE_CONFIG_DIR, then ~/.claude; Entire filters CLAUDE_CONFIG_DIR unless ENTIRE_PLUGIN_ENV=CLAUDE_CONFIG_DIR)")
-}
+// entireBin is the entire CLI that gives the token ('entire auth token')
+// and the repo target ('entire repo view --json'), from PATH.
+const entireBin = "entire"
 
 // streamOptions are the flags of the commands that stream (claude, attach).
-type streamOptions struct {
-	localOptions
-
-	context, entire, api, repoID, viewer string
-}
+type streamOptions struct{ context string }
 
 func (o *streamOptions) define(flags *flag.FlagSet) {
-	o.localOptions.define(flags)
-	flags.StringVar(&o.context, "context", "", "entire CLI login context `NAME` (default: the active one)")
-	flags.StringVar(&o.entire, "entire", "entire", "the entire CLI `BIN` that gives the token ('entire auth token') and the repo target ('entire repo view --json')")
-	flags.StringVar(&o.api, "api", "", "entire-api base `URL` instead of the repo's cell, for a local entire-api (e.g. http://localhost:8082)")
-	flags.StringVar(&o.repoID, "repo-id", "", "repo `ULID` instead of the resolved one; with --api as well, 'entire repo view' is not run")
-	flags.StringVar(&o.viewer, "viewer", "", "a live viewer `URL` printed with each session's ID")
+	flags.StringVar(&o.context, "context", "", "entire CLI login context `NAME` (default: $ENTIRE_CONTEXT, then the active one)")
 }
 
 // usage is the command's help: the synopsis, then each command's
@@ -132,7 +148,7 @@ func (o *streamOptions) define(flags *flag.FlagSet) {
 func usage() string {
 	claude := claudeFlags(&claudeOptions{}, io.Discard)
 	attach := attachFlags(&streamOptions{}, io.Discard)
-	list := listFlags(&localOptions{}, io.Discard)
+	list := listFlags(io.Discard)
 	return `Usage: ` + claudeUsage + `
          run Claude in this terminal and stream its session
        ` + attachUsage + `
@@ -150,9 +166,8 @@ Flags of entire live claude:
 ` + attachAbout + `
 Flags of entire live attach:
 ` + defaults(attach) + `
-` + listAbout + `
-Flags of entire live list:
-` + defaults(list)
+` + listAbout + defaults(list) + `
+` + environmentAbout
 }
 
 // ExitCodeError carries the exit code of the claude process `entire live
@@ -202,14 +217,14 @@ func agentHelp(args []string, out io.Writer) error {
 	return nil
 }
 
-// checkoutAndHome resolves the checkout (git's root of --cwd) and Claude's
-// home.
-func checkoutAndHome(ctx context.Context, o localOptions) (*gitCheckout, string, error) {
-	project, err := resolveCheckout(ctx, o.cwd)
+// checkoutAndHome resolves the checkout (git's root of the current folder)
+// and Claude's home ($CLAUDE_CONFIG_DIR, else ~/.claude).
+func checkoutAndHome(ctx context.Context) (*gitCheckout, string, error) {
+	project, err := resolveCheckout(ctx, ".")
 	if err != nil {
 		return nil, "", fmt.Errorf("resolve checkout: %w", err)
 	}
-	home, err := claudeHome(o.home)
+	home, err := claudeHome(os.Getenv(claudeHomeEnv))
 	if err != nil {
 		return nil, "", err
 	}
@@ -235,13 +250,13 @@ func startStreaming(ctx context.Context, o streamOptions, project *gitCheckout, 
 		return nil, fmt.Errorf("keep %s out of git: %w", stateDir, err)
 	}
 	var opts []entireapi.Option
-	if o.api != "" {
-		opts = append(opts, entireapi.WithAPIURL(o.api))
+	if api := os.Getenv(apiEnv); api != "" {
+		opts = append(opts, entireapi.WithAPIURL(api))
 	}
-	if o.repoID != "" {
-		opts = append(opts, entireapi.WithRepoID(o.repoID))
+	if repoID := os.Getenv(repoIDEnv); repoID != "" {
+		opts = append(opts, entireapi.WithRepoID(repoID))
 	}
-	creds := entireapi.New(o.entire, o.context, project.Repo, opts...)
+	creds := entireapi.New(entireBin, o.context, project.Repo, opts...)
 	apiURL, repoID, err := checkCredentials(ctx, creds, status)
 	if err != nil {
 		return nil, err
@@ -264,7 +279,7 @@ func startStreaming(ctx context.Context, o streamOptions, project *gitCheckout, 
 	}
 	starter := &linkStarter{
 		Starter: sessionsource.NewStarter(client, sessionsource.Options{CLIVersion: cliVersion(ctx, creds, status.line)}),
-		link:    func(id string) { status.line(liveLink(id, o.viewer, apiURL, repoID)) },
+		link:    func(id string) { status.line(liveLink(id, apiURL, repoID)) },
 	}
 	return &streaming{client: client, starter: starter, statePath: statePath}, nil
 }

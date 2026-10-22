@@ -3,12 +3,15 @@ package livecmd
 import (
 	"bytes"
 	"encoding/json"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
 
 // The help (entire live -h, agent-help, --json too, and each command's -h)
-// describes claude, attach and list with their flags, and nothing of hooks.
+// describes claude, attach and list, their only flag (--context, not on
+// list) and their environment, and nothing of hooks or the removed flags.
 func TestHelpDescribesTheCommands(t *testing.T) {
 	t.Parallel()
 	run := func(args ...string) string {
@@ -24,33 +27,45 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 	if err := json.Unmarshal([]byte(run("agent-help", "--json")), &decoded); err != nil {
 		t.Fatal(err)
 	}
-	const context, viewer = "-context", "-viewer"
-	all := []string{claudeUsage, attachUsage, listUsage, "-cwd", "-claude-config-dir", context, "-api", "-repo-id", "-entire", viewer, "-claude BIN", continueOption, "stream.log"}
+	env := []string{apiEnv, repoIDEnv, claudeHomeEnv, "ENTIRE_PLUGIN_ENV=CLAUDE_CONFIG_DIR", "ENTIRE_CONTEXT", "from PATH", "git root of the current folder"}
+	streaming := []string{"context"} // claude's and attach's flags
+	both := slices.Concat(streaming, streaming)
+	all := slices.Concat([]string{claudeUsage, attachUsage, listUsage, continueOption, "stream.log"}, env)
 	helps := map[string]struct {
-		text string
-		want []string
+		text  string
+		want  []string
+		flags []string // the flags it lists
 	}{
-		"-h":                {run("-h"), all},
-		"agent-help":        {run("agent-help"), all},
-		"agent-help --json": {decoded.Help, all},
-		"claude -h":         {run("claude", "-h"), []string{claudeUsage, "-claude BIN", context, viewer, "--session-id", continueOption, "stream.log"}},
-		"attach -h":         {run("attach", "-h"), []string{attachUsage, context, "-api", viewer, "Ctrl-C"}},
-		"list -h":           {run("list", "-h"), []string{listUsage, "-cwd", "-claude-config-dir"}},
+		"-h":                {run("-h"), all, both},
+		"agent-help":        {run("agent-help"), all, both},
+		"agent-help --json": {decoded.Help, all, both},
+		"claude -h":         {run("claude", "-h"), slices.Concat([]string{claudeUsage, "--session-id", continueOption, "stream.log"}, env), streaming},
+		"attach -h":         {run("attach", "-h"), slices.Concat([]string{attachUsage, "Ctrl-C"}, env), streaming},
+		"list -h":           {run("list", "-h"), slices.Concat([]string{listUsage}, env), nil},
 	}
+	flagLine := regexp.MustCompile(`(?m)^  -([a-z][a-z-]*)`)
+	oldEnv := regexp.MustCompile(`ENTIRE_LIVE\b`) // the hooks' opt-in variable
 	for name, h := range helps {
 		for _, want := range h.want {
 			if !strings.Contains(h.text, want) {
 				t.Errorf("%s does not mention %q:\n%s", name, want, h.text)
 			}
 		}
-		for _, gone := range []string{"hook", "ENTIRE_LIVE", "consent", "no-launch"} {
+		var flags []string
+		for _, m := range flagLine.FindAllStringSubmatch(h.text, -1) {
+			flags = append(flags, m[1])
+		}
+		if !slices.Equal(flags, h.flags) {
+			t.Errorf("%s lists flags %q, want %q:\n%s", name, flags, h.flags, h.text)
+		}
+		for _, gone := range []string{"hook", "consent", "no-launch", "--viewer", "--api", "--repo-id", "--cwd"} {
 			if strings.Contains(strings.ToLower(h.text), strings.ToLower(gone)) {
 				t.Errorf("%s still mentions %q", name, gone)
 			}
 		}
-	}
-	if list := helps["list -h"].text; strings.Contains(list, context) {
-		t.Errorf("list takes credential flags:\n%s", list)
+		if oldEnv.MatchString(h.text) {
+			t.Errorf("%s still mentions ENTIRE_LIVE", name)
+		}
 	}
 }
 

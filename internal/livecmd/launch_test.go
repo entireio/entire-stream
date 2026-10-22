@@ -98,7 +98,7 @@ type fakeRun struct {
 	argsFile string   // claude's arguments, one per line, once it ran
 }
 
-// writingClaude is `entire live claude` on dir against api, with a fake
+// writingClaude is `entire live claude` on dir against api (liveEnv), with a fake
 // claude that records its arguments, then runs body with ID set to its
 // session (its --session-id, --resume or -r), TRANSCRIPT to that session's
 // transcript (in the project store of the folder it runs in), LINE to a
@@ -126,10 +126,8 @@ TRANSCRIPT="$STORE/$ID.jsonl"
 LINE='`+strings.TrimSuffix(userLine, "\n")+`'
 LOG='`+filepath.Join(repo, statusLog)+`'
 `+body)
-	r.args = []string{
-		claudeCmd, cwdFlag, dir, entireFlag, fakeEntire(t), claudeFlag, fake,
-		apiFlag, api, repoIDFlag, testRepoID, homeFlag, r.home,
-	}
+	liveEnv(t, dir, fake, api, r.home)
+	r.args = []string{claudeCmd}
 	return r
 }
 
@@ -236,12 +234,11 @@ func TestSessionInSubfolderStreams(t *testing.T) {
 	if err := os.MkdirAll(sub, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	t.Chdir(sub)
 	in, api := newIngest(t)
 	r := writingClaude(t, dir, api, `printf '%s\n' "$LINE" > "$TRANSCRIPT"`+"\n")
-	args := slices.Concat(r.args[:1], r.args[3:]) // no --cwd: the checkout of the current folder
+	t.Chdir(sub) // the checkout is the current folder's
 	var term syncBuffer
-	if err := Run(t.Context(), args, strings.NewReader(""), &term, &term); err != nil {
+	if err := Run(t.Context(), r.args, strings.NewReader(""), &term, &term); err != nil {
 		t.Fatal(err)
 	}
 	ids := in.ids()

@@ -38,6 +38,8 @@ const (
 	maxLogBytes  = 1 << 20                  // then stream.log moves to stream.log.1
 	excludeRule  = "/.entire/tmp/"
 	statusPrefix = "entire live: "
+	// claudeBinName is the claude launched, from PATH.
+	claudeBinName = "claude"
 )
 
 // claudeOptions are `entire live claude`'s flags and the arguments after
@@ -45,15 +47,13 @@ const (
 type claudeOptions struct {
 	streamOptions
 
-	claude string
-	args   []string
+	args []string
 }
 
 // claudeFlags defines `entire live claude`'s flags on o.
 func claudeFlags(o *claudeOptions, errout io.Writer) *flag.FlagSet {
 	flags := newFlagSet("entire live claude", claudeUsage, claudeAbout, errout)
 	o.define(flags) // streamOptions'
-	flags.StringVar(&o.claude, "claude", "claude", "the claude `BIN` to run (on PATH)")
 	return flags
 }
 
@@ -79,11 +79,11 @@ func runClaude(ctx context.Context, args []string, in io.Reader, out, errout io.
 	if err != nil {
 		return fmt.Errorf("parse live claude flags: %w", err)
 	}
-	claudeBin, err := exec.LookPath(o.claude)
+	claudeBin, err := exec.LookPath(claudeBinName)
 	if err != nil {
-		return fmt.Errorf("find claude (pass --claude BIN): %w", err)
+		return fmt.Errorf("find claude on PATH: %w", err)
 	}
-	project, home, err := checkoutAndHome(ctx, o.localOptions)
+	project, home, err := checkoutAndHome(ctx)
 	if err != nil {
 		return err
 	}
@@ -329,17 +329,13 @@ func (s *linkStarter) Start(ctx context.Context, t sessionsource.Transcript) (se
 	return sess, nil
 }
 
-// liveLink describes where session id can be watched: the viewer when one
-// was given (it lists open sessions), else the API's viewer stream.
-func liveLink(id, viewer, apiURL, repoID string) string {
-	switch {
-	case viewer != "":
-		return "live: " + strings.TrimRight(viewer, "/") + "/ (session " + id + ")"
-	case apiURL != "":
-		return "live: session " + id + " at " + apiURL + "/api/v0/repos/" + url.PathEscape(repoID) + "/stream/sessions/" + url.PathEscape(id) + "/events"
-	default:
+// liveLink describes where session id can be watched: the API's viewer
+// stream, once the target is known.
+func liveLink(id, apiURL, repoID string) string {
+	if apiURL == "" {
 		return "live: session " + id
 	}
+	return "live: session " + id + " at " + apiURL + "/api/v0/repos/" + url.PathEscape(repoID) + "/stream/sessions/" + url.PathEscape(id) + "/events"
 }
 
 // statusWriter prints prefixed status lines, one at a time: to the

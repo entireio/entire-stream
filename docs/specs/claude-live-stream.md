@@ -380,16 +380,17 @@ old stream's events.
 
 ## Credentials and routing (`entireapi`)
 
-Shell out to the `entire` binary that dispatched `entire live`, with the same
-`--context`:
+Shell out to the `entire` binary on `PATH`, with `entire live`'s `--context`
+(or none, and then `ENTIRE_CONTEXT`, which the dispatcher forwards and
+`entire` honours, or the active context):
 
 - `entire auth token` → bearer token (cached; refreshed on 401).
 - `entire repo view --json` in the checkout → `repoId`, `apiUrl` (cached;
   refreshed on `409 wrong_cell`). Missing fields mean the repo isn't onboarded:
   fail with that message. Only GitHub-hosted `origin` remotes resolve.
-- Local development overrides: `--api URL` replaces `apiUrl`
-  (`http://localhost:8082`, `entireapi.WithAPIURL`) and `--repo-id ULID`
-  replaces `repoId` (`entireapi.WithRepoID`; must be 26 Crockford base32
+- Local development overrides, from the environment only:
+  `ENTIRE_LIVE_API=URL` replaces `apiUrl` (`http://localhost:8082`,
+  `entireapi.WithAPIURL`) and `ENTIRE_LIVE_REPO_ID=ULID` replaces `repoId` (`entireapi.WithRepoID`; must be 26 Crockford base32
   characters, else `Target` fails). With only one set, `repo view --json` still
   supplies the other. With both set, `repo view` is never run (a local core
   whose `repo view` can't resolve the checkout doesn't block streaming) and
@@ -472,23 +473,26 @@ imported.
 ## `entire live`
 
 ```text
-entire live claude [flags] [-- claude-args…]   start a Claude session and stream it
-entire live attach claude:<session-id> [flags]  stream a session that is already open
-entire live list [flags]                        recent sessions of this checkout, as claude:<id>
+entire live claude [--context NAME] [-- claude-args…]   start a Claude session and stream it
+entire live attach claude:<session-id> [--context NAME]  stream a session that is already open
+entire live list                                         recent sessions of this checkout, as claude:<id>
 entire live agent-help [--json]
 ```
 
-`claude` and `attach` take `--cwd DIR`, `--claude-config-dir DIR` (default
-`CLAUDE_CONFIG_DIR`, then `~/.claude`), `--context NAME`, `--entire BIN`,
-`--api URL`, `--repo-id ULID` and `--viewer URL`; `claude` also takes
-`--claude BIN` (default `claude` on `PATH`). `list` takes only `--cwd` and
-`--claude-config-dir`: it needs no credentials.
+The only flag is `--context NAME`, on `claude` and `attach` (`ENTIRE_CONTEXT`
+works too; the CLI's global `entire --context NAME live …` does not reach
+plugins). `list` needs no credentials and has no flags. The rest comes from
+the environment: the checkout is the git root of the current folder;
+`claude` and `entire` are run from `PATH`; Claude's home is
+`$CLAUDE_CONFIG_DIR`, else `~/.claude` (Entire's dispatcher filters
+`CLAUDE_CONFIG_DIR` unless `ENTIRE_PLUGIN_ENV=CLAUDE_CONFIG_DIR` forwards it,
+so the launched claude and the observer see the same value); and, for local
+development, `ENTIRE_LIVE_API` and `ENTIRE_LIVE_REPO_ID` (above).
 
 ### `entire live claude`
 
-1. Resolves the checkout (git's root of `--cwd`), the Claude home and
-   `claude`. Claude runs in the current folder if it is inside the
-   checkout, else in the checkout root.
+1. Resolves the checkout (git's root of the current folder), the Claude
+   home and `claude`. Claude runs in the current folder.
 2. Chooses the session from the arguments after `--`, read the way claude's
    parser reads them (values attached, `--resume=<id>`, `-r<id>`, or
    separate; other options' values, which may look like options, skipped;
@@ -511,7 +515,7 @@ entire live agent-help [--json]
    `.entire/tmp/` out of git: nothing when git already ignores
    `.entire/tmp/streaming.json` (the CLI's `.entire/.gitignore` has `tmp/`),
    else `/.entire/tmp/` is added to git's `info/exclude`.
-4. Builds `entireapi.New(--entire, --context, checkout, --api/--repo-id)` and
+4. Builds `entireapi.New("entire", --context, checkout, ENTIRE_LIVE_API/ENTIRE_LIVE_REPO_ID)` and
    gets the token and the target once: not logged in or a repo that isn't
    onboarded fails before Claude starts; other failures are reported and
    retried by the client.
@@ -524,7 +528,7 @@ entire live agent-help [--json]
 
 Status lines are prefixed `entire live: ` and never carry content or the
 token: the target, each session's live link the first time it starts
-(`--viewer URL` with the session ID, else the API's viewer stream URL),
+(the API's viewer stream URL; a viewer deep link is a follow-up),
 retries and refusals. They never land in Claude's terminal UI: they go to
 stderr only before `claude` starts (the target and the log's path) and
 after it exits; while it runs they are appended, timestamped, to

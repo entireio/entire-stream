@@ -75,7 +75,7 @@ func runAttach(ctx context.Context, args []string, errout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	project, home, err := checkoutAndHome(ctx, o.localOptions)
+	project, home, err := checkoutAndHome(ctx)
 	if err != nil {
 		return err
 	}

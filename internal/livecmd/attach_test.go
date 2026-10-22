@@ -57,11 +57,11 @@ func waitFor(t *testing.T, what string, ok func() bool) {
 	}
 }
 
-// attachEnv is a checkout with a Claude home and a fake ingest.
+// attachEnv is a checkout with a Claude home and a fake ingest; the
+// environment is liveEnv's, in the checkout.
 type attachEnv struct {
 	repo, home, api string
 	in              *ingest
-	entire          string
 }
 
 func newAttachEnv(t *testing.T) *attachEnv {
@@ -72,7 +72,9 @@ func newAttachEnv(t *testing.T) *attachEnv {
 		t.Fatal(err)
 	}
 	in, api := newIngest(t)
-	return &attachEnv{repo: repo, home: filepath.Join(t.TempDir(), "claude-home"), api: api, in: in, entire: fakeEntire(t)}
+	e := &attachEnv{repo: repo, home: filepath.Join(t.TempDir(), "claude-home"), api: api, in: in}
+	liveEnv(t, repo, "", api, e.home)
+	return e
 }
 
 // transcript is session id's transcript, launched in dir.
@@ -81,7 +83,7 @@ func (e *attachEnv) transcript(dir, id string) string {
 }
 
 func (e *attachEnv) args(cmd string, more ...string) []string {
-	return append([]string{cmd}, append(more, cwdFlag, e.repo, entireFlag, e.entire, apiFlag, e.api, repoIDFlag, testRepoID, homeFlag, e.home)...)
+	return append([]string{cmd}, more...)
 }
 
 // attach runs `entire live attach ref` until stop is called (Ctrl-C), and

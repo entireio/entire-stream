@@ -16,9 +16,9 @@ files: no hooks. It is the final implementation, with its own command
 nothing with the ACP prototype below (`entire stream`).
 
 ```text
-entire live claude [flags] [-- claude-args…]   start a Claude session and stream it
-entire live attach claude:<session-id> [flags]  stream a session that is already open
-entire live list [flags]                        recent sessions of this checkout, as claude:<id>
+entire live claude [--context NAME] [-- claude-args…]   start a Claude session and stream it
+entire live attach claude:<session-id> [--context NAME]  stream a session that is already open
+entire live list                                         recent sessions of this checkout, as claude:<id>
 entire live agent-help [--json]
 ```
 
@@ -58,19 +58,30 @@ without `--session-id` are refused.
 (or ran) in this checkout: its history, then what it writes, until Ctrl-C.
 A bare ID, a subagent's ID and another checkout's session are refused.
 
-Flags: `--cwd DIR`, `--context NAME` (the `entire` login context), `--entire
-BIN`, `--claude-config-dir DIR` and `--viewer URL` (printed with each session
-ID); `claude` also takes `--claude BIN`; see `entire live claude -h` and
-`entire live attach -h`. For a local entire-api, `--api URL` and `--repo-id
-ULID` replace the resolved target (with both, `entire repo view` isn't run):
+The only flag is `--context NAME` (the `entire` login context), on `claude`
+and `attach`; `ENTIRE_CONTEXT=NAME entire live …` works too (the dispatcher
+forwards `ENTIRE_*`), but the CLI's global form `entire --context NAME live …`
+does not: the CLI rejects `live` as an unknown command. Everything else comes
+from the environment:
+
+- The checkout is the git root of the current folder; Claude runs in the
+  current folder.
+- `claude` and `entire` are run from `PATH`.
+- Claude's home is `$CLAUDE_CONFIG_DIR`, else `~/.claude`. Entire's
+  dispatcher filters `CLAUDE_CONFIG_DIR` out of a plugin's environment unless
+  `ENTIRE_PLUGIN_ENV=CLAUDE_CONFIG_DIR` forwards it; either way the launched
+  `claude` and the observer see the same value.
+- Local development: `ENTIRE_LIVE_API=URL` (an entire-api base URL) and
+  `ENTIRE_LIVE_REPO_ID=ULID` replace the resolved target (with both, `entire
+  repo view` isn't run). The live link is the API's event stream URL.
 
 ```sh
-entire live claude --context localhost:8180 --api http://localhost:8082 \
-  --repo-id 01M5CMNQ3J4T730J7VG190KSD0 --viewer http://127.0.0.1:8788
+ENTIRE_LIVE_API=http://localhost:8082 ENTIRE_LIVE_REPO_ID=01M5CMNQ3J4T730J7VG190KSD0 \
+  entire live claude --context localhost:8180
 ```
 
-There, `go run ./tools/live-stream-replay <same --context/--api/--repo-id>
---check --session <id> --transcript ~/.claude/projects/<the directory Claude
+There, `go run ./tools/live-stream-replay --context localhost:8180 --api
+http://localhost:8082 --repo-id 01M5CMNQ3J4T730J7VG190KSD0 --check --session <id> --transcript ~/.claude/projects/<the directory Claude
 ran in, each non-alphanumeric character as ->/<id>.jsonl` prints `MATCH` when the server's
 snapshot matches the transcript (add `--expect-open` for an attached session,
 which stays open).
@@ -109,7 +120,8 @@ Limits:
 - One `entire live claude` or `attach` per checkout at a time (the stream
   state's lock).
 - No turn or subagent cards (lifecycle events); subagents are child sessions.
-- Repo resolution needs a GitHub `origin` remote (or `--api` and `--repo-id`).
+- Repo resolution needs a GitHub `origin` remote (or `ENTIRE_LIVE_API` and
+  `ENTIRE_LIVE_REPO_ID`).
 - Open sessions idle for 1 h drop off the session list (no heartbeat yet);
   they stay reachable by ID.
 - The server caps a session at 32 MiB: past it that stream stops

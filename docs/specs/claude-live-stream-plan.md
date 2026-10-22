@@ -340,7 +340,9 @@ go build -o "$W/bin/entire-live" ./cmd/entire-live
 go build -o "$W/bin/replay" ./tools/live-stream-replay
 cp "$W/bin/entire-live" "$W/plugins/bin/"
 export ENTIRE_PLUGIN_DIR=$W/plugins PATH=$W/bin:$PATH
-R=(--api http://localhost:8082 --repo-id 01M5CMNQ3J4T730J7VG190KSD0 --context localhost:8180)
+R=(--api http://localhost:8082 --repo-id 01M5CMNQ3J4T730J7VG190KSD0 --context localhost:8180)  # replay's flags
+export ENTIRE_LIVE_API=http://localhost:8082 ENTIRE_LIVE_REPO_ID=01M5CMNQ3J4T730J7VG190KSD0  # entire-live's target
+L=(--context localhost:8180)                                                                 # entire-live's only flag
 P=$W/repo   # a git checkout (git init, a couple of files, one commit); use its real path (pwd -P)
 PROJ=$HOME/.claude/projects/$(echo "$P" | sed 's/[^a-zA-Z0-9]/-/g')
 cd "$P"
@@ -362,8 +364,8 @@ jq -c --arg id "$ID" '.[$id]' .entire/tmp/streaming.json                  # stre
    starts a new stream that resends from line 1):
 
    ```sh
-   entire-live claude "${R[@]}" --install-hooks -- -p "Read README.md and pkg/greet/greet.go, then run 'go run ./cmd/hello' with the Bash tool and tell me its output in one line." --allowedTools "Read,Bash(go run:*)" </dev/null
-   entire-live claude "${R[@]}" -- -p --resume "$ID" "Grep for 'func ' across the repo and list the functions." --allowedTools "Read,Grep" </dev/null
+   entire-live claude "${L[@]}" --install-hooks -- -p "Read README.md and pkg/greet/greet.go, then run 'go run ./cmd/hello' with the Bash tool and tell me its output in one line." --allowedTools "Read,Bash(go run:*)" </dev/null
+   entire-live claude "${L[@]}" -- -p --resume "$ID" "Grep for 'func ' across the repo and list the functions." --allowedTools "Read,Grep" </dev/null
    ```
 
 2. Subagent: check the child too, `--session "$ID:agent:<agentId>"
@@ -371,7 +373,7 @@ jq -c --arg id "$ID" '.[$id]' .entire/tmp/streaming.json                  # stre
    `parentSessionId`).
 
    ```sh
-   entire-live claude "${R[@]}" -- -p "Use the Agent tool with an Explore subagent to list the Go files in this repository and their package names. Then summarize its answer in two lines." --allowedTools "Agent,Task,Read,Glob,Grep" </dev/null
+   entire-live claude "${L[@]}" -- -p "Use the Agent tool with an Explore subagent to list the Go files in this repository and their package names. Then summarize its answer in two lines." --allowedTools "Agent,Task,Read,Glob,Grep" </dev/null
    ```
 
 3. Kill the observer mid-session, restart it while Claude works: the
@@ -379,11 +381,11 @@ jq -c --arg id "$ID" '.[$id]' .entire/tmp/streaming.json                  # stre
    `streamId` stays, and the `SessionEnd` reaches the new observer (`closed`).
 
    ```sh
-   entire-live claude "${R[@]}" --no-launch >o1.out 2>o1.err & O=$!; sleep 2
+   entire-live claude "${L[@]}" --no-launch >o1.out 2>o1.err & O=$!; sleep 2
    ENV=$(sed -n "s/.*export ENTIRE_LIVE='\(.*\)'/\1/p" o1.out)
    ENTIRE_LIVE=$ENV claude -p "Run these as three separate Bash tool calls, one at a time: 'sleep 4; echo one', then 'sleep 4; echo two', then 'sleep 4; echo three'. Then reply with the three outputs on one line." --allowedTools "Bash(sleep:*)" </dev/null & C=$!
    sleep 9; kill -9 $O; sleep 3
-   entire-live claude "${R[@]}" --no-launch >o2.out 2>o2.err & O2=$!
+   entire-live claude "${L[@]}" --no-launch >o2.out 2>o2.err & O2=$!
    wait $C; sleep 3; kill -INT $O2
    ```
 
@@ -391,7 +393,7 @@ jq -c --arg id "$ID" '.[$id]' .entire/tmp/streaming.json                  # stre
 
    ```sh
    replay --outage-proxy 127.0.0.1:18082 --api http://localhost:8082 & X=$!
-   entire-live claude --api http://127.0.0.1:18082 --repo-id 01M5CMNQ3J4T730J7VG190KSD0 --context localhost:8180 -- -p "Run these as four separate Bash tool calls, one at a time: 'sleep 3; echo a', 'sleep 3; echo b', 'sleep 3; echo c', 'sleep 3; echo d'. Then reply with the outputs on one line." --allowedTools "Bash(sleep:*)" </dev/null & C=$!
+   ENTIRE_LIVE_API=http://127.0.0.1:18082 entire-live claude --context localhost:8180 -- -p "Run these as four separate Bash tool calls, one at a time: 'sleep 3; echo a', 'sleep 3; echo b', 'sleep 3; echo c', 'sleep 3; echo d'. Then reply with the outputs on one line." --allowedTools "Bash(sleep:*)" </dev/null & C=$!
    sleep 6; kill -USR1 $X; sleep 8; kill -USR2 $X; wait $C; kill $X
    ```
 
@@ -402,11 +404,11 @@ jq -c --arg id "$ID" '.[$id]' .entire/tmp/streaming.json                  # stre
    a later resume continues the same `streamId` and closes it:
 
    ```sh
-   entire-live claude "${R[@]}" --no-launch >o.out 2>o.err & O=$!; sleep 2
+   entire-live claude "${L[@]}" --no-launch >o.out 2>o.err & O=$!; sleep 2
    ENV=$(sed -n "s/.*export ENTIRE_LIVE='\(.*\)'/\1/p" o.out)
    ENTIRE_LIVE=$ENV claude -p "Run 'sleep 4; echo first' and then 'sleep 4; echo second' as two separate Bash tool calls, then reply with both outputs." --allowedTools "Bash(sleep:*)" </dev/null & C=$!
    sleep 7; kill -INT $O; wait $C
-   entire-live claude "${R[@]}" -- -p --resume "$ID" "Now run 'echo third' with Bash and reply with its output." --allowedTools "Bash(echo:*)" </dev/null
+   entire-live claude "${L[@]}" -- -p --resume "$ID" "Now run 'echo third' with Bash and reply with its output." --allowedTools "Bash(echo:*)" </dev/null
    ```
 
 6. Large tool output: `cat` of a 432 000-byte file outside the checkout

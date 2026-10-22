@@ -21,19 +21,17 @@ import (
 // bound).
 const maxStateBytes = 16 << 20
 
-// listFlags defines `entire live list`'s flags on o.
-func listFlags(o *localOptions, errout io.Writer) *flag.FlagSet {
-	flags := newFlagSet("entire live list", listUsage, listAbout, errout)
-	o.define(flags)
-	return flags
+// listFlags is `entire live list`'s flag set: it has no flags (it needs
+// no credentials, so no --context), only -h.
+func listFlags(errout io.Writer) *flag.FlagSet {
+	return newFlagSet("entire live list", listUsage, listAbout, errout)
 }
 
 // runList is `entire live list`: the checkout's Claude sessions, newest
 // first, as references attach accepts. It needs no credentials and writes
 // nothing.
 func runList(ctx context.Context, args []string, out, errout io.Writer) error {
-	var o localOptions
-	flags := listFlags(&o, errout)
+	flags := listFlags(errout)
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
 		return nil
 	} else if err != nil {
@@ -42,7 +40,7 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 	if flags.NArg() > 0 {
 		return fmt.Errorf("unexpected arguments %q", flags.Args())
 	}
-	project, home, err := checkoutAndHome(ctx, o)
+	project, home, err := checkoutAndHome(ctx)
 	if err != nil {
 		return err
 	}

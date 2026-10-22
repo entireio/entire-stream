@@ -188,6 +188,12 @@ own beyond wiring and printing status:
 - `entire live list`: `claude.List`, printed with the stream state's marks;
   read only, without credentials.
 
+Its only flag is `--context NAME` (on `claude` and `attach`); everything else
+comes from the environment: the checkout is the git root of the current
+folder, `claude` and `entire` are run from `PATH`, Claude's home is
+`$CLAUDE_CONFIG_DIR` (else `~/.claude`), and a local entire-api target is
+`ENTIRE_LIVE_API` and `ENTIRE_LIVE_REPO_ID`.
+
 Both streaming commands resolve the checkout (git), keep `.entire/tmp/` out
 of git (`info/exclude`), check the credentials before anything starts, and
 share one stream state per checkout (its lock allows one of them at a time).
