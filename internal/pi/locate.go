@@ -138,7 +138,7 @@ func Locate(cfg Config, id string) (Session, error) {
 		matches = prefixed
 	}
 	if len(matches) == 0 {
-		return Session{}, fmt.Errorf("pi: %w %s in the session folders of %s", ErrUnknownSession, id, cfg.Repo)
+		return Session{}, fmt.Errorf("pi: %w %s in the session folders of %s (see 'entire stream list')", ErrUnknownSession, id, cfg.Repo)
 	}
 	var ids []string
 	for _, m := range matches {
@@ -152,12 +152,12 @@ func Locate(cfg Config, id string) (Session, error) {
 		if len(ids) > 5 {
 			shown += ", …"
 		}
-		return Session{}, fmt.Errorf("pi: %w: %s matches %s", ErrAmbiguousID, id, shown)
+		return Session{}, fmt.Errorf("pi: %w: %s matches %s; use a longer prefix (see 'entire stream list')", ErrAmbiguousID, id, shown)
 	}
 	m := slices.MaxFunc(matches, func(a, b found) int { return a.file.info.ModTime().Compare(b.file.info.ModTime()) })
 	return Session{
 		ID:    m.header.ID,
-		Dir:   m.header.CWD,
+		Dir:   filepath.Clean(m.header.CWD),
 		CWD:   m.header.CWD,
 		File:  filepath.Join(m.file.store.dir, m.file.name),
 		store: m.file.store,
@@ -390,7 +390,7 @@ func readDir(root *os.Root, path string, limit int) ([]fs.DirEntry, error) {
 	return entries, nil
 }
 
-// checkout is the directory tree Claude sessions must be launched in: the
+// checkout is the directory tree Pi sessions must have run in: the
 // checkout root as configured and, if it differs, with links resolved.
 type checkout struct{ roots []string }
 

@@ -49,7 +49,7 @@ type Session struct {
 type Listed struct {
 	ID       string
 	File     string
-	Dir      string // its header's cwd
+	Dir      string // the folder it ran in (List: its header's cwd; Latest: dir)
 	Modified time.Time
 	Size     int64
 }

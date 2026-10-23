@@ -134,6 +134,9 @@ func TestLocate(t *testing.T) {
 	if s, err := Locate(cfg, "0199-ffff"); err != nil || s.File != newer {
 		t.Fatalf("Locate(0199-ffff) = %+v, %v; want the newest copy", s, err)
 	}
+	if s, err := Locate(cfg, "0199-ff"); err != nil || s.File != newer {
+		t.Fatalf("Locate(0199-ff) = %+v, %v; want the newest copy", s, err)
+	}
 }
 
 func TestListNewestFirst(t *testing.T) {
@@ -243,4 +246,11 @@ func TestSymlinkedSessionIsRefused(t *testing.T) {
 	}
 	_, err = Expect(cfg, repo, link)
 	errorIs(t, "Expect of a link", err, ErrNotRegular)
+
+	linkedFolder := filepath.Join(home, sessionsFolder, "linked")
+	if err := os.Symlink(filepath.Dir(link), linkedFolder); err != nil {
+		t.Fatal(err)
+	}
+	_, err = Expect(cfg, repo, filepath.Join(linkedFolder, "new.jsonl"))
+	errorIs(t, "Expect in a linked folder", err, ErrNotRegular)
 }
