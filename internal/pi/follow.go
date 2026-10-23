@@ -43,7 +43,7 @@ const watchStopped = "pi: the file watcher stopped; restart 'entire stream'"
 // end never closes. Follow returns an error only when the file watch fails.
 func Follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-chan struct{}) error {
 	if s.store == nil {
-		return errors.New("pi: Follow needs a session from Expect, Locate or Latest")
+		return errors.New("pi: Follow needs a session from Expect or Locate")
 	}
 	if cfg.Report == nil {
 		cfg.Report = func(string) {}
@@ -194,8 +194,10 @@ func (f *follower) wake(now time.Time) {
 	}
 }
 
-// start starts the stream once the file exists and has its header. A
-// failure is reported once and retried on the file's next write.
+// start starts the stream once the file exists and has its header, if the
+// header names the expected session (when known) and a cwd inside the
+// checkout. A failure is reported once and retried on the file's next
+// write.
 func (f *follower) start() {
 	st, name, file := f.s.store, f.s.name, f.s.File
 	ok, err := st.present(name)
@@ -219,6 +221,12 @@ func (f *follower) start() {
 		return
 	case err != nil:
 		f.reportOnce("Pi session file " + file + ": " + err.Error())
+		return
+	case f.s.ID != "" && h.ID != f.s.ID:
+		f.reportOnce("Pi session file " + file + ": its header names session " + h.ID + ", not " + f.s.ID + "; not streaming it.")
+		return
+	case !newCheckout(f.cfg.Repo).contains(h.CWD):
+		f.reportOnce("Not streaming Pi session " + h.ID + " (" + file + "): it ran in " + h.CWD + ", outside " + f.cfg.Repo + ".")
 		return
 	}
 	tr := sessionsource.Transcript{

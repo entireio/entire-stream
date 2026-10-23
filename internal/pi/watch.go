@@ -29,9 +29,9 @@ type directoryTarget struct {
 	location watchLocation
 }
 
-// directoryWatch shares directory subscriptions across all stores. Missing
-// stores share ancestor watches rather than opening duplicate descriptors
-// (especially important for kqueue).
+// directoryWatch watches one session folder: the folder itself once it
+// exists, else its nearest existing ancestor, with one descriptor per
+// watched directory (which matters for kqueue).
 type directoryWatch struct {
 	watcher *fsnotify.Watcher
 	root    *directoryTarget
@@ -172,7 +172,7 @@ func (w *directoryWatch) refresh() error {
 
 func (w *directoryWatch) remove(path string) error {
 	if err := w.watcher.Remove(path); err != nil && !errors.Is(err, fsnotify.ErrNonExistentWatch) {
-		return fmt.Errorf("remove transcript watch: %w", err)
+		return fmt.Errorf("remove the Pi session folder watch: %w", err)
 	}
 	return nil
 }

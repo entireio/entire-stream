@@ -317,24 +317,16 @@ func TestFollowReportsNoFile(t *testing.T) {
 	}
 }
 
-// A first line that is not a session header is reported once and never
-// streamed.
-func TestFollowReportsABadHeader(t *testing.T) {
-	t.Parallel()
-	e := newFollowEnv(t)
-	s, err := Expect(e.cfg, e.repo, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+// refusedOnce follows s, runs write (if any) once Follow runs, waits for a
+// report containing want, writes more lines, ends, and checks that nothing
+// started and want was reported once.
+func refusedOnce(t *testing.T, e *followEnv, s Session, write func(), want string) {
+	t.Helper()
 	f := follow(t, e.cfg, s)
-	if err := os.MkdirAll(filepath.Dir(s.File), 0o700); err != nil {
-		t.Fatal(err)
+	if write != nil {
+		write()
 	}
-	if err := os.WriteFile(s.File, []byte(`{"type":"message"}`+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	const bad = "is not a Pi session header"
-	waitFor(t, "the bad header report", func() bool { return e.reports.count(bad) > 0 })
+	waitFor(t, "the report "+want, func() bool { return e.reports.count(want) > 0 })
 	for range 3 {
 		appendLines(t, s.File, userEntry("u1", "", "hi"))
 	}
@@ -346,9 +338,50 @@ func TestFollowReportsABadHeader(t *testing.T) {
 	if n := f.starter.count(); n != 0 {
 		t.Fatalf("started %d streams", n)
 	}
-	if n := e.reports.count(bad); n != 1 {
-		t.Fatalf("reported the bad header %d times: %q", n, e.reports.lines)
+	if n := e.reports.count(want); n != 1 {
+		t.Fatalf("reported %q %d times: %q", want, n, e.reports.lines)
 	}
+}
+
+// A first line that is not a session header is reported once and never
+// streamed.
+func TestFollowReportsABadHeader(t *testing.T) {
+	t.Parallel()
+	e := newFollowEnv(t)
+	s, err := Expect(e.cfg, e.repo, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusedOnce(t, e, s, func() {
+		if err := os.MkdirAll(filepath.Dir(s.File), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(s.File, []byte(`{"type":"message"}`+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}, "is not a Pi session header")
+}
+
+// A new file whose header says it ran outside the checkout is not streamed.
+func TestFollowRefusesASessionOutsideTheCheckout(t *testing.T) {
+	t.Parallel()
+	e := newFollowEnv(t)
+	s, err := Expect(e.cfg, e.repo, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	refusedOnce(t, e, s, func() {
+		writeSession(t, e.home, folderName(e.repo), "/elsewhere", filepath.Base(s.File), "0199-eeee", time.Now())
+	}, "Not streaming Pi session 0199-eeee ("+s.File+"): it ran in /elsewhere, outside "+e.repo+".")
+}
+
+// A file that names another session than the one located is not streamed.
+func TestFollowRefusesAnotherSessionsHeader(t *testing.T) {
+	t.Parallel()
+	e := newFollowEnv(t)
+	s := e.existing(t)
+	writeSession(t, e.home, "", e.repo, filepath.Base(s.File), "0199-bbbb", time.Now())
+	refusedOnce(t, e, s, nil, "its header names session 0199-bbbb, not "+existingID+"; not streaming it.")
 }
 
 // Other files in the session folder are never read and change nothing.
@@ -374,7 +407,7 @@ func TestFollowRefusesAZeroSession(t *testing.T) {
 	t.Parallel()
 	e := newFollowEnv(t)
 	err := Follow(t.Context(), e.cfg, Session{}, &fakeStarter{}, nil)
-	if err == nil || !strings.Contains(err.Error(), "Follow needs a session from Expect, Locate or Latest") {
+	if err == nil || !strings.Contains(err.Error(), "Follow needs a session from Expect or Locate") {
 		t.Fatalf("Follow(Session{}) = %v", err)
 	}
 }

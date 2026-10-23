@@ -27,14 +27,14 @@ type Config struct {
 	FinalFlush time.Duration
 }
 
-// Session is a Pi session file found by Locate or Latest, or expected by
-// Expect: what Follow streams.
+// Session is a Pi session file found by Locate or expected by Expect: what
+// Follow streams.
 type Session struct {
 	// ID is the session ID from the file's header; "" until a new file is
 	// written (Follow reads it then).
 	ID string
-	// Dir is the folder Pi is launched in (Expect) or ran in (Locate,
-	// Latest: the header's cwd).
+	// Dir is the folder Pi is launched in (Expect) or ran in (Locate: the
+	// header's cwd).
 	Dir string
 	// CWD is the header's cwd when the file exists and has one, else "".
 	CWD string
