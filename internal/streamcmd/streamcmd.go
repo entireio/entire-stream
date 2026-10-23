@@ -26,7 +26,7 @@ import (
 const (
 	claudeUsage = "entire stream claude [--context NAME] [-- claude-args...]"
 	piUsage     = "entire stream pi [--context NAME] [-- pi-args...]"
-	attachUsage = "entire stream attach claude:<session-id>|pi:<session-id> [--context NAME]"
+	attachUsage = "entire stream attach claude:<id>|pi:<id> [--context NAME]"
 	listUsage   = "entire stream list"
 )
 
@@ -59,9 +59,10 @@ and a sessionDir setting aren't supported). While Pi runs, status goes to
 `
 
 // attachAbout describes `entire stream attach` in its -h.
-const attachAbout = `Streams a session that is already open, history first, then live, until
-Ctrl-C. Ctrl-C leaves the stream open: the next attach resumes it. Get the
-reference from 'entire stream list'.
+const attachAbout = `Streams a session that is already open, claude:<session-id> or
+pi:<session-id>, history first, then live, until Ctrl-C. Ctrl-C leaves the
+stream open: the next attach resumes it. Get the reference from
+'entire stream list'.
 `
 
 // listAbout describes `entire stream list` in its -h.
@@ -109,10 +110,14 @@ func usage() string {
 	return `Stream Claude Code and Pi sessions to Entire, live.
 
 Usage:
-  ` + claudeUsage + `                  run Claude here and stream it
-  ` + piUsage + `                          run Pi here and stream it
-  ` + attachUsage + `  stream an open session until Ctrl-C
-  ` + listUsage + `                                                         this checkout's sessions
+  ` + claudeUsage + `
+      run Claude here and stream it
+  ` + piUsage + `
+      run Pi here and stream it
+  ` + attachUsage + `
+      stream an open session until Ctrl-C
+  ` + listUsage + `
+      this checkout's sessions
 
 Flags:
 ` + defaults(attachFlags(&streamOptions{}, io.Discard)) + `

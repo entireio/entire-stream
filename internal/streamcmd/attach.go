@@ -55,7 +55,7 @@ func parseRef(ref string) (agent, id string, err error) {
 	}
 	switch {
 	case !ok:
-		return "", "", fmt.Errorf("%q names no agent: use claude:%s", ref, ref)
+		return "", "", fmt.Errorf("%q names no agent: use claude:%s or pi:%s", ref, ref, ref)
 	case agent != "claude" && agent != "pi":
 		return "", "", fmt.Errorf("unknown agent %q in %q: use claude:<session-id> or pi:<session-id>", agent, ref)
 	case id == "":

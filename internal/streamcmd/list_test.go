@@ -86,12 +86,10 @@ func TestListEmpty(t *testing.T) {
 // list shows Claude and Pi sessions together, newest first.
 func TestListBothAgents(t *testing.T) {
 	e := newAttachEnv(t)
-	piHomeDir := filepath.Join(t.TempDir(), "pi-home")
-	t.Setenv(piHomeEnv, piHomeDir)
 	now := time.Now()
 	claudeFile := e.transcript(e.repo, attachedID)
 	appendTo(t, claudeFile, transcriptLine(e.repo, attachedID, 1))
-	piFile := writePiSession(t, piHomeDir, e.repo)
+	piFile := writePiSession(t, e.piHome, e.repo)
 	for file, age := range map[string]time.Duration{claudeFile: time.Hour, piFile: time.Minute} {
 		if err := os.Chtimes(file, now.Add(-age), now.Add(-age)); err != nil {
 			t.Fatal(err)

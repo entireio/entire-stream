@@ -57,11 +57,11 @@ func waitFor(t *testing.T, what string, ok func() bool) {
 	}
 }
 
-// attachEnv is a checkout with a Claude home and a fake ingest; the
-// environment is liveEnv's, in the checkout.
+// attachEnv is a checkout with a Claude home, a Pi home and a fake ingest;
+// the environment is liveEnv's, in the checkout.
 type attachEnv struct {
-	repo, home, api string
-	in              *ingest
+	repo, home, piHome, api string
+	in                      *ingest
 }
 
 func newAttachEnv(t *testing.T) *attachEnv {
@@ -72,8 +72,9 @@ func newAttachEnv(t *testing.T) *attachEnv {
 		t.Fatal(err)
 	}
 	in, api := newIngest(t)
-	e := &attachEnv{repo: repo, home: filepath.Join(t.TempDir(), "claude-home"), api: api, in: in}
+	e := &attachEnv{repo: repo, home: filepath.Join(t.TempDir(), "claude-home"), piHome: filepath.Join(t.TempDir(), "pi-home"), api: api, in: in}
 	liveEnv(t, repo, "", api, e.home)
+	t.Setenv(piHomeEnv, e.piHome)
 	return e
 }
 
@@ -213,7 +214,7 @@ func TestParseRef(t *testing.T) {
 		{ref: "claude:x", agent: "claude", id: "x"},
 		{ref: "pi:0199ab", agent: "pi", id: "0199ab"},
 		{ref: "codex:x", err: "claude:<session-id> or pi:<session-id>"},
-		{ref: "x", err: "names no agent"},
+		{ref: "x", err: "names no agent: use claude:x or pi:x"},
 		{ref: "x:agent:a1", err: "attach claude:x"},
 		{ref: "claude:x:agent:a1", err: "attach claude:x"},
 		{ref: "pi:", err: "missing the session ID"},
@@ -235,9 +236,7 @@ func TestParseRef(t *testing.T) {
 // leaves the stream open.
 func TestAttachPi(t *testing.T) {
 	e := newAttachEnv(t)
-	piHomeDir := filepath.Join(t.TempDir(), "pi-home")
-	t.Setenv(piHomeEnv, piHomeDir)
-	file := writePiSession(t, piHomeDir, e.repo)
+	file := writePiSession(t, e.piHome, e.repo)
 	appendTo(t, file, piAssistantLine+"\n")
 
 	stop := e.attach(t, "pi:"+fakePiID)
