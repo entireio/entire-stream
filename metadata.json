@@ -1,0 +1,29 @@
+{
+  "cli_version": "0.11.6-nightly.202610180623.a334cb698.0.20261019104705-f36367e6fd2f",
+  "checkpoint_id": "01M5MJ5H3T6XXJ1Y7R5JCX8GZJ",
+  "strategy": "manual-commit",
+  "branch": "worktree/lucky-forest-085c",
+  "checkpoints_count": 3,
+  "files_touched": [
+    "docs/specs/claude-stream.md",
+    "internal/livestream/livestream.go",
+    "internal/livestream/livestream_test.go",
+    "tools/stream-replay/check.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 0,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 0,
+    "output_tokens": 0,
+    "api_call_count": 0
+  }
+}
