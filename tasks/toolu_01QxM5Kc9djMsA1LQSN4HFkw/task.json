@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01QxM5Kc9djMsA1LQSN4HFkw",
+  "agent_id": "a30d8072406d65ed3",
+  "subagent_type": "superpowers:code-reviewer",
+  "task_description": "Review Task 11 attach and list",
+  "token_usage": {
+    "input_tokens": 30,
+    "cache_creation_tokens": 58096,
+    "cache_read_tokens": 935447,
+    "output_tokens": 169,
+    "api_call_count": 15
+  },
+  "started_at": "2026-10-23T15:00:36.577073-07:00",
+  "completed_at": "2026-10-23T15:04:20.392075-07:00"
+}
