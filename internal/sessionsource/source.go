@@ -25,16 +25,17 @@ import (
 // line whose tool result names a launched subagent; streams of format
 // sessionsource/1 restart once. sessionsource/3 skips lines over maxLine
 // (64 MiB), which earlier formats streamed: a stream that had sent one would
-// otherwise resume with its later events renumbered.
-const Format = "sessionsource/3"
+// otherwise resume with its later events renumbered. sessionsource/4 adds a
+// config event naming the model whenever Transcript.Model reports a new one.
+const Format = "sessionsource/4"
 
 // cliModule is the module of the CLI's transcript library, whose adapters
 // decide the records: its version is part of the stream format.
 const cliModule = "github.com/entireio/cli"
 
 // streamFormat is what the source's Format returns: Format plus the CLI
-// library this binary was built with, e.g. "sessionsource/3 cli@v0.11.6", or
-// with a replace "sessionsource/3 cli@v0.11.6=>../cli" (a different local
+// library this binary was built with, e.g. "sessionsource/4 cli@v0.11.6", or
+// with a replace "sessionsource/4 cli@v0.11.6=>../cli" (a different local
 // checkout of the library then starts new streams too). It is "cli@unknown"
 // without build information.
 var streamFormat = sync.OnceValue(func() string {
@@ -76,6 +77,7 @@ var errStopped = errors.New("sessionsource: session stopped")
 const (
 	kindOpen    = "session.open"
 	kindRecords = "records"
+	kindConfig  = "config"
 	kindClose   = "session.close"
 )
 
@@ -114,6 +116,7 @@ type source struct {
 	next    int64              // seq of the next event produced
 	spawns  *spawns            // nil without Transcript.Subagents
 	pending []livestream.Event // events of the line last read not produced yet
+	model   string             // the model last sent in a config event
 	closed  bool               // session.close produced: nothing follows
 	stopped bool               // the session stopped: nothing is read any more
 	lines   int64              // complete lines read, skipped ones included
@@ -242,7 +245,7 @@ func (s *source) openFile() error {
 	}
 	s.f, s.off, s.buf, s.start, s.adapter = f, 0, s.buf[:0], 0, s.t.NewAdapter()
 	s.lines, s.skipping = 0, false
-	s.spawns, s.pending = newSpawns(s.t.Subagents), nil
+	s.spawns, s.pending, s.model = newSpawns(s.t.Subagents), nil, ""
 	return nil
 }
 
@@ -256,7 +259,9 @@ func (s *source) closeFile() {
 // produce returns the event numbered s.next, if the transcript has it yet.
 // Without build, it only advances past the event: ResetTo skips encoding the
 // records events it discards. A line gives its records event, then a
-// subagent.spawned event per launch in its records (pending until produced).
+// subagent.spawned event per launch in its records, then a config event when
+// it names a new model (pending until produced); a line with no records gives
+// only its config event, if any.
 func (s *source) produce(build bool) (livestream.Event, bool, error) {
 	if s.closed || s.stopped {
 		return livestream.Event{}, false, nil
@@ -288,16 +293,25 @@ func (s *source) produce(build bool) (livestream.Event, bool, error) {
 			break
 		}
 		records := s.adapter.Feed(line)
+		config := s.modelConfig(line)
 		if len(records) == 0 {
-			continue
+			if config == nil {
+				continue
+			}
+			// A line that only names a model (Pi's model_change).
+			s.next++
+			return livestream.Event{Kind: kindConfig, TS: s.now(), Body: config}, true, nil
 		}
 		spawned := s.spawns.feed(records)
 		s.next++
 		var ts time.Time
-		if build || len(spawned) > 0 {
+		if build || len(spawned) > 0 || config != nil {
 			ts = s.eventTime(records)
 		}
 		s.pending = spawnEvents(spawned, ts)
+		if config != nil {
+			s.pending = append(s.pending, livestream.Event{Kind: kindConfig, TS: ts, Body: config})
+		}
 		if !build {
 			return livestream.Event{}, true, nil
 		}
@@ -313,6 +327,25 @@ func (s *source) produce(build bool) (livestream.Event, bool, error) {
 	s.next++
 	s.closed = true
 	return livestream.Event{Kind: kindClose, TS: s.now(), Body: closeBody}, true, nil
+}
+
+// modelConfig is the body of the config event line calls for: when
+// Transcript.Model names a model other than the last one sent. It records
+// that model as sent.
+func (s *source) modelConfig(line []byte) json.RawMessage {
+	if s.t.Model == nil {
+		return nil
+	}
+	m := s.t.Model(line)
+	if m == "" || m == s.model {
+		return nil
+	}
+	s.model = m
+	body, err := json.Marshal(map[string]map[string]string{"models": {"currentModelId": m}})
+	if err != nil {
+		return nil // a string map always encodes
+	}
+	return body
 }
 
 // line returns the next complete line, reading more of the transcript as

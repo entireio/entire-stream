@@ -247,14 +247,15 @@ content. `sessionsource` knows no tool names or input fields:
   `ResetTo`, and a reset that lands between a line's `records` event and its
   spawns resumes exactly there.
 
-`Source.Format()` is the event rules' version `sessionsource/3`
+`Source.Format()` is the event rules' version `sessionsource/4`
 (`sessionsource.Format`; 2 added `subagent.spawned`, so `sessionsource/1`
 streams restart once; 3 added the line limit, which skips lines the earlier
-formats streamed, so earlier streams restart once) plus the
+formats streamed, so earlier streams restart once; 4 adds `config` events naming the model, see
+`Transcript.Model`) plus the
 `github.com/entireio/cli` module version this
 binary was built with, from `runtime/debug.ReadBuildInfo`:
-`sessionsource/3 cli@v0.11.6`, or with a `replace`
-`sessionsource/3 cli@v0.11.6=>/path/to/cli` (so a binary built from another
+`sessionsource/4 cli@v0.11.6`, or with a `replace`
+`sessionsource/4 cli@v0.11.6=>/path/to/cli` (so a binary built from another
 local CLI checkout starts new streams too); `cli@unknown` without build
 information. Any change to which events a transcript produces or to their
 bodies (kinds, `session.open` fields, caps, markers) bumps `sessionsource.Format`.
@@ -356,7 +357,7 @@ repo lacks that rule, `streamcmd` adds `/.entire/tmp/` to git's local
 
 ```json
 {
-  "<sessionId>": {"streamId": "01J…", "lastSeq": 120, "lastAck": 118, "format": "sessionsource/3 cli@v0.11.6", "closed": false}
+  "<sessionId>": {"streamId": "01J…", "lastSeq": 120, "lastAck": 118, "format": "sessionsource/4 cli@v0.11.6", "closed": false}
 }
 ```
 
