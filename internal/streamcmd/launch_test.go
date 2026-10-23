@@ -17,8 +17,9 @@ import (
 
 // Event kinds the ingest stores.
 const (
-	kindOpen  = "session.open"
-	kindClose = "session.close"
+	kindOpen   = "session.open"
+	kindClose  = "session.close"
+	kindConfig = "config"
 )
 
 // userLine is a Claude transcript line the adapter turns into a record.
@@ -91,11 +92,12 @@ func (in *ingest) ids() []string {
 	return ids
 }
 
-// fakeRun is `entire stream claude` with a fake claude (writingClaude).
+// fakeRun is `entire stream claude` or `entire stream pi` with a fake agent
+// (writingClaude, writingPi).
 type fakeRun struct {
-	args     []string // the command's arguments, without "-- claude-args"
-	home     string   // the Claude home
-	argsFile string   // claude's arguments, one per line, once it ran
+	args     []string // the command's arguments, without the agent's after --
+	home     string   // the agent's home
+	argsFile string   // the agent's arguments, one per line, once it ran
 }
 
 // writingClaude is `entire stream claude` on dir against api (liveEnv), with a fake
@@ -131,9 +133,9 @@ LOG='`+filepath.Join(repo, statusLog)+`'
 	return r
 }
 
-// claudeArgs returns the arguments the fake claude ran with, or nil when it
+// agentArgs returns the arguments the fake agent ran with, or nil when it
 // didn't run.
-func (r fakeRun) claudeArgs(t *testing.T) []string {
+func (r fakeRun) agentArgs(t *testing.T) []string {
 	t.Helper()
 	data, err := os.ReadFile(r.argsFile)
 	if errors.Is(err, os.ErrNotExist) {
@@ -331,7 +333,7 @@ func TestResumeOfAnUnreadableSessionLaunchesHere(t *testing.T) {
 	if err != nil {
 		t.Fatalf("err = %v\n%s", err, term.String())
 	}
-	if got := r.claudeArgs(t); !slices.Contains(got, givenID) {
+	if got := r.agentArgs(t); !slices.Contains(got, givenID) {
 		t.Fatalf("claude ran with %q, want --resume %s", got, givenID)
 	}
 	if got := in.stored(givenID); len(got) < 2 || got[0] != kindOpen || got[len(got)-1] != kindClose {
@@ -356,7 +358,7 @@ func TestResumeOfAnotherCheckoutsSessionIsRefused(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "not in this checkout") {
 		t.Fatalf("err = %v, want the refusal", err)
 	}
-	if got := r.claudeArgs(t); got != nil {
+	if got := r.agentArgs(t); got != nil {
 		t.Errorf("claude ran with %q", got)
 	}
 }

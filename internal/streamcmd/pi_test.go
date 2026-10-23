@@ -62,7 +62,7 @@ func TestPiExitClosesTheSession(t *testing.T) {
 		t.Fatalf("err = %v\n%s", err, term.String())
 	}
 	got := in.stored(fakePiID)
-	if len(got) == 0 || got[0] != kindOpen || got[len(got)-1] != kindClose || !slices.Contains(got, "config") {
+	if len(got) == 0 || got[0] != kindOpen || got[len(got)-1] != kindClose || !slices.Contains(got, kindConfig) {
 		t.Fatalf("stored %v, want the session opened, its config, and closed\n%s", got, term.String())
 	}
 	if !strings.Contains(term.String(), "session "+fakePiID+": closed") {
@@ -94,7 +94,7 @@ func TestPiRefusesThePicker(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "picker") {
 		t.Fatalf("err = %v, want the picker refused", err)
 	}
-	if got := r.claudeArgs(t); got != nil {
+	if got := r.agentArgs(t); got != nil {
 		t.Errorf("pi ran with %q", got)
 	}
 }
@@ -114,7 +114,7 @@ func TestPiRefusesSessionDirSetting(t *testing.T) {
 	if !errors.Is(err, pi.ErrSessionDirSet) {
 		t.Fatalf("err = %v, want %v", err, pi.ErrSessionDirSet)
 	}
-	if got := r.claudeArgs(t); got != nil {
+	if got := r.agentArgs(t); got != nil {
 		t.Errorf("pi ran with %q", got)
 	}
 }
@@ -129,20 +129,113 @@ func TestPiContinueResumesTheNewest(t *testing.T) {
 	}
 	_, api := newIngest(t)
 	r := writingPi(t, dir, api, "")
-	folder := "--" + strings.ReplaceAll(strings.TrimPrefix(repo, "/"), "/", "-") + "--"
-	file := filepath.Join(r.home, "sessions", folder, "2026-10-23T10-00-00-000Z_"+fakePiID+".jsonl")
-	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	header := `{"type":"session","version":3,"id":"` + fakePiID + `","timestamp":"2026-10-23T10:00:00.000Z","cwd":"` + repo + `"}`
-	if err := os.WriteFile(file, []byte(header+"\n"+piUserLine+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	file := writePiSession(t, r.home, repo)
 	var term syncBuffer
 	if err := Run(t.Context(), append(r.args, "--", "-c"), strings.NewReader(""), &term, &term); err != nil {
 		t.Fatalf("err = %v\n%s", err, term.String())
 	}
-	if got, want := r.claudeArgs(t), []string{"--session", file}; !slices.Equal(got, want) {
+	if got, want := r.agentArgs(t), []string{"--session", file}; !slices.Equal(got, want) {
 		t.Errorf("pi ran with %q, want %q", got, want)
+	}
+}
+
+// writePiSession writes a session fakePiID that ran in cwd into cwd's
+// session folder of Pi's home, named as Pi names it ("--", cwd without its
+// leading / and with each / as -, "--"), and returns its file.
+func writePiSession(t *testing.T, home, cwd string) string {
+	t.Helper()
+	folder := "--" + strings.ReplaceAll(strings.TrimPrefix(cwd, "/"), "/", "-") + "--"
+	file := filepath.Join(home, "sessions", folder, "2026-10-23T10-00-00-000Z_"+fakePiID+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	header := `{"type":"session","version":3,"id":"` + fakePiID + `","timestamp":"2026-10-23T10:00:00.000Z","cwd":"` + cwd + `"}`
+	if err := os.WriteFile(file, []byte(header+"\n"+piUserLine+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
+// `entire stream pi -- --session <ID prefix>` run at the checkout root, for
+// a session that ran in a folder inside it, launches pi in that folder and
+// says so; a sessionDir setting of that folder is then refused before pi
+// runs: Pi reads its project settings where it runs.
+func TestPiResumeRunsWhereTheSessionRan(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		sessionDir bool // sub/.pi/settings.json sets sessionDir
+	}{
+		{name: "resumed in sub"},
+		{name: "sub's sessionDir refused", sessionDir: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := checkout(t)
+			repo, err := filepath.EvalSymlinks(dir) // the checkout as git resolves it
+			if err != nil {
+				t.Fatal(err)
+			}
+			sub := filepath.Join(repo, "sub")
+			if err := os.MkdirAll(filepath.Join(sub, ".pi"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if tt.sessionDir {
+				if err := os.WriteFile(filepath.Join(sub, ".pi", "settings.json"), []byte(`{"sessionDir":"/x"}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ranIn := filepath.Join(t.TempDir(), "pwd")
+			_, api := newIngest(t)
+			r := writingPi(t, dir, api, `pwd -P > '`+ranIn+`'
+printf '%s\n' "$ASSISTANT" >> "$FILE"
+`)
+			file := writePiSession(t, r.home, sub)
+			var term syncBuffer
+			err = Run(t.Context(), append(r.args, "--", "--session", fakePiID[:8]), strings.NewReader(""), &term, &term)
+			if tt.sessionDir {
+				if !errors.Is(err, pi.ErrSessionDirSet) {
+					t.Fatalf("err = %v, want %v\n%s", err, pi.ErrSessionDirSet, term.String())
+				}
+				if got := r.agentArgs(t); got != nil {
+					t.Errorf("pi ran with %q", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("err = %v\n%s", err, term.String())
+			}
+			if got, want := r.agentArgs(t), []string{"--session", file}; !slices.Equal(got, want) {
+				t.Errorf("pi ran with %q, want %q", got, want)
+			}
+			if got, err := os.ReadFile(ranIn); err != nil || strings.TrimSpace(string(got)) != sub {
+				t.Errorf("pi ran in %q (%v), want %s where the session ran", got, err, sub)
+			}
+			if out := term.String(); !strings.Contains(out, "resuming Pi session "+fakePiID+" in sub, where it ran") {
+				t.Errorf("the launch folder is not reported:\n%s", out)
+			}
+		})
+	}
+}
+
+// piHome follows Pi's rule for $PI_CODING_AGENT_DIR.
+func TestPiHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	abs := func(p string) string {
+		a, err := filepath.Abs(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	for env, want := range map[string]string{
+		"":         filepath.Join(home, ".pi", "agent"),
+		"~":        home,
+		"~/x":      filepath.Join(home, "x"),
+		"~x":       abs("~x"),
+		"rel/home": abs("rel/home"),
+	} {
+		if got, err := piHome(env); err != nil || got != want {
+			t.Errorf("piHome(%q) = %q, %v; want %q", env, got, err, want)
+		}
 	}
 }
