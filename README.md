@@ -136,8 +136,9 @@ session starts a new stream that sends the whole transcript.
 
 Files, in `.entire/tmp/` (kept out of git: `/.entire/tmp/` is added to
 `.git/info/exclude` unless the CLI's `.entire/.gitignore` ignores it already):
-`streaming.json` and its `.lock` (each session's stream ID and acked events;
-one `entire stream claude`, `pi` or `attach` per checkout at a time),
+`streams/`, a `<session>.json` and its `.lock` per session (its stream ID and
+acked events; one `entire stream claude`, `pi` or `attach` per session at a
+time),
 `stream.log` and `stream.log.1`. A symbolic link at `.entire`, `.entire/tmp`
 or one of these files is refused.
 
@@ -154,8 +155,11 @@ Limits:
   stays open until the next run or the server's retention.
 - The `--resume` picker and `--fork-session` without `--session-id` are
   refused.
-- One `entire stream claude`, `pi` or `attach` per checkout at a time (the
-  stream state's lock).
+- One `entire stream claude`, `pi` or `attach` per session at a time (the
+  session's stream state lock); different sessions of one checkout stream
+  side by side, each from its own `entire stream claude`, `pi` or `attach`.
+  A new Pi session's ID is known only once Pi writes its file, so a clash
+  with it shows then, as its stream failing to start.
 - No turn events (`turn.start`, `turn.end`: postponed). Subagents are child
   sessions, linked from the parent by `subagent.spawned`.
 - Repo resolution needs a GitHub `origin` remote (or `ENTIRE_STREAM_API` and

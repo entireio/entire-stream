@@ -15,7 +15,7 @@ const noFollow = syscall.O_NOFOLLOW
 
 // lockFile opens name in dir and takes an exclusive, non-blocking flock on
 // it. The lock lasts until the file is closed or the process exits, so a
-// crashed observer never leaves the checkout locked.
+// crashed observer never leaves a session locked.
 func lockFile(dir *os.Root, name string) (*os.File, error) {
 	path := filepath.Join(dir.Name(), name)
 	f, err := openFile(dir, name, os.O_RDWR|os.O_CREATE)
@@ -31,7 +31,7 @@ func lockFile(dir *os.Root, name string) (*os.File, error) {
 	if err != nil {
 		_ = f.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, fmt.Errorf("%w: %s", ErrStateLocked, path)
+			return nil, fmt.Errorf("%w: %s", ErrSessionLocked, path)
 		}
 		return nil, fmt.Errorf("lock the stream state %s: %w", path, err)
 	}

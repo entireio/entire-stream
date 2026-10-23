@@ -29,7 +29,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -104,7 +103,7 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	fs.StringVar(&o.transcript, "transcript", "", "transcript `FILE` to replay (required)")
 	fs.StringVar(&o.work, "work", "", "working transcript `FILE` the replay appends to (default: a new temporary directory); required with --resume")
 	fs.StringVar(&o.session, "session", "", "session `ID` to stream as (default: replay-<time>)")
-	fs.StringVar(&o.state, "state", "", "stream state `FILE` (default: streaming.json next to the working file)")
+	fs.StringVar(&o.state, "state", "", "stream state `DIR` (default: streams next to the working file)")
 	fs.StringVar(&o.api, "api", "http://localhost:8082", "entire-api base `URL` (empty: from `entire repo view --json`)")
 	fs.StringVar(&o.repoID, "repo-id", "", "repo `ULID` (empty: from `entire repo view --json` in the current directory)")
 	fs.StringVar(&o.context, "context", "", "entire CLI login context `NAME` (empty: the active one)")
@@ -191,7 +190,7 @@ func replay(ctx context.Context, o options, out io.Writer) error {
 	}
 	defer work.Close()
 	if o.state == "" {
-		o.state = filepath.Join(filepath.Dir(work.Name()), "streaming.json")
+		o.state = filepath.Join(filepath.Dir(work.Name()), "streams")
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -203,7 +202,7 @@ func replay(ctx context.Context, o options, out io.Writer) error {
 	}
 	client := livestream.NewClient(livestream.Config{
 		Credentials: resolver(o, cwd),
-		StatePath:   o.state,
+		StateDir:    o.state,
 		Report:      func(line string) { logf("%s", line) },
 	})
 	defer client.Close()
@@ -329,21 +328,19 @@ func splitLines(b []byte) [][]byte {
 // noState is stateLine's answer before the session has a stream entry.
 const noState = "no stream state yet"
 
-// stateLine describes the session's entry in the stream state file.
-func stateLine(path, session string) string {
-	data, err := os.ReadFile(path) //nolint:gosec // the --state path the developer chose
+// stateLine describes the session's saved stream in the stream state directory.
+func stateLine(dir, session string) string {
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return noState
 	}
-	var entries map[string]json.RawMessage
-	if json.Unmarshal(data, &entries) != nil || entries[session] == nil {
+	defer root.Close()
+	saved, err := livestream.ReadSaved(root)
+	e, ok := saved[session]
+	if err != nil || !ok {
 		return noState
 	}
-	var compact bytes.Buffer
-	if json.Compact(&compact, entries[session]) != nil {
-		return noState
-	}
-	return "state " + compact.String()
+	return fmt.Sprintf("state stream %s, lastSeq %d, lastAck %d, closed %v", e.StreamID, e.LastSeq, e.LastAck, e.Closed)
 }
 
 // version is session.open's cliVersion: this binary's module version.

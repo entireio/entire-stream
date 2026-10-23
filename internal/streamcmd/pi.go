@@ -132,7 +132,9 @@ func runPi(ctx context.Context, args []string, in io.Reader, out, errout io.Writ
 		}
 	}
 
-	s, err := startStreaming(ctx, o.streamOptions, project, status, "Pi")
+	// A new session has no ID until Pi writes its file: its stream claims it
+	// when it opens.
+	s, err := startStreaming(ctx, o.streamOptions, project, chosen.ID, status, "Pi")
 	if err != nil {
 		return err
 	}
@@ -152,6 +154,6 @@ func runPi(ctx context.Context, args []string, in io.Reader, out, errout io.Writ
 		status: status, log: logPath,
 	})
 	s.client.Close() // its last reports go to stderr, before the summary
-	status.summary(s.starter.started(), s.statePath, logPath)
+	status.summary(s.starter.started(), project.Repo, logPath)
 	return err
 }

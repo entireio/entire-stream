@@ -3,7 +3,6 @@ package streamcmd
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -17,13 +16,10 @@ import (
 	"time"
 
 	"github.com/entireio/entire-stream/internal/claude"
+	"github.com/entireio/entire-stream/internal/livestream"
 	"github.com/entireio/entire-stream/internal/localfs"
 	"github.com/entireio/entire-stream/internal/pi"
 )
-
-// maxStateBytes bounds reading the stream state for list (livestream's own
-// bound).
-const maxStateBytes = 16 << 20
 
 // listFlags is `entire stream list`'s flag set: it has no flags (it needs
 // no credentials, so no --context), only -h.
@@ -76,16 +72,16 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 	slices.SortFunc(rows, func(a, b listed) int {
 		return cmp.Or(b.modified.Compare(a.modified), strings.Compare(a.ref, b.ref))
 	})
-	streams, err := readStreams(project.Repo)
+	streams, err := readSaved(project.Repo)
 	if err != nil {
 		fmt.Fprintf(errout, "%scannot tell which sessions are streamed: %v\n", statusPrefix, err)
 	}
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	for _, l := range rows {
 		mark := ""
-		if closed, ok := streams[l.id]; ok {
+		if saved, ok := streams[l.id]; ok {
 			mark = "\tstream open"
-			if closed {
+			if saved.Closed {
 				mark = "\tstream closed"
 			}
 		}
@@ -135,18 +131,19 @@ func writeErr(err error) error {
 	return nil
 }
 
-// readStreams reads the stream state's sessions (whether each is closed),
-// read only and never through a symbolic link. No state is no sessions.
-func readStreams(repo string) (map[string]bool, error) {
+// readSaved reads the saved stream of each session in the checkout's
+// stream state, read only and never through a symbolic link. No state is no
+// sessions.
+func readSaved(repo string) (map[string]livestream.Saved, error) {
 	root, err := os.OpenRoot(repo)
 	if err != nil {
 		return nil, fmt.Errorf("open the checkout: %w", err)
 	}
-	for _, name := range strings.Split(stateDir, "/") {
+	for _, name := range strings.Split(streamsDir, "/") {
 		child, err := localfs.Child(root, name)
 		_ = root.Close()
 		if errors.Is(err, fs.ErrNotExist) {
-			return map[string]bool{}, nil
+			return map[string]livestream.Saved{}, nil
 		}
 		if err != nil {
 			return nil, fmt.Errorf("the stream state's directory: %w", err)
@@ -154,24 +151,11 @@ func readStreams(repo string) (map[string]bool, error) {
 		root = child
 	}
 	defer root.Close()
-	data, err := localfs.Read(root, filepath.Base(streamState), maxStateBytes)
-	if errors.Is(err, fs.ErrNotExist) {
-		return map[string]bool{}, nil
-	}
+	saved, err := livestream.ReadSaved(root)
 	if err != nil {
-		return nil, fmt.Errorf("read the stream state: %w", err)
+		return nil, fmt.Errorf("read the stream state %s: %w", filepath.Join(repo, streamsDir), err)
 	}
-	var state map[string]struct {
-		Closed bool `json:"closed"`
-	}
-	if err := json.Unmarshal(data, &state); err != nil {
-		return nil, fmt.Errorf("the stream state %s is corrupt: %w", filepath.Join(repo, streamState), err)
-	}
-	streams := make(map[string]bool, len(state))
-	for id, e := range state {
-		streams[id] = e.Closed
-	}
-	return streams, nil
+	return saved, nil
 }
 
 // relativeDir is dir relative to the checkout root ("." for the root).

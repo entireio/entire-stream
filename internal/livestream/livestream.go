@@ -64,15 +64,18 @@ type Credentials interface {
 // Config configures a Client.
 type Config struct {
 	Credentials Credentials
-	// StatePath is the stream state file, e.g.
-	// <checkout>/.entire/tmp/streaming.json: each session's stream and last
-	// ack, so a new client resumes it. The client creates its directory
-	// (0700) if missing, writes it 0600, and holds <StatePath>.lock until
-	// Close; a symbolic link at the directory, the file or the lock is
-	// refused (Err). Keeping the file out of git is the caller's job. Empty keeps
-	// the state in memory: every client starts new streams.
-	StatePath string
-	Report    func(string) // user-visible status lines; nil discards them. Calls are serialized.
+	// StateDir is the stream state directory, e.g.
+	// <checkout>/.entire/tmp/streams: a file per session with its stream and
+	// last ack, so a new client resumes it. The client creates the directory
+	// (0700) if missing and writes the files 0600. It locks a session's file
+	// when it first claims or opens the session and holds the lock until
+	// Close, so clients on one checkout stream different sessions side by
+	// side but never the same one. A symbolic link at the directory is
+	// refused (Err), at a session's file or lock its Claim and Open. Keeping
+	// the directory out of git is the caller's job. Empty keeps the state in
+	// memory: every client starts new streams.
+	StateDir string
+	Report   func(string) // user-visible status lines; nil discards them. Calls are serialized.
 
 	// HTTPClient sends the POSTs. Nil uses a client of its own whose
 	// transport carries every stream over one HTTP/2 connection.
@@ -159,9 +162,8 @@ type Client struct {
 // errClientClosed is Open's error after Close.
 var errClientClosed = errors.New("live stream client closed")
 
-// NewClient returns a client for cfg. It locks and loads Config.StatePath
-// right away; if that fails (ErrStateLocked: another observer runs on the
-// checkout), every Open returns the error. Call Close when done.
+// NewClient returns a client for cfg. It opens Config.StateDir right away;
+// if that fails, every Open returns the error (Err). Call Close when done.
 func NewClient(cfg Config) *Client {
 	if cfg.FlushDelay <= 0 {
 		cfg.FlushDelay = defaultFlushDelay
@@ -179,17 +181,39 @@ func NewClient(cfg Config) *Client {
 	}
 	ctx, fail := context.WithCancelCause(context.Background())
 	c := &Client{cfg: cfg, http: hc, ctx: ctx, fail: fail, sessions: map[string]*Stream{}}
-	c.state, c.stateErr = openState(cfg.StatePath, c.report)
+	c.state, c.stateErr = openState(cfg.StateDir)
 	return c
 }
 
-// Err returns why the stream state could not be opened (ErrStateLocked when
-// another observer on the checkout holds it), or nil. Every Open fails with
-// it, so a caller can refuse to start before anything else.
+// Err returns why the stream state directory could not be opened, or nil.
+// Every Open fails with it, so a caller can refuse to start before anything
+// else.
 func (c *Client) Err() error { return c.stateErr }
 
+// Claim takes session sessionID's stream state lock now, as Open would, so a
+// caller can refuse before anything starts when another observer streams
+// the session (ErrSessionLocked, naming the lock file). The client holds it
+// until Close; claiming a session it holds already does nothing.
+func (c *Client) Claim(sessionID string) error {
+	if sessionID == "" {
+		return errors.New("claim live stream: empty session id")
+	}
+	if c.stateErr != nil {
+		return fmt.Errorf("claim live stream %s: %w", sessionID, c.stateErr)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return fmt.Errorf("claim live stream %s: %w", sessionID, errClientClosed)
+	}
+	if err := c.state.claim(sessionID, c.report); err != nil {
+		return fmt.Errorf("claim live stream %s: %w", sessionID, err)
+	}
+	return nil
+}
+
 // Close stops every open stream (as Stop does: they stay open for a later
-// resume) and releases the stream state's lock. Open fails afterwards.
+// resume) and releases the sessions' stream state locks. Open fails afterwards.
 // Closing twice does nothing.
 func (c *Client) Close() {
 	c.mu.Lock()
@@ -235,6 +259,9 @@ func (c *Client) Open(ctx context.Context, sessionID string, src Source) (*Strea
 	}
 	if _, open := c.sessions[sessionID]; open {
 		return nil, fmt.Errorf("open live stream %s: already open", sessionID)
+	}
+	if err := c.state.claim(sessionID, c.report); err != nil {
+		return nil, fmt.Errorf("open live stream %s: %w", sessionID, err)
 	}
 	format := src.Format()
 	st, err := c.begin(sessionID, format, src)

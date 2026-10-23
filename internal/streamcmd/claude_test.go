@@ -140,23 +140,31 @@ func TestClaudePassesItsExitCodeAndStdio(t *testing.T) {
 	}
 }
 
-// A second observer on the checkout fails before claude starts, saying what
-// to do.
-func TestSecondObserverFailsWithWhatToDo(t *testing.T) {
+// A session another observer streams is refused before claude starts,
+// saying what to do; another session of the same checkout still streams.
+func TestSecondObserverOfASessionFailsWithWhatToDo(t *testing.T) {
 	dir := checkout(t)
-	held := livestream.NewClient(livestream.Config{StatePath: filepath.Join(dir, streamState)})
+	const id = "66666666-6666-4666-8666-666666666666"
+	held := livestream.NewClient(livestream.Config{StateDir: filepath.Join(dir, streamsDir)})
 	defer held.Close()
-	if err := held.Err(); err != nil {
+	if err := held.Claim(id); err != nil {
 		t.Fatal(err)
 	}
 	ran := filepath.Join(t.TempDir(), "ran")
 	fake := script(t, "claude", "touch '"+ran+"'\n")
-	err := Run(t.Context(), claudeCommand(t, dir, fake), strings.NewReader(""), io.Discard, io.Discard)
-	if !errors.Is(err, livestream.ErrStateLocked) || !strings.Contains(err.Error(), "stop the other 'entire stream claude', 'entire stream pi' or 'entire stream attach' of this checkout first") {
+	err := Run(t.Context(), append(claudeCommand(t, dir, fake), "--", "--resume", id), strings.NewReader(""), io.Discard, io.Discard)
+	if !errors.Is(err, livestream.ErrSessionLocked) || !strings.Contains(err.Error(), "streams session "+id+": stop that one first, or stream another session") {
 		t.Fatalf("err = %v, want the lock error and what to do", err)
 	}
 	if _, err := os.Stat(ran); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("claude ran: %v", err)
+	}
+
+	if err := Run(t.Context(), claudeCommand(t, dir, fake), strings.NewReader(""), io.Discard, io.Discard); err != nil {
+		t.Fatalf("a new session beside the held one: %v", err)
+	}
+	if _, err := os.Stat(ran); err != nil {
+		t.Fatalf("claude did not run for a new session: %v", err)
 	}
 }
 
@@ -279,7 +287,7 @@ func TestStatusLogRotatesAndKeepsStops(t *testing.T) {
 			t.Fatalf("%s: %v %v", p, info, err)
 		}
 	}
-	s.summary(nil, filepath.Join(t.TempDir(), "none.json"), path)
+	s.summary(nil, t.TempDir(), path)
 	if !strings.Contains(term.String(), "live stream s1 stopped: refused") {
 		t.Fatalf("summary = %q", term.String())
 	}

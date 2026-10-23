@@ -62,10 +62,12 @@ one is placed on purpose.
 **Does:** speaks entire-api's live-session ingest for any number of streams on
 one HTTP/2 connection.
 
-**Interface:** `NewClient(Config)` (`Credentials`, `StatePath`, `Report`, and
+**Interface:** `NewClient(Config)` (`Credentials`, `StateDir`, `Report`, and
 for tests `HTTPClient`, `FlushDelay`, `MinBackoff`, `MaxBackoff`),
-`Client.Err()` (the state lock failed: `ErrStateLocked`, or a symbolic link
-where the state goes), `Client.Open(ctx, sessionID, Source)`,
+`Client.Err()` (a symbolic link where the state directory goes),
+`Client.Claim(sessionID)` (take the session's lock early: `ErrSessionLocked`
+when another observer streams it), `Client.Open(ctx, sessionID, Source)`,
+`ReadSaved(dir)` (every session's saved stream, read without the locks),
 `Client.Close()`, `Stream.Flush(ctx)` (once the stream ended, why),
 `Stream.Stop()`, `Stream.Done()`. It consumes a `Source` (`ResetTo`, `Next`, `Ready`, `Format`;
 an error matching `ErrSourceChanged` starts a new stream) and `Credentials`
@@ -78,8 +80,8 @@ an error matching `ErrSourceChanged` starts a new stream) and `Credentials`
 - Every server response: acks, retries with backoff, token refresh on 401,
   re-routing on `wrong_cell`, resending from a lower ack by seeking the source,
   terminal refusals.
-- The thin stream state on disk (`.entire/tmp/streaming.json`), its lock
-  (neither ever used through a symbolic link), resuming after a restart, and
+- The thin stream state on disk (`.entire/tmp/streams/`, a file and a lock
+  per session, never used through a symbolic link), resuming after a restart, and
   deciding when a new stream is needed (also when the server holds an
   earlier run's `session.close` whose ack was lost).
 
@@ -258,7 +260,8 @@ is `ENTIRE_STREAM_API` and `ENTIRE_STREAM_REPO_ID`.
 
 The streaming commands resolve the checkout (git), keep `.entire/tmp/` out
 of git (`info/exclude`), check the credentials before anything starts, and
-share one stream state per checkout (its lock allows one of them at a time).
+share one stream state directory per checkout (a session's lock allows one
+of them per session at a time; different sessions stream side by side).
 It refuses a symbolic link at `.entire` or `.entire/tmp`, and writes the
 status log without following one. `cmd/entire-stream` is its `main`: it exits
 with the agent's exit code.

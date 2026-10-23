@@ -200,19 +200,21 @@ func checkoutAndHome(ctx context.Context) (*gitCheckout, string, error) {
 // streaming is what claude and attach stream with: the stream client and
 // the starter that prints each session's link.
 type streaming struct {
-	client    *livestream.Client
-	starter   *linkStarter
-	statePath string
+	client  *livestream.Client
+	starter *linkStarter
 }
 
 // startStreaming prepares the state directory (kept out of git), checks
-// the credentials, and opens the stream client on the state file, for the
-// sessions of agent ("Claude" or "Pi"). The caller closes the client.
-func startStreaming(ctx context.Context, o streamOptions, project *gitCheckout, status *statusWriter, agent string) (*streaming, error) {
+// the credentials, opens the stream client on the state directory for the
+// sessions of agent ("Claude" or "Pi") and claims session id, so a session
+// another observer streams is refused before anything starts. An empty id
+// (a new Pi session, whose ID comes from its file) claims nothing yet: its
+// stream claims it when it opens. The caller closes the client.
+func startStreaming(ctx context.Context, o streamOptions, project *gitCheckout, id string, status *statusWriter, agent string) (*streaming, error) {
 	if err := ensureStateDir(project.Repo); err != nil {
 		return nil, err
 	}
-	if err := project.ensureExcluded(ctx, streamState, excludeRule, "# Live stream state (entire-stream)"); err != nil {
+	if err := project.ensureExcluded(ctx, streamsDir+"/session.json", excludeRule, "# Live stream state (entire-stream)"); err != nil {
 		return nil, fmt.Errorf("keep %s out of git: %w", stateDir, err)
 	}
 	var opts []entireapi.Option
@@ -230,18 +232,23 @@ func startStreaming(ctx context.Context, o streamOptions, project *gitCheckout, 
 	if apiURL != "" {
 		status.printf("streaming %s sessions of %s to %s (repo %s); content is NOT redacted", agent, project.Repo, apiURL, repoID)
 	}
-	statePath := filepath.Join(project.Repo, streamState)
 	client := livestream.NewClient(livestream.Config{
 		Credentials: creds,
-		StatePath:   statePath,
+		StateDir:    filepath.Join(project.Repo, streamsDir),
 		Report:      status.line,
 	})
 	if err := client.Err(); err != nil {
 		client.Close()
-		if errors.Is(err, livestream.ErrStateLocked) {
-			return nil, fmt.Errorf("start the live stream: %w; stop the other 'entire stream claude', 'entire stream pi' or 'entire stream attach' of this checkout first", err)
-		}
 		return nil, fmt.Errorf("start the live stream: %w", err)
+	}
+	if id != "" {
+		if err := client.Claim(id); err != nil {
+			client.Close()
+			if errors.Is(err, livestream.ErrSessionLocked) {
+				return nil, fmt.Errorf("start the live stream: %w; another 'entire stream claude', 'entire stream pi' or 'entire stream attach' streams session %s: stop that one first, or stream another session", err, id)
+			}
+			return nil, fmt.Errorf("start the live stream: %w", err)
+		}
 	}
 	starter := &linkStarter{
 		Starter: sessionsource.NewStarter(client, sessionsource.Options{
@@ -250,7 +257,7 @@ func startStreaming(ctx context.Context, o streamOptions, project *gitCheckout, 
 		}),
 		link: func(id string) { status.line(liveLink(id, apiURL, repoID)) },
 	}
-	return &streaming{client: client, starter: starter, statePath: statePath}, nil
+	return &streaming{client: client, starter: starter}, nil
 }
 
 // piHome resolves Pi's home as Pi does: home, else ~/.pi/agent; "~" and a

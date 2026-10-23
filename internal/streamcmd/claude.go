@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -34,7 +33,7 @@ import (
 // git's info/exclude.
 const (
 	stateDir     = ".entire/tmp"
-	streamState  = stateDir + "/streaming.json"
+	streamsDir   = stateDir + "/streams"    // a stream state file per session
 	statusLog    = stateDir + "/stream.log" // status while claude runs
 	maxLogBytes  = 1 << 20                  // then stream.log moves to stream.log.1
 	excludeRule  = "/.entire/tmp/"
@@ -112,7 +111,7 @@ func runClaude(ctx context.Context, args []string, in io.Reader, out, errout io.
 		return err
 	}
 
-	s, err := startStreaming(ctx, o.streamOptions, project, status, "Claude")
+	s, err := startStreaming(ctx, o.streamOptions, project, id, status, "Claude")
 	if err != nil {
 		return err
 	}
@@ -131,7 +130,7 @@ func runClaude(ctx context.Context, args []string, in io.Reader, out, errout io.
 		status: status, log: logPath,
 	})
 	s.client.Close() // its last reports go to stderr, before the summary
-	status.summary(s.starter.started(), s.statePath, logPath)
+	status.summary(s.starter.started(), project.Repo, logPath)
 	return err
 }
 
@@ -306,7 +305,7 @@ func newSessionID() (string, error) {
 
 // ensureStateDir creates <repo>/.entire/tmp (0700) if missing, and refuses
 // it when .entire or .entire/tmp is a symbolic link: the stream state, its
-// lock and the status log go there, and a link committed to
+// locks and the status log go there, and a link committed to
 // a cloned checkout must not send them elsewhere.
 func ensureStateDir(repo string) error {
 	dir, err := os.OpenRoot(repo)
@@ -544,25 +543,19 @@ func stopsStreaming(msg string) bool {
 }
 
 // summary prints, once streaming stopped, each streamed session's delivery
-// from the stream state, the lines that meant streaming stopped while
-// the agent ran, and where the full log is (logPath, "" when there is none).
-func (s *statusWriter) summary(ids []string, statePath, logPath string) {
+// from the checkout's stream state, the lines that meant streaming stopped
+// while the agent ran, and where the full log is (logPath, "" when there is
+// none).
+func (s *statusWriter) summary(ids []string, repo, logPath string) {
 	s.mu.Lock()
 	serious, logErr := s.serious, s.logErr
 	s.mu.Unlock()
 	if len(ids) == 0 {
 		s.printf("no %s session was streamed", s.agent)
 	}
-	state := map[string]struct {
-		LastSeq int64 `json:"lastSeq"`
-		LastAck int64 `json:"lastAck"`
-		Closed  bool  `json:"closed"`
-	}{}
-	if data, err := os.ReadFile(statePath); err == nil { //nolint:gosec // the checkout's own state file
-		_ = json.Unmarshal(data, &state) //nolint:errcheck // a bad file shows as unknown below
-	}
+	saved, _ := readSaved(repo) //nolint:errcheck // an unreadable state shows as unknown below
 	for _, id := range ids {
-		e, ok := state[id]
+		e, ok := saved[id]
 		switch {
 		case !ok:
 			s.printf("session %s: delivery unknown", id)

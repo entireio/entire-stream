@@ -254,7 +254,7 @@ func TestSessionInSubfolderStreams(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(store, ids[0]+".jsonl")); err != nil {
 		t.Errorf("the transcript is not in the subfolder's store: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(repo, streamState)); err != nil {
+	if _, err := os.Stat(filepath.Join(repo, streamsDir)); err != nil {
 		t.Errorf("the stream state is not at the checkout root: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(sub, ".entire")); !errors.Is(err, os.ErrNotExist) {

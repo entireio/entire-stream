@@ -95,7 +95,7 @@ func runAttach(ctx context.Context, args []string, errout io.Writer) error {
 
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	s, err := startStreaming(ctx, o, project, status, "Claude")
+	s, err := startStreaming(ctx, o, project, id, status, "Claude")
 	if err != nil {
 		return err
 	}
@@ -104,7 +104,7 @@ func runAttach(ctx context.Context, args []string, errout io.Writer) error {
 	err = claude.Follow(ctx, cfg, session, s.starter, nil) // no end signal: until Ctrl-C
 	stop()
 	s.client.Close()
-	status.summary(s.starter.started(), s.statePath, "")
+	status.summary(s.starter.started(), project.Repo, "")
 	if err != nil {
 		return fmt.Errorf("follow Claude session %s: %w", id, err)
 	}
@@ -130,7 +130,7 @@ func attachPi(ctx context.Context, o streamOptions, ref, id string, errout io.Wr
 
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	s, err := startStreaming(ctx, o, project, status, "Pi")
+	s, err := startStreaming(ctx, o, project, session.ID, status, "Pi")
 	if err != nil {
 		return err
 	}
@@ -140,7 +140,7 @@ func attachPi(ctx context.Context, o streamOptions, ref, id string, errout io.Wr
 	err = pi.Follow(ctx, cfg, session, s.starter, nil) // no end signal: until Ctrl-C
 	stop()
 	s.client.Close()
-	status.summary(s.starter.started(), s.statePath, "")
+	status.summary(s.starter.started(), project.Repo, "")
 	if err != nil {
 		return fmt.Errorf("follow Pi session %s: %w", session.ID, err)
 	}
