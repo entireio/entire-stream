@@ -1,0 +1,27 @@
+does it mean, that I can just stream one session per checkout?
+
+---
+
+implement it. and also, why am I getting this error all the time, in this session? 
+
+
+<pasted_content id="63cc">
+⏺ Ran 2 stop hooks
+  ⎿  Stop hook error: Failed with non-blocking status code: Stream Claude Code sessions to Entire, live.
+
+  Usage:
+    entire stream claude [--context NAME] [-- claude-args...]   run Claude here and stream it
+    entire stream attach claude:<session-id> [--context NAME]  stream an open session until Ctrl-C
+    entire stream list                                         this checkout's sessions
+
+  Flags:
+    -context NAME
+          Entire login NAME (default: $ENTIRE_CONTEXT, then the active one)
+
+  Run 'entire stream <command> -h' for details. Content is not redacted yet.
+  entire-stream: unknown subcommand "hook"
+</pasted_content id="63cc">
+
+---
+
+how can I stop the other process ? I want to stream another session
