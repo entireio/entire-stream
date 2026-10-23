@@ -1,0 +1,4 @@
+I'm getting this error. why? 
+gtrrz-victor@Victors-Mac-Studio ~/t/t/streaming (main) [1]> entire stream claude --context localhost:8180
+entire stream: streaming Claude sessions of /Users/gtrrz-victor/test/temp/streaming to http://localhost:8082 (repo 01M5CMNQ3J4T730J7VG190KSD0); content is NOT redacted
+entire-stream: start the live stream: another observer is streaming this checkout (it holds the stream state lock): /Users/gtrrz-victor/test/temp/streaming/.entire/tmp/streaming.json.lock; stop the other 'entire stream claude' or 'entire stream attach' of this checkout first
