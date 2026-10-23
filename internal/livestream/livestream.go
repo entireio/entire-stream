@@ -78,7 +78,8 @@ type Config struct {
 	Report   func(string) // user-visible status lines; nil discards them. Calls are serialized.
 
 	// HTTPClient sends the POSTs. Nil uses a client of its own whose
-	// transport carries every stream over one HTTP/2 connection.
+	// transport carries every stream over one HTTP/2 connection and which
+	// never follows a redirect (see noRedirect).
 	HTTPClient *http.Client
 	// FlushDelay is how long the first unsent event waits for others to
 	// batch with; zero means 250 ms.
@@ -134,6 +135,9 @@ func (e *ServerError) Error() string {
 	case codeSessionTooLarge:
 		what += "; the session is too large to stream live: the viewer keeps what was sent, and the session's checkpoint keeps the full record"
 	}
+	if e.StatusCode >= 300 && e.StatusCode < 400 {
+		what += " (a redirect, not followed: the login goes only to the configured API URL)"
+	}
 	return what
 }
 
@@ -159,6 +163,13 @@ type Client struct {
 	reportMu sync.Mutex
 }
 
+// noRedirect is the client's redirect policy: never follow one. The token
+// goes only to the API URL the credentials vetted; Go would copy it to a
+// redirect on the same domain even over plain http, and a 307 or 308 would
+// send the batch again. The 3xx itself comes back as the answer, a refusal
+// that stops the stream (the API never redirects its ingest).
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
 // errClientClosed is Open's error after Close.
 var errClientClosed = errors.New("live stream client closed")
 
@@ -177,7 +188,8 @@ func NewClient(cfg Config) *Client {
 	cfg.MaxBackoff = max(cfg.MaxBackoff, cfg.MinBackoff)
 	hc := cfg.HTTPClient
 	if hc == nil {
-		hc = &http.Client{Transport: http.DefaultTransport.(*http.Transport).Clone()} //nolint:errcheck,forcetypeassert // the standard library's DefaultTransport is an *http.Transport
+		transport := http.DefaultTransport.(*http.Transport).Clone() //nolint:errcheck,forcetypeassert // the standard library's DefaultTransport is an *http.Transport
+		hc = &http.Client{Transport: transport, CheckRedirect: noRedirect}
 	}
 	ctx, fail := context.WithCancelCause(context.Background())
 	c := &Client{cfg: cfg, http: hc, ctx: ctx, fail: fail, sessions: map[string]*Stream{}}

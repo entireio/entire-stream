@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -424,5 +426,38 @@ func checkOneInFlight(t *testing.T, h *harness) {
 	defer h.fs.mu.Unlock()
 	if h.fs.maxInFlight > 1 {
 		t.Errorf("%d POSTs in flight for one stream, want at most 1", h.fs.maxInFlight)
+	}
+}
+
+// The default client never follows a redirect: the token and the batch go
+// only to the configured API URL, and the 3xx stops the stream.
+func TestRedirectsAreNotFollowed(t *testing.T) {
+	for _, code := range []int{http.StatusFound, http.StatusTemporaryRedirect, http.StatusPermanentRedirect} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			var followed atomic.Int32
+			target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { followed.Add(1) }))
+			defer target.Close()
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Redirect(w, r, target.URL+r.URL.Path, code)
+			}))
+			defer api.Close()
+			c := livestream.NewClient(livestream.Config{
+				Credentials: &fakeCreds{token: goodToken, apiURL: api.URL, repoID: testRepo},
+				FlushDelay:  time.Millisecond,
+			})
+			defer c.Close()
+			s, err := c.Open(t.Context(), "s1", newFakeSource(session(1, false)...))
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = waitDone(t, s)
+			var refused *livestream.ServerError
+			if !errors.As(err, &refused) || refused.StatusCode != code || !strings.Contains(err.Error(), "redirect, not followed") {
+				t.Fatalf("stream ended with %v, want the %d refused", err, code)
+			}
+			if n := followed.Load(); n != 0 {
+				t.Fatalf("the redirect target got %d requests", n)
+			}
+		})
 	}
 }

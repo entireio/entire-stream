@@ -341,7 +341,9 @@ func fetchSnapshot(ctx context.Context, creds *entireapi.Resolver, session strin
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "text/event-stream")
-	res, err := http.DefaultClient.Do(req) //nolint:gosec // see the request above
+	// Never follow a redirect: the token goes only to the chosen API URL.
+	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := noRedirect.Do(req) //nolint:gosec // see the request above
 	if err != nil {
 		return nil, fmt.Errorf("join the viewer stream: %w", err)
 	}

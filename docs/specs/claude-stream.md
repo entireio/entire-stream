@@ -111,7 +111,7 @@ type Config struct {
 	Credentials Credentials
 	StateDir    string       // stream state directory, a file per session; "" keeps it in memory
 	Report      func(string) // status lines, serialized; nil discards them
-	HTTPClient  *http.Client // nil: a clone of http.DefaultTransport, one HTTP/2 connection for all streams
+	HTTPClient  *http.Client // nil: a clone of http.DefaultTransport, one HTTP/2 connection for all streams, no redirects
 	FlushDelay, MinBackoff, MaxBackoff time.Duration // 0: 250 ms, 250 ms, 10 s
 }
 
@@ -301,6 +301,9 @@ deterministically (same input → same output):
 
 Endpoint: `POST {apiUrl}/api/v0/repos/{repoId}/stream/sessions/{sessionId}/streams/{streamId}/events`,
 `Authorization: Bearer <token>`, one HTTP/2 connection for all streams.
+Redirects are never followed (the token goes only to the vetted API URL, and
+Go would forward it to a same-domain redirect even over plain http; a 307 or
+308 would resend the batch): a 3xx is a refusal that stops the stream.
 
 Sending:
 
