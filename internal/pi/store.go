@@ -1,0 +1,201 @@
+package pi
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/rand"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/entireio/entire-stream/internal/localfs"
+)
+
+// sessionsFolder is the folder of Pi's home holding one folder of session
+// files per working directory.
+const sessionsFolder = "sessions"
+
+const (
+	// maxHeader bounds reading a session file's first line, its header.
+	maxHeader = 64 << 10
+	// continueProbe is how much of a session file Pi reads to decide whether
+	// --continue may pick it (isValidSessionFile): its header must fit.
+	continueProbe = 512
+)
+
+// sessionIDPattern is what a Pi session ID may be (Pi writes uuidv7s):
+// never a path, a device name or a terminal escape.
+var sessionIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$`)
+
+// folderName is Pi's name for the session folder of working directory dir
+// (getDefaultSessionDir): "--", dir without one leading separator and with
+// every /, \ and : as -, then "--".
+func folderName(dir string) string {
+	trimmed := dir
+	if strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, `\`) {
+		trimmed = trimmed[1:]
+	}
+	return "--" + strings.NewReplacer("/", "-", `\`, "-", ":", "-").Replace(trimmed) + "--"
+}
+
+// newSessionFile is a new session file name as Pi makes them:
+// <ISO time with : and . as ->_<uuidv7>.jsonl. Pi keeps the name it is
+// given with --session but writes its own session ID in the header.
+func newSessionFile(now time.Time) (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("generate a session file name: %w", err)
+	}
+	var ms [8]byte
+	binary.BigEndian.PutUint64(ms[:], uint64(now.UnixMilli()))
+	copy(b[:6], ms[2:])
+	b[6] = b[6]&0x0f | 0x70
+	b[8] = b[8]&0x3f | 0x80
+	h := hex.EncodeToString(b[:])
+	stamp := strings.NewReplacer(":", "-", ".", "-").Replace(now.UTC().Format("2006-01-02T15:04:05.000Z"))
+	return stamp + "_" + h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:] + ".jsonl", nil
+}
+
+// store is one session folder, <home>/sessions/<folder>, opened below home
+// without following links (home itself may be a link the user made).
+type store struct {
+	home   string // Pi's home, absolute
+	folder string // the session folder's name
+	dir    string // <home>/sessions/<folder>, for messages and watching
+}
+
+func newStore(home, folder string) *store {
+	return &store{home: home, folder: folder, dir: filepath.Join(home, sessionsFolder, folder)}
+}
+
+func (s *store) openRoot() (*os.Root, error) {
+	root, err := os.OpenRoot(s.home)
+	if err != nil {
+		return nil, fmt.Errorf("open Pi's home: %w", err)
+	}
+	for _, name := range []string{sessionsFolder, s.folder} {
+		child, err := localfs.Child(root, name)
+		_ = root.Close()
+		if err != nil {
+			return nil, fmt.Errorf("open Pi's session folder: %w", err)
+		}
+		root = child
+	}
+	return root, nil
+}
+
+// openRead opens session file name read-only, refusing links on every
+// component below Pi's home.
+func (s *store) openRead(name string) (*os.File, error) {
+	root, err := s.openRoot()
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	f, err := localfs.OpenRead(root, name)
+	if err != nil {
+		return nil, fmt.Errorf("open session file: %w", err)
+	}
+	return f, nil
+}
+
+// ErrNotRegular: a session file, or its session folder, is a symbolic link
+// or not a regular file or directory.
+var ErrNotRegular = errors.New("the Pi session file or its folder is a symbolic link or not a regular file")
+
+// present reports whether session file name exists, refusing anything but
+// a regular file.
+func (s *store) present(name string) (bool, error) {
+	if filepath.Base(name) != name {
+		return false, errors.New("invalid session file name")
+	}
+	root, err := s.openRoot()
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer root.Close()
+	info, err := root.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("inspect session file: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return false, ErrNotRegular
+	}
+	return true, nil
+}
+
+// header is a session file's first line.
+type header struct {
+	ID  string `json:"id"`
+	CWD string `json:"cwd"`
+}
+
+var (
+	// errNoHeader: the file's first line is not complete yet.
+	errNoHeader = errors.New("no Pi session header yet")
+	// errBadHeader: the file's first line is complete (or over maxHeader)
+	// but is not a Pi session header with a valid session ID.
+	errBadHeader = errors.New("the first line is not a Pi session header")
+)
+
+// header reads session file name's header.
+func (s *store) header(name string) (header, error) {
+	f, err := s.openRead(name)
+	if err != nil {
+		return header{}, err
+	}
+	defer f.Close()
+	line, err := bufio.NewReaderSize(io.LimitReader(f, maxHeader), maxHeader).ReadBytes('\n')
+	if err != nil {
+		if len(line) >= maxHeader {
+			return header{}, errBadHeader
+		}
+		return header{}, errNoHeader
+	}
+	var h struct {
+		header
+
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(line, &h) != nil || h.Type != "session" || !sessionIDPattern.MatchString(h.ID) {
+		return header{}, errBadHeader
+	}
+	return h.header, nil
+}
+
+// continuable reports whether Pi's --continue may pick session file name:
+// the first line within its first 512 bytes is a session header with a
+// string ID (isValidSessionFile).
+func (s *store) continuable(name string) bool {
+	f, err := s.openRead(name)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	buf := make([]byte, continueProbe)
+	n, _ := io.ReadFull(f, buf) //nolint:errcheck // a short file is read as far as it goes
+	first, _, _ := bytes.Cut(buf[:n], []byte("\n"))
+	var h struct {
+		Type string `json:"type"`
+		ID   any    `json:"id"`
+	}
+	if json.Unmarshal(first, &h) != nil {
+		return false
+	}
+	_, isString := h.ID.(string)
+	return h.Type == "session" && isString
+}
