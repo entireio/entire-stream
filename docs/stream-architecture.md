@@ -1,0 +1,221 @@
+# Stream architecture
+
+How the live stream to entire-api is layered, what each layer does and hides,
+and where future additions go. The behaviour itself is specified in
+[the Claude stream spec](specs/claude-stream.md).
+
+## Principles
+
+- **Deep modules.** Each layer does a lot behind a small interface. Callers
+  never need to know how it works, only what it promises.
+- **Dependencies point down only.** No layer imports a layer beside it or above
+  it. A dependency test enforces the import table below.
+- **Agent-specific code is as small as possible.** An agent layer answers
+  *where* a transcript is and *when* it changed, and picks the CLI adapter.
+  Nothing else.
+- **The transcript is the source of truth.** Every event can be rebuilt from the
+  agent's transcript, so the protocol layer keeps only a thin state
+  (`streamId`, `lastSeq`, `lastAck`) and its buffer is a cache.
+- **No shared helpers across layers.** There is no common "utils" package. The
+  one exception is `internal/localfs`, a few rooted, no-symlink file helpers
+  with no live stream behaviour. (Code taken from the earlier ACP prototype,
+  removed after `ef1e35c`, was copied into the layer that needed it.)
+
+## Layers
+
+```text
+            ┌────────────────────────────────────────────────────────────┐
+command     │ streamcmd     flags, `entire stream claude|attach|list`    │
+            └───────┬───────────────┬────────────────────────┬───────────┘
+                    │               │                        │
+            ┌───────▼──────┐        │                ┌───────▼───────┐
+agent       │ claude       │        │                │ entireapi     │  credentials
+            │ (codex, …)   │        │                │ token, target │  & routing
+            └───────┬──────┘        │                └───────┬───────┘
+                    │ Transcript    │                        │ satisfies
+            ┌───────▼───────────────▼───┐                    │ Credentials
+transcript  │ sessionsource             │                    │
+            └───────┬───────────────────┘                    │
+                    │ Source                                 │
+            ┌───────▼────────────────────────────────────────▼───────┐
+protocol    │ livestream                                             │ ──▶ entire-api
+            └────────────────────────────────────────────────────────┘
+```
+
+| Layer | Package | Imports | Must not know |
+| --- | --- | --- | --- |
+| Command | `internal/streamcmd` (binary `cmd/entire-stream`) | everything below, `localfs` | any layer's internals |
+| Agent | `internal/claude` | `sessionsource`, `cli/transcript` (adapter constructor only), `localfs`, `fsnotify` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings |
+| Credentials | `internal/entireapi` | stdlib (`os/exec`) | everything else |
+| Transcript | `internal/sessionsource` | `livestream`, `cli/transcript` (`Record`) | which agent, hooks, file watching, HTTP |
+| Protocol | `internal/livestream` | stdlib | agents, transcripts, the CLI library, the `entire` binary |
+| Shared | `internal/localfs` | stdlib | everything: rooted file helpers only |
+
+`internal/archtest` checks each row. Every package of the module must be
+listed in it as final (the layers, `cmd/entire-stream`,
+`tools/stream-replay`) or shared (`localfs`, the test itself), so a new
+one is placed on purpose.
+
+### Protocol: `livestream`
+
+**Does:** speaks entire-api's live-session ingest for any number of streams on
+one HTTP/2 connection.
+
+**Interface:** `NewClient(Config)` (`Credentials`, `StatePath`, `Report`, and
+for tests `HTTPClient`, `FlushDelay`, `MinBackoff`, `MaxBackoff`),
+`Client.Err()` (the state lock failed: `ErrStateLocked`, or a symbolic link
+where the state goes), `Client.Open(ctx, sessionID, Source)`,
+`Client.Close()`, `Stream.Flush(ctx)` (once the stream ended, why),
+`Stream.Stop()`, `Stream.Done()`. It consumes a `Source` (`ResetTo`, `Next`, `Ready`, `Format`;
+an error matching `ErrSourceChanged` starts a new stream) and `Credentials`
+(`Token`, `Target`, `RefreshToken`, `RefreshTarget`).
+
+**Hides:**
+
+- Numbering events (`seq`), the send buffer and its flush triggers, splitting
+  into POSTs within the server's limits, one POST in flight per stream.
+- Every server response: acks, retries with backoff, token refresh on 401,
+  re-routing on `wrong_cell`, resending from a lower ack by seeking the source,
+  terminal refusals.
+- The thin stream state on disk (`.entire/tmp/streaming.json`), its lock
+  (neither ever used through a symbolic link), resuming after a restart, and
+  deciding when a new stream is needed (also when the server holds an
+  earlier run's `session.close` whose ack was lost).
+
+**Promises:** the server ends up with the source's events exactly once, in
+order, or the stream stops with a visible reason.
+
+### Transcript: `sessionsource`
+
+**Does:** turns one agent transcript into a deterministic event sequence: event
+N is always the same content for the same transcript.
+
+**Interface:** `NewStarter(client, Options)`, `Starter.Start(ctx, Transcript)` returning a
+`Session` (`Changed`, `Ended`, `Flush`, `Stop`). `Transcript` is `{SessionID,
+Agent, CWD, NewAdapter, Open, ParentSessionID, Subagents}`, where the optional
+`Subagents` (`SubagentNaming`: `ChildSessionID(agentID)`, `Describe(toolName,
+input)`) is the agent-specific part of `subagent.spawned`. It implements `livestream.Source` internally and
+opens the stream itself, so agent layers never see the protocol.
+
+**Hides:**
+
+- Reading complete lines incrementally, feeding the CLI adapter, and the event
+  rule (`session.open`, one `records` event per producing line, then one
+  `subagent.spawned` per subagent launch in that line's records,
+  `session.close`).
+- Finding launches generically (a tool result with `agent.id`, never a tool
+  name or input field), remembering launching calls' descriptions (bounded),
+  and sending each launch once.
+- `ResetTo(n)`: rereading from line 1 with a fresh adapter, because adapter keys
+  are only stable from line 1, and resuming inside a line's events.
+- Deterministic size caps (including the 64 MiB line limit: a longer line is
+  skipped unbuffered and reported), transcript shrink detection, the format
+  version.
+- Later: redaction of each line before the adapter sees it.
+
+**Promises:** the records it emits fold, with the CLI's `Folder`, to exactly what
+`transcript.Convert` produces for the same transcript, except that a line over
+the 64 MiB line limit is read as an empty line (not streamed; the checkpoint
+keeps it).
+
+### Agent: `claude`
+
+**Does:** finds a Claude session's transcript, watches it and its subagents'
+transcripts, and says when they changed or ended.
+
+**Interface:** `Locate(cfg, id)` (an existing session, by ID, in any project
+store, checked against the checkout), `Expect(cfg, dir, id)` (a session about
+to be launched in `dir`; its transcript may not exist yet), `List(cfg)` (the
+checkout's sessions, newest first, as `Listed`: `ID`, `Dir`, `Modified`,
+`Size`), `Latest(cfg, dir)` (the newest session of `dir`'s store, what
+`claude --continue` continues there), and `Follow(ctx, cfg, Session,
+Starter, end)`: it streams the session and its subagents until `ctx` ends
+(only `Stop`: the stream stays open) or `end` is closed (`Ended`, then a
+bounded final flush). `Starter` is its own one-method interface (`Start(ctx,
+Transcript) (Session, error)`) that `*sessionsource.Starter` satisfies, so
+the package is tested with a fake. `Config` holds `Repo`, `ClaudeHome`,
+`Report` and `FinalFlush`. Refusals wrap one exported error each:
+`ErrInvalidID`, `ErrSubagentID`, `ErrUnknownSession`, `ErrOutsideCheckout`,
+`ErrNotRegular`.
+
+**Hides:** how Claude encodes a launch folder into a project store name (per
+UTF-16 code unit; a name over 200 characters cut and hashed, so found by its
+prefix), and that it is lossy (`/repo-other` shares `/repo`'s prefix, so a
+session counts only when its transcript's `cwd` is inside the checkout),
+native file notifications on the store and the session's `subagents/` folder, safe
+transcript paths (no symbolic link below the Claude home), subagent
+discovery, the 250 ms debounce and the end settle, which CLI adapter to build
+(`transcript.NewClaudeAdapter`), and how a root's subagents are named
+(`<parent>:agent:<agentId>`, the child stream's ID) and described (`Agent`
+input's `subagent_type` and `description`). It maps all of it onto `Start`,
+`Changed`, `Ended` and `Stop`.
+
+**Promises:** only the one session it was given (and its subagents) is read;
+other sessions in the same store are never opened. It never writes to
+Claude's files or settings, runs no git and has no HTTP. A session is ended
+only when `end` is closed; its subagents end with it.
+
+### Credentials and routing: `entireapi`
+
+**Does:** gets a bearer token and the repo's ID and cell URL from the `entire`
+CLI.
+
+**Interface:** `New(entireBin, context, repoDir, opts...)` (`WithAPIURL`,
+`WithRepoID` for a local entire-api) with `Token`, `Target`,
+`RefreshToken`, `RefreshTarget` (satisfies `livestream.Credentials` without
+importing it); `ErrNotLoggedIn`, `ErrRepoNotOnboarded`, `ErrAPIURLRefused`
+(not https, or plain http to a host other than localhost, 127.0.0.1 or ::1).
+
+**Hides:** running `entire auth token` and `entire repo view --json`, caching,
+and turning their failures into clear errors.
+
+### Command: `streamcmd`
+
+**Does:** parses flags, builds the layers and connects them. No logic of its
+own beyond wiring and printing status:
+
+- `entire stream claude`: chooses the session from claude's arguments (a new
+  `--session-id`, a given `--session-id` or `--resume <id>`, `--continue`
+  turned into `--resume <newest id>`; the picker and an ID-less
+  `--fork-session` refused), `claude.Expect` (or `claude.Locate` for
+  `--resume <id>`, running `claude` in the folder the session ran in), then
+  runs `claude` in the same terminal with its exit code while
+  `claude.Follow` streams, and closes `Follow`'s `end` when it exits. Status goes to `.entire/tmp/stream.log`
+  while claude runs, and a summary follows.
+- `entire stream attach claude:<id>`: parses the reference (a bare ID, another
+  agent and a subagent are refused), `claude.Locate`, then `claude.Follow`
+  with no end until Ctrl-C or SIGTERM, which leave the stream open.
+- `entire stream list`: `claude.List`, printed with the stream state's marks;
+  read only, without credentials.
+
+Its only flag is `--context NAME` (on `claude` and `attach`); everything else
+comes from the environment: the checkout is the git root of the current
+folder, `claude` and `entire` are run from `PATH`, Claude's home is
+`$CLAUDE_CONFIG_DIR` (else `~/.claude`), and a local entire-api target is
+`ENTIRE_STREAM_API` and `ENTIRE_STREAM_REPO_ID`.
+
+Both streaming commands resolve the checkout (git), keep `.entire/tmp/` out
+of git (`info/exclude`), check the credentials before anything starts, and
+share one stream state per checkout (its lock allows one of them at a time).
+It refuses a symbolic link at `.entire` or `.entire/tmp`, and writes the
+status log without following one. `cmd/entire-stream` is its `main`: it exits
+with claude's exit code.
+
+## Where future additions go
+
+| Addition | Where | What changes elsewhere |
+| --- | --- | --- |
+| A new agent that writes a JSONL transcript the CLI has an adapter for (Cursor, Droid) | A new agent package next to `claude`: its paths, its triggers, its adapter constructor | Nothing; `streamcmd` wires it |
+| A new agent whose transcript the CLI can't adapt yet (Codex, Pi, OpenCode) | First an adapter in the CLI's `transcript` package, then an agent package | Nothing here beyond the agent package |
+| An agent driven over ACP | An agent package whose trigger is the ACP connection instead of file watching | Nothing; it calls the same `Changed` / `Ended` |
+| Redaction | `sessionsource`, on each complete line before `Feed` | Format version bump (streams restart once) |
+| Turn lifecycle (`turn.start`, `turn.end`) | Markers from the CLI adapter, turned into events in `sessionsource` | Format version bump; agent packages unchanged |
+| `subagent.spawned` for another agent | Its agent package sets `Transcript.Subagents`; its CLI adapter sets `result.agent.id` | Nothing in `sessionsource` |
+| New event kinds in general | Produced in `sessionsource`, sent unchanged by `livestream` | `livestream` only if the kind needs special handling (it shouldn't) |
+| Heartbeat | `livestream` (outside the seq space) | Needs the server's empty-batch support first |
+| Remote control (v2 commands: prompt, cancel, permissions) | A downstream path in `livestream` delivering commands to the agent layer through a new small interface | Agent packages that can drive their agent implement it; observe-only ones don't |
+| Another transport (WebSocket) | Inside `livestream` | Nothing above it |
+| Another backend or a local debug sink | A second implementation behind the same `Client` shape | Nothing above it |
+
+If an addition seems to need a layer to import a sibling or something above it,
+the interface is missing something: change the interface, not the direction.

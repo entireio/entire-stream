@@ -1,9 +1,0 @@
-#!/bin/sh
-#MISE description="Install the interop client's Python dependencies into .venv"
-#MISE sources=["scripts/interop/requirements.txt", "mise.toml"]
-#MISE outputs=[".venv/.interop-deps"]
-
-set -eu
-
-uv pip install --quiet -r scripts/interop/requirements.txt
-touch .venv/.interop-deps

@@ -1,0 +1,45 @@
+#!/bin/sh
+#MISE description="Pseudo-version pins must be on their repo's default branch"
+
+# A direct dependency pinned to a commit (a Go pseudo-version) instead of a tag
+# builds only while that commit exists. A commit on a branch that is later
+# rebased or deleted can disappear; one on the default branch cannot. So
+# every direct github.com dependency pinned to a pseudo-version must point at a
+# commit the repo's default branch contains. Tagged versions pass without a
+# network call. Set GH_TOKEN or GITHUB_TOKEN to avoid GitHub's anonymous
+# rate limit. Indirect dependencies are their own modules' business.
+set -eu
+
+token="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
+failed=0
+
+# Each direct requirement and its version.
+for pair in $(go list -m -f '{{if and (not .Main) (not .Indirect)}}{{.Path}}@{{.Version}}{{end}}' all); do
+  path="${pair%@*}"
+  version="${pair#*@}"
+  # A pseudo-version ends in -<14-digit timestamp>-<12-hex commit>.
+  sha="$(printf '%s\n' "$version" | sed -n 's/.*[.-][0-9]\{14\}-\([0-9a-f]\{12\}\)$/\1/p')"
+  [ -n "$sha" ] || continue
+  case "$path" in
+    github.com/*/*) ;;
+    *) continue ;;
+  esac
+  repo="$(printf '%s\n' "$path" | cut -d/ -f2-3)"
+  url="https://api.github.com/repos/$repo/compare/$sha...HEAD"
+  if [ -n "$token" ]; then
+    body="$(curl -fsS -H "Authorization: Bearer $token" "$url")" || { echo "lint:pins: cannot check $path@$version ($url)"; failed=1; continue; }
+  else
+    body="$(curl -fsS "$url")" || { echo "lint:pins: cannot check $path@$version ($url)"; failed=1; continue; }
+  fi
+  # "ahead" or "identical": the default branch contains the commit.
+  status="$(printf '%s\n' "$body" | sed -n 's/^ *"status": *"\([a-z]*\)".*/\1/p' | head -n 1)"
+  case "$status" in
+    ahead | identical) ;;
+    *)
+      echo "lint:pins: $path@$version pins commit $sha, which $repo's default branch doesn't contain (status: ${status:-unknown}); pin a tag or a commit on the default branch"
+      failed=1
+      ;;
+  esac
+done
+
+exit "$failed"

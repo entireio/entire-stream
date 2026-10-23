@@ -1,41 +1,49 @@
-# Session streaming implementation guidance
+# Live stream implementation guidance
 
-These instructions apply to the session streaming PoC. This repository is a
-monorepo; preserve unrelated projects and existing conventions.
+This repository streams live agent sessions to entire-api. It is production
+code: the Claude live stream.
 
-## Goal
+- `cmd/entire-stream`: the `entire stream` external command (`entire stream
+  claude`, `entire stream attach claude:<id>`, `entire stream list`, `entire
+  stream agent-help`). It installs no hooks.
+- `tools/stream-replay`: developer tool, not shipped. It replays a
+  transcript to entire-api and checks the server's snapshot (`--check`).
+- `internal/streamcmd` (command), `internal/claude` (agent: finds and follows
+  one session's transcript), `internal/sessionsource` (transcript),
+  `internal/livestream` (protocol), `internal/entireapi` (credentials).
+- `internal/localfs`: rooted file helpers, with no live stream behaviour.
 
-**Validate the feature idea with the smallest working end-to-end implementation.**
-Success is an existing Claude/Codex session producing new content in the remote
-ACP server's chat viewer, with understandable status and working stop controls.
-Production readiness is not the goal.
+Follow [the spec](docs/specs/claude-stream.md),
+[the architecture](docs/stream-architecture.md) and
+[the follow-ups](docs/stream-followups.md). Automatic resume, persisted
+stream state and the tests the spec lists are in scope.
 
-Start with the [tasks](docs/specs/session-streaming-tasks.md),
-[spec](docs/specs/session-streaming.md), and
-[exploration findings](docs/specs/streaming-exploration-review.md).
+## Boundaries
 
-## Keep it simple
+- Dependencies point down only, each layer imports only what its row in the
+  architecture's table allows, and agent-specific code stays in its agent
+  package. `internal/archtest` enforces the table and that every package of
+  the module is classified (add a new one to its lists and here).
+- A new agent (Codex, Pi) is a new agent package next to `internal/claude`
+  and a `streamcmd` subcommand; `sessionsource` and `livestream` don't change.
+  The earlier ACP prototype streamed Codex and Pi; its code is in git
+  history (up to `ef1e35c`) to copy from, never to restore as a dependency.
 
-- Reuse the existing server, viewer, Go module, and explored capture mechanics.
-  Prefer a few concrete functions and files over frameworks, generic provider
-  registries, or abstractions for hypothetical future requirements.
-- Complete one provider-to-viewer path before polishing the TUI. Implement only
-  what the current task and end-to-end demo need; park other ideas as follow-ups.
-- Keep one foreground process per selected session, Claude transcript batches,
-  Codex native events, server-side parsing, and a small status TUI.
-- Use bounded memory and visible errors with manual restart. Do not add workers,
-  services, durable queues, automatic recovery, receipt protocols, or live Claude
-  previews. Keep local hook/stop plumbing narrow.
-- Avoid unrelated refactors, new module layouts, production deployment systems,
-  and release automation. Add dependencies only when they simplify required work.
-- Preserve the essential behavior: new-only capture, session isolation, passive
-  observation, prompt stop, and honest delivery status. Simplicity does not mean
-  silently losing data or interfering with the original agent.
-- Test the uncertain behavior and actual integration boundaries. Reuse fixtures
-  and existing checks; avoid exhaustive matrices, speculative edge-case suites,
-  and tests that merely mirror implementation.
-- When a missing provider capability blocks the demo, report the evidence and
-  propose the smallest adjustment. Do not hide it behind additional architecture.
+## Working rules
 
-For each task, report what works, how it was verified, and remaining limitations.
-Stop when its PoC acceptance criteria are met; leave hardening for later.
+- Prefer a few concrete functions and files over frameworks, generic
+  registries, or abstractions for hypothetical requirements. Add dependencies
+  only when they simplify required work.
+- Preserve the essential behaviour: passive observation (nothing prompts or
+  controls the agent, nothing is written to its settings), session isolation,
+  no lost or duplicated events, and honest delivery status.
+- Test the uncertain behaviour and the real integration boundaries (fake
+  `claude` and `entire` on `PATH`, an `httptest` model of entire-api, and
+  runs against a local entire-api checked with `stream-replay --check`).
+  Avoid tests that only mirror the implementation.
+- Keep the spec in step with what is built, and file what is left as a
+  follow-up with what, why and where.
+- `mise run check` (gofmt, golangci-lint, `go mod tidy`, shellcheck, unit
+  tests with `-race`) passes before every commit.
+
+For each change, report what works, how it was verified, and what remains.

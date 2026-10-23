@@ -1,0 +1,207 @@
+package streamcmd
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+const attachedID = "44444444-4444-4444-8444-444444444444"
+
+// transcriptLine is user message n of session id, run in cwd.
+func transcriptLine(cwd, id string, n int) string {
+	line, err := json.Marshal(map[string]any{
+		"parentUuid": nil, "isSidechain": false, "type": "user",
+		"message":   map[string]string{"role": "user", "content": fmt.Sprintf("message %d", n)},
+		"uuid":      fmt.Sprintf("00000000-0000-4000-8000-%012d", n),
+		"timestamp": "2026-03-18T00:03:14.992Z", "cwd": cwd, "sessionId": id,
+	})
+	if err != nil {
+		panic(err)
+	}
+	return string(line) + "\n"
+}
+
+// appendTo appends lines to path, creating it and its folder.
+func appendTo(t *testing.T, path string, lines ...string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString(strings.Join(lines, "")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// waitFor waits up to 10 s for ok.
+func waitFor(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); !ok(); {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// attachEnv is a checkout with a Claude home and a fake ingest; the
+// environment is liveEnv's, in the checkout.
+type attachEnv struct {
+	repo, home, api string
+	in              *ingest
+}
+
+func newAttachEnv(t *testing.T) *attachEnv {
+	t.Helper()
+	dir := checkout(t)
+	repo, err := filepath.EvalSymlinks(dir) // the checkout as git resolves it
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, api := newIngest(t)
+	e := &attachEnv{repo: repo, home: filepath.Join(t.TempDir(), "claude-home"), api: api, in: in}
+	liveEnv(t, repo, "", api, e.home)
+	return e
+}
+
+// transcript is session id's transcript, launched in dir.
+func (e *attachEnv) transcript(dir, id string) string {
+	return filepath.Join(e.home, "projects", encode(dir), id+".jsonl")
+}
+
+func (e *attachEnv) args(cmd string, more ...string) []string {
+	return append([]string{cmd}, more...)
+}
+
+// attach runs `entire stream attach ref` until stop is called (Ctrl-C), and
+// returns its result and stderr.
+func (e *attachEnv) attach(t *testing.T, ref string) (stop func() (string, error)) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	var stderr syncBuffer
+	done := make(chan error, 1)
+	go func() { done <- Run(ctx, e.args("attach", ref), strings.NewReader(""), &stderr, &stderr) }()
+	return func() (string, error) {
+		cancel()
+		select {
+		case err := <-done:
+			return stderr.String(), err
+		case <-time.After(10 * time.Second):
+			t.Fatalf("attach did not stop\n%s", stderr.String())
+			return "", nil
+		}
+	}
+}
+
+func records(n int) []string {
+	return append([]string{kindOpen}, slices.Repeat([]string{"records"}, n)...)
+}
+
+// attach streams a session's history, then its new lines, until Ctrl-C,
+// which leaves the stream open; a second attach resumes the same stream,
+// and the server has every event once. Nothing is written to .claude.
+func TestAttachStreamsHistoryThenLiveAndResumes(t *testing.T) {
+	e := newAttachEnv(t)
+	sub := filepath.Join(e.repo, "sub")
+	path := e.transcript(sub, attachedID)
+	appendTo(t, path, transcriptLine(sub, attachedID, 1), transcriptLine(sub, attachedID, 2))
+
+	stop := e.attach(t, "claude:"+attachedID)
+	waitFor(t, "the history", func() bool { return len(e.in.stored(attachedID)) == 3 })
+	appendTo(t, path, transcriptLine(sub, attachedID, 3))
+	waitFor(t, "the live line", func() bool { return len(e.in.stored(attachedID)) == 4 })
+	stderr, err := stop()
+	if err != nil {
+		t.Fatalf("attach: %v\n%s", err, stderr)
+	}
+	if got := e.in.stored(attachedID); !slices.Equal(got, records(3)) {
+		t.Fatalf("stored %v, want %v (no session.close)\n%s", got, records(3), stderr)
+	}
+	if !strings.Contains(stderr, "session "+attachedID+": open") {
+		t.Errorf("the summary does not say the stream is open:\n%s", stderr)
+	}
+
+	appendTo(t, path, transcriptLine(sub, attachedID, 4)) // written while nobody attached
+	stop = e.attach(t, "claude:"+attachedID)
+	waitFor(t, "the line written meanwhile", func() bool { return len(e.in.stored(attachedID)) == 5 })
+	appendTo(t, path, transcriptLine(sub, attachedID, 5))
+	waitFor(t, "the next live line", func() bool { return len(e.in.stored(attachedID)) == 6 })
+	time.Sleep(300 * time.Millisecond) // a duplicate or a close would arrive by now
+	if stderr, err := stop(); err != nil {
+		t.Fatalf("second attach: %v\n%s", err, stderr)
+	}
+	if got := e.in.stored(attachedID); !slices.Equal(got, records(5)) {
+		t.Fatalf("stored %v, want %v", got, records(5))
+	}
+	if streams := e.in.streamIDs(attachedID); len(streams) != 1 {
+		t.Fatalf("streams %v, want the second attach to resume the first", streams)
+	}
+	noClaudeWrites(t, e.repo, e.home, path)
+}
+
+// attach refuses a bare ID, a subagent, another agent, an invalid or
+// unknown session and another checkout's session, before it touches
+// anything.
+func TestAttachRefuses(t *testing.T) {
+	e := newAttachEnv(t)
+	const elsewhereID = "55555555-5555-4555-8555-555555555555"
+	other := filepath.Join(t.TempDir(), "other-checkout")
+	appendTo(t, e.transcript(other, elsewhereID), transcriptLine(other, elsewhereID, 1))
+	appendTo(t, e.transcript(e.repo, attachedID), transcriptLine(e.repo, attachedID, 1))
+	for _, tt := range []struct{ ref, want string }{
+		{attachedID, "use claude:" + attachedID},
+		{"claude:" + attachedID + ":agent:a1", "attach claude:" + attachedID},
+		{attachedID + ":agent:a1", "attach claude:" + attachedID},
+		{"codex:" + attachedID, `unknown agent "codex"`},
+		{"claude:", "missing the session ID"},
+		{"claude:../x", "not a valid Claude session ID"},
+		{"claude:66666666-6666-4666-8666-666666666666", "no such Claude session"},
+		{"claude:" + elsewhereID, "ran in \"" + other + "\""},
+	} {
+		var stderr syncBuffer
+		err := Run(t.Context(), e.args("attach", tt.ref), strings.NewReader(""), &stderr, &stderr)
+		if err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("attach %s: err = %v, want %q", tt.ref, err, tt.want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(e.repo, stateDir)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a refusal created %s: %v", stateDir, err)
+	}
+	if ids := e.in.ids(); len(ids) != 0 {
+		t.Errorf("a refused attach streamed %v", ids)
+	}
+}
+
+// noClaudeWrites checks that the checkout has no .claude folder and that
+// the Claude home holds only the transcripts.
+func noClaudeWrites(t *testing.T, repo, home string, transcripts ...string) {
+	t.Helper()
+	if _, err := os.Lstat(filepath.Join(repo, ".claude")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("%s/.claude exists: %v", repo, err)
+	}
+	err := filepath.WalkDir(home, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		if !slices.Contains(transcripts, path) {
+			t.Errorf("written in the Claude home: %s", path)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

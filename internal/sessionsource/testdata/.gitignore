@@ -1,0 +1,2 @@
+# Transcript fixtures are tracked, despite the root .gitignore's *.jsonl.
+!*.jsonl

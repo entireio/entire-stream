@@ -1,0 +1,607 @@
+package sessionsource
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"runtime/debug"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/entireio/cli/transcript"
+
+	"github.com/entireio/entire-stream/internal/livestream"
+)
+
+// fixtures are real Claude Code transcripts (from the CLI's transcript
+// testdata).
+var fixtures = []string{"testdata/claude_full.jsonl", "testdata/claude_full2.jsonl"}
+
+var foldOpts = transcript.Options{Agent: "claude-code", CLIVersion: "0.5.1"}
+
+// readTime stands in for the read time, so whole events compare equal.
+var readTime = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
+func fileTranscript(path string) Transcript {
+	return Transcript{
+		SessionID:  "8b89dece-0f9b-4965-8436-fcec80f5ea06",
+		Agent:      "Claude Code",
+		CWD:        "/work/repo",
+		NewAdapter: func() Adapter { return transcript.NewClaudeAdapter() },
+		Open:       func() (*os.File, error) { return os.Open(path) },
+	}
+}
+
+func newTestSource(t *testing.T, tr Transcript) *source {
+	t.Helper()
+	s, err := newSource(tr, Options{CLIVersion: "0.1.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.now = func() time.Time { return readTime }
+	t.Cleanup(s.close)
+	return s
+}
+
+// drain returns every event the source has now.
+func drain(t *testing.T, s *source) []livestream.Event {
+	t.Helper()
+	var events []livestream.Event
+	for {
+		e, ok, err := s.Next()
+		if err != nil {
+			t.Fatalf("Next after %d events: %v", len(events), err)
+		}
+		if !ok {
+			return events
+		}
+		events = append(events, e)
+	}
+}
+
+func readFixture(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// writeTemp writes data to a fresh transcript file and returns its path.
+func writeTemp(t *testing.T, data []byte) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func appendFile(t *testing.T, path string, data []byte) {
+	t.Helper()
+	if err := appendBytes(path, data); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func appendBytes(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(data)
+	return errors.Join(err, f.Close())
+}
+
+func decodeRecords(t *testing.T, e livestream.Event) []transcript.Record {
+	t.Helper()
+	if e.Kind != kindRecords {
+		t.Fatalf("event kind %q, want %q", e.Kind, kindRecords)
+	}
+	var body struct {
+		Records []transcript.Record `json:"records"`
+	}
+	if err := json.Unmarshal(e.Body, &body); err != nil {
+		t.Fatalf("decode records body: %v", err)
+	}
+	if len(body.Records) == 0 {
+		t.Fatal("records event without records")
+	}
+	return body.Records
+}
+
+func requireSameEvents(t *testing.T, got, want []livestream.Event) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("got %d events, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if got[i].Kind != want[i].Kind || !got[i].TS.Equal(want[i].TS) || !bytes.Equal(got[i].Body, want[i].Body) {
+			t.Fatalf("event %d (seq %d) differs:\ngot  %s %s %s\nwant %s %s %s", i, i+1,
+				got[i].Kind, got[i].TS, got[i].Body, want[i].Kind, want[i].TS, want[i].Body)
+		}
+	}
+}
+
+func TestFoldEqualsConvert(t *testing.T) {
+	for _, path := range fixtures {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			data := readFixture(t, path)
+			want, err := transcript.Convert(data, foldOpts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			events := drain(t, newTestSource(t, fileTranscript(path)))
+			if len(events) < 2 || events[0].Kind != kindOpen {
+				t.Fatalf("want session.open and records, got %d events", len(events))
+			}
+			f := transcript.NewFolder(foldOpts)
+			for _, e := range events[1:] {
+				if _, err := f.Apply(decodeRecords(t, e)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := f.Lines(); !bytes.Equal(got, want) {
+				t.Fatalf("folded records differ from Convert:\ngot  %d bytes\nwant %d bytes", len(got), len(want))
+			}
+		})
+	}
+}
+
+func TestResetToEverySeqEqualsStraightRead(t *testing.T) {
+	t.Parallel()
+	for _, path := range fixtures {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			t.Parallel()
+			s := newTestSource(t, fileTranscript(path))
+			s.Ended()
+			straight := drain(t, s)
+			if last := straight[len(straight)-1]; last.Kind != kindClose {
+				t.Fatalf("last event %q, want %q", last.Kind, kindClose)
+			}
+			// The same source, as the client resets it after a lower ack.
+			for n := int64(1); n <= int64(len(straight))+1; n++ {
+				if err := s.ResetTo(n); err != nil {
+					t.Fatalf("ResetTo(%d): %v", n, err)
+				}
+				requireSameEvents(t, drain(t, s), straight[n-1:])
+			}
+			if err := s.ResetTo(int64(len(straight)) + 2); !shrunk(err) {
+				t.Fatalf("ResetTo past the end: %v, want ErrTranscriptShrunk (and livestream.ErrSourceChanged)", err)
+			}
+		})
+	}
+}
+
+// producingLines returns, for each line count k, how many records events the
+// first k complete lines of data give.
+func producingLines(data []byte) []int {
+	a := transcript.NewClaudeAdapter()
+	counts := []int{0}
+	for line := range bytes.Lines(data) {
+		n := counts[len(counts)-1]
+		if len(a.Feed(line)) > 0 {
+			n++
+		}
+		counts = append(counts, n)
+	}
+	return counts
+}
+
+func TestRandomChunksEqualWholeRead(t *testing.T) {
+	for _, path := range fixtures {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			data := readFixture(t, path)
+			whole := drain(t, newTestSource(t, fileTranscript(path)))
+			counts := producingLines(data)
+
+			for seed := range uint64(3) {
+				live := writeTemp(t, nil)
+				s := newTestSource(t, fileTranscript(live))
+				rng := rand.New(rand.NewPCG(seed, 1))
+				var got []livestream.Event
+				for written := 0; written < len(data); {
+					n := min(len(data)-written, 1+rng.IntN(8<<10))
+					appendFile(t, live, data[written:written+n])
+					written += n
+					s.Changed()
+					got = append(got, drain(t, s)...)
+					complete := bytes.Count(data[:written], []byte("\n"))
+					if want := 1 + counts[complete]; len(got) != want {
+						t.Fatalf("seed %d, %d bytes written: %d events, want %d (complete lines only)", seed, written, len(got), want)
+					}
+				}
+				requireSameEvents(t, got, whole)
+			}
+		})
+	}
+}
+
+func TestPartialLastLineIsNeverEmitted(t *testing.T) {
+	data := readFixture(t, fixtures[0])
+	whole := drain(t, newTestSource(t, fileTranscript(fixtures[0])))
+
+	path := writeTemp(t, data[:len(data)-1]) // the last line lacks its newline
+	s := newTestSource(t, fileTranscript(path))
+	requireSameEvents(t, drain(t, s), whole[:len(whole)-1])
+
+	// Ending the session does not emit it either: session.close follows.
+	s.Ended()
+	rest := drain(t, s)
+	if len(rest) != 1 || rest[0].Kind != kindClose {
+		t.Fatalf("after Ended: %d events, want only session.close", len(rest))
+	}
+	appendFile(t, path, []byte("\n"))
+	if e, ok, err := s.Next(); ok || err != nil {
+		t.Fatalf("event after session.close: %v %v %v", e.Kind, ok, err)
+	}
+}
+
+func TestLinesWithoutRecordsTakeNoSeq(t *testing.T) {
+	data := readFixture(t, fixtures[0])
+	whole := drain(t, newTestSource(t, fileTranscript(fixtures[0])))
+
+	silent := "\n" +
+		`{"type":"summary","summary":"Revert commit message","leafUuid":"x"}` + "\n" +
+		`{"type":"file-history-snapshot","messageId":"m","snapshot":{}}` + "\n" +
+		"   \n"
+	path := writeTemp(t, append(bytes.Clone(data), silent...))
+	s := newTestSource(t, fileTranscript(path))
+	requireSameEvents(t, drain(t, s), whole)
+
+	// The next producing line takes the next seq.
+	appendFile(t, path, []byte(`{"type":"assistant","timestamp":"2026-03-18T01:00:00.000Z","message":{"id":"msg_after","role":"assistant","content":[{"type":"text","text":"after"}]}}`+"\n"))
+	more := drain(t, s)
+	if len(more) != 1 {
+		t.Fatalf("got %d events after a producing line, want 1", len(more))
+	}
+	if r := decodeRecords(t, more[0]); r[0].SourceID != "msg_after" {
+		t.Fatalf("unexpected record %+v", r[0])
+	}
+	if want := time.Date(2026, 3, 18, 1, 0, 0, 0, time.UTC); !more[0].TS.Equal(want) {
+		t.Fatalf("event ts %s, want the line's %s", more[0].TS, want)
+	}
+}
+
+func TestSessionOpenIsFirstAndStable(t *testing.T) {
+	tr := fileTranscript(fixtures[0])
+	first := drain(t, newTestSource(t, tr))[0]
+	again := drain(t, newTestSource(t, tr))[0]
+	const want = `{"agent":"Claude Code","cliVersion":"0.1.0","cwd":"/work/repo"}`
+	for _, e := range []livestream.Event{first, again} {
+		if e.Kind != kindOpen || string(e.Body) != want {
+			t.Fatalf("seq 1 is %s %s, want %s %s", e.Kind, e.Body, kindOpen, want)
+		}
+	}
+
+	tr.SessionID += ":agent:a1"
+	tr.ParentSessionID = "8b89dece-0f9b-4965-8436-fcec80f5ea06"
+	sub := drain(t, newTestSource(t, tr))[0]
+	const wantSub = `{"agent":"Claude Code","cliVersion":"0.1.0","cwd":"/work/repo","parentSessionId":"8b89dece-0f9b-4965-8436-fcec80f5ea06"}`
+	if string(sub.Body) != wantSub {
+		t.Fatalf("subagent session.open %s, want %s", sub.Body, wantSub)
+	}
+}
+
+// contentKey and typeKey are Claude transcript fields.
+const contentKey, typeKey = "content", "type"
+
+// oversized is a transcript whose content trips every cap.
+func oversized(t *testing.T) []byte {
+	t.Helper()
+	// A multi-byte rune straddles the cut, which must stay on a rune boundary.
+	long := strings.Repeat("a", maxString-1) + "é" + strings.Repeat("b", 50<<10)
+	quarter := strings.Repeat("q", 250<<10)
+	var b strings.Builder
+	line := func(v any) {
+		enc, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.Write(enc)
+		b.WriteByte('\n')
+	}
+	assistant := func(id, ts string, content ...any) {
+		line(map[string]any{typeKey: "assistant", "timestamp": ts, "message": map[string]any{"id": id, "role": "assistant", contentKey: content}})
+	}
+	toolResults := func(ts string, results ...any) {
+		line(map[string]any{typeKey: "user", "timestamp": ts, "message": map[string]any{"role": "user", contentKey: results}})
+	}
+	toolResult := func(id, out string) any {
+		return map[string]any{typeKey: "tool_result", "tool_use_id": id, contentKey: out}
+	}
+	text := func(s string) any { return map[string]any{typeKey: "text", "text": s} }
+	toolUse := func(id string, input any) any {
+		return map[string]any{typeKey: "tool_use", "id": id, "name": "Bash", "input": input}
+	}
+
+	// Line 1: long text and a long tool input string, cut.
+	assistant("msg_1", "2026-03-18T00:00:01.000Z", text(long), toolUse("toolu_big", map[string]any{"command": long, "n": 1}))
+	// Line 2: a long tool output, cut.
+	toolResults("2026-03-18T00:00:02.000Z", toolResult("toolu_big", long+long))
+	// Line 3: five blocks under the string cap, over the record cap together.
+	assistant("msg_2", "2026-03-18T00:00:03.000Z", text(quarter), text(quarter), text(quarter), text(quarter), text(quarter))
+	// Lines 4 and 5: ten tool outputs under every record cap, over the event cap together.
+	var uses, results []any
+	for i := range 10 {
+		id := fmt.Sprintf("toolu_%d", i)
+		uses = append(uses, toolUse(id, map[string]any{"command": "true"}))
+		results = append(results, toolResult(id, quarter))
+	}
+	assistant("msg_3", "2026-03-18T00:00:04.000Z", uses...)
+	toolResults("2026-03-18T00:00:05.000Z", results...)
+	return []byte(b.String())
+}
+
+func TestCapsAreDeterministicAndBounded(t *testing.T) {
+	path := writeTemp(t, oversized(t))
+	events := drain(t, newTestSource(t, fileTranscript(path)))
+	requireSameEvents(t, drain(t, newTestSource(t, fileTranscript(path))), events)
+	if len(events) != 6 {
+		t.Fatalf("got %d events, want session.open and 5 records events", len(events))
+	}
+
+	f := transcript.NewFolder(foldOpts)
+	for i, e := range events[1:] {
+		if len(e.Body) > maxBody {
+			t.Errorf("event %d body is %d bytes, over %d", i+2, len(e.Body), maxBody)
+		}
+		var body struct {
+			Records []json.RawMessage `json:"records"`
+		}
+		if err := json.Unmarshal(e.Body, &body); err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range body.Records {
+			if len(r) > maxRecord {
+				t.Errorf("event %d has a %d-byte record, over %d", i+2, len(r), maxRecord)
+			}
+		}
+		if _, err := f.Apply(decodeRecords(t, e)); err != nil {
+			t.Fatalf("capped records don't fold: %v", err)
+		}
+	}
+
+	const cutMarker, omitted = "[entire-stream: truncated ", "bytes omitted, over the live stream's"
+	for _, c := range []struct {
+		seq  int
+		want string
+		n    int
+	}{
+		{2, cutMarker, 2}, // text and tool input
+		{3, cutMarker, 1}, // tool output
+		{4, omitted + " record size limit", 1},
+		{6, omitted + " event size limit", 2}, // two of ten outputs bring it under 2 MiB
+	} {
+		if got := strings.Count(string(events[c.seq-1].Body), c.want); got != c.n {
+			t.Errorf("seq %d has %d of %q, want %d", c.seq, got, c.want, c.n)
+		}
+	}
+
+	r := decodeRecords(t, events[1])[0]
+	var blocks []struct {
+		Text  string         `json:"text"`
+		Input map[string]any `json:"input"`
+	}
+	if err := json.Unmarshal(r.Content, &blocks); err != nil {
+		t.Fatal(err)
+	}
+	cutText := blocks[0].Text
+	if !utf8.ValidString(cutText) || !strings.HasPrefix(cutText, strings.Repeat("a", maxString-1)+"\n\n[entire-stream: truncated") {
+		t.Fatalf("cut text does not end at the rune boundary with the marker: ...%q", cutText[maxString-10:])
+	}
+	if blocks[1].Input["command"] != cutText || blocks[1].Input["n"] != 1.0 {
+		t.Fatalf("tool input not cut like the text: n=%v", blocks[1].Input["n"])
+	}
+}
+
+func TestShrunkTranscriptIsDetected(t *testing.T) {
+	data := readFixture(t, fixtures[0])
+	half := int64(len(data) / 2)
+
+	t.Run("truncated, then reset", func(t *testing.T) {
+		path := writeTemp(t, data)
+		s := newTestSource(t, fileTranscript(path))
+		n := int64(len(drain(t, s)))
+		if err := os.Truncate(path, half); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ResetTo(n); !shrunk(err) {
+			t.Fatalf("ResetTo(%d) on a truncated transcript: %v, want ErrTranscriptShrunk (and livestream.ErrSourceChanged)", n, err)
+		}
+	})
+	t.Run("truncated while reading", func(t *testing.T) {
+		path := writeTemp(t, data)
+		s := newTestSource(t, fileTranscript(path))
+		drain(t, s)
+		if err := os.Truncate(path, half); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := s.Next(); !shrunk(err) {
+			t.Fatalf("Next on a truncated transcript: %v, want ErrTranscriptShrunk (and livestream.ErrSourceChanged)", err)
+		}
+	})
+	t.Run("replaced while reading", func(t *testing.T) {
+		path := writeTemp(t, data)
+		s := newTestSource(t, fileTranscript(path))
+		n := int64(len(drain(t, s)))
+		// Same content, so only the file identity tells it apart.
+		replacement := filepath.Join(filepath.Dir(path), "new.jsonl")
+		if err := os.WriteFile(replacement, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(replacement, path); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := s.Next(); !shrunk(err) {
+			t.Fatalf("Next on a replaced transcript: %v, want ErrTranscriptShrunk (and livestream.ErrSourceChanged)", err)
+		}
+		// Rereading the replacement from line 1 is fine: it has every event.
+		if err := s.ResetTo(n); err != nil {
+			t.Fatalf("ResetTo(%d) on an equal replacement: %v", n, err)
+		}
+	})
+	t.Run("replaced by a shorter one", func(t *testing.T) {
+		path := writeTemp(t, data)
+		s := newTestSource(t, fileTranscript(path))
+		n := int64(len(drain(t, s)))
+		cut := bytes.LastIndexByte(data[:half], '\n') + 1
+		if err := os.WriteFile(path+".new", data[:cut], 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(path+".new", path); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ResetTo(n); !shrunk(err) {
+			t.Fatalf("ResetTo(%d) on a shorter replacement: %v, want ErrTranscriptShrunk (and livestream.ErrSourceChanged)", n, err)
+		}
+	})
+}
+
+// shrunk reports whether err is ErrTranscriptShrunk, which must also match
+// livestream.ErrSourceChanged so the stream starts again instead of stopping.
+func shrunk(err error) bool {
+	return errors.Is(err, ErrTranscriptShrunk) && errors.Is(err, livestream.ErrSourceChanged)
+}
+
+func TestFormatIncludesTheCLILibrary(t *testing.T) {
+	s := newTestSource(t, fileTranscript(fixtures[0]))
+	got := s.Format()
+	if !strings.HasPrefix(got, Format+" cli@") || strings.HasSuffix(got, "@unknown") || got != s.Format() {
+		t.Fatalf("Format() = %q, want %q plus this binary's CLI library version, the same every call", got, Format)
+	}
+
+	dep := func(replace *debug.Module) *debug.BuildInfo {
+		return &debug.BuildInfo{Deps: []*debug.Module{
+			{Path: "example.com/other", Version: "v1.0.0"},
+			{Path: cliModule, Version: "v0.11.6", Replace: replace},
+		}}
+	}
+	for _, tt := range []struct {
+		info *debug.BuildInfo
+		want string
+	}{
+		{dep(nil), Format + " cli@v0.11.6"},
+		{dep(&debug.Module{Path: "../cli"}), Format + " cli@v0.11.6=>../cli"},
+		{dep(&debug.Module{Path: "github.com/fork/cli", Version: "v0.12.0"}), Format + " cli@v0.11.6=>github.com/fork/cli@v0.12.0"},
+		{&debug.BuildInfo{}, Format + " cli@unknown"},
+		{nil, Format + " cli@unknown"},
+	} {
+		if got := formatWith(tt.info); got != tt.want {
+			t.Errorf("formatWith = %q, want %q", got, tt.want)
+		}
+	}
+}
+
+func ready(s *source) bool {
+	select {
+	case <-s.Ready():
+		return true
+	default:
+		return false
+	}
+}
+
+func TestChangedAndEndedSignalReady(t *testing.T) {
+	s := newTestSource(t, fileTranscript(fixtures[0]))
+	if ready(s) {
+		t.Fatal("Ready signalled before any change")
+	}
+	s.Changed()
+	s.Changed() // never blocks
+	if !ready(s) {
+		t.Fatal("Changed did not signal Ready")
+	}
+	if ready(s) {
+		t.Fatal("Ready signalled twice for one burst of changes")
+	}
+	s.Ended()
+	if !ready(s) {
+		t.Fatal("Ended did not signal Ready")
+	}
+}
+
+func TestEndedMakesSessionCloseLast(t *testing.T) {
+	data := readFixture(t, fixtures[0])
+	cut := bytes.LastIndexByte(data[:len(data)/2], '\n') + 1
+	path := writeTemp(t, data[:cut])
+	s := newTestSource(t, fileTranscript(path))
+	whole := drain(t, newTestSource(t, fileTranscript(fixtures[0])))
+
+	got := drain(t, s)
+	// Lines written before Ended are all emitted before session.close.
+	appendFile(t, path, data[cut:])
+	s.Ended()
+	got = append(got, drain(t, s)...)
+	requireSameEvents(t, got[:len(got)-1], whole)
+	if last := got[len(got)-1]; last.Kind != kindClose || string(last.Body) != `{"reason":"ended"}` {
+		t.Fatalf("last event %s %s, want session.close {\"reason\":\"ended\"}", last.Kind, last.Body)
+	}
+
+	// A reset to session.close produces it again, and only it.
+	if err := s.ResetTo(int64(len(got))); err != nil {
+		t.Fatal(err)
+	}
+	requireSameEvents(t, drain(t, s), got[len(got)-1:])
+
+	// Nothing follows, even when the transcript grows.
+	appendFile(t, path, data[:cut])
+	s.Changed()
+	if e, ok, err := s.Next(); ok || err != nil {
+		t.Fatalf("event after session.close: %v %v %v", e.Kind, ok, err)
+	}
+}
+
+// TestSignalsRaceWithReads runs the agent layer's calls against the client's
+// reads; the race detector checks them.
+func TestSignalsRaceWithReads(t *testing.T) {
+	data := readFixture(t, fixtures[0])
+	path := writeTemp(t, nil)
+	s := newTestSource(t, fileTranscript(path))
+
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for line := range bytes.Lines(data) {
+			if err := appendBytes(path, line); err != nil {
+				t.Error(err)
+				break
+			}
+			s.Changed()
+		}
+		s.Ended()
+	})
+	var got []livestream.Event
+	timeout := time.After(10 * time.Second)
+	for len(got) == 0 || got[len(got)-1].Kind != kindClose {
+		select {
+		case <-s.Ready():
+		case <-timeout:
+			t.Fatalf("no session.close after %d events", len(got))
+		}
+		got = append(got, drain(t, s)...)
+	}
+	wg.Wait()
+	whole := drain(t, newTestSource(t, fileTranscript(fixtures[0])))
+	requireSameEvents(t, got[:len(got)-1], whole)
+}
+
+func TestStartRejectsIncompleteTranscript(t *testing.T) {
+	st := NewStarter(livestream.NewClient(livestream.Config{}), Options{})
+	for name, tr := range map[string]Transcript{
+		"no session ID": {Open: fileTranscript("x").Open, NewAdapter: fileTranscript("x").NewAdapter},
+		"no Open":       {SessionID: "s", NewAdapter: fileTranscript("x").NewAdapter},
+		"no adapter":    {SessionID: "s", Open: fileTranscript("x").Open},
+	} {
+		if _, err := st.Start(t.Context(), tr); err == nil {
+			t.Errorf("%s: Start succeeded", name)
+		}
+	}
+}

@@ -1,3 +1,0 @@
-{"kind": "other", "rawInput": {"_toolName": "task", "description": "Read hello.txt contents", "prompt": "Read the file at /work/hello.txt and report its EXACT contents back to me. Do not modify the file. Return only the exact file contents in your final response.", "subagentType": {"unspecified": {}}}, "sessionUpdate": "tool_call", "status": "pending", "title": "Task: Read hello.txt contents", "toolCallId": "tool_bbdd77ce-3e46-4030-aa28-01db7e9ff5f"}
-{"sessionUpdate": "tool_call_update", "status": "in_progress", "toolCallId": "tool_bbdd77ce-3e46-4030-aa28-01db7e9ff5f"}
-{"rawOutput": {"durationMs": 7597, "isBackground": false}, "sessionUpdate": "tool_call_update", "status": "completed", "toolCallId": "tool_bbdd77ce-3e46-4030-aa28-01db7e9ff5f"}

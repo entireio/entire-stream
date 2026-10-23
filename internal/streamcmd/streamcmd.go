@@ -1,0 +1,222 @@
+// Package streamcmd is `entire stream`, the Entire external command that streams
+// Claude Code sessions to entire-api's live sessions: it parses flags, builds
+// the live stream's layers (claude, sessionsource, livestream, entireapi) and
+// connects them. Its commands launch a new Claude session (claude), stream
+// one that is already open (attach) and list the checkout's sessions (list).
+package streamcmd
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/entireio/entire-stream/internal/entireapi"
+	"github.com/entireio/entire-stream/internal/livestream"
+	"github.com/entireio/entire-stream/internal/sessionsource"
+)
+
+const (
+	claudeUsage = "entire stream claude [--context NAME] [-- claude-args...]"
+	attachUsage = "entire stream attach claude:<session-id> [--context NAME]"
+	listUsage   = "entire stream list"
+)
+
+// The local-development overrides of the stream target, from the
+// environment only (the dispatcher forwards ENTIRE_* to plugins).
+const (
+	apiEnv    = "ENTIRE_STREAM_API"     // entire-api base URL instead of the repo's cell
+	repoIDEnv = "ENTIRE_STREAM_REPO_ID" // repo ULID instead of the resolved one
+)
+
+// claudeHomeEnv selects Claude's home, as it does for claude.
+const claudeHomeEnv = "CLAUDE_CONFIG_DIR"
+
+// claudeAbout describes `entire stream claude` in its -h.
+const claudeAbout = `Runs Claude in this terminal and streams its session, and its subagents, to
+Entire. Exits with Claude's exit code. Arguments after -- go to Claude:
+--resume <id> and --continue resume a session (the --resume picker isn't
+supported). While Claude runs, status goes to .entire/tmp/stream.log.
+`
+
+// attachAbout describes `entire stream attach` in its -h.
+const attachAbout = `Streams a session that is already open, history first, then live, until
+Ctrl-C. Ctrl-C leaves the stream open: the next attach resumes it. Get the
+reference from 'entire stream list'.
+`
+
+// listAbout describes `entire stream list` in its -h.
+const listAbout = `Lists this checkout's Claude sessions, newest first, as claude:<session-id>.
+`
+
+// newFlagSet is a command's flag set; -h prints its synopsis, about,
+// flags (if any) and the environment.
+func newFlagSet(name, synopsis, about string, errout io.Writer) *flag.FlagSet {
+	flags := flag.NewFlagSet(name, flag.ContinueOnError)
+	flags.SetOutput(errout)
+	flags.Usage = func() {
+		fmt.Fprintf(errout, "Usage: %s\n\n%s", synopsis, about)
+		if d := defaults(flags); d != "" {
+			fmt.Fprintf(errout, "\nFlags:\n%s", d)
+		}
+	}
+	return flags
+}
+
+// defaults is what flags.PrintDefaults prints.
+func defaults(flags *flag.FlagSet) string {
+	out := flags.Output()
+	var b strings.Builder
+	flags.SetOutput(&b)
+	flags.PrintDefaults()
+	flags.SetOutput(out)
+	return b.String()
+}
+
+// entireBin is the entire CLI that gives the token ('entire auth token')
+// and the repo target ('entire repo view --json'), from PATH.
+const entireBin = "entire"
+
+// streamOptions are the flags of the commands that stream (claude, attach).
+type streamOptions struct{ context string }
+
+func (o *streamOptions) define(flags *flag.FlagSet) {
+	flags.StringVar(&o.context, "context", "", "Entire login `NAME` (default: $ENTIRE_CONTEXT, then the active one)")
+}
+
+// usage is the command's help: what it does, its commands and its flag.
+func usage() string {
+	return `Stream Claude Code sessions to Entire, live.
+
+Usage:
+  ` + claudeUsage + `   run Claude here and stream it
+  ` + attachUsage + `  stream an open session until Ctrl-C
+  ` + listUsage + `                                         this checkout's sessions
+
+Flags:
+` + defaults(attachFlags(&streamOptions{}, io.Discard)) + `
+Run 'entire stream <command> -h' for details. Content is not redacted yet.
+`
+}
+
+// ExitCodeError carries the exit code of the claude process `entire stream
+// claude` ran, so the command exits with it. It is never 0.
+type ExitCodeError struct{ Code int }
+
+func (e *ExitCodeError) Error() string { return fmt.Sprintf("claude exited with status %d", e.Code) }
+
+// Run is the command's entry point, with injectable I/O for tests.
+func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer) error {
+	if len(args) == 0 {
+		fmt.Fprint(errout, usage())
+		return errors.New("missing subcommand")
+	}
+	switch args[0] {
+	case "agent-help":
+		return agentHelp(args[1:], out)
+	case "-h", "-help", "--help", "help":
+		fmt.Fprint(out, usage())
+		return nil
+	case "claude":
+		return runClaude(ctx, args[1:], in, out, errout)
+	case "attach":
+		return runAttach(ctx, args[1:], errout)
+	case "list":
+		return runList(ctx, args[1:], out, errout)
+	}
+	fmt.Fprint(errout, usage())
+	return fmt.Errorf("unknown subcommand %q", args[0])
+}
+
+func agentHelp(args []string, out io.Writer) error {
+	if len(args) > 0 && args[len(args)-1] == "--json" {
+		help := struct {
+			Name     string `json:"name"`
+			Audience string `json:"audience"`
+			Help     string `json:"help"`
+		}{"stream", "user-owned", usage()}
+		if err := json.NewEncoder(out).Encode(help); err != nil {
+			return fmt.Errorf("write agent help: %w", err)
+		}
+		return nil
+	}
+	if _, err := io.WriteString(out, usage()); err != nil {
+		return fmt.Errorf("write help: %w", err)
+	}
+	return nil
+}
+
+// checkoutAndHome resolves the checkout (git's root of the current folder)
+// and Claude's home ($CLAUDE_CONFIG_DIR, else ~/.claude).
+func checkoutAndHome(ctx context.Context) (*gitCheckout, string, error) {
+	project, err := resolveCheckout(ctx, ".")
+	if err != nil {
+		return nil, "", fmt.Errorf("resolve checkout: %w", err)
+	}
+	home, err := claudeHome(os.Getenv(claudeHomeEnv))
+	if err != nil {
+		return nil, "", err
+	}
+	return project, home, nil
+}
+
+// streaming is what claude and attach stream with: the stream client and
+// the starter that prints each session's link.
+type streaming struct {
+	client    *livestream.Client
+	starter   *linkStarter
+	statePath string
+}
+
+// startStreaming prepares the state directory (kept out of git), checks
+// the credentials, and opens the stream client on the state file. The
+// caller closes the client.
+func startStreaming(ctx context.Context, o streamOptions, project *gitCheckout, status *statusWriter) (*streaming, error) {
+	if err := ensureStateDir(project.Repo); err != nil {
+		return nil, err
+	}
+	if err := project.ensureExcluded(ctx, streamState, excludeRule, "# Live stream state (entire-stream)"); err != nil {
+		return nil, fmt.Errorf("keep %s out of git: %w", stateDir, err)
+	}
+	var opts []entireapi.Option
+	if api := os.Getenv(apiEnv); api != "" {
+		opts = append(opts, entireapi.WithAPIURL(api))
+	}
+	if repoID := os.Getenv(repoIDEnv); repoID != "" {
+		opts = append(opts, entireapi.WithRepoID(repoID))
+	}
+	creds := entireapi.New(entireBin, o.context, project.Repo, opts...)
+	apiURL, repoID, err := checkCredentials(ctx, creds, status)
+	if err != nil {
+		return nil, err
+	}
+	if apiURL != "" {
+		status.printf("streaming Claude sessions of %s to %s (repo %s); content is NOT redacted", project.Repo, apiURL, repoID)
+	}
+	statePath := filepath.Join(project.Repo, streamState)
+	client := livestream.NewClient(livestream.Config{
+		Credentials: creds,
+		StatePath:   statePath,
+		Report:      status.line,
+	})
+	if err := client.Err(); err != nil {
+		client.Close()
+		if errors.Is(err, livestream.ErrStateLocked) {
+			return nil, fmt.Errorf("start the live stream: %w; stop the other 'entire stream claude' or 'entire stream attach' of this checkout first", err)
+		}
+		return nil, fmt.Errorf("start the live stream: %w", err)
+	}
+	starter := &linkStarter{
+		Starter: sessionsource.NewStarter(client, sessionsource.Options{
+			CLIVersion: cliVersion(ctx, creds, status.line),
+			Report:     func(msg string) { status.line("Claude " + msg) },
+		}),
+		link: func(id string) { status.line(liveLink(id, apiURL, repoID)) },
+	}
+	return &streaming{client: client, starter: starter, statePath: statePath}, nil
+}

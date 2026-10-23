@@ -1,0 +1,597 @@
+package streamcmd
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/url"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/entireio/entire-stream/internal/claude"
+	"github.com/entireio/entire-stream/internal/entireapi"
+	"github.com/entireio/entire-stream/internal/livestream"
+	"github.com/entireio/entire-stream/internal/localfs"
+	"github.com/entireio/entire-stream/internal/sessionsource"
+)
+
+// The live stream's local state, relative to the checkout. .entire/tmp/ is
+// ignored by the CLI's .entire/.gitignore; without it, excludeRule goes into
+// git's info/exclude.
+const (
+	stateDir     = ".entire/tmp"
+	streamState  = stateDir + "/streaming.json"
+	statusLog    = stateDir + "/stream.log" // status while claude runs
+	maxLogBytes  = 1 << 20                  // then stream.log moves to stream.log.1
+	excludeRule  = "/.entire/tmp/"
+	statusPrefix = "entire stream: "
+	// claudeBinName is the claude launched, from PATH.
+	claudeBinName = "claude"
+)
+
+// claudeOptions are `entire stream claude`'s flags and the arguments after
+// them, which go to claude.
+type claudeOptions struct {
+	streamOptions
+
+	args []string
+}
+
+// claudeFlags defines `entire stream claude`'s flags on o.
+func claudeFlags(o *claudeOptions, errout io.Writer) *flag.FlagSet {
+	flags := newFlagSet("entire stream claude", claudeUsage, claudeAbout, errout)
+	o.define(flags) // streamOptions'
+	return flags
+}
+
+func parseClaudeFlags(args []string, errout io.Writer) (claudeOptions, error) {
+	var o claudeOptions
+	flags := claudeFlags(&o, errout)
+	if err := flags.Parse(args); err != nil {
+		return o, err //nolint:wrapcheck // flag printed it; ErrHelp must stay recognizable
+	}
+	o.args = flags.Args()
+	return o, nil
+}
+
+// runClaude is `entire stream claude`: it runs claude in this terminal and
+// streams the session claude's arguments choose (chooseSession) to
+// entire-api, exiting with claude's exit code (an *ExitCodeError when it
+// isn't 0).
+func runClaude(ctx context.Context, args []string, in io.Reader, out, errout io.Writer) error {
+	o, err := parseClaudeFlags(args, errout)
+	if errors.Is(err, flag.ErrHelp) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("parse stream claude flags: %w", err)
+	}
+	claudeBin, err := exec.LookPath(claudeBinName)
+	if err != nil {
+		return fmt.Errorf("find claude on PATH: %w", err)
+	}
+	project, home, err := checkoutAndHome(ctx)
+	if err != nil {
+		return err
+	}
+	status := &statusWriter{w: errout}
+	dir := launchDir(project.Repo)
+	cfg := claude.Config{Repo: project.Repo, ClaudeHome: home, Report: status.line}
+	latest := func() (string, error) {
+		l, err := claude.Latest(cfg, dir)
+		if errors.Is(err, claude.ErrUnknownSession) {
+			return "", fmt.Errorf("--continue: there is no Claude session to continue in %s; start one without --continue: %w", dir, err)
+		}
+		if err != nil {
+			return "", fmt.Errorf("--continue: %w", err)
+		}
+		return l.ID, nil
+	}
+	id, claudeArgs, resumed, err := chooseSession(o.args, latest, newSessionID)
+	if err != nil {
+		return err
+	}
+	session, err := resumeSession(cfg, id, resumed, &dir, status)
+	if err != nil {
+		return err
+	}
+
+	s, err := startStreaming(ctx, o.streamOptions, project, status)
+	if err != nil {
+		return err
+	}
+	defer s.client.Close()
+	logPath := filepath.Join(project.Repo, statusLog)
+	status.printf("status while claude runs: %s", logPath)
+	err = launch(ctx, launchConfig{
+		bin: claudeBin, args: claudeArgs, dir: dir, in: in, out: out, errout: errout,
+		cfg: cfg, session: session, starter: s.starter, status: status, log: logPath,
+	})
+	s.client.Close() // its last reports go to stderr, before the summary
+	status.summary(s.starter.started(), s.statePath, logPath)
+	return err
+}
+
+// resumeSession is the session claude is launched with in *dir. A session
+// --resume names is found where it is (claude.Locate), and claude runs in
+// the folder it ran in, whose project store holds its transcript (claude
+// resumes it from any folder but keeps appending to that transcript); *dir
+// becomes that folder when it differs and still exists, which is reported.
+// It must be in the checkout. One that doesn't exist yet, one whose
+// transcript doesn't say where it ran (claude.ErrUnreadable: claude still
+// resumes it, so it isn't refused), and any other session, is expected in
+// *dir (claude.Expect).
+func resumeSession(cfg claude.Config, id string, resumed bool, dir *string, status *statusWriter) (claude.Session, error) {
+	if resumed {
+		session, err := claude.Locate(cfg, id)
+		switch {
+		case err == nil:
+			if info, err := os.Stat(session.Dir); err == nil && info.IsDir() && resolved(session.Dir) != resolved(*dir) {
+				*dir = session.Dir
+				status.printf("resuming Claude session %s in %s, where it ran", id, relativeDir(cfg.Repo, session.Dir))
+			}
+			return session, nil
+		case !errors.Is(err, claude.ErrUnknownSession) && !errors.Is(err, claude.ErrUnreadable):
+			return claude.Session{}, fmt.Errorf("the Claude session to resume: %w", err)
+		}
+	}
+	session, err := claude.Expect(cfg, *dir, id)
+	if err != nil {
+		return claude.Session{}, fmt.Errorf("the Claude session to launch: %w", err)
+	}
+	return session, nil
+}
+
+// checkCredentials gets the token and the target once before anything
+// starts, so a missing login, an unknown repo or a refused API URL fails at
+// once. Other
+// failures (entire or the network briefly failing) are only reported: the
+// client retries them.
+func checkCredentials(ctx context.Context, creds *entireapi.Resolver, status *statusWriter) (apiURL, repoID string, err error) {
+	if _, err := creds.Token(ctx); errors.Is(err, entireapi.ErrNotLoggedIn) {
+		return "", "", err //nolint:wrapcheck // its message says what to do
+	} else if err != nil {
+		status.printf("cannot get a token yet (retrying while streaming): %v", err)
+	}
+	apiURL, repoID, err = creds.Target(ctx)
+	if errors.Is(err, entireapi.ErrRepoNotOnboarded) || errors.Is(err, entireapi.ErrAPIURLRefused) {
+		return "", "", err //nolint:wrapcheck // as above
+	} else if err != nil {
+		status.printf("cannot resolve the stream target yet (retrying while streaming): %v", err)
+	}
+	return apiURL, repoID, nil
+}
+
+// launchConfig is what launch needs.
+type launchConfig struct {
+	bin         string
+	args        []string // claude's, chosen by chooseSession
+	dir         string   // claude's working directory
+	in          io.Reader
+	out, errout io.Writer
+	cfg         claude.Config
+	session     claude.Session
+	starter     claude.Starter
+	status      *statusWriter
+	log         string // status log while claude runs
+}
+
+// launch runs claude in this terminal and follows its session. Ctrl-C
+// reaches claude from the terminal and is left to it; the first SIGTERM or
+// SIGHUP is forwarded, and a second one kills claude. When claude exits, the
+// session's last lines are read, it is closed and flushed (claude.Follow's
+// end), and claude's exit code is returned. A SIGINT, SIGTERM or SIGHUP
+// during that wind-down stops the streams at once, leaving them open for
+// the next run.
+func launch(ctx context.Context, c launchConfig) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	end := make(chan struct{})
+	observed := make(chan error, 1)
+	go func() {
+		if err := claude.Follow(ctx, c.cfg, c.session, c.starter, end); err != nil {
+			observed <- fmt.Errorf("follow Claude session %s: %w", c.session.ID, err)
+			return
+		}
+		observed <- nil
+	}()
+
+	signals := make(chan os.Signal, 4)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(signals)
+	cmd := exec.CommandContext(context.WithoutCancel(ctx), c.bin, c.args...) //nolint:gosec // the user's claude and arguments
+	cmd.Dir = c.dir
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = c.in, c.out, c.errout
+	// Claude owns the terminal from now until it exits: status goes to the
+	// log, never into its TUI.
+	if err := c.status.toLog(c.log); err != nil {
+		return fmt.Errorf("the status log: %w", err)
+	}
+	if err := cmd.Start(); err != nil {
+		c.status.toTerminal()
+		return fmt.Errorf("start claude: %w", err)
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	var waitErr error
+	forwarded := false
+	for running := true; running; {
+		select {
+		case waitErr = <-exited:
+			running = false
+			c.status.toTerminal()
+		case sig := <-signals:
+			switch {
+			case sig == os.Interrupt: // Ctrl-C reached claude from the terminal
+			case !forwarded:
+				forwarded = true
+				_ = cmd.Process.Signal(sig) //nolint:errcheck // claude may have exited already
+			default:
+				// Claude ignored the first one: whoever sent them wants it gone.
+				c.status.printf("%v again: killing claude", sig)
+				_ = cmd.Process.Kill() //nolint:errcheck // claude may have exited already
+			}
+		case err := <-observed:
+			c.status.printf("streaming stopped: %v; claude keeps running unobserved", err)
+			observed = nil
+		}
+	}
+	close(end)
+	for observed != nil {
+		select {
+		case err := <-observed:
+			if err != nil {
+				c.status.printf("%v", err)
+			}
+			observed = nil
+		case sig := <-signals:
+			// Claude has exited: stop streaming now rather than after the
+			// settle and the final flush. Follow only stops the streams.
+			c.status.printf("%v: stopping the streams without closing them; the next run resumes them", sig)
+			cancel()
+		}
+	}
+	return exitCode(waitErr)
+}
+
+// launchDir is where claude runs: this process's directory when it is in
+// the checkout, else the checkout root.
+func launchDir(repo string) string {
+	wd, err := os.Getwd()
+	if err != nil {
+		return repo
+	}
+	for _, d := range []string{wd, resolved(wd)} {
+		if rel, err := filepath.Rel(repo, d); err == nil && filepath.IsLocal(rel) {
+			return d
+		}
+	}
+	return repo
+}
+
+func resolved(path string) string {
+	if r, err := filepath.EvalSymlinks(path); err == nil {
+		return r
+	}
+	return path
+}
+
+// newSessionID is a random (version 4) UUID, as claude's --session-id needs.
+func newSessionID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("generate a session ID: %w", err)
+	}
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	h := hex.EncodeToString(b[:])
+	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:], nil
+}
+
+// ensureStateDir creates <repo>/.entire/tmp (0700) if missing, and refuses
+// it when .entire or .entire/tmp is a symbolic link: the stream state, its
+// lock and the status log go there, and a link committed to
+// a cloned checkout must not send them elsewhere.
+func ensureStateDir(repo string) error {
+	dir, err := os.OpenRoot(repo)
+	if err != nil {
+		return fmt.Errorf("open the checkout: %w", err)
+	}
+	rel := ""
+	for _, name := range strings.Split(stateDir, "/") {
+		rel = filepath.Join(rel, name)
+		if err := dir.Mkdir(name, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+			_ = dir.Close()
+			return fmt.Errorf("create %s: %w", filepath.Join(repo, rel), err)
+		}
+		child, err := localfs.Child(dir, name)
+		_ = dir.Close()
+		if err != nil {
+			return fmt.Errorf("refusing the live stream's state directory %s: %w; remove it (a symbolic link there would write outside the checkout)", filepath.Join(repo, rel), err)
+		}
+		dir = child
+	}
+	_ = dir.Close()
+	return nil
+}
+
+// exitCode turns claude's Wait result into the command's result: nil for
+// status 0, an *ExitCodeError otherwise (128+N when a signal killed it).
+func exitCode(err error) error {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		if err != nil {
+			return fmt.Errorf("run claude: %w", err)
+		}
+		return nil
+	}
+	if ws, ok := exit.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+		return &ExitCodeError{Code: 128 + int(ws.Signal())}
+	}
+	return &ExitCodeError{Code: exit.ExitCode()}
+}
+
+// linkStarter prints a session's live link the first time it starts and
+// remembers the sessions started, in order, for the summary.
+type linkStarter struct {
+	*sessionsource.Starter
+
+	link func(sessionID string)
+	mu   sync.Mutex
+	ids  []string
+}
+
+// started returns the IDs of the sessions started so far.
+func (s *linkStarter) started() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.ids)
+}
+
+// Start starts t and prints its link once.
+func (s *linkStarter) Start(ctx context.Context, t sessionsource.Transcript) (sessionsource.Session, error) {
+	sess, err := s.Starter.Start(ctx, t)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // claude reports it with the session
+	}
+	s.mu.Lock()
+	first := !slices.Contains(s.ids, t.SessionID)
+	if first {
+		s.ids = append(s.ids, t.SessionID)
+	}
+	s.mu.Unlock()
+	if first {
+		s.link(t.SessionID)
+	}
+	return sess, nil
+}
+
+// liveLink describes where session id can be watched: the API's viewer
+// stream, once the target is known.
+func liveLink(id, apiURL, repoID string) string {
+	if apiURL == "" {
+		return "live: session " + id
+	}
+	return "live: session " + id + " at " + apiURL + "/api/v0/repos/" + url.PathEscape(repoID) + "/stream/sessions/" + url.PathEscape(id) + "/events"
+}
+
+// statusWriter prints prefixed status lines, one at a time: to the
+// terminal (stderr), or, while claude runs, to a log file. Lines that mean
+// streaming stopped are also kept for the summary when they went to the log.
+type statusWriter struct {
+	mu      sync.Mutex
+	w       io.Writer // the terminal
+	log     *os.File  // non-nil while claude runs
+	dir     *os.Root  // the log's directory, while claude runs
+	logPath string
+	logSize int64
+	logErr  error    // the log couldn't be written: lines are dropped
+	serious []string // lines that went to the log and mean streaming stopped
+}
+
+func (s *statusWriter) line(msg string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.logPath == "" {
+		fmt.Fprintln(s.w, statusPrefix+msg)
+		return
+	}
+	if stopsStreaming(msg) && len(s.serious) < 32 {
+		s.serious = append(s.serious, msg)
+	}
+	s.writeLog(time.Now().Format(time.RFC3339) + " " + msg + "\n")
+}
+
+func (s *statusWriter) printf(format string, args ...any) { s.line(fmt.Sprintf(format, args...)) }
+
+// toLog sends the lines to path (appended, 0600) until toTerminal. It
+// fails, keeping the lines on the terminal, when path can't be opened: its
+// directory or path itself is a symbolic link (refused), or it can't be
+// created.
+func (s *statusWriter) toLog(path string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	dir := filepath.Dir(path)
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return fmt.Errorf("inspect the status log's directory: %w", err)
+	}
+	if info.Mode().Type() != fs.ModeDir {
+		return fmt.Errorf("%s must be a real directory (symbolic links are refused)", dir)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", dir, err)
+	}
+	s.dir, s.logPath = root, path
+	s.openLog()
+	if s.log == nil {
+		err := s.logErr
+		s.closeLog()
+		return err
+	}
+	return nil
+}
+
+// toTerminal sends the lines to the terminal again.
+func (s *statusWriter) toTerminal() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closeLog()
+}
+
+func (s *statusWriter) closeLog() {
+	if s.log != nil {
+		_ = s.log.Close()
+		s.log = nil
+	}
+	if s.dir != nil {
+		_ = s.dir.Close()
+		s.dir = nil
+	}
+	s.logPath = ""
+}
+
+// openLog opens the log for appending, never through a symbolic link.
+func (s *statusWriter) openLog() {
+	name := filepath.Base(s.logPath)
+	if info, err := s.dir.Lstat(name); err == nil && !info.Mode().IsRegular() {
+		s.logErr = fmt.Errorf("%s is not a regular file (symbolic links are refused); remove it", s.logPath)
+		return
+	}
+	f, err := s.dir.OpenFile(name, os.O_WRONLY|os.O_APPEND|os.O_CREATE|noFollow, 0o600)
+	if err != nil {
+		s.logErr = err
+		return
+	}
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		s.logErr = err
+		return
+	}
+	s.log, s.logSize = f, info.Size()
+}
+
+// writeLog appends text, moving a log over maxLogBytes to <log>.1 first.
+func (s *statusWriter) writeLog(text string) {
+	if s.log != nil && s.logSize+int64(len(text)) > maxLogBytes {
+		_ = s.log.Close()
+		s.log = nil
+		// Rename replaces the name itself, never a link's target.
+		name := filepath.Base(s.logPath)
+		if err := s.dir.Rename(name, name+".1"); err != nil {
+			s.logErr = err
+		}
+		s.openLog()
+	}
+	if s.log == nil {
+		return
+	}
+	n, err := s.log.WriteString(text)
+	s.logSize += int64(n)
+	if err != nil {
+		s.logErr = err
+	}
+}
+
+// stopsStreaming tells the status lines that mean a stream, or all of
+// them, stopped (as opposed to retries and progress).
+func stopsStreaming(msg string) bool {
+	for _, m := range []string{" stopped: ", "streaming stopped", livestream.ErrUnauthorized.Error(), "cannot start its stream", "were not all sent", "Gave up sending"} {
+		if strings.Contains(msg, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// summary prints, once streaming stopped, each streamed session's delivery
+// from the stream state, the lines that meant streaming stopped while
+// claude ran, and where the full log is (logPath, "" when there is none).
+func (s *statusWriter) summary(ids []string, statePath, logPath string) {
+	s.mu.Lock()
+	serious, logErr := s.serious, s.logErr
+	s.mu.Unlock()
+	if len(ids) == 0 {
+		s.line("no Claude session was streamed")
+	}
+	state := map[string]struct {
+		LastSeq int64 `json:"lastSeq"`
+		LastAck int64 `json:"lastAck"`
+		Closed  bool  `json:"closed"`
+	}{}
+	if data, err := os.ReadFile(statePath); err == nil { //nolint:gosec // the checkout's own state file
+		_ = json.Unmarshal(data, &state) //nolint:errcheck // a bad file shows as unknown below
+	}
+	for _, id := range ids {
+		e, ok := state[id]
+		switch {
+		case !ok:
+			s.printf("session %s: delivery unknown", id)
+		case e.Closed:
+			s.printf("session %s: closed, %d events acked", id, e.LastAck)
+		default:
+			s.printf("session %s: open (the next run or attach resumes it), %d of %d events acked", id, e.LastAck, e.LastSeq)
+		}
+	}
+	for _, msg := range serious {
+		s.line(msg)
+	}
+	switch {
+	case logPath == "": // nothing went to a log
+	case logErr != nil:
+		s.printf("the status log %s could not be written: %v", logPath, logErr)
+	default:
+		s.printf("status while claude ran: %s", logPath)
+	}
+}
+
+// cliVersionEnv is set by the entire CLI's external-command dispatcher to its
+// own version when it runs a plugin.
+const cliVersionEnv = "ENTIRE_CLI_VERSION"
+
+// cliVersion is session.open's cliVersion: the version of the entire CLI
+// installed here, as checkpoints record it, not this plugin's. The
+// dispatcher passes it in ENTIRE_CLI_VERSION; run directly, the CLI is asked
+// (`entire version`), and "unknown" is used if that fails.
+func cliVersion(ctx context.Context, creds *entireapi.Resolver, report func(string)) string {
+	if v := strings.TrimSpace(os.Getenv(cliVersionEnv)); v != "" {
+		return v
+	}
+	v, err := creds.CLIVersion(ctx)
+	if err != nil {
+		report(fmt.Sprintf("session.open's cliVersion is unknown: %v", err))
+		return "unknown"
+	}
+	return v
+}
+
+// claudeHome resolves Claude's home: home, else ~/.claude.
+func claudeHome(home string) (string, error) {
+	if home == "" {
+		userHome, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("resolve user home: %w", err)
+		}
+		home = filepath.Join(userHome, ".claude")
+	}
+	abs, err := filepath.Abs(home)
+	if err != nil {
+		return "", fmt.Errorf("resolve Claude home: %w", err)
+	}
+	return abs, nil
+}

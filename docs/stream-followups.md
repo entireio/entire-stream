@@ -1,0 +1,206 @@
+# Stream follow-ups
+
+What is left after [the Claude stream spec](specs/claude-stream.md)
+([plan](specs/claude-stream-plan.md)). Each item says what, why, and
+where it goes, following [the architecture](stream-architecture.md).
+
+## Protocol and content
+
+1. **Redaction.** Required before any non-local environment. What: redact each
+   complete transcript line (`redact.JSONLBytes`) before the adapter sees it;
+   later a CLI helper that applies the repo's settings. Why: content is sent
+   unredacted today, so secrets in prompts or tool output reach the server.
+   Where: `sessionsource`, before `Feed`; bump `sessionsource.Format` (streams
+   restart once).
+
+2. **Turn events.** `subagent.spawned` is done (`sessionsource/2`: from
+   the CLI's `result.agent.id`, named through `Transcript.Subagents`; see
+   the spec). Postponed: `turn.start` and `turn.end`. What: send them, with
+   turn numbers on events (every event has `turn` 0 today). Why: the viewer
+   shows "turn: none yet". Where: once the CLI's transcript library has
+   settled turn markers (its first `turn_end` record op was withdrawn),
+   `sessionsource` derives the events generically from the records; format
+   bump; agent packages unchanged.
+
+3. **Live and stored must not differ for oversized content.** What: today
+   `sessionsource` cuts strings over 256 KiB and replaces records over 1 MiB
+   or events over 2 MiB with placeholders, while checkpoints keep the full
+   content, so a session with a huge tool output renders differently live and
+   stored. Decide: apply the same caps in the CLI library when it writes
+   checkpoints (identical by construction), or have entire-api raise its
+   per-record and 32 MiB per-session limits. Where: the CLI's transcript
+   library, or entire-api's ingest limits.
+
+4. **`session.open` capabilities and repo.** What: send
+   `capabilities: {mode: "observe", prompt: false, cancel: false,
+   permissions: false, config: false}` and `repo` (the repo ID). Why: the
+   protocol has every session declare its capabilities and the server puts
+   them in the snapshot for viewers; `repo` catches misrouting. Where:
+   `sessionsource` (`session.open` body); format bump.
+
+5. **`notice` events.** What: send the stream's user-relevant diagnostics as
+   `notice {level, text}`: content capped, transcript replaced (new stream),
+   stream refused. Why: today they only reach the local `stream.log`, so a
+   viewer can't tell why content is missing. Where: `sessionsource` and
+   `livestream` emit; never transcript content.
+
+6. **Model.** What: show which model ran. Why: `session.open` leaves it out
+   (it must be identical on every run, and the model is only known after the
+   first reply), and the compact format has no model field, so neither live
+   nor stored sessions show it. Where: an optional field in the CLI's
+   transcript format (e.g. on assistant lines); nothing on our side beyond
+   the record.
+
+7. **Images.** What: stream image content. Why: inline base64 would bloat
+   records and hit the size caps, so images are not streamed. Where: follow
+   the CLI's image externalization in its adapter; `sessionsource` only if the
+   records change shape.
+
+8. **Heartbeat.** What: a seq-less liveness signal for open sessions. Why:
+   open sessions silent for more than 1 h drop out of the session list (still
+   reachable by ID). Where: entire-api first (the server side's empty-batch
+   proposal), then `livestream`, outside the seq space.
+
+## Other agents
+
+9. **Codex and Pi on the final path.** What: an agent package for each, next
+   to `internal/claude`: where its transcripts live, when they change (its
+   hooks or file events), and which CLI adapter to build. Why: `entire stream`
+   streams only Claude. Codex and Pi were streamed by the ACP prototype,
+   which is deleted; nothing streams them now. Where: new `internal/codex`,
+   `internal/pi`, and `streamcmd` subcommands; nothing changes in
+   `sessionsource` or `livestream`. Copy what helps from git history: commit
+   `ef1e35c` is the last with the prototype: its `internal/streamobserver`
+   (Pi session discovery and watching, Pi's branch handling, Pi fixtures in
+   its `testdata/`), `internal/stream` (Codex attachment over its app-server,
+   Codex event mapping; native Codex fixtures in the root `testdata/stream/`)
+   and `internal/claudehooks` (the Pi extension). Copy, don't restore them as
+   packages.
+
+## Client robustness
+
+10. **`Retry-After` and jitter.** What: honour `Retry-After` on 429/503 and add
+    jitter to the backoff. Why: the backoff (250 ms doubling to 10 s) ignores
+    the server's hint, and many clients after an outage retry in lockstep.
+    Where: `livestream` (`Stream.retry`, `Client.backoff`).
+
+11. **A refused stream is resumed on every run.** What: remember a terminal
+    refusal (`stream_superseded`, `session_too_large`, other 4xx) in the stream
+    state, and decide per code whether a later run skips the session or starts
+    a new stream. Why: the state entry stays open, so every restart resumes the
+    refused stream and is refused again, with the same message. Where:
+    `livestream` (state entry and `begin`).
+
+12. **`begin` rereads the transcript under the client mutex.** What: position
+    the source (`ResetTo(lastAck+1)`, which rereads from line 1) outside
+    `Client.mu`. Why: resuming a large session blocks every other `Open` until
+    the reread ends. Where: `livestream.Client.Open`/`begin`.
+
+13. **An unknown `--context` or `ENTIRE_CONTEXT` doesn't fail fast.** What:
+    treat `entire` failing because the context isn't saved like a missing
+    login: refuse before Claude starts. Why: today `entire stream claude`
+    prints it as transient ("cannot get a token yet (retrying while
+    streaming)", with the CLI's own hint `entire auth contexts`), then
+    launches Claude anyway, and nothing is ever sent: the retries keep
+    failing for the whole session. Where: `entireapi` (`fetchToken`: a
+    distinct error for an unknown context, like `ErrNotLoggedIn`), which
+    `streamcmd` already refuses before launching.
+
+14. **Windows.** What: enforce the state-file lock and refuse symlinks on
+    Windows, and run the suite there. Why: the lock is a no-op and
+    `O_NOFOLLOW` is Unix only (`os.Root` still blocks escapes), and nothing
+    was tested on Windows. Where: `livestream` (`lock_other.go`, state), and
+    `streamcmd` (`nofollow_other.go`).
+
+15. **Human check of the interactive TUI.** What: check permission prompts,
+    Ctrl-C and `/resume` under `entire stream claude` behave exactly as
+    without it. Why: interactive sessions stream (checked by hand), but these
+    interactions were never checked. Where: the plan's phase 7 item; fix in
+    `streamcmd` (`launch`) if anything differs.
+
+## Dependencies, release and cleanup
+
+16. **Pin a CLI release tag.** What: `go.mod` pins the CLI's merge commit on
+    `main` (`629396e3d`, "Merge pull request #2848 from
+    entireio/victor/export-jsonl-adapter"); no nightly tag contained it yet.
+    Pin the first v0.12.1 nightly (or release) that contains it. Why: a
+    commit on `main` can't disappear, but a tag names a tested build. A
+    pseudo-version pin must stay on its repo's default branch: `mise run
+    lint:pins` (run by `mise run lint` in CI) fails otherwise. Where:
+    `go.mod` (the format string includes the CLI version, so streams restart
+    once).
+
+17. **Server branches merged and deployed** (for entire-api's owners). What:
+    the live-session ingest and viewer routes (`soph/live-session-stream`,
+    `soph/live-session-snapshot-state`, including the percent-encoded session
+    ID fix `1107756b3`), the live-to-stored handover once a checkpoint lands,
+    and deleting live rows after it. Why: the stream only works against a
+    server running those branches. Where: entire-api.
+
+18. **Large snapshots stall without `Accept: text/event-stream`** (for
+    entire-api's owners). What: the viewer stream's `snapshot` frame of a
+    large session (a 432 000-byte tool output) didn't arrive when the request
+    had no `Accept: text/event-stream`; with it, it did. Why: a client that
+    leaves the header out hangs without an error. Where: entire-api's viewer
+    stream handler.
+
+19. **Viewers.** What: commit the v2 viewer's fixes (one multiplexed
+    connection instead of one per session; subagent ids sent with plain `:`),
+    give it per-session URLs so `streamcmd` can print a deep link, and have
+    entire.io's production viewer render live sessions. Why: the v2 fixes are
+    uncommitted in `web-viewer-v2`, the live link today is the API's event
+    stream URL, and production has no live view yet. Where: `web-viewer-v2`,
+    then `streamcmd` (`liveLink`), and entire.io.
+
+20. **Distribution.** What: build and publish `entire-stream` for users (or
+    bundle it with the CLI's managed plugins). Why: today it is `go build`
+    plus `entire plugin install` from a checkout. Where: release automation,
+    decided with the CLI's owners.
+
+21. **Pull request.** What: open a PR for this branch (the trail exists) once
+    item 16's dependency is merged, since CI pins it. Where: entire-stream.
+
+## Subagents
+
+22. **Subagents of subagents.** What: link a subagent's own launches
+    (`subagent.spawned` on the child's stream). Why: only root sessions get
+    `Transcript.Subagents`, so a subagent that launches another one streams
+    it, but its card isn't linked. Where: `claude` (`start`: pass the naming
+    for child sessions too, with the child's id as the parent).
+
+23. **Spawns in the replay tool.** What: have `tools/stream-replay` set
+    `Subagents` and `--check` compare the snapshot's `subagents` list with the
+    transcript's `result.agent.id`s. Why: replays send no `subagent.spawned`
+    today, so the contract check doesn't cover it. Where:
+    `tools/stream-replay` (`main.go`, `check.go`).
+
+## Command shape
+
+24. **`/clear` and `/resume` inside Claude switch sessions.** What: follow
+    the session Claude switches to. Why: `/clear`, or `/resume` of another
+    conversation inside a running Claude, starts a new session ID that
+    `entire stream claude` doesn't follow; the first session's stream goes
+    quiet (`entire stream list` shows the new ID at the top, to `attach` it by
+    hand). Where: `claude` (`Follow`: notice a new transcript in the store
+    whose first lines continue the followed one) and `streamcmd`; needs
+    evidence of what Claude writes on a switch.
+
+25. **Attached sessions are never closed.** What: an end signal for a
+    session `entire stream attach` follows. Why: a session someone else
+    started has none, so its stream stays open until the next run or the
+    server's retention, and drops out of the session list after 1 h of
+    silence (still reachable by ID). Where: `claude` (e.g. Claude's process
+    gone and the transcript quiet) or the server's heartbeat (item 8).
+
+26. **The `--resume` picker and an ID-less `--fork-session`.** What: support
+    them under `entire stream claude`. Why: both are refused, since the
+    session's ID must be known before Claude starts. Where: `streamcmd` plus
+    `claude` (follow the transcript that appears in the store after launch),
+    if users need them.
+
+27. **Other claude options that change where the session is.** What:
+    decide for `--worktree` (`-w`), `--from-pr`, `--teleport`, `--cloud`,
+    `--bg` and `--no-session-persistence`. Why: they run the session in
+    another folder, elsewhere, or without a transcript; `entire stream claude`
+    passes them through and then streams nothing ("wrote no transcript").
+    Where: `streamcmd` (`chooseSession`: refuse them with a hint, or follow).

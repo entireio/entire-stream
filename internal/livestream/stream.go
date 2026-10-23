@@ -1,0 +1,549 @@
+package livestream
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+// The server's 409 codes the client acts on, and the 413 one that gets its
+// own message.
+const (
+	codeSeqGap           = "seq_gap"
+	codeWrongCell        = "wrong_cell"
+	codeSessionClosed    = "session_closed"
+	codeStreamSuperseded = "stream_superseded"
+	codeSessionTooLarge  = "session_too_large"
+)
+
+// tsLayout is RFC 3339 with milliseconds, as the server expects event ts.
+const tsLayout = "2006-01-02T15:04:05.000Z07:00"
+
+// errClosedByServer ends a stream as finished: the server already has its
+// session.close.
+var errClosedByServer = errors.New("session closed on the server")
+
+// Stream is one session's stream. The source ends it: session.close is its
+// last event, and the stream is finished once the server acks it.
+type Stream struct {
+	c         *Client
+	sessionID string
+	format    string // src.Format(), saved with the stream
+	src       Source
+
+	ctx      context.Context // cancelled by Stop and by the client's failure
+	cancel   context.CancelFunc
+	flushReq chan *flushWaiter
+	done     chan struct{}
+
+	// Owned by the run goroutine.
+	streamID    string    // replaced when the source changed
+	lastSeq     int64     // seq of the last event taken from src
+	lastAck     int64     // the server's last ack
+	sent        int64     // highest seq in a POST since the last resend
+	buf         []pending // taken from src, not acked yet, in seq order
+	bufBytes    int
+	closeSeq    int64 // seq of session.close once taken, else 0
+	waiters     []*flushWaiter
+	fails       int       // failed attempts since the last 200
+	retryAt     time.Time // non-zero: send again at this time, regardless of FlushDelay
+	authRetried bool      // the last response was a 401 and the token was refreshed
+	lastErr     error     // the last retry error; once done is closed, the stream's end
+	reported    string    // the last retry error reported, to report each one once
+}
+
+// pending is one encoded event in the send buffer.
+type pending struct {
+	seq  int64
+	data []byte
+	at   time.Time // when it was taken from the source
+}
+
+// flushWaiter is one Flush call. target is the seq it waits for, -1 until
+// the source has nothing more.
+type flushWaiter struct {
+	ctx    context.Context
+	target int64
+	ch     chan error // buffered; receives the result once
+}
+
+// wireEvent is an event as POSTed.
+type wireEvent struct {
+	Seq  int64           `json:"seq"`
+	TS   string          `json:"ts"`
+	Kind string          `json:"kind"`
+	Turn int             `json:"turn,omitempty"`
+	Body json.RawMessage `json:"body"`
+}
+
+// response is the part of the server's JSON answer the client reads.
+type response struct {
+	status  int
+	ack     int64
+	hasAck  bool
+	code    string
+	message string
+}
+
+func newStream(c *Client, sessionID, format string, src Source, st streamState) *Stream {
+	ctx, cancel := context.WithCancel(c.ctx)
+	s := &Stream{
+		c: c, sessionID: sessionID, streamID: st.streamID, format: format, src: src,
+		ctx: ctx, cancel: cancel,
+		flushReq: make(chan *flushWaiter),
+		done:     make(chan struct{}),
+		lastSeq:  st.lastAck, lastAck: st.lastAck, sent: st.lastAck,
+	}
+	return s
+}
+
+// Flush sends every event the source has now and waits until the server has
+// acked them, or ctx ends. It returns nil once they are acked or the stream
+// finished, and the stream's error if it stopped or failed first.
+func (s *Stream) Flush(ctx context.Context) error {
+	w := &flushWaiter{ctx: ctx, target: -1, ch: make(chan error, 1)}
+	select {
+	case s.flushReq <- w:
+	case <-s.done:
+		return s.lastErr
+	case <-ctx.Done():
+		return fmt.Errorf("flush live stream %s: %w", s.sessionID, ctx.Err())
+	}
+	select {
+	case err := <-w.ch:
+		return err
+	case <-ctx.Done():
+		return fmt.Errorf("flush live stream %s: %w", s.sessionID, ctx.Err())
+	}
+}
+
+// Stop stops sending and leaves the stream open, so a later run resumes it.
+// It aborts a POST in flight and returns once the stream's goroutine has
+// exited. Stopping an ended stream does nothing.
+func (s *Stream) Stop() {
+	s.cancel()
+	<-s.done
+}
+
+// Done is closed once the stream ended: session.close is acked (Flush then
+// returns nil), the stream failed (Flush returns why), or Stop was called
+// (ErrStopped).
+func (s *Stream) Done() <-chan struct{} { return s.done }
+
+func (s *Stream) run() {
+	err := s.loop()
+	switch {
+	case err == nil:
+	case errors.Is(err, ErrStopped), errors.Is(err, ErrUnauthorized):
+		// Stop is the caller's own doing; the client reported its failure.
+	default:
+		s.c.report("live stream %s stopped: %v", s.sessionID, err)
+	}
+	s.lastErr = err
+	for _, w := range s.waiters {
+		w.ch <- err
+	}
+	s.waiters = nil
+	s.c.forget(s)
+	s.cancel()
+	close(s.done)
+}
+
+// loop takes events from the source and sends them until the stream ends.
+// It returns nil when session.close is acked.
+func (s *Stream) loop() error {
+	timer := time.NewTimer(time.Hour)
+	defer timer.Stop()
+	for {
+		if err := s.take(); err != nil {
+			return err
+		}
+		s.resolveWaiters()
+		if s.closeSeq > 0 && s.lastAck >= s.closeSeq {
+			return nil
+		}
+		wait, now := s.nextSend(time.Now())
+		if now {
+			if err := s.send(); err != nil {
+				if errors.Is(err, errClosedByServer) {
+					return nil
+				}
+				return err
+			}
+			continue
+		}
+		var timeout <-chan time.Time
+		if wait > 0 {
+			timer.Reset(wait)
+			timeout = timer.C
+		}
+		var ready <-chan struct{}
+		if !s.full() && s.closeSeq == 0 {
+			ready = s.src.Ready()
+		}
+		select {
+		case <-s.ctx.Done():
+			return s.stopErr()
+		case <-timeout:
+		case <-ready:
+		case w := <-s.flushReq:
+			s.waiters = append(s.waiters, w)
+		}
+		timer.Stop()
+	}
+}
+
+// stopErr is why the stream's context ended.
+func (s *Stream) stopErr() error {
+	if err := context.Cause(s.c.ctx); err != nil {
+		return fmt.Errorf("live stream %s: %w", s.sessionID, err)
+	}
+	return ErrStopped
+}
+
+// full reports whether the buffer holds enough to send right away; the
+// stream takes no more from the source until it drains.
+func (s *Stream) full() bool {
+	return len(s.buf) >= maxBatchEvents || s.bufBytes >= flushBytes
+}
+
+// take moves the source's available events into the buffer, numbering them.
+func (s *Stream) take() error {
+	for !s.full() && s.closeSeq == 0 {
+		e, ok, err := s.src.Next()
+		if err != nil {
+			if errors.Is(err, ErrSourceChanged) && s.lastSeq > 0 {
+				if err := s.restart(err); err != nil {
+					return err
+				}
+				continue
+			}
+			return fmt.Errorf("read events: %w", err)
+		}
+		if !ok {
+			s.setTargets(s.lastSeq)
+			return nil
+		}
+		seq := s.lastSeq + 1
+		now := time.Now()
+		ts := e.TS
+		if ts.IsZero() {
+			ts = now
+		}
+		data, err := json.Marshal(wireEvent{Seq: seq, TS: ts.UTC().Format(tsLayout), Kind: e.Kind, Turn: e.Turn, Body: e.Body})
+		if err != nil {
+			return fmt.Errorf("encode event %d (%s): %w", seq, e.Kind, err)
+		}
+		s.buf = append(s.buf, pending{seq: seq, data: data, at: now})
+		s.bufBytes += len(data)
+		s.lastSeq = seq
+		if e.Kind == kindClose {
+			s.closeSeq = seq
+			s.setTargets(seq)
+		}
+	}
+	return nil
+}
+
+// setTargets gives the waiting Flush calls their target: everything the
+// source has had up to now.
+func (s *Stream) setTargets(seq int64) {
+	for _, w := range s.waiters {
+		if w.target < 0 {
+			w.target = seq
+		}
+	}
+}
+
+// resolveWaiters answers the Flush calls whose events are acked and drops
+// those whose context ended.
+func (s *Stream) resolveWaiters() {
+	kept := s.waiters[:0]
+	for _, w := range s.waiters {
+		switch {
+		case w.ctx.Err() != nil:
+		case w.target >= 0 && s.lastAck >= w.target:
+			w.ch <- nil
+		default:
+			kept = append(kept, w)
+		}
+	}
+	clear(s.waiters[len(kept):])
+	s.waiters = kept
+}
+
+// nextSend decides whether to POST now, or how long to wait before it.
+// A zero wait with send false means: wait for the source or a Flush.
+func (s *Stream) nextSend(now time.Time) (wait time.Duration, send bool) {
+	if len(s.buf) == 0 {
+		return 0, false
+	}
+	if !s.retryAt.IsZero() {
+		if d := s.retryAt.Sub(now); d > 0 {
+			return d, false
+		}
+		return 0, true
+	}
+	if len(s.waiters) > 0 || s.full() {
+		return 0, true
+	}
+	if d := s.buf[0].at.Add(s.c.cfg.FlushDelay).Sub(now); d > 0 {
+		return d, false
+	}
+	return 0, true
+}
+
+// batch returns the body of the next POST, from the front of the buffer,
+// within the server's limits (one oversized event goes alone), and its last
+// seq.
+func (s *Stream) batch() (body []byte, last int64) {
+	const prefix, suffix = `{"events":[`, `]}`
+	size := len(prefix) + len(suffix)
+	n := 0
+	for n < len(s.buf) && n < maxBatchEvents {
+		add := len(s.buf[n].data) + 1
+		if n > 0 && size+add > maxBatchBytes {
+			break
+		}
+		size += add
+		n++
+	}
+	b := make([]byte, 0, size)
+	b = append(b, prefix...)
+	for i, p := range s.buf[:n] {
+		if i > 0 {
+			b = append(b, ',')
+		}
+		b = append(b, p.data...)
+	}
+	b = append(b, suffix...)
+	return b, s.buf[n-1].seq
+}
+
+// send POSTs the next batch and acts on the response. It returns an error
+// only when the stream must end.
+func (s *Stream) send() error {
+	body, last := s.batch()
+	s.sent = max(s.sent, last)
+	res, err := s.post(body)
+	if err != nil {
+		if s.ctx.Err() != nil {
+			return s.stopErr()
+		}
+		s.retry(err, false)
+		return nil
+	}
+	if res.status != http.StatusUnauthorized {
+		s.authRetried = false
+	}
+	switch {
+	case res.status == http.StatusOK:
+		if !res.hasAck {
+			s.retry(errors.New("server answered 200 without an ack"), false)
+			return nil
+		}
+		return s.acked(res.ack, last)
+	case res.status == http.StatusUnauthorized:
+		if s.authRetried {
+			s.c.unauthorized()
+			return ErrUnauthorized
+		}
+		s.authRetried = true
+		if err := s.c.cfg.Credentials.RefreshToken(s.ctx); err != nil {
+			s.retry(fmt.Errorf("refresh token after 401: %w", err), false)
+			return nil
+		}
+		s.retry(errors.New("server refused the token (401); refreshed it"), true)
+	case res.status == http.StatusConflict && res.code == codeWrongCell:
+		if err := s.c.cfg.Credentials.RefreshTarget(s.ctx); err != nil {
+			s.retry(fmt.Errorf("refresh target after wrong_cell: %w", err), false)
+			return nil
+		}
+		s.retry(errors.New("repo moved to another cell (wrong_cell); refreshed the target"), true)
+	case res.status == http.StatusConflict && res.code == codeSeqGap:
+		if err := s.resync(res.ack); err != nil {
+			return err
+		}
+		s.retry(fmt.Errorf("server has events up to %d (seq_gap); resending from %d", res.ack, res.ack+1), true)
+	case res.status == http.StatusConflict && res.code == codeSessionClosed:
+		ack := s.lastAck
+		if res.hasAck {
+			ack = res.ack
+		}
+		if s.closeSeq == 0 || s.closeSeq > ack {
+			// The close the server has is not this run's: an earlier run's
+			// session.close was stored but its ack lost, and the session
+			// went on (claude --resume). Its new events need a new stream.
+			return s.restart(errors.New("the server closed this stream with an earlier run's session.close"))
+		}
+		s.c.report("live stream %s: the server already closed this session", s.sessionID)
+		s.lastAck = ack
+		s.save(true)
+		return errClosedByServer
+	case res.status == http.StatusTooManyRequests || res.status >= http.StatusInternalServerError:
+		s.retry(&ServerError{StatusCode: res.status, Code: res.code, Message: res.message}, false)
+	default:
+		return &ServerError{StatusCode: res.status, Code: res.code, Message: res.message}
+	}
+	return nil
+}
+
+// retry schedules the next attempt after err: with backoff, or right away
+// when soon is set and this is the first failure in a row.
+func (s *Stream) retry(err error, soon bool) {
+	s.fails++
+	delay := time.Duration(0)
+	if !soon || s.fails > 1 {
+		delay = s.c.backoff(s.fails)
+	}
+	s.retryAt = time.Now().Add(delay)
+	s.lastErr = err
+	if msg := err.Error(); msg != s.reported {
+		s.reported = msg
+		s.c.report("live stream %s: %s; retrying", s.sessionID, msg)
+	}
+}
+
+// acked applies a 200's ack for a POST that ended at seq last.
+func (s *Stream) acked(ack, last int64) error {
+	if ack < last || ack > s.lastSeq {
+		// The server has fewer events than it was just sent, or more than
+		// were taken: produce them again from where it is. As for a
+		// seq_gap, at once the first time, with backoff when it repeats.
+		if err := s.resync(ack); err != nil {
+			return err
+		}
+		s.retry(fmt.Errorf("server acked up to %d after events up to %d; resending from %d", ack, last, ack+1), true)
+		return nil
+	}
+	if s.fails > 0 && s.reported != "" {
+		s.c.report("live stream %s: delivering again", s.sessionID)
+	}
+	s.fails, s.retryAt, s.lastErr, s.reported = 0, time.Time{}, nil, ""
+	if ack != s.lastAck {
+		s.lastAck = ack
+		s.save(s.closeSeq > 0 && ack >= s.closeSeq)
+	}
+	n := 0
+	for n < len(s.buf) && s.buf[n].seq <= ack {
+		s.bufBytes -= len(s.buf[n].data)
+		n++
+	}
+	clear(s.buf[:n])
+	s.buf = s.buf[n:]
+	if len(s.buf) == 0 {
+		s.buf = nil // let the backing array go
+	}
+	return nil
+}
+
+// resync drops the buffer and positions the source after ack, the server's
+// last stored seq; the buffer is a cache, so nothing is lost.
+func (s *Stream) resync(ack int64) error {
+	ack = max(ack, 0)
+	s.buf, s.bufBytes = nil, 0
+	s.lastSeq, s.lastAck, s.sent = ack, ack, ack
+	if s.closeSeq > ack {
+		s.closeSeq = 0
+	}
+	s.save(s.closeSeq > 0)
+	if err := s.src.ResetTo(ack + 1); err != nil {
+		if errors.Is(err, ErrSourceChanged) && ack > 0 {
+			return s.restart(err)
+		}
+		return fmt.Errorf("read events again from %d: %w", ack+1, err)
+	}
+	return nil
+}
+
+// restart replaces the stream with a new one from seq 1 after the source
+// reported cause (ErrSourceChanged): the source cannot produce the events
+// the old stream has, so the server replaces them with the new stream's.
+func (s *Stream) restart(cause error) error {
+	s.c.report("live stream %s: %v; starting a new stream", s.sessionID, cause)
+	st, err := s.c.startNew(s.sessionID, s.format, s.streamID, s.src)
+	if err != nil {
+		return err
+	}
+	s.streamID = st.streamID
+	s.buf, s.bufBytes = nil, 0
+	s.lastSeq, s.lastAck, s.sent, s.closeSeq = 0, 0, 0, 0
+	s.fails, s.retryAt = 0, time.Time{}
+	for _, w := range s.waiters {
+		w.target = -1 // what they wait for is numbered anew
+	}
+	return nil
+}
+
+// save writes the stream's state: its stream, last seq and ack, and whether
+// the server has its session.close.
+func (s *Stream) save(closed bool) {
+	s.c.state.put(s.sessionID, stateEntry{
+		StreamID: s.streamID, LastSeq: s.lastSeq, LastAck: s.lastAck, Format: s.format, Closed: closed,
+	}, s.c.report)
+}
+
+// post sends one batch and reads the server's answer.
+func (s *Stream) post(body []byte) (response, error) {
+	creds := s.c.cfg.Credentials
+	token, err := creds.Token(s.ctx)
+	if err != nil {
+		return response{}, fmt.Errorf("get token: %w", err)
+	}
+	apiURL, repoID, err := creds.Target(s.ctx)
+	if err != nil {
+		return response{}, fmt.Errorf("get repo target: %w", err)
+	}
+	u := strings.TrimRight(apiURL, "/") + "/api/v0/repos/" + url.PathEscape(repoID) +
+		"/stream/sessions/" + url.PathEscape(s.sessionID) + "/streams/" + s.streamID + "/events"
+	ctx, cancel := context.WithTimeout(s.ctx, requestTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
+	if err != nil {
+		return response{}, fmt.Errorf("build request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	res, err := s.c.http.Do(req)
+	if err != nil {
+		return response{}, fmt.Errorf("send events: %w", err)
+	}
+	defer res.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes))
+	if err != nil {
+		return response{}, fmt.Errorf("read response (%d): %w", res.StatusCode, err)
+	}
+	return parseResponse(res.StatusCode, data), nil
+}
+
+// parseResponse reads the ack and error code of a response, leniently: an
+// unreadable body leaves them unset and keeps its start as the message.
+func parseResponse(status int, data []byte) response {
+	var v struct {
+		Ack     *int64 `json:"ack"`
+		Code    string `json:"code"`
+		Error   string `json:"error"`
+		Message string `json:"message"`
+	}
+	r := response{status: status}
+	if json.Unmarshal(data, &v) != nil {
+		r.message = strings.TrimSpace(string(data[:min(len(data), 200)]))
+		return r
+	}
+	if v.Ack != nil {
+		r.ack, r.hasAck = *v.Ack, true
+	}
+	r.code = v.Code
+	r.message = v.Message
+	if r.message == "" && v.Error != v.Code {
+		r.message = v.Error
+	}
+	return r
+}

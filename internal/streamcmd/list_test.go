@@ -1,0 +1,83 @@
+package streamcmd
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// list prints the checkout's sessions newest first, as claude:<id>
+// references that attach accepts, with their folder, last write, size and
+// stream; it writes nothing and needs no login.
+func TestListPrintsReferencesAttachAccepts(t *testing.T) {
+	e := newAttachEnv(t)
+	sub := filepath.Join(e.repo, "sub")
+	const (
+		oldID  = "77777777-7777-4777-8777-777777777777"
+		farID  = "88888888-8888-4888-8888-888888888888"
+		listed = "list"
+	)
+	now := time.Now()
+	for _, s := range []struct {
+		dir, id string
+		age     time.Duration
+	}{{e.repo, oldID, time.Hour}, {sub, attachedID, time.Minute}, {"/elsewhere", farID, 0}} {
+		path := e.transcript(s.dir, s.id)
+		appendTo(t, path, transcriptLine(s.dir, s.id, 1))
+		if err := os.Chtimes(path, now.Add(-s.age), now.Add(-s.age)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list := func() string {
+		var out, errout bytes.Buffer
+		if err := Run(t.Context(), []string{listed}, strings.NewReader(""), &out, &errout); err != nil {
+			t.Fatalf("list: %v\n%s", err, errout.String())
+		}
+		return out.String()
+	}
+	out := list()
+	if _, err := os.Stat(filepath.Join(e.repo, ".entire")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("list wrote .entire: %v", err)
+	}
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("list printed\n%s\nwant the checkout's two sessions", out)
+	}
+	for i, want := range []struct{ id, dir string }{{attachedID, "sub"}, {oldID, "."}} {
+		f := strings.Fields(lines[i])
+		if len(f) != 6 || f[0] != "claude:"+want.id || f[1] != want.dir || f[5] != "B" {
+			t.Fatalf("line %d = %q, want claude:%s in %s with its size", i, lines[i], want.id, want.dir)
+		}
+		if wantTime := now.Add(-time.Minute).Local().Format("2006-01-02"); i == 0 && f[2] != wantTime {
+			t.Errorf("line %d's date %q, want %q", i, f[2], wantTime)
+		}
+	}
+
+	// Its first reference attaches, and then shows as streamed.
+	stop := e.attach(t, strings.Fields(lines[0])[0])
+	waitFor(t, "the attached session", func() bool { return len(e.in.stored(attachedID)) == 2 })
+	if stderr, err := stop(); err != nil {
+		t.Fatalf("attach %s: %v\n%s", strings.Fields(lines[0])[0], err, stderr)
+	}
+	if out := list(); !strings.Contains(strings.Split(out, "\n")[0], "stream open") || strings.Contains(strings.Split(out, "\n")[1], "stream") {
+		t.Fatalf("list after attach:\n%s\nwant only the first marked stream open", out)
+	}
+}
+
+// With no session, list says so.
+func TestListEmpty(t *testing.T) {
+	dir := checkout(t)
+	t.Setenv(claudeHomeEnv, filepath.Join(t.TempDir(), "none"))
+	t.Chdir(dir)
+	var out bytes.Buffer
+	if err := Run(t.Context(), []string{"list"}, strings.NewReader(""), &out, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(out.String(), "no Claude sessions in this checkout") {
+		t.Fatalf("list = %q", out.String())
+	}
+}
