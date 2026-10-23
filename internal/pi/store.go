@@ -81,12 +81,14 @@ func (s *store) openRoot() (*os.Root, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open Pi's home: %w", err)
 	}
+	path := s.home
 	for _, name := range []string{sessionsFolder, s.folder} {
+		path = filepath.Join(path, name)
 		child, err := localfs.Child(root, name)
 		if err != nil {
 			// localfs.Child has no sentinel for a link or a file: look again.
 			if info, lerr := root.Lstat(name); lerr == nil && info.Mode().Type() != os.ModeDir {
-				err = fmt.Errorf("%w: %s", ErrNotRegular, filepath.Join(s.home, sessionsFolder, s.folder))
+				err = fmt.Errorf("%w: %s", ErrNotRegular, path)
 			}
 		}
 		_ = root.Close()
