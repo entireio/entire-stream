@@ -97,8 +97,9 @@ var errPiPicker = errors.New("entire stream pi must know the session file before
 //     one when there is none, with --continue removed;
 //   - none of them: a new session file.
 //
-// It refuses Pi's subcommands (config, install, ...), the picker (--resume, -r), --fork, --no-session and
-// --session-dir: the session file would be unknown, missing or elsewhere.
+// It refuses Pi's subcommands (config, install, ...), the picker (--resume,
+// -r), --fork, --no-session and --session-dir: the session file would be
+// unknown, missing or elsewhere.
 func choosePiSession(args []string, r piResolver) (file string, piArgs []string, err error) {
 	// --session <file> goes first, so Pi would read a subcommand as a prompt.
 	if len(args) > 0 && slices.Contains(piSubcommands, args[0]) {
