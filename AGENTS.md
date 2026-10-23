@@ -1,11 +1,11 @@
 # Live stream implementation guidance
 
 This repository streams live agent sessions to entire-api. It is production
-code: the Claude live stream.
+code: the Claude and Pi live streams.
 
 - `cmd/entire-stream`: the `entire stream` external command (`entire stream
-  claude`, `entire stream attach claude:<id>`, `entire stream list`, `entire
-  stream agent-help`). It installs no hooks.
+  claude`, `entire stream pi`, `entire stream attach claude:<id>|pi:<id>`,
+  `entire stream list`, `entire stream agent-help`). It installs no hooks.
 - `tools/stream-replay`: developer tool, not shipped. It replays a
   transcript to entire-api and checks the server's snapshot (`--check`).
 - `internal/streamcmd` (command), `internal/claude` (agent: finds and follows
@@ -27,9 +27,10 @@ stream state and the tests the spec lists are in scope.
   package. `internal/archtest` enforces the table and that every package of
   the module is classified (add a new one to its lists and here).
 - A new agent (Codex) is a new agent package next to `internal/claude`
-  and a `streamcmd` subcommand; `sessionsource` and `livestream` don't change.
-  The earlier ACP prototype streamed Codex and Pi; its code is in git
-  history (up to `ef1e35c`) to copy from, never to restore as a dependency.
+  and `internal/pi`, and a `streamcmd` subcommand; `sessionsource` and
+  `livestream` don't change. The earlier ACP prototype streamed Codex; its
+  code is in git history (up to `ef1e35c`) to copy from, never to restore
+  as a dependency.
 
 ## Working rules
 
@@ -40,9 +41,9 @@ stream state and the tests the spec lists are in scope.
   controls the agent, nothing is written to its settings), session isolation,
   no lost or duplicated events, and honest delivery status.
 - Test the uncertain behaviour and the real integration boundaries (fake
-  `claude` and `entire` on `PATH`, an `httptest` model of entire-api, and
-  runs against a local entire-api checked with `stream-replay --check`).
-  Avoid tests that only mirror the implementation.
+  `claude`, `pi` and `entire` on `PATH`, an `httptest` model of
+  entire-api, and runs against a local entire-api checked with
+  `stream-replay --check`). Avoid tests that only mirror the implementation.
 - Keep the spec in step with what is built, and file what is left as a
   follow-up with what, why and where.
 - `mise run check` (gofmt, golangci-lint, `go mod tidy`, shellcheck, unit

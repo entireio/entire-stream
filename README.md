@@ -1,22 +1,26 @@
 # entire-stream
 
-Streams live agent sessions to Entire: Claude Code sessions to entire-api's
-live sessions, with the `entire stream` command.
+Streams live agent sessions to Entire: Claude Code and Pi sessions to
+entire-api's live sessions, with the `entire stream` command.
 
-## Stream Claude sessions to Entire (live, read-only)
+## Stream Claude and Pi sessions to Entire (live, read-only)
 
 `entire stream` streams this checkout's Claude Code sessions, and their
-subagents (as linked child sessions), to entire-api, so entire.io shows them
-live. The content is Claude's own transcript, converted with the CLI's
-transcript library, so the live view folds like the checkpoint. Nothing can
-prompt or control Claude, and nothing is written to Claude's settings or
-files: no hooks. The command is `entire stream`, the `entire-stream` binary
-from `cmd/entire-stream`.
+subagents (as linked child sessions), and its Pi sessions to entire-api, so
+entire.io shows them live. The content is the agent's own transcript,
+converted with the CLI's transcript library (Pi's through a streaming
+adapter in `internal/pi` until the CLI has one), so the live view folds like
+the checkpoint. The session's model is sent as a `config` event when a reply
+names a new one. Nothing can prompt or control the agent, and nothing is
+written to its settings or files: no hooks. The command is `entire stream`,
+the `entire-stream` binary from `cmd/entire-stream`.
 
 ```text
 entire stream claude [--context NAME] [-- claude-args…]   start a Claude session and stream it
+entire stream pi [--context NAME] [-- pi-args…]           start a Pi session and stream it
 entire stream attach claude:<session-id> [--context NAME]  stream a session that is already open
-entire stream list                                         recent sessions of this checkout, as claude:<id>
+entire stream attach pi:<session-id> [--context NAME]      the same, for a Pi session
+entire stream list                                         this checkout's sessions, as claude:<id> and pi:<id>
 entire stream agent-help [--json]
 ```
 
@@ -34,7 +38,7 @@ Prerequisites:
   To try a build without replacing the installed one, set `ENTIRE_PLUGIN_DIR`
   to a scratch directory before installing and keep it set while running it.
 
-In the checkout (its root or any folder inside it; Claude runs there):
+In the checkout (its root or any folder inside it; the agent runs there):
 
 ```sh
 entire stream claude                          # a new session; then use Claude as usual
@@ -42,6 +46,9 @@ entire stream claude -- --resume <session>    # everything after -- goes to clau
 entire stream claude -- --continue            # the newest session of this folder
 entire stream list                            # claude:<id>, folder, last write, size, stream
 entire stream attach claude:<session>         # a Claude started without entire stream; Ctrl-C stops
+entire stream pi                              # a new Pi session
+entire stream pi -- --continue                # the newest Pi session of this folder
+entire stream attach pi:<session>             # a Pi started without entire stream; Ctrl-C stops
 ```
 
 `entire stream claude` checks the login and the repo, runs `claude` and exits
@@ -53,23 +60,41 @@ are used as given (Claude runs in the folder a resumed session ran in);
 The picker (`--resume` without an ID) and `--fork-session` without
 `--session-id` are refused.
 
-`entire stream attach claude:<id>` streams a session that is already running
-(or ran) in this checkout: its history, then what it writes, until Ctrl-C.
-A bare ID, a subagent's ID and another checkout's session are refused.
+`entire stream pi` does the same for `pi`, and always runs it with
+`--session <absolute file>`, chosen from Pi's arguments before Pi starts:
+none given is a new session file in this folder's session folder;
+`--session <file>` is that file (it must be in a session folder of Pi's
+home, and may not exist yet); `--session <id>` is the checkout's one session
+whose ID starts with it (Pi runs in the folder it ran in); `--continue`
+(`-c`) is the newest session of this folder, or a new one. The picker
+(`--resume`, `-r`), `--fork`, `--no-session`, `--session-dir` and a
+`sessionDir` in Pi's settings (`<Pi's home>/settings.json` or the project's
+`.pi/settings.json`) are refused. The session's ID comes from the file's
+header, so a new session's stream opens with Pi's first reply; if Pi exits
+before one, nothing is streamed.
 
-The only flag is `--context NAME` (the `entire` login context), on `claude`
-and `attach`; `ENTIRE_CONTEXT=NAME entire stream …` works too (the dispatcher
-forwards `ENTIRE_*`), but the CLI's global form `entire --context NAME stream …`
-does not: the CLI rejects `live` as an unknown command. Everything else comes
-from the environment:
+`entire stream attach claude:<id>` or `pi:<id>` streams a session that is
+already running (or ran) in this checkout: its history, then what it writes,
+until Ctrl-C. A bare ID, a Claude subagent's ID and another checkout's
+session are refused.
 
-- The checkout is the git root of the current folder; Claude runs in the
-  current folder.
-- `claude` and `entire` are run from `PATH`.
+The only flag is `--context NAME` (the `entire` login context), on `claude`,
+`pi` and `attach`; `ENTIRE_CONTEXT=NAME entire stream …` works too (the
+dispatcher forwards `ENTIRE_*`), but the CLI's global form `entire --context
+NAME stream …` does not: the CLI rejects `live` as an unknown command.
+Everything else comes from the environment:
+
+- The checkout is the git root of the current folder; the agent runs in the
+  current folder (a resumed session in the folder it ran in).
+- `claude`, `pi` and `entire` are run from `PATH`.
 - Claude's home is `$CLAUDE_CONFIG_DIR`, else `~/.claude`. Entire's
   dispatcher filters `CLAUDE_CONFIG_DIR` out of a plugin's environment unless
   `ENTIRE_PLUGIN_ENV=CLAUDE_CONFIG_DIR` forwards it; either way the launched
   `claude` and the observer see the same value.
+- Pi's home is `$PI_CODING_AGENT_DIR`, else `~/.pi/agent`. The dispatcher
+  filters it out the same way (`ENTIRE_PLUGIN_ENV=PI_CODING_AGENT_DIR`
+  forwards it), and so any provider API key `pi` reads from the environment
+  (forward it too, or keep it in Pi's own login).
 - Local development: `ENTIRE_STREAM_API=URL` (an entire-api base URL) and
   `ENTIRE_STREAM_REPO_ID=ULID` replace the resolved target (with both, `entire
   repo view` isn't run). The live link is the API's event stream URL. The URL
@@ -80,6 +105,8 @@ from the environment:
 ```sh
 ENTIRE_STREAM_API=http://localhost:8082 ENTIRE_STREAM_REPO_ID=01M5CMNQ3J4T730J7VG190KSD0 \
   entire stream claude --context localhost:8180
+ENTIRE_STREAM_API=http://localhost:8082 ENTIRE_STREAM_REPO_ID=01M5CMNQ3J4T730J7VG190KSD0 \
+  entire stream pi --context localhost:8180
 ```
 
 There, `go run ./tools/stream-replay --context localhost:8180 --api
@@ -88,25 +115,26 @@ ran in, each non-alphanumeric character as ->/<id>.jsonl` prints `MATCH` when th
 snapshot matches the transcript (add `--expect-open` for an attached session,
 which stays open).
 
-Status never lands in Claude's terminal UI. `entire stream claude`'s stderr
-shows the target and the log path before `claude` starts, and after it exits
-a summary per session (`session <id>: closed, N events acked`, or open, plus
-anything that stopped streaming). While it runs, status (each session's live
-link, retries, refusals) goes to `.entire/tmp/stream.log`. `attach` prints
-status to stderr.
+Status never lands in the agent's terminal UI. `entire stream claude`'s (or
+`pi`'s) stderr shows the target and the log path before the agent starts,
+and after it exits a summary per session (`session <id>: closed, N events
+acked`, or open, plus anything that stopped streaming). While it runs,
+status (each session's live link, retries, refusals) goes to
+`.entire/tmp/stream.log`. `attach` prints status to stderr.
 
-Only Claude exiting under `entire stream claude` closes a stream. Stopping
-otherwise (Ctrl-C on `attach`, a crash) leaves it open, and the next `entire
-stream claude -- --resume <id>` or `attach` resumes it from the last acked event,
-with nothing lost or duplicated. Network and server failures are retried.
-Resuming a closed session starts a new stream that sends the whole transcript.
+Only the agent exiting under `entire stream claude` or `pi` closes a stream.
+Stopping otherwise (Ctrl-C on `attach`, a crash) leaves it open, and the next
+`entire stream claude -- --resume <id>`, `entire stream pi -- --session <id>`
+or `attach` resumes it from the last acked event, with nothing lost or
+duplicated. Network and server failures are retried. Resuming a closed
+session starts a new stream that sends the whole transcript.
 
 Files, in `.entire/tmp/` (kept out of git: `/.entire/tmp/` is added to
 `.git/info/exclude` unless the CLI's `.entire/.gitignore` ignores it already):
 `streaming.json` and its `.lock` (each session's stream ID and acked events;
-one `entire stream claude` or `attach` per checkout at a time), `stream.log` and
-`stream.log.1`. A symbolic link at `.entire`, `.entire/tmp` or one of these
-files is refused.
+one `entire stream claude`, `pi` or `attach` per checkout at a time),
+`stream.log` and `stream.log.1`. A symbolic link at `.entire`, `.entire/tmp`
+or one of these files is refused.
 
 Limits:
 
@@ -114,13 +142,15 @@ Limits:
 - `/clear`, or `/resume` of another conversation inside a running Claude,
   switches to a new session ID that isn't followed; the first session's
   stream goes quiet. `entire stream list` shows the new ID at the top, to
-  `attach` it.
+  `attach` it. The same holds for `/new`, `/resume` and `/fork` inside Pi.
+- Pi subagents (separate `pi` processes started by extensions) aren't
+  linked or followed.
 - An attached session never gets `session.close` (there is no end signal): it
   stays open until the next run or the server's retention.
 - The `--resume` picker and `--fork-session` without `--session-id` are
   refused.
-- One `entire stream claude` or `attach` per checkout at a time (the stream
-  state's lock).
+- One `entire stream claude`, `pi` or `attach` per checkout at a time (the
+  stream state's lock).
 - No turn events (`turn.start`, `turn.end`: postponed). Subagents are child
   sessions, linked from the parent by `subagent.spawned`.
 - Repo resolution needs a GitHub `origin` remote (or `ENTIRE_STREAM_API` and
@@ -130,8 +160,9 @@ Limits:
 - The server caps a session at 32 MiB: past it that stream stops
   (`session_too_large`), and the checkpoint keeps the full record.
 - A transcript line over 64 MiB is not streamed (it is reported in the status:
-  `.entire/tmp/stream.log` while Claude runs, stderr for `attach`); the stream
-  goes on after it, and the checkpoint keeps it.
+  `.entire/tmp/stream.log` while the agent runs, stderr for `attach`); the
+  stream goes on after it, and the checkpoint keeps it. For Pi, a line of
+  10 MiB or more is skipped (the CLI's Pi conversion fails on it too).
 - No images.
 
 Details: [the spec](docs/specs/claude-stream.md),
@@ -156,7 +187,7 @@ introduced since the merge base with `origin/main` (see `.golangci.yaml`);
 run `git fetch origin main` if it complains that the ref is missing.
 
 `internal/archtest` enforces the layering of
-[the architecture](docs/stream-architecture.md). Codex and Pi sessions
-were streamed by an earlier prototype over the
+[the architecture](docs/stream-architecture.md). Codex sessions were
+streamed by an earlier prototype over the
 [Agent Client Protocol](https://agentclientprotocol.com); it was removed, and
-bringing them to this path is [a follow-up](docs/stream-followups.md).
+bringing Codex to this path is [a follow-up](docs/stream-followups.md).

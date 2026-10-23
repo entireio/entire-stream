@@ -1,8 +1,9 @@
 # Stream follow-ups
 
 What is left after [the Claude stream spec](specs/claude-stream.md)
-([plan](specs/claude-stream-plan.md)). Each item says what, why, and
-where it goes, following [the architecture](stream-architecture.md).
+([plan](specs/claude-stream-plan.md)) and `entire stream pi`. Each item says
+what, why, and where it goes, following
+[the architecture](stream-architecture.md).
 
 ## Protocol and content
 
@@ -44,12 +45,19 @@ where it goes, following [the architecture](stream-architecture.md).
    viewer can't tell why content is missing. Where: `sessionsource` and
    `livestream` emit; never transcript content.
 
-6. **Model.** What: show which model ran. Why: `session.open` leaves it out
-   (it must be identical on every run, and the model is only known after the
-   first reply), and the compact format has no model field, so neither live
-   nor stored sessions show it. Where: an optional field in the CLI's
-   transcript format (e.g. on assistant lines); nothing on our side beyond
-   the record.
+6. **Model.** The session's model is sent as a `config` event
+   (`{"models":{"currentModelId":…}}`, `sessionsource/4`) whenever a line
+   names a new one (`Transcript.Model`: Claude's assistant lines, Pi's
+   assistant messages and `model_change` entries), since `session.open`
+   must be identical on every run and the model is only known after the
+   first reply. Left: the model in list rows (entire-api: include `config`
+   in the list summary, which carries only `session.open`), and the
+   viewer's fallback from `open.model` to the snapshot's
+   `config.models.currentModelId` (entire.io). Also: a `config` event for a
+   line with no records (Pi's `model_change`) carries the time it was read,
+   not the transcript's; `Model` could return the line's time with the
+   model. Where: `sessionsource` (`produce`) and the agents'
+   `lineModel`.
 
 7. **Images.** What: stream image content. Why: inline base64 would bloat
    records and hit the size caps, so images are not streamed. Where: follow
@@ -63,19 +71,16 @@ where it goes, following [the architecture](stream-architecture.md).
 
 ## Other agents
 
-9. **Codex and Pi on the final path.** What: an agent package for each, next
-   to `internal/claude`: where its transcripts live, when they change (its
-   hooks or file events), and which CLI adapter to build. Why: `entire stream`
-   streams only Claude. Codex and Pi were streamed by the ACP prototype,
-   which is deleted; nothing streams them now. Where: new `internal/codex`,
-   `internal/pi`, and `streamcmd` subcommands; nothing changes in
-   `sessionsource` or `livestream`. Copy what helps from git history: commit
-   `ef1e35c` is the last with the prototype: its `internal/streamobserver`
-   (Pi session discovery and watching, Pi's branch handling, Pi fixtures in
-   its `testdata/`), `internal/stream` (Codex attachment over its app-server,
-   Codex event mapping; native Codex fixtures in the root `testdata/stream/`)
-   and `internal/claudehooks` (the Pi extension). Copy, don't restore them as
-   packages.
+9. **Codex on the final path.** Pi is done (`internal/pi`, `entire stream
+   pi`). What: an agent package for Codex, next to `internal/claude`: where
+   its transcripts live, when they change (its hooks or file events), and
+   which CLI adapter to build. Why: the ACP prototype streamed Codex; it is
+   deleted, and nothing streams Codex now. Where: a new `internal/codex` and
+   a `streamcmd` subcommand; nothing changes in `sessionsource` or
+   `livestream`. Copy what helps from git history: commit `ef1e35c` is the
+   last with the prototype: its `internal/stream` (Codex attachment over its
+   app-server, Codex event mapping; native Codex fixtures in the root
+   `testdata/stream/`). Copy, don't restore it as a package.
 
 ## Client robustness
 
@@ -204,3 +209,50 @@ where it goes, following [the architecture](stream-architecture.md).
     another folder, elsewhere, or without a transcript; `entire stream claude`
     passes them through and then streams nothing ("wrote no transcript").
     Where: `streamcmd` (`chooseSession`: refuse them with a hint, or follow).
+
+## Pi
+
+28. **Pi subagents.** What: stream the sessions of Pi's subagents as linked
+    child sessions. Why: Pi has none built in; subagent extensions start
+    separate `pi` processes, whose sessions `entire stream pi` doesn't
+    follow (`list` shows them to `attach` if they are in the checkout's
+    folders). Where: `pi` (find and follow the child's file, as `claude`
+    does its subagents) and the Pi adapter (mark launches with
+    `result.agent.id`); needs evidence of what the extensions write.
+
+29. **`/new`, `/resume` and `/fork` inside a running Pi.** What: follow the
+    file Pi switches to. Why: Pi then writes another session file, which
+    isn't followed (as Claude's `/clear`, item 24); the first stream goes
+    quiet, and `entire stream list` shows the new one to `attach`. Where:
+    `pi` (`Follow`: notice a new file in the folder) and `streamcmd`.
+
+30. **Pi's `--session-dir` and `sessionDir` setting.** What: follow sessions
+    in the folder they name. Why: both are refused, since `pi` looks only in
+    `<PiHome>/sessions`. Also, `CheckSessionDir` checks Pi's two settings
+    files separately, while Pi merges the project's over the global one,
+    and Go's JSON decoding matches `sessionDir` case-insensitively, so it
+    can refuse a setting Pi cancels or ignores (conservative: it never lets
+    one through). Where: `pi` (`Config`, `Expect`, `Locate`, `List`,
+    `CheckSessionDir`) and `streamcmd` (`choosePiSession`).
+
+31. **Move the Pi adapter into the CLI.** What: move
+    `internal/pi/adapter.go` (and its promise tests) into the CLI's
+    `transcript` package as `NewPiAdapter()`, then delete it here and the
+    archtest's `pijsonl` allowance for `internal/pi`. Why: the agent layer
+    should only pick the CLI's adapter; the CLI had Pi only as a whole-file
+    conversion. Where: entireio/cli, then `internal/pi` and
+    `internal/archtest`; the format string's CLI version changes, so
+    streams restart once.
+
+32. **A relative agent home.** What: pass the agent its home as the
+    absolute path the stream uses. Why: a relative `PI_CODING_AGENT_DIR`
+    (or `CLAUDE_CONFIG_DIR`) is resolved against `entire stream`'s folder,
+    but the agent inherits it unchanged and may run in another folder (a
+    resumed session runs where it ran), so they can read different homes.
+    Where: `streamcmd` (`launch`: set it in the child's environment).
+
+33. **`pi.Latest` reads at most 16 384 entries of a folder.** What: find the
+    newest session of a larger folder. Why: it reads the folder's first
+    `maxFolderFiles` entries in directory order and picks the newest of
+    those, so with more files `--continue` can pick an older session than
+    Pi does. Where: `pi` (`Latest`).

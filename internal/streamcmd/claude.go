@@ -202,9 +202,9 @@ type launchConfig struct {
 // Ctrl-C reaches the agent from the terminal and is left to it; the first
 // SIGTERM or SIGHUP is forwarded, and a second one kills the agent. When the
 // agent exits, the session's last lines are read, it is closed and flushed
-// (c.follow's end), and the agent's exit code is returned. A SIGINT, SIGTERM or SIGHUP
-// during that wind-down stops the streams at once, leaving them open for
-// the next run.
+// (c.follow's end), and the agent's exit code is returned. A SIGINT, SIGTERM
+// or SIGHUP during that wind-down stops the streams at once, leaving them
+// open for the next run.
 func launch(ctx context.Context, c launchConfig) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -262,7 +262,7 @@ func launch(ctx context.Context, c launchConfig) error {
 			observed = nil
 		case sig := <-signals:
 			// The agent has exited: stop streaming now rather than after the
-			// settle and the final flush. Follow only stops the streams.
+			// settle and the final flush. c.follow only stops the streams.
 			c.status.printf("%v: stopping the streams without closing them; the next run resumes them", sig)
 			cancel()
 		}
