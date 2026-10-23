@@ -284,3 +284,18 @@ func TestStatusLogRotatesAndKeepsStops(t *testing.T) {
 		t.Fatalf("summary = %q", term.String())
 	}
 }
+
+// A refusal that means a session was never streamed reaches the summary.
+func TestStopsStreamingKeepsNotStreamingRefusals(t *testing.T) {
+	t.Parallel()
+	for msg, want := range map[string]bool{
+		"Not streaming Pi session file /x: it is a symbolic link or not a regular file.": true,
+		"Not streaming Claude session abc: its transcript is not a regular file.":        true,
+		"the first line is not a Pi session header":                                      true,
+		"retrying in 2s": false,
+	} {
+		if got := stopsStreaming(msg); got != want {
+			t.Errorf("stopsStreaming(%q) = %v, want %v", msg, got, want)
+		}
+	}
+}

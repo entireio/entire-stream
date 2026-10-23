@@ -256,3 +256,9 @@ what, why, and where it goes, following
     `maxFolderFiles` entries in directory order and picks the newest of
     those, so with more files `--continue` can pick an older session than
     Pi does. Where: `pi` (`Latest`).
+
+34. **Pi migrates old session files while `follow` reads them.** What: don't
+    stream a half-migrated file. Why: Pi rewrites a session file older than
+    version 3 when it opens it, while `Follow` may already be reading it, so
+    such a session can stream mixed content; start a new session, or attach
+    after Pi migrated it. Where: `pi` (`Follow`; detect the header version).
