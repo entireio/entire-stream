@@ -86,7 +86,9 @@ var errPiPicker = errors.New("entire stream pi must know the session file before
 // arguments to run Pi with, which always hold --session <file>:
 //
 //   - --session <path or ID prefix>: that session (the last one wins),
-//     every --session replaced by one --session <file> where the last was;
+//     every --session replaced by one --session <file> where the last was
+//     (when the last is empty, Pi reads it as none: every --session is
+//     dropped and the rules below apply);
 //   - --continue (-c): the newest session of the launch folder, or a new
 //     one when there is none, with --continue removed;
 //   - none of them: a new session file.
@@ -95,6 +97,12 @@ var errPiPicker = errors.New("entire stream pi must know the session file before
 // --session-dir: the session file would be unknown, missing or elsewhere.
 func choosePiSession(args []string, r piResolver) (file string, piArgs []string, err error) {
 	c := scanPiArgs(args)
+	if n := len(c.sessions); n > 0 && args[c.sessions[n-1]+1] == "" {
+		args = replaceSessions(args, c.sessions, "")
+		c = scanPiArgs(args)
+	}
+	// --session with --resume or --continue is refused on purpose, though
+	// Pi would use --session and ignore the other.
 	switch {
 	case c.resume:
 		return "", nil, fmt.Errorf("%w: --resume opens Pi's session picker; pass --session <id or file> (see 'entire stream list')", errPiPicker)
@@ -117,18 +125,7 @@ func choosePiSession(args []string, r piResolver) (file string, piArgs []string,
 		if err != nil {
 			return "", nil, err
 		}
-		out := make([]string, 0, len(args))
-		for i := 0; i < len(args); i++ {
-			if slices.Contains(c.sessions, i) {
-				if i == last {
-					out = append(out, piSessionOption, file)
-				}
-				i++ // the value
-				continue
-			}
-			out = append(out, args[i])
-		}
-		return file, out, nil
+		return file, replaceSessions(args, c.sessions, file), nil
 	case len(c.continues) > 0:
 		file, err = r.latest()
 		if err != nil {
@@ -152,4 +149,22 @@ func choosePiSession(args []string, r piResolver) (file string, piArgs []string,
 		return "", nil, err
 	}
 	return file, append([]string{piSessionOption, file}, args...), nil
+}
+
+// replaceSessions drops each --session and its value at, putting
+// --session <file> where the last one was (nothing when file is "").
+func replaceSessions(args []string, at []int, file string) []string {
+	last := at[len(at)-1]
+	out := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		if slices.Contains(at, i) {
+			if i == last && file != "" {
+				out = append(out, piSessionOption, file)
+			}
+			i++ // the value
+			continue
+		}
+		out = append(out, args[i])
+	}
+	return out
 }

@@ -1,6 +1,7 @@
 package streamcmd
 
 import (
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -53,6 +54,10 @@ func TestChoosePiSession(t *testing.T) {
 		{args: []string{"-c", printArg, promptX}, latest: piLatestFile, file: piLatestFile, want: []string{piSessionOption, piLatestFile, printArg, promptX}},
 		{args: []string{continueOption}, latest: piLatestFile, file: piLatestFile, want: []string{piSessionOption, piLatestFile}},
 		{args: []string{"-c"}, file: piNewFile, want: []string{piSessionOption, piNewFile}},
+		// An empty --session is none, for Pi: every --session is dropped.
+		{args: []string{piSessionOption, ""}, file: piNewFile, want: []string{piSessionOption, piNewFile}},
+		{args: []string{piSessionOption, "a.jsonl", printArg, piSessionOption, ""}, file: piNewFile, want: []string{piSessionOption, piNewFile, printArg}},
+		{args: []string{piSessionOption, "", "-c"}, latest: piLatestFile, file: piLatestFile, want: []string{piSessionOption, piLatestFile}},
 		// Refused: the session file is unknown, missing or elsewhere.
 		{args: []string{resumeOption}, refused: pickerRefusal},
 		{args: []string{"-r"}, refused: pickerRefusal},
@@ -71,5 +76,12 @@ func TestChoosePiSession(t *testing.T) {
 		if err != nil || file != tt.file || !slices.Equal(got, tt.want) {
 			t.Errorf("%q: %q %q %v, want %q %q", tt.args, file, got, err, tt.file, tt.want)
 		}
+	}
+	// A resolver's error is returned.
+	r := fakePiResolver("")
+	errNone := errors.New("no such session")
+	r.byID = func(string) (string, error) { return "", errNone }
+	if _, _, err := choosePiSession([]string{piSessionOption, piIDPrefix}, r); !errors.Is(err, errNone) {
+		t.Errorf("byID failing: err = %v, want %v", err, errNone)
 	}
 }
