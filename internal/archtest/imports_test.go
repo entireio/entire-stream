@@ -44,6 +44,14 @@ var layers = []layer{
 		"github.com/entireio/cli/transcript",
 		"github.com/fsnotify/fsnotify",
 	}, forbidden: []string{netHTTP}},
+	{pkg: module + "/internal/pi", allowed: []string{
+		module + "/internal/sessionsource",
+		module + "/internal/localfs",
+		"github.com/entireio/cli/transcript",
+		// The Pi adapter, until it moves into the CLI's transcript package.
+		"github.com/entireio/cli/transcript/pijsonl",
+		"github.com/fsnotify/fsnotify",
+	}, forbidden: []string{netHTTP}},
 	{pkg: module + "/internal/entireapi"},
 	{pkg: module + "/internal/streamcmd", allowed: []string{
 		module + "/internal/claude",
@@ -59,6 +67,7 @@ var layers = []layer{
 var final = []string{
 	module + "/internal/streamcmd",
 	module + "/internal/claude",
+	module + "/internal/pi",
 	module + "/internal/sessionsource",
 	module + "/internal/livestream",
 	module + "/internal/entireapi",

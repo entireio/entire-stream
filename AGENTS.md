@@ -9,7 +9,8 @@ code: the Claude live stream.
 - `tools/stream-replay`: developer tool, not shipped. It replays a
   transcript to entire-api and checks the server's snapshot (`--check`).
 - `internal/streamcmd` (command), `internal/claude` (agent: finds and follows
-  one session's transcript), `internal/sessionsource` (transcript),
+  one session's transcript), `internal/pi` (agent: finds and follows a Pi
+  session file; holds the temporary Pi adapter), `internal/sessionsource` (transcript),
   `internal/livestream` (protocol), `internal/entireapi` (credentials).
 - `internal/localfs`: rooted file helpers, with no live stream behaviour.
 
@@ -24,7 +25,7 @@ stream state and the tests the spec lists are in scope.
   architecture's table allows, and agent-specific code stays in its agent
   package. `internal/archtest` enforces the table and that every package of
   the module is classified (add a new one to its lists and here).
-- A new agent (Codex, Pi) is a new agent package next to `internal/claude`
+- A new agent (Codex) is a new agent package next to `internal/claude`
   and a `streamcmd` subcommand; `sessionsource` and `livestream` don't change.
   The earlier ACP prototype streamed Codex and Pi; its code is in git
   history (up to `ef1e35c`) to copy from, never to restore as a dependency.
