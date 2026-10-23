@@ -219,19 +219,28 @@ func TestAdapterSkipsLinesOverTheLimit(t *testing.T) {
 	}
 }
 
-// Attaching to a long session reads it all at once: it must stay fast.
+// Attaching to a long session reads it all at once: it must stay fast
+// (linear in the lines while the session only grows).
 func BenchmarkAdapterLongSession(b *testing.B) {
-	ls := []string{hdr}
-	prev := ""
-	for i := range 1000 {
-		u, c, r := fmt.Sprint("u", i), fmt.Sprint("a", i), fmt.Sprint("t", i)
-		call := fmt.Sprint("c", i)
-		ls = append(ls, userEntry(u, prev, "q"), toolCallEntry(c, u, call), toolResultEntry(r, c, call, strings.Repeat("o", 1000), false))
-		prev = r
-	}
-	data := lines(ls...)
-	b.SetBytes(int64(len(data)))
-	for b.Loop() {
-		NewAdapter().Feed(data)
+	for _, n := range []int{3_000, 9_000, 10_000} {
+		ls := []string{hdr}
+		prev := ""
+		for i := 0; len(ls)+3 <= n; i++ {
+			u, c, r := fmt.Sprint("u", i), fmt.Sprint("a", i), fmt.Sprint("t", i)
+			call := fmt.Sprint("c", i)
+			ls = append(ls, userEntry(u, prev, "q"), toolCallEntry(c, u, call), toolResultEntry(r, c, call, strings.Repeat("o", 1000), false))
+			prev = r
+		}
+		for i := 0; len(ls) < n; i++ {
+			ls = append(ls, assistantEntry(fmt.Sprint("x", i), prev, "x"))
+			prev = fmt.Sprint("x", i)
+		}
+		data := lines(ls...)
+		b.Run(strconv.Itoa(len(ls))+"lines", func(b *testing.B) {
+			b.SetBytes(int64(len(data)))
+			for b.Loop() {
+				NewAdapter().Feed(data)
+			}
+		})
 	}
 }

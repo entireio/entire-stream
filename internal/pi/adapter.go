@@ -34,6 +34,11 @@ const maxLine = 10 << 20
 // OpMessage on a dropped key restores it where it was first created, so
 // returning to an earlier branch needs no new keys. Like the CLI's other
 // adapters, it must be fed from the first line.
+//
+// A line that only grows the active branch (the usual case: a message whose
+// parent is the tip, perhaps through entries that are not messages) is read
+// without going over the whole tree, so reading a long session that only
+// grew takes linear time; any other line reconciles the whole tree.
 type Adapter struct {
 	pending  []byte // bytes after the last newline fed
 	skipping bool   // the line being read is maxLine or longer
@@ -44,9 +49,20 @@ type Adapter struct {
 	messages []string          // decoded message entries, in file order
 	entries  map[string]*message
 	// sent is, for each message sent and not dropped since, the results it
-	// was sent with (see resultsKey); dropped marks the dropped ones.
-	sent    map[string]string
-	dropped map[string]bool
+	// was sent with (see resultsKey).
+	sent map[string]string
+
+	// What the last reconcile worked out, kept up to date while the branch
+	// only grows: the active branch (nil: no tree, so nothing grows it),
+	// each tool call ID's supplier (see reconcile), and the messages with
+	// each tool call ID, in file order.
+	active   map[string]bool
+	supplier map[string]string
+	owners   map[string][]string
+	// above are the entries that are not messages and descend from the tip
+	// through such entries only: a message under one of them grows the
+	// branch too.
+	above map[string]bool
 }
 
 // message is one decoded message entry, with what reconcile needs of it
@@ -55,17 +71,19 @@ type message struct {
 	entry  pijsonl.Entry
 	calls  []string    // its tool call IDs, in order
 	empty  bool        // compactPi emits nothing for it, whatever the results
-	result *toolResult // a toolResult entry's result
+	result *toolResult // a toolResult entry's result (its content is not kept)
 }
 
 // NewAdapter returns an adapter for one Pi transcript, to be fed from its
 // first line.
 func NewAdapter() *Adapter {
 	return &Adapter{
-		parent:  map[string]string{},
-		entries: map[string]*message{},
-		sent:    map[string]string{},
-		dropped: map[string]bool{},
+		parent:   map[string]string{},
+		entries:  map[string]*message{},
+		sent:     map[string]string{},
+		supplier: map[string]string{},
+		owners:   map[string][]string{},
+		above:    map[string]bool{},
 	}
 }
 
@@ -117,6 +135,9 @@ func (a *Adapter) line(line []byte) []transcript.Record {
 	if json.Unmarshal(line, &n) != nil || n.ID == "" {
 		return nil
 	}
+	if out, ok := a.grow(line, n); ok {
+		return out
+	}
 	if n.ParentID != nil {
 		a.parent[n.ID] = *n.ParentID
 		if *n.ParentID != "" {
@@ -136,6 +157,79 @@ func (a *Adapter) line(line []byte) []transcript.Record {
 	return a.reconcile()
 }
 
+// grow reads a line that only grows the active branch, if n's is one: it
+// keeps the active branch as it was, plus n (and the entries above the old
+// tip it descends through, if n is a message). That needs a tree and a tip
+// (so the active branch is the walk from the tip), and an ID not seen (so no
+// parentId changes) that the walk does not reach (an entry whose parent was
+// unknown ends the walk; it is in the active branch). Then only n can need
+// sending, or, for a toolResult, the active messages with its tool call ID:
+// it supplies their result now, as the last on the branch. False leaves n
+// unread, for line to reconcile.
+func (a *Adapter) grow(line []byte, n node) ([]transcript.Record, bool) {
+	if a.active == nil || n.ParentID == nil || a.active[n.ID] || a.entries[n.ID] != nil {
+		return nil, false
+	}
+	if _, seen := a.parent[n.ID]; seen {
+		return nil, false
+	}
+	p := *n.ParentID
+	under := p != "" && (p == a.tip || a.above[p])
+	if n.Type != pijsonl.EntryTypeMessage {
+		a.parent[n.ID] = p
+		if under {
+			a.above[n.ID] = true
+		}
+		return nil, true // the tip and the branch stay
+	}
+	var e pijsonl.Entry
+	if !under || json.Unmarshal(line, &e) != nil {
+		return nil, false
+	}
+	a.parent[n.ID], a.tip = p, n.ID
+	for cur := p; a.above[cur]; cur = a.parent[cur] {
+		a.active[cur] = true
+	}
+	clear(a.above)
+	a.active[n.ID] = true
+	m := a.add(n.ID, e)
+	if m.result == nil {
+		if r, ok := a.send(n.ID, m); ok {
+			return []transcript.Record{r}, true
+		}
+		return nil, true
+	}
+	call := m.entry.Message.ToolCallID
+	a.supplier[call] = n.ID
+	var out []transcript.Record
+	for _, id := range a.owners[call] {
+		if a.active[id] {
+			if r, ok := a.send(id, a.entries[id]); ok {
+				out = append(out, r)
+			}
+		}
+	}
+	return out, true
+}
+
+// add decodes a message entry not seen before.
+func (a *Adapter) add(id string, e pijsonl.Entry) *message {
+	m := decode(e)
+	a.messages = append(a.messages, id)
+	a.entries[id] = m
+	a.own(id, m)
+	return m
+}
+
+// own lists m under each of its tool call IDs.
+func (a *Adapter) own(id string, m *message) {
+	for _, call := range m.calls {
+		if ids := a.owners[call]; len(ids) == 0 || ids[len(ids)-1] != id {
+			a.owners[call] = append(ids, id)
+		}
+	}
+}
+
 // decode works out once what reconcile needs of a message entry.
 func decode(e pijsonl.Entry) *message {
 	m := &message{entry: e}
@@ -144,6 +238,7 @@ func decode(e pijsonl.Entry) *message {
 		if e.Message.ToolCallID != "" {
 			m.result = &toolResult{Output: resultOutput(e.Message.Content), Status: resultStatus(e.Message.IsError)}
 		}
+		m.entry.Message.Content = nil // only the call ID and result are needed
 		m.empty = true
 	case pijsonl.RoleAssistant:
 		var items []pijsonl.ContentItem
@@ -166,15 +261,20 @@ func decode(e pijsonl.Entry) *message {
 // reconcile sends what changed on the active branch: drops for messages
 // that left it, and every message on it not sent, or sent with other
 // results than it shows now. Results are what Convert splices in: per tool
-// call ID, the last toolResult entry on the active branch.
+// call ID, the last toolResult entry on the active branch (its supplier).
+// It works out again what grow keeps up to date.
 func (a *Adapter) reconcile() []transcript.Record {
-	active := a.activeBranch()
-	on := func(id string) bool { return active == nil || active[id] }
-	supplier := map[string]string{} // tool call ID → the toolResult entry giving its result
+	a.active = a.activeBranch()
+	on := func(id string) bool { return a.active == nil || a.active[id] }
+	clear(a.supplier)
+	clear(a.owners)
+	clear(a.above)
 	for _, id := range a.messages {
-		if m := a.entries[id]; m.result != nil && on(id) {
-			supplier[m.entry.Message.ToolCallID] = id
+		m := a.entries[id]
+		if m.result != nil && on(id) {
+			a.supplier[m.entry.Message.ToolCallID] = id
 		}
+		a.own(id, m)
 	}
 	var out []transcript.Record
 	for _, id := range a.messages {
@@ -182,32 +282,39 @@ func (a *Adapter) reconcile() []transcript.Record {
 		if m.empty {
 			continue
 		}
-		last, wasSent := a.sent[id]
 		if !on(id) {
-			if wasSent && !a.dropped[id] {
+			if _, wasSent := a.sent[id]; wasSent {
 				out = append(out, transcript.Record{Op: transcript.OpDrop, ID: id})
-				a.dropped[id] = true
+				delete(a.sent, id)
 			}
 			continue
 		}
-		key := resultsKey(m.calls, supplier)
-		if wasSent && !a.dropped[id] && last == key {
-			continue
+		if r, ok := a.send(id, m); ok {
+			out = append(out, r)
 		}
-		results := map[string]toolResult{}
-		for _, call := range m.calls {
-			if s, ok := supplier[call]; ok {
-				results[call] = *a.entries[s].result
-			}
-		}
-		r, ok := record(m.entry, results)
-		if !ok {
-			continue
-		}
-		a.sent[id], a.dropped[id] = key, false
-		out = append(out, r)
 	}
 	return out
+}
+
+// send is the OpMessage for active message m, unless it was sent with the
+// results it shows now (or compactPi emits nothing for it).
+func (a *Adapter) send(id string, m *message) (transcript.Record, bool) {
+	key := resultsKey(m.calls, a.supplier)
+	if last, wasSent := a.sent[id]; wasSent && last == key {
+		return transcript.Record{}, false
+	}
+	results := map[string]toolResult{}
+	for _, call := range m.calls {
+		if s, ok := a.supplier[call]; ok {
+			results[call] = *a.entries[s].result
+		}
+	}
+	r, ok := record(m.entry, results)
+	if !ok {
+		return transcript.Record{}, false
+	}
+	a.sent[id] = key
+	return r, true
 }
 
 // resultsKey names the results a message with these tool calls shows: the
