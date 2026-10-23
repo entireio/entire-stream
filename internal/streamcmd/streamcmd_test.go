@@ -39,8 +39,8 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		"agent-help --json": {decoded.Help, top, streaming},
 		"claude -h":         {run("claude", "-h"), []string{claudeUsage, "--resume <id>", "--continue", "stream.log"}, streaming},
 		"pi -h":             {run("pi", "-h"), []string{piUsage, "--continue", "stream.log"}, streaming},
-		"attach -h":         {run("attach", "-h"), []string{attachUsage, "Ctrl-C", "entire stream list"}, streaming},
-		"list -h":           {run("list", "-h"), []string{listUsage, "claude:<session-id>"}, nil},
+		"attach -h":         {run("attach", "-h"), []string{attachUsage, "pi:<session-id>", "Ctrl-C", "entire stream list"}, streaming},
+		"list -h":           {run("list", "-h"), []string{listUsage, "claude:<session-id>", "pi:<session-id>"}, nil},
 	}
 	flagLine := regexp.MustCompile(`(?m)^  -([a-z][a-z-]*)`)
 	for name, h := range helps {

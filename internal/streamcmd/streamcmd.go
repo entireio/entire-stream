@@ -26,7 +26,7 @@ import (
 const (
 	claudeUsage = "entire stream claude [--context NAME] [-- claude-args...]"
 	piUsage     = "entire stream pi [--context NAME] [-- pi-args...]"
-	attachUsage = "entire stream attach claude:<session-id> [--context NAME]"
+	attachUsage = "entire stream attach claude:<session-id>|pi:<session-id> [--context NAME]"
 	listUsage   = "entire stream list"
 )
 
@@ -65,7 +65,8 @@ reference from 'entire stream list'.
 `
 
 // listAbout describes `entire stream list` in its -h.
-const listAbout = `Lists this checkout's Claude sessions, newest first, as claude:<session-id>.
+const listAbout = `Lists this checkout's Claude and Pi sessions, newest first, as
+claude:<session-id> and pi:<session-id>.
 `
 
 // newFlagSet is a command's flag set; -h prints its synopsis, about,
@@ -108,10 +109,10 @@ func usage() string {
 	return `Stream Claude Code and Pi sessions to Entire, live.
 
 Usage:
-  ` + claudeUsage + `   run Claude here and stream it
-  ` + piUsage + `           run Pi here and stream it
+  ` + claudeUsage + `                  run Claude here and stream it
+  ` + piUsage + `                          run Pi here and stream it
   ` + attachUsage + `  stream an open session until Ctrl-C
-  ` + listUsage + `                                         this checkout's sessions
+  ` + listUsage + `                                                         this checkout's sessions
 
 Flags:
 ` + defaults(attachFlags(&streamOptions{}, io.Discard)) + `

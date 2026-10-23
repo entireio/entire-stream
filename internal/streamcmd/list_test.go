@@ -72,12 +72,37 @@ func TestListPrintsReferencesAttachAccepts(t *testing.T) {
 func TestListEmpty(t *testing.T) {
 	dir := checkout(t)
 	t.Setenv(claudeHomeEnv, filepath.Join(t.TempDir(), "none"))
+	t.Setenv(piHomeEnv, filepath.Join(t.TempDir(), "none"))
 	t.Chdir(dir)
 	var out bytes.Buffer
 	if err := Run(t.Context(), []string{"list"}, strings.NewReader(""), &out, &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(out.String(), "no Claude sessions in this checkout") {
+	if !strings.HasPrefix(out.String(), "no Claude or Pi sessions in this checkout") {
 		t.Fatalf("list = %q", out.String())
+	}
+}
+
+// list shows Claude and Pi sessions together, newest first.
+func TestListBothAgents(t *testing.T) {
+	e := newAttachEnv(t)
+	piHomeDir := filepath.Join(t.TempDir(), "pi-home")
+	t.Setenv(piHomeEnv, piHomeDir)
+	now := time.Now()
+	claudeFile := e.transcript(e.repo, attachedID)
+	appendTo(t, claudeFile, transcriptLine(e.repo, attachedID, 1))
+	piFile := writePiSession(t, piHomeDir, e.repo)
+	for file, age := range map[string]time.Duration{claudeFile: time.Hour, piFile: time.Minute} {
+		if err := os.Chtimes(file, now.Add(-age), now.Add(-age)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out, errout bytes.Buffer
+	if err := Run(t.Context(), []string{"list"}, strings.NewReader(""), &out, &errout); err != nil {
+		t.Fatalf("list: %v\n%s", err, errout.String())
+	}
+	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+	if len(lines) != 2 || strings.Fields(lines[0])[0] != "pi:"+fakePiID || strings.Fields(lines[1])[0] != "claude:"+attachedID {
+		t.Fatalf("list printed\n%s\nwant pi:%s, then claude:%s\n%s", out.String(), fakePiID, attachedID, errout.String())
 	}
 }

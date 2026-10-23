@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/entireio/entire-stream/internal/claude"
+	"github.com/entireio/entire-stream/internal/pi"
 )
 
 // attachFlags defines `entire stream attach`'s flags on o.
@@ -36,33 +37,36 @@ func parseAttachFlags(args []string, errout io.Writer) (o streamOptions, ref str
 	}
 	switch {
 	case ref == "":
-		return o, "", errors.New("missing the session to attach: entire stream attach claude:<session-id> ('entire stream list' shows them)")
+		return o, "", errors.New("missing the session to attach: entire stream attach claude:<session-id> or pi:<session-id> ('entire stream list' shows them)")
 	case len(rest) > 0:
 		return o, "", fmt.Errorf("unexpected arguments %q: attach takes one session", rest)
 	}
 	return o, ref, nil
 }
 
-// parseRef reads an <agent>:<id> session reference; only claude: exists.
-func parseRef(ref string) (string, error) {
+// parseRef reads an <agent>:<id> session reference: claude:<id> or
+// pi:<id>.
+func parseRef(ref string) (agent, id string, err error) {
 	agent, id, ok := strings.Cut(ref, ":")
-	if root, _, sub := strings.Cut(strings.TrimPrefix(ref, "claude:"), ":agent:"); sub {
-		return "", fmt.Errorf("%q is a subagent, which streams with its root session: entire stream attach claude:%s", ref, root)
+	if !strings.HasPrefix(ref, "pi:") {
+		if root, _, sub := strings.Cut(strings.TrimPrefix(ref, "claude:"), ":agent:"); sub {
+			return "", "", fmt.Errorf("%q is a subagent, which streams with its root session: entire stream attach claude:%s", ref, root)
+		}
 	}
 	switch {
 	case !ok:
-		return "", fmt.Errorf("%q names no agent: use claude:%s", ref, ref)
-	case agent != "claude":
-		return "", fmt.Errorf("unknown agent %q in %q: only claude:<session-id> can be attached", agent, ref)
+		return "", "", fmt.Errorf("%q names no agent: use claude:%s", ref, ref)
+	case agent != "claude" && agent != "pi":
+		return "", "", fmt.Errorf("unknown agent %q in %q: use claude:<session-id> or pi:<session-id>", agent, ref)
 	case id == "":
-		return "", errors.New("missing the session ID: use claude:<session-id>")
+		return "", "", fmt.Errorf("missing the session ID: use %s:<session-id>", agent)
 	}
-	return id, nil
+	return agent, id, nil
 }
 
-// runAttach is `entire stream attach claude:<id>`: it streams the session's
-// history, then what it writes, until Ctrl-C (SIGINT) or SIGTERM, which
-// stop streaming and leave the stream open.
+// runAttach is `entire stream attach claude:<id>|pi:<id>`: it streams the
+// session's history, then what it writes, until Ctrl-C (SIGINT) or SIGTERM,
+// which stop streaming and leave the stream open.
 func runAttach(ctx context.Context, args []string, errout io.Writer) error {
 	o, ref, err := parseAttachFlags(args, errout)
 	if errors.Is(err, flag.ErrHelp) {
@@ -71,9 +75,12 @@ func runAttach(ctx context.Context, args []string, errout io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("parse stream attach flags: %w", err)
 	}
-	id, err := parseRef(ref)
+	agent, id, err := parseRef(ref)
 	if err != nil {
 		return err
+	}
+	if agent == "pi" {
+		return attachPi(ctx, o, ref, id, errout)
 	}
 	project, home, err := checkoutAndHome(ctx)
 	if err != nil {
@@ -100,6 +107,41 @@ func runAttach(ctx context.Context, args []string, errout io.Writer) error {
 	status.summary(s.starter.started(), s.statePath, "")
 	if err != nil {
 		return fmt.Errorf("follow Claude session %s: %w", id, err)
+	}
+	return nil
+}
+
+// attachPi is runAttach for pi:<id>.
+func attachPi(ctx context.Context, o streamOptions, ref, id string, errout io.Writer) error {
+	project, err := resolveCheckout(ctx, ".")
+	if err != nil {
+		return fmt.Errorf("resolve checkout: %w", err)
+	}
+	home, err := piHome(os.Getenv(piHomeEnv))
+	if err != nil {
+		return err
+	}
+	status := &statusWriter{w: errout, agent: "Pi", program: piBinName}
+	cfg := pi.Config{Repo: project.Repo, PiHome: home, Report: status.line}
+	session, err := pi.Locate(cfg, id)
+	if err != nil {
+		return fmt.Errorf("attach %s: %w", ref, err)
+	}
+
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	s, err := startStreaming(ctx, o, project, status, "Pi")
+	if err != nil {
+		return err
+	}
+	defer s.client.Close()
+	status.printf("attached to Pi session %s (it ran in %s); Ctrl-C stops streaming and leaves the stream open", id, session.Dir)
+	err = pi.Follow(ctx, cfg, session, s.starter, nil) // no end signal: until Ctrl-C
+	stop()
+	s.client.Close()
+	status.summary(s.starter.started(), s.statePath, "")
+	if err != nil {
+		return fmt.Errorf("follow Pi session %s: %w", id, err)
 	}
 	return nil
 }

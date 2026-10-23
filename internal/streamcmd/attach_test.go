@@ -205,3 +205,52 @@ func noClaudeWrites(t *testing.T, repo, home string, transcripts ...string) {
 		t.Fatal(err)
 	}
 }
+
+// parseRef reads claude: and pi: references and refuses the others.
+func TestParseRef(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ ref, agent, id, err string }{
+		{ref: "claude:x", agent: "claude", id: "x"},
+		{ref: "pi:0199ab", agent: "pi", id: "0199ab"},
+		{ref: "codex:x", err: "claude:<session-id> or pi:<session-id>"},
+		{ref: "x", err: "names no agent"},
+		{ref: "x:agent:a1", err: "attach claude:x"},
+		{ref: "claude:x:agent:a1", err: "attach claude:x"},
+		{ref: "pi:", err: "missing the session ID"},
+	} {
+		agent, id, err := parseRef(tt.ref)
+		if tt.err != "" {
+			if err == nil || !strings.Contains(err.Error(), tt.err) {
+				t.Errorf("parseRef(%q) err = %v, want %q", tt.ref, err, tt.err)
+			}
+			continue
+		}
+		if err != nil || agent != tt.agent || id != tt.id {
+			t.Errorf("parseRef(%q) = %q, %q, %v, want %q, %q", tt.ref, agent, id, err, tt.agent, tt.id)
+		}
+	}
+}
+
+// attach pi:<id> streams the checkout's Pi session until Ctrl-C, which
+// leaves the stream open.
+func TestAttachPi(t *testing.T) {
+	e := newAttachEnv(t)
+	piHomeDir := filepath.Join(t.TempDir(), "pi-home")
+	t.Setenv(piHomeEnv, piHomeDir)
+	file := writePiSession(t, piHomeDir, e.repo)
+	appendTo(t, file, piAssistantLine+"\n")
+
+	stop := e.attach(t, "pi:"+fakePiID)
+	waitFor(t, "the Pi session's records", func() bool { return slices.Contains(e.in.stored(fakePiID), "records") })
+	stderr, err := stop()
+	if err != nil {
+		t.Fatalf("attach: %v\n%s", err, stderr)
+	}
+	got := e.in.stored(fakePiID)
+	if len(got) == 0 || got[0] != kindOpen || slices.Contains(got, kindClose) {
+		t.Fatalf("stored %v, want the session opened with its records and not closed\n%s", got, stderr)
+	}
+	if !strings.Contains(stderr, "attached to Pi session "+fakePiID) {
+		t.Errorf("attach does not say which Pi session it attached:\n%s", stderr)
+	}
+}
