@@ -38,7 +38,9 @@ const maxLine = 10 << 20
 // A line that only grows the active branch (the usual case: a message whose
 // parent is the tip, perhaps through entries that are not messages) is read
 // without going over the whole tree, so reading a long session that only
-// grew takes linear time; any other line reconciles the whole tree.
+// grew takes linear time; any other line reconciles the whole tree. So
+// does every line while there is no tree yet (no non-empty parentId), which
+// Pi (session version 3) has only for its first line or two.
 type Adapter struct {
 	pending  []byte // bytes after the last newline fed
 	skipping bool   // the line being read is maxLine or longer
@@ -49,7 +51,9 @@ type Adapter struct {
 	messages []string          // decoded message entries, in file order
 	entries  map[string]*message
 	// sent is, for each message sent and not dropped since, the results it
-	// was sent with (see resultsKey).
+	// was sent with (see resultsKey). After any line, every active message
+	// compactPi emits something for is in it, with the results it shows
+	// now: grow relies on that to send only what the line changes.
 	sent map[string]string
 
 	// What the last reconcile worked out, kept up to date while the branch
@@ -59,9 +63,11 @@ type Adapter struct {
 	active   map[string]bool
 	supplier map[string]string
 	owners   map[string][]string
-	// above are the entries that are not messages and descend from the tip
-	// through such entries only: a message under one of them grows the
-	// branch too.
+	// above holds some of the entries that are not messages and descend
+	// from the tip through such entries only: those grow read since the tip
+	// last moved. A message under one of them grows the branch too.
+	// reconcile clears it without rebuilding it, which only costs a full
+	// reconcile for a message under an entry it forgot.
 	above map[string]bool
 }
 
@@ -157,15 +163,19 @@ func (a *Adapter) line(line []byte) []transcript.Record {
 	return a.reconcile()
 }
 
-// grow reads a line that only grows the active branch, if n's is one: it
-// keeps the active branch as it was, plus n (and the entries above the old
-// tip it descends through, if n is a message). That needs a tree and a tip
-// (so the active branch is the walk from the tip), and an ID not seen (so no
-// parentId changes) that the walk does not reach (an entry whose parent was
-// unknown ends the walk; it is in the active branch). Then only n can need
-// sending, or, for a toolResult, the active messages with its tool call ID:
-// it supplies their result now, as the last on the branch. False leaves n
-// unread, for line to reconcile.
+// grow reads a line that only grows the active branch, if n's is one. A
+// message n under the tip (directly, or through entries in above) becomes
+// the tip: the active branch is as it was, plus n and the entries in above
+// it descends through. Any other entry leaves the tip and the active branch
+// as they were (it may join above). That needs a tree and a tip (so the
+// active branch is the walk from the tip), and n's ID in neither entries nor
+// parent (so no parentId changes; an ID seen only on an entry without a
+// parentId passes, but that is a duplicate, outside the promise), nor
+// reached by the walk (an entry whose parent was unknown ends the walk; it
+// is in the active branch). Then only n can need sending, or, for a
+// toolResult, the active messages with its tool call ID: it supplies their
+// result now, as the last on the branch. False leaves n unread, for line to
+// reconcile.
 func (a *Adapter) grow(line []byte, n node) ([]transcript.Record, bool) {
 	if a.active == nil || n.ParentID == nil || a.active[n.ID] || a.entries[n.ID] != nil {
 		return nil, false

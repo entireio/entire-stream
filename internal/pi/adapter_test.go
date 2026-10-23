@@ -136,7 +136,10 @@ func TestAdapterFixtures(t *testing.T) {
 
 // Random Pi-like trees: appends to the leaf, /tree jumps to any earlier
 // entry, new roots, tool calls (IDs may repeat) with results on any branch,
-// empty assistants, model changes.
+// empty assistants, model changes. For the adapter's fast path's guards
+// also: labels hung off any earlier entry (the leaf stays), messages under
+// an entry just above the leaf (as under a chain of model changes), parents
+// a later line defines, and entries with no parentId.
 func TestAdapterGeneratedTrees(t *testing.T) {
 	t.Parallel()
 	n := uint64(1000)
@@ -148,30 +151,46 @@ func TestAdapterGeneratedTrees(t *testing.T) {
 		ls := []string{hdr}
 		var ids, calls []string
 		leaf := ""
-		for i := range 4 + rng.IntN(25) {
-			if len(ids) > 0 && rng.IntN(5) == 0 {
+		count := 4 + rng.IntN(25)
+		for i := range count {
+			switch {
+			case len(ids) > 0 && rng.IntN(5) == 0:
 				leaf = ids[rng.IntN(len(ids))]
 				if rng.IntN(6) == 0 {
 					leaf = ""
 				}
+			case len(ids) > 2 && rng.IntN(6) == 0:
+				leaf = ids[len(ids)-1-rng.IntN(3)]
+			case i+1 < count && rng.IntN(12) == 0:
+				leaf = fmt.Sprintf("e%d", i+1+rng.IntN(count-i-1)) // defined later
 			}
 			id := fmt.Sprintf("e%d", i)
-			switch k := rng.IntN(8); {
+			var l string
+			switch k := rng.IntN(9); {
 			case k == 1:
-				ls = append(ls, assistantEntry(id, leaf, fmt.Sprint("r", i)))
+				l = assistantEntry(id, leaf, fmt.Sprint("r", i))
 			case k == 2:
 				c := fmt.Sprintf("c%d", rng.IntN(4))
 				calls = append(calls, c)
-				ls = append(ls, toolCallEntry(id, leaf, c))
+				l = toolCallEntry(id, leaf, c)
 			case k == 3 && len(calls) > 0:
-				ls = append(ls, toolResultEntry(id, leaf, calls[rng.IntN(len(calls))], fmt.Sprint("o", i), rng.IntN(2) == 0))
+				l = toolResultEntry(id, leaf, calls[rng.IntN(len(calls))], fmt.Sprint("o", i), rng.IntN(2) == 0)
 			case k == 4:
-				ls = append(ls, emptyAssistantEntry(id, leaf))
+				l = emptyAssistantEntry(id, leaf)
 			case k == 5:
-				ls = append(ls, fmt.Sprintf(`{"type":"model_change","id":%q,"parentId":%s,"timestamp":"t","provider":"p","modelId":"m%d"}`, id, par(leaf), i))
+				l = fmt.Sprintf(`{"type":"model_change","id":%q,"parentId":%s,"timestamp":"t","provider":"p","modelId":"m%d"}`, id, par(leaf), i)
+			case k == 6 && len(ids) > 0:
+				target := ids[rng.IntN(len(ids))]
+				ls = append(ls, fmt.Sprintf(`{"type":"label","id":%q,"parentId":%q,"timestamp":"t","targetId":%q,"label":"x"}`, id, target, target))
+				ids = append(ids, id)
+				continue // the leaf stays
 			default:
-				ls = append(ls, userEntry(id, leaf, fmt.Sprint("q", i)))
+				l = userEntry(id, leaf, fmt.Sprint("q", i))
 			}
+			if rng.IntN(15) == 0 {
+				l = strings.Replace(l, `"parentId":`+par(leaf)+`,`, "", 1)
+			}
+			ls = append(ls, l)
 			ids = append(ids, id)
 			leaf = id
 		}
@@ -220,7 +239,10 @@ func TestAdapterSkipsLinesOverTheLimit(t *testing.T) {
 }
 
 // Attaching to a long session reads it all at once: it must stay fast
-// (linear in the lines while the session only grows).
+// (linear in the lines while the session only grows). 3,000 lines took
+// 0.6 s and 9,000 took 5.6 s when every line reconciled the whole tree; the
+// three sizes show the time now grows with the lines, not their square, and
+// that 10,000 lines (a long session) attach well under a second.
 func BenchmarkAdapterLongSession(b *testing.B) {
 	for _, n := range []int{3_000, 9_000, 10_000} {
 		ls := []string{hdr}
