@@ -125,8 +125,8 @@ what, why, and where it goes, following
     distinct error for an unknown context, like `ErrNotLoggedIn`), which
     `streamcmd` already refuses before launching.
 
-14. **Windows.** What: enforce the state-file lock and refuse symlinks on
-    Windows, and run the suite there. Why: the lock is a no-op and
+14. **Windows.** What: enforce the per-session state locks and refuse symlinks
+    on Windows, and run the suite there. Why: the locks are no-ops and
     `O_NOFOLLOW` is Unix only (`os.Root` still blocks escapes), and nothing
     was tested on Windows. Where: `livestream` (`lock_other.go`, state), and
     `streamcmd` (`nofollow_other.go`).
@@ -300,3 +300,20 @@ what, why, and where it goes, following
     written in it, until another event there; `pi`'s copy hung its tests
     about one run in twenty on macOS. Where: `claude` (`watch.go`,
     `refresh`).
+
+## Local state
+
+38. **Stream state files are never pruned.** What: remove the state of
+    closed sessions after a while (e.g. closed and untouched for 30 days),
+    at the start of `entire stream claude`, `pi` or `attach`. Delete a session's
+    `.json` only while holding its lock, and never delete the `.lock`. Why:
+    `.entire/tmp/streams/` keeps a `<session>.json` (a few hundred bytes)
+    and an empty `<session>.lock` for every session and subagent ever
+    streamed, so it only grows. A lock file can't be deleted safely: a
+    process that opened it before the unlink would hold a lock on a file
+    that is gone while another creates and locks a new one, so two
+    observers would stream the same session. An open session's state must
+    stay, since the next run resumes it. Where: `livestream` (a prune of
+    the state directory, using `claim` for the lock) and `streamcmd` (call
+    it from `startStreaming`). An earlier build's `streaming.json` and
+    `streaming.json.lock` in `.entire/tmp/` can go the same way.
