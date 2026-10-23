@@ -3,7 +3,7 @@
   "checkpoint_id": "01M5MGD5Z024HT8MFWX278XN33",
   "strategy": "manual-commit",
   "branch": "worktree/lucky-forest-085c",
-  "checkpoints_count": 6,
+  "checkpoints_count": 7,
   "files_touched": [
     ".github/workflows/lint.yml",
     "docs/specs/claude-stream.md",
@@ -24,14 +24,21 @@
       "compact_transcript": "/1/transcript.jsonl",
       "content_hash": "/1/content_hash.txt",
       "prompt": "/1/prompt.txt"
+    },
+    {
+      "metadata": "/2/metadata.json",
+      "transcript": "/2/full.jsonl",
+      "compact_transcript": "/2/transcript.jsonl",
+      "content_hash": "/2/content_hash.txt",
+      "prompt": "/2/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 58,
-    "cache_creation_tokens": 47457,
-    "cache_read_tokens": 24362776,
-    "output_tokens": 19200,
-    "api_call_count": 29,
+    "input_tokens": 60,
+    "cache_creation_tokens": 63937,
+    "cache_read_tokens": 24390456,
+    "output_tokens": 19356,
+    "api_call_count": 30,
     "subagent_tokens": {
       "input_tokens": 40,
       "cache_creation_tokens": 48925,
