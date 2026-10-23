@@ -1,8 +1,9 @@
 // Package streamcmd is `entire stream`, the Entire external command that streams
-// Claude Code sessions to entire-api's live sessions: it parses flags, builds
-// the live stream's layers (claude, sessionsource, livestream, entireapi) and
-// connects them. Its commands launch a new Claude session (claude), stream
-// one that is already open (attach) and list the checkout's sessions (list).
+// Claude Code and Pi sessions to entire-api's live sessions: it parses flags,
+// builds the live stream's layers (claude or pi, sessionsource, livestream,
+// entireapi) and connects them. Its commands launch a Claude session
+// (claude) or a Pi session (pi), stream one that is already open (attach)
+// and list the checkout's sessions (list).
 package streamcmd
 
 import (
@@ -24,6 +25,7 @@ import (
 
 const (
 	claudeUsage = "entire stream claude [--context NAME] [-- claude-args...]"
+	piUsage     = "entire stream pi [--context NAME] [-- pi-args...]"
 	attachUsage = "entire stream attach claude:<session-id> [--context NAME]"
 	listUsage   = "entire stream list"
 )
@@ -38,11 +40,22 @@ const (
 // claudeHomeEnv selects Claude's home, as it does for claude.
 const claudeHomeEnv = "CLAUDE_CONFIG_DIR"
 
+// piHomeEnv selects Pi's home, as it does for pi.
+const piHomeEnv = "PI_CODING_AGENT_DIR"
+
 // claudeAbout describes `entire stream claude` in its -h.
 const claudeAbout = `Runs Claude in this terminal and streams its session, and its subagents, to
 Entire. Exits with Claude's exit code. Arguments after -- go to Claude:
 --resume <id> and --continue resume a session (the --resume picker isn't
 supported). While Claude runs, status goes to .entire/tmp/stream.log.
+`
+
+// piAbout describes `entire stream pi` in its -h.
+const piAbout = `Runs Pi in this terminal and streams its session to Entire. Exits with Pi's
+exit code. Arguments after -- go to Pi: --session <file|id> and --continue
+resume a session (the --resume picker, --fork, --no-session, --session-dir
+and a sessionDir setting aren't supported). While Pi runs, status goes to
+.entire/tmp/stream.log.
 `
 
 // attachAbout describes `entire stream attach` in its -h.
@@ -92,10 +105,11 @@ func (o *streamOptions) define(flags *flag.FlagSet) {
 
 // usage is the command's help: what it does, its commands and its flag.
 func usage() string {
-	return `Stream Claude Code sessions to Entire, live.
+	return `Stream Claude Code and Pi sessions to Entire, live.
 
 Usage:
   ` + claudeUsage + `   run Claude here and stream it
+  ` + piUsage + `           run Pi here and stream it
   ` + attachUsage + `  stream an open session until Ctrl-C
   ` + listUsage + `                                         this checkout's sessions
 
@@ -130,6 +144,8 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 		return nil
 	case "claude":
 		return runClaude(ctx, args[1:], in, out, errout)
+	case "pi":
+		return runPi(ctx, args[1:], in, out, errout)
 	case "attach":
 		return runAttach(ctx, args[1:], errout)
 	case "list":
@@ -225,4 +241,28 @@ func startStreaming(ctx context.Context, o streamOptions, project *gitCheckout, 
 		link: func(id string) { status.line(liveLink(id, apiURL, repoID)) },
 	}
 	return &streaming{client: client, starter: starter, statePath: statePath}, nil
+}
+
+// piHome resolves Pi's home as Pi does: home, else ~/.pi/agent; "~" and a
+// leading "~/" are the user's home.
+func piHome(home string) (string, error) {
+	if home == "" || home == "~" || strings.HasPrefix(home, "~/") {
+		userHome, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("resolve user home: %w", err)
+		}
+		switch home {
+		case "":
+			home = filepath.Join(userHome, ".pi", "agent")
+		case "~":
+			home = userHome
+		default:
+			home = filepath.Join(userHome, home[2:])
+		}
+	}
+	abs, err := filepath.Abs(home)
+	if err != nil {
+		return "", fmt.Errorf("resolve Pi home: %w", err)
+	}
+	return abs, nil
 }

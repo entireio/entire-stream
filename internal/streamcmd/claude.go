@@ -41,6 +41,8 @@ const (
 	statusPrefix = "entire stream: "
 	// claudeBinName is the claude launched, from PATH.
 	claudeBinName = "claude"
+	// piBinName is the pi launched, from PATH.
+	piBinName = "pi"
 )
 
 // claudeOptions are `entire stream claude`'s flags and the arguments after

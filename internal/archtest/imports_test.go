@@ -55,6 +55,7 @@ var layers = []layer{
 	{pkg: module + "/internal/entireapi"},
 	{pkg: module + "/internal/streamcmd", allowed: []string{
 		module + "/internal/claude",
+		module + "/internal/pi",
 		module + "/internal/sessionsource",
 		module + "/internal/livestream",
 		module + "/internal/entireapi",
