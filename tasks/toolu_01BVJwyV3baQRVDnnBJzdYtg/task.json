@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01BVJwyV3baQRVDnnBJzdYtg",
+  "agent_id": "aa66825d74a624b92",
+  "subagent_type": "superpowers:code-reviewer",
+  "task_description": "Review Pi adapter fast path",
+  "token_usage": {
+    "input_tokens": 46,
+    "cache_creation_tokens": 189360,
+    "cache_read_tokens": 1877690,
+    "output_tokens": 772,
+    "api_call_count": 23
+  },
+  "started_at": "2026-10-23T13:31:48.195942-07:00",
+  "completed_at": "2026-10-23T13:49:04.371295-07:00"
+}
