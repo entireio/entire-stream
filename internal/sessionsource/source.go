@@ -298,7 +298,7 @@ func (s *source) produce(build bool) (livestream.Event, bool, error) {
 			if config == nil {
 				continue
 			}
-			// A line that only names a model (Pi's model_change).
+			// A line that names a model but gives no records.
 			s.next++
 			return livestream.Event{Kind: kindConfig, TS: s.now(), Body: config}, true, nil
 		}
@@ -329,9 +329,9 @@ func (s *source) produce(build bool) (livestream.Event, bool, error) {
 	return livestream.Event{Kind: kindClose, TS: s.now(), Body: closeBody}, true, nil
 }
 
-// modelConfig is the body of the config event line calls for: when
-// Transcript.Model names a model other than the last one sent. It records
-// that model as sent.
+// modelConfig is the body of the config event that line calls for, or nil:
+// when Transcript.Model names a model other than the last one sent. It
+// records that model as sent.
 func (s *source) modelConfig(line []byte) json.RawMessage {
 	if s.t.Model == nil {
 		return nil
