@@ -1,0 +1,155 @@
+package streamcmd
+
+// Which Pi session `entire stream pi` launches, from the arguments it passes
+// to pi: the session file must be known before pi starts, so it can be
+// followed from its first line.
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// piValueOptions are pi's options that take the next argument as their
+// value, whatever it is, when there is one (Pi's cli/args.js); a trailing
+// one takes none. --list-models and unknown long options take the next
+// argument only when it does not start with '-' (or '@'), so their values
+// are never options and need no skipping.
+var piValueOptions = []string{
+	"--mode", "--provider", "--model", "--api-key", "--system-prompt",
+	"--append-system-prompt", piSessionOption, piForkOption, piSessionDirOption,
+	"--models", "--tools", "-t", "--thinking", "--export", "--extension", "-e",
+	"--skill", "--prompt-template", "--theme",
+}
+
+const (
+	piSessionOption    = "--session"
+	piForkOption       = "--fork"
+	piSessionDirOption = "--session-dir"
+)
+
+// piResolver answers what choosePiSession can't decide from the arguments.
+// Each returns the session file to run with, absolute.
+type piResolver struct {
+	newFile func() (string, error)            // a new session file in the launch folder's session folder
+	byPath  func(path string) (string, error) // --session <path>
+	byID    func(prefix string) (string, error)
+	latest  func() (string, error) // --continue: "" when there is none
+}
+
+// piChoice is what pi's arguments say about its session.
+type piChoice struct {
+	sessions                         []int // where --session <value> is, by the option's index
+	continues                        []int // where -c / --continue are
+	resume, fork, noSession, sessDir bool
+}
+
+// scanPiArgs reads pi's arguments the way Pi's parser does: one by one,
+// exact tokens only (no --opt=value, no grouped short options, no "--"),
+// values of options skipped.
+func scanPiArgs(args []string) piChoice {
+	var c piChoice
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch a {
+		case "-c", "--continue":
+			c.continues = append(c.continues, i)
+			continue
+		case "-r", resumeOption:
+			c.resume = true
+			continue
+		case "--no-session":
+			c.noSession = true
+			continue
+		}
+		if !slices.Contains(piValueOptions, a) || i+1 >= len(args) {
+			continue
+		}
+		switch a {
+		case piSessionOption:
+			c.sessions = append(c.sessions, i)
+		case piForkOption:
+			c.fork = true
+		case piSessionDirOption:
+			c.sessDir = true
+		}
+		i++ // the value
+	}
+	return c
+}
+
+// errPiPicker is the refusal of Pi's interactive session picker.
+var errPiPicker = errors.New("entire stream pi must know the session file before pi starts")
+
+// choosePiSession maps Pi's arguments to the session file to run and the
+// arguments to run Pi with, which always hold --session <file>:
+//
+//   - --session <path or ID prefix>: that session (the last one wins),
+//     every --session replaced by one --session <file> where the last was;
+//   - --continue (-c): the newest session of the launch folder, or a new
+//     one when there is none, with --continue removed;
+//   - none of them: a new session file.
+//
+// It refuses the picker (--resume, -r), --fork, --no-session and
+// --session-dir: the session file would be unknown, missing or elsewhere.
+func choosePiSession(args []string, r piResolver) (file string, piArgs []string, err error) {
+	c := scanPiArgs(args)
+	switch {
+	case c.resume:
+		return "", nil, fmt.Errorf("%w: --resume opens Pi's session picker; pass --session <id or file> (see 'entire stream list')", errPiPicker)
+	case c.fork:
+		return "", nil, errors.New("--fork copies a session into a new file pi names itself; not supported by entire stream pi")
+	case c.noSession:
+		return "", nil, errors.New("--no-session writes no session file, so there is nothing to stream")
+	case c.sessDir:
+		return "", nil, errors.New("--session-dir moves Pi's sessions; entire stream pi follows the default session folders only")
+	case len(c.sessions) > 0 && len(c.continues) > 0:
+		return "", nil, errors.New("pass either --session or --continue to pi, not both")
+	case len(c.sessions) > 0:
+		last := c.sessions[len(c.sessions)-1]
+		v := args[last+1]
+		if strings.ContainsAny(v, `/\`) || strings.HasSuffix(v, ".jsonl") { // Pi's test for a path
+			file, err = r.byPath(v)
+		} else {
+			file, err = r.byID(v)
+		}
+		if err != nil {
+			return "", nil, err
+		}
+		out := make([]string, 0, len(args))
+		for i := 0; i < len(args); i++ {
+			if slices.Contains(c.sessions, i) {
+				if i == last {
+					out = append(out, piSessionOption, file)
+				}
+				i++ // the value
+				continue
+			}
+			out = append(out, args[i])
+		}
+		return file, out, nil
+	case len(c.continues) > 0:
+		file, err = r.latest()
+		if err != nil {
+			return "", nil, err
+		}
+		if file == "" {
+			if file, err = r.newFile(); err != nil {
+				return "", nil, err
+			}
+		}
+		out := []string{piSessionOption, file}
+		for i, a := range args {
+			if !slices.Contains(c.continues, i) {
+				out = append(out, a)
+			}
+		}
+		return file, out, nil
+	}
+	file, err = r.newFile()
+	if err != nil {
+		return "", nil, err
+	}
+	return file, append([]string{piSessionOption, file}, args...), nil
+}
