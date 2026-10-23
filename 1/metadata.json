@@ -1,0 +1,46 @@
+{
+  "cli_version": "0.11.6-nightly.202610180623.a334cb698.0.20261019104705-f36367e6fd2f",
+  "checkpoint_id": "01M5MJ5FQC78M8CM6X04J899PS",
+  "session_id": "7a98fa07-0762-45a8-9b1e-4d5177f8aa9d",
+  "strategy": "manual-commit",
+  "created_at": "2026-10-23T14:20:48.439782Z",
+  "branch": "worktree/lucky-forest-085c",
+  "checkpoints_count": 3,
+  "save_step_count": 3,
+  "files_touched": [
+    "README.md",
+    "docs/specs/claude-stream-plan.md",
+    "docs/specs/claude-stream.md",
+    "docs/specs/stream-command.md",
+    "docs/stream-architecture.md",
+    "internal/livestream/fake_test.go",
+    "internal/livestream/livestream.go",
+    "internal/livestream/lock_other.go",
+    "internal/livestream/lock_unix.go",
+    "internal/livestream/state.go",
+    "internal/livestream/state_test.go",
+    "internal/streamcmd/attach.go",
+    "internal/streamcmd/claude.go",
+    "internal/streamcmd/claude_test.go",
+    "internal/streamcmd/launch_test.go",
+    "internal/streamcmd/list.go",
+    "internal/streamcmd/streamcmd.go",
+    "tools/stream-replay/main.go"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "dc7694aaae7f",
+  "checkpoint_transcript_start": 249,
+  "transcript_lines_at_start": 249,
+  "compact_transcript_start": 24,
+  "token_usage": {
+    "input_tokens": 96,
+    "cache_creation_tokens": 84007,
+    "cache_read_tokens": 6392302,
+    "output_tokens": 42976,
+    "api_call_count": 47
+  },
+  "session_metrics": {
+    "turn_count": 5
+  }
+}

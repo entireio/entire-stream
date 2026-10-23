@@ -1,0 +1,10 @@
+Address Entire trail finding 01M5MGNR1AW8PNFW99CFDNT9Z7 (low, internal/livestream/livestream.go:178): The HTTP client uses the default redirect policy, while `checkAPIURL` only vets the configured URL. A redirect from the https cell URL to a plain-http URL on the same host or a subdomain keeps the Authorization header. Go copies it to same-domain hosts regardless of scheme, so the token would go out in cleartext, and a 307 or 308 would replay the event batch. Set `CheckRedirect` to either `http.ErrUseLastResponse` or a function that rejects any redirect that is not https (or loopback).
+Read it with `entire trail finding show 01M5MGNR1AW8PNFW99CFDNT9Z7` first.
+
+---
+
+y
+
+---
+
+quick question, when those lock files get deleted?

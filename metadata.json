@@ -3,7 +3,7 @@
   "checkpoint_id": "01M5MJ5FQC78M8CM6X04J899PS",
   "strategy": "manual-commit",
   "branch": "worktree/lucky-forest-085c",
-  "checkpoints_count": 2,
+  "checkpoints_count": 5,
   "files_touched": [
     "README.md",
     "docs/specs/claude-stream-plan.md",
@@ -31,14 +31,21 @@
       "compact_transcript": "/0/transcript.jsonl",
       "content_hash": "/0/content_hash.txt",
       "prompt": "/0/prompt.txt"
+    },
+    {
+      "metadata": "/1/metadata.json",
+      "transcript": "/1/full.jsonl",
+      "compact_transcript": "/1/transcript.jsonl",
+      "content_hash": "/1/content_hash.txt",
+      "prompt": "/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 10,
-    "cache_creation_tokens": 3797,
-    "cache_read_tokens": 4758748,
-    "output_tokens": 2703,
-    "api_call_count": 5,
+    "input_tokens": 106,
+    "cache_creation_tokens": 87804,
+    "cache_read_tokens": 11151050,
+    "output_tokens": 45679,
+    "api_call_count": 52,
     "subagent_tokens": {
       "input_tokens": 0,
       "cache_creation_tokens": 0,
