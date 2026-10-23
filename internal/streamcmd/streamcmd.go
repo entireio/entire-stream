@@ -6,6 +6,7 @@
 package streamcmd
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -104,11 +105,16 @@ Run 'entire stream <command> -h' for details. Content is not redacted yet.
 `
 }
 
-// ExitCodeError carries the exit code of the claude process `entire stream
-// claude` ran, so the command exits with it. It is never 0.
-type ExitCodeError struct{ Code int }
+// ExitCodeError carries the exit code of the agent `entire stream claude` or
+// `entire stream pi` ran, so the command exits with it. It is never 0.
+type ExitCodeError struct {
+	Code  int
+	Agent string // the program that exited, "claude" or "pi"; "" means claude
+}
 
-func (e *ExitCodeError) Error() string { return fmt.Sprintf("claude exited with status %d", e.Code) }
+func (e *ExitCodeError) Error() string {
+	return fmt.Sprintf("%s exited with status %d", cmp.Or(e.Agent, claudeBinName), e.Code)
+}
 
 // Run is the command's entry point, with injectable I/O for tests.
 func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer) error {
@@ -174,9 +180,9 @@ type streaming struct {
 }
 
 // startStreaming prepares the state directory (kept out of git), checks
-// the credentials, and opens the stream client on the state file. The
-// caller closes the client.
-func startStreaming(ctx context.Context, o streamOptions, project *gitCheckout, status *statusWriter) (*streaming, error) {
+// the credentials, and opens the stream client on the state file, for the
+// sessions of agent ("Claude" or "Pi"). The caller closes the client.
+func startStreaming(ctx context.Context, o streamOptions, project *gitCheckout, status *statusWriter, agent string) (*streaming, error) {
 	if err := ensureStateDir(project.Repo); err != nil {
 		return nil, err
 	}
@@ -196,7 +202,7 @@ func startStreaming(ctx context.Context, o streamOptions, project *gitCheckout, 
 		return nil, err
 	}
 	if apiURL != "" {
-		status.printf("streaming Claude sessions of %s to %s (repo %s); content is NOT redacted", project.Repo, apiURL, repoID)
+		status.printf("streaming %s sessions of %s to %s (repo %s); content is NOT redacted", agent, project.Repo, apiURL, repoID)
 	}
 	statePath := filepath.Join(project.Repo, streamState)
 	client := livestream.NewClient(livestream.Config{
@@ -207,14 +213,14 @@ func startStreaming(ctx context.Context, o streamOptions, project *gitCheckout, 
 	if err := client.Err(); err != nil {
 		client.Close()
 		if errors.Is(err, livestream.ErrStateLocked) {
-			return nil, fmt.Errorf("start the live stream: %w; stop the other 'entire stream claude' or 'entire stream attach' of this checkout first", err)
+			return nil, fmt.Errorf("start the live stream: %w; stop the other 'entire stream claude', 'entire stream pi' or 'entire stream attach' of this checkout first", err)
 		}
 		return nil, fmt.Errorf("start the live stream: %w", err)
 	}
 	starter := &linkStarter{
 		Starter: sessionsource.NewStarter(client, sessionsource.Options{
 			CLIVersion: cliVersion(ctx, creds, status.line),
-			Report:     func(msg string) { status.line("Claude " + msg) },
+			Report:     func(msg string) { status.line(agent + " " + msg) },
 		}),
 		link: func(id string) { status.line(liveLink(id, apiURL, repoID)) },
 	}

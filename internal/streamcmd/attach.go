@@ -79,7 +79,7 @@ func runAttach(ctx context.Context, args []string, errout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	status := &statusWriter{w: errout}
+	status := &statusWriter{w: errout, agent: "Claude", program: claudeBinName}
 	cfg := claude.Config{Repo: project.Repo, ClaudeHome: home, Report: status.line}
 	session, err := claude.Locate(cfg, id)
 	if err != nil {
@@ -88,7 +88,7 @@ func runAttach(ctx context.Context, args []string, errout io.Writer) error {
 
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	s, err := startStreaming(ctx, o, project, status)
+	s, err := startStreaming(ctx, o, project, status, "Claude")
 	if err != nil {
 		return err
 	}
