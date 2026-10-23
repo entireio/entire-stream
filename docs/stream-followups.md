@@ -120,12 +120,15 @@ where it goes, following [the architecture](stream-architecture.md).
 
 ## Dependencies, release and cleanup
 
-16. **Pin released dependencies.** What: `go.mod` pins the pushed, unmerged
-    CLI branch `victor/export-jsonl-adapter` (commit `9f1ad538c`: the adapter
-    export, `result.agent.id`, and tool results attached by id). Once the
-    branch merges, pin the first nightly built from the merge. Why: branch commits can be rewritten
-    or deleted before they merge. Where: `go.mod` (the format string changes,
-    so streams restart once).
+16. **Pin a CLI release tag.** What: `go.mod` pins the CLI's merge commit on
+    `main` (`629396e3d`, "Merge pull request #2848 from
+    entireio/victor/export-jsonl-adapter"); no nightly tag contained it yet.
+    Pin the first v0.12.1 nightly (or release) that contains it. Why: a
+    commit on `main` can't disappear, but a tag names a tested build. A
+    pseudo-version pin must stay on its repo's default branch: `mise run
+    lint:pins` (run by `mise run lint` in CI) fails otherwise. Where:
+    `go.mod` (the format string includes the CLI version, so streams restart
+    once).
 
 17. **Server branches merged and deployed** (for entire-api's owners). What:
     the live-session ingest and viewer routes (`soph/live-session-stream`,

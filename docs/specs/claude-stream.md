@@ -683,11 +683,11 @@ lines of the transcript file (`stream-replay --check`):
 
 The CLI pin is also in [the follow-ups](../stream-followups.md).
 
-- `github.com/entireio/cli` is pinned to the pushed, unmerged branch
-  `victor/export-jsonl-adapter` by its pseudo-version (commit `9f1ad538c`: the
-  adapter export plus `result.agent.id` and by-id tool results). Pin the
-  first v0.11.7 nightly after it merges. Importing it raises the module's Go
-  version to 1.27.3 (update `mise.toml` with it).
+- `github.com/entireio/cli` is pinned by pseudo-version to its merge commit
+  on `main` (`629396e3d`: the adapter export, `result.agent.id` and by-id
+  tool results, merged from `victor/export-jsonl-adapter`). Pin the first
+  nightly or release tag that contains it. `mise run lint:pins` fails if a
+  pseudo-version pin is not on its repo's default branch.
 - The 32 MiB per-session server cap is a v0 guess; report real session sizes
   if they get close. Seen so far (phase 7): the end-to-end sessions'
   transcripts were 0.2-0.4 MiB, and the largest of 303 local Claude
