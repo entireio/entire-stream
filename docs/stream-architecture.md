@@ -108,11 +108,15 @@ opens the stream itself, so agent layers never see the protocol.
   and sending each launch once.
 - `ResetTo(n)`: rereading from line 1 with a fresh adapter, because adapter keys
   are only stable from line 1, and resuming inside a line's events.
-- Deterministic size caps, transcript shrink detection, the format version.
+- Deterministic size caps (including the 64 MiB line limit: a longer line is
+  skipped unbuffered and reported), transcript shrink detection, the format
+  version.
 - Later: redaction of each line before the adapter sees it.
 
 **Promises:** the records it emits fold, with the CLI's `Folder`, to exactly what
-`transcript.Convert` produces for the same transcript.
+`transcript.Convert` produces for the same transcript, except that a line over
+the 64 MiB line limit is read as an empty line (not streamed; the checkpoint
+keeps it).
 
 ### Agent: `claude`
 
@@ -159,7 +163,8 @@ CLI.
 **Interface:** `New(entireBin, context, repoDir, opts...)` (`WithAPIURL`,
 `WithRepoID` for a local entire-api) with `Token`, `Target`,
 `RefreshToken`, `RefreshTarget` (satisfies `livestream.Credentials` without
-importing it); `ErrNotLoggedIn`, `ErrRepoNotOnboarded`.
+importing it); `ErrNotLoggedIn`, `ErrRepoNotOnboarded`, `ErrAPIURLRefused`
+(not https, or plain http to a host other than localhost, 127.0.0.1 or ::1).
 
 **Hides:** running `entire auth token` and `entire repo view --json`, caching,
 and turning their failures into clear errors.

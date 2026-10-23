@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/entireio/entire-stream/internal/entireapi"
 	"github.com/entireio/entire-stream/internal/livestream"
 )
 
@@ -153,6 +154,22 @@ func TestSecondObserverFailsWithWhatToDo(t *testing.T) {
 	err := Run(t.Context(), claudeCommand(t, dir, fake), strings.NewReader(""), io.Discard, io.Discard)
 	if !errors.Is(err, livestream.ErrStateLocked) || !strings.Contains(err.Error(), "stop the other 'entire stream claude' or 'entire stream attach' of this checkout first") {
 		t.Fatalf("err = %v, want the lock error and what to do", err)
+	}
+	if _, err := os.Stat(ran); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("claude ran: %v", err)
+	}
+}
+
+// An API URL the token may not go to fails before claude starts.
+func TestPlainHTTPToARemoteHostFailsBeforeClaude(t *testing.T) {
+	dir := checkout(t)
+	ran := filepath.Join(t.TempDir(), "ran")
+	fake := script(t, "claude", "touch '"+ran+"'\n")
+	args := claudeCommand(t, dir, fake)
+	t.Setenv(apiEnv, "http://example.com")
+	err := Run(t.Context(), args, strings.NewReader(""), io.Discard, io.Discard)
+	if !errors.Is(err, entireapi.ErrAPIURLRefused) || !strings.Contains(err.Error(), `"http://example.com" uses plain http`) {
+		t.Fatalf("err = %v, want the refused API URL", err)
 	}
 	if _, err := os.Stat(ran); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("claude ran: %v", err)

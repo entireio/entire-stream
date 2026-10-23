@@ -204,6 +204,8 @@ again by re-reading the transcript:
    arrives. Stopping or crashing the observer never closes the stream.
 
 A trailing partial line is never fed to the adapter (`Flush` is never called).
+A line over 64 MiB (before its newline) is skipped: see the line limit under
+size caps.
 `ResetTo(n)` reopens the transcript at line 1 with a fresh adapter and discards
 events until the next one is `n` (adapter keys are stable only when fed from
 line 1). If the transcript ends before event `n`, `ResetTo` returns
@@ -245,12 +247,14 @@ content. `sessionsource` knows no tool names or input fields:
   `ResetTo`, and a reset that lands between a line's `records` event and its
   spawns resumes exactly there.
 
-`Source.Format()` is the event rules' version `sessionsource/2`
+`Source.Format()` is the event rules' version `sessionsource/3`
 (`sessionsource.Format`; 2 added `subagent.spawned`, so `sessionsource/1`
-streams restart once) plus the `github.com/entireio/cli` module version this
+streams restart once; 3 added the line limit, which skips lines the earlier
+formats streamed, so earlier streams restart once) plus the
+`github.com/entireio/cli` module version this
 binary was built with, from `runtime/debug.ReadBuildInfo`:
-`sessionsource/2 cli@v0.11.6`, or with a `replace`
-`sessionsource/2 cli@v0.11.6=>/path/to/cli` (so a binary built from another
+`sessionsource/3 cli@v0.11.6`, or with a `replace`
+`sessionsource/3 cli@v0.11.6=>/path/to/cli` (so a binary built from another
 local CLI checkout starts new streams too); `cli@unknown` without build
 information. Any change to which events a transcript produces or to their
 bodies (kinds, `session.open` fields, caps, markers) bumps `sessionsource.Format`.
@@ -260,6 +264,20 @@ bodies (kinds, `session.open` fields, caps, markers) bumps `sessionsource.Format
 A refused event blocks the stream for good, so content is capped
 deterministically (same input → same output):
 
+- A transcript line longer than 64 MiB before its newline
+  (`sessionsource.maxLine`) is not streamed. Once the incomplete line in the
+  buffer passes the limit, its bytes are dropped as they are read, until its
+  newline, so the buffer stays within about 64 MiB plus one 64 KiB read, even
+  for a line that is never finished. When its newline is read the adapter gets
+  an empty line in its place: the adapter counts it, so the line-derived keys
+  after it (`@L<n>`) stay those of `transcript.Convert` on the transcript with
+  that line empty, and it gives no records and takes no seq. Which lines are
+  skipped depends only on their length, so every read and every `ResetTo(n)`
+  skips the same ones. Each skipped line is reported once, through
+  `sessionsource.Options.Report` (`session <id>: transcript line <n> is over
+  64 MiB; not streamed (the checkpoint keeps it)`; `entire stream` prefixes
+  `Claude` and puts it on the status line, `stream-replay` on its output).
+  Checkpoints read the transcript themselves and keep the line.
 - Text, thinking, tool input strings and `result.output` longer than 256 KiB are
   cut on a rune boundary, with a visible marker
   (`[entire-stream: truncated N of M bytes]`).
@@ -338,7 +356,7 @@ repo lacks that rule, `streamcmd` adds `/.entire/tmp/` to git's local
 
 ```json
 {
-  "<sessionId>": {"streamId": "01J…", "lastSeq": 120, "lastAck": 118, "format": "sessionsource/2 cli@v0.11.6", "closed": false}
+  "<sessionId>": {"streamId": "01J…", "lastSeq": 120, "lastAck": 118, "format": "sessionsource/3 cli@v0.11.6", "closed": false}
 }
 ```
 
@@ -404,12 +422,22 @@ Details:
 - `--context NAME` is the CLI's global flag and goes before the subcommand:
   `entire --context NAME auth token`. `--insecure-http-auth` is not passed; a
   login on a plain-HTTP core must be fixed on the `entire` side.
-- `apiUrl` is trimmed of trailing slashes and must be an `http(s)` URL.
+- `apiUrl` is trimmed of trailing slashes and must be an `https` URL, or
+  plain `http` only to `localhost`, `127.0.0.1` or `::1` (the URL's host
+  exactly, the same three as the CLI's `isLoopbackHTTP`), so the token never
+  crosses the network in clear text. This applies to `ENTIRE_STREAM_API` and
+  to what `repo view --json` reports alike, with no opt-out; `Target` fails
+  before any request otherwise, with `ErrAPIURLRefused` (`API URL refused:
+  "http://host:8082" uses plain http: only https, or http to localhost,
+  127.0.0.1 or ::1, is allowed`), and `entire stream claude` and `attach`
+  fail with it before `claude` starts or anything is read. `Target` is the
+  only source of the URL the token is sent to.
 - Errors: `ErrNotLoggedIn` when `auth token` fails with "Not logged in" on
   stderr (it names the login command, with `--context` when one was given);
   `ErrRepoNotOnboarded` when `repo view --json` omits `repoId`/`apiUrl` or
   fails with "no repo matching" (it says only a GitHub origin resolves and how
-  to onboard it); any other failure is a `*CommandError` with the command and
+  to onboard it); `ErrAPIURLRefused` for a refused API URL (above); any
+  other failure is a `*CommandError` with the command and
   the last 4 KiB of stderr. stdout (where the token is) is never put in an
   error.
 - Each run is bounded by 15 s under the caller's context, stdout
@@ -606,7 +634,11 @@ Each package with fakes at its boundary:
   refusal above) and a fake `Source`; restart from a state file.
 - `sessionsource`: real Claude transcript fixtures; `ResetTo(n)` equals reading
   straight through; folding the streamed records equals `transcript.Convert`;
-  caps are deterministic; a shrunk transcript is detected; a synthetic
+  caps are deterministic; a line over the limit (lowered in tests) is skipped
+  and reported once, with later keys as `Convert`'s with that line empty,
+  across every `ResetTo(n)` and any chunking, a never-ending one keeps the
+  buffer bounded, and a line exactly at the limit streams; a shrunk
+  transcript is detected; a synthetic
   Claude-shaped fixture with `Agent` calls gives `records` then
   `subagent.spawned` with the exact body, every `ResetTo(n)` included, once
   per tool call, and none with a nil `Subagents`.

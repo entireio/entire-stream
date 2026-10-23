@@ -72,7 +72,10 @@ from the environment:
   `claude` and the observer see the same value.
 - Local development: `ENTIRE_STREAM_API=URL` (an entire-api base URL) and
   `ENTIRE_STREAM_REPO_ID=ULID` replace the resolved target (with both, `entire
-  repo view` isn't run). The live link is the API's event stream URL.
+  repo view` isn't run). The live link is the API's event stream URL. The URL
+  (this one or the resolved one) must be `https`, or plain `http` only to
+  `localhost`, `127.0.0.1` or `::1`; anything else is refused before `claude`
+  starts.
 
 ```sh
 ENTIRE_STREAM_API=http://localhost:8082 ENTIRE_STREAM_REPO_ID=01M5CMNQ3J4T730J7VG190KSD0 \
@@ -126,6 +129,9 @@ Limits:
   they stay reachable by ID.
 - The server caps a session at 32 MiB: past it that stream stops
   (`session_too_large`), and the checkpoint keeps the full record.
+- A transcript line over 64 MiB is not streamed (it is reported in the status:
+  `.entire/tmp/stream.log` while Claude runs, stderr for `attach`); the stream
+  goes on after it, and the checkpoint keeps it.
 - No images.
 
 Details: [the spec](docs/specs/claude-stream.md),

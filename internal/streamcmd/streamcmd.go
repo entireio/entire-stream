@@ -212,8 +212,11 @@ func startStreaming(ctx context.Context, o streamOptions, project *gitCheckout, 
 		return nil, fmt.Errorf("start the live stream: %w", err)
 	}
 	starter := &linkStarter{
-		Starter: sessionsource.NewStarter(client, sessionsource.Options{CLIVersion: cliVersion(ctx, creds, status.line)}),
-		link:    func(id string) { status.line(liveLink(id, apiURL, repoID)) },
+		Starter: sessionsource.NewStarter(client, sessionsource.Options{
+			CLIVersion: cliVersion(ctx, creds, status.line),
+			Report:     func(msg string) { status.line("Claude " + msg) },
+		}),
+		link: func(id string) { status.line(liveLink(id, apiURL, repoID)) },
 	}
 	return &streaming{client: client, starter: starter, statePath: statePath}, nil
 }

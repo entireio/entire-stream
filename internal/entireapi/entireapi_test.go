@@ -20,7 +20,8 @@ const (
 	testToken  = "eyJhbGciOiJIUzI1NiJ9.c2VjcmV0LXRva2Vu.c2lnbmF0dXJl"
 	testRepoID = "01M5CMNQ3J4T730J7VG190KSD0"
 	viewOut    = "view.out"
-	viewJSON   = `{"repo":"/gh/acme/web","repoId":"` + testRepoID + `","apiUrl":"http://localhost:8082/"}`
+	localAPI   = "http://localhost:8082"
+	viewJSON   = `{"repo":"/gh/acme/web","repoId":"` + testRepoID + `","apiUrl":"` + localAPI + `/"}`
 )
 
 // fakeEntire is a fake entire binary whose replies are files in dir: for each
@@ -114,7 +115,7 @@ func TestTokenAndTargetAreCachedUntilRefreshed(t *testing.T) {
 			t.Fatalf("Token = %q, %v; want the fake's token", tok, err)
 		}
 		apiURL, repoID, err := r.Target(ctx)
-		if err != nil || apiURL != "http://localhost:8082" || repoID != testRepoID {
+		if err != nil || apiURL != localAPI || repoID != testRepoID {
 			t.Fatalf("Target = %q, %q, %v", apiURL, repoID, err)
 		}
 	}
@@ -178,13 +179,69 @@ func TestAPIOverrideReplacesOnlyTheURL(t *testing.T) {
 	}
 }
 
+// TestPlainHTTPOnlyToLoopback checks that the token can only go in clear text
+// to this machine, whether the URL is the override or what repo view reports.
+func TestPlainHTTPOnlyToLoopback(t *testing.T) {
+	const plain = "uses plain http: only https, or http to localhost, 127.0.0.1 or ::1, is allowed"
+	const notHTTP = "is not an http(s) URL"
+	tests := []struct {
+		url  string
+		want string // "" when allowed, else part of the error
+	}{
+		{localAPI, ""},
+		{"http://127.0.0.1:1", ""},
+		{"http://[::1]:9", ""},
+		{"https://api.example.com", ""},
+		{"HTTP://localhost:8082", ""},
+		{"http://api.example.com", plain},
+		{"http://10.0.0.5", plain},
+		{"http://localhost.evil.com", plain},
+		{"http://localhost@evil.com", plain},
+		{"http://127.0.0.2", plain},
+		{"http://LOCALHOST:8082", plain},
+		{"http://:8082", notHTTP},
+		{"ftp://x", notHTTP},
+		{"https:///v0", notHTTP},
+		{"https://:443", notHTTP},
+		{"localhost:8082", notHTTP},
+	}
+	sources := map[string]func(f *fakeEntire, apiURL string) *entireapi.Resolver{
+		"override with repo ID": func(f *fakeEntire, apiURL string) *entireapi.Resolver {
+			return entireapi.New(f.bin, "", realDir(t), entireapi.WithAPIURL(apiURL), entireapi.WithRepoID(testRepoID))
+		},
+		"override": func(f *fakeEntire, apiURL string) *entireapi.Resolver {
+			return entireapi.New(f.bin, "", realDir(t), entireapi.WithAPIURL(apiURL))
+		},
+		"repo view": func(f *fakeEntire, apiURL string) *entireapi.Resolver {
+			f.set(viewOut, `{"repoId":"`+testRepoID+`","apiUrl":"`+apiURL+`"}`)
+			return entireapi.New(f.bin, "", realDir(t))
+		},
+	}
+	for name, resolver := range sources {
+		for _, tt := range tests {
+			t.Run(name+"/"+tt.url, func(t *testing.T) {
+				r := resolver(newFakeEntire(t), tt.url)
+				apiURL, _, err := r.Target(t.Context())
+				switch {
+				case tt.want == "" && err != nil:
+					t.Fatalf("Target = %v, want %q allowed", err, tt.url)
+				case tt.want == "" && apiURL != tt.url:
+					t.Fatalf("Target = %q, want %q", apiURL, tt.url)
+				case tt.want != "" && (!errors.Is(err, entireapi.ErrAPIURLRefused) || !strings.Contains(err.Error(), tt.want) || !strings.Contains(err.Error(), `"`+tt.url+`"`)):
+					t.Fatalf("Target = %q, %v; want ErrAPIURLRefused naming %q with %q", apiURL, err, tt.url, tt.want)
+				}
+			})
+		}
+	}
+}
+
 func TestOverridesSkipRepoView(t *testing.T) {
 	f := newFakeEntire(t)
 	r := entireapi.New(f.bin, "", realDir(t),
-		entireapi.WithAPIURL("http://localhost:8082"), entireapi.WithRepoID("01ARZ3NDEKTSV4RRFFQ69G5FAV"))
+		entireapi.WithAPIURL(localAPI), entireapi.WithRepoID("01ARZ3NDEKTSV4RRFFQ69G5FAV"))
 	for range 2 {
 		apiURL, repoID, err := r.Target(t.Context())
-		if err != nil || apiURL != "http://localhost:8082" || repoID != "01ARZ3NDEKTSV4RRFFQ69G5FAV" {
+		if err != nil || apiURL != localAPI || repoID != "01ARZ3NDEKTSV4RRFFQ69G5FAV" {
 			t.Fatalf("Target = %q, %q, %v", apiURL, repoID, err)
 		}
 		if err := r.RefreshTarget(t.Context()); err != nil {
@@ -212,7 +269,7 @@ func TestRepoIDOverrideStillAsksForTheURL(t *testing.T) {
 func TestRepoIDOverrideMustBeAULID(t *testing.T) {
 	f := newFakeEntire(t)
 	for _, id := range []string{"dev/entire-api", "01ARZ3NDEKTSV4RRFFQ69G5FA", "01ARZ3NDEKTSV4RRFFQ69G5FAI", "81ARZ3NDEKTSV4RRFFQ69G5FAV"} {
-		r := entireapi.New(f.bin, "", realDir(t), entireapi.WithAPIURL("http://localhost:8082"), entireapi.WithRepoID(id))
+		r := entireapi.New(f.bin, "", realDir(t), entireapi.WithAPIURL(localAPI), entireapi.WithRepoID(id))
 		if _, _, err := r.Target(t.Context()); err == nil || !strings.Contains(err.Error(), "not a ULID") {
 			t.Errorf("Target with repo ID %q = %v, want a ULID error", id, err)
 		}

@@ -156,7 +156,8 @@ func resumeSession(cfg claude.Config, id string, resumed bool, dir *string, stat
 }
 
 // checkCredentials gets the token and the target once before anything
-// starts, so a missing login or an unknown repo fails at once. Other
+// starts, so a missing login, an unknown repo or a refused API URL fails at
+// once. Other
 // failures (entire or the network briefly failing) are only reported: the
 // client retries them.
 func checkCredentials(ctx context.Context, creds *entireapi.Resolver, status *statusWriter) (apiURL, repoID string, err error) {
@@ -166,7 +167,7 @@ func checkCredentials(ctx context.Context, creds *entireapi.Resolver, status *st
 		status.printf("cannot get a token yet (retrying while streaming): %v", err)
 	}
 	apiURL, repoID, err = creds.Target(ctx)
-	if errors.Is(err, entireapi.ErrRepoNotOnboarded) {
+	if errors.Is(err, entireapi.ErrRepoNotOnboarded) || errors.Is(err, entireapi.ErrAPIURLRefused) {
 		return "", "", err //nolint:wrapcheck // as above
 	} else if err != nil {
 		status.printf("cannot resolve the stream target yet (retrying while streaming): %v", err)

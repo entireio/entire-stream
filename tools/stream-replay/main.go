@@ -198,7 +198,10 @@ func replay(ctx context.Context, o options, out io.Writer) error {
 
 		ParentSessionID: o.parent,
 	}
-	sess, err := sessionsource.NewStarter(client, sessionsource.Options{CLIVersion: version()}).Start(ctx, t)
+	sess, err := sessionsource.NewStarter(client, sessionsource.Options{
+		CLIVersion: version(),
+		Report:     func(line string) { logf("%s", line) },
+	}).Start(ctx, t)
 	if err != nil {
 		return fmt.Errorf("start the stream: %w", err)
 	}

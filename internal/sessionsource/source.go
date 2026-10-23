@@ -23,16 +23,18 @@ import (
 //
 // sessionsource/2 adds subagent.spawned events after the records event of a
 // line whose tool result names a launched subagent; streams of format
-// sessionsource/1 restart once.
-const Format = "sessionsource/2"
+// sessionsource/1 restart once. sessionsource/3 skips lines over maxLine
+// (64 MiB), which earlier formats streamed: a stream that had sent one would
+// otherwise resume with its later events renumbered.
+const Format = "sessionsource/3"
 
 // cliModule is the module of the CLI's transcript library, whose adapters
 // decide the records: its version is part of the stream format.
 const cliModule = "github.com/entireio/cli"
 
 // streamFormat is what the source's Format returns: Format plus the CLI
-// library this binary was built with, e.g. "sessionsource/2 cli@v0.11.6", or
-// with a replace "sessionsource/2 cli@v0.11.6=>../cli" (a different local
+// library this binary was built with, e.g. "sessionsource/3 cli@v0.11.6", or
+// with a replace "sessionsource/3 cli@v0.11.6=>../cli" (a different local
 // checkout of the library then starts new streams too). It is "cli@unknown"
 // without build information.
 var streamFormat = sync.OnceValue(func() string {
@@ -83,6 +85,13 @@ var closeBody = json.RawMessage(`{"reason":"ended"}`)
 // readChunk is how much of the transcript one read takes.
 const readChunk = 64 << 10
 
+// maxLine is the longest transcript line streamed, in bytes before its
+// newline. A longer line is skipped without being buffered, and the adapter
+// gets an empty line in its place, so line-derived keys after it stay those
+// of transcript.Convert on the transcript with that line empty. It bounds the
+// buffer to about maxLine plus one read.
+const maxLine = 64 << 20
+
 // source is the livestream.Source of one transcript. Next and ResetTo run on
 // the client's side and share the reader state under mu; Changed and Ended
 // come from the agent layer and only touch the end state under endMu, so they
@@ -107,6 +116,14 @@ type source struct {
 	pending []livestream.Event // events of the line last read not produced yet
 	closed  bool               // session.close produced: nothing follows
 	stopped bool               // the session stopped: nothing is read any more
+	lines   int64              // complete lines read, skipped ones included
+	// skipping is set while the line being read is over maxLine: its bytes
+	// are dropped as they are read, until its newline.
+	skipping bool
+	reported int64 // the last skipped line reported, so a reset reports none again
+
+	maxLine int          // maxLine; tests lower it
+	report  func(string) // Options.Report, or nil
 }
 
 var _ livestream.Source = (*source)(nil)
@@ -137,6 +154,8 @@ func newSource(t Transcript, opts Options) (*source, error) {
 		ready:    make(chan struct{}, 1),
 		now:      time.Now,
 		next:     1,
+		maxLine:  maxLine,
+		report:   opts.Report,
 	}, nil
 }
 
@@ -222,6 +241,7 @@ func (s *source) openFile() error {
 		return fmt.Errorf("sessionsource: opening transcript of session %s: %w", s.t.SessionID, err)
 	}
 	s.f, s.off, s.buf, s.start, s.adapter = f, 0, s.buf[:0], 0, s.t.NewAdapter()
+	s.lines, s.skipping = 0, false
 	s.spawns, s.pending = newSpawns(s.t.Subagents), nil
 	return nil
 }
@@ -297,14 +317,25 @@ func (s *source) produce(build bool) (livestream.Event, bool, error) {
 
 // line returns the next complete line, reading more of the transcript as
 // needed. ok is false when the transcript has no complete line yet; the
-// bytes of an incomplete line stay buffered and are never returned. The line
-// is valid until the next call.
+// bytes of an incomplete line stay buffered and are never returned. A line
+// over s.maxLine is returned as an empty line ("\n") once its newline is
+// read, and its bytes are dropped as they are read. The line is valid until
+// the next call.
 func (s *source) line() ([]byte, bool, error) {
 	for {
-		if i := bytes.IndexByte(s.buf[s.start:], '\n'); i >= 0 {
+		i := bytes.IndexByte(s.buf[s.start:], '\n')
+		switch {
+		case i >= 0 && (s.skipping || i > s.maxLine):
+			s.start += i + 1
+			return s.skipped(), true, nil
+		case i >= 0:
 			line := s.buf[s.start : s.start+i+1]
 			s.start += i + 1
+			s.lines++
 			return line, true, nil
+		case s.skipping || len(s.buf)-s.start > s.maxLine:
+			s.skipping = true
+			s.start = len(s.buf)
 		}
 		s.compact()
 		n, err := s.f.Read(s.buf[len(s.buf):cap(s.buf)])
@@ -320,17 +351,41 @@ func (s *source) line() ([]byte, bool, error) {
 	}
 }
 
+// skipped ends the over-long line being read: it reports it the first time
+// and returns the empty line the adapter gets in its place.
+func (s *source) skipped() []byte {
+	s.skipping = false
+	s.lines++
+	if s.lines > s.reported {
+		s.reported = s.lines
+		if s.report != nil {
+			s.report(fmt.Sprintf("session %s: transcript line %d is over %s; not streamed (the checkpoint keeps it)",
+				s.t.SessionID, s.lines, sizeText(s.maxLine)))
+		}
+	}
+	return []byte("\n")
+}
+
+// sizeText is n bytes in MiB when it is a whole number of them.
+func sizeText(n int) string {
+	if n >= 1<<20 && n%(1<<20) == 0 {
+		return fmt.Sprintf("%d MiB", n>>20)
+	}
+	return fmt.Sprintf("%d bytes", n)
+}
+
 // compact moves the incomplete line to the start of the buffer and makes
 // room for one more read. A buffer grown for a long line is dropped once
 // that line is consumed, so memory stays in the size of the longest
-// incomplete line.
+// incomplete line, which line keeps within s.maxLine: the buffer grows to at
+// most s.maxLine plus one read.
 func (s *source) compact() {
 	rest := s.buf[s.start:]
 	if cap(s.buf) > 4*readChunk && len(rest) < readChunk {
 		s.buf = nil
 	}
 	if cap(s.buf)-len(rest) < readChunk {
-		grown := make([]byte, len(rest), len(rest)+max(readChunk, len(rest)))
+		grown := make([]byte, len(rest), min(len(rest)+max(readChunk, len(rest)), max(s.maxLine, len(rest))+readChunk))
 		copy(grown, rest)
 		s.buf, s.start = grown, 0
 		return

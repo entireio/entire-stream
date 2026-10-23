@@ -30,6 +30,12 @@ var ErrNotLoggedIn = errors.New("not logged in to Entire")
 // remote is not a GitHub or Entire repository.
 var ErrRepoNotOnboarded = errors.New("repo not onboarded to Entire")
 
+// ErrAPIURLRefused means the API URL (ENTIRE_STREAM_API, or the apiUrl
+// `entire repo view --json` reports) is not one the token may be sent to:
+// not an http(s) URL, or plain http to a host other than localhost,
+// 127.0.0.1 or ::1. Retrying does not change it.
+var ErrAPIURLRefused = errors.New("API URL refused")
+
 // onboardHint says what to do about ErrRepoNotOnboarded.
 const onboardHint = "only a GitHub origin remote resolves; onboard it with 'entire repo mirror add /gh/OWNER/REPO'"
 
@@ -218,9 +224,17 @@ func (r *Resolver) fetchTarget(ctx context.Context) (target, error) {
 	return t, nil
 }
 
+// checkAPIURL is the one check of the URL every request carrying the token
+// goes to: an https URL, or plain http only to this machine (the same three
+// hosts as the entire CLI's isLoopbackHTTP), so the token never crosses the
+// network in clear text.
 func checkAPIURL(apiURL string) error {
-	if u, err := url.Parse(apiURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return fmt.Errorf("resolve Entire repo: API URL %q is not an http(s) URL", apiURL)
+	u, err := url.Parse(apiURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return fmt.Errorf("%w: %q is not an http(s) URL", ErrAPIURLRefused, apiURL)
+	}
+	if host := u.Hostname(); u.Scheme == "http" && host != "localhost" && host != "127.0.0.1" && host != "::1" {
+		return fmt.Errorf("%w: %q uses plain http: only https, or http to localhost, 127.0.0.1 or ::1, is allowed", ErrAPIURLRefused, apiURL)
 	}
 	return nil
 }
