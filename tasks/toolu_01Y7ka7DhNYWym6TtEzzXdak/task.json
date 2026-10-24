@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01Y7ka7DhNYWym6TtEzzXdak",
+  "agent_id": "a9a7200d568c11a0c",
+  "subagent_type": "general-purpose",
+  "task_description": "Review Codex capture plan",
+  "token_usage": {
+    "input_tokens": 72,
+    "cache_creation_tokens": 105510,
+    "cache_read_tokens": 2921072,
+    "output_tokens": 345,
+    "api_call_count": 35
+  },
+  "started_at": "2026-10-24T14:30:11.52781-07:00",
+  "completed_at": "2026-10-24T14:35:30.528601-07:00"
+}

@@ -1,0 +1,40 @@
+{
+  "cli_version": "0.11.7-nightly.202610202101.fedd31ca10",
+  "checkpoint_id": "01M5QXYJ8DNWR1KPB0T84T41JG",
+  "strategy": "manual-commit",
+  "branch": "peyton/stream-codex",
+  "checkpoints_count": 30,
+  "files_touched": [
+    "AGENTS.md",
+    "go.mod",
+    "go.sum",
+    "internal/archtest/imports_test.go",
+    "tools/codex-capture/analyze.go",
+    "tools/codex-capture/analyze_test.go",
+    "tools/codex-capture/main.go",
+    "tools/codex-capture/rpc.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 322,
+    "cache_creation_tokens": 875549,
+    "cache_read_tokens": 104789813,
+    "output_tokens": 135876,
+    "api_call_count": 149,
+    "subagent_tokens": {
+      "input_tokens": 236,
+      "cache_creation_tokens": 729925,
+      "cache_read_tokens": 13311449,
+      "output_tokens": 1148,
+      "api_call_count": 112
+    }
+  }
+}

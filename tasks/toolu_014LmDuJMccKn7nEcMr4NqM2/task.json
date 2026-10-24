@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_014LmDuJMccKn7nEcMr4NqM2",
+  "agent_id": "af3722f0b10af2a5f",
+  "subagent_type": "general-purpose",
+  "task_description": "Review Codex stream spec",
+  "token_usage": {
+    "input_tokens": 120,
+    "cache_creation_tokens": 491275,
+    "cache_read_tokens": 8873513,
+    "output_tokens": 620,
+    "api_call_count": 55
+  },
+  "started_at": "2026-10-24T14:01:37.563142-07:00",
+  "completed_at": "2026-10-24T14:07:28.303665-07:00"
+}

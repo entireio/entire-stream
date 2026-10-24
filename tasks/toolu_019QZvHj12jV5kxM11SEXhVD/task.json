@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_019QZvHj12jV5kxM11SEXhVD",
+  "agent_id": "ac25681b2672be7f4",
+  "subagent_type": "general-purpose",
+  "task_description": "Research Codex streaming facts",
+  "token_usage": {
+    "input_tokens": 42,
+    "cache_creation_tokens": 108839,
+    "cache_read_tokens": 1499739,
+    "output_tokens": 175,
+    "api_call_count": 21
+  },
+  "started_at": "2026-10-24T13:00:18.355933-07:00",
+  "completed_at": "2026-10-24T13:05:31.486061-07:00"
+}
