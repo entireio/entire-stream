@@ -8,6 +8,8 @@ code: the Claude and Pi live streams.
   `entire stream list`, `entire stream agent-help`). It installs no hooks.
 - `tools/stream-replay`: developer tool, not shipped. It replays a
   transcript to entire-api and checks the server's snapshot (`--check`).
+- `tools/codex-capture` (dev: records the Codex daemon's messages beside a
+  real Codex session, for the Codex stream's design and fixtures).
 - `internal/streamcmd` (command), `internal/claude` (agent: finds and follows
   one session's transcript), `internal/pi` (agent: finds and follows a Pi
   session file; holds the temporary Pi adapter), `internal/sessionsource`
