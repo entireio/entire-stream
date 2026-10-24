@@ -20,15 +20,17 @@ import (
 )
 
 const (
-	connObserver   = "observer"
-	connSubscriber = "subscriber"
-	methodStarted  = "thread/started"
-	methodItemDone = "item/completed"
-	evSubscribed   = "subscribed"
-	evReadable     = "readable"
-	evReadError    = "read-error"
-	evLoadedList   = "loaded-list"
-	answerYes      = "yes"
+	connObserver     = "observer"
+	connSubscriber   = "subscriber"
+	methodStarted    = "thread/started"
+	methodItemDone   = "item/completed"
+	evSubscribed     = "subscribed"
+	evSubscribing    = "subscribing"
+	evSubscribeError = "subscribe-error"
+	evReadable       = "readable"
+	evReadError      = "read-error"
+	evLoadedList     = "loaded-list"
+	answerYes        = "yes"
 )
 
 // validThreadID guards thread IDs before they go into a file name or glob.
@@ -41,8 +43,9 @@ type recMsg struct {
 	Seq  int             `json:"seq"`
 	Msg  json.RawMessage `json:"msg"`
 
-	method, thread, itemID string
-	item                   json.RawMessage
+	method, thread, itemID, turnID string
+	item                           json.RawMessage
+	request                        bool // a server request: method and id
 }
 
 // threadEvent is one line of threads.jsonl.
@@ -58,6 +61,7 @@ type item struct {
 	ID   string          `json:"id"`
 	Type string          `json:"type"`
 	raw  json.RawMessage // the whole item
+	turn string          // the history turn's ID
 }
 
 // capture is everything read from the output folder.
@@ -104,7 +108,29 @@ func analyze(dir string) (string, error) {
 	for _, t := range threads {
 		c.renderThread(&b, t)
 	}
+	c.renderRequests(&b)
 	return b.String(), nil
+}
+
+// renderRequests lists the server requests (approvals, tool calls) each
+// connection received, so a stalled one is visible.
+func (c *capture) renderRequests(b *strings.Builder) {
+	b.WriteString("\n## Server requests\n\n")
+	for _, conn := range []string{connObserver, connSubscriber} {
+		counts := map[string]int{}
+		n := 0
+		for _, m := range c.msgs {
+			if m.Conn == conn && m.request {
+				counts[m.method]++
+				n++
+			}
+		}
+		var parts []string
+		for _, method := range slices.Sorted(maps.Keys(counts)) {
+			parts = append(parts, fmt.Sprintf("%s ×%d", method, counts[method]))
+		}
+		fmt.Fprintf(b, "- %s: %d: %s\n", conn, n, list(parts))
+	}
 }
 
 // readLines calls decode for each non-empty line of dir/name, counting the
@@ -135,9 +161,11 @@ func readLines(c *capture, name string, decode func([]byte) bool) error {
 // fill extracts the method, thread and item from the raw message.
 func (m *recMsg) fill() {
 	var v struct {
-		Method string `json:"method"`
+		ID     json.RawMessage `json:"id"`
+		Method string          `json:"method"`
 		Params struct {
 			ThreadID string          `json:"threadId"`
+			TurnID   string          `json:"turnId"`
 			ItemID   string          `json:"itemId"`
 			Item     json.RawMessage `json:"item"`
 			Thread   struct {
@@ -147,6 +175,8 @@ func (m *recMsg) fill() {
 	}
 	decodeLenient(m.Msg, &v)
 	m.method, m.thread, m.itemID, m.item = v.Method, v.Params.ThreadID, v.Params.ItemID, v.Params.Item
+	m.turnID = v.Params.TurnID
+	m.request = v.Method != "" && len(v.ID) > 0 && string(v.ID) != "null"
 	if m.thread == "" {
 		m.thread = v.Params.Thread.ID
 	}
@@ -197,8 +227,9 @@ func (c *capture) renderThread(b *strings.Builder, t string) {
 	c.renderBroadcast(b, t)
 	live := c.liveItems(t)
 	hist, histOK := c.historyItems(t)
-	roll, rollOK := c.rolloutItems(t)
-	renderIDs(b, live, hist, histOK, roll, rollOK)
+	roll, rollMissing := c.rolloutItems(t)
+	renderIDs(b, live, hist, histOK, roll, rollMissing)
+	c.renderTurns(b, t, hist)
 	renderContent(b, live, roll)
 	c.renderTiming(b, t, live)
 }
@@ -280,6 +311,7 @@ func (c *capture) historyItems(t string) (map[string]item, bool) {
 	var h struct {
 		Pages []struct {
 			Data []struct {
+				ID    string            `json:"id"`
 				Items []json.RawMessage `json:"items"`
 			} `json:"data"`
 		} `json:"pages"`
@@ -289,7 +321,7 @@ func (c *capture) historyItems(t string) (map[string]item, bool) {
 	for _, p := range h.Pages {
 		for _, turn := range p.Data {
 			for _, raw := range turn.Items {
-				it := item{raw: raw}
+				it := item{raw: raw, turn: turn.ID}
 				decodeLenient(raw, &it)
 				if it.ID != "" {
 					out[it.ID] = it
@@ -300,14 +332,18 @@ func (c *capture) historyItems(t string) (map[string]item, bool) {
 	return out, true
 }
 
-// rolloutItems are the event_msg item_completed items of rollout-<t>.jsonl.
-func (c *capture) rolloutItems(t string) (map[string]item, bool) {
+// rolloutItems are the event_msg item_completed items of rollout-<t>.jsonl;
+// missing says why there are none when the file is absent or unreadable.
+func (c *capture) rolloutItems(t string) (items map[string]item, missing string) {
+	const notFound = "not found (no rollout file was copied for this thread)"
 	if !validThreadID.MatchString(t) {
-		return nil, false
+		return nil, notFound
 	}
 	name := "rollout-" + t + ".jsonl"
-	if _, err := os.Stat(filepath.Join(c.dir, name)); err != nil {
-		return nil, false
+	if _, err := os.Stat(filepath.Join(c.dir, name)); errors.Is(err, fs.ErrNotExist) {
+		return nil, notFound
+	} else if err != nil {
+		return nil, "unreadable: " + err.Error()
 	}
 	out := map[string]item{}
 	err := readLines(c, name, func(line []byte) bool {
@@ -330,11 +366,15 @@ func (c *capture) rolloutItems(t string) (map[string]item, bool) {
 		}
 		return true
 	})
-	return out, err == nil
+	if err != nil {
+		return nil, "unreadable: " + err.Error()
+	}
+	return out, ""
 }
 
 // renderIDs answers question 2.
-func renderIDs(b *strings.Builder, live, hist map[string]item, histOK bool, roll map[string]item, rollOK bool) {
+func renderIDs(b *strings.Builder, live, hist map[string]item, histOK bool, roll map[string]item, rollMissing string) {
+	rollOK := rollMissing == ""
 	b.WriteString("\n### 2. Item IDs\n\n")
 	fmt.Fprintf(b, "- live item IDs: %d\n", len(live))
 	if histOK {
@@ -345,7 +385,7 @@ func renderIDs(b *strings.Builder, live, hist map[string]item, histOK bool, roll
 	if rollOK {
 		fmt.Fprintf(b, "- rollout item IDs: %d\n", len(roll))
 	} else {
-		b.WriteString("- rollout: not found (no rollout file was copied for this thread)\n")
+		fmt.Fprintf(b, "- rollout: %s\n", rollMissing)
 	}
 	sets := []struct {
 		name string
@@ -374,6 +414,47 @@ func renderIDs(b *strings.Builder, live, hist map[string]item, histOK bool, roll
 		}
 		fmt.Fprintf(b, "- in %s only: %s\n", s.name, list(only))
 		fmt.Fprintf(b, "- missing from %s: %s\n", s.name, list(missing))
+	}
+}
+
+// renderTurns explains "in history only": the turns whose item
+// notifications reached the subscriber only before it subscribed, and the
+// history turns with no live item/completed at all.
+func (c *capture) renderTurns(b *strings.Builder, t string, hist map[string]item) {
+	subAt, subscribed := firstEvent(c.eventsOf(t), evSubscribed)
+	after := map[string]bool{}
+	var turns []string
+	for _, m := range c.msgsOf(connSubscriber, t) {
+		if !isItem(m) || m.turnID == "" {
+			continue
+		}
+		if !slices.Contains(turns, m.turnID) {
+			turns = append(turns, m.turnID)
+		}
+		if subscribed && m.At > subAt {
+			after[m.turnID] = true
+		}
+	}
+	var before []string
+	for _, turn := range turns {
+		if !after[turn] {
+			before = append(before, turn)
+		}
+	}
+	fmt.Fprintf(b, "- turns with item notifications only before subscribing: %s\n", list(before))
+	live := c.liveItems(t)
+	byTurn := map[string][]string{}
+	hasLive := map[string]bool{}
+	for id, it := range hist {
+		byTurn[it.turn] = append(byTurn[it.turn], id)
+		if _, ok := live[id]; ok {
+			hasLive[it.turn] = true
+		}
+	}
+	for _, turn := range slices.Sorted(maps.Keys(byTurn)) {
+		if !hasLive[turn] {
+			fmt.Fprintf(b, "- history turn %s has no live item/completed (items: %s)\n", turn, list(byTurn[turn]))
+		}
 	}
 }
 

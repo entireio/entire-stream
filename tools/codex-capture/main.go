@@ -59,18 +59,20 @@ type capturer struct {
 	obs, sub  *codexConn
 	startedAt time.Time
 
-	mu        sync.Mutex
-	msgs      *os.File
-	events    *os.File
-	writeErr  error
-	toolErrs  []string
-	lastErr   string
-	preloaded map[string]bool
-	threads   map[string]*threadState
-	order     []string
-	stopped   bool
-	closing   bool // the tool is closing the connections itself
-	wg        sync.WaitGroup
+	mu       sync.Mutex
+	msgs     *os.File
+	events   *os.File
+	writeErr error
+	toolErrs []string
+	lastErr  string
+	// lastThreadErr is the last error line printed per thread.
+	lastThreadErr map[string]string
+	preloaded     map[string]bool
+	threads       map[string]*threadState
+	order         []string
+	stopped       bool
+	closing       bool // the tool is closing the connections itself
+	wg            sync.WaitGroup
 }
 
 type threadState struct {
@@ -83,7 +85,7 @@ func run(ctx context.Context, out string) error {
 	if err != nil {
 		return err
 	}
-	c := &capturer{out: out, preloaded: map[string]bool{}, threads: map[string]*threadState{}, startedAt: time.Now()}
+	c := &capturer{out: out, preloaded: map[string]bool{}, threads: map[string]*threadState{}, lastThreadErr: map[string]string{}, startedAt: time.Now()}
 	if c.msgs, err = createFile(filepath.Join(out, "messages.jsonl")); err != nil {
 		return err
 	}
@@ -112,7 +114,9 @@ func run(ctx context.Context, out string) error {
 		"(e.g. `hi`), wait until this window says `subscribed`, then send the real prompt. Exit Codex, then press Ctrl-C here.")
 	c.noticeLoop(ctx)
 
-	fmt.Fprintln(os.Stdout, "Collecting history and rollouts…")
+	// A second Ctrl-C now kills the tool instead of waiting for collection.
+	signal.Reset(os.Interrupt, syscall.SIGTERM)
+	fmt.Fprintln(os.Stdout, "collecting history and rollout (up to a minute; Ctrl-C again to abort)")
 	c.mu.Lock()
 	c.stopped = true // no new followers after this
 	c.mu.Unlock()
@@ -239,6 +243,27 @@ func (c *capturer) event(thread, ev string, detail any) {
 	line := fmt.Sprintf("thread %s: %s", thread, ev)
 	if s, ok := detail.(string); ok {
 		line += ": " + s
+	}
+	if ev == evSubscribing {
+		// Printed once per thread; retries record it but stay quiet.
+		c.mu.Lock()
+		_, again := c.lastThreadErr[thread+"/"+ev]
+		c.lastThreadErr[thread+"/"+ev] = line
+		c.mu.Unlock()
+		if again {
+			return
+		}
+	}
+	if ev == evReadError || ev == evSubscribeError {
+		// Retries repeat every 500 ms: print an error only when it changes,
+		// so `subscribed` stays visible.
+		c.mu.Lock()
+		repeat := c.lastThreadErr[thread] == line
+		c.lastThreadErr[thread] = line
+		c.mu.Unlock()
+		if repeat {
+			return
+		}
 	}
 	fmt.Fprintln(os.Stdout, line)
 }
@@ -398,7 +423,7 @@ func (c *capturer) subscribe(ctx context.Context, id string, st *threadState) {
 				waiting = true
 			}
 		default:
-			c.event(id, "subscribing", nil)
+			c.event(id, evSubscribing, nil)
 			cctx, cancel := context.WithTimeout(ctx, callTimeout)
 			_, err := c.sub.call(cctx, "thread/resume", map[string]any{fieldThreadID: id, "excludeTurns": true})
 			cancel()
@@ -409,7 +434,7 @@ func (c *capturer) subscribe(ctx context.Context, id string, st *threadState) {
 				c.event(id, evSubscribed, nil)
 				return
 			}
-			c.event(id, "subscribe-error", err.Error())
+			c.event(id, evSubscribeError, err.Error())
 		}
 		if !sleep(ctx, pollEvery) {
 			return

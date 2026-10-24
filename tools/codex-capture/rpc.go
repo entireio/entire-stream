@@ -111,10 +111,11 @@ type rpcError struct {
 
 func (e *rpcError) Error() string { return fmt.Sprintf("%s (code %d)", e.Message, e.Code) }
 
-// codexConn is one observing connection to the daemon. Notifications and
-// server requests go to onMessage on the read goroutine; it must not block
-// for long. Server requests are never answered: the user's own Codex client
-// owns approvals.
+// codexConn is one observing connection to the daemon. Every message,
+// notifications, server requests and responses to our own calls, goes to
+// onMessage on the read goroutine (before a response reaches its call); it
+// must not block for long. Server requests are never answered: the user's own
+// Codex client owns approvals.
 type codexConn struct {
 	ws        *websocket.Conn
 	onMessage func(raw []byte, m rpcMsg)
@@ -261,7 +262,7 @@ func (c *codexConn) initialize(ctx context.Context) error {
 	return c.notify(ctx, "initialized", nil)
 }
 
-// codexThread is the thread metadata we read (Thread in the 0.162.0 schema).
+// codexThread is the thread metadata we read (Thread in the app-server v2 schema).
 type codexThread struct {
 	ID             string `json:"id"`
 	Cwd            string `json:"cwd"`
