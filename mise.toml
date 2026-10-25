@@ -9,7 +9,7 @@ description = "Run gofmt"
 run = "gofmt -s -w ."
 
 [tasks.build]
-description = "Build entire-stream and stream-replay into bin/"
+description = "Build entire-stream and the tools into bin/"
 run = "go build -o bin/ ./cmd/... ./tools/..."
 
 [tasks.test]
