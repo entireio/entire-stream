@@ -42,7 +42,6 @@ type options struct {
 	repoSlug string
 	web      string
 	scenario string
-	model    string
 	speed    float64
 }
 
@@ -76,7 +75,6 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	fs.StringVar(&o.repoSlug, "repo-slug", "", "`forge/project/repo`, only to print the viewer URL")
 	fs.StringVar(&o.web, "web", "http://localhost:5173", "entire.io base `URL` for the printed viewer URL")
 	fs.StringVar(&o.scenario, "scenario", "basic", "`NAME` of the script: "+strings.Join(scenarioNames(), ", "))
-	fs.StringVar(&o.model, "model", defaultModel, "model `ID` sent in session.open")
 	fs.Float64Var(&o.speed, "speed", 1, "pacing multiplier: 2 plays twice as fast")
 	if err := fs.Parse(args); err != nil {
 		return o, err //nolint:wrapcheck // flag already printed the error; ErrHelp must stay recognizable
@@ -122,7 +120,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 
 	start := time.Now()
 	id := "fake-" + start.UTC().Format("20060102-150405.000")
-	sessions := write(id, o.model, version(), start, o.speed, scenarios[o.scenario])
+	sessions := write(id, cwd, version(), start, o.speed, scenarios[o.scenario])
 	srcs := make([]*source, len(sessions))
 	streams := make([]*livestream.Stream, len(sessions))
 	for i, s := range sessions {

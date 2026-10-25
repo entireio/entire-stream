@@ -32,9 +32,6 @@ const (
 	roleUser      = "user"
 	roleAssistant = "assistant"
 	fakeAgent     = "Claude Code"
-	// defaultModel is a Claude Code model id that entire.io's formatModel
-	// shows as "Sonnet 4.5"; --model overrides it.
-	defaultModel = "claude-sonnet-4-5"
 	// beat paces the scripts like an agent writing its transcript; --speed scales it.
 	beat = 250 * time.Millisecond
 	// wordsPerChunk is how many words each streamed piece of a reply carries.
@@ -49,7 +46,7 @@ const (
 type session struct {
 	id      string
 	parent  string // set for a subagent's session
-	model   string // "" means defaultModel
+	cwd     string // cwd in session.open
 	version string // cliVersion in session.open
 	start   time.Time
 	speed   float64 // pacing multiplier; 0 means 1
@@ -72,9 +69,9 @@ var scenarios = map[string]scenario{
 // write writes the session id and the subagents it spawns, root first. As
 // with Claude, whose subagents' own ends are never seen, the subagents'
 // sessions close with the root's.
-func write(id, model, version string, start time.Time, speed float64, script scenario) []*session {
+func write(id, cwd, version string, start time.Time, speed float64, script scenario) []*session {
 	var all []*session
-	s := &session{id: id, model: model, version: version, start: start, speed: speed, all: &all}
+	s := &session{id: id, cwd: cwd, version: version, start: start, speed: speed, all: &all}
 	all = append(all, s)
 	play(s, script)
 	for _, c := range all[1:] {
@@ -84,13 +81,10 @@ func write(id, model, version string, start time.Time, speed float64, script sce
 	return all
 }
 
-// play writes session.open, then the script.
+// play writes session.open, then the script. Its body is what sessionsource
+// sends: no model, which changes within a session (see the follow-ups).
 func play(s *session, script scenario) {
-	model := s.model
-	if model == "" {
-		model = defaultModel
-	}
-	open := map[string]any{"agent": fakeAgent, "cliVersion": s.version, "model": model}
+	open := map[string]any{"agent": fakeAgent, "cliVersion": s.version, "cwd": s.cwd}
 	if s.parent != "" {
 		open["parentSessionId"] = s.parent
 	}
@@ -184,7 +178,7 @@ func (s *session) agent(turn int, msgID, toolID, agentID string, input map[strin
 	s.pause(beat)
 	s.records(turn, appendBlocks(msgID, s.ts(), toolUse(toolID, "Agent", input)))
 	c := &session{
-		id: s.id + ":agent:" + agentID, parent: s.id, model: s.model, version: s.version,
+		id: s.id + ":agent:" + agentID, parent: s.id, cwd: s.cwd, version: s.version,
 		start: s.start, speed: s.speed, at: s.at, all: s.all,
 	}
 	*s.all = append(*s.all, c)

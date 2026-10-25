@@ -27,8 +27,8 @@ func checkSession(t *testing.T, s *session) {
 		}
 		at = st.at
 		switch {
-		case i == 0 && (st.kind != kindOpen || str(st.body, "agent") == ""):
-			t.Fatalf("%s: first event %s %v, want session.open with an agent", s.id, st.kind, st.body)
+		case i == 0 && (st.kind != kindOpen || str(st.body, "agent") == "" || st.body["model"] != nil):
+			t.Fatalf("%s: first event %s %v, want session.open with an agent and, as sessionsource sends it, no model", s.id, st.kind, st.body)
 		case st.kind == kindClose && i != len(s.steps)-1:
 			t.Fatalf("%s: session.close at step %d is not the session's last event", s.id, i)
 		case st.kind == kindRecords:
