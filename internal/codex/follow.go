@@ -86,7 +86,9 @@ func Follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-
 }
 
 func followWith(ctx context.Context, cfg Config, s Session, sessions Starter, end <-chan struct{}, t followTiming) error {
+	// Follow owns s's connection from here: it is closed on every return.
 	if err := checkConfig(cfg); err != nil {
+		s.Close()
 		return err
 	}
 	if cfg.FinalFlush <= 0 {

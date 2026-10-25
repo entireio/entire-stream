@@ -68,11 +68,15 @@ func runCodex(ctx context.Context, args []string, in io.Reader, out, errout io.W
 		locate: func(id string) (codex.Session, error) { return codex.Locate(ctx, cfg, id, true) },
 		latest: func(dir string) (codex.Listed, error) { return codex.Latest(ctx, cfg, dir) },
 	}
-	session, codexArgs, err := chooseCodexSession(o.args, launchDir(project.Repo), resolver)
+	dir := launchDir(project.Repo)
+	session, codexArgs, err := chooseCodexSession(o.args, dir, resolver)
 	if err != nil {
 		return err
 	}
-	defer session.Close() // Follow takes the connection over; closing twice is fine
+	defer session.Close() // until Follow takes the connection over (closing twice is fine)
+	if session.ID != "" && resolved(session.Dir) != resolved(dir) {
+		status.printf("resuming Codex session %s in %s, where it ran", session.ID, relativeDir(project.Repo, session.Dir))
+	}
 
 	// The checkout's lock first, then codex.
 	s, err := startStreaming(ctx, o.streamOptions, project, status, codex.AgentName)
@@ -111,7 +115,12 @@ func attachCodex(ctx context.Context, o streamOptions, ref, id string, errout io
 		id = lower // Codex's IDs are lower case; accept them in any
 	}
 	session, err := codex.Locate(ctx, cfg, id, false)
-	if err != nil {
+	switch {
+	case errors.Is(err, codex.ErrDaemonNotRunning):
+		return fmt.Errorf("attach %s: %w; start a session with 'entire stream codex'", ref, err)
+	case errors.Is(err, codex.ErrUnknownSession):
+		return fmt.Errorf("attach %s: %w; a plain 'codex' session runs in-process, not on the daemon, so it isn't visible here", ref, err)
+	case err != nil:
 		return fmt.Errorf("attach %s: %w", ref, err)
 	}
 	loaded, err := codex.Loaded(ctx, session)
@@ -140,23 +149,24 @@ func attachCodex(ctx context.Context, o streamOptions, ref, id string, errout io
 	return nil
 }
 
-// codexListed is the checkout's Codex threads, as rows (size unknown). The
-// daemon is never started: without it, Codex's sessions are skipped with
-// a note, and without codex, quietly.
-func codexListed(ctx context.Context, repo string, errout io.Writer) ([]listed, error) {
+// codexListed is the checkout's Codex threads, as rows (size unknown);
+// ran is false when Codex was skipped. The daemon is never started:
+// without it, Codex's sessions are skipped with a note, and without codex,
+// quietly.
+func codexListed(ctx context.Context, repo string, errout io.Writer) (rows []listed, ran bool, err error) {
 	sessions, err := codex.List(ctx, codex.Config{Repo: repo, CodexBin: codexBinName})
 	switch {
 	case errors.Is(err, codex.ErrNoCodex):
-		return nil, nil
+		return nil, false, nil
 	case errors.Is(err, codex.ErrDaemonNotRunning):
 		fmt.Fprintf(errout, "%sCodex: the daemon isn't running\n", statusPrefix)
-		return nil, nil
+		return nil, false, nil
 	case err != nil:
-		return nil, err //nolint:wrapcheck // codex's errors name Codex
+		return nil, true, err //nolint:wrapcheck // codex's errors name Codex
 	}
-	rows := make([]listed, 0, len(sessions))
+	rows = make([]listed, 0, len(sessions))
 	for _, l := range sessions {
 		rows = append(rows, listed{ref: "codex:" + l.ID, id: l.ID, dir: l.Dir, modified: l.Updated, size: -1})
 	}
-	return rows, nil
+	return rows, true, nil
 }

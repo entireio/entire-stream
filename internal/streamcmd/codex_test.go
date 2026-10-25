@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -24,7 +26,9 @@ const (
 )
 
 // TestMain hides an installed codex: no test may reach the real Codex or
-// its daemon. Tests that need codex put a fake first on PATH.
+// its daemon. Whole PATH directories holding a codex are dropped (with
+// whatever else they hold); tests that need codex put a fake first on PATH.
+// The tools the tests run must still be found.
 func TestMain(m *testing.M) {
 	var keep []string
 	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
@@ -34,6 +38,12 @@ func TestMain(m *testing.M) {
 	}
 	if err := os.Setenv("PATH", strings.Join(keep, string(os.PathListSeparator))); err != nil {
 		panic(err)
+	}
+	for _, tool := range []string{"git", "curl", "sh"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			fmt.Fprintf(os.Stderr, "streamcmd tests: %s is not on PATH once the folders holding codex are dropped: %v\n", tool, err)
+			os.Exit(1)
+		}
 	}
 	os.Exit(m.Run())
 }
@@ -91,16 +101,17 @@ wait_mark() { i=0; while [ ! -f "$MARK" ] && [ $i -lt 400 ]; do sleep 0.05; i=$(
 const threadID = "01a17007-99aa-7952-9f6d-f9d9cd82e9d0"
 
 // openTUI is a fake TUI that opens thread ID on the daemon (announcing it
-// as new when started is set), waits until Follow read the history, then
-// exits.
+// first with thread/started when started is set, as Codex does), waits
+// until Follow read the history, then exits.
 func openTUI(started bool) string {
-	s := `curl -sf --unix-socket "$CTL" -X POST "http://x/loaded/$ID" || exit 9
-`
+	s := ""
 	if started {
 		s += `NOW=$(date +%s)
 curl -sf --unix-socket "$CTL" -d '{"method":"thread/started","params":{"thread":{"id":"'"$ID"'","cwd":"'"$(pwd -P)"'","createdAt":'"$NOW"',"updatedAt":'"$NOW"',"model":"gpt-test","source":"vscode","threadSource":"user","ephemeral":false}}}' http://x/broadcast || exit 9
 `
 	}
+	s += `curl -sf --unix-socket "$CTL" -X POST "http://x/loaded/$ID" || exit 9
+`
 	return s + "wait_mark\nexit 0\n"
 }
 
@@ -108,7 +119,8 @@ curl -sf --unix-socket "$CTL" -d '{"method":"thread/started","params":{"thread":
 // turn of history.
 func (e *codexEnv) thread(t *testing.T, cwd string) {
 	t.Helper()
-	e.d.SetThread(codextest.Thread{ID: threadID, CWD: cwd, CreatedAt: 100, UpdatedAt: 100, Model: "gpt-test",
+	now := time.Now().Unix() // a thread of this launch, whichever way discovery reads it
+	e.d.SetThread(codextest.Thread{ID: threadID, CWD: cwd, CreatedAt: now, UpdatedAt: now, Model: "gpt-test",
 		Source: json.RawMessage(`"vscode"`), ThreadSource: userSource})
 	turn, err := json.Marshal(map[string]any{"id": "t1", "status": "completed", "startedAt": 100, "completedAt": 101,
 		"items": []any{map[string]any{keyType: "userMessage", "id": "u1", "content": []any{map[string]any{keyType: "text", "text": "hi"}}}}})
@@ -166,6 +178,17 @@ func TestCodexStreamsANewSession(t *testing.T) {
 	}
 }
 
+// Without thread/started, the loaded-list poll finds the new session.
+func TestCodexStreamsANewSessionByPoll(t *testing.T) {
+	e := newCodexEnv(t, true, openTUI(false))
+	e.thread(t, e.repo)
+	var term syncBuffer
+	if err := Run(t.Context(), []string{codexCmd}, strings.NewReader(""), &term, &term); err != nil {
+		t.Fatalf("err = %v\n%s", err, term.String())
+	}
+	e.assertClosed(t, term.String())
+}
+
 // resume <uuid>: --remote and -C go after resume, in the thread's folder.
 func TestCodexResume(t *testing.T) {
 	e := newCodexEnv(t, true, openTUI(false))
@@ -182,6 +205,9 @@ func TestCodexResume(t *testing.T) {
 		t.Fatalf("codex ran with %q, want %q", got, want)
 	}
 	e.assertClosed(t, term.String())
+	if !strings.Contains(term.String(), "resuming Codex session "+threadID+" in sub, where it ran") {
+		t.Errorf("no resume status line:\n%s", term.String())
+	}
 }
 
 // resume --last: the folder's newest thread, as resume <uuid>.
@@ -265,7 +291,7 @@ func TestCodexAttachRefusals(t *testing.T) {
 	}
 	other := "01a17007-0000-7000-8000-00000000000b"
 	err = Run(t.Context(), []string{attachCmd, "codex:" + other}, strings.NewReader(""), &syncBuffer{}, &syncBuffer{})
-	if !errors.Is(err, codex.ErrUnknownSession) {
+	if !errors.Is(err, codex.ErrUnknownSession) || !strings.Contains(err.Error(), "a plain 'codex' session runs in-process") {
 		t.Fatalf("unknown: %v", err)
 	}
 	if len(e.in.ids()) != 0 {
@@ -319,5 +345,51 @@ func TestCodexListWithoutCodex(t *testing.T) {
 	}
 	if strings.Contains(errout.String(), "Codex") {
 		t.Fatalf("stderr mentions Codex:\n%s", errout.String())
+	}
+}
+
+// Without a daemon, attach says how to get a session onto one.
+func TestCodexAttachWithoutDaemon(t *testing.T) {
+	e := newCodexEnv(t, false, "exit 0\n")
+	err := Run(t.Context(), []string{attachCmd, "codex:" + threadID}, strings.NewReader(""), &syncBuffer{}, &syncBuffer{})
+	if !errors.Is(err, codex.ErrDaemonNotRunning) || !strings.Contains(err.Error(), "start a session with 'entire stream codex'") {
+		t.Fatalf("err = %v", err)
+	}
+	if strings.Contains(e.callLog(t), "start") {
+		t.Fatal("attach started the daemon")
+	}
+}
+
+// fileHome makes an agent's home a regular file: listing it fails.
+func fileHome(t *testing.T, env string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "home")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(env, path)
+}
+
+// One agent failing: reported, the others listed, and no "no sessions".
+func TestListOneAgentFails(t *testing.T) {
+	newCodexEnv(t, false, "exit 0\n") // Codex skipped: no daemon
+	fileHome(t, claudeHomeEnv)
+	var out, errout syncBuffer
+	if err := Run(t.Context(), []string{listCmd}, strings.NewReader(""), &out, &errout); err != nil {
+		t.Fatalf("list: %v\n%s", err, errout.String())
+	}
+	if !strings.Contains(errout.String(), "cannot list Claude sessions") || strings.Contains(out.String(), "no Claude, Pi or Codex sessions") {
+		t.Fatalf("out:\n%s\nerr:\n%s", out.String(), errout.String())
+	}
+}
+
+// Every agent that ran failing is an error, whether Codex was skipped or not.
+func TestListEveryAgentThatRanFails(t *testing.T) {
+	newCodexEnv(t, false, "exit 0\n") // Codex skipped: no daemon
+	fileHome(t, claudeHomeEnv)
+	fileHome(t, piHomeEnv)
+	err := Run(t.Context(), []string{listCmd}, strings.NewReader(""), &syncBuffer{}, &syncBuffer{})
+	if err == nil || !strings.Contains(err.Error(), "cannot list the checkout's sessions") {
+		t.Fatalf("err = %v", err)
 	}
 }

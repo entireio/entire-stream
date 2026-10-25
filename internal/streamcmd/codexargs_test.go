@@ -109,6 +109,8 @@ func TestChooseCodexSession(t *testing.T) {
 		// Refused.
 		{args: []string{codexResume, codexLastOption, "-i", codexImage, "look"}, last: true, refused: "pass the session ID instead of --last when attaching images"},
 		{args: []string{codexResume, "--image", codexImage, codexLastOption}, last: true, refused: "instead of --last"},
+		// --last ends -i's values here; after the rewrite, "look" would be an image.
+		{args: []string{codexResume, "-i", codexImage, codexLastOption, "look"}, last: true, refused: "instead of --last"},
 		{args: []string{"-h"}, refused: "run `codex --help` directly"},
 		{args: []string{"--help"}, refused: "run `codex --help` directly"},
 		{args: []string{"-V"}, refused: "run `codex --version` directly"},

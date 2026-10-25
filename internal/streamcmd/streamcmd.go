@@ -64,7 +64,7 @@ const codexAbout = `Runs Codex in this terminal on Codex's app-server daemon (it
 --remote unix:// and -C <folder>) and streams its session to Entire. Exits
 with Codex's exit code. Arguments after -- go to Codex: resume <id> and
 resume --last resume a session (the resume picker, resume by name, other
-subcommands, --no-daemon, --remote, -C/--cd and --worktree aren't
+subcommands, --no-daemon, --remote, -C/--cd, --worktree, -h and -V aren't
 supported). While Codex runs, status goes to .entire/tmp/stream.log.
 `
 

@@ -260,7 +260,9 @@ func chooseCodexResume(args []string, at int, dir string, r codexResolver) (code
 	case last && idAt >= 0 && validCodexID(id):
 		return codex.Session{}, nil, errors.New("pass either resume <session-id> or resume --last, not both")
 	case last && images:
-		// The ID goes first after the rewrite: -i would take a prompt after it.
+		// In `resume -i a.png --last look`, --last ends -i's values; the
+		// rewrite drops --last and puts the ID first, so look would become
+		// another image.
 		return codex.Session{}, nil, errors.New("pass the session ID instead of --last when attaching images")
 	case last:
 		l, lerr := r.latest(dir)

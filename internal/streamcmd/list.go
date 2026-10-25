@@ -65,14 +65,28 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 	if piErr != nil {
 		fmt.Fprintf(errout, "%scannot list Pi sessions: %v\n", statusPrefix, piErr)
 	}
-	codexRows, codexErr := codexListed(ctx, project.Repo, errout)
+	codexRows, codexRan, codexErr := codexListed(ctx, project.Repo, errout)
 	if codexErr != nil {
 		fmt.Fprintf(errout, "%scannot list Codex sessions: %v\n", statusPrefix, codexErr)
 	}
-	if claudeErr != nil && piErr != nil && codexErr != nil {
+	// Codex skipped (not installed, or no daemon) is neither a success nor
+	// a failure: the error is for every agent that ran failing.
+	ran, failed := 2, 0
+	for _, err := range []error{claudeErr, piErr, codexErr} {
+		if err != nil {
+			failed++
+		}
+	}
+	if codexRan {
+		ran++
+	}
+	if failed == ran {
 		return errors.New("cannot list the checkout's sessions")
 	}
 	rows := slices.Concat(claudeRows, piRows, codexRows)
+	if len(rows) == 0 && failed > 0 {
+		return nil // the failures are reported; "no sessions" would mislead
+	}
 	if len(rows) == 0 {
 		_, err := fmt.Fprintf(out, "no Claude, Pi or Codex sessions in this checkout (%s)\n", project.Repo)
 		return writeErr(err)
