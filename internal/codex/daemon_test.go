@@ -628,7 +628,9 @@ func TestStartDaemonWithForkedChild(t *testing.T) {
 	if err := startDaemon(t.Context(), bin); err != nil {
 		t.Fatalf("startDaemon: %v", err)
 	}
-	if d := time.Since(start); d > 3*time.Second {
+	// The child sleeps 30 s: a start that waited for it would take that
+	// long. 10 s leaves room for a loaded machine (3 s once flaked).
+	if d := time.Since(start); d > 10*time.Second {
 		t.Fatalf("startDaemon took %v", d)
 	}
 }
