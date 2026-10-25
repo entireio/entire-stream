@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -600,5 +601,43 @@ func TestSubagent(t *testing.T) {
 	}
 	if !(Thread{Source: json.RawMessage(`"vscode"`), ParentThreadID: threadA}).subagent() {
 		t.Error("a thread with a parent is a subagent")
+	}
+}
+
+// writeScript writes an executable shell script.
+func writeScript(t *testing.T, body string) string {
+	t.Helper()
+	bin := filepath.Join(t.TempDir(), "codex")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"+body), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return bin
+}
+
+// A daemon that forks and keeps stderr open doesn't hold up the start.
+func TestStartDaemonWithForkedChild(t *testing.T) {
+	t.Parallel()
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	bin := writeScript(t, fmt.Sprintf("(sleep 30 >&2 & echo $! > %q)\necho starting >&2\n", pidFile))
+	t.Cleanup(func() {
+		if b, err := os.ReadFile(pidFile); err == nil {
+			_ = exec.CommandContext(context.Background(), "kill", strings.TrimSpace(string(b))).Run() //nolint:errcheck // best effort
+		}
+	})
+	start := time.Now()
+	if err := startDaemon(t.Context(), bin); err != nil {
+		t.Fatalf("startDaemon: %v", err)
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Fatalf("startDaemon took %v", d)
+	}
+}
+
+func TestStartDaemonFailureShowsStderr(t *testing.T) {
+	t.Parallel()
+	bin := writeScript(t, "echo 'cannot bind the socket' >&2\nexit 3\n")
+	err := startDaemon(t.Context(), bin)
+	if err == nil || !strings.Contains(err.Error(), "cannot bind the socket") {
+		t.Fatalf("err = %v", err)
 	}
 }
