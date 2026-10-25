@@ -281,7 +281,7 @@ func TestTurnsPage(t *testing.T) {
 	if len(first) != 10 || next == "" {
 		t.Fatalf("first page: %d turns, next %q", len(first), next)
 	}
-	if tr := first[3]; tr.ID != "turn-3" || tr.Status != "completed" || tr.StartedAt != 103 || tr.CompletedAt != 203 ||
+	if tr := first[3]; tr.ID != "turn-3" || tr.Status != statusCompleted || tr.StartedAt != 103 || tr.CompletedAt != 203 ||
 		len(tr.Items) != 1 || string(tr.Items[0]) != `{"type":"userMessage","id":"u3"}` {
 		t.Fatalf("turn = %+v", tr)
 	}

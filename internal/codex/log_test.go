@@ -42,27 +42,35 @@ func historyEntry(id, status, turnStatus string) logEntry {
 
 func TestItemCompleted(t *testing.T) {
 	t.Parallel()
+	rawStatus := historyEntry("a", "", "inProgress")
+	rawStatus.Item = json.RawMessage(`{"type":"mcpToolCall","id":"a","status":{"kind":"odd"}}`)
+	rawStatusDone := rawStatus
+	rawStatusDone.TurnStatus = statusCompleted
 	for name, tc := range map[string]struct {
 		e    logEntry
 		want bool
 	}{
-		"item/completed":                {itemEntry(methodItemCompleted, "a", "completed"), true},
-		"item/completed, failed":        {itemEntry(methodItemCompleted, "a", "failed"), true},
-		"item/completed, no status":     {itemEntry(methodItemCompleted, "a", ""), true},
-		"item/started":                  {itemEntry(methodItemStarted, "a", "inProgress"), false},
-		"history completed":             {historyEntry("a", "completed", "inProgress"), true},
-		"history failed":                {historyEntry("a", "failed", "completed"), true},
-		"history declined":              {historyEntry("a", "declined", "inProgress"), true},
-		"history other casing":          {historyEntry("a", "Declined", "inProgress"), true},
-		"history snake casing":          {historyEntry("a", "COMPLETED", "inProgress"), true},
-		"history inProgress":            {historyEntry("a", "inProgress", "completed"), false},
-		"history no status, turn done":  {historyEntry("a", "", "completed"), true},
-		"history no status, turn fails": {historyEntry("a", "", "failed"), true},
-		"history no status, turn open":  {historyEntry("a", "", "inProgress"), false},
-		"text":                          {logEntry{Op: opText, ItemID: "a", Text: "x"}, false},
-		"output":                        {logEntry{Op: opOutput, ItemID: "a", Text: "x"}, false},
-		"model":                         {logEntry{Op: opModel, Model: "m"}, false},
-		"history without an item":       {logEntry{Op: opHistory, TurnStatus: "completed"}, false},
+		"item/completed":                         {itemEntry(methodItemCompleted, "a", statusCompleted), true},
+		"item/completed, failed":                 {itemEntry(methodItemCompleted, "a", "failed"), true},
+		"item/completed, no status":              {itemEntry(methodItemCompleted, "a", ""), true},
+		"item/started":                           {itemEntry(methodItemStarted, "a", "inProgress"), false},
+		"history completed, open turn":           {historyEntry("a", statusCompleted, "inProgress"), true},
+		"history failed":                         {historyEntry("a", "failed", statusCompleted), true},
+		"history declined, open turn":            {historyEntry("a", "declined", "inProgress"), true},
+		"history final status, other spelling":   {historyEntry("a", "Declined", "inProgress"), false},
+		"history inProgress, open turn":          {historyEntry("a", "inProgress", "inProgress"), false},
+		"history inProgress, completed turn":     {historyEntry("a", "inProgress", statusCompleted), true},
+		"history inProgress, interrupted turn":   {historyEntry("a", "inProgress", "interrupted"), true},
+		"history no status, turn done":           {historyEntry("a", "", statusCompleted), true},
+		"history no status, turn failed":         {historyEntry("a", "", "failed"), true},
+		"history no status, turn open":           {historyEntry("a", "", "inProgress"), false},
+		"history no status, turn status empty":   {historyEntry("a", "", ""), false},
+		"history status not a string, open turn": {rawStatus, false},
+		"history status not a string, turn done": {rawStatusDone, true},
+		"text":                                   {logEntry{Op: opText, ItemID: "a", Text: "x"}, false},
+		"output":                                 {logEntry{Op: opOutput, ItemID: "a", Text: "x"}, false},
+		"model":                                  {logEntry{Op: opModel, Model: "m"}, false},
+		"history without an item":                {logEntry{Op: opHistory, TurnStatus: statusCompleted}, false},
 	} {
 		if got := itemCompleted(tc.e); got != tc.want {
 			t.Errorf("%s: itemCompleted = %v, want %v", name, got, tc.want)
@@ -75,7 +83,7 @@ func TestEntryItemID(t *testing.T) {
 	if id := entryItemID(itemEntry(methodItemStarted, "a", "")); id != "a" {
 		t.Errorf("item line: %q", id)
 	}
-	if id := entryItemID(historyEntry("b", "", "completed")); id != "b" {
+	if id := entryItemID(historyEntry("b", "", statusCompleted)); id != "b" {
 		t.Errorf("history line: %q", id)
 	}
 	if id := entryItemID(logEntry{Op: opText, ItemID: "c"}); id != "c" {
@@ -83,9 +91,9 @@ func TestEntryItemID(t *testing.T) {
 	}
 }
 
-func readLines(t *testing.T, repo, id string) []string {
+func readLines(t *testing.T, repo string) []string {
 	t.Helper()
-	f, err := openRead(repo, id)
+	f, err := openRead(repo, threadA)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,8 +118,8 @@ func TestLogAppendAndReopen(t *testing.T) {
 		{Op: opModel, At: "2026-10-25T10:00:00.000Z", Model: "gpt-test"},
 		itemEntry(methodItemStarted, cmd1, "inProgress"),
 		{Op: opOutput, ItemID: cmd1, At: "2026-10-25T10:00:01.000Z", Text: "out"},
-		itemEntry(methodItemCompleted, cmd1, "completed"),
-		historyEntry("msg1", "", "completed"),
+		itemEntry(methodItemCompleted, cmd1, statusCompleted),
+		historyEntry("msg1", "", statusCompleted),
 		historyEntry("msg2", "", "inProgress"),
 	}
 	for _, e := range entries {
@@ -129,8 +137,10 @@ func TestLogAppendAndReopen(t *testing.T) {
 	}
 
 	path := logPath(repo, threadA)
-	if path != filepath.Join(repo, ".entire", "tmp", "codex", threadA+".jsonl") {
-		t.Fatalf("logPath = %s", path)
+	for _, id := range []string{threadA, threadB} {
+		if p := logPath(repo, id); p != filepath.Join(repo, ".entire", "tmp", "codex", id+".jsonl") {
+			t.Fatalf("logPath = %s", p)
+		}
 	}
 	for p, want := range map[string]os.FileMode{path: 0o600, filepath.Dir(path): 0o700} {
 		if info, err := os.Stat(p); err != nil || info.Mode().Perm() != want {
@@ -148,14 +158,14 @@ func TestLogAppendAndReopen(t *testing.T) {
 			t.Errorf("completed(%s) = %v after reopen", id, !want)
 		}
 	}
-	if err := l.append(historyEntry("msg2", "", "completed")); err != nil {
+	if err := l.append(historyEntry("msg2", "", statusCompleted)); err != nil {
 		t.Fatal(err)
 	}
 	if !l.completed("msg2") {
 		t.Error("msg2 not completed after its completed history line")
 	}
 
-	lines := readLines(t, repo, threadA)
+	lines := readLines(t, repo)
 	if len(lines) != len(entries)+1 {
 		t.Fatalf("%d lines, want %d", len(lines), len(entries)+1)
 	}
@@ -180,7 +190,7 @@ func TestLogReopenSkipsBadLines(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := l.append(itemEntry(methodItemCompleted, "a", "completed")); err != nil {
+	if err := l.append(itemEntry(methodItemCompleted, "a", statusCompleted)); err != nil {
 		t.Fatal(err)
 	}
 	_ = l.close()
@@ -201,10 +211,10 @@ func TestLogReopenSkipsBadLines(t *testing.T) {
 		t.Fatal("completed set lost")
 	}
 	// The next line starts on a line of its own.
-	if err := l.append(itemEntry(methodItemCompleted, "b", "completed")); err != nil {
+	if err := l.append(itemEntry(methodItemCompleted, "b", statusCompleted)); err != nil {
 		t.Fatal(err)
 	}
-	lines := readLines(t, repo, threadA)
+	lines := readLines(t, repo)
 	var last logEntry
 	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &last); err != nil || entryItemID(last) != "b" {
 		t.Fatalf("line after a torn one = %q (%v)", lines[len(lines)-1], err)
@@ -293,28 +303,141 @@ func TestLogConcurrentAppends(t *testing.T) {
 	}
 	defer l.close()
 	const per = 200
-	big := strings.Repeat("x", 8192) // larger than a pipe buffer: no torn lines
+	// Lines larger than one small write: two writers must never interleave.
+	big := strings.Repeat("x", 8192)
 	var wg sync.WaitGroup
 	for g := range 2 {
 		wg.Go(func() {
 			for i := range per {
-				e := logEntry{Op: opText, ItemID: fmt.Sprintf("g%d-%d", g, i), Text: big}
+				id := fmt.Sprintf("g%d-%d", g, i)
+				e := logEntry{Op: opText, ItemID: id, Text: big}
+				if i%2 == 1 {
+					e = itemEntry(methodItemCompleted, id, statusCompleted)
+				}
 				if err := l.append(e); err != nil {
 					t.Error(err)
 					return
+				}
+				if l.completed(id) != (i%2 == 1) {
+					t.Errorf("completed(%s) wrong", id)
 				}
 			}
 		})
 	}
 	wg.Wait()
-	lines := readLines(t, repo, threadA)
+	lines := readLines(t, repo)
 	if len(lines) != 2*per {
 		t.Fatalf("%d lines, want %d", len(lines), 2*per)
 	}
 	for i, line := range lines {
 		var e logEntry
-		if err := json.Unmarshal([]byte(line), &e); err != nil || e.Text != big {
+		if err := json.Unmarshal([]byte(line), &e); err != nil || (e.Op == opText && e.Text != big) {
 			t.Fatalf("line %d is torn: %v", i, err)
 		}
+	}
+}
+
+// A failed append may leave part of a line: every later append fails too.
+func TestLogAppendErrorIsSticky(t *testing.T) {
+	t.Parallel()
+	l, err := openLog(t.TempDir(), threadA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	first := l.append(itemEntry(methodItemCompleted, "a", statusCompleted))
+	if first == nil {
+		t.Fatal("append to a closed file succeeded")
+	}
+	if l.completed("a") {
+		t.Fatal("a failed append marked its item completed")
+	}
+	if err := l.append(logEntry{Op: opModel, Model: "m"}); !errors.Is(err, first) {
+		t.Fatalf("later append: %v, want the first error %v", err, first)
+	}
+}
+
+// The last line, whole JSON without its newline, still counts, and is ended.
+func TestLogReopenKeepsUnendedLastLine(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	l, err := openLog(repo, threadA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = l.close()
+	line, err := json.Marshal(itemEntry(methodItemCompleted, "a", statusCompleted))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(logPath(repo, threadA), line, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, err = openLog(repo, threadA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.close()
+	if !l.completed("a") {
+		t.Fatal("the unended last line was not read back")
+	}
+	data, err := os.ReadFile(logPath(repo, threadA))
+	if err != nil || string(data) != string(line)+"\n" {
+		t.Fatalf("log = %q, %v; want the line ended", data, err)
+	}
+}
+
+// Lines over the limit are skipped on read-back, whole or unended.
+func TestLogReopenSkipsLongLines(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	long := itemEntry(methodItemCompleted, "long", statusCompleted)
+	long.At = strings.Repeat("x", 200<<10) // over the limit below, and the reader's buffer
+	short := itemEntry(methodItemCompleted, "short", statusCompleted)
+	last := itemEntry(methodItemCompleted, "last", statusCompleted)
+	last.At = long.At
+	var data []byte
+	for _, e := range []logEntry{long, short, last} {
+		b, err := json.Marshal(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data = append(append(data, b...), '\n')
+	}
+	data = data[:len(data)-1] // the long last line is unended
+	l, err := openLog(repo, threadA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = l.close()
+	if err := os.WriteFile(logPath(repo, threadA), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, err = openLogLimit(repo, threadA, 100<<10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.close()
+	if l.completed("long") || l.completed("last") || !l.completed("short") {
+		t.Fatalf("completed: long %v, short %v, last %v", l.completed("long"), l.completed("short"), l.completed("last"))
+	}
+	if err := l.append(itemEntry(methodItemCompleted, "next", statusCompleted)); err != nil {
+		t.Fatal(err)
+	}
+	lines := readLines(t, repo)
+	var e logEntry
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &e); err != nil || entryItemID(e) != "next" {
+		t.Fatalf("line after an unended long line: %v", err)
+	}
+	// Under the default limit the same lines all count.
+	l2, err := openLog(repo, threadA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l2.close()
+	if !l2.completed("long") || !l2.completed("last") {
+		t.Fatal("lines under the default limit skipped")
 	}
 }

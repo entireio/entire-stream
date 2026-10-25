@@ -1,9 +1,6 @@
 package codex
 
-import (
-	"encoding/json"
-	"strings"
-)
+import "encoding/json"
 
 // Log entry ops.
 const (
@@ -20,68 +17,78 @@ const (
 	methodItemCompleted = "item/completed"
 )
 
-// statusInProgress is an open item's or turn's status.
-const statusInProgress = "inProgress"
+// Item and turn statuses.
+const (
+	statusInProgress = "inProgress"
+	statusCompleted  = "completed"
+)
 
 // itemCompleted is the one completion rule, shared by the log (dedupe) and
 // the adapter: an item line of item/completed; a history line whose item
-// has a final status (completed, failed, declined, in any casing), or has
-// no status and a turn that isn't in progress (its text is then whole).
+// has a final status (completed, failed, declined, exactly as the daemon
+// and the CLI's mapping spell them), or whose turn has finished (a turn
+// status other than "" and inProgress: an interrupted or failed turn's
+// items are done whatever their own status says).
 func itemCompleted(e logEntry) bool {
-	switch e.Op {
+	var item itemHead
+	if e.Op == opHistory && json.Unmarshal(e.Item, &item) != nil {
+		return false
+	}
+	return completedHead(e.Op, e.Method, e.TurnStatus, item)
+}
+
+// completedHead is itemCompleted on the fields it needs; item is a history
+// line's item.
+func completedHead(op, method, turnStatus string, item itemHead) bool {
+	switch op {
 	case opItem:
-		return e.Method == methodItemCompleted
+		return method == methodItemCompleted
 	case opHistory:
-		item, ok := decodeItem(e.Item)
-		if !ok {
+		if item.ID == "" {
 			return false
 		}
-		if item.status == "" {
-			return !strings.EqualFold(e.TurnStatus, statusInProgress)
-		}
-		return finalStatus(item.status)
+		return finalStatus(item.status()) || (turnStatus != "" && turnStatus != statusInProgress)
 	}
 	return false
 }
 
 // finalStatus reports whether an item status is final.
 func finalStatus(s string) bool {
-	return strings.EqualFold(s, "completed") || strings.EqualFold(s, "failed") || strings.EqualFold(s, "declined")
+	return s == statusCompleted || s == "failed" || s == "declined"
+}
+
+// itemHead is a ThreadItem's ID and raw status.
+type itemHead struct {
+	ID     string          `json:"id"`
+	Status json.RawMessage `json:"status"`
+}
+
+// status is the item's status; "" when absent or not a string.
+func (h itemHead) status() string {
+	var s string
+	if json.Unmarshal(h.Status, &s) != nil {
+		return ""
+	}
+	return s
 }
 
 // entryItemID is the ID of the item an entry is about ("" for none).
 func entryItemID(e logEntry) string {
+	var item itemHead
 	switch e.Op {
 	case opItem:
 		var p struct {
-			Item json.RawMessage `json:"item"`
+			Item itemHead `json:"item"`
 		}
 		if json.Unmarshal(e.Params, &p) != nil {
 			return ""
 		}
-		item, _ := decodeItem(p.Item)
-		return item.id
+		return p.Item.ID
 	case opHistory:
-		item, _ := decodeItem(e.Item)
-		return item.id
+		if json.Unmarshal(e.Item, &item) != nil {
+			return ""
+		}
+		return item.ID
 	}
 	return e.ItemID
-}
-
-// itemHead is a ThreadItem's ID and status (a string; "" when absent).
-type itemHead struct{ id, status string }
-
-// decodeItem reads a ThreadItem's ID and status; false when it isn't an
-// object with an ID.
-func decodeItem(raw json.RawMessage) (itemHead, bool) {
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil {
-		return itemHead{}, false
-	}
-	var h itemHead
-	if json.Unmarshal(fields["id"], &h.id) != nil || h.id == "" {
-		return itemHead{}, false
-	}
-	_ = json.Unmarshal(fields["status"], &h.status) //nolint:errcheck // a status that isn't a string counts as none
-	return h, true
 }

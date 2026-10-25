@@ -44,6 +44,7 @@ type threadLog struct {
 	mu   sync.Mutex
 	f    *os.File
 	done map[string]bool // IDs of items logged completed
+	err  error           // a failed append's error, returned by every later one
 }
 
 // logPath is the log of thread id in checkout repo.
@@ -85,10 +86,20 @@ func openLogDir(repo string, create bool) (*os.Root, error) {
 	return dir, nil
 }
 
+// maxLogLine is the longest log line read back, as sessionsource's
+// maxLine (64 MiB), past which it skips a transcript line: a longer line
+// would never be streamed, so it doesn't count as logged either.
+const maxLogLine = 64 << 20
+
 // openLog opens (creating) thread id's log for appending, reading back the
 // items already logged completed, so a rerun doesn't log them again. A torn
 // last line (a crash mid-append) is ended, so the next line stays whole.
 func openLog(repo, id string) (*threadLog, error) {
+	return openLogLimit(repo, id, maxLogLine)
+}
+
+// openLogLimit is openLog skipping read-back lines over maxLine bytes.
+func openLogLimit(repo, id string, maxLine int) (*threadLog, error) {
 	name, err := logName(id)
 	if err != nil {
 		return nil, err
@@ -103,7 +114,7 @@ func openLog(repo, id string) (*threadLog, error) {
 		return nil, fmt.Errorf("open the Codex log: %w", err)
 	}
 	l := &threadLog{f: f, done: map[string]bool{}}
-	torn, err := l.readBack(dir, name)
+	torn, err := l.readBack(dir, name, maxLine)
 	if err == nil && torn {
 		_, err = f.Write([]byte{'\n'})
 	}
@@ -113,9 +124,10 @@ func openLog(repo, id string) (*threadLog, error) {
 	return l, nil
 }
 
-// readBack fills done from the log's complete lines; torn reports a last
-// line without its newline.
-func (l *threadLog) readBack(dir *os.Root, name string) (torn bool, err error) {
+// readBack fills done from the log's lines (the last one too when it is
+// whole JSON without its newline); torn reports a last line without its
+// newline. Lines over maxLine are skipped without being held.
+func (l *threadLog) readBack(dir *os.Root, name string, maxLine int) (torn bool, err error) {
 	r, err := localfs.OpenRead(dir, name)
 	if err != nil {
 		return false, fmt.Errorf("open: %w", err)
@@ -124,21 +136,66 @@ func (l *threadLog) readBack(dir *os.Root, name string) (torn bool, err error) {
 	if a, b := statOf(r), statOf(l.f); a == nil || b == nil || !os.SameFile(a, b) {
 		return false, errors.New("the log changed while opening")
 	}
-	br := bufio.NewReader(r)
+	br := bufio.NewReaderSize(r, 64<<10)
+	var line []byte
+	skipping, inLine := false, false
 	for {
-		line, err := br.ReadBytes('\n')
-		if errors.Is(err, io.EOF) {
-			return len(line) > 0, nil
-		}
-		if err != nil {
-			return false, fmt.Errorf("read: %w", err)
-		}
-		var e logEntry
-		if json.Unmarshal(bytes.TrimSpace(line), &e) == nil && itemCompleted(e) {
-			if id := entryItemID(e); id != "" {
-				l.done[id] = true
+		chunk, err := br.ReadSlice('\n')
+		inLine = inLine || len(chunk) > 0
+		if !skipping {
+			line = append(line, chunk...)
+			if len(line) > maxLine+1 { // +1: the newline
+				line, skipping = line[:0], true
 			}
 		}
+		switch {
+		case errors.Is(err, bufio.ErrBufferFull):
+			continue
+		case errors.Is(err, io.EOF):
+			if !skipping {
+				l.note(line)
+			}
+			return inLine, nil
+		case err != nil:
+			return false, fmt.Errorf("read: %w", err)
+		}
+		if !skipping {
+			l.note(line)
+		}
+		line, skipping, inLine = line[:0], false, false
+	}
+}
+
+// skipOps are the ops that never complete an item, recognised by the
+// prefix json.Marshal gives logEntry (op first) before any decoding.
+var skipOps = [][]byte{[]byte(`{"op":"text"`), []byte(`{"op":"output"`), []byte(`{"op":"model"`)}
+
+// note records the item a read-back line completes, decoding only the
+// fields the completion rule needs.
+func (l *threadLog) note(line []byte) {
+	for _, p := range skipOps {
+		if bytes.HasPrefix(line, p) {
+			return
+		}
+	}
+	var h struct {
+		Op         string `json:"op"`
+		Method     string `json:"method"`
+		TurnStatus string `json:"turnStatus"`
+		Params     struct {
+			Item itemHead `json:"item"`
+		} `json:"params"`
+		Item itemHead `json:"item"`
+	}
+	if json.Unmarshal(line, &h) != nil {
+		return
+	}
+	id := h.Item.ID
+	if h.Op == opItem {
+		id = h.Params.Item.ID
+	}
+	if id != "" && completedHead(h.Op, h.Method, h.TurnStatus, h.Item) {
+		l.done[id] = true
 	}
 }
 
@@ -150,7 +207,9 @@ func statOf(f *os.File) os.FileInfo {
 	return info
 }
 
-// append writes e as one line, with one write.
+// append writes e as one line, with one write. A failed write may leave
+// part of a line: the log then refuses every later append (the same error)
+// until it is reopened, which ends the torn line.
 func (l *threadLog) append(e logEntry) error {
 	b, err := json.Marshal(e)
 	if err != nil {
@@ -159,8 +218,12 @@ func (l *threadLog) append(e logEntry) error {
 	b = append(b, '\n')
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.err != nil {
+		return l.err
+	}
 	if _, err := l.f.Write(b); err != nil {
-		return fmt.Errorf("append to the Codex log: %w", err)
+		l.err = fmt.Errorf("append to the Codex log: %w", err)
+		return l.err
 	}
 	if itemCompleted(e) {
 		if id := entryItemID(e); id != "" {
