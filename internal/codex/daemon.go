@@ -6,16 +6,17 @@ package codex
 // message per frame, after a handshake on ws://localhost/rpc.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
-	"os"
 	"os/exec"
 	"runtime/debug"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -50,7 +51,7 @@ func daemonSocket(ctx context.Context, codexBin string, start bool) (string, err
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrNoCodex, err)
 	}
-	v, running, err := daemonVersion(ctx, bin)
+	v, running, why, err := daemonVersion(ctx, bin)
 	if err != nil {
 		return "", err
 	}
@@ -58,14 +59,14 @@ func daemonSocket(ctx context.Context, codexBin string, start bool) (string, err
 		return v.SocketPath, nil
 	}
 	if !start {
-		return "", ErrDaemonNotRunning
+		return "", fmt.Errorf("%w (%s)", ErrDaemonNotRunning, why)
 	}
 	if err := startDaemon(ctx, bin); err != nil {
 		return "", err
 	}
 	deadline := time.Now().Add(15 * time.Second)
 	for {
-		v, running, err := daemonVersion(ctx, bin)
+		v, running, why, err := daemonVersion(ctx, bin)
 		if err != nil {
 			return "", err
 		}
@@ -73,7 +74,7 @@ func daemonSocket(ctx context.Context, codexBin string, start bool) (string, err
 			return v.SocketPath, nil
 		}
 		if time.Now().After(deadline) {
-			return "", fmt.Errorf("the Codex app-server daemon did not come up within 15s (status %q)", v.Status)
+			return "", fmt.Errorf("the Codex app-server daemon did not come up within 15s (%s)", why)
 		}
 		select {
 		case <-ctx.Done():
@@ -84,43 +85,59 @@ func daemonSocket(ctx context.Context, codexBin string, start bool) (string, err
 }
 
 // daemonVersion runs `codex app-server daemon version`. A failing command or
-// a status other than "running" is a daemon that isn't running; output that
-// isn't the expected JSON is an error.
-func daemonVersion(ctx context.Context, bin string) (daemonInfo, bool, error) {
+// a status other than "running" is a daemon that isn't running (why says
+// what the command said); output that isn't the expected JSON from a
+// command that succeeded is an error. Its output when stopped is unverified.
+func daemonVersion(ctx context.Context, bin string) (v daemonInfo, running bool, why string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	var v daemonInfo
-	out, err := exec.CommandContext(ctx, bin, "app-server", "daemon", "version").Output()
+	var stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, bin, "app-server", "daemon", "version")
+	cmd.Stderr = &stderr
+	out, runErr := cmd.Output()
 	if ctx.Err() != nil {
-		return v, false, fmt.Errorf("`codex app-server daemon version`: %w", ctx.Err())
+		return v, false, "", fmt.Errorf("`codex app-server daemon version`: %w", ctx.Err())
 	}
-	if jerr := json.Unmarshal(out, &v); jerr != nil {
-		if err != nil { // a failing command with no status: not running
-			return v, false, nil
+	if json.Unmarshal(out, &v) != nil {
+		if runErr == nil {
+			return v, false, "", fmt.Errorf("unexpected `codex app-server daemon version` output: %q", out)
 		}
-		return v, false, fmt.Errorf("unexpected `codex app-server daemon version` output: %q", out)
+		why = "`codex app-server daemon version`: " + runErr.Error()
+		if msg := strings.TrimSpace(stderr.String() + " " + string(out)); msg != "" {
+			why += ": " + msg
+		}
+		return v, false, why, nil
 	}
-	if err != nil || v.Status != "running" {
-		return v, false, nil
+	if runErr != nil || v.Status != "running" {
+		why = fmt.Sprintf("status %q", v.Status)
+		if runErr != nil {
+			why += ", " + runErr.Error()
+		}
+		return v, false, why, nil
 	}
 	if v.SocketPath == "" {
-		return v, false, fmt.Errorf("`codex app-server daemon version` gives no socket: %q", out)
+		return v, false, "", fmt.Errorf("`codex app-server daemon version` gives no socket: %q", out)
 	}
-	return v, true, nil
+	return v, true, "", nil
 }
 
 // startDaemon runs `codex app-server daemon start`. The daemon gets its own
 // process group, so the user's Ctrl-C (meant for us and Codex's UI) doesn't
-// reach it; WaitDelay bounds the wait for a forked daemon holding an
-// inherited pipe.
+// reach it. Its stderr is kept for the error. A daemon that forks and keeps
+// the stderr pipe open would make Run wait for the pipe: WaitDelay stops
+// waiting 5 s after the start command exits (or the context ends).
 func startDaemon(ctx context.Context, bin string) error {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
+	var stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, bin, "app-server", "daemon", "start")
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, os.Stderr
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, &stderr
 	cmd.WaitDelay = 5 * time.Second
 	ownProcessGroup(cmd)
 	if err := cmd.Run(); err != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return fmt.Errorf("`codex app-server daemon start`: %w: %s", err, msg)
+		}
 		return fmt.Errorf("`codex app-server daemon start`: %w", err)
 	}
 	return nil
@@ -232,6 +249,7 @@ func (c *conn) read(ctx context.Context) error {
 		}
 		var m rpcMsg
 		if json.Unmarshal(data, &m) != nil {
+			// Dropped: if it was a reply, its call waits until its ctx ends.
 			continue
 		}
 		switch {
@@ -303,7 +321,14 @@ func (c *conn) err() error {
 // call sends a request and waits for its reply, ctx, or the connection
 // ending, whichever comes first. The result is decoded into out unless out
 // is nil.
+//
+// ctx only bounds the wait: coder/websocket closes the whole connection when
+// a write's context ends mid-write, so writes get their own timeout and a
+// cancelled ctx never reaches one.
 func (c *conn) call(ctx context.Context, method string, params, out any) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("%s: %w", method, err)
+	}
 	c.mu.Lock()
 	select {
 	case <-c.closed:
@@ -323,7 +348,7 @@ func (c *conn) call(ctx context.Context, method string, params, out any) error {
 		delete(c.pending, id)
 		c.mu.Unlock()
 	}
-	if err := c.ws.Write(ctx, websocket.MessageText, encodeJSON(rpcMessage(n, method, params))); err != nil {
+	if err := c.write(ctx, rpcMessage(n, method, params)); err != nil {
 		forget()
 		return fmt.Errorf("%s: %w", method, err)
 	}
@@ -349,26 +374,33 @@ func (c *conn) call(ctx context.Context, method string, params, out any) error {
 
 // notify sends a notification.
 func (c *conn) notify(ctx context.Context, method string, params any) error {
-	if err := c.ws.Write(ctx, websocket.MessageText, encodeJSON(rpcMessage(nil, method, params))); err != nil {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("%s: %w", method, err)
+	}
+	if err := c.write(ctx, rpcMessage(nil, method, params)); err != nil {
 		return fmt.Errorf("%s: %w", method, err)
 	}
 	return nil
 }
 
-// close ends the connection and waits for the read loop to stop: a normal
-// close handshake first, then (after 2 s) cancelling the read and dropping
-// the socket, which makes a read blocked on a stuck daemon return.
+// writeTimeout bounds one frame's write.
+const writeTimeout = 10 * time.Second
+
+// write sends one message under a context of its own (keeping ctx's values,
+// not its cancellation): a write whose context ends closes the connection.
+func (c *conn) write(ctx context.Context, msg map[string]any) error {
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
+	defer cancel()
+	return c.ws.Write(wctx, websocket.MessageText, encodeJSON(msg)) //nolint:wrapcheck // callers wrap with the method
+}
+
+// close drops the connection (an observer needs no close handshake) and
+// waits for the read loop to stop. It may be called more than once.
 func (c *conn) close() {
 	c.closeOne.Do(func() {
-		_ = c.ws.Close(websocket.StatusNormalClosure, "bye")
-		select {
-		case <-c.closed:
-		case <-time.After(2 * time.Second):
-			c.stopRead()
-			_ = c.ws.CloseNow() //nolint:errcheck // forcing a stuck close; nothing else to do
-			<-c.closed
-		}
 		c.stopRead()
+		_ = c.ws.CloseNow() //nolint:errcheck // the connection is over either way
+		<-c.closed
 	})
 }
 

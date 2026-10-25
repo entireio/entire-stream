@@ -44,19 +44,19 @@ type Thread struct {
 	Path           string          `json:"path"`           // the rollout file; nullable and unstable
 }
 
-// subagent reports whether th is a subagent's thread.
+// subagent reports whether th is a subagent's thread: a parent, or a
+// source that is an object with a subAgent key ({"custom": …} is not).
 func (th Thread) subagent() bool {
 	if th.ParentThreadID != "" {
 		return true
 	}
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(th.Source, &obj) == nil {
+		_, ok := obj["subAgent"]
+		return ok
+	}
 	var s string
-	if len(th.Source) == 0 || string(th.Source) == "null" {
-		return false
-	}
-	if json.Unmarshal(th.Source, &s) != nil {
-		return true // an object: subagent sources are
-	}
-	return strings.HasPrefix(s, "subAgent")
+	return json.Unmarshal(th.Source, &s) == nil && strings.HasPrefix(s, "subAgent")
 }
 
 // Turn is one turn of thread/turns/list, its items as the daemon sent them.
@@ -118,7 +118,8 @@ func readThread(ctx context.Context, c *conn, id string) (Thread, error) {
 // listLimit is the most threads listThreads reads.
 const listLimit = 200
 
-// rootSourceKinds are thread/list's source kinds other than subagents'.
+// rootSourceKinds are thread/list's source kinds other than subagents'
+// (ThreadSourceKind values; accepted by the real 0.164 daemon).
 var rootSourceKinds = []string{"cli", "vscode", "exec", "appServer", "unknown"}
 
 // listThreads returns the non-subagent threads whose cwd is exactly cwd,

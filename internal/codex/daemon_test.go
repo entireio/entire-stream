@@ -18,13 +18,14 @@ import (
 )
 
 const (
-	workDir     = "/work"
-	userSource  = "user"
-	testModel   = "gpt-test"
-	itemStarted = "item/started"
-	threadA     = "01a17007-0000-7000-8000-00000000000a"
-	threadB     = "01a17007-0000-7000-8000-00000000000b"
-	threadC     = "01a17007-0000-7000-8000-00000000000c"
+	workDir      = "/work"
+	userSource   = "user"
+	testModel    = "gpt-test"
+	itemStarted  = "item/started"
+	threadA      = "01a17007-0000-7000-8000-00000000000a"
+	threadB      = "01a17007-0000-7000-8000-00000000000b"
+	threadC      = "01a17007-0000-7000-8000-00000000000c"
+	threadCustom = "01a17007-0000-7000-8000-0000000000e1"
 )
 
 // connect dials the fake and closes the connection at cleanup.
@@ -161,8 +162,8 @@ func TestReadThread(t *testing.T) {
 	if _, err := readThread(ctx, c, threadB); err == nil || !strings.Contains(err.Error(), "no rollout found") {
 		t.Fatalf("unreadable thread: %v", err)
 	}
-	if _, err := readThread(ctx, c, threadC); err == nil {
-		t.Fatal("unknown thread read")
+	if _, err := readThread(ctx, c, threadC); err == nil || !strings.Contains(err.Error(), "thread not loaded: "+threadC) {
+		t.Fatalf("unknown thread: %v", err)
 	}
 	n := len(d.Requests())
 	if _, err := readThread(ctx, c, "../etc"); !errors.Is(err, ErrInvalidID) {
@@ -178,8 +179,11 @@ func TestListThreadsFilters(t *testing.T) {
 	d := codextest.New(t)
 	vscode := json.RawMessage(`"vscode"`)
 	d.SetThreads(
-		codextest.Thread{ID: threadA, CWD: workDir, UpdatedAt: 10, Source: vscode, ThreadSource: userSource},
-		codextest.Thread{ID: threadB, CWD: workDir, UpdatedAt: 30, Source: json.RawMessage(`"cli"`), ThreadSource: userSource},
+		// Listed threads have threadSource null.
+		codextest.Thread{ID: threadA, CWD: workDir, UpdatedAt: 10, Source: vscode},
+		codextest.Thread{ID: threadB, CWD: workDir, UpdatedAt: 30, Source: json.RawMessage(`"cli"`)},
+		// A custom source is an object too, but not a subagent's.
+		codextest.Thread{ID: threadCustom, CWD: workDir, UpdatedAt: 20, Source: json.RawMessage(`{"custom":"ci"}`)},
 		codextest.Thread{ID: threadC, CWD: "/elsewhere", UpdatedAt: 40, Source: vscode},
 		// A subagent: its source is an object (excluded by sourceKinds).
 		codextest.Thread{ID: "01a17007-0000-7000-8000-0000000000d1", CWD: workDir, UpdatedAt: 50,
@@ -198,8 +202,11 @@ func TestListThreadsFilters(t *testing.T) {
 	for _, th := range got {
 		ids = append(ids, th.ID)
 	}
-	if want := []string{threadB, threadA}; !slices.Equal(ids, want) {
+	if want := []string{threadB, threadCustom, threadA}; !slices.Equal(ids, want) {
 		t.Fatalf("listed = %v, want %v", ids, want)
+	}
+	if got[0].ThreadSource != "" {
+		t.Fatalf("threadSource = %q, want empty (null)", got[0].ThreadSource)
 	}
 	p := params(t, requests(d, "thread/list")[0])
 	if p["cwd"] != workDir || p["sortKey"] != "updated_at" || p["limit"] != float64(200) {
@@ -486,8 +493,8 @@ func TestDaemonSocket(t *testing.T) {
 			t.Parallel()
 			bin, calls := fakeCodex(t, sock, false, exit)
 			_, err := daemonSocket(ctx, bin, false)
-			if !errors.Is(err, ErrDaemonNotRunning) {
-				t.Fatalf("err = %v, want ErrDaemonNotRunning", err)
+			if !errors.Is(err, ErrDaemonNotRunning) || !strings.Contains(err.Error(), "notRunning") {
+				t.Fatalf("err = %v, want ErrDaemonNotRunning with the command's status", err)
 			}
 			if strings.Contains(callLog(t, calls), "start") {
 				t.Fatal("started the daemon with start=false")
@@ -527,5 +534,71 @@ func TestValidID(t *testing.T) {
 		if validID(id) != want {
 			t.Errorf("validID(%q) = %v", id, !want)
 		}
+	}
+}
+
+// A cancelled call fails without closing the shared connection.
+func TestCancelledCallKeepsConnection(t *testing.T) {
+	t.Parallel()
+	d := codextest.New(t)
+	c := connect(t, d)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := loadedThreads(ctx, c); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled call: %v", err)
+	}
+	// Cancelled while waiting for the reply.
+	ctx, cancel = context.WithCancel(t.Context())
+	d.OnRequest("thread/loaded/list", func(json.RawMessage) []codextest.Notification {
+		cancel()
+		time.Sleep(50 * time.Millisecond)
+		return nil
+	})
+	if _, err := loadedThreads(ctx, c); !errors.Is(err, context.Canceled) {
+		t.Fatalf("call cancelled while waiting: %v", err)
+	}
+	d.OnRequest("thread/loaded/list", nil)
+	if _, err := loadedThreads(t.Context(), c); err != nil {
+		t.Fatalf("next call on the same connection: %v", err)
+	}
+	select {
+	case <-c.done():
+		t.Fatalf("connection closed: %v", c.err())
+	default:
+	}
+}
+
+func TestCloseTwice(t *testing.T) {
+	t.Parallel()
+	d := codextest.New(t)
+	c, err := dial(t.Context(), d.Socket())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.close()
+	c.close()
+	select {
+	case <-c.done():
+	default:
+		t.Fatal("done open after close")
+	}
+}
+
+func TestSubagent(t *testing.T) {
+	t.Parallel()
+	for src, want := range map[string]bool{
+		`"vscode"`:                         false,
+		`"subAgentThreadSpawn"`:            true,
+		`{"subAgent":{"thread_spawn":{}}}`: true,
+		`{"custom":"ci"}`:                  false,
+		`null`:                             false,
+		``:                                 false,
+	} {
+		if got := (Thread{Source: json.RawMessage(src)}).subagent(); got != want {
+			t.Errorf("subagent(%s) = %v", src, got)
+		}
+	}
+	if !(Thread{Source: json.RawMessage(`"vscode"`), ParentThreadID: threadA}).subagent() {
+		t.Error("a thread with a parent is a subagent")
 	}
 }

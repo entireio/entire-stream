@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"sync"
@@ -40,6 +41,21 @@ type Thread struct {
 	Ephemeral      bool            `json:"ephemeral"`
 	ParentThreadID string          `json:"parentThreadId,omitempty"`
 	Path           string          `json:"path,omitempty"`
+}
+
+// MarshalJSON sends an empty ThreadSource as null, as thread/list's
+// threads have it.
+func (th Thread) MarshalJSON() ([]byte, error) {
+	type plain Thread
+	var source any
+	if th.ThreadSource != "" {
+		source = th.ThreadSource
+	}
+	return json.Marshal(struct { //nolint:wrapcheck // the encoder's own error
+		plain
+
+		ThreadSource any `json:"threadSource"`
+	}{plain(th), source})
 }
 
 // Notification is a JSON-RPC notification the daemon pushes.
@@ -254,13 +270,6 @@ func (d *Daemon) Requests() []Request {
 	return slices.Clone(d.requests)
 }
 
-// Connections is the number of open connections.
-func (d *Daemon) Connections() int {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return len(d.conns)
-}
-
 // ServeControl starts the control socket and returns its path: POST
 // /broadcast and POST /subscribers/<thread> with a JSON Notification body
 // push it like Broadcast and ToSubscribers.
@@ -363,6 +372,22 @@ func noRollout(id string) *replyError {
 	return &replyError{Code: codeInvalidRequest, Message: "no rollout found for thread id " + id}
 }
 
+func notLoaded(id string) *replyError {
+	return &replyError{Code: codeInvalidRequest, Message: "thread not loaded: " + id}
+}
+
+// idPattern is a thread ID the daemon accepts.
+var idPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// sourceKinds are ThreadSourceKind's values.
+var sourceKinds = []string{
+	"cli", "vscode", "exec", "appServer", "subAgent", "subAgentReview",
+	"subAgentCompact", "subAgentThreadSpawn", "subAgentOther", "unknown",
+}
+
+// threadMethods take a threadId.
+var threadMethods = []string{"thread/read", "thread/resume", "thread/unsubscribe", "thread/turns/list"}
+
 // answer is the reply to one request.
 func (d *Daemon) answer(c *client, method string, raw json.RawMessage) (any, *replyError) {
 	var p struct {
@@ -374,6 +399,14 @@ func (d *Daemon) answer(c *client, method string, raw json.RawMessage) (any, *re
 	}
 	if len(raw) > 0 && json.Unmarshal(raw, &p) != nil {
 		return nil, &replyError{Code: codeInvalidParams, Message: "invalid params for " + method}
+	}
+	if slices.Contains(threadMethods, method) && !idPattern.MatchString(p.ThreadID) {
+		return nil, &replyError{Code: codeInvalidRequest, Message: "invalid thread id: " + p.ThreadID}
+	}
+	for _, k := range p.SourceKinds {
+		if !slices.Contains(sourceKinds, k) {
+			return nil, &replyError{Code: codeInvalidParams, Message: "unknown variant `" + k + "` in sourceKinds"}
+		}
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -392,6 +425,9 @@ func (d *Daemon) answer(c *client, method string, raw json.RawMessage) (any, *re
 	case "thread/resume":
 		th, err := d.thread(p.ThreadID)
 		if err != nil {
+			if err.Message == notLoaded(p.ThreadID).Message { // resume says it differently
+				err = noRollout(p.ThreadID)
+			}
 			return nil, err
 		}
 		if d.unresumable[p.ThreadID] {
@@ -403,6 +439,9 @@ func (d *Daemon) answer(c *client, method string, raw json.RawMessage) (any, *re
 		}
 		return map[string]any{"thread": th, "model": th.Model}, nil
 	case "thread/unsubscribe":
+		if !c.subs[p.ThreadID] {
+			return map[string]any{"status": "notSubscribed"}, nil
+		}
 		delete(c.subs, p.ThreadID)
 		return map[string]any{"status": "unsubscribed"}, nil
 	case "thread/list":
@@ -424,7 +463,7 @@ func (d *Daemon) answer(c *client, method string, raw json.RawMessage) (any, *re
 func (d *Daemon) thread(id string) (Thread, *replyError) {
 	th, ok := d.threads[id]
 	if !ok {
-		return Thread{}, &replyError{Code: codeInvalidRequest, Message: "thread not found: " + id}
+		return Thread{}, notLoaded(id)
 	}
 	if d.unreadable[id] {
 		return Thread{}, noRollout(id)
@@ -452,13 +491,20 @@ func (d *Daemon) list(cwd string, kinds []string, limit int) []Thread {
 }
 
 // sourceKind is a source's thread/list kind: a string source is its own
-// kind; an object (a subagent's) is "subAgent".
+// kind; an object with a subAgent key is "subAgent", any other object
+// ({"custom": …}) "unknown".
 func sourceKind(src json.RawMessage) string {
 	var s string
 	if json.Unmarshal(src, &s) == nil {
 		return s
 	}
-	return "subAgent"
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(src, &obj) == nil {
+		if _, ok := obj["subAgent"]; ok {
+			return "subAgent"
+		}
+	}
+	return "unknown"
 }
 
 // page returns one page of all from cursor (an index), and the next cursor
