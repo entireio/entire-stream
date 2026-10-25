@@ -66,6 +66,7 @@ var layers = []layer{
 	{pkg: module + "/internal/streamcmd", allowed: []string{
 		module + "/internal/claude",
 		module + "/internal/pi",
+		module + "/internal/codex",
 		module + "/internal/sessionsource",
 		module + "/internal/livestream",
 		module + "/internal/entireapi",
