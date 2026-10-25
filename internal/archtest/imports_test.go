@@ -48,8 +48,6 @@ var layers = []layer{
 		module + "/internal/sessionsource",
 		module + "/internal/localfs",
 		"github.com/entireio/cli/transcript",
-		// The Pi adapter, until it moves into the CLI's transcript package.
-		"github.com/entireio/cli/transcript/pijsonl",
 		"github.com/fsnotify/fsnotify",
 	}, forbidden: []string{netHTTP}},
 	{pkg: module + "/internal/codex", allowed: []string{

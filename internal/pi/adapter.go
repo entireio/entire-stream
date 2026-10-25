@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/entireio/cli/transcript"
-	"github.com/entireio/cli/transcript/pijsonl"
 )
 
 // maxLine is the CLI's Pi scanner limit: a line of maxLine bytes or more
@@ -74,7 +73,7 @@ type Adapter struct {
 // message is one decoded message entry, with what reconcile needs of it
 // worked out once.
 type message struct {
-	entry  pijsonl.Entry
+	entry  piEntry
 	calls  []string    // its tool call IDs, in order
 	empty  bool        // compactPi emits nothing for it, whatever the results
 	result *toolResult // a toolResult entry's result (its content is not kept)
@@ -126,7 +125,7 @@ func (a *Adapter) keep(part []byte) {
 	a.pending = append(a.pending, part...)
 }
 
-// node is how pijsonl.ResolveActiveBranch reads an entry.
+// node is how the CLI's pijsonl.ResolveActiveBranch reads an entry.
 type node struct {
 	Type     string  `json:"type"`
 	ID       string  `json:"id"`
@@ -150,9 +149,9 @@ func (a *Adapter) line(line []byte) []transcript.Record {
 			a.hasTree = true
 		}
 	}
-	if n.Type == pijsonl.EntryTypeMessage {
+	if n.Type == entryTypeMessage {
 		a.tip = n.ID
-		var e pijsonl.Entry
+		var e piEntry
 		if json.Unmarshal(line, &e) == nil {
 			if _, seen := a.entries[n.ID]; !seen {
 				a.messages = append(a.messages, n.ID)
@@ -185,14 +184,14 @@ func (a *Adapter) grow(line []byte, n node) ([]transcript.Record, bool) {
 	}
 	p := *n.ParentID
 	under := p != "" && (p == a.tip || a.above[p])
-	if n.Type != pijsonl.EntryTypeMessage {
+	if n.Type != entryTypeMessage {
 		a.parent[n.ID] = p
 		if under {
 			a.above[n.ID] = true
 		}
 		return nil, true // the tip and the branch stay
 	}
-	var e pijsonl.Entry
+	var e piEntry
 	if !under || json.Unmarshal(line, &e) != nil {
 		return nil, false
 	}
@@ -223,7 +222,7 @@ func (a *Adapter) grow(line []byte, n node) ([]transcript.Record, bool) {
 }
 
 // add decodes a message entry not seen before.
-func (a *Adapter) add(id string, e pijsonl.Entry) *message {
+func (a *Adapter) add(id string, e piEntry) *message {
 	m := decode(e)
 	a.messages = append(a.messages, id)
 	a.entries[id] = m
@@ -241,18 +240,18 @@ func (a *Adapter) own(id string, m *message) {
 }
 
 // decode works out once what reconcile needs of a message entry.
-func decode(e pijsonl.Entry) *message {
+func decode(e piEntry) *message {
 	m := &message{entry: e}
 	switch e.Message.Role {
-	case pijsonl.RoleToolResult:
+	case roleToolResult:
 		if e.Message.ToolCallID != "" {
 			m.result = &toolResult{Output: resultOutput(e.Message.Content), Status: resultStatus(e.Message.IsError)}
 		}
 		m.entry.Message.Content = nil // only the call ID and result are needed
 		m.empty = true
-	case pijsonl.RoleAssistant:
-		var items []pijsonl.ContentItem
-		if pijsonl.DecodeStringContent(e.Message.Content) == "" && json.Unmarshal(e.Message.Content, &items) == nil {
+	case roleAssistant:
+		var items []piContentItem
+		if decodeStringContent(e.Message.Content) == "" && json.Unmarshal(e.Message.Content, &items) == nil {
 			for _, it := range items {
 				if it.Type == "toolCall" {
 					m.calls = append(m.calls, it.ID)
@@ -386,12 +385,12 @@ type (
 
 // record is entry's OpMessage, with results spliced into its tool calls;
 // false when compactPi emits nothing for it (another role, or no content).
-func record(e pijsonl.Entry, results map[string]toolResult) (transcript.Record, bool) {
+func record(e piEntry, results map[string]toolResult) (transcript.Record, bool) {
 	var blocks []any
 	switch e.Message.Role {
-	case pijsonl.RoleUser:
+	case roleUser:
 		blocks = userBlocks(e.Message.Content)
-	case pijsonl.RoleAssistant:
+	case roleAssistant:
 		blocks = assistantBlocks(e.Message.Content, results)
 	default:
 		return transcript.Record{}, false
@@ -404,7 +403,7 @@ func record(e pijsonl.Entry, results map[string]toolResult) (transcript.Record, 
 		return transcript.Record{}, false
 	}
 	r := transcript.Record{Op: transcript.OpMessage, ID: e.ID, Role: e.Message.Role, TS: timestamp(e.Timestamp), Content: content}
-	if e.Message.Role == pijsonl.RoleAssistant {
+	if e.Message.Role == roleAssistant {
 		r.SourceID = e.ID // compactPi writes the ID on assistant lines only
 		if u := e.Message.Usage; u != nil {
 			r.InputTokens, r.OutputTokens = u.Input, u.Output
@@ -414,16 +413,16 @@ func record(e pijsonl.Entry, results map[string]toolResult) (transcript.Record, 
 }
 
 func userBlocks(raw json.RawMessage) []any {
-	if text := pijsonl.DecodeStringContent(raw); text != "" {
+	if text := decodeStringContent(raw); text != "" {
 		return []any{userBlock{text}}
 	}
-	var items []pijsonl.ContentItem
+	var items []piContentItem
 	if json.Unmarshal(raw, &items) != nil {
 		return nil
 	}
 	var blocks []any
 	for _, it := range items {
-		if it.Type == pijsonl.ContentTypeText && it.Text != "" {
+		if it.Type == contentTypeText && it.Text != "" {
 			blocks = append(blocks, userBlock{it.Text})
 		}
 	}
@@ -431,19 +430,19 @@ func userBlocks(raw json.RawMessage) []any {
 }
 
 func assistantBlocks(raw json.RawMessage, results map[string]toolResult) []any {
-	if text := pijsonl.DecodeStringContent(raw); text != "" {
-		return []any{textBlock{pijsonl.ContentTypeText, text}}
+	if text := decodeStringContent(raw); text != "" {
+		return []any{textBlock{contentTypeText, text}}
 	}
-	var items []pijsonl.ContentItem
+	var items []piContentItem
 	if json.Unmarshal(raw, &items) != nil {
 		return nil
 	}
 	var blocks []any
 	for _, it := range items {
 		switch it.Type {
-		case pijsonl.ContentTypeText:
+		case contentTypeText:
 			if it.Text != "" {
-				blocks = append(blocks, textBlock{pijsonl.ContentTypeText, it.Text})
+				blocks = append(blocks, textBlock{contentTypeText, it.Text})
 			}
 		case "toolCall":
 			b := toolUseBlock{Type: "tool_use", ID: it.ID, Name: toolName(it.Name), Input: arguments(it.Arguments)}
@@ -486,14 +485,14 @@ func arguments(raw json.RawMessage) any {
 
 // resultOutput is piDecodeResultOutput.
 func resultOutput(raw json.RawMessage) string {
-	if text := pijsonl.DecodeStringContent(raw); text != "" {
+	if text := decodeStringContent(raw); text != "" {
 		return text
 	}
-	var items []pijsonl.ContentItem
+	var items []piContentItem
 	if json.Unmarshal(raw, &items) == nil {
 		var texts []string
 		for _, it := range items {
-			if it.Type == pijsonl.ContentTypeText && it.Text != "" {
+			if it.Type == contentTypeText && it.Text != "" {
 				texts = append(texts, it.Text)
 			}
 		}
