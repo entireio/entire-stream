@@ -1,0 +1,21 @@
+where does model come from in claude usually?
+
+---
+
+which server in this case
+
+---
+
+both branches should be merged into main already
+
+---
+
+question: can it even change mid session, so does it make sense to store it on each message?
+
+---
+
+it just adds a ton of redundant data
+
+---
+
+yes, drop it
