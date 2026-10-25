@@ -45,6 +45,7 @@ type threadLog struct {
 	f    *os.File
 	done map[string]bool // IDs of items logged completed
 	max  int             // the longest line appended or read back, newline excluded
+	last string          // the last model line's model, read back
 	err  error           // a failed append's error, returned by every later one
 }
 
@@ -170,11 +171,15 @@ func (l *threadLog) readBack(dir *os.Root, name string, maxLine int) (torn bool,
 
 // skipOps are the ops that never complete an item, recognised by the
 // prefix json.Marshal gives logEntry (op first) before any decoding.
-var skipOps = [][]byte{[]byte(`{"op":"text"`), []byte(`{"op":"output"`), []byte(`{"op":"model"`)}
+var skipOps = [][]byte{[]byte(`{"op":"text"`), []byte(`{"op":"output"`)}
 
 // note records the item a read-back line completes, decoding only the
-// fields the completion rule needs.
+// fields the completion rule needs, and the model a model line names.
 func (l *threadLog) note(line []byte) {
+	if m := lineModel(bytes.TrimSpace(line)); m != "" {
+		l.last = m
+		return
+	}
 	for _, p := range skipOps {
 		if bytes.HasPrefix(line, p) {
 			return
@@ -242,6 +247,10 @@ func (l *threadLog) append(e logEntry) error {
 	}
 	return nil
 }
+
+// lastModel is the model of the last model line read back on open ("" for
+// none).
+func (l *threadLog) lastModel() string { return l.last }
 
 // completed reports whether item itemID is logged completed.
 func (l *threadLog) completed(itemID string) bool {

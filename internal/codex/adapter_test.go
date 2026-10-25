@@ -468,6 +468,9 @@ func TestAdapterMatchesStored(t *testing.T) {
 		case l == nil || s == nil:
 			t.Errorf("item %s (%s): live line %v, stored line %v", id, typ, l != nil, s != nil)
 		default:
+			// Only the role and the content (with tool results): ts, order,
+			// usage (input_tokens, output_tokens), model and the Options
+			// fields are accepted live/stored differences.
 			for _, field := range []string{"type", "content"} {
 				if !reflect.DeepEqual(l[field], s[field]) {
 					t.Errorf("item %s (%s): %s differs\n live:   %#v\n stored: %#v", id, typ, field, l[field], s[field])

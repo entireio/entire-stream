@@ -27,8 +27,9 @@ const (
 	// unsubscribeTimeout bounds the unsubscribe after ctx was cancelled.
 	unsubscribeTimeout = 2 * time.Second
 	// maxHeld bounds the bytes of this thread's notifications held while
-	// its history is read.
-	maxHeld = 256 << 20
+	// its history is read. With the connection's queue (queueLimit), what
+	// the daemon sent and Follow hasn't logged stays under 320 MiB.
+	maxHeld = 64 << 20
 )
 
 // followTiming is Follow's timing; tests shorten it.
@@ -39,6 +40,8 @@ type followTiming struct {
 	flush        time.Duration // delta coalescing and the debounced Changed
 	endQuiet     time.Duration // quiet needed after end before ending the session
 	endSettleMax time.Duration // that wait's bound
+	historyWait  time.Duration // after end, how long the history may still take
+	maxLine      int           // the log's line limit (0: maxLogLine)
 }
 
 var defaultFollowTiming = followTiming{
@@ -48,6 +51,7 @@ var defaultFollowTiming = followTiming{
 	flush:        250 * time.Millisecond,
 	endQuiet:     750 * time.Millisecond,
 	endSettleMax: 5 * time.Second,
+	historyWait:  30 * time.Second,
 }
 
 // Follow streams session s (from Expect, or Locate) on sessions until ctx
@@ -119,7 +123,11 @@ func followWith(ctx context.Context, cfg Config, s Session, sessions Starter, en
 		}
 		s.ID, s.CWD, s.Model, disc = th.ID, th.CWD, th.Model, d
 	}
-	log, err := openLog(cfg.Repo, s.ID)
+	maxLine := t.maxLine
+	if maxLine <= 0 {
+		maxLine = maxLogLine
+	}
+	log, err := openLogLimit(cfg.Repo, s.ID, maxLine)
 	if err != nil {
 		err = fmt.Errorf("codex: %w", err)
 		cfg.report(err.Error())
@@ -130,6 +138,7 @@ func followWith(ctx context.Context, cfg Config, s Session, sessions Starter, en
 	f := &follower{
 		ctx: ctx, cfg: cfg, t: t, starter: sessions, c: c, id: s.ID, log: log, disc: disc,
 		pending: map[string]*pendingDelta{}, reported: map[string]bool{},
+		model: log.lastModel(), // a rerun doesn't log the same model again
 	}
 	defer f.stop()
 	if err := f.logModel(s.Model); err != nil {
@@ -159,11 +168,13 @@ type follower struct {
 	order      []string                 // pending's keys, first seen first
 	dirty      bool                     // appended since the last Changed
 	closed     bool                     // thread/closed arrived
-	oversized  int                      // items not logged: over the line limit
 	reported   map[string]bool
 	// endAt, endBy: the session is ending; quiet until endAt, at most
-	// until endBy.
-	endAt, endBy time.Time
+	// until endBy. endStart is when it began to end.
+	endAt, endBy, endStart time.Time
+	// historyBy: the end settled before the history was in; it is awaited
+	// until then.
+	historyBy time.Time
 }
 
 // pendingDelta is the deltas of one item not written yet.
@@ -198,17 +209,13 @@ func (f *follower) loop(end <-chan struct{}) error {
 	defer settle.Stop()
 	for {
 		var due <-chan time.Time
-		if !f.endAt.IsZero() {
-			settle.Reset(time.Until(f.endAt))
+		if next := cmp.Or(f.endAt, f.historyBy); !next.IsZero() {
+			settle.Reset(time.Until(next))
 			due = settle.C
 		}
 		select {
 		case <-f.ctx.Done():
-			if err := f.flushDeltas(); err != nil {
-				f.cfg.report("codex: " + err.Error())
-			}
-			f.unsubscribe()
-			return nil
+			return f.cancelled()
 		case <-end:
 			end = nil
 			if f.sess == nil {
@@ -228,29 +235,65 @@ func (f *follower) loop(end <-chan struct{}) error {
 			if !f.endAt.IsZero() {
 				f.ending(time.Now()) // still busy: push the end back
 			}
-			if f.closed && f.endAt.IsZero() && f.sess != nil {
-				f.ending(time.Now())
-			}
+			f.checkClosed()
 		case r := <-results:
+			if f.ctx.Err() != nil { // cancelled: a result racing ctx
+				f.subscribed = f.subscribed || r.subscribed
+				return f.cancelled()
+			}
 			if err := f.result(r); err != nil {
 				return f.fail(err)
 			}
+			if r.historyIn && !f.historyBy.IsZero() {
+				return f.finish() // the end was waiting for the history
+			}
+			f.checkClosed()
 		case <-tick.C:
 			if err := f.flushDeltas(); err != nil {
 				return f.fail(err)
 			}
 			f.changed()
 		case <-due:
-			return f.finish()
+			now := time.Now()
+			if !f.endAt.IsZero() {
+				f.endAt = time.Time{}
+				if f.historyIn {
+					return f.finish()
+				}
+				// Never end before the history is in: wait for it.
+				f.historyBy = f.endStart.Add(f.t.historyWait)
+				continue
+			}
+			if !f.historyBy.IsZero() && !now.Before(f.historyBy) {
+				return f.fail(fmt.Errorf("Codex exited, but the session's history wasn't read within %v; not ending its stream (the next run catches up)", f.t.historyWait)) //nolint:staticcheck // Codex is a name
+			}
 		}
 	}
+}
+
+// checkClosed starts the end once thread/closed arrived and the stream
+// runs.
+func (f *follower) checkClosed() {
+	if f.closed && f.sess != nil && f.endAt.IsZero() && f.historyBy.IsZero() {
+		f.ending(time.Now())
+	}
+}
+
+// cancelled is the ctx path: the last deltas written, unsubscribed with a
+// fresh context, the stream stopped (deferred) without ending; nil.
+func (f *follower) cancelled() error {
+	if err := f.flushDeltas(); err != nil {
+		f.cfg.report("codex: " + err.Error())
+	}
+	f.unsubscribe()
+	return nil
 }
 
 // ending starts or pushes back the end's settling: endQuiet from now, at
 // most endSettleMax from the first call.
 func (f *follower) ending(now time.Time) {
 	if f.endBy.IsZero() {
-		f.endBy = now.Add(f.t.endSettleMax)
+		f.endStart, f.endBy = now, now.Add(f.t.endSettleMax)
 	}
 	f.endAt = now.Add(f.t.endQuiet)
 	if f.endAt.After(f.endBy) {
@@ -358,7 +401,7 @@ func (f *follower) result(r helperResult) error {
 		if err := f.logModel(r.model); err != nil {
 			return err
 		}
-		f.start()
+		return f.start()
 	case r.historyIn:
 		f.historyIn = true
 		held := f.held
@@ -521,7 +564,6 @@ func (f *follower) logModel(model string) error {
 func (f *follower) append(e logEntry, itemID string) error {
 	err := f.log.append(e)
 	if errors.Is(err, errLineTooLong) {
-		f.oversized++
 		f.reportOnce(fmt.Sprintf("Codex session %s: item %s is too large to stream (over 64 MiB); skipped", f.id, itemID))
 		return nil
 	}
@@ -532,8 +574,9 @@ func (f *follower) append(e logEntry, itemID string) error {
 	return nil
 }
 
-// start starts the stream on the log.
-func (f *follower) start() {
+// start starts the stream on the log. A failure is a request failing for
+// good.
+func (f *follower) start() error {
 	repo, id := f.cfg.Repo, f.id
 	tr := sessionsource.Transcript{
 		SessionID:  id,
@@ -545,12 +588,12 @@ func (f *follower) start() {
 	}
 	sess, err := f.starter.Start(f.ctx, tr)
 	if err != nil {
-		f.reportOnce("Codex session " + id + ": cannot start its stream: " + err.Error())
-		return
+		return fmt.Errorf("cannot start the stream of Codex session %s: %w", id, err)
 	}
 	f.sess = sess
 	f.cfg.report("Streaming Codex session " + id)
 	f.dirty = true
+	return nil
 }
 
 // changed tells the stream the log grew since the last call.
@@ -588,6 +631,10 @@ func (f *follower) flush() {
 			f.cfg.report(fmt.Sprintf("Codex session %s: its last events were not all sent: %v", f.id, err))
 		}
 	case <-ctx.Done():
+		if f.ctx.Err() != nil { // Follow's ctx ended: stopped, not timed out
+			f.cfg.report(fmt.Sprintf("Stopped sending the last events of Codex session %s; the stream stays open.", f.id))
+			return
+		}
 		f.cfg.report(fmt.Sprintf("Gave up sending the last events of Codex session %s after %v; the stream stays open.", f.id, f.cfg.FinalFlush))
 	}
 }
@@ -604,9 +651,14 @@ func (f *follower) unsubscribe() {
 	f.subscribed = false
 }
 
-// fail reports err and returns it; the deferred stop stops the stream
-// without ending it.
+// fail reports err and returns it, after writing the pending deltas (best
+// effort); the deferred stop stops the stream without ending it. When ctx
+// was cancelled meanwhile, it is the ctx path instead.
 func (f *follower) fail(err error) error {
+	if f.ctx.Err() != nil {
+		return f.cancelled()
+	}
+	_ = f.flushDeltas() //nolint:errcheck // best effort: failing already
 	err = fmt.Errorf("codex: %w", err)
 	f.cfg.report(err.Error() + "; the stream stays open")
 	return err
@@ -642,19 +694,19 @@ func threadOf(n notification) string {
 	return p.ThreadID
 }
 
-// settingsModel is a thread/settings/updated notification's model (its
-// shape is unverified: a top-level model, or the settings').
+// settingsModel is a thread/settings/updated notification's model
+// (ThreadSettingsUpdatedNotification: {threadId, threadSettings: {model,
+// …}}).
 func settingsModel(params json.RawMessage) string {
 	var p struct {
-		Model    string `json:"model"`
-		Settings struct {
+		ThreadSettings struct {
 			Model string `json:"model"`
-		} `json:"settings"`
+		} `json:"threadSettings"`
 	}
 	if json.Unmarshal(params, &p) != nil {
 		return ""
 	}
-	return cmp.Or(p.Model, p.Settings.Model)
+	return p.ThreadSettings.Model
 }
 
 // formatTime is t as the log writes times: RFC 3339 UTC with milliseconds.

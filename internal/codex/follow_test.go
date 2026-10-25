@@ -15,6 +15,15 @@ import (
 	"github.com/entireio/entire-stream/internal/sessionsource"
 )
 
+// The session calls of an ended stream and of a stopped one, and the
+// delta notifications' field.
+const (
+	callsEnded   = "ended,flush,stop"
+	callsStopped = "stop"
+	keyDelta     = "delta"
+	keyItemID    = "itemId"
+)
+
 // fakeSession records what Follow asks of one started session.
 type fakeSession struct {
 	mu      sync.Mutex
@@ -106,6 +115,7 @@ var fast = followTiming{
 	flush:        30 * time.Millisecond,
 	endQuiet:     50 * time.Millisecond,
 	endSettleMax: 500 * time.Millisecond,
+	historyWait:  5 * time.Second,
 }
 
 // follow runs followWith in the background; the channel gets its result.
@@ -223,7 +233,7 @@ func TestFollowNewSession(t *testing.T) {
 	for _, piece := range []string{"Al", "l ", "do", "ne", "."} {
 		fullB.WriteString(piece)
 		d.ToSubscribers(threadB, "item/agentMessage/delta",
-			map[string]any{fieldThreadID: threadB, keyTurnID: "t2", "itemId": "m2", "delta": piece})
+			map[string]any{fieldThreadID: threadB, keyTurnID: "t2", keyItemID: "m2", keyDelta: piece})
 	}
 	full := fullB.String()
 	d.ToSubscribers(threadB, methodItemCompleted, notif(methodItemCompleted, threadB, command("c1", statusCompleted, "a\n")).Params)
@@ -281,7 +291,7 @@ func TestFollowNewSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = f.Close()
-	if calls := sess.log(); calls != "ended,flush,stop" {
+	if calls := sess.log(); calls != callsEnded {
 		t.Fatalf("session calls = %s", calls)
 	}
 	if sess.changes() == 0 {
@@ -314,7 +324,7 @@ func TestFollowCoalescesDeltas(t *testing.T) {
 	waitFor(t, "the history", func() bool { return len(requests(d, "thread/turns/list")) > 0 })
 	d.ToSubscribers(threadA, methodItemStarted, notif(methodItemStarted, threadA, agent("m1", "")).Params)
 	for range 50 {
-		d.ToSubscribers(threadA, "item/agentMessage/delta", map[string]any{fieldThreadID: threadA, "itemId": "m1", "delta": "x"})
+		d.ToSubscribers(threadA, "item/agentMessage/delta", map[string]any{fieldThreadID: threadA, keyItemID: "m1", keyDelta: "x"})
 	}
 	waitFor(t, "the text", func() bool {
 		for _, e := range readLog(t, cfg.Repo, threadA) {
@@ -378,7 +388,7 @@ func TestFollowWaitsUntilLoaded(t *testing.T) {
 		t.Fatalf("model lines = %v", models)
 	}
 	_, sess := st.first()
-	if calls := sess.log(); calls != "stop" {
+	if calls := sess.log(); calls != callsStopped {
 		t.Fatalf("session calls = %s, want only stop", calls)
 	}
 	if len(requests(d, "thread/unsubscribe")) != 1 {
@@ -443,7 +453,7 @@ func TestFollowConnectionLost(t *testing.T) {
 		t.Fatal("no error after the connection was lost")
 	}
 	_, sess := st.first()
-	if calls := sess.log(); calls != "stop" {
+	if calls := sess.log(); calls != callsStopped {
 		t.Fatalf("session calls = %s", calls)
 	}
 	if r.count("lost the connection") != 1 {
@@ -494,7 +504,7 @@ func TestFollowThreadClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, sess := st.first()
-	if calls := sess.log(); calls != "ended,flush,stop" {
+	if calls := sess.log(); calls != callsEnded {
 		t.Fatalf("session calls = %s", calls)
 	}
 }
@@ -533,5 +543,235 @@ func TestFollowNeedsASession(t *testing.T) {
 	err := followWith(t.Context(), Config{Repo: t.TempDir()}, Session{}, &fakeStarter{}, nil, fast)
 	if err == nil || errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// attached is a loaded thread of the checkout, located for attach.
+func attached(t *testing.T, d *codextest.Daemon, cfg Config) Session {
+	t.Helper()
+	d.SetThread(userThread(threadA, cfg.Repo, 100))
+	d.SetLoaded(threadA)
+	s, err := Locate(t.Context(), cfg, threadA, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// streaming waits until Follow streams and has asked for the history.
+func streaming(t *testing.T, d *codextest.Daemon, st *fakeStarter) {
+	t.Helper()
+	waitFor(t, "the stream", func() bool { return st.count() == 1 })
+	waitFor(t, "the history", func() bool { return len(requests(d, "thread/turns/list")) > 0 })
+}
+
+// logged reports whether the log has an entry described as want.
+func logged(t *testing.T, repo, want string) bool {
+	t.Helper()
+	for _, e := range readLog(t, repo, threadA) {
+		if describe(e) == want {
+			return true
+		}
+	}
+	return false
+}
+
+func TestFollowSettingsModel(t *testing.T) {
+	t.Parallel()
+	d, cfg, _ := setup(t)
+	s := attached(t, d, cfg)
+	st := &fakeStarter{}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := follow(ctx, cfg, s, st, nil, fast)
+	streaming(t, d, st)
+	d.ToSubscribers(threadA, "thread/settings/updated",
+		map[string]any{fieldThreadID: threadA, "threadSettings": map[string]any{"model": "gpt-other", "reasoningEffort": "high"}})
+	waitFor(t, "the model line", func() bool { return logged(t, cfg.Repo, "model gpt-other") })
+	cancel()
+	if err := result(t, done); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Cancelled while waiting to subscribe, Follow returns nil, every time.
+func TestFollowCancelDuringSubscribe(t *testing.T) {
+	t.Parallel()
+	for range 10 {
+		d, cfg, _ := setup(t)
+		s := attached(t, d, cfg)
+		d.SetResumable(threadA, false)
+		ctx, cancel := context.WithCancel(t.Context())
+		done := follow(ctx, cfg, s, &fakeStarter{}, nil, fast)
+		waitFor(t, "a failed subscribe", func() bool { return len(requests(d, "thread/resume")) > 0 })
+		cancel()
+		if err := result(t, done); err != nil {
+			t.Fatalf("cancelled Follow returned %v", err)
+		}
+	}
+}
+
+// Codex exits while the history is still being read: the end waits for it,
+// and the session ends with its history in.
+func TestFollowEndWaitsForHistory(t *testing.T) {
+	t.Parallel()
+	d, cfg, _ := setup(t)
+	s := attached(t, d, cfg)
+	d.SetHistory(threadA, []json.RawMessage{turn(t, "t1", statusCompleted, userMsg("u1", "hi"))})
+	release := make(chan struct{})
+	d.OnRequest("thread/turns/list", func(json.RawMessage) []codextest.Notification {
+		<-release
+		return nil
+	})
+	st := &fakeStarter{}
+	end := make(chan struct{})
+	done := follow(t.Context(), cfg, s, st, end, fast)
+	streaming(t, d, st)
+	close(end)
+	time.Sleep(fast.endSettleMax + 200*time.Millisecond)
+	_, sess := st.first()
+	if calls := sess.log(); calls != "" {
+		t.Fatalf("session calls before the history = %s", calls)
+	}
+	close(release)
+	if err := result(t, done); err != nil {
+		t.Fatal(err)
+	}
+	if calls := sess.log(); calls != callsEnded {
+		t.Fatalf("session calls = %s", calls)
+	}
+	if !logged(t, cfg.Repo, "history u1") {
+		t.Fatal("the history was not logged before the end")
+	}
+}
+
+// History that never comes: the stream stops without ending, with an error.
+func TestFollowEndHistoryTimeout(t *testing.T) {
+	t.Parallel()
+	d, cfg, r := setup(t)
+	s := attached(t, d, cfg)
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	d.OnRequest("thread/turns/list", func(json.RawMessage) []codextest.Notification {
+		<-release
+		return nil
+	})
+	st := &fakeStarter{}
+	end := make(chan struct{})
+	timing := fast
+	timing.historyWait = 300 * time.Millisecond
+	done := follow(t.Context(), cfg, s, st, end, timing)
+	streaming(t, d, st)
+	close(end)
+	if err := result(t, done); err == nil || !strings.Contains(err.Error(), "history") {
+		t.Fatalf("err = %v", err)
+	}
+	_, sess := st.first()
+	if calls := sess.log(); calls != callsStopped {
+		t.Fatalf("session calls = %s", calls)
+	}
+	if r.count("history wasn't read") != 1 {
+		t.Fatalf("reports: %q", r.all())
+	}
+}
+
+// failingStarter can't start streams.
+type failingStarter struct{}
+
+func (failingStarter) Start(context.Context, sessionsource.Transcript) (sessionsource.Session, error) {
+	return nil, errors.New("no credentials")
+}
+
+func TestFollowStartFails(t *testing.T) {
+	t.Parallel()
+	d, cfg, r := setup(t)
+	s := attached(t, d, cfg)
+	err := result(t, follow(t.Context(), cfg, s, failingStarter{}, nil, fast))
+	if err == nil || !strings.Contains(err.Error(), "no credentials") {
+		t.Fatalf("err = %v", err)
+	}
+	if r.count("no credentials") != 1 {
+		t.Fatalf("reports: %q", r.all())
+	}
+}
+
+// A command's output deltas are written before its completion.
+func TestFollowOutputBeforeCompletion(t *testing.T) {
+	t.Parallel()
+	d, cfg, _ := setup(t)
+	s := attached(t, d, cfg)
+	st := &fakeStarter{}
+	timing := fast
+	timing.flush = time.Hour // only the completion writes them
+	ctx, cancel := context.WithCancel(t.Context())
+	done := follow(ctx, cfg, s, st, nil, timing)
+	streaming(t, d, st)
+	d.ToSubscribers(threadA, methodItemStarted, notif(methodItemStarted, threadA, command("c1", statusInProgress, "")).Params)
+	d.ToSubscribers(threadA, "item/commandExecution/outputDelta", map[string]any{fieldThreadID: threadA, keyItemID: "c1", keyDelta: "a\n"})
+	d.ToSubscribers(threadA, methodItemCompleted, notif(methodItemCompleted, threadA, command("c1", statusCompleted, "a\n")).Params)
+	waitFor(t, "the completion", func() bool { return logged(t, cfg.Repo, "item/completed c1") })
+	cancel()
+	if err := result(t, done); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range readLog(t, cfg.Repo, threadA) {
+		got = append(got, describe(e))
+	}
+	want := []string{"model " + testModel, "item/started c1", "output c1", "item/completed c1"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("log = %q, want %q", got, want)
+	}
+}
+
+// An item whose line would be over the limit is reported, not logged.
+func TestFollowOversizedItem(t *testing.T) {
+	t.Parallel()
+	d, cfg, r := setup(t)
+	s := attached(t, d, cfg)
+	st := &fakeStarter{}
+	timing := fast
+	timing.maxLine = 4096
+	ctx, cancel := context.WithCancel(t.Context())
+	done := follow(ctx, cfg, s, st, nil, timing)
+	streaming(t, d, st)
+	d.ToSubscribers(threadA, methodItemCompleted, notif(methodItemCompleted, threadA, agent("big", strings.Repeat("x", 8192))).Params)
+	d.ToSubscribers(threadA, methodItemCompleted, notif(methodItemCompleted, threadA, agent("small", "ok")).Params)
+	waitFor(t, "the small item", func() bool { return logged(t, cfg.Repo, "item/completed small") })
+	cancel()
+	if err := result(t, done); err != nil {
+		t.Fatal(err)
+	}
+	if logged(t, cfg.Repo, "item/completed big") || r.count("item big is too large") != 1 {
+		t.Fatalf("reports: %q", r.all())
+	}
+}
+
+// Following the same thread again logs no item twice and no repeated
+// model line.
+func TestFollowRerunNoDuplicates(t *testing.T) {
+	t.Parallel()
+	d, cfg, _ := setup(t)
+	s := attached(t, d, cfg)
+	d.SetHistory(threadA, []json.RawMessage{turn(t, "t1", statusCompleted, userMsg("u1", "hi"), agent("m1", "Hello"))})
+	for range 2 {
+		st := &fakeStarter{}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := follow(ctx, cfg, s, st, nil, fast)
+		streaming(t, d, st)
+		waitFor(t, "the history", func() bool { return logged(t, cfg.Repo, "history m1") })
+		d.ToSubscribers(threadA, methodItemCompleted, notif(methodItemCompleted, threadA, agent("m1", "Hello")).Params)
+		time.Sleep(50 * time.Millisecond)
+		cancel()
+		if err := result(t, done); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got []string
+	for _, e := range readLog(t, cfg.Repo, threadA) {
+		got = append(got, describe(e))
+	}
+	want := []string{"model " + testModel, "history u1", "history m1"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("log = %q, want %q", got, want)
 	}
 }
