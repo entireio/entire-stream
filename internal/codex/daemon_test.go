@@ -633,11 +633,12 @@ func TestStartDaemonWithForkedChild(t *testing.T) {
 	}
 }
 
-func TestStartDaemonFailureShowsStderr(t *testing.T) {
+func TestStartDaemonFailureGivesStatusAndHint(t *testing.T) {
 	t.Parallel()
 	bin := writeScript(t, "echo 'cannot bind the socket' >&2\nexit 3\n")
 	err := startDaemon(t.Context(), bin)
-	if err == nil || !strings.Contains(err.Error(), "cannot bind the socket") {
-		t.Fatalf("err = %v", err)
+	if err == nil || !strings.Contains(err.Error(), "exit status 3") ||
+		!strings.Contains(err.Error(), "run `codex app-server daemon start` yourself") {
+		t.Fatalf("err = %v, want the exit status and the hint", err)
 	}
 }

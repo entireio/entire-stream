@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"os"
 	"os/exec"
 	"runtime/debug"
 	"strconv"
@@ -124,45 +123,21 @@ func daemonVersion(ctx context.Context, bin string) (v daemonInfo, running bool,
 
 // startDaemon runs `codex app-server daemon start`. The daemon gets its own
 // process group, so the user's Ctrl-C (meant for us and Codex's UI) doesn't
-// reach it. Its stderr is a temporary file, not a pipe: a forked daemon
-// inherits it, and with a pipe Run would wait for the daemon to close it
-// and the daemon would be left writing to a broken pipe once we stop
-// reading. The file is read back for the error and removed (a daemon
-// holding it writes to the unlinked file).
+// reach it. Its stdin, stdout and stderr are the null device (exec's
+// default for nil): a forked daemon inherits them, and a pipe would make
+// Run wait for the daemon and leave it writing to a broken pipe, while a
+// file would grow for the daemon's life. A failure gives its exit status
+// and says how to see why.
 func startDaemon(ctx context.Context, bin string) error {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	stderr, err := os.CreateTemp("", "entire-stream-codex-start-*.log")
-	if err != nil {
-		return fmt.Errorf("start the Codex daemon: %w", err)
-	}
-	defer func() {
-		_ = stderr.Close()
-		_ = os.Remove(stderr.Name())
-	}()
 	cmd := exec.CommandContext(ctx, bin, "app-server", "daemon", "start")
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, stderr
 	ownProcessGroup(cmd)
-	err = cmd.Run()
+	err := cmd.Run()
 	if err == nil || errors.Is(err, exec.ErrWaitDelay) { // the latter: started, I/O still held
 		return nil
 	}
-	if msg := strings.TrimSpace(readTail(stderr, 4<<10)); msg != "" {
-		return fmt.Errorf("`codex app-server daemon start`: %w: %s", err, msg)
-	}
-	return fmt.Errorf("`codex app-server daemon start`: %w", err)
-}
-
-// readTail returns the last n bytes of f ("" when unreadable).
-func readTail(f *os.File, n int64) string {
-	info, err := f.Stat()
-	if err != nil {
-		return ""
-	}
-	off := max(info.Size()-n, 0)
-	b := make([]byte, info.Size()-off)
-	k, _ := f.ReadAt(b, off) //nolint:errcheck // a short read still says something
-	return string(b[:k])
+	return fmt.Errorf("`codex app-server daemon start` failed (%w): run `codex app-server daemon start` yourself to see why", err)
 }
 
 // notification is a JSON-RPC notification from the daemon.
