@@ -12,9 +12,11 @@ code: the Claude and Pi live streams.
   real Codex session, for the Codex stream's design and fixtures).
 - `internal/streamcmd` (command), `internal/claude` (agent: finds and follows
   one session's transcript), `internal/pi` (agent: finds and follows a Pi
-  session file; holds the temporary Pi adapter), `internal/sessionsource`
-  (transcript), `internal/livestream` (protocol), `internal/entireapi`
-  (credentials).
+  session file; holds the temporary Pi adapter), `internal/codex` (agent,
+  in progress: follows a Codex thread through Codex's app-server daemon;
+  `internal/codex/codextest` is its fake daemon for tests),
+  `internal/sessionsource` (transcript), `internal/livestream` (protocol),
+  `internal/entireapi` (credentials).
 - `internal/localfs`: rooted file helpers, with no live stream behaviour.
 
 Follow [the spec](docs/specs/claude-stream.md),

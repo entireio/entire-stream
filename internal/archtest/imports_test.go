@@ -52,6 +52,18 @@ var layers = []layer{
 		"github.com/entireio/cli/transcript/pijsonl",
 		"github.com/fsnotify/fsnotify",
 	}, forbidden: []string{netHTTP}},
+	{pkg: module + "/internal/codex", allowed: []string{
+		module + "/internal/sessionsource",
+		module + "/internal/localfs",
+		"github.com/entireio/cli/transcript",
+		"github.com/entireio/cli/transcript/codexitem",
+		// The daemon's JSON-RPC runs over WebSocket frames (with net/http's dial).
+		"github.com/coder/websocket",
+	}},
+	// The fake daemon for tests: standard library and WebSocket only.
+	{pkg: module + "/internal/codex/codextest", allowed: []string{
+		"github.com/coder/websocket",
+	}},
 	{pkg: module + "/internal/entireapi"},
 	{pkg: module + "/internal/streamcmd", allowed: []string{
 		module + "/internal/claude",
@@ -69,6 +81,8 @@ var final = []string{
 	module + "/internal/streamcmd",
 	module + "/internal/claude",
 	module + "/internal/pi",
+	module + "/internal/codex",
+	module + "/internal/codex/codextest", // test support: the fake daemon
 	module + "/internal/sessionsource",
 	module + "/internal/livestream",
 	module + "/internal/entireapi",
