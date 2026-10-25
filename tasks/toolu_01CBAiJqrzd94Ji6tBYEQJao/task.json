@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01CBAiJqrzd94Ji6tBYEQJao",
+  "agent_id": "aa0b388847d89c7ad",
+  "subagent_type": "general-purpose",
+  "task_description": "Plan 2 Task 1: scrub fixtures",
+  "token_usage": {
+    "input_tokens": 20,
+    "cache_creation_tokens": 92459,
+    "cache_read_tokens": 663631,
+    "output_tokens": 359,
+    "api_call_count": 10
+  },
+  "started_at": "2026-10-25T12:46:06.178323-07:00",
+  "completed_at": "2026-10-25T12:47:36.203581-07:00"
+}

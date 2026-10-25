@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01ADve3Q2uNC3hENX1cjsovp",
+  "agent_id": "a5337406c2f2cc66e",
+  "subagent_type": "general-purpose",
+  "task_description": "Review Plan 3 (stream codex)",
+  "token_usage": {
+    "input_tokens": 70,
+    "cache_creation_tokens": 194175,
+    "cache_read_tokens": 4145667,
+    "output_tokens": 456,
+    "api_call_count": 33
+  },
+  "started_at": "2026-10-25T12:36:57.061942-07:00",
+  "completed_at": "2026-10-25T12:43:27.397276-07:00"
+}
