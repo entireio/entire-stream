@@ -5,6 +5,7 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -115,6 +116,17 @@ func readThread(ctx context.Context, c *conn, id string) (Thread, error) {
 	return r.Thread, nil
 }
 
+// codeInvalidRequest is the code of the daemon's errors about threads.
+const codeInvalidRequest = -32600
+
+// daemonError reports whether err is the daemon's error whose message
+// starts with prefix (with its usual code, when it has one).
+func daemonError(err error, prefix string) bool {
+	var re *rpcError
+	return errors.As(err, &re) && strings.HasPrefix(re.Message, prefix) &&
+		(re.Code == 0 || re.Code == codeInvalidRequest)
+}
+
 // listLimit is the most threads listThreads reads.
 const listLimit = 200
 
@@ -122,15 +134,20 @@ const listLimit = 200
 // (ThreadSourceKind values; accepted by the real 0.164 daemon).
 var rootSourceKinds = []string{"cli", "vscode", "exec", "appServer", "unknown"}
 
-// listThreads returns the non-subagent threads whose cwd is exactly cwd
-// (every folder's for ""), newest first by update, at most listLimit.
-func listThreads(ctx context.Context, c *conn, cwd string) ([]Thread, error) {
+// interactiveSourceKinds are the kinds Codex's own resume --last picks
+// from.
+var interactiveSourceKinds = []string{"cli", "vscode"}
+
+// listThreads returns the non-subagent threads of the given source kinds
+// whose cwd is exactly one of cwds (every folder's for none), newest first
+// by update, at most listLimit.
+func listThreads(ctx context.Context, c *conn, cwds, kinds []string) ([]Thread, error) {
 	var r struct {
 		Data []Thread `json:"data"`
 	}
-	params := map[string]any{"sortKey": "updated_at", "limit": listLimit, "sourceKinds": rootSourceKinds}
-	if cwd != "" {
-		params["cwd"] = cwd
+	params := map[string]any{"sortKey": "updated_at", "limit": listLimit, "sourceKinds": kinds}
+	if len(cwds) > 0 {
+		params["cwd"] = cwds
 	}
 	if err := c.call(ctx, "thread/list", params, &r); err != nil {
 		return nil, err

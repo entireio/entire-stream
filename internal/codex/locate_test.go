@@ -218,8 +218,8 @@ func TestDiscoverStops(t *testing.T) {
 	s2 := expect(t, cfg)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, _, err := discoverWith(ctx, cfg, &s2, nil, quick); err == nil {
-		t.Fatal("cancelled discovery succeeded")
+	if _, _, err := discoverWith(ctx, cfg, &s2, nil, quick); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled discovery: %v", err)
 	}
 }
 
@@ -241,7 +241,7 @@ func TestLocate(t *testing.T) {
 		t.Fatalf("outside: %v", err)
 	}
 	if _, err := Locate(t.Context(), cfg, threadC, false); !errors.Is(err, ErrUnknownSession) ||
-		!strings.Contains(err.Error(), "plain `codex`") {
+		!strings.Contains(err.Error(), "has no session "+threadC) {
 		t.Fatalf("unknown: %v", err)
 	}
 	n := len(d.Requests())
@@ -331,5 +331,90 @@ func TestListWithoutDaemon(t *testing.T) {
 	cfg.CodexBin = filepath.Join(t.TempDir(), "codex")
 	if _, err := List(t.Context(), cfg); !errors.Is(err, ErrNoCodex) {
 		t.Fatalf("List without codex: %v", err)
+	}
+}
+
+// A second thread queued while a slow poll runs is judged on its arrival:
+// the window is not taken to have passed.
+func TestDiscoverSecondDuringSlowPoll(t *testing.T) {
+	t.Parallel()
+	d, cfg, _ := setup(t)
+	s := expect(t, cfg)
+	now := s.launchedAt.Unix()
+	var once sync.Once
+	d.OnRequest("thread/loaded/list", func(json.RawMessage) []codextest.Notification {
+		once.Do(func() {
+			d.Broadcast(methodThreadStarted, started(userThread(threadC, cfg.Repo, now)))
+			time.Sleep(3 * quick.window)
+		})
+		return nil
+	})
+	d.Broadcast(methodThreadStarted, started(userThread(threadB, cfg.Repo, now)))
+	_, _, err := discoverWith(t.Context(), cfg, &s, nil, quick)
+	if !errors.Is(err, ErrAmbiguous) {
+		t.Fatalf("err = %v, want ErrAmbiguous", err)
+	}
+}
+
+// A thread created in the second before launch is not the session's; one
+// created in launch's second is.
+func TestDiscoverCreatedAtBoundary(t *testing.T) {
+	t.Parallel()
+	d, cfg, _ := setup(t)
+	s := expect(t, cfg)
+	now := s.launchedAt.Unix()
+	d.Broadcast(methodThreadStarted, started(userThread(threadB, cfg.Repo, now-1)))
+	d.Broadcast(methodThreadStarted, started(userThread(threadC, cfg.Repo, now)))
+	th, _, err := discoverWith(t.Context(), cfg, &s, nil, quick)
+	if err != nil || th.ID != threadC {
+		t.Fatalf("discovered %s, %v; want %s", th.ID, err, threadC)
+	}
+}
+
+func TestDiscoverConnectionLost(t *testing.T) {
+	t.Parallel()
+	d, cfg, _ := setup(t)
+	s := expect(t, cfg)
+	d.DropAll()
+	if _, _, err := discoverWith(t.Context(), cfg, &s, nil, quick); err == nil || errors.Is(err, errEnded) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// symlinkedCheckout is cfg with Repo replaced by a link to it.
+func symlinkedCheckout(t *testing.T, cfg Config) Config {
+	t.Helper()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(cfg.Repo, link); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Repo = link
+	return cfg
+}
+
+// Through a linked checkout, threads (whose cwd the daemon gives resolved)
+// are found by discovery and Latest.
+func TestSymlinkedCheckout(t *testing.T) {
+	t.Parallel()
+	d, cfg, _ := setup(t)
+	resolved := resolve(cfg.Repo)
+	linked := symlinkedCheckout(t, cfg)
+	s := expect(t, linked)
+	d.Broadcast(methodThreadStarted, started(userThread(threadB, resolved, s.launchedAt.Unix())))
+	th, _, err := discoverWith(t.Context(), linked, &s, nil, quick)
+	if err != nil || th.ID != threadB {
+		t.Fatalf("discovered %s, %v", th.ID, err)
+	}
+	d.SetThreads(listed(threadC, resolved, 10))
+	l, err := Latest(t.Context(), linked, linked.Repo)
+	if err != nil || l.ID != threadC {
+		t.Fatalf("Latest = %+v, %v", l, err)
+	}
+	p := params(t, requests(d, "thread/list")[0])
+	if cwd, ok := p["cwd"].([]any); !ok || len(cwd) != 2 || cwd[0] != linked.Repo || cwd[1] != resolved {
+		t.Fatalf("thread/list cwd = %v", p["cwd"])
+	}
+	if kinds, ok := p["sourceKinds"].([]any); !ok || len(kinds) != 2 {
+		t.Fatalf("Latest's sourceKinds = %v", p["sourceKinds"])
 	}
 }

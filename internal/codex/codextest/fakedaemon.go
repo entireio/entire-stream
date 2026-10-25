@@ -391,11 +391,11 @@ var threadMethods = []string{"thread/read", "thread/resume", "thread/unsubscribe
 // answer is the reply to one request.
 func (d *Daemon) answer(c *client, method string, raw json.RawMessage) (any, *replyError) {
 	var p struct {
-		ThreadID    string   `json:"threadId"`
-		Cursor      *string  `json:"cursor"`
-		Limit       int      `json:"limit"`
-		CWD         string   `json:"cwd"`
-		SourceKinds []string `json:"sourceKinds"`
+		ThreadID    string          `json:"threadId"`
+		Cursor      *string         `json:"cursor"`
+		Limit       int             `json:"limit"`
+		CWD         json.RawMessage `json:"cwd"` // a string or a list
+		SourceKinds []string        `json:"sourceKinds"`
 	}
 	if len(raw) > 0 && json.Unmarshal(raw, &p) != nil {
 		return nil, &replyError{Code: codeInvalidParams, Message: "invalid params for " + method}
@@ -445,7 +445,16 @@ func (d *Daemon) answer(c *client, method string, raw json.RawMessage) (any, *re
 		delete(c.subs, p.ThreadID)
 		return map[string]any{"status": "unsubscribed"}, nil
 	case "thread/list":
-		return map[string]any{fieldData: d.list(p.CWD, p.SourceKinds, p.Limit), fieldNextCursor: nil}, nil
+		var cwds []string
+		var one string
+		switch {
+		case len(p.CWD) == 0 || string(p.CWD) == "null":
+		case json.Unmarshal(p.CWD, &one) == nil:
+			cwds = []string{one}
+		case json.Unmarshal(p.CWD, &cwds) != nil:
+			return nil, &replyError{Code: codeInvalidParams, Message: "invalid cwd"}
+		}
+		return map[string]any{fieldData: d.list(cwds, p.SourceKinds, p.Limit), fieldNextCursor: nil}, nil
 	case "thread/turns/list":
 		if _, err := d.thread(p.ThreadID); err != nil {
 			return nil, err
@@ -471,11 +480,12 @@ func (d *Daemon) thread(id string) (Thread, *replyError) {
 	return th, nil
 }
 
-// list is thread/list's answer (d.mu held).
-func (d *Daemon) list(cwd string, kinds []string, limit int) []Thread {
+// list is thread/list's answer (d.mu held): threads whose cwd is exactly
+// one of cwds (any for none).
+func (d *Daemon) list(cwds, kinds []string, limit int) []Thread {
 	out := []Thread{}
 	for _, th := range d.listed {
-		if cwd != "" && th.CWD != cwd {
+		if len(cwds) > 0 && !slices.Contains(cwds, th.CWD) {
 			continue
 		}
 		if kinds != nil && !slices.Contains(kinds, sourceKind(th.Source)) {

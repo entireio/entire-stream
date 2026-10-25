@@ -241,6 +241,9 @@ func (a *adapter) orphan(id, delta string) {
 // drop remembers an orphan dropped whole, evicting the oldest past
 // maxDropped.
 func (a *adapter) drop(id string) {
+	if a.dropped[id] {
+		return
+	}
 	a.dropped[id] = true
 	a.droppedQ = append(a.droppedQ, id)
 	for len(a.droppedQ) > maxDropped {
@@ -263,9 +266,21 @@ func cutRunes(s string, n int) string {
 // outputDelta adds a running command's output, keeping its last maxOutput
 // bytes. A seeded command shows its history output until it completes:
 // deltas since the subscribe overlap it by an unknown amount, as for text.
+//
+// Output for a command not started yet is not kept: its ID is remembered
+// (with the dropped orphans), and once started the command shows no
+// output deltas until it completes, so what it shows is never a part cut
+// out of the middle.
 func (a *adapter) outputDelta(id, delta string) []transcript.Record {
+	if id == "" || a.completed[id] {
+		return nil
+	}
 	it, ok := a.items[id]
-	if !ok || a.completed[id] || a.seeded[id] || it.Kind != codexitem.KindCommand {
+	if !ok {
+		a.drop(id)
+		return nil
+	}
+	if a.seeded[id] || it.Kind != codexitem.KindCommand {
 		return nil
 	}
 	a.output[id] = tail(append(a.output[id], delta...))

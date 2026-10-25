@@ -618,3 +618,22 @@ func TestAdapterCompletedHistoryUsesAt(t *testing.T) {
 	}
 	a.assertEmpty(t)
 }
+
+// Output for a command not started yet is dropped; once started, the
+// command ignores output deltas until it completes.
+func TestAdapterOutputBeforeStart(t *testing.T) {
+	t.Parallel()
+	a := newAdapter()
+	if recs := a.Feed(logLines(t, logEntry{Op: opOutput, ItemID: "c1", Text: "early"})); len(recs) != 0 {
+		t.Fatalf("records for an unknown command: %v", recs)
+	}
+	all := a.Feed(logLines(t, itemLine(t, methodItemStarted, command("c1", statusInProgress, ""), 1000)))
+	if recs := a.Feed(logLines(t, logEntry{Op: opOutput, ItemID: "c1", Text: "late"})); len(recs) != 0 {
+		t.Fatalf("records for a delta after lost output: %v", recs)
+	}
+	all = append(all, a.Feed(logLines(t, itemLine(t, methodItemCompleted, command("c1", statusCompleted, "early late"), 2000)))...)
+	if r := resultOf(t, folded(t, all)["c1"]); r["output"] != "early late" {
+		t.Fatalf("output = %v", r["output"])
+	}
+	a.assertEmpty(t)
+}

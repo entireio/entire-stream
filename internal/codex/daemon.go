@@ -144,6 +144,7 @@ func startDaemon(ctx context.Context, bin string) error {
 type notification struct {
 	Method string
 	Params json.RawMessage
+	at     time.Time // when it arrived (was queued)
 }
 
 // rpcMsg is any JSON-RPC message from the daemon.
@@ -251,7 +252,7 @@ func (c *conn) read(ctx context.Context) error {
 		}
 		switch {
 		case m.Method != "" && len(m.ID) == 0: // a notification
-			if !c.enqueue(notification{Method: m.Method, Params: m.Params}, len(data)) {
+			if !c.enqueue(notification{Method: m.Method, Params: m.Params, at: time.Now()}, len(data)) {
 				_ = c.ws.CloseNow() //nolint:errcheck // closing on purpose; errQueueFull says why
 				return errQueueFull
 			}

@@ -42,7 +42,7 @@ type followTiming struct {
 }
 
 var defaultFollowTiming = followTiming{
-	discover:     discoverTiming{window: 2 * time.Second, poll: 500 * time.Millisecond},
+	discover:     defaultDiscoverTiming,
 	retry:        500 * time.Millisecond,
 	readyLimit:   10 * time.Minute,
 	flush:        250 * time.Millisecond,
@@ -342,9 +342,8 @@ func retryable(ctx context.Context, err error) bool {
 	if ctx.Err() != nil {
 		return false
 	}
-	var re *rpcError
-	if errors.As(err, &re) {
-		return strings.HasPrefix(re.Message, "no rollout found")
+	if daemonError(err, "no rollout found") {
+		return true
 	}
 	return errors.Is(err, context.DeadlineExceeded)
 }
@@ -406,7 +405,7 @@ func (f *follower) notification(n notification) error {
 	switch n.Method {
 	case methodThreadStarted:
 		if th, ok := startedThread(n); ok && f.disc != nil {
-			f.disc.consider(th, time.Now())
+			f.disc.consider(th, n.at)
 		}
 		return nil
 	case "thread/closed":

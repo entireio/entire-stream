@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 )
 
@@ -89,9 +88,8 @@ func Locate(ctx context.Context, cfg Config, id string, start bool) (Session, er
 	th, err := readThread(rctx, c, id)
 	cancel()
 	if err != nil {
-		var re *rpcError
-		if errors.As(err, &re) && strings.HasPrefix(re.Message, "thread not loaded") {
-			return Session{}, fmt.Errorf("codex: %w: Codex's daemon doesn't know %s: sessions of plain `codex` (not on the daemon) can't be attached", ErrUnknownSession, id)
+		if daemonError(err, "thread not loaded") {
+			return Session{}, fmt.Errorf("codex: %w: Codex's daemon has no session %s (a wrong ID, another CODEX_HOME, or a session not saved yet)", ErrUnknownSession, id)
 		}
 		return Session{}, fmt.Errorf("codex: %w", err)
 	}
@@ -126,11 +124,12 @@ func Loaded(ctx context.Context, s Session) (bool, error) {
 // other folders' threads can push the checkout's out), kept when their cwd
 // is in the checkout. It never starts the daemon: ErrDaemonNotRunning.
 func List(ctx context.Context, cfg Config) ([]Listed, error) {
-	return list(ctx, cfg, "", false)
+	return list(ctx, cfg, "", rootSourceKinds, false)
 }
 
-// Latest is the newest thread whose cwd is dir (codex resume --last).
-// ErrUnknownSession when there is none. It starts the daemon if needed.
+// Latest is the newest interactive thread whose cwd is dir, links resolved
+// (as codex resume --last picks). ErrUnknownSession when there is none. It
+// starts the daemon if needed.
 func Latest(ctx context.Context, cfg Config, dir string) (Listed, error) {
 	if err := checkConfig(cfg); err != nil {
 		return Listed{}, err
@@ -138,7 +137,7 @@ func Latest(ctx context.Context, cfg Config, dir string) (Listed, error) {
 	if !inCheckout(cfg.Repo, dir) {
 		return Listed{}, fmt.Errorf("codex: %w: %q is not inside %q", ErrOutsideCheckout, dir, cfg.Repo)
 	}
-	all, err := list(ctx, cfg, filepath.Clean(dir), true)
+	all, err := list(ctx, cfg, filepath.Clean(dir), interactiveSourceKinds, true)
 	if err != nil {
 		return Listed{}, err
 	}
@@ -148,10 +147,11 @@ func Latest(ctx context.Context, cfg Config, dir string) (Listed, error) {
 	return all[0], nil
 }
 
-// list is thread/list (for cwd exactly, or every folder for ""), keeping
-// the checkout's non-ephemeral threads, newest first. Listed threads have
-// threadSource null: it isn't filtered on.
-func list(ctx context.Context, cfg Config, cwd string, start bool) ([]Listed, error) {
+// list is thread/list of kinds (for cwd, its links resolved or not, or
+// every folder for ""), keeping the checkout's non-ephemeral threads,
+// newest first. Listed threads have threadSource null: it isn't filtered
+// on.
+func list(ctx context.Context, cfg Config, cwd string, kinds []string, start bool) ([]Listed, error) {
 	if err := checkConfig(cfg); err != nil {
 		return nil, err
 	}
@@ -162,13 +162,20 @@ func list(ctx context.Context, cfg Config, cwd string, start bool) ([]Listed, er
 	defer c.close()
 	rctx, cancel := context.WithTimeout(ctx, rpcTimeout)
 	defer cancel()
-	threads, err := listThreads(rctx, c, cwd)
+	var cwds []string
+	if cwd != "" {
+		cwds = []string{cwd}
+		if r := resolve(cwd); r != cwd {
+			cwds = append(cwds, r)
+		}
+	}
+	threads, err := listThreads(rctx, c, cwds, kinds)
 	if err != nil {
 		return nil, fmt.Errorf("codex: %w", err)
 	}
 	var out []Listed
 	for _, th := range threads {
-		if th.Ephemeral || !inCheckout(cfg.Repo, th.CWD) || (cwd != "" && th.CWD != cwd) {
+		if th.Ephemeral || !inCheckout(cfg.Repo, th.CWD) || (cwd != "" && resolve(th.CWD) != resolve(cwd)) {
 			continue
 		}
 		out = append(out, Listed{ID: th.ID, Dir: th.CWD, Updated: time.Unix(th.UpdatedAt, 0), Name: th.Name})

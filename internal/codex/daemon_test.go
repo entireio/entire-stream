@@ -195,7 +195,7 @@ func TestListThreadsFilters(t *testing.T) {
 		codextest.Thread{ID: "bad", CWD: workDir, UpdatedAt: 70, Source: vscode},
 	)
 	c := connect(t, d)
-	got, err := listThreads(t.Context(), c, workDir)
+	got, err := listThreads(t.Context(), c, []string{workDir}, rootSourceKinds)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +210,7 @@ func TestListThreadsFilters(t *testing.T) {
 		t.Fatalf("threadSource = %q, want empty (null)", got[0].ThreadSource)
 	}
 	p := params(t, requests(d, "thread/list")[0])
-	if p["cwd"] != workDir || p["sortKey"] != "updated_at" || p["limit"] != float64(200) {
+	if cwd, ok := p["cwd"].([]any); !ok || len(cwd) != 1 || cwd[0] != workDir || p["sortKey"] != "updated_at" || p["limit"] != float64(200) {
 		t.Fatalf("thread/list params = %v", p)
 	}
 	kinds, ok := p["sourceKinds"].([]any)
