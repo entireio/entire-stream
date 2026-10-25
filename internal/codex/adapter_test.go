@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/entireio/cli/transcript"
 )
@@ -521,17 +520,14 @@ func TestAdapterStartedAfterSeedIgnored(t *testing.T) {
 	}
 }
 
-// A seeded running command shows its history output; output deltas are
-// ignored until it completes.
+// A seeded running command shows its own history output; output deltas
+// are ignored until it completes.
 func TestAdapterSeededCommandOutput(t *testing.T) {
 	t.Parallel()
 	a := newAdapter()
-	big := strings.Repeat("é", maxOutput) + "seed"
-	all := a.Feed(logLines(t, historyLine(t, command("c1", statusInProgress, big), statusInProgress)))
-	r := resultOf(t, folded(t, all)["c1"])
-	out, ok := r["output"].(string)
-	if !ok || len(out) > maxOutput || !strings.HasSuffix(out, "seed") || !utf8.ValidString(out) {
-		t.Fatalf("seeded output: %d bytes", len(out))
+	all := a.Feed(logLines(t, historyLine(t, command("c1", statusInProgress, "seed\n"), statusInProgress)))
+	if r := resultOf(t, folded(t, all)["c1"]); r["output"] != "seed\n" {
+		t.Fatalf("seeded output = %v, want its history output", r["output"])
 	}
 	if recs := a.Feed(logLines(t, logEntry{Op: opOutput, ItemID: "c1", Text: "more"})); len(recs) != 0 {
 		t.Fatalf("records for a seeded command's delta: %v", recs)

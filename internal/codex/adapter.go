@@ -1,19 +1,23 @@
 package codex
 
-// The stream's adapter over the thread log: each line decoded with the
-// CLI's codexitem.DecodeDaemon and mapped with transcript.CodexItemRecords,
-// the mapping the stored transcript (transcript.Convert) uses, so a
-// completed item reads the same live and stored.
+// The stream's adapter over the thread log: each item line mapped with the
+// CLI's transcript.CodexNotificationRecords, the mapping the stored
+// transcript (transcript.Convert) uses, so a completed item reads the same
+// live and stored.
 
 import (
 	"bytes"
 	"encoding/json"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/entireio/cli/transcript"
-	"github.com/entireio/cli/transcript/codexitem"
+)
+
+// Item types the adapter adds deltas to.
+const (
+	itemTypeAgent   = "agentMessage"
+	itemTypeCommand = "commandExecution"
 )
 
 const (
@@ -34,7 +38,7 @@ const (
 // gives the same records. Once an item completes only its ID is kept.
 type adapter struct {
 	pending []byte
-	items   map[string]codexitem.Item // latest state of items not yet completed
+	items   map[string]openItem // latest state of items not yet completed
 	// seeded holds open items that ignore deltas until they complete:
 	// those whose state came from a history line (deltas since the
 	// subscribe overlap it by an unknown amount), and those that lost
@@ -56,7 +60,7 @@ type orphan struct {
 
 func newAdapter() *adapter {
 	return &adapter{
-		items: map[string]codexitem.Item{}, seeded: map[string]bool{},
+		items: map[string]openItem{}, seeded: map[string]bool{},
 		text: map[string]*strings.Builder{}, output: map[string][]byte{},
 		orphans: map[string]*orphan{}, dropped: map[string]bool{}, completed: map[string]bool{},
 	}
@@ -81,6 +85,22 @@ func (a *adapter) Feed(chunk []byte) []transcript.Record {
 	return out
 }
 
+// openItem is the latest notification of an item not yet completed, as
+// the CLI's mapping takes it.
+type openItem struct {
+	method string
+	params json.RawMessage
+	kind   string // the item's type: agentMessage, commandExecution, …
+	ts     string // a history line's at: the fallback time
+}
+
+// itemFields are the few item fields the adapter reads itself.
+type itemFields struct {
+	ID     string          `json:"id"`
+	Type   string          `json:"type"`
+	Status json.RawMessage `json:"status"`
+}
+
 // line is one log line's records.
 func (a *adapter) line(line []byte) []transcript.Record {
 	var e logEntry
@@ -89,17 +109,15 @@ func (a *adapter) line(line []byte) []transcript.Record {
 	}
 	switch e.Op {
 	case opItem:
-		it, ok := codexitem.DecodeDaemon(e.Method, e.Params)
-		if !ok {
+		var p struct {
+			Item itemFields `json:"item"`
+		}
+		if json.Unmarshal(e.Params, &p) != nil || p.Item.ID == "" {
 			return nil
 		}
-		return a.item(it, itemCompleted(e), false)
+		return a.item(p.Item.ID, openItem{method: e.Method, params: e.Params, kind: p.Item.Type}, itemCompleted(e), false, false)
 	case opHistory:
-		it, ok := decodeHistory(e)
-		if !ok {
-			return nil
-		}
-		return a.item(it, itemCompleted(e), true)
+		return a.history(e)
 	case opText:
 		return a.agentDelta(e.ItemID, e.Text)
 	case opOutput:
@@ -108,86 +126,89 @@ func (a *adapter) line(line []byte) []transcript.Record {
 	return nil // model lines: lineModel reads them
 }
 
-// decodeHistory decodes a history line's item as the notification it
-// stands for: item/completed when itemCompleted, else item/started, timed
-// at the line's at. An item counted completed because its turn finished
-// but still saying inProgress (an interrupted turn) is failed, so it never
-// shows as running.
-func decodeHistory(e logEntry) (codexitem.Item, bool) {
+// history maps a history line's item as the notification it stands for:
+// item/completed when itemCompleted, else item/started, with the line's at
+// as its fallback time. An item counted completed because its turn finished
+// though its own status isn't final (an interrupted turn) is shown failed,
+// never running.
+func (a *adapter) history(e logEntry) []transcript.Record {
+	var f itemFields
+	if json.Unmarshal(e.Item, &f) != nil || f.ID == "" {
+		return nil
+	}
 	done := itemCompleted(e)
-	method, timeField := methodItemStarted, "startedAtMs"
+	method := methodItemStarted
 	if done {
-		method, timeField = methodItemCompleted, "completedAtMs"
+		method = methodItemCompleted
 	}
-	p := map[string]any{"item": e.Item, "turnId": e.TurnID}
-	if at, err := time.Parse(time.RFC3339Nano, e.At); err == nil {
-		p[timeField] = at.UnixMilli()
-	}
-	params, err := json.Marshal(p)
+	params, err := json.Marshal(map[string]any{"item": e.Item, "turnId": e.TurnID})
 	if err != nil {
-		return codexitem.Item{}, false
+		return nil
 	}
-	it, ok := codexitem.DecodeDaemon(method, params)
-	if ok && done && it.Status == codexitem.StatusInProgress {
-		it.Status = codexitem.StatusFailed
-	}
-	return it, ok
+	interrupted := done && !finalStatus(itemHead{Status: f.Status}.status())
+	return a.item(f.ID, openItem{method: method, params: params, kind: f.Type, ts: e.At}, done, true, interrupted)
 }
 
 // item records a started or completed item; seeded when it comes from
 // history.
-func (a *adapter) item(it codexitem.Item, done, seeded bool) []transcript.Record {
-	if a.completed[it.ID] {
+func (a *adapter) item(id string, it openItem, done, seeded, interrupted bool) []transcript.Record {
+	if a.completed[id] {
 		return nil
 	}
 	if done {
-		a.completed[it.ID] = true
-		delete(a.items, it.ID)
-		delete(a.seeded, it.ID)
-		delete(a.text, it.ID)
-		delete(a.output, it.ID)
-		delete(a.orphans, it.ID)
-		delete(a.dropped, it.ID)
-		return transcript.CodexItemRecords(it, "")
+		a.completed[id] = true
+		delete(a.items, id)
+		delete(a.seeded, id)
+		delete(a.text, id)
+		delete(a.output, id)
+		delete(a.orphans, id)
+		delete(a.dropped, id)
+		recs, _ := transcript.CodexNotificationRecords(it.method, it.params, transcript.CodexLive{Interrupted: interrupted, TS: it.ts})
+		return recs
 	}
-	if a.seeded[it.ID] && !seeded {
+	if a.seeded[id] && !seeded {
 		return nil // history already showed it, as late as the subscribe
 	}
-	switch o, isOrphan := a.orphans[it.ID]; {
+	switch o, isOrphan := a.orphans[id]; {
 	case seeded:
 		// A seeded item shows its history text and output until it
 		// completes; its deltas are ignored (see seeded).
-		a.seeded[it.ID] = true
-		delete(a.text, it.ID)
-		delete(a.orphans, it.ID)
-		delete(a.dropped, it.ID)
-		delete(a.output, it.ID)
-		if it.Kind == codexitem.KindCommand && it.Output != "" {
-			a.output[it.ID] = tail([]byte(it.Output))
-		}
+		a.seeded[id] = true
+		delete(a.text, id)
+		delete(a.orphans, id)
+		delete(a.dropped, id)
+		delete(a.output, id)
 	case isOrphan:
-		delete(a.orphans, it.ID)
+		delete(a.orphans, id)
 		b := &strings.Builder{}
 		b.WriteString(o.text.String())
-		a.text[it.ID] = b
+		a.text[id] = b
 		if o.cut {
-			a.seeded[it.ID] = true
+			a.seeded[id] = true
 		}
-	case a.dropped[it.ID]:
-		delete(a.dropped, it.ID)
-		a.seeded[it.ID] = true
+	case a.dropped[id]:
+		delete(a.dropped, id)
+		a.seeded[id] = true
 	}
-	a.items[it.ID] = it
-	return a.records(it.ID)
+	a.items[id] = it
+	return a.records(id)
 }
 
-// records is an open item's records with what its deltas added.
+// records is an open item's records, with the text or output its deltas
+// gave it (nil: its own).
 func (a *adapter) records(id string) []transcript.Record {
 	it := a.items[id]
-	if b, ok := a.text[id]; ok && it.Kind == codexitem.KindAgent {
-		it.Text = b.String()
+	live := transcript.CodexLive{TS: it.ts}
+	if b, ok := a.text[id]; ok && it.kind == itemTypeAgent {
+		text := b.String()
+		live.Text = &text
 	}
-	return transcript.CodexItemRecords(it, string(a.output[id]))
+	if out, ok := a.output[id]; ok && it.kind == itemTypeCommand {
+		text := string(out)
+		live.Output = &text
+	}
+	recs, _ := transcript.CodexNotificationRecords(it.method, it.params, live)
+	return recs
 }
 
 // agentDelta adds agent message text. A seeded item keeps showing its
@@ -202,7 +223,7 @@ func (a *adapter) agentDelta(id, delta string) []transcript.Record {
 		a.orphan(id, delta)
 		return nil
 	}
-	if it.Kind != codexitem.KindAgent {
+	if it.kind != itemTypeAgent {
 		return nil
 	}
 	b := a.text[id]
@@ -280,7 +301,7 @@ func (a *adapter) outputDelta(id, delta string) []transcript.Record {
 		a.drop(id)
 		return nil
 	}
-	if a.seeded[id] || it.Kind != codexitem.KindCommand {
+	if a.seeded[id] || it.kind != itemTypeCommand {
 		return nil
 	}
 	a.output[id] = tail(append(a.output[id], delta...))
