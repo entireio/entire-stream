@@ -1,0 +1,95 @@
+can you review https://entire.com/gh/entireio/-/trails/2495/changes/entire-stream/18
+
+---
+
+<task-notification>
+<task-id>ae131f482302c7403</task-id>
+<tool-use-id>toolu_01Bxo6sYBTJBBTKM4Ct7HM72</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-soph--herdr-worktrees-entire-stream-worktree-green-river-7783/d1f1dfd5-06d2-4a92-a56f-8acb0fa4e1a2/tasks/ae131f482302c7403.output</output-file>
+<status>completed</status>
+<summary>Agent "/code-review review/stream-pi (diff against main,…" finished</summary>
+<note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>
+<result>I found 10 issues in `review/stream-pi` (diff against `main`, merge-base e7b3469). The worst is that Pi session folders are named from the wrong form of the launch path. Two others break honest delivery status: some refusals never reach the end-of-run summary, and the summary says "was not written" for files that were written. As asked, nothing was verified or deduplicated beyond merging repeats, so some of these may not hold up. While gathering context I checked out the review branch in this worktree, then switched back to `worktree/green-river-7783`, which is clean.
+
+```json
+[
+  {
+    "file": "internal/streamcmd/pi.go",
+    "line": 66,
+    "summary": "The Pi session folder is named from launchDir's logical working directory (it returns the un-resolved $PWD-style path first). Pi names its folder from process.cwd(), which is the physical, symlink-resolved path. So `pi.Latest(cfg, dir)` (--continue) and `pi.Expect(cfg, dir, \"\")` (new file) look in, or write to, a folder Pi itself never uses.",
+    "failure_scenario": "The user cds into the checkout through a symlink (for example /tmp/repo on macOS, really /private/tmp/repo). Then `entire stream pi -- --continue` looks in --tmp-repo-- and finds nothing, so it starts a new session instead of continuing the one plain `pi -c` would pick. New sessions land in --tmp-repo--, so a later plain `pi --continue` (looking in --private-tmp-repo--) never finds them. Pass resolved(dir) to folderName/Expect/Latest."
+  },
+  {
+    "file": "internal/streamcmd/claude.go",
+    "line": 522,
+    "summary": "stopsStreaming matches only \"Not streaming \" and \"not a Pi session header\". The Pi refusal \"its header names session X, not Y; not streaming it.\" and the generic \"Pi session file F: &lt;err&gt;\" failures from follower.start never count as serious, so they reach only the log and not the end-of-run summary.",
+    "failure_scenario": "`--session &lt;file&gt;` points at a file whose header ID differs from the expected one, or opening the file fails with a permission error. The run streams nothing, and the summary prints only \"no Pi session was streamed\" with no reason. The cause is buried in .entire/tmp/stream.log, which breaks the honest-delivery-status rule."
+  },
+  {
+    "file": "internal/pi/follow.go",
+    "line": 272,
+    "summary": "finish reports \"Pi session file F was not written; nothing was streamed\" whenever f.sess is nil. That also covers a file that was written but refused: bad header, ID mismatch, cwd outside the checkout, a symlink, or Start failing.",
+    "failure_scenario": "Pi writes a session whose header cwd is outside the checkout, or Start fails. The final status line tells the user Pi never wrote the file, which is false and points debugging the wrong way. finish should say the file was refused rather than unwritten."
+  },
+  {
+    "file": "internal/streamcmd/claude.go",
+    "line": 522,
+    "summary": "Adding the broad \"Not streaming \" substring to stopsStreaming changes Claude's summary too. Claude's \"Not streaming more Claude subagents of session X: the limit is N.\" (claude.go:313) and its symlink refusal now count as stream-stopping lines.",
+    "failure_scenario": "A Claude session that reaches the subagent limit now has that line copied into the end-of-run 'serious' summary as if streaming stopped, although the root session keeps streaming. This is an unintended behaviour change for `entire stream claude`."
+  },
+  {
+    "file": "internal/pi/locate.go",
+    "line": 188,
+    "summary": "List caps at maxListed (500) files before filtering by header cwd. The scan includes sibling-prefix folders (for example /repo-other shares the prefix of /repo), whose files take up the 500 slots and are then dropped.",
+    "failure_scenario": "A busy sibling checkout /repo-other has 600 recent Pi sessions. `entire stream list` in /repo reads the 500 newest headers, all of them /repo-other's, filters them out, and prints \"no Claude or Pi sessions\" although /repo has sessions."
+  },
+  {
+    "file": "internal/pi/locate.go",
+    "line": 337,
+    "summary": "scan returns an error as soon as readDir fails on any matching folder, including a sibling-prefix folder of another checkout. Locate and List then fail completely instead of skipping that folder.",
+    "failure_scenario": "An unreadable session folder (permissions, or a race with removal) for /repo-other makes `entire stream attach pi:&lt;id&gt;` and the Pi half of `entire stream list` fail for /repo, although /repo's own folders are fine."
+  },
+  {
+    "file": "internal/claude/model.go",
+    "line": 15,
+    "summary": "lineModel runs a second full json.Unmarshal of every assistant line (and, in internal/pi/model.go, of every line containing `\"model`) on top of the adapter's own decode, on the hot read path.",
+    "failure_scenario": "Long sessions with large assistant lines are scanned twice by encoding/json on every read and on every resume replay from line 0. Read the model from the adapter's decoded entry, or look up only the needed fields, to halve that parsing cost."
+  },
+  {
+    "file": "internal/claude/model.go",
+    "line": 25,
+    "summary": "lineModel does not filter sidechain (isSidechain) assistant lines. In transcripts that mix the subagent's model into the main file, the model alternates line by line, and each change sends a new config event.",
+    "failure_scenario": "Older Claude transcripts inline Task subagent lines (for example a haiku subagent) in the root file. Every switch between the main model and the subagent's model emits a config event, so the viewer's current model flaps between them and shows a model the main session isn't using."
+  },
+  {
+    "file": "internal/streamcmd/streamcmd.go",
+    "line": 207,
+    "summary": "The agent name is now kept in three places. startStreaming takes an agent string that repeats status.agent, and statusWriter keeps agent and program with cmp.Or defaults (\"\" means Claude) although every call site now sets both.",
+    "failure_scenario": "The fields can disagree: a caller passing \"Pi\" to startStreaming with a Claude statusWriter gets mixed labels. Use status.agentName() inside startStreaming and drop the empty-string defaults."
+  },
+  {
+    "file": "internal/streamcmd/streamcmd.go",
+    "line": 254,
+    "summary": "piHome repeats claudeHome's logic (default under the user's home, then filepath.Abs) with small differences (\"~\" expansion), instead of sharing one helper parameterized by env value and default subpath.",
+    "failure_scenario": "The two home resolvers drift: Claude's never got \"~\" expansion, so CLAUDE_CONFIG_DIR=~/x resolves to a literal \"./~/x\" while PI_CODING_AGENT_DIR=~/x works. Fixes have to be made twice."
+  }
+]
+```</result>
+<usage><subagent_tokens>116717</subagent_tokens><tool_uses>13</tool_uses><duration_ms>161896</duration_ms></usage>
+</task-notification>
+
+---
+
+can you file 1-5 as findings on the trail
+
+---
+
+any updates?
+
+---
+
+let's just fix them
+
+---
+
+no, I meant "fix the findings in code"
