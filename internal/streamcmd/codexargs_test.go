@@ -100,7 +100,7 @@ func TestChooseCodexSession(t *testing.T) {
 		// Refused.
 		{args: []string{codexResume, codexLastOption}, refused: "no Codex session in this folder to resume"},
 		{args: []string{codexResume}, refused: "resume needs a session ID"},
-		{args: []string{codexResume, "my-session"}, refused: "not a session ID"},
+		{args: []string{codexResume, "my-session"}, refused: "my-session\": not a session"},
 		{args: []string{codexResume, codexOtherID}, refused: "no session " + codexOtherID},
 		{args: []string{codexResume, codexID, codexLastOption}, last: true, refused: "either"},
 		{args: []string{codexResume, "--all"}, refused: "--all"},
@@ -111,7 +111,7 @@ func TestChooseCodexSession(t *testing.T) {
 		{args: []string{"review"}, refused: "codex review"},
 		{args: []string{"agents"}, refused: "codex agents"},
 		{args: []string{"a"}, refused: "codex a"},
-		{args: []string{"help"}, refused: "codex help"},
+		{args: []string{codexHelpCmd}, refused: "codex help"},
 		{args: []string{"--no-daemon"}, refused: "--no-daemon"},
 		{args: []string{codexRemoteOption, "ws://h:1"}, refused: codexRemoteOption},
 		{args: []string{"--remote=unix://"}, refused: codexRemoteOption},

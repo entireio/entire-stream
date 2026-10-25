@@ -31,6 +31,8 @@ const (
 	codexRemoteOption   = "--remote"
 	codexResumeCmd      = "resume"
 	codexLastOption     = "--last"
+	codexDebugCmd       = "debug"
+	codexHelpCmd        = "help"
 	codexWorktreeOption = "--worktree"
 )
 
@@ -69,7 +71,7 @@ var codexSubcommands = map[string]string{
 	"update":           "updates Codex",
 	"doctor":           "diagnoses the installation",
 	"sandbox":          "runs a sandboxed command",
-	"debug":            "is debugging tooling",
+	codexDebugCmd:      "is debugging tooling",
 	"apply":            "applies a diff",
 	"a":                "applies a diff",
 	"queue":            "queues a message for another session",
@@ -80,7 +82,7 @@ var codexSubcommands = map[string]string{
 	"cloud":            "browses Codex Cloud tasks",
 	"exec-server":      "runs the exec server",
 	"features":         "inspects feature flags",
-	"help":             "prints help",
+	codexHelpCmd:       "prints help",
 }
 
 // codexResolver answers what chooseCodexSession can't decide from the
