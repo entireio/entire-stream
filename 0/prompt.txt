@@ -1,0 +1,5 @@
+ok, I merged the model PR into main in the CLI so claude will now report models, can you check? (~/Work/repos/entire/devenv/cli)
+
+---
+
+yeah let's do a bump against main, then I can merge it and we can rebase this PR
