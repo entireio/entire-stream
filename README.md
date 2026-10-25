@@ -1,26 +1,30 @@
 # entire-stream
 
-Streams live agent sessions to Entire: Claude Code and Pi sessions to
-entire-api's live sessions, with the `entire stream` command.
+Streams live agent sessions to Entire: Claude Code, Pi and Codex sessions
+to entire-api's live sessions, with the `entire stream` command.
 
-## Stream Claude and Pi sessions to Entire (live, read-only)
+## Stream Claude, Pi and Codex sessions to Entire (live, read-only)
 
 `entire stream` streams this checkout's Claude Code sessions, and their
-subagents (as linked child sessions), and its Pi sessions to entire-api, so
-entire.io shows them live. The content is the agent's own transcript,
-converted with the CLI's transcript library (Pi's through a streaming
-adapter in `internal/pi` until the CLI has one), so the live view folds like
-the checkpoint. The session's model is sent as a `config` event when a reply
-names a new one. Nothing can prompt or control the agent, and nothing is
-written to its settings or files: no hooks. The command is `entire stream`,
-the `entire-stream` binary from `cmd/entire-stream`.
+subagents (as linked child sessions), its Pi sessions and its Codex sessions
+to entire-api, so entire.io shows them live. The content is the agent's own
+transcript, converted with the CLI's transcript library (Pi's through a
+streaming adapter in `internal/pi` until the CLI has one; Codex's from what
+Codex's app-server daemon sends, with the same mapping as the stored Codex
+transcript), so the live view folds like the checkpoint. The session's model
+is sent as a `config` event when a reply names a new one. Nothing can prompt
+or control the agent, and nothing is written to its settings or files: no
+hooks. The command is `entire stream`, the `entire-stream` binary from
+`cmd/entire-stream`.
 
 ```text
 entire stream claude [--context NAME] [-- claude-args…]   start a Claude session and stream it
 entire stream pi [--context NAME] [-- pi-args…]           start a Pi session and stream it
+entire stream codex [--context NAME] [-- codex-args…]     start a Codex session and stream it
 entire stream attach claude:<session-id> [--context NAME]  stream a session that is already open
 entire stream attach pi:<session-id> [--context NAME]      the same, for a Pi session
-entire stream list                                         this checkout's sessions, as claude:<id> and pi:<id>
+entire stream attach codex:<session-id> [--context NAME]   the same, for a Codex session on its daemon
+entire stream list                                         this checkout's sessions, as claude:<id>, pi:<id> and codex:<id>
 entire stream agent-help [--json]
 ```
 
@@ -49,6 +53,10 @@ entire stream attach claude:<session>         # a Claude started without entire 
 entire stream pi                              # a new Pi session
 entire stream pi -- --continue                # the newest Pi session of this folder
 entire stream attach pi:<session>             # a Pi started without entire stream; Ctrl-C stops
+entire stream codex                           # a new Codex session, on Codex's daemon
+entire stream codex -- resume <session>       # everything after -- goes to codex
+entire stream codex -- resume --last          # the newest Codex session of this folder
+entire stream attach codex:<session>          # a codex --remote unix:// session; Ctrl-C stops
 ```
 
 `entire stream claude` checks the login and the repo, runs `claude` and exits
@@ -73,20 +81,40 @@ whose ID starts with it (Pi runs in the folder it ran in); `--continue`
 header, so a new session's stream opens with Pi's first reply; if Pi exits
 before one, nothing is streamed.
 
-`entire stream attach claude:<id>` or `pi:<id>` streams a session that is
-already running (or ran) in this checkout: its history, then what it writes,
-until Ctrl-C. A bare ID, a Claude subagent's ID and another checkout's
-session are refused.
+`entire stream codex` runs `codex` on Codex's app-server daemon (it starts
+the daemon if it isn't running): it adds `--remote unix://` and `-C <the
+folder>` itself, since a plain `codex` runs its session in-process, where
+nothing outside it can see it. Codex can't be told a new session's ID, so
+the session's thread is found on the daemon once Codex starts it (a new
+thread of a user in this folder; two at once are refused as ambiguous);
+its stream opens once Codex has saved its first turn. `resume <id>` resumes
+that session (Codex runs in the folder it ran in; `--remote` and `-C` go
+after `resume`), and `resume --last` the newest session of this folder.
+Other subcommands (`exec`, `review`, `fork`, …), the resume picker,
+resuming by name, `resume --last` with `-i` images, `--no-daemon`,
+`--remote`, `-C`/`--cd`, `--worktree`, `--help` and `--version` are
+refused. What the daemon sends is kept in `.entire/tmp/codex/<session>.jsonl`,
+the stream's transcript.
+
+`entire stream attach claude:<id>`, `pi:<id>` or `codex:<id>` streams a
+session that is already running (or ran) in this checkout: its history,
+then what it writes, until Ctrl-C. A bare ID, a Claude subagent's ID and
+another checkout's session are refused. A Codex session must be open on
+Codex's daemon: one started by `entire stream codex` or by `codex --remote
+unix://`; a plain `codex` session isn't visible there and can't be
+attached.
 
 The only flag is `--context NAME` (the `entire` login context), on `claude`,
-`pi` and `attach`; `ENTIRE_CONTEXT=NAME entire stream …` works too (the
-dispatcher forwards `ENTIRE_*`), but the CLI's global form `entire --context
-NAME stream …` does not: the CLI rejects `live` as an unknown command.
-Everything else comes from the environment:
+`pi`, `codex` and `attach`; `ENTIRE_CONTEXT=NAME entire stream …` works too
+(the dispatcher forwards `ENTIRE_*`), but the CLI's global form `entire
+--context NAME stream …` does not: the CLI rejects `live` as an unknown
+command. Everything else comes from the environment:
 
 - The checkout is the git root of the current folder; the agent runs in the
   current folder (a resumed session in the folder it ran in).
-- `claude`, `pi` and `entire` are run from `PATH`.
+- `claude`, `pi`, `codex` and `entire` are run from `PATH`. Codex's daemon
+  is the one `codex app-server daemon version` names; `list` and `attach`
+  never start it (without it, `list` says so and lists Claude and Pi).
 - Claude's home is `$CLAUDE_CONFIG_DIR`, else `~/.claude`. Entire's
   dispatcher filters `CLAUDE_CONFIG_DIR` out of a plugin's environment unless
   `ENTIRE_PLUGIN_ENV=CLAUDE_CONFIG_DIR` forwards it; either way the launched
@@ -116,25 +144,27 @@ snapshot matches the transcript (add `--expect-open` for an attached session,
 which stays open).
 
 Status never lands in the agent's terminal UI. `entire stream claude`'s (or
-`pi`'s) stderr shows the target and the log path before the agent starts,
-and after it exits a summary per session (`session <id>: closed, N events
-acked`, or open, plus anything that stopped streaming). While it runs,
-status (each session's live link, retries, refusals) goes to
+`pi`'s or `codex`'s) stderr shows the target and the log path before the
+agent starts, and after it exits a summary per session (`session <id>:
+closed, N events acked`, or open, plus anything that stopped streaming).
+While it runs, status (each session's live link, retries, refusals) goes to
 `.entire/tmp/stream.log`. `attach` prints status to stderr.
 
-Only the agent exiting under `entire stream claude` or `pi` closes a stream.
-Stopping otherwise (Ctrl-C on `attach`, a crash) leaves it open, and the next
-`entire stream claude -- --resume <id>`, `entire stream pi -- --session <id>`
-or `attach` resumes it from the last acked event, with nothing lost or
-duplicated. Network and server failures are retried. Resuming a closed
-session starts a new stream that sends the whole transcript.
+Only the agent exiting under `entire stream claude`, `pi` or `codex` closes
+a stream. Stopping otherwise (Ctrl-C on `attach`, a crash) leaves it open,
+and the next `entire stream claude -- --resume <id>`, `entire stream pi --
+--session <id>`, `entire stream codex -- resume <id>` or `attach` resumes it
+from the last acked event, with nothing lost or duplicated. Network and
+server failures are retried. Resuming a closed session starts a new stream
+that sends the whole transcript.
 
 Files, in `.entire/tmp/` (kept out of git: `/.entire/tmp/` is added to
 `.git/info/exclude` unless the CLI's `.entire/.gitignore` ignores it already):
 `streaming.json` and its `.lock` (each session's stream ID and acked events;
-one `entire stream claude`, `pi` or `attach` per checkout at a time),
-`stream.log` and `stream.log.1`. A symbolic link at `.entire`, `.entire/tmp`
-or one of these files is refused.
+one `entire stream claude`, `pi`, `codex` or `attach` per checkout at a
+time), `stream.log` and `stream.log.1`, and `codex/<session>.jsonl` (what
+Codex's daemon sent for each followed session; not cleaned up yet). A
+symbolic link at `.entire`, `.entire/tmp` or one of these files is refused.
 
 Limits:
 
@@ -144,13 +174,18 @@ Limits:
   stream goes quiet. `entire stream list` shows the new ID at the top, to
   `attach` it. The same holds for `/new`, `/resume` and `/fork` inside Pi.
 - Pi subagents (separate `pi` processes started by extensions) aren't
-  linked or followed.
+  linked or followed, and neither are Codex's.
+- Codex: only sessions on Codex's daemon stream (see above); `/new`,
+  `/resume` and `/fork` inside a running Codex start another session,
+  which is reported, not followed. Live Codex lines carry no token usage
+  or per-call model (the session's model is sent). `list` shows the
+  checkout's sessions among the 200 most recent of every folder.
 - An attached session never gets `session.close` (there is no end signal): it
   stays open until the next run or the server's retention.
 - The `--resume` picker and `--fork-session` without `--session-id` are
   refused.
-- One `entire stream claude`, `pi` or `attach` per checkout at a time (the
-  stream state's lock).
+- One `entire stream claude`, `pi`, `codex` or `attach` per checkout at a
+  time (the stream state's lock).
 - No turn events (`turn.start`, `turn.end`: postponed). Subagents are child
   sessions, linked from the parent by `subagent.spawned`.
 - Repo resolution needs a GitHub `origin` remote (or `ENTIRE_STREAM_API` and
@@ -189,5 +224,7 @@ run `git fetch origin main` if it complains that the ref is missing.
 `internal/archtest` enforces the layering of
 [the architecture](docs/stream-architecture.md). Codex sessions were
 streamed by an earlier prototype over the
-[Agent Client Protocol](https://agentclientprotocol.com); it was removed, and
-bringing Codex to this path is [a follow-up](docs/stream-followups.md).
+[Agent Client Protocol](https://agentclientprotocol.com); it was removed,
+and `internal/codex` streams them through Codex's app-server daemon.
+`tools/codex-capture` (a dev tool) records the daemon's messages beside a
+real Codex session, for the Codex stream's design and fixtures.

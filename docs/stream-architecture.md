@@ -25,12 +25,12 @@ and where future additions go. The behaviour itself is specified in
 
 ```text
             ┌────────────────────────────────────────────────────────────┐
-command     │ streamcmd   flags, `entire stream claude|pi|attach|list`   │
+command     │ streamcmd  `entire stream claude|pi|codex|attach|list`     │
             └───────┬───────────────┬────────────────────────┬───────────┘
                     │               │                        │
             ┌───────▼──────┐        │                ┌───────▼───────┐
-agent       │ claude, pi   │        │                │ entireapi     │  credentials
-            │ (codex, …)   │        │                │ token, target │  & routing
+agent       │ claude, pi,  │        │                │ entireapi     │  credentials
+            │ codex        │        │                │ token, target │  & routing
             └───────┬──────┘        │                └───────┬───────┘
                     │ Transcript    │                        │ satisfies
             ┌───────▼───────────────▼───┐                    │ Credentials
@@ -46,15 +46,18 @@ protocol    │ livestream                                             │ ─�
 | --- | --- | --- | --- |
 | Command | `internal/streamcmd` (binary `cmd/entire-stream`) | everything below, `localfs` | any layer's internals |
 | Agent | `internal/claude` | `sessionsource`, `cli/transcript` (adapter constructor only), `localfs`, `fsnotify` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings |
-| Agent | `internal/pi` | like `claude`, plus `cli/transcript/pijsonl` (the Pi adapter, until it moves into the CLI) | HTTP, git, seq/ack, event shapes |
+| Agent | `internal/pi` | like `claude` (the Pi adapter, until it moves into the CLI, with its own copy of the Pi JSONL types) | HTTP, git, seq/ack, event shapes |
+| Agent | `internal/codex` | `sessionsource`, `cli/transcript` (`CodexNotificationRecords`), `localfs`, `coder/websocket` and `net/http` (the daemon's socket only) | entire-api, git, seq/ack, event shapes, Codex's files and settings |
 | Credentials | `internal/entireapi` | stdlib (`os/exec`) | everything else |
 | Transcript | `internal/sessionsource` | `livestream`, `cli/transcript` (`Record`) | which agent, hooks, file watching, HTTP |
 | Protocol | `internal/livestream` | stdlib | agents, transcripts, the CLI library, the `entire` binary |
 | Shared | `internal/localfs` | stdlib | everything: rooted file helpers only |
 
-`internal/archtest` checks each row. Every package of the module must be
-listed in it as final (the layers, `cmd/entire-stream`,
-`tools/stream-replay`) or shared (`localfs`, the test itself), so a new
+`internal/archtest` checks each row (and that `internal/codex/codextest`,
+the fake Codex daemon tests use, imports only the standard library and
+`coder/websocket`). Every package of the module must be listed in it as
+final (the layers, `codextest`, `cmd/entire-stream`, `tools/stream-replay`,
+`tools/codex-capture`) or shared (`localfs`, the test itself), so a new
 one is placed on purpose.
 
 ### Protocol: `livestream`
@@ -201,8 +204,9 @@ HTTP. A session is ended only when `end` is closed.
 The Pi adapter (`internal/pi/adapter.go`) is a temporary exception to "the
 agent layer only picks the CLI adapter": the CLI has Pi's format only as a
 whole-file conversion, so the adapter is written here against the CLI's
-`transcript` and `transcript/pijsonl` packages only, to move into the CLI
-as is. It keys each message by its Pi entry ID, sends it whole
+`transcript` package and a copy of the Pi JSONL types (`pijsonl.go`,
+copied when the CLI made its `pijsonl` internal), to move into the CLI as
+is. It keys each message by its Pi entry ID, sends it whole
 (`OpMessage`, with its tool results spliced in as `Convert` does), sends it
 again when a result it shows changes, and drops it (`OpDrop`) when it leaves
 the active branch (the path from the last message entry to the root), so a
@@ -212,6 +216,64 @@ line, folding every record so far with the CLI's `Folder` equals
 transcripts with unique entry IDs and lines under 10 MiB (a longer line is
 skipped whole). A line that only grows the active branch is read without
 going over the whole tree, so a long session is read in linear time.
+
+### Agent: `codex`
+
+**Does:** finds a Codex session's thread on Codex's app-server daemon,
+subscribes to it, and writes what the daemon sends to the thread's log,
+which is the transcript it hands to `sessionsource`.
+
+**Interface:** the same shape as `claude`'s, over the daemon instead of
+files. `Expect(ctx, cfg, dir)` (a new session about to be launched in
+`dir`: it starts the daemon if needed, connects, and notes the threads
+already loaded; the ID is found by `Follow`), `Locate(ctx, cfg, id, start)`
+(a thread the daemon knows, run in the checkout; `start` lets it start the
+daemon), `Loaded(ctx, Session)` (whether a Codex UI has it open on the
+daemon, for `attach`), `List(ctx, cfg)` (the checkout's threads, newest
+first, as `Listed`: `ID`, `Dir`, `Updated`, `Name`; it never starts the
+daemon), `Latest(ctx, cfg, dir)` (what `codex resume --last` resumes in
+`dir`), and `Follow(ctx, cfg, Session, Starter, end)` with `claude.Follow`'s
+stop and final-flush semantics. `Config` holds `Repo`, `CodexBin`, `Report`
+and `FinalFlush`. Refusals wrap one exported error each: `ErrInvalidID`,
+`ErrUnknownSession`, `ErrOutsideCheckout`, `ErrNotLoaded`, `ErrAmbiguous`,
+`ErrNoCodex`, `ErrDaemonNotRunning`.
+
+**Hides:**
+
+- The daemon: finding its socket (`codex app-server daemon version`) and
+  starting it in its own process group, JSON-RPC over WebSocket frames on
+  the unix socket (64 MiB a frame), and a read loop that never blocks:
+  notifications are queued from the moment of connecting (256 MiB at most).
+- Discovery of a new session's thread, since Codex can't be told its ID: a
+  thread started (or newly loaded) after launch, a user's, not ephemeral (not
+  Codex's title thread), not a subagent's, in the launch folder; two at once
+  are ambiguous, a later one is reported and not followed.
+- Readiness: subscribing (`thread/resume`) only while the thread is loaded,
+  retried until the daemon has its first turn saved (at most 10 minutes).
+- The thread's log, `.entire/tmp/codex/<thread>.jsonl` (0600, never through a
+  symbolic link, appended a line at a time): the daemon's item
+  notifications as received, the history (`thread/turns/list`) of items not
+  already logged completed, agent text and command output deltas
+  coalesced per item every 250 ms, and model changes. A rerun reads the log
+  back and logs no completed item twice.
+- The adapter: each item mapped with the CLI's
+  `transcript.CodexNotificationRecords`, with the text and output that
+  deltas gave a running item; an item from history shows its own text and output
+  until it completes (deltas since the subscribe overlap it), and an item
+  still running when its turn ended shows failed.
+- Ending: when `end` closes (Codex exited) or the thread closes, after the
+  history is in (at most 30 s after `end`; else the stream stops without
+  ending), then `thread/unsubscribe`.
+
+**Promises:** only the session's thread is subscribed; it never answers
+the daemon's requests to clients (approvals belong to the user's Codex)
+and never writes Codex's files or settings. A completed item reads the same
+live and stored: its folded line equals `transcript.Convert`'s for the same
+item of the rollout, on role, message content and tool results (the time,
+the order, usage and the model may differ: the stored path puts usage and
+the model on a call's last assistant line, which the live stream has no
+source for yet). Reasoning and other items the mapping doesn't show are
+shown on neither side.
 
 ### Credentials and routing: `entireapi`
 
@@ -249,20 +311,31 @@ own beyond wiring and printing status:
   the picker (`--resume`), `--fork`, `--no-session` and `--session-dir` are
   refused. A resumed session runs in the folder it ran in, and
   `pi.CheckSessionDir` refuses a `sessionDir` setting where pi runs.
-- `entire stream attach claude:<id>|pi:<id>`: parses the reference (a bare
-  ID, another agent and a Claude subagent are refused), `claude.Locate` or
-  `pi.Locate`, then that package's `Follow` with no end until Ctrl-C or
-  SIGTERM, which leave the stream open.
-- `entire stream list`: `claude.List` and `pi.List` merged newest first, as
-  `claude:<id>` and `pi:<id>`, printed with the stream state's marks (one
-  agent's failure is reported and the other's rows still print); read only,
-  without credentials.
+- `entire stream codex`: the same launch loop for `codex`, always on the
+  daemon: it runs `codex --remote unix:// -C <folder> …`. None given is a
+  new session (`codex.Expect`; `Follow` discovers its thread), `resume <id>`
+  that thread (`codex.Locate`; `--remote` and `-C <the folder it ran in>`
+  go after `resume`), `resume --last` `codex.Latest` as `resume <id>`; other
+  subcommands, the resume picker and resuming by name, `--no-daemon`,
+  `--remote`, `-C`/`--cd`, `--worktree` and `--help`/`--version` are
+  refused before the daemon is touched.
+- `entire stream attach claude:<id>|pi:<id>|codex:<id>`: parses the
+  reference (a bare ID, another agent and a Claude subagent are refused),
+  `claude.Locate`, `pi.Locate` or `codex.Locate` (and `codex.Loaded`: only
+  a thread open on the daemon), then that package's `Follow` with no end
+  until Ctrl-C or SIGTERM, which leave the stream open.
+- `entire stream list`: `claude.List`, `pi.List` and `codex.List` merged
+  newest first, as `claude:<id>`, `pi:<id>` and `codex:<id>`, printed with
+  the stream state's marks (an agent's failure is reported and the others'
+  rows still print; without Codex's daemon, Codex's rows are skipped with a
+  note, never by starting it); read only, without credentials.
 
-Its only flag is `--context NAME` (on `claude`, `pi` and `attach`);
-everything else comes from the environment: the checkout is the git root of
-the current folder, `claude`, `pi` and `entire` are run from `PATH`,
-Claude's home is `$CLAUDE_CONFIG_DIR` (else `~/.claude`), Pi's is
-`$PI_CODING_AGENT_DIR` (else `~/.pi/agent`), and a local entire-api target
+Its only flag is `--context NAME` (on `claude`, `pi`, `codex` and
+`attach`); everything else comes from the environment: the checkout is the
+git root of the current folder, `claude`, `pi`, `codex` and `entire` are
+run from `PATH`, Claude's home is `$CLAUDE_CONFIG_DIR` (else `~/.claude`),
+Pi's is `$PI_CODING_AGENT_DIR` (else `~/.pi/agent`), Codex's daemon is the
+one `codex app-server daemon version` names, and a local entire-api target
 is `ENTIRE_STREAM_API` and `ENTIRE_STREAM_REPO_ID`.
 
 The streaming commands resolve the checkout (git), keep `.entire/tmp/` out
@@ -277,7 +350,8 @@ with the agent's exit code.
 | Addition | Where | What changes elsewhere |
 | --- | --- | --- |
 | A new agent that writes a JSONL transcript the CLI has an adapter for (Cursor, Droid) | A new agent package next to `claude`: its paths, its triggers, its adapter constructor | Nothing; `streamcmd` wires it |
-| A new agent whose transcript the CLI can't adapt yet (Codex, OpenCode) | First an adapter in the CLI's `transcript` package, then an agent package (Pi's adapter is in `internal/pi` until it moves there) | Nothing here beyond the agent package |
+| A new agent whose transcript the CLI can't adapt yet (OpenCode) | First an adapter in the CLI's `transcript` package, then an agent package (Pi's adapter is in `internal/pi` until it moves there) | Nothing here beyond the agent package |
+| A new agent whose content comes from a server instead of a file (as Codex's daemon) | An agent package that writes what it receives to a log of its own and hands the log over as the transcript (as `internal/codex`) | Nothing; the log is a transcript like any other |
 | An agent driven over ACP | An agent package whose trigger is the ACP connection instead of file watching | Nothing; it calls the same `Changed` / `Ended` |
 | Redaction | `sessionsource`, on each complete line before `Feed` | Format version bump (streams restart once) |
 | Turn lifecycle (`turn.start`, `turn.end`) | Markers from the CLI adapter, turned into events in `sessionsource` | Format version bump; agent packages unchanged |

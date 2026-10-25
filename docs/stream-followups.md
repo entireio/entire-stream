@@ -1,7 +1,8 @@
 # Stream follow-ups
 
 What is left after [the Claude stream spec](specs/claude-stream.md)
-([plan](specs/claude-stream-plan.md)) and `entire stream pi`. Each item says
+([plan](specs/claude-stream-plan.md)), `entire stream pi` and
+`entire stream codex`. Each item says
 what, why, and where it goes, following
 [the architecture](stream-architecture.md).
 
@@ -71,16 +72,10 @@ what, why, and where it goes, following
 
 ## Other agents
 
-9. **Codex on the final path.** Pi is done (`internal/pi`, `entire stream
-   pi`). What: an agent package for Codex, next to `internal/claude`: where
-   its transcripts live, when they change (its hooks or file events), and
-   which CLI adapter to build. Why: the ACP prototype streamed Codex; it is
-   deleted, and nothing streams Codex now. Where: a new `internal/codex` and
-   a `streamcmd` subcommand; nothing changes in `sessionsource` or
-   `livestream`. Copy what helps from git history: commit `ef1e35c` is the
-   last with the prototype: its `internal/stream` (Codex attachment over its
-   app-server, Codex event mapping; native Codex fixtures in the root
-   `testdata/stream/`). Copy, don't restore it as a package.
+9. **Codex on the final path.** Done: `internal/codex` and `entire stream
+   codex` follow a Codex session through Codex's app-server daemon (the
+   ACP prototype's daemon client, from `ef1e35c`, was copied and adapted).
+   What is left for Codex is under [Codex](#codex).
 
 ## Client robustness
 
@@ -237,8 +232,8 @@ what, why, and where it goes, following
 
 31. **Move the Pi adapter into the CLI.** What: move
     `internal/pi/adapter.go` (and its promise tests) into the CLI's
-    `transcript` package as `NewPiAdapter()`, then delete it here and the
-    archtest's `pijsonl` allowance for `internal/pi`. Why: the agent layer
+    `transcript` package as `NewPiAdapter()`, then delete it here with its
+    copy of the Pi JSONL types (item 35). Why: the agent layer
     should only pick the CLI's adapter; the CLI had Pi only as a whole-file
     conversion. Where: entireio/cli, then `internal/pi` and
     `internal/archtest`; the format string's CLI version changes, so
@@ -262,3 +257,84 @@ what, why, and where it goes, following
     version 3 when it opens it, while `Follow` may already be reading it, so
     such a session can stream mixed content; start a new session, or attach
     after Pi migrated it. Where: `pi` (`Follow`; detect the header version).
+
+35. **`internal/pi`'s copy of the Pi JSONL types.** What: keep
+    `internal/pi/pijsonl.go` (the entry, message, usage and content types,
+    the role and content constants, `decodeStringContent`) in step with the
+    CLI's `internal/transcript/pijsonl` by hand, until the adapter moves
+    into the CLI (item 31) and the copy is deleted. Why: the CLI made
+    `pijsonl` internal (57169fdbde), so entire-stream can't import it; a
+    change to Pi's format in the CLI won't reach the copy by itself. Where:
+    `internal/pi/pijsonl.go`.
+
+## Codex
+
+36. **Live usage and model.** What: send each model call's token usage and
+    model on the live stream. Why: the stored item path puts per-call usage
+    and the model on a call's last assistant line (an `OpUsage` record with
+    `CallUsage.Model`), but the live stream has no usage source yet, so live
+    lines have no usage and no model (the session's model still goes as a
+    `config` event). The daemon's `thread/tokenUsage/updated` notifications
+    are a candidate. Where: `codex` (`Follow`: log them; the adapter: map
+    them, if the CLI adds a live entry point for usage) and the CLI's
+    `transcript` (`CodexLive` or a usage counterpart).
+
+37. **Attaching plain `codex` sessions.** What: stream a session the user
+    started with plain `codex`. Why: it runs in-process, not on the daemon,
+    so the daemon doesn't know it: `attach codex:<id>` says so, and only
+    sessions started with `entire stream codex` or `codex --remote unix://`
+    can be attached. Where: a second source in `codex` reading the
+    session's rollout file instead of the daemon (the CLI's rollout item
+    path maps it already), chosen when the daemon doesn't know the ID.
+
+38. **`List` sees the 200 most recent threads.** What: page through
+    `thread/list` until the checkout's threads are all found. Why: it reads
+    one page of 200 threads of every folder and keeps the checkout's, so
+    threads of other folders can push the checkout's out of `entire stream
+    list`. Where: `codex` (`List`: follow `nextCursor`, bounded).
+
+39. **Unverified daemon behaviour.** What: check against a real daemon that
+    `thread/closed` arrives when an attached session's UI exits, and that
+    command output arrives as `item/commandExecution/outputDelta` with
+    `{itemId, delta}`. Why: neither appeared in Task 0's capture, so both
+    are written from the schema only; without `thread/closed`, an attached
+    session ends only on Ctrl-C. Where: an end-to-end run against a real
+    daemon; fixes in `codex` (`Follow`, `apply`).
+
+40. **Does `thread/unsubscribe` unload a thread?** What: find out whether
+    the last subscriber's unsubscribe unloads a thread `entire stream codex
+    resume` (or attach) subscribed. Why: `thread/resume` loads a stored
+    thread and it stays loaded after its subscriber leaves (the daemon
+    probe), so a thread may stay loaded with no UI: `attach` would then
+    accept it and stream nothing new until Ctrl-C. Where: an end-to-end run
+    against a real daemon; `codex` (`Loaded`: tell a UI's thread from a
+    leftover one, if the daemon allows).
+
+41. **Late history stops the stream unended.** What: end the session even
+    when its history arrives more than 30 s after Codex exits. Why: `Follow`
+    never ends a session before its history and held notifications are
+    logged, and gives up after `historyWait` (30 s): the stream then stops
+    open; the next run or `attach` catches up, but nothing closes it.
+    Where: `codex` (`Follow`: a longer wait, or end with what was logged and
+    note it).
+
+42. **Codex subagents.** What: stream a Codex thread's subagents as linked
+    child sessions. Why: out of scope for the first version (the spec's
+    "Out of scope"): their threads are skipped by discovery and `list`, and
+    a spawn shows as a tool call without a linked child. Where: `codex`
+    (find the child threads, `thread/list` with the subagent source kinds,
+    and follow them as `claude` does its subagents), `Transcript.Subagents`,
+    and the CLI's mapping (`result.agent.id` is set for spawns already).
+
+43. **Codex logs are never cleaned up.** What: remove old thread logs from
+    `.entire/tmp/codex/`. Why: each followed thread's log
+    (`<thread>.jsonl`) grows with the session and stays after it ends; a
+    rerun needs it only while the stream may be resumed. Where: `codex` (or
+    `streamcmd`), for logs whose stream is closed in the stream state.
+
+44. **Items the CLI can't read are skipped uncounted.** What: count and
+    report items the CLI's mapping can't read (no ID, an unknown shape) or
+    doesn't show. Why: `CodexNotificationRecords` returns no records for
+    them and the adapter drops them silently, so a missing item leaves no
+    trace in the status. Where: the adapter (`codex`), reporting through
+    `Follow`, or `sessionsource`'s per-line report.
