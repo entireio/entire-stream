@@ -86,7 +86,7 @@ func args(t *testing.T, api string, more ...string) []string {
 	return append([]string{"--api", api, "--repo-id", testRepoID, "--entire", fakeEntire(t)}, more...)
 }
 
-var streamPath = regexp.MustCompile(`^/api/v0/repos/` + testRepoID + `/stream/sessions/(fake-[0-9.-]+?)(-sub)?/streams/[0-9A-HJKMNP-TV-Z]{26}/events$`)
+var streamPath = regexp.MustCompile(`^/api/v0/repos/` + testRepoID + `/stream/sessions/(fake-[0-9.-]+?)(:agent:[0-9a-f]+)?/streams/[0-9A-HJKMNP-TV-Z]{26}/events$`)
 
 // TestRunStreamsEachSessionToTheEnd plays the tools scenario through
 // livestream and checks each session arrives whole on its own stream.

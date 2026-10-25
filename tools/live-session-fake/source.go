@@ -108,11 +108,11 @@ func (src *source) detach() string {
 		if reason, ok := last.body["reason"].(string); ok {
 			return reason
 		}
-		return "ended"
+		return reasonEnded
 	}
 	now := src.now()
 	src.steps = append(src.steps[:src.given:src.given], step{
-		at: now.Sub(src.start), kind: kindClose, ts: now, body: map[string]any{"reason": reasonDetached},
+		at: now.Sub(src.start), kind: kindClose, ts: now, body: closeBody(reasonDetached),
 	})
 	src.signal()
 	return reasonDetached

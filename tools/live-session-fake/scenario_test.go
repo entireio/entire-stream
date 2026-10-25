@@ -88,36 +88,57 @@ func TestScenariosWriteValidSessions(t *testing.T) {
 	}
 }
 
-// TestToolsScenarioPlaysItsSubagentInline checks the subagent's session opens
-// after the parent announces it, and the parent goes on only once it ended.
-func TestToolsScenarioPlaysItsSubagentInline(t *testing.T) {
+// TestToolsScenarioRunsItsSubagentAsClaudeDoes checks the subagent's stream
+// as Claude's: <parent>:agent:<agentId>, open while the Agent call runs;
+// subagent.spawned (all four fields) right after the records event whose
+// result names the agent, at its ts; and the child closing with the root.
+func TestToolsScenarioRunsItsSubagentAsClaudeDoes(t *testing.T) {
 	all := write("fake-1", "", "test", testStart, 1, toolsScenario)
-	if len(all) != 2 || all[0].id != "fake-1" || all[1].id != "fake-1-sub" {
-		t.Fatalf("sessions %v, want fake-1 then fake-1-sub", all)
+	const childID = "fake-1:agent:a7c1d2e3f4a5b6c70"
+	if len(all) != 2 || all[0].id != "fake-1" || all[1].id != childID {
+		t.Fatalf("sessions %v, want fake-1 then %s", all, childID)
 	}
 	parent, child := all[0], all[1]
 	if child.steps[0].body["parentSessionId"] != "fake-1" {
 		t.Fatalf("child session.open %v, want parentSessionId fake-1", child.steps[0].body)
 	}
-	i := -1
+	call, spawned := -1, -1
 	for j, st := range parent.steps {
-		if st.kind == "subagent.spawned" && st.body["childSessionId"] == "fake-1-sub" {
-			i = j
+		if recs, ok := st.body["records"].([]map[string]any); ok && call < 0 {
+			if blocks, ok := recs[0]["content"].([]map[string]any); ok && str(blocks[0], "name") == "Agent" {
+				call = j
+			}
+		}
+		if st.kind == "subagent.spawned" {
+			spawned = j
 		}
 	}
-	if i < 0 {
-		t.Fatal("the parent never sent subagent.spawned for fake-1-sub")
+	if call < 0 || spawned < 1 {
+		t.Fatalf("the parent sent no Agent call (%d) or no subagent.spawned (%d)", call, spawned)
 	}
-	// The spec's body: all four fields, always present.
-	for _, key := range []string{"childSessionId", "toolCallId", "name", "task"} {
-		if str(parent.steps[i].body, key) == "" {
-			t.Fatalf("subagent.spawned %v has no %s", parent.steps[i].body, key)
+	sp, res := parent.steps[spawned], parent.steps[spawned-1]
+	recs, ok := res.body["records"].([]map[string]any)
+	if !ok || len(recs) != 1 || str(recs[0], "op") != "result" {
+		t.Fatalf("subagent.spawned follows %s %v, want the call's result", res.kind, res.body)
+	}
+	outcome, _ := recs[0]["result"].(map[string]any) //nolint:errcheck // nil fails the check below
+	agent, _ := outcome["agent"].(map[string]any)    //nolint:errcheck // nil fails the check below
+	if str(agent, "id") != "a7c1d2e3f4a5b6c70" || !sp.ts.Equal(res.ts) {
+		t.Fatalf("result names agent %v at %s; subagent.spawned at %s", agent, res.ts, sp.ts)
+	}
+	want := map[string]string{"childSessionId": childID, "toolCallId": str(recs[0], "toolUseId"), "name": "Explore", "task": "Find callers"}
+	for key, v := range want {
+		if str(sp.body, key) != v {
+			t.Fatalf("subagent.spawned %v: %s %q, want %q", sp.body, key, str(sp.body, key), v)
 		}
 	}
-	childEnd := child.steps[len(child.steps)-1].at
-	if child.steps[0].at < parent.steps[i].at || parent.steps[i+1].at < childEnd {
-		t.Fatalf("child runs %s..%s; parent spawns at %s and goes on at %s",
-			child.steps[0].at, childEnd, parent.steps[i].at, parent.steps[i+1].at)
+	childLast := child.steps[len(child.steps)-2].at // before its close
+	if child.steps[0].at < parent.steps[call].at || res.at < childLast {
+		t.Fatalf("child runs %s..%s; the call is at %s and its result at %s",
+			child.steps[0].at, childLast, parent.steps[call].at, res.at)
+	}
+	if pc, cc := parent.steps[len(parent.steps)-1], child.steps[len(child.steps)-1]; cc.kind != kindClose || cc.at != pc.at {
+		t.Fatalf("child ends with %s at %s, want session.close with the root's at %s", cc.kind, cc.at, pc.at)
 	}
 }
 

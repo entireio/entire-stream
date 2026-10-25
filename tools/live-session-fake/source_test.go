@@ -111,7 +111,7 @@ func TestSourceDetachAfterTheScriptsCloseKeepsIt(t *testing.T) {
 	s := write("fake-1", "", "test", testStart, 1, basicScenario)[0]
 	src := newSource(s, func() time.Time { return testStart.Add(time.Hour) })
 	drain(t, src)
-	if reason := src.detach(); reason != "ended" {
+	if reason := src.detach(); reason != reasonEnded {
 		t.Fatalf("detach reason %q after the script closed, want ended", reason)
 	}
 	if got := drain(t, src); len(got) != 0 {

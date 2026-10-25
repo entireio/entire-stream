@@ -28,6 +28,7 @@ const (
 	kindOpen      = "session.open"
 	kindRecords   = "records"
 	kindClose     = "session.close"
+	reasonEnded   = "ended"
 	roleUser      = "user"
 	roleAssistant = "assistant"
 	fakeAgent     = "Claude Code"
@@ -68,12 +69,18 @@ var scenarios = map[string]scenario{
 	"drop":  dropScenario,
 }
 
-// write writes the session id and the subagents it spawns, root first.
+// write writes the session id and the subagents it spawns, root first. As
+// with Claude, whose subagents' own ends are never seen, the subagents'
+// sessions close with the root's.
 func write(id, model, version string, start time.Time, speed float64, script scenario) []*session {
 	var all []*session
 	s := &session{id: id, model: model, version: version, start: start, speed: speed, all: &all}
 	all = append(all, s)
 	play(s, script)
+	for _, c := range all[1:] {
+		c.at = max(c.at, s.at)
+		c.emit(0, ev(kindClose, closeBody(reasonEnded)))
+	}
 	return all
 }
 
@@ -110,7 +117,7 @@ func (s *session) pause(d time.Duration) {
 }
 
 func (s *session) records(turn int, recs ...map[string]any) {
-	s.emit(turn, ev(kindRecords, map[string]any{"records": recs}))
+	s.emit(turn, ev(kindRecords, recordsBody(recs...)))
 }
 
 // prompt starts a turn with the user's prompt.
@@ -118,9 +125,7 @@ func (s *session) prompt(turn int, text string) {
 	s.pause(beat)
 	s.emit(turn,
 		ev("turn.start", map[string]any{"by": "local"}),
-		ev(kindRecords, map[string]any{"records": []map[string]any{
-			message("u"+strconv.Itoa(turn), roleUser, s.ts(), textBlock(text)),
-		}}),
+		ev(kindRecords, recordsBody(message("u"+strconv.Itoa(turn), roleUser, s.ts(), textBlock(text)))),
 	)
 }
 
@@ -165,24 +170,35 @@ func (s *session) end(turn int) {
 	s.pause(beat)
 	s.emit(turn,
 		ev("turn.end", map[string]any{"stopReason": "end_turn"}),
-		ev(kindClose, map[string]any{"reason": "ended"}),
+		ev(kindClose, closeBody(reasonEnded)),
 	)
 }
 
-// spawn announces a subagent launched by tool call toolCallID and writes its
-// session to the end before the parent continues. name and task are what
-// sessionsource sends for Claude: the call's subagent_type and description.
-func (s *session) spawn(turn int, childID, toolCallID, name, task string, script scenario) {
-	s.emit(turn, ev("subagent.spawned", map[string]any{
-		"childSessionId": childID, "toolCallId": toolCallID, "name": name, "task": task,
-	}))
+// agent runs a subagent the way Claude's Agent tool does: the call is
+// appended to message msgID, the subagent's session (<id>:agent:<agentID>)
+// opens and runs its script while the parent waits, then the call's result
+// names the agent, and subagent.spawned follows that records event at its ts.
+// Its name and task are what sessionsource sends for Claude: subagent_type
+// and description.
+func (s *session) agent(turn int, msgID, toolID, agentID string, input map[string]any, output string, script scenario) {
+	s.pause(beat)
+	s.records(turn, appendBlocks(msgID, s.ts(), toolUse(toolID, "Agent", input)))
 	c := &session{
-		id: childID, parent: s.id, model: s.model, version: s.version,
+		id: s.id + ":agent:" + agentID, parent: s.id, model: s.model, version: s.version,
 		start: s.start, speed: s.speed, at: s.at, all: s.all,
 	}
 	*s.all = append(*s.all, c)
 	play(c, script)
 	s.at = c.at
+	s.pause(beat)
+	out := outcome(output)
+	out["agent"] = map[string]any{"id": agentID}
+	s.emit(turn,
+		ev(kindRecords, recordsBody(resultRecord(msgID, toolID, out))),
+		ev("subagent.spawned", map[string]any{
+			"childSessionId": c.id, "toolCallId": toolID, "name": input["subagent_type"], "task": input["description"],
+		}),
+	)
 }
 
 // Transcript records (the entire CLI's transcript/README.md, "Record wire
@@ -204,11 +220,23 @@ func appendBlocks(id, ts string, blocks ...map[string]any) map[string]any {
 }
 
 func result(id, toolUseID, output string) map[string]any {
-	return map[string]any{
-		"op": "result", "id": id, "toolUseId": toolUseID,
-		"result": map[string]any{"output": output, "status": "success"},
-	}
+	return resultRecord(id, toolUseID, outcome(output))
 }
+
+func resultRecord(id, toolUseID string, outcome map[string]any) map[string]any {
+	return map[string]any{"op": "result", "id": id, "toolUseId": toolUseID, "result": outcome}
+}
+
+// outcome is a successful tool call's result.
+func outcome(output string) map[string]any {
+	return map[string]any{"output": output, "status": "success"}
+}
+
+func recordsBody(recs ...map[string]any) map[string]any {
+	return map[string]any{"records": recs}
+}
+
+func closeBody(reason string) map[string]any { return map[string]any{"reason": reason} }
 
 func usage(id string, input, output int) map[string]any {
 	return map[string]any{"op": "usage", "id": id, "inputTokens": input, "outputTokens": output}
@@ -236,15 +264,14 @@ func toolsScenario(s *session) {
 	s.reply(1, "a1", "I'll run the tests first to see which one fails and why.")
 	s.tool(1, "a1", "toolu_1", "Bash", bash("go test ./..."), "--- FAIL: TestAdd\nFAIL\n")
 	s.tool(1, "a1", "toolu_2", "Read", map[string]any{"file_path": "add.go"}, "func Add(a, b int) int { return a - b }\n")
-	s.pause(beat)
-	s.records(1, appendBlocks("a1", s.ts(), toolUse("toolu_task", "Task",
-		map[string]any{"subagent_type": "Explore", "description": "Find callers", "prompt": "Find the callers of Add"})))
-	s.spawn(1, s.id+"-sub", "toolu_task", "Explore", "Find callers", func(c *session) {
-		c.prompt(1, "Find the callers of Add")
-		c.reply(1, "c1", "I searched the module for calls to Add. It is called only from main.go, where it sums two flags.")
-		c.end(1)
-	})
-	s.records(1, result("a1", "toolu_task", "Add is called only from main.go."))
+	s.agent(1, "a1", "toolu_agent", "a7c1d2e3f4a5b6c70",
+		map[string]any{"subagent_type": "Explore", "description": "Find callers", "prompt": "Find the callers of Add"},
+		"Add is called only from main.go.",
+		func(c *session) {
+			c.prompt(1, "Find the callers of Add")
+			c.reply(1, "c1", "I searched the module for calls to Add. It is called only from main.go, where it sums two flags.")
+			c.endTurn(1)
+		})
 	s.tool(1, "a1", "toolu_3", "Edit",
 		map[string]any{"file_path": "add.go", "old_string": "a - b", "new_string": "a + b"},
 		"The file add.go has been updated.")
