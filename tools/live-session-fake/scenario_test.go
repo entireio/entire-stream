@@ -7,10 +7,10 @@ import (
 
 var testStart = time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)
 
-// byID writes script as session id and returns its sessions by ID.
-func byID(id string, script scenario) map[string]*session {
+// byID writes script as session fake-1 and returns its sessions by ID.
+func byID(script scenario) map[string]*session {
 	m := map[string]*session{}
-	for _, s := range write(id, "", "test", testStart, 1, script) {
+	for _, s := range write("fake-1", "", "test", testStart, 1, script) {
 		m[s.id] = s
 	}
 	return m
@@ -44,7 +44,8 @@ func checkSession(t *testing.T, s *session) {
 // targets an existing message, and every message and append carries an
 // RFC 3339 ts. It also checks that a result answers a tool_use already on its
 // message, so the viewer can pair the two. created maps each message id to its
-// tool_use ids.
+// tool_use ids. Every assistant message and every usage snapshot carries a
+// model, as the CLI's Claude adapter writes them.
 func checkRecords(t *testing.T, id string, i int, st step, created map[string]map[string]bool) {
 	t.Helper()
 	recs, ok := st.body["records"].([]map[string]any)
@@ -72,6 +73,10 @@ func checkRecords(t *testing.T, id string, i int, st step, created map[string]ma
 				}
 			}
 		}
+		u, hasUsage := r["usage"].(map[string]any)
+		if (hasUsage || op == "usage" || str(r, "role") == roleAssistant) && str(u, "model") == "" {
+			t.Fatalf("%s step %d: %s %s without a usage snapshot naming the model (%v)", id, i, op, msgID, r["usage"])
+		}
 		if op == "result" && !created[msgID][str(r, "toolUseId")] {
 			t.Fatalf("%s step %d: result for %q, which is not a tool_use on message %q", id, i, str(r, "toolUseId"), msgID)
 		}
@@ -81,7 +86,7 @@ func checkRecords(t *testing.T, id string, i int, st step, created map[string]ma
 func TestScenariosWriteValidSessions(t *testing.T) {
 	for name, script := range scenarios {
 		t.Run(name, func(t *testing.T) {
-			for _, s := range byID("fake-1", script) {
+			for _, s := range byID(script) {
 				checkSession(t, s)
 			}
 		})
@@ -142,8 +147,40 @@ func TestToolsScenarioRunsItsSubagentAsClaudeDoes(t *testing.T) {
 	}
 }
 
+// models lists the models of session s's usage snapshots, each once, in the
+// order they first appear.
+func models(s *session) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, st := range s.steps {
+		recs, _ := st.body["records"].([]map[string]any) //nolint:errcheck // nil has no records
+		for _, r := range recs {
+			u, _ := r["usage"].(map[string]any) //nolint:errcheck // nil has no model
+			if m := str(u, "model"); m != "" && !seen[m] {
+				seen[m] = true
+				out = append(out, m)
+			}
+		}
+	}
+	return out
+}
+
+// TestModelsArePerMessage checks the model is sent where Claude's stream
+// sends it, on each assistant message's usage: the long scenario switches it
+// halfway, and the tools scenario's subagent runs on its own.
+func TestModelsArePerMessage(t *testing.T) {
+	long := byID(longScenario)["fake-1"]
+	if got := models(long); len(got) != 2 || got[0] != fakeModel || got[1] != "claude-sonnet-5-5" {
+		t.Fatalf("long scenario models %v, want %s then claude-sonnet-5-5", got, fakeModel)
+	}
+	tools := byID(toolsScenario)
+	if p, c := models(tools["fake-1"]), models(tools["fake-1:agent:a7c1d2e3f4a5b6c70"]); len(p) != 1 || p[0] != fakeModel || len(c) != 1 || c[0] != "claude-haiku-5-5" {
+		t.Fatalf("tools scenario models %v, subagent %v; want %s and claude-haiku-5-5", p, c, fakeModel)
+	}
+}
+
 func TestDropScenarioDropsAMessage(t *testing.T) {
-	for _, st := range byID("fake-1", dropScenario)["fake-1"].steps {
+	for _, st := range byID(dropScenario)["fake-1"].steps {
 		if recs, ok := st.body["records"].([]map[string]any); ok && recs[0]["op"] == "drop" {
 			return
 		}

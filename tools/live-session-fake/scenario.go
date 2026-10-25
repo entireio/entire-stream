@@ -32,10 +32,15 @@ const (
 	roleUser      = "user"
 	roleAssistant = "assistant"
 	fakeAgent     = "Claude Code"
+	// fakeModel is the model a session starts on; a script can switch it, as
+	// /model does.
+	fakeModel = "claude-opus-5-5"
 	// beat paces the scripts like an agent writing its transcript; --speed scales it.
 	beat = 250 * time.Millisecond
 	// wordsPerChunk is how many words each streamed piece of a reply carries.
 	wordsPerChunk = 3
+	// toolTokens is the output tokens of a tool call's input.
+	toolTokens = 40
 	// tsLayout is RFC 3339 with milliseconds.
 	tsLayout = "2006-01-02T15:04:05.000Z07:00"
 )
@@ -48,10 +53,13 @@ type session struct {
 	parent  string // set for a subagent's session
 	cwd     string // cwd in session.open
 	version string // cliVersion in session.open
+	model   string // the model of the assistant messages written next
 	start   time.Time
 	speed   float64 // pacing multiplier; 0 means 1
 	at      time.Duration
 	steps   []step
+	// outTokens is each assistant message's output tokens so far.
+	outTokens map[string]int
 	// all collects every session of the run, the root first.
 	all *[]*session
 }
@@ -71,7 +79,7 @@ var scenarios = map[string]scenario{
 // sessions close with the root's.
 func write(id, cwd, version string, start time.Time, speed float64, script scenario) []*session {
 	var all []*session
-	s := &session{id: id, cwd: cwd, version: version, start: start, speed: speed, all: &all}
+	s := &session{id: id, cwd: cwd, version: version, model: fakeModel, start: start, speed: speed, all: &all}
 	all = append(all, s)
 	play(s, script)
 	for _, c := range all[1:] {
@@ -82,7 +90,8 @@ func write(id, cwd, version string, start time.Time, speed float64, script scena
 }
 
 // play writes session.open, then the script. Its body is what sessionsource
-// sends: no model, which changes within a session (see the follow-ups).
+// sends: no model, which changes within a session; the model is on each
+// assistant message's usage instead.
 func play(s *session, script scenario) {
 	open := map[string]any{"agent": fakeAgent, "cliVersion": s.version, "cwd": s.cwd}
 	if s.parent != "" {
@@ -124,16 +133,42 @@ func (s *session) prompt(turn int, text string) {
 }
 
 // reply streams an assistant message the way a transcript grows: a message
-// record with the first few words, then an append per further few words.
+// record with the first few words, then an append per further few words, each
+// with the call's usage so far.
 func (s *session) reply(turn int, id, text string) {
 	chunks := chunk(text)
 	s.pause(beat)
-	s.records(turn, message(id, roleAssistant, s.ts(), textBlock(chunks[0])))
+	m := message(id, roleAssistant, s.ts(), textBlock(chunks[0]))
+	m["usage"] = s.usage(turn, id, tokens(chunks[0]))
+	s.records(turn, m)
 	for _, c := range chunks[1:] {
 		s.pause(beat / 2)
-		s.records(turn, appendBlocks(id, s.ts(), textBlock(c)))
+		s.records(turn, s.appendAssistant(turn, id, tokens(c), textBlock(c)))
 	}
 }
+
+// usage adds out to assistant message id's output tokens and returns its
+// per-call snapshot, as the CLI's Claude adapter puts it on the message's
+// records: the model with the call's token counts. The context, and so the
+// input tokens, grows with the turn.
+func (s *session) usage(turn int, id string, out int) map[string]any {
+	if s.outTokens == nil {
+		s.outTokens = map[string]int{}
+	}
+	s.outTokens[id] += out
+	return map[string]any{"model": s.model, "inputTokens": 800 + 400*turn, "outputTokens": s.outTokens[id]}
+}
+
+// appendAssistant appends blocks to assistant message id with its usage after
+// out more output tokens.
+func (s *session) appendAssistant(turn int, id string, out int, blocks ...map[string]any) map[string]any {
+	a := appendBlocks(id, s.ts(), blocks...)
+	a["usage"] = s.usage(turn, id, out)
+	return a
+}
+
+// tokens is a rough output token count for text.
+func tokens(text string) int { return len(strings.Fields(text)) * 4 / 3 }
 
 // chunk splits text into pieces of wordsPerChunk words that concatenate back
 // to text.
@@ -149,7 +184,7 @@ func chunk(text string) []string {
 // tool appends a tool call to message msgID, then its result.
 func (s *session) tool(turn int, msgID, toolID, name string, input map[string]any, output string) {
 	s.pause(beat)
-	s.records(turn, appendBlocks(msgID, s.ts(), toolUse(toolID, name, input)))
+	s.records(turn, s.appendAssistant(turn, msgID, toolTokens, toolUse(toolID, name, input)))
 	s.pause(beat)
 	s.records(turn, result(msgID, toolID, output))
 }
@@ -170,15 +205,15 @@ func (s *session) end(turn int) {
 
 // agent runs a subagent the way Claude's Agent tool does: the call is
 // appended to message msgID, the subagent's session (<id>:agent:<agentID>)
-// opens and runs its script while the parent waits, then the call's result
+// opens on the parent's model and runs its script while the parent waits, then the call's result
 // names the agent, and subagent.spawned follows that records event at its ts.
 // Its name and task are what sessionsource sends for Claude: subagent_type
 // and description.
 func (s *session) agent(turn int, msgID, toolID, agentID string, input map[string]any, output string, script scenario) {
 	s.pause(beat)
-	s.records(turn, appendBlocks(msgID, s.ts(), toolUse(toolID, "Agent", input)))
+	s.records(turn, s.appendAssistant(turn, msgID, toolTokens, toolUse(toolID, "Agent", input)))
 	c := &session{
-		id: s.id + ":agent:" + agentID, parent: s.id, cwd: s.cwd, version: s.version,
+		id: s.id + ":agent:" + agentID, parent: s.id, cwd: s.cwd, version: s.version, model: s.model,
 		start: s.start, speed: s.speed, at: s.at, all: s.all,
 	}
 	*s.all = append(*s.all, c)
@@ -232,8 +267,9 @@ func recordsBody(recs ...map[string]any) map[string]any {
 
 func closeBody(reason string) map[string]any { return map[string]any{"reason": reason} }
 
-func usage(id string, input, output int) map[string]any {
-	return map[string]any{"op": "usage", "id": id, "inputTokens": input, "outputTokens": output}
+// usageRecord replaces message id's usage snapshot.
+func usageRecord(id string, usage map[string]any) map[string]any {
+	return map[string]any{"op": "usage", "id": id, "usage": usage}
 }
 
 // bash is a Bash tool call's input.
@@ -245,7 +281,7 @@ func basicScenario(s *session) {
 	s.prompt(1, "What's in this repo?")
 	s.reply(1, "a1", "Let me look at the files in the repository root to see how the project is laid out.")
 	s.tool(1, "a1", "toolu_1", "Bash", bash("ls"), "README.md\ngo.mod\ncmd/\n")
-	s.records(1, usage("a1", 1200, 85))
+	s.records(1, usageRecord("a1", s.usage(1, "a1", 12)))
 	s.reply(1, "a2", "It's a Go module with a README at the top level. The commands live under cmd/, one directory per binary, and go.mod pins the module path and Go version.")
 	s.endTurn(1)
 	s.prompt(2, "Thanks. Anything else?")
@@ -262,6 +298,7 @@ func toolsScenario(s *session) {
 		map[string]any{"subagent_type": "Explore", "description": "Find callers", "prompt": "Find the callers of Add"},
 		"Add is called only from main.go.",
 		func(c *session) {
+			c.model = "claude-haiku-5-5" // Explore's model
 			c.prompt(1, "Find the callers of Add")
 			c.reply(1, "c1", "I searched the module for calls to Add. It is called only from main.go, where it sums two flags.")
 			c.endTurn(1)
@@ -274,11 +311,15 @@ func toolsScenario(s *session) {
 	s.end(1)
 }
 
-// longScenario runs many turns, to stress updates in place.
+// longScenario runs many turns, to stress updates in place, and switches the
+// model halfway, as /model does.
 func longScenario(s *session) {
 	const turns = 25
 	for t := 1; t <= turns; t++ {
 		n := strconv.Itoa(t)
+		if t == turns/2+1 {
+			s.model = "claude-sonnet-5-5"
+		}
 		s.prompt(t, "Step "+n+": keep going.")
 		s.reply(t, "a"+n, "Working on step "+n+". I'm reading the code first, then making the change and checking it.")
 		s.tool(t, "a"+n, "toolu_"+n, "Bash", bash("echo "+n), n+"\n")
