@@ -15,7 +15,7 @@ import (
 
 // itemEntry is an item line for an item notification of method.
 func itemEntry(method, id, status string) logEntry {
-	item := map[string]any{"type": "commandExecution", "id": id}
+	item := map[string]any{keyType: typeCommand, "id": id}
 	if status != "" {
 		item["status"] = status
 	}
@@ -29,7 +29,7 @@ func itemEntry(method, id, status string) logEntry {
 // historyEntry is a history line for an item with status (none if "") in a
 // turn with turnStatus.
 func historyEntry(id, status, turnStatus string) logEntry {
-	item := map[string]any{"type": "agentMessage", "id": id, "text": "hi"}
+	item := map[string]any{keyType: typeAgent, "id": id, keyText: "hi"}
 	if status != "" {
 		item["status"] = status
 	}
@@ -37,7 +37,7 @@ func historyEntry(id, status, turnStatus string) logEntry {
 	if err != nil {
 		panic(err)
 	}
-	return logEntry{Op: opHistory, TurnID: "t1", TurnStatus: turnStatus, At: "2026-10-25T10:00:00.000Z", Item: raw}
+	return logEntry{Op: opHistory, TurnID: "t1", TurnStatus: turnStatus, At: historyAt, Item: raw}
 }
 
 func TestItemCompleted(t *testing.T) {
@@ -115,9 +115,9 @@ func TestLogAppendAndReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	entries := []logEntry{
-		{Op: opModel, At: "2026-10-25T10:00:00.000Z", Model: "gpt-test"},
+		{Op: opModel, At: historyAt, Model: testModel},
 		itemEntry(methodItemStarted, cmd1, "inProgress"),
-		{Op: opOutput, ItemID: cmd1, At: "2026-10-25T10:00:01.000Z", Text: "out"},
+		{Op: opOutput, ItemID: cmd1, At: deltaAt, Text: "out"},
 		itemEntry(methodItemCompleted, cmd1, statusCompleted),
 		historyEntry("msg1", "", statusCompleted),
 		historyEntry("msg2", "", "inProgress"),

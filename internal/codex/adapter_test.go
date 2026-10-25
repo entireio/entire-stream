@@ -1,0 +1,483 @@
+package codex
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/entireio/cli/transcript"
+)
+
+const (
+	historyAt   = "2026-10-25T10:00:00.000Z"
+	deltaAt     = "2026-10-25T10:00:01.000Z"
+	typeCommand = "commandExecution"
+	typeAgent   = "agentMessage"
+	keyType     = "type"
+	keyText     = "text"
+)
+
+// logLines encodes entries as log lines.
+func logLines(t *testing.T, entries ...logEntry) []byte {
+	t.Helper()
+	var out []byte
+	for _, e := range entries {
+		b, err := json.Marshal(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(append(out, b...), '\n')
+	}
+	return out
+}
+
+// itemLine is an item line for a notification with the given item.
+func itemLine(t *testing.T, method string, item map[string]any, ms int64) logEntry {
+	t.Helper()
+	p := map[string]any{"item": item, "threadId": threadA, "turnId": "t1"}
+	if method == methodItemCompleted {
+		p["completedAtMs"] = ms
+	} else {
+		p["startedAtMs"] = ms
+	}
+	b, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return logEntry{Op: opItem, Method: method, Params: b}
+}
+
+func historyLine(t *testing.T, item map[string]any, turnStatus string) logEntry {
+	t.Helper()
+	b, err := json.Marshal(item)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return logEntry{Op: opHistory, TurnID: "t1", TurnStatus: turnStatus, At: historyAt, Item: b}
+}
+
+func command(id, status, output string) map[string]any {
+	m := map[string]any{keyType: typeCommand, "id": id, "command": "/bin/zsh -lc 'ls'", "cwd": "/w", "status": status}
+	if status != statusInProgress {
+		m["aggregatedOutput"] = output
+		m["exitCode"] = 0
+	}
+	return m
+}
+
+func agent(id, text string) map[string]any {
+	return map[string]any{keyType: typeAgent, "id": id, keyText: text}
+}
+
+// folded folds records and returns each message's line by ID.
+func folded(t *testing.T, records []transcript.Record) map[string]map[string]any {
+	t.Helper()
+	f := transcript.NewFolder(transcript.Options{Agent: "codex"})
+	if _, err := f.Apply(records); err != nil {
+		t.Fatal(err)
+	}
+	return linesByID(t, f.Lines())
+}
+
+func linesByID(t *testing.T, lines []byte) map[string]map[string]any {
+	t.Helper()
+	out := map[string]map[string]any{}
+	for line := range bytes.SplitSeq(bytes.TrimSuffix(lines, []byte("\n")), []byte("\n")) {
+		if len(line) == 0 {
+			continue
+		}
+		var m map[string]any
+		if err := json.Unmarshal(line, &m); err != nil {
+			t.Fatalf("line %s: %v", line, err)
+		}
+		id, ok := m["id"].(string)
+		if !ok {
+			t.Fatalf("line without an id: %s", line)
+		}
+		out[id] = m
+	}
+	return out
+}
+
+// toolUse is the single tool_use block of a folded line.
+func toolUse(t *testing.T, line map[string]any) map[string]any {
+	t.Helper()
+	content, ok := line["content"].([]any)
+	if !ok || len(content) != 1 {
+		t.Fatalf("content = %v", line["content"])
+	}
+	block, ok := content[0].(map[string]any)
+	if !ok {
+		t.Fatalf("block = %v", content[0])
+	}
+	return block
+}
+
+// resultOf is a tool_use block's result (nil without one).
+func resultOf(t *testing.T, line map[string]any) map[string]any {
+	t.Helper()
+	if r, ok := toolUse(t, line)["result"].(map[string]any); ok {
+		return r
+	}
+	return nil
+}
+
+// agentText is the folded text of an agent message line.
+func agentText(t *testing.T, line map[string]any) string {
+	t.Helper()
+	if text, ok := toolUse(t, line)[keyText].(string); ok {
+		return text
+	}
+	return ""
+}
+
+func TestAdapterCommandRunsThenCompletes(t *testing.T) {
+	t.Parallel()
+	a := newAdapter()
+	recs := a.Feed(logLines(t, itemLine(t, methodItemStarted, command("c1", statusInProgress, ""), 1000)))
+	line := folded(t, recs)["c1"]
+	if line == nil || resultOf(t, line) != nil {
+		t.Fatalf("started command: %v", line)
+	}
+	if in, ok := toolUse(t, line)["input"].(map[string]any); !ok || in["command"] != "ls" {
+		t.Fatalf("input = %v", toolUse(t, line)["input"])
+	}
+	all := slices.Clone(recs)
+	for _, chunk := range []string{"a\n", "b\n"} {
+		recs = a.Feed(logLines(t, logEntry{Op: opOutput, ItemID: "c1", At: deltaAt, Text: chunk}))
+		if len(recs) == 0 {
+			t.Fatal("no records for output")
+		}
+		all = append(all, recs...)
+	}
+	if r := resultOf(t, folded(t, all)["c1"]); r == nil || r["output"] != "a\nb\n" {
+		t.Fatalf("running result = %v", r)
+	}
+	all = append(all, a.Feed(logLines(t, itemLine(t, methodItemCompleted, command("c1", statusCompleted, "final\n"), 2000)))...)
+	if r := resultOf(t, folded(t, all)["c1"]); r == nil || r["output"] != "final\n" || r["status"] != "success" {
+		t.Fatalf("completed result = %v", r)
+	}
+	// Entries after completion are ignored.
+	late := a.Feed(logLines(t,
+		logEntry{Op: opOutput, ItemID: "c1", Text: "late"},
+		itemLine(t, methodItemStarted, command("c1", statusInProgress, ""), 3000),
+		itemLine(t, methodItemCompleted, command("c1", statusCompleted, "again"), 3000),
+	))
+	if len(late) != 0 {
+		t.Fatalf("records after completion: %v", late)
+	}
+	a.assertEmpty(t)
+}
+
+func TestAdapterAgentTextGrows(t *testing.T) {
+	t.Parallel()
+	a := newAdapter()
+	final := "Hello, world: here it is."
+	var all []transcript.Record
+	all = append(all, a.Feed(logLines(t, itemLine(t, methodItemStarted, agent("m1", ""), 1000)))...)
+	var shown []string
+	for _, d := range []string{"Hel", "lo, ", "world", ": here", " it is."} {
+		recs := a.Feed(logLines(t, logEntry{Op: opText, ItemID: "m1", At: deltaAt, Text: d}))
+		all = append(all, recs...)
+		shown = append(shown, agentText(t, folded(t, all)["m1"]))
+	}
+	all = append(all, a.Feed(logLines(t, itemLine(t, methodItemCompleted, agent("m1", final), 2000)))...)
+	if got := agentText(t, folded(t, all)["m1"]); got != final {
+		t.Fatalf("final text = %q", got)
+	}
+	for _, s := range shown {
+		if !strings.HasPrefix(final, s) {
+			t.Fatalf("shown %q is not a prefix of %q", s, final)
+		}
+	}
+	if shown[len(shown)-1] != final {
+		t.Fatalf("deltas shown %q", shown)
+	}
+	a.assertEmpty(t)
+}
+
+// A seeded (history) in-progress agent message shows its history text while
+// deltas arrive (they overlap it by an unknown amount), then its final text.
+func TestAdapterSeededAgentMessage(t *testing.T) {
+	t.Parallel()
+	a := newAdapter()
+	var all []transcript.Record
+	all = append(all, a.Feed(logLines(t, historyLine(t, agent("m2", "Hello, wo"), statusInProgress)))...)
+	if got := agentText(t, folded(t, all)["m2"]); got != "Hello, wo" {
+		t.Fatalf("seeded text = %q", got)
+	}
+	for _, d := range []string{"world", "!"} {
+		all = append(all, a.Feed(logLines(t, logEntry{Op: opText, ItemID: "m2", Text: d}))...)
+		if got := agentText(t, folded(t, all)["m2"]); got != "Hello, wo" {
+			t.Fatalf("seeded text after a delta = %q", got)
+		}
+	}
+	all = append(all, a.Feed(logLines(t, itemLine(t, methodItemCompleted, agent("m2", "Hello, world!"), 2000)))...)
+	if got := agentText(t, folded(t, all)["m2"]); got != "Hello, world!" {
+		t.Fatalf("final text = %q", got)
+	}
+	a.assertEmpty(t)
+}
+
+// A history line for a running command, then its live completion.
+func TestAdapterHistoryThenLiveCompletion(t *testing.T) {
+	t.Parallel()
+	a := newAdapter()
+	all := a.Feed(logLines(t, historyLine(t, command("c1", statusInProgress, ""), statusInProgress)))
+	line := folded(t, all)["c1"]
+	if line == nil || resultOf(t, line) != nil {
+		t.Fatalf("history running command: %v", line)
+	}
+	if line["ts"] != historyAt {
+		t.Fatalf("history ts = %v", line["ts"])
+	}
+	all = append(all, a.Feed(logLines(t, itemLine(t, methodItemCompleted, command("c1", statusCompleted, "out\n"), 2000)))...)
+	if r := resultOf(t, folded(t, all)["c1"]); r == nil || r["output"] != "out\n" || r["status"] != "success" {
+		t.Fatalf("completed result = %v", r)
+	}
+	a.assertEmpty(t)
+}
+
+// An item still inProgress in a finished (interrupted) turn is shown failed,
+// never running forever.
+func TestAdapterHistoryInterruptedItemFails(t *testing.T) {
+	t.Parallel()
+	a := newAdapter()
+	all := a.Feed(logLines(t, historyLine(t, command("c2", statusInProgress, ""), "interrupted")))
+	r := resultOf(t, folded(t, all)["c2"])
+	if r == nil || r["status"] != "error" {
+		t.Fatalf("interrupted command result = %v", r)
+	}
+	if late := a.Feed(logLines(t, itemLine(t, methodItemCompleted, command("c2", statusCompleted, "x"), 2000))); len(late) != 0 {
+		t.Fatalf("records after completion: %v", late)
+	}
+	a.assertEmpty(t)
+}
+
+// Deltas for an item not yet started are kept until it starts.
+func TestAdapterOrphanDeltas(t *testing.T) {
+	t.Parallel()
+	a := newAdapter()
+	if recs := a.Feed(logLines(t, logEntry{Op: opText, ItemID: "m1", Text: "Hi"})); len(recs) != 0 {
+		t.Fatalf("records for an unknown item: %v", recs)
+	}
+	all := a.Feed(logLines(t, itemLine(t, methodItemStarted, agent("m1", ""), 1000)))
+	all = append(all, a.Feed(logLines(t, logEntry{Op: opText, ItemID: "m1", Text: " there"}))...)
+	if got := agentText(t, folded(t, all)["m1"]); got != "Hi there" {
+		t.Fatalf("text = %q", got)
+	}
+	// Orphans are bounded in count and size.
+	b := newAdapter()
+	for i := range maxOrphans + 10 {
+		b.Feed(logLines(t, logEntry{Op: opText, ItemID: fmt.Sprint("o", i), Text: strings.Repeat("x", maxOrphanText+5)}))
+	}
+	if len(b.orphans) != maxOrphans {
+		t.Fatalf("%d orphans kept", len(b.orphans))
+	}
+	for id, o := range b.orphans {
+		if o.Len() > maxOrphanText {
+			t.Fatalf("orphan %s holds %d bytes", id, o.Len())
+		}
+	}
+}
+
+func TestAdapterOutputKeepsTail(t *testing.T) {
+	t.Parallel()
+	a := newAdapter()
+	a.Feed(logLines(t, itemLine(t, methodItemStarted, command("c1", statusInProgress, ""), 1000)))
+	big := strings.Repeat("é", maxOutput) // 2 bytes a rune: twice the cap
+	recs := a.Feed(logLines(t, logEntry{Op: opOutput, ItemID: "c1", Text: big + "end"}))
+	r := resultOf(t, folded(t, append(a.Feed(nil), recs...))["c1"])
+	out, ok := r["output"].(string)
+	if !ok || len(out) > maxOutput || !strings.HasSuffix(out, "end") || !strings.HasPrefix(out, "é") {
+		t.Fatalf("output tail: %d bytes, starts %q", len(out), out[:min(4, len(out))])
+	}
+}
+
+func TestAdapterSkipsBadLinesAndModel(t *testing.T) {
+	t.Parallel()
+	a := newAdapter()
+	in := []byte("not json\n{\"op\":\"item\",\"method\":\"item/started\",\"params\":{}}\n")
+	in = append(in, logLines(t, logEntry{Op: opModel, Model: testModel})...)
+	if recs := a.Feed(in); len(recs) != 0 {
+		t.Fatalf("records: %v", recs)
+	}
+}
+
+func TestLineModel(t *testing.T) {
+	t.Parallel()
+	for line, want := range map[string]string{
+		`{"op":"model","at":"2026-10-25T10:00:00.000Z","model":"gpt-test"}`: testModel,
+		`{"op":"text","itemId":"m1","text":"model"}`:                        "",
+		`{"op":"item","method":"item/started","params":{"model":"x"}}`:      "",
+		`not json`: "",
+	} {
+		if got := lineModel([]byte(line)); got != want {
+			t.Errorf("lineModel(%s) = %q, want %q", line, got, want)
+		}
+	}
+}
+
+// fixture reads a testdata file's non-empty lines.
+func fixture(t *testing.T, name string) [][]byte {
+	t.Helper()
+	f, err := os.Open(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var lines [][]byte
+	sc := bufio.NewScanner(f)
+	sc.Buffer(nil, 64<<20)
+	for sc.Scan() {
+		if len(sc.Bytes()) > 0 {
+			lines = append(lines, slices.Clone(sc.Bytes()))
+		}
+	}
+	if err := sc.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return lines
+}
+
+// daemonLog is the daemon fixture's notifications as log lines, with
+// hand-made deltas for every agent message (its final text in pieces).
+func daemonLog(t *testing.T) []byte {
+	t.Helper()
+	var out []byte
+	for _, line := range fixture(t, "daemon.jsonl") {
+		var n struct {
+			Method string          `json:"method"`
+			Params json.RawMessage `json:"params"`
+		}
+		if err := json.Unmarshal(line, &n); err != nil {
+			t.Fatal(err)
+		}
+		if n.Method == methodItemCompleted {
+			var p struct {
+				Item struct {
+					Type string `json:"type"`
+					ID   string `json:"id"`
+					Text string `json:"text"`
+				} `json:"item"`
+			}
+			if err := json.Unmarshal(n.Params, &p); err != nil {
+				t.Fatal(err)
+			}
+			if p.Item.Type == typeAgent {
+				for piece := range slices.Chunk([]byte(p.Item.Text), 7) {
+					out = append(out, logLines(t, logEntry{Op: opText, ItemID: p.Item.ID, Text: string(piece)})...)
+				}
+			}
+		}
+		out = append(out, logLines(t, logEntry{Op: opItem, Method: n.Method, Params: n.Params})...)
+	}
+	return out
+}
+
+// Chunking and replay don't change the records.
+func TestAdapterChunkingAndReplay(t *testing.T) {
+	t.Parallel()
+	log := daemonLog(t)
+	want := newAdapter().Feed(log)
+	if len(want) == 0 {
+		t.Fatal("no records from the fixture")
+	}
+	rng := rand.New(rand.NewPCG(1, 2))
+	for range 20 {
+		a := newAdapter()
+		var got []transcript.Record
+		for rest := log; len(rest) > 0; {
+			n := min(1+rng.IntN(200), len(rest))
+			got = append(got, a.Feed(rest[:n])...)
+			rest = rest[n:]
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatal("chunked feeding gave other records")
+		}
+		a.assertEmpty(t)
+	}
+}
+
+// The promise: for every completed item, the stream's folded line equals
+// the stored transcript's (transcript.Convert of the rollout) on its role,
+// message content and tool results.
+func TestAdapterMatchesStored(t *testing.T) {
+	t.Parallel()
+	live := folded(t, newAdapter().Feed(daemonLog(t)))
+
+	var rollout []byte
+	for _, line := range fixture(t, "rollout.jsonl") {
+		rollout = append(append(rollout, line...), '\n')
+	}
+	storedLines, err := transcript.Convert(rollout, transcript.Options{Agent: "codex", CLIVersion: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := linesByID(t, storedLines)
+
+	completed := map[string]string{} // ID → type, from the daemon's item/completed
+	for _, line := range fixture(t, "daemon.jsonl") {
+		var n struct {
+			Method string `json:"method"`
+			Params struct {
+				Item struct {
+					Type string `json:"type"`
+					ID   string `json:"id"`
+				} `json:"item"`
+			} `json:"params"`
+		}
+		if err := json.Unmarshal(line, &n); err != nil {
+			t.Fatal(err)
+		}
+		if n.Method == methodItemCompleted {
+			completed[n.Params.Item.ID] = n.Params.Item.Type
+		}
+	}
+	matched, invisible := map[string]int{}, map[string]int{}
+	for id, typ := range completed {
+		l, s := live[id], stored[id]
+		switch {
+		case l == nil && s == nil:
+			invisible[typ]++
+		case l == nil || s == nil:
+			t.Errorf("item %s (%s): live line %v, stored line %v", id, typ, l != nil, s != nil)
+		default:
+			for _, field := range []string{"type", "content"} {
+				if !reflect.DeepEqual(l[field], s[field]) {
+					t.Errorf("item %s (%s): %s differs\n live:   %#v\n stored: %#v", id, typ, field, l[field], s[field])
+				}
+			}
+			matched[typ]++
+			if typ == typeCommand || typ == "mcpToolCall" {
+				if r := resultOf(t, l); r == nil {
+					t.Errorf("item %s (%s): no result to compare", id, typ)
+				}
+			}
+		}
+	}
+	t.Logf("completed items: %d; matched stored by type: %v; invisible on both sides: %v", len(completed), matched, invisible)
+	for id := range stored {
+		if _, ok := completed[id]; !ok {
+			t.Logf("stored only (not in the daemon capture): %s", id)
+		}
+	}
+}
+
+// assertEmpty checks that no per-item state is left once every item
+// completed.
+func (a *adapter) assertEmpty(t *testing.T) {
+	t.Helper()
+	if len(a.items)+len(a.seeded)+len(a.text)+len(a.output)+len(a.orphans) != 0 {
+		t.Fatalf("state left: items %d, seeded %d, text %d, output %d, orphans %d",
+			len(a.items), len(a.seeded), len(a.text), len(a.output), len(a.orphans))
+	}
+}
