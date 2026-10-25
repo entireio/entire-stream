@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01Pqioa79HmaKbppx5vJ39Sw",
+  "agent_id": "a586b1e206b148bb5",
+  "subagent_type": "superpowers:code-reviewer",
+  "task_description": "Review Plan 3 Task 2 code",
+  "token_usage": {
+    "input_tokens": 44,
+    "cache_creation_tokens": 109876,
+    "cache_read_tokens": 1830269,
+    "output_tokens": 198,
+    "api_call_count": 21
+  },
+  "started_at": "2026-10-25T14:16:24.271866-07:00",
+  "completed_at": "2026-10-25T14:19:41.901188-07:00"
+}
