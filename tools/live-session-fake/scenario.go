@@ -170,10 +170,11 @@ func (s *session) end(turn int) {
 }
 
 // spawn announces a subagent launched by tool call toolCallID and writes its
-// session to the end before the parent continues.
-func (s *session) spawn(turn int, childID, toolCallID, name string, script scenario) {
+// session to the end before the parent continues. name and task are what
+// sessionsource sends for Claude: the call's subagent_type and description.
+func (s *session) spawn(turn int, childID, toolCallID, name, task string, script scenario) {
 	s.emit(turn, ev("subagent.spawned", map[string]any{
-		"childSessionId": childID, "toolCallId": toolCallID, "name": name,
+		"childSessionId": childID, "toolCallId": toolCallID, "name": name, "task": task,
 	}))
 	c := &session{
 		id: childID, parent: s.id, model: s.model, version: s.version,
@@ -237,8 +238,8 @@ func toolsScenario(s *session) {
 	s.tool(1, "a1", "toolu_2", "Read", map[string]any{"file_path": "add.go"}, "func Add(a, b int) int { return a - b }\n")
 	s.pause(beat)
 	s.records(1, appendBlocks("a1", s.ts(), toolUse("toolu_task", "Task",
-		map[string]any{"description": "Find callers", "prompt": "Find the callers of Add"})))
-	s.spawn(1, s.id+"-sub", "toolu_task", "Explore", func(c *session) {
+		map[string]any{"subagent_type": "Explore", "description": "Find callers", "prompt": "Find the callers of Add"})))
+	s.spawn(1, s.id+"-sub", "toolu_task", "Explore", "Find callers", func(c *session) {
 		c.prompt(1, "Find the callers of Add")
 		c.reply(1, "c1", "I searched the module for calls to Add. It is called only from main.go, where it sums two flags.")
 		c.end(1)

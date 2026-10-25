@@ -108,6 +108,12 @@ func TestToolsScenarioPlaysItsSubagentInline(t *testing.T) {
 	if i < 0 {
 		t.Fatal("the parent never sent subagent.spawned for fake-1-sub")
 	}
+	// The spec's body: all four fields, always present.
+	for _, key := range []string{"childSessionId", "toolCallId", "name", "task"} {
+		if str(parent.steps[i].body, key) == "" {
+			t.Fatalf("subagent.spawned %v has no %s", parent.steps[i].body, key)
+		}
+	}
 	childEnd := child.steps[len(child.steps)-1].at
 	if child.steps[0].at < parent.steps[i].at || parent.steps[i+1].at < childEnd {
 		t.Fatalf("child runs %s..%s; parent spawns at %s and goes on at %s",
