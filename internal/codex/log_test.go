@@ -19,7 +19,7 @@ func itemEntry(method, id, status string) logEntry {
 	if status != "" {
 		item["status"] = status
 	}
-	params, err := json.Marshal(map[string]any{"item": item, "threadId": threadA, "turnId": "t1"})
+	params, err := json.Marshal(map[string]any{keyItem: item, fieldThreadID: threadA, keyTurnID: "t1"})
 	if err != nil {
 		panic(err)
 	}
@@ -439,5 +439,25 @@ func TestLogReopenSkipsLongLines(t *testing.T) {
 	defer l2.close()
 	if !l2.completed("long") || !l2.completed("last") {
 		t.Fatal("lines under the default limit skipped")
+	}
+}
+
+// A line over the limit is refused and nothing is written; the log goes on.
+func TestLogRefusesLongLines(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	l, err := openLogLimit(repo, threadA, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.close()
+	if err := l.append(logEntry{Op: opText, ItemID: "a", Text: strings.Repeat("x", 2000)}); !errors.Is(err, errLineTooLong) {
+		t.Fatalf("long line: %v", err)
+	}
+	if err := l.append(itemEntry(methodItemCompleted, "b", statusCompleted)); err != nil {
+		t.Fatalf("next append: %v", err)
+	}
+	if lines := readLines(t, repo); len(lines) != 1 {
+		t.Fatalf("log = %q", lines)
 	}
 }

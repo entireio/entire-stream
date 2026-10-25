@@ -214,9 +214,9 @@ func (d *Daemon) SetHistory(id string, turns []json.RawMessage) {
 	d.mu.Unlock()
 }
 
-// OnRequest runs f for every request of method; the notifications it
-// returns are sent to the requesting connection before the reply (as items
-// the daemon emits while thread/resume runs).
+// OnRequest runs f for every request of method that succeeds; the
+// notifications it returns are sent to the requesting connection before
+// the reply (as items the daemon emits while thread/resume runs).
 func (d *Daemon) OnRequest(method string, f func(params json.RawMessage) []Notification) {
 	d.mu.Lock()
 	d.hooks[method] = f
@@ -346,12 +346,12 @@ func (d *Daemon) serveRPC(w http.ResponseWriter, r *http.Request) {
 		if len(m.ID) == 0 { // a notification (initialized): no reply
 			continue
 		}
-		if hook != nil {
+		result, rerr := d.answer(c, m.Method, m.Params)
+		if hook != nil && rerr == nil {
 			for _, n := range hook(m.Params) {
 				c.write(notificationMsg(n))
 			}
 		}
-		result, rerr := d.answer(c, m.Method, m.Params)
 		reply := map[string]any{"jsonrpc": "2.0", "id": m.ID}
 		if rerr != nil {
 			reply["error"] = rerr

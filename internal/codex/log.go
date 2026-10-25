@@ -44,6 +44,7 @@ type threadLog struct {
 	mu   sync.Mutex
 	f    *os.File
 	done map[string]bool // IDs of items logged completed
+	max  int             // the longest line appended or read back, newline excluded
 	err  error           // a failed append's error, returned by every later one
 }
 
@@ -98,7 +99,8 @@ func openLog(repo, id string) (*threadLog, error) {
 	return openLogLimit(repo, id, maxLogLine)
 }
 
-// openLogLimit is openLog skipping read-back lines over maxLine bytes.
+// openLogLimit is openLog with lines over maxLine bytes skipped on read-back
+// and refused on append.
 func openLogLimit(repo, id string, maxLine int) (*threadLog, error) {
 	name, err := logName(id)
 	if err != nil {
@@ -113,7 +115,7 @@ func openLogLimit(repo, id string, maxLine int) (*threadLog, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open the Codex log: %w", err)
 	}
-	l := &threadLog{f: f, done: map[string]bool{}}
+	l := &threadLog{f: f, done: map[string]bool{}, max: maxLine}
 	torn, err := l.readBack(dir, name, maxLine)
 	if err == nil && torn {
 		_, err = f.Write([]byte{'\n'})
@@ -207,13 +209,21 @@ func statOf(f *os.File) os.FileInfo {
 	return info
 }
 
+// errLineTooLong: an entry whose line would be over the line limit, which
+// the stream would skip; it is not written.
+var errLineTooLong = errors.New("the Codex log line would be over 64 MiB")
+
 // append writes e as one line, with one write. A failed write may leave
 // part of a line: the log then refuses every later append (the same error)
-// until it is reopened, which ends the torn line.
+// until it is reopened, which ends the torn line. A line over the limit is
+// refused with errLineTooLong, writing nothing.
 func (l *threadLog) append(e logEntry) error {
 	b, err := json.Marshal(e)
 	if err != nil {
 		return fmt.Errorf("encode a Codex log line: %w", err)
+	}
+	if len(b) > l.max {
+		return errLineTooLong
 	}
 	b = append(b, '\n')
 	l.mu.Lock()

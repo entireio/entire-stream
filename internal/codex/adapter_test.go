@@ -24,6 +24,8 @@ const (
 	typeAgent   = "agentMessage"
 	keyType     = "type"
 	keyText     = "text"
+	keyItem     = "item"
+	keyTurnID   = "turnId"
 )
 
 // logLines encodes entries as log lines.
@@ -43,7 +45,7 @@ func logLines(t *testing.T, entries ...logEntry) []byte {
 // itemLine is an item line for a notification with the given item.
 func itemLine(t *testing.T, method string, item map[string]any, ms int64) logEntry {
 	t.Helper()
-	p := map[string]any{"item": item, "threadId": threadA, "turnId": "t1"}
+	p := map[string]any{keyItem: item, fieldThreadID: threadA, keyTurnID: "t1"}
 	if method == methodItemCompleted {
 		p["completedAtMs"] = ms
 	} else {
