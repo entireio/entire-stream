@@ -43,6 +43,8 @@ const (
 	claudeBinName = "claude"
 	// piBinName is the pi launched, from PATH.
 	piBinName = "pi"
+	// codexBinName is the codex program, found on PATH.
+	codexBinName = "codex"
 )
 
 // claudeOptions are `entire stream claude`'s flags and the arguments after

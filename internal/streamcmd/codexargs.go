@@ -31,6 +31,8 @@ const (
 	codexRemoteOption   = "--remote"
 	codexResumeCmd      = "resume"
 	codexLastOption     = "--last"
+	codexNoDaemonOption = "--no-daemon"
+	codexRemoteAddr     = "unix://"
 	codexDebugCmd       = "debug"
 	codexHelpCmd        = "help"
 	codexWorktreeOption = "--worktree"
@@ -39,7 +41,7 @@ const (
 // codexRefusedOptions are refused anywhere: entire stream codex sets where
 // Codex runs, and on which server.
 var codexRefusedOptions = map[string]string{
-	"--no-daemon":       "--no-daemon runs Codex without its daemon, where entire stream codex can't see the session",
+	codexNoDaemonOption: "--no-daemon runs Codex without its daemon, where entire stream codex can't see the session",
 	codexRemoteOption:   "--remote: entire stream codex connects Codex to the local daemon itself (--remote unix://)",
 	"-C":                "-C/--cd: entire stream codex runs Codex in the folder you start it from; cd there instead",
 	"--cd":              "-C/--cd: entire stream codex runs Codex in the folder you start it from; cd there instead",
@@ -213,7 +215,7 @@ func chooseCodexSession(args []string, dir string, r codexResolver) (codex.Sessi
 
 // codexDaemonArgs run Codex on the local daemon, in dir.
 func codexDaemonArgs(dir string) []string {
-	return []string{codexRemoteOption, "unix://", "-C", dir}
+	return []string{codexRemoteOption, codexRemoteAddr, "-C", dir}
 }
 
 // chooseCodexResume handles codex <pre> resume <rest> (resume at index at).
@@ -263,6 +265,7 @@ func chooseCodexResume(args []string, at int, dir string, r codexResolver) (code
 	if info, err := os.Stat(runIn); err != nil || !info.IsDir() {
 		runIn = dir
 	}
+	s.Dir = runIn // where codex runs
 	out := slices.Clone(args[:at+1])
 	out = append(out, codexDaemonArgs(runIn)...)
 	return s, append(out, tail...), nil

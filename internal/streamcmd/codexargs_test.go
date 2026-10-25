@@ -17,6 +17,7 @@ const (
 	codexGoneID  = "01a17007-0000-7000-8000-00000000000c" // its cwd no longer exists
 	codexResume  = "resume"
 	codexModel   = "-m"
+	codexExecCmd = "exec"
 )
 
 // fakeCodexResolver: expect gives a pending session in the launch folder;
@@ -53,7 +54,7 @@ func TestChooseCodexSession(t *testing.T) {
 	t.Parallel()
 	launch := t.TempDir()
 	sub := t.TempDir()
-	remote := func(dir string) []string { return []string{codexRemoteOption, "unix://", "-C", dir} }
+	remote := func(dir string) []string { return []string{codexRemoteOption, codexRemoteAddr, "-C", dir} }
 	newArgs := func(rest ...string) []string { return append(remote(launch), rest...) }
 	resumed := func(pre []string, dir string, rest ...string) []string {
 		out := append(slices.Clone(pre), codexResume)
@@ -73,7 +74,7 @@ func TestChooseCodexSession(t *testing.T) {
 		{args: []string{codexModel, "o3", "hi"}, want: newArgs(codexModel, "o3", "hi")},
 		{args: []string{"--model=o3", "hi"}, want: newArgs("--model=o3", "hi")},
 		// An option's value is not a subcommand.
-		{args: []string{codexModel, "exec"}, want: newArgs(codexModel, "exec")},
+		{args: []string{codexModel, codexExecCmd}, want: newArgs(codexModel, codexExecCmd)},
 		{args: []string{"-c", "model=x", "--enable", "f", "--disable", "g", "--add-dir", "/d", "-p", "p", "-s", "read-only", "-a", "never",
 			"--local-provider", "ollama", "--remote-auth-token-env", "T", "--profile", "q"},
 			want: newArgs("-c", "model=x", "--enable", "f", "--disable", "g", "--add-dir", "/d", "-p", "p", "-s", "read-only", "-a", "never",
@@ -105,14 +106,14 @@ func TestChooseCodexSession(t *testing.T) {
 		{args: []string{codexResume, codexID, codexLastOption}, last: true, refused: "either"},
 		{args: []string{codexResume, "--all"}, refused: "--all"},
 		{args: []string{codexResume, codexID, "--include-non-interactive"}, refused: "--include-non-interactive"},
-		{args: []string{"exec", "hi"}, refused: "codex exec"},
+		{args: []string{codexExecCmd, "hi"}, refused: "codex exec"},
 		{args: []string{"e", "hi"}, refused: "codex e"},
 		{args: []string{"--model=o3", "fork"}, refused: "codex fork"},
 		{args: []string{"review"}, refused: "codex review"},
 		{args: []string{"agents"}, refused: "codex agents"},
 		{args: []string{"a"}, refused: "codex a"},
 		{args: []string{codexHelpCmd}, refused: "codex help"},
-		{args: []string{"--no-daemon"}, refused: "--no-daemon"},
+		{args: []string{codexNoDaemonOption}, refused: codexNoDaemonOption},
 		{args: []string{codexRemoteOption, "ws://h:1"}, refused: codexRemoteOption},
 		{args: []string{"--remote=unix://"}, refused: codexRemoteOption},
 		{args: []string{"-C", "/d"}, refused: "-C"},

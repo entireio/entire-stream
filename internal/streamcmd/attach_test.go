@@ -166,7 +166,7 @@ func TestAttachRefuses(t *testing.T) {
 		{attachedID, "use claude:" + attachedID},
 		{"claude:" + attachedID + ":agent:a1", "attach claude:" + attachedID},
 		{attachedID + ":agent:a1", "attach claude:" + attachedID},
-		{"codex:" + attachedID, `unknown agent "codex"`},
+		{"cursor:" + attachedID, `unknown agent "cursor"`},
 		{"claude:", "missing the session ID"},
 		{"claude:../x", "not a valid Claude session ID"},
 		{"claude:66666666-6666-4666-8666-666666666666", "no such Claude session"},
@@ -213,8 +213,10 @@ func TestParseRef(t *testing.T) {
 	for _, tt := range []struct{ ref, agent, id, err string }{
 		{ref: "claude:x", agent: "claude", id: "x"},
 		{ref: "pi:0199ab", agent: "pi", id: "0199ab"},
-		{ref: "codex:x", err: "claude:<session-id> or pi:<session-id>"},
-		{ref: "x", err: "names no agent: use claude:x or pi:x"},
+		{ref: "codex:" + threadID, agent: "codex", id: threadID},
+		{ref: "codex:x:agent:a1", agent: "codex", id: "x:agent:a1"}, // Locate refuses the ID
+		{ref: "cursor:x", err: "pi:<session-id> or codex:<session-id>"},
+		{ref: "x", err: "names no agent: use claude:x, pi:x or codex:x"},
 		{ref: "x:agent:a1", err: "attach claude:x"},
 		{ref: "claude:x:agent:a1", err: "attach claude:x"},
 		{ref: "pi:", err: "missing the session ID"},

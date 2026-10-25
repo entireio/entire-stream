@@ -272,7 +272,8 @@ func (d *Daemon) Requests() []Request {
 
 // ServeControl starts the control socket and returns its path: POST
 // /broadcast and POST /subscribers/<thread> with a JSON Notification body
-// push it like Broadcast and ToSubscribers.
+// push it like Broadcast and ToSubscribers; POST /loaded/<thread> adds the
+// thread to thread/loaded/list (as a Codex UI opening it).
 func (d *Daemon) ServeControl() string {
 	d.t.Helper()
 	socket := filepath.Join(d.dir, "c.sock")
@@ -286,6 +287,13 @@ func (d *Daemon) ServeControl() string {
 		if n, ok := readNotification(w, r); ok {
 			d.ToSubscribers(r.PathValue("thread"), n.Method, n.Params)
 		}
+	})
+	mux.HandleFunc("POST /loaded/{thread}", func(_ http.ResponseWriter, r *http.Request) {
+		d.mu.Lock()
+		if id := r.PathValue("thread"); !slices.Contains(d.loaded, id) {
+			d.loaded = append(d.loaded, id)
+		}
+		d.mu.Unlock()
 	})
 	srv := d.serve(socket, mux)
 	d.t.Cleanup(func() { _ = srv.Close() })

@@ -152,7 +152,7 @@ func TestSecondObserverFailsWithWhatToDo(t *testing.T) {
 	ran := filepath.Join(t.TempDir(), "ran")
 	fake := script(t, "claude", "touch '"+ran+"'\n")
 	err := Run(t.Context(), claudeCommand(t, dir, fake), strings.NewReader(""), io.Discard, io.Discard)
-	if !errors.Is(err, livestream.ErrStateLocked) || !strings.Contains(err.Error(), "stop the other 'entire stream claude', 'entire stream pi' or 'entire stream attach' of this checkout first") {
+	if !errors.Is(err, livestream.ErrStateLocked) || !strings.Contains(err.Error(), "stop the other 'entire stream claude', 'entire stream pi', 'entire stream codex' or 'entire stream attach' of this checkout first") {
 		t.Fatalf("err = %v, want the lock error and what to do", err)
 	}
 	if _, err := os.Stat(ran); !errors.Is(err, os.ErrNotExist) {
