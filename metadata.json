@@ -1,0 +1,52 @@
+{
+  "cli_version": "0.12.1-nightly.202610240623.b9639ba5b.0.20261024111809-d05c0a14437f",
+  "checkpoint_id": "01M5S5GNEPCJEGWK5B4EWFZ85D",
+  "strategy": "manual-commit",
+  "branch": "worktree/clear-harbor-c922",
+  "checkpoints_count": 3,
+  "files_touched": [
+    "tools/live-session-fake/main.go",
+    "tools/live-session-fake/main_test.go",
+    "tools/live-session-fake/scenario.go",
+    "tools/live-session-fake/scenario_test.go",
+    "tools/live-session-fake/source.go",
+    "tools/live-session-fake/source_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 72,
+    "cache_creation_tokens": 106352,
+    "cache_read_tokens": 3296044,
+    "output_tokens": 35334,
+    "api_call_count": 35,
+    "subagent_tokens": {
+      "input_tokens": 30,
+      "cache_creation_tokens": 74797,
+      "cache_read_tokens": 807933,
+      "output_tokens": 9703,
+      "api_call_count": 15
+    }
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}

@@ -1,0 +1,93 @@
+can you review https://github.com/entireio/entire-stream/pull/15
+
+---
+
+<task-notification>
+<task-id>aac4b4e82dce8ada3</task-id>
+<tool-use-id>toolu_01UxJ6ZmD5dPC5SeXn9SbDgg</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-soph--herdr-worktrees-entire-stream-worktree-clear-harbor-c922/5a70f166-f6f4-4683-af6c-21560d0716d9/tasks/aac4b4e82dce8ada3.output</output-file>
+<status>completed</status>
+<summary>Agent "/code-review 15" finished</summary>
+<note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>
+<result>I reviewed PR 15 (`peyton/live-session-fake`, 2a1b9bb). It adds the `cmd/live-session-fake` dev tool: 8 new files and 1000 lines, with no deleted lines.
+
+The branch is based on an old `main` (bc80731). To check it against today's code, I merged it into current `main` in a scratch worktree, which I removed afterwards. On that merged tree:
+- **Archtest fails:** `go test ./internal/archtest` fails with `cmd/live-session-fake is neither final nor shared`. That is finding 1.
+- **Package tests and lint pass:** the package's own tests pass and golangci-lint reports 0 issues.
+
+I did not run `mise run check` in full.
+
+```json
+[
+  {
+    "file": "cmd/live-session-fake/main.go",
+    "line": 1,
+    "summary": "The new package is not added to internal/archtest's final/shared lists or to AGENTS.md, so the PR breaks `mise run check` and CI once it is merged into current main.",
+    "failure_scenario": "Merge PR 15 into main (e7b3469) and run `go test ./internal/archtest`: TestEveryPackageIsClassified fails with 'github.com/entireio/entire-stream/cmd/live-session-fake is neither final nor shared: add it to one list in internal/archtest and to AGENTS.md'. AGENTS.md says every package must be classified ('add a new one to its lists and here') and that `mise run check` passes before every commit."
+  },
+  {
+    "file": "cmd/live-session-fake/main.go",
+    "line": 161,
+    "summary": "Ctrl-C during a pause does not stop the script. The next scripted batch is still queued, then resent by detach, so the session can close as 'ended' (plus extra scripted events) while the tool prints that it closed it as detached.",
+    "failure_scenario": "Interrupt during the `s.pause(beat)` at the start of end(). sleep returns on ctx.Done, end() emits turn.end and session.close{reason:ended}, and the send fails on the cancelled ctx while both events stay in snd.events. detach sees the last event is already a close, adds no 'detached' close, and resends the 'ended' close. The viewer shows a normal end instead of detached, while stdout says 'closing it as detached'. The same path also sends a mid-script reply chunk or tool event after the interrupt."
+  },
+  {
+    "file": "cmd/live-session-fake/sender.go",
+    "line": 54,
+    "summary": "The sender does not handle `409 session_closed`. If a close was stored but its ack was lost (for example Ctrl-C mid-request), detach's resend fails instead of being treated as done.",
+    "failure_scenario": "Ctrl-C lands while the POST carrying turn.end + session.close is in flight. The server stores it, but the client sees context canceled. detach resends from s.ack, entire-api answers 409 session_closed (spec: claude-stream.md section on 409 session_closed), and that falls into default. The run reports 'close fake-… as detached: POST …: 409 session_closed' even though the session is closed."
+  },
+  {
+    "file": "cmd/live-session-fake/sender.go",
+    "line": 40,
+    "summary": "The maxResends counter counts every loop iteration, including 200 responses that ack part of the batch. A server that makes progress in steps is reported as refusing the batch.",
+    "failure_scenario": "entire-api acks only part of a large resend (for example the detach resend of many unacked events, or a server-side cap on events per request). Each partial 200 ack increments resends, and after 6 POSTs that each advanced the ack, send returns 'seq N still unacked after 5 resends'. Only responses with no progress should count, as internal/livestream's retry does."
+  },
+  {
+    "file": "cmd/live-session-fake/sender.go",
+    "line": 54,
+    "summary": "A seq_gap is resent at once in a tight loop, with no backoff.",
+    "failure_scenario": "A server that keeps answering 409 seq_gap (for example a transient storage lag) gets 6 POSTs back to back within milliseconds, and the run then fails. internal/livestream/stream.go:419 resends 'at once the first time, with backoff when it repeats'."
+  },
+  {
+    "file": "cmd/live-session-fake/main.go",
+    "line": 37,
+    "summary": "--speed is checked only with `&lt;= 0`, so NaN and +Inf pass validation and give undefined or zero timer durations.",
+    "failure_scenario": "`--speed NaN`: `NaN &lt;= 0` is false, so the flag is accepted. time.Duration(float64(d)/NaN) is an implementation-defined conversion (0 on arm64, minInt64 on amd64), so all pacing silently disappears or misbehaves instead of a usage error."
+  },
+  {
+    "file": "cmd/live-session-fake/main.go",
+    "line": 39,
+    "summary": "--repo-id is checked only for being non-empty, not for being a ULID, although entire-api requires one and internal/entireapi already has isULID.",
+    "failure_scenario": "`--repo-id et/dev/live-demo` (a slug passed by mistake) is path-escaped into the URL. The first POST then fails with an opaque 4xx body, where entireapi.Resolver gives a clear 'repo ID override %q is not a ULID' error up front."
+  },
+  {
+    "file": "cmd/live-session-fake/ulid.go",
+    "line": 16,
+    "summary": "This reimplements ULID generation and the auth-token fetch (main.go:101) that internal/livestream/ulid.go and internal/entireapi (Resolver.Token/fetchToken) already provide.",
+    "failure_scenario": "There are two Crockford-ULID encoders and two `entire auth token` wrappers to keep in step. The copy here lacks livestream's monotonic ordering and entireapi's single-token and ULID checks, so a fix in one does not reach the other."
+  },
+  {
+    "file": "cmd/live-session-fake/sender.go",
+    "line": 37,
+    "summary": "This re-implements the batch/seq/ack/seq_gap delivery that internal/livestream already does, and overlaps tools/stream-replay, which already replays sessions to entire-api.",
+    "failure_scenario": "Protocol handling now lives in a third place, already diverging from livestream (no session_closed, no backoff, no token refresh). The fake can pass against a stub while exercising different delivery logic than the shipped client, which undercuts its value as a test for the viewer."
+  },
+  {
+    "file": "cmd/live-session-fake/main.go",
+    "line": 4,
+    "summary": "A developer-only, unshipped tool is placed under cmd/, but AGENTS.md describes cmd/ as the shipped `entire stream` command and tools/ as the home of developer tools (tools/stream-replay: 'developer tool, not shipped').",
+    "failure_scenario": "AGENTS.md: '`tools/stream-replay`: developer tool, not shipped' versus '`cmd/entire-stream`: the `entire stream` external command'. Putting the fake in cmd/ suggests it ships, and makes the archtest classification (finding 1) ambiguous. It should be tools/live-session-fake, classified alongside tools/stream-replay."
+  }
+]
+```</result>
+<usage><subagent_tokens>77387</subagent_tokens><tool_uses>14</tool_uses><duration_ms>116352</duration_ms></usage>
+</task-notification>
+
+---
+
+does it make sense to port it to the new architecture?
+
+---
+
+do the part on the branch
