@@ -44,12 +44,7 @@ where it goes, following [the architecture](stream-architecture.md).
    viewer can't tell why content is missing. Where: `sessionsource` and
    `livestream` emit; never transcript content.
 
-6. **Model.** What: show which model ran. Why: `session.open` leaves it out
-   (it must be identical on every run, and the model is only known after the
-   first reply), and the compact format has no model field, so neither live
-   nor stored sessions show it. Where: an optional field in the CLI's
-   transcript format (e.g. on assistant lines); nothing on our side beyond
-   the record.
+6. **Model.** What: show which model ran. Why: `session.open` leaves it out (it must be identical on every run, and the model is only known after the first reply), and the model changes within a session (`/model`, `--fallback-model`, `opusplan`). Done here: the CLI pin's Claude adapter puts the model in each assistant record's per-call usage snapshot (`usage.model`, repeated on the appends and usage records that replace the snapshot), so the stream sends it per message. Left: entire-api still pins a CLI whose records have no `usage`, so it drops the model; it needs that pin bumped and the model rendered (on `TranscriptMessage`, or a current model in the snapshot's session metadata), and the viewer has to show it. Where: entire-api and the viewer.
 
 7. **Images.** What: stream image content. Why: inline base64 would bloat
    records and hit the size caps, so images are not streamed. Where: follow
@@ -121,9 +116,10 @@ where it goes, following [the architecture](stream-architecture.md).
 ## Dependencies, release and cleanup
 
 16. **Pin a CLI release tag.** What: `go.mod` pins the CLI's merge commit on
-    `main` (`629396e3d`, "Merge pull request #2848 from
-    entireio/victor/export-jsonl-adapter"); no nightly tag contained it yet.
-    Pin the first v0.12.1 nightly (or release) that contains it. Why: a
+    `main` (`13074dbd5`, "Merge pull request #2858 from
+    entireio/alex/ent-3337-transcript-converters": per-call usage and model
+    on the Claude adapter's records); no nightly tag contains it yet.
+    Pin the first v0.12.2 nightly (or release) that contains it. Why: a
     commit on `main` can't disappear, but a tag names a tested build. A
     pseudo-version pin must stay on its repo's default branch: `mise run
     lint:pins` (run by `mise run lint` in CI) fails otherwise. Where:
