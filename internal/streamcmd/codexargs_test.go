@@ -18,6 +18,7 @@ const (
 	codexResume  = "resume"
 	codexModel   = "-m"
 	codexExecCmd = "exec"
+	codexImage   = "a.png"
 )
 
 // fakeCodexResolver: expect gives a pending session in the launch folder;
@@ -80,8 +81,8 @@ func TestChooseCodexSession(t *testing.T) {
 			want: newArgs("-c", "model=x", "--enable", "f", "--disable", "g", "--add-dir", "/d", "-p", "p", "-s", "read-only", "-a", "never",
 				"--local-provider", "ollama", "--remote-auth-token-env", "T", "--profile", "q")},
 		// -i takes values until the next option: "resume" is an image here.
-		{args: []string{"-i", "a.png", "b.png", codexModel, "x"}, want: newArgs("-i", "a.png", "b.png", codexModel, "x")},
-		{args: []string{"-i", "a.png", codexResume}, want: newArgs("-i", "a.png", codexResume)},
+		{args: []string{"-i", codexImage, "b.png", codexModel, "x"}, want: newArgs("-i", codexImage, "b.png", codexModel, "x")},
+		{args: []string{"-i", codexImage, codexResume}, want: newArgs("-i", codexImage, codexResume)},
 		// After --, everything is the prompt.
 		{args: []string{"--", codexResume}, want: newArgs("--", codexResume)},
 		{args: []string{"--search", "--oss", "hi"}, want: newArgs("--search", "--oss", "hi")},
@@ -98,7 +99,20 @@ func TestChooseCodexSession(t *testing.T) {
 		{args: []string{"-p", "q", codexResume, codexLastOption, "go on"}, last: true, id: codexID, want: resumed([]string{"-p", "q"}, sub, codexID, "go on")},
 		{args: []string{codexResume, codexModel, "x", codexLastOption}, last: true, id: codexID, want: resumed(nil, sub, codexID, codexModel, "x")},
 
+		// --image=… is one word: --last can still be rewritten.
+		{args: []string{codexResume, codexLastOption, "--image=a.png"}, last: true, id: codexID, want: resumed(nil, sub, codexID, "--image=a.png")},
+		// Only a --last before -- is the option.
+		{args: []string{codexResume, codexLastOption, "--", codexLastOption}, last: true, id: codexID, want: resumed(nil, sub, codexID, "--", codexLastOption)},
+		// An upper-case ID is taken lower-cased.
+		{args: []string{codexResume, strings.ToUpper(codexID), "go"}, id: codexID, want: resumed(nil, sub, codexID, "go")},
+
 		// Refused.
+		{args: []string{codexResume, codexLastOption, "-i", codexImage, "look"}, last: true, refused: "pass the session ID instead of --last when attaching images"},
+		{args: []string{codexResume, "--image", codexImage, codexLastOption}, last: true, refused: "instead of --last"},
+		{args: []string{"-h"}, refused: "run `codex --help` directly"},
+		{args: []string{"--help"}, refused: "run `codex --help` directly"},
+		{args: []string{"-V"}, refused: "run `codex --version` directly"},
+		{args: []string{codexResume, codexID, "--version"}, refused: "run `codex --version` directly"},
 		{args: []string{codexResume, codexLastOption}, refused: "no Codex session in this folder to resume"},
 		{args: []string{codexResume}, refused: "resume needs a session ID"},
 		{args: []string{codexResume, "my-session"}, refused: "my-session\": not a session"},

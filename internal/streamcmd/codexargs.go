@@ -46,6 +46,10 @@ var codexRefusedOptions = map[string]string{
 	"-C":                "-C/--cd: entire stream codex runs Codex in the folder you start it from; cd there instead",
 	"--cd":              "-C/--cd: entire stream codex runs Codex in the folder you start it from; cd there instead",
 	codexWorktreeOption: "--worktree runs the session in a new worktree, outside this checkout's stream",
+	"-h":                "run `codex --help` directly: there is nothing to stream",
+	"--help":            "run `codex --help` directly: there is nothing to stream",
+	"-V":                "run `codex --version` directly: there is nothing to stream",
+	"--version":         "run `codex --version` directly: there is nothing to stream",
 }
 
 // codexResumeRefused are refused with resume: they widen its picker.
@@ -224,21 +228,40 @@ func chooseCodexResume(args []string, at int, dir string, r codexResolver) (code
 	if err := refusedOption(rest, codexResumeRefused); err != nil {
 		return codex.Session{}, nil, err
 	}
-	id, idAt, last := "", -1, false
+	id, idAt, last, images := "", -1, false, false
+	var lasts []int // where --last is, as an option (not after --)
 	for _, a := range rest {
 		switch {
 		case a.option == codexLastOption:
 			last = true
+			lasts = append(lasts, a.i)
+		case slices.Contains(codexImageOptions, a.option) && slices.Contains(codexImageOptions, args[a.i]):
+			images = true // -i written apart: it takes the words that follow
 		case a.option == "" && !a.value && idAt < 0:
 			id, idAt = a.text, a.i
 		}
 	}
+	if lower := strings.ToLower(id); lower != id && validCodexID(lower) {
+		id = lower // Codex's IDs are lower case; accept them in any
+	}
 	var s codex.Session
 	var err error
-	tail := slices.Clone(args[at+1:])
+	var tail []string
+	for i := at + 1; i < len(args); i++ {
+		switch {
+		case slices.Contains(lasts, i):
+		case i == idAt:
+			tail = append(tail, id)
+		default:
+			tail = append(tail, args[i])
+		}
+	}
 	switch {
 	case last && idAt >= 0 && validCodexID(id):
 		return codex.Session{}, nil, errors.New("pass either resume <session-id> or resume --last, not both")
+	case last && images:
+		// The ID goes first after the rewrite: -i would take a prompt after it.
+		return codex.Session{}, nil, errors.New("pass the session ID instead of --last when attaching images")
 	case last:
 		l, lerr := r.latest(dir)
 		if errors.Is(lerr, codex.ErrUnknownSession) {
@@ -250,7 +273,6 @@ func chooseCodexResume(args []string, at int, dir string, r codexResolver) (code
 		if s, err = r.locate(l.ID); err != nil {
 			return codex.Session{}, nil, err
 		}
-		tail = slices.DeleteFunc(tail, func(a string) bool { return a == codexLastOption })
 		tail = append([]string{l.ID}, tail...)
 	case idAt < 0:
 		return codex.Session{}, nil, errors.New("codex resume needs a session ID here (its picker can't be followed): pass resume <session-id> or resume --last (see 'entire stream list')")

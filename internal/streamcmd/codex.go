@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/entireio/entire-stream/internal/codex"
@@ -106,6 +107,9 @@ func attachCodex(ctx context.Context, o streamOptions, ref, id string, errout io
 	}
 	status := &statusWriter{w: errout, agent: codex.AgentName, program: codexBinName}
 	cfg := codex.Config{Repo: project.Repo, CodexBin: codexBinName, Report: status.line}
+	if lower := strings.ToLower(id); validCodexID(lower) {
+		id = lower // Codex's IDs are lower case; accept them in any
+	}
 	session, err := codex.Locate(ctx, cfg, id, false)
 	if err != nil {
 		return fmt.Errorf("attach %s: %w", ref, err)

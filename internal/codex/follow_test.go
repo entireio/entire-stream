@@ -28,7 +28,8 @@ const (
 type fakeSession struct {
 	mu      sync.Mutex
 	changed int
-	calls   []string // "ended", "flush", "stop", in order
+	calls   []string      // "ended", "flush", "stop", in order
+	hang    chan struct{} // Flush waits for it (or its ctx) when set
 }
 
 func (s *fakeSession) Changed() { s.mu.Lock(); s.changed++; s.mu.Unlock() }
@@ -37,6 +38,12 @@ func (s *fakeSession) Stop()    { s.record("stop") }
 
 func (s *fakeSession) Flush(ctx context.Context) error {
 	s.record("flush")
+	if s.hang != nil {
+		select {
+		case <-s.hang:
+		case <-ctx.Done():
+		}
+	}
 	return ctx.Err()
 }
 
@@ -60,6 +67,7 @@ func (s *fakeSession) changes() int {
 
 // fakeStarter records every Start.
 type fakeStarter struct {
+	hang     chan struct{} // given to every session's Flush
 	mu       sync.Mutex
 	starts   []sessionsource.Transcript
 	sessions []*fakeSession
@@ -68,7 +76,7 @@ type fakeStarter struct {
 func (f *fakeStarter) Start(_ context.Context, t sessionsource.Transcript) (sessionsource.Session, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	s := &fakeSession{}
+	s := &fakeSession{hang: f.hang}
 	f.starts = append(f.starts, t)
 	f.sessions = append(f.sessions, s)
 	return s, nil
@@ -773,5 +781,83 @@ func TestFollowRerunNoDuplicates(t *testing.T) {
 	want := []string{"model " + testModel, "history u1", "history m1"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("log = %q, want %q", got, want)
+	}
+}
+
+// thread/closed before the stream starts: the session ends once it does.
+func TestFollowClosedBeforeStart(t *testing.T) {
+	t.Parallel()
+	d, cfg, _ := setup(t)
+	s := attached(t, d, cfg)
+	d.SetResumable(threadA, false)
+	st := &fakeStarter{}
+	done := follow(t.Context(), cfg, s, st, nil, fast)
+	waitFor(t, "a failed subscribe", func() bool { return len(requests(d, "thread/resume")) > 0 })
+	d.Broadcast("thread/closed", map[string]any{fieldThreadID: threadA})
+	time.Sleep(50 * time.Millisecond)
+	d.SetResumable(threadA, true)
+	if err := result(t, done); err != nil {
+		t.Fatal(err)
+	}
+	_, sess := st.first()
+	if calls := sess.log(); calls != callsEnded {
+		t.Fatalf("session calls = %s", calls)
+	}
+}
+
+// A failure writes the pending deltas first.
+func TestFollowFailWritesDeltas(t *testing.T) {
+	t.Parallel()
+	d, cfg, _ := setup(t)
+	s := attached(t, d, cfg)
+	st := &fakeStarter{}
+	timing := fast
+	timing.flush = time.Hour
+	done := follow(t.Context(), cfg, s, st, nil, timing)
+	streaming(t, d, st)
+	d.ToSubscribers(threadA, methodItemStarted, notif(methodItemStarted, threadA, agent("m1", "")).Params)
+	d.ToSubscribers(threadA, "item/agentMessage/delta", map[string]any{fieldThreadID: threadA, keyItemID: "m1", keyDelta: "Hi"})
+	waitFor(t, "m1 started", func() bool { return logged(t, cfg.Repo, "item/started m1") })
+	time.Sleep(50 * time.Millisecond) // the delta is queued after the start
+	d.DropAll()
+	if err := result(t, done); err == nil {
+		t.Fatal("no error after the connection was lost")
+	}
+	if !logged(t, cfg.Repo, "text m1") {
+		t.Fatal("the pending delta was not written")
+	}
+}
+
+// Cancelled during the final flush: reported as stopped, not given up.
+func TestFollowStoppedDuringFlush(t *testing.T) {
+	t.Parallel()
+	d, cfg, r := setup(t)
+	s := attached(t, d, cfg)
+	st := &fakeStarter{hang: make(chan struct{})}
+	end := make(chan struct{})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := follow(ctx, cfg, s, st, end, fast)
+	streaming(t, d, st)
+	close(end)
+	_, sess := st.first()
+	waitFor(t, "the final flush", func() bool { return strings.Contains(sess.log(), "flush") })
+	cancel()
+	if err := result(t, done); err != nil {
+		t.Fatal(err)
+	}
+	if r.count("Stopped sending the last events") != 1 {
+		t.Fatalf("reports: %q", r.all())
+	}
+}
+
+// Cancelled before it starts, Follow returns nil.
+func TestFollowCancelledBeforeDial(t *testing.T) {
+	t.Parallel()
+	d, cfg, _ := setup(t)
+	s := attached(t, d, cfg)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := followWith(ctx, cfg, s, &fakeStarter{}, nil, fast); err != nil {
+		t.Fatalf("err = %v", err)
 	}
 }

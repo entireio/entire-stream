@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/entireio/cli/transcript"
 )
@@ -429,7 +430,40 @@ func TestAdapterChunkingAndReplay(t *testing.T) {
 // message content and tool results.
 func TestAdapterMatchesStored(t *testing.T) {
 	t.Parallel()
-	live := folded(t, newAdapter().Feed(daemonLog(t)))
+	assertMatchesStored(t, daemonLog(t))
+}
+
+// The promise through history lines: each completed item of the fixture as
+// a thread/turns/list item of a completed turn.
+func TestAdapterHistoryMatchesStored(t *testing.T) {
+	t.Parallel()
+	var log []byte
+	for _, line := range fixture(t, "daemon.jsonl") {
+		var n struct {
+			Method string `json:"method"`
+			Params struct {
+				Item          json.RawMessage `json:"item"`
+				TurnID        string          `json:"turnId"`
+				CompletedAtMs int64           `json:"completedAtMs"`
+			} `json:"params"`
+		}
+		if err := json.Unmarshal(line, &n); err != nil {
+			t.Fatal(err)
+		}
+		if n.Method != methodItemCompleted {
+			continue
+		}
+		log = append(log, logLines(t, logEntry{Op: opHistory, TurnID: n.Params.TurnID, TurnStatus: statusCompleted,
+			At: formatTime(time.UnixMilli(n.Params.CompletedAtMs)), Item: n.Params.Item})...)
+	}
+	assertMatchesStored(t, log)
+}
+
+// assertMatchesStored checks the promise on the records of log: every
+// completed item of the daemon fixture folds as Convert stores it.
+func assertMatchesStored(t *testing.T, log []byte) {
+	t.Helper()
+	live := folded(t, newAdapter().Feed(log))
 
 	var rollout []byte
 	for _, line := range fixture(t, "rollout.jsonl") {

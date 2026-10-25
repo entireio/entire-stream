@@ -27,9 +27,10 @@ const (
 	// unsubscribeTimeout bounds the unsubscribe after ctx was cancelled.
 	unsubscribeTimeout = 2 * time.Second
 	// maxHeld bounds the bytes of this thread's notifications held while
-	// its history is read. With the connection's queue (queueLimit), what
-	// the daemon sent and Follow hasn't logged stays under 320 MiB.
-	maxHeld = 64 << 20
+	// its history is read, well above the line limit (64 MiB) so one large
+	// item fits. With the connection's queue (queueLimit, 256 MiB), what
+	// the daemon sent and Follow hasn't logged stays under 384 MiB.
+	maxHeld = 128 << 20
 )
 
 // followTiming is Follow's timing; tests shorten it.
@@ -90,6 +91,10 @@ func followWith(ctx context.Context, cfg Config, s Session, sessions Starter, en
 	}
 	if cfg.FinalFlush <= 0 {
 		cfg.FinalFlush = defaultFinalFlush
+	}
+	if ctx.Err() != nil { // cancelled already: as a cancel later, nil
+		s.Close()
+		return nil
 	}
 	c := s.conn
 	if c == nil {
