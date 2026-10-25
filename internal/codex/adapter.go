@@ -21,9 +21,11 @@ const (
 	// shown: its last 64 KiB. A completed command shows its own output.
 	maxOutput = 64 << 10
 	// maxOrphans and maxOrphanText bound the agent text kept for items not
-	// started yet; more is dropped.
+	// started yet; more is dropped. maxDropped bounds the IDs remembered
+	// for orphans dropped whole.
 	maxOrphans    = 256
 	maxOrphanText = 64 << 10
+	maxDropped    = 256
 )
 
 // adapter turns a thread log into records, with the CLI's Codex mapping.
@@ -31,20 +33,32 @@ const (
 // Records carry the item's own times, so replaying the log from line 1
 // gives the same records. Once an item completes only its ID is kept.
 type adapter struct {
-	pending   []byte
-	items     map[string]codexitem.Item   // latest state of items not yet completed
-	seeded    map[string]bool             // items whose state came from a history line
+	pending []byte
+	items   map[string]codexitem.Item // latest state of items not yet completed
+	// seeded holds open items that ignore deltas until they complete:
+	// those whose state came from a history line (deltas since the
+	// subscribe overlap it by an unknown amount), and those that lost
+	// deltas as orphans (more would not extend what is shown).
+	seeded    map[string]bool
 	text      map[string]*strings.Builder // agent text from deltas, per open item
 	output    map[string][]byte           // command output so far, last maxOutput bytes
-	orphans   map[string]*strings.Builder // deltas for unknown items
+	orphans   map[string]*orphan          // deltas for unknown items
+	dropped   map[string]bool             // orphans dropped whole (at most maxDropped)
+	droppedQ  []string                    // dropped's IDs, oldest first
 	completed map[string]bool             // IDs only
+}
+
+// orphan is the agent text of an item not started yet.
+type orphan struct {
+	text strings.Builder
+	cut  bool // some was dropped at maxOrphanText
 }
 
 func newAdapter() *adapter {
 	return &adapter{
 		items: map[string]codexitem.Item{}, seeded: map[string]bool{},
 		text: map[string]*strings.Builder{}, output: map[string][]byte{},
-		orphans: map[string]*strings.Builder{}, completed: map[string]bool{},
+		orphans: map[string]*orphan{}, dropped: map[string]bool{}, completed: map[string]bool{},
 	}
 }
 
@@ -133,17 +147,35 @@ func (a *adapter) item(it codexitem.Item, done, seeded bool) []transcript.Record
 		delete(a.text, it.ID)
 		delete(a.output, it.ID)
 		delete(a.orphans, it.ID)
+		delete(a.dropped, it.ID)
 		return transcript.CodexItemRecords(it, "")
 	}
 	if a.seeded[it.ID] && !seeded {
 		return nil // history already showed it, as late as the subscribe
 	}
-	if seeded {
+	switch o, isOrphan := a.orphans[it.ID]; {
+	case seeded:
+		// A seeded item shows its history text and output until it
+		// completes; its deltas are ignored (see seeded).
 		a.seeded[it.ID] = true
 		delete(a.text, it.ID)
-	} else if o, ok := a.orphans[it.ID]; ok {
 		delete(a.orphans, it.ID)
-		a.text[it.ID] = o
+		delete(a.dropped, it.ID)
+		delete(a.output, it.ID)
+		if it.Kind == codexitem.KindCommand && it.Output != "" {
+			a.output[it.ID] = tail([]byte(it.Output))
+		}
+	case isOrphan:
+		delete(a.orphans, it.ID)
+		b := &strings.Builder{}
+		b.WriteString(o.text.String())
+		a.text[it.ID] = b
+		if o.cut {
+			a.seeded[it.ID] = true
+		}
+	case a.dropped[it.ID]:
+		delete(a.dropped, it.ID)
+		a.seeded[it.ID] = true
 	}
 	a.items[it.ID] = it
 	return a.records(it.ID)
@@ -182,18 +214,38 @@ func (a *adapter) agentDelta(id, delta string) []transcript.Record {
 	return a.records(id)
 }
 
-// orphan keeps text for an item not started yet, within the bounds.
+// orphan keeps text for an item not started yet, within the bounds. An
+// orphan cut at maxOrphanText, or dropped whole past maxOrphans (its ID
+// remembered, at most maxDropped), ignores its deltas once started.
 func (a *adapter) orphan(id, delta string) {
-	b := a.orphans[id]
-	if b == nil {
+	if a.dropped[id] {
+		return
+	}
+	o := a.orphans[id]
+	if o == nil {
 		if len(a.orphans) >= maxOrphans {
+			a.drop(id)
 			return
 		}
-		b = &strings.Builder{}
-		a.orphans[id] = b
+		o = &orphan{}
+		a.orphans[id] = o
 	}
-	if room := maxOrphanText - b.Len(); room > 0 {
-		b.WriteString(cutRunes(delta, room))
+	room := maxOrphanText - o.text.Len()
+	kept := cutRunes(delta, max(room, 0))
+	o.text.WriteString(kept)
+	if len(kept) < len(delta) {
+		o.cut = true
+	}
+}
+
+// drop remembers an orphan dropped whole, evicting the oldest past
+// maxDropped.
+func (a *adapter) drop(id string) {
+	a.dropped[id] = true
+	a.droppedQ = append(a.droppedQ, id)
+	for len(a.droppedQ) > maxDropped {
+		delete(a.dropped, a.droppedQ[0])
+		a.droppedQ = a.droppedQ[1:]
 	}
 }
 
@@ -209,19 +261,26 @@ func cutRunes(s string, n int) string {
 }
 
 // outputDelta adds a running command's output, keeping its last maxOutput
-// bytes cut at a rune boundary.
+// bytes. A seeded command shows its history output until it completes:
+// deltas since the subscribe overlap it by an unknown amount, as for text.
 func (a *adapter) outputDelta(id, delta string) []transcript.Record {
 	it, ok := a.items[id]
-	if !ok || a.completed[id] || it.Kind != codexitem.KindCommand {
+	if !ok || a.completed[id] || a.seeded[id] || it.Kind != codexitem.KindCommand {
 		return nil
 	}
-	a.output[id] = append(a.output[id], delta...)
-	if out := a.output[id]; len(out) > maxOutput {
-		cut := len(out) - maxOutput
-		for cut < len(out) && !utf8.RuneStart(out[cut]) {
-			cut++
-		}
-		a.output[id] = append([]byte(nil), out[cut:]...)
-	}
+	a.output[id] = tail(append(a.output[id], delta...))
 	return a.records(id)
+}
+
+// tail is out's last maxOutput bytes, starting on a rune boundary (out
+// itself when short enough).
+func tail(out []byte) []byte {
+	if len(out) <= maxOutput {
+		return out
+	}
+	cut := len(out) - maxOutput
+	for cut < len(out) && !utf8.RuneStart(out[cut]) {
+		cut++
+	}
+	return append([]byte(nil), out[cut:]...)
 }

@@ -6,7 +6,8 @@ import (
 )
 
 // lineModel is the model a log line names, or "" (sessionsource's
-// Transcript.Model): a model line's model.
+// Transcript.Model): a model line's model. The prefix check is exact
+// because op is the first key json.Marshal writes for a logEntry.
 func lineModel(line []byte) string {
 	if !bytes.HasPrefix(line, []byte(`{"op":"model"`)) {
 		return ""

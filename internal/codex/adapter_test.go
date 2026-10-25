@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/entireio/cli/transcript"
 )
@@ -66,8 +67,10 @@ func historyLine(t *testing.T, item map[string]any, turnStatus string) logEntry 
 
 func command(id, status, output string) map[string]any {
 	m := map[string]any{keyType: typeCommand, "id": id, "command": "/bin/zsh -lc 'ls'", "cwd": "/w", "status": status}
-	if status != statusInProgress {
+	if output != "" || status != statusInProgress {
 		m["aggregatedOutput"] = output
+	}
+	if status != statusInProgress {
 		m["exitCode"] = 0
 	}
 	return m
@@ -283,8 +286,8 @@ func TestAdapterOrphanDeltas(t *testing.T) {
 		t.Fatalf("%d orphans kept", len(b.orphans))
 	}
 	for id, o := range b.orphans {
-		if o.Len() > maxOrphanText {
-			t.Fatalf("orphan %s holds %d bytes", id, o.Len())
+		if o.text.Len() > maxOrphanText {
+			t.Fatalf("orphan %s holds %d bytes", id, o.text.Len())
 		}
 	}
 }
@@ -386,7 +389,20 @@ func daemonLog(t *testing.T) []byte {
 // Chunking and replay don't change the records.
 func TestAdapterChunkingAndReplay(t *testing.T) {
 	t.Parallel()
-	log := daemonLog(t)
+	// The fixture, then a seeded running command with output deltas (ignored)
+	// completing, a running command with deltas completing, and history
+	// items of a finished turn.
+	log := append(daemonLog(t), logLines(t,
+		historyLine(t, command("h1", statusInProgress, "seed\n"), statusInProgress),
+		logEntry{Op: opOutput, ItemID: "h1", Text: "ignored\n"},
+		itemLine(t, methodItemStarted, command("c1", statusInProgress, ""), 1000),
+		logEntry{Op: opOutput, ItemID: "c1", Text: "a\n"},
+		logEntry{Op: opOutput, ItemID: "c1", Text: "b\n"},
+		itemLine(t, methodItemCompleted, command("c1", statusCompleted, "a\nb\n"), 2000),
+		itemLine(t, methodItemCompleted, command("h1", statusCompleted, "seed\nmore\n"), 2000),
+		historyLine(t, agent("m9", "done"), statusCompleted),
+		historyLine(t, command("h2", statusInProgress, ""), "interrupted"),
+	)...)
 	want := newAdapter().Feed(log)
 	if len(want) == 0 {
 		t.Fatal("no records from the fixture")
@@ -465,6 +481,9 @@ func TestAdapterMatchesStored(t *testing.T) {
 		}
 	}
 	t.Logf("completed items: %d; matched stored by type: %v; invisible on both sides: %v", len(completed), matched, invisible)
+	if n, m, i := len(completed), sum(matched), sum(invisible); n != 27 || m != 17 || i != 10 {
+		t.Errorf("%d completed items, %d matched, %d invisible; want 27, 17 and 10", n, m, i)
+	}
 	for id := range stored {
 		if _, ok := completed[id]; !ok {
 			t.Logf("stored only (not in the daemon capture): %s", id)
@@ -476,8 +495,124 @@ func TestAdapterMatchesStored(t *testing.T) {
 // completed.
 func (a *adapter) assertEmpty(t *testing.T) {
 	t.Helper()
-	if len(a.items)+len(a.seeded)+len(a.text)+len(a.output)+len(a.orphans) != 0 {
-		t.Fatalf("state left: items %d, seeded %d, text %d, output %d, orphans %d",
-			len(a.items), len(a.seeded), len(a.text), len(a.output), len(a.orphans))
+	if len(a.items)+len(a.seeded)+len(a.text)+len(a.output)+len(a.orphans)+len(a.dropped) != 0 {
+		t.Fatalf("state left: items %d, seeded %d, text %d, output %d, orphans %d, dropped %d",
+			len(a.items), len(a.seeded), len(a.text), len(a.output), len(a.orphans), len(a.dropped))
 	}
+}
+
+func sum(m map[string]int) int {
+	n := 0
+	for _, v := range m {
+		n += v
+	}
+	return n
+}
+
+// A live item/started after the item was seeded from history is ignored.
+func TestAdapterStartedAfterSeedIgnored(t *testing.T) {
+	t.Parallel()
+	a := newAdapter()
+	a.Feed(logLines(t, historyLine(t, command("c1", statusInProgress, "seed\n"), statusInProgress)))
+	if recs := a.Feed(logLines(t, itemLine(t, methodItemStarted, command("c1", statusInProgress, ""), 1000))); len(recs) != 0 {
+		t.Fatalf("records for a live start after a seed: %v", recs)
+	}
+}
+
+// A seeded running command shows its history output; output deltas are
+// ignored until it completes.
+func TestAdapterSeededCommandOutput(t *testing.T) {
+	t.Parallel()
+	a := newAdapter()
+	big := strings.Repeat("é", maxOutput) + "seed"
+	all := a.Feed(logLines(t, historyLine(t, command("c1", statusInProgress, big), statusInProgress)))
+	r := resultOf(t, folded(t, all)["c1"])
+	out, ok := r["output"].(string)
+	if !ok || len(out) > maxOutput || !strings.HasSuffix(out, "seed") || !utf8.ValidString(out) {
+		t.Fatalf("seeded output: %d bytes", len(out))
+	}
+	if recs := a.Feed(logLines(t, logEntry{Op: opOutput, ItemID: "c1", Text: "more"})); len(recs) != 0 {
+		t.Fatalf("records for a seeded command's delta: %v", recs)
+	}
+	all = append(all, a.Feed(logLines(t, itemLine(t, methodItemCompleted, command("c1", statusCompleted, "final"), 2000)))...)
+	if r := resultOf(t, folded(t, all)["c1"]); r["output"] != "final" {
+		t.Fatalf("completed output = %v", r["output"])
+	}
+	a.assertEmpty(t)
+}
+
+// An orphan cut at its size cap shows its kept text (a prefix) and ignores
+// later deltas until completion.
+func TestAdapterOrphanCutAtSize(t *testing.T) {
+	t.Parallel()
+	a := newAdapter()
+	first := strings.Repeat("a", maxOrphanText-1)
+	a.Feed(logLines(t, logEntry{Op: opText, ItemID: "m1", Text: first + "bc"}))
+	all := a.Feed(logLines(t, itemLine(t, methodItemStarted, agent("m1", ""), 1000)))
+	if got := agentText(t, folded(t, all)["m1"]); got != first+"b" {
+		t.Fatalf("shown %d bytes", len(got))
+	}
+	if recs := a.Feed(logLines(t, logEntry{Op: opText, ItemID: "m1", Text: "d"})); len(recs) != 0 {
+		t.Fatalf("records for a delta after a cut: %v", recs)
+	}
+	all = append(all, a.Feed(logLines(t, itemLine(t, methodItemCompleted, agent("m1", first+"bcd"), 2000)))...)
+	if got := agentText(t, folded(t, all)["m1"]); got != first+"bcd" {
+		t.Fatalf("final text: %d bytes", len(got))
+	}
+	a.assertEmpty(t)
+}
+
+// An orphan dropped whole at the count cap ignores its deltas once started;
+// the dropped IDs are bounded.
+func TestAdapterOrphanDroppedAtCount(t *testing.T) {
+	t.Parallel()
+	a := newAdapter()
+	for i := range maxOrphans {
+		a.Feed(logLines(t, logEntry{Op: opText, ItemID: fmt.Sprint("o", i), Text: "x"}))
+	}
+	a.Feed(logLines(t, logEntry{Op: opText, ItemID: "m1", Text: "Hel"}))
+	all := a.Feed(logLines(t, itemLine(t, methodItemStarted, agent("m1", ""), 1000)))
+	if recs := a.Feed(logLines(t, logEntry{Op: opText, ItemID: "m1", Text: "lo"})); len(recs) != 0 {
+		t.Fatalf("records for a dropped orphan's delta: %v", recs)
+	}
+	all = append(all, a.Feed(logLines(t, itemLine(t, methodItemCompleted, agent("m1", "Hello"), 2000)))...)
+	if got := agentText(t, folded(t, all)["m1"]); got != "Hello" {
+		t.Fatalf("final text = %q", got)
+	}
+	for i := range maxDropped + 10 {
+		a.Feed(logLines(t, logEntry{Op: opText, ItemID: fmt.Sprint("d", i), Text: "x"}))
+	}
+	if len(a.dropped) != maxDropped || len(a.droppedQ) != maxDropped {
+		t.Fatalf("dropped IDs kept: %d (queue %d)", len(a.dropped), len(a.droppedQ))
+	}
+}
+
+func TestCutRunes(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		s    string
+		n    int
+		want string
+	}{
+		{"héllo", 2, "h"}, // é is 2 bytes: not split
+		{"héllo", 3, "hé"},
+		{"日本", 5, "日"},
+		{"日本", 0, ""},
+		{"abc", 10, "abc"},
+	} {
+		if got := cutRunes(tc.s, tc.n); got != tc.want {
+			t.Errorf("cutRunes(%q, %d) = %q, want %q", tc.s, tc.n, got, tc.want)
+		}
+	}
+}
+
+// A history line for a completed item is timed at its at.
+func TestAdapterCompletedHistoryUsesAt(t *testing.T) {
+	t.Parallel()
+	a := newAdapter()
+	all := a.Feed(logLines(t, historyLine(t, command("c1", statusCompleted, "out"), statusCompleted)))
+	if line := folded(t, all)["c1"]; line == nil || line["ts"] != historyAt {
+		t.Fatalf("line = %v", line)
+	}
+	a.assertEmpty(t)
 }
