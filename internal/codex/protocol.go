@@ -122,15 +122,17 @@ const listLimit = 200
 // (ThreadSourceKind values; accepted by the real 0.164 daemon).
 var rootSourceKinds = []string{"cli", "vscode", "exec", "appServer", "unknown"}
 
-// listThreads returns the non-subagent threads whose cwd is exactly cwd,
-// newest first by update, at most listLimit.
+// listThreads returns the non-subagent threads whose cwd is exactly cwd
+// (every folder's for ""), newest first by update, at most listLimit.
 func listThreads(ctx context.Context, c *conn, cwd string) ([]Thread, error) {
 	var r struct {
 		Data []Thread `json:"data"`
 	}
-	if err := c.call(ctx, "thread/list", map[string]any{
-		"cwd": cwd, "sortKey": "updated_at", "limit": listLimit, "sourceKinds": rootSourceKinds,
-	}, &r); err != nil {
+	params := map[string]any{"sortKey": "updated_at", "limit": listLimit, "sourceKinds": rootSourceKinds}
+	if cwd != "" {
+		params["cwd"] = cwd
+	}
+	if err := c.call(ctx, "thread/list", params, &r); err != nil {
 		return nil, err
 	}
 	var out []Thread

@@ -254,8 +254,8 @@ func TestSubscribe(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.ToSubscribers(threadA, "item/completed", map[string]any{fieldThreadID: threadA})
-	d.Broadcast("thread/started", map[string]any{})
-	if got := waitNotifications(t, c, 1); got[0].Method != "thread/started" {
+	d.Broadcast(methodThreadStarted, map[string]any{})
+	if got := waitNotifications(t, c, 1); got[0].Method != methodThreadStarted {
 		t.Fatalf("after unsubscribe got %+v", got)
 	}
 }
@@ -342,7 +342,7 @@ func TestUnreadNotificationsNeverBlockReplies(t *testing.T) {
 	c := connect(t, d)
 	const n = 2000
 	for i := range n {
-		d.Broadcast("thread/started", map[string]any{"n": i})
+		d.Broadcast(methodThreadStarted, map[string]any{"n": i})
 	}
 	if _, err := loadedThreads(t.Context(), c); err != nil {
 		t.Fatal(err)
@@ -386,7 +386,7 @@ func TestQueueOverflowClosesConnection(t *testing.T) {
 	}
 	t.Cleanup(c.close)
 	for range 20 {
-		d.Broadcast("thread/started", map[string]any{"pad": strings.Repeat("x", 100)})
+		d.Broadcast(methodThreadStarted, map[string]any{"pad": strings.Repeat("x", 100)})
 	}
 	select {
 	case <-c.done():
@@ -429,7 +429,7 @@ func TestControlSocket(t *testing.T) {
 	post("/broadcast", `{"method":"thread/started","params":{"thread":{"id":"`+threadB+`"}}}`)
 	post("/subscribers/"+threadA, `{"method":"item/completed","params":{"threadId":"`+threadA+`"}}`)
 	got := waitNotifications(t, c, 2)
-	if got[0].Method != "thread/started" || got[1].Method != "item/completed" ||
+	if got[0].Method != methodThreadStarted || got[1].Method != "item/completed" ||
 		!strings.Contains(string(got[0].Params), threadB) {
 		t.Fatalf("notifications = %+v", got)
 	}
