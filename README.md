@@ -88,6 +88,8 @@ ran in, each non-alphanumeric character as ->/<id>.jsonl` prints `MATCH` when th
 snapshot matches the transcript (add `--expect-open` for an attached session,
 which stays open).
 
+For the viewer, `go run ./tools/live-session-fake --context localhost:8180 --api http://localhost:8082 --repo-id 01M5CMNQ3J4T730J7VG190KSD0 --repo-slug <forge/project/repo> --scenario tools` plays a scripted session (`basic`, `tools`, `long` or `drop`) with what a Claude transcript doesn't give yet: turn events, replies growing a few words at a time, drop records. It prints each session's viewer link, and Ctrl-C closes the sessions as detached.
+
 Status never lands in Claude's terminal UI. `entire stream claude`'s stderr
 shows the target and the log path before `claude` starts, and after it exits
 a summary per session (`session <id>: closed, N events acked`, or open, plus
@@ -144,7 +146,7 @@ Tooling is pinned in `mise.toml` (Go, golangci-lint, shellcheck); `mise
 install` sets it up.
 
 ```sh
-mise run build     # entire-stream and stream-replay into bin/
+mise run build     # entire-stream and the tools into bin/
 mise run test      # unit tests
 mise run test:ci   # unit tests with -race (what CI runs)
 mise run lint      # golangci-lint, gofmt, go mod tidy, shellcheck, mise.toml
