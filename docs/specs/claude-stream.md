@@ -683,12 +683,7 @@ lines of the transcript file (`stream-replay --check`):
 
 The CLI pin is also in [the follow-ups](../stream-followups.md).
 
-- `github.com/entireio/cli` is pinned by pseudo-version to its merge commit
-  on `main` (`13074dbd5`: per-call usage and model on assistant records,
-  merged from `alex/ent-3337-transcript-converters`, after the adapter
-  export, `result.agent.id` and by-id tool results). Pin the first
-  nightly or release tag that contains it. `mise run lint:pins` fails if a
-  pseudo-version pin is not on its repo's default branch.
+- `github.com/entireio/cli` is pinned by pseudo-version to its merge commit on `main` (`68c520d89`: after per-call usage and model on the Claude adapter's assistant records (#2858) came the Codex and Pi converters' per-call usage and model (#2859, #2862) and a Pi image codec (#2891); before them the adapter export, `result.agent.id` and by-id tool results). Pin the first nightly or release tag that contains it. `mise run lint:pins` fails if a pseudo-version pin is not on its repo's default branch.
 - The 32 MiB per-session server cap is a v0 guess; report real session sizes
   if they get close. Seen so far (phase 7): the end-to-end sessions'
   transcripts were 0.2-0.4 MiB, and the largest of 303 local Claude
