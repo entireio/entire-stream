@@ -12,13 +12,16 @@ import (
 )
 
 const (
-	codexID      = "01a17007-99aa-7952-9f6d-f9d9cd82e9d0"
-	codexOtherID = "01a17007-0000-7000-8000-00000000000b"
-	codexGoneID  = "01a17007-0000-7000-8000-00000000000c" // its cwd no longer exists
-	codexResume  = "resume"
-	codexModel   = "-m"
-	codexExecCmd = "exec"
-	codexImage   = "a.png"
+	codexID           = "01a17007-99aa-7952-9f6d-f9d9cd82e9d0"
+	codexOtherID      = "01a17007-0000-7000-8000-00000000000b"
+	codexGoneID       = "01a17007-0000-7000-8000-00000000000c" // its cwd no longer exists
+	codexResume       = "resume"
+	codexModel        = "-m"
+	codexExecCmd      = "exec"
+	codexImage        = "a.png"
+	approvalNever     = "never"
+	sandboxReadOnly   = "read-only"
+	permissionRefusal = "permission overrides"
 )
 
 // fakeCodexResolver: expect gives a pending session in the launch folder;
@@ -70,15 +73,19 @@ func TestChooseCodexSession(t *testing.T) {
 		refused string // a part of the refusal
 	}{
 		// A new session.
+		// Permission options are fine on a new session; the flags take no value.
+		{args: []string{"-a", approvalNever, "-s", sandboxReadOnly, "hi"}, want: newArgs("-a", approvalNever, "-s", sandboxReadOnly, "hi")},
+		{args: []string{"--approve-for-me", "hi"}, want: newArgs("--approve-for-me", "hi")},
+		{args: []string{"--dangerously-bypass-approvals-and-sandbox", codexResume, codexID}, refused: permissionRefusal},
 		{args: nil, want: newArgs()},
 		{args: []string{"fix the bug"}, want: newArgs("fix the bug")},
 		{args: []string{codexModel, "o3", "hi"}, want: newArgs(codexModel, "o3", "hi")},
 		{args: []string{"--model=o3", "hi"}, want: newArgs("--model=o3", "hi")},
 		// An option's value is not a subcommand.
 		{args: []string{codexModel, codexExecCmd}, want: newArgs(codexModel, codexExecCmd)},
-		{args: []string{"-c", "model=x", "--enable", "f", "--disable", "g", "--add-dir", "/d", "-p", "p", "-s", "read-only", "-a", "never",
+		{args: []string{"-c", "model=x", "--enable", "f", "--disable", "g", "--add-dir", "/d", "-p", "p", "-s", sandboxReadOnly, "-a", approvalNever,
 			"--local-provider", "ollama", "--remote-auth-token-env", "T", "--profile", "q"},
-			want: newArgs("-c", "model=x", "--enable", "f", "--disable", "g", "--add-dir", "/d", "-p", "p", "-s", "read-only", "-a", "never",
+			want: newArgs("-c", "model=x", "--enable", "f", "--disable", "g", "--add-dir", "/d", "-p", "p", "-s", sandboxReadOnly, "-a", approvalNever,
 				"--local-provider", "ollama", "--remote-auth-token-env", "T", "--profile", "q")},
 		// -i takes values until the next option: "resume" is an image here.
 		{args: []string{"-i", codexImage, "b.png", codexModel, "x"}, want: newArgs("-i", codexImage, "b.png", codexModel, "x")},
@@ -111,6 +118,15 @@ func TestChooseCodexSession(t *testing.T) {
 		{args: []string{codexResume, "--image", codexImage, codexLastOption}, last: true, refused: "instead of --last"},
 		// --last ends -i's values here; after the rewrite, "look" would be an image.
 		{args: []string{codexResume, "-i", codexImage, codexLastOption, "look"}, last: true, refused: "instead of --last"},
+		// Permission overrides on resume, before or after it, in every form.
+		{args: []string{"-a", approvalNever, codexResume, codexID}, refused: permissionRefusal},
+		{args: []string{codexResume, codexID, "--ask-for-approval", approvalNever}, refused: permissionRefusal},
+		{args: []string{"--ask-for-approval=never", codexResume, codexLastOption}, last: true, refused: permissionRefusal},
+		{args: []string{codexResume, "-s", sandboxReadOnly, codexID}, refused: permissionRefusal},
+		{args: []string{"--sandbox=danger-full-access", codexResume, codexID}, refused: permissionRefusal},
+		{args: []string{"-sread-only", codexResume, codexID}, refused: permissionRefusal},
+		{args: []string{"--approve-for-me", codexResume, codexID}, refused: permissionRefusal},
+		{args: []string{codexResume, codexID, "--dangerously-bypass-approvals-and-sandbox"}, refused: permissionRefusal},
 		{args: []string{"-h"}, refused: "run `codex --help` directly"},
 		{args: []string{"--help"}, refused: "run `codex --help` directly"},
 		{args: []string{"-V"}, refused: "run `codex --version` directly"},

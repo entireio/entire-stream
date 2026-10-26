@@ -52,6 +52,20 @@ var codexRefusedOptions = map[string]string{
 	"--version":         "run `codex --version` directly: there is nothing to stream",
 }
 
+// codexPermissionRefusal: Codex 0.156.1 on its daemon refuses permission
+// overrides on resume ("Permission overrides are not supported when resuming
+// a remote task.") and exits, after the stream started.
+const codexPermissionRefusal = "Codex doesn't accept permission overrides when resuming a session on its daemon; set them in the resumed session instead"
+
+// codexResumePermissions are the permission overrides refused with resume,
+// before or after it (-a and -s take a value; the others are flags).
+var codexResumePermissions = map[string]string{
+	"-a": codexPermissionRefusal, "--ask-for-approval": codexPermissionRefusal,
+	"-s": codexPermissionRefusal, "--sandbox": codexPermissionRefusal,
+	"--approve-for-me":                           codexPermissionRefusal,
+	"--dangerously-bypass-approvals-and-sandbox": codexPermissionRefusal,
+}
+
 // codexResumeRefused are refused with resume: they widen its picker.
 var codexResumeRefused = map[string]string{
 	"--all":                     "--all widens resume's picker; pass resume <session-id> (see 'entire stream list')",
@@ -207,6 +221,9 @@ func chooseCodexSession(args []string, dir string, r codexResolver) (codex.Sessi
 			return codex.Session{}, nil, fmt.Errorf("codex %s %s; entire stream codex streams interactive sessions only (run it as plain codex)", name, why)
 		}
 		if name == codexResumeCmd {
+			if err := refusedOption(scanned, codexResumePermissions); err != nil {
+				return codex.Session{}, nil, err
+			}
 			return chooseCodexResume(args, sub, dir, r)
 		}
 	}
