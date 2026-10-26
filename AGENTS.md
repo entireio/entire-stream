@@ -11,6 +11,9 @@ code: the Claude, Pi and Codex live streams.
   transcript to entire-api and checks the server's snapshot (`--check`).
 - `tools/codex-capture` (dev: records the Codex daemon's messages beside a
   real Codex session, for the Codex stream's design and fixtures).
+- `tools/live-session-fake`: developer tool, not shipped. It plays scripted
+  sessions (turn events, drops, subagents) to entire-api for the viewer,
+  through `livestream`.
 - `internal/streamcmd` (command), `internal/claude` (agent: finds and follows
   one session's transcript), `internal/pi` (agent: finds and follows a Pi
   session file; holds the temporary Pi adapter and a copy of the Pi JSONL

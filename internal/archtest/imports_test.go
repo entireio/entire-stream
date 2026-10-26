@@ -87,6 +87,7 @@ var final = []string{
 	module + "/cmd/entire-stream",
 	module + "/tools/stream-replay",
 	module + "/tools/codex-capture",
+	module + "/tools/live-session-fake",
 }
 
 // shared lists the packages that are not part of the live stream's

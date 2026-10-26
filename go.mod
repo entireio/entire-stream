@@ -4,7 +4,7 @@ go 1.27.3
 
 require (
 	github.com/coder/websocket v1.8.15
-	github.com/entireio/cli v0.12.1-nightly.202610230625.e04328a5d.0.20261023102046-629396e3d69d
+	github.com/entireio/cli v0.12.2-nightly.202610242156.e7c039372.0.20261025172346-13074dbd54dc
 	github.com/fsnotify/fsnotify v1.10.1
 )
 

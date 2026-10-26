@@ -8,8 +8,8 @@ github.com/coder/websocket v1.8.15 h1:6B2JPeOGlpff2Uz6vOEH1Vzpi0iUz20A+lPVhPHtNU
 github.com/coder/websocket v1.8.15/go.mod h1:NX3SzP+inril6yawo5CQXx8+fk145lPDC6pumgx0mVg=
 github.com/emirpasic/gods v1.18.1 h1:FXtiHYKDGKCW2KzwZKx0iC0PQmdlorYgdFG9jPXJ1Bc=
 github.com/emirpasic/gods v1.18.1/go.mod h1:8tpGGwCnJ5H4r6BWwaV6OrWmMoPhUl5jm/FMNAnJvWQ=
-github.com/entireio/cli v0.12.1-nightly.202610230625.e04328a5d.0.20261023102046-629396e3d69d h1:1nxazJw2pyfNfWbUhU1Tm4hXkSKtdMACjjVtim0V+88=
-github.com/entireio/cli v0.12.1-nightly.202610230625.e04328a5d.0.20261023102046-629396e3d69d/go.mod h1:5mTMslTW3JIOcgx9CQRu356TvZPrCkOya65iTUqLl+0=
+github.com/entireio/cli v0.12.2-nightly.202610242156.e7c039372.0.20261025172346-13074dbd54dc h1:xKTgvZKhNMcKFSSOC7WqjfwKlXTtXPvlcrkbnMNRYus=
+github.com/entireio/cli v0.12.2-nightly.202610242156.e7c039372.0.20261025172346-13074dbd54dc/go.mod h1:5mTMslTW3JIOcgx9CQRu356TvZPrCkOya65iTUqLl+0=
 github.com/fsnotify/fsnotify v1.10.1 h1:b0/UzAf9yR5rhf3RPm9gf3ehBPpf0oZKIjtpKrx59Ho=
 github.com/fsnotify/fsnotify v1.10.1/go.mod h1:TLheqan6HD6GBK6PrDWyDPBaEV8LspOxvPSjC+bVfgo=
 github.com/go-git/gcfg/v2 v2.0.2 h1:MY5SIIfTGGEMhdA7d7JePuVVxtKL7Hp+ApGDJAJ7dpo=

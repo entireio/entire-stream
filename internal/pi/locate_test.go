@@ -44,7 +44,7 @@ func errorIs(t *testing.T, what string, err, want error) {
 
 func TestExpectNewFile(t *testing.T) {
 	t.Parallel()
-	repo, home := t.TempDir(), t.TempDir()
+	repo, home := realDir(t), t.TempDir()
 	cfg := Config{Repo: repo, PiHome: home}
 	s, err := Expect(cfg, repo, "")
 	if err != nil {
@@ -167,11 +167,28 @@ func TestListNewestFirst(t *testing.T) {
 	}
 }
 
+// A busy sibling whose folder shares the checkout's prefix (/repo-other
+// for /repo) doesn't hide the checkout's older sessions from List.
+func TestListPastABusySibling(t *testing.T) {
+	t.Parallel()
+	repo, home := t.TempDir(), t.TempDir()
+	cfg := Config{Repo: repo, PiHome: home}
+	t0 := time.Now().Add(-time.Hour)
+	writeSession(t, home, "", repo, "mine.jsonl", "0199-mine", t0)
+	for i := range maxListed + 10 {
+		writeSession(t, home, "", repo+"-other", fmt.Sprintf("o%d.jsonl", i), fmt.Sprintf("0199-o%d", i), t0.Add(time.Duration(i+1)*time.Second))
+	}
+	listed, err := List(cfg)
+	if err != nil || len(listed) != 1 || listed[0].ID != "0199-mine" {
+		t.Fatalf("List = %+v, %v; want only 0199-mine", listed, err)
+	}
+}
+
 // Latest is Pi's --continue: the newest file of dir's own folder whose
 // header fits in its first 512 bytes.
 func TestLatest(t *testing.T) {
 	t.Parallel()
-	repo, home := t.TempDir(), t.TempDir()
+	repo, home := realDir(t), t.TempDir()
 	cfg := Config{Repo: repo, PiHome: home}
 	t0 := time.Now().Add(-time.Hour)
 	writeSession(t, home, "", repo, "a.jsonl", "0199-aaaa", t0)
@@ -253,4 +270,43 @@ func TestSymlinkedSessionIsRefused(t *testing.T) {
 	}
 	_, err = Expect(cfg, repo, filepath.Join(linkedFolder, "new.jsonl"))
 	errorIs(t, "Expect in a linked folder", err, ErrNotRegular)
+}
+
+// realDir is a new temporary folder with its links resolved (on macOS,
+// t.TempDir is under /var, a link to /private/var), as Pi's process.cwd()
+// reports it.
+func realDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+// Pi names a session folder after process.cwd(), with links resolved: run
+// from a checkout reached through a link, a new session and --continue use
+// the resolved folder's name.
+func TestExpectAndLatestUseTheResolvedFolder(t *testing.T) {
+	t.Parallel()
+	resolved, home := realDir(t), t.TempDir()
+	if err := os.Mkdir(filepath.Join(resolved, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	repo := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(resolved, repo); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{Repo: repo, PiHome: home}
+	for _, sub := range []string{"", "sub"} {
+		s, err := Expect(cfg, filepath.Join(repo, sub), "")
+		if want := filepath.Join(home, sessionsFolder, folderName(filepath.Join(resolved, sub))); err != nil || filepath.Dir(s.File) != want {
+			t.Fatalf("Expect in %q: %+v, %v; want a file in %s", sub, s, err, want)
+		}
+	}
+	b := writeSession(t, home, "", resolved, "b.jsonl", "0199-bbbb", time.Now().Add(-time.Hour))
+	l, err := Latest(cfg, repo)
+	if err != nil || l.File != b || l.ID != "0199-bbbb" {
+		t.Fatalf("Latest = %+v, %v; want %s", l, err, b)
+	}
 }

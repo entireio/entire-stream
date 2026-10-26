@@ -26,6 +26,7 @@ import (
 	"github.com/entireio/entire-stream/internal/entireapi"
 	"github.com/entireio/entire-stream/internal/livestream"
 	"github.com/entireio/entire-stream/internal/localfs"
+	"github.com/entireio/entire-stream/internal/pi"
 	"github.com/entireio/entire-stream/internal/sessionsource"
 )
 
@@ -521,7 +522,7 @@ func (s *statusWriter) writeLog(text string) {
 // stopsStreaming tells the status lines that mean a stream, or all of
 // them, stopped (as opposed to retries and progress).
 func stopsStreaming(msg string) bool {
-	for _, m := range []string{" stopped: ", "streaming stopped", livestream.ErrUnauthorized.Error(), "cannot start its stream", "were not all sent", "Gave up sending", "Not streaming ", "not a Pi session header"} {
+	for _, m := range []string{" stopped: ", "streaming stopped", livestream.ErrUnauthorized.Error(), "cannot start its stream", "were not all sent", "Gave up sending", pi.NotStreaming} {
 		if strings.Contains(msg, m) {
 			return true
 		}

@@ -684,8 +684,9 @@ lines of the transcript file (`stream-replay --check`):
 The CLI pin is also in [the follow-ups](../stream-followups.md).
 
 - `github.com/entireio/cli` is pinned by pseudo-version to its merge commit
-  on `main` (`629396e3d`: the adapter export, `result.agent.id` and by-id
-  tool results, merged from `victor/export-jsonl-adapter`). Pin the first
+  on `main` (`13074dbd5`: per-call usage and model on assistant records,
+  merged from `alex/ent-3337-transcript-converters`, after the adapter
+  export, `result.agent.id` and by-id tool results). Pin the first
   nightly or release tag that contains it. `mise run lint:pins` fails if a
   pseudo-version pin is not on its repo's default branch.
 - The 32 MiB per-session server cap is a v0 guess; report real session sizes
