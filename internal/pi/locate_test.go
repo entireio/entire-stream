@@ -289,22 +289,22 @@ func realDir(t *testing.T) string {
 // the resolved folder's name.
 func TestExpectAndLatestUseTheResolvedFolder(t *testing.T) {
 	t.Parallel()
-	real, home := realDir(t), t.TempDir()
-	if err := os.Mkdir(filepath.Join(real, "sub"), 0o700); err != nil {
+	resolved, home := realDir(t), t.TempDir()
+	if err := os.Mkdir(filepath.Join(resolved, "sub"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	repo := filepath.Join(t.TempDir(), "link")
-	if err := os.Symlink(real, repo); err != nil {
+	if err := os.Symlink(resolved, repo); err != nil {
 		t.Fatal(err)
 	}
 	cfg := Config{Repo: repo, PiHome: home}
 	for _, sub := range []string{"", "sub"} {
 		s, err := Expect(cfg, filepath.Join(repo, sub), "")
-		if want := filepath.Join(home, sessionsFolder, folderName(filepath.Join(real, sub))); err != nil || filepath.Dir(s.File) != want {
+		if want := filepath.Join(home, sessionsFolder, folderName(filepath.Join(resolved, sub))); err != nil || filepath.Dir(s.File) != want {
 			t.Fatalf("Expect in %q: %+v, %v; want a file in %s", sub, s, err, want)
 		}
 	}
-	b := writeSession(t, home, "", real, "b.jsonl", "0199-bbbb", time.Now().Add(-time.Hour))
+	b := writeSession(t, home, "", resolved, "b.jsonl", "0199-bbbb", time.Now().Add(-time.Hour))
 	l, err := Latest(cfg, repo)
 	if err != nil || l.File != b || l.ID != "0199-bbbb" {
 		t.Fatalf("Latest = %+v, %v; want %s", l, err, b)
