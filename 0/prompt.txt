@@ -1,0 +1,21 @@
+what do you mean by: 
+- No automatic check for Pi. stream-replay --check only handles Claude; it uses NewClaudeAdapter and Convert with claude-code, so step 2 is checked by eye. I can add an --agent pi flag so it checks a Pi session too.
+
+---
+
+<cross-session-message from="uds:/tmp/cc-socks/36854.sock" from-name="add-pi-adapter" from-mode="prompting">
+Pi adapter correction: the fold is back to main and there's no KeepEmpty; pin 90fe69924fd2717cab40076b3ef360b3c16e5e0b. This supersedes my last message about cbab2e713.
+
+- transcript.Folder and Record are exactly as on main. Folder.Line still hides an assistant message whose content is [] or null.
+- A Pi call with usage but no visible content is now an OpMessage with no Content (Usage set). The fold keeps it and prints "content":null, so its usage stays in the transcript. If you render records directly, skip assistant messages with no content. entire-api already drops null-content lines from display.
+- Claude, Cursor and Droid behave as on main: thinking-only messages still have no line.
+- The exported API is unchanged: NewPiAdapter, Feed, Flush, Lines. No long-line limit; pijsonl.Lines replaces the 10 MiB scanner internally.
+</cross-session-message>
+
+---
+
+is this all pushed here?
+
+---
+
+yeah, push the repin, at least for development. We should fix that once cli is merged
