@@ -82,15 +82,10 @@ func Expect(cfg Config, dir, file string) (Session, error) {
 	st, name := newStore(cfg.PiHome, filepath.Base(filepath.Dir(file))), filepath.Base(file)
 	// The file as Pi's home names it, which Follow watches.
 	s := Session{Dir: dir, File: filepath.Join(st.dir, name), store: st, name: name}
-	ok, err := st.present(name)
-	if err != nil {
-		return Session{}, fmt.Errorf("pi: %s: %w", file, err)
-	}
-	if !ok {
-		return s, nil
-	}
-	h, err := st.header(name)
+	ok, h, err := st.present(name)
 	switch {
+	case !ok && err == nil:
+		return s, nil
 	case errors.Is(err, errNoHeader):
 		return s, nil // Pi may be writing it
 	case err != nil:

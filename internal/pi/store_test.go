@@ -77,27 +77,31 @@ func TestReadHeader(t *testing.T) {
 	write("huge.jsonl", `{"type":"session","id":"s1","cwd":"`+strings.Repeat("x", maxHeader)+`"}`+"\n")
 	write("skipped.jsonl", "\n{not json\n"+hdr+"\n")
 	write("large.jsonl", `{"type":"session","id":"s1","cwd":"/w","meta":"`+strings.Repeat("m", 200<<10)+`"}`+"\n")
+	headerOf := func(name string) (header, error) {
+		_, h, err := st.present(name)
+		return h, err
+	}
 	for _, name := range []string{"ok.jsonl", "skipped.jsonl", "large.jsonl"} {
-		if h, err := st.header(name); err != nil || h.ID != "s1" || h.CWD != "/w" {
+		if h, err := headerOf(name); err != nil || h.ID != "s1" || h.CWD != "/w" {
 			t.Errorf("header(%s) = %+v, %v", name, h, err)
 		}
 	}
-	h, err := st.header("ok.jsonl")
+	h, err := headerOf("ok.jsonl")
 	if err != nil || h.ID != "s1" || h.CWD != "/w" {
 		t.Fatalf("header = %+v, %v", h, err)
 	}
-	if _, err := st.header("partial.jsonl"); !errors.Is(err, errNoHeader) {
+	if _, err := headerOf("partial.jsonl"); !errors.Is(err, errNoHeader) {
 		t.Fatalf("partial header: %v, want errNoHeader", err)
 	}
 	for _, name := range []string{"other.jsonl", "badid.jsonl", "huge.jsonl"} {
-		if _, err := st.header(name); !errors.Is(err, errBadHeader) {
+		if _, err := headerOf(name); !errors.Is(err, errBadHeader) {
 			t.Fatalf("header(%s): %v, want errBadHeader", name, err)
 		}
 	}
 	if err := os.Symlink(filepath.Join(st.dir, "ok.jsonl"), filepath.Join(st.dir, "link.jsonl")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.header("link.jsonl"); err == nil {
+	if _, err := headerOf("link.jsonl"); err == nil {
 		t.Fatal("a symbolic link was read")
 	}
 }
@@ -106,19 +110,19 @@ func TestPresent(t *testing.T) {
 	t.Parallel()
 	st, write := testStore(t)
 	write("ok.jsonl", hdr+"\n")
-	if ok, err := st.present("ok.jsonl"); !ok || err != nil {
-		t.Fatalf("present(ok) = %v, %v", ok, err)
+	if ok, h, err := st.present("ok.jsonl"); !ok || h.ID != "s1" || err != nil {
+		t.Fatalf("present(ok) = %v, %+v, %v", ok, h, err)
 	}
-	if ok, err := st.present("missing.jsonl"); ok || err != nil {
+	if ok, _, err := st.present("missing.jsonl"); ok || err != nil {
 		t.Fatalf("present(missing) = %v, %v", ok, err)
 	}
 	if err := os.Symlink(filepath.Join(st.dir, "ok.jsonl"), filepath.Join(st.dir, "link.jsonl")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.present("link.jsonl"); !errors.Is(err, ErrNotRegular) {
+	if _, _, err := st.present("link.jsonl"); !errors.Is(err, ErrNotRegular) {
 		t.Fatalf("present(link) = %v, want ErrNotRegular", err)
 	}
-	if ok, err := newStore(t.TempDir(), "none").present("x.jsonl"); ok || err != nil {
+	if ok, _, err := newStore(t.TempDir(), "none").present("x.jsonl"); ok || err != nil {
 		t.Fatalf("present in a missing folder = %v, %v", ok, err)
 	}
 }

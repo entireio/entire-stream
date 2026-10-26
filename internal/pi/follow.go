@@ -214,20 +214,13 @@ func (f *follower) wake(now time.Time) {
 // write.
 func (f *follower) start() {
 	st, name, file := f.s.store, f.s.name, f.s.File
-	ok, err := st.present(name)
-	if errors.Is(err, ErrNotRegular) {
+	ok, h, err := st.present(name)
+	switch {
+	case errors.Is(err, ErrNotRegular):
 		f.refuse(" file " + file + ": it is a symbolic link or not a regular file.")
 		return
-	}
-	if err != nil {
-		f.refuse(" file " + file + ": " + err.Error())
-		return
-	}
-	if !ok {
+	case !ok && err == nil:
 		return // not written yet: its creation wakes it
-	}
-	h, err := st.header(name)
-	switch {
 	case errors.Is(err, errNoHeader):
 		return // Pi is writing it: the rest of the line wakes it
 	case errors.Is(err, errBadHeader):

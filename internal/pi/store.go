@@ -117,30 +117,32 @@ func (s *store) openRead(name string) (*os.File, error) {
 var ErrNotRegular = errors.New("the Pi session file or its folder is a symbolic link or not a regular file")
 
 // present reports whether session file name exists, refusing anything but
-// a regular file.
-func (s *store) present(name string) (bool, error) {
+// a regular file, and reads its header when it does (with header's errors),
+// opening the session folder once.
+func (s *store) present(name string) (bool, header, error) {
 	if filepath.Base(name) != name {
-		return false, errors.New("invalid session file name")
+		return false, header{}, errors.New("invalid session file name")
 	}
 	root, err := s.openRoot()
 	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
+		return false, header{}, nil
 	}
 	if err != nil {
-		return false, err
+		return false, header{}, err
 	}
 	defer root.Close()
 	info, err := root.Lstat(name)
 	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
+		return false, header{}, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("inspect session file: %w", err)
+		return false, header{}, fmt.Errorf("inspect session file: %w", err)
 	}
 	if !info.Mode().IsRegular() {
-		return false, ErrNotRegular
+		return false, header{}, ErrNotRegular
 	}
-	return true, nil
+	h, err := readHeader(root, name)
+	return true, h, err
 }
 
 // header is a session file's first line.
@@ -157,16 +159,6 @@ var (
 	// valid session ID.
 	errBadHeader = errors.New("the first entry is not a Pi session header")
 )
-
-// header reads session file name's header.
-func (s *store) header(name string) (header, error) {
-	root, err := s.openRoot()
-	if err != nil {
-		return header{}, err
-	}
-	defer root.Close()
-	return readHeader(root, name)
-}
 
 // readHeader reads the header of session file name in the session folder
 // opened as root.
