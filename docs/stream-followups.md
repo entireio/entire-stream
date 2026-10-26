@@ -249,7 +249,7 @@ what, why, and where it goes, following
 
 31. **Pin the CLI's Pi adapter on its main branch.** What: `go.mod` pins
     `transcript.NewPiAdapter` from the CLI branch `victor/pi-stream-adapter`
-    (90fe69924f, entireio/cli#2904); pin the merge commit on the CLI's main
+    (c9caab6014, entireio/cli#2904); pin the merge commit on the CLI's main
     once it lands. Why:
     `mise run lint:pins` fails on a commit outside the CLI's default branch
     (item 16). Where: entireio/cli (merge), then `go.mod`; the format
@@ -281,3 +281,10 @@ what, why, and where it goes, following
     and `List` reads the newest 500 transcripts before it drops those that
     ran outside the checkout, so a sibling with 500 newer sessions hides
     all of this checkout's. Where: `claude` (`List`).
+
+36. **A Pi line of 10 MiB or more streams, but the checkpoint fails.**
+    What: lift the CLI's 10 MiB line limit in Pi's `Convert` (`pijsonl`'s
+    scanner), as its Pi adapter already does. Why: the adapter reads a long
+    line whole, so the live view shows it, but `Convert` fails on the
+    session, so its checkpoint has no transcript (as before the adapter).
+    Where: entireio/cli (`transcript`, `pijsonl`), then `go.mod`.
