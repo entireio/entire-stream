@@ -2,6 +2,7 @@ package pi
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -59,6 +60,7 @@ func (s *fakeSession) log() (calls string, deadline bool) {
 // fakeStarter records every Start.
 type fakeStarter struct {
 	hang     chan struct{} // given to every session's Flush
+	fail     error         // when set, every Start fails with it
 	mu       sync.Mutex
 	starts   []sessionsource.Transcript
 	sessions []*fakeSession
@@ -67,6 +69,9 @@ type fakeStarter struct {
 func (f *fakeStarter) Start(_ context.Context, t sessionsource.Transcript) (sessionsource.Session, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.fail != nil {
+		return nil, f.fail
+	}
 	s := &fakeSession{hang: f.hang}
 	f.starts = append(f.starts, t)
 	f.sessions = append(f.sessions, s)
@@ -356,6 +361,9 @@ func refusedOnce(t *testing.T, e *followEnv, s Session, write func(), want strin
 	if line := e.reports.find(want); !strings.HasPrefix(line, NotStreaming) {
 		t.Fatalf("refusal %q does not start with NotStreaming", line)
 	}
+	if e.reports.count("was not written") != 0 || e.reports.count("was refused (see above)") != 1 {
+		t.Fatalf("the end does not say the file was refused: %q", e.reports.lines)
+	}
 }
 
 // A first line that is not a session header is reported once and never
@@ -424,5 +432,26 @@ func TestFollowRefusesAZeroSession(t *testing.T) {
 	err := Follow(t.Context(), e.cfg, Session{}, &fakeStarter{}, nil)
 	if err == nil || !strings.Contains(err.Error(), "Follow needs a session from Expect or Locate") {
 		t.Fatalf("Follow(Session{}) = %v", err)
+	}
+}
+
+// A file whose stream can't start is refused: the end says so, not that
+// the file was never written.
+func TestFollowReportsAStartFailure(t *testing.T) {
+	t.Parallel()
+	e := newFollowEnv(t)
+	s := e.existing(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	end := make(chan struct{})
+	close(end)
+	if err := Follow(ctx, e.cfg, s, &fakeStarter{fail: errors.New("state locked")}, end); err != nil {
+		t.Fatal(err)
+	}
+	if e.reports.count(NotStreaming+" "+existingID+": cannot start its stream: state locked") != 1 {
+		t.Fatalf("reports = %q", e.reports.lines)
+	}
+	if e.reports.count("was not written") != 0 || e.reports.count("was refused (see above)") != 1 {
+		t.Fatalf("the end does not say the file was refused: %q", e.reports.lines)
 	}
 }

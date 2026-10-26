@@ -66,7 +66,7 @@ func Follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-
 	f := &follower{ctx: ctx, cfg: cfg, starter: sessions, watch: watch, s: s, reported: map[string]bool{}}
 	defer f.stop()
 	f.wake(time.Now())
-	if f.sess == nil {
+	if f.sess == nil && !f.refused {
 		f.cfg.Report("Waiting for Pi session file " + s.File)
 	}
 	return f.loop(end)
@@ -278,10 +278,15 @@ func (f *follower) fire(now time.Time) {
 	}
 }
 
-// finish ends the session once the end settled, then flushes its last
+// finish ends the session once the end settled (or says why there is
+// none: its file was refused, or never written), then flushes its last
 // events and session.close within cfg.FinalFlush (stop, deferred, stops it).
 func (f *follower) finish() {
-	if f.sess == nil {
+	switch {
+	case f.sess == nil && f.refused:
+		f.cfg.Report("Pi session file " + f.s.File + " was refused (see above); nothing was streamed.")
+		return
+	case f.sess == nil:
 		f.cfg.Report("Pi session file " + f.s.File + " was not written; nothing was streamed.")
 		return
 	}
