@@ -285,6 +285,34 @@ func TestStatusLogRotatesAndKeepsStops(t *testing.T) {
 	}
 }
 
+// A stream that starts after a retry takes its start failures, and for Pi
+// its refusals, out of the summary; another session's stay.
+func TestSummaryDropsFailuresAStartRetried(t *testing.T) {
+	t.Parallel()
+	var term bytes.Buffer
+	s := &statusWriter{w: &term, agent: "Claude", program: claudeBinName}
+	logPath := filepath.Join(t.TempDir(), "stream.log")
+	if err := s.toLog(logPath); err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range []string{
+		"Claude session c1: cannot start its stream: state locked",
+		"Claude session c2: cannot start its stream: state locked",
+		"Not streaming Pi session file /x: the first entry is not a Pi session header.",
+		"Not streaming Pi session p1: cannot start its stream: state locked",
+		"Streaming Claude session c1",
+		"Streaming Pi session p1",
+	} {
+		s.line(l)
+	}
+	s.toTerminal()
+	s.summary(nil, filepath.Join(t.TempDir(), "none.json"), logPath)
+	out := term.String()
+	if strings.Contains(out, "c1: cannot start") || strings.Contains(out, "Not streaming Pi") || !strings.Contains(out, "c2: cannot start") {
+		t.Errorf("summary keeps a retried start's failures, or drops another session's:\n%s", out)
+	}
+}
+
 // A Pi refusal reaches the summary; Claude's "Not streaming" lines (a
 // subagent past the limit, a linked transcript) don't, as before Pi.
 func TestStopsStreamingKeepsPiRefusals(t *testing.T) {

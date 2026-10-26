@@ -417,6 +417,7 @@ func (s *statusWriter) line(msg string) {
 	if stopsStreaming(msg) && len(s.serious) < 32 {
 		s.serious = append(s.serious, msg)
 	}
+	s.dropStale(msg)
 	s.writeLog(time.Now().Format(time.RFC3339) + " " + msg + "\n")
 }
 
@@ -511,6 +512,24 @@ func (s *statusWriter) writeLog(text string) {
 	if err != nil {
 		s.logErr = err
 	}
+}
+
+// dropStale drops the kept lines that msg, a stream's start ("Streaming
+// <agent> session <id>", after a retry), makes untrue: that session's own
+// start failures and, for Pi, which follows one session, every refusal of
+// its file.
+func (s *statusWriter) dropStale(msg string) {
+	rest, ok := strings.CutPrefix(msg, "Streaming ")
+	if !ok {
+		return
+	}
+	agent, id, ok := strings.Cut(rest, " session ")
+	if !ok {
+		return
+	}
+	s.serious = slices.DeleteFunc(s.serious, func(l string) bool {
+		return strings.Contains(l, "session "+id+": cannot start its stream") || (agent == pi.AgentName && strings.HasPrefix(l, pi.NotStreaming))
+	})
 }
 
 // stopsStreaming tells the status lines that mean a stream, or all of
