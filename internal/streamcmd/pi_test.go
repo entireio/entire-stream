@@ -123,6 +123,29 @@ func TestPiRefusesSessionDirSetting(t *testing.T) {
 	}
 }
 
+// The sessionDir setting is refused before --session looks for the session:
+// the refusal names the setting, not a session missing from the default
+// folders.
+func TestPiRefusesSessionDirBeforeLookup(t *testing.T) {
+	dir := checkout(t)
+	r := writingPi(t, dir, "http://127.0.0.1:1", "")
+	if err := os.MkdirAll(r.home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.home, "settings.json"), []byte(`{"sessionDir":"/x"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{piSessionOption, "0199abcd"}, {"-c"}} {
+		err := Run(t.Context(), append(append(r.args, "--"), args...), strings.NewReader(""), io.Discard, io.Discard)
+		if !errors.Is(err, pi.ErrSessionDirSet) {
+			t.Errorf("pi %q: err = %v, want %v", args, err, pi.ErrSessionDirSet)
+		}
+	}
+	if got := r.agentArgs(t); got != nil {
+		t.Errorf("pi ran with %q", got)
+	}
+}
+
 // --continue resumes the newest session of the launch folder: pi gets it as
 // --session <file>.
 func TestPiContinueResumesTheNewest(t *testing.T) {

@@ -107,21 +107,26 @@ func runPi(ctx context.Context, args []string, in io.Reader, out, errout io.Writ
 			return pick(pi.Expect(cfg, dir, l.File))
 		},
 	}
+	// Pi reads <its cwd>/.pi/settings.json: check where it runs, before
+	// --session or --continue look for a session in the default folders,
+	// which such a setting moves.
+	if err := pi.CheckSessionDir(cfg, dir); err != nil {
+		return err //nolint:wrapcheck // its message says where and what to do
+	}
 	_, piArgs, err := choosePiSession(o.args, resolver)
 	if err != nil {
 		return err
 	}
 	// Pi resumes a session from any folder; run it where the session ran, as
-	// for Claude (resumeSession).
+	// for Claude (resumeSession), and check that folder's settings too.
 	if chosen.CWD != "" && resolved(chosen.CWD) != resolved(dir) && filepath.IsLocal(relativeDir(project.Repo, resolved(chosen.CWD))) {
 		if info, err := os.Stat(chosen.CWD); err == nil && info.IsDir() {
+			if err := pi.CheckSessionDir(cfg, chosen.CWD); err != nil {
+				return err //nolint:wrapcheck // its message says where and what to do
+			}
 			dir = chosen.CWD
 			status.printf("resuming Pi session %s in %s, where it ran", chosen.ID, relativeDir(project.Repo, dir))
 		}
-	}
-	// Pi reads <its cwd>/.pi/settings.json: check where it runs.
-	if err := pi.CheckSessionDir(cfg, dir); err != nil {
-		return err //nolint:wrapcheck // its message says where and what to do
 	}
 
 	s, err := startStreaming(ctx, o.streamOptions, project, status, "Pi")
