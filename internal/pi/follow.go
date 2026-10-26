@@ -115,11 +115,13 @@ func (f *follower) loop(end <-chan struct{}) error {
 			if !ok {
 				return errors.New(watchStopped)
 			}
-			changes, err := f.watch.changed(event)
+			name, ok, err := f.watch.changed(event)
 			if err != nil {
 				return err
 			}
-			f.reconcile(changes)
+			if ok {
+				f.reconcile(name)
+			}
 		case err, ok := <-f.watch.watcher.Errors:
 			if !ok {
 				return errors.New(watchStopped)
@@ -169,19 +171,16 @@ func (f *follower) recover(err error) error {
 	if err := f.watch.refresh(); err != nil {
 		return err
 	}
-	f.reconcile(f.watch.allChanges())
+	f.reconcile("")
 	return nil
 }
 
-// reconcile applies file notifications: a change of the session's file, or
-// of the whole folder, wakes it. Other files in the folder are ignored,
-// never read.
-func (f *follower) reconcile(changes []storeChange) {
-	for _, ch := range changes {
-		if ch.name == "" || ch.name == f.s.name {
-			f.wake(time.Now())
-			return
-		}
+// reconcile applies a file notification: a change of the session's file
+// (name), or of the whole folder (""), wakes it. Other files in the folder
+// are ignored, never read.
+func (f *follower) reconcile(name string) {
+	if name == "" || name == f.s.name {
+		f.wake(time.Now())
 	}
 }
 
