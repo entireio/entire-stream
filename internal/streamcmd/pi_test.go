@@ -1,7 +1,10 @@
 package streamcmd
 
 import (
+	"bytes"
+	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -10,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/entireio/entire-stream/internal/pi"
+	"github.com/entireio/entire-stream/internal/sessionsource"
 )
 
 const (
@@ -237,5 +241,64 @@ func TestPiHome(t *testing.T) {
 		if got, err := piHome(env); err != nil || got != want {
 			t.Errorf("piHome(%q) = %q, %v; want %q", env, got, err, want)
 		}
+	}
+}
+
+// noStarter fails every Start: the refused session must never start.
+type noStarter struct{}
+
+func (noStarter) Start(context.Context, sessionsource.Transcript) (sessionsource.Session, error) {
+	return nil, errors.New("started a refused session")
+}
+
+// The summary keeps the Pi refusal of a file whose header names another
+// session, but not Claude's progress-like "Not streaming more Claude
+// subagents" line.
+func TestSummaryKeepsPiRefusalsOnly(t *testing.T) {
+	t.Parallel()
+	repo, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	folder := filepath.Join(home, "sessions", "--f--")
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(folder, "s.jsonl")
+	writeHeader := func(id string) {
+		h := fmt.Sprintf(`{"type":"session","version":3,"id":%q,"timestamp":"t","cwd":%q}`, id, repo)
+		if err := os.WriteFile(file, []byte(h+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeHeader("0199-aaaa")
+	var term bytes.Buffer
+	status := &statusWriter{w: &term, agent: "Pi", program: piCmd}
+	logPath := filepath.Join(t.TempDir(), "stream.log")
+	if err := status.toLog(logPath); err != nil {
+		t.Fatal(err)
+	}
+	cfg := pi.Config{Repo: repo, PiHome: home, Report: status.line}
+	s, err := pi.Expect(cfg, repo, file)
+	if err != nil || s.ID != "0199-aaaa" {
+		t.Fatalf("Expect = %+v, %v", s, err)
+	}
+	writeHeader("0199-bbbb") // replaced before Follow reads it
+	claudeLimit := "Not streaming more Claude subagents of session c1: the limit is 256."
+	status.line(claudeLimit)
+	end := make(chan struct{})
+	close(end)
+	if err := pi.Follow(t.Context(), cfg, s, noStarter{}, end); err != nil {
+		t.Fatal(err)
+	}
+	status.toTerminal()
+	status.summary(nil, filepath.Join(t.TempDir(), "none.json"), logPath)
+	out := term.String()
+	if !strings.Contains(out, "header names session 0199-bbbb, not 0199-aaaa") {
+		t.Errorf("summary lacks the Pi refusal:\n%s", out)
+	}
+	if strings.Contains(out, claudeLimit) {
+		t.Errorf("summary has Claude's subagent limit:\n%s", out)
 	}
 }

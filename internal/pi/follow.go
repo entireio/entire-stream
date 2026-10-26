@@ -33,6 +33,11 @@ const (
 
 const watchStopped = "pi: the file watcher stopped; restart 'entire stream'"
 
+// NotStreaming starts every Report line that means Follow refused the
+// session's file (it is retried on the file's next write), and no other:
+// the command keeps those lines for its summary.
+const NotStreaming = "Not streaming Pi session"
+
 // Follow streams session s, started on sessions, until ctx ends or end is
 // closed. The stream starts once the file exists and its header is written
 // (at once, or when Pi writes it); writes call Changed 250 ms after the first
@@ -75,6 +80,7 @@ type follower struct {
 	watch    *directoryWatch
 	s        Session
 	reported map[string]bool // messages reported once
+	refused  bool            // the file was seen and refused (see refuse)
 
 	id       string                // the header's session ID, once started
 	sess     sessionsource.Session // nil until started
@@ -144,6 +150,13 @@ func (f *follower) reportOnce(msg string) {
 	f.cfg.Report(msg)
 }
 
+// refuse reports once that the file is not streamed, and why: msg follows
+// NotStreaming.
+func (f *follower) refuse(msg string) {
+	f.refused = true
+	f.reportOnce(NotStreaming + msg)
+}
+
 // recover handles a watcher error: an overflow may have hidden any change,
 // so the file is treated as changed; anything else is fatal (no polling
 // fallback).
@@ -202,11 +215,11 @@ func (f *follower) start() {
 	st, name, file := f.s.store, f.s.name, f.s.File
 	ok, err := st.present(name)
 	if errors.Is(err, ErrNotRegular) {
-		f.reportOnce("Not streaming Pi session file " + file + ": it is a symbolic link or not a regular file.")
+		f.refuse(" file " + file + ": it is a symbolic link or not a regular file.")
 		return
 	}
 	if err != nil {
-		f.reportOnce("Pi session file " + file + ": " + err.Error())
+		f.refuse(" file " + file + ": " + err.Error())
 		return
 	}
 	if !ok {
@@ -217,16 +230,16 @@ func (f *follower) start() {
 	case errors.Is(err, errNoHeader):
 		return // Pi is writing it: the rest of the line wakes it
 	case errors.Is(err, errBadHeader):
-		f.reportOnce("Pi session file " + file + " " + errBadHeader.Error() + "; not streaming it.")
+		f.refuse(" file " + file + ": " + errBadHeader.Error() + ".")
 		return
 	case err != nil:
-		f.reportOnce("Pi session file " + file + ": " + err.Error())
+		f.refuse(" file " + file + ": " + err.Error())
 		return
 	case f.s.ID != "" && h.ID != f.s.ID:
-		f.reportOnce("Pi session file " + file + ": its header names session " + h.ID + ", not " + f.s.ID + "; not streaming it.")
+		f.refuse(" file " + file + ": its header names session " + h.ID + ", not " + f.s.ID + ".")
 		return
 	case !newCheckout(f.cfg.Repo).contains(h.CWD):
-		f.reportOnce("Not streaming Pi session " + h.ID + " (" + file + "): it ran in " + h.CWD + ", outside " + f.cfg.Repo + ".")
+		f.refuse(" " + h.ID + " (" + file + "): it ran in " + h.CWD + ", outside " + f.cfg.Repo + ".")
 		return
 	}
 	tr := sessionsource.Transcript{
@@ -239,7 +252,7 @@ func (f *follower) start() {
 	}
 	started, err := f.starter.Start(f.ctx, tr)
 	if err != nil {
-		f.reportOnce("Pi session " + h.ID + ": cannot start its stream: " + err.Error())
+		f.refuse(" " + h.ID + ": cannot start its stream: " + err.Error())
 		return
 	}
 	f.sess, f.id = started, h.ID

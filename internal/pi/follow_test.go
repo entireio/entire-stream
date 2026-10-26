@@ -127,6 +127,18 @@ func (r *reports) count(s string) int {
 	return n
 }
 
+// find is the first line containing s, or "".
+func (r *reports) find(s string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, l := range r.lines {
+		if strings.Contains(l, s) {
+			return l
+		}
+	}
+	return ""
+}
+
 // followEnv is a temporary Pi home and checkout, with a Config reporting
 // into reports.
 type followEnv struct {
@@ -341,6 +353,9 @@ func refusedOnce(t *testing.T, e *followEnv, s Session, write func(), want strin
 	if n := e.reports.count(want); n != 1 {
 		t.Fatalf("reported %q %d times: %q", want, n, e.reports.lines)
 	}
+	if line := e.reports.find(want); !strings.HasPrefix(line, NotStreaming) {
+		t.Fatalf("refusal %q does not start with NotStreaming", line)
+	}
 }
 
 // A first line that is not a session header is reported once and never
@@ -381,7 +396,7 @@ func TestFollowRefusesAnotherSessionsHeader(t *testing.T) {
 	e := newFollowEnv(t)
 	s := e.existing(t)
 	writeSession(t, e.home, "", e.repo, filepath.Base(s.File), "0199-bbbb", time.Now())
-	refusedOnce(t, e, s, nil, "its header names session 0199-bbbb, not "+existingID+"; not streaming it.")
+	refusedOnce(t, e, s, nil, "its header names session 0199-bbbb, not "+existingID+".")
 }
 
 // Other files in the session folder are never read and change nothing.
