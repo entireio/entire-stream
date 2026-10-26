@@ -113,7 +113,8 @@ There, `go run ./tools/stream-replay --context localhost:8180 --api
 http://localhost:8082 --repo-id 01M5CMNQ3J4T730J7VG190KSD0 --check --session <id> --transcript ~/.claude/projects/<the directory Claude
 ran in, each non-alphanumeric character as ->/<id>.jsonl` prints `MATCH` when the server's
 snapshot matches the transcript (add `--expect-open` for an attached session,
-which stays open).
+which stays open). For a Pi session add `--agent pi` and pass its session file
+(`~/.pi/agent/sessions/<folder>/<time>_<id>.jsonl`).
 
 For the viewer, `go run ./tools/live-session-fake --context localhost:8180 --api http://localhost:8082 --repo-id 01M5CMNQ3J4T730J7VG190KSD0 --repo-slug <forge/project/repo> --scenario tools` plays a scripted session (`basic`, `tools`, `long` or `drop`) with what a Claude transcript doesn't give yet: turn events, replies growing a few words at a time, drop records. It prints each session's viewer link, and Ctrl-C closes the sessions as detached.
 

@@ -1,10 +1,10 @@
-// Command stream-replay streams a Claude transcript file to entire-api's
-// live-session ingest as if a Claude session were writing it: it copies the
-// transcript into a working file line by line at a steady pace and streams
-// that file through sessionsource and livestream, with the token and repo
-// target from the entire CLI (entireapi). It is a developer tool for checking
-// the stream against a real server (plan phase 4) and has no Claude, hooks or
-// file watching.
+// Command stream-replay streams a Claude (or, with --agent pi, Pi)
+// transcript file to entire-api's live-session ingest as if the agent were
+// writing it: it copies the transcript into a working file line by line at a
+// steady pace and streams that file through sessionsource and livestream,
+// with the token and repo target from the entire CLI (entireapi). It is a
+// developer tool for checking the stream against a real server (plan phase
+// 4) and has no agent, hooks or file watching.
 //
 //	stream-replay --transcript internal/sessionsource/testdata/claude_full2.jsonl \
 //	    --context localhost:8180 --api http://localhost:8082 --repo-id 01M5CMNQ3J4T730J7VG190KSD0
@@ -49,8 +49,22 @@ import (
 	"github.com/entireio/entire-stream/internal/sessionsource"
 )
 
+// agent is what --agent selects: the transcript's adapter, the agent name
+// session.open carries, and the agent label of transcript.Convert's lines.
+type agent struct {
+	name    string
+	label   string
+	adapter func() sessionsource.Adapter
+}
+
+var agents = map[string]agent{
+	"claude": {name: "Claude Code", label: "claude-code", adapter: func() sessionsource.Adapter { return transcript.NewClaudeAdapter() }},
+	"pi":     {name: "Pi", label: "pi", adapter: func() sessionsource.Adapter { return transcript.NewPiAdapter() }},
+}
+
 // options are the command's flags.
 type options struct {
+	agent        agent
 	transcript   string
 	work         string
 	session      string
@@ -86,7 +100,8 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	var o options
 	fs := flag.NewFlagSet("stream-replay", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	fs.StringVar(&o.transcript, "transcript", "", "Claude transcript `FILE` to replay (required)")
+	agentName := fs.String("agent", "claude", "the transcript's `AGENT`: claude or pi")
+	fs.StringVar(&o.transcript, "transcript", "", "transcript `FILE` to replay (required)")
 	fs.StringVar(&o.work, "work", "", "working transcript `FILE` the replay appends to (default: a new temporary directory); required with --resume")
 	fs.StringVar(&o.session, "session", "", "session `ID` to stream as (default: replay-<time>)")
 	fs.StringVar(&o.state, "state", "", "stream state `FILE` (default: streaming.json next to the working file)")
@@ -104,7 +119,7 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	fs.StringVar(&o.outageProxy, "outage-proxy", "", "run only an outage proxy listening on `ADDR`, forwarding to --api's host")
 	fs.Usage = func() {
 		fmt.Fprintf(stderr, "Usage: stream-replay --transcript FILE [flags]\n\n"+
-			"Replays a Claude transcript into a working file line by line and streams it\n"+
+			"Replays a Claude or Pi transcript into a working file line by line and streams it\n"+
 			"to entire-api's live-session ingest, imitating a live session.\n\nFlags:\n")
 		fs.VisitAll(func(f *flag.Flag) {
 			if hiddenFlags[f.Name] {
@@ -120,6 +135,10 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	}
 	if err := fs.Parse(args); err != nil {
 		return o, err //nolint:wrapcheck // flag already printed the error; ErrHelp must stay recognizable
+	}
+	var known bool
+	if o.agent, known = agents[*agentName]; !known {
+		return o, fmt.Errorf("--agent %q: want claude or pi", *agentName)
 	}
 	switch {
 	case fs.NArg() > 0:
@@ -191,9 +210,9 @@ func replay(ctx context.Context, o options, out io.Writer) error {
 
 	t := sessionsource.Transcript{
 		SessionID:  o.session,
-		Agent:      "Claude Code",
+		Agent:      o.agent.name,
 		CWD:        cwd,
-		NewAdapter: func() sessionsource.Adapter { return transcript.NewClaudeAdapter() },
+		NewAdapter: o.agent.adapter,
 		Open:       func() (*os.File, error) { return os.Open(work.Name()) }, //nolint:gosec // the working file this command created
 
 		ParentSessionID: o.parent,

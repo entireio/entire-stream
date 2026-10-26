@@ -72,7 +72,7 @@ func checkSnapshot(ctx context.Context, o options, creds *entireapi.Resolver, ou
 	if err != nil {
 		return err
 	}
-	want, err := expect(src)
+	want, err := expect(src, o.agent)
 	if err != nil {
 		return err
 	}
@@ -110,15 +110,16 @@ func readTranscript(path string) ([]byte, error) {
 	return src[:bytes.LastIndexByte(src, '\n')+1], nil
 }
 
-// expect folds the Claude adapter's records of src line by line, as
-// sessionsource feeds them, and checks the fold against transcript.Convert.
-func expect(src []byte) (expectation, error) {
-	converted, err := transcript.Convert(src, transcript.Options{Agent: "claude-code"})
+// expect folds a's adapter's records of src line by line, as sessionsource
+// feeds them, and checks the fold against transcript.Convert.
+func expect(src []byte, a agent) (expectation, error) {
+	opts := transcript.Options{Agent: a.label}
+	converted, err := transcript.Convert(src, opts)
 	if err != nil {
 		return expectation{}, fmt.Errorf("convert the transcript: %w", err)
 	}
-	folder := transcript.NewFolder(transcript.Options{Agent: "claude-code"})
-	adapter := transcript.NewClaudeAdapter()
+	folder := transcript.NewFolder(opts)
+	adapter := a.adapter()
 	e := expectation{lines: map[string]transcript.Line{}}
 	seen := map[string]bool{}
 	for line := range bytes.Lines(src) {
