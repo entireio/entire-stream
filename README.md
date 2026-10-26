@@ -91,9 +91,10 @@ its stream opens once Codex has saved its first turn. `resume <id>` resumes
 that session (Codex runs in the folder it ran in; `--remote` and `-C` go
 after `resume`), and `resume --last` the newest session of this folder.
 Other subcommands (`exec`, `review`, `fork`, …), the resume picker,
-resuming by name, `resume --last` with `-i` images, `--no-daemon`,
-`--remote`, `-C`/`--cd`, `--worktree`, `--help` and `--version` are
-refused. What the daemon sends is kept in `.entire/tmp/codex/<session>.jsonl`,
+resuming by name, `resume --last` with `-i` images, permission overrides
+(`-a`, `-s`, `--approve-for-me`, `--dangerously-bypass-…`) with `resume`
+(Codex rejects them on its daemon), `--no-daemon`, `--remote`,
+`-C`/`--cd`, `--worktree`, `--help` and `--version` are refused. What the daemon sends is kept in `.entire/tmp/codex/<session>.jsonl`,
 the stream's transcript.
 
 `entire stream attach claude:<id>`, `pi:<id>` or `codex:<id>` streams a
