@@ -1,0 +1,46 @@
+this PR still has 3k lines. why? and this is also adding model and config event changes. explain it to me more
+
+---
+
+it is all good. But, who is using this? sessionsource/3 ? I need more info about that versioning
+
+---
+
+when have we bump it?
+
+---
+
+if this is not yet in prod, does it make sense to bump it?
+
+---
+
+who decide to add it? and why
+
+---
+
+I'm considering droping it. if nobody uses it, why?
+
+---
+
+okey okey, leave it for now.
+
+---
+
+what is this?
+
+---
+
+stream-replay --check
+
+---
+
+<pasted_content id="9fb1">
+Could you paste it again or name it? If it's one of the items I just listed, say which and I'll explain it:
+- the CLI pin (follow-up 31)
+- images
+- the Pi check (stream-replay --check)
+- review findings 3, 5, 6 or 7–9
+</pasted_content id="9fb1">
+
+
+not the cli pin, fix rest
