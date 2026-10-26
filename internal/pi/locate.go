@@ -42,9 +42,12 @@ const (
 	maxFolders = 256
 	// maxFolderFiles bounds the entries read from one folder.
 	maxFolderFiles = 1 << 14
-	// maxListed bounds the headers List reads, newest first: it returns at
-	// most that many sessions.
+	// maxListed bounds the sessions List returns, newest first.
 	maxListed = 500
+	// maxHeaders bounds the headers List reads, newest first, to find them:
+	// files of siblings sharing the checkout's prefix are read, then left
+	// out, without counting toward maxListed.
+	maxHeaders = 1 << 14
 	// maxSettings bounds reading a settings file.
 	maxSettings = 1 << 20
 )
@@ -170,8 +173,8 @@ func Locate(cfg Config, id string) (Session, error) {
 // session folders named after the checkout root and its folders whose
 // header cwd is the checkout root or a folder inside it (the naming is
 // lossy: /repo-other's folder shares /repo's prefix, and its sessions are
-// left out). It reads only the headers of the newest 500 files, so it lists
-// at most that many; symbolic links are skipped.
+// left out). It lists at most 500 sessions, reading at most the newest
+// 16 384 files' headers to find them; symbolic links are skipped.
 func List(cfg Config) ([]Listed, error) {
 	if err := checkConfig(cfg); err != nil {
 		return nil, err
@@ -186,7 +189,7 @@ func List(cfg Config) ([]Listed, error) {
 	repo := newCheckout(cfg.Repo)
 	var listed []Listed
 	for i, f := range files {
-		if i >= maxListed {
+		if i >= maxHeaders || len(listed) >= maxListed {
 			break
 		}
 		h, err := f.store.header(f.name)

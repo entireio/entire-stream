@@ -167,6 +167,23 @@ func TestListNewestFirst(t *testing.T) {
 	}
 }
 
+// A busy sibling whose folder shares the checkout's prefix (/repo-other
+// for /repo) doesn't hide the checkout's older sessions from List.
+func TestListPastABusySibling(t *testing.T) {
+	t.Parallel()
+	repo, home := t.TempDir(), t.TempDir()
+	cfg := Config{Repo: repo, PiHome: home}
+	t0 := time.Now().Add(-time.Hour)
+	writeSession(t, home, "", repo, "mine.jsonl", "0199-mine", t0)
+	for i := range maxListed + 10 {
+		writeSession(t, home, "", repo+"-other", fmt.Sprintf("o%d.jsonl", i), fmt.Sprintf("0199-o%d", i), t0.Add(time.Duration(i+1)*time.Second))
+	}
+	listed, err := List(cfg)
+	if err != nil || len(listed) != 1 || listed[0].ID != "0199-mine" {
+		t.Fatalf("List = %+v, %v; want only 0199-mine", listed, err)
+	}
+}
+
 // Latest is Pi's --continue: the newest file of dir's own folder whose
 // header fits in its first 512 bytes.
 func TestLatest(t *testing.T) {

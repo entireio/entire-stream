@@ -290,3 +290,11 @@ what, why, and where it goes, following
     `pijsonl` internal (57169fdbde), so entire-stream can't import it; a
     change to Pi's format in the CLI won't reach the copy by itself. Where:
     `internal/pi/pijsonl.go`.
+
+36. **A busy sibling can hide Claude sessions from `list`.** What: count
+    only the checkout's sessions toward `claude.List`'s 500, with a
+    separate bound on the transcripts read, as `pi.List` does. Why: Claude
+    stores are matched by name prefix (`/repo-other`'s shares `/repo`'s),
+    and `List` reads the newest 500 transcripts before it drops those that
+    ran outside the checkout, so a sibling with 500 newer sessions hides
+    all of this checkout's. Where: `claude` (`List`).
