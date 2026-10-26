@@ -1,0 +1,31 @@
+{
+  "cli_version": "0.11.6-nightly.202610180623.a334cb698.0.20261019104705-f36367e6fd2f",
+  "checkpoint_id": "01M5W8NBTJES4RNB5BH9E32QMB",
+  "strategy": "manual-commit",
+  "branch": "peyton/stream-pi",
+  "checkpoints_count": 10,
+  "files_touched": [
+    "README.md",
+    "docs/specs/claude-stream.md",
+    "docs/stream-followups.md",
+    "internal/sessionsource/caps.go",
+    "internal/sessionsource/source.go",
+    "internal/sessionsource/source_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 28,
+    "cache_creation_tokens": 20140,
+    "cache_read_tokens": 2237290,
+    "output_tokens": 11572,
+    "api_call_count": 14
+  }
+}
