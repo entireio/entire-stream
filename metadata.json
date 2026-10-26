@@ -1,0 +1,47 @@
+{
+  "cli_version": "0.11.7-nightly.202610202101.fedd31ca10",
+  "checkpoint_id": "01M5TTZ3Y5CDBAFW437WFF9CRJ",
+  "strategy": "manual-commit",
+  "branch": "peyton/stream-pi",
+  "checkpoints_count": 4,
+  "files_touched": [
+    "AGENTS.md",
+    "README.md",
+    "docs/specs/claude-stream.md",
+    "docs/stream-architecture.md",
+    "docs/stream-followups.md",
+    "go.mod",
+    "go.sum",
+    "internal/archtest/imports_test.go",
+    "mise.toml",
+    "tools/live-session-fake/main.go",
+    "tools/live-session-fake/main_test.go",
+    "tools/live-session-fake/scenario.go",
+    "tools/live-session-fake/scenario_test.go",
+    "tools/live-session-fake/source.go",
+    "tools/live-session-fake/source_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 24,
+    "cache_creation_tokens": 454288,
+    "cache_read_tokens": 4738717,
+    "output_tokens": 6458,
+    "api_call_count": 11,
+    "subagent_tokens": {
+      "input_tokens": 12,
+      "cache_creation_tokens": 63338,
+      "cache_read_tokens": 1888438,
+      "output_tokens": 79,
+      "api_call_count": 6
+    }
+  }
+}
