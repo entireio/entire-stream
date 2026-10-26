@@ -3,7 +3,7 @@ module github.com/entireio/entire-stream
 go 1.27.3
 
 require (
-	github.com/entireio/cli v0.12.2-nightly.202610260634.68c520d89.0.20261026124136-cbab2e713d8c
+	github.com/entireio/cli v0.12.2-nightly.202610260634.68c520d89.0.20261026132147-90fe69924fd2
 	github.com/fsnotify/fsnotify v1.10.1
 )
 

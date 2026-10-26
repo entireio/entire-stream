@@ -249,7 +249,7 @@ what, why, and where it goes, following
 
 31. **Pin the CLI's Pi adapter on its main branch.** What: `go.mod` pins
     `transcript.NewPiAdapter` from the CLI branch `victor/pi-stream-adapter`
-    (cbab2e713d, entireio/cli#2904); pin the merge commit on the CLI's main
+    (90fe69924f, entireio/cli#2904); pin the merge commit on the CLI's main
     once it lands. Why:
     `mise run lint:pins` fails on a commit outside the CLI's default branch
     (item 16). Where: entireio/cli (merge), then `go.mod`; the format
@@ -274,15 +274,7 @@ what, why, and where it goes, following
     such a session can stream mixed content; start a new session, or attach
     after Pi migrated it. Where: `pi` (`Follow`; detect the header version).
 
-35. **entire-api's fold must keep empty assistant messages.** What: pin
-    entire-api's CLI library at the Pi adapter's commit or later. Why: the
-    CLI's `Folder` now keeps an assistant message with empty content (`[]`
-    or `null`): Pi's usage-only calls, and Claude's thinking-only messages,
-    whose first line carries the call's usage. An older `Folder` hides
-    them, so the live view would lack lines (and their usage) that the
-    checkpoint has. Where: entire-api.
-
-36. **A busy sibling can hide Claude sessions from `list`.** What: count
+35. **A busy sibling can hide Claude sessions from `list`.** What: count
     only the checkout's sessions toward `claude.List`'s 500, with a
     separate bound on the transcripts read, as `pi.List` does. Why: Claude
     stores are matched by name prefix (`/repo-other`'s shares `/repo`'s),
