@@ -135,13 +135,14 @@ func attachPi(ctx context.Context, o streamOptions, ref, id string, errout io.Wr
 		return err
 	}
 	defer s.client.Close()
-	status.printf("attached to Pi session %s (it ran in %s); Ctrl-C stops streaming and leaves the stream open", id, session.Dir)
+	// id may be a prefix: name the session by its full ID from here on.
+	status.printf("attached to Pi session %s (it ran in %s); Ctrl-C stops streaming and leaves the stream open", session.ID, session.Dir)
 	err = pi.Follow(ctx, cfg, session, s.starter, nil) // no end signal: until Ctrl-C
 	stop()
 	s.client.Close()
 	status.summary(s.starter.started(), s.statePath, "")
 	if err != nil {
-		return fmt.Errorf("follow Pi session %s: %w", id, err)
+		return fmt.Errorf("follow Pi session %s: %w", session.ID, err)
 	}
 	return nil
 }

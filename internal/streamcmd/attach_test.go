@@ -232,14 +232,14 @@ func TestParseRef(t *testing.T) {
 	}
 }
 
-// attach pi:<id> streams the checkout's Pi session until Ctrl-C, which
+// attach pi:<id prefix> streams the checkout's Pi session until Ctrl-C, which
 // leaves the stream open.
 func TestAttachPi(t *testing.T) {
 	e := newAttachEnv(t)
 	file := writePiSession(t, e.piHome, e.repo)
 	appendTo(t, file, piAssistantLine+"\n")
 
-	stop := e.attach(t, "pi:"+fakePiID)
+	stop := e.attach(t, "pi:"+fakePiID[:8]) // a prefix: the full ID is reported
 	waitFor(t, "the Pi session's records", func() bool { return slices.Contains(e.in.stored(fakePiID), "records") })
 	stderr, err := stop()
 	if err != nil {
