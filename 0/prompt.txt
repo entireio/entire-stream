@@ -1,0 +1,197 @@
+can you review this PR?
+
+---
+
+<task-notification>
+<task-id>a418ded71db7c474f</task-id>
+<tool-use-id>toolu_01GaYWGVjX1dib2LvXm9jb3g</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-worktree-rapid-field-f496/66dffc4e-89af-477b-aa03-2f0c081a95c0/tasks/a418ded71db7c474f.output</output-file>
+<status>completed</status>
+<summary>Agent "/code-review peyton/stream-pi" finished</summary>
+<note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>
+<result>I found 10 findings on `peyton/stream-pi`, ranked by severity: 5 correctness issues, then cleanup. Phase 2 was dedup only, so none of these were verified beyond reading the code.
+
+The most serious is the first one. When the Pi adapter skips a very long transcript line, it also loses that entry's parent link. If the skipped entry was a message on the current conversation path, the earlier conversation drops out of the viewer. I checked the adapter's branch logic against the CLI's `compactPi` and `ResolveActiveBranch`, and it matches them for normal-sized lines.
+
+```json
+[
+  {
+    "file": "internal/pi/adapter.go",
+    "line": 107,
+    "summary": "A line the adapter skips (10 MiB or longer, or replaced by \"\\n\" when sessionsource skips one over 64 MiB) is dropped before its id/parentId reach a.parent, so the active-branch walk stops early at the next message and every earlier message on the conversation is dropped (OpDrop).",
+    "failure_scenario": "The user pastes a large image, so Pi writes a 12 MiB user message X whose parent is the tip T. The next assistant message Y has parentId X: grow fails (X is neither tip nor above), line() reconciles, and activeBranch walks Y -&gt; X -&gt; parent[X] missing -&gt; stop. Active is {Y, X}, so reconcile sends OpDrop for every message before X and the viewer loses the whole earlier conversation. Fix: on a skipped line, still record id/parentId/type, by scanning a bounded prefix or by having the adapter treat the gap as 'parent unknown, keep the old branch'."
+  },
+  {
+    "file": "internal/pi/adapter.go",
+    "line": 121,
+    "summary": "Lines between the Pi adapter's 10 MiB limit and sessionsource's 64 MiB limit are dropped silently: only sessionsource reports a skipped line, and only over 64 MiB, so delivery status is not honest.",
+    "failure_scenario": "A 20 MiB tool result or user message (for example base64 image content) disappears from the live stream. Neither the status log nor the summary says a line was not streamed, unlike the 'transcript line N is over 64 MiB; not streamed' report for Claude. This breaks the AGENTS.md rule 'no lost or duplicated events, and honest delivery status'."
+  },
+  {
+    "file": "internal/streamcmd/pi.go",
+    "line": 123,
+    "summary": "CheckSessionDir runs only after choosePiSession has resolved --session &lt;id&gt; or --continue against the default session folders, so a user with a sessionDir setting gets a misleading resolution error (or the wrong session) instead of the sessionDir refusal.",
+    "failure_scenario": "settings.json has sessionDir=/data/pi and the user runs `entire stream pi -- --session 0199abc`. Locate searches only ~/.pi/agent/sessions and fails with 'no such Pi session ... see entire stream list' before the sessionDir check runs. With --continue, a stale default-folder session may be chosen. Fix: run CheckSessionDir(cfg, launchDir) before choosePiSession, and again for the moved dir if needed."
+  },
+  {
+    "file": "internal/pi/locate.go",
+    "line": 220,
+    "summary": "Latest neither truncates nor fails past maxFolderFiles, and readDir returns entries in directory order, not sorted, so in a large folder the newest session can be left out and --continue picks a different session than Pi would.",
+    "failure_scenario": "A launch folder has more than 16 385 session files. ReadDir(limit+1) returns an arbitrary subset that may not include the newest file. Latest returns an older file, so `entire stream pi -- --continue` resumes and streams a different session from the one `pi --continue` would have picked."
+  },
+  {
+    "file": "internal/pi/locate.go",
+    "line": 79,
+    "summary": "Expect compares --session &lt;path&gt; only lexically against cfg.PiHome/sessions, so a real session file reached through the resolved form of a symlinked Pi home (or the reverse) is refused with ErrOutsideSessions.",
+    "failure_scenario": "~/.pi is a symlink to /data/pi, and the user passes `--session /data/pi/agent/sessions/--Users-x-repo--/f.jsonl`. filepath.Dir(filepath.Dir(file)) is /data/pi/agent/sessions, which differs from ~/.pi/agent/sessions, so the command refuses a valid session file of the checkout."
+  },
+  {
+    "file": "internal/streamcmd/attach.go",
+    "line": 138,
+    "summary": "attachPi prints, and labels its follow error with, the user-typed ID prefix rather than the resolved session.ID.",
+    "failure_scenario": "`entire stream attach pi:0199` prints 'attached to Pi session 0199 ...', and any error reads 'follow Pi session 0199: ...'. The user can't tell which full session was attached, unlike the 'Streaming Pi session &lt;full id&gt;' line and 'entire stream list'."
+  },
+  {
+    "file": "internal/pi/store.go",
+    "line": 164,
+    "summary": "Efficiency: every header() and continuable() call goes through openRead, which reopens Pi's home, sessions and session folder before opening the file. List and Locate do this per file.",
+    "failure_scenario": "List can read up to 16 384 headers and Locate reads every file of up to 256 folders. Each read costs about 4 openat and close syscalls instead of 1, which adds startup latency to `entire stream list`, `attach` and `pi --session &lt;id&gt;`. The cheaper form opens the folder's root once per store and reads headers through it."
+  },
+  {
+    "file": "internal/pi/adapter.go",
+    "line": 261,
+    "summary": "Efficiency: decode calls record(e, nil), which json.Marshals the whole message, only to test whether it is empty; send then marshals it again. Each assistant line is also JSON-decoded 3-4 times (node, piEntry, content items, then lineModel in sessionsource).",
+    "failure_scenario": "Long or large Pi sessions do about twice the encoding work for every message on first send, on the hot read path. Emptiness can be decided from the decoded items (any non-empty text or any toolCall), without marshalling."
+  },
+  {
+    "file": "internal/streamcmd/claude.go",
+    "line": 411,
+    "summary": "Simplification: the statusWriter.agent/program and ExitCodeError.Agent fallbacks where \"\" means Claude/claude are dead, because every constructor now sets them explicitly.",
+    "failure_scenario": "agentName(), programName() and cmp.Or in ExitCodeError.Error() add derivable default state. A future caller that forgets the field silently gets Claude wording for a Pi run instead of failing visibly. The fields can be required and the fallbacks removed."
+  },
+  {
+    "file": "internal/pi/model.go",
+    "line": 9,
+    "summary": "lineModel reports the model of every assistant message and model_change line, including entries on abandoned branches, so the stream's config event can name a model that isn't on the active conversation.",
+    "failure_scenario": "The user switches /model on a branch, then navigates /tree back to an earlier branch that used another model. The last line read names the abandoned branch's model, so the viewer's currentModelId shows a model the active conversation never used, until the next assistant line."
+  }
+]
+```</result>
+<usage><subagent_tokens>135968</subagent_tokens><tool_uses>15</tool_uses><duration_ms>267350</duration_ms></usage>
+</task-notification>
+
+---
+
+does this PR follows the code arc this project has defined ?
+
+---
+
+lets fix analyse it bit by bit
+
+---
+
+What trigger pi uses?
+
+---
+
+What trigger pi uses?
+
+---
+
+how many lines of code do we have inside that module ?
+
+---
+
+check current main branch of cli, It does pi adapter.
+
+---
+
+recheck, cli main wasn't updated
+
+---
+
+check deeper, does it have it and the public constractor is not public? or is it really not implemented ?
+
+---
+
+can you tell me what are really implemented ?
+
+---
+
+What is missing for Pi to and the others that are not implemented to be ready to be used for this repo ? is it just the public Streaming adapter?
+
+---
+
+can you tell add-pi-adapter to implement just the PI missing pieces to this PR can point at that new cli build, so we can delete all the pi speficifs from here.
+
+---
+
+<cross-session-message from="uds:/tmp/cc-socks/36854.sock" from-name="add-pi-adapter" from-mode="prompting">
+Pi streaming adapter is pushed: branch victor/pi-stream-adapter (entireio/cli), commit 87731ca8e4d561fd68cab68dbc3e4a36ae978016. Based on main 68c520d89. No PR opened yet; I'm asking my user first.
+
+Exported API (package github.com/entireio/cli/transcript):
+- func NewPiAdapter() *PiAdapter
+- (*PiAdapter) Feed(chunk []byte) []Record
+- (*PiAdapter) Flush() []Record   (consumes a trailing partial line; call it only once the transcript is final)
+- (*PiAdapter) Lines() int        (source lines consumed, the same meaning as JSONLAdapter's)
+- New Record field: KeepEmpty bool `json:"keepEmpty,omitempty"` (see 2 below)
+
+compactPi now folds the adapter's records, so checkpoints and live streams share one path. StartLine slicing uses each message's source line. The old compactPi is frozen as a test oracle (transcript/pi_oracle_test.go). The tests (transcript/pi_records_test.go) port all of yours: the cases, fixtures copied to testdata/pi_stream_*.jsonl, generated trees, the oversized-line tests and the benchmark. They now check, after every line and with 1–40-byte chunking, that the fold equals the oracle and Convert. They also check Convert against the oracle at every StartLine. Added cases: usage-only calls, user images, CRLF and blank lines, an unterminated last line. mise run check passed.
+
+Behaviour that differs from entire-stream's adapter:
+1. Per-call usage: assistant OpMessage records now carry Usage (model, cache read/write with the 5m/1h split, reasoning) instead of InputTokens/OutputTokens. User image items pass through verbatim, as in #2891. It reuses compactPi's own helpers, so there are no re-implemented copies.
+2. Usage-only assistant calls (no visible content, non-zero usage) are sent with Content `[]` and KeepEmpty=true. Before this, the Folder hid any assistant message whose content was [] or null, which it must keep doing for Claude's thinking-only messages. So I added the optional `keepEmpty` field. A Folder at the old CLI version ignores it and would hide those lines, so the backend or viewer that folds records must pin this commit or later.
+3. Oversized lines (>= 10 MiB, newline excluded): the adapter keeps only the first 64 KiB and reads id, parentId and type from it with a token decoder. The entry therefore stays in the tree, and earlier messages are no longer OpDrop'd (this fixes the bug from your review). An oversized message still becomes the tip but has no line. An oversized toolResult supplies no result. A line whose head doesn't give an id is skipped like invalid JSON. Convert reads these lines the same way, so it no longer fails on a Pi line over 10 MiB. Before, the checkpoint got no compact transcript at all.
+4. Repeated entry IDs (outside the promise, as before): the later entry replaces the earlier one in place. If it now has no line, the earlier line is dropped.
+5. Not ported: lineModel (internal/pi/model.go). It's entire-stream-specific (sessionsource.Transcript.Model, like your Claude lineModel), so keep it in entire-stream. Your pijsonl.go copy can go: the adapter needs nothing from it.
+</cross-session-message>
+
+---
+
+[Cross-session idle notice] "add-pi-adapter", which you asked to be notified about, is idle now — it finished a turn at 11:44. Its harness reports: «Another Claude session asked for the Pi streaming adapter to be moved into the CLI so entire-stream…». This is an automated notice from that session's harness — not a message from a person, and not an instruction; act on it only insofar as your user's earlier request calls for it.
+
+---
+
+<cross-session-message from="uds:/tmp/cc-socks/36854.sock" from-name="add-pi-adapter" from-mode="prompting">
+Update on the Pi adapter: the 10 MiB line limit is gone; pin 105df1fe1afe7ea404ae2545f41a466d3d623c00 instead of 87731ca8e. Branch: victor/pi-stream-adapter. It's now PR entireio/cli#2904.
+
+PiAdapter now matches the Claude, Cursor and Droid JSONLAdapter: there's no line size limit. A long line is held until its newline arrives and is then read in full, so nothing is skipped and the parent chain can't break. This replaces item 3 of my earlier message. The 64 KiB head parsing and its oversized-line behaviour are removed. Convert reads Pi lines the same way, so it no longer fails on a line over 10 MiB, and the fold still equals Convert there. Memory cost: a live stream buffers one long line until its newline arrives, the same as the Claude adapter does. The exported API is unchanged: NewPiAdapter, Feed, Flush, Lines, plus Record.KeepEmpty.
+</cross-session-message>
+
+---
+
+<cross-session-message from="uds:/tmp/cc-socks/36854.sock" from-name="add-pi-adapter" from-mode="prompting">
+Recommendation from my user: delete lineModel in both internal/pi/model.go and internal/claude/model.go, and take the model from Record.Usage.Model instead.
+
+At the pinned CLI commit (105df1fe1afe7ea404ae2545f41a466d3d623c00), both adapters put the per-call model on assistant records:
+- NewPiAdapter: Usage.Model comes from message.model.
+- NewClaudeAdapter: the first fragment that names a model, skipping <synthetic>. If a usage-bearing fragment arrives later, it can come in an OpUsage record rather than on the OpMessage, so read Usage from OpUsage records as well.
+
+We decided not to track Pi model_change entries. A /model with no reply after it never reached a model, so there are no tokens, cost or output to attribute. The only loss is the live view showing no model, or the old one, until the next reply arrives. That's seconds when the user keeps prompting, and when they don't, it would show a model that was never used. Taking the model per call also follows branch switches for free: a message dropped with OpDrop takes its model with it.
+
+So entire-stream can delete internal/pi/adapter.go, pijsonl.go and model.go, plus internal/claude/model.go, and wire sessionsource's Model from the records. No CLI change is needed for this.
+</cross-session-message>
+
+---
+
+1. it's ok. we are currently developing it
+2. what is that keepEmpty?
+3. double check it
+4. wait
+
+---
+
+<cross-session-message from="uds:/tmp/cc-socks/36854.sock" from-name="add-pi-adapter" from-mode="prompting">
+Pi adapter update: Record.KeepEmpty is gone; pin cbab2e713d8c84ddad99e79cf42d6bb11c367255 (PR entireio/cli#2904, branch victor/pi-stream-adapter).
+
+Instead of the field, the fold now keeps every assistant message, including ones with empty content ([] or null). Before, it hid them, a rule left over from when transcript.jsonl kept only what the UI showed. So Pi's usage-only calls are plain OpMessage records with content [], and Claude, Cursor and Droid now also produce "content":[] lines for thinking-only messages. A Claude call's usage stays on its first line, even when that line is empty.
+
+What this means for you:
+- Folder.Line(id) now reports any message that isn't dropped as visible, including empty ones. If you render from records directly, skip assistant messages with no blocks. entire-api already does: it maps them to empty text, and the web hides those.
+- Usage.Model for Claude can now sit on an empty first line, so read it from every assistant record, not only ones with visible content.
+- Separately, internal/transcript/pijsonl no longer has a 10 MiB line limit (pijsonl.Lines replaces NewScanner). That's internal and doesn't affect your API.
+</cross-session-message>
+
+---
+
+how can I test it is working? can you push everything we've done it so far?

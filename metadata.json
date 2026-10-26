@@ -1,0 +1,60 @@
+{
+  "cli_version": "0.11.6-nightly.202610180623.a334cb698.0.20261019104705-f36367e6fd2f",
+  "checkpoint_id": "01M5W3XM5HCEQWGD5BAJF4A372",
+  "strategy": "manual-commit",
+  "branch": "peyton/stream-pi",
+  "checkpoints_count": 17,
+  "files_touched": [
+    "AGENTS.md",
+    "README.md",
+    "docs/specs/claude-stream.md",
+    "docs/stream-architecture.md",
+    "docs/stream-followups.md",
+    "go.mod",
+    "go.sum",
+    "internal/claude/claude.go",
+    "internal/claude/model.go",
+    "internal/claude/model_test.go",
+    "internal/pi/adapter.go",
+    "internal/pi/adapter_test.go",
+    "internal/pi/follow.go",
+    "internal/pi/follow_test.go",
+    "internal/pi/model.go",
+    "internal/pi/pijsonl.go",
+    "internal/pi/pijsonl_test.go",
+    "internal/pi/store_test.go",
+    "internal/pi/testdata/basic.jsonl",
+    "internal/pi/testdata/branch.jsonl",
+    "internal/pi/testdata/tools.jsonl",
+    "internal/sessionsource/longline_test.go",
+    "internal/sessionsource/model_test.go",
+    "internal/sessionsource/sessionsource.go",
+    "internal/sessionsource/source.go",
+    "internal/sessionsource/source_test.go",
+    "internal/sessionsource/subagents_test.go",
+    "internal/streamcmd/pi_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 226,
+    "cache_creation_tokens": 198108,
+    "cache_read_tokens": 13884000,
+    "output_tokens": 55175,
+    "api_call_count": 108,
+    "subagent_tokens": {
+      "input_tokens": 28,
+      "cache_creation_tokens": 114692,
+      "cache_read_tokens": 1192647,
+      "output_tokens": 24979,
+      "api_call_count": 14
+    }
+  }
+}
