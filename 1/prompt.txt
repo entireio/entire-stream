@@ -1,0 +1,55 @@
+can you review this? https://github.com/entireio/entire-stream/pull/21
+
+---
+
+<task-notification>
+<task-id>abe6879bdc56fe5c3</task-id>
+<tool-use-id>toolu_01U3Xg2ABybtPKSNwnSVLg7Y</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-worktree-rapid-field-f496/ea8eb417-d5f4-4246-a944-abf7880db2af/tasks/abe6879bdc56fe5c3.output</output-file>
+<status>completed</status>
+<summary>Agent "/code-review 21" finished</summary>
+<note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>
+<result>```json
+[
+  {
+    "file": "go.mod",
+    "line": 6,
+    "summary": "Bumping the pin restarts every open Claude stream from seq 1, even though nothing the Claude stream sends has changed. The diff between the two CLI versions only touches Codex, Pi, imageextract and a refactor of fold.go into applyCallUsage.",
+    "failure_scenario": "sessionsource.streamFormat is `Format + \" cli@\" + version` (internal/sessionsource/source.go:40-64). After this deploy, the saved format of every in-flight session no longer matches. livestream then opens a new stream and re-sends the whole transcript under a new stream ID. A session open during the upgrade therefore shows up as a second stream with duplicate history in the viewer, and the whole transcript is uploaded again, all for Codex/Pi-only changes. Every later CLI bump will do the same."
+  },
+  {
+    "file": "internal/sessionsource/source.go",
+    "line": 40,
+    "summary": "Altitude: the stream format is keyed on the whole CLI module version instead of on the behaviour of the Claude adapter and records. So each dependency bump, including this one for unrelated agents, counts as a protocol break.",
+    "failure_scenario": "This PR shows the cost: a pin bump for Codex/Pi converters forces a restart of all streams. Fix it at the source: bump `Format` (\"sessionsource/N\") by hand when adapter or record output changes, and let a test with golden Claude records catch such a change. That replaces deriving the format from `debug.ReadBuildInfo` and removes the restart on every pin bump."
+  },
+  {
+    "file": "docs/stream-followups.md",
+    "line": 61,
+    "summary": "Follow-up 9 now says \"nothing changes in `sessionsource` or `livestream`, except that the CLI has records adapters only for Claude, Cursor and Droid\". This presents a CLI-side gap as an exception to the sessionsource/livestream invariant.",
+    "failure_scenario": "A reader, or an agent following AGENTS.md (\"`sessionsource` and `livestream` don't change\"), could read this as permission to change sessionsource for Codex/Pi. It could also lead them to write the missing records adapter inside this repo instead of in entireio/cli next to NewClaudeAdapter/NewCursorAdapter/NewDroidAdapter (transcript/jsonl_records.go). It should say plainly that the adapters belong in the CLI and sessionsource is untouched."
+  },
+  {
+    "file": "docs/specs/claude-stream.md",
+    "line": 686,
+    "summary": "The rewritten pin bullet is one 502-character line, while the bullets around it (and the text it replaced) are wrapped at about 78 columns. The same thing happens in stream-followups.md items 9 (1156 chars) and 16 (689 chars).",
+    "failure_scenario": "Each later pin bump rewrites the whole paragraph as one line, so diffs of these living docs become one huge changed line and are hard to review. The nested parentheses in \"(`68c520d89`: after ... (#2858) came ... (#2859, #2862) and ... (#2891); before them ...)\" are also hard to parse. Rewrap to match the surrounding list items."
+  },
+  {
+    "file": "go.mod",
+    "line": 6,
+    "summary": "The PR changes the transcript library that stream-replay --check folds against (transcript/fold.go now goes through applyCallUsage in compact.go), but it was not run against a local entire-api with stream-replay --check.",
+    "failure_scenario": "AGENTS.md (repo root, applies via the system context) says: \"Test the uncertain behaviour and the real integration boundaries (... runs against a local entire-api checked with `stream-replay --check`)\". The PR body says: \"It was not run against a local entire-api.\" If the fold refactor or the new Pi usage fields (pijsonl.Usage.CacheWrite1h/Reasoning) change any folded output, the server snapshot would differ from transcript.Convert, and only an end-to-end check would catch it. No CLAUDE.md file exists; the rule comes from AGENTS.md."
+  }
+]
+```
+
+PR #21 is a dependency pin plus doc changes, so there are no correctness bugs in the Go code. I checked the PR's claims against the module source and they hold:
+- Between `13074dbd5` and `68c520d89` (fast-forward, behind by 0), `jsonl_records.go` and `records.go` are unchanged.
+- The `fold.go` change is a pure refactor into `applyCallUsage`.
+- The CLI still has records adapters only for Claude, Cursor and Droid.
+- `68c520d89` is the merge commit of #2891, and #2859 and #2862 are in the range.
+
+The worktree's branch changed while I was reviewing. I ran `gh pr checkout 21` once, and when I checked again it was on `peyton/stream-pi`, so something else is also using `/Users/gtrrz-victor/.herdr/worktrees/entire-stream/worktree-rapid-field-f496`. After that I read the PR through `git show 3bc5fda` and switched no more branches. Check the worktree's branch before working in it again.</result>
+<usage><subagent_tokens>56374</subagent_tokens><tool_uses>13</tool_uses><duration_ms>96377</duration_ms></usage>
+</task-notification>

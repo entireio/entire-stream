@@ -3,7 +3,7 @@
   "checkpoint_id": "01M5W3XM5HCEQWGD5BAJF4A372",
   "strategy": "manual-commit",
   "branch": "peyton/stream-pi",
-  "checkpoints_count": 17,
+  "checkpoints_count": 20,
   "files_touched": [
     "AGENTS.md",
     "README.md",
@@ -41,20 +41,27 @@
       "compact_transcript": "/0/transcript.jsonl",
       "content_hash": "/0/content_hash.txt",
       "prompt": "/0/prompt.txt"
+    },
+    {
+      "metadata": "/1/metadata.json",
+      "transcript": "/1/full.jsonl",
+      "compact_transcript": "/1/transcript.jsonl",
+      "content_hash": "/1/content_hash.txt",
+      "prompt": "/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 226,
-    "cache_creation_tokens": 198108,
-    "cache_read_tokens": 13884000,
-    "output_tokens": 55175,
-    "api_call_count": 108,
+    "input_tokens": 238,
+    "cache_creation_tokens": 234423,
+    "cache_read_tokens": 14031597,
+    "output_tokens": 56957,
+    "api_call_count": 112,
     "subagent_tokens": {
-      "input_tokens": 28,
-      "cache_creation_tokens": 114692,
-      "cache_read_tokens": 1192647,
-      "output_tokens": 24979,
-      "api_call_count": 14
+      "input_tokens": 56,
+      "cache_creation_tokens": 168278,
+      "cache_read_tokens": 1767654,
+      "output_tokens": 32219,
+      "api_call_count": 28
     }
   }
 }
