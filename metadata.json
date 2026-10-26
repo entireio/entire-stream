@@ -6,7 +6,6 @@
   "checkpoints_count": 10,
   "files_touched": [
     "README.md",
-    "stream-replay",
     "tools/stream-replay/check.go",
     "tools/stream-replay/main.go"
   ],
@@ -20,10 +19,10 @@
     }
   ],
   "token_usage": {
-    "input_tokens": 30,
-    "cache_creation_tokens": 28161,
-    "cache_read_tokens": 2770269,
-    "output_tokens": 8825,
-    "api_call_count": 15
+    "input_tokens": 0,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 0,
+    "output_tokens": 0,
+    "api_call_count": 0
   }
 }
