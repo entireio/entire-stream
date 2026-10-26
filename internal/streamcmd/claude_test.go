@@ -261,7 +261,7 @@ func TestStatusLogRotatesAndKeepsStops(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "stream.log")
 	var term bytes.Buffer
-	s := &statusWriter{w: &term}
+	s := &statusWriter{w: &term, agent: "Claude", program: claudeBinName}
 	if err := s.toLog(path); err != nil {
 		t.Fatal(err)
 	}

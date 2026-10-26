@@ -7,7 +7,6 @@
 package streamcmd
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -129,11 +128,11 @@ Run 'entire stream <command> -h' for details. Content is not redacted yet.
 // `entire stream pi` ran, so the command exits with it. It is never 0.
 type ExitCodeError struct {
 	Code  int
-	Agent string // the program that exited, "claude" or "pi"; "" means claude
+	Agent string // the program that exited, "claude" or "pi"
 }
 
 func (e *ExitCodeError) Error() string {
-	return fmt.Sprintf("%s exited with status %d", cmp.Or(e.Agent, claudeBinName), e.Code)
+	return fmt.Sprintf("%s exited with status %d", e.Agent, e.Code)
 }
 
 // Run is the command's entry point, with injectable I/O for tests.

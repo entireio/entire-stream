@@ -1,7 +1,6 @@
 package streamcmd
 
 import (
-	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -398,8 +397,8 @@ func liveLink(id, apiURL, repoID string) string {
 type statusWriter struct {
 	mu      sync.Mutex
 	w       io.Writer // the terminal
-	agent   string    // the agent's name, "Claude" or "Pi"; "" means Claude
-	program string    // its program, "claude" or "pi"; "" means claude
+	agent   string    // the agent's name, "Claude" or "Pi"
+	program string    // its program, "claude" or "pi"
 	log     *os.File  // non-nil while the agent runs
 	dir     *os.Root  // the log's directory, while the agent runs
 	logPath string
@@ -407,9 +406,6 @@ type statusWriter struct {
 	logErr  error    // the log couldn't be written: lines are dropped
 	serious []string // lines that went to the log and mean streaming stopped
 }
-
-func (s *statusWriter) agentName() string   { return cmp.Or(s.agent, "Claude") }
-func (s *statusWriter) programName() string { return cmp.Or(s.program, claudeBinName) }
 
 func (s *statusWriter) line(msg string) {
 	s.mu.Lock()
@@ -536,7 +532,7 @@ func (s *statusWriter) summary(ids []string, statePath, logPath string) {
 	serious, logErr := s.serious, s.logErr
 	s.mu.Unlock()
 	if len(ids) == 0 {
-		s.printf("no %s session was streamed", s.agentName())
+		s.printf("no %s session was streamed", s.agent)
 	}
 	state := map[string]struct {
 		LastSeq int64 `json:"lastSeq"`
@@ -565,7 +561,7 @@ func (s *statusWriter) summary(ids []string, statePath, logPath string) {
 	case logErr != nil:
 		s.printf("the status log %s could not be written: %v", logPath, logErr)
 	default:
-		s.printf("status while %s ran: %s", s.programName(), logPath)
+		s.printf("status while %s ran: %s", s.program, logPath)
 	}
 }
 
