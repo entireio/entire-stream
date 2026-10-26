@@ -49,11 +49,12 @@ what, why, and where it goes, following
    out (it must be identical on every run, and the model is only known
    after the first reply), and the model changes within a session
    (`/model`, `--fallback-model`, `opusplan`). Done here, two ways: the
-   CLI pin's Claude adapter (and `internal/pi`'s adapter, as the CLI's Pi
-   converter does) puts the model in each assistant record's per-call
-   usage snapshot (`usage.model`, repeated on the appends and usage
-   records that replace the snapshot), so the stream sends it per
-   message; and the session's current model is sent as a `config` event
+   CLI pin's Claude adapter puts the model in each assistant record's
+   per-call usage snapshot (`usage.model`, repeated on the appends and
+   usage records that replace the snapshot), so the stream sends it per
+   message (the pin's Pi converter writes no model or usage snapshot, so
+   neither does `internal/pi`'s adapter, which must fold to the same; see
+   item 31); and the session's current model is sent as a `config` event
    (`{"models":{"currentModelId":…}}`, `sessionsource/4`) whenever a line
    names a new one (`Transcript.Model`: Claude's assistant lines, Pi's
    assistant messages and `model_change` entries). Left: entire-api still
@@ -252,10 +253,13 @@ what, why, and where it goes, following
 
 31. **Move the Pi adapter into the CLI.** What: move
     `internal/pi/adapter.go` (and its promise tests) into the CLI's
-    `transcript` package as `NewPiAdapter()`, then delete it here and the
-    archtest's `pijsonl` allowance for `internal/pi`. Why: the agent layer
-    should only pick the CLI's adapter; the CLI had Pi only as a whole-file
-    conversion. Where: entireio/cli, then `internal/pi` and
+    `transcript` package as `NewPiAdapter()`, then delete it here with
+    `internal/pi/pijsonl.go` (item 35). Why: the agent layer should only
+    pick the CLI's adapter; the CLI had Pi only as a whole-file
+    conversion. Until then, when the CLI's Pi converter starts writing a
+    per-call usage snapshot with the model (unmerged CLI work: "emit
+    per-call usage on Pi assistant lines"), a pin bump must make the
+    adapter write the same, or its `Convert` tests fail. Where: entireio/cli, then `internal/pi` and
     `internal/archtest`; the format string's CLI version changes, so
     streams restart once.
 
@@ -277,3 +281,12 @@ what, why, and where it goes, following
     version 3 when it opens it, while `Follow` may already be reading it, so
     such a session can stream mixed content; start a new session, or attach
     after Pi migrated it. Where: `pi` (`Follow`; detect the header version).
+
+35. **`internal/pi`'s copy of the Pi JSONL types.** What: keep
+    `internal/pi/pijsonl.go` (the entry, message, usage and content types,
+    the role and content constants, `decodeStringContent`) in step with the
+    CLI's `internal/transcript/pijsonl` by hand, until the adapter moves
+    into the CLI (item 31) and the copy is deleted. Why: the CLI made
+    `pijsonl` internal (57169fdbde), so entire-stream can't import it; a
+    change to Pi's format in the CLI won't reach the copy by itself. Where:
+    `internal/pi/pijsonl.go`.

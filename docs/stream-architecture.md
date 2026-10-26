@@ -46,7 +46,7 @@ protocol    │ livestream                                             │ ─�
 | --- | --- | --- | --- |
 | Command | `internal/streamcmd` (binary `cmd/entire-stream`) | everything below, `localfs` | any layer's internals |
 | Agent | `internal/claude` | `sessionsource`, `cli/transcript` (adapter constructor only), `localfs`, `fsnotify` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings |
-| Agent | `internal/pi` | like `claude`, plus `cli/transcript/pijsonl` (the Pi adapter, until it moves into the CLI) | HTTP, git, seq/ack, event shapes |
+| Agent | `internal/pi` | like `claude` (the Pi adapter, until it moves into the CLI, with its own copy of the Pi JSONL types) | HTTP, git, seq/ack, event shapes |
 | Credentials | `internal/entireapi` | stdlib (`os/exec`) | everything else |
 | Transcript | `internal/sessionsource` | `livestream`, `cli/transcript` (`Record`) | which agent, hooks, file watching, HTTP |
 | Protocol | `internal/livestream` | stdlib | agents, transcripts, the CLI library, the `entire` binary |
@@ -201,8 +201,9 @@ HTTP. A session is ended only when `end` is closed.
 The Pi adapter (`internal/pi/adapter.go`) is a temporary exception to "the
 agent layer only picks the CLI adapter": the CLI has Pi's format only as a
 whole-file conversion, so the adapter is written here against the CLI's
-`transcript` and `transcript/pijsonl` packages only, to move into the CLI
-as is. It keys each message by its Pi entry ID, sends it whole
+`transcript` package and a copy of the Pi JSONL types (`pijsonl.go`,
+copied when the CLI made its `pijsonl` internal), to move into the CLI as
+is. It keys each message by its Pi entry ID, sends it whole
 (`OpMessage`, with its tool results spliced in as `Convert` does), sends it
 again when a result it shows changes, and drops it (`OpDrop`) when it leaves
 the active branch (the path from the last message entry to the root), so a
