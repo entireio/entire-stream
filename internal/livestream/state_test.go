@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -14,45 +15,57 @@ import (
 	"github.com/entireio/entire-stream/internal/livestream"
 )
 
-// savedStream is one session's entry in the state file, as the client
-// writes it.
+// savedStream is one session's state file, as the client writes it.
 type savedStream struct {
-	StreamID string `json:"streamId"`
-	LastSeq  int64  `json:"lastSeq"`
-	LastAck  int64  `json:"lastAck"`
-	Format   string `json:"format"`
-	Closed   bool   `json:"closed"`
+	SessionID string `json:"sessionId"`
+	StreamID  string `json:"streamId"`
+	LastSeq   int64  `json:"lastSeq"`
+	LastAck   int64  `json:"lastAck"`
+	Format    string `json:"format"`
+	Closed    bool   `json:"closed"`
 }
 
-func readState(t *testing.T, path string) map[string]savedStream {
+// readState reads every session's state file in dir, by session ID.
+func readState(t *testing.T, dir string) map[string]savedStream {
 	t.Helper()
-	data, err := os.ReadFile(path)
+	files, err := filepath.Glob(filepath.Join(dir, "*.json"))
 	if err != nil {
-		t.Fatalf("read state: %v", err)
+		t.Fatal(err)
 	}
-	var m map[string]savedStream
-	if err := json.Unmarshal(data, &m); err != nil {
-		t.Fatalf("state file does not parse: %v\n%s", err, data)
+	m := map[string]savedStream{}
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatalf("read state: %v", err)
+		}
+		var e savedStream
+		if err := json.Unmarshal(data, &e); err != nil {
+			t.Fatalf("state file %s does not parse: %v\n%s", f, err, data)
+		}
+		m[e.SessionID] = e
 	}
 	return m
 }
 
-func writeState(t *testing.T, path string, m map[string]savedStream) {
+// writeState replaces session id's state file in dir (an ID that is its
+// own file name).
+func writeState(t *testing.T, dir, id string, e savedStream) {
 	t.Helper()
-	data, err := json.Marshal(m)
+	e.SessionID = id
+	data, err := json.Marshal(e)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, id+".json"), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// windows is the GOOS where the state lock and file modes do not apply.
+// windows is the GOOS where the state locks and file modes do not apply.
 const windows = "windows"
 
-func statePath(t *testing.T) string {
-	return filepath.Join(t.TempDir(), ".entire", "tmp", "streaming.json")
+func stateDir(t *testing.T) string {
+	return filepath.Join(t.TempDir(), ".entire", "tmp", "streams")
 }
 
 func (fs *fakeServer) streamID(id string) string {
@@ -91,16 +104,16 @@ func finish(t *testing.T, s *livestream.Stream) {
 }
 
 func TestRestartResumesTheSameStream(t *testing.T) {
-	path := statePath(t)
-	h := newHarness(t, withState(path))
+	dir := stateDir(t)
+	h := newHarness(t, withState(dir))
 	all := session(6, true)
 	sendPart(t, h, "s1", all[:4])
 	streamID := h.fs.streamID("s1")
-	if got := readState(t, path)["s1"]; got != (savedStream{StreamID: streamID, LastSeq: 4, LastAck: 4, Format: "fake/1"}) {
+	if got := readState(t, dir)["s1"]; got != (savedStream{SessionID: "s1", StreamID: streamID, LastSeq: 4, LastAck: 4, Format: "fake/1"}) {
 		t.Fatalf("saved %+v, want stream %s acked to 4", got, streamID)
 	}
 	if runtime.GOOS != windows {
-		for p, want := range map[string]os.FileMode{path: 0o600, filepath.Dir(path): 0o700 | os.ModeDir} {
+		for p, want := range map[string]os.FileMode{filepath.Join(dir, "s1.json"): 0o600, dir: 0o700 | os.ModeDir} {
 			if info, err := os.Stat(p); err != nil || info.Mode() != want {
 				t.Errorf("%s: mode %v (%v), want %v", p, info.Mode(), err, want)
 			}
@@ -121,7 +134,7 @@ func TestRestartResumesTheSameStream(t *testing.T) {
 		t.Errorf("%d events posted after the restart, want %d: nothing resent", n, len(all)-4)
 	}
 	checkStored(t, h.fs, "s1", all)
-	if got := readState(t, path)["s1"]; !got.Closed || got.LastAck != int64(len(all)) {
+	if got := readState(t, dir)["s1"]; !got.Closed || got.LastAck != int64(len(all)) {
 		t.Errorf("saved %+v after session.close, want closed at ack %d", got, len(all))
 	}
 }
@@ -129,16 +142,14 @@ func TestRestartResumesTheSameStream(t *testing.T) {
 // The server stored events but the process died before saving their ack:
 // the resend is accepted as duplicates and the saved ack catches up.
 func TestStateBehindTheServerIsCorrected(t *testing.T) {
-	path := statePath(t)
-	h := newHarness(t, withState(path))
+	dir := stateDir(t)
+	h := newHarness(t, withState(dir))
 	all := session(6, false)
 	sendPart(t, h, "s1", all)
 	h.c.Close()
-	m := readState(t, path)
-	e := m["s1"]
+	e := readState(t, dir)["s1"]
 	e.LastSeq, e.LastAck = 3, 3
-	m["s1"] = e
-	writeState(t, path, m)
+	writeState(t, dir, "s1", e)
 
 	h.restart()
 	src := newFakeSource(all...)
@@ -150,7 +161,7 @@ func TestStateBehindTheServerIsCorrected(t *testing.T) {
 		t.Errorf("ResetTo calls %v, want [4]", got)
 	}
 	checkStored(t, h.fs, "s1", all)
-	if got := readState(t, path)["s1"]; got.LastAck != int64(len(all)) || got.StreamID != e.StreamID {
+	if got := readState(t, dir)["s1"]; got.LastAck != int64(len(all)) || got.StreamID != e.StreamID {
 		t.Errorf("saved %+v, want stream %s at ack %d", got, e.StreamID, len(all))
 	}
 }
@@ -189,8 +200,8 @@ func TestNewStreamFromSeqOne(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			path := statePath(t)
-			h := newHarness(t, withState(path))
+			dir := stateDir(t)
+			h := newHarness(t, withState(dir))
 			var oldID string
 			if tt.first != nil {
 				s := h.open("s1", newFakeSource(tt.first...))
@@ -228,9 +239,9 @@ func TestNewStreamFromSeqOne(t *testing.T) {
 				t.Errorf("ResetTo calls %v, want the last to be 1", resets)
 			}
 			checkStored(t, h.fs, "s1", tt.want)
-			wantSaved := savedStream{StreamID: newID, LastSeq: int64(len(tt.want)), LastAck: int64(len(tt.want)), Format: src.Format(),
+			wantSaved := savedStream{SessionID: "s1", StreamID: newID, LastSeq: int64(len(tt.want)), LastAck: int64(len(tt.want)), Format: src.Format(),
 				Closed: tt.want[len(tt.want)-1].Kind == closeEvent().Kind}
-			if got := readState(t, path)["s1"]; got != wantSaved {
+			if got := readState(t, dir)["s1"]; got != wantSaved {
 				t.Errorf("saved %+v, want %+v", got, wantSaved)
 			}
 			if tt.report != "" && !h.reported(tt.report) {
@@ -240,75 +251,80 @@ func TestNewStreamFromSeqOne(t *testing.T) {
 	}
 }
 
-func TestCorruptStateStartsNewStreams(t *testing.T) {
-	path := statePath(t)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(`{"s1": {"streamId": "01J`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	h := newHarness(t, withState(path))
-	if !h.reported("corrupt") {
-		t.Errorf("reports %q, want the corrupt state", h.reports)
-	}
-	src := newFakeSource(session(2, false)...)
-	if err := h.open("s1", src).Flush(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if got := src.resetsSeen(); !slices.Equal(got, []int64{1}) {
-		t.Errorf("ResetTo calls %v, want [1]", got)
-	}
-	checkStored(t, h.fs, "s1", session(2, false))
-	if got := readState(t, path)["s1"]; got.LastAck != 3 {
-		t.Errorf("saved %+v, want the corrupt file replaced with ack 3", got)
-	}
-}
-
-// A state file holding JSON null decodes without an error but to no map: it
-// is treated as corrupt, and the next write replaces it.
-func TestNullStateStartsNewStreams(t *testing.T) {
-	path := statePath(t)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("null\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	h := newHarness(t, withState(path))
-	if !h.reported("corrupt") {
-		t.Errorf("reports %q, want the corrupt state", h.reports)
-	}
-	if err := h.open("s1", newFakeSource(session(2, false)...)).Flush(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	checkStored(t, h.fs, "s1", session(2, false))
-	if got := readState(t, path)["s1"]; got.LastAck != 3 {
-		t.Errorf("saved %+v, want the null file replaced with ack 3", got)
+// A corrupt state file, or one that is not the session's, is reported and
+// starts a new stream; the next write replaces it.
+func TestBadStateStartsANewStream(t *testing.T) {
+	for _, tt := range []struct{ name, content, report string }{
+		{"corrupt", `{"sessionId": "s1", "streamId": "01J`, "corrupt"},
+		{"null", "null\n", "invalid saved stream"},
+		{"another session's", `{"sessionId": "s2", "streamId": "01JZZZZZZZZZZZZZZZZZZZZZZZ", "lastSeq": 9, "lastAck": 9, "format": "fake/1"}`, "invalid saved stream"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := stateDir(t)
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "s1.json"), []byte(tt.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			h := newHarness(t, withState(dir))
+			src := newFakeSource(session(2, false)...)
+			if err := h.open("s1", src).Flush(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if !h.reported(tt.report) {
+				t.Errorf("reports %q, want one with %q", h.reports, tt.report)
+			}
+			if got := src.resetsSeen(); !slices.Equal(got, []int64{1}) {
+				t.Errorf("ResetTo calls %v, want [1]", got)
+			}
+			checkStored(t, h.fs, "s1", session(2, false))
+			if got := readState(t, dir)["s1"]; got.LastAck != 3 {
+				t.Errorf("saved %+v, want the bad file replaced with ack 3", got)
+			}
+		})
 	}
 }
 
-func TestSecondClientOnTheSameStateIsRefused(t *testing.T) {
-	path := statePath(t)
-	h := newHarness(t, withState(path))
+// Two clients on one checkout stream different sessions side by side; the
+// session one of them streams is refused to the other until it closes.
+func TestASessionHasOneClient(t *testing.T) {
+	dir := stateDir(t)
+	h := newHarness(t, withState(dir))
 	h.open("s1", newFakeSource())
 
-	if runtime.GOOS == windows {
-		t.Skip("the state lock is not enforced on Windows")
-	}
 	second := livestream.NewClient(h.cfg)
 	defer second.Close()
-	_, err := second.Open(t.Context(), "s2", newFakeSource())
-	if !errors.Is(err, livestream.ErrStateLocked) || !strings.Contains(err.Error(), path+".lock") {
-		t.Fatalf("Open on a second client: %v, want ErrStateLocked naming %s.lock", err, path)
+	other, err := second.Open(t.Context(), "s2", newFakeSource(session(2, false)...))
+	if err != nil {
+		t.Fatalf("Open of another session on a second client: %v", err)
+	}
+	if err := other.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	other.Stop()
+	if got := readState(t, dir)["s2"]; got.LastAck != 3 {
+		t.Errorf("saved s2 = %+v, want ack 3", got)
+	}
+
+	if runtime.GOOS == windows {
+		t.Skip("the state locks are not enforced on Windows")
+	}
+	lock := filepath.Join(dir, "s1.lock")
+	if _, err := second.Open(t.Context(), "s1", newFakeSource()); !errors.Is(err, livestream.ErrSessionLocked) || !strings.Contains(err.Error(), lock) {
+		t.Fatalf("Open of s1 on a second client: %v, want ErrSessionLocked naming %s", err, lock)
+	}
+	if err := second.Claim("s1"); !errors.Is(err, livestream.ErrSessionLocked) {
+		t.Fatalf("Claim of s1 on a second client: %v, want ErrSessionLocked", err)
+	}
+	if err := h.c.Claim("s1"); err != nil {
+		t.Fatalf("Claim of s1 by its own client: %v", err)
 	}
 
 	h.c.Close()
-	third := livestream.NewClient(h.cfg)
-	defer third.Close()
-	s, err := third.Open(t.Context(), "s2", newFakeSource())
+	s, err := second.Open(t.Context(), "s1", newFakeSource())
 	if err != nil {
-		t.Fatalf("Open after the first client closed: %v", err)
+		t.Fatalf("Open of s1 after the first client closed: %v", err)
 	}
 	s.Stop()
 	if _, err := h.c.Open(t.Context(), "s3", newFakeSource()); err == nil {
@@ -316,12 +332,51 @@ func TestSecondClientOnTheSameStateIsRefused(t *testing.T) {
 	}
 }
 
+// A session ID that is no portable file name (a subagent's has ':'), or is
+// long, still gets its own file; ReadSaved finds both by ID.
+func TestStateFileNamesArePortable(t *testing.T) {
+	dir := stateDir(t)
+	h := newHarness(t, withState(dir))
+	ids := []string{"root:agent:a/b .c", strings.Repeat("x", 300)}
+	for i, id := range ids {
+		s := h.open(id, newFakeSource(session(i+1, false)...))
+		if err := s.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		s.Stop()
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	saved, err := livestream.ReadSaved(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, id := range ids {
+		if got := saved[id]; got.LastAck != int64(i+2) || got.StreamID != h.fs.streamID(id) {
+			t.Errorf("ReadSaved[%.20s…] = %+v, want stream %s at ack %d", id, got, h.fs.streamID(id), i+2)
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	portable := regexp.MustCompile(`^[A-Za-z0-9%_~-]{1,150}\.(json|lock)$`)
+	for _, e := range entries {
+		if !portable.MatchString(e.Name()) {
+			t.Errorf("state file name %q is not portable", e.Name())
+		}
+	}
+}
+
 // The state file is replaced by rename after every ack: a reader never sees
 // a partial file, no temporary file is left, and a failed write leaves the
 // old file.
 func TestStateWritesAreAtomic(t *testing.T) {
-	path := statePath(t)
-	h := newHarness(t, withState(path))
+	dir := stateDir(t)
+	h := newHarness(t, withState(dir))
 	src := newFakeSource(openEvent())
 	s := h.open("s1", src)
 
@@ -335,7 +390,7 @@ func TestStateWritesAreAtomic(t *testing.T) {
 				return
 			default:
 			}
-			data, err := os.ReadFile(path)
+			data, err := os.ReadFile(filepath.Join(dir, "s1.json"))
 			if err != nil {
 				continue // not written yet
 			}
@@ -355,15 +410,15 @@ func TestStateWritesAreAtomic(t *testing.T) {
 	if len(bad) > 0 {
 		t.Fatalf("read %d partial state files, e.g. %q", len(bad), bad[0])
 	}
-	if got := readState(t, path)["s1"]; got.LastAck != 31 {
+	if got := readState(t, dir)["s1"]; got.LastAck != 31 {
 		t.Fatalf("saved %+v, want ack 31", got)
 	}
-	entries, err := os.ReadDir(filepath.Dir(path))
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
-		if e.Name() != "streaming.json" && e.Name() != "streaming.json.lock" {
+		if e.Name() != "s1.json" && e.Name() != "s1.lock" {
 			t.Errorf("left %s in the state directory", e.Name())
 		}
 	}
@@ -371,7 +426,6 @@ func TestStateWritesAreAtomic(t *testing.T) {
 	if runtime.GOOS == windows || os.Geteuid() == 0 {
 		t.Skip("directory permissions do not stop writes here")
 	}
-	dir := filepath.Dir(path)
 	if err := os.Chmod(dir, 0o500); err != nil {
 		t.Fatal(err)
 	}
@@ -387,14 +441,14 @@ func TestStateWritesAreAtomic(t *testing.T) {
 	if !h.reported("cannot save the stream state") {
 		t.Errorf("reports %q, want the failed write", h.reports)
 	}
-	if got := readState(t, path)["s1"]; got.LastAck != 31 {
+	if got := readState(t, dir)["s1"]; got.LastAck != 31 {
 		t.Errorf("saved %+v after a failed write, want the old file with ack 31", got)
 	}
 }
 
-func TestSessionsShareTheStateFile(t *testing.T) {
-	path := statePath(t)
-	h := newHarness(t, withState(path))
+func TestSessionsHaveTheirOwnStateFiles(t *testing.T) {
+	dir := stateDir(t)
+	h := newHarness(t, withState(dir))
 	ids := []string{"a", "b", "c"}
 	var wg sync.WaitGroup
 	for i, id := range ids {
@@ -411,7 +465,7 @@ func TestSessionsShareTheStateFile(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	saved := readState(t, path)
+	saved := readState(t, dir)
 	for i, id := range ids {
 		if got := saved[id]; got.LastAck != int64(i+2) || got.StreamID != h.fs.streamID(id) {
 			t.Errorf("saved %s = %+v, want stream %s at ack %d", id, got, h.fs.streamID(id), i+2)
@@ -428,7 +482,7 @@ func TestSessionsShareTheStateFile(t *testing.T) {
 		}
 		checkStored(t, h.fs, id, all)
 	}
-	saved = readState(t, path)
+	saved = readState(t, dir)
 	for _, id := range ids {
 		if !saved[id].Closed {
 			t.Errorf("saved %s = %+v, want closed", id, saved[id])
@@ -441,16 +495,14 @@ func TestSessionsShareTheStateFile(t *testing.T) {
 // session_closed: a new stream carries the whole new sequence instead of the
 // stream ending as finished.
 func TestLostCloseAckThenResumeStartsANewStream(t *testing.T) {
-	path := statePath(t)
-	h := newHarness(t, withState(path))
+	dir := stateDir(t)
+	h := newHarness(t, withState(dir))
 	finish(t, h.open("s1", newFakeSource(session(3, true)...)))
 	oldID := h.fs.streamID("s1")
 	h.c.Close()
-	m := readState(t, path)
-	e := m["s1"]
+	e := readState(t, dir)["s1"]
 	e.LastAck, e.LastSeq, e.Closed = 4, 5, false
-	m["s1"] = e
-	writeState(t, path, m)
+	writeState(t, dir, "s1", e)
 
 	h.restart()
 	want := session(6, false)
@@ -472,35 +524,36 @@ func TestLostCloseAckThenResumeStartsANewStream(t *testing.T) {
 	}
 }
 
-// A symbolic link planted where the state directory, the state file or its
-// lock go is refused, and nothing is written through it.
+// A symbolic link planted where the state directory, a session's state
+// file or its lock go is refused, and nothing is written through it.
 func TestSymlinkedStateIsRefused(t *testing.T) {
 	if runtime.GOOS == windows {
 		t.Skip("symbolic links need privileges on Windows")
 	}
 	for _, tt := range []struct {
 		name string
-		link func(t *testing.T, path, outside string) // plants the link
+		link func(t *testing.T, dir, outside string) // plants the link
 	}{
-		{"state file", func(t *testing.T, path, outside string) { symlink(t, outside, path) }},
-		{"lock file", func(t *testing.T, path, outside string) { symlink(t, outside, path+".lock") }},
-		{"state directory", func(t *testing.T, path, outside string) {
-			if err := os.Remove(filepath.Dir(path)); err != nil {
+		{"state file", func(t *testing.T, dir, outside string) { symlink(t, outside, filepath.Join(dir, "s1.json")) }},
+		{"lock file", func(t *testing.T, dir, outside string) { symlink(t, outside, filepath.Join(dir, "s1.lock")) }},
+		{"state directory", func(t *testing.T, dir, outside string) {
+			if err := os.Remove(dir); err != nil {
 				t.Fatal(err)
 			}
-			symlink(t, filepath.Dir(outside), filepath.Dir(path))
+			symlink(t, filepath.Dir(outside), dir)
 		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			path := statePath(t)
-			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			dir := stateDir(t)
+			if err := os.MkdirAll(dir, 0o700); err != nil {
 				t.Fatal(err)
 			}
 			outside := filepath.Join(t.TempDir(), "outside")
-			tt.link(t, path, outside)
-			h := newHarness(t, withState(path))
-			if err := h.c.Err(); err == nil || !strings.Contains(err.Error(), "symbolic links are refused") {
-				t.Fatalf("Err() = %v, want the link refused", err)
+			tt.link(t, dir, outside)
+			h := newHarness(t, withState(dir))
+			_, err := h.c.Open(t.Context(), "s1", newFakeSource(session(1, false)...))
+			if err == nil || !strings.Contains(err.Error(), "symbolic links are refused") {
+				t.Fatalf("Open = %v, want the link refused", err)
 			}
 			if entries, err := os.ReadDir(filepath.Dir(outside)); err != nil || len(entries) != 0 {
 				t.Fatalf("written outside the checkout: %v %v", entries, err)

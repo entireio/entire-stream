@@ -76,20 +76,16 @@ func Expect(cfg Config, dir, file string) (Session, error) {
 		return Session{Dir: dir, File: filepath.Join(st.dir, name), store: st, name: name}, nil
 	}
 	sessions := filepath.Join(cfg.PiHome, sessionsFolder)
-	if !filepath.IsAbs(file) || filepath.Clean(file) != file || !strings.HasSuffix(file, ".jsonl") || filepath.Dir(filepath.Dir(file)) != sessions {
+	if !filepath.IsAbs(file) || filepath.Clean(file) != file || !strings.HasSuffix(file, ".jsonl") || !sameDir(filepath.Dir(filepath.Dir(file)), sessions) {
 		return Session{}, fmt.Errorf("pi: %w: %q is not a .jsonl file directly in a folder of %s", ErrOutsideSessions, file, sessions)
 	}
 	st, name := newStore(cfg.PiHome, filepath.Base(filepath.Dir(file))), filepath.Base(file)
-	s := Session{Dir: dir, File: file, store: st, name: name}
-	ok, err := st.present(name)
-	if err != nil {
-		return Session{}, fmt.Errorf("pi: %s: %w", file, err)
-	}
-	if !ok {
-		return s, nil
-	}
-	h, err := st.header(name)
+	// The file as Pi's home names it, which Follow watches.
+	s := Session{Dir: dir, File: filepath.Join(st.dir, name), store: st, name: name}
+	ok, h, err := st.present(name)
 	switch {
+	case !ok && err == nil:
+		return s, nil
 	case errors.Is(err, errNoHeader):
 		return s, nil // Pi may be writing it
 	case err != nil:
@@ -99,6 +95,21 @@ func Expect(cfg Config, dir, file string) (Session, error) {
 	}
 	s.ID, s.CWD = h.ID, h.CWD
 	return s, nil
+}
+
+// sameDir reports whether folders a and b are the same: the same path, or
+// the same folder once links are resolved (Pi's home may be a link, and a
+// session file given by its resolved path).
+func sameDir(a, b string) bool {
+	if a == b {
+		return true
+	}
+	ra, err := filepath.EvalSymlinks(a)
+	if err != nil {
+		return false
+	}
+	rb, err := filepath.EvalSymlinks(b)
+	return err == nil && ra == rb
 }
 
 // Locate finds the session of the checkout whose header ID is id or, if
@@ -125,8 +136,10 @@ func Locate(cfg Config, id string) (Session, error) {
 	}
 	var exact, prefixed []found
 	repo := newCheckout(cfg.Repo)
+	var hs headers
+	defer hs.close()
 	for _, f := range files {
-		h, err := f.store.header(f.name)
+		h, err := hs.read(f)
 		if err != nil || !repo.contains(h.CWD) {
 			continue
 		}
@@ -188,11 +201,13 @@ func List(cfg Config) ([]Listed, error) {
 	})
 	repo := newCheckout(cfg.Repo)
 	var listed []Listed
+	var hs headers
+	defer hs.close()
 	for i, f := range files {
 		if i >= maxHeaders || len(listed) >= maxListed {
 			break
 		}
-		h, err := f.store.header(f.name)
+		h, err := hs.read(f)
 		if err != nil || !repo.contains(h.CWD) {
 			continue
 		}
@@ -228,11 +243,16 @@ func Latest(cfg Config, dir string) (Listed, error) {
 	slices.SortFunc(files, func(a, b sessionFile) int {
 		return cmp.Or(b.info.ModTime().Compare(a.info.ModTime()), strings.Compare(a.name, b.name))
 	})
+	root, err := st.openRoot()
+	if err != nil {
+		return Listed{}, err
+	}
+	defer root.Close()
 	for _, f := range files {
-		if !st.continuable(f.name) {
+		if !continuableIn(root, f.name) {
 			continue
 		}
-		h, _ := st.header(f.name) //nolint:errcheck // no header yet: its ID is read when followed
+		h, _ := readHeader(root, f.name) //nolint:errcheck // no header yet: its ID is read when followed
 		return Listed{ID: h.ID, File: filepath.Join(st.dir, f.name), Dir: dir, Modified: f.info.ModTime(), Size: f.info.Size()}, nil
 	}
 	return Listed{}, fmt.Errorf("pi: %w launched in %s (none in %s)", ErrUnknownSession, dir, st.dir)

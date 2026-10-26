@@ -155,8 +155,10 @@ func (e *codexEnv) callLog(t *testing.T) string {
 func (e *codexEnv) assertClosed(t *testing.T, term string) {
 	t.Helper()
 	got := e.in.stored(threadID)
-	if len(got) < 3 || got[0] != kindOpen || got[len(got)-1] != kindClose || !slices.Contains(got, kindConfig) {
-		t.Fatalf("stored %v, want the session opened, its config, records and closed\n%s", got, term)
+	// No config event: sessionsource takes the model from usage records,
+	// which live Codex items don't have yet (a follow-up).
+	if len(got) < 3 || got[0] != kindOpen || got[len(got)-1] != kindClose || !slices.Contains(got, "records") {
+		t.Fatalf("stored %v, want the session opened, records and closed\n%s", got, term)
 	}
 }
 
@@ -264,7 +266,7 @@ func TestCodexAttach(t *testing.T) {
 	go func() {
 		done <- Run(ctx, []string{attachCmd, "codex:" + threadID}, strings.NewReader(""), &term, &term)
 	}()
-	waitFor(t, "the history", func() bool { return len(e.in.stored(threadID)) >= 3 })
+	waitFor(t, "the history", func() bool { return slices.Contains(e.in.stored(threadID), "records") })
 	cancel()
 	select {
 	case err := <-done:

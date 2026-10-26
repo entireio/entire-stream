@@ -16,9 +16,8 @@ code: the Claude, Pi and Codex live streams.
   through `livestream`.
 - `internal/streamcmd` (command), `internal/claude` (agent: finds and follows
   one session's transcript), `internal/pi` (agent: finds and follows a Pi
-  session file; holds the temporary Pi adapter and a copy of the Pi JSONL
-  types), `internal/codex` (agent: follows a Codex thread through Codex's
-  app-server daemon and logs it as the stream's transcript;
+  session file), `internal/codex` (agent: follows a Codex thread through
+  Codex's app-server daemon and logs it as the stream's transcript;
   `internal/codex/codextest` is its fake daemon for tests),
   `internal/sessionsource` (transcript), `internal/livestream` (protocol),
   `internal/entireapi` (credentials).

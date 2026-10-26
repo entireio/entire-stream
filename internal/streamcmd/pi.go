@@ -107,24 +107,34 @@ func runPi(ctx context.Context, args []string, in io.Reader, out, errout io.Writ
 			return pick(pi.Expect(cfg, dir, l.File))
 		},
 	}
+	// Pi reads <its cwd>/.pi/settings.json: check where it runs, before
+	// --session or --continue look for a session in the default folders,
+	// which such a setting, or the environment, moves.
+	if v := os.Getenv(piSessionDirEnv); v != "" {
+		return fmt.Errorf("pi: %w in the environment (%s=%q): entire stream pi follows Pi's default session folders only; unset it to stream", pi.ErrSessionDirSet, piSessionDirEnv, v)
+	}
+	if err := pi.CheckSessionDir(cfg, dir); err != nil {
+		return err //nolint:wrapcheck // its message says where and what to do
+	}
 	_, piArgs, err := choosePiSession(o.args, resolver)
 	if err != nil {
 		return err
 	}
 	// Pi resumes a session from any folder; run it where the session ran, as
-	// for Claude (resumeSession).
+	// for Claude (resumeSession), and check that folder's settings too.
 	if chosen.CWD != "" && resolved(chosen.CWD) != resolved(dir) && filepath.IsLocal(relativeDir(project.Repo, resolved(chosen.CWD))) {
 		if info, err := os.Stat(chosen.CWD); err == nil && info.IsDir() {
+			if err := pi.CheckSessionDir(cfg, chosen.CWD); err != nil {
+				return err //nolint:wrapcheck // its message says where and what to do
+			}
 			dir = chosen.CWD
 			status.printf("resuming Pi session %s in %s, where it ran", chosen.ID, relativeDir(project.Repo, dir))
 		}
 	}
-	// Pi reads <its cwd>/.pi/settings.json: check where it runs.
-	if err := pi.CheckSessionDir(cfg, dir); err != nil {
-		return err //nolint:wrapcheck // its message says where and what to do
-	}
 
-	s, err := startStreaming(ctx, o.streamOptions, project, status, "Pi")
+	// A new session has no ID until Pi writes its file: its stream claims it
+	// when it opens.
+	s, err := startStreaming(ctx, o.streamOptions, project, chosen.ID, status, "Pi")
 	if err != nil {
 		return err
 	}
@@ -144,6 +154,6 @@ func runPi(ctx context.Context, args []string, in io.Reader, out, errout io.Writ
 		status: status, log: logPath,
 	})
 	s.client.Close() // its last reports go to stderr, before the summary
-	status.summary(s.starter.started(), s.statePath, logPath)
+	status.summary(s.starter.started(), project.Repo, logPath)
 	return err
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/entireio/cli/transcript"
 	"github.com/fsnotify/fsnotify"
 
 	"github.com/entireio/entire-stream/internal/sessionsource"
@@ -114,11 +115,13 @@ func (f *follower) loop(end <-chan struct{}) error {
 			if !ok {
 				return errors.New(watchStopped)
 			}
-			changes, err := f.watch.changed(event)
+			name, ok, err := f.watch.changed(event)
 			if err != nil {
 				return err
 			}
-			f.reconcile(changes)
+			if ok {
+				f.reconcile(name)
+			}
 		case err, ok := <-f.watch.watcher.Errors:
 			if !ok {
 				return errors.New(watchStopped)
@@ -168,19 +171,16 @@ func (f *follower) recover(err error) error {
 	if err := f.watch.refresh(); err != nil {
 		return err
 	}
-	f.reconcile(f.watch.allChanges())
+	f.reconcile("")
 	return nil
 }
 
-// reconcile applies file notifications: a change of the session's file, or
-// of the whole folder, wakes it. Other files in the folder are ignored,
-// never read.
-func (f *follower) reconcile(changes []storeChange) {
-	for _, ch := range changes {
-		if ch.name == "" || ch.name == f.s.name {
-			f.wake(time.Now())
-			return
-		}
+// reconcile applies a file notification: a change of the session's file
+// (name), or of the whole folder (""), wakes it. Other files in the folder
+// are ignored, never read.
+func (f *follower) reconcile(name string) {
+	if name == "" || name == f.s.name {
+		f.wake(time.Now())
 	}
 }
 
@@ -213,20 +213,13 @@ func (f *follower) wake(now time.Time) {
 // write.
 func (f *follower) start() {
 	st, name, file := f.s.store, f.s.name, f.s.File
-	ok, err := st.present(name)
-	if errors.Is(err, ErrNotRegular) {
+	ok, h, err := st.present(name)
+	switch {
+	case errors.Is(err, ErrNotRegular):
 		f.refuse(" file " + file + ": it is a symbolic link or not a regular file.")
 		return
-	}
-	if err != nil {
-		f.refuse(" file " + file + ": " + err.Error())
-		return
-	}
-	if !ok {
+	case !ok && err == nil:
 		return // not written yet: its creation wakes it
-	}
-	h, err := st.header(name)
-	switch {
 	case errors.Is(err, errNoHeader):
 		return // Pi is writing it: the rest of the line wakes it
 	case errors.Is(err, errBadHeader):
@@ -246,9 +239,8 @@ func (f *follower) start() {
 		SessionID:  h.ID,
 		Agent:      AgentName,
 		CWD:        f.cfg.Repo,
-		NewAdapter: func() sessionsource.Adapter { return NewAdapter() },
+		NewAdapter: func() sessionsource.Adapter { return transcript.NewPiAdapter() },
 		Open:       func() (*os.File, error) { return st.openRead(name) },
-		Model:      lineModel,
 	}
 	started, err := f.starter.Start(f.ctx, tr)
 	if err != nil {

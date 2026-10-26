@@ -23,13 +23,10 @@ import (
 // files per working directory.
 const sessionsFolder = "sessions"
 
-const (
-	// maxHeader bounds reading a session file's first line, its header.
-	maxHeader = 64 << 10
-	// continueProbe is how much of a session file Pi reads to decide whether
-	// --continue may pick it (isValidSessionFile): its header must fit.
-	continueProbe = 512
-)
+// maxHeader bounds the scan for a session file's header, as Pi's
+// MAX_SESSION_HEADER_SCAN_BYTES does: a header that doesn't end within it
+// is not one.
+const maxHeader = 1 << 20
 
 // sessionIDPattern is what a Pi session ID may be (Pi writes uuidv7s):
 // never a path, a device name or a terminal escape.
@@ -120,30 +117,32 @@ func (s *store) openRead(name string) (*os.File, error) {
 var ErrNotRegular = errors.New("the Pi session file or its folder is a symbolic link or not a regular file")
 
 // present reports whether session file name exists, refusing anything but
-// a regular file.
-func (s *store) present(name string) (bool, error) {
+// a regular file, and reads its header when it does (with header's errors),
+// opening the session folder once.
+func (s *store) present(name string) (bool, header, error) {
 	if filepath.Base(name) != name {
-		return false, errors.New("invalid session file name")
+		return false, header{}, errors.New("invalid session file name")
 	}
 	root, err := s.openRoot()
 	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
+		return false, header{}, nil
 	}
 	if err != nil {
-		return false, err
+		return false, header{}, err
 	}
 	defer root.Close()
 	info, err := root.Lstat(name)
 	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
+		return false, header{}, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("inspect session file: %w", err)
+		return false, header{}, fmt.Errorf("inspect session file: %w", err)
 	}
 	if !info.Mode().IsRegular() {
-		return false, ErrNotRegular
+		return false, header{}, ErrNotRegular
 	}
-	return true, nil
+	h, err := readHeader(root, name)
+	return true, h, err
 }
 
 // header is a session file's first line.
@@ -153,26 +152,28 @@ type header struct {
 }
 
 var (
-	// errNoHeader: the file's first line is not complete yet.
+	// errNoHeader: the file's first entry is not complete yet.
 	errNoHeader = errors.New("no Pi session header yet")
-	// errBadHeader: the file's first line is complete (or over maxHeader)
-	// but is not a Pi session header with a valid session ID.
-	errBadHeader = errors.New("the first line is not a Pi session header")
+	// errBadHeader: the file's first entry (firstEntry) is complete, or
+	// none ends within maxHeader, but is not a Pi session header with a
+	// valid session ID.
+	errBadHeader = errors.New("the first entry is not a Pi session header")
 )
 
-// header reads session file name's header.
-func (s *store) header(name string) (header, error) {
-	f, err := s.openRead(name)
+// readHeader reads the header of session file name in the session folder
+// opened as root.
+func readHeader(root *os.Root, name string) (header, error) {
+	f, err := localfs.OpenRead(root, name)
 	if err != nil {
-		return header{}, err
+		return header{}, fmt.Errorf("open session file: %w", err)
 	}
 	defer f.Close()
-	line, err := bufio.NewReaderSize(io.LimitReader(f, maxHeader), maxHeader).ReadBytes('\n')
-	if err != nil {
-		if len(line) >= maxHeader {
-			return header{}, errBadHeader
-		}
-		return header{}, errNoHeader
+	line, terminated, over := firstEntry(f)
+	switch {
+	case over:
+		return header{}, errBadHeader
+	case !terminated:
+		return header{}, errNoHeader // Pi may be writing it
 	}
 	var h struct {
 		header
@@ -185,18 +186,20 @@ func (s *store) header(name string) (header, error) {
 	return h.header, nil
 }
 
-// continuable reports whether Pi's --continue may pick session file name:
-// the first line within its first 512 bytes is a session header with a
-// string ID (isValidSessionFile).
-func (s *store) continuable(name string) bool {
-	f, err := s.openRead(name)
+// continuableIn reports whether Pi's --continue may pick session file name
+// of the session folder opened as root (findMostRecentSession): its first
+// entry, ending within maxHeader bytes or at the end of the file, is a
+// session header with a string ID.
+func continuableIn(root *os.Root, name string) bool {
+	f, err := localfs.OpenRead(root, name)
 	if err != nil {
 		return false
 	}
 	defer f.Close()
-	buf := make([]byte, continueProbe)
-	n, _ := io.ReadFull(f, buf) //nolint:errcheck // a short file is read as far as it goes
-	first, _, _ := bytes.Cut(buf[:n], []byte("\n"))
+	first, _, over := firstEntry(f)
+	if over {
+		return false
+	}
 	var h struct {
 		Type string `json:"type"`
 		ID   any    `json:"id"`
@@ -206,4 +209,54 @@ func (s *store) continuable(name string) bool {
 	}
 	_, isString := h.ID.(string)
 	return h.Type == "session" && isString
+}
+
+// firstEntry finds a session file's first entry as Pi's readSessionHeader
+// does: the first line that is JSON, skipping blank and malformed ones.
+// terminated is false when r ended first; line is then the rest after the
+// last newline, which Pi reads as a final line. over is true when no entry
+// ends within maxHeader bytes.
+func firstEntry(r io.Reader) (line []byte, terminated, over bool) {
+	br := bufio.NewReader(io.LimitReader(r, maxHeader+1))
+	n := 0
+	for {
+		l, err := br.ReadBytes('\n')
+		if n += len(l); n > maxHeader {
+			return nil, false, true
+		}
+		if err != nil {
+			return l, false, false
+		}
+		if len(bytes.TrimSpace(l)) > 0 && json.Valid(l) {
+			return l, true, false
+		}
+	}
+}
+
+// headers reads the headers of scanned files, keeping the last one's
+// session folder open: consecutive files of a folder open it once, not
+// Pi's home, its sessions folder and the folder again for each file.
+type headers struct {
+	st   *store
+	root *os.Root
+	err  error // opening st's folder
+}
+
+func (h *headers) read(f sessionFile) (header, error) {
+	if f.store != h.st {
+		h.close()
+		h.st = f.store
+		h.root, h.err = f.store.openRoot()
+	}
+	if h.err != nil {
+		return header{}, h.err
+	}
+	return readHeader(h.root, f.name)
+}
+
+func (h *headers) close() {
+	if h.root != nil {
+		_ = h.root.Close()
+		h.root = nil
+	}
 }

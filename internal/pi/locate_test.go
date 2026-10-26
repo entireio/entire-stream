@@ -93,6 +93,29 @@ func TestExpectGivenFile(t *testing.T) {
 	errorIs(t, "not a header", err, errBadHeader)
 }
 
+// A session file given through a link to Pi's home, or by its resolved
+// path when Pi's home is a link, is the same session, named as Pi's home
+// names it.
+func TestExpectGivenFileThroughALink(t *testing.T) {
+	t.Parallel()
+	repo, home := realDir(t), realDir(t)
+	link := filepath.Join(t.TempDir(), "pi-home")
+	if err := os.Symlink(home, link); err != nil {
+		t.Fatal(err)
+	}
+	path := writeSession(t, home, "", repo, "a.jsonl", "0199-aaaa", time.Now())
+	viaLink := filepath.Join(link, "sessions", filepath.Base(filepath.Dir(path)), "a.jsonl")
+	for _, tt := range []struct {
+		home, file string
+	}{{link, path}, {home, viaLink}} {
+		s, err := Expect(Config{Repo: repo, PiHome: tt.home}, repo, tt.file)
+		want := filepath.Join(tt.home, "sessions", filepath.Base(filepath.Dir(path)), "a.jsonl")
+		if err != nil || s.ID != "0199-aaaa" || s.File != want {
+			t.Errorf("home %s, file %s: %+v, %v; want ID 0199-aaaa in %s", tt.home, tt.file, s, err, want)
+		}
+	}
+}
+
 func TestLocate(t *testing.T) {
 	t.Parallel()
 	repo, home := t.TempDir(), t.TempDir()
@@ -185,7 +208,7 @@ func TestListPastABusySibling(t *testing.T) {
 }
 
 // Latest is Pi's --continue: the newest file of dir's own folder whose
-// header fits in its first 512 bytes.
+// header ends within its first MiB.
 func TestLatest(t *testing.T) {
 	t.Parallel()
 	repo, home := realDir(t), t.TempDir()
@@ -194,7 +217,7 @@ func TestLatest(t *testing.T) {
 	writeSession(t, home, "", repo, "a.jsonl", "0199-aaaa", t0)
 	b := writeSession(t, home, "", repo, "b.jsonl", "0199-bbbb", t0.Add(time.Minute))
 	writeSession(t, home, "", filepath.Join(repo, "sub"), "c.jsonl", "0199-cccc", t0.Add(5*time.Minute))
-	writeSession(t, home, folderName(repo), filepath.Join(repo, strings.Repeat("x", 600)), "d.jsonl", "0199-dddd", t0.Add(9*time.Minute))
+	writeSession(t, home, folderName(repo), filepath.Join(repo, strings.Repeat("x", maxHeader)), "d.jsonl", "0199-dddd", t0.Add(9*time.Minute))
 
 	l, err := Latest(cfg, repo)
 	if err != nil || l.ID != "0199-bbbb" || l.File != b || l.Dir != repo {

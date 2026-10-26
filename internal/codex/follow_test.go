@@ -291,7 +291,7 @@ func TestFollowNewSession(t *testing.T) {
 	}
 
 	tr, sess := st.first()
-	if tr.SessionID != threadB || tr.Agent != AgentName || tr.CWD != cfg.Repo || tr.NewAdapter == nil || tr.Model == nil {
+	if tr.SessionID != threadB || tr.Agent != AgentName || tr.CWD != cfg.Repo || tr.NewAdapter == nil {
 		t.Fatalf("transcript = %+v", tr)
 	}
 	f, err := tr.Open()

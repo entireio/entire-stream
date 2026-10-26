@@ -47,7 +47,7 @@ Deferred (tracked, not forgotten; the first four are in [the follow-ups](../stre
 | Redaction | Keep the first path small | `redact.JSONLBytes` per complete line in `sessionsource`, before `Feed`; later a CLI helper that applies repo settings. **Required before any non-local environment.** |
 | `turn.start` / `turn.end` | Postponed: the CLI library's turn markers are not settled | New event kinds from the records, format version bump; events keep `turn` 0 until then |
 | Heartbeat | Server has no seq-less liveness signal | Empty-batch heartbeat proposed by the server side; open sessions silent > 1 h drop out of the session list until then (still reachable by ID) |
-| Images | Inline base64 would bloat records | Follow the CLI's image externalization |
+| Image externalization | Images stream inline as base64 (see the size caps); they count toward the server's 32 MiB per session | The CLI's image externalization in its adapters (follow-up 7) |
 | Other agents (Codex, Pi, ACP-driven) | One provider first | One new agent package next to `claude`; nothing else changes |
 
 ## Architecture
@@ -69,7 +69,7 @@ Dependencies point down only. No package imports a sibling or a package above it
 
 | Package | Owns | Must not know | Imports |
 | --- | --- | --- | --- |
-| `internal/livestream` | The protocol: seq, ack, send buffer, POSTs, retries, stream state file | Agents, transcripts, the CLI library, the `entire` binary | stdlib |
+| `internal/livestream` | The protocol: seq, ack, send buffer, POSTs, retries, stream state files | Agents, transcripts, the CLI library, the `entire` binary | stdlib |
 | `internal/sessionsource` | Reading a transcript with an adapter, the event sequence, `ResetTo`, size caps | Claude, fsnotify, HTTP | `livestream`, `cli/transcript` (`Record`) |
 | `internal/claude` | Where Claude transcripts live (finding a session, listing the checkout's), fsnotify, building the Claude adapter | HTTP, git, seq/ack, event shapes, Claude's settings | `sessionsource`, `cli/transcript` (`NewClaudeAdapter`), `localfs`, `fsnotify` (no `net/http`) |
 | `internal/entireapi` | Token and repo target from the `entire` CLI, caching | Everything else | stdlib (`os/exec`) |
@@ -109,16 +109,18 @@ type Credentials interface {
 
 type Config struct {
 	Credentials Credentials
-	StatePath   string       // stream state file; "" keeps it in memory
+	StateDir    string       // stream state directory, a file per session; "" keeps it in memory
 	Report      func(string) // status lines, serialized; nil discards them
-	HTTPClient  *http.Client // nil: a clone of http.DefaultTransport, one HTTP/2 connection for all streams
+	HTTPClient  *http.Client // nil: a clone of http.DefaultTransport, one HTTP/2 connection for all streams, no redirects
 	FlushDelay, MinBackoff, MaxBackoff time.Duration // 0: 250 ms, 250 ms, 10 s
 }
 
-func NewClient(cfg Config) *Client                // locks and loads StatePath at once
-func (c *Client) Err() error                      // why the state could not be opened (ErrStateLocked); every Open then fails
+func NewClient(cfg Config) *Client                // opens StateDir at once
+func (c *Client) Err() error                      // why the state directory could not be opened; every Open then fails
+func (c *Client) Claim(sessionID string) error    // take the session's state lock now (ErrSessionLocked), as Open does
 func (c *Client) Open(ctx context.Context, sessionID string, src Source) (*Stream, error)
-func (c *Client) Close()                          // stop every stream (as Stop), release the state lock
+func (c *Client) Close()                          // stop every stream (as Stop), release the sessions' state locks
+func ReadSaved(dir *os.Root) (map[string]Saved, error) // every session's saved stream (StreamID, LastSeq, LastAck, Closed), without the locks
 func (s *Stream) Flush(ctx context.Context) error // send all the source has now; wait for the acks; once Done, why it ended
 func (s *Stream) Stop()                           // stop sending; the stream stays open for a later resume
 func (s *Stream) Done() <-chan struct{}           // closed once session.close is acked, the stream failed, or Stop
@@ -251,7 +253,8 @@ content. `sessionsource` knows no tool names or input fields:
 (`sessionsource.Format`; 2 added `subagent.spawned`, so `sessionsource/1`
 streams restart once; 3 added the line limit, which skips lines the earlier
 formats streamed, so earlier streams restart once; 4 adds `config` events
-naming the model, see `Transcript.Model`) plus the `github.com/entireio/cli`
+naming the model its records' `usage.model` reports, and replaces an
+oversized record's images before its content) plus the `github.com/entireio/cli`
 module version this binary was built with, from `runtime/debug.ReadBuildInfo`:
 `sessionsource/4 cli@v0.11.6`, or with a `replace`
 `sessionsource/4 cli@v0.11.6=>/path/to/cli` (so a binary built from another
@@ -281,10 +284,15 @@ deterministically (same input → same output):
 - Text, thinking, tool input strings and `result.output` longer than 256 KiB are
   cut on a rune boundary, with a visible marker
   (`[entire-stream: truncated N of M bytes]`).
-- A record still over 1 MiB has its content replaced by one text block (and its
-  `result.output` by a string) saying `[entire-stream: N bytes omitted, over the
-  live stream's record size limit]`. While an event is over 2 MiB, its largest
-  record not yet replaced gets the same placeholder (`event size limit`).
+- Images stream as the adapter passes them, inline (Claude's `source.data`,
+  Pi's `data`). A record still over 1 MiB has each image block replaced by a
+  text block saying `[entire-stream: N-byte image omitted, over the live
+  stream's record size limit]`, so the message's text stays.
+- A record still over 1 MiB without its images has its content replaced by
+  one text block (and its `result.output` by a string) saying
+  `[entire-stream: N bytes omitted, over the live stream's record size
+  limit]`. While an event is over 2 MiB, its largest record not yet replaced
+  has its images replaced first, then its content (`event size limit`).
 - A record no cap applies to is encoded as the adapter returned it, so folding
   stays byte-identical to `transcript.Convert`; a capped record's re-encoded
   blocks have sorted keys.
@@ -293,6 +301,9 @@ deterministically (same input → same output):
 
 Endpoint: `POST {apiUrl}/api/v0/repos/{repoId}/stream/sessions/{sessionId}/streams/{streamId}/events`,
 `Authorization: Bearer <token>`, one HTTP/2 connection for all streams.
+Redirects are never followed (the token goes only to the vetted API URL, and
+Go would forward it to a same-domain redirect even over plain http; a 307 or
+308 would resend the batch): a 3xx is a refusal that stops the stream.
 
 Sending:
 
@@ -348,38 +359,48 @@ must match `[A-Za-z0-9._:-]{1,128}` (Claude's UUIDs and
 
 ### Stream state
 
-`Config.StatePath`, `<checkout>/.entire/tmp/streaming.json` in the command.
-`livestream` knows nothing about git: keeping the file out of git is the
+`Config.StateDir`, `<checkout>/.entire/tmp/streams/` in the command.
+`livestream` knows nothing about git: keeping the directory out of git is the
 caller's job (`.entire/tmp/` is ignored by the CLI's `.entire/.gitignore`; if a
 repo lacks that rule, `streamcmd` adds `/.entire/tmp/` to git's local
-`info/exclude`). An empty `StatePath` keeps the state in memory only.
+`info/exclude`). An empty `StateDir` keeps the state in memory only.
+
+A file per session (subagents included), `<name>.json`, with its lock
+`<name>.lock`. The name is the session ID with every byte but an ASCII
+letter, digit, `-` or `_` written `%XX` (`<uuid>%3Aagent%3A<agentId>`); a
+name over 150 bytes is cut to 100 and gets `~` and a hash of the ID, so
+the ID is read from the file, never from its name:
 
 ```json
-{
-  "<sessionId>": {"streamId": "01J…", "lastSeq": 120, "lastAck": 118, "format": "sessionsource/4 cli@v0.11.6", "closed": false}
-}
+{"sessionId": "<sessionId>", "streamId": "01J…", "lastSeq": 120, "lastAck": 118, "format": "sessionsource/4 cli@v0.11.6", "closed": false}
 ```
 
 `closed` is set once the server has the session's `session.close` (acked, or
 `409 session_closed`).
 
-- Loaded by `NewClient`; its directory is created (0700) if missing. The
-  directory, the file and its lock are never used through a symbolic link:
-  a link there (e.g. committed to a cloned checkout) fails `NewClient`
-  (`Client.Err`), so nothing is written outside the checkout. The whole
-  file is rewritten (0600, temporary file + atomic rename, serialized across the
-  client's streams) when a stream starts and whenever its ack changes. It is
-  not fsynced: a kill leaves the old or the new file; after a power loss it may
-  read as corrupt, which only starts new streams.
-- Unreadable or corrupt (or an invalid entry): reported as a warning and
-  treated as empty; the next write replaces it. A failed write is reported once
-  and streaming goes on (a restart would start new streams).
-- `NewClient` holds `streaming.json.lock` (`flock`, released by `Client.Close`
-  or the process's exit) for the client's lifetime; when another observer on
-  the same checkout holds it, every `Open` fails with `ErrStateLocked`, naming
-  the lock file. On systems without `flock` in the standard library (Windows),
-  the lock is not enforced.
-- Subagents have their own entries.
+- `NewClient` creates the directory (0700) if missing. The directory, the
+  files and their locks are never used through a symbolic link: a link at
+  the directory (e.g. committed to a cloned checkout) fails `NewClient`
+  (`Client.Err`), one at a session's file or lock fails its `Claim` and
+  `Open`, so nothing is written outside the checkout.
+- A session's file is read when the client claims it (`Claim`, or its first
+  `Open`), after taking its lock, and rewritten whole (0600, temporary file +
+  atomic rename) when its stream starts and whenever its ack changes. It is
+  not fsynced: a kill leaves the old or the new file; after a power loss it
+  may read as corrupt, which only starts a new stream.
+- Unreadable or corrupt, or invalid (another session's ID, a bad stream ID or
+  acks): reported as a warning and treated as missing; the next write
+  replaces it. A failed write is reported once and streaming goes on (a
+  restart would start a new stream).
+- The client holds a session's lock (`flock`, released by `Client.Close` or
+  the process's exit) from its claim until it closes. When another observer
+  holds it, `Claim` and `Open` fail with `ErrSessionLocked`, naming the lock
+  file. So observers on one checkout stream different sessions side by side
+  but never the same one (they would replace each other's streams). On
+  systems without `flock` in the standard library (Windows), the locks are
+  not enforced.
+- An earlier build's single `streaming.json` is not read: a session it had
+  open starts a new stream (the server replaces the old one's events).
 
 ### Resume and new streams
 
@@ -564,16 +585,17 @@ development, `ENTIRE_STREAM_API` and `ENTIRE_STREAM_REPO_ID` (above).
    `.entire/tmp` is a symbolic link (a cloned checkout could commit one to
    make the stream state or status log land outside it). Keeps
    `.entire/tmp/` out of git: nothing when git already ignores
-   `.entire/tmp/streaming.json` (the CLI's `.entire/.gitignore` has `tmp/`),
+   `.entire/tmp/streams/session.json` (the CLI's `.entire/.gitignore` has `tmp/`),
    else `/.entire/tmp/` is added to git's `info/exclude`.
 4. Builds `entireapi.New("entire", --context, checkout, ENTIRE_STREAM_API/ENTIRE_STREAM_REPO_ID)` and
    gets the token and the target once: not logged in or a repo that isn't
    onboarded fails before Claude starts; other failures are reported and
    retried by the client.
-5. `livestream.NewClient` with `<checkout>/.entire/tmp/streaming.json`; when
-   another `entire stream claude` or `attach` holds its lock (`Client.Err`,
-   `ErrStateLocked`) it fails, saying to stop that one first. One per
-   checkout at a time.
+5. `livestream.NewClient` with `<checkout>/.entire/tmp/streams/`, then
+   `Client.Claim` of the session; when another `entire stream claude` or
+   `attach` streams it (`ErrSessionLocked`) it fails before `claude` starts,
+   saying to stop that one first or stream another session. One per session
+   at a time; other sessions of the checkout stream side by side.
 6. Starts `claude.Follow` and runs `claude` with the arguments, the
    inherited stdin/stdout/stderr and environment.
 
@@ -622,9 +644,9 @@ that sends the whole transcript.
 `claude.List`, printed one per line, newest first: `claude:<id>`, the folder
 it ran in relative to the checkout root (`.` for the root), the last write
 (local time), the transcript's size, and `stream open` or `stream closed`
-when `.entire/tmp/streaming.json` has the session. Empty: "no Claude
+when `.entire/tmp/streams/` has the session. Empty: "no Claude
 sessions in this checkout". Read only: no credentials, no state written, the
-stream state read without its lock and never through a symbolic link.
+stream state read without its locks and never through a symbolic link.
 
 ## Testing
 

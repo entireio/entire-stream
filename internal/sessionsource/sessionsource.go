@@ -40,10 +40,6 @@ type Transcript struct {
 	// Subagents names the subagents this transcript's tool calls launch,
 	// for its subagent.spawned events; nil sends none.
 	Subagents *SubagentNaming
-	// Model returns the model a transcript line names ("" for none), for
-	// the session's config events; nil sends none. It sees every complete
-	// line, also those that give no records.
-	Model func(line []byte) string
 }
 
 // Session is a started transcript stream, driven by the agent layer.

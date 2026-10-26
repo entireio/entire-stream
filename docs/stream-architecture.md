@@ -46,7 +46,7 @@ protocol    │ livestream                                             │ ─�
 | --- | --- | --- | --- |
 | Command | `internal/streamcmd` (binary `cmd/entire-stream`) | everything below, `localfs` | any layer's internals |
 | Agent | `internal/claude` | `sessionsource`, `cli/transcript` (adapter constructor only), `localfs`, `fsnotify` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings |
-| Agent | `internal/pi` | like `claude` (the Pi adapter, until it moves into the CLI, with its own copy of the Pi JSONL types) | HTTP, git, seq/ack, event shapes |
+| Agent | `internal/pi` | like `claude` | HTTP, git, seq/ack, event shapes |
 | Agent | `internal/codex` | `sessionsource`, `cli/transcript` (`CodexNotificationRecords`), `localfs`, `coder/websocket` and `net/http` (the daemon's socket only) | entire-api, git, seq/ack, event shapes, Codex's files and settings |
 | Credentials | `internal/entireapi` | stdlib (`os/exec`) | everything else |
 | Transcript | `internal/sessionsource` | `livestream`, `cli/transcript` (`Record`) | which agent, hooks, file watching, HTTP |
@@ -66,10 +66,12 @@ one is placed on purpose.
 **Does:** speaks entire-api's live-session ingest for any number of streams on
 one HTTP/2 connection.
 
-**Interface:** `NewClient(Config)` (`Credentials`, `StatePath`, `Report`, and
+**Interface:** `NewClient(Config)` (`Credentials`, `StateDir`, `Report`, and
 for tests `HTTPClient`, `FlushDelay`, `MinBackoff`, `MaxBackoff`),
-`Client.Err()` (the state lock failed: `ErrStateLocked`, or a symbolic link
-where the state goes), `Client.Open(ctx, sessionID, Source)`,
+`Client.Err()` (a symbolic link where the state directory goes),
+`Client.Claim(sessionID)` (take the session's lock early: `ErrSessionLocked`
+when another observer streams it), `Client.Open(ctx, sessionID, Source)`,
+`ReadSaved(dir)` (every session's saved stream, read without the locks),
 `Client.Close()`, `Stream.Flush(ctx)` (once the stream ended, why),
 `Stream.Stop()`, `Stream.Done()`. It consumes a `Source` (`ResetTo`, `Next`, `Ready`, `Format`;
 an error matching `ErrSourceChanged` starts a new stream) and `Credentials`
@@ -82,8 +84,8 @@ an error matching `ErrSourceChanged` starts a new stream) and `Credentials`
 - Every server response: acks, retries with backoff, token refresh on 401,
   re-routing on `wrong_cell`, resending from a lower ack by seeking the source,
   terminal refusals.
-- The thin stream state on disk (`.entire/tmp/streaming.json`), its lock
-  (neither ever used through a symbolic link), resuming after a restart, and
+- The thin stream state on disk (`.entire/tmp/streams/`, a file and a lock
+  per session, never used through a symbolic link), resuming after a restart, and
   deciding when a new stream is needed (also when the server holds an
   earlier run's `session.close` whose ack was lost).
 
@@ -97,11 +99,10 @@ N is always the same content for the same transcript.
 
 **Interface:** `NewStarter(client, Options)`, `Starter.Start(ctx, Transcript)` returning a
 `Session` (`Changed`, `Ended`, `Flush`, `Stop`). `Transcript` is `{SessionID,
-Agent, CWD, NewAdapter, Open, ParentSessionID, Subagents, Model}`, where the
+Agent, CWD, NewAdapter, Open, ParentSessionID, Subagents}`, where the
 optional `Subagents` (`SubagentNaming`: `ChildSessionID(agentID)`,
 `Describe(toolName, input)`) is the agent-specific part of
-`subagent.spawned`, and the optional `Model(line)` names the model a line
-reports ("" for none). It implements `livestream.Source` internally and
+`subagent.spawned`. It implements `livestream.Source` internally and
 opens the stream itself, so agent layers never see the protocol.
 
 **Hides:**
@@ -111,8 +112,9 @@ opens the stream itself, so agent layers never see the protocol.
   `subagent.spawned` per subagent launch in that line's records,
   `session.close`).
 - A `config` event (`{"models":{"currentModelId":…}}`) after a line's
-  other events when `Model` names a model other than the last one sent, also
-  for a line with no records (`sessionsource/4`).
+  other events when its records' per-call usage (`usage.model`, which the
+  CLI's adapters set) names a model other than the last one sent
+  (`sessionsource/4`).
 - Finding launches generically (a tool result with `agent.id`, never a tool
   name or input field), remembering launching calls' descriptions (bounded),
   and sending each launch once.
@@ -194,29 +196,17 @@ session's ID comes from its header, never its file name, and for a new file
 is read once Pi writes it (its first reply); waiting for a folder Pi hasn't
 created through its nearest existing folder; native file notifications on
 the session folder, safe paths (no symbolic link below `<PiHome>/sessions`),
-the 250 ms debounce and the end settle; the Pi adapter (`NewAdapter`) and
-`lineModel` (an assistant message's `model`, a `model_change` entry's
-`modelId`).
+the 250 ms debounce and the end settle, which CLI adapter to build
+(`transcript.NewPiAdapter`).
 
 **Promises:** only the given session's file is read; listing reads only
 headers. It never writes to Pi's files or settings, runs no git and has no
 HTTP. A session is ended only when `end` is closed.
 
-The Pi adapter (`internal/pi/adapter.go`) is a temporary exception to "the
-agent layer only picks the CLI adapter": the CLI has Pi's format only as a
-whole-file conversion, so the adapter is written here against the CLI's
-`transcript` package and a copy of the Pi JSONL types (`pijsonl.go`,
-copied when the CLI made its `pijsonl` internal), to move into the CLI as
-is. It keys each message by its Pi entry ID, sends it whole
-(`OpMessage`, with its tool results spliced in as `Convert` does), sends it
-again when a result it shows changes, and drops it (`OpDrop`) when it leaves
-the active branch (the path from the last message entry to the root), so a
-`/tree` switch removes the abandoned branch. **Promise:** after any complete
-line, folding every record so far with the CLI's `Folder` equals
-`transcript.Convert` of the bytes so far, however they were chunked, for
-transcripts with unique entry IDs and lines under 10 MiB (a longer line is
-skipped whole). A line that only grows the active branch is read without
-going over the whole tree, so a long session is read in linear time.
+The CLI's Pi adapter keys each message by its Pi entry ID, sends it whole
+with its tool results spliced in, and drops it (`OpDrop`) when it leaves the
+active branch, so a `/tree` switch removes the abandoned branch; its records
+fold to what `transcript.Convert` writes for the same bytes.
 
 ### Agent: `codex`
 
@@ -259,8 +249,8 @@ and `FinalFlush`. Refusals wrap one exported error each: `ErrInvalidID`,
   back and logs no completed item twice.
 - The adapter: each item mapped with the CLI's
   `transcript.CodexNotificationRecords`, with the text and output that
-  deltas gave a running item; an item from history shows its own text and output
-  until it completes (deltas since the subscribe overlap it), and an item
+  deltas gave a running item; an item from history shows its own text and
+  output until it completes (deltas since the subscribe overlap it), and an item
   still running when its turn ended shows failed.
 - Ending: when `end` closes (Codex exited) or the thread closes, after the
   history is in (at most 30 s after `end`; else the stream stops without
@@ -273,7 +263,7 @@ live and stored: its folded line equals `transcript.Convert`'s for the same
 item of the rollout, on role, message content and tool results (the time,
 the order, usage and the model may differ: the stored path puts usage and
 the model on a call's last assistant line, which the live stream has no
-source for yet). Reasoning and other items the mapping doesn't show are
+source for yet, so no `config` event names the model either). Reasoning and other items the mapping doesn't show are
 shown on neither side.
 
 ### Credentials and routing: `entireapi`
@@ -309,17 +299,22 @@ own beyond wiring and printing status:
   (`pi.Expect`), `--session <path>` that file (`pi.Expect`; it must be in a
   session folder of Pi's home), `--session <id prefix>` the checkout's one
   match (`pi.Locate`), `--continue` (`-c`) `pi.Latest` or else a new file;
-  the picker (`--resume`), `--fork`, `--no-session` and `--session-dir` are
-  refused. A resumed session runs in the folder it ran in, and
-  `pi.CheckSessionDir` refuses a `sessionDir` setting where pi runs.
+  the picker (`--resume`), `--session-id`, `--fork`, `--no-session`,
+  `--session-dir` and `PI_CODING_AGENT_SESSION_DIR` are refused, and
+  nothing after `--` is read as an option (Pi 1.1's parser). A resumed
+  session runs in the folder it ran in, and `pi.CheckSessionDir` refuses a
+  `sessionDir` setting where pi runs.
 - `entire stream codex`: the same launch loop for `codex`, always on the
   daemon: it runs `codex --remote unix:// -C <folder> …`. None given is a
   new session (`codex.Expect`; `Follow` discovers its thread), `resume <id>`
   that thread (`codex.Locate`; `--remote` and `-C <the folder it ran in>`
   go after `resume`), `resume --last` `codex.Latest` as `resume <id>`; other
   subcommands, the resume picker and resuming by name, `--no-daemon`,
-  `--remote`, `-C`/`--cd`, `--worktree` and `--help`/`--version` are
-  refused before the daemon is touched.
+  `--remote`, `-C`/`--cd`, `--worktree`, `--help`/`--version` and, with
+  `resume`, permission overrides are refused before the daemon is touched.
+  As for Pi, a new session's ID is known only once its thread is found, so
+  its stream claims the session when it opens; a resumed one is claimed
+  before codex starts.
 - `entire stream attach claude:<id>|pi:<id>|codex:<id>`: parses the
   reference (a bare ID, another agent and a Claude subagent are refused),
   `claude.Locate`, `pi.Locate` or `codex.Locate` (and `codex.Loaded`: only
@@ -341,7 +336,8 @@ is `ENTIRE_STREAM_API` and `ENTIRE_STREAM_REPO_ID`.
 
 The streaming commands resolve the checkout (git), keep `.entire/tmp/` out
 of git (`info/exclude`), check the credentials before anything starts, and
-share one stream state per checkout (its lock allows one of them at a time).
+share one stream state directory per checkout (a session's lock allows one
+of them per session at a time; different sessions stream side by side).
 It refuses a symbolic link at `.entire` or `.entire/tmp`, and writes the
 status log without following one. `cmd/entire-stream` is its `main`: it exits
 with the agent's exit code.
@@ -351,7 +347,7 @@ with the agent's exit code.
 | Addition | Where | What changes elsewhere |
 | --- | --- | --- |
 | A new agent that writes a JSONL transcript the CLI has an adapter for (Cursor, Droid) | A new agent package next to `claude`: its paths, its triggers, its adapter constructor | Nothing; `streamcmd` wires it |
-| A new agent whose transcript the CLI can't adapt yet (OpenCode) | First an adapter in the CLI's `transcript` package, then an agent package (Pi's adapter is in `internal/pi` until it moves there) | Nothing here beyond the agent package |
+| A new agent whose transcript the CLI can't adapt yet (OpenCode) | First an adapter in the CLI's `transcript` package (as `NewPiAdapter` was for Pi), then an agent package | Nothing here beyond the agent package |
 | A new agent whose content comes from a server instead of a file (as Codex's daemon) | An agent package that writes what it receives to a log of its own and hands the log over as the transcript (as `internal/codex`) | Nothing; the log is a transcript like any other |
 | An agent driven over ACP | An agent package whose trigger is the ACP connection instead of file watching | Nothing; it calls the same `Changed` / `Ended` |
 | Redaction | `sessionsource`, on each complete line before `Feed` | Format version bump (streams restart once) |

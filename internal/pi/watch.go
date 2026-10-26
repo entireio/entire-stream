@@ -13,8 +13,8 @@ import (
 	"github.com/entireio/entire-stream/internal/localfs"
 )
 
-// Copied from internal/claude/watch.go (the architecture shares no helpers
-// across agent packages): a native watcher for one session folder, watched
+// Adapted from internal/claude/watch.go (the architecture shares no helpers
+// across agent packages), for the one session folder a Pi follower watches,
 // through its nearest existing ancestor until Pi creates it.
 
 type watchLocation struct {
@@ -24,26 +24,13 @@ type watchLocation struct {
 	atStore  bool
 }
 
-type directoryTarget struct {
-	store    *store
-	location watchLocation
-}
-
 // directoryWatch watches one session folder: the folder itself once it
-// exists, else its nearest existing ancestor, with one descriptor per
-// watched directory (which matters for kqueue).
+// exists, else its nearest existing ancestor, with one descriptor (which
+// matters for kqueue).
 type directoryWatch struct {
 	watcher *fsnotify.Watcher
-	root    *directoryTarget
-	targets map[*store]*directoryTarget
-	paths   map[string]os.FileInfo
-}
-
-// storeChange is a notification for a store: name is the file it names, or
-// empty to reconcile the whole directory.
-type storeChange struct {
-	store *store
-	name  string
+	store   *store
+	loc     watchLocation // where it watches; zero before the first refresh
 }
 
 func newDirectoryWatch(s *store) (*directoryWatch, error) {
@@ -51,8 +38,7 @@ func newDirectoryWatch(s *store) (*directoryWatch, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create filesystem watcher: %w", err)
 	}
-	root := &directoryTarget{store: s}
-	w := &directoryWatch{watcher: native, root: root, targets: map[*store]*directoryTarget{s: root}, paths: map[string]os.FileInfo{}}
+	w := &directoryWatch{watcher: native, store: s}
 	if err := w.refresh(); err != nil {
 		return nil, errors.Join(err, native.Close())
 	}
@@ -123,50 +109,54 @@ func watchDirectoryInfo(root *os.Root, path, full string, atStore bool) (watchLo
 	return watchLocation{path: path, fullPath: full, info: info, atStore: atStore}, nil
 }
 
-// refresh attaches the watches before the caller scans. It reconciles
-// subscriptions as a set, so moving one store's watch off a shared ancestor
-// never detaches the others.
+// refresh attaches the watch before the caller scans: on the folder, or
+// on its nearest existing ancestor, moving it when that changed. A folder
+// created while the watch moves is not seen by it, so the location is
+// looked up again after attaching, until it holds (Pi's home, its sessions
+// folder and the session folder: at most a few moves).
 func (w *directoryWatch) refresh() error {
-	locations := make(map[*directoryTarget]watchLocation)
-	desired := make(map[string]os.FileInfo)
-	for _, target := range w.targets {
-		loc, err := target.store.watchDirectory()
-		if err != nil {
+	for range 8 {
+		before := w.loc.path
+		if err := w.attach(); err != nil {
 			return err
 		}
-		locations[target] = loc
-		desired[loc.path] = loc.info
+		if w.loc.path == before {
+			return nil
+		}
+		if loc, err := w.store.watchDirectory(); err == nil && loc.path == w.loc.path {
+			return nil
+		}
+	}
+	return errors.New("pi: the session watch folder keeps changing; restart 'entire stream'")
+}
+
+// attach moves the watch to the folder's current location, if needed.
+func (w *directoryWatch) attach() error {
+	loc, err := w.store.watchDirectory()
+	if err != nil {
+		return err
 	}
 	current := w.watcher.WatchList()
-	for path, info := range desired {
-		old := w.paths[path]
-		if old != nil && os.SameFile(old, info) && slices.Contains(current, path) {
-			continue
-		}
-		if slices.Contains(current, path) {
-			if err := w.remove(path); err != nil {
+	if old := w.loc; old.path != loc.path || old.info == nil || !os.SameFile(old.info, loc.info) || !slices.Contains(current, loc.path) {
+		if slices.Contains(current, loc.path) {
+			if err := w.remove(loc.path); err != nil {
 				return err
 			}
 		}
-		if err := w.watcher.Add(path); err != nil {
+		if err := w.watcher.Add(loc.path); err != nil {
 			return fmt.Errorf("watch the Pi session folder (check filesystem support and open-file/watch limits): %w", err)
 		}
-		after, err := os.Lstat(path)
-		if err != nil || !after.IsDir() || after.Mode()&os.ModeSymlink != 0 || !os.SameFile(info, after) {
+		after, err := os.Lstat(loc.path)
+		if err != nil || !after.IsDir() || after.Mode()&os.ModeSymlink != 0 || !os.SameFile(loc.info, after) {
 			return errors.New("pi: a session watch folder changed while attaching; restart 'entire stream'")
 		}
-	}
-	for path := range w.paths {
-		if _, ok := desired[path]; !ok {
-			if err := w.remove(path); err != nil {
+		if old.path != "" && old.path != loc.path {
+			if err := w.remove(old.path); err != nil {
 				return err
 			}
 		}
 	}
-	for target, loc := range locations {
-		target.location = loc
-	}
-	w.paths = desired
+	w.loc = loc
 	return nil
 }
 
@@ -177,37 +167,25 @@ func (w *directoryWatch) remove(path string) error {
 	return nil
 }
 
-func (w *directoryWatch) allChanges() []storeChange {
-	changes := make([]storeChange, 0, len(w.targets))
-	for s := range w.targets {
-		changes = append(changes, storeChange{store: s})
-	}
-	return changes
-}
-
-// changed maps a native event onto the stores it concerns.
-func (w *directoryWatch) changed(event fsnotify.Event) ([]storeChange, error) {
+// changed maps a native event onto the session folder: ok when it concerns
+// it, with name the file it names, or "" to recheck the whole folder.
+func (w *directoryWatch) changed(event fsnotify.Event) (name string, ok bool, err error) {
 	if event.Op&(fsnotify.Create|fsnotify.Write|fsnotify.Remove|fsnotify.Rename|fsnotify.Chmod) == 0 {
-		return nil, nil
+		return "", false, nil
 	}
 	path := filepath.Clean(event.Name)
-	var changes []storeChange
-	for _, target := range w.targets {
-		loc := target.location
-		if path == loc.path || pathAncestor(path, loc.fullPath) {
-			if err := w.refresh(); err != nil {
-				return nil, err
-			}
-			// Directory-level events differ by OS. Conservatively reconcile
-			// every store, including files created before a new watch was
-			// attached.
-			return w.allChanges(), nil
+	if path == w.loc.path || pathAncestor(path, w.loc.fullPath) {
+		if err := w.refresh(); err != nil {
+			return "", false, err
 		}
-		if loc.atStore && filepath.Dir(path) == loc.path {
-			changes = append(changes, storeChange{store: target.store, name: filepath.Base(path)})
-		}
+		// Directory-level events differ by OS. Conservatively recheck the
+		// folder, including a file created before a new watch was attached.
+		return "", true, nil
 	}
-	return changes, nil
+	if w.loc.atStore && filepath.Dir(path) == w.loc.path {
+		return filepath.Base(path), true, nil
+	}
+	return "", false, nil
 }
 
 func pathAncestor(parent, path string) bool {

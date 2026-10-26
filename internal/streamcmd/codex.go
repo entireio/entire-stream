@@ -78,8 +78,9 @@ func runCodex(ctx context.Context, args []string, in io.Reader, out, errout io.W
 		status.printf("resuming Codex session %s in %s, where it ran", session.ID, relativeDir(project.Repo, session.Dir))
 	}
 
-	// The checkout's lock first, then codex.
-	s, err := startStreaming(ctx, o.streamOptions, project, status, codex.AgentName)
+	// The session's lock first, then codex. A new session has no ID until
+	// Follow finds its thread: its stream claims it when it opens.
+	s, err := startStreaming(ctx, o.streamOptions, project, session.ID, status, codex.AgentName)
 	if err != nil {
 		return err
 	}
@@ -98,7 +99,7 @@ func runCodex(ctx context.Context, args []string, in io.Reader, out, errout io.W
 		status: status, log: logPath,
 	})
 	s.client.Close() // its last reports go to stderr, before the summary
-	status.summary(s.starter.started(), s.statePath, logPath)
+	status.summary(s.starter.started(), project.Repo, logPath)
 	return err
 }
 
@@ -133,7 +134,7 @@ func attachCodex(ctx context.Context, o streamOptions, ref, id string, errout io
 
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	s, err := startStreaming(ctx, o, project, status, codex.AgentName)
+	s, err := startStreaming(ctx, o, project, id, status, codex.AgentName)
 	if err != nil {
 		return err
 	}
@@ -142,7 +143,7 @@ func attachCodex(ctx context.Context, o streamOptions, ref, id string, errout io
 	err = codex.Follow(ctx, cfg, session, s.starter, nil) // no end signal: until Ctrl-C or thread/closed
 	stop()
 	s.client.Close()
-	status.summary(s.starter.started(), s.statePath, "")
+	status.summary(s.starter.started(), project.Repo, "")
 	if err != nil {
 		return fmt.Errorf("follow Codex session %s: %w", id, err)
 	}

@@ -123,7 +123,7 @@ func (a *adapter) line(line []byte) []transcript.Record {
 	case opOutput:
 		return a.outputDelta(e.ItemID, e.Text)
 	}
-	return nil // model lines: lineModel reads them
+	return nil // model lines: no records (sessionsource takes the model from usage records, which live Codex items lack)
 }
 
 // history maps a history line's item as the notification it stands for:

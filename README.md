@@ -12,7 +12,8 @@ transcript, converted with the CLI's transcript library (Pi's through a
 streaming adapter in `internal/pi` until the CLI has one; Codex's from what
 Codex's app-server daemon sends, with the same mapping as the stored Codex
 transcript), so the live view folds like the checkpoint. The session's model
-is sent as a `config` event when a reply names a new one. Nothing can prompt
+is sent as a `config` event when a reply names a new one (not yet for
+Codex). Nothing can prompt
 or control the agent, and nothing is written to its settings or files: no
 hooks. The command is `entire stream`, the `entire-stream` binary from
 `cmd/entire-stream`.
@@ -75,9 +76,11 @@ none given is a new session file in this folder's session folder;
 home, and may not exist yet); `--session <id>` is the checkout's one session
 whose ID starts with it (Pi runs in the folder it ran in); `--continue`
 (`-c`) is the newest session of this folder, or a new one. The picker
-(`--resume`, `-r`), `--fork`, `--no-session`, `--session-dir` and a
-`sessionDir` in Pi's settings (`<Pi's home>/settings.json` or the project's
-`.pi/settings.json`) are refused. The session's ID comes from the file's
+(`--resume`, `-r`), `--session-id`, `--fork`, `--no-session`,
+`--session-dir`, `PI_CODING_AGENT_SESSION_DIR` and a `sessionDir` in Pi's
+settings (`<Pi's home>/settings.json` or the project's `.pi/settings.json`)
+are refused. Arguments after `--` are Pi's message text, passed on as they
+are. The session's ID comes from the file's
 header, so a new session's stream opens with Pi's first reply; if Pi exits
 before one, nothing is streamed.
 
@@ -142,7 +145,8 @@ There, `go run ./tools/stream-replay --context localhost:8180 --api
 http://localhost:8082 --repo-id 01M5CMNQ3J4T730J7VG190KSD0 --check --session <id> --transcript ~/.claude/projects/<the directory Claude
 ran in, each non-alphanumeric character as ->/<id>.jsonl` prints `MATCH` when the server's
 snapshot matches the transcript (add `--expect-open` for an attached session,
-which stays open).
+which stays open). For a Pi session add `--agent pi` and pass its session file
+(`~/.pi/agent/sessions/<folder>/<time>_<id>.jsonl`).
 
 For the viewer, `go run ./tools/live-session-fake --context localhost:8180 --api http://localhost:8082 --repo-id 01M5CMNQ3J4T730J7VG190KSD0 --repo-slug <forge/project/repo> --scenario tools` plays a scripted session (`basic`, `tools`, `long` or `drop`) with what a Claude transcript doesn't give yet: turn events, replies growing a few words at a time, drop records. It prints each session's viewer link, and Ctrl-C closes the sessions as detached.
 
@@ -163,11 +167,12 @@ that sends the whole transcript.
 
 Files, in `.entire/tmp/` (kept out of git: `/.entire/tmp/` is added to
 `.git/info/exclude` unless the CLI's `.entire/.gitignore` ignores it already):
-`streaming.json` and its `.lock` (each session's stream ID and acked events;
-one `entire stream claude`, `pi`, `codex` or `attach` per checkout at a
-time), `stream.log` and `stream.log.1`, and `codex/<session>.jsonl` (what
-Codex's daemon sent for each followed session; not cleaned up yet). A
-symbolic link at `.entire`, `.entire/tmp` or one of these files is refused.
+`streams/`, a `<session>.json` and its `.lock` per session (its stream ID and
+acked events; one `entire stream claude`, `pi`, `codex` or `attach` per
+session at a time), `stream.log` and `stream.log.1`, and
+`codex/<session>.jsonl` (what Codex's daemon sent for each followed session;
+not cleaned up yet). A symbolic link at `.entire`, `.entire/tmp` or one of
+these files is refused.
 
 Limits:
 
@@ -181,14 +186,20 @@ Limits:
 - Codex: only sessions on Codex's daemon stream (see above); `/new`,
   `/resume` and `/fork` inside a running Codex start another session,
   which is reported, not followed. Live Codex lines carry no token usage
-  or per-call model (the session's model is sent). `list` shows the
-  checkout's sessions among the 200 most recent of every folder.
+  or model, and no `config` event names the session's model (live Codex
+  items have no usage records, where the stream reads the model from).
+  `list` shows the checkout's sessions among the 200 most recent of every
+  folder.
 - An attached session never gets `session.close` (there is no end signal): it
   stays open until the next run or the server's retention.
 - The `--resume` picker and `--fork-session` without `--session-id` are
   refused.
-- One `entire stream claude`, `pi`, `codex` or `attach` per checkout at a
-  time (the stream state's lock).
+- One `entire stream claude`, `pi`, `codex` or `attach` per session at a
+  time (the session's stream state lock); different sessions of one checkout
+  stream side by side, each from its own `entire stream claude`, `pi`,
+  `codex` or `attach`. A new Pi or Codex session's ID is known only once Pi
+  writes its file or Codex's daemon starts its thread, so a clash with it
+  shows then, as its stream failing to start.
 - No turn events (`turn.start`, `turn.end`: postponed). Subagents are child
   sessions, linked from the parent by `subagent.spawned`.
 - Repo resolution needs a GitHub `origin` remote (or `ENTIRE_STREAM_API` and
@@ -199,9 +210,10 @@ Limits:
   (`session_too_large`), and the checkpoint keeps the full record.
 - A transcript line over 64 MiB is not streamed (it is reported in the status:
   `.entire/tmp/stream.log` while the agent runs, stderr for `attach`); the
-  stream goes on after it, and the checkpoint keeps it. For Pi, a line of
-  10 MiB or more is skipped (the CLI's Pi conversion fails on it too).
-- No images.
+  stream goes on after it, and the checkpoint keeps it.
+- Images stream inline. One that would put its message over 1 MiB is
+  replaced by a note (`[entire-stream: N-byte image omitted, …]`); the
+  message's text stays, and the checkpoint keeps the image.
 
 Details: [the spec](docs/specs/claude-stream.md),
 [the architecture](docs/stream-architecture.md) and

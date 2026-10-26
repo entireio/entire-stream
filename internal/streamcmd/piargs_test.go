@@ -16,6 +16,8 @@ const (
 	piIDFile      = piSessionDir + piIDPrefix + ".jsonl"
 	piXFile       = "x.jsonl"
 	piModelOption = "--model"
+	piNoSession   = "--no-session"
+	piModeOption  = "--mode"
 )
 
 // fakePiResolver resolves to files under piSessionDir; latest is
@@ -60,13 +62,26 @@ func TestChoosePiSession(t *testing.T) {
 		{args: []string{piSessionOption, ""}, file: piNewFile, want: []string{piSessionOption, piNewFile}},
 		{args: []string{piSessionOption, "a.jsonl", printArg, piSessionOption, ""}, file: piNewFile, want: []string{piSessionOption, piNewFile, printArg}},
 		{args: []string{piSessionOption, "", "-c"}, latest: piLatestFile, file: piLatestFile, want: []string{piSessionOption, piLatestFile}},
+		// After "--" everything is message text, options included.
+		{args: []string{"--", "-c"}, latest: piLatestFile, file: piNewFile, want: []string{piSessionOption, piNewFile, "--", "-c"}},
+		{args: []string{printArg, "--", resumeOption, piNoSession}, file: piNewFile, want: []string{piSessionOption, piNewFile, printArg, "--", resumeOption, piNoSession}},
+		// -c is --name's (and --exclude-tools') value.
+		{args: []string{"--name", "-c"}, latest: piLatestFile, file: piNewFile, want: []string{piSessionOption, piNewFile, "--name", "-c"}},
+		{args: []string{"-xt", "-c"}, latest: piLatestFile, file: piNewFile, want: []string{piSessionOption, piNewFile, "-xt", "-c"}},
+		// --mode and --use-theme take no value starting with '-'.
+		{args: []string{piModeOption, "-c"}, latest: piLatestFile, file: piLatestFile, want: []string{piSessionOption, piLatestFile, piModeOption}},
+		{args: []string{"--use-theme", piSessionOption, piIDPrefix}, file: piIDFile, want: []string{"--use-theme", piSessionOption, piIDFile}},
+		{args: []string{piModeOption, "json", "-c"}, latest: piLatestFile, file: piLatestFile, want: []string{piSessionOption, piLatestFile, piModeOption, "json"}},
 		// A subcommand name is a prompt unless it is Pi's first argument.
 		{args: []string{printArg, piListCmd}, file: piNewFile, want: []string{piSessionOption, piNewFile, printArg, piListCmd}},
 		// Refused: the session file is unknown, missing or elsewhere.
 		{args: []string{resumeOption}, refused: pickerRefusal},
 		{args: []string{"-r"}, refused: pickerRefusal},
 		{args: []string{"--fork", "x"}, refused: "--fork"},
-		{args: []string{"--no-session"}, refused: "--no-session"},
+		{args: []string{piSessionIDOption, "x"}, refused: piSessionIDOption},
+		{args: []string{"auth"}, refused: "pi auth is a pi subcommand"},
+		{args: []string{"mcp", "x"}, refused: "pi mcp is a pi subcommand"},
+		{args: []string{piNoSession}, refused: piNoSession},
 		{args: []string{"--session-dir", "/d"}, refused: "--session-dir"},
 		{args: []string{"config"}, refused: "pi config is a pi subcommand"},
 		{args: []string{piListCmd, "x"}, refused: "pi list is a pi subcommand"},

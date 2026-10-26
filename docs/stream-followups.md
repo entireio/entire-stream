@@ -53,32 +53,31 @@ what, why, and where it goes, following
    CLI pin's Claude adapter puts the model in each assistant record's
    per-call usage snapshot (`usage.model`, repeated on the appends and
    usage records that replace the snapshot), so the stream sends it per
-   message (the pin's Pi converter writes no model or usage snapshot, so
-   neither does `internal/pi`'s adapter, which must fold to the same; see
-   item 31); and the session's current model is sent as a `config` event
-   (`{"models":{"currentModelId":…}}`, `sessionsource/4`) whenever a line
-   names a new one (`Transcript.Model`: Claude's assistant lines, Pi's
-   assistant messages and `model_change` entries). Left: entire-api still
+   message (so does the CLI's Pi adapter, `NewPiAdapter`); and the
+   session's current model is sent as a `config` event
+   (`{"models":{"currentModelId":…}}`, `sessionsource/4`) whenever a
+   line's records name a new one in `usage.model`. A `/model` switch with
+   no reply after it shows no new model until the next reply (Pi's
+   `model_change` entries are not read: no call ran on that model). Left: entire-api still
    pins a CLI whose records have no `usage`, so it drops the per-message
    model; it needs that pin bumped and the model rendered (on
    `TranscriptMessage`, or a current model in the snapshot's session
    metadata), and the viewer has to show it, falling back from
    `open.model` to the snapshot's `config.models.currentModelId`. The
    model in list rows needs entire-api to include `config` in the list
-   summary, which carries only `session.open`. A `config` event for a
-   line with no records (Pi's `model_change`) carries the time it was
-   read, not the transcript's; `Model` could return the line's time with
-   the model. `tools/live-session-fake` sends the model per message (no
+   summary, which carries only `session.open`. `tools/live-session-fake` sends the model per message (no
    model in `session.open`, `usage.model` on each assistant message's
    records, a switch halfway through its `long` scenario and a subagent
    on its own model in `tools`), to try the viewer with. Where:
-   entire-api, the viewer, `sessionsource` (`produce`) and the agents'
-   `lineModel`.
+   entire-api, the viewer and `sessionsource` (`produce`).
 
-7. **Images.** What: stream image content. Why: inline base64 would bloat
-   records and hit the size caps, so images are not streamed. Where: follow
-   the CLI's image externalization in its adapter; `sessionsource` only if the
-   records change shape.
+7. **Image externalization.** What: stream images as references, not
+   inline base64. Why: the CLI's adapters pass images through inline, so
+   each one counts toward the server's 32 MiB per session, and one that
+   would put its message over 1 MiB is replaced by a note
+   (`sessionsource`'s caps) instead of shown. Where: the CLI's image
+   externalization in its adapters, then entire-api to serve them;
+   `sessionsource` only if the records change shape.
 
 8. **Heartbeat.** What: a seq-less liveness signal for open sessions. Why:
    open sessions silent for more than 1 h drop out of the session list (still
@@ -121,8 +120,8 @@ what, why, and where it goes, following
     distinct error for an unknown context, like `ErrNotLoggedIn`), which
     `streamcmd` already refuses before launching.
 
-14. **Windows.** What: enforce the state-file lock and refuse symlinks on
-    Windows, and run the suite there. Why: the lock is a no-op and
+14. **Windows.** What: enforce the per-session state locks and refuse symlinks
+    on Windows, and run the suite there. Why: the locks are no-ops and
     `O_NOFOLLOW` is Unix only (`os.Root` still blocks escapes), and nothing
     was tested on Windows. Where: `livestream` (`lock_other.go`, state), and
     `streamcmd` (`nofollow_other.go`).
@@ -228,7 +227,7 @@ what, why, and where it goes, following
     separate `pi` processes, whose sessions `entire stream pi` doesn't
     follow (`list` shows them to `attach` if they are in the checkout's
     folders). Where: `pi` (find and follow the child's file, as `claude`
-    does its subagents) and the Pi adapter (mark launches with
+    does its subagents) and the CLI's Pi adapter (mark launches with
     `result.agent.id`); needs evidence of what the extensions write.
 
 29. **`/new`, `/resume` and `/fork` inside a running Pi.** What: follow the
@@ -237,8 +236,9 @@ what, why, and where it goes, following
     quiet, and `entire stream list` shows the new one to `attach`. Where:
     `pi` (`Follow`: notice a new file in the folder) and `streamcmd`.
 
-30. **Pi's `--session-dir` and `sessionDir` setting.** What: follow sessions
-    in the folder they name. Why: both are refused, since `pi` looks only in
+30. **Pi's `--session-dir`, `PI_CODING_AGENT_SESSION_DIR` and `sessionDir`
+    setting.** What: follow sessions in the folder they name. Why: all three
+    are refused, since `pi` looks only in
     `<PiHome>/sessions`. Also, `CheckSessionDir` checks Pi's two settings
     files separately, while Pi merges the project's over the global one,
     and Go's JSON decoding matches `sessionDir` case-insensitively, so it
@@ -246,17 +246,13 @@ what, why, and where it goes, following
     one through). Where: `pi` (`Config`, `Expect`, `Locate`, `List`,
     `CheckSessionDir`) and `streamcmd` (`choosePiSession`).
 
-31. **Move the Pi adapter into the CLI.** What: move
-    `internal/pi/adapter.go` (and its promise tests) into the CLI's
-    `transcript` package as `NewPiAdapter()`, then delete it here with
-    `internal/pi/pijsonl.go` (item 35). Why: the agent layer should only
-    pick the CLI's adapter; the CLI had Pi only as a whole-file
-    conversion. Until then, when the CLI's Pi converter starts writing a
-    per-call usage snapshot with the model (unmerged CLI work: "emit
-    per-call usage on Pi assistant lines"), a pin bump must make the
-    adapter write the same, or its `Convert` tests fail. Where: entireio/cli, then `internal/pi` and
-    `internal/archtest`; the format string's CLI version changes, so
-    streams restart once.
+31. **Pin the CLI's Pi adapter on its main branch.** What: `go.mod` pins
+    `transcript.NewPiAdapter` from the CLI branch `victor/pi-stream-adapter`
+    (c9caab6014, entireio/cli#2904); pin the merge commit on the CLI's main
+    once it lands. Why:
+    `mise run lint:pins` fails on a commit outside the CLI's default branch
+    (item 16). Where: entireio/cli (merge), then `go.mod`; the format
+    string's CLI version changes, so streams restart once.
 
 32. **A relative agent home.** What: pass the agent its home as the
     absolute path the stream uses. Why: a relative `PI_CODING_AGENT_DIR`
@@ -277,16 +273,7 @@ what, why, and where it goes, following
     such a session can stream mixed content; start a new session, or attach
     after Pi migrated it. Where: `pi` (`Follow`; detect the header version).
 
-35. **`internal/pi`'s copy of the Pi JSONL types.** What: keep
-    `internal/pi/pijsonl.go` (the entry, message, usage and content types,
-    the role and content constants, `decodeStringContent`) in step with the
-    CLI's `internal/transcript/pijsonl` by hand, until the adapter moves
-    into the CLI (item 31) and the copy is deleted. Why: the CLI made
-    `pijsonl` internal (57169fdbde), so entire-stream can't import it; a
-    change to Pi's format in the CLI won't reach the copy by itself. Where:
-    `internal/pi/pijsonl.go`.
-
-36. **A busy sibling can hide Claude sessions from `list`.** What: count
+35. **A busy sibling can hide Claude sessions from `list`.** What: count
     only the checkout's sessions toward `claude.List`'s 500, with a
     separate bound on the transcripts read, as `pi.List` does. Why: Claude
     stores are matched by name prefix (`/repo-other`'s shares `/repo`'s),
@@ -294,19 +281,53 @@ what, why, and where it goes, following
     ran outside the checkout, so a sibling with 500 newer sessions hides
     all of this checkout's. Where: `claude` (`List`).
 
+36. **A Pi line of 10 MiB or more streams, but the checkpoint fails.**
+    What: lift the CLI's 10 MiB line limit in Pi's `Convert` (`pijsonl`'s
+    scanner), as its Pi adapter already does. Why: the adapter reads a long
+    line whole, so the live view shows it, but `Convert` fails on the
+    session, so its checkpoint has no transcript (as before the adapter).
+    Where: entireio/cli (`transcript`, `pijsonl`), then `go.mod`.
+
+37. **Claude's watch can miss a store created while it moves.** What: look
+    the watch location up again after attaching, until it holds, as `pi`'s
+    `refresh` does. Why: a folder created between choosing the nearest
+    existing ancestor and attaching to it is never reported, nor what is
+    written in it, until another event there; `pi`'s copy hung its tests
+    about one run in twenty on macOS. Where: `claude` (`watch.go`,
+    `refresh`).
+
+## Local state
+
+38. **Stream state files are never pruned.** What: remove the state of
+    closed sessions after a while (e.g. closed and untouched for 30 days),
+    at the start of `entire stream claude`, `pi`, `codex` or `attach`. Delete a session's
+    `.json` only while holding its lock, and never delete the `.lock`. Why:
+    `.entire/tmp/streams/` keeps a `<session>.json` (a few hundred bytes)
+    and an empty `<session>.lock` for every session and subagent ever
+    streamed, so it only grows. A lock file can't be deleted safely: a
+    process that opened it before the unlink would hold a lock on a file
+    that is gone while another creates and locks a new one, so two
+    observers would stream the same session. An open session's state must
+    stay, since the next run resumes it. Where: `livestream` (a prune of
+    the state directory, using `claim` for the lock) and `streamcmd` (call
+    it from `startStreaming`). An earlier build's `streaming.json` and
+    `streaming.json.lock` in `.entire/tmp/` can go the same way.
+
 ## Codex
 
-37. **Live usage and model.** What: send each model call's token usage and
+39. **Live usage and model.** What: send each model call's token usage and
     model on the live stream. Why: the stored item path puts per-call usage
     and the model on a call's last assistant line (an `OpUsage` record with
     `CallUsage.Model`), but the live stream has no usage source yet, so live
-    lines have no usage and no model (the session's model still goes as a
-    `config` event). The daemon's `thread/tokenUsage/updated` notifications
+    lines have no usage and no model, and since `sessionsource` takes the
+    session's model from usage records, no `config` event names it either
+    (the log's `model` lines from the daemon aren't sent). The daemon's
+    `thread/tokenUsage/updated` notifications
     are a candidate. Where: `codex` (`Follow`: log them; the adapter: map
     them, if the CLI adds a live entry point for usage) and the CLI's
     `transcript` (`CodexLive` or a usage counterpart).
 
-38. **Attaching plain `codex` sessions.** What: stream a session the user
+40. **Attaching plain `codex` sessions.** What: stream a session the user
     started with plain `codex`. Why: it runs in-process, not on the daemon,
     so the daemon doesn't know it: `attach codex:<id>` says so, and only
     sessions started with `entire stream codex` or `codex --remote unix://`
@@ -314,13 +335,13 @@ what, why, and where it goes, following
     session's rollout file instead of the daemon (the CLI's rollout item
     path maps it already), chosen when the daemon doesn't know the ID.
 
-39. **`List` sees the 200 most recent threads.** What: page through
+41. **`List` sees the 200 most recent threads.** What: page through
     `thread/list` until the checkout's threads are all found. Why: it reads
     one page of 200 threads of every folder and keeps the checkout's, so
     threads of other folders can push the checkout's out of `entire stream
     list`. Where: `codex` (`List`: follow `nextCursor`, bounded).
 
-40. **`thread/closed` is unverified.** What: check against a real daemon
+42. **`thread/closed` is unverified.** What: check against a real daemon
     that `thread/closed` arrives when an attached session's UI exits. Why:
     it never appeared in a capture, so it is handled from the schema only;
     without it, an attached session ends only on Ctrl-C. (Command output as
@@ -329,7 +350,7 @@ what, why, and where it goes, following
     which appears only once the command completes.) Where: an end-to-end
     run against a real daemon; fixes in `codex` (`Follow`).
 
-41. **Does `thread/unsubscribe` unload a thread?** What: find out whether
+43. **Does `thread/unsubscribe` unload a thread?** What: find out whether
     the last subscriber's unsubscribe unloads a thread `entire stream codex
     resume` (or attach) subscribed. Why: `thread/resume` loads a stored
     thread and it stays loaded after its subscriber leaves (the daemon
@@ -338,7 +359,7 @@ what, why, and where it goes, following
     against a real daemon; `codex` (`Loaded`: tell a UI's thread from a
     leftover one, if the daemon allows).
 
-42. **Late history stops the stream unended.** What: end the session even
+44. **Late history stops the stream unended.** What: end the session even
     when its history arrives more than 30 s after Codex exits. Why: `Follow`
     never ends a session before its history and held notifications are
     logged, and gives up after `historyWait` (30 s): the stream then stops
@@ -346,7 +367,7 @@ what, why, and where it goes, following
     Where: `codex` (`Follow`: a longer wait, or end with what was logged and
     note it).
 
-43. **Codex subagents.** What: stream a Codex thread's subagents as linked
+45. **Codex subagents.** What: stream a Codex thread's subagents as linked
     child sessions. Why: out of scope for the first version (the spec's
     "Out of scope"): their threads are skipped by discovery and `list`, and
     a spawn shows as a tool call without a linked child. Where: `codex`
@@ -354,13 +375,13 @@ what, why, and where it goes, following
     and follow them as `claude` does its subagents), `Transcript.Subagents`,
     and the CLI's mapping (`result.agent.id` is set for spawns already).
 
-44. **Codex logs are never cleaned up.** What: remove old thread logs from
+46. **Codex logs are never cleaned up.** What: remove old thread logs from
     `.entire/tmp/codex/`. Why: each followed thread's log
     (`<thread>.jsonl`) grows with the session and stays after it ends; a
     rerun needs it only while the stream may be resumed. Where: `codex` (or
     `streamcmd`), for logs whose stream is closed in the stream state.
 
-45. **Items the CLI can't read are skipped uncounted.** What: count and
+47. **Items the CLI can't read are skipped uncounted.** What: count and
     report items the CLI's mapping can't read (no ID, an unknown shape) or
     doesn't show. Why: `CodexNotificationRecords` returns no records for
     them and the adapter drops them silently, so a missing item leaves no

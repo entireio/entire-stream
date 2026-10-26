@@ -591,7 +591,6 @@ func (f *follower) start() error {
 		CWD:        repo,
 		NewAdapter: func() sessionsource.Adapter { return newAdapter() },
 		Open:       func() (*os.File, error) { return openRead(repo, id) },
-		Model:      lineModel,
 	}
 	sess, err := f.starter.Start(f.ctx, tr)
 	if err != nil {

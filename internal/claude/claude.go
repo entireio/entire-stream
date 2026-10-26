@@ -415,7 +415,6 @@ func (f *follower) start(t *tracked) {
 		CWD:        f.cfg.Repo,
 		NewAdapter: func() sessionsource.Adapter { return transcript.NewClaudeAdapter() },
 		Open:       func() (*os.File, error) { return st.openRead(name) },
-		Model:      lineModel,
 	}
 	if t.child {
 		tr.ParentSessionID = f.root.id

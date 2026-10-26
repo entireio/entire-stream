@@ -14,7 +14,7 @@ const noFollow = 0
 
 // lockFile opens name in dir as the lock file without locking it: this
 // package uses the standard library only, which has no file lock on these
-// systems (Windows among them). A second observer on the same checkout is
+// systems (Windows among them). A second observer of the same session is
 // then not refused; the two would take turns replacing each other's streams.
 func lockFile(dir *os.Root, name string) (*os.File, error) {
 	f, err := openFile(dir, name, os.O_RDWR|os.O_CREATE)
