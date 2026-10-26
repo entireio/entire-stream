@@ -53,9 +53,10 @@ func encodeRecords(records []transcript.Record) (json.RawMessage, error) {
 		if !imagesDropped[i] {
 			imagesDropped[i] = true
 			if without, ok := dropImages(r, "event"); ok {
-				b, err := json.Marshal(without)
+				// Encoded as the record cap encodes, so long strings stay cut.
+				b, err := encodeRecord(without)
 				if err != nil {
-					return nil, fmt.Errorf("encoding record: %w", err)
+					return nil, err
 				}
 				// The images were cut first; the record may still be the
 				// largest, which replaces its content next.

@@ -473,6 +473,28 @@ func TestOversizedImagesAreDroppedNotTheText(t *testing.T) {
 	}
 }
 
+// The event cap drops images from the record as the record cap left it:
+// text already cut stays cut, and only the image goes.
+func TestEventCapDropsImagesFromTheCutRecord(t *testing.T) {
+	text, image := strings.Repeat("t", 5<<20), strings.Repeat("I", 500<<10)
+	var records []transcript.Record
+	for _, id := range []string{"a", "b", "c"} {
+		records = append(records, transcript.Record{Op: transcript.OpMessage, ID: id, Role: transcript.TypeUser, Content: json.RawMessage(
+			`[{"type":"text","text":"` + text + `"},{"type":"image","data":"` + image + `","mimeType":"image/png"}]`)})
+	}
+	b, err := encodeRecords(records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(b)
+	if len(b) > maxBody || strings.Contains(body, "bytes omitted") ||
+		strings.Count(body, "[entire-stream: truncated ") != 3 ||
+		strings.Count(body, "-byte image omitted, over the live stream's event size limit]") != 1 {
+		t.Fatalf("want three cut texts, one image dropped and no record replaced; got %d bytes, %d cut, %d images dropped, placeholder %v",
+			len(b), strings.Count(body, "[entire-stream: truncated "), strings.Count(body, "image omitted"), strings.Contains(body, "bytes omitted"))
+	}
+}
+
 func TestShrunkTranscriptIsDetected(t *testing.T) {
 	data := readFixture(t, fixtures[0])
 	half := int64(len(data) / 2)
