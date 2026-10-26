@@ -137,7 +137,7 @@ type followEnv struct {
 
 func newFollowEnv(t *testing.T) *followEnv {
 	t.Helper()
-	e := &followEnv{repo: t.TempDir(), home: t.TempDir(), reports: &reports{}}
+	e := &followEnv{repo: realDir(t), home: t.TempDir(), reports: &reports{}}
 	e.cfg = Config{Repo: e.repo, PiHome: e.home, Report: e.reports.add}
 	return e
 }

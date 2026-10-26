@@ -51,8 +51,9 @@ const (
 
 // Expect is the session about to be launched in dir (the checkout root or a
 // folder inside it) writing to file: file is a path in a session folder of
-// Pi's home, which may not exist yet, or "" for a new file in dir's folder,
-// named as Pi names them. An existing file's header gives the ID; one that
+// Pi's home, which may not exist yet, or "" for a new file in the folder Pi
+// names after dir (with its links resolved, as process.cwd() is), named as
+// Pi names them. An existing file's header gives the ID; one that
 // has no complete header yet is read by Follow once it has.
 func Expect(cfg Config, dir, file string) (Session, error) {
 	if err := checkConfig(cfg); err != nil {
@@ -68,7 +69,7 @@ func Expect(cfg Config, dir, file string) (Session, error) {
 		if err != nil {
 			return Session{}, err
 		}
-		st := newStore(cfg.PiHome, folderName(dir))
+		st := newStore(cfg.PiHome, folderName(piCWD(dir)))
 		return Session{Dir: dir, File: filepath.Join(st.dir, name), store: st, name: name}, nil
 	}
 	sessions := filepath.Join(cfg.PiHome, sessionsFolder)
@@ -199,7 +200,8 @@ func List(cfg Config) ([]Listed, error) {
 
 // Latest is the session `pi --continue` run in dir (the checkout root or a
 // folder inside it) continues: the most recently written file of dir's
-// session folder whose header Pi accepts (findMostRecentSession). Its ID is
+// session folder (named after dir with its links resolved) whose header Pi
+// accepts (findMostRecentSession). Its ID is
 // "" if the header can't be read yet. It wraps ErrUnknownSession when there
 // is none, and ErrOutsideCheckout when dir is outside the checkout.
 // Symbolic links are skipped.
@@ -211,7 +213,7 @@ func Latest(cfg Config, dir string) (Listed, error) {
 		return Listed{}, fmt.Errorf("pi: %w: %q is not inside %q", ErrOutsideCheckout, dir, cfg.Repo)
 	}
 	dir = filepath.Clean(dir)
-	st := newStore(cfg.PiHome, folderName(dir))
+	st := newStore(cfg.PiHome, folderName(piCWD(dir)))
 	entries, err := st.readDir(maxFolderFiles)
 	if errors.Is(err, fs.ErrNotExist) {
 		return Listed{}, fmt.Errorf("pi: %w launched in %s (%s does not exist)", ErrUnknownSession, dir, st.dir)
@@ -388,6 +390,16 @@ func readDir(root *os.Root, path string, limit int) ([]fs.DirEntry, error) {
 		return nil, fmt.Errorf("list Pi session folder %s: %w", path, err)
 	}
 	return entries, nil
+}
+
+// piCWD is the cwd Pi reports when launched in dir: process.cwd(), which
+// has its links resolved. It names Pi's session folder. dir is returned as
+// is when it can't be resolved.
+func piCWD(dir string) string {
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		return resolved
+	}
+	return dir
 }
 
 // checkout is the directory tree Pi sessions must have run in: the

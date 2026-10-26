@@ -182,8 +182,8 @@ final-flush semantics. `Config` holds `Repo`, `PiHome`, `Report` and
 `ErrOutsideSessions`, `ErrSessionDirSet`, `ErrNotRegular`.
 
 **Hides:** how Pi names a session folder under `<PiHome>/sessions` (`--`,
-the cwd without its leading `/` and with every `/`, `\` and `:` as `-`,
-then `--`) and a new file (`<timestamp>_<uuidv7>.jsonl`), and that the
+the cwd with links resolved, as `process.cwd()` is, without its leading
+`/` and with every `/`, `\` and `:` as `-`, then `--`) and a new file (`<timestamp>_<uuidv7>.jsonl`), and that the
 folder name is lossy (a session counts only when its header's `cwd` is
 inside the checkout); that a
 session's ID comes from its header, never its file name, and for a new file
