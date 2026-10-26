@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/entireio/entire-stream/internal/livestream"
 	"github.com/entireio/entire-stream/internal/pi"
 	"github.com/entireio/entire-stream/internal/sessionsource"
 )
@@ -72,6 +73,55 @@ func TestPiExitClosesTheSession(t *testing.T) {
 	}
 	if !strings.Contains(term.String(), "session "+fakePiID+": closed") {
 		t.Errorf("summary does not report the closed session:\n%s", term.String())
+	}
+}
+
+// The stream state is per session: Pi streams beside another observer's
+// session; a resumed Pi session another observer streams is refused before
+// pi starts, and a new one that turns out to be held fails to start its
+// stream, which the summary says.
+func TestPiBesideAnotherObserver(t *testing.T) {
+	dir := checkout(t)
+	repo, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, api := newIngest(t)
+	held := livestream.NewClient(livestream.Config{StateDir: filepath.Join(dir, streamsDir)})
+	defer held.Close()
+	if err := held.Claim("66666666-6666-4666-8666-666666666666"); err != nil {
+		t.Fatal(err)
+	}
+	write := `mkdir -p "$(dirname "$FILE")"; printf '%s\n%s\n%s\n' "$HDR" "$USER" "$ASSISTANT" > "$FILE"` + "\n"
+	r := writingPi(t, dir, api, write)
+	var term syncBuffer
+	if err := Run(t.Context(), r.args, strings.NewReader(""), &term, &term); err != nil {
+		t.Fatalf("beside a held Claude session: %v\n%s", err, term.String())
+	}
+	if got := in.stored(fakePiID); len(got) == 0 || got[len(got)-1] != kindClose {
+		t.Fatalf("stored %v, want the Pi session streamed and closed\n%s", got, term.String())
+	}
+
+	if err := held.Claim(fakePiID); err != nil {
+		t.Fatal(err)
+	}
+	r = writingPi(t, dir, api, write)
+	file := writePiSession(t, r.home, repo)
+	err = Run(t.Context(), append(r.args, "--", piSessionOption, file), strings.NewReader(""), io.Discard, io.Discard)
+	if !errors.Is(err, livestream.ErrSessionLocked) || !strings.Contains(err.Error(), "streams session "+fakePiID) {
+		t.Fatalf("resuming a held session: err = %v, want the lock error", err)
+	}
+	if got := r.agentArgs(t); got != nil {
+		t.Errorf("pi ran with %q", got)
+	}
+
+	r = writingPi(t, dir, api, write)
+	term = syncBuffer{}
+	if err := Run(t.Context(), r.args, strings.NewReader(""), &term, &term); err != nil {
+		t.Fatalf("a new session: %v\n%s", err, term.String())
+	}
+	if !strings.Contains(term.String(), "Not streaming Pi session "+fakePiID+": cannot start its stream") {
+		t.Errorf("summary does not say the held session's stream could not start:\n%s", term.String())
 	}
 }
 
