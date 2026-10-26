@@ -51,6 +51,7 @@ ASSISTANT='`+piAssistantLine+`'
 `+body)
 	liveEnv(t, dir, fake, api, filepath.Join(base, "claude-home"))
 	t.Setenv(piHomeEnv, r.home)
+	t.Setenv(piSessionDirEnv, "") // the developer's own would be refused
 	r.args = []string{piCmd}
 	return r
 }
@@ -140,6 +141,21 @@ func TestPiRefusesSessionDirBeforeLookup(t *testing.T) {
 		if !errors.Is(err, pi.ErrSessionDirSet) {
 			t.Errorf("pi %q: err = %v, want %v", args, err, pi.ErrSessionDirSet)
 		}
+	}
+	if got := r.agentArgs(t); got != nil {
+		t.Errorf("pi ran with %q", got)
+	}
+}
+
+// PI_CODING_AGENT_SESSION_DIR, which Pi takes over the setting, is refused
+// the same way.
+func TestPiRefusesSessionDirEnv(t *testing.T) {
+	dir := checkout(t)
+	r := writingPi(t, dir, "http://127.0.0.1:1", "")
+	t.Setenv(piSessionDirEnv, "/x")
+	err := Run(t.Context(), append(r.args, "--", "-c"), strings.NewReader(""), io.Discard, io.Discard)
+	if !errors.Is(err, pi.ErrSessionDirSet) || !strings.Contains(err.Error(), piSessionDirEnv) {
+		t.Fatalf("err = %v, want %v naming %s", err, pi.ErrSessionDirSet, piSessionDirEnv)
 	}
 	if got := r.agentArgs(t); got != nil {
 		t.Errorf("pi ran with %q", got)

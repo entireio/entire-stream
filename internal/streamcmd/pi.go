@@ -109,7 +109,10 @@ func runPi(ctx context.Context, args []string, in io.Reader, out, errout io.Writ
 	}
 	// Pi reads <its cwd>/.pi/settings.json: check where it runs, before
 	// --session or --continue look for a session in the default folders,
-	// which such a setting moves.
+	// which such a setting, or the environment, moves.
+	if v := os.Getenv(piSessionDirEnv); v != "" {
+		return fmt.Errorf("pi: %w in the environment (%s=%q): entire stream pi follows Pi's default session folders only; unset it to stream", pi.ErrSessionDirSet, piSessionDirEnv, v)
+	}
 	if err := pi.CheckSessionDir(cfg, dir); err != nil {
 		return err //nolint:wrapcheck // its message says where and what to do
 	}

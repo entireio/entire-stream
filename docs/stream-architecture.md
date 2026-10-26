@@ -235,9 +235,11 @@ own beyond wiring and printing status:
   (`pi.Expect`), `--session <path>` that file (`pi.Expect`; it must be in a
   session folder of Pi's home), `--session <id prefix>` the checkout's one
   match (`pi.Locate`), `--continue` (`-c`) `pi.Latest` or else a new file;
-  the picker (`--resume`), `--fork`, `--no-session` and `--session-dir` are
-  refused. A resumed session runs in the folder it ran in, and
-  `pi.CheckSessionDir` refuses a `sessionDir` setting where pi runs.
+  the picker (`--resume`), `--session-id`, `--fork`, `--no-session`,
+  `--session-dir` and `PI_CODING_AGENT_SESSION_DIR` are refused, and
+  nothing after `--` is read as an option (Pi 1.1's parser). A resumed
+  session runs in the folder it ran in, and `pi.CheckSessionDir` refuses a
+  `sessionDir` setting where pi runs.
 - `entire stream attach claude:<id>|pi:<id>`: parses the reference (a bare
   ID, another agent and a Claude subagent are refused), `claude.Locate` or
   `pi.Locate`, then that package's `Follow` with no end until Ctrl-C or

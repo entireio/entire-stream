@@ -67,9 +67,11 @@ none given is a new session file in this folder's session folder;
 home, and may not exist yet); `--session <id>` is the checkout's one session
 whose ID starts with it (Pi runs in the folder it ran in); `--continue`
 (`-c`) is the newest session of this folder, or a new one. The picker
-(`--resume`, `-r`), `--fork`, `--no-session`, `--session-dir` and a
-`sessionDir` in Pi's settings (`<Pi's home>/settings.json` or the project's
-`.pi/settings.json`) are refused. The session's ID comes from the file's
+(`--resume`, `-r`), `--session-id`, `--fork`, `--no-session`,
+`--session-dir`, `PI_CODING_AGENT_SESSION_DIR` and a `sessionDir` in Pi's
+settings (`<Pi's home>/settings.json` or the project's `.pi/settings.json`)
+are refused. Arguments after `--` are Pi's message text, passed on as they
+are. The session's ID comes from the file's
 header, so a new session's stream opens with Pi's first reply; if Pi exits
 before one, nothing is streamed.
 

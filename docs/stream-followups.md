@@ -241,8 +241,9 @@ what, why, and where it goes, following
     quiet, and `entire stream list` shows the new one to `attach`. Where:
     `pi` (`Follow`: notice a new file in the folder) and `streamcmd`.
 
-30. **Pi's `--session-dir` and `sessionDir` setting.** What: follow sessions
-    in the folder they name. Why: both are refused, since `pi` looks only in
+30. **Pi's `--session-dir`, `PI_CODING_AGENT_SESSION_DIR` and `sessionDir`
+    setting.** What: follow sessions in the folder they name. Why: all three
+    are refused, since `pi` looks only in
     `<PiHome>/sessions`. Also, `CheckSessionDir` checks Pi's two settings
     files separately, while Pi merges the project's over the global one,
     and Go's JSON decoding matches `sessionDir` case-insensitively, so it

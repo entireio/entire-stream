@@ -42,6 +42,11 @@ const claudeHomeEnv = "CLAUDE_CONFIG_DIR"
 // piHomeEnv selects Pi's home, as it does for pi.
 const piHomeEnv = "PI_CODING_AGENT_DIR"
 
+// piSessionDirEnv moves Pi's sessions out of its home's session folders,
+// over Pi's sessionDir setting; entire stream pi refuses it as it does the
+// setting.
+const piSessionDirEnv = "PI_CODING_AGENT_SESSION_DIR"
+
 // claudeAbout describes `entire stream claude` in its -h.
 const claudeAbout = `Runs Claude in this terminal and streams its session, and its subagents, to
 Entire. Exits with Claude's exit code. Arguments after -- go to Claude:
