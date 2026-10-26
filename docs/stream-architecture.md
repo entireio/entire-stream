@@ -54,7 +54,7 @@ protocol    │ livestream                                             │ ─�
 
 `internal/archtest` checks each row. Every package of the module must be
 listed in it as final (the layers, `cmd/entire-stream`,
-`tools/stream-replay`) or shared (`localfs`, the test itself), so a new
+`tools/stream-replay`, `tools/live-session-fake`) or shared (`localfs`, the test itself), so a new
 one is placed on purpose.
 
 ### Protocol: `livestream`

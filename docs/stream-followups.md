@@ -45,18 +45,32 @@ what, why, and where it goes, following
    viewer can't tell why content is missing. Where: `sessionsource` and
    `livestream` emit; never transcript content.
 
-6. **Model.** The session's model is sent as a `config` event
+6. **Model.** What: show which model ran. Why: `session.open` leaves it
+   out (it must be identical on every run, and the model is only known
+   after the first reply), and the model changes within a session
+   (`/model`, `--fallback-model`, `opusplan`). Done here, two ways: the
+   CLI pin's Claude adapter (and `internal/pi`'s adapter, as the CLI's Pi
+   converter does) puts the model in each assistant record's per-call
+   usage snapshot (`usage.model`, repeated on the appends and usage
+   records that replace the snapshot), so the stream sends it per
+   message; and the session's current model is sent as a `config` event
    (`{"models":{"currentModelId":…}}`, `sessionsource/4`) whenever a line
    names a new one (`Transcript.Model`: Claude's assistant lines, Pi's
-   assistant messages and `model_change` entries), since `session.open`
-   must be identical on every run and the model is only known after the
-   first reply. Left: the model in list rows (entire-api: include `config`
-   in the list summary, which carries only `session.open`), and the
-   viewer's fallback from `open.model` to the snapshot's
-   `config.models.currentModelId` (entire.io). Also: a `config` event for a
-   line with no records (Pi's `model_change`) carries the time it was read,
-   not the transcript's; `Model` could return the line's time with the
-   model. Where: `sessionsource` (`produce`) and the agents'
+   assistant messages and `model_change` entries). Left: entire-api still
+   pins a CLI whose records have no `usage`, so it drops the per-message
+   model; it needs that pin bumped and the model rendered (on
+   `TranscriptMessage`, or a current model in the snapshot's session
+   metadata), and the viewer has to show it, falling back from
+   `open.model` to the snapshot's `config.models.currentModelId`. The
+   model in list rows needs entire-api to include `config` in the list
+   summary, which carries only `session.open`. A `config` event for a
+   line with no records (Pi's `model_change`) carries the time it was
+   read, not the transcript's; `Model` could return the line's time with
+   the model. `tools/live-session-fake` sends the model per message (no
+   model in `session.open`, `usage.model` on each assistant message's
+   records, a switch halfway through its `long` scenario and a subagent
+   on its own model in `tools`), to try the viewer with. Where:
+   entire-api, the viewer, `sessionsource` (`produce`) and the agents'
    `lineModel`.
 
 7. **Images.** What: stream image content. Why: inline base64 would bloat
@@ -126,9 +140,10 @@ what, why, and where it goes, following
 ## Dependencies, release and cleanup
 
 16. **Pin a CLI release tag.** What: `go.mod` pins the CLI's merge commit on
-    `main` (`629396e3d`, "Merge pull request #2848 from
-    entireio/victor/export-jsonl-adapter"); no nightly tag contained it yet.
-    Pin the first v0.12.1 nightly (or release) that contains it. Why: a
+    `main` (`13074dbd5`, "Merge pull request #2858 from
+    entireio/alex/ent-3337-transcript-converters": per-call usage and model
+    on the Claude adapter's records); no nightly tag contains it yet.
+    Pin the first v0.12.2 nightly (or release) that contains it. Why: a
     commit on `main` can't disappear, but a tag names a tested build. A
     pseudo-version pin must stay on its repo's default branch: `mise run
     lint:pins` (run by `mise run lint` in CI) fails otherwise. Where:
