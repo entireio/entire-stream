@@ -52,27 +52,23 @@ what, why, and where it goes, following
    CLI pin's Claude adapter puts the model in each assistant record's
    per-call usage snapshot (`usage.model`, repeated on the appends and
    usage records that replace the snapshot), so the stream sends it per
-   message (the pin's Pi converter writes no model or usage snapshot, so
-   neither does `internal/pi`'s adapter, which must fold to the same; see
-   item 31); and the session's current model is sent as a `config` event
-   (`{"models":{"currentModelId":…}}`, `sessionsource/4`) whenever a line
-   names a new one (`Transcript.Model`: Claude's assistant lines, Pi's
-   assistant messages and `model_change` entries). Left: entire-api still
+   message (so does the CLI's Pi adapter, `NewPiAdapter`); and the
+   session's current model is sent as a `config` event
+   (`{"models":{"currentModelId":…}}`, `sessionsource/4`) whenever a
+   line's records name a new one in `usage.model`. A `/model` switch with
+   no reply after it shows no new model until the next reply (Pi's
+   `model_change` entries are not read: no call ran on that model). Left: entire-api still
    pins a CLI whose records have no `usage`, so it drops the per-message
    model; it needs that pin bumped and the model rendered (on
    `TranscriptMessage`, or a current model in the snapshot's session
    metadata), and the viewer has to show it, falling back from
    `open.model` to the snapshot's `config.models.currentModelId`. The
    model in list rows needs entire-api to include `config` in the list
-   summary, which carries only `session.open`. A `config` event for a
-   line with no records (Pi's `model_change`) carries the time it was
-   read, not the transcript's; `Model` could return the line's time with
-   the model. `tools/live-session-fake` sends the model per message (no
+   summary, which carries only `session.open`. `tools/live-session-fake` sends the model per message (no
    model in `session.open`, `usage.model` on each assistant message's
    records, a switch halfway through its `long` scenario and a subagent
    on its own model in `tools`), to try the viewer with. Where:
-   entire-api, the viewer, `sessionsource` (`produce`) and the agents'
-   `lineModel`.
+   entire-api, the viewer and `sessionsource` (`produce`).
 
 7. **Images.** What: stream image content. Why: inline base64 would bloat
    records and hit the size caps, so images are not streamed. Where: follow
@@ -233,7 +229,7 @@ what, why, and where it goes, following
     separate `pi` processes, whose sessions `entire stream pi` doesn't
     follow (`list` shows them to `attach` if they are in the checkout's
     folders). Where: `pi` (find and follow the child's file, as `claude`
-    does its subagents) and the Pi adapter (mark launches with
+    does its subagents) and the CLI's Pi adapter (mark launches with
     `result.agent.id`); needs evidence of what the extensions write.
 
 29. **`/new`, `/resume` and `/fork` inside a running Pi.** What: follow the
@@ -251,17 +247,13 @@ what, why, and where it goes, following
     one through). Where: `pi` (`Config`, `Expect`, `Locate`, `List`,
     `CheckSessionDir`) and `streamcmd` (`choosePiSession`).
 
-31. **Move the Pi adapter into the CLI.** What: move
-    `internal/pi/adapter.go` (and its promise tests) into the CLI's
-    `transcript` package as `NewPiAdapter()`, then delete it here with
-    `internal/pi/pijsonl.go` (item 35). Why: the agent layer should only
-    pick the CLI's adapter; the CLI had Pi only as a whole-file
-    conversion. Until then, when the CLI's Pi converter starts writing a
-    per-call usage snapshot with the model (unmerged CLI work: "emit
-    per-call usage on Pi assistant lines"), a pin bump must make the
-    adapter write the same, or its `Convert` tests fail. Where: entireio/cli, then `internal/pi` and
-    `internal/archtest`; the format string's CLI version changes, so
-    streams restart once.
+31. **Pin the CLI's Pi adapter on its main branch.** What: `go.mod` pins
+    `transcript.NewPiAdapter` from the CLI branch `victor/pi-stream-adapter`
+    (cbab2e713d, entireio/cli#2904); pin the merge commit on the CLI's main
+    once it lands. Why:
+    `mise run lint:pins` fails on a commit outside the CLI's default branch
+    (item 16). Where: entireio/cli (merge), then `go.mod`; the format
+    string's CLI version changes, so streams restart once.
 
 32. **A relative agent home.** What: pass the agent its home as the
     absolute path the stream uses. Why: a relative `PI_CODING_AGENT_DIR`
@@ -282,14 +274,13 @@ what, why, and where it goes, following
     such a session can stream mixed content; start a new session, or attach
     after Pi migrated it. Where: `pi` (`Follow`; detect the header version).
 
-35. **`internal/pi`'s copy of the Pi JSONL types.** What: keep
-    `internal/pi/pijsonl.go` (the entry, message, usage and content types,
-    the role and content constants, `decodeStringContent`) in step with the
-    CLI's `internal/transcript/pijsonl` by hand, until the adapter moves
-    into the CLI (item 31) and the copy is deleted. Why: the CLI made
-    `pijsonl` internal (57169fdbde), so entire-stream can't import it; a
-    change to Pi's format in the CLI won't reach the copy by itself. Where:
-    `internal/pi/pijsonl.go`.
+35. **entire-api's fold must keep empty assistant messages.** What: pin
+    entire-api's CLI library at the Pi adapter's commit or later. Why: the
+    CLI's `Folder` now keeps an assistant message with empty content (`[]`
+    or `null`): Pi's usage-only calls, and Claude's thinking-only messages,
+    whose first line carries the call's usage. An older `Folder` hides
+    them, so the live view would lack lines (and their usage) that the
+    checkpoint has. Where: entire-api.
 
 36. **A busy sibling can hide Claude sessions from `list`.** What: count
     only the checkout's sessions toward `claude.List`'s 500, with a

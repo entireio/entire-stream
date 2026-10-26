@@ -144,7 +144,7 @@ func TestFoldEqualsConvert(t *testing.T) {
 				t.Fatalf("want session.open and records, got %d events", len(events))
 			}
 			f := transcript.NewFolder(foldOpts)
-			for _, e := range events[1:] {
+			for _, e := range recordsEvents(events) {
 				if _, err := f.Apply(decodeRecords(t, e)); err != nil {
 					t.Fatal(err)
 				}
@@ -181,6 +181,17 @@ func TestResetToEverySeqEqualsStraightRead(t *testing.T) {
 	}
 }
 
+// recordsEvents returns the records events of events.
+func recordsEvents(events []livestream.Event) []livestream.Event {
+	var out []livestream.Event
+	for _, e := range events {
+		if e.Kind == kindRecords {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 // producingLines returns, for each line count k, how many records events the
 // first k complete lines of data give.
 func producingLines(data []byte) []int {
@@ -215,8 +226,8 @@ func TestRandomChunksEqualWholeRead(t *testing.T) {
 					s.Changed()
 					got = append(got, drain(t, s)...)
 					complete := bytes.Count(data[:written], []byte("\n"))
-					if want := 1 + counts[complete]; len(got) != want {
-						t.Fatalf("seed %d, %d bytes written: %d events, want %d (complete lines only)", seed, written, len(got), want)
+					if n, want := len(recordsEvents(got)), counts[complete]; n != want {
+						t.Fatalf("seed %d, %d bytes written: %d records events, want %d (complete lines only)", seed, written, n, want)
 					}
 				}
 				requireSameEvents(t, got, whole)

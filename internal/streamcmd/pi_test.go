@@ -25,7 +25,7 @@ const (
 // Pi entry lines the fake pi writes after its header.
 const (
 	piUserLine      = `{"type":"message","id":"u1","parentId":null,"timestamp":"2026-10-23T10:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"hello"}],"timestamp":1761213601000}}`
-	piAssistantLine = `{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-10-23T10:00:02.000Z","message":{"role":"assistant","content":[{"type":"text","text":"hi"}],"model":"m1","stopReason":"stop","timestamp":1761213602000}}`
+	piAssistantLine = `{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-10-23T10:00:02.000Z","message":{"role":"assistant","content":[{"type":"text","text":"hi"}],"usage":{"input":7,"output":2,"cacheRead":0,"cacheWrite":0,"totalTokens":9},"model":"m1","stopReason":"stop","timestamp":1761213602000}}`
 )
 
 // writingPi is `entire stream pi` on dir against api (liveEnv, with Pi's

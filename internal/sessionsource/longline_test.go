@@ -94,6 +94,7 @@ func TestOverlongLineIsSkipped(t *testing.T) {
 			// The events are those of the fixture without the line: the same
 			// before it, and as many after it.
 			without := drain(t, newTestSource(t, fileTranscript(writeTemp(t, concat(c.before, c.after)))))
+			// (k counts records events only, so the prefix may end early.)
 			k := 1 + producingLines(c.before)[bytes.Count(c.before, []byte("\n"))]
 			if len(got) != len(without) {
 				t.Fatalf("%d events, the fixture without the line has %d", len(got), len(without))
@@ -109,7 +110,7 @@ func TestOverlongLineIsSkipped(t *testing.T) {
 				t.Fatal(err)
 			}
 			f := transcript.NewFolder(foldOpts)
-			for _, e := range got[1:] {
+			for _, e := range recordsEvents(got) {
 				if _, err := f.Apply(decodeRecords(t, e)); err != nil {
 					t.Fatal(err)
 				}

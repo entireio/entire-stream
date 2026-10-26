@@ -163,8 +163,7 @@ Limits:
   (`session_too_large`), and the checkpoint keeps the full record.
 - A transcript line over 64 MiB is not streamed (it is reported in the status:
   `.entire/tmp/stream.log` while the agent runs, stderr for `attach`); the
-  stream goes on after it, and the checkpoint keeps it. For Pi, a line of
-  10 MiB or more is skipped (the CLI's Pi conversion fails on it too).
+  stream goes on after it, and the checkpoint keeps it.
 - No images.
 
 Details: [the spec](docs/specs/claude-stream.md),

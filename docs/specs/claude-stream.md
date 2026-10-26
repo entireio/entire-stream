@@ -251,7 +251,7 @@ content. `sessionsource` knows no tool names or input fields:
 (`sessionsource.Format`; 2 added `subagent.spawned`, so `sessionsource/1`
 streams restart once; 3 added the line limit, which skips lines the earlier
 formats streamed, so earlier streams restart once; 4 adds `config` events
-naming the model, see `Transcript.Model`) plus the `github.com/entireio/cli`
+naming the model its records' `usage.model` reports) plus the `github.com/entireio/cli`
 module version this binary was built with, from `runtime/debug.ReadBuildInfo`:
 `sessionsource/4 cli@v0.11.6`, or with a `replace`
 `sessionsource/4 cli@v0.11.6=>/path/to/cli` (so a binary built from another

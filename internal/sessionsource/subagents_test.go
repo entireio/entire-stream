@@ -61,8 +61,8 @@ func TestSubagentSpawnedFollowsItsRecords(t *testing.T) {
 	events := drain(t, newTestSource(t, subagentTranscript(subagentFixture, testNaming(nil))))
 	want := []string{
 		kindOpen,
-		kindRecords,              // user prompt
-		kindRecords,              // assistant text
+		kindRecords,             // user prompt
+		kindRecords, kindConfig, // assistant text, naming the model
 		kindRecords,              // the Agent call
 		kindRecords, kindSpawned, // its result names the agent
 		kindRecords, kindRecords, // the Read and its result
@@ -77,8 +77,8 @@ func TestSubagentSpawnedFollowsItsRecords(t *testing.T) {
 		seq  int
 		body string
 	}{
-		{6, `{"childSessionId":"parent/a0f3e9c2b1d4e5f60","toolCallId":"toolu_01Agent1","name":"tool Agent","task":"List the repo files"}`},
-		{11, `{"childSessionId":"parent/a7c1d2e3f4a5b6c70","toolCallId":"toolu_01Agent2","name":"tool Agent","task":""}`},
+		{7, `{"childSessionId":"parent/a0f3e9c2b1d4e5f60","toolCallId":"toolu_01Agent1","name":"tool Agent","task":"List the repo files"}`},
+		{12, `{"childSessionId":"parent/a7c1d2e3f4a5b6c70","toolCallId":"toolu_01Agent2","name":"tool Agent","task":""}`},
 	} {
 		e := events[c.seq-1]
 		if string(e.Body) != c.body {
@@ -90,8 +90,8 @@ func TestSubagentSpawnedFollowsItsRecords(t *testing.T) {
 		}
 	}
 	// The records event before a spawn carries the result naming the agent.
-	if r := decodeRecords(t, events[4]); r[0].Op != transcript.OpResult || r[0].Result.Agent == nil || r[0].Result.Agent.ID != "a0f3e9c2b1d4e5f60" {
-		t.Fatalf("seq 5 records %+v, want the result naming the agent", r)
+	if r := decodeRecords(t, events[5]); r[0].Op != transcript.OpResult || r[0].Result.Agent == nil || r[0].Result.Agent.ID != "a0f3e9c2b1d4e5f60" {
+		t.Fatalf("seq 6 records %+v, want the result naming the agent", r)
 	}
 }
 
@@ -219,10 +219,7 @@ func TestSubagentFoldEqualsConvert(t *testing.T) {
 		t.Fatal("no subagent.spawned events between the records")
 	}
 	f := transcript.NewFolder(foldOpts)
-	for _, e := range events[1:] {
-		if e.Kind == kindSpawned {
-			continue
-		}
+	for _, e := range recordsEvents(events) {
 		if _, err := f.Apply(decodeRecords(t, e)); err != nil {
 			t.Fatal(err)
 		}
@@ -278,15 +275,15 @@ func TestSubagentLateResultTargetsAnEarlierMessage(t *testing.T) {
 	s := newTestSource(t, subagentTranscript(path, testNaming(nil)))
 	s.Ended()
 	events := drain(t, s)
-	want := []string{kindOpen, kindRecords, kindRecords, kindRecords, kindRecords, kindRecords, kindRecords, kindSpawned, kindRecords, kindClose}
+	want := []string{kindOpen, kindRecords, kindRecords, kindConfig, kindRecords, kindRecords, kindRecords, kindRecords, kindSpawned, kindRecords, kindClose}
 	if got := kinds(events); !slices.Equal(got, want) {
 		t.Fatalf("kinds:\ngot  %v\nwant %v", got, want)
 	}
-	r := decodeRecords(t, events[6])
+	r := decodeRecords(t, events[7])
 	if len(r) != 1 || r[0].Op != transcript.OpResult || r[0].ID != "msg_A" || r[0].ToolUseID != "toolu_A1" {
 		t.Fatalf("late result records %+v, want one result for msg_A's toolu_A1", r)
 	}
-	if got, want := string(events[7].Body), `{"childSessionId":"parent/a5e6f7a8b9c0d1e2f","toolCallId":"toolu_A1","name":"tool Agent","task":"Late launch"}`; got != want {
+	if got, want := string(events[8].Body), `{"childSessionId":"parent/a5e6f7a8b9c0d1e2f","toolCallId":"toolu_A1","name":"tool Agent","task":"Late launch"}`; got != want {
 		t.Fatalf("spawn %s, want %s", got, want)
 	}
 	for n := int64(1); n <= int64(len(events)); n++ {

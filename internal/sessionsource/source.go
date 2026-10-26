@@ -26,7 +26,7 @@ import (
 // sessionsource/1 restart once. sessionsource/3 skips lines over maxLine
 // (64 MiB), which earlier formats streamed: a stream that had sent one would
 // otherwise resume with its later events renumbered. sessionsource/4 adds a
-// config event naming the model whenever Transcript.Model reports a new one.
+// config event naming the model whenever a line's records report a new one.
 const Format = "sessionsource/4"
 
 // cliModule is the module of the CLI's transcript library, whose adapters
@@ -260,8 +260,7 @@ func (s *source) closeFile() {
 // Without build, it only advances past the event: ResetTo skips encoding the
 // records events it discards. A line gives its records event, then a
 // subagent.spawned event per launch in its records, then a config event when
-// it names a new model (pending until produced); a line with no records gives
-// only its config event, if any.
+// its records report a new model (pending until produced).
 func (s *source) produce(build bool) (livestream.Event, bool, error) {
 	if s.closed || s.stopped {
 		return livestream.Event{}, false, nil
@@ -293,15 +292,10 @@ func (s *source) produce(build bool) (livestream.Event, bool, error) {
 			break
 		}
 		records := s.adapter.Feed(line)
-		config := s.modelConfig(line)
 		if len(records) == 0 {
-			if config == nil {
-				continue
-			}
-			// A line that names a model but gives no records.
-			s.next++
-			return livestream.Event{Kind: kindConfig, TS: s.now(), Body: config}, true, nil
+			continue
 		}
+		config := s.modelConfig(records)
 		spawned := s.spawns.feed(records)
 		s.next++
 		var ts time.Time
@@ -329,14 +323,17 @@ func (s *source) produce(build bool) (livestream.Event, bool, error) {
 	return livestream.Event{Kind: kindClose, TS: s.now(), Body: closeBody}, true, nil
 }
 
-// modelConfig is the body of the config event that line calls for, or nil:
-// when Transcript.Model names a model other than the last one sent. It
-// records that model as sent.
-func (s *source) modelConfig(line []byte) json.RawMessage {
-	if s.t.Model == nil {
-		return nil
+// modelConfig is the body of the config event that records call for, or
+// nil: when the last per-call usage snapshot among them that names a model
+// (the CLI's adapters put the model there) names one other than the last one
+// sent. It records that model as sent.
+func (s *source) modelConfig(records []transcript.Record) json.RawMessage {
+	m := ""
+	for _, r := range records {
+		if r.Usage != nil && r.Usage.Model != "" {
+			m = r.Usage.Model
+		}
 	}
-	m := s.t.Model(line)
 	if m == "" || m == s.model {
 		return nil
 	}

@@ -13,7 +13,7 @@ code: the Claude and Pi live streams.
   through `livestream`.
 - `internal/streamcmd` (command), `internal/claude` (agent: finds and follows
   one session's transcript), `internal/pi` (agent: finds and follows a Pi
-  session file; holds the temporary Pi adapter), `internal/sessionsource`
+  session file), `internal/sessionsource`
   (transcript), `internal/livestream` (protocol), `internal/entireapi`
   (credentials).
 - `internal/localfs`: rooted file helpers, with no live stream behaviour.

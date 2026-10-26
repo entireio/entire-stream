@@ -7,6 +7,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/entireio/cli/transcript"
 	"github.com/fsnotify/fsnotify"
 
 	"github.com/entireio/entire-stream/internal/sessionsource"
@@ -246,9 +247,8 @@ func (f *follower) start() {
 		SessionID:  h.ID,
 		Agent:      AgentName,
 		CWD:        f.cfg.Repo,
-		NewAdapter: func() sessionsource.Adapter { return NewAdapter() },
+		NewAdapter: func() sessionsource.Adapter { return transcript.NewPiAdapter() },
 		Open:       func() (*os.File, error) { return st.openRead(name) },
-		Model:      lineModel,
 	}
 	started, err := f.starter.Start(f.ctx, tr)
 	if err != nil {

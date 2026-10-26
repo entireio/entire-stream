@@ -46,7 +46,7 @@ protocol    │ livestream                                             │ ─�
 | --- | --- | --- | --- |
 | Command | `internal/streamcmd` (binary `cmd/entire-stream`) | everything below, `localfs` | any layer's internals |
 | Agent | `internal/claude` | `sessionsource`, `cli/transcript` (adapter constructor only), `localfs`, `fsnotify` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings |
-| Agent | `internal/pi` | like `claude` (the Pi adapter, until it moves into the CLI, with its own copy of the Pi JSONL types) | HTTP, git, seq/ack, event shapes |
+| Agent | `internal/pi` | like `claude` | HTTP, git, seq/ack, event shapes |
 | Credentials | `internal/entireapi` | stdlib (`os/exec`) | everything else |
 | Transcript | `internal/sessionsource` | `livestream`, `cli/transcript` (`Record`) | which agent, hooks, file watching, HTTP |
 | Protocol | `internal/livestream` | stdlib | agents, transcripts, the CLI library, the `entire` binary |
@@ -93,11 +93,10 @@ N is always the same content for the same transcript.
 
 **Interface:** `NewStarter(client, Options)`, `Starter.Start(ctx, Transcript)` returning a
 `Session` (`Changed`, `Ended`, `Flush`, `Stop`). `Transcript` is `{SessionID,
-Agent, CWD, NewAdapter, Open, ParentSessionID, Subagents, Model}`, where the
+Agent, CWD, NewAdapter, Open, ParentSessionID, Subagents}`, where the
 optional `Subagents` (`SubagentNaming`: `ChildSessionID(agentID)`,
 `Describe(toolName, input)`) is the agent-specific part of
-`subagent.spawned`, and the optional `Model(line)` names the model a line
-reports ("" for none). It implements `livestream.Source` internally and
+`subagent.spawned`. It implements `livestream.Source` internally and
 opens the stream itself, so agent layers never see the protocol.
 
 **Hides:**
@@ -107,8 +106,9 @@ opens the stream itself, so agent layers never see the protocol.
   `subagent.spawned` per subagent launch in that line's records,
   `session.close`).
 - A `config` event (`{"models":{"currentModelId":…}}`) after a line's
-  other events when `Model` names a model other than the last one sent, also
-  for a line with no records (`sessionsource/4`).
+  other events when its records' per-call usage (`usage.model`, which the
+  CLI's adapters set) names a model other than the last one sent
+  (`sessionsource/4`).
 - Finding launches generically (a tool result with `agent.id`, never a tool
   name or input field), remembering launching calls' descriptions (bounded),
   and sending each launch once.
@@ -190,29 +190,17 @@ session's ID comes from its header, never its file name, and for a new file
 is read once Pi writes it (its first reply); waiting for a folder Pi hasn't
 created through its nearest existing folder; native file notifications on
 the session folder, safe paths (no symbolic link below `<PiHome>/sessions`),
-the 250 ms debounce and the end settle; the Pi adapter (`NewAdapter`) and
-`lineModel` (an assistant message's `model`, a `model_change` entry's
-`modelId`).
+the 250 ms debounce and the end settle, which CLI adapter to build
+(`transcript.NewPiAdapter`).
 
 **Promises:** only the given session's file is read; listing reads only
 headers. It never writes to Pi's files or settings, runs no git and has no
 HTTP. A session is ended only when `end` is closed.
 
-The Pi adapter (`internal/pi/adapter.go`) is a temporary exception to "the
-agent layer only picks the CLI adapter": the CLI has Pi's format only as a
-whole-file conversion, so the adapter is written here against the CLI's
-`transcript` package and a copy of the Pi JSONL types (`pijsonl.go`,
-copied when the CLI made its `pijsonl` internal), to move into the CLI as
-is. It keys each message by its Pi entry ID, sends it whole
-(`OpMessage`, with its tool results spliced in as `Convert` does), sends it
-again when a result it shows changes, and drops it (`OpDrop`) when it leaves
-the active branch (the path from the last message entry to the root), so a
-`/tree` switch removes the abandoned branch. **Promise:** after any complete
-line, folding every record so far with the CLI's `Folder` equals
-`transcript.Convert` of the bytes so far, however they were chunked, for
-transcripts with unique entry IDs and lines under 10 MiB (a longer line is
-skipped whole). A line that only grows the active branch is read without
-going over the whole tree, so a long session is read in linear time.
+The CLI's Pi adapter keys each message by its Pi entry ID, sends it whole
+with its tool results spliced in, and drops it (`OpDrop`) when it leaves the
+active branch, so a `/tree` switch removes the abandoned branch; its records
+fold to what `transcript.Convert` writes for the same bytes.
 
 ### Credentials and routing: `entireapi`
 
@@ -278,7 +266,7 @@ with the agent's exit code.
 | Addition | Where | What changes elsewhere |
 | --- | --- | --- |
 | A new agent that writes a JSONL transcript the CLI has an adapter for (Cursor, Droid) | A new agent package next to `claude`: its paths, its triggers, its adapter constructor | Nothing; `streamcmd` wires it |
-| A new agent whose transcript the CLI can't adapt yet (Codex, OpenCode) | First an adapter in the CLI's `transcript` package, then an agent package (Pi's adapter is in `internal/pi` until it moves there) | Nothing here beyond the agent package |
+| A new agent whose transcript the CLI can't adapt yet (Codex, OpenCode) | First an adapter in the CLI's `transcript` package (as `NewPiAdapter` was for Pi), then an agent package | Nothing here beyond the agent package |
 | An agent driven over ACP | An agent package whose trigger is the ACP connection instead of file watching | Nothing; it calls the same `Changed` / `Ended` |
 | Redaction | `sessionsource`, on each complete line before `Feed` | Format version bump (streams restart once) |
 | Turn lifecycle (`turn.start`, `turn.end`) | Markers from the CLI adapter, turned into events in `sessionsource` | Format version bump; agent packages unchanged |

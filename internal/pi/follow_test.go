@@ -252,7 +252,7 @@ func TestFollowWaitsForTheFolderAndFile(t *testing.T) {
 	}
 	writeSession(t, e.home, "", e.repo, filepath.Base(s.File), "0199-ffff", time.Now())
 	tr, sess := f.startedOnce("0199-ffff")
-	if tr.Agent != "Pi" || tr.CWD != e.repo || tr.Model == nil || tr.NewAdapter == nil || tr.NewAdapter() == nil {
+	if tr.Agent != "Pi" || tr.CWD != e.repo || tr.NewAdapter == nil || tr.NewAdapter() == nil {
 		t.Fatalf("transcript = %+v", tr)
 	}
 	close(f.end)

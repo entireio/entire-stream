@@ -2,6 +2,7 @@ package pi
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -9,6 +10,19 @@ import (
 	"testing"
 	"time"
 )
+
+const hdr = `{"type":"session","version":3,"id":"s1","timestamp":"2026-01-01T00:00:00Z","cwd":"/w"}`
+
+func par(p string) string {
+	if p == "" {
+		return "null"
+	}
+	return fmt.Sprintf("%q", p)
+}
+
+func userEntry(id, p, text string) string {
+	return fmt.Sprintf(`{"type":"message","id":%q,"parentId":%s,"timestamp":"2026-01-01T00:00:01Z","message":{"role":"user","content":[{"type":"text","text":%q}]}}`, id, par(p), text)
+}
 
 func TestFolderName(t *testing.T) {
 	t.Parallel()
@@ -113,21 +127,6 @@ func TestContinuable(t *testing.T) {
 	for name, want := range map[string]bool{"ok.jsonl": true, "unterminated.jsonl": true, "long.jsonl": false, "number.jsonl": false} {
 		if got := st.continuable(name); got != want {
 			t.Errorf("continuable(%s) = %v, want %v", name, got, want)
-		}
-	}
-}
-
-func TestLineModel(t *testing.T) {
-	t.Parallel()
-	for line, want := range map[string]string{
-		assistantEntry("a1", "u1", "x"): "m1",
-		userEntry("u1", "", "x"):        "",
-		`{"type":"model_change","id":"m","parentId":"a","timestamp":"t","provider":"p","modelId":"m2"}`: "m2",
-		`{"type":"thinking_level_change","id":"k","parentId":null,"timestamp":"t"}`:                     "",
-		`not json "model"`: "",
-	} {
-		if got := lineModel([]byte(line + "\n")); got != want {
-			t.Errorf("lineModel(%s) = %q, want %q", line, got, want)
 		}
 	}
 }
