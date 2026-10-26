@@ -327,7 +327,7 @@ func TestStopsStreamingKeepsPiRefusals(t *testing.T) {
 	t.Parallel()
 	for msg, want := range map[string]bool{
 		"Not streaming Pi session file /x: it is a symbolic link or not a regular file.":                 true,
-		"Not streaming Pi session file /x: the first entry is not a Pi session header.":                   true,
+		"Not streaming Pi session file /x: the first entry is not a Pi session header.":                  true,
 		"Not streaming Pi session file /x: its header names session b, not a.":                           true,
 		"Not streaming Claude session abc: its transcript is not a regular file (symlinks are refused).": false,
 		"Not streaming more Claude subagents of session abc: the limit is 256.":                          false,
