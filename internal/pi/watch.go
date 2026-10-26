@@ -110,8 +110,28 @@ func watchDirectoryInfo(root *os.Root, path, full string, atStore bool) (watchLo
 }
 
 // refresh attaches the watch before the caller scans: on the folder, or
-// on its nearest existing ancestor, moving it when that changed.
+// on its nearest existing ancestor, moving it when that changed. A folder
+// created while the watch moves is not seen by it, so the location is
+// looked up again after attaching, until it holds (Pi's home, its sessions
+// folder and the session folder: at most a few moves).
 func (w *directoryWatch) refresh() error {
+	for range 8 {
+		before := w.loc.path
+		if err := w.attach(); err != nil {
+			return err
+		}
+		if w.loc.path == before {
+			return nil
+		}
+		if loc, err := w.store.watchDirectory(); err == nil && loc.path == w.loc.path {
+			return nil
+		}
+	}
+	return errors.New("pi: the session watch folder keeps changing; restart 'entire stream'")
+}
+
+// attach moves the watch to the folder's current location, if needed.
+func (w *directoryWatch) attach() error {
 	loc, err := w.store.watchDirectory()
 	if err != nil {
 		return err

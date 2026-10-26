@@ -292,3 +292,11 @@ what, why, and where it goes, following
     line whole, so the live view shows it, but `Convert` fails on the
     session, so its checkpoint has no transcript (as before the adapter).
     Where: entireio/cli (`transcript`, `pijsonl`), then `go.mod`.
+
+37. **Claude's watch can miss a store created while it moves.** What: look
+    the watch location up again after attaching, until it holds, as `pi`'s
+    `refresh` does. Why: a folder created between choosing the nearest
+    existing ancestor and attaching to it is never reported, nor what is
+    written in it, until another event there; `pi`'s copy hung its tests
+    about one run in twenty on macOS. Where: `claude` (`watch.go`,
+    `refresh`).
