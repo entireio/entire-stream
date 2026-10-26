@@ -1,0 +1,7 @@
+<cross-session-message from="uds:/tmp/cc-socks/36854.sock" from-name="add-pi-adapter" from-mode="prompting">
+Pi adapter: pin c9caab601431c359b02f6d951740192d72a7a63d. The PR (entireio/cli#2904) is now only the adapter; line-limit changes moved out.
+
+- The adapter (NewPiAdapter, Feed, Flush, Lines) has no line limit: a long line is read whole and keeps its place in the tree. This is unchanged from my last message.
+- Convert for Pi still fails on a line of 10 MiB or more, as on main, and pijsonl keeps its 10 MiB scanner. So the fold equals Convert wherever Convert succeeds. On such a session you'd stream content that the checkpoint doesn't have, because the checkpoint conversion fails, as it does today.
+- Everything else is as in my last message: fold and Record unchanged from main, usage-only Pi calls sent with no content and printed as "content":null.
+</cross-session-message>
