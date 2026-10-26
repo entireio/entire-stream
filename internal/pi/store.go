@@ -162,9 +162,20 @@ var (
 
 // header reads session file name's header.
 func (s *store) header(name string) (header, error) {
-	f, err := s.openRead(name)
+	root, err := s.openRoot()
 	if err != nil {
 		return header{}, err
+	}
+	defer root.Close()
+	return readHeader(root, name)
+}
+
+// readHeader reads the header of session file name in the session folder
+// opened as root.
+func readHeader(root *os.Root, name string) (header, error) {
+	f, err := localfs.OpenRead(root, name)
+	if err != nil {
+		return header{}, fmt.Errorf("open session file: %w", err)
 	}
 	defer f.Close()
 	line, err := bufio.NewReaderSize(io.LimitReader(f, maxHeader), maxHeader).ReadBytes('\n')
@@ -185,11 +196,11 @@ func (s *store) header(name string) (header, error) {
 	return h.header, nil
 }
 
-// continuable reports whether Pi's --continue may pick session file name:
-// the first line within its first 512 bytes is a session header with a
-// string ID (isValidSessionFile).
-func (s *store) continuable(name string) bool {
-	f, err := s.openRead(name)
+// continuableIn reports whether Pi's --continue may pick session file name
+// of the session folder opened as root: the first line within its first
+// 512 bytes is a session header with a string ID (isValidSessionFile).
+func continuableIn(root *os.Root, name string) bool {
+	f, err := localfs.OpenRead(root, name)
 	if err != nil {
 		return false
 	}
@@ -206,4 +217,32 @@ func (s *store) continuable(name string) bool {
 	}
 	_, isString := h.ID.(string)
 	return h.Type == "session" && isString
+}
+
+// headers reads the headers of scanned files, keeping the last one's
+// session folder open: consecutive files of a folder open it once, not
+// Pi's home, its sessions folder and the folder again for each file.
+type headers struct {
+	st   *store
+	root *os.Root
+	err  error // opening st's folder
+}
+
+func (h *headers) read(f sessionFile) (header, error) {
+	if f.store != h.st {
+		h.close()
+		h.st = f.store
+		h.root, h.err = f.store.openRoot()
+	}
+	if h.err != nil {
+		return header{}, h.err
+	}
+	return readHeader(h.root, f.name)
+}
+
+func (h *headers) close() {
+	if h.root != nil {
+		_ = h.root.Close()
+		h.root = nil
+	}
 }

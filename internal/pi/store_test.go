@@ -124,8 +124,13 @@ func TestContinuable(t *testing.T) {
 	write("unterminated.jsonl", hdr)
 	write("long.jsonl", `{"type":"session","id":"s1","cwd":"`+strings.Repeat("x", 600)+`"}`+"\n")
 	write("number.jsonl", `{"type":"session","id":7}`+"\n")
+	root, err := st.openRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
 	for name, want := range map[string]bool{"ok.jsonl": true, "unterminated.jsonl": true, "long.jsonl": false, "number.jsonl": false} {
-		if got := st.continuable(name); got != want {
+		if got := continuableIn(root, name); got != want {
 			t.Errorf("continuable(%s) = %v, want %v", name, got, want)
 		}
 	}

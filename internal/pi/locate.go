@@ -141,8 +141,10 @@ func Locate(cfg Config, id string) (Session, error) {
 	}
 	var exact, prefixed []found
 	repo := newCheckout(cfg.Repo)
+	var hs headers
+	defer hs.close()
 	for _, f := range files {
-		h, err := f.store.header(f.name)
+		h, err := hs.read(f)
 		if err != nil || !repo.contains(h.CWD) {
 			continue
 		}
@@ -204,11 +206,13 @@ func List(cfg Config) ([]Listed, error) {
 	})
 	repo := newCheckout(cfg.Repo)
 	var listed []Listed
+	var hs headers
+	defer hs.close()
 	for i, f := range files {
 		if i >= maxHeaders || len(listed) >= maxListed {
 			break
 		}
-		h, err := f.store.header(f.name)
+		h, err := hs.read(f)
 		if err != nil || !repo.contains(h.CWD) {
 			continue
 		}
@@ -244,11 +248,16 @@ func Latest(cfg Config, dir string) (Listed, error) {
 	slices.SortFunc(files, func(a, b sessionFile) int {
 		return cmp.Or(b.info.ModTime().Compare(a.info.ModTime()), strings.Compare(a.name, b.name))
 	})
+	root, err := st.openRoot()
+	if err != nil {
+		return Listed{}, err
+	}
+	defer root.Close()
 	for _, f := range files {
-		if !st.continuable(f.name) {
+		if !continuableIn(root, f.name) {
 			continue
 		}
-		h, _ := st.header(f.name) //nolint:errcheck // no header yet: its ID is read when followed
+		h, _ := readHeader(root, f.name) //nolint:errcheck // no header yet: its ID is read when followed
 		return Listed{ID: h.ID, File: filepath.Join(st.dir, f.name), Dir: dir, Modified: f.info.ModTime(), Size: f.info.Size()}, nil
 	}
 	return Listed{}, fmt.Errorf("pi: %w launched in %s (none in %s)", ErrUnknownSession, dir, st.dir)
