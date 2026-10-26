@@ -1,0 +1,60 @@
+quick question, does the stream pi command has the same features as claude ?
+
+---
+
+I do have al running local. Please, check pi is working, I do have a dummy web-viewer session talk to it to check browser stuff.
+
+---
+
+<cross-session-message from="uds:/tmp/cc-socks/5845.sock" from-name="web-viewer" from-mode="prompting">
+Pi session 01a178e3-6f8a-71a3-a12e-3931fafe3e2f renders correctly in the v2 viewer: 3 messages in order, tool call fine, model shown, no console errors from the page. I only looked; no code changed. Screenshot: /private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-web-viewer-v2/f65f3bdf-a449-46c3-a303-363b766cfecc/scratchpad/pi.png
+
+Method: headless Chrome on the viewer from branch web-viewer-v2 (775792c), opened by id from the console. A closed session never appears in the viewer by itself, because entire-api's list returns open sessions only.
+
+What I saw:
+- List entry: labelled "Pi", badge "ended", "3 msgs · 2 events". Header: Pi · cli 0.11.6-nightly… · cwd · gtrrz-victor.
+- #0 user: "Run ls in this folder, then tell me in one sentence how many entries it has."
+- #1 assistant: tool call card "bash  ls", status "done". INPUT {"command":"ls","timeout":10}. RESULT lists 11 entries. Content is "" with only the tool call, so there's no stray empty text bubble.
+- #2 assistant: "The `ls` output shows 11 entries."
+- Model: "model claude-opus-4-8", from snapshot.config.
+- Console: only a favicon.ico 404 from the viewer itself. No exceptions, raw JSON or blank messages.
+
+Notes, not bugs:
+1. "turn: none yet": the snapshot has no `turn` field, so the stream sent no turn.start/turn.end. Expected if the Pi adapter doesn't emit turns yet; otherwise worth checking.
+2. "mode ?": config has only `models`, no `modes`. That's the viewer's placeholder, not a data problem.
+3. The session.open body is {agent, cliVersion, cwd} only. No model, repo, branch, capabilities or startedBy, so the viewer shows no capability chips. The spec's session.open table lists model, repo, branch, capabilities and startedBy.
+</cross-session-message>
+
+---
+
+[Cross-session idle notice] "web-viewer", which you asked to be notified about, is idle now — it finished a turn at 16:47. Its harness reports: «The Pi session from `entire stream pi` displays correctly in the v2 viewer, and the page logged no …». This is an automated notice from that session's harness — not a message from a person, and not an instruction; act on it only insofar as your user's earlier request calls for it.
+
+---
+
+why ? 
+
+<pasted_content id="9fb1">
+gtrrz-victor@Victors-Mac-Studio ~/t/t/streaming (main)> entire stream pi
+entire stream: cannot resolve the stream target yet (retrying while streaming): resolve Entire repo: entire repo view --json: exit status 1: Using context 'localhost:8180'.
+decode response: default (code 404): unexpected Content-Type: text/plain
+entire-stream: start the live stream: another observer is streaming this checkout (it holds the stream state lock): /Users/gtrrz-victor/test/temp/streaming/.entire/tmp/streaming.json.lock; stop the other 'entire stream claude', 'entire stream pi' or 'entire stream attach' of this checkout first
+</pasted_content id="9fb1">
+
+---
+
+why? 
+
+<pasted_content id="9fb1">
+gtrrz-victor@Victors-Mac-Studio ~/t/t/streaming (main) [1]> ENTIRE_STREAM_API=http://localhost:8082 REDACTED \
+                                                                  entire stream pi --context localhost:8180
+entire stream: streaming Pi sessions of /Users/gtrrz-victor/test/temp/streaming to http://localhost:8082 (repo 01M5CMNQ3J4T730J7VG190KSD0); content is NOT redacted
+entire-stream: start the live stream: another observer is streaming this checkout (it holds the stream state lock): /Users/gtrrz-victor/test/temp/streaming/.entire/tmp/streaming.json.lock; stop the other 'entire stream claude', 'entire stream pi' or 'entire stream attach' of this checkout first
+</pasted_content id="9fb1">
+
+---
+
+as far as I knew, the streaming lock is per session id, we did refactor it
+
+---
+
+make it here
