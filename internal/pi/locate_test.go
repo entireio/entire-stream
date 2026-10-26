@@ -93,6 +93,29 @@ func TestExpectGivenFile(t *testing.T) {
 	errorIs(t, "not a header", err, errBadHeader)
 }
 
+// A session file given through a link to Pi's home, or by its resolved
+// path when Pi's home is a link, is the same session, named as Pi's home
+// names it.
+func TestExpectGivenFileThroughALink(t *testing.T) {
+	t.Parallel()
+	repo, home := realDir(t), realDir(t)
+	link := filepath.Join(t.TempDir(), "pi-home")
+	if err := os.Symlink(home, link); err != nil {
+		t.Fatal(err)
+	}
+	path := writeSession(t, home, "", repo, "a.jsonl", "0199-aaaa", time.Now())
+	viaLink := filepath.Join(link, "sessions", filepath.Base(filepath.Dir(path)), "a.jsonl")
+	for _, tt := range []struct {
+		home, file string
+	}{{link, path}, {home, viaLink}} {
+		s, err := Expect(Config{Repo: repo, PiHome: tt.home}, repo, tt.file)
+		want := filepath.Join(tt.home, "sessions", filepath.Base(filepath.Dir(path)), "a.jsonl")
+		if err != nil || s.ID != "0199-aaaa" || s.File != want {
+			t.Errorf("home %s, file %s: %+v, %v; want ID 0199-aaaa in %s", tt.home, tt.file, s, err, want)
+		}
+	}
+}
+
 func TestLocate(t *testing.T) {
 	t.Parallel()
 	repo, home := t.TempDir(), t.TempDir()

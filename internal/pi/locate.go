@@ -76,11 +76,12 @@ func Expect(cfg Config, dir, file string) (Session, error) {
 		return Session{Dir: dir, File: filepath.Join(st.dir, name), store: st, name: name}, nil
 	}
 	sessions := filepath.Join(cfg.PiHome, sessionsFolder)
-	if !filepath.IsAbs(file) || filepath.Clean(file) != file || !strings.HasSuffix(file, ".jsonl") || filepath.Dir(filepath.Dir(file)) != sessions {
+	if !filepath.IsAbs(file) || filepath.Clean(file) != file || !strings.HasSuffix(file, ".jsonl") || !sameDir(filepath.Dir(filepath.Dir(file)), sessions) {
 		return Session{}, fmt.Errorf("pi: %w: %q is not a .jsonl file directly in a folder of %s", ErrOutsideSessions, file, sessions)
 	}
 	st, name := newStore(cfg.PiHome, filepath.Base(filepath.Dir(file))), filepath.Base(file)
-	s := Session{Dir: dir, File: file, store: st, name: name}
+	// The file as Pi's home names it, which Follow watches.
+	s := Session{Dir: dir, File: filepath.Join(st.dir, name), store: st, name: name}
 	ok, err := st.present(name)
 	if err != nil {
 		return Session{}, fmt.Errorf("pi: %s: %w", file, err)
@@ -99,6 +100,21 @@ func Expect(cfg Config, dir, file string) (Session, error) {
 	}
 	s.ID, s.CWD = h.ID, h.CWD
 	return s, nil
+}
+
+// sameDir reports whether folders a and b are the same: the same path, or
+// the same folder once links are resolved (Pi's home may be a link, and a
+// session file given by its resolved path).
+func sameDir(a, b string) bool {
+	if a == b {
+		return true
+	}
+	ra, err := filepath.EvalSymlinks(a)
+	if err != nil {
+		return false
+	}
+	rb, err := filepath.EvalSymlinks(b)
+	return err == nil && ra == rb
 }
 
 // Locate finds the session of the checkout whose header ID is id or, if
