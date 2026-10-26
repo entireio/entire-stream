@@ -26,7 +26,8 @@ import (
 // sessionsource/1 restart once. sessionsource/3 skips lines over maxLine
 // (64 MiB), which earlier formats streamed: a stream that had sent one would
 // otherwise resume with its later events renumbered. sessionsource/4 adds a
-// config event naming the model whenever a line's records report a new one.
+// config event naming the model whenever a line's records report a new one,
+// and replaces an oversized record's images before its content.
 const Format = "sessionsource/4"
 
 // cliModule is the module of the CLI's transcript library, whose adapters

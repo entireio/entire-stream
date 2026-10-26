@@ -164,7 +164,9 @@ Limits:
 - A transcript line over 64 MiB is not streamed (it is reported in the status:
   `.entire/tmp/stream.log` while the agent runs, stderr for `attach`); the
   stream goes on after it, and the checkpoint keeps it.
-- No images.
+- Images stream inline. One that would put its message over 1 MiB is
+  replaced by a note (`[entire-stream: N-byte image omitted, …]`); the
+  message's text stays, and the checkpoint keeps the image.
 
 Details: [the spec](docs/specs/claude-stream.md),
 [the architecture](docs/stream-architecture.md) and

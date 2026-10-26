@@ -47,7 +47,7 @@ Deferred (tracked, not forgotten; the first four are in [the follow-ups](../stre
 | Redaction | Keep the first path small | `redact.JSONLBytes` per complete line in `sessionsource`, before `Feed`; later a CLI helper that applies repo settings. **Required before any non-local environment.** |
 | `turn.start` / `turn.end` | Postponed: the CLI library's turn markers are not settled | New event kinds from the records, format version bump; events keep `turn` 0 until then |
 | Heartbeat | Server has no seq-less liveness signal | Empty-batch heartbeat proposed by the server side; open sessions silent > 1 h drop out of the session list until then (still reachable by ID) |
-| Images | Inline base64 would bloat records | Follow the CLI's image externalization |
+| Image externalization | Images stream inline as base64 (see the size caps); they count toward the server's 32 MiB per session | The CLI's image externalization in its adapters (follow-up 7) |
 | Other agents (Codex, Pi, ACP-driven) | One provider first | One new agent package next to `claude`; nothing else changes |
 
 ## Architecture
@@ -251,7 +251,8 @@ content. `sessionsource` knows no tool names or input fields:
 (`sessionsource.Format`; 2 added `subagent.spawned`, so `sessionsource/1`
 streams restart once; 3 added the line limit, which skips lines the earlier
 formats streamed, so earlier streams restart once; 4 adds `config` events
-naming the model its records' `usage.model` reports) plus the `github.com/entireio/cli`
+naming the model its records' `usage.model` reports, and replaces an
+oversized record's images before its content) plus the `github.com/entireio/cli`
 module version this binary was built with, from `runtime/debug.ReadBuildInfo`:
 `sessionsource/4 cli@v0.11.6`, or with a `replace`
 `sessionsource/4 cli@v0.11.6=>/path/to/cli` (so a binary built from another
@@ -281,10 +282,15 @@ deterministically (same input → same output):
 - Text, thinking, tool input strings and `result.output` longer than 256 KiB are
   cut on a rune boundary, with a visible marker
   (`[entire-stream: truncated N of M bytes]`).
-- A record still over 1 MiB has its content replaced by one text block (and its
-  `result.output` by a string) saying `[entire-stream: N bytes omitted, over the
-  live stream's record size limit]`. While an event is over 2 MiB, its largest
-  record not yet replaced gets the same placeholder (`event size limit`).
+- Images stream as the adapter passes them, inline (Claude's `source.data`,
+  Pi's `data`). A record still over 1 MiB has each image block replaced by a
+  text block saying `[entire-stream: N-byte image omitted, over the live
+  stream's record size limit]`, so the message's text stays.
+- A record still over 1 MiB without its images has its content replaced by
+  one text block (and its `result.output` by a string) saying
+  `[entire-stream: N bytes omitted, over the live stream's record size
+  limit]`. While an event is over 2 MiB, its largest record not yet replaced
+  has its images replaced first, then its content (`event size limit`).
 - A record no cap applies to is encoded as the adapter returned it, so folding
   stays byte-identical to `transcript.Convert`; a capped record's re-encoded
   blocks have sorted keys.

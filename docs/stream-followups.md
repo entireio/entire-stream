@@ -70,10 +70,13 @@ what, why, and where it goes, following
    on its own model in `tools`), to try the viewer with. Where:
    entire-api, the viewer and `sessionsource` (`produce`).
 
-7. **Images.** What: stream image content. Why: inline base64 would bloat
-   records and hit the size caps, so images are not streamed. Where: follow
-   the CLI's image externalization in its adapter; `sessionsource` only if the
-   records change shape.
+7. **Image externalization.** What: stream images as references, not
+   inline base64. Why: the CLI's adapters pass images through inline, so
+   each one counts toward the server's 32 MiB per session, and one that
+   would put its message over 1 MiB is replaced by a note
+   (`sessionsource`'s caps) instead of shown. Where: the CLI's image
+   externalization in its adapters, then entire-api to serve them;
+   `sessionsource` only if the records change shape.
 
 8. **Heartbeat.** What: a seq-less liveness signal for open sessions. Why:
    open sessions silent for more than 1 h drop out of the session list (still

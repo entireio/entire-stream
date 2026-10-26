@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"unicode/utf8"
 
 	"github.com/entireio/cli/transcript"
@@ -15,11 +16,11 @@ import (
 const (
 	// maxString caps text, thinking, tool input strings and tool output.
 	maxString = 256 << 10
-	// maxRecord caps one encoded record; above it the content is replaced
-	// by a placeholder.
+	// maxRecord caps one encoded record; above it its images are replaced
+	// by a note, then, if it is still over, its content by a placeholder.
 	maxRecord = 1 << 20
-	// maxBody caps one event body; above it the largest records' content is
-	// replaced by a placeholder until it fits.
+	// maxBody caps one event body; above it the largest records' images,
+	// then their content, are replaced until it fits.
 	maxBody = 2 << 20
 )
 
@@ -35,7 +36,9 @@ func encodeRecords(records []transcript.Record) (json.RawMessage, error) {
 		}
 		encoded[i] = b
 	}
+	records = slices.Clone(records) // images are dropped in place
 	replaced := make([]bool, len(records))
+	imagesDropped := make([]bool, len(records))
 	for {
 		body := joinRecords(encoded)
 		if len(body) <= maxBody {
@@ -46,7 +49,21 @@ func encodeRecords(records []transcript.Record) (json.RawMessage, error) {
 			// Every record is a placeholder already; nothing is left to cut.
 			return body, nil
 		}
-		b, err := json.Marshal(placeholder(records[i], len(encoded[i]), "event"))
+		r := records[i]
+		if !imagesDropped[i] {
+			imagesDropped[i] = true
+			if without, ok := dropImages(r, "event"); ok {
+				b, err := json.Marshal(without)
+				if err != nil {
+					return nil, fmt.Errorf("encoding record: %w", err)
+				}
+				// The images were cut first; the record may still be the
+				// largest, which replaces its content next.
+				records[i], encoded[i] = without, b
+				continue
+			}
+		}
+		b, err := json.Marshal(placeholder(r, len(encoded[i]), "event"))
 		if err != nil {
 			return nil, fmt.Errorf("encoding record: %w", err)
 		}
@@ -78,8 +95,8 @@ func largest(encoded [][]byte, replaced []bool) int {
 	return best
 }
 
-// encodeRecord encodes r, cutting long strings and then replacing content
-// that is still over maxRecord.
+// encodeRecord encodes r, cutting long strings, then replacing images and
+// then content while it is still over maxRecord.
 func encodeRecord(r transcript.Record) ([]byte, error) {
 	b, err := json.Marshal(r)
 	if err != nil {
@@ -99,6 +116,15 @@ func encodeRecord(r transcript.Record) ([]byte, error) {
 	}
 	if len(b) <= maxRecord {
 		return b, nil
+	}
+	if without, ok := dropImages(r, "record"); ok {
+		wb, err := json.Marshal(without)
+		if err != nil {
+			return nil, fmt.Errorf("encoding record: %w", err)
+		}
+		if len(wb) <= maxRecord {
+			return wb, nil
+		}
 	}
 	b, err = json.Marshal(placeholder(r, len(b), "record"))
 	if err != nil {
@@ -225,6 +251,38 @@ func cutTo(s string, limit int) string {
 		n--
 	}
 	return s[:n] + fmt.Sprintf("\n\n[entire-stream: truncated %d of %d bytes]", len(s)-n, len(s))
+}
+
+// dropImages returns r with each image block of its content replaced by a
+// text block saying what was omitted, so the message's text stays; limit
+// names the cap that applied. ok is false when r has no image block. The
+// CLI's adapters pass images through as inline data (Claude's source.data,
+// Pi's data); a block of type "image" is replaced whatever its shape.
+func dropImages(r transcript.Record, limit string) (transcript.Record, bool) {
+	if !bytes.Contains(r.Content, []byte(`"image"`)) {
+		return r, false
+	}
+	var blocks []json.RawMessage
+	if json.Unmarshal(r.Content, &blocks) != nil {
+		return r, false
+	}
+	changed := false
+	for i, raw := range blocks {
+		var block struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(raw, &block) != nil || block.Type != "image" {
+			continue
+		}
+		note := fmt.Sprintf("[entire-stream: %d-byte image omitted, over the live stream's %s size limit]", len(raw), limit)
+		blocks[i] = mustMarshal(map[string]string{"type": transcript.ContentTypeText, "text": note}, raw)
+		changed = true
+	}
+	if !changed {
+		return r, false
+	}
+	r.Content = mustMarshal(blocks, r.Content)
+	return r, true
 }
 
 // placeholder returns r with its content and tool output replaced by a
