@@ -75,6 +75,13 @@ func TestReadHeader(t *testing.T) {
 	write("other.jsonl", `{"type":"message","id":"x"}`+"\n")
 	write("badid.jsonl", `{"type":"session","id":"../x"}`+"\n")
 	write("huge.jsonl", `{"type":"session","id":"s1","cwd":"`+strings.Repeat("x", maxHeader)+`"}`+"\n")
+	write("skipped.jsonl", "\n{not json\n"+hdr+"\n")
+	write("large.jsonl", `{"type":"session","id":"s1","cwd":"/w","meta":"`+strings.Repeat("m", 200<<10)+`"}`+"\n")
+	for _, name := range []string{"ok.jsonl", "skipped.jsonl", "large.jsonl"} {
+		if h, err := st.header(name); err != nil || h.ID != "s1" || h.CWD != "/w" {
+			t.Errorf("header(%s) = %+v, %v", name, h, err)
+		}
+	}
 	h, err := st.header("ok.jsonl")
 	if err != nil || h.ID != "s1" || h.CWD != "/w" {
 		t.Fatalf("header = %+v, %v", h, err)
@@ -116,20 +123,29 @@ func TestPresent(t *testing.T) {
 	}
 }
 
-// --continue's rule is Pi's: the header must fit in the first 512 bytes.
+// --continue's rule is Pi 1.1's: the first JSON line, blank and malformed
+// ones skipped, ends within the first MiB (or at the end of the file) and
+// is a session header with a string ID.
 func TestContinuable(t *testing.T) {
 	t.Parallel()
 	st, write := testStore(t)
+	long := `{"type":"session","id":"s1","cwd":"` + strings.Repeat("x", 600) + `"}`
 	write("ok.jsonl", hdr+"\n")
 	write("unterminated.jsonl", hdr)
-	write("long.jsonl", `{"type":"session","id":"s1","cwd":"`+strings.Repeat("x", 600)+`"}`+"\n")
+	write("long.jsonl", long+"\n")
+	write("skipped.jsonl", "\n  \n{not json\n"+hdr+"\n")
+	write("huge.jsonl", `{"type":"session","id":"s1","cwd":"`+strings.Repeat("x", maxHeader)+`"}`+"\n")
+	write("message.jsonl", userEntry("u1", "", "hi")+"\n"+hdr+"\n")
 	write("number.jsonl", `{"type":"session","id":7}`+"\n")
 	root, err := st.openRoot()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	for name, want := range map[string]bool{"ok.jsonl": true, "unterminated.jsonl": true, "long.jsonl": false, "number.jsonl": false} {
+	for name, want := range map[string]bool{
+		"ok.jsonl": true, "unterminated.jsonl": true, "long.jsonl": true, "skipped.jsonl": true,
+		"huge.jsonl": false, "message.jsonl": false, "number.jsonl": false,
+	} {
 		if got := continuableIn(root, name); got != want {
 			t.Errorf("continuable(%s) = %v, want %v", name, got, want)
 		}

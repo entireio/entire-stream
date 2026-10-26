@@ -208,7 +208,7 @@ func TestListPastABusySibling(t *testing.T) {
 }
 
 // Latest is Pi's --continue: the newest file of dir's own folder whose
-// header fits in its first 512 bytes.
+// header ends within its first MiB.
 func TestLatest(t *testing.T) {
 	t.Parallel()
 	repo, home := realDir(t), t.TempDir()
@@ -217,7 +217,7 @@ func TestLatest(t *testing.T) {
 	writeSession(t, home, "", repo, "a.jsonl", "0199-aaaa", t0)
 	b := writeSession(t, home, "", repo, "b.jsonl", "0199-bbbb", t0.Add(time.Minute))
 	writeSession(t, home, "", filepath.Join(repo, "sub"), "c.jsonl", "0199-cccc", t0.Add(5*time.Minute))
-	writeSession(t, home, folderName(repo), filepath.Join(repo, strings.Repeat("x", 600)), "d.jsonl", "0199-dddd", t0.Add(9*time.Minute))
+	writeSession(t, home, folderName(repo), filepath.Join(repo, strings.Repeat("x", maxHeader)), "d.jsonl", "0199-dddd", t0.Add(9*time.Minute))
 
 	l, err := Latest(cfg, repo)
 	if err != nil || l.ID != "0199-bbbb" || l.File != b || l.Dir != repo {
