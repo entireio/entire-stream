@@ -1,0 +1,77 @@
+commit and push, and re-review it
+
+---
+
+<task-notification>
+<task-id>aa654d082d35bdfd2</task-id>
+<tool-use-id>toolu_018JU7gdntA4KNWwELT1hNRA</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-worktree-rapid-field-f496/66dffc4e-89af-477b-aa03-2f0c081a95c0/tasks/aa654d082d35bdfd2.output</output-file>
+<status>completed</status>
+<summary>Agent "/code-review high origin/main...peyton/stream-pi" finished</summary>
+<note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>
+<result>```json
+[
+  {
+    "file": "internal/sessionsource/caps.go",
+    "line": 55,
+    "summary": "When an event body is too big, encodeRecords strips images from the original record in `records`, not from the trimmed copy encodeRecord produced, so text that cutStrings had already shortened comes back at full length.",
+    "failure_scenario": "A records event holds three records, each with 5 MB of text and a 500 KB image. encodeRecord trims each to about 756 KB (256 KB of text plus the image). The body is over 2 MiB, so the largest record goes through dropImages(records[i]). That call re-encodes the untrimmed record, so encoded[i] grows to about 5 MB. On the next pass that record is still the largest and is replaced by a placeholder. The record's 256 KB of text is lost when only its image needed to go, and the placeholder reports the wrong size (5 MB instead of 756 KB). A record that encodeRecord had already turned into a placeholder can also be re-expanded past maxRecord this way."
+  },
+  {
+    "file": "internal/streamcmd/piargs.go",
+    "line": 160,
+    "summary": "choosePiSession does not recognise or refuse pi's `--session-id &lt;id&gt;`, and always adds `--session &lt;file&gt;`, a combination current Pi rejects at startup.",
+    "failure_scenario": "`entire stream pi -- --session-id my-id` runs `pi --session &lt;newfile&gt; --session-id my-id`. Pi 1.1.0's validateSessionIdFlags prints \"--session-id cannot be combined with --session\" and exits 1. The user gets a failed run and no explanation from entire stream. `--session-id` should be refused or mapped like `--session`. The value options `--name/-n`, `--exclude-tools/-xt`, `--tui-mode` and `--use-theme` are also missing from piValueOptions, so their values are scanned as options (for example `--name -c` is read as `--continue`)."
+  },
+  {
+    "file": "internal/pi/store.go",
+    "line": 202,
+    "summary": "Latest uses continuableIn, which only accepts a header that fits in the first 512 bytes, but current Pi's findMostRecentSession reads headers of up to 1 MiB and skips blank lines, so `--continue` can resolve to a different session than pi would.",
+    "failure_scenario": "The newest session in the folder is a fork. Its header includes `parentSession`, the full path of the parent file, plus a deep worktree cwd, which puts it over 512 bytes. Latest skips that file and picks an older session, or creates a new file. entire stream then launches `pi --session &lt;older file&gt;`, so the user continues the wrong conversation instead of the one `pi --continue` would open."
+  },
+  {
+    "file": "internal/streamcmd/pi.go",
+    "line": 127,
+    "summary": "piHome resolves a relative PI_CODING_AGENT_DIR against this process's cwd, but when the session is resumed in another folder, pi is launched with cmd.Dir = chosen.CWD and resolves the same relative path against that folder, so pi and the follower use different homes.",
+    "failure_scenario": "PI_CODING_AGENT_DIR=.pi-home is forwarded, and `entire stream pi -- --session &lt;id&gt;` is run from the repo root for a session that ran in repo/sub. The follower watches repo/.pi-home. pi runs in repo/sub and reads its settings and other home-relative state from repo/sub/.pi-home. The two disagree about Pi's home. Resolving the home against the launch dir, or refusing a relative value, avoids this."
+  },
+  {
+    "file": "internal/pi/store.go",
+    "line": 28,
+    "summary": "maxHeader is 64 KiB, but Pi accepts session headers of up to 1 MiB (MAX_SESSION_HEADER_SCAN_BYTES), so valid sessions with large headers are refused or hidden.",
+    "failure_scenario": "A session header carries custom metadata or a long parentSession and is between 64 KiB and 1 MiB. readHeader returns errBadHeader. Follow then reports \"Not streaming Pi session … not a Pi session header\", Locate returns ErrUnknownSession for `--session &lt;id&gt;` and `attach pi:&lt;id&gt;`, and List leaves the session out, although pi itself opens it normally."
+  },
+  {
+    "file": "internal/pi/locate.go",
+    "line": 270,
+    "summary": "CheckSessionDir only refuses a `sessionDir` setting in a settings file; it ignores Pi's PI_CODING_AGENT_SESSION_DIR environment variable, which takes precedence over that setting.",
+    "failure_scenario": "PI_CODING_AGENT_SESSION_DIR is forwarded through ENTIRE_PLUGIN_ENV and the user runs `entire stream pi -- -c`. Latest looks in the default folder, while pi keeps its sessions, and any `/new` files, in the env folder. The `--continue` choice is made from the wrong folder instead of being refused, which is what happens to the equivalent settings key."
+  },
+  {
+    "file": "internal/streamcmd/piargs.go",
+    "line": 51,
+    "summary": "scanPiArgs does not stop at `--`, but Pi's parser treats everything after `--` as message text.",
+    "failure_scenario": "`entire stream pi -- -- -c` passes `-c` to pi as a prompt, but scanPiArgs treats it as --continue: it removes the token and runs the newest session. Likewise `-- --resume` or `-- --no-session` as message text is refused as the picker or as no-session. In each case the user's prompt is changed or the command is refused."
+  },
+  {
+    "file": "internal/streamcmd/claude.go",
+    "line": 519,
+    "summary": "pi.NotStreaming lines are added to the summary's 'streaming stopped' list even when Follow later starts the stream after retrying, so the delivery status is misleading.",
+    "failure_scenario": "The first starter.Start fails, for example because of a transient state or credentials error, so Follow reports \"Not streaming Pi session X: cannot start its stream\". The next write retries and streaming succeeds. The final summary still lists the refusal as a serious line next to a fully delivered session, which goes against the 'honest delivery status' requirement."
+  },
+  {
+    "file": "internal/pi/watch.go",
+    "line": 38,
+    "summary": "pi/watch.go keeps Claude's multi-store machinery (a targets map, a locations map, allChanges, and storeChange.store) even though a Pi follower only ever watches one store.",
+    "failure_scenario": "follower.reconcile ignores ch.store, and every map holds exactly one entry. These could be a single directoryTarget plus a bool for 'whole folder changed'. As written, about 60 lines of set-reconciliation code have no second caller and are harder to review."
+  },
+  {
+    "file": "internal/pi/follow.go",
+    "line": 215,
+    "summary": "Before the stream starts, follower.start opens Pi's home, then the sessions folder, then the session folder twice on every wake: once through st.present and again through st.header. Each call does its own openRoot.",
+    "failure_scenario": "While waiting for pi's first message, each write notification in the folder repeats this chain twice. Commit 50a0004 already fixed the same double-open in List with the `headers` helper. start could open the folder root once and use root.Lstat plus readHeader on it."
+  }
+]
+```</result>
+<usage><subagent_tokens>148112</subagent_tokens><tool_uses>36</tool_uses><duration_ms>342361</duration_ms></usage>
+</task-notification>
