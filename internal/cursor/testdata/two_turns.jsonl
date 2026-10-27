@@ -1,0 +1,8 @@
+{"role":"user","message":{"content":[{"type":"text","text":"<timestamp>Tuesday, Oct 27, 2026, 9:00 AM (UTC-7)</timestamp>\n<user_query>\nadd a README for the widget tool\n</user_query>"}]}}
+{"role":"assistant","message":{"content":[{"type":"text","text":"Looking for existing docs first."},{"type":"tool_use","name":"Glob","input":{"glob_pattern":"**/*.md"}}]}}
+{"role":"assistant","message":{"content":[{"type":"text","text":"None found; writing one."},{"type":"tool_use","name":"Write","input":{"path":"/work/widget/README.md","contents":"# widget\n\nTurns gadgets into widgets.\n"}}]}}
+{"role":"assistant","message":{"content":[{"type":"text","text":"Added README.md with a title and a one-line summary."}]}}
+{"role":"user","message":{"content":[{"type":"text","text":"<timestamp>Tuesday, Oct 27, 2026, 9:02 AM (UTC-7)</timestamp>\n<user_query>\nnow run the tests\n</user_query>"}]}}
+{"role":"assistant","message":{"content":[{"type":"tool_use","name":"Shell","input":{"command":"go test ./...","description":"Run the tests"}}]}}
+{"role":"assistant","message":{"content":[{"type":"text","text":"All tests pass."}]}}
+{"type":"turn_ended","status":"success"}
