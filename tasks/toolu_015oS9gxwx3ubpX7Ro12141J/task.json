@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_015oS9gxwx3ubpX7Ro12141J",
+  "agent_id": "ad33ad0f5a071b797",
+  "subagent_type": "general-purpose",
+  "task_description": "Research Cursor streaming design",
+  "token_usage": {
+    "input_tokens": 100,
+    "cache_creation_tokens": 203363,
+    "cache_read_tokens": 7230299,
+    "output_tokens": 483,
+    "api_call_count": 50
+  },
+  "started_at": "2026-10-26T22:00:37.850182-07:00",
+  "completed_at": "2026-10-26T22:10:36.42578-07:00"
+}

@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01TVbA7fsd53qLTcQL5FM5jw",
+  "agent_id": "a16624d79c59a1b44",
+  "subagent_type": "general-purpose",
+  "task_description": "Add entire stream droid (Factory)",
+  "token_usage": {
+    "input_tokens": 78,
+    "cache_creation_tokens": 179289,
+    "cache_read_tokens": 4772577,
+    "output_tokens": 403,
+    "api_call_count": 39
+  },
+  "started_at": "2026-10-26T21:54:08.007692-07:00",
+  "completed_at": "2026-10-26T22:00:10.001575-07:00"
+}

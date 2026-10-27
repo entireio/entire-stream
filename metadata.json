@@ -1,0 +1,31 @@
+{
+  "cli_version": "0.11.7-nightly.202610202101.fedd31ca10",
+  "checkpoint_id": "01M5ZJVHS6WT4RK7ZCYV1MAJ47",
+  "strategy": "manual-commit",
+  "branch": "peyton/stream-rewrites",
+  "checkpoints_count": 22,
+  "files_touched": null,
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 162,
+    "cache_creation_tokens": 5755465,
+    "cache_read_tokens": 43332846,
+    "output_tokens": 44198,
+    "api_call_count": 75,
+    "subagent_tokens": {
+      "input_tokens": 260,
+      "cache_creation_tokens": 902488,
+      "cache_read_tokens": 16356636,
+      "output_tokens": 1332,
+      "api_call_count": 130
+    }
+  }
+}
