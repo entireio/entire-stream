@@ -273,7 +273,9 @@ func TestFollowNeverTakesAnotherSession(t *testing.T) {
 		if err := os.Rename(staging, dir); err != nil {
 			t.Fatal(err)
 		}
-		waitFor(t, "the refusal", func() bool { return f.reports.has(NotStreaming + ": Cursor did not use session ID " + id1 + ", and 2 new sessions appeared") })
+		waitFor(t, "the refusal", func() bool {
+			return f.reports.has(NotStreaming + ": Cursor did not use session ID " + id1 + ", and 2 new sessions appeared")
+		})
 		close(f.end)
 		if err := f.returned(); err != nil {
 			t.Fatal(err)
