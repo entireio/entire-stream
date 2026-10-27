@@ -324,12 +324,17 @@ what, why, and where it goes, following
 39. **Rewrites the tail check can't see.** What: detect a transcript
     rewritten while no stream reads it, and one that keeps every line's
     length. Why: `sessionsource` tells a rewrite from an append by the last
-    1 KiB it read and the file's identity, and verifies a replay against a
-    digest it keeps only in memory. A rewrite that changes no length before
-    that tail (a same-length title) is read on as an append, and a resume
-    (`ResetTo`, after a restart or a lower ack) rereads from line 1 with
-    nothing to compare, so a transcript compacted or rewound while nothing
-    streamed it resumes the old stream with other events. Where:
+    1 KiB it read, the 1 KiB before its last line boundary and the file's
+    identity, and verifies a replay against a digest it keeps only in
+    memory. A rewrite that leaves those bytes in place is read on as an
+    append: one that changes no length (a same-length title), or whose
+    length changes cancel out before them (a line 1 longer and a line 2
+    shorter by as much, over 1 KiB before the end). A resume (`ResetTo`,
+    after a restart or a lower ack) rereads from line 1 with nothing to
+    compare and no grace period for a file caught half written, so a
+    transcript compacted or rewound while nothing streamed it resumes the
+    old stream with other events, and one caught half written starts a new
+    stream. Where:
     `sessionsource` (a digest of the acked events in the stream state, via
     `livestream`'s saved entry, or a digest of every line read); state
     format change.
