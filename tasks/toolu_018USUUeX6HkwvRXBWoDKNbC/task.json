@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_018USUUeX6HkwvRXBWoDKNbC",
+  "agent_id": "a69c925d7fbcf7a15",
+  "subagent_type": "general-purpose",
+  "task_description": "Build entire stream droid",
+  "token_usage": {
+    "input_tokens": 174,
+    "cache_creation_tokens": 251452,
+    "cache_read_tokens": 16385290,
+    "output_tokens": 1050,
+    "api_call_count": 87
+  },
+  "started_at": "2026-10-27T14:05:57.056945-07:00",
+  "completed_at": "2026-10-27T14:26:38.617406-07:00"
+}
