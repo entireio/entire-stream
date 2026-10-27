@@ -109,8 +109,13 @@ opens the stream itself, so agent layers never see the protocol.
 - `ResetTo(n)`: rereading from line 1 with a fresh adapter, because adapter keys
   are only stable from line 1, and resuming inside a line's events.
 - Deterministic size caps (including the 64 MiB line limit: a longer line is
-  skipped unbuffered and reported), transcript shrink detection, the format
-  version.
+  skipped unbuffered and reported), the format version.
+- Rewrites: a transcript whose read bytes changed (the last 1 KiB read moved,
+  or another file at the path) is replayed from line 1 as `ResetTo` does and
+  verified by a digest of the events produced; the same events carry on
+  unseen by the server, other ones (or still fewer after 2 s) are
+  `ErrTranscriptShrunk`, a new stream. Generic: Droid's header rewrites and
+  Cursor's `turn_ended` rewrites need no agent code.
 - Later: redaction of each line before the adapter sees it.
 
 **Promises:** the records it emits fold, with the CLI's `Folder`, to exactly what

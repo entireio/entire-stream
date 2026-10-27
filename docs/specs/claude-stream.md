@@ -209,10 +209,26 @@ size caps.
 `ResetTo(n)` reopens the transcript at line 1 with a fresh adapter and discards
 events until the next one is `n` (adapter keys are stable only when fed from
 line 1). If the transcript ends before event `n`, `ResetTo` returns
-`sessionsource.ErrTranscriptShrunk`. `Next` returns the same error when, at the
-end of what it has read, the transcript is shorter than that or a different file
-is at its path (truncated or replaced while streaming). It matches
-`livestream.ErrSourceChanged`, so the stream starts a new one.
+`sessionsource.ErrTranscriptShrunk`. It matches `livestream.ErrSourceChanged`,
+so the stream starts a new one.
+
+Some agents rewrite their transcript in place (Droid its header line, Cursor
+a trailing `turn_ended` line, either on compaction), so a change to what was
+read is replayed before it is called a shrink. After each read, and at each
+end of file, `Next` checks that the last 1 KiB it read is still at the same
+offset, and at the end of file that the same file is at its path; an append
+changes neither, a rewrite that changes any earlier line's length (or a
+shorter file, or a rename) does. Then it rereads from line 1 with a fresh
+adapter, as `ResetTo` does, up to the next event to produce, and compares a
+SHA-256 digest of every event's kind and body (an event's `ts` is the read
+time or comes from its line's records) with the digest of the events it
+produced. Equal, it carries on and the server sees nothing; different
+(compaction, rewind), or still fewer events 2 s after the rewrite was seen
+(a file caught half written is retried at each wake until then, and the
+source wakes itself at the 2 s), `Next` returns `ErrTranscriptShrunk`. A
+rewrite that keeps every length, or one seen inside `ResetTo` (which has no
+digest to compare), is not replayed: the first is read on as an append, the
+second is `ErrTranscriptShrunk`.
 
 Event `ts` is the timestamp of the line's first record that has one, when it
 parses as RFC 3339; else the read time (always for `session.open` and
@@ -389,7 +405,8 @@ repo lacks that rule, `streamcmd` adds `/.entire/tmp/` to git's local
 | Server ack lower than ours | Same `streamId`; `ResetTo(ack+1)` |
 | No state for the session | New stream |
 | Format version differs (CLI library or our rules changed) | New stream |
-| Transcript shorter than `lastAck` events (truncated or replaced): `ResetTo` or `Next` returns `ErrSourceChanged` | New stream, reported |
+| Transcript rewritten with the same events (Droid header, Cursor `turn_ended`, a rename): `Next` replays it | Same stream, nothing sent again |
+| Transcript shorter than `lastAck` events, or rewritten with other events (truncated, compacted, rewound): `ResetTo` or `Next` returns `ErrSourceChanged` | New stream, reported |
 | `SessionStart` for a session whose stream was closed (Claude resume) | New stream |
 | `409 session_closed` before this run's `session.close` (the close's ack was lost, then Claude resumed) | New stream, reported |
 
@@ -639,7 +656,11 @@ Each package with fakes at its boundary:
   and reported once, with later keys as `Convert`'s with that line empty,
   across every `ResetTo(n)` and any chunking, a never-ending one keeps the
   buffer bounded, and a line exactly at the limit streams; a shrunk
-  transcript is detected; a synthetic
+  transcript is detected; a rewrite with the same events (Droid header
+  longer or shorter, a rename, Cursor's `turn_ended` replaced, one caught
+  half written, at every line of the subagent fixture, and interleaved with
+  reads under the race detector) carries on with a straight read's events,
+  while one with other events is a new stream; a synthetic
   Claude-shaped fixture with `Agent` calls gives `records` then
   `subagent.spawned` with the exact body, every `ResetTo(n)` included, once
   per tool call, and none with a nil `Subagents`.
