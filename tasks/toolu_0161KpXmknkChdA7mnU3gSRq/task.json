@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_0161KpXmknkChdA7mnU3gSRq",
+  "agent_id": "a490e70e475b78968",
+  "subagent_type": "general-purpose",
+  "task_description": "Build entire stream cursor",
+  "token_usage": {
+    "input_tokens": 272,
+    "cache_creation_tokens": 367670,
+    "cache_read_tokens": 33427585,
+    "output_tokens": 1457,
+    "api_call_count": 135
+  },
+  "started_at": "2026-10-27T14:05:57.05198-07:00",
+  "completed_at": "2026-10-27T14:33:20.319763-07:00"
+}
