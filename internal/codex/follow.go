@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/entireio/cli/transcript"
+
 	"github.com/entireio/entire-stream/internal/sessionsource"
 )
 
@@ -150,6 +152,11 @@ func followWith(ctx context.Context, cfg Config, s Session, sessions Starter, en
 		model: log.lastModel(), // a rerun doesn't log the same model again
 	}
 	defer f.stop()
+	defer func() {
+		if f.unread > 1 {
+			f.cfg.report(fmt.Sprintf("Codex session %s: %d items couldn't be read and aren't shown", f.id, f.unread))
+		}
+	}()
 	if err := f.logModel(s.Model); err != nil {
 		return f.fail(err)
 	}
@@ -177,6 +184,7 @@ type follower struct {
 	order      []string                 // pending's keys, first seen first
 	dirty      bool                     // appended since the last Changed
 	closed     bool                     // thread/closed arrived
+	unread     int                      // completed items the CLI's mapping can't read
 	reported   map[string]bool
 	// endAt, endBy: the session is ending; quiet until endAt, at most
 	// until endBy. endStart is when it began to end.
@@ -439,10 +447,17 @@ func (f *follower) history(turn Turn) error {
 	}
 	for _, raw := range turn.Items {
 		var item itemHead
-		if json.Unmarshal(raw, &item) != nil || item.ID == "" || f.log.completed(item.ID) {
+		if json.Unmarshal(raw, &item) != nil || item.ID == "" {
+			f.unreadable()
+			continue
+		}
+		if f.log.completed(item.ID) {
 			continue
 		}
 		e := logEntry{Op: opHistory, TurnID: turn.ID, TurnStatus: turn.Status, At: formatTime(time.Unix(at, 0)), Item: raw}
+		if itemCompleted(e) {
+			f.checkReadable(map[string]any{"item": raw, "turnId": turn.ID})
+		}
 		if err := f.append(e, item.ID); err != nil {
 			return err
 		}
@@ -485,10 +500,14 @@ func (f *follower) apply(n notification) error {
 	switch n.Method {
 	case methodItemStarted, methodItemCompleted:
 		id := entryItemID(logEntry{Op: opItem, Params: n.Params})
+		if id == "" && n.Method == methodItemCompleted {
+			f.unreadable()
+		}
 		if id == "" || f.log.completed(id) {
 			return nil
 		}
 		if n.Method == methodItemCompleted {
+			f.checkReadable(n.Params)
 			if err := f.flushItem(id); err != nil {
 				return err
 			}
@@ -544,6 +563,32 @@ func decreased(prev, total string) bool {
 		return false
 	}
 	return *b.Input < *a.Input || *b.Cached < *a.Cached || *b.Output < *a.Output
+}
+
+// checkReadable counts a completed item the CLI's mapping can't read (the
+// adapter drops it): params are an item/completed notification's. Items
+// that read but aren't shown (reasoning) are by design, not counted.
+func (f *follower) checkReadable(params any) {
+	raw, ok := params.(json.RawMessage)
+	if !ok {
+		var err error
+		if raw, err = json.Marshal(params); err != nil {
+			f.unreadable()
+			return
+		}
+	}
+	if _, ok := transcript.CodexNotificationRecords(methodItemCompleted, raw, transcript.CodexLive{}); !ok {
+		f.unreadable()
+	}
+}
+
+// unreadable counts an item that can't be read and isn't shown: the first
+// is reported at once, the total when Follow returns.
+func (f *follower) unreadable() {
+	f.unread++
+	if f.unread == 1 {
+		f.cfg.report(fmt.Sprintf("Codex session %s: an item couldn't be read and isn't shown", f.id))
+	}
 }
 
 // delta coalesces a delta for an item not logged completed.

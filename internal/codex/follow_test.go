@@ -920,3 +920,29 @@ func TestFollowUsage(t *testing.T) {
 		t.Fatalf("log:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+// Items the CLI's mapping can't read are counted and reported (the first at
+// once, the total at the end); reasoning, readable but not shown, isn't.
+func TestFollowReportsUnreadableItems(t *testing.T) {
+	t.Parallel()
+	d, cfg, r := setup(t)
+	s := attached(t, d, cfg)
+	badCommand := map[string]any{keyType: "commandExecution", "id": "x1", "command": 123} // command isn't a string
+	noID := map[string]any{keyType: "agentMessage", "text": "lost"}
+	d.SetHistory(threadA, []json.RawMessage{turn(t, "t1", statusCompleted, userMsg("u1", "hi"), badCommand, noID, reasoning("r1"))})
+	st := &fakeStarter{}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := follow(ctx, cfg, s, st, nil, fast)
+	streaming(t, d, st)
+	waitFor(t, "the first report", func() bool { return r.count("an item couldn't be read") == 1 })
+	d.ToSubscribers(threadA, methodItemCompleted, notif(methodItemCompleted, threadA, map[string]any{keyType: "fileChange", "id": "x2", "changes": "nope"}).Params)
+	d.ToSubscribers(threadA, methodItemCompleted, notif(methodItemCompleted, threadA, agent("m2", "fine")).Params)
+	waitFor(t, "m2", func() bool { return logged(t, cfg.Repo, "item/completed m2") })
+	cancel()
+	if err := result(t, done); err != nil {
+		t.Fatal(err)
+	}
+	if r.count("an item couldn't be read") != 1 || r.count("3 items couldn't be read and aren't shown") != 1 {
+		t.Fatalf("reports: %q", r.all())
+	}
+}

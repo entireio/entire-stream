@@ -272,7 +272,8 @@ attach the session's earlier usage is unknown) goes on the call's last
 assistant line, or on a usage-only line for a call without one, with the
 latest model, as the stored path does; a repeated total is skipped, and a
 counter going down stops usage, as stored. Reasoning and other items the
-mapping doesn't show are shown on neither side.
+mapping doesn't show are shown on neither side; an item it can't read is
+counted and reported (the first at once, the total when `Follow` returns).
 
 ### Credentials and routing: `entireapi`
 

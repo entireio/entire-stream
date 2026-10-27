@@ -372,10 +372,3 @@ what, why, and where it goes, following
     (`<thread>.jsonl`) grows with the session and stays after it ends; a
     rerun needs it only while the stream may be resumed. Where: `codex` (or
     `streamcmd`), for logs whose stream is closed in the stream state.
-
-45. **Items the CLI can't read are skipped uncounted.** What: count and
-    report items the CLI's mapping can't read (no ID, an unknown shape) or
-    doesn't show. Why: `CodexNotificationRecords` returns no records for
-    them and the adapter drops them silently, so a missing item leaves no
-    trace in the status. Where: the adapter (`codex`), reporting through
-    `Follow`, or `sessionsource`'s per-line report.
