@@ -110,8 +110,9 @@ opens the stream itself, so agent layers never see the protocol.
   are only stable from line 1, and resuming inside a line's events.
 - Deterministic size caps (including the 64 MiB line limit: a longer line is
   skipped unbuffered and reported), the format version.
-- Rewrites: a transcript whose read bytes changed (the last 1 KiB read moved,
-  or another file at the path) is replayed from line 1 as `ResetTo` does and
+- Rewrites: a transcript rewritten so that the bytes at the last read
+  position move or change (the last 1 KiB read, or the 1 KiB before the last
+  line boundary), or another file at its path, is replayed from line 1 as `ResetTo` does and
   verified by a digest of the events produced; the same events carry on
   unseen by the server, other ones (or still fewer after 2 s) are
   `ErrTranscriptShrunk`, a new stream. Generic: Droid's header rewrites and

@@ -215,20 +215,26 @@ so the stream starts a new one.
 Some agents rewrite their transcript in place (Droid its header line, Cursor
 a trailing `turn_ended` line, either on compaction), so a change to what was
 read is replayed before it is called a shrink. After each read, and at each
-end of file, `Next` checks that the last 1 KiB it read is still at the same
-offset, and at the end of file that the same file is at its path; an append
-changes neither, a rewrite that changes any earlier line's length (or a
-shorter file, or a rename) does. Then it rereads from line 1 with a fresh
+end of file, `Next` checks that two windows of what it read are still at
+their offsets: the last 1 KiB read, and the last 1 KiB before the last line
+boundary consumed (which ends in a newline, so a shift within a partial line
+of repeating bytes doesn't hide); at the end of file it also checks that the
+same file is at its path. An append changes none of this. What is seen is a
+rewrite that changes or moves the bytes of either window (a shorter file,
+any length change before them that another doesn't cancel out), or a
+rename. Then it rereads from line 1 with a fresh
 adapter, as `ResetTo` does, up to the next event to produce, and compares a
 SHA-256 digest of every event's kind and body (an event's `ts` is the read
 time or comes from its line's records) with the digest of the events it
 produced. Equal, it carries on and the server sees nothing; different
 (compaction, rewind), or still fewer events 2 s after the rewrite was seen
-(a file caught half written is retried at each wake until then, and the
-source wakes itself at the 2 s), `Next` returns `ErrTranscriptShrunk`. A
-rewrite that keeps every length, or one seen inside `ResetTo` (which has no
-digest to compare), is not replayed: the first is read on as an append, the
-second is `ErrTranscriptShrunk`.
+(a file caught half written, or a `session.close` the replay reached early,
+is retried at each wake until then, each try rereading the whole file, and
+the source wakes itself at the 2 s), `Next` returns `ErrTranscriptShrunk`.
+Not replayed: a rewrite that leaves both windows in place (same lengths, or
+length changes that cancel out before them), read on as an append; and one
+seen inside `ResetTo`, which has no digest to compare and no grace period,
+so it is `ErrTranscriptShrunk` at once.
 
 Event `ts` is the timestamp of the line's first record that has one, when it
 parses as RFC 3339; else the read time (always for `session.open` and
@@ -658,8 +664,10 @@ Each package with fakes at its boundary:
   buffer bounded, and a line exactly at the limit streams; a shrunk
   transcript is detected; a rewrite with the same events (Droid header
   longer or shorter, a rename, Cursor's `turn_ended` replaced, one caught
-  half written, at every line of the subagent fixture, and interleaved with
-  reads under the race detector) carries on with a straight read's events,
+  half written or after `Ended`, a shift inside a partial line of repeating
+  bytes or by exactly the last line's length, the partial line itself, a
+  rewrite during the replay, at every line of the subagent fixture, and
+  interleaved with reads under the race detector) carries on with a straight read's events,
   while one with other events is a new stream; a synthetic
   Claude-shaped fixture with `Agent` calls gives `records` then
   `subagent.spawned` with the exact body, every `ResetTo(n)` included, once
