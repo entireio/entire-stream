@@ -46,9 +46,13 @@ const (
 	maxListStores = 256
 	// maxStoreFiles bounds the entries List reads from one project store.
 	maxStoreFiles = 1 << 14
-	// maxListed bounds the transcripts List checks (their first lines are
-	// read), newest first: it returns at most that many sessions.
+	// maxListed bounds the sessions List returns, newest first.
 	maxListed = 500
+	// maxHeaders bounds the transcripts List checks (their first lines are
+	// read), newest first, to find them: those of siblings sharing the
+	// checkout's prefix are read, then left out, without counting toward
+	// maxListed.
+	maxHeaders = 1 << 14
 	// maxCWDLines and maxCWDBytes bound reading a transcript's first lines
 	// for its cwd. A line may hold a pasted image.
 	maxCWDLines = 100
@@ -197,8 +201,8 @@ func Locate(cfg Config, id string) (Session, error) {
 // the project stores whose name starts with the checkout root's encoded
 // path whose cwd is the checkout root or a folder inside it (the encoding
 // is lossy: /repo-other's sessions share /repo's prefix and are left out).
-// It reads only the first lines of the newest 500 transcripts, so it lists
-// at most that many; symbolic links are skipped.
+// It lists at most 500 sessions, reading the first lines of at most the
+// newest 16 384 transcripts to find them; symbolic links are skipped.
 func List(cfg Config) ([]Listed, error) {
 	if err := checkConfig(cfg); err != nil {
 		return nil, err
@@ -248,7 +252,7 @@ func List(cfg Config) ([]Listed, error) {
 	})
 	var listed []Listed
 	for i, c := range candidates {
-		if i >= maxListed {
+		if i >= maxHeaders || len(listed) >= maxListed {
 			break
 		}
 		cwd, err := c.store.cwd(c.name)
