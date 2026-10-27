@@ -76,8 +76,9 @@ func fakeEntire(t *testing.T) string {
 
 // liveEnv is the environment `entire stream` runs in: the current folder is
 // dir, a fake entire and fakeClaude (unless "") are first on PATH, Claude's
-// home is home and the stream goes to api, as ENTIRE_STREAM_API and
-// ENTIRE_STREAM_REPO_ID say. Tests using it don't run in parallel.
+// home is home, Cursor's environment is cleared, and the stream goes to api,
+// as ENTIRE_STREAM_API and ENTIRE_STREAM_REPO_ID say. Tests using it don't run
+// in parallel.
 func liveEnv(t *testing.T, dir, fakeClaude, api, home string) {
 	t.Helper()
 	path := filepath.Dir(fakeEntire(t))
@@ -86,6 +87,7 @@ func liveEnv(t *testing.T, dir, fakeClaude, api, home string) {
 	}
 	t.Setenv("PATH", path+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv(claudeHomeEnv, home)
+	cursorEnv(t) // never the developer's Cursor folders
 	t.Setenv(apiEnv, api)
 	t.Setenv(repoIDEnv, testRepoID)
 	t.Chdir(dir)

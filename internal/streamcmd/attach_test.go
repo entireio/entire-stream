@@ -207,13 +207,14 @@ func noClaudeWrites(t *testing.T, repo, home string, transcripts ...string) {
 	}
 }
 
-// parseRef reads claude: and pi: references and refuses the others.
+// parseRef reads claude:, pi: and cursor: references and refuses the others.
 func TestParseRef(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct{ ref, agent, id, err string }{
 		{ref: "claude:x", agent: "claude", id: "x"},
 		{ref: "pi:0199ab", agent: "pi", id: "0199ab"},
-		{ref: "codex:x", err: "claude:<session-id> or pi:<session-id>"},
+		{ref: "cursor:11111111-1111-4111-8111-111111111111", agent: "cursor", id: "11111111-1111-4111-8111-111111111111"},
+		{ref: "codex:x", err: "claude:<session-id>, pi:<session-id> or cursor:<session-id>"},
 		{ref: "x", err: "names no agent: use claude:x or pi:x"},
 		{ref: "x:agent:a1", err: "attach claude:x"},
 		{ref: "claude:x:agent:a1", err: "attach claude:x"},

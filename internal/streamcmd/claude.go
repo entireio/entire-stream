@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/entireio/entire-stream/internal/claude"
+	"github.com/entireio/entire-stream/internal/cursor"
 	"github.com/entireio/entire-stream/internal/entireapi"
 	"github.com/entireio/entire-stream/internal/livestream"
 	"github.com/entireio/entire-stream/internal/localfs"
@@ -515,8 +516,8 @@ func (s *statusWriter) writeLog(text string) {
 
 // dropStale drops the kept lines that msg, a stream's start ("Streaming
 // <agent> session <id>", after a retry), makes untrue: that session's own
-// start failures and, for Pi, which follows one session, every refusal of
-// its file.
+// start failures and, for Pi and Cursor, which follow one session, every
+// refusal of its file.
 func (s *statusWriter) dropStale(msg string) {
 	rest, ok := strings.CutPrefix(msg, "Streaming ")
 	if !ok {
@@ -527,14 +528,15 @@ func (s *statusWriter) dropStale(msg string) {
 		return
 	}
 	s.serious = slices.DeleteFunc(s.serious, func(l string) bool {
-		return strings.Contains(l, "session "+id+": cannot start its stream") || (agent == pi.AgentName && strings.HasPrefix(l, pi.NotStreaming))
+		return strings.Contains(l, "session "+id+": cannot start its stream") || (agent == pi.AgentName && strings.HasPrefix(l, pi.NotStreaming)) ||
+			(agent == cursor.AgentName && strings.HasPrefix(l, cursor.NotStreaming))
 	})
 }
 
 // stopsStreaming tells the status lines that mean a stream, or all of
 // them, stopped (as opposed to retries and progress).
 func stopsStreaming(msg string) bool {
-	for _, m := range []string{" stopped: ", "streaming stopped", livestream.ErrUnauthorized.Error(), "cannot start its stream", "were not all sent", "Gave up sending", pi.NotStreaming} {
+	for _, m := range []string{" stopped: ", "streaming stopped", livestream.ErrUnauthorized.Error(), "cannot start its stream", "were not all sent", "Gave up sending", pi.NotStreaming, cursor.NotStreaming} {
 		if strings.Contains(msg, m) {
 			return true
 		}

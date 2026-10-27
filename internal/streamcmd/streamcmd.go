@@ -1,9 +1,10 @@
 // Package streamcmd is `entire stream`, the Entire external command that streams
-// Claude Code and Pi sessions to entire-api's live sessions: it parses flags,
-// builds the live stream's layers (claude or pi, sessionsource, livestream,
-// entireapi) and connects them. Its commands launch a Claude session
-// (claude) or a Pi session (pi), stream one that is already open (attach)
-// and list the checkout's sessions (list).
+// Claude Code, Pi and Cursor sessions to entire-api's live sessions: it
+// parses flags, builds the live stream's layers (claude, pi or cursor,
+// sessionsource, livestream, entireapi) and connects them. Its commands
+// launch a Claude session (claude), a Pi session (pi) or a Cursor session
+// (cursor), stream one that is already open (attach) and list the
+// checkout's sessions (list).
 package streamcmd
 
 import (
@@ -25,7 +26,8 @@ import (
 const (
 	claudeUsage = "entire stream claude [--context NAME] [-- claude-args...]"
 	piUsage     = "entire stream pi [--context NAME] [-- pi-args...]"
-	attachUsage = "entire stream attach claude:<id>|pi:<id> [--context NAME]"
+	cursorUsage = "entire stream cursor [--context NAME] [-- cursor-agent-args...]"
+	attachUsage = "entire stream attach claude:<id>|pi:<id>|cursor:<id> [--context NAME]"
 	listUsage   = "entire stream list"
 )
 
@@ -62,16 +64,25 @@ and a sessionDir setting aren't supported). While Pi runs, status goes to
 .entire/tmp/stream.log.
 `
 
+// cursorAbout describes `entire stream cursor` in its -h.
+const cursorAbout = `Runs cursor-agent in this terminal and streams its session to Entire. Exits
+with cursor-agent's exit code. Arguments after -- go to cursor-agent:
+--resume <id>, --continue and resume resume a session (ls, the --resume
+picker, --print, --workspace, --worktree and CURSOR_DATA_DIR aren't
+supported). While cursor-agent runs, status goes to .entire/tmp/stream.log.
+`
+
 // attachAbout describes `entire stream attach` in its -h.
-const attachAbout = `Streams a session that is already open, claude:<session-id> or
-pi:<session-id>, history first, then live, until Ctrl-C. Ctrl-C leaves the
+const attachAbout = `Streams a session that is already open, claude:<session-id>,
+pi:<session-id> or cursor:<session-id>, history first, then live, until
+Ctrl-C. Ctrl-C leaves the
 stream open: the next attach resumes it. Get the reference from
 'entire stream list'.
 `
 
 // listAbout describes `entire stream list` in its -h.
-const listAbout = `Lists this checkout's Claude and Pi sessions, newest first, as
-claude:<session-id> and pi:<session-id>.
+const listAbout = `Lists this checkout's Claude, Pi and Cursor sessions, newest first, as
+claude:<session-id>, pi:<session-id> and cursor:<session-id>.
 `
 
 // newFlagSet is a command's flag set; -h prints its synopsis, about,
@@ -111,13 +122,15 @@ func (o *streamOptions) define(flags *flag.FlagSet) {
 
 // usage is the command's help: what it does, its commands and its flag.
 func usage() string {
-	return `Stream Claude Code and Pi sessions to Entire, live.
+	return `Stream Claude Code, Pi and Cursor sessions to Entire, live.
 
 Usage:
   ` + claudeUsage + `
       run Claude here and stream it
   ` + piUsage + `
       run Pi here and stream it
+  ` + cursorUsage + `
+      run Cursor (cursor-agent) here and stream it
   ` + attachUsage + `
       stream an open session until Ctrl-C
   ` + listUsage + `
@@ -133,7 +146,7 @@ Run 'entire stream <command> -h' for details. Content is not redacted yet.
 // `entire stream pi` ran, so the command exits with it. It is never 0.
 type ExitCodeError struct {
 	Code  int
-	Agent string // the program that exited, "claude" or "pi"
+	Agent string // the program that exited, "claude", "pi" or "cursor-agent"
 }
 
 func (e *ExitCodeError) Error() string {
@@ -156,6 +169,8 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 		return runClaude(ctx, args[1:], in, out, errout)
 	case "pi":
 		return runPi(ctx, args[1:], in, out, errout)
+	case cursorAgent:
+		return runCursor(ctx, args[1:], in, out, errout)
 	case "attach":
 		return runAttach(ctx, args[1:], errout)
 	case "list":
