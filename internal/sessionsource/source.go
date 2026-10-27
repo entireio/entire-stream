@@ -2,9 +2,12 @@ package sessionsource
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"os"
 	"runtime/debug"
@@ -71,6 +74,12 @@ func formatWith(info *debug.BuildInfo) string {
 // livestream.ErrSourceChanged, so the stream starts again from seq 1.
 var ErrTranscriptShrunk = fmt.Errorf("sessionsource: transcript shrank or was replaced: %w", livestream.ErrSourceChanged)
 
+// errRewritten reports that bytes already read changed: the agent rewrote the
+// transcript (in place or by a rename). Next replays it from line 1 and
+// carries on when the events it already produced are unchanged; ResetTo,
+// which has nothing to compare, returns it as ErrTranscriptShrunk.
+var errRewritten = fmt.Errorf("%w: rewritten", ErrTranscriptShrunk)
+
 // errStopped reports a reset after the session stopped.
 var errStopped = errors.New("sessionsource: session stopped")
 
@@ -94,6 +103,28 @@ const readChunk = 64 << 10
 // of transcript.Convert on the transcript with that line empty. It bounds the
 // buffer to about maxLine plus one read.
 const maxLine = 64 << 20
+
+// tailSize is how many of the last bytes read are kept to tell a rewrite
+// from an append: an append leaves them in place, while a rewrite that
+// changes any earlier line's length shifts them. Checking them costs one
+// small pread per read, however long the transcript.
+const tailSize = 1 << 10
+
+// rewriteWait bounds how long a rewritten transcript may have fewer events
+// than were produced (the agent truncated it and is still writing it) before
+// it counts as shrunk.
+const rewriteWait = 2 * time.Second
+
+// maxReplays bounds the replays of one Next call; a transcript rewritten
+// again each time is tried again at the next wake.
+const maxReplays = 3
+
+// rewrite is a detected rewrite whose replay is not done yet.
+type rewrite struct {
+	seq int64     // the next event to produce
+	sum []byte    // the digest of the events before seq
+	at  time.Time // when it was detected
+}
 
 // source is the livestream.Source of one transcript. Next and ResetTo run on
 // the client's side and share the reader state under mu; Changed and Ended
@@ -124,10 +155,14 @@ type source struct {
 	// skipping is set while the line being read is over maxLine: its bytes
 	// are dropped as they are read, until its newline.
 	skipping bool
-	reported int64 // the last skipped line reported, so a reset reports none again
+	reported int64     // the last skipped line reported, so a reset reports none again
+	tail     []byte    // the last tailSize bytes read from f
+	sum      hash.Hash // digest of the kind and body of every event produced
+	rewrite  *rewrite  // a rewrite to replay before reading on, or nil
 
-	maxLine int          // maxLine; tests lower it
-	report  func(string) // Options.Report, or nil
+	maxLine int           // maxLine; tests lower it
+	wait    time.Duration // rewriteWait; tests change it
+	report  func(string)  // Options.Report, or nil
 }
 
 var _ livestream.Source = (*source)(nil)
@@ -159,6 +194,8 @@ func newSource(t Transcript, opts Options) (*source, error) {
 		now:      time.Now,
 		next:     1,
 		maxLine:  maxLine,
+		wait:     rewriteWait,
+		sum:      sha256.New(),
 		report:   opts.Report,
 	}, nil
 }
@@ -195,11 +232,65 @@ func (s *source) Ready() <-chan struct{} { return s.ready }
 // version (see streamFormat).
 func (s *source) Format() string { return streamFormat() }
 
-// Next implements livestream.Source.
+// Next implements livestream.Source. When the transcript was rewritten, it
+// replays it from line 1 and carries on if the events up to here are the same
+// (see replay).
 func (s *source) Next() (livestream.Event, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.produce(true)
+	for range maxReplays {
+		if s.rewrite != nil {
+			if done, err := s.replay(); !done {
+				return livestream.Event{}, false, err
+			}
+		}
+		e, ok, err := s.produce()
+		if !errors.Is(err, errRewritten) {
+			return e, ok, err
+		}
+		s.rewrite = &rewrite{seq: s.next, sum: s.sum.Sum(nil), at: time.Now()}
+		time.AfterFunc(s.wait, s.signal) // replay again then, changes or not
+	}
+	s.signal()
+	return livestream.Event{}, false, nil
+}
+
+// replay rereads the rewritten transcript from line 1, as ResetTo does, up to
+// the next event to produce. done is true when the events before it are the
+// same as those produced (their digests are equal): reading carries on, and
+// the rewrite is invisible to the stream. Different events are
+// ErrTranscriptShrunk (compaction, rewind). Fewer events may be a rewrite
+// caught half written: done is false with no error, to try again at the next
+// wake, until s.wait has passed since the rewrite was found.
+func (s *source) replay() (done bool, err error) {
+	if s.stopped {
+		return false, nil
+	}
+	r := s.rewrite
+	s.closeFile()
+	s.next, s.closed = 1, false
+	if err := s.openFile(); err != nil {
+		return false, err
+	}
+	for s.next < r.seq {
+		_, ok, err := s.produce()
+		if err != nil && !errors.Is(err, errRewritten) {
+			return false, err
+		}
+		if err == nil && ok {
+			continue
+		}
+		if time.Since(r.at) < s.wait {
+			return false, nil
+		}
+		s.rewrite = nil
+		return false, fmt.Errorf("%w: rewritten with %d events, the stream has %d", ErrTranscriptShrunk, s.next-1, r.seq-1)
+	}
+	s.rewrite = nil
+	if !bytes.Equal(s.sum.Sum(nil), r.sum) {
+		return false, fmt.Errorf("%w: rewritten with other events before seq %d", ErrTranscriptShrunk, r.seq)
+	}
+	return true, nil
 }
 
 // ResetTo implements livestream.Source: it rereads the transcript from line
@@ -215,12 +306,12 @@ func (s *source) ResetTo(seq int64) error {
 		return errStopped
 	}
 	s.closeFile()
-	s.next, s.closed = 1, false
+	s.next, s.closed, s.rewrite = 1, false, nil
 	if err := s.openFile(); err != nil {
 		return err
 	}
 	for s.next < seq {
-		_, ok, err := s.produce(false)
+		_, ok, err := s.produce()
 		if err != nil {
 			return err
 		}
@@ -247,6 +338,7 @@ func (s *source) openFile() error {
 	s.f, s.off, s.buf, s.start, s.adapter = f, 0, s.buf[:0], 0, s.t.NewAdapter()
 	s.lines, s.skipping = 0, false
 	s.spawns, s.pending, s.model = newSpawns(s.t.Subagents), nil, ""
+	s.tail = s.tail[:0]
 	return nil
 }
 
@@ -257,12 +349,29 @@ func (s *source) closeFile() {
 	}
 }
 
-// produce returns the event numbered s.next, if the transcript has it yet.
-// Without build, it only advances past the event: ResetTo skips encoding the
-// records events it discards. A line gives its records event, then a
-// subagent.spawned event per launch in its records, then a config event when
-// its records report a new model (pending until produced).
-func (s *source) produce(build bool) (livestream.Event, bool, error) {
+// produce returns the event numbered s.next, if the transcript has it yet,
+// and adds it to the digest s.sum. Its kind and body are enough: an event's
+// ts is the read time or comes from a record in its line's records body.
+func (s *source) produce() (livestream.Event, bool, error) {
+	if s.next == 1 {
+		s.sum.Reset()
+	}
+	e, ok, err := s.event()
+	if ok {
+		var n [8]byte
+		binary.BigEndian.PutUint64(n[:], uint64(len(e.Body)))
+		s.sum.Write([]byte(e.Kind))
+		s.sum.Write(n[:])
+		s.sum.Write(e.Body)
+	}
+	return e, ok, err
+}
+
+// event returns the event numbered s.next, if the transcript has it yet. A
+// line gives its records event, then a subagent.spawned event per launch in
+// its records, then a config event when its records report a new model
+// (pending until produced).
+func (s *source) event() (livestream.Event, bool, error) {
 	if s.closed || s.stopped {
 		return livestream.Event{}, false, nil
 	}
@@ -299,16 +408,10 @@ func (s *source) produce(build bool) (livestream.Event, bool, error) {
 		config := s.modelConfig(records)
 		spawned := s.spawns.feed(records)
 		s.next++
-		var ts time.Time
-		if build || len(spawned) > 0 || config != nil {
-			ts = s.eventTime(records)
-		}
+		ts := s.eventTime(records)
 		s.pending = spawnEvents(spawned, ts)
 		if config != nil {
 			s.pending = append(s.pending, livestream.Event{Kind: kindConfig, TS: ts, Body: config})
-		}
-		if !build {
-			return livestream.Event{}, true, nil
 		}
 		body, err := encodeRecords(records)
 		if err != nil {
@@ -370,9 +473,15 @@ func (s *source) line() ([]byte, bool, error) {
 		}
 		s.compact()
 		n, err := s.f.Read(s.buf[len(s.buf):cap(s.buf)])
+		read := s.buf[len(s.buf) : len(s.buf)+n]
 		s.buf = s.buf[:len(s.buf)+n]
-		s.off += int64(n)
 		if n > 0 {
+			// Checked after the read, so a rewrite before it is seen.
+			if err := s.checkTail(); err != nil {
+				return nil, false, err
+			}
+			s.off += int64(n)
+			s.keepTail(read)
 			continue
 		}
 		if err != nil && !errors.Is(err, io.EOF) {
@@ -425,15 +534,40 @@ func (s *source) compact() {
 	s.start = 0
 }
 
-// checkSame reports ErrTranscriptShrunk when the transcript at its path is
-// no longer the file being read, or is shorter than what was read of it.
+// keepTail keeps the last tailSize bytes read, with read the latest.
+func (s *source) keepTail(read []byte) {
+	s.tail = append(s.tail, read[max(0, len(read)-tailSize):]...)
+	if over := len(s.tail) - tailSize; over > 0 {
+		s.tail = s.tail[:copy(s.tail, s.tail[over:])]
+	}
+}
+
+// checkTail reports errRewritten when the last bytes read before s.off are no
+// longer in the file.
+func (s *source) checkTail() error {
+	var b [tailSize]byte
+	got := b[:len(s.tail)]
+	n, err := s.f.ReadAt(got, s.off-int64(len(got)))
+	if err != nil && !errors.Is(err, io.EOF) {
+		return fmt.Errorf("sessionsource: reading transcript of session %s: %w", s.t.SessionID, err)
+	}
+	if n < len(got) || !bytes.Equal(got, s.tail) {
+		return fmt.Errorf("%w: the bytes before offset %d changed", errRewritten, s.off)
+	}
+	return nil
+}
+
+// checkSame reports errRewritten when the transcript at its path is no
+// longer the file being read, is shorter than what was read of it, or no
+// longer ends what was read with the same bytes.
 func (s *source) checkSame() error {
 	held, err := s.f.Stat()
 	if err != nil {
 		return fmt.Errorf("sessionsource: transcript of session %s: %w", s.t.SessionID, err)
 	}
-	if held.Size() < s.off {
-		return fmt.Errorf("%w: %d bytes, %d already read", ErrTranscriptShrunk, held.Size(), s.off)
+	// A shorter file fails it too.
+	if err := s.checkTail(); err != nil {
+		return err
 	}
 	cur, err := s.t.Open()
 	if err != nil {
@@ -445,7 +579,7 @@ func (s *source) checkSame() error {
 		return fmt.Errorf("sessionsource: transcript of session %s: %w", s.t.SessionID, err)
 	}
 	if !os.SameFile(held, info) {
-		return fmt.Errorf("%w: a different file is at its path now", ErrTranscriptShrunk)
+		return fmt.Errorf("%w: a different file is at its path now", errRewritten)
 	}
 	return nil
 }
