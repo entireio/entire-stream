@@ -26,6 +26,18 @@ const (
 	keyText     = "text"
 	keyItem     = "item"
 	keyTurnID   = "turnId"
+	keyContent  = "content"
+	keyModel    = "model"
+
+	keyInputTokens     = "inputTokens"
+	keyCachedTokens    = "cachedInputTokens"
+	keyOutputTokens    = "outputTokens"
+	keyReasoningTokens = "reasoningOutputTokens"
+	keyTotalTokens     = "totalTokens"
+
+	completedM2 = "item/completed m2"
+	historyM1   = "history m1"
+	historyU1   = "history u1"
 )
 
 // logLines encodes entries as log lines.
@@ -95,6 +107,7 @@ func folded(t *testing.T, records []transcript.Record) map[string]map[string]any
 func linesByID(t *testing.T, lines []byte) map[string]map[string]any {
 	t.Helper()
 	out := map[string]map[string]any{}
+	noID := 0
 	for line := range bytes.SplitSeq(bytes.TrimSuffix(lines, []byte("\n")), []byte("\n")) {
 		if len(line) == 0 {
 			continue
@@ -104,8 +117,9 @@ func linesByID(t *testing.T, lines []byte) map[string]map[string]any {
 			t.Fatalf("line %s: %v", line, err)
 		}
 		id, ok := m["id"].(string)
-		if !ok {
-			t.Fatalf("line without an id: %s", line)
+		if !ok { // a usage-only line: keyed by its place among them
+			id = fmt.Sprintf("(no id) #%d", noID)
+			noID++
 		}
 		out[id] = m
 	}
@@ -357,7 +371,8 @@ func fixture(t *testing.T, name string) [][]byte {
 // hand-made deltas for every agent message (its final text in pieces).
 func daemonLog(t *testing.T) []byte {
 	t.Helper()
-	var out []byte
+	usage, model := rolloutUsage(t)
+	out := logLines(t, logEntry{Op: opModel, At: historyAt, Model: model})
 	for _, line := range fixture(t, "daemon.jsonl") {
 		var n struct {
 			Method string          `json:"method"`
@@ -384,8 +399,77 @@ func daemonLog(t *testing.T) []byte {
 			}
 		}
 		out = append(out, logLines(t, logEntry{Op: opItem, Method: n.Method, Params: n.Params})...)
+		out = append(out, usage[completedID(t, n.Method, n.Params)]...)
 	}
 	return out
+}
+
+// completedID is an item/completed notification's item ID ("" otherwise).
+func completedID(t *testing.T, method string, params json.RawMessage) string {
+	t.Helper()
+	if method != methodItemCompleted {
+		return ""
+	}
+	var p struct {
+		Item struct {
+			ID string `json:"id"`
+		} `json:"item"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil {
+		t.Fatal(err)
+	}
+	return p.Item.ID
+}
+
+// rolloutUsage is the rollout fixture's token_count snapshots as usage log
+// lines (the daemon's thread/tokenUsage/updated), each keyed by the item
+// completed just before it, where the daemon sends it; and its model.
+func rolloutUsage(t *testing.T) (map[string][]byte, string) {
+	t.Helper()
+	camel := func(b map[string]int64) json.RawMessage {
+		out, err := json.Marshal(map[string]int64{
+			keyInputTokens: b["input_tokens"], keyCachedTokens: b["cached_input_tokens"],
+			keyOutputTokens: b["output_tokens"], keyReasoningTokens: b["reasoning_output_tokens"],
+			keyTotalTokens: b["total_tokens"],
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	usage, model, last := map[string][]byte{}, "", ""
+	for _, line := range fixture(t, "rollout.jsonl") {
+		var l struct {
+			Type    string `json:"type"`
+			Payload struct {
+				Type  string `json:"type"`
+				Model string `json:"model"`
+				Item  struct {
+					ID string `json:"id"`
+				} `json:"item"`
+				Info *struct {
+					Total map[string]int64 `json:"total_token_usage"`
+					Last  map[string]int64 `json:"last_token_usage"`
+				} `json:"info"`
+			} `json:"payload"`
+		}
+		if err := json.Unmarshal(line, &l); err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case l.Type == "turn_context" && model == "":
+			model = l.Payload.Model
+		case l.Payload.Type == "item_completed":
+			last = l.Payload.Item.ID
+		case l.Payload.Type == "token_count" && l.Payload.Info != nil:
+			usage[last] = append(usage[last], logLines(t, logEntry{Op: opUsage, TurnID: "t", At: historyAt,
+				Total: camel(l.Payload.Info.Total), Last: camel(l.Payload.Info.Last)})...)
+		}
+	}
+	if len(usage) == 0 || model == "" {
+		t.Fatal("no usage or model in the rollout fixture")
+	}
+	return usage, model
 }
 
 // Chunking and replay don't change the records.
@@ -437,7 +521,8 @@ func TestAdapterMatchesStored(t *testing.T) {
 // a thread/turns/list item of a completed turn.
 func TestAdapterHistoryMatchesStored(t *testing.T) {
 	t.Parallel()
-	var log []byte
+	usage, model := rolloutUsage(t)
+	log := logLines(t, logEntry{Op: opModel, At: historyAt, Model: model})
 	for _, line := range fixture(t, "daemon.jsonl") {
 		var n struct {
 			Method string `json:"method"`
@@ -455,6 +540,13 @@ func TestAdapterHistoryMatchesStored(t *testing.T) {
 		}
 		log = append(log, logLines(t, logEntry{Op: opHistory, TurnID: n.Params.TurnID, TurnStatus: statusCompleted,
 			At: formatTime(time.UnixMilli(n.Params.CompletedAtMs)), Item: n.Params.Item})...)
+		var id struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(n.Params.Item, &id); err != nil {
+			t.Fatal(err)
+		}
+		log = append(log, usage[id.ID]...)
 	}
 	assertMatchesStored(t, log)
 }
@@ -502,10 +594,10 @@ func assertMatchesStored(t *testing.T, log []byte) {
 		case l == nil || s == nil:
 			t.Errorf("item %s (%s): live line %v, stored line %v", id, typ, l != nil, s != nil)
 		default:
-			// Only the role and the content (with tool results): ts, order,
-			// usage (input_tokens, output_tokens), model and the Options
-			// fields are accepted live/stored differences.
-			for _, field := range []string{"type", "content"} {
+			// The role, the content (with tool results), the call's usage
+			// and its model: only ts, order and the Options fields are
+			// accepted live/stored differences.
+			for _, field := range promiseFields {
 				if !reflect.DeepEqual(l[field], s[field]) {
 					t.Errorf("item %s (%s): %s differs\n live:   %#v\n stored: %#v", id, typ, field, l[field], s[field])
 				}
@@ -522,11 +614,41 @@ func assertMatchesStored(t *testing.T, log []byte) {
 	if n, m, i := len(completed), sum(matched), sum(invisible); n != 27 || m != 17 || i != 10 {
 		t.Errorf("%d completed items, %d matched, %d invisible; want 27, 17 and 10", n, m, i)
 	}
-	for id := range stored {
-		if _, ok := completed[id]; !ok {
-			t.Logf("stored only (not in the daemon capture): %s", id)
+	for id, s := range stored {
+		if _, ok := completed[id]; ok {
+			continue
+		}
+		if l := live[id]; strings.HasPrefix(id, "(no id)") && l != nil {
+			for _, field := range promiseFields {
+				if !reflect.DeepEqual(l[field], s[field]) {
+					t.Errorf("usage-only line %s: %s differs\n live:   %#v\n stored: %#v", id, field, l[field], s[field])
+				}
+			}
+			continue
+		}
+		t.Logf("stored only (not in the daemon capture): %s", id)
+	}
+	for id := range live {
+		if _, ok := stored[id]; !ok {
+			t.Errorf("live only: %s", id)
 		}
 	}
+	usageLines := 0
+	for _, l := range live {
+		if l["input_tokens"] != nil {
+			usageLines++
+		}
+	}
+	if usageLines == 0 {
+		t.Error("no live line has usage")
+	}
+}
+
+// promiseFields are what a completed item's live line and stored line must
+// have equal.
+var promiseFields = []string{
+	"type", "content", "model", "input_tokens", "output_tokens", "cache_read_tokens",
+	"cache_write_tokens", "reasoning_tokens",
 }
 
 // assertEmpty checks that no per-item state is left once every item
@@ -669,4 +791,147 @@ func TestAdapterOutputBeforeStart(t *testing.T) {
 		t.Fatalf("output = %v", r["output"])
 	}
 	a.assertEmpty(t)
+}
+
+// usageLine is a usage update with total and last (input, cached, output,
+// reasoning).
+func usageLine(t *testing.T, total, last [4]int64) logEntry {
+	t.Helper()
+	enc := func(c [4]int64) json.RawMessage {
+		b, err := json.Marshal(map[string]int64{keyInputTokens: c[0], keyCachedTokens: c[1], keyOutputTokens: c[2],
+			keyReasoningTokens: c[3], keyTotalTokens: c[0] + c[2]})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	return logEntry{Op: opUsage, TurnID: "t1", At: deltaAt, Total: enc(total), Last: enc(last)}
+}
+
+func reasoning(id string) map[string]any {
+	return map[string]any{keyType: "reasoning", "id": id, "summary": []any{}, keyContent: []any{}}
+}
+
+// usageOf is a folded line's usage fields.
+func usageOf(line map[string]any) string {
+	if line == nil {
+		return "<no line>"
+	}
+	return fmt.Sprint(line["model"], " in=", line["input_tokens"], " out=", line["output_tokens"],
+		" cache=", line["cache_read_tokens"], " reasoning=", line["reasoning_tokens"], " id=", line["id"])
+}
+
+func TestAdapterUsage(t *testing.T) {
+	t.Parallel()
+	done := func(item map[string]any) logEntry { return itemLine(t, methodItemCompleted, item, 1000) }
+	for name, tc := range map[string]struct {
+		lines []logEntry
+		want  map[string]string // line key → usageOf
+	}{
+		"on the call's last assistant line": {
+			lines: []logEntry{
+				{Op: opModel, Model: "m1"},
+				done(userMsg("u1", "hi")), done(reasoning("r1")), done(agent("a1", "x")), done(command("c1", statusCompleted, "o")),
+				usageLine(t, [4]int64{100, 40, 10, 3}, [4]int64{100, 40, 10, 3}),
+			},
+			want: map[string]string{
+				"a1": "<nil> in=<nil> out=<nil> cache=<nil> reasoning=<nil> id=a1",
+				"c1": "m1 in=60 out=10 cache=40 reasoning=3 id=c1",
+			},
+		},
+		// A repeated total closes nothing: the next update's call still
+		// includes the items before the repeat.
+		"a repeated update": {
+			lines: []logEntry{
+				{Op: opModel, Model: "m1"},
+				done(agent("a1", "x")),
+				usageLine(t, [4]int64{100, 0, 10, 0}, [4]int64{100, 0, 10, 0}),
+				done(agent("a2", "y")),
+				usageLine(t, [4]int64{100, 0, 10, 0}, [4]int64{100, 0, 10, 0}),
+				done(agent("a3", "z")),
+				usageLine(t, [4]int64{150, 0, 15, 0}, [4]int64{50, 0, 5, 0}),
+			},
+			want: map[string]string{
+				"a1": "m1 in=100 out=10 cache=<nil> reasoning=<nil> id=a1",
+				"a2": "<nil> in=<nil> out=<nil> cache=<nil> reasoning=<nil> id=a2",
+				"a3": "m1 in=50 out=5 cache=<nil> reasoning=<nil> id=a3",
+			},
+		},
+		// Reasoning only: a usage-only line keyed by the call's last item,
+		// without a printed id.
+		"a reasoning-only call": {
+			lines: []logEntry{
+				{Op: opModel, Model: "m1"},
+				done(reasoning("r1")), done(reasoning("r2")),
+				usageLine(t, [4]int64{10, 0, 2, 2}, [4]int64{10, 0, 2, 2}),
+			},
+			want: map[string]string{"(no id) #0": "m1 in=10 out=2 cache=<nil> reasoning=2 id=<nil>"},
+		},
+		// A user item ends the open call: its usage-only line has no item
+		// of its own (keyed by its log line).
+		"a user item ending a call": {
+			lines: []logEntry{
+				{Op: opModel, Model: "m1"},
+				done(agent("a1", "x")),
+				done(userMsg("u2", "next")),
+				usageLine(t, [4]int64{10, 0, 1, 0}, [4]int64{10, 0, 1, 0}),
+			},
+			want: map[string]string{
+				"a1":         "<nil> in=<nil> out=<nil> cache=<nil> reasoning=<nil> id=a1",
+				"(no id) #0": "m1 in=10 out=1 cache=<nil> reasoning=<nil> id=<nil>",
+			},
+		},
+		// After a resume, the first update's total covers the whole session:
+		// only its last is the call's usage.
+		"the first update after a resume": {
+			lines: []logEntry{
+				{Op: opModel, Model: "m1"},
+				done(agent("a1", "x")),
+				usageLine(t, [4]int64{90000, 80000, 900, 0}, [4]int64{300, 100, 20, 0}),
+			},
+			want: map[string]string{"a1": "m1 in=200 out=20 cache=100 reasoning=<nil> id=a1"},
+		},
+		"a model change between calls": {
+			lines: []logEntry{
+				{Op: opModel, Model: "m1"},
+				done(agent("a1", "x")),
+				usageLine(t, [4]int64{10, 0, 1, 0}, [4]int64{10, 0, 1, 0}),
+				{Op: opModel, Model: "m2"},
+				done(agent("a2", "y")),
+				usageLine(t, [4]int64{30, 0, 3, 0}, [4]int64{20, 0, 2, 0}),
+			},
+			want: map[string]string{
+				"a1": "m1 in=10 out=1 cache=<nil> reasoning=<nil> id=a1",
+				"a2": "m2 in=20 out=2 cache=<nil> reasoning=<nil> id=a2",
+			},
+		},
+		// A counter going down stops usage, as stored: later calls close
+		// without any.
+		"a decrease": {
+			lines: []logEntry{
+				{Op: opModel, Model: "m1"},
+				done(agent("a1", "x")),
+				usageLine(t, [4]int64{100, 0, 10, 0}, [4]int64{100, 0, 10, 0}),
+				done(agent("a2", "y")),
+				usageLine(t, [4]int64{50, 0, 5, 0}, [4]int64{50, 0, 5, 0}),
+				done(agent("a3", "z")),
+				usageLine(t, [4]int64{200, 0, 20, 0}, [4]int64{150, 0, 15, 0}),
+			},
+			want: map[string]string{
+				"a1": "m1 in=100 out=10 cache=<nil> reasoning=<nil> id=a1",
+				"a2": "<nil> in=<nil> out=<nil> cache=<nil> reasoning=<nil> id=a2",
+				"a3": "<nil> in=<nil> out=<nil> cache=<nil> reasoning=<nil> id=a3",
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			lines := folded(t, newAdapter().Feed(logLines(t, tc.lines...)))
+			for key, want := range tc.want {
+				if got := usageOf(lines[key]); got != want {
+					t.Errorf("%s: %s, want %s", key, got, want)
+				}
+			}
+		})
+	}
 }

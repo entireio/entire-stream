@@ -12,8 +12,7 @@ transcript, converted with the CLI's transcript library (Pi's through a
 streaming adapter in `internal/pi` until the CLI has one; Codex's from what
 Codex's app-server daemon sends, with the same mapping as the stored Codex
 transcript), so the live view folds like the checkpoint. The session's model
-is sent as a `config` event when a reply names a new one (not yet for
-Codex). Nothing can prompt
+is sent as a `config` event when a reply names a new one. Nothing can prompt
 or control the agent, and nothing is written to its settings or files: no
 hooks. The command is `entire stream`, the `entire-stream` binary from
 `cmd/entire-stream`.
@@ -89,16 +88,16 @@ the daemon if it isn't running): it adds `--remote unix://` and `-C <the
 folder>` itself, since a plain `codex` runs its session in-process, where
 nothing outside it can see it. Codex can't be told a new session's ID, so
 the session's thread is found on the daemon once Codex starts it (a new
-thread of a user in this folder; two at once are refused as ambiguous);
-its stream opens once Codex has saved its first turn. `resume <id>` resumes
-that session (Codex runs in the folder it ran in; `--remote` and `-C` go
-after `resume`), and `resume --last` the newest session of this folder.
-Other subcommands (`exec`, `review`, `fork`, …), the resume picker,
-resuming by name, `resume --last` with `-i` images, permission overrides
-(`-a`, `-s`, `--approve-for-me`, `--dangerously-bypass-…`) with `resume`
-(Codex rejects them on its daemon), `--no-daemon`, `--remote`,
-`-C`/`--cd`, `--worktree`, `--help` and `--version` are refused. What the daemon sends is kept in `.entire/tmp/codex/<session>.jsonl`,
-the stream's transcript.
+thread of a user in this folder; two at once are refused as ambiguous); its
+stream opens once Codex has saved its first turn. `resume <id>` resumes that
+session (Codex runs in the folder it ran in; `--remote` and `-C` go after
+`resume`), and `resume --last` the newest session of this folder. Other
+subcommands (`exec`, `review`, `fork`, …), the resume picker, resuming by
+name, `resume --last` with `-i` images, permission overrides (`-a`, `-s`,
+`--approve-for-me`, `--dangerously-bypass-…`) with `resume` (Codex rejects
+them on its daemon), `--no-daemon`, `--remote`, `-C`/`--cd`, `--worktree`,
+`--help` and `--version` are refused. What the daemon sends is kept in
+`.entire/tmp/codex/<session>.jsonl`, the stream's transcript.
 
 `entire stream attach claude:<id>`, `pi:<id>` or `codex:<id>` streams a
 session that is already running (or ran) in this checkout: its history,
@@ -185,11 +184,10 @@ Limits:
   linked or followed, and neither are Codex's.
 - Codex: only sessions on Codex's daemon stream (see above); `/new`,
   `/resume` and `/fork` inside a running Codex start another session,
-  which is reported, not followed. Live Codex lines carry no token usage
-  or model, and no `config` event names the session's model (live Codex
-  items have no usage records, where the stream reads the model from).
-  `list` shows the checkout's sessions among the 200 most recent of every
-  folder.
+  which is reported, not followed. Model calls finished before the stream
+  subscribed (a new session's first moments, or before an attach) have no
+  token usage live: the daemon's history carries none. `list` shows the
+  checkout's sessions among the 200 most recent of every folder.
 - An attached session never gets `session.close` (there is no end signal): it
   stays open until the next run or the server's retention.
 - The `--resume` picker and `--fork-session` without `--session-id` are

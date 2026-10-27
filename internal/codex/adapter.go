@@ -8,6 +8,7 @@ package codex
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"unicode/utf8"
 
@@ -50,7 +51,37 @@ type adapter struct {
 	dropped   map[string]bool             // orphans dropped whole (at most maxDropped)
 	droppedQ  []string                    // dropped's IDs, oldest first
 	completed map[string]bool             // IDs only
+
+	lineNo int // complete lines read: a usage-only line's fallback key
+	calls  callTracker
 }
+
+// callTracker gives each model call its usage as the stored item path does
+// (the CLI's codexItemsConverter and codexUsageTracker): a call is the items
+// completed since the last usage update (a user item ends it); its usage goes
+// on its last assistant record, or on a usage-only assistant line keyed
+// codex-call:<its last item> when it has none (reasoning only).
+type callTracker struct {
+	model     string // the latest model line's
+	assistant string // the open call's last assistant message
+	item      string // the open call's last item of any kind
+	// previous is the last update's total (nil before the first: after a
+	// resume or attach the session's earlier usage is unknown, so each
+	// call's usage is the update's last, never a difference of totals).
+	previous      *tokenCounts
+	lastReasoning int64
+	halted        bool // a counter went down: calls close without usage, as stored
+}
+
+// tokenCounts is a TokenUsageBreakdown's counters the mapping reads.
+type tokenCounts struct {
+	Input     *int64 `json:"inputTokens"`
+	Cached    *int64 `json:"cachedInputTokens"`
+	Output    *int64 `json:"outputTokens"`
+	Reasoning *int64 `json:"reasoningOutputTokens"`
+}
+
+func (c tokenCounts) valid() bool { return c.Input != nil && c.Cached != nil && c.Output != nil }
 
 // orphan is the agent text of an item not started yet.
 type orphan struct {
@@ -76,6 +107,7 @@ func (a *adapter) Feed(chunk []byte) []transcript.Record {
 		if i < 0 {
 			break
 		}
+		a.lineNo++
 		out = append(out, a.line(a.pending[:i])...)
 		a.pending = a.pending[i+1:]
 	}
@@ -122,8 +154,95 @@ func (a *adapter) line(line []byte) []transcript.Record {
 		return a.agentDelta(e.ItemID, e.Text)
 	case opOutput:
 		return a.outputDelta(e.ItemID, e.Text)
+	case opModel:
+		if e.Model != "" {
+			a.calls.model = e.Model // for the usage of later calls
+		}
+	case opUsage:
+		return a.usage(e)
 	}
-	return nil // model lines: no records (sessionsource takes the model from usage records, which live Codex items lack)
+	return nil
+}
+
+// track follows the open call through a completed item's records: a user
+// item ends it; any other item is its latest, and an assistant record its
+// latest assistant line.
+func (a *adapter) track(id string, recs []transcript.Record) {
+	for _, r := range recs {
+		if r.Op == transcript.OpMessage && r.Role == transcript.TypeUser {
+			a.calls.assistant, a.calls.item = "", ""
+			return
+		}
+	}
+	a.calls.item = id
+	for _, r := range recs {
+		if r.Op == transcript.OpMessage && r.Role == transcript.TypeAssistant {
+			a.calls.assistant = r.ID
+		}
+	}
+}
+
+// usage closes the open call at a usage update and returns the records
+// that give it its usage: the update's last (input less cached input,
+// cached input, output, reasoning) with the latest model. A repeated total
+// changes nothing; once a counter went down, updates close calls but carry
+// no usage (the stored path's rule).
+func (a *adapter) usage(e logEntry) []transcript.Record {
+	c := &a.calls
+	var total, last tokenCounts
+	if json.Unmarshal(e.Last, &last) != nil || !last.valid() {
+		return nil
+	}
+	if json.Unmarshal(e.Total, &total) != nil || !total.valid() {
+		total = tokenCounts{}
+	}
+	if c.halted {
+		c.assistant, c.item = "", ""
+		return nil
+	}
+	if total.valid() {
+		if p := c.previous; p != nil {
+			if *total.Input < *p.Input || *total.Cached < *p.Cached || *total.Output < *p.Output ||
+				(total.Reasoning != nil && *total.Reasoning < c.lastReasoning) {
+				c.halted = true
+				c.assistant, c.item = "", ""
+				return nil
+			}
+			if *total.Input == *p.Input && *total.Cached == *p.Cached && *total.Output == *p.Output {
+				return nil // a repeat: no model call
+			}
+		}
+		c.previous = &total
+		if total.Reasoning != nil {
+			c.lastReasoning = *total.Reasoning
+		}
+	}
+	u := transcript.CallUsage{
+		Model:           c.model,
+		InputTokens:     max(0, *last.Input-*last.Cached),
+		CacheReadTokens: *last.Cached,
+		OutputTokens:    *last.Output,
+	}
+	if last.Reasoning != nil {
+		u.ReasoningTokens = *last.Reasoning
+	}
+	var recs []transcript.Record
+	id := c.assistant
+	if id == "" {
+		// No assistant line in this call: a usage-only line of its own,
+		// keyed apart from item IDs, without a printed id.
+		id = "codex-call:" + c.item
+		if c.item == "" {
+			id = fmt.Sprintf("codex-call:line-%d", a.lineNo)
+		}
+		var ts json.RawMessage
+		if e.At != "" {
+			ts, _ = json.Marshal(e.At) //nolint:errcheck,errchkjson // a string always encodes
+		}
+		recs = append(recs, transcript.Record{Op: transcript.OpMessage, ID: id, Role: transcript.TypeAssistant, TS: ts})
+	}
+	c.assistant, c.item = "", ""
+	return append(recs, transcript.Record{Op: transcript.OpUsage, ID: id, Usage: &u})
 }
 
 // history maps a history line's item as the notification it stands for:
@@ -163,7 +282,10 @@ func (a *adapter) item(id string, it openItem, done, seeded, interrupted bool) [
 		delete(a.output, id)
 		delete(a.orphans, id)
 		delete(a.dropped, id)
-		recs, _ := transcript.CodexNotificationRecords(it.method, it.params, transcript.CodexLive{Interrupted: interrupted, TS: it.ts})
+		recs, ok := transcript.CodexNotificationRecords(it.method, it.params, transcript.CodexLive{Interrupted: interrupted, TS: it.ts})
+		if ok {
+			a.track(id, recs)
+		}
 		return recs
 	}
 	if a.seeded[id] && !seeded {

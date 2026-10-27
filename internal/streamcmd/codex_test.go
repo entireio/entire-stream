@@ -159,8 +159,8 @@ func (e *codexEnv) callLog(t *testing.T) string {
 func (e *codexEnv) assertClosed(t *testing.T, term string) {
 	t.Helper()
 	got := e.in.stored(threadID)
-	// No config event: sessionsource takes the model from usage records,
-	// which live Codex items don't have yet (a follow-up).
+	// No config event here: the model comes with token usage, which this
+	// fake daemon doesn't send (the codex package tests it).
 	if len(got) < 3 || got[0] != kindOpen || got[len(got)-1] != kindClose || !slices.Contains(got, "records") {
 		t.Fatalf("stored %v, want the session opened, records and closed\n%s", got, term)
 	}

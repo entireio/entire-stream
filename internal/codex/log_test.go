@@ -69,7 +69,7 @@ func TestItemCompleted(t *testing.T) {
 		"history status not a string, turn done": {rawStatusDone, true},
 		"text":                                   {logEntry{Op: opText, ItemID: "a", Text: "x"}, false},
 		"output":                                 {logEntry{Op: opOutput, ItemID: "a", Text: "x"}, false},
-		"model":                                  {logEntry{Op: opModel, Model: "m"}, false},
+		keyModel:                                 {logEntry{Op: opModel, Model: "m"}, false},
 		"history without an item":                {logEntry{Op: opHistory, TurnStatus: statusCompleted}, false},
 	} {
 		if got := itemCompleted(tc.e); got != tc.want {

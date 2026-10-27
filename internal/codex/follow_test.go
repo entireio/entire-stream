@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -176,6 +177,8 @@ func describe(e logEntry) string {
 		return "history " + entryItemID(e)
 	case opModel:
 		return "model " + e.Model
+	case opUsage:
+		return "usage " + compactJSON(e.Total)
 	}
 	return e.Op + " " + e.ItemID
 }
@@ -198,7 +201,7 @@ func notif(method, thread string, item map[string]any) codextest.Notification {
 }
 
 func userMsg(id, text string) map[string]any {
-	return map[string]any{keyType: "userMessage", "id": id, "content": []any{map[string]any{keyType: keyText, keyText: text}}}
+	return map[string]any{keyType: "userMessage", "id": id, keyContent: []any{map[string]any{keyType: keyText, keyText: text}}}
 }
 
 // A new session: discovered, subscribable only after a while, subscribed;
@@ -249,7 +252,7 @@ func TestFollowNewSession(t *testing.T) {
 	d.ToSubscribers(threadB, methodItemCompleted, notif(methodItemCompleted, threadB, agent("m2", full)).Params) // repeated
 	waitFor(t, "m2 logged completed", func() bool {
 		for _, e := range readLog(t, cfg.Repo, threadB) {
-			if describe(e) == "item/completed m2" {
+			if describe(e) == completedM2 {
 				return true
 			}
 		}
@@ -268,7 +271,7 @@ func TestFollowNewSession(t *testing.T) {
 	for _, e := range readLog(t, cfg.Repo, threadB) {
 		if e.Op == opText {
 			textB.WriteString(e.Text)
-			textIn = slices.Contains(got, "item/started m2") && !slices.Contains(got, "item/completed m2")
+			textIn = slices.Contains(got, "item/started m2") && !slices.Contains(got, completedM2)
 			continue
 		}
 		got = append(got, describe(e))
@@ -278,10 +281,10 @@ func TestFollowNewSession(t *testing.T) {
 	}
 	want := []string{
 		"model " + testModel,
-		"history u1", "history m1", "history u2", "history c1",
+		historyU1, historyM1, "history u2", "history c1",
 		"item/started c1",
 		"item/started m2",
-		"item/completed c1", "item/completed m2",
+		"item/completed c1", completedM2,
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("log:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -593,7 +596,7 @@ func TestFollowSettingsModel(t *testing.T) {
 	done := follow(ctx, cfg, s, st, nil, fast)
 	streaming(t, d, st)
 	d.ToSubscribers(threadA, "thread/settings/updated",
-		map[string]any{fieldThreadID: threadA, "threadSettings": map[string]any{"model": "gpt-other", "reasoningEffort": "high"}})
+		map[string]any{fieldThreadID: threadA, "threadSettings": map[string]any{keyModel: "gpt-other", "reasoningEffort": "high"}})
 	waitFor(t, "the model line", func() bool { return logged(t, cfg.Repo, "model gpt-other") })
 	cancel()
 	if err := result(t, done); err != nil {
@@ -647,7 +650,7 @@ func TestFollowEndWaitsForHistory(t *testing.T) {
 	if calls := sess.log(); calls != callsEnded {
 		t.Fatalf("session calls = %s", calls)
 	}
-	if !logged(t, cfg.Repo, "history u1") {
+	if !logged(t, cfg.Repo, historyU1) {
 		t.Fatal("the history was not logged before the end")
 	}
 }
@@ -766,7 +769,7 @@ func TestFollowRerunNoDuplicates(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		done := follow(ctx, cfg, s, st, nil, fast)
 		streaming(t, d, st)
-		waitFor(t, "the history", func() bool { return logged(t, cfg.Repo, "history m1") })
+		waitFor(t, "the history", func() bool { return logged(t, cfg.Repo, historyM1) })
 		d.ToSubscribers(threadA, methodItemCompleted, notif(methodItemCompleted, threadA, agent("m1", "Hello")).Params)
 		time.Sleep(50 * time.Millisecond)
 		cancel()
@@ -778,7 +781,7 @@ func TestFollowRerunNoDuplicates(t *testing.T) {
 	for _, e := range readLog(t, cfg.Repo, threadA) {
 		got = append(got, describe(e))
 	}
-	want := []string{"model " + testModel, "history u1", "history m1"}
+	want := []string{"model " + testModel, historyU1, historyM1}
 	if !slices.Equal(got, want) {
 		t.Fatalf("log = %q, want %q", got, want)
 	}
@@ -859,5 +862,61 @@ func TestFollowCancelledBeforeDial(t *testing.T) {
 	cancel()
 	if err := followWith(ctx, cfg, s, &fakeStarter{}, nil, fast); err != nil {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// tokenUsage is a thread/tokenUsage/updated notification's params.
+func tokenUsage(thread string, total, last int64) map[string]any {
+	b := func(n int64) map[string]any {
+		return map[string]any{keyInputTokens: n, keyCachedTokens: 0, keyOutputTokens: n / 10, keyReasoningTokens: 0, keyTotalTokens: n + n/10}
+	}
+	return map[string]any{fieldThreadID: thread, keyTurnID: "t1", "tokenUsage": map[string]any{"total": b(total), "last": b(last), "modelContextWindow": 1000}}
+}
+
+// Usage updates are logged in order with the items: held while the history
+// is read, a repeat dropped, and not logged again by a rerun.
+func TestFollowUsage(t *testing.T) {
+	t.Parallel()
+	d, cfg, _ := setup(t)
+	s := attached(t, d, cfg)
+	d.SetHistory(threadA, []json.RawMessage{turn(t, "t1", statusCompleted, userMsg("u1", "hi"), agent("m1", "Hello"))})
+	run := func(resent int64) {
+		d.OnRequest("thread/resume", func(json.RawMessage) []codextest.Notification {
+			// Sent while subscribing: held until the history is in.
+			return []codextest.Notification{{Method: "thread/tokenUsage/updated", Params: tokenUsage(threadA, resent, 100)}}
+		})
+		st := &fakeStarter{}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := follow(ctx, cfg, s, st, nil, fast)
+		streaming(t, d, st)
+		waitFor(t, "the held usage", func() bool {
+			return slices.ContainsFunc(readLog(t, cfg.Repo, threadA), func(e logEntry) bool { return e.Op == opUsage })
+		})
+		d.ToSubscribers(threadA, methodItemCompleted, notif(methodItemCompleted, threadA, agent("m2", "Bye")).Params)
+		d.ToSubscribers(threadA, "thread/tokenUsage/updated", tokenUsage(threadA, 150, 50))
+		d.ToSubscribers(threadA, "thread/tokenUsage/updated", tokenUsage(threadA, 150, 50)) // a repeat
+		waitFor(t, "m2", func() bool { return logged(t, cfg.Repo, completedM2) })
+		time.Sleep(50 * time.Millisecond)
+		cancel()
+		if err := result(t, done); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run(100)
+	run(150) // the rerun's resume sends the latest update again; m2 and its usage are logged already
+	var got []string
+	for _, e := range readLog(t, cfg.Repo, threadA) {
+		if e.Op == opUsage {
+			got = append(got, "usage "+compactJSON(e.Total))
+			continue
+		}
+		got = append(got, describe(e))
+	}
+	u := func(n int64) string {
+		return fmt.Sprintf(`usage {"cachedInputTokens":0,"inputTokens":%d,"outputTokens":%d,"reasoningOutputTokens":0,"totalTokens":%d}`, n, n/10, n+n/10)
+	}
+	want := []string{"model " + testModel, historyU1, historyM1, u(100), completedM2, u(150)}
+	if !slices.Equal(got, want) {
+		t.Fatalf("log:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }

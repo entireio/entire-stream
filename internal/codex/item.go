@@ -9,6 +9,7 @@ const (
 	opOutput  = "output"  // command output deltas
 	opModel   = "model"   // the thread's model
 	opHistory = "history" // an item from thread/turns/list
+	opUsage   = "usage"   // a thread/tokenUsage/updated notification: a model call's token usage
 )
 
 // Item notification methods.

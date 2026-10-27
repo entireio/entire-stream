@@ -498,8 +498,50 @@ func (f *follower) apply(n notification) error {
 		f.delta(opOutput, n.Params)
 	case "thread/settings/updated":
 		return f.logModel(settingsModel(n.Params))
+	case "thread/tokenUsage/updated":
+		return f.usage(n.Params)
 	}
 	return nil
+}
+
+// usage logs a token usage update, after the deltas written so far (it
+// closes a model call, which they belong to). An update repeating the last
+// logged total is dropped (a rerun, or a repeat); one whose total went down
+// is reported once, and logged: the adapter then stops usage, as the stored
+// path does.
+func (f *follower) usage(params json.RawMessage) error {
+	var p struct {
+		TurnID     string `json:"turnId"`
+		TokenUsage struct {
+			Total json.RawMessage `json:"total"`
+			Last  json.RawMessage `json:"last"`
+		} `json:"tokenUsage"`
+	}
+	readable := json.Unmarshal(params, &p) == nil && len(p.TokenUsage.Last) > 0
+	if !readable {
+		return nil // not a usage update this stream can read
+	}
+	total := compactJSON(p.TokenUsage.Total)
+	prev := f.log.lastTotal()
+	if total != "" && total == prev {
+		return nil
+	}
+	if decreased(prev, total) {
+		f.reportOnce(fmt.Sprintf("Codex session %s: its token usage went down; no more usage is shown for it", f.id))
+	}
+	if err := f.flushDeltas(); err != nil {
+		return err
+	}
+	return f.append(logEntry{Op: opUsage, TurnID: p.TurnID, At: formatTime(time.Now()), Total: p.TokenUsage.Total, Last: p.TokenUsage.Last}, "")
+}
+
+// decreased reports whether a usage total went down from prev.
+func decreased(prev, total string) bool {
+	var a, b tokenCounts
+	if json.Unmarshal([]byte(prev), &a) != nil || json.Unmarshal([]byte(total), &b) != nil || !a.valid() || !b.valid() {
+		return false
+	}
+	return *b.Input < *a.Input || *b.Cached < *a.Cached || *b.Output < *a.Output
 }
 
 // delta coalesces a delta for an item not logged completed.

@@ -245,7 +245,8 @@ and `FinalFlush`. Refusals wrap one exported error each: `ErrInvalidID`,
   symbolic link, appended a line at a time): the daemon's item
   notifications as received, the history (`thread/turns/list`) of items not
   already logged completed, agent text and command output deltas
-  coalesced per item every 250 ms, and model changes. A rerun reads the log
+  coalesced per item every 250 ms, model changes and token usage updates. A
+  rerun reads the log
   back and logs no completed item twice.
 - The adapter: each item mapped with the CLI's
   `transcript.CodexNotificationRecords`, with the text and output that
@@ -256,15 +257,19 @@ and `FinalFlush`. Refusals wrap one exported error each: `ErrInvalidID`,
   history is in (at most 30 s after `end`; else the stream stops without
   ending), then `thread/unsubscribe`.
 
-**Promises:** only the session's thread is subscribed; it never answers
-the daemon's requests to clients (approvals belong to the user's Codex)
-and never writes Codex's files or settings. A completed item reads the same
-live and stored: its folded line equals `transcript.Convert`'s for the same
-item of the rollout, on role, message content and tool results (the time,
-the order, usage and the model may differ: the stored path puts usage and
-the model on a call's last assistant line, which the live stream has no
-source for yet, so no `config` event names the model either). Reasoning and other items the mapping doesn't show are
-shown on neither side.
+**Promises:** only the session's thread is subscribed; it never answers the
+daemon's requests to clients (approvals belong to the user's Codex) and
+never writes Codex's files or settings. A completed item reads the same live
+and stored: its folded line equals `transcript.Convert`'s for the same item
+of the rollout, on role, message content, tool results, and the call's usage
+and model (only the time and the order may differ). Each model call's usage
+comes from the daemon's `thread/tokenUsage/updated`, logged in order with
+the items: its `last` (never a difference of totals, since after a resume or
+attach the session's earlier usage is unknown) goes on the call's last
+assistant line, or on a usage-only line for a call without one, with the
+latest model, as the stored path does; a repeated total is skipped, and a
+counter going down stops usage, as stored. Reasoning and other items the
+mapping doesn't show are shown on neither side.
 
 ### Credentials and routing: `entireapi`
 

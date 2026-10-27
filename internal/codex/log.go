@@ -26,27 +26,30 @@ var logDir = []string{".entire", "tmp", "codex"}
 
 // logEntry is one line of the log.
 type logEntry struct {
-	Op         string          `json:"op"`                   // item, text, output, model, history
+	Op         string          `json:"op"`                   // item, text, output, model, history, usage
 	Method     string          `json:"method,omitempty"`     // item: item/started | item/completed
 	Params     json.RawMessage `json:"params,omitempty"`     // item: the notification's params as received
 	ItemID     string          `json:"itemId,omitempty"`     // text, output
-	TurnID     string          `json:"turnId,omitempty"`     // history
+	TurnID     string          `json:"turnId,omitempty"`     // history, usage
 	TurnStatus string          `json:"turnStatus,omitempty"` // history
-	At         string          `json:"at,omitempty"`         // RFC 3339 UTC ms: text, output, model, history
+	At         string          `json:"at,omitempty"`         // RFC 3339 UTC ms: text, output, model, history, usage
 	Text       string          `json:"text,omitempty"`       // text, output
 	Model      string          `json:"model,omitempty"`      // model
 	Item       json.RawMessage `json:"item,omitempty"`       // history: the ThreadItem
+	Total      json.RawMessage `json:"total,omitempty"`      // usage: tokenUsage.total as received
+	Last       json.RawMessage `json:"last,omitempty"`       // usage: tokenUsage.last as received
 }
 
 // threadLog is an open log, appended to by one Follow. Safe for concurrent
 // use.
 type threadLog struct {
-	mu   sync.Mutex
-	f    *os.File
-	done map[string]bool // IDs of items logged completed
-	max  int             // the longest line appended or read back, newline excluded
-	last string          // the last model line's model, read back
-	err  error           // a failed append's error, returned by every later one
+	mu    sync.Mutex
+	f     *os.File
+	done  map[string]bool // IDs of items logged completed
+	max   int             // the longest line appended or read back, newline excluded
+	last  string          // the last model line's model, read back
+	total string          // the last usage line's total, compacted
+	err   error           // a failed append's error, returned by every later one
 }
 
 // logPath is the log of thread id in checkout repo.
@@ -192,9 +195,14 @@ func (l *threadLog) note(line []byte) {
 		Params     struct {
 			Item itemHead `json:"item"`
 		} `json:"params"`
-		Item itemHead `json:"item"`
+		Item  itemHead        `json:"item"`
+		Total json.RawMessage `json:"total"`
 	}
 	if json.Unmarshal(line, &h) != nil {
+		return
+	}
+	if h.Op == opUsage {
+		l.total = compactJSON(h.Total)
 		return
 	}
 	id := h.Item.ID
@@ -245,7 +253,26 @@ func (l *threadLog) append(e logEntry) error {
 			l.done[id] = true
 		}
 	}
+	if e.Op == opUsage {
+		l.total = compactJSON(e.Total)
+	}
 	return nil
+}
+
+// lastTotal is the last usage line's total, compacted ("" for none).
+func (l *threadLog) lastTotal() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.total
+}
+
+// compactJSON is raw compacted ("" when it isn't JSON).
+func compactJSON(raw json.RawMessage) string {
+	var b bytes.Buffer
+	if json.Compact(&b, raw) != nil {
+		return ""
+	}
+	return b.String()
 }
 
 // lastModel is the model of the last model line read back on open ("" for

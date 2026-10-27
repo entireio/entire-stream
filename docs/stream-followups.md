@@ -315,17 +315,15 @@ what, why, and where it goes, following
 
 ## Codex
 
-39. **Live usage and model.** What: send each model call's token usage and
-    model on the live stream. Why: the stored item path puts per-call usage
-    and the model on a call's last assistant line (an `OpUsage` record with
-    `CallUsage.Model`), but the live stream has no usage source yet, so live
-    lines have no usage and no model, and since `sessionsource` takes the
-    session's model from usage records, no `config` event names it either
-    (the log's `model` lines from the daemon aren't sent). The daemon's
-    `thread/tokenUsage/updated` notifications
-    are a candidate. Where: `codex` (`Follow`: log them; the adapter: map
-    them, if the CLI adds a live entry point for usage) and the CLI's
-    `transcript` (`CodexLive` or a usage counterpart).
+39. **Usage of calls before the subscribe.** What: give the model calls
+    that finished before `Follow` subscribed their usage live. Why: live
+    lines carry each call's usage and model from the daemon's
+    `thread/tokenUsage/updated`, but `thread/turns/list` carries no usage,
+    so the calls of a new session's first moments (before its first turn
+    is saved and it can be subscribed) or before an attach have none live,
+    while the checkpoint has them. Where: `codex` (`Follow`: read the
+    rollout's `token_count` lines for the history, if the daemon gives no
+    usage history), or the daemon's API.
 
 40. **Attaching plain `codex` sessions.** What: stream a session the user
     started with plain `codex`. Why: it runs in-process, not on the daemon,
