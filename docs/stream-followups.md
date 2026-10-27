@@ -408,10 +408,23 @@ what, why, and where it goes, following
     folder of the checkout; and that `CURSOR_DATA_DIR` moves the
     transcripts in this version. Why: the design comes from
     cursor-agent 2026.10.19's code and file metadata, and the tests use a
-    fake. Where: a manual run; fixes in `cursor` or `streamcmd`.
+    fake. Where: a manual run; fixes in `cursor` or `streamcmd`. Verified on
+    2026-10-27 (cursor-agent 2026.10.19): `--new-session-id` names an
+    interactive session, and the rewrite at the second turn (dropping the
+    first `turn_ended`) kept one stream; `stream-replay --check` matched
+    apart from item 48.
 
 47. **The CLI's Cursor folder name.** What: collapse runs of `-` in the
     CLI's `SanitizePathForCursor`, as Cursor does (`/a/.b` is `a-b`). Why:
     the CLI looks for a transcript in the wrong folder when the path has
     two non-alphanumeric characters in a row. Where: entireio/cli
     (`agent/cursor`).
+
+48. **Messages with several text blocks flatten differently.** What: make
+    `stream-replay --check` and entire-api's live snapshot flatten a
+    message's text blocks the same way. Why: the checker joins them with
+    a blank line (then collapses whitespace), the snapshot concatenates
+    them with nothing between, so a Cursor reply written as two text
+    blocks reads `[REDACTED]done …` on the server and `[REDACTED] done …`
+    in the check; the streamed blocks themselves match `Convert`. Where:
+    `tools/stream-replay` (`check.go`), or entire-api's snapshot text.
