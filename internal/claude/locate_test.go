@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -141,6 +142,29 @@ func TestList(t *testing.T) {
 	// No Claude home yet: nothing.
 	if listed, err := List(Config{Repo: e.repo, ClaudeHome: filepath.Join(t.TempDir(), "none")}); err != nil || len(listed) != 0 {
 		t.Fatalf("listed %v, %v", listed, err)
+	}
+}
+
+// A busy sibling whose store shares the checkout's prefix (/repo-other
+// for /repo) doesn't hide the checkout's older sessions from List.
+func TestListPastABusySibling(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	t0 := time.Now().Add(-time.Hour).Truncate(time.Second)
+	session := func(dir, id string, at time.Time) {
+		path := e.transcript(dir, id)
+		write(t, path, userLine(dir, id))
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	session(e.repo, "mine", t0)
+	for i := range maxListed + 10 {
+		session(e.repo+"-other", fmt.Sprintf("o%d", i), t0.Add(time.Duration(i+1)*time.Second))
+	}
+	listed, err := List(e.cfg)
+	if err != nil || len(listed) != 1 || listed[0].ID != "mine" {
+		t.Fatalf("List = %+v, %v; want only mine", listed, err)
 	}
 }
 
