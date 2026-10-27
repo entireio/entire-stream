@@ -1,9 +1,10 @@
 // Package streamcmd is `entire stream`, the Entire external command that streams
-// Claude Code and Pi sessions to entire-api's live sessions: it parses flags,
-// builds the live stream's layers (claude or pi, sessionsource, livestream,
-// entireapi) and connects them. Its commands launch a Claude session
-// (claude) or a Pi session (pi), stream one that is already open (attach)
-// and list the checkout's sessions (list).
+// Claude Code, Pi and Factory AI Droid sessions to entire-api's live sessions:
+// it parses flags, builds the live stream's layers (claude, pi or droid,
+// sessionsource, livestream, entireapi) and connects them. Its commands launch
+// a Claude session (claude), a Pi session (pi) or a Droid session (droid),
+// stream one that is already open (attach) and list the checkout's sessions
+// (list).
 package streamcmd
 
 import (
@@ -25,9 +26,13 @@ import (
 const (
 	claudeUsage = "entire stream claude [--context NAME] [-- claude-args...]"
 	piUsage     = "entire stream pi [--context NAME] [-- pi-args...]"
-	attachUsage = "entire stream attach claude:<id>|pi:<id> [--context NAME]"
+	droidUsage  = "entire stream droid [--context NAME] [-- droid-args...]"
+	attachUsage = "entire stream attach claude:<id>|pi:<id>|droid:<id> [--context NAME]"
 	listUsage   = "entire stream list"
 )
+
+// helpCmd is the help subcommand, of entire stream and of droid.
+const helpCmd = "help"
 
 // The local-development overrides of the stream target, from the
 // environment only (the dispatcher forwards ENTIRE_* to plugins).
@@ -62,16 +67,24 @@ and a sessionDir setting aren't supported). While Pi runs, status goes to
 .entire/tmp/stream.log.
 `
 
+// droidAbout describes `entire stream droid` in its -h.
+const droidAbout = `Runs Droid in this terminal and streams its session to Entire. Exits with
+Droid's exit code. Arguments after -- go to Droid: --resume <id>, resume <id>
+and --resume --last resume a session (the picker, --fork, --cwd, --worktree,
+session links and exec aren't supported). While Droid runs, status goes to
+.entire/tmp/stream.log.
+`
+
 // attachAbout describes `entire stream attach` in its -h.
-const attachAbout = `Streams a session that is already open, claude:<session-id> or
-pi:<session-id>, history first, then live, until Ctrl-C. Ctrl-C leaves the
+const attachAbout = `Streams a session that is already open, claude:<session-id>,
+pi:<session-id> or droid:<session-id>, history first, then live, until Ctrl-C. Ctrl-C leaves the
 stream open: the next attach resumes it. Get the reference from
 'entire stream list'.
 `
 
 // listAbout describes `entire stream list` in its -h.
-const listAbout = `Lists this checkout's Claude and Pi sessions, newest first, as
-claude:<session-id> and pi:<session-id>.
+const listAbout = `Lists this checkout's Claude, Pi and Droid sessions, newest first, as
+claude:<session-id>, pi:<session-id> and droid:<session-id>.
 `
 
 // newFlagSet is a command's flag set; -h prints its synopsis, about,
@@ -111,13 +124,15 @@ func (o *streamOptions) define(flags *flag.FlagSet) {
 
 // usage is the command's help: what it does, its commands and its flag.
 func usage() string {
-	return `Stream Claude Code and Pi sessions to Entire, live.
+	return `Stream Claude Code, Pi and Droid sessions to Entire, live.
 
 Usage:
   ` + claudeUsage + `
       run Claude here and stream it
   ` + piUsage + `
       run Pi here and stream it
+  ` + droidUsage + `
+      run Droid here and stream it
   ` + attachUsage + `
       stream an open session until Ctrl-C
   ` + listUsage + `
@@ -149,13 +164,15 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 	switch args[0] {
 	case "agent-help":
 		return agentHelp(args[1:], out)
-	case "-h", "-help", "--help", "help":
+	case "-h", "-help", "--help", helpCmd:
 		fmt.Fprint(out, usage())
 		return nil
 	case "claude":
 		return runClaude(ctx, args[1:], in, out, errout)
 	case "pi":
 		return runPi(ctx, args[1:], in, out, errout)
+	case droidBinName:
+		return runDroid(ctx, args[1:], in, out, errout)
 	case "attach":
 		return runAttach(ctx, args[1:], errout)
 	case "list":

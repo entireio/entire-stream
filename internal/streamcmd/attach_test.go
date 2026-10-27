@@ -213,8 +213,10 @@ func TestParseRef(t *testing.T) {
 	for _, tt := range []struct{ ref, agent, id, err string }{
 		{ref: "claude:x", agent: "claude", id: "x"},
 		{ref: "pi:0199ab", agent: "pi", id: "0199ab"},
-		{ref: "codex:x", err: "claude:<session-id> or pi:<session-id>"},
-		{ref: "x", err: "names no agent: use claude:x or pi:x"},
+		{ref: "droid:0d1e", agent: "droid", id: "0d1e"},
+		{ref: "droid:x:agent:a1", agent: "droid", id: "x:agent:a1"}, // Locate refuses the ID
+		{ref: "codex:x", err: "claude:<session-id>, pi:<session-id> or droid:<session-id>"},
+		{ref: "x", err: "names no agent: use claude:x, pi:x or droid:x"},
 		{ref: "x:agent:a1", err: "attach claude:x"},
 		{ref: "claude:x:agent:a1", err: "attach claude:x"},
 		{ref: "pi:", err: "missing the session ID"},
