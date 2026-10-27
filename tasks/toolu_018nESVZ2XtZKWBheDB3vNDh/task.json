@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_018nESVZ2XtZKWBheDB3vNDh",
+  "agent_id": "a38b9601fcf436a1c",
+  "subagent_type": "general-purpose",
+  "task_description": "sessionsource: survive in-place rewrites",
+  "token_usage": {
+    "input_tokens": 78,
+    "cache_creation_tokens": 142210,
+    "cache_read_tokens": 4130841,
+    "output_tokens": 415,
+    "api_call_count": 39
+  },
+  "started_at": "2026-10-27T13:47:45.083813-07:00",
+  "completed_at": "2026-10-27T14:05:02.656931-07:00"
+}
