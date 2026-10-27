@@ -480,12 +480,13 @@ so a session is found and checked without hooks.
   launches in the current folder on `ErrUnknownSession` and `ErrUnreadable`
   (claude still resumes such a session) and refuses on the others.
 - `List(cfg)`: the stores whose name starts with the checkout's encoded path
-  (cut to 200 characters; at most 256 stores), the newest 500 transcripts'
-  first lines read, those inside the checkout returned newest first.
+  (cut to 200 characters; at most 256 stores, in directory order), the first
+  lines of at most 16 384 transcripts read newest first, and up to 500 of
+  those inside the checkout returned newest first.
   `Latest(cfg, dir)`: the newest transcript of `dir`'s own store, which is
   what `claude --continue` in `dir` continues; for a long store name, the
   newest transcript of the stores with its prefix whose `cwd` encodes as
-  `dir` does (Claude's rule for such stores).
+  `dir` does (Claude's rule for such stores; at most 16 384 read).
 - `Follow(ctx, cfg, s, starter, end)`: fsnotify on the session's store and
   its `subagents/` folder (subscribed before anything is read); the root's
   stream starts once its transcript exists ("Waiting for Claude session …"
