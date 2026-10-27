@@ -21,11 +21,11 @@
     "output_tokens": 0,
     "api_call_count": 0,
     "subagent_tokens": {
-      "input_tokens": 18,
-      "cache_creation_tokens": 17039,
-      "cache_read_tokens": 1835893,
-      "output_tokens": 150,
-      "api_call_count": 9
+      "input_tokens": 10,
+      "cache_creation_tokens": 5418,
+      "cache_read_tokens": 1121865,
+      "output_tokens": 69,
+      "api_call_count": 5
     }
   }
 }
