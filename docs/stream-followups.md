@@ -274,9 +274,12 @@ what, why, and where it goes, following
 
 34. **Pi migrates old session files while `follow` reads them.** What: don't
     stream a half-migrated file. Why: Pi rewrites a session file older than
-    version 3 when it opens it, while `Follow` may already be reading it, so
-    such a session can stream mixed content; start a new session, or attach
-    after Pi migrated it. Where: `pi` (`Follow`; detect the header version).
+    version 3 when it opens it, while `Follow` may already be reading it.
+    `sessionsource` now replays such a rewrite and starts a new stream when
+    its events differ, so mixed content is no longer streamed, but a
+    migration that keeps every line's length is read on as an append; start
+    a new session, or attach after Pi migrated it. Where: `pi` (`Follow`;
+    detect the header version).
 
 35. **A busy sibling can hide Claude sessions from `list`.** What: count
     only the checkout's sessions toward `claude.List`'s 500, with a
@@ -317,3 +320,16 @@ what, why, and where it goes, following
     the state directory, using `claim` for the lock) and `streamcmd` (call
     it from `startStreaming`). An earlier build's `streaming.json` and
     `streaming.json.lock` in `.entire/tmp/` can go the same way.
+
+39. **Rewrites the tail check can't see.** What: detect a transcript
+    rewritten while no stream reads it, and one that keeps every line's
+    length. Why: `sessionsource` tells a rewrite from an append by the last
+    1 KiB it read and the file's identity, and verifies a replay against a
+    digest it keeps only in memory. A rewrite that changes no length before
+    that tail (a same-length title) is read on as an append, and a resume
+    (`ResetTo`, after a restart or a lower ack) rereads from line 1 with
+    nothing to compare, so a transcript compacted or rewound while nothing
+    streamed it resumes the old stream with other events. Where:
+    `sessionsource` (a digest of the acked events in the stream state, via
+    `livestream`'s saved entry, or a digest of every line read); state
+    format change.
