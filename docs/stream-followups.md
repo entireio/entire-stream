@@ -339,25 +339,25 @@ what, why, and where it goes, following
     threads of other folders can push the checkout's out of `entire stream
     list`. Where: `codex` (`List`: follow `nextCursor`, bounded).
 
-42. **`thread/closed` is unverified.** What: check against a real daemon
-    that `thread/closed` arrives when an attached session's UI exits. Why:
-    it never appeared in a capture, so it is handled from the schema only;
-    without it, an attached session ends only on Ctrl-C. (Command output as
+42. **An attached Codex session never ends by itself.** Checked against a
+    real daemon on 2026-10-26: when the Codex UI of an attached thread
+    quits, no `thread/closed` arrives, and the thread stays loaded after
+    both the UI and our stream left (our stream had unsubscribed on
+    Ctrl-C; the thread was still in `thread/loaded/list`). The schema has
+    no "client left" notification, and `thread/status/changed` only says
+    notLoaded, idle, active or systemError. So `attach codex:` ends only on
+    Ctrl-C, which leaves the session's stream open, and "loaded" doesn't
+    mean a UI is running: `attach` accepts a thread no UI has open and
+    streams nothing new until Ctrl-C. (`thread/closed` is still handled, in
+    case a daemon sends it. Command output as
     `item/commandExecution/outputDelta` was verified end to end on
     2026-10-25; Codex sends no delta for a command's first output chunk,
-    which appears only once the command completes.) Where: an end-to-end
-    run against a real daemon; fixes in `codex` (`Follow`).
+    which appears only once the command completes.) Open question, not
+    done: end an attach after some minutes of `idle` status with nothing
+    new, accepting that a user who returns later gets a new stream. Where:
+    `codex` (`Follow`).
 
-43. **Does `thread/unsubscribe` unload a thread?** What: find out whether
-    the last subscriber's unsubscribe unloads a thread `entire stream codex
-    resume` (or attach) subscribed. Why: `thread/resume` loads a stored
-    thread and it stays loaded after its subscriber leaves (the daemon
-    probe), so a thread may stay loaded with no UI: `attach` would then
-    accept it and stream nothing new until Ctrl-C. Where: an end-to-end run
-    against a real daemon; `codex` (`Loaded`: tell a UI's thread from a
-    leftover one, if the daemon allows).
-
-44. **Late history stops the stream unended.** What: end the session even
+43. **Late history stops the stream unended.** What: end the session even
     when its history arrives more than 30 s after Codex exits. Why: `Follow`
     never ends a session before its history and held notifications are
     logged, and gives up after `historyWait` (30 s): the stream then stops
@@ -365,7 +365,7 @@ what, why, and where it goes, following
     Where: `codex` (`Follow`: a longer wait, or end with what was logged and
     note it).
 
-45. **Codex subagents.** What: stream a Codex thread's subagents as linked
+44. **Codex subagents.** What: stream a Codex thread's subagents as linked
     child sessions. Why: out of scope for the first version (the spec's
     "Out of scope"): their threads are skipped by discovery and `list`, and
     a spawn shows as a tool call without a linked child. Where: `codex`
@@ -373,13 +373,13 @@ what, why, and where it goes, following
     and follow them as `claude` does its subagents), `Transcript.Subagents`,
     and the CLI's mapping (`result.agent.id` is set for spawns already).
 
-46. **Codex logs are never cleaned up.** What: remove old thread logs from
+45. **Codex logs are never cleaned up.** What: remove old thread logs from
     `.entire/tmp/codex/`. Why: each followed thread's log
     (`<thread>.jsonl`) grows with the session and stays after it ends; a
     rerun needs it only while the stream may be resumed. Where: `codex` (or
     `streamcmd`), for logs whose stream is closed in the stream state.
 
-47. **Items the CLI can't read are skipped uncounted.** What: count and
+46. **Items the CLI can't read are skipped uncounted.** What: count and
     report items the CLI's mapping can't read (no ID, an unknown shape) or
     doesn't show. Why: `CodexNotificationRecords` returns no records for
     them and the adapter drops them silently, so a missing item leaves no

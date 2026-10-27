@@ -105,7 +105,10 @@ then what it writes, until Ctrl-C. A bare ID, a Claude subagent's ID and
 another checkout's session are refused. A Codex session must be open on
 Codex's daemon: one started by `entire stream codex` or by `codex --remote
 unix://`; a plain `codex` session isn't visible there and can't be
-attached.
+attached. An attached Codex session ends only on Ctrl-C, which leaves its
+stream open: the daemon says nothing when its Codex UI quits, and keeps the
+thread loaded after, so `attach` also accepts a thread no UI has open (it
+then streams nothing new).
 
 The only flag is `--context NAME` (the `entire` login context), on `claude`,
 `pi`, `codex` and `attach`; `ENTIRE_CONTEXT=NAME entire stream …` works too

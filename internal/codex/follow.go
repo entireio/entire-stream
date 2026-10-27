@@ -73,8 +73,10 @@ var defaultFollowTiming = followTiming{
 //     at the item's completion, model changes. Each append calls the
 //     stream's Changed, debounced to 250 ms.
 //
-// When end closes (Codex exited) or the thread closes, Follow waits for the
-// daemon to be quiet for 750 ms (at most 5 s), ends the session, flushes it
+// When end closes (Codex exited), or the thread closes (thread/closed: handled,
+// but a real daemon was seen not to send it when an attached thread's UI
+// quits, so an attach, which has no end, ends only with ctx), Follow waits for
+// the daemon to be quiet for 750 ms (at most 5 s), ends the session, flushes it
 // within Config.FinalFlush, unsubscribes, stops it and returns nil; end
 // before the stream started reports that nothing was streamed. When ctx
 // ends, Follow unsubscribes and stops the stream without ending it, and

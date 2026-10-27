@@ -140,7 +140,7 @@ func attachCodex(ctx context.Context, o streamOptions, ref, id string, errout io
 	}
 	defer s.client.Close()
 	status.printf("attached to Codex session %s (it runs in %s); Ctrl-C stops streaming and leaves the stream open", id, session.Dir)
-	err = codex.Follow(ctx, cfg, session, s.starter, nil) // no end signal: until Ctrl-C or thread/closed
+	err = codex.Follow(ctx, cfg, session, s.starter, nil) // no end signal: until Ctrl-C (the daemon sends none when the UI quits)
 	stop()
 	s.client.Close()
 	status.summary(s.starter.started(), project.Repo, "")

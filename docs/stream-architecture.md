@@ -253,9 +253,12 @@ and `FinalFlush`. Refusals wrap one exported error each: `ErrInvalidID`,
   deltas gave a running item; an item from history shows its own text and
   output until it completes (deltas since the subscribe overlap it), and an item
   still running when its turn ended shows failed.
-- Ending: when `end` closes (Codex exited) or the thread closes, after the
-  history is in (at most 30 s after `end`; else the stream stops without
-  ending), then `thread/unsubscribe`.
+- Ending: when `end` closes (Codex exited under `entire stream codex`),
+  after the history is in (at most 30 s after `end`; else the stream stops
+  without ending), then `thread/unsubscribe`. An attach has no `end`: the
+  daemon sends nothing when the thread's Codex UI quits (no
+  `thread/closed`, handled should it come; the thread stays loaded), so an
+  attach ends only on Ctrl-C, which leaves its stream open.
 
 **Promises:** only the session's thread is subscribed; it never answers the
 daemon's requests to clients (approvals belong to the user's Codex) and
