@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01CJpgDv7oqDSNk91QAMcLxm",
+  "agent_id": "a4145d2514177b86e",
+  "subagent_type": "superpowers:code-reviewer",
+  "task_description": "Adversarial review of PR 23",
+  "token_usage": {
+    "input_tokens": 18,
+    "cache_creation_tokens": 51723,
+    "cache_read_tokens": 483920,
+    "output_tokens": 115,
+    "api_call_count": 9
+  },
+  "started_at": "2026-10-26T17:57:50.745027-07:00",
+  "completed_at": "2026-10-26T18:00:12.020715-07:00"
+}
