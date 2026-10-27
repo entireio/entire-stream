@@ -48,10 +48,9 @@ const (
 	maxStoreFiles = 1 << 14
 	// maxListed bounds the sessions List returns, newest first.
 	maxListed = 500
-	// maxHeaders bounds the transcripts List checks (their first lines are
-	// read), newest first, to find them: those of siblings sharing the
-	// checkout's prefix are read, then left out, without counting toward
-	// maxListed.
+	// maxHeaders bounds the transcripts List and Latest check (their first
+	// lines are read), newest first: those of siblings sharing the prefix
+	// are read, then left out, without counting toward maxListed.
 	maxHeaders = 1 << 14
 	// maxCWDLines and maxCWDBytes bound reading a transcript's first lines
 	// for its cwd. A line may hold a pasted image.
@@ -315,8 +314,8 @@ func Latest(cfg Config, dir string) (Listed, error) {
 
 // latestLong is Latest for a launch directory whose project store is known
 // only by its prefix (st.prefix): of the transcripts in the stores with that
-// prefix, newest first (at most maxListed read), the first whose cwd has
-// the launch directory's encoded name.
+// prefix, newest first (the first lines of at most maxHeaders read), the
+// first whose cwd has the launch directory's encoded name.
 func latestLong(cfg Config, st *store) (Listed, error) {
 	_, stores, err := st.findLong("")
 	if errors.Is(err, fs.ErrNotExist) {
@@ -351,7 +350,7 @@ func latestLong(cfg Config, st *store) (Listed, error) {
 	})
 	want := encodeDir(st.launch)
 	for i, c := range candidates {
-		if i >= maxListed {
+		if i >= maxHeaders {
 			break
 		}
 		if cwd, err := c.store.cwd(c.id + ".jsonl"); err == nil && encodeDir(filepath.Clean(cwd)) == want {
