@@ -189,8 +189,9 @@ Limits:
   `/resume` and `/fork` inside a running Codex start another session,
   which is reported, not followed. Model calls finished before the stream
   subscribed (a new session's first moments, or before an attach) have no
-  token usage live: the daemon's history carries none. `list` shows the
-  checkout's sessions among the 200 most recent of every folder.
+  token usage live: the daemon's history carries none. `list` shows at
+  most 200 Codex sessions of the checkout, found among the 4,000 most
+  recent of every folder (it says so when it stops there).
 - An attached session never gets `session.close` (there is no end signal): it
   stays open until the next run or the server's retention.
 - The `--resume` picker and `--fork-session` without `--session-id` are

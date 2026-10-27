@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -416,5 +417,38 @@ func TestSymlinkedCheckout(t *testing.T) {
 	}
 	if kinds, ok := p["sourceKinds"].([]any); !ok || len(kinds) != 2 {
 		t.Fatalf("Latest's sourceKinds = %v", p["sourceKinds"])
+	}
+}
+
+// List pages through thread/list: a checkout thread behind two pages of
+// other folders' newer threads is listed; past 20 pages, it stops and says
+// so.
+func TestListPages(t *testing.T) {
+	t.Parallel()
+	for name, others := range map[string]int{"page 3": 2*listLimit + 5, "past the bound": maxListPages * listLimit} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			d, cfg, r := setup(t)
+			elsewhere := t.TempDir()
+			threads := []codextest.Thread{listed(threadA, cfg.Repo, 1)}
+			for i := range others {
+				threads = append(threads, listed(fmt.Sprintf("01a17007-0000-7000-8000-%012d", i+100), elsewhere, int64(1000+i)))
+			}
+			d.SetThreads(threads...)
+			got, err := List(t.Context(), cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pages := len(requests(d, "thread/list"))
+			if others < maxListPages*listLimit {
+				if len(got) != 1 || got[0].ID != threadA || pages != 3 {
+					t.Fatalf("listed %v in %d pages, want %s in 3", got, pages, threadA)
+				}
+				return
+			}
+			if len(got) != 0 || pages != maxListPages || len(r.all()) != 1 || !strings.Contains(r.all()[0], "4000 threads") {
+				t.Fatalf("listed %v in %d pages, reports %q", got, pages, r.all())
+			}
+		})
 	}
 }

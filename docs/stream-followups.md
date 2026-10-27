@@ -333,13 +333,7 @@ what, why, and where it goes, following
     session's rollout file instead of the daemon (the CLI's rollout item
     path maps it already), chosen when the daemon doesn't know the ID.
 
-41. **`List` sees the 200 most recent threads.** What: page through
-    `thread/list` until the checkout's threads are all found. Why: it reads
-    one page of 200 threads of every folder and keeps the checkout's, so
-    threads of other folders can push the checkout's out of `entire stream
-    list`. Where: `codex` (`List`: follow `nextCursor`, bounded).
-
-42. **An attached Codex session never ends by itself.** Checked against a
+41. **An attached Codex session never ends by itself.** Checked against a
     real daemon on 2026-10-26: when the Codex UI of an attached thread
     quits, no `thread/closed` arrives, and the thread stays loaded after
     both the UI and our stream left (our stream had unsubscribed on
@@ -357,7 +351,7 @@ what, why, and where it goes, following
     new, accepting that a user who returns later gets a new stream. Where:
     `codex` (`Follow`).
 
-43. **Late history stops the stream unended.** What: end the session even
+42. **Late history stops the stream unended.** What: end the session even
     when its history arrives more than 30 s after Codex exits. Why: `Follow`
     never ends a session before its history and held notifications are
     logged, and gives up after `historyWait` (30 s): the stream then stops
@@ -365,7 +359,7 @@ what, why, and where it goes, following
     Where: `codex` (`Follow`: a longer wait, or end with what was logged and
     note it).
 
-44. **Codex subagents.** What: stream a Codex thread's subagents as linked
+43. **Codex subagents.** What: stream a Codex thread's subagents as linked
     child sessions. Why: out of scope for the first version (the spec's
     "Out of scope"): their threads are skipped by discovery and `list`, and
     a spawn shows as a tool call without a linked child. Where: `codex`
@@ -373,13 +367,13 @@ what, why, and where it goes, following
     and follow them as `claude` does its subagents), `Transcript.Subagents`,
     and the CLI's mapping (`result.agent.id` is set for spawns already).
 
-45. **Codex logs are never cleaned up.** What: remove old thread logs from
+44. **Codex logs are never cleaned up.** What: remove old thread logs from
     `.entire/tmp/codex/`. Why: each followed thread's log
     (`<thread>.jsonl`) grows with the session and stays after it ends; a
     rerun needs it only while the stream may be resumed. Where: `codex` (or
     `streamcmd`), for logs whose stream is closed in the stream state.
 
-46. **Items the CLI can't read are skipped uncounted.** What: count and
+45. **Items the CLI can't read are skipped uncounted.** What: count and
     report items the CLI's mapping can't read (no ID, an unknown shape) or
     doesn't show. Why: `CodexNotificationRecords` returns no records for
     them and the adapter drops them silently, so a missing item leaves no

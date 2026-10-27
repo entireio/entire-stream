@@ -195,9 +195,9 @@ func TestListThreadsFilters(t *testing.T) {
 		codextest.Thread{ID: "bad", CWD: workDir, UpdatedAt: 70, Source: vscode},
 	)
 	c := connect(t, d)
-	got, err := listThreads(t.Context(), c, []string{workDir}, rootSourceKinds)
-	if err != nil {
-		t.Fatal(err)
+	got, next, err := listThreads(t.Context(), c, []string{workDir}, rootSourceKinds, "")
+	if err != nil || next != "" {
+		t.Fatalf("listThreads: next %q, %v", next, err)
 	}
 	var ids []string
 	for _, th := range got {

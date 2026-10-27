@@ -155,7 +155,8 @@ func attachCodex(ctx context.Context, o streamOptions, ref, id string, errout io
 // without it, Codex's sessions are skipped with a note, and without codex,
 // quietly.
 func codexListed(ctx context.Context, repo string, errout io.Writer) (rows []listed, ran bool, err error) {
-	sessions, err := codex.List(ctx, codex.Config{Repo: repo, CodexBin: codexBinName})
+	sessions, err := codex.List(ctx, codex.Config{Repo: repo, CodexBin: codexBinName,
+		Report: func(msg string) { fmt.Fprintf(errout, "%s%s\n", statusPrefix, msg) }})
 	switch {
 	case errors.Is(err, codex.ErrNoCodex):
 		return nil, false, nil

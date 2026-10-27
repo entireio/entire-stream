@@ -138,27 +138,34 @@ var rootSourceKinds = []string{"cli", "vscode", "exec", "appServer", "unknown"}
 // from.
 var interactiveSourceKinds = []string{"cli", "vscode"}
 
-// listThreads returns the non-subagent threads of the given source kinds
-// whose cwd is exactly one of cwds (every folder's for none), newest first
-// by update, at most listLimit.
-func listThreads(ctx context.Context, c *conn, cwds, kinds []string) ([]Thread, error) {
+// listThreads returns one page (listLimit threads, from cursor: "" for the
+// first) of the non-subagent threads of the given source kinds whose cwd is
+// exactly one of cwds (every folder's for none), newest first by update,
+// and the next page's cursor ("" after the last).
+func listThreads(ctx context.Context, c *conn, cwds, kinds []string, cursor string) (threads []Thread, next string, err error) {
 	var r struct {
-		Data []Thread `json:"data"`
+		Data       []Thread `json:"data"`
+		NextCursor *string  `json:"nextCursor"`
 	}
 	params := map[string]any{"sortKey": "updated_at", "limit": listLimit, "sourceKinds": kinds}
 	if len(cwds) > 0 {
 		params["cwd"] = cwds
 	}
-	if err := c.call(ctx, "thread/list", params, &r); err != nil {
-		return nil, err
+	if cursor != "" {
+		params["cursor"] = cursor
 	}
-	var out []Thread
+	if err := c.call(ctx, "thread/list", params, &r); err != nil {
+		return nil, "", err
+	}
 	for _, th := range r.Data {
 		if validID(th.ID) && !th.subagent() {
-			out = append(out, th)
+			threads = append(threads, th)
 		}
 	}
-	return out, nil
+	if r.NextCursor != nil && *r.NextCursor != cursor {
+		next = *r.NextCursor
+	}
+	return threads, next, nil
 }
 
 // subscribe subscribes the connection to a loaded thread's notifications

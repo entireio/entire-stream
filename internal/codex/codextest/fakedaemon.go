@@ -199,7 +199,8 @@ func (d *Daemon) SetResumable(id string, resumable bool) {
 }
 
 // SetThreads sets thread/list's threads (filtered by the request's cwd and
-// sourceKinds, sorted by updatedAt, newest first).
+// sourceKinds, sorted by updatedAt, newest first, paged by its limit and
+// cursor).
 func (d *Daemon) SetThreads(threads ...Thread) {
 	d.mu.Lock()
 	d.listed = slices.Clone(threads)
@@ -462,7 +463,8 @@ func (d *Daemon) answer(c *client, method string, raw json.RawMessage) (any, *re
 		case json.Unmarshal(p.CWD, &cwds) != nil:
 			return nil, &replyError{Code: codeInvalidParams, Message: "invalid cwd"}
 		}
-		return map[string]any{fieldData: d.list(cwds, p.SourceKinds, p.Limit), fieldNextCursor: nil}, nil
+		threads, next := page(d.list(cwds, p.SourceKinds), p.Cursor, p.Limit)
+		return map[string]any{fieldData: threads, fieldNextCursor: next}, nil
 	case "thread/turns/list":
 		if _, err := d.thread(p.ThreadID); err != nil {
 			return nil, err
@@ -490,7 +492,7 @@ func (d *Daemon) thread(id string) (Thread, *replyError) {
 
 // list is thread/list's answer (d.mu held): threads whose cwd is exactly
 // one of cwds (any for none).
-func (d *Daemon) list(cwds, kinds []string, limit int) []Thread {
+func (d *Daemon) list(cwds, kinds []string) []Thread {
 	out := []Thread{}
 	for _, th := range d.listed {
 		if len(cwds) > 0 && !slices.Contains(cwds, th.CWD) {
@@ -502,9 +504,6 @@ func (d *Daemon) list(cwds, kinds []string, limit int) []Thread {
 		out = append(out, th)
 	}
 	slices.SortStableFunc(out, func(a, b Thread) int { return int(b.UpdatedAt - a.UpdatedAt) })
-	if limit > 0 && len(out) > limit {
-		out = out[:limit]
-	}
 	return out
 }
 

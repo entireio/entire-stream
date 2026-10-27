@@ -119,10 +119,10 @@ func Loaded(ctx context.Context, s Session) (bool, error) {
 	return slices.Contains(ids, s.ID), nil
 }
 
-// List is the checkout's threads, newest first, as thread/list gives them:
-// the newest 200 non-subagent threads of every folder (a known limit:
-// other folders' threads can push the checkout's out), kept when their cwd
-// is in the checkout. It never starts the daemon: ErrDaemonNotRunning.
+// List is the checkout's threads, newest first: thread/list's non-subagent
+// threads of every folder, page after page, kept when their cwd is in the
+// checkout, until 200 of them or 20 pages (4,000 threads; reported). It
+// never starts the daemon: ErrDaemonNotRunning.
 func List(ctx context.Context, cfg Config) ([]Listed, error) {
 	return list(ctx, cfg, "", rootSourceKinds, false)
 }
@@ -160,8 +160,6 @@ func list(ctx context.Context, cfg Config, cwd string, kinds []string, start boo
 		return nil, fmt.Errorf("codex: %w", err)
 	}
 	defer c.close()
-	rctx, cancel := context.WithTimeout(ctx, rpcTimeout)
-	defer cancel()
 	var cwds []string
 	if cwd != "" {
 		cwds = []string{cwd}
@@ -169,17 +167,34 @@ func list(ctx context.Context, cfg Config, cwd string, kinds []string, start boo
 			cwds = append(cwds, r)
 		}
 	}
-	threads, err := listThreads(rctx, c, cwds, kinds)
-	if err != nil {
-		return nil, fmt.Errorf("codex: %w", err)
-	}
 	var out []Listed
-	for _, th := range threads {
-		if th.Ephemeral || !inCheckout(cfg.Repo, th.CWD) || (cwd != "" && resolve(th.CWD) != resolve(cwd)) {
-			continue
+	cursor := ""
+	for page := 0; ; page++ {
+		if page == maxListPages {
+			cfg.report(fmt.Sprintf("Codex: listed the newest %d threads of every folder only; older sessions of this checkout aren't shown", maxListPages*listLimit))
+			break
 		}
-		out = append(out, Listed{ID: th.ID, Dir: th.CWD, Updated: time.Unix(th.UpdatedAt, 0), Name: th.Name})
+		rctx, cancel := context.WithTimeout(ctx, rpcTimeout)
+		threads, next, err := listThreads(rctx, c, cwds, kinds, cursor)
+		cancel()
+		if err != nil {
+			return nil, fmt.Errorf("codex: %w", err)
+		}
+		for _, th := range threads {
+			if th.Ephemeral || !inCheckout(cfg.Repo, th.CWD) || (cwd != "" && resolve(th.CWD) != resolve(cwd)) {
+				continue
+			}
+			out = append(out, Listed{ID: th.ID, Dir: th.CWD, Updated: time.Unix(th.UpdatedAt, 0), Name: th.Name})
+		}
+		if next == "" || len(out) >= listLimit {
+			break
+		}
+		cursor = next
 	}
 	slices.SortStableFunc(out, func(a, b Listed) int { return b.Updated.Compare(a.Updated) })
 	return out, nil
 }
+
+// maxListPages bounds the thread/list pages list reads (listLimit threads
+// each): it stops at listLimit of the checkout's threads or this many pages.
+const maxListPages = 20
