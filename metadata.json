@@ -1,0 +1,37 @@
+{
+  "cli_version": "0.11.7-nightly.202610202101.fedd31ca10",
+  "checkpoint_id": "01M5XD3MCKSFY16S7Q2THXR1KX",
+  "strategy": "manual-commit",
+  "branch": "peyton/stream-codex",
+  "checkpoints_count": 28,
+  "files_touched": [
+    "README.md",
+    "docs/stream-architecture.md",
+    "docs/stream-followups.md",
+    "internal/codex/follow.go",
+    "internal/streamcmd/codex.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 252,
+    "cache_creation_tokens": 5102443,
+    "cache_read_tokens": 57312722,
+    "output_tokens": 65633,
+    "api_call_count": 116,
+    "subagent_tokens": {
+      "input_tokens": 244,
+      "cache_creation_tokens": 4175257,
+      "cache_read_tokens": 59685524,
+      "output_tokens": 4310,
+      "api_call_count": 120
+    }
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "tool_use_id": "toolu_013Xwe12tRgXa3yJBXFfMJTE",
+  "agent_id": "a8fe94a3b81a01a37",
+  "subagent_type": "general-purpose",
+  "task_description": "Claude list busy-sibling fix PR",
+  "started_at": "2026-10-26T17:44:48.969209-07:00"
+}
