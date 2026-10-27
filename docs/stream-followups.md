@@ -1,7 +1,8 @@
 # Stream follow-ups
 
 What is left after [the Claude stream spec](specs/claude-stream.md)
-([plan](specs/claude-stream-plan.md)) and `entire stream pi`. Each item says
+([plan](specs/claude-stream-plan.md)), `entire stream pi` and `entire
+stream droid`. Each item says
 what, why, and where it goes, following
 [the architecture](stream-architecture.md).
 
@@ -340,3 +341,67 @@ what, why, and where it goes, following
     (`Transcript.RewritesInPlace`, set by Droid and Cursor), so Claude and
     Pi keep the append-only reading; once it has run in the field, make it
     the default for every agent and drop the flag.
+
+## Droid
+
+40. **Droid's Workers.** What: stream a Worker's session (a Droid
+    subagent) as a linked child session. Why: Droid writes each Worker's
+    session as a sibling file whose header has `callingSessionId` and
+    `callingToolUseId`; `entire stream droid` leaves them out (and `list`
+    hides them), and the CLI's Droid adapter sets no `result.agent.id`, so
+    no `subagent.spawned` can name them. Where: the CLI's Droid adapter
+    (mark the launching tool call), then `droid` (find and follow the
+    sibling, as `claude` does its subagents, with `Transcript.Subagents`).
+
+41. **Telling a new Droid session apart.** What: identify the session
+    `droid` creates without relying on timing. Why: Droid takes no session
+    ID for a new interactive session, so `droid.Follow` takes the first new
+    file of the launch folder's session folder whose header isn't a
+    Worker's and names the launch folder. Two at once are refused, but
+    another `droid` starting a session there just before ours writes its
+    file would be taken for ours. Where: `droid` (`Expect`, `discover`),
+    e.g. by the child's PID if Droid records it, or a session ID option if
+    Factory adds one.
+
+42. **Session switches inside a running Droid.** What: follow the file a
+    running Droid switches to (its new-session or resume commands). Why: as
+    for Claude's `/clear` (item 24), the first stream goes quiet; `list`
+    shows the new session to `attach`. Where: `droid` (`Follow`) and
+    `streamcmd`; needs evidence of what Droid writes.
+
+43. **Refused Droid options.** What: decide for the picker (`-r` or
+    `resume` without an ID), `--fork`, `resume --fork`, `--cwd`,
+    `-w`/`--worktree`, session links, `exec`, `--last` without `--resume`
+    and `resume --last` with more operands. Why: each is refused because the
+    session, or its folder, isn't known before droid starts (or, for the
+    last two, Droid's reading of the arguments is unverified). Where:
+    `streamcmd` (`chooseDroidSession`), with `droid` following a file that
+    appears after launch, as for a new session.
+
+44. **Droid's folder naming for punctuated paths.** What: check which name
+    Droid gives the session folder of a checkout path with `.`, `_` or other
+    punctuation. Why: `Expect` and `Latest` use Droid 0.243's rule (only
+    slashes become `-`), read from its binary; the CLI's rule turns every
+    non-alphanumeric character into `-`. `Locate` and `List` scan both, but
+    a new session or `--last` in a folder named by the other rule would not
+    be found. Where: `droid` (`folderName`).
+
+45. **Droid's `--settings` and `FACTORY_HOME_OVERRIDE`.** What: check that a
+    runtime settings file can't move the sessions folder, and whether the
+    `entire` dispatcher forwards `FACTORY_HOME_OVERRIDE`. Why: `--settings`
+    is passed through on the belief that it only merges runtime settings;
+    if the dispatcher filters the variable out, `droid` and the observer
+    still agree (neither sees it), but not with a `droid` run outside
+    `entire`. Where: `streamcmd` (`chooseDroidSession`, the README).
+
+46. **`droid.Latest` picks by modification time.** What: pick what `droid
+    --resume --last` picks. Why: `Latest` takes the most recently written
+    non-Worker file of the folder (of its first 16 384 entries, as `pi`'s,
+    item 33); Droid's own rule may differ (it is given the chosen ID, so it
+    can't pick another, but it may not be the one the user meant). Where:
+    `droid` (`Latest`).
+
+47. **Droid's `btw` side sessions.** What: decide whether to stream the
+    `btw` forks Droid keeps in `sessions/btw/`. Why: they are not in
+    the launch folder's session folder, so they are neither followed nor
+    listed. Where: `droid`.
