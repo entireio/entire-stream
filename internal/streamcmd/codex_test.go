@@ -15,6 +15,7 @@ import (
 
 	"github.com/entireio/entire-stream/internal/codex"
 	"github.com/entireio/entire-stream/internal/codex/codextest"
+	"github.com/entireio/entire-stream/internal/livestream"
 )
 
 const (
@@ -119,7 +120,10 @@ curl -sf --unix-socket "$CTL" -d '{"method":"thread/started","params":{"thread":
 // turn of history.
 func (e *codexEnv) thread(t *testing.T, cwd string) {
 	t.Helper()
-	now := time.Now().Unix() // a thread of this launch, whichever way discovery reads it
+	// The TUI creates the thread after launch: a time from launch on, so
+	// discovery's poll (thread/read) accepts it whichever second Expect ran
+	// in (setup can cross a second boundary before it).
+	now := time.Now().Unix() + 60
 	e.d.SetThread(codextest.Thread{ID: threadID, CWD: cwd, CreatedAt: now, UpdatedAt: now, Model: "gpt-test",
 		Source: json.RawMessage(`"vscode"`), ThreadSource: userSource})
 	turn, err := json.Marshal(map[string]any{"id": "t1", "status": "completed", "startedAt": 100, "completedAt": 101,
@@ -393,5 +397,60 @@ func TestListEveryAgentThatRanFails(t *testing.T) {
 	err := Run(t.Context(), []string{listCmd}, strings.NewReader(""), &syncBuffer{}, &syncBuffer{})
 	if err == nil || !strings.Contains(err.Error(), "cannot list the checkout's sessions") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// The stream state is per session: Codex streams beside another observer's
+// session; a resumed Codex session another observer streams is refused
+// before codex starts (as is attaching it), and a new one whose thread
+// turns out to be held fails to start its stream, which the status says.
+func TestCodexBesideAnotherObserver(t *testing.T) {
+	e := newCodexEnv(t, true, openTUI(true))
+	e.thread(t, e.repo)
+	held := livestream.NewClient(livestream.Config{StateDir: filepath.Join(e.repo, streamsDir)})
+	defer held.Close()
+	if err := held.Claim("66666666-6666-4666-8666-666666666666"); err != nil {
+		t.Fatal(err)
+	}
+	var term syncBuffer
+	if err := Run(t.Context(), []string{codexCmd}, strings.NewReader(""), &term, &term); err != nil {
+		t.Fatalf("beside a held session: %v\n%s", err, term.String())
+	}
+	e.assertClosed(t, term.String())
+
+	if err := held.Claim(threadID); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(e.args); err != nil {
+		t.Fatal(err)
+	}
+	err := Run(t.Context(), []string{codexCmd, "--", codexResume, threadID}, strings.NewReader(""), &syncBuffer{}, &syncBuffer{})
+	if !errors.Is(err, livestream.ErrSessionLocked) || !strings.Contains(err.Error(), "streams session "+threadID) {
+		t.Fatalf("resuming a held session: err = %v, want the lock error", err)
+	}
+	if got := e.codexArgs(t); got != nil {
+		t.Errorf("codex ran with %q", got)
+	}
+	e.d.SetLoaded(threadID)
+	err = Run(t.Context(), []string{attachCmd, "codex:" + threadID}, strings.NewReader(""), &syncBuffer{}, &syncBuffer{})
+	if !errors.Is(err, livestream.ErrSessionLocked) {
+		t.Fatalf("attaching a held session: err = %v, want the lock error", err)
+	}
+
+	// A new session: its thread is found, then its stream can't start.
+	e.d.SetLoaded()
+	e.d.OnRequest("thread/resume", func(json.RawMessage) []codextest.Notification {
+		_ = os.WriteFile(e.marker, nil, 0o600) //nolint:errcheck // the TUI times out without it
+		return nil
+	})
+	if err := os.Remove(e.marker); err != nil {
+		t.Fatal(err)
+	}
+	term = syncBuffer{}
+	if err := Run(t.Context(), []string{codexCmd}, strings.NewReader(""), &term, &term); err != nil {
+		t.Fatalf("a new session: %v\n%s", err, term.String())
+	}
+	if !strings.Contains(term.String(), "cannot start the stream of Codex session "+threadID) {
+		t.Errorf("status does not say the held session's stream could not start:\n%s", term.String())
 	}
 }
