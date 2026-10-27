@@ -85,8 +85,9 @@ what, why, and where it goes, following
 
 ## Other agents
 
-9. **Codex on the final path.** Pi is done (`internal/pi`, `entire stream
-   pi`). What: an agent package for Codex, next to `internal/claude`: where
+9. **Codex on the final path.** Pi and Cursor are done (`internal/pi`,
+   `internal/cursor`, `entire stream pi`, `entire stream cursor`). What: an
+   agent package for Codex, next to `internal/claude`: where
    its transcripts live, when they change (its hooks or file events), and
    which CLI adapter to build. Why: the ACP prototype streamed Codex; it is
    deleted, and nothing streams Codex now. Where: a new `internal/codex` and
@@ -340,3 +341,77 @@ what, why, and where it goes, following
     (`Transcript.RewritesInPlace`, set by Droid and Cursor), so Claude and
     Pi keep the append-only reading; once it has run in the field, make it
     the default for every agent and drop the flag.
+
+## Cursor
+
+40. **Cursor subagents.** What: stream the transcripts Cursor's subagents
+    write (`agent-transcripts/<parent>/subagents/<id>.jsonl`) as linked
+    child sessions, with `subagent.spawned`. Why: the parent's transcript
+    shows a subagent only as a `Task` tool call without an ID or a result,
+    so the adapter can't set `result.agent.id`; `entire stream cursor`
+    follows the parent alone. Where: `cursor` (`Follow`: find and follow
+    the child files, as `claude` does) and the CLI's Cursor adapter (an ID
+    for the launch); the child files get the same in-place rewrites.
+
+41. **Rewrites within a turn.** What: check, with a real session, how often
+    Cursor rewrites the whole transcript: at each turn's start (seen), on
+    `--resume` and compaction (from its code), or at each step (if the last
+    message's blob ID changes, the writer rewrites everything). Why: each
+    rewrite makes `sessionsource` replay the transcript from line 1, which
+    is cheap per turn but grows with the session if it happens at each
+    step; a rewrite that changes an earlier line (compaction, rewind,
+    `--resume` by a Cursor that writes the lines differently) starts a new
+    stream. Where: a real session (watch the file's size and inode through
+    a turn with tool calls), then `sessionsource` if replays are frequent
+    (hold back a trailing `turn_ended` line instead of replaying).
+
+42. **Cursor IDE sessions and chats without a meta.json.** What: list and
+    attach sessions that have a transcript but no chat in the CLI's
+    session list (the Cursor IDE's agent writes to the same projects
+    folder), and chats whose `meta.json` is missing outside the checkout
+    root's bucket. Why: the session's folder comes from its chat's
+    `meta.json`, since the transcript has no header; without it the
+    folder can't be told from the lossy projects folder name, so `list`
+    leaves them out and `attach` refuses them (Cursor rebuilds a missing
+    `meta.json` from `store.db`, which this package doesn't read). Where:
+    `cursor` (`List`, `Locate`), with the IDE's own session store.
+
+43. **Tool results and images.** What: stream what a Cursor tool returned.
+    Why: Cursor's transcript has the tool calls but no results; those and
+    images live only in its SQLite `store.db`, as for the CLI's
+    checkpoints. Where: the CLI's Cursor adapter first (checkpoints have
+    the same gap), then nothing here.
+
+44. **Cursor's other folders and modes.** What: follow sessions under
+    `CURSOR_DATA_DIR`, `--data-dir`, `--workspace` and `--worktree`
+    (`-w`, `--worktree-base`), and print mode (`-p`). Why: all are refused:
+    the first two move the transcripts, the next two run Cursor in another
+    folder (named after it), and print mode is not an interactive session
+    (it could be streamed, but its exit is the session's end). Where:
+    `cursor` (`Config.DataDir`, `Expect` with the workspace folder) and
+    `streamcmd` (`chooseCursorSession`).
+
+45. **`--resume -1`, `ls` and the model subcommands.** What: accept
+    `--resume -1` (Cursor's latest, as `--continue`), and the hidden
+    `opus`, `sonnet`, `gpt5` and `gpt-5` subcommands (a session with that
+    model). Why: they are refused with the picker and the other
+    subcommands; `-1` is `cursor.Latest`, and the model subcommands need
+    checking that they honour `--new-session-id`. Where: `streamcmd`
+    (`chooseCursorSession`).
+
+46. **Verify the rest of the design against a real Cursor.** What: run
+    `entire stream cursor` against a local entire-api with `stream-replay
+    --check --agent cursor` and check: `--new-session-id` in an
+    interactive session; that `--add-dir` doesn't change the projects
+    folder; the folder of a symlinked checkout (Cursor names it after the
+    physical path, as this package assumes); `--resume <id>` from another
+    folder of the checkout; and that `CURSOR_DATA_DIR` moves the
+    transcripts in this version. Why: the design comes from
+    cursor-agent 2026.10.19's code and file metadata, and the tests use a
+    fake. Where: a manual run; fixes in `cursor` or `streamcmd`.
+
+47. **The CLI's Cursor folder name.** What: collapse runs of `-` in the
+    CLI's `SanitizePathForCursor`, as Cursor does (`/a/.b` is `a-b`). Why:
+    the CLI looks for a transcript in the wrong folder when the path has
+    two non-alphanumeric characters in a row. Where: entireio/cli
+    (`agent/cursor`).

@@ -1,12 +1,13 @@
 # entire-stream
 
-Streams live agent sessions to Entire: Claude Code and Pi sessions to
-entire-api's live sessions, with the `entire stream` command.
+Streams live agent sessions to Entire: Claude Code, Pi and Cursor sessions
+to entire-api's live sessions, with the `entire stream` command.
 
-## Stream Claude and Pi sessions to Entire (live, read-only)
+## Stream Claude, Pi and Cursor sessions to Entire (live, read-only)
 
 `entire stream` streams this checkout's Claude Code sessions, and their
-subagents (as linked child sessions), and its Pi sessions to entire-api, so
+subagents (as linked child sessions), and its Pi and Cursor CLI
+(`cursor-agent`) sessions to entire-api, so
 entire.io shows them live. The content is the agent's own transcript,
 converted with the CLI's transcript library (Pi's through a streaming
 adapter in `internal/pi` until the CLI has one), so the live view folds like
@@ -19,8 +20,10 @@ the `entire-stream` binary from `cmd/entire-stream`.
 entire stream claude [--context NAME] [-- claude-args…]   start a Claude session and stream it
 entire stream pi [--context NAME] [-- pi-args…]           start a Pi session and stream it
 entire stream attach claude:<session-id> [--context NAME]  stream a session that is already open
+entire stream cursor [--context NAME] [-- cursor-agent-args…]  start a Cursor session and stream it
 entire stream attach pi:<session-id> [--context NAME]      the same, for a Pi session
-entire stream list                                         this checkout's sessions, as claude:<id> and pi:<id>
+entire stream attach cursor:<session-id> [--context NAME]  the same, for a Cursor session
+entire stream list                                         this checkout's sessions, as claude:<id>, pi:<id> and cursor:<id>
 entire stream agent-help [--json]
 ```
 
@@ -49,6 +52,9 @@ entire stream attach claude:<session>         # a Claude started without entire 
 entire stream pi                              # a new Pi session
 entire stream pi -- --continue                # the newest Pi session of this folder
 entire stream attach pi:<session>             # a Pi started without entire stream; Ctrl-C stops
+entire stream cursor                          # a new cursor-agent session
+entire stream cursor -- --continue            # the newest Cursor session of this folder
+entire stream attach cursor:<session>         # a cursor-agent started without entire stream
 ```
 
 `entire stream claude` checks the login and the repo, runs `claude` and exits
@@ -75,7 +81,25 @@ are. The session's ID comes from the file's
 header, so a new session's stream opens with Pi's first reply; if Pi exits
 before one, nothing is streamed.
 
-`entire stream attach claude:<id>` or `pi:<id>` streams a session that is
+`entire stream cursor` does the same for `cursor-agent`. None given adds
+`--new-session-id <new uuid>` (a hidden cursor-agent option; one given is
+used as is); `--resume <id>` (`--resume=<id>`) is the checkout's session of
+that ID, run in the folder it ran in (Cursor finds a chat by its folder);
+`--continue` and the `resume` subcommand become `--resume <the newest
+session of this folder>`, by Cursor's own rule. Refused before
+`cursor-agent` starts: `ls` and the picker (`--resume` without an ID, or
+`--resume -N`), `--print` (`-p`), `--output-format`,
+`--stream-partial-output`, `--workspace`, `--worktree` (`-w`),
+`--worktree-base`, `--data-dir`, `CURSOR_DATA_DIR`, `--cloud` (`-c`, not
+continue), `--background` (`-b`) and the subcommands that run no session
+(`login`, `persist`, `worker`, …). Cursor writes the transcript
+(`~/.cursor/projects/<folder>/agent-transcripts/<id>/<id>.jsonl`) at the
+first step after the first prompt, and rewrites it in place at the start of
+each turn, which the stream replays without a new stream. It has no tool
+results (Cursor keeps those in its own database), and subagents aren't
+streamed yet.
+
+`entire stream attach claude:<id>`, `pi:<id>` or `cursor:<id>` streams a session that is
 already running (or ran) in this checkout: its history, then what it writes,
 until Ctrl-C. A bare ID, a Claude subagent's ID and another checkout's
 session are refused.
@@ -88,7 +112,7 @@ Everything else comes from the environment:
 
 - The checkout is the git root of the current folder; the agent runs in the
   current folder (a resumed session in the folder it ran in).
-- `claude`, `pi` and `entire` are run from `PATH`.
+- `claude`, `pi`, `cursor-agent` and `entire` are run from `PATH`.
 - Claude's home is `$CLAUDE_CONFIG_DIR`, else `~/.claude`. Entire's
   dispatcher filters `CLAUDE_CONFIG_DIR` out of a plugin's environment unless
   `ENTIRE_PLUGIN_ENV=CLAUDE_CONFIG_DIR` forwards it; either way the launched
@@ -97,6 +121,11 @@ Everything else comes from the environment:
   filters it out the same way (`ENTIRE_PLUGIN_ENV=PI_CODING_AGENT_DIR`
   forwards it), and so any provider API key `pi` reads from the environment
   (forward it too, or keep it in Pi's own login).
+- Cursor's session list is in `$CURSOR_CONFIG_DIR`, else
+  `$XDG_CONFIG_HOME/cursor`, else `~/.cursor`, and its transcripts in
+  `~/.cursor` (a `CURSOR_DATA_DIR` that moves them is refused). The
+  dispatcher filters `CURSOR_*` out too (`ENTIRE_PLUGIN_ENV=CURSOR_API_KEY`
+  forwards an API key; `cursor-agent login` needs none).
 - Local development: `ENTIRE_STREAM_API=URL` (an entire-api base URL) and
   `ENTIRE_STREAM_REPO_ID=ULID` replace the resolved target (with both, `entire
   repo view` isn't run). The live link is the API's event stream URL. The URL
@@ -116,7 +145,9 @@ http://localhost:8082 --repo-id 01M5CMNQ3J4T730J7VG190KSD0 --check --session <id
 ran in, each non-alphanumeric character as ->/<id>.jsonl` prints `MATCH` when the server's
 snapshot matches the transcript (add `--expect-open` for an attached session,
 which stays open). For a Pi session add `--agent pi` and pass its session file
-(`~/.pi/agent/sessions/<folder>/<time>_<id>.jsonl`).
+(`~/.pi/agent/sessions/<folder>/<time>_<id>.jsonl`); for a Cursor session,
+`--agent cursor` and its transcript
+(`~/.cursor/projects/<folder>/agent-transcripts/<id>/<id>.jsonl`).
 
 For the viewer, `go run ./tools/live-session-fake --context localhost:8180 --api http://localhost:8082 --repo-id 01M5CMNQ3J4T730J7VG190KSD0 --repo-slug <forge/project/repo> --scenario tools` plays a scripted session (`basic`, `tools`, `long` or `drop`) with what a Claude transcript doesn't give yet: turn events, replies growing a few words at a time, drop records. It prints each session's viewer link, and Ctrl-C closes the sessions as detached.
 
@@ -129,8 +160,8 @@ status (each session's live link, retries, refusals) goes to
 
 Only the agent exiting under `entire stream claude` or `pi` closes a stream.
 Stopping otherwise (Ctrl-C on `attach`, a crash) leaves it open, and the next
-`entire stream claude -- --resume <id>`, `entire stream pi -- --session <id>`
-or `attach` resumes it from the last acked event, with nothing lost or
+`entire stream claude -- --resume <id>`, `entire stream pi -- --session <id>`,
+`entire stream cursor -- --resume <id>` or `attach` resumes it from the last acked event, with nothing lost or
 duplicated. Network and server failures are retried. Resuming a closed
 session starts a new stream that sends the whole transcript.
 
@@ -149,8 +180,8 @@ Limits:
   switches to a new session ID that isn't followed; the first session's
   stream goes quiet. `entire stream list` shows the new ID at the top, to
   `attach` it. The same holds for `/new`, `/resume` and `/fork` inside Pi.
-- Pi subagents (separate `pi` processes started by extensions) aren't
-  linked or followed.
+- Pi subagents (separate `pi` processes started by extensions) and Cursor
+  subagents aren't linked or followed; Cursor IDE sessions aren't listed.
 - An attached session never gets `session.close` (there is no end signal): it
   stays open until the next run or the server's retention.
 - The `--resume` picker and `--fork-session` without `--session-id` are
