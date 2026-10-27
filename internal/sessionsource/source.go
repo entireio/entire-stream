@@ -104,10 +104,15 @@ const readChunk = 64 << 10
 // buffer to about maxLine plus one read.
 const maxLine = 64 << 20
 
-// tailSize is how many of the last bytes read are kept to tell a rewrite
-// from an append: an append leaves them in place, while a rewrite that
-// changes any earlier line's length shifts them. Checking them costs one
-// small pread per read, however long the transcript.
+// tailSize is how many bytes of each of two windows of what was read are
+// kept to tell a rewrite from an append: the last bytes read, and the last
+// bytes before the last line boundary consumed. An append leaves both in
+// place; a rewrite is seen when it changes or moves the bytes of either, as
+// any change to an earlier line's length does unless another change before
+// them makes up for it. The second window ends in a newline, which a shift
+// shorter than it can only preserve over lines repeating with that period,
+// while a partial line (spaces, base64) can repeat with any period. Checking
+// them costs two small preads per read, however long the transcript.
 const tailSize = 1 << 10
 
 // rewriteWait bounds how long a rewritten transcript may have fewer events
@@ -157,6 +162,8 @@ type source struct {
 	skipping bool
 	reported int64     // the last skipped line reported, so a reset reports none again
 	tail     []byte    // the last tailSize bytes read from f
+	mark     []byte    // the last tailSize bytes consumed before markEnd
+	markEnd  int64     // a line boundary: the offset of buf[0] after compact
 	sum      hash.Hash // digest of the kind and body of every event produced
 	rewrite  *rewrite  // a rewrite to replay before reading on, or nil
 
@@ -277,9 +284,12 @@ func (s *source) replay() (done bool, err error) {
 		if err != nil && !errors.Is(err, errRewritten) {
 			return false, err
 		}
-		if err == nil && ok {
+		if err == nil && ok && !s.closed {
 			continue
 		}
+		// Fewer events, or session.close (Ended) before r.seq: maybe half
+		// written. Each try rereads the whole file, at most for s.wait, and
+		// only for agents that rewrite their transcript.
 		if time.Since(r.at) < s.wait {
 			return false, nil
 		}
@@ -338,7 +348,7 @@ func (s *source) openFile() error {
 	s.f, s.off, s.buf, s.start, s.adapter = f, 0, s.buf[:0], 0, s.t.NewAdapter()
 	s.lines, s.skipping = 0, false
 	s.spawns, s.pending, s.model = newSpawns(s.t.Subagents), nil, ""
-	s.tail = s.tail[:0]
+	s.tail, s.mark, s.markEnd = s.tail[:0], s.mark[:0], 0
 	return nil
 }
 
@@ -481,7 +491,7 @@ func (s *source) line() ([]byte, bool, error) {
 				return nil, false, err
 			}
 			s.off += int64(n)
-			s.keepTail(read)
+			s.tail = keepLast(s.tail, read)
 			continue
 		}
 		if err != nil && !errors.Is(err, io.EOF) {
@@ -520,6 +530,8 @@ func sizeText(n int) string {
 // incomplete line, which line keeps within s.maxLine: the buffer grows to at
 // most s.maxLine plus one read.
 func (s *source) compact() {
+	s.mark = keepLast(s.mark, s.buf[:s.start])
+	s.markEnd = s.off - int64(len(s.buf)-s.start)
 	rest := s.buf[s.start:]
 	if cap(s.buf) > 4*readChunk && len(rest) < readChunk {
 		s.buf = nil
@@ -534,25 +546,31 @@ func (s *source) compact() {
 	s.start = 0
 }
 
-// keepTail keeps the last tailSize bytes read, with read the latest.
-func (s *source) keepTail(read []byte) {
-	s.tail = append(s.tail, read[max(0, len(read)-tailSize):]...)
-	if over := len(s.tail) - tailSize; over > 0 {
-		s.tail = s.tail[:copy(s.tail, s.tail[over:])]
+// keepLast returns the last tailSize bytes of kept followed by b, in kept.
+func keepLast(kept, b []byte) []byte {
+	kept = append(kept, b[max(0, len(b)-tailSize):]...)
+	if over := len(kept) - tailSize; over > 0 {
+		kept = kept[:copy(kept, kept[over:])]
 	}
+	return kept
 }
 
-// checkTail reports errRewritten when the last bytes read before s.off are no
-// longer in the file.
+// checkTail reports errRewritten when the last bytes read before s.off, or
+// those before the line boundary s.markEnd, are no longer in the file.
 func (s *source) checkTail() error {
-	var b [tailSize]byte
-	got := b[:len(s.tail)]
-	n, err := s.f.ReadAt(got, s.off-int64(len(got)))
-	if err != nil && !errors.Is(err, io.EOF) {
-		return fmt.Errorf("sessionsource: reading transcript of session %s: %w", s.t.SessionID, err)
-	}
-	if n < len(got) || !bytes.Equal(got, s.tail) {
-		return fmt.Errorf("%w: the bytes before offset %d changed", errRewritten, s.off)
+	for _, w := range []struct {
+		want []byte
+		end  int64
+	}{{s.tail, s.off}, {s.mark, s.markEnd}} {
+		var b [tailSize]byte
+		got := b[:len(w.want)]
+		n, err := s.f.ReadAt(got, w.end-int64(len(got)))
+		if err != nil && !errors.Is(err, io.EOF) {
+			return fmt.Errorf("sessionsource: reading transcript of session %s: %w", s.t.SessionID, err)
+		}
+		if n < len(got) || !bytes.Equal(got, w.want) {
+			return fmt.Errorf("%w: the bytes before offset %d changed", errRewritten, w.end)
+		}
 	}
 	return nil
 }

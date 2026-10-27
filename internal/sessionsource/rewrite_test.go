@@ -300,3 +300,170 @@ func TestRewritesRaceWithReads(t *testing.T) {
 	wg.Wait()
 	requireSameEvents(t, got[:len(got)-1], fresh(t, tr))
 }
+
+// TestRewriteShiftInsideRepeatingPartialLine grows the header while the last
+// read ends inside a partial line of repeating bytes: the last bytes read
+// still match at their offset, the window before the last line boundary
+// doesn't.
+func TestRewriteShiftInsideRepeatingPartialLine(t *testing.T) {
+	m1 := droidMessage(1, testRole, "hello")
+	partial := `{"type":"message","id":"m2","timestamp":"2026-01-01T00:00:02Z","message":{"role":"user","content":"x` + strings.Repeat(" ", 3000)
+	path := writeTemp(t, []byte(droidHeader("ab")+m1+partial))
+	tr := droidTranscript(path)
+	s := newTestSource(t, tr)
+	got := drain(t, s)
+	rewriteInPlace(t, path, droidHeader("ab12345")+m1+partial+`y"}}`+"\n")
+	got = append(got, drain(t, s)...)
+	requireSameEvents(t, got, fresh(t, tr))
+}
+
+// TestRewriteCompensatingLengthsInTheTail changes two lengths that cancel
+// out, within the last 1 KiB read.
+func TestRewriteCompensatingLengthsInTheTail(t *testing.T) {
+	m2 := droidMessage(2, transcript.TypeAssistant, "hi")
+	path := writeTemp(t, []byte(droidHeader("ab")+droidMessage(1, testRole, "hello")+m2))
+	s := newTestSource(t, droidTranscript(path))
+	drain(t, s)
+	rewriteInPlace(t, path, droidHeader("abXX")+droidMessage(1, testRole, "hel")+m2)
+	if _, _, err := s.Next(); !shrunk(err) {
+		t.Fatalf("Next after line 2 changed: %v, want ErrTranscriptShrunk", err)
+	}
+}
+
+// TestRewriteShiftByTheLastLineLength grows the header by exactly the last
+// line's length, so the byte before the old offset is still a newline: one
+// byte of tail would not see it.
+func TestRewriteShiftByTheLastLineLength(t *testing.T) {
+	m2 := droidMessage(2, transcript.TypeAssistant, "hi")
+	body := droidMessage(1, testRole, "hello") + m2
+	path := writeTemp(t, []byte(droidHeader("ab")+body))
+	tr := droidTranscript(path)
+	s := newTestSource(t, tr)
+	got := drain(t, s)
+	rewriteInPlace(t, path, droidHeader("ab"+strings.Repeat("x", len(m2)))+body+droidMessage(3, testRole, "next"))
+	got = append(got, drain(t, s)...)
+	requireSameEvents(t, got, fresh(t, tr))
+}
+
+// TestRewriteHalfWrittenAfterEnded: session.close produced by a replay of a
+// half-written file is not yet a different history; the full file then
+// gives every event and session.close last.
+func TestRewriteHalfWrittenAfterEnded(t *testing.T) {
+	body := droidMessage(1, testRole, "hello") + droidMessage(2, transcript.TypeAssistant, "hi")
+	path := writeTemp(t, []byte(droidHeader("first prompt")+body))
+	tr := droidTranscript(path)
+	s := newTestSource(t, tr)
+	got := drain(t, s)
+	rewriteInPlace(t, path, droidHeader("a longer title")+droidMessage(1, testRole, "hello"))
+	s.Ended()
+	if e, ok, err := s.Next(); ok || err != nil {
+		t.Fatalf("Next on a half-written rewrite after Ended: %v %v %v, want nothing yet", e.Kind, ok, err)
+	}
+	rewriteInPlace(t, path, droidHeader("a longer title")+body)
+	got = append(got, drain(t, s)...)
+	requireSameEvents(t, got[:len(got)-1], fresh(t, tr))
+	if got[len(got)-1].Kind != kindClose {
+		t.Fatalf("last event %s, want session.close", got[len(got)-1].Kind)
+	}
+}
+
+// hookedTranscript calls hook before each Open of the transcript at path.
+func hookedTranscript(path string, hook func()) Transcript {
+	tr := droidTranscript(path)
+	tr.Open = func() (*os.File, error) {
+		hook()
+		return os.Open(path)
+	}
+	return tr
+}
+
+// TestRewriteDuringReplayWaits replaces the file while a replay reads a
+// half-written one: that is not yet a shrink either.
+func TestRewriteDuringReplayWaits(t *testing.T) {
+	body := droidMessage(1, testRole, "hello") + droidMessage(2, transcript.TypeAssistant, "hi")
+	full := []byte(droidHeader("a longer title") + body)
+	path := writeTemp(t, []byte(droidHeader("first prompt")+body))
+	armed := false
+	tr := droidTranscript(path)
+	tr.Open = func() (*os.File, error) {
+		f, err := os.Open(path)
+		if armed && err == nil {
+			// The replay has the half-written file; the full one replaces it.
+			armed = false
+			replaceFile(t, path, full)
+		}
+		return f, err
+	}
+	s := newTestSource(t, tr)
+	got := drain(t, s)
+	rewriteInPlace(t, path, droidHeader("a longer title")+droidMessage(1, testRole, "hello"))
+	armed = true
+	if e, ok, err := s.Next(); ok || err != nil {
+		t.Fatalf("Next with a rewrite during the replay: %v %v %v, want nothing yet", e.Kind, ok, err)
+	}
+	if armed {
+		t.Fatal("the replay did not open the transcript")
+	}
+	got = append(got, drain(t, s)...)
+	requireSameEvents(t, got, fresh(t, droidTranscript(path)))
+}
+
+// TestRewrittenAtEveryReplayWakesAgain: a transcript replaced again at each
+// replay exhausts one Next's replays, which then signals Ready to try again
+// at once (not after the wait).
+func TestRewrittenAtEveryReplayWakesAgain(t *testing.T) {
+	data := []byte(droidHeader("t") + droidMessage(1, testRole, "hello"))
+	path := writeTemp(t, data)
+	armed := false
+	tr := hookedTranscript(path, func() {
+		if armed {
+			replaceFile(t, path, data)
+		}
+	})
+	s := newTestSource(t, tr)
+	s.wait = time.Hour
+	drain(t, s)
+	armed = true
+	if e, ok, err := s.Next(); ok || err != nil {
+		t.Fatalf("Next: %v %v %v, want nothing yet", e.Kind, ok, err)
+	}
+	if !ready(s) {
+		t.Fatal("no Ready after the replays ran out")
+	}
+	armed = false
+	if e, ok, err := s.Next(); ok || err != nil {
+		t.Fatalf("Next once the file stays: %v %v %v, want nothing new", e.Kind, ok, err)
+	}
+}
+
+// TestResetToDropsAPendingRewrite: a reset (the client's new stream) forgets
+// a rewrite waiting for the rest of the file.
+func TestResetToDropsAPendingRewrite(t *testing.T) {
+	header := droidHeader("first prompt")
+	path := writeTemp(t, []byte(header+droidMessage(1, testRole, "hello")+droidMessage(2, transcript.TypeAssistant, "hi")))
+	tr := droidTranscript(path)
+	s := newTestSource(t, tr)
+	drain(t, s)
+	rewriteInPlace(t, path, "")
+	if e, ok, err := s.Next(); ok || err != nil {
+		t.Fatalf("Next on a half-written rewrite: %v %v %v, want nothing yet", e.Kind, ok, err)
+	}
+	rewriteInPlace(t, path, header+droidMessage(1, testRole, "hello")+droidMessage(2, transcript.TypeAssistant, "other"))
+	if err := s.ResetTo(1); err != nil {
+		t.Fatal(err)
+	}
+	requireSameEvents(t, drain(t, s), fresh(t, tr))
+}
+
+// TestRewriteOfThePartialLine rewrites only the line still being written:
+// the bytes before its start are unchanged, the last ones read are not.
+func TestRewriteOfThePartialLine(t *testing.T) {
+	head := droidHeader("t") + droidMessage(1, testRole, "hello")
+	path := writeTemp(t, []byte(head+`{"type":"message","id":"m2","timestamp":"2026-01-01T00:00:02Z","message":{"role":"user","content":"draft`))
+	tr := droidTranscript(path)
+	s := newTestSource(t, tr)
+	got := drain(t, s)
+	rewriteInPlace(t, path, head+droidMessage(2, testRole, "final text"))
+	got = append(got, drain(t, s)...)
+	requireSameEvents(t, got, fresh(t, tr))
+}
