@@ -243,9 +243,10 @@ folder, and that two at once are both refused; waiting for a folder Droid
 hasn't created; native file notifications, safe paths, the debounce and the
 end settle (as `pi`'s), and which CLI adapter to build
 (`transcript.NewDroidAdapter`). Droid rewrites the header line in place, or
-renames a new copy over the file: `Follow` only wakes the stream, and
-`sessionsource` replays the file (its `session_start` line gives no
-records, so the events are the same).
+renames a new copy over the file: its `Transcript` sets
+`RewritesInPlace`, so `sessionsource` replays the file (its
+`session_start` line gives no records, so the events are the same), and
+`Follow` only wakes the stream.
 
 **Promises:** only the given session's file is read once it is known
 (before, only headers of the folder's new files); listing reads only

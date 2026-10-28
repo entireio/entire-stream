@@ -53,7 +53,8 @@ const NotStreaming = "Not streaming Droid session"
 // droid runs in the folder). The stream starts once the file and its header
 // are written; writes call Changed 250 ms after the first of a burst. Droid
 // rewrites the file's first line in place, and may rename a new copy over
-// it: sessionsource replays the file then, so Follow only wakes it. When
+// it: the Transcript sets RewritesInPlace, so sessionsource replays the file
+// then, and Follow only wakes it. When
 // end is closed (Droid exited), Follow waits until the file has been quiet
 // for 750 ms (at most 5 s), ends the session (session.close), flushes it
 // within Config.FinalFlush, stops it and returns nil. When ctx ends first,
@@ -328,6 +329,8 @@ func (f *follower) start() {
 		CWD:        f.cfg.Repo,
 		NewAdapter: func() sessionsource.Adapter { return transcript.NewDroidAdapter() },
 		Open:       func() (*os.File, error) { return st.openRead(name) },
+		// Droid rewrites line 1 in place, and may rename a copy over it.
+		RewritesInPlace: true,
 	}
 	started, err := f.starter.Start(f.ctx, tr)
 	if err != nil {

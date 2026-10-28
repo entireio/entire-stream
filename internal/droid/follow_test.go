@@ -210,7 +210,7 @@ func TestFollowFindsTheNewSession(t *testing.T) {
 	}
 	file := writeSession(t, e.home, "", e.repo, "0d1e-new", "", time.Now())
 	tr, sess := f.started()
-	if tr.SessionID != "0d1e-new" || tr.Agent != AgentName || tr.CWD != e.repo || tr.NewAdapter == nil || tr.NewAdapter() == nil {
+	if tr.SessionID != "0d1e-new" || tr.Agent != AgentName || tr.CWD != e.repo || tr.NewAdapter == nil || tr.NewAdapter() == nil || !tr.RewritesInPlace {
 		t.Fatalf("transcript = %+v", tr)
 	}
 	r, err := tr.Open()
