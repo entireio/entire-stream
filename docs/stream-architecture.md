@@ -212,24 +212,29 @@ fold to what `transcript.Convert` writes for the same bytes.
 
 ### Agent: `codex`
 
-**Does:** finds a Codex session's thread on Codex's app-server daemon,
+**Does:** follows a Codex session from one of two sources. For `entire
+stream codex`, it finds the session's thread on Codex's app-server daemon,
 subscribes to it, and writes what the daemon sends to the thread's log,
-which is the transcript it hands to `sessionsource`.
+which is the transcript it hands to `sessionsource`. For `attach`, it
+follows the session's saved rollout file in Codex's home, which is the
+transcript itself, with the CLI's `NewCodexRolloutAdapter`.
 
-**Interface:** the same shape as `claude`'s, over the daemon instead of
-files. `Expect(ctx, cfg, dir)` (a new session about to be launched in
-`dir`: it starts the daemon if needed, connects, and notes the threads
-already loaded; the ID is found by `Follow`), `Locate(ctx, cfg, id, start)`
-(a thread the daemon knows, run in the checkout; `start` lets it start the
-daemon), `Loaded(ctx, Session)` (whether a Codex UI has it open on the
-daemon, for `attach`), `List(ctx, cfg)` (the checkout's threads, newest
-first, as `Listed`: `ID`, `Dir`, `Updated`, `Name`; it never starts the
-daemon), `Latest(ctx, cfg, dir)` (what `codex resume --last` resumes in
-`dir`), and `Follow(ctx, cfg, Session, Starter, end)` with `claude.Follow`'s
-stop and final-flush semantics. `Config` holds `Repo`, `CodexBin`, `Report`
-and `FinalFlush`. Refusals wrap one exported error each: `ErrInvalidID`,
-`ErrUnknownSession`, `ErrOutsideCheckout`, `ErrNotLoaded`, `ErrAmbiguous`,
-`ErrNoCodex`, `ErrDaemonNotRunning`.
+**Interface:** the same shape as `claude`'s. Over the daemon:
+`Expect(ctx, cfg, dir)` (a new session about to be launched in `dir`: it
+starts the daemon if needed, connects, and notes the threads already
+loaded; the ID is found by `Follow`), `Locate(ctx, cfg, id)` (a thread the
+daemon knows, run in the checkout, for a resume; it starts the daemon if
+needed), `List(ctx, cfg)` (the checkout's threads, newest first, as
+`Listed`: `ID`, `Dir`, `Updated`, `Name`; it never starts the daemon),
+`Latest(ctx, cfg, dir)` (what `codex resume --last` resumes in `dir`), and
+`Follow(ctx, cfg, Session, Starter, end)` with `claude.Follow`'s stop and
+final-flush semantics. Over the saved file: `LocateRollout(cfg, id)` (the
+session's `Rollout`: `ID`, `Path`, `CWD`) and `FollowRollout(ctx, cfg,
+Rollout, Starter)`, until ctx ends. `Config` holds `Repo`, `CodexHome`,
+`CodexBin`, `Report` and `FinalFlush`. Refusals wrap one exported error
+each: `ErrInvalidID`, `ErrUnknownSession`, `ErrOutsideCheckout`,
+`ErrCompressed`, `ErrSubagent`, `ErrAmbiguous`, `ErrNoCodex`,
+`ErrDaemonNotRunning`.
 
 **Hides:**
 
@@ -257,10 +262,21 @@ and `FinalFlush`. Refusals wrap one exported error each: `ErrInvalidID`,
   still running when its turn ended shows failed.
 - Ending: when `end` closes (Codex exited under `entire stream codex`),
   after the history is in (at most 30 s after `end`; else the stream stops
-  without ending), then `thread/unsubscribe`. An attach has no `end`: the
-  daemon sends nothing when the thread's Codex UI quits (no
-  `thread/closed`, handled should it come; the thread stays loaded), so an
-  attach ends only on Ctrl-C, which leaves its stream open.
+  without ending), then `thread/unsubscribe`. Without `end`, `Follow` ends
+  only with ctx: the daemon sends nothing when a thread's Codex UI quits
+  (no `thread/closed`, handled should it come; the thread stays loaded).
+- The saved rollout: `<CodexHome>/sessions/<y>/<m>/<d>/rollout-…-<id>.jsonl`,
+  found by its name (day folders are local time), never through a link, and
+  only its `session_meta` line read to locate it (at most 1 MiB): a
+  compressed one (`.jsonl.zst`), a sub-agent's (`thread_source` or `source`
+  in the rollout's lower-case shape) and one outside the checkout are
+  refused. `FollowRollout` watches the day folder (fsnotify), decides from
+  the file's prefix (at most 64 MiB) with the CLI's
+  `CodexItemRolloutDecided` whether it takes the item path (it waits until
+  the first prompt is saved, and refuses one that doesn't), then streams it,
+  each write calling `Changed` debounced to 250 ms. Each step shows once
+  Codex saves it, complete. A file removed or renamed is reported and the
+  follow stops; ctx ending stops it too. Neither ends the session.
 - The stream format's tag: the log streams as `codex-daemon` and a saved
   rollout as `codex-rollout`, since their event sequences differ, so
   switching a session's source starts a new stream from seq 1 rather than
@@ -333,9 +349,9 @@ own beyond wiring and printing status:
   before codex starts.
 - `entire stream attach claude:<id>|pi:<id>|codex:<id>`: parses the
   reference (a bare ID, another agent and a Claude subagent are refused),
-  `claude.Locate`, `pi.Locate` or `codex.Locate` (and `codex.Loaded`: only
-  a thread open on the daemon), then that package's `Follow` with no end
-  until Ctrl-C or SIGTERM, which leave the stream open.
+  `claude.Locate` or `pi.Locate` then that package's `Follow` with no end,
+  or `codex.LocateRollout` then `codex.FollowRollout`, until Ctrl-C or
+  SIGTERM, which leave the stream open.
 - `entire stream list`: `claude.List`, `pi.List` and `codex.List` merged
   newest first, as `claude:<id>`, `pi:<id>` and `codex:<id>`, printed with
   the stream state's marks (an agent's failure is reported and the others'
@@ -346,8 +362,9 @@ Its only flag is `--context NAME` (on `claude`, `pi`, `codex` and
 `attach`); everything else comes from the environment: the checkout is the
 git root of the current folder, `claude`, `pi`, `codex` and `entire` are
 run from `PATH`, Claude's home is `$CLAUDE_CONFIG_DIR` (else `~/.claude`),
-Pi's is `$PI_CODING_AGENT_DIR` (else `~/.pi/agent`), Codex's daemon is the
-one `codex app-server daemon version` names, and a local entire-api target
+Pi's is `$PI_CODING_AGENT_DIR` (else `~/.pi/agent`), Codex's is
+`$CODEX_HOME` (else `~/.codex`), Codex's daemon is the one `codex
+app-server daemon version` names, and a local entire-api target
 is `ENTIRE_STREAM_API` and `ENTIRE_STREAM_REPO_ID`.
 
 The streaming commands resolve the checkout (git), keep `.entire/tmp/` out

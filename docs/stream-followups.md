@@ -88,7 +88,8 @@ what, why, and where it goes, following
 
 9. **Codex on the final path.** Done: `internal/codex` and `entire stream
    codex` follow a Codex session through Codex's app-server daemon (the
-   ACP prototype's daemon client, from `ef1e35c`, was copied and adapted).
+   ACP prototype's daemon client, from `ef1e35c`, was copied and adapted),
+   and `attach codex:` through its saved rollout file.
    What is left for Codex is under [Codex](#codex).
 
 ## Client robustness
@@ -320,36 +321,33 @@ what, why, and where it goes, following
     lines carry each call's usage and model from the daemon's
     `thread/tokenUsage/updated`, but `thread/turns/list` carries no usage,
     so the calls of a new session's first moments (before its first turn
-    is saved and it can be subscribed) or before an attach have none live,
-    while the checkpoint has them. Where: `codex` (`Follow`: read the
+    is saved and it can be subscribed) have none live, while the checkpoint
+    has them. (An attach reads the saved rollout, usage included.) Where: `codex` (`Follow`: read the
     rollout's `token_count` lines for the history, if the daemon gives no
     usage history), or the daemon's API.
 
-40. **Attaching plain `codex` sessions.** What: stream a session the user
-    started with plain `codex`. Why: it runs in-process, not on the daemon,
-    so the daemon doesn't know it: `attach codex:<id>` says so, and only
-    sessions started with `entire stream codex` or `codex --remote unix://`
-    can be attached. Where: a second source in `codex` reading the
-    session's rollout file instead of the daemon (the CLI's rollout item
-    path maps it already), chosen when the daemon doesn't know the ID.
+40. **Attaching plain `codex` sessions.** Done: `attach codex:<id>`
+    follows the session's saved rollout file in Codex's home
+    (`codex.LocateRollout`, `codex.FollowRollout`, with the CLI's
+    `NewCodexRolloutAdapter` and `CodexItemRolloutDecided`) for every
+    session: plain `codex`, `codex exec`, IDE and daemon ones. Each step
+    shows once it completes; live text and output deltas stay with the
+    `entire stream codex` that launched a session. Its stream format is
+    tagged apart from the daemon log's, so switching sources starts a new
+    stream.
 
-41. **An attached Codex session never ends by itself.** Checked against a
-    real daemon on 2026-10-26: when the Codex UI of an attached thread
-    quits, no `thread/closed` arrives, and the thread stays loaded after
-    both the UI and our stream left (our stream had unsubscribed on
-    Ctrl-C; the thread was still in `thread/loaded/list`). The schema has
-    no "client left" notification, and `thread/status/changed` only says
-    notLoaded, idle, active or systemError. So `attach codex:` ends only on
-    Ctrl-C, which leaves the session's stream open, and "loaded" doesn't
-    mean a UI is running: `attach` accepts a thread no UI has open and
-    streams nothing new until Ctrl-C. (`thread/closed` is still handled, in
-    case a daemon sends it. Command output as
-    `item/commandExecution/outputDelta` was verified end to end on
-    2026-10-25; Codex sends no delta for a command's first output chunk,
-    which appears only once the command completes.) Open question, not
-    done: end an attach after some minutes of `idle` status with nothing
-    new, accepting that a user who returns later gets a new stream. Where:
-    `codex` (`Follow`).
+41. **An attached Codex session never ends by itself.** What: end an
+    attach when the Codex session is over. Why: `attach codex:` follows the
+    saved rollout, which records when a turn ends (`task_complete`) but
+    not when the session's Codex quits, so an attach ends only on Ctrl-C,
+    which leaves the session's stream open. (The daemon, which `entire
+    stream codex` follows, has no such signal either: checked on
+    2026-10-26, no `thread/closed` arrives when a thread's UI quits, the
+    thread stays loaded, and `thread/status/changed` only says notLoaded,
+    idle, active or systemError; `thread/closed` is still handled, in case
+    a daemon sends it.) Open question, not done: end an attach after some
+    minutes with nothing new in the file, accepting that a user who
+    returns later gets a new stream. Where: `codex` (`FollowRollout`).
 
 42. **Late history stops the stream unended.** What: end the session even
     when its history arrives more than 30 s after Codex exits. Why: `Follow`
@@ -372,3 +370,22 @@ what, why, and where it goes, following
     (`<thread>.jsonl`) grows with the session and stays after it ends; a
     rerun needs it only while the stream may be resumed. Where: `codex` (or
     `streamcmd`), for logs whose stream is closed in the stream state.
+
+45. **`entire stream list` doesn't show plain Codex sessions when the
+    daemon is down.** What: list the checkout's Codex sessions from their
+    saved rollouts too. Why: `codex.List` asks the daemon (`thread/list`)
+    and never starts it, so without a running daemon Codex's rows are
+    skipped, although `attach codex:<id>` no longer needs the daemon; the
+    user has to find the ID in Codex. Where: `codex` (a `List` over
+    `<CodexHome>/sessions`, reading each rollout's `session_meta` as
+    `LocateRollout` does, bounded) and `streamcmd` (`codexListed`, merging
+    the two sources by ID).
+
+46. **Compressed (`.zst`) Codex sessions can't be attached.** What: stream
+    a session whose rollout Codex compressed (`rollout-…-<id>.jsonl.zst`).
+    Why: Codex compresses inactive rollouts, and `attach` refuses them
+    (`codex.ErrCompressed`: resuming the session in Codex restores the
+    `.jsonl`); reading one needs a zstd decoder, and a compressed file
+    doesn't grow, so it would stream history only. Where: `codex`
+    (`LocateRollout`, and a reader handed to `sessionsource` as the
+    transcript).

@@ -79,8 +79,10 @@ supported). While Codex runs, status goes to .entire/tmp/stream.log.
 const attachAbout = `Streams a session that is already open, claude:<session-id>,
 pi:<session-id> or codex:<session-id>, history first, then live, until
 Ctrl-C. Ctrl-C leaves the stream open: the next attach resumes it. Get the
-reference from 'entire stream list'. A Codex session must be running on
-Codex's daemon (started by 'entire stream codex' or 'codex --remote').
+reference from 'entire stream list'. A Codex session (plain codex, codex
+exec, an IDE's or the daemon's) is followed through its saved session file
+in Codex's home ($CODEX_HOME, else ~/.codex): each step appears once it
+completes.
 `
 
 // listAbout describes `entire stream list` in its -h.

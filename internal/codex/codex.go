@@ -1,9 +1,11 @@
-// Package codex follows a Codex session through Codex's app-server daemon:
-// it finds the session's thread, subscribes to it, and writes what the
-// daemon sends to the thread's log, the transcript it hands to
-// sessionsource. It only observes: it never answers the daemon's requests
-// to clients (approvals belong to the user's Codex) and never writes to
-// Codex's files or settings.
+// Package codex follows a Codex session in one of two ways. A session
+// `entire stream codex` launches is followed through Codex's app-server
+// daemon: it finds the session's thread, subscribes to it, and writes what
+// the daemon sends to the thread's log, the transcript it hands to
+// sessionsource. An attached session is followed through its saved rollout
+// file in Codex's home, which is the transcript itself. It only observes:
+// it never answers the daemon's requests to clients (approvals belong to the
+// user's Codex) and never writes to Codex's files or settings.
 package codex
 
 import (

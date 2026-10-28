@@ -10,8 +10,9 @@ subagents (as linked child sessions), its Pi sessions and its Codex sessions
 to entire-api, so entire.io shows them live. The content is the agent's own
 transcript, converted with the CLI's transcript library (Pi's through a
 streaming adapter in `internal/pi` until the CLI has one; Codex's from what
-Codex's app-server daemon sends, with the same mapping as the stored Codex
-transcript), so the live view folds like the checkpoint. The session's model
+Codex's app-server daemon sends, or from its saved session file for an
+attach, with the same mapping as the stored Codex transcript), so the live
+view folds like the checkpoint. The session's model
 is sent as a `config` event when a reply names a new one. Nothing can prompt
 or control the agent, and nothing is written to its settings or files: no
 hooks. The command is `entire stream`, the `entire-stream` binary from
@@ -23,7 +24,7 @@ entire stream pi [--context NAME] [-- pi-args…]           start a Pi session a
 entire stream codex [--context NAME] [-- codex-args…]     start a Codex session and stream it
 entire stream attach claude:<session-id> [--context NAME]  stream a session that is already open
 entire stream attach pi:<session-id> [--context NAME]      the same, for a Pi session
-entire stream attach codex:<session-id> [--context NAME]   the same, for a Codex session on its daemon
+entire stream attach codex:<session-id> [--context NAME]   the same, for a Codex session (from its saved file)
 entire stream list                                         this checkout's sessions, as claude:<id>, pi:<id> and codex:<id>
 entire stream agent-help [--json]
 ```
@@ -56,7 +57,7 @@ entire stream attach pi:<session>             # a Pi started without entire stre
 entire stream codex                           # a new Codex session, on Codex's daemon
 entire stream codex -- resume <session>       # everything after -- goes to codex
 entire stream codex -- resume --last          # the newest Codex session of this folder
-entire stream attach codex:<session>          # a codex --remote unix:// session; Ctrl-C stops
+entire stream attach codex:<session>          # any Codex session, from its saved file; Ctrl-C stops
 ```
 
 `entire stream claude` checks the login and the repo, runs `claude` and exits
@@ -102,13 +103,20 @@ them on its daemon), `--no-daemon`, `--remote`, `-C`/`--cd`, `--worktree`,
 `entire stream attach claude:<id>`, `pi:<id>` or `codex:<id>` streams a
 session that is already running (or ran) in this checkout: its history,
 then what it writes, until Ctrl-C. A bare ID, a Claude subagent's ID and
-another checkout's session are refused. A Codex session must be open on
-Codex's daemon: one started by `entire stream codex` or by `codex --remote
-unix://`; a plain `codex` session isn't visible there and can't be
-attached. An attached Codex session ends only on Ctrl-C, which leaves its
-stream open: the daemon says nothing when its Codex UI quits, and keeps the
-thread loaded after, so `attach` also accepts a thread no UI has open (it
-then streams nothing new).
+another checkout's session are refused. `attach codex:<id>` works for every
+Codex session (plain `codex`, `codex exec`, an IDE's and the daemon's): it
+follows the session's saved file in Codex's home
+(`sessions/<y>/<m>/<d>/rollout-…-<id>.jsonl`), with neither `codex` nor its
+daemon needed. Each step appears once it completes (no live text or command
+output as it is written: those stay with the `entire stream codex` that
+launched a session). A session Codex hasn't saved yet (it saves one at its
+first prompt), one Codex compressed (`.jsonl.zst`: Codex compresses
+inactive sessions; resuming it in Codex restores the file), a sub-agent's
+and one whose file isn't in the format the stream can follow (an older
+Codex's) are refused, with the reason. An attached Codex session ends only
+on Ctrl-C, which leaves its stream open; a file removed or renamed while
+followed is reported, and the attach stops. Attaching a session that `entire
+stream codex` streamed starts a new stream: the two read different sources.
 
 The only flag is `--context NAME` (the `entire` login context), on `claude`,
 `pi`, `codex` and `attach`; `ENTIRE_CONTEXT=NAME entire stream …` works too
@@ -119,8 +127,11 @@ command. Everything else comes from the environment:
 - The checkout is the git root of the current folder; the agent runs in the
   current folder (a resumed session in the folder it ran in).
 - `claude`, `pi`, `codex` and `entire` are run from `PATH`. Codex's daemon
-  is the one `codex app-server daemon version` names; `list` and `attach`
-  never start it (without it, `list` says so and lists Claude and Pi).
+  is the one `codex app-server daemon version` names; `list` never starts
+  it (without it, `list` says so and lists Claude and Pi), and `attach`
+  doesn't use it.
+- Codex's home is `$CODEX_HOME`, else `~/.codex`: `attach` finds a Codex
+  session's saved file there.
 - Claude's home is `$CLAUDE_CONFIG_DIR`, else `~/.claude`. Entire's
   dispatcher filters `CLAUDE_CONFIG_DIR` out of a plugin's environment unless
   `ENTIRE_PLUGIN_ENV=CLAUDE_CONFIG_DIR` forwards it; either way the launched
@@ -185,11 +196,14 @@ Limits:
   `attach` it. The same holds for `/new`, `/resume` and `/fork` inside Pi.
 - Pi subagents (separate `pi` processes started by extensions) aren't
   linked or followed, and neither are Codex's.
-- Codex: only sessions on Codex's daemon stream (see above); `/new`,
-  `/resume` and `/fork` inside a running Codex start another session,
-  which is reported, not followed. Model calls finished before the stream
-  subscribed (a new session's first moments, or before an attach) have no
-  token usage live: the daemon's history carries none. `list` shows at
+- Codex: `entire stream codex` runs sessions on Codex's daemon (see above);
+  `/new`, `/resume` and `/fork` inside a running Codex start another
+  session, which is reported, not followed. Model calls finished before
+  `entire stream codex` subscribed (a new session's first moments) have no
+  token usage live: the daemon's history carries none. An attached Codex
+  session shows each step once it completes; compressed (`.jsonl.zst`) and
+  sub-agent sessions can't be attached. `list` shows Codex's sessions only
+  while its daemon runs, so a plain session is attached by its ID. `list` shows at
   most 200 Codex sessions of the checkout, found among the 4,000 most
   recent of every folder (it says so when it stops there).
 - An attached session never gets `session.close` (there is no end signal): it
