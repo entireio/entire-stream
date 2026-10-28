@@ -22,6 +22,9 @@ const defaultCodexBin = "codex"
 // for the daemon.
 type Config struct {
 	Repo string // the checkout root, absolute
+	// CodexHome is Codex's home ($CODEX_HOME, else ~/.codex), absolute:
+	// LocateRollout finds saved sessions in its sessions folder.
+	CodexHome string
 	// CodexBin is the codex binary (a name on PATH or a path) used to find
 	// or start the daemon; "" means codex.
 	CodexBin string
