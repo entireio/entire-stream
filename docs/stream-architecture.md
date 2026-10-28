@@ -47,7 +47,7 @@ protocol    │ livestream                                             │ ─�
 | Command | `internal/streamcmd` (binary `cmd/entire-stream`) | everything below, `localfs` | any layer's internals |
 | Agent | `internal/claude` | `sessionsource`, `cli/transcript` (adapter constructor only), `localfs`, `fsnotify` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings |
 | Agent | `internal/pi` | like `claude` | HTTP, git, seq/ack, event shapes |
-| Agent | `internal/codex` | `sessionsource`, `cli/transcript` (`CodexNotificationRecords`), `localfs`, `coder/websocket` and `net/http` (the daemon's socket only) | entire-api, git, seq/ack, event shapes, Codex's files and settings |
+| Agent | `internal/codex` | `sessionsource`, `cli/transcript` (`CodexNotificationRecords`, `NewCodexRolloutAdapter`, `CodexItemRolloutDecided`), `localfs`, `fsnotify` (the saved rollout an attach follows), `coder/websocket` and `net/http` (the daemon's socket only) | entire-api, git, seq/ack, event shapes, Codex's files and settings |
 | Credentials | `internal/entireapi` | stdlib (`os/exec`) | everything else |
 | Transcript | `internal/sessionsource` | `livestream`, `cli/transcript` (`Record`) | which agent, hooks, file watching, HTTP |
 | Protocol | `internal/livestream` | stdlib | agents, transcripts, the CLI library, the `entire` binary |

@@ -54,6 +54,8 @@ var layers = []layer{
 		module + "/internal/sessionsource",
 		module + "/internal/localfs",
 		"github.com/entireio/cli/transcript",
+		// An attach watches the session's saved rollout.
+		"github.com/fsnotify/fsnotify",
 		// The daemon's JSON-RPC runs over WebSocket frames (with net/http's dial).
 		"github.com/coder/websocket",
 	}},
