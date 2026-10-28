@@ -294,7 +294,7 @@ func TestFollowNewSession(t *testing.T) {
 	}
 
 	tr, sess := st.first()
-	if tr.SessionID != threadB || tr.Agent != AgentName || tr.CWD != cfg.Repo || tr.NewAdapter == nil {
+	if tr.SessionID != threadB || tr.Agent != AgentName || tr.CWD != cfg.Repo || tr.NewAdapter == nil || tr.FormatTag != "codex-daemon" {
 		t.Fatalf("transcript = %+v", tr)
 	}
 	f, err := tr.Open()

@@ -15,6 +15,12 @@ import (
 // AgentName is session.open's agent name for Codex sessions.
 const AgentName = "Codex"
 
+// The stream formats' tags (sessionsource.Transcript.FormatTag) of a
+// session's two sources: the daemon log `entire stream codex` writes, and
+// the saved rollout an attach follows. Their event sequences differ, so
+// switching sources starts a new stream.
+const formatDaemon = "codex-daemon"
+
 // defaultCodexBin is the codex binary when Config.CodexBin is empty.
 const defaultCodexBin = "codex"
 

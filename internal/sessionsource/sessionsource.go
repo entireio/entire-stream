@@ -40,6 +40,12 @@ type Transcript struct {
 	// Subagents names the subagents this transcript's tool calls launch,
 	// for its subagent.spawned events; nil sends none.
 	Subagents *SubagentNaming
+	// FormatTag sets this transcript's stream format apart: non-empty, it is
+	// appended to the format as "+<tag>". An agent with two sources of one
+	// session whose event sequences differ (Codex's daemon log and its saved
+	// rollout) tags each, so neither resumes the other's stream: switching
+	// sources starts a new stream from seq 1. Empty keeps the format.
+	FormatTag string
 }
 
 // Session is a started transcript stream, driven by the agent layer.

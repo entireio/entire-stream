@@ -122,7 +122,9 @@ opens the stream itself, so agent layers never see the protocol.
   are only stable from line 1, and resuming inside a line's events.
 - Deterministic size caps (including the 64 MiB line limit: a longer line is
   skipped unbuffered and reported), transcript shrink detection, the format
-  version.
+  version, and a transcript's `FormatTag` (appended as `+<tag>`), which
+  keeps two sources of one session with different event sequences from
+  resuming each other's stream.
 - Later: redaction of each line before the adapter sees it.
 
 **Promises:** the records it emits fold, with the CLI's `Folder`, to exactly what
@@ -259,6 +261,11 @@ and `FinalFlush`. Refusals wrap one exported error each: `ErrInvalidID`,
   daemon sends nothing when the thread's Codex UI quits (no
   `thread/closed`, handled should it come; the thread stays loaded), so an
   attach ends only on Ctrl-C, which leaves its stream open.
+- The stream format's tag: the log streams as `codex-daemon` and a saved
+  rollout as `codex-rollout`, since their event sequences differ, so
+  switching a session's source starts a new stream from seq 1 rather than
+  resuming the other's. Streams saved before the tag existed restart once,
+  from seq 1, which is harmless.
 
 **Promises:** only the session's thread is subscribed; it never answers the
 daemon's requests to clients (approvals belong to the user's Codex) and
