@@ -209,12 +209,16 @@ size caps.
 `ResetTo(n)` reopens the transcript at line 1 with a fresh adapter and discards
 events until the next one is `n` (adapter keys are stable only when fed from
 line 1). If the transcript ends before event `n`, `ResetTo` returns
-`sessionsource.ErrTranscriptShrunk`. It matches `livestream.ErrSourceChanged`,
-so the stream starts a new one.
+`sessionsource.ErrTranscriptShrunk`. `Next` returns the same error when, at the
+end of what it has read, the transcript is shorter than that or a different file
+is at its path (truncated or replaced while streaming). It matches
+`livestream.ErrSourceChanged`, so the stream starts a new one. That is the
+default: a transcript is append-only (Claude, Pi).
 
-Some agents rewrite their transcript in place (Droid its header line, Cursor
-a trailing `turn_ended` line, either on compaction), so a change to what was
-read is replayed before it is called a shrink. After each read, and at each
+Rewrite handling is opt-in per agent: an agent that rewrites its transcript
+in place sets `Transcript.RewritesInPlace` (Droid rewrites its header line,
+Cursor a trailing `turn_ended` line, either on compaction). Its source
+replays a change to what was read before calling it a shrink. After each read, and at each
 end of file, `Next` checks that two windows of what it read are still at
 their offsets: the last 1 KiB read, and the last 1 KiB before the last line
 boundary consumed (which ends in a newline, so a shift within a partial line
@@ -411,7 +415,7 @@ repo lacks that rule, `streamcmd` adds `/.entire/tmp/` to git's local
 | Server ack lower than ours | Same `streamId`; `ResetTo(ack+1)` |
 | No state for the session | New stream |
 | Format version differs (CLI library or our rules changed) | New stream |
-| Transcript rewritten with the same events (Droid header, Cursor `turn_ended`, a rename): `Next` replays it | Same stream, nothing sent again |
+| Transcript rewritten with the same events (Droid header, Cursor `turn_ended`, a rename), for an agent with `RewritesInPlace`: `Next` replays it | Same stream, nothing sent again |
 | Transcript shorter than `lastAck` events, or rewritten with other events (truncated, compacted, rewound): `ResetTo` or `Next` returns `ErrSourceChanged` | New stream, reported |
 | `SessionStart` for a session whose stream was closed (Claude resume) | New stream |
 | `409 session_closed` before this run's `session.close` (the close's ack was lost, then Claude resumed) | New stream, reported |
@@ -662,7 +666,8 @@ Each package with fakes at its boundary:
   and reported once, with later keys as `Convert`'s with that line empty,
   across every `ResetTo(n)` and any chunking, a never-ending one keeps the
   buffer bounded, and a line exactly at the limit streams; a shrunk
-  transcript is detected; a rewrite with the same events (Droid header
+  transcript is detected, at once and without a replay unless
+  `RewritesInPlace` is set; with it, a rewrite with the same events (Droid header
   longer or shorter, a rename, Cursor's `turn_ended` replaced, one caught
   half written or after `Ended`, a shift inside a partial line of repeating
   bytes or by exactly the last line's length, the partial line itself, a

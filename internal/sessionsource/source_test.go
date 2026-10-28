@@ -421,7 +421,6 @@ func TestShrunkTranscriptIsDetected(t *testing.T) {
 	t.Run("truncated while reading", func(t *testing.T) {
 		path := writeTemp(t, data)
 		s := newTestSource(t, fileTranscript(path))
-		s.wait = 0 // no wait for the rest of a rewrite
 		drain(t, s)
 		if err := os.Truncate(path, half); err != nil {
 			t.Fatal(err)
@@ -430,7 +429,7 @@ func TestShrunkTranscriptIsDetected(t *testing.T) {
 			t.Fatalf("Next on a truncated transcript: %v, want ErrTranscriptShrunk (and livestream.ErrSourceChanged)", err)
 		}
 	})
-	t.Run("replaced by an equal one while reading", func(t *testing.T) {
+	t.Run("replaced while reading", func(t *testing.T) {
 		path := writeTemp(t, data)
 		s := newTestSource(t, fileTranscript(path))
 		n := int64(len(drain(t, s)))
@@ -442,9 +441,8 @@ func TestShrunkTranscriptIsDetected(t *testing.T) {
 		if err := os.Rename(replacement, path); err != nil {
 			t.Fatal(err)
 		}
-		// It is replayed and has the same events: reading carries on.
-		if e, ok, err := s.Next(); ok || err != nil {
-			t.Fatalf("Next on an equal replacement: %v %v %v, want nothing yet", e.Kind, ok, err)
+		if _, _, err := s.Next(); !shrunk(err) {
+			t.Fatalf("Next on a replaced transcript: %v, want ErrTranscriptShrunk (and livestream.ErrSourceChanged)", err)
 		}
 		// Rereading the replacement from line 1 is fine: it has every event.
 		if err := s.ResetTo(n); err != nil {

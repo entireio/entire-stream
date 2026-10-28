@@ -219,4 +219,7 @@ where it goes, following [the architecture](stream-architecture.md).
     stream. Where:
     `sessionsource` (a digest of the acked events in the stream state, via
     `livestream`'s saved entry, or a digest of every line read); state
-    format change.
+    format change. Rewrite handling is also opt-in
+    (`Transcript.RewritesInPlace`, set by Droid and Cursor), so Claude and
+    Pi keep the append-only reading; once it has run in the field, make it
+    the default for every agent and drop the flag.
