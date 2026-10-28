@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_015eBWZFgZoK5ehPyYxhLe1m",
+  "agent_id": "ad3055b3b5fff22a7",
+  "subagent_type": "general-purpose",
+  "task_description": "Review the rollout-follow plan",
+  "token_usage": {
+    "input_tokens": 88,
+    "cache_creation_tokens": 136384,
+    "cache_read_tokens": 4375710,
+    "output_tokens": 3152,
+    "api_call_count": 42
+  },
+  "started_at": "2026-10-28T14:03:25.34164-07:00",
+  "completed_at": "2026-10-28T14:08:24.722962-07:00"
+}

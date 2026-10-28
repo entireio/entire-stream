@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01Hj1qGPjw2oTR1oKDkZJUt3",
+  "agent_id": "a0f0f5cb8d51aaff4",
+  "subagent_type": "general-purpose",
+  "task_description": "Fix the 5 findings on trail-show-gates",
+  "token_usage": {
+    "input_tokens": 112,
+    "cache_creation_tokens": 291686,
+    "cache_read_tokens": 6386993,
+    "output_tokens": 2252,
+    "api_call_count": 56
+  },
+  "started_at": "2026-10-28T13:59:53.866199-07:00",
+  "completed_at": "2026-10-28T14:19:00.188505-07:00"
+}
