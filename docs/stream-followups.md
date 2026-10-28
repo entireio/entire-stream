@@ -274,12 +274,11 @@ what, why, and where it goes, following
 
 34. **Pi migrates old session files while `follow` reads them.** What: don't
     stream a half-migrated file. Why: Pi rewrites a session file older than
-    version 3 when it opens it, while `Follow` may already be reading it.
-    `sessionsource` now replays such a rewrite and starts a new stream when
-    its events differ, so mixed content is no longer streamed, but a
-    migration that keeps every line's length is read on as an append; start
-    a new session, or attach after Pi migrated it. Where: `pi` (`Follow`;
-    detect the header version).
+    version 3 when it opens it, while `Follow` may already be reading it, so
+    such a session can stream mixed content; start a new session, or attach
+    after Pi migrated it (or set `Transcript.RewritesInPlace` for Pi, which
+    replays such a rewrite and starts a new stream when its events differ).
+    Where: `pi` (`Follow`; detect the header version).
 
 35. **A busy sibling can hide Claude sessions from `list`.** What: count
     only the checkout's sessions toward `claude.List`'s 500, with a
@@ -337,4 +336,7 @@ what, why, and where it goes, following
     stream. Where:
     `sessionsource` (a digest of the acked events in the stream state, via
     `livestream`'s saved entry, or a digest of every line read); state
-    format change.
+    format change. Rewrite handling is also opt-in
+    (`Transcript.RewritesInPlace`, set by Droid and Cursor), so Claude and
+    Pi keep the append-only reading; once it has run in the field, make it
+    the default for every agent and drop the flag.

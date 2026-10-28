@@ -34,6 +34,7 @@ func droidMessage(n int, role, text string) string {
 func droidTranscript(path string) Transcript {
 	tr := fileTranscript(path)
 	tr.Agent, tr.NewAdapter = "Factory Droid", func() Adapter { return transcript.NewDroidAdapter() }
+	tr.RewritesInPlace = true
 	return tr
 }
 
@@ -196,6 +197,7 @@ func TestRewriteCaughtHalfWrittenWaits(t *testing.T) {
 func TestRewriteReplayRebuildsLineState(t *testing.T) {
 	data := readFixture(t, subagentFixture)
 	tr := subagentTranscript(subagentFixture, testNaming(nil))
+	tr.RewritesInPlace = true
 	tr.NewAdapter = func() Adapter { return &modelAdapter{Adapter: transcript.NewClaudeAdapter()} }
 	want := fresh(t, tr)
 
@@ -223,7 +225,8 @@ func replaceFile(t *testing.T, path string, data []byte) {
 }
 
 // TestAppendsAreNotRewrites streams Claude and Pi transcripts appended line
-// by line: never a replay, and the same events as a straight read.
+// by line, with and without RewritesInPlace: never a replay, and the same
+// events as a straight read.
 func TestAppendsAreNotRewrites(t *testing.T) {
 	pi := func(path string) Transcript {
 		tr := fileTranscript(path)
@@ -234,25 +237,96 @@ func TestAppendsAreNotRewrites(t *testing.T) {
 		fixtures[0]:               fileTranscript,
 		"testdata/pi_tools.jsonl": pi,
 	} {
-		t.Run(filepath.Base(fixture), func(t *testing.T) {
-			data := readFixture(t, fixture)
-			path := writeTemp(t, nil)
-			s := newTestSource(t, open(path))
-			var got []livestream.Event
-			for line := range bytes.Lines(data) {
-				appendFile(t, path, line)
-				got = append(got, drain(t, s)...)
-				if s.rewrite != nil {
-					t.Fatal("an append was taken for a rewrite")
+		for _, rewrites := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s rewrites=%v", filepath.Base(fixture), rewrites), func(t *testing.T) {
+				data := readFixture(t, fixture)
+				path := writeTemp(t, nil)
+				tr := open(path)
+				tr.RewritesInPlace = rewrites
+				s := newTestSource(t, tr)
+				var got []livestream.Event
+				for line := range bytes.Lines(data) {
+					appendFile(t, path, line)
+					got = append(got, drain(t, s)...)
+					if s.rewrite != nil {
+						t.Fatal("an append was taken for a rewrite")
+					}
 				}
+				want := fresh(t, open(fixture))
+				if len(want) < 3 {
+					t.Fatalf("%s gave %d events; the test needs records", fixture, len(want))
+				}
+				requireSameEvents(t, got, want)
+			})
+		}
+	}
+}
+
+// TestRewritesInPlaceIsOptIn: without RewritesInPlace a transcript is
+// append-only, as before rewrites were replayed: a truncation or a
+// replacement, even an equal one, and a rewrite that leaves it shorter are
+// ErrTranscriptShrunk at once, with no replay and no wait.
+func TestRewritesInPlaceIsOptIn(t *testing.T) {
+	data := readFixture(t, fixtures[0])
+	cases := map[string]func(path string){
+		"truncated": func(path string) {
+			if err := os.Truncate(path, int64(len(data)/2)); err != nil {
+				t.Fatal(err)
 			}
-			want := fresh(t, open(fixture))
-			if len(want) < 3 {
-				t.Fatalf("%s gave %d events; the test needs records", fixture, len(want))
+		},
+		"replaced by an equal one": func(path string) { replaceFile(t, path, data) },
+		"rewritten shorter":        func(path string) { rewriteInPlace(t, path, string(data[1:])) },
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			path := writeTemp(t, data)
+			s := newTestSource(t, fileTranscript(path))
+			drain(t, s)
+			change(path)
+			if _, _, err := s.Next(); !shrunk(err) {
+				t.Fatalf("Next: %v, want ErrTranscriptShrunk at once", err)
 			}
-			requireSameEvents(t, got, want)
+			if s.rewrite != nil {
+				t.Fatal("a rewrite is pending without RewritesInPlace")
+			}
 		})
 	}
+}
+
+// TestShrunkRewritableTranscript is TestShrunkTranscriptIsDetected with
+// RewritesInPlace: an equal replacement carries on, a truncation is a shrink
+// once the wait is over.
+func TestShrunkRewritableTranscript(t *testing.T) {
+	data := readFixture(t, fixtures[0])
+	rewritable := func(path string) Transcript {
+		tr := fileTranscript(path)
+		tr.RewritesInPlace = true
+		return tr
+	}
+	t.Run("truncated while reading", func(t *testing.T) {
+		path := writeTemp(t, data)
+		s := newTestSource(t, rewritable(path))
+		s.wait = 0 // no wait for the rest of a rewrite
+		drain(t, s)
+		if err := os.Truncate(path, int64(len(data)/2)); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := s.Next(); !shrunk(err) {
+			t.Fatalf("Next on a truncated transcript: %v, want ErrTranscriptShrunk", err)
+		}
+	})
+	t.Run("replaced by an equal one while reading", func(t *testing.T) {
+		path := writeTemp(t, data)
+		s := newTestSource(t, rewritable(path))
+		n := int64(len(drain(t, s)))
+		replaceFile(t, path, data)
+		if e, ok, err := s.Next(); ok || err != nil {
+			t.Fatalf("Next on an equal replacement: %v %v %v, want nothing yet", e.Kind, ok, err)
+		}
+		if err := s.ResetTo(n); err != nil {
+			t.Fatalf("ResetTo(%d) on an equal replacement: %v", n, err)
+		}
+	})
 }
 
 // TestRewritesRaceWithReads rewrites line 1 and appends, as Droid does,
