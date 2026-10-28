@@ -2,7 +2,6 @@ package codex
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -69,17 +68,17 @@ func Expect(ctx context.Context, cfg Config, dir string) (Session, error) {
 	return Session{Dir: filepath.Clean(dir), socket: socket, conn: c, snapshot: snapshot, launchedAt: launched}, nil
 }
 
-// Locate is thread id, which must have run in the checkout. It starts the
-// daemon if start (resume) and doesn't check the thread is loaded (attach
-// asks Loaded). Its Dir is the thread's cwd.
-func Locate(ctx context.Context, cfg Config, id string, start bool) (Session, error) {
+// Locate is thread id, which must have run in the checkout, for a resume:
+// it starts the daemon if needed and doesn't check the thread is loaded.
+// Its Dir is the thread's cwd.
+func Locate(ctx context.Context, cfg Config, id string) (Session, error) {
 	if err := checkConfig(cfg); err != nil {
 		return Session{}, err
 	}
 	if err := checkID(id); err != nil {
 		return Session{}, fmt.Errorf("codex: %w", err)
 	}
-	c, socket, err := connectDaemon(ctx, cfg, start)
+	c, socket, err := connectDaemon(ctx, cfg, true)
 	if err != nil {
 		return Session{}, fmt.Errorf("codex: %w", err)
 	}
@@ -97,26 +96,6 @@ func Locate(ctx context.Context, cfg Config, id string, start bool) (Session, er
 		return Session{}, fmt.Errorf("codex: %w: session %s ran in %q, outside %q", ErrOutsideCheckout, id, th.CWD, cfg.Repo)
 	}
 	return Session{ID: id, Dir: filepath.Clean(th.CWD), CWD: th.CWD, Model: th.Model, socket: socket}, nil
-}
-
-// Loaded reports whether s's thread is loaded on the daemon (attach can
-// follow only a loaded thread). It never starts the daemon.
-func Loaded(ctx context.Context, s Session) (bool, error) {
-	if s.socket == "" || s.ID == "" {
-		return false, errors.New("codex: Loaded needs a located session")
-	}
-	c, err := dial(ctx, s.socket)
-	if err != nil {
-		return false, fmt.Errorf("codex: %w", err)
-	}
-	defer c.close()
-	rctx, cancel := context.WithTimeout(ctx, rpcTimeout)
-	defer cancel()
-	ids, err := loadedThreads(rctx, c)
-	if err != nil {
-		return false, fmt.Errorf("codex: %w", err)
-	}
-	return slices.Contains(ids, s.ID), nil
 }
 
 // List is the checkout's threads, newest first: thread/list's non-subagent

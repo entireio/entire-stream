@@ -322,7 +322,7 @@ func TestFollowCoalescesDeltas(t *testing.T) {
 	d, cfg, _ := setup(t)
 	d.SetThread(userThread(threadA, cfg.Repo, 100))
 	d.SetLoaded(threadA)
-	s, err := Locate(t.Context(), cfg, threadA, false)
+	s, err := Locate(t.Context(), cfg, threadA)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -368,7 +368,7 @@ func TestFollowWaitsUntilLoaded(t *testing.T) {
 	t.Parallel()
 	d, cfg, _ := setup(t)
 	d.SetThread(userThread(threadA, cfg.Repo, 100))
-	s, err := Locate(t.Context(), cfg, threadA, false)
+	s, err := Locate(t.Context(), cfg, threadA)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -452,7 +452,7 @@ func TestFollowConnectionLost(t *testing.T) {
 	d, cfg, r := setup(t)
 	d.SetThread(userThread(threadA, cfg.Repo, 100))
 	d.SetLoaded(threadA)
-	s, err := Locate(t.Context(), cfg, threadA, false)
+	s, err := Locate(t.Context(), cfg, threadA)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -480,7 +480,7 @@ func TestFollowReadyLimit(t *testing.T) {
 	d.SetThread(userThread(threadA, cfg.Repo, 100))
 	d.SetLoaded(threadA)
 	d.SetResumable(threadA, false)
-	s, err := Locate(t.Context(), cfg, threadA, false)
+	s, err := Locate(t.Context(), cfg, threadA)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -502,7 +502,7 @@ func TestFollowThreadClosed(t *testing.T) {
 	d, cfg, _ := setup(t)
 	d.SetThread(userThread(threadA, cfg.Repo, 100))
 	d.SetLoaded(threadA)
-	s, err := Locate(t.Context(), cfg, threadA, false)
+	s, err := Locate(t.Context(), cfg, threadA)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -562,7 +562,7 @@ func attached(t *testing.T, d *codextest.Daemon, cfg Config) Session {
 	t.Helper()
 	d.SetThread(userThread(threadA, cfg.Repo, 100))
 	d.SetLoaded(threadA)
-	s, err := Locate(t.Context(), cfg, threadA, false)
+	s, err := Locate(t.Context(), cfg, threadA)
 	if err != nil {
 		t.Fatal(err)
 	}

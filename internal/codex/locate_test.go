@@ -231,43 +231,26 @@ func TestLocate(t *testing.T) {
 	d.SetThread(userThread(threadA, sub, 100))
 	d.SetThread(userThread(threadB, t.TempDir(), 100))
 
-	s, err := Locate(t.Context(), cfg, threadA, false)
+	s, err := Locate(t.Context(), cfg, threadA)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if s.ID != threadA || s.CWD != sub || s.Dir != sub || s.Model != testModel || s.socket != d.Socket() || s.conn != nil {
 		t.Fatalf("session = %+v", s)
 	}
-	if _, err := Locate(t.Context(), cfg, threadB, false); !errors.Is(err, ErrOutsideCheckout) {
+	if _, err := Locate(t.Context(), cfg, threadB); !errors.Is(err, ErrOutsideCheckout) {
 		t.Fatalf("outside: %v", err)
 	}
-	if _, err := Locate(t.Context(), cfg, threadC, false); !errors.Is(err, ErrUnknownSession) ||
+	if _, err := Locate(t.Context(), cfg, threadC); !errors.Is(err, ErrUnknownSession) ||
 		!strings.Contains(err.Error(), "has no session "+threadC) {
 		t.Fatalf("unknown: %v", err)
 	}
 	n := len(d.Requests())
-	if _, err := Locate(t.Context(), cfg, "../x", false); !errors.Is(err, ErrInvalidID) {
+	if _, err := Locate(t.Context(), cfg, "../x"); !errors.Is(err, ErrInvalidID) {
 		t.Fatalf("invalid: %v", err)
 	}
 	if len(d.Requests()) != n {
 		t.Fatal("an invalid ID reached the daemon")
-	}
-}
-
-func TestLoaded(t *testing.T) {
-	t.Parallel()
-	d, cfg, _ := setup(t)
-	d.SetThread(userThread(threadA, cfg.Repo, 100))
-	s, err := Locate(t.Context(), cfg, threadA, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ok, err := Loaded(t.Context(), s); err != nil || ok {
-		t.Fatalf("Loaded before = %v, %v", ok, err)
-	}
-	d.SetLoaded(threadB, threadA)
-	if ok, err := Loaded(t.Context(), s); err != nil || !ok {
-		t.Fatalf("Loaded after = %v, %v", ok, err)
 	}
 }
 

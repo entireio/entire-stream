@@ -1,6 +1,7 @@
 package streamcmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,9 +14,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/entireio/cli/transcript"
+
 	"github.com/entireio/entire-stream/internal/codex"
 	"github.com/entireio/entire-stream/internal/codex/codextest"
 	"github.com/entireio/entire-stream/internal/livestream"
+	"github.com/entireio/entire-stream/internal/sessionsource"
 )
 
 const (
@@ -259,46 +263,135 @@ func TestCodexExitCode(t *testing.T) {
 	}
 }
 
-// attach codex:<id> streams a loaded thread until Ctrl-C.
-func TestCodexAttach(t *testing.T) {
-	e := newCodexEnv(t, true, "exit 0\n")
-	e.thread(t, e.repo)
-	e.d.SetLoaded(threadID)
+// attachRun runs `entire stream attach codex:<id>` in the background until
+// stop; done gets its result.
+type attachRun struct {
+	term   syncBuffer
+	cancel context.CancelFunc
+	done   chan error
+}
+
+func startAttach(t *testing.T, id string) *attachRun {
+	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
-	var term syncBuffer
-	done := make(chan error, 1)
+	r := &attachRun{cancel: cancel, done: make(chan error, 1)}
 	go func() {
-		done <- Run(ctx, []string{attachCmd, "codex:" + threadID}, strings.NewReader(""), &term, &term)
+		r.done <- Run(ctx, []string{attachCmd, "codex:" + id}, strings.NewReader(""), &r.term, &r.term)
 	}()
-	waitFor(t, "the history", func() bool { return slices.Contains(e.in.stored(threadID), "records") })
-	cancel()
+	t.Cleanup(cancel)
+	return r
+}
+
+// stop is Ctrl-C: the attach returns without error.
+func (r *attachRun) stop(t *testing.T) {
+	t.Helper()
+	r.cancel()
 	select {
-	case err := <-done:
+	case err := <-r.done:
 		if err != nil {
-			t.Fatalf("attach: %v\n%s", err, term.String())
+			t.Fatalf("attach: %v\n%s", err, r.term.String())
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatalf("attach did not stop\n%s", term.String())
+		t.Fatalf("attach did not stop\n%s", r.term.String())
 	}
+}
+
+// attach codex:<id> follows a plain session's saved rollout until Ctrl-C,
+// with no daemon and no codex on PATH.
+func TestCodexAttach(t *testing.T) {
+	e := newRolloutEnv(t)
+	e.rollout(t, threadID, metaPayload(threadID, e.repo, "")+rolloutTurn)
+	r := startAttach(t, threadID)
+	waitFor(t, "the records", func() bool { return slices.Contains(e.in.stored(threadID), "records") })
+	r.stop(t)
 	if got := e.in.stored(threadID); slices.Contains(got, kindClose) {
 		t.Fatalf("attach closed the stream: %v", got)
 	}
-	if strings.Contains(e.callLog(t), "start") {
-		t.Fatal("attach started the daemon")
+	if !strings.Contains(r.term.String(), "following its saved session file; each step appears once it completes") {
+		t.Errorf("no status line about following the saved file:\n%s", r.term.String())
+	}
+}
+
+// Switching a session's source (a stream of Codex's daemon log left open,
+// then an attach of its rollout) starts a new stream from seq 1, which
+// folds to what Convert writes for the rollout.
+func TestCodexAttachAfterDaemonStream(t *testing.T) {
+	e := newRolloutEnv(t)
+	// A daemon-log stream of the session, left open: two events, in the
+	// daemon's stream format.
+	log := filepath.Join(t.TempDir(), "daemon.jsonl")
+	if err := os.WriteFile(log, []byte(userLine), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	client := livestream.NewClient(livestream.Config{Credentials: testCredentials{e.api}, StateDir: filepath.Join(e.repo, streamsDir)})
+	sess, err := sessionsource.NewStarter(client, sessionsource.Options{CLIVersion: "test"}).Start(t.Context(), sessionsource.Transcript{
+		SessionID: threadID, Agent: codex.AgentName, CWD: e.repo, FormatTag: "codex-daemon",
+		NewAdapter: func() sessionsource.Adapter { return transcript.NewClaudeAdapter() },
+		Open:       func() (*os.File, error) { return os.Open(log) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess.Changed()
+	if err := sess.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	sess.Stop()
+	client.Close()
+	if got := e.in.stored(threadID); len(got) != 2 {
+		t.Fatalf("daemon stream stored %v, want two events", got)
+	}
+
+	content := metaPayload(threadID, e.repo, "") + rolloutTurn
+	e.rollout(t, threadID, content)
+	r := startAttach(t, threadID)
+	opts := transcript.Options{Agent: codexCmd, CLIVersion: "test"}
+	want, err := transcript.Convert([]byte(content), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fold := func() []byte {
+		f := transcript.NewFolder(opts)
+		if _, err := f.Apply(e.in.records(t, threadID)); err != nil {
+			t.Fatal(err)
+		}
+		return f.Lines()
+	}
+	waitFor(t, "the rollout's records", func() bool { return bytes.Equal(fold(), want) })
+	r.stop(t)
+	if streams := e.in.streamIDs(threadID); len(streams) != 2 {
+		t.Fatalf("streams = %v, want the attach on a new one", streams)
+	}
+	if got := e.in.stored(threadID); len(got) == 0 || got[0] != kindOpen {
+		t.Fatalf("the attach's stream stored %v, want it from session.open", got)
 	}
 }
 
 func TestCodexAttachRefusals(t *testing.T) {
-	e := newCodexEnv(t, true, "exit 0\n")
-	e.thread(t, e.repo)
-	err := Run(t.Context(), []string{attachCmd, "codex:" + threadID}, strings.NewReader(""), &syncBuffer{}, &syncBuffer{})
-	if err == nil || !strings.Contains(err.Error(), "isn't running on Codex's daemon: resume it in Codex first") {
-		t.Fatalf("not loaded: %v", err)
-	}
-	other := "01a17007-0000-7000-8000-00000000000b"
-	err = Run(t.Context(), []string{attachCmd, "codex:" + other}, strings.NewReader(""), &syncBuffer{}, &syncBuffer{})
-	if !errors.Is(err, codex.ErrUnknownSession) || !strings.Contains(err.Error(), "a plain 'codex' session runs in-process") {
-		t.Fatalf("unknown: %v", err)
+	e := newRolloutEnv(t)
+	const (
+		zst      = "01a17007-0000-7000-8000-0000000000c1"
+		subagent = "01a17007-0000-7000-8000-0000000000c2"
+		outside  = "01a17007-0000-7000-8000-0000000000c3"
+		unknown  = "01a17007-0000-7000-8000-0000000000c4"
+	)
+	e.rolloutFile(t, "rollout-2030-01-02T03-04-05-"+zst+".jsonl.zst", "zstd")
+	e.rollout(t, subagent, metaPayload(subagent, e.repo, `"source":{"subagent":{"thread_spawn":{"parent_thread_id":"`+threadID+`","depth":1}}}`)+rolloutTurn)
+	e.rollout(t, outside, metaPayload(outside, t.TempDir(), "")+rolloutTurn)
+	for _, c := range []struct {
+		id   string
+		want error
+		says string
+	}{
+		{unknown, codex.ErrUnknownSession, "not saved yet"},
+		{zst, codex.ErrCompressed, "resume it in Codex to follow it"},
+		{subagent, codex.ErrSubagent, ""},
+		{outside, codex.ErrOutsideCheckout, ""},
+	} {
+		err := Run(t.Context(), []string{attachCmd, "codex:" + c.id}, strings.NewReader(""), &syncBuffer{}, &syncBuffer{})
+		if !errors.Is(err, c.want) || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%s: err = %v, want %v saying %q", c.id, err, c.want, c.says)
+		}
 	}
 	if len(e.in.ids()) != 0 {
 		t.Fatal("something was streamed")
@@ -351,18 +444,6 @@ func TestCodexListWithoutCodex(t *testing.T) {
 	}
 	if strings.Contains(errout.String(), "Codex") {
 		t.Fatalf("stderr mentions Codex:\n%s", errout.String())
-	}
-}
-
-// Without a daemon, attach says how to get a session onto one.
-func TestCodexAttachWithoutDaemon(t *testing.T) {
-	e := newCodexEnv(t, false, "exit 0\n")
-	err := Run(t.Context(), []string{attachCmd, "codex:" + threadID}, strings.NewReader(""), &syncBuffer{}, &syncBuffer{})
-	if !errors.Is(err, codex.ErrDaemonNotRunning) || !strings.Contains(err.Error(), "start a session with 'entire stream codex'") {
-		t.Fatalf("err = %v", err)
-	}
-	if strings.Contains(e.callLog(t), "start") {
-		t.Fatal("attach started the daemon")
 	}
 }
 
@@ -431,7 +512,9 @@ func TestCodexBesideAnotherObserver(t *testing.T) {
 	if got := e.codexArgs(t); got != nil {
 		t.Errorf("codex ran with %q", got)
 	}
-	e.d.SetLoaded(threadID)
+	home := filepath.Join(t.TempDir(), "codex-home")
+	t.Setenv(codexHomeEnv, home)
+	writeRollout(t, home, threadID, metaPayload(threadID, e.repo, "")+rolloutTurn)
 	err = Run(t.Context(), []string{attachCmd, "codex:" + threadID}, strings.NewReader(""), &syncBuffer{}, &syncBuffer{})
 	if !errors.Is(err, livestream.ErrSessionLocked) {
 		t.Fatalf("attaching a held session: err = %v, want the lock error", err)
@@ -454,3 +537,82 @@ func TestCodexBesideAnotherObserver(t *testing.T) {
 		t.Errorf("status does not say the held session's stream could not start:\n%s", term.String())
 	}
 }
+
+// rolloutTurn is a hand-written item-path rollout's first turn, after its
+// session_meta line.
+const rolloutTurn = `{"timestamp":"2030-01-02T03:04:06.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}
+{"timestamp":"2030-01-02T03:04:06.000Z","type":"turn_context","payload":{"turn_id":"t1","model":"gpt-test"}}
+{"timestamp":"2030-01-02T03:04:07.000Z","type":"event_msg","payload":{"type":"item_completed","turn_id":"t1","item":{"type":"UserMessage","id":"u1","content":[{"type":"text","text":"hi"}]}}}
+{"timestamp":"2030-01-02T03:04:08.000Z","type":"event_msg","payload":{"type":"item_completed","turn_id":"t1","item":{"type":"AgentMessage","id":"m1","content":[{"type":"Text","text":"Hello."}]}}}
+{"timestamp":"2030-01-02T03:04:09.000Z","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":100,"cached_input_tokens":60,"output_tokens":10}}}}
+{"timestamp":"2030-01-02T03:04:10.000Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t1"}}
+`
+
+// metaPayload is a rollout's session_meta line for session id run in cwd,
+// with extra payload fields (JSON) or else a plain "cli" source.
+func metaPayload(id, cwd, extra string) string {
+	if extra == "" {
+		extra = `"source":"cli"`
+	}
+	return fmt.Sprintf(`{"timestamp":"2030-01-02T03:04:05.000Z","type":"session_meta","payload":{"id":%q,"cwd":%q,%s}}`, id, cwd, extra) + "\n"
+}
+
+// writeRollout writes content as session id's rollout in Codex home home.
+func writeRollout(t *testing.T, home, id, content string) {
+	t.Helper()
+	writeRolloutFile(t, home, "rollout-2030-01-02T03-04-05-"+id+".jsonl", content)
+}
+
+func writeRolloutFile(t *testing.T, home, name, content string) {
+	t.Helper()
+	dir := filepath.Join(home, "sessions", "2030", "01", "02")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// rolloutEnv is a checkout, a fake ingest and a Codex home ($CODEX_HOME),
+// with no codex on PATH and no daemon.
+type rolloutEnv struct {
+	repo, api, home string
+	in              *ingest
+}
+
+func newRolloutEnv(t *testing.T) *rolloutEnv {
+	t.Helper()
+	dir := checkout(t)
+	repo, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, api := newIngest(t)
+	base := t.TempDir()
+	liveEnv(t, repo, "", api, filepath.Join(base, "claude-home"))
+	t.Setenv(piHomeEnv, filepath.Join(base, "pi-home"))
+	e := &rolloutEnv{repo: repo, api: api, home: filepath.Join(base, "codex-home"), in: in}
+	t.Setenv(codexHomeEnv, e.home)
+	return e
+}
+
+func (e *rolloutEnv) rollout(t *testing.T, id, content string) {
+	t.Helper()
+	writeRollout(t, e.home, id, content)
+}
+
+func (e *rolloutEnv) rolloutFile(t *testing.T, name, content string) {
+	t.Helper()
+	writeRolloutFile(t, e.home, name, content)
+}
+
+// testCredentials send to api as the test repo.
+type testCredentials struct{ api string }
+
+func (testCredentials) Token(context.Context) (string, error) { return "tok", nil }
+func (c testCredentials) Target(context.Context) (string, string, error) {
+	return c.api, testRepoID, nil
+}
+func (testCredentials) RefreshToken(context.Context) error  { return nil }
+func (testCredentials) RefreshTarget(context.Context) error { return nil }

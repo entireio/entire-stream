@@ -62,8 +62,8 @@ var defaultFollowTiming = followTiming{
 // lock (streamcmd's startStreaming takes it), so Follow is the only writer
 // of the session's log.
 //
-//  1. A new session's thread is discovered (from Expect's connection); an
-//     attached or resumed one is known.
+//  1. A new session's thread is discovered (from Expect's connection); a
+//     resumed one is known.
 //  2. It is subscribed (thread/resume) only while it is in the loaded list,
 //     retried while the daemon has no rollout for it yet, for at most 10
 //     minutes. The stream starts then. The thread's notifications are held
@@ -76,8 +76,8 @@ var defaultFollowTiming = followTiming{
 //     stream's Changed, debounced to 250 ms.
 //
 // When end closes (Codex exited), or the thread closes (thread/closed: handled,
-// but a real daemon was seen not to send it when an attached thread's UI
-// quits, so an attach, which has no end, ends only with ctx), Follow waits for
+// but a real daemon was seen not to send it when a thread's UI quits, so
+// with no end Follow ends only with ctx), Follow waits for
 // the daemon to be quiet for 750 ms (at most 5 s), ends the session, flushes it
 // within Config.FinalFlush, unsubscribes, stops it and returns nil; end
 // before the stream started reports that nothing was streamed. When ctx

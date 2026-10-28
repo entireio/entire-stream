@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/entireio/cli/transcript"
 )
 
 // Event kinds the ingest stores.
@@ -27,22 +29,25 @@ const userLine = `{"parentUuid":null,"isSidechain":false,"type":"user","message"
 
 // ingest is a minimal entire-api live-session ingest: it stores each
 // session's events in order, drops duplicates, acks them, and records the
-// streams they came on.
+// streams they came on. A new stream of a session replaces its events, as
+// the server's newer stream does.
 type ingest struct {
 	mu      sync.Mutex
-	kinds   map[string][]string // by session ID
-	streams map[string][]string // by session ID, each stream ID once
+	kinds   map[string][]string          // by session ID, the current stream's
+	bodies  map[string][]json.RawMessage // by session ID, the current stream's
+	streams map[string][]string          // by session ID, each stream ID once
 }
 
 func newIngest(t *testing.T) (*ingest, string) {
 	t.Helper()
-	in := &ingest{kinds: map[string][]string{}, streams: map[string][]string{}}
+	in := &ingest{kinds: map[string][]string{}, bodies: map[string][]json.RawMessage{}, streams: map[string][]string{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v0/repos/{repo}/stream/sessions/{session}/streams/{stream}/events", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Events []struct {
-				Seq  int    `json:"seq"`
-				Kind string `json:"kind"`
+				Seq  int             `json:"seq"`
+				Kind string          `json:"kind"`
+				Body json.RawMessage `json:"body"`
 			} `json:"events"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -52,12 +57,14 @@ func newIngest(t *testing.T) (*ingest, string) {
 		in.mu.Lock()
 		defer in.mu.Unlock()
 		id, stream := r.PathValue("session"), r.PathValue("stream")
-		if !slices.Contains(in.streams[id], stream) {
+		if streams := in.streams[id]; len(streams) == 0 || streams[len(streams)-1] != stream {
 			in.streams[id] = append(in.streams[id], stream)
+			in.kinds[id], in.bodies[id] = nil, nil
 		}
 		for _, e := range req.Events {
 			if e.Seq == len(in.kinds[id])+1 {
 				in.kinds[id] = append(in.kinds[id], e.Kind)
+				in.bodies[id] = append(in.bodies[id], e.Body)
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -66,6 +73,27 @@ func newIngest(t *testing.T) (*ingest, string) {
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return in, srv.URL
+}
+
+// records is session id's current stream's records, in order.
+func (in *ingest) records(t *testing.T, id string) []transcript.Record {
+	t.Helper()
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	var out []transcript.Record
+	for i, kind := range in.kinds[id] {
+		if kind != "records" {
+			continue
+		}
+		var body struct {
+			Records []transcript.Record `json:"records"`
+		}
+		if err := json.Unmarshal(in.bodies[id][i], &body); err != nil {
+			t.Fatalf("event %d: %v", i+1, err)
+		}
+		out = append(out, body.Records...)
+	}
+	return out
 }
 
 func (in *ingest) stored(id string) []string {

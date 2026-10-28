@@ -111,9 +111,6 @@ var (
 	// ErrOutsideCheckout: the thread ran, or Codex is launched, outside the
 	// checkout.
 	ErrOutsideCheckout = errors.New("the Codex session is not in this checkout")
-	// ErrNotLoaded: the thread isn't loaded on the daemon (no Codex UI has
-	// it open there).
-	ErrNotLoaded = errors.New("the Codex session isn't running on Codex's daemon: resume it in Codex first")
 	// ErrAmbiguous: two new threads in the launch folder appeared together;
 	// neither is followed.
 	ErrAmbiguous = errors.New("two new Codex sessions started in this folder at once")

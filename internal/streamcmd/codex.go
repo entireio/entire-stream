@@ -65,7 +65,7 @@ func runCodex(ctx context.Context, args []string, in io.Reader, out, errout io.W
 	cfg := codex.Config{Repo: project.Repo, CodexBin: codexBin, Report: status.line}
 	resolver := codexResolver{
 		expect: func(dir string) (codex.Session, error) { return codex.Expect(ctx, cfg, dir) },
-		locate: func(id string) (codex.Session, error) { return codex.Locate(ctx, cfg, id, true) },
+		locate: func(id string) (codex.Session, error) { return codex.Locate(ctx, cfg, id) },
 		latest: func(dir string) (codex.Listed, error) { return codex.Latest(ctx, cfg, dir) },
 	}
 	dir := launchDir(project.Repo)
@@ -103,33 +103,27 @@ func runCodex(ctx context.Context, args []string, in io.Reader, out, errout io.W
 	return err
 }
 
-// attachCodex is runAttach for codex:<id>: a thread loaded on Codex's
-// daemon. It never starts the daemon.
+// attachCodex is runAttach for codex:<id>: any Codex session of the
+// checkout (plain codex, codex exec, an IDE's or the daemon's), followed
+// through its saved rollout file in Codex's home until Ctrl-C. It needs
+// neither codex nor its daemon.
 func attachCodex(ctx context.Context, o streamOptions, ref, id string, errout io.Writer) error {
 	project, err := resolveCheckout(ctx, ".")
 	if err != nil {
 		return fmt.Errorf("resolve checkout: %w", err)
 	}
+	home, err := codexHome(os.Getenv(codexHomeEnv))
+	if err != nil {
+		return err
+	}
 	status := &statusWriter{w: errout, agent: codex.AgentName, program: codexBinName}
-	cfg := codex.Config{Repo: project.Repo, CodexBin: codexBinName, Report: status.line}
+	cfg := codex.Config{Repo: project.Repo, CodexHome: home, Report: status.line}
 	if lower := strings.ToLower(id); validCodexID(lower) {
 		id = lower // Codex's IDs are lower case; accept them in any
 	}
-	session, err := codex.Locate(ctx, cfg, id, false)
-	switch {
-	case errors.Is(err, codex.ErrDaemonNotRunning):
-		return fmt.Errorf("attach %s: %w; start a session with 'entire stream codex'", ref, err)
-	case errors.Is(err, codex.ErrUnknownSession):
-		return fmt.Errorf("attach %s: %w; a plain 'codex' session runs in-process, not on the daemon, so it isn't visible here", ref, err)
-	case err != nil:
-		return fmt.Errorf("attach %s: %w", ref, err)
-	}
-	loaded, err := codex.Loaded(ctx, session)
+	rollout, err := codex.LocateRollout(cfg, id)
 	if err != nil {
 		return fmt.Errorf("attach %s: %w", ref, err)
-	}
-	if !loaded {
-		return fmt.Errorf("%s isn't running on Codex's daemon: resume it in Codex first (only sessions started with 'entire stream codex' or 'codex --remote unix://' can be attached)", ref)
 	}
 
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
@@ -139,8 +133,8 @@ func attachCodex(ctx context.Context, o streamOptions, ref, id string, errout io
 		return err
 	}
 	defer s.client.Close()
-	status.printf("attached to Codex session %s (it runs in %s); Ctrl-C stops streaming and leaves the stream open", id, session.Dir)
-	err = codex.Follow(ctx, cfg, session, s.starter, nil) // no end signal: until Ctrl-C (the daemon sends none when the UI quits)
+	status.printf("attached to Codex session %s (it runs in %s), following its saved session file; each step appears once it completes. Ctrl-C stops streaming and leaves the stream open", id, rollout.CWD)
+	err = codex.FollowRollout(ctx, cfg, rollout, s.starter)
 	stop()
 	s.client.Close()
 	status.summary(s.starter.started(), project.Repo, "")
@@ -148,6 +142,23 @@ func attachCodex(ctx context.Context, o streamOptions, ref, id string, errout io
 		return fmt.Errorf("follow Codex session %s: %w", id, err)
 	}
 	return nil
+}
+
+// codexHome is Codex's home: home ($CODEX_HOME) when set, else ~/.codex,
+// made absolute.
+func codexHome(home string) (string, error) {
+	if home == "" {
+		userHome, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("resolve user home: %w", err)
+		}
+		home = filepath.Join(userHome, ".codex")
+	}
+	abs, err := filepath.Abs(home)
+	if err != nil {
+		return "", fmt.Errorf("resolve Codex home: %w", err)
+	}
+	return abs, nil
 }
 
 // codexListed is the checkout's Codex threads, as rows (size unknown);
