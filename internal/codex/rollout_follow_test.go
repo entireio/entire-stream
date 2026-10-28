@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/entireio/cli/transcript"
+	"github.com/fsnotify/fsnotify"
 )
 
 // An item-path rollout after its session_meta line: one turn with a user
@@ -231,5 +232,56 @@ func TestFollowRolloutStopsWhenRenamed(t *testing.T) {
 	}
 	if n := f.reports.count(reportRemoved); n != 1 {
 		t.Fatalf("reported the rename %d times, want once: %q", n, f.reports.all())
+	}
+}
+
+// Before the stream starts, a burst of writes decides at most once per
+// debounce: the prefix isn't reread on every write of a long first turn.
+// The follower is driven directly, so no clock or sleep is involved.
+func TestFollowRolloutDebouncesDeciding(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	path := writeRollout(t, cfg, "2030/01/02", rolloutName(rolloutID), metaLine(cfg.Repo, ""))
+	st := &fakeStarter{}
+	f := &rolloutFollower{ctx: t.Context(), cfg: cfg, starter: st, r: Rollout{ID: rolloutID, Path: path, CWD: cfg.Repo},
+		dir: filepath.Dir(path), name: filepath.Base(path)}
+	t.Cleanup(f.stop)
+	write := fsnotify.Event{Name: path, Op: fsnotify.Write}
+	for range 100 {
+		if f.event(write) {
+			t.Fatal("the follow ended on a write")
+		}
+	}
+	if f.decides != 0 || f.changeAt.IsZero() {
+		t.Fatalf("after 100 writes: decided %d times, due %v; want 0 and one reaction due", f.decides, f.changeAt)
+	}
+	if f.fire() || f.decides != 1 || st.count() != 0 {
+		t.Fatalf("the due reaction: decided %d times, %d streams; want 1 and none (undecided)", f.decides, st.count())
+	}
+	// The first prompt is saved, in many writes: one more decision starts it.
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = file.WriteString(rolloutTurns)
+	if err := errors.Join(err, file.Close()); err != nil {
+		t.Fatal(err)
+	}
+	for range 100 {
+		f.event(write)
+	}
+	if f.fire() || f.decides != 2 || st.count() != 1 {
+		t.Fatalf("after the first prompt: decided %d times, %d streams; want 2 and 1", f.decides, st.count())
+	}
+	if _, sess := st.first(); sess.changes() != 1 {
+		t.Fatalf("the started stream got %d Changed, want 1", sess.changes())
+	}
+	// Started, writes call Changed and never decide again.
+	for range 100 {
+		f.event(write)
+	}
+	f.fire()
+	if _, sess := st.first(); f.decides != 2 || sess.changes() != 2 {
+		t.Fatalf("after starting: decided %d times, %d Changed; want 2 and 2", f.decides, sess.changes())
 	}
 }

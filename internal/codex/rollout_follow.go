@@ -36,7 +36,9 @@ const rolloutWatchStopped = "codex: the file watcher stopped; restart 'entire st
 // path (transcript.CodexItemRolloutDecided): until its first prompt is saved
 // it waits, reporting so once. A rollout that doesn't take the item path is
 // reported once and not streamed, and so is one whose first turn passes 64
-// MiB undecided. Writes call Changed 250 ms after the first of a burst. A
+// MiB undecided. Writes call Changed 250 ms after the first of a burst, and
+// before the stream starts they decide again on that same debounce, so the
+// prefix is read at most once per 250 ms however often Codex writes. A
 // rollout removed or renamed while followed is reported once and the follow
 // stops. Each step shows once Codex saves it, complete. Stopping never ends
 // the session: the stream stays open for a resume. FollowRollout returns an
@@ -60,8 +62,11 @@ func FollowRollout(ctx context.Context, cfg Config, r Rollout, sessions Starter)
 	}
 	f := &rolloutFollower{ctx: ctx, cfg: cfg, starter: sessions, r: r, dir: dir, name: filepath.Base(r.Path)}
 	defer f.stop()
-	if f.wake(time.Now()) {
+	// Decide at once on what is saved already; later writes are debounced.
+	if started, done := f.start(); done {
 		return nil
+	} else if started {
+		f.schedule(time.Now())
 	}
 	return f.loop(watcher)
 }
@@ -74,9 +79,12 @@ type rolloutFollower struct {
 	r         Rollout
 	dir, name string
 	waiting   bool // "waiting for the first prompt" was reported
+	decides   int  // times the rollout's prefix was read to decide (tests)
 
-	sess     sessionsource.Session // nil until started
-	changeAt time.Time             // a debounced Changed is due (zero: none)
+	sess sessionsource.Session // nil until started
+	// changeAt is when the debounced reaction to writes is due (zero: none):
+	// Changed once started, else deciding again.
+	changeAt time.Time
 }
 
 func (f *rolloutFollower) loop(w *fsnotify.Watcher) error {
@@ -109,13 +117,10 @@ func (f *rolloutFollower) loop(w *fsnotify.Watcher) error {
 				return fmt.Errorf("codex: the file watcher failed (no polling fallback): %w", err)
 			}
 			// An overflow may have hidden any change: recheck.
-			if f.wake(time.Now()) {
-				return nil
-			}
+			f.schedule(time.Now())
 		case <-due:
-			f.changeAt = time.Time{}
-			if f.sess != nil {
-				f.sess.Changed()
+			if f.fire() {
+				return nil
 			}
 		}
 	}
@@ -133,7 +138,7 @@ func (f *rolloutFollower) event(e fsnotify.Event) (done bool) {
 	case e.Op&(fsnotify.Remove|fsnotify.Rename) != 0:
 		return f.gone()
 	case e.Op&(fsnotify.Create|fsnotify.Write|fsnotify.Chmod) != 0:
-		return f.wake(time.Now())
+		f.schedule(time.Now())
 	}
 	return false
 }
@@ -144,20 +149,30 @@ func (f *rolloutFollower) gone() bool {
 	return true
 }
 
-// wake reacts to a write of the rollout: before the stream starts, it
-// decides whether it can (done when it never will); after, it schedules one
-// Changed after changeDelay, never pushed back by later writes.
-func (f *rolloutFollower) wake(now time.Time) (done bool) {
-	if f.sess == nil {
-		var started bool
-		if started, done = f.start(); !started {
-			return done
-		}
-	}
+// schedule reacts to a write of the rollout: one reaction (fire) after
+// changeDelay, never pushed back by later writes, so a burst of writes, or
+// a long first turn written many times a second, is read at most once per
+// changeDelay.
+func (f *rolloutFollower) schedule(now time.Time) {
 	if f.changeAt.IsZero() {
 		f.changeAt = now.Add(changeDelay)
 	}
-	return false
+}
+
+// fire is the debounced reaction: Changed once the stream started, else
+// deciding again whether it can (done when it never will). A stream that
+// starts here reads the file from its start.
+func (f *rolloutFollower) fire() (done bool) {
+	f.changeAt = time.Time{}
+	if f.sess != nil {
+		f.sess.Changed()
+		return false
+	}
+	started, done := f.start()
+	if started {
+		f.sess.Changed()
+	}
+	return done
 }
 
 // start starts the stream once the rollout is decided to take the item
@@ -203,6 +218,7 @@ func (f *rolloutFollower) start() (started, done bool) {
 // decide reads the rollout's prefix, at most maxDecide bytes, and decides
 // whether it takes the item path.
 func (f *rolloutFollower) decide() (item, decided bool, err error) {
+	f.decides++
 	file, err := openRollout(f.dir, f.name)
 	if err != nil {
 		if _, statErr := os.Lstat(f.r.Path); errors.Is(statErr, fs.ErrNotExist) {
