@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01TgFKFXmDqfGrQfvDWM3Caz",
+  "agent_id": "af9a8da9485594a7c",
+  "subagent_type": "general-purpose",
+  "task_description": "Review the text-blocks plan",
+  "token_usage": {
+    "input_tokens": 98,
+    "cache_creation_tokens": 125542,
+    "cache_read_tokens": 3975406,
+    "output_tokens": 518,
+    "api_call_count": 48
+  },
+  "started_at": "2026-10-27T15:36:44.920057-07:00",
+  "completed_at": "2026-10-27T15:42:15.62907-07:00"
+}
