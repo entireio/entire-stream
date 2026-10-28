@@ -45,7 +45,7 @@ const NotStreaming = "Not streaming Cursor session"
 // closed. The stream starts once the transcript exists (Cursor writes it at
 // the first step after the first prompt); writes call Changed 250 ms after
 // the first of a burst. Cursor rewrites the transcript in place at the
-// start of each turn, which sessionsource replays.
+// start of each turn, which sessionsource replays (RewritesInPlace).
 //
 // For a new session (Expect), Follow watches the transcripts folder until
 // the session's folder appears. Should Cursor ignore --new-session-id and
@@ -286,6 +286,8 @@ func (f *follower) start() {
 		CWD:        f.cfg.Repo,
 		NewAdapter: func() sessionsource.Adapter { return transcript.NewCursorAdapter() },
 		Open:       func() (*os.File, error) { return folder.openRead(name) },
+		// Cursor truncates and rewrites the transcript at each turn's start.
+		RewritesInPlace: true,
 	}
 	started, err := f.starter.Start(f.ctx, tr)
 	if err != nil {

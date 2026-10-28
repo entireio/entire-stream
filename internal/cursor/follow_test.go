@@ -177,7 +177,7 @@ func TestFollowANewSession(t *testing.T) {
 	path := e.transcript(t, e.repo, id1, userLine)
 	waitFor(t, "the stream to start", func() bool { return f.starter.count() == 1 })
 	tr, sess := f.starter.first()
-	if tr.SessionID != id1 || tr.Agent != AgentName || tr.CWD != e.repo {
+	if tr.SessionID != id1 || tr.Agent != AgentName || tr.CWD != e.repo || !tr.RewritesInPlace {
 		t.Fatalf("started %+v", tr)
 	}
 	r, err := tr.Open()

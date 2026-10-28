@@ -257,9 +257,10 @@ or settings, runs no git and has no HTTP. A session is ended only when
 
 Cursor truncates and rewrites the transcript at the start of each turn
 (dropping its trailing `turn_ended` line, the next user line in its place),
-on `--resume`, and after a compaction; `sessionsource` detects the rewrite
-and replays from line 1, carrying on when the events it sent are unchanged.
-Lines have no IDs or times, so every key is line-based and events carry the
+on `--resume`, and after a compaction; `Follow` sets
+`Transcript.RewritesInPlace`, so `sessionsource` detects the rewrite and
+replays from line 1 instead of starting a new stream, carrying on when the
+events it sent are unchanged. Lines have no IDs or times, so every key is line-based and events carry the
 read time; the transcript has tool calls but no tool results.
 
 ### Credentials and routing: `entireapi`
