@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01JRjMgKEyqZuCK4neiR6Enz",
+  "agent_id": "a0d9fac0a01e122bd",
+  "subagent_type": "general-purpose",
+  "task_description": "Debug tool-call row jump on tap",
+  "token_usage": {
+    "input_tokens": 368,
+    "cache_creation_tokens": 811620,
+    "cache_read_tokens": 37296852,
+    "output_tokens": 7177,
+    "api_call_count": 181
+  },
+  "started_at": "2026-10-28T22:16:25.347852-07:00",
+  "completed_at": "2026-10-28T22:32:26.673216-07:00"
+}

@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01G7xdCuWDxuWoPFx4Ha3fEe",
+  "agent_id": "a250b00dc7f52f234",
+  "subagent_type": "general-purpose",
+  "task_description": "Implement the rollout-follow plan",
+  "token_usage": {
+    "input_tokens": 226,
+    "cache_creation_tokens": 520910,
+    "cache_read_tokens": 19292780,
+    "output_tokens": 2019,
+    "api_call_count": 112
+  },
+  "started_at": "2026-10-28T14:11:33.86185-07:00",
+  "completed_at": "2026-10-28T14:37:15.119751-07:00"
+}
