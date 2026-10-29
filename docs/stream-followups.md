@@ -85,16 +85,7 @@ what, why, and where it goes, following
 
 ## Other agents
 
-9. **Codex on the final path.** Pi is done (`internal/pi`, `entire stream
-   pi`). What: an agent package for Codex, next to `internal/claude`: where
-   its transcripts live, when they change (its hooks or file events), and
-   which CLI adapter to build. Why: the ACP prototype streamed Codex; it is
-   deleted, and nothing streams Codex now. Where: a new `internal/codex` and
-   a `streamcmd` subcommand; nothing changes in `sessionsource` or
-   `livestream`. Copy what helps from git history: commit `ef1e35c` is the
-   last with the prototype: its `internal/stream` (Codex attachment over its
-   app-server, Codex event mapping; native Codex fixtures in the root
-   `testdata/stream/`). Copy, don't restore it as a package.
+9. **Codex on the final path.** Pi is done (`internal/pi`, `entire stream pi`). What: an agent package for Codex, next to `internal/claude`: where its transcripts live, when they change (its hooks or file events), and which CLI adapter to build. Why: the ACP prototype streamed Codex; it is deleted, and nothing streams Codex now. Where: a new `internal/codex` and a `streamcmd` subcommand; nothing changes in `sessionsource` or `livestream`, except that the CLI has no records adapter for Codex yet: it needs one (its converter already writes per-call usage and model on checkpoint lines, and the adapter should carry them in `usage` as Claude's does, so live and stored agree). Copy what helps from git history: commit `ef1e35c` is the last with the prototype: its `internal/stream` (Codex attachment over its app-server, Codex event mapping; native Codex fixtures in the root `testdata/stream/`). Copy, don't restore it as a package.
 
 ## Client robustness
 
@@ -139,16 +130,7 @@ what, why, and where it goes, following
 
 ## Dependencies, release and cleanup
 
-16. **Pin a CLI release tag.** What: `go.mod` pins the CLI's merge commit on
-    `main` (`13074dbd5`, "Merge pull request #2858 from
-    entireio/alex/ent-3337-transcript-converters": per-call usage and model
-    on the Claude adapter's records); no nightly tag contains it yet.
-    Pin the first v0.12.2 nightly (or release) that contains it. Why: a
-    commit on `main` can't disappear, but a tag names a tested build. A
-    pseudo-version pin must stay on its repo's default branch: `mise run
-    lint:pins` (run by `mise run lint` in CI) fails otherwise. Where:
-    `go.mod` (the format string includes the CLI version, so streams restart
-    once).
+16. **Pin a CLI release tag.** What: `go.mod` pins the CLI's merge commit on `main` (`68c520d89`, "Merge pull request #2891 from entireio/soph/pi-image-codec"; it includes #2858, per-call usage and model on the Claude adapter's records, and #2859 and #2862, the same on the Codex and Pi converters' lines); no nightly tag contains it yet. Pin the first v0.12.2 nightly (or release) that contains it. Why: a commit on `main` can't disappear, but a tag names a tested build. A pseudo-version pin must stay on its repo's default branch: `mise run lint:pins` (run by `mise run lint` in CI) fails otherwise. Where: `go.mod` (the format string includes the CLI version, so streams restart once).
 
 17. **Server branches merged and deployed** (for entire-api's owners). What:
     the live-session ingest and viewer routes (`soph/live-session-stream`,

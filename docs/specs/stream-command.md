@@ -144,8 +144,11 @@ As built in Phase A (where it differs from the sketch above):
   (a symlinked transcript or project store). It reads at most the first 100
   lines (16 MiB) for a `cwd`. If several stores have the id, the newest
   written one inside the checkout is used.
-- `List` scans at most 256 matching stores and reads the first lines of the
-  newest 500 transcripts, so it lists at most 500 sessions.
+- `List` scans at most 256 matching stores (in directory order, so with more
+  than 256 stores sharing the prefix the checkout's own may be left out) and
+  reads the first lines of at most 16 384 transcripts, newest first, until it
+  has 500 sessions inside the checkout: a sibling's newer sessions no longer
+  count toward the 500.
 - `Follow` reports "Waiting for Claude session …" when the transcript doesn't
   exist yet. Children are ended with the root (there is no `SubagentStop`).
 - The git helpers that lived in the installer (`ResolveCheckout`,

@@ -157,3 +157,27 @@ func TestLongStoreNames(t *testing.T) {
 		changedAfter(t, sess, filepath.Join(store, sessionID+".jsonl"), userLine(fresh, sessionID))
 	})
 }
+
+// A busy folder whose long store name shares the cut name of the launch
+// folder's doesn't hide the session `claude --continue` would pick there.
+func TestLatestPastABusyLongSibling(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	long, other := e.longDir("one"), e.longDir("two")
+	t0 := time.Now().Add(-time.Hour).Truncate(time.Second)
+	session := func(store, dir, id string, at time.Time) {
+		path := filepath.Join(store, id+".jsonl")
+		write(t, path, userLine(dir, id))
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	session(e.longStore(long, "xz5dyc"), long, "mine", t0)
+	for i := range maxListed + 10 {
+		session(e.longStore(other, "zz9"), other, fmt.Sprintf("o%d", i), t0.Add(time.Duration(i+1)*time.Second))
+	}
+	latest, err := Latest(e.cfg, long)
+	if err != nil || latest.ID != "mine" {
+		t.Fatalf("Latest = %+v, %v; want mine", latest, err)
+	}
+}
