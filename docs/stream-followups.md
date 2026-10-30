@@ -58,19 +58,7 @@ where it goes, following [the architecture](stream-architecture.md).
 
 ## Other agents
 
-9. **Codex and Pi on the final path.** What: an agent package for each, next
-   to `internal/claude`: where its transcripts live, when they change (its
-   hooks or file events), and which CLI adapter to build. Why: `entire stream`
-   streams only Claude. Codex and Pi were streamed by the ACP prototype,
-   which is deleted; nothing streams them now. Where: new `internal/codex`,
-   `internal/pi`, and `streamcmd` subcommands; nothing changes in
-   `sessionsource` or `livestream`. Copy what helps from git history: commit
-   `ef1e35c` is the last with the prototype: its `internal/streamobserver`
-   (Pi session discovery and watching, Pi's branch handling, Pi fixtures in
-   its `testdata/`), `internal/stream` (Codex attachment over its app-server,
-   Codex event mapping; native Codex fixtures in the root `testdata/stream/`)
-   and `internal/claudehooks` (the Pi extension). Copy, don't restore them as
-   packages.
+9. **Codex and Pi on the final path.** What: an agent package for each, next to `internal/claude`: where its transcripts live, when they change (its hooks or file events), and which CLI adapter to build. Why: `entire stream` streams only Claude. Codex and Pi were streamed by the ACP prototype, which is deleted; nothing streams them now. Where: new `internal/codex`, `internal/pi`, and `streamcmd` subcommands; nothing changes in `sessionsource` or `livestream`, except that the CLI has records adapters only for Claude, Cursor and Droid: Codex and Pi need one each (their converters already write per-call usage and model on checkpoint lines, and the adapters should carry them in `usage` as Claude's does, so live and stored agree). Copy what helps from git history: commit `ef1e35c` is the last with the prototype: its `internal/streamobserver` (Pi session discovery and watching, Pi's branch handling, Pi fixtures in its `testdata/`), `internal/stream` (Codex attachment over its app-server, Codex event mapping; native Codex fixtures in the root `testdata/stream/`) and `internal/claudehooks` (the Pi extension). Copy, don't restore them as packages.
 
 ## Client robustness
 
@@ -115,16 +103,7 @@ where it goes, following [the architecture](stream-architecture.md).
 
 ## Dependencies, release and cleanup
 
-16. **Pin a CLI release tag.** What: `go.mod` pins the CLI's merge commit on
-    `main` (`13074dbd5`, "Merge pull request #2858 from
-    entireio/alex/ent-3337-transcript-converters": per-call usage and model
-    on the Claude adapter's records); no nightly tag contains it yet.
-    Pin the first v0.12.2 nightly (or release) that contains it. Why: a
-    commit on `main` can't disappear, but a tag names a tested build. A
-    pseudo-version pin must stay on its repo's default branch: `mise run
-    lint:pins` (run by `mise run lint` in CI) fails otherwise. Where:
-    `go.mod` (the format string includes the CLI version, so streams restart
-    once).
+16. **Pin a CLI release tag.** What: `go.mod` pins the CLI's merge commit on `main` (`68c520d89`, "Merge pull request #2891 from entireio/soph/pi-image-codec"; it includes #2858, per-call usage and model on the Claude adapter's records, and #2859 and #2862, the same on the Codex and Pi converters' lines); no nightly tag contains it yet. Pin the first v0.12.2 nightly (or release) that contains it. Why: a commit on `main` can't disappear, but a tag names a tested build. A pseudo-version pin must stay on its repo's default branch: `mise run lint:pins` (run by `mise run lint` in CI) fails otherwise. Where: `go.mod` (the format string includes the CLI version, so streams restart once).
 
 17. **Server branches merged and deployed** (for entire-api's owners). What:
     the live-session ingest and viewer routes (`soph/live-session-stream`,
