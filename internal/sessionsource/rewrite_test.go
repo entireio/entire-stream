@@ -197,6 +197,7 @@ func TestRewriteCaughtHalfWrittenWaits(t *testing.T) {
 // countingAdapter counts the bytes fed to the adapters it wraps.
 type countingAdapter struct {
 	Adapter
+
 	fed *int
 }
 
