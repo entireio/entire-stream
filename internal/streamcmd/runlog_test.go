@@ -71,3 +71,43 @@ func TestRunLogPrunesExitedRunsOnly(t *testing.T) {
 		t.Fatalf("a second run at once logs to %s (%v), the first's %s", second, err, path)
 	}
 }
+
+// Starting a run removes an earlier build's shared status log and the log
+// it moved aside, without following a symbolic link there, and leaves its
+// other state alone (streaming.json and its lock, which a run of that
+// build may still hold).
+func TestRunLogRemovesAnEarlierBuildsLogs(t *testing.T) {
+	t.Parallel()
+	repo, outside := t.TempDir(), t.TempDir()
+	state := filepath.Join(repo, stateDir)
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(outside, "target.log")
+	for _, p := range []string{target, filepath.Join(state, "stream.log"), filepath.Join(state, "streaming.json"), filepath.Join(state, "streaming.json.lock")} {
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(target, filepath.Join(state, "stream.log.1")); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := runLog(repo, claudeBinName, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range entries {
+		got = append(got, e.Name())
+	}
+	if want := []string{"logs", "streaming.json", "streaming.json.lock"}; !slices.Equal(got, want) {
+		t.Fatalf("%s holds %q, want %q", state, got, want)
+	}
+	if b, err := os.ReadFile(target); err != nil || string(b) != "x" {
+		t.Fatalf("the link's target: %q, %v; want it untouched", b, err)
+	}
+}

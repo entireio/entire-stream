@@ -412,7 +412,9 @@ the ID is read from the file, never from its name:
   systems without `flock` in the standard library (Windows), the locks are
   not enforced.
 - An earlier build's single `streaming.json` is not read: a session it had
-  open starts a new stream (the server replaces the old one's events).
+  open starts a new stream (the server replaces the old one's events). It
+  and its `streaming.json.lock` are left in place: a run of that build may
+  still hold the lock (follow-up 38).
 
 ### Resume and new streams
 
@@ -625,7 +627,9 @@ or `logs` fails the command before `claude` starts; past 1 MiB it moves to
 claude` and `entire stream pi` (or two sessions) running at once on one
 checkout never write to or move aside each other's log. Starting a run
 removes the logs of the runs before the newest 10 whose process has
-exited; a running one's log stays whatever its age. After `claude` exits
+exited; a running one's log stays whatever its age. It also removes an
+earlier build's shared `.entire/tmp/stream.log` and `stream.log.1` (best
+effort; a symbolic link there is removed, never followed). After `claude` exits
 the command
 prints a summary on stderr: each session streamed in this run, closed or
 open with its acked events (from the stream state), the lines logged while

@@ -297,9 +297,11 @@ what, why, and where it goes, following
     observers would stream the same session. An open session's state must
     stay, since the next run resumes it. Where: `livestream` (a prune of
     the state directory, using `claim` for the lock) and `streamcmd` (call
-    it from `startStreaming`). An earlier build's `streaming.json`,
-    `streaming.json.lock`, `stream.log` and `stream.log.1` in
-    `.entire/tmp/` can go the same way.
+    it from `startStreaming`). An earlier build's `streaming.json` and
+    `streaming.json.lock` in `.entire/tmp/` stay for now: a run of that
+    build may still hold the lock, so they can go only once no such run
+    can be left (its `stream.log` and `stream.log.1` are removed at the
+    start of each run, `runLog`).
 
 ## Content caps
 
