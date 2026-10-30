@@ -219,10 +219,12 @@ func List(cfg Config) ([]Listed, error) {
 // Latest is the session `pi --continue` run in dir (the checkout root or a
 // folder inside it) continues: the most recently written file of dir's
 // session folder (named after dir with its links resolved) whose header Pi
-// accepts (findMostRecentSession). Its ID is
-// "" if the header can't be read yet. It wraps ErrUnknownSession when there
-// is none, and ErrOutsideCheckout when dir is outside the checkout.
-// Symbolic links are skipped.
+// accepts (findMostRecentSession). Its ID is "" if the header can't be read
+// yet. Pi accepts any string ID: when that file's isn't a valid one (or
+// its header otherwise can't be streamed) it is refused by name, wrapping
+// ErrInvalidID, rather than skipped for an older one Pi would not resume.
+// It wraps ErrUnknownSession when there is none, and ErrOutsideCheckout
+// when dir is outside the checkout. Symbolic links are skipped.
 func Latest(cfg Config, dir string) (Listed, error) {
 	if err := checkConfig(cfg); err != nil {
 		return Listed{}, err
@@ -249,11 +251,22 @@ func Latest(cfg Config, dir string) (Listed, error) {
 	}
 	defer root.Close()
 	for _, f := range files {
-		if !continuableIn(root, f.name) {
+		id, ok := continuableIn(root, f.name)
+		if !ok {
 			continue
 		}
-		h, _ := readHeader(root, f.name) //nolint:errcheck // no header yet: its ID is read when followed
-		return Listed{ID: h.ID, File: filepath.Join(st.dir, f.name), Dir: dir, Modified: f.info.ModTime(), Size: f.info.Size()}, nil
+		file := filepath.Join(st.dir, f.name)
+		h, err := readHeader(root, f.name)
+		switch {
+		case errors.Is(err, errBadHeader) && !sessionIDPattern.MatchString(id):
+			// Pi takes any string ID, and an older file is not the one it
+			// resumes: refuse this one by name.
+			return Listed{}, fmt.Errorf("pi: pi --continue would resume %s, whose session ID %q is %w: entire stream pi can't stream it; resume another session with --session", file, id, ErrInvalidID)
+		case errors.Is(err, errBadHeader):
+			return Listed{}, fmt.Errorf("pi: pi --continue would resume %s: %w", file, err)
+		}
+		// With no complete header yet, its ID is read when followed.
+		return Listed{ID: h.ID, File: file, Dir: dir, Modified: f.info.ModTime(), Size: f.info.Size()}, nil
 	}
 	return Listed{}, fmt.Errorf("pi: %w launched in %s (none in %s)", ErrUnknownSession, dir, st.dir)
 }

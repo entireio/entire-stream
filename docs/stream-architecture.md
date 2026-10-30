@@ -175,7 +175,9 @@ named as Pi names them), `Locate(cfg, id)` (an existing session of the
 checkout by header ID or a unique prefix of it), `List(cfg)` (the checkout's
 sessions, newest first, as `Listed`: `ID`, `File`, `Dir`, `Modified`,
 `Size`), `Latest(cfg, dir)` (what `pi --continue` continues in `dir`: the
-newest file of its folder whose header Pi accepts), `CheckSessionDir(cfg,
+newest file of its folder whose header Pi accepts, refused with
+`ErrInvalidID` naming the file when Pi accepts its ID but the stream
+can't take it), `CheckSessionDir(cfg,
 dir)` (refuses a `sessionDir` in Pi's or `dir`'s project settings), and
 `Follow(ctx, cfg, Session, Starter, end)` with `claude.Follow`'s stop and
 final-flush semantics. `Config` holds `Repo`, `PiHome`, `Report` and

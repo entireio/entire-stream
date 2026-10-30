@@ -232,6 +232,33 @@ func TestPiContinueResumesTheNewest(t *testing.T) {
 	}
 }
 
+// --continue whose newest session has an ID the stream can't take (Pi
+// accepts any string) is refused before pi runs, naming the file Pi would
+// continue rather than calling it no session header.
+func TestPiContinueRefusesAnInvalidID(t *testing.T) {
+	dir := checkout(t)
+	repo, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := writingPi(t, dir, "http://127.0.0.1:1", "")
+	file := writePiSession(t, r.home, repo)
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, bytes.Replace(data, []byte(`"id":"`+fakePiID+`"`), []byte(`"id":"a.b"`), 1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err = Run(t.Context(), append(r.args, "--", "-c"), strings.NewReader(""), io.Discard, io.Discard)
+	if !errors.Is(err, pi.ErrInvalidID) || !strings.Contains(err.Error(), file) {
+		t.Fatalf("err = %v, want %v naming %s", err, pi.ErrInvalidID, file)
+	}
+	if got := r.agentArgs(t); got != nil {
+		t.Errorf("pi ran with %q", got)
+	}
+}
+
 // writePiSession writes a session fakePiID that ran in cwd into cwd's
 // session folder of Pi's home, named as Pi names it ("--", cwd without its
 // leading / and with each / as -, "--"), and returns its file.
