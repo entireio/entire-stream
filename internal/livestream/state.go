@@ -2,6 +2,7 @@ package livestream
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -10,12 +11,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 )
 
-// ErrStateLocked is Open's error when another client (another observer on
-// the same checkout) holds the stream state file's lock.
-var ErrStateLocked = errors.New("another observer is streaming this checkout (it holds the stream state lock)")
+// ErrSessionLocked is Claim's and Open's error when another client (another
+// observer on the same checkout) holds the session's stream state lock.
+var ErrSessionLocked = errors.New("another observer is streaming this session (it holds the session's stream state lock)")
 
 // ErrSourceChanged is what a Source's ResetTo or Next returns, wrapped or as
 // is, when it can no longer produce the events the stream already has (its
@@ -23,78 +25,108 @@ var ErrStateLocked = errors.New("another observer is streaming this checkout (it
 // seq 1 instead of stopping.
 var ErrSourceChanged = errors.New("the source can no longer reproduce its event sequence; start a new stream")
 
-// stateEntry is one session's saved stream.
+// stateEntry is one session's saved stream, the content of its state file.
 type stateEntry struct {
-	StreamID string `json:"streamId"`
-	LastSeq  int64  `json:"lastSeq"`
-	LastAck  int64  `json:"lastAck"`
-	Format   string `json:"format"`
+	// SessionID names the session: a long ID's file name is cut and hashed,
+	// so readers take the ID from here, not from the name.
+	SessionID string `json:"sessionId"`
+	StreamID  string `json:"streamId"`
+	LastSeq   int64  `json:"lastSeq"`
+	LastAck   int64  `json:"lastAck"`
+	Format    string `json:"format"`
 	// Closed is set once the server has the session's session.close.
 	Closed bool `json:"closed"`
 }
 
-// stateStore is the stream state file of a client: every session's entry,
-// kept in memory and written whole after each change. Without a path it
-// keeps the entries in memory only.
+// stateStore is a client's stream state directory: one file per session,
+// each written whole after a change and guarded by its own lock, which the
+// client takes when it first claims the session and holds until it closes.
+// Without a directory it keeps the entries in memory only.
 type stateStore struct {
-	path string
-	dir  *os.Root // the state file's directory; nil without a path
-	name string   // the state file's name in dir
+	dir *os.Root // nil without a directory, or closed
 
 	mu      sync.Mutex
 	entries map[string]stateEntry
-	lock    *os.File // held for the client's lifetime; nil without a path
-	lastErr string   // the last write error reported, to report each one once
+	locks   map[string]*os.File // the claimed sessions' locks
+	lastErr string              // the last write error reported, to report each one once
 }
 
-// maxStateBytes bounds the state file: an entry per session is small.
-const maxStateBytes = 16 << 20
+// maxStateBytes bounds a session's state file: its entry is small.
+const maxStateBytes = 64 << 10
 
-// openState locks and loads the state file at path. An unreadable or corrupt
-// file is reported through warn and treated as empty; the next write
-// replaces it. Its directory, the file and its lock are never used through a
-// symbolic link: a link planted in the checkout is refused, so nothing is
-// written outside it.
-func openState(path string, warn func(format string, args ...any)) (*stateStore, error) {
-	st := &stateStore{path: path, name: filepath.Base(path), entries: map[string]stateEntry{}}
-	if path == "" {
+// openState opens the state directory dir, creating it (0700) if missing.
+// Its sessions are read as they are claimed. The directory, the files and
+// their locks are never used through a symbolic link: a link planted in the
+// checkout is refused, so nothing is written outside it.
+func openState(dir string) (*stateStore, error) {
+	st := &stateStore{entries: map[string]stateEntry{}, locks: map[string]*os.File{}}
+	if dir == "" {
 		return st, nil
 	}
-	dir, err := openDir(filepath.Dir(path))
+	root, err := openDir(dir)
 	if err != nil {
 		return nil, err
 	}
-	lock, err := lockFile(dir, st.name+".lock")
-	if err != nil {
-		_ = dir.Close()
-		return nil, err
+	st.dir = root
+	return st, nil
+}
+
+// claim takes session id's lock, unless this client holds it already, and
+// loads its saved stream. An unreadable or corrupt file is reported through
+// warn and treated as missing; the next write replaces it.
+func (st *stateStore) claim(id string, warn func(format string, args ...any)) error {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if _, ok := st.locks[id]; ok {
+		return nil
 	}
-	st.dir, st.lock = dir, lock
-	data, err := readState(dir, st.name)
+	if st.dir == nil {
+		st.locks[id] = nil // memory only, or closed: put does not write
+		return nil
+	}
+	name := stateFileName(id)
+	lock, err := lockFile(st.dir, name+".lock")
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(st.dir.Name(), name+".json")
+	e, err := readEntry(st.dir, name+".json")
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 	case errors.Is(err, errNotRegular):
-		st.close()
-		return nil, fmt.Errorf("the stream state %s: %w", path, err)
+		_ = lock.Close()
+		return fmt.Errorf("the stream state %s: %w", path, err)
 	case err != nil:
-		warn("live stream: cannot read the stream state %s, starting new streams: %v", path, err)
+		warn("live stream: cannot read the stream state %s, starting a new stream: %v", path, err)
+	case e.SessionID != id || !validStreamID(e.StreamID) || e.LastAck < 0 || e.LastSeq < e.LastAck:
+		warn("live stream: dropping the invalid saved stream of session %s from %s", id, path)
 	default:
-		err := json.Unmarshal(data, &st.entries)
-		if err == nil && st.entries == nil {
-			err = errors.New("it holds null")
-		}
-		if err != nil {
-			warn("live stream: the stream state %s is corrupt, starting new streams: %v", path, err)
-			st.entries = map[string]stateEntry{}
+		st.entries[id] = e
+	}
+	st.locks[id] = lock
+	return nil
+}
+
+// stateFileName is the name (before .json or .lock) of session id's files:
+// the ID with every byte but an ASCII letter, digit, '-' or '_' written as
+// %XX, so names are portable and never hidden. A name over 150 bytes is cut
+// to 100 and gets '~' and a hash of the ID.
+func stateFileName(id string) string {
+	var b strings.Builder
+	for i := range len(id) {
+		c := id[i]
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_' {
+			b.WriteByte(c)
+		} else {
+			fmt.Fprintf(&b, "%%%02X", c)
 		}
 	}
-	for id, e := range st.entries {
-		if !validStreamID(e.StreamID) || e.LastAck < 0 || e.LastSeq < e.LastAck {
-			warn("live stream: dropping the invalid saved stream of session %s from %s", id, path)
-			delete(st.entries, id)
-		}
+	name := b.String()
+	if len(name) > 150 {
+		sum := sha256.Sum256([]byte(id))
+		name = name[:100] + "~" + hex.EncodeToString(sum[:16])
 	}
-	return st, nil
+	return name
 }
 
 // errNotRegular refuses a state file, lock or directory that is a symbolic
@@ -138,21 +170,25 @@ func openFile(dir *os.Root, name string, flag int) (*os.File, error) {
 	return f, nil
 }
 
-// readState reads the state file name in dir.
-func readState(dir *os.Root, name string) ([]byte, error) {
+// readEntry reads and decodes the state file name in dir.
+func readEntry(dir *os.Root, name string) (stateEntry, error) {
 	f, err := openFile(dir, name, os.O_RDONLY)
 	if err != nil {
-		return nil, err
+		return stateEntry{}, err
 	}
 	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, maxStateBytes+1))
 	if err != nil {
-		return nil, err //nolint:wrapcheck // reported with the path
+		return stateEntry{}, err //nolint:wrapcheck // reported with the path
 	}
 	if len(data) > maxStateBytes {
-		return nil, fmt.Errorf("larger than %d bytes", maxStateBytes)
+		return stateEntry{}, fmt.Errorf("larger than %d bytes", maxStateBytes)
 	}
-	return data, nil
+	var e stateEntry
+	if err := json.Unmarshal(data, &e); err != nil {
+		return stateEntry{}, fmt.Errorf("corrupt: %w", err)
+	}
+	return e, nil
 }
 
 // get returns the saved stream of session id.
@@ -163,18 +199,19 @@ func (st *stateStore) get(id string) (stateEntry, bool) {
 	return e, ok
 }
 
-// put saves the stream of session id and writes the file. A write error is
-// passed to warn once (until a different one occurs); the entry stays in
-// memory and the next put writes it again. Losing the file only means a new
-// stream on the next run.
+// put saves the stream of session id, which the client has claimed, and
+// writes its file. A write error is passed to warn once (until a different
+// one occurs); the entry stays in memory and the next put writes it again.
+// Losing the file only means a new stream on the next run.
 func (st *stateStore) put(id string, e stateEntry, warn func(format string, args ...any)) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	e.SessionID = id
 	st.entries[id] = e
-	if st.dir == nil { // no path, or closed
+	if st.dir == nil || st.locks[id] == nil { // no directory, closed, or not claimed
 		return
 	}
-	if err := st.write(); err != nil {
+	if err := st.write(stateFileName(id)+".json", e); err != nil {
 		if msg := err.Error(); msg != st.lastErr {
 			st.lastErr = msg
 			warn("live stream: cannot save the stream state, a restart will start new streams: %v", err)
@@ -184,12 +221,12 @@ func (st *stateStore) put(id string, e stateEntry, warn func(format string, args
 	st.lastErr = ""
 }
 
-// write replaces the file atomically: a temporary file in the same
-// directory, renamed over it. A killed process leaves either the old or the
-// new file, never a partial one. The file is not synced: after a power loss
-// it may read as corrupt, which only starts new streams.
-func (st *stateStore) write() error {
-	data, err := json.MarshalIndent(st.entries, "", "  ")
+// write replaces the file name with e atomically: a temporary file in the
+// same directory, renamed over it. A killed process leaves either the old or
+// the new file, never a partial one. The file is not synced: after a power
+// loss it may read as corrupt, which only starts a new stream.
+func (st *stateStore) write(name string, e stateEntry) error {
+	data, err := json.MarshalIndent(e, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encode the stream state: %w", err)
 	}
@@ -197,7 +234,7 @@ func (st *stateStore) write() error {
 	if _, err := rand.Read(id[:]); err != nil {
 		return fmt.Errorf("write the stream state: %w", err)
 	}
-	tmp := st.name + "." + hex.EncodeToString(id[:]) + ".tmp"
+	tmp := name + "." + hex.EncodeToString(id[:]) + ".tmp"
 	f, err := openFile(st.dir, tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL)
 	if err != nil {
 		return fmt.Errorf("write the stream state: %w", err)
@@ -210,25 +247,66 @@ func (st *stateStore) write() error {
 	}
 	// Rename replaces the name itself: a link planted there is replaced, not
 	// followed.
-	if err := st.dir.Rename(tmp, st.name); err != nil {
+	if err := st.dir.Rename(tmp, name); err != nil {
 		_ = st.dir.Remove(tmp) //nolint:errcheck // best effort; the write failed already
 		return fmt.Errorf("write the stream state: %w", err)
 	}
 	return nil
 }
 
-// close releases the lock and the directory.
+// close releases the locks and the directory.
 func (st *stateStore) close() {
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	if st.lock != nil {
-		_ = st.lock.Close() // closing the file releases its lock
-		st.lock = nil
+	for id, lock := range st.locks {
+		if lock != nil {
+			_ = lock.Close() // closing the file releases its lock
+		}
+		delete(st.locks, id)
 	}
 	if st.dir != nil {
 		_ = st.dir.Close()
 		st.dir = nil
 	}
+}
+
+// Saved is a session's saved stream, as ReadSaved returns it.
+type Saved struct {
+	StreamID string
+	LastSeq  int64 // the last event numbered
+	LastAck  int64 // the last event the server acknowledged
+	Closed   bool  // the server has the session's session.close
+}
+
+// maxSavedFiles bounds how many state files ReadSaved reads.
+const maxSavedFiles = 10000
+
+// ReadSaved reads the saved stream of every session in the state directory
+// dir (Config.StateDir, opened by the caller without following a symbolic
+// link), by session ID. It takes no lock: a file being replaced reads as its
+// old or new version. Files that are not a session's state are skipped.
+func ReadSaved(dir *os.Root) (map[string]Saved, error) {
+	f, err := dir.Open(".")
+	if err != nil {
+		return nil, fmt.Errorf("open the stream state directory: %w", err)
+	}
+	names, err := f.Readdirnames(maxSavedFiles)
+	_ = f.Close()
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("list the stream state directory: %w", err)
+	}
+	saved := map[string]Saved{}
+	for _, name := range names {
+		if !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		e, err := readEntry(dir, name)
+		if err != nil || e.SessionID == "" || stateFileName(e.SessionID)+".json" != name {
+			continue
+		}
+		saved[e.SessionID] = Saved{StreamID: e.StreamID, LastSeq: e.LastSeq, LastAck: e.LastAck, Closed: e.Closed}
+	}
+	return saved, nil
 }
 
 // validStreamID reports whether s looks like a ULID this client generates.

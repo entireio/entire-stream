@@ -1,5 +1,5 @@
 // Command entire-stream is the Entire external command `entire stream`: it
-// streams Claude Code sessions to entire-api's live sessions
+// streams Claude Code and Pi sessions to entire-api's live sessions
 // (internal/streamcmd).
 package main
 
@@ -19,7 +19,7 @@ func main() {
 		}
 		var exit *streamcmd.ExitCodeError
 		if errors.As(err, &exit) {
-			os.Exit(exit.Code) // claude's own exit code; claude printed its errors
+			os.Exit(exit.Code) // the agent's own exit code; the agent printed its errors
 		}
 		fmt.Fprintln(os.Stderr, "entire-stream:", err)
 		os.Exit(1)

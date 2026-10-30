@@ -371,7 +371,7 @@ list`). The check after each step is
 
 ```sh
 replay "${R[@]}" --check --session "$ID" --transcript "$PROJ/$ID.jsonl"   # MATCH (add --expect-open after an attach)
-jq -c --arg id "$ID" '.[$id]' .entire/tmp/streaming.json                  # streamId, lastSeq, lastAck, closed
+jq -c . ".entire/tmp/streams/$ID.json"                                    # streamId, lastSeq, lastAck, closed
 ```
 
 1. Multi-turn with tool calls; the resume after a close starts a new stream

@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -25,6 +24,7 @@ import (
 	"github.com/entireio/entire-stream/internal/entireapi"
 	"github.com/entireio/entire-stream/internal/livestream"
 	"github.com/entireio/entire-stream/internal/localfs"
+	"github.com/entireio/entire-stream/internal/pi"
 	"github.com/entireio/entire-stream/internal/sessionsource"
 )
 
@@ -33,13 +33,15 @@ import (
 // git's info/exclude.
 const (
 	stateDir     = ".entire/tmp"
-	streamState  = stateDir + "/streaming.json"
-	statusLog    = stateDir + "/stream.log" // status while claude runs
-	maxLogBytes  = 1 << 20                  // then stream.log moves to stream.log.1
+	streamsDir   = stateDir + "/streams" // a stream state file per session
+	logsDir      = stateDir + "/logs"    // a status log per run (runLog)
+	maxLogBytes  = 1 << 20               // then a run's log moves to <log>.1
 	excludeRule  = "/.entire/tmp/"
 	statusPrefix = "entire stream: "
 	// claudeBinName is the claude launched, from PATH.
 	claudeBinName = "claude"
+	// piBinName is the pi launched, from PATH.
+	piBinName = "pi"
 )
 
 // claudeOptions are `entire stream claude`'s flags and the arguments after
@@ -87,7 +89,7 @@ func runClaude(ctx context.Context, args []string, in io.Reader, out, errout io.
 	if err != nil {
 		return err
 	}
-	status := &statusWriter{w: errout}
+	status := &statusWriter{w: errout, agent: "Claude", program: claudeBinName}
 	dir := launchDir(project.Repo)
 	cfg := claude.Config{Repo: project.Repo, ClaudeHome: home, Report: status.line}
 	latest := func() (string, error) {
@@ -109,19 +111,29 @@ func runClaude(ctx context.Context, args []string, in io.Reader, out, errout io.
 		return err
 	}
 
-	s, err := startStreaming(ctx, o.streamOptions, project, status)
+	s, err := startStreaming(ctx, o.streamOptions, project, id, status, "Claude")
 	if err != nil {
 		return err
 	}
 	defer s.client.Close()
-	logPath := filepath.Join(project.Repo, statusLog)
+	logPath, err := runLog(project.Repo, claudeBinName, time.Now())
+	if err != nil {
+		return err
+	}
 	status.printf("status while claude runs: %s", logPath)
 	err = launch(ctx, launchConfig{
 		bin: claudeBin, args: claudeArgs, dir: dir, in: in, out: out, errout: errout,
-		cfg: cfg, session: session, starter: s.starter, status: status, log: logPath,
+		agent: claudeBinName,
+		follow: func(ctx context.Context, end <-chan struct{}) error {
+			if err := claude.Follow(ctx, cfg, session, s.starter, end); err != nil {
+				return fmt.Errorf("follow Claude session %s: %w", session.ID, err)
+			}
+			return nil
+		},
+		status: status, log: logPath,
 	})
 	s.client.Close() // its last reports go to stderr, before the summary
-	status.summary(s.starter.started(), s.statePath, logPath)
+	status.summary(s.starter.started(), project.Repo, logPath)
 	return err
 }
 
@@ -178,51 +190,44 @@ func checkCredentials(ctx context.Context, creds *entireapi.Resolver, status *st
 // launchConfig is what launch needs.
 type launchConfig struct {
 	bin         string
-	args        []string // claude's, chosen by chooseSession
-	dir         string   // claude's working directory
+	args        []string // the agent's, e.g. chosen by chooseSession
+	dir         string   // the agent's working directory
 	in          io.Reader
 	out, errout io.Writer
-	cfg         claude.Config
-	session     claude.Session
-	starter     claude.Starter
+	agent       string                                               // the program run, for messages: "claude", "pi"
+	follow      func(ctx context.Context, end <-chan struct{}) error // follows its session until ctx ends or end closes
 	status      *statusWriter
-	log         string // status log while claude runs
+	log         string // status log while the agent runs
 }
 
-// launch runs claude in this terminal and follows its session. Ctrl-C
-// reaches claude from the terminal and is left to it; the first SIGTERM or
-// SIGHUP is forwarded, and a second one kills claude. When claude exits, the
-// session's last lines are read, it is closed and flushed (claude.Follow's
-// end), and claude's exit code is returned. A SIGINT, SIGTERM or SIGHUP
-// during that wind-down stops the streams at once, leaving them open for
-// the next run.
+// launch runs the agent in this terminal and follows its session (c.follow).
+// Ctrl-C reaches the agent from the terminal and is left to it; the first
+// SIGTERM or SIGHUP is forwarded, and a second one kills the agent. When the
+// agent exits, the session's last lines are read, it is closed and flushed
+// (c.follow's end), and the agent's exit code is returned. A SIGINT, SIGTERM
+// or SIGHUP during that wind-down stops the streams at once, leaving them
+// open for the next run.
 func launch(ctx context.Context, c launchConfig) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	end := make(chan struct{})
 	observed := make(chan error, 1)
-	go func() {
-		if err := claude.Follow(ctx, c.cfg, c.session, c.starter, end); err != nil {
-			observed <- fmt.Errorf("follow Claude session %s: %w", c.session.ID, err)
-			return
-		}
-		observed <- nil
-	}()
+	go func() { observed <- c.follow(ctx, end) }()
 
 	signals := make(chan os.Signal, 4)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(signals)
-	cmd := exec.CommandContext(context.WithoutCancel(ctx), c.bin, c.args...) //nolint:gosec // the user's claude and arguments
+	cmd := exec.CommandContext(context.WithoutCancel(ctx), c.bin, c.args...) //nolint:gosec // the user's agent and arguments
 	cmd.Dir = c.dir
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = c.in, c.out, c.errout
-	// Claude owns the terminal from now until it exits: status goes to the
+	// The agent owns the terminal from now until it exits: status goes to the
 	// log, never into its TUI.
 	if err := c.status.toLog(c.log); err != nil {
 		return fmt.Errorf("the status log: %w", err)
 	}
 	if err := cmd.Start(); err != nil {
 		c.status.toTerminal()
-		return fmt.Errorf("start claude: %w", err)
+		return fmt.Errorf("start %s: %w", c.agent, err)
 	}
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
@@ -235,17 +240,17 @@ func launch(ctx context.Context, c launchConfig) error {
 			c.status.toTerminal()
 		case sig := <-signals:
 			switch {
-			case sig == os.Interrupt: // Ctrl-C reached claude from the terminal
+			case sig == os.Interrupt: // Ctrl-C reached the agent from the terminal
 			case !forwarded:
 				forwarded = true
-				_ = cmd.Process.Signal(sig) //nolint:errcheck // claude may have exited already
+				_ = cmd.Process.Signal(sig) //nolint:errcheck // the agent may have exited already
 			default:
-				// Claude ignored the first one: whoever sent them wants it gone.
-				c.status.printf("%v again: killing claude", sig)
-				_ = cmd.Process.Kill() //nolint:errcheck // claude may have exited already
+				// The agent ignored the first one: whoever sent them wants it gone.
+				c.status.printf("%v again: killing %s", sig, c.agent)
+				_ = cmd.Process.Kill() //nolint:errcheck // the agent may have exited already
 			}
 		case err := <-observed:
-			c.status.printf("streaming stopped: %v; claude keeps running unobserved", err)
+			c.status.printf("streaming stopped: %v; %s keeps running unobserved", err, c.agent)
 			observed = nil
 		}
 	}
@@ -258,13 +263,13 @@ func launch(ctx context.Context, c launchConfig) error {
 			}
 			observed = nil
 		case sig := <-signals:
-			// Claude has exited: stop streaming now rather than after the
-			// settle and the final flush. Follow only stops the streams.
+			// The agent has exited: stop streaming now rather than after the
+			// settle and the final flush. c.follow only stops the streams.
 			c.status.printf("%v: stopping the streams without closing them; the next run resumes them", sig)
 			cancel()
 		}
 	}
-	return exitCode(waitErr)
+	return exitCode(c.agent, waitErr)
 }
 
 // launchDir is where claude runs: this process's directory when it is in
@@ -303,45 +308,56 @@ func newSessionID() (string, error) {
 
 // ensureStateDir creates <repo>/.entire/tmp (0700) if missing, and refuses
 // it when .entire or .entire/tmp is a symbolic link: the stream state, its
-// lock and the status log go there, and a link committed to
+// locks and the status logs go there, and a link committed to
 // a cloned checkout must not send them elsewhere.
 func ensureStateDir(repo string) error {
-	dir, err := os.OpenRoot(repo)
+	dir, err := openStateDir(repo, stateDir)
 	if err != nil {
-		return fmt.Errorf("open the checkout: %w", err)
-	}
-	rel := ""
-	for _, name := range strings.Split(stateDir, "/") {
-		rel = filepath.Join(rel, name)
-		if err := dir.Mkdir(name, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-			_ = dir.Close()
-			return fmt.Errorf("create %s: %w", filepath.Join(repo, rel), err)
-		}
-		child, err := localfs.Child(dir, name)
-		_ = dir.Close()
-		if err != nil {
-			return fmt.Errorf("refusing the live stream's state directory %s: %w; remove it (a symbolic link there would write outside the checkout)", filepath.Join(repo, rel), err)
-		}
-		dir = child
+		return err
 	}
 	_ = dir.Close()
 	return nil
 }
 
-// exitCode turns claude's Wait result into the command's result: nil for
+// openStateDir opens folder rel of the checkout (stateDir or a folder in
+// it), creating each of its folders (0700) if missing and refusing any that
+// is a symbolic link. The caller closes it.
+func openStateDir(repo, rel string) (*os.Root, error) {
+	dir, err := os.OpenRoot(repo)
+	if err != nil {
+		return nil, fmt.Errorf("open the checkout: %w", err)
+	}
+	path := ""
+	for _, name := range strings.Split(rel, "/") {
+		path = filepath.Join(path, name)
+		if err := dir.Mkdir(name, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+			_ = dir.Close()
+			return nil, fmt.Errorf("create %s: %w", filepath.Join(repo, path), err)
+		}
+		child, err := localfs.Child(dir, name)
+		_ = dir.Close()
+		if err != nil {
+			return nil, fmt.Errorf("refusing the live stream's state directory %s: %w; remove it (a symbolic link there would write outside the checkout)", filepath.Join(repo, path), err)
+		}
+		dir = child
+	}
+	return dir, nil
+}
+
+// exitCode turns the agent's Wait result into the command's result: nil for
 // status 0, an *ExitCodeError otherwise (128+N when a signal killed it).
-func exitCode(err error) error {
+func exitCode(agent string, err error) error {
 	var exit *exec.ExitError
 	if !errors.As(err, &exit) {
 		if err != nil {
-			return fmt.Errorf("run claude: %w", err)
+			return fmt.Errorf("run %s: %w", agent, err)
 		}
 		return nil
 	}
 	if ws, ok := exit.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
-		return &ExitCodeError{Code: 128 + int(ws.Signal())}
+		return &ExitCodeError{Code: 128 + int(ws.Signal()), Agent: agent}
 	}
-	return &ExitCodeError{Code: exit.ExitCode()}
+	return &ExitCodeError{Code: exit.ExitCode(), Agent: agent}
 }
 
 // linkStarter prints a session's live link the first time it starts and
@@ -389,13 +405,15 @@ func liveLink(id, apiURL, repoID string) string {
 }
 
 // statusWriter prints prefixed status lines, one at a time: to the
-// terminal (stderr), or, while claude runs, to a log file. Lines that mean
+// terminal (stderr), or, while the agent runs, to a log file. Lines that mean
 // streaming stopped are also kept for the summary when they went to the log.
 type statusWriter struct {
 	mu      sync.Mutex
 	w       io.Writer // the terminal
-	log     *os.File  // non-nil while claude runs
-	dir     *os.Root  // the log's directory, while claude runs
+	agent   string    // the agent's name, "Claude" or "Pi"
+	program string    // its program, "claude" or "pi"
+	log     *os.File  // non-nil while the agent runs
+	dir     *os.Root  // the log's directory, while the agent runs
 	logPath string
 	logSize int64
 	logErr  error    // the log couldn't be written: lines are dropped
@@ -412,6 +430,7 @@ func (s *statusWriter) line(msg string) {
 	if stopsStreaming(msg) && len(s.serious) < 32 {
 		s.serious = append(s.serious, msg)
 	}
+	s.dropStale(msg)
 	s.writeLog(time.Now().Format(time.RFC3339) + " " + msg + "\n")
 }
 
@@ -508,10 +527,28 @@ func (s *statusWriter) writeLog(text string) {
 	}
 }
 
+// dropStale drops the kept lines that msg, a stream's start ("Streaming
+// <agent> session <id>", after a retry), makes untrue: that session's own
+// start failures and, for Pi, which follows one session, every refusal of
+// its file.
+func (s *statusWriter) dropStale(msg string) {
+	rest, ok := strings.CutPrefix(msg, "Streaming ")
+	if !ok {
+		return
+	}
+	agent, id, ok := strings.Cut(rest, " session ")
+	if !ok {
+		return
+	}
+	s.serious = slices.DeleteFunc(s.serious, func(l string) bool {
+		return strings.Contains(l, "session "+id+": cannot start its stream") || (agent == pi.AgentName && strings.HasPrefix(l, pi.NotStreaming))
+	})
+}
+
 // stopsStreaming tells the status lines that mean a stream, or all of
 // them, stopped (as opposed to retries and progress).
 func stopsStreaming(msg string) bool {
-	for _, m := range []string{" stopped: ", "streaming stopped", livestream.ErrUnauthorized.Error(), "cannot start its stream", "were not all sent", "Gave up sending"} {
+	for _, m := range []string{" stopped: ", "streaming stopped", livestream.ErrUnauthorized.Error(), "cannot start its stream", "were not all sent", "Gave up sending", pi.NotStreaming} {
 		if strings.Contains(msg, m) {
 			return true
 		}
@@ -520,25 +557,19 @@ func stopsStreaming(msg string) bool {
 }
 
 // summary prints, once streaming stopped, each streamed session's delivery
-// from the stream state, the lines that meant streaming stopped while
-// claude ran, and where the full log is (logPath, "" when there is none).
-func (s *statusWriter) summary(ids []string, statePath, logPath string) {
+// from the checkout's stream state, the lines that meant streaming stopped
+// while the agent ran, and where the full log is (logPath, "" when there is
+// none).
+func (s *statusWriter) summary(ids []string, repo, logPath string) {
 	s.mu.Lock()
 	serious, logErr := s.serious, s.logErr
 	s.mu.Unlock()
 	if len(ids) == 0 {
-		s.line("no Claude session was streamed")
+		s.printf("no %s session was streamed", s.agent)
 	}
-	state := map[string]struct {
-		LastSeq int64 `json:"lastSeq"`
-		LastAck int64 `json:"lastAck"`
-		Closed  bool  `json:"closed"`
-	}{}
-	if data, err := os.ReadFile(statePath); err == nil { //nolint:gosec // the checkout's own state file
-		_ = json.Unmarshal(data, &state) //nolint:errcheck // a bad file shows as unknown below
-	}
+	saved, _ := readSaved(repo) //nolint:errcheck // an unreadable state shows as unknown below
 	for _, id := range ids {
-		e, ok := state[id]
+		e, ok := saved[id]
 		switch {
 		case !ok:
 			s.printf("session %s: delivery unknown", id)
@@ -556,7 +587,7 @@ func (s *statusWriter) summary(ids []string, statePath, logPath string) {
 	case logErr != nil:
 		s.printf("the status log %s could not be written: %v", logPath, logErr)
 	default:
-		s.printf("status while claude ran: %s", logPath)
+		s.printf("status while %s ran: %s", s.program, logPath)
 	}
 }
 

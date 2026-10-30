@@ -133,7 +133,7 @@ func TestClaudeLaunchesTheChosenSession(t *testing.T) {
 			}
 			var term syncBuffer
 			err := Run(t.Context(), append(r.args, append([]string{"--"}, tt.args...)...), strings.NewReader(""), &term, &term)
-			got := r.claudeArgs(t)
+			got := r.agentArgs(t)
 			id, ok := tt.want(got)
 			if !ok {
 				t.Fatalf("claude ran with %q (err %v)\n%s", got, err, term.String())
@@ -170,7 +170,7 @@ func TestClaudeRefusesAnUnknownSession(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("err = %v, want %q", err, tt.want)
 			}
-			if got := r.claudeArgs(t); got != nil {
+			if got := r.agentArgs(t); got != nil {
 				t.Errorf("claude ran with %q", got)
 			}
 			if _, err := os.Stat(filepath.Join(dir, stateDir)); !errors.Is(err, os.ErrNotExist) {

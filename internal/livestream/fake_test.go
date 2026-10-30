@@ -522,9 +522,9 @@ func newHarness(t *testing.T, opts ...option) *harness {
 	return h
 }
 
-// withState gives the client a stream state file.
-func withState(path string) option {
-	return func(c *livestream.Config) { c.StatePath = path }
+// withState gives the client a stream state directory.
+func withState(dir string) option {
+	return func(c *livestream.Config) { c.StateDir = dir }
 }
 
 // restart closes the client and starts a new one with the same config, as a
