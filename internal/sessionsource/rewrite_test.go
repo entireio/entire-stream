@@ -194,6 +194,49 @@ func TestRewriteCaughtHalfWrittenWaits(t *testing.T) {
 	})
 }
 
+// countingAdapter counts the bytes fed to the adapters it wraps.
+type countingAdapter struct {
+	Adapter
+	fed *int
+}
+
+func (a countingAdapter) Feed(chunk []byte) []transcript.Record {
+	*a.fed += len(chunk)
+	return a.Adapter.Feed(chunk)
+}
+
+// TestHalfWrittenRewriteIsNotRereadUnchanged: while a rewrite caught half
+// written waits for the rest, wakes that find the file as the last try left
+// it don't reread it from line 1.
+func TestHalfWrittenRewriteIsNotRereadUnchanged(t *testing.T) {
+	header := droidHeader("first prompt")
+	body := droidMessage(1, roleUser, "hello") + droidMessage(2, transcript.TypeAssistant, "hi")
+	path := writeTemp(t, []byte(header+body))
+	tr := droidTranscript(path)
+	fed := 0
+	tr.NewAdapter = func() Adapter { return countingAdapter{transcript.NewDroidAdapter(), &fed} }
+	s := newTestSource(t, tr)
+	got := drain(t, s)
+
+	rewriteInPlace(t, path, droidHeader("a longer title")+droidMessage(1, roleUser, "hello"))
+	if e, ok, err := s.Next(); ok || err != nil {
+		t.Fatalf("Next on a half-written rewrite: %v %v %v, want nothing yet", e.Kind, ok, err)
+	}
+	before := fed
+	for range 3 {
+		if e, ok, err := s.Next(); ok || err != nil {
+			t.Fatalf("Next with the file unchanged: %v %v %v, want nothing yet", e.Kind, ok, err)
+		}
+	}
+	if fed != before {
+		t.Fatalf("wakes with the file unchanged reread %d bytes, want none", fed-before)
+	}
+
+	rewriteInPlace(t, path, droidHeader("a longer title")+body+droidMessage(3, roleUser, "next"))
+	got = append(got, drain(t, s)...)
+	requireSameEvents(t, got, fresh(t, droidTranscript(path)))
+}
+
 // TestRewriteReplayRebuildsLineState replaces the transcript (same content)
 // at every producing line of a fixture with subagents: the spawn state
 // rebuilt by the replay gives exactly a straight read.
@@ -379,6 +422,22 @@ func TestRewriteShiftInsideRepeatingPartialLine(t *testing.T) {
 	rewriteInPlace(t, path, droidHeader("ab12345")+m1+partial+`y"}}`+"\n")
 	got = append(got, drain(t, s)...)
 	requireSameEvents(t, got, fresh(t, tr))
+}
+
+// TestRewriteShiftInsideSkippedLine changes an earlier message while the last
+// read ends inside a line over maxLine, whose bytes are skipped as read: the
+// window before the last line boundary still sees the shift, so the changed
+// events end the stream instead of going unnoticed.
+func TestRewriteShiftInsideSkippedLine(t *testing.T) {
+	partial := `{"type":"message","id":"m2","timestamp":"2026-01-01T00:00:02Z","message":{"role":"user","content":"x` + strings.Repeat(" ", 3000)
+	path := writeTemp(t, []byte(droidHeader("t")+droidMessage(1, roleUser, "hello")+partial))
+	s := newTestSource(t, droidTranscript(path))
+	s.maxLine = 1000
+	drain(t, s)
+	rewriteInPlace(t, path, droidHeader("t")+droidMessage(1, roleUser, "hello again")+partial+`y"}}`+"\n")
+	if _, _, err := s.Next(); !shrunk(err) {
+		t.Fatalf("Next after the rewrite: %v, want ErrTranscriptShrunk", err)
+	}
 }
 
 // TestRewriteCompensatingLengthsInTheTail changes two lengths that cancel
