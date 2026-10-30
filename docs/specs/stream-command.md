@@ -78,7 +78,8 @@ variable.
    quiet, at most 5 s), send `session.close`, flush within 5 s, and exit with
    Claude's exit code. A SIGINT, SIGTERM or SIGHUP meanwhile stops the
    streams at once, leaving them open. Status goes to stderr before and
-   after, and to `.entire/tmp/stream.log` while Claude runs, as today.
+   after, and to a log of this run in `.entire/tmp/logs/` while Claude
+   runs.
 
 ### `entire stream attach claude:<session-id>`
 
@@ -102,7 +103,7 @@ whose encoded name starts with the checkout's encoded path (cut to Claude's
 transcripts whose `cwd` is inside the checkout (the encoding is lossy:
 `/repo` and `/repo-other` share a prefix). For each it prints the reference
 `claude:<id>`, the folder it ran in, its last write, its size, and whether it
-has a live stream in this checkout (from `.entire/tmp/streaming.json`). Read
+has a live stream in this checkout (from `.entire/tmp/streams/`). Read
 only.
 
 ## Layers
@@ -240,8 +241,9 @@ As built in Phase B (where it differs from the sketch above):
 - A refusal runs nothing and writes nothing; `attach` checks the reference
   and `Locate`s the session before it creates `.entire/tmp/` or checks the
   credentials.
-- One `entire stream claude` or `attach` per checkout at a time: they share
-  the stream state's lock.
+- One `entire stream claude` or `attach` per session at a time: each takes
+  the session's stream state lock (different sessions of a checkout stream
+  side by side).
 - The `entire` dispatcher, on SIGINT, prints "Interrupting…" and
   "Failed to run plugin entire-stream: context canceled" and exits 1 after
   `attach` stopped cleanly; `entire-stream attach` run directly exits 0.

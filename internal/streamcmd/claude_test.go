@@ -140,23 +140,31 @@ func TestClaudePassesItsExitCodeAndStdio(t *testing.T) {
 	}
 }
 
-// A second observer on the checkout fails before claude starts, saying what
-// to do.
-func TestSecondObserverFailsWithWhatToDo(t *testing.T) {
+// A session another observer streams is refused before claude starts,
+// saying what to do; another session of the same checkout still streams.
+func TestSecondObserverOfASessionFailsWithWhatToDo(t *testing.T) {
 	dir := checkout(t)
-	held := livestream.NewClient(livestream.Config{StatePath: filepath.Join(dir, streamState)})
+	const id = "66666666-6666-4666-8666-666666666666"
+	held := livestream.NewClient(livestream.Config{StateDir: filepath.Join(dir, streamsDir)})
 	defer held.Close()
-	if err := held.Err(); err != nil {
+	if err := held.Claim(id); err != nil {
 		t.Fatal(err)
 	}
 	ran := filepath.Join(t.TempDir(), "ran")
 	fake := script(t, "claude", "touch '"+ran+"'\n")
-	err := Run(t.Context(), claudeCommand(t, dir, fake), strings.NewReader(""), io.Discard, io.Discard)
-	if !errors.Is(err, livestream.ErrStateLocked) || !strings.Contains(err.Error(), "stop the other 'entire stream claude' or 'entire stream attach' of this checkout first") {
+	err := Run(t.Context(), append(claudeCommand(t, dir, fake), "--", "--resume", id), strings.NewReader(""), io.Discard, io.Discard)
+	if !errors.Is(err, livestream.ErrSessionLocked) || !strings.Contains(err.Error(), "streams session "+id+": stop that one first, or stream another session") {
 		t.Fatalf("err = %v, want the lock error and what to do", err)
 	}
 	if _, err := os.Stat(ran); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("claude ran: %v", err)
+	}
+
+	if err := Run(t.Context(), claudeCommand(t, dir, fake), strings.NewReader(""), io.Discard, io.Discard); err != nil {
+		t.Fatalf("a new session beside the held one: %v", err)
+	}
+	if _, err := os.Stat(ran); err != nil {
+		t.Fatalf("claude did not run for a new session: %v", err)
 	}
 }
 
@@ -224,7 +232,7 @@ func TestNoStatusWhileClaudeRuns(t *testing.T) {
 	dir := checkout(t)
 	r := writingClaude(t, dir, "http://127.0.0.1:1", `echo START
 printf '%s\n' "$LINE" > "$TRANSCRIPT"
-for i in $(seq 200); do grep -q 'Streaming Claude session' "$LOG" 2>/dev/null && break; sleep 0.05; done
+for i in $(seq 200); do grep -rqs 'Streaming Claude session' "$LOGS" && break; sleep 0.05; done
 echo END
 `)
 	var term syncBuffer
@@ -242,10 +250,11 @@ echo END
 	if err != nil {
 		t.Fatal(err)
 	}
-	logPath := filepath.Join(repo, statusLog)
-	if !strings.Contains(before, logPath) || !strings.Contains(after, "status while claude ran: "+logPath) {
+	m := regexp.MustCompile(`status while claude runs: (\S+)`).FindStringSubmatch(before)
+	if m == nil || filepath.Dir(m[1]) != filepath.Join(repo, logsDir) || !strings.Contains(after, "status while claude ran: "+m[1]) {
 		t.Fatalf("the log path is not announced before and after claude:\n%s", out)
 	}
+	logPath := m[1]
 	data, err := os.ReadFile(logPath)
 	if err != nil || !strings.Contains(string(data), "Streaming Claude session") {
 		t.Fatalf("status log = %q, %v; want the session's start", data, err)
@@ -261,7 +270,7 @@ func TestStatusLogRotatesAndKeepsStops(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "stream.log")
 	var term bytes.Buffer
-	s := &statusWriter{w: &term}
+	s := &statusWriter{w: &term, agent: "Claude", program: claudeBinName}
 	if err := s.toLog(path); err != nil {
 		t.Fatal(err)
 	}
@@ -279,8 +288,54 @@ func TestStatusLogRotatesAndKeepsStops(t *testing.T) {
 			t.Fatalf("%s: %v %v", p, info, err)
 		}
 	}
-	s.summary(nil, filepath.Join(t.TempDir(), "none.json"), path)
+	s.summary(nil, t.TempDir(), path)
 	if !strings.Contains(term.String(), "live stream s1 stopped: refused") {
 		t.Fatalf("summary = %q", term.String())
+	}
+}
+
+// A stream that starts after a retry takes its start failures, and for Pi
+// its refusals, out of the summary; another session's stay.
+func TestSummaryDropsFailuresAStartRetried(t *testing.T) {
+	t.Parallel()
+	var term bytes.Buffer
+	s := &statusWriter{w: &term, agent: "Claude", program: claudeBinName}
+	logPath := filepath.Join(t.TempDir(), "stream.log")
+	if err := s.toLog(logPath); err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range []string{
+		"Claude session c1: cannot start its stream: state locked",
+		"Claude session c2: cannot start its stream: state locked",
+		"Not streaming Pi session file /x: the first entry is not a Pi session header.",
+		"Not streaming Pi session p1: cannot start its stream: state locked",
+		"Streaming Claude session c1",
+		"Streaming Pi session p1",
+	} {
+		s.line(l)
+	}
+	s.toTerminal()
+	s.summary(nil, filepath.Join(t.TempDir(), "none.json"), logPath)
+	out := term.String()
+	if strings.Contains(out, "c1: cannot start") || strings.Contains(out, "Not streaming Pi") || !strings.Contains(out, "c2: cannot start") {
+		t.Errorf("summary keeps a retried start's failures, or drops another session's:\n%s", out)
+	}
+}
+
+// A Pi refusal reaches the summary; Claude's "Not streaming" lines (a
+// subagent past the limit, a linked transcript) don't, as before Pi.
+func TestStopsStreamingKeepsPiRefusals(t *testing.T) {
+	t.Parallel()
+	for msg, want := range map[string]bool{
+		"Not streaming Pi session file /x: it is a symbolic link or not a regular file.":                 true,
+		"Not streaming Pi session file /x: the first entry is not a Pi session header.":                  true,
+		"Not streaming Pi session file /x: its header names session b, not a.":                           true,
+		"Not streaming Claude session abc: its transcript is not a regular file (symlinks are refused).": false,
+		"Not streaming more Claude subagents of session abc: the limit is 256.":                          false,
+		"retrying in 2s": false,
+	} {
+		if got := stopsStreaming(msg); got != want {
+			t.Errorf("stopsStreaming(%q) = %v, want %v", msg, got, want)
+		}
 	}
 }

@@ -17,8 +17,9 @@ import (
 
 // Event kinds the ingest stores.
 const (
-	kindOpen  = "session.open"
-	kindClose = "session.close"
+	kindOpen   = "session.open"
+	kindClose  = "session.close"
+	kindConfig = "config"
 )
 
 // userLine is a Claude transcript line the adapter turns into a record.
@@ -91,18 +92,19 @@ func (in *ingest) ids() []string {
 	return ids
 }
 
-// fakeRun is `entire stream claude` with a fake claude (writingClaude).
+// fakeRun is `entire stream claude` or `entire stream pi` with a fake agent
+// (writingClaude, writingPi).
 type fakeRun struct {
-	args     []string // the command's arguments, without "-- claude-args"
-	home     string   // the Claude home
-	argsFile string   // claude's arguments, one per line, once it ran
+	args     []string // the command's arguments, without the agent's after --
+	home     string   // the agent's home
+	argsFile string   // the agent's arguments, one per line, once it ran
 }
 
 // writingClaude is `entire stream claude` on dir against api (liveEnv), with a fake
 // claude that records its arguments, then runs body with ID set to its
 // session (its --session-id, --resume or -r), TRANSCRIPT to that session's
 // transcript (in the project store of the folder it runs in), LINE to a
-// transcript line and LOG to the status log.
+// transcript line and LOGS to the folder of the status logs.
 func writingClaude(t *testing.T, dir, api, body string) fakeRun {
 	t.Helper()
 	repo, err := filepath.EvalSymlinks(dir) // the checkout as git resolves it
@@ -124,16 +126,16 @@ STORE='`+r.home+`/projects/'"$(pwd -P | sed 's/[^a-zA-Z0-9]/-/g')"
 mkdir -p "$STORE"
 TRANSCRIPT="$STORE/$ID.jsonl"
 LINE='`+strings.TrimSuffix(userLine, "\n")+`'
-LOG='`+filepath.Join(repo, statusLog)+`'
+LOGS='`+filepath.Join(repo, logsDir)+`'
 `+body)
 	liveEnv(t, dir, fake, api, r.home)
 	r.args = []string{claudeCmd}
 	return r
 }
 
-// claudeArgs returns the arguments the fake claude ran with, or nil when it
+// agentArgs returns the arguments the fake agent ran with, or nil when it
 // didn't run.
-func (r fakeRun) claudeArgs(t *testing.T) []string {
+func (r fakeRun) agentArgs(t *testing.T) []string {
 	t.Helper()
 	data, err := os.ReadFile(r.argsFile)
 	if errors.Is(err, os.ErrNotExist) {
@@ -168,16 +170,17 @@ func TestClaudeExitClosesTheSession(t *testing.T) {
 }
 
 // A symbolic link committed where the live stream keeps its state (.entire,
-// .entire/tmp) or its status log is refused before claude runs, and nothing
-// is written through it.
+// .entire/tmp) or its status logs (.entire/tmp/logs) is refused before
+// claude runs, and nothing is written through it.
 func TestSymlinkedStateIsRefused(t *testing.T) {
+	const refused = "refusing the live stream's state directory"
 	for _, tt := range []struct {
 		name, link, want string
 		file             bool // the link points at a file, else a directory
 	}{
-		{name: "status log", link: statusLog, want: "symbolic links are refused", file: true},
-		{name: "state directory", link: stateDir, want: "refusing the live stream's state directory"},
-		{name: ".entire", link: ".entire", want: "refusing the live stream's state directory"},
+		{name: "status logs", link: logsDir, want: refused},
+		{name: "state directory", link: stateDir, want: refused},
+		{name: ".entire", link: ".entire", want: refused},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := checkout(t)
@@ -252,7 +255,7 @@ func TestSessionInSubfolderStreams(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(store, ids[0]+".jsonl")); err != nil {
 		t.Errorf("the transcript is not in the subfolder's store: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(repo, streamState)); err != nil {
+	if _, err := os.Stat(filepath.Join(repo, streamsDir)); err != nil {
 		t.Errorf("the stream state is not at the checkout root: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(sub, ".entire")); !errors.Is(err, os.ErrNotExist) {
@@ -331,7 +334,7 @@ func TestResumeOfAnUnreadableSessionLaunchesHere(t *testing.T) {
 	if err != nil {
 		t.Fatalf("err = %v\n%s", err, term.String())
 	}
-	if got := r.claudeArgs(t); !slices.Contains(got, givenID) {
+	if got := r.agentArgs(t); !slices.Contains(got, givenID) {
 		t.Fatalf("claude ran with %q, want --resume %s", got, givenID)
 	}
 	if got := in.stored(givenID); len(got) < 2 || got[0] != kindOpen || got[len(got)-1] != kindClose {
@@ -356,7 +359,7 @@ func TestResumeOfAnotherCheckoutsSessionIsRefused(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "not in this checkout") {
 		t.Fatalf("err = %v, want the refusal", err)
 	}
-	if got := r.claudeArgs(t); got != nil {
+	if got := r.agentArgs(t); got != nil {
 		t.Errorf("claude ran with %q", got)
 	}
 }

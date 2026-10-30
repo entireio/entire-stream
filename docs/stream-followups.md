@@ -1,8 +1,9 @@
 # Stream follow-ups
 
 What is left after [the Claude stream spec](specs/claude-stream.md)
-([plan](specs/claude-stream-plan.md)). Each item says what, why, and
-where it goes, following [the architecture](stream-architecture.md).
+([plan](specs/claude-stream-plan.md)) and `entire stream pi`. Each item says
+what, why, and where it goes, following
+[the architecture](stream-architecture.md).
 
 ## Protocol and content
 
@@ -40,16 +41,42 @@ where it goes, following [the architecture](stream-architecture.md).
 
 5. **`notice` events.** What: send the stream's user-relevant diagnostics as
    `notice {level, text}`: content capped, transcript replaced (new stream),
-   stream refused. Why: today they only reach the local `stream.log`, so a
+   stream refused. Why: today they only reach the run's local status log, so a
    viewer can't tell why content is missing. Where: `sessionsource` and
    `livestream` emit; never transcript content.
 
-6. **Model.** What: show which model ran. Why: `session.open` leaves it out (it must be identical on every run, and the model is only known after the first reply), and the model changes within a session (`/model`, `--fallback-model`, `opusplan`). Done here: the CLI pin's Claude adapter puts the model in each assistant record's per-call usage snapshot (`usage.model`, repeated on the appends and usage records that replace the snapshot), so the stream sends it per message. Left: entire-api still pins a CLI whose records have no `usage`, so it drops the model; it needs that pin bumped and the model rendered (on `TranscriptMessage`, or a current model in the snapshot's session metadata), and the viewer has to show it. `tools/live-session-fake` sends the model the same way (no model in `session.open`, `usage.model` on each assistant message's records, a switch halfway through its `long` scenario and a subagent on its own model in `tools`), to try the viewer with. Where: entire-api and the viewer.
+6. **Model.** What: show which model ran. Why: `session.open` leaves it
+   out (it must be identical on every run, and the model is only known
+   after the first reply), and the model changes within a session
+   (`/model`, `--fallback-model`, `opusplan`). Done here, two ways: the
+   CLI pin's Claude adapter puts the model in each assistant record's
+   per-call usage snapshot (`usage.model`, repeated on the appends and
+   usage records that replace the snapshot), so the stream sends it per
+   message (so does the CLI's Pi adapter, `NewPiAdapter`); and the
+   session's current model is sent as a `config` event
+   (`{"models":{"currentModelId":…}}`, `sessionsource/4`) whenever a
+   line's records name a new one in `usage.model`. A `/model` switch with
+   no reply after it shows no new model until the next reply (Pi's
+   `model_change` entries are not read: no call ran on that model). Left: entire-api still
+   pins a CLI whose records have no `usage`, so it drops the per-message
+   model; it needs that pin bumped and the model rendered (on
+   `TranscriptMessage`, or a current model in the snapshot's session
+   metadata), and the viewer has to show it, falling back from
+   `open.model` to the snapshot's `config.models.currentModelId`. The
+   model in list rows needs entire-api to include `config` in the list
+   summary, which carries only `session.open`. `tools/live-session-fake` sends the model per message (no
+   model in `session.open`, `usage.model` on each assistant message's
+   records, a switch halfway through its `long` scenario and a subagent
+   on its own model in `tools`), to try the viewer with. Where:
+   entire-api, the viewer and `sessionsource` (`produce`).
 
-7. **Images.** What: stream image content. Why: inline base64 would bloat
-   records and hit the size caps, so images are not streamed. Where: follow
-   the CLI's image externalization in its adapter; `sessionsource` only if the
-   records change shape.
+7. **Image externalization.** What: stream images as references, not
+   inline base64. Why: the CLI's adapters pass images through inline, so
+   each one counts toward the server's 32 MiB per session, and one that
+   would put its message over 1 MiB is replaced by a note
+   (`sessionsource`'s caps) instead of shown. Where: the CLI's image
+   externalization in its adapters, then entire-api to serve them;
+   `sessionsource` only if the records change shape.
 
 8. **Heartbeat.** What: a seq-less liveness signal for open sessions. Why:
    open sessions silent for more than 1 h drop out of the session list (still
@@ -58,7 +85,7 @@ where it goes, following [the architecture](stream-architecture.md).
 
 ## Other agents
 
-9. **Codex and Pi on the final path.** What: an agent package for each, next to `internal/claude`: where its transcripts live, when they change (its hooks or file events), and which CLI adapter to build. Why: `entire stream` streams only Claude. Codex and Pi were streamed by the ACP prototype, which is deleted; nothing streams them now. Where: new `internal/codex`, `internal/pi`, and `streamcmd` subcommands; nothing changes in `sessionsource` or `livestream`, except that the CLI has records adapters only for Claude, Cursor and Droid: Codex and Pi need one each (their converters already write per-call usage and model on checkpoint lines, and the adapters should carry them in `usage` as Claude's does, so live and stored agree). Copy what helps from git history: commit `ef1e35c` is the last with the prototype: its `internal/streamobserver` (Pi session discovery and watching, Pi's branch handling, Pi fixtures in its `testdata/`), `internal/stream` (Codex attachment over its app-server, Codex event mapping; native Codex fixtures in the root `testdata/stream/`) and `internal/claudehooks` (the Pi extension). Copy, don't restore them as packages.
+9. **Codex on the final path.** Pi is done (`internal/pi`, `entire stream pi`). What: an agent package for Codex, next to `internal/claude`: where its transcripts live, when they change (its hooks or file events), and which CLI adapter to build. Why: the ACP prototype streamed Codex; it is deleted, and nothing streams Codex now. Where: a new `internal/codex` and a `streamcmd` subcommand; nothing changes in `sessionsource` or `livestream`, except that the CLI has no records adapter for Codex yet: it needs one (its converter already writes per-call usage and model on checkpoint lines, and the adapter should carry them in `usage` as Claude's does, so live and stored agree). Copy what helps from git history: commit `ef1e35c` is the last with the prototype: its `internal/stream` (Codex attachment over its app-server, Codex event mapping; native Codex fixtures in the root `testdata/stream/`). Copy, don't restore it as a package.
 
 ## Client robustness
 
@@ -89,8 +116,8 @@ where it goes, following [the architecture](stream-architecture.md).
     distinct error for an unknown context, like `ErrNotLoggedIn`), which
     `streamcmd` already refuses before launching.
 
-14. **Windows.** What: enforce the state-file lock and refuse symlinks on
-    Windows, and run the suite there. Why: the lock is a no-op and
+14. **Windows.** What: enforce the per-session state locks and refuse symlinks
+    on Windows, and run the suite there. Why: the locks are no-ops and
     `O_NOFOLLOW` is Unix only (`os.Root` still blocks escapes), and nothing
     was tested on Windows. Where: `livestream` (`lock_other.go`, state), and
     `streamcmd` (`nofollow_other.go`).
@@ -179,3 +206,109 @@ where it goes, following [the architecture](stream-architecture.md).
     another folder, elsewhere, or without a transcript; `entire stream claude`
     passes them through and then streams nothing ("wrote no transcript").
     Where: `streamcmd` (`chooseSession`: refuse them with a hint, or follow).
+
+## Pi
+
+28. **Pi subagents.** What: stream the sessions of Pi's subagents as linked
+    child sessions. Why: Pi has none built in; subagent extensions start
+    separate `pi` processes, whose sessions `entire stream pi` doesn't
+    follow (`list` shows them to `attach` if they are in the checkout's
+    folders). Where: `pi` (find and follow the child's file, as `claude`
+    does its subagents) and the CLI's Pi adapter (mark launches with
+    `result.agent.id`); needs evidence of what the extensions write.
+
+29. **`/new`, `/resume` and `/fork` inside a running Pi.** What: follow the
+    file Pi switches to. Why: Pi then writes another session file, which
+    isn't followed (as Claude's `/clear`, item 24); the first stream goes
+    quiet, and `entire stream list` shows the new one to `attach`. Where:
+    `pi` (`Follow`: notice a new file in the folder) and `streamcmd`.
+
+30. **Pi's `--session-dir`, `PI_CODING_AGENT_SESSION_DIR` and `sessionDir`
+    setting.** What: follow sessions in the folder they name. Why: all three
+    are refused, since `pi` looks only in
+    `<PiHome>/sessions`. Also, `CheckSessionDir` checks Pi's two settings
+    files separately, while Pi merges the project's over the global one,
+    and Go's JSON decoding matches `sessionDir` case-insensitively, so it
+    can refuse a setting Pi cancels or ignores (conservative: it never lets
+    one through). Where: `pi` (`Config`, `Expect`, `Locate`, `List`,
+    `CheckSessionDir`) and `streamcmd` (`choosePiSession`).
+
+31. **Pin the CLI's Pi adapter on its main branch.** What: `go.mod` pins
+    `transcript.NewPiAdapter` from the CLI branch `victor/pi-stream-adapter`
+    (c9caab6014, entireio/cli#2904); pin the merge commit on the CLI's main
+    once it lands. Why:
+    `mise run lint:pins` fails on a commit outside the CLI's default branch
+    (item 16). Where: entireio/cli (merge), then `go.mod`; the format
+    string's CLI version changes, so streams restart once.
+
+32. **A relative agent home.** What: pass the agent its home as the
+    absolute path the stream uses. Why: a relative `PI_CODING_AGENT_DIR`
+    (or `CLAUDE_CONFIG_DIR`) is resolved against `entire stream`'s folder,
+    but the agent inherits it unchanged and may run in another folder (a
+    resumed session runs where it ran), so they can read different homes.
+    Where: `streamcmd` (`launch`: set it in the child's environment).
+
+33. **`pi.Latest` reads at most 16 384 entries of a folder.** What: find the
+    newest session of a larger folder. Why: it reads the folder's first
+    `maxFolderFiles` entries in directory order and picks the newest of
+    those, so with more files `--continue` can pick an older session than
+    Pi does. Where: `pi` (`Latest`).
+
+34. **Pi migrates old session files while `follow` reads them.** What: don't
+    stream a half-migrated file. Why: Pi rewrites a session file older than
+    version 3 when it opens it, while `Follow` may already be reading it, so
+    such a session can stream mixed content; start a new session, or attach
+    after Pi migrated it. Where: `pi` (`Follow`; detect the header version).
+
+35. **A busy sibling can hide Claude sessions from `list`.** What: count
+    only the checkout's sessions toward `claude.List`'s 500, with a
+    separate bound on the transcripts read, as `pi.List` does. Why: Claude
+    stores are matched by name prefix (`/repo-other`'s shares `/repo`'s),
+    and `List` reads the newest 500 transcripts before it drops those that
+    ran outside the checkout, so a sibling with 500 newer sessions hides
+    all of this checkout's. Where: `claude` (`List`).
+
+36. **A Pi line of 10 MiB or more streams, but the checkpoint fails.**
+    What: lift the CLI's 10 MiB line limit in Pi's `Convert` (`pijsonl`'s
+    scanner), as its Pi adapter already does. Why: the adapter reads a long
+    line whole, so the live view shows it, but `Convert` fails on the
+    session, so its checkpoint has no transcript (as before the adapter).
+    Where: entireio/cli (`transcript`, `pijsonl`), then `go.mod`.
+
+37. **Claude's watch can miss a store created while it moves.** What: look
+    the watch location up again after attaching, until it holds, as `pi`'s
+    `refresh` does. Why: a folder created between choosing the nearest
+    existing ancestor and attaching to it is never reported, nor what is
+    written in it, until another event there; `pi`'s copy hung its tests
+    about one run in twenty on macOS. Where: `claude` (`watch.go`,
+    `refresh`).
+
+## Local state
+
+38. **Stream state files are never pruned.** What: remove the state of
+    closed sessions after a while (e.g. closed and untouched for 30 days),
+    at the start of `entire stream claude`, `pi` or `attach`. Delete a session's
+    `.json` only while holding its lock, and never delete the `.lock`. Why:
+    `.entire/tmp/streams/` keeps a `<session>.json` (a few hundred bytes)
+    and an empty `<session>.lock` for every session and subagent ever
+    streamed, so it only grows. A lock file can't be deleted safely: a
+    process that opened it before the unlink would hold a lock on a file
+    that is gone while another creates and locks a new one, so two
+    observers would stream the same session. An open session's state must
+    stay, since the next run resumes it. Where: `livestream` (a prune of
+    the state directory, using `claim` for the lock) and `streamcmd` (call
+    it from `startStreaming`). An earlier build's `streaming.json` and
+    `streaming.json.lock` in `.entire/tmp/` stay for now: a run of that
+    build may still hold the lock, so they can go only once no such run
+    can be left (its `stream.log` and `stream.log.1` are removed at the
+    start of each run, `runLog`).
+
+## Content caps
+
+39. **Claude's tool results with blocks lose their text.** What: keep the
+    text blocks of a `tool_result` whose content is an array (an MCP tool
+    returning text and a screenshot) in the result's output. Why: the CLI's
+    Claude adapter reads `content` only as a string, so such a result has an
+    empty output, live and in checkpoints (and its image is dropped, which
+    the live stream would otherwise have to cap). Where: entireio/cli
+    (`transcript`, `extractUserContent`), then `go.mod`.

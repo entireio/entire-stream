@@ -1,8 +1,8 @@
 package streamcmd
 
 import (
+	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -10,16 +10,16 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/entireio/entire-stream/internal/claude"
+	"github.com/entireio/entire-stream/internal/livestream"
 	"github.com/entireio/entire-stream/internal/localfs"
+	"github.com/entireio/entire-stream/internal/pi"
 )
-
-// maxStateBytes bounds reading the stream state for list (livestream's own
-// bound).
-const maxStateBytes = 16 << 20
 
 // listFlags is `entire stream list`'s flag set: it has no flags (it needs
 // no credentials, so no --context), only -h.
@@ -27,9 +27,18 @@ func listFlags(errout io.Writer) *flag.FlagSet {
 	return newFlagSet("entire stream list", listUsage, listAbout, errout)
 }
 
-// runList is `entire stream list`: the checkout's Claude sessions, newest
-// first, as references attach accepts. It needs no credentials and writes
-// nothing.
+// listed is one row of `entire stream list`: a session as a reference
+// attach accepts.
+type listed struct {
+	ref, id, dir string
+	modified     time.Time
+	size         int64
+}
+
+// runList is `entire stream list`: the checkout's Claude and Pi sessions,
+// newest first, as references attach accepts. It needs no credentials and
+// writes nothing. If one agent's sessions can't be listed, it says so and
+// lists the other's.
 func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 	flags := listFlags(errout)
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
@@ -40,34 +49,79 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 	if flags.NArg() > 0 {
 		return fmt.Errorf("unexpected arguments %q", flags.Args())
 	}
-	project, home, err := checkoutAndHome(ctx)
+	project, err := resolveCheckout(ctx, ".")
 	if err != nil {
-		return err
+		return fmt.Errorf("resolve checkout: %w", err)
 	}
-	listed, err := claude.List(claude.Config{Repo: project.Repo, ClaudeHome: home})
-	if err != nil {
-		return fmt.Errorf("list Claude sessions: %w", err)
+	claudeRows, claudeErr := claudeListed(project.Repo)
+	if claudeErr != nil {
+		fmt.Fprintf(errout, "%scannot list Claude sessions: %v\n", statusPrefix, claudeErr)
 	}
-	if len(listed) == 0 {
-		_, err := fmt.Fprintf(out, "no Claude sessions in this checkout (%s)\n", project.Repo)
+	piRows, piErr := piListed(project.Repo)
+	if piErr != nil {
+		fmt.Fprintf(errout, "%scannot list Pi sessions: %v\n", statusPrefix, piErr)
+	}
+	if claudeErr != nil && piErr != nil {
+		return errors.New("cannot list the checkout's sessions")
+	}
+	rows := slices.Concat(claudeRows, piRows)
+	if len(rows) == 0 {
+		_, err := fmt.Fprintf(out, "no Claude or Pi sessions in this checkout (%s)\n", project.Repo)
 		return writeErr(err)
 	}
-	streams, err := readStreams(project.Repo)
+	slices.SortFunc(rows, func(a, b listed) int {
+		return cmp.Or(b.modified.Compare(a.modified), strings.Compare(a.ref, b.ref))
+	})
+	streams, err := readSaved(project.Repo)
 	if err != nil {
 		fmt.Fprintf(errout, "%scannot tell which sessions are streamed: %v\n", statusPrefix, err)
 	}
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	for _, l := range listed {
+	for _, l := range rows {
 		mark := ""
-		if closed, ok := streams[l.ID]; ok {
+		if saved, ok := streams[l.id]; ok {
 			mark = "\tstream open"
-			if closed {
+			if saved.Closed {
 				mark = "\tstream closed"
 			}
 		}
-		fmt.Fprintf(w, "claude:%s\t%s\t%s\t%s%s\n", l.ID, relativeDir(project.Repo, l.Dir), l.Modified.Local().Format("2006-01-02 15:04:05"), size(l.Size), mark)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s%s\n", l.ref, relativeDir(project.Repo, l.dir), l.modified.Local().Format("2006-01-02 15:04:05"), size(l.size), mark)
 	}
 	return writeErr(w.Flush())
+}
+
+// claudeListed is the checkout's Claude sessions, as rows.
+func claudeListed(repo string) ([]listed, error) {
+	home, err := claudeHome(os.Getenv(claudeHomeEnv))
+	if err != nil {
+		return nil, err
+	}
+	sessions, err := claude.List(claude.Config{Repo: repo, ClaudeHome: home})
+	if err != nil {
+		return nil, fmt.Errorf("in %s: %w", home, err)
+	}
+	rows := make([]listed, 0, len(sessions))
+	for _, l := range sessions {
+		rows = append(rows, listed{ref: "claude:" + l.ID, id: l.ID, dir: l.Dir, modified: l.Modified, size: l.Size})
+	}
+	return rows, nil
+}
+
+// piListed is the checkout's Pi sessions, as rows.
+func piListed(repo string) ([]listed, error) {
+	home, err := piHome(os.Getenv(piHomeEnv))
+	if err != nil {
+		return nil, err
+	}
+	sessions, err := pi.List(pi.Config{Repo: repo, PiHome: home})
+	if err != nil {
+		return nil, fmt.Errorf("in %s: %w", home, err)
+	}
+	rows := make([]listed, 0, len(sessions))
+	for _, l := range sessions {
+		rows = append(rows, listed{ref: "pi:" + l.ID, id: l.ID, dir: l.Dir, modified: l.Modified, size: l.Size})
+	}
+	return rows, nil
 }
 
 func writeErr(err error) error {
@@ -77,18 +131,19 @@ func writeErr(err error) error {
 	return nil
 }
 
-// readStreams reads the stream state's sessions (whether each is closed),
-// read only and never through a symbolic link. No state is no sessions.
-func readStreams(repo string) (map[string]bool, error) {
+// readSaved reads the saved stream of each session in the checkout's
+// stream state, read only and never through a symbolic link. No state is no
+// sessions.
+func readSaved(repo string) (map[string]livestream.Saved, error) {
 	root, err := os.OpenRoot(repo)
 	if err != nil {
 		return nil, fmt.Errorf("open the checkout: %w", err)
 	}
-	for _, name := range strings.Split(stateDir, "/") {
+	for _, name := range strings.Split(streamsDir, "/") {
 		child, err := localfs.Child(root, name)
 		_ = root.Close()
 		if errors.Is(err, fs.ErrNotExist) {
-			return map[string]bool{}, nil
+			return map[string]livestream.Saved{}, nil
 		}
 		if err != nil {
 			return nil, fmt.Errorf("the stream state's directory: %w", err)
@@ -96,24 +151,11 @@ func readStreams(repo string) (map[string]bool, error) {
 		root = child
 	}
 	defer root.Close()
-	data, err := localfs.Read(root, filepath.Base(streamState), maxStateBytes)
-	if errors.Is(err, fs.ErrNotExist) {
-		return map[string]bool{}, nil
-	}
+	saved, err := livestream.ReadSaved(root)
 	if err != nil {
-		return nil, fmt.Errorf("read the stream state: %w", err)
+		return nil, fmt.Errorf("read the stream state %s: %w", filepath.Join(repo, streamsDir), err)
 	}
-	var state map[string]struct {
-		Closed bool `json:"closed"`
-	}
-	if err := json.Unmarshal(data, &state); err != nil {
-		return nil, fmt.Errorf("the stream state %s is corrupt: %w", filepath.Join(repo, streamState), err)
-	}
-	streams := make(map[string]bool, len(state))
-	for id, e := range state {
-		streams[id] = e.Closed
-	}
-	return streams, nil
+	return saved, nil
 }
 
 // relativeDir is dir relative to the checkout root ("." for the root).

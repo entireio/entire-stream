@@ -144,7 +144,7 @@ func TestFoldEqualsConvert(t *testing.T) {
 				t.Fatalf("want session.open and records, got %d events", len(events))
 			}
 			f := transcript.NewFolder(foldOpts)
-			for _, e := range events[1:] {
+			for _, e := range recordsEvents(events) {
 				if _, err := f.Apply(decodeRecords(t, e)); err != nil {
 					t.Fatal(err)
 				}
@@ -181,6 +181,17 @@ func TestResetToEverySeqEqualsStraightRead(t *testing.T) {
 	}
 }
 
+// recordsEvents returns the records events of events.
+func recordsEvents(events []livestream.Event) []livestream.Event {
+	var out []livestream.Event
+	for _, e := range events {
+		if e.Kind == kindRecords {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 // producingLines returns, for each line count k, how many records events the
 // first k complete lines of data give.
 func producingLines(data []byte) []int {
@@ -215,8 +226,8 @@ func TestRandomChunksEqualWholeRead(t *testing.T) {
 					s.Changed()
 					got = append(got, drain(t, s)...)
 					complete := bytes.Count(data[:written], []byte("\n"))
-					if want := 1 + counts[complete]; len(got) != want {
-						t.Fatalf("seed %d, %d bytes written: %d events, want %d (complete lines only)", seed, written, len(got), want)
+					if n, want := len(recordsEvents(got)), counts[complete]; n != want {
+						t.Fatalf("seed %d, %d bytes written: %d records events, want %d (complete lines only)", seed, written, n, want)
 					}
 				}
 				requireSameEvents(t, got, whole)
@@ -400,6 +411,217 @@ func TestCapsAreDeterministicAndBounded(t *testing.T) {
 	}
 	if blocks[1].Input["command"] != cutText || blocks[1].Input["n"] != 1.0 {
 		t.Fatalf("tool input not cut like the text: n=%v", blocks[1].Input["n"])
+	}
+}
+
+// An image too big for the record cap is replaced by a note and the
+// message's text stays, for Claude's image blocks (through the adapter) and
+// Pi's; only a record still over the cap without its images loses its text.
+func TestOversizedImagesAreDroppedNotTheText(t *testing.T) {
+	big := strings.Repeat("A", 1200<<10) // base64, over maxRecord
+	claudeLine, err := json.Marshal(map[string]any{
+		typeKey: "user", "timestamp": "2026-03-18T00:00:01.000Z",
+		"message": map[string]any{"role": "user", contentKey: []any{
+			map[string]any{typeKey: "text", "text": "what is on this screen?"},
+			map[string]any{typeKey: "image", "source": map[string]any{typeKey: "base64", "media_type": "image/png", "data": big}},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := drain(t, newTestSource(t, fileTranscript(writeTemp(t, append(claudeLine, '\n')))))
+	if len(events) != 2 {
+		t.Fatalf("got %d events, want session.open and one records event", len(events))
+	}
+	const imageNote = "-byte image omitted, over the live stream's record size limit]"
+	body := string(events[1].Body)
+	if !strings.Contains(body, "what is on this screen?") || !strings.Contains(body, imageNote) || strings.Contains(body, big[:1024]) {
+		t.Fatalf("Claude: want the text kept and the image replaced by a note, got %.300s", body)
+	}
+
+	pi := func(text string) transcript.Record {
+		return transcript.Record{Op: transcript.OpMessage, ID: text, Role: transcript.TypeUser, Content: json.RawMessage(
+			`[{"type":"text","text":"` + text + `"},{"type":"image","data":"` + big + `","mimeType":"image/png"}]`)}
+	}
+	b, err := encodeRecords([]transcript.Record{pi("look")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"text":"look"`) || !strings.Contains(string(b), imageNote) || len(b) > maxRecord {
+		t.Fatalf("Pi: want the text kept and the image replaced by a note, got %.300s", b)
+	}
+
+	// Three records under the record cap, over the event cap together: one
+	// image is enough to drop, and every text stays.
+	mid := strings.Repeat("B", 800<<10)
+	three := []transcript.Record{pi("one"), pi("two"), pi("three")}
+	for i := range three {
+		three[i].Content = bytes.Replace(three[i].Content, []byte(big), []byte(mid), 1)
+	}
+	b, err = encodeRecords(three)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(string(b), "-byte image omitted, over the live stream's event size limit]"); got != 1 || len(b) > maxBody ||
+		!strings.Contains(string(b), `"text":"one"`) || !strings.Contains(string(b), `"text":"two"`) || !strings.Contains(string(b), `"text":"three"`) {
+		t.Fatalf("event cap: %d images dropped (want 1), %d bytes: %.300s", got, len(b), b)
+	}
+	for _, r := range three {
+		if !bytes.Contains(r.Content, []byte(mid)) {
+			t.Fatalf("encodeRecords changed the caller's record %s", r.ID)
+		}
+	}
+}
+
+// A screenshot or an image read by a tool comes back as a tool result. Pi's
+// adapter inlines the result into the assistant message's tool_use block,
+// with an image-only result's content as JSON in result.output. An oversized
+// one is replaced by a note: the assistant's text and the tool call stay.
+// (Claude's adapter keeps no image of a tool result: a tool_result whose
+// content is an array of blocks has an empty output.)
+func TestOversizedToolResultImagesAreDroppedNotTheMessage(t *testing.T) {
+	big := strings.Repeat("A", 1200<<10) // base64, over maxRecord
+	lines := strings.Join([]string{
+		`{"type":"session","version":3,"id":"s1","timestamp":"2026-01-01T00:00:00Z","cwd":"/w"}`,
+		`{"type":"message","id":"u1","parentId":null,"timestamp":"2026-01-01T00:00:01Z","message":{"role":"user","content":[{"type":"text","text":"take a screenshot"}]}}`,
+		`{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-01-01T00:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"taking one now"},{"type":"toolCall","id":"c1","name":"read","arguments":{"path":"shot.png"}}]}}`,
+		`{"type":"message","id":"t1","parentId":"a1","timestamp":"2026-01-01T00:00:03Z","message":{"role":"toolResult","toolCallId":"c1","toolName":"read","content":[{"type":"image","data":"` + big + `","mimeType":"image/png"}],"isError":false}}`,
+		"",
+	}, "\n")
+	tr := fileTranscript(writeTemp(t, []byte(lines)))
+	tr.NewAdapter = func() Adapter { return transcript.NewPiAdapter() }
+	var last transcript.Record
+	for _, e := range recordsEvents(drain(t, newTestSource(t, tr))) {
+		if len(e.Body) > maxRecord+1024 {
+			t.Fatalf("records event of %d bytes, over the caps", len(e.Body))
+		}
+		for _, r := range decodeRecords(t, e) {
+			if r.ID == "a1" {
+				last = r
+			}
+		}
+	}
+	var blocks []struct {
+		Type   string                 `json:"type"`
+		Text   string                 `json:"text"`
+		Name   string                 `json:"name"`
+		Result *transcript.ToolResult `json:"result"`
+	}
+	if err := json.Unmarshal(last.Content, &blocks); err != nil {
+		t.Fatal(err)
+	}
+	if len(blocks) != 2 || blocks[0].Text != "taking one now" || blocks[1].Type != "tool_use" || blocks[1].Name != "Read" || blocks[1].Result == nil {
+		t.Fatalf("want the assistant's text and its tool call kept, got %.300s", last.Content)
+	}
+	out := blocks[1].Result.Output
+	if !strings.Contains(out, "-byte image omitted, over the live stream's record size limit]") || strings.Contains(out, big[:1024]) ||
+		blocks[1].Result.Status != transcript.ToolStatusSuccess {
+		t.Fatalf("want the result's image replaced by a note, got status %q, output %.300s", blocks[1].Result.Status, out)
+	}
+}
+
+// Pi's adapter inlines a tool's text output into the assistant message's
+// tool_use block. A long one is cut as a result record's output is, so the
+// message's text and tool call stay; an output holding images is cut only
+// after they are dropped, so no truncated base64 streams.
+func TestInlinedToolOutputIsCut(t *testing.T) {
+	const marker = "[entire-stream: truncated "
+	for _, tc := range []struct {
+		name    string
+		content string // the toolResult's content
+		check   func(t *testing.T, out string)
+	}{
+		{"2 MiB text", `[{"type":"text","text":"` + strings.Repeat("x", 2<<20) + `"}]`, func(t *testing.T, out string) {
+			if out != cut(strings.Repeat("x", 2<<20)) {
+				t.Fatalf("want the output cut to %d bytes with the cut marker, got %d bytes ending %q", maxString, len(out), out[max(0, len(out)-80):])
+			}
+		}},
+		{"500 KiB text", `[{"type":"text","text":"` + strings.Repeat("y", 500<<10) + `"}]`, func(t *testing.T, out string) {
+			if out != cut(strings.Repeat("y", 500<<10)) {
+				t.Fatalf("want the output cut to %d bytes with the cut marker, got %d bytes ending %q", maxString, len(out), out[max(0, len(out)-80):])
+			}
+		}},
+		{"small text", `[{"type":"text","text":"3 files changed"}]`, func(t *testing.T, out string) {
+			if out != "3 files changed" {
+				t.Fatalf("want a small output unchanged, got %q", out)
+			}
+		}},
+		{"image and a long item", `[{"type":"image","data":"` + strings.Repeat("A", 1200<<10) + `","mimeType":"image/png"},{"type":"resource","blob":"` + strings.Repeat("z", 500<<10) + `"}]`, func(t *testing.T, out string) {
+			if !strings.Contains(out, "-byte image omitted, over the live stream's record size limit]") || strings.Contains(out, "AAAA") ||
+				!strings.Contains(out, marker) || len(out) > maxString+1024 {
+				t.Fatalf("want the image dropped, then the rest cut; got %d bytes: %.200s", len(out), out)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			text, call, out := piToolResult(t, tc.content)
+			if text != "running it" || call != "bash" {
+				t.Fatalf("want the assistant's text and its tool call kept, got text %q, tool %q, output %.200s", text, call, out)
+			}
+			tc.check(t, out)
+		})
+	}
+}
+
+// piToolResult streams a synthetic Pi session whose one tool call returns
+// content, through the CLI's Pi adapter, and returns the assistant message's
+// text, its tool call's name and the output inlined there, as streamed.
+func piToolResult(t *testing.T, content string) (text, call, output string) {
+	t.Helper()
+	lines := strings.Join([]string{
+		`{"type":"session","version":3,"id":"s1","timestamp":"2026-01-01T00:00:00Z","cwd":"/w"}`,
+		`{"type":"message","id":"u1","parentId":null,"timestamp":"2026-01-01T00:00:01Z","message":{"role":"user","content":[{"type":"text","text":"run it"}]}}`,
+		`{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-01-01T00:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"running it"},{"type":"toolCall","id":"c1","name":"bash","arguments":{"command":"make"}}]}}`,
+		`{"type":"message","id":"t1","parentId":"a1","timestamp":"2026-01-01T00:00:03Z","message":{"role":"toolResult","toolCallId":"c1","toolName":"bash","content":` + content + `,"isError":false}}`,
+		"",
+	}, "\n")
+	tr := fileTranscript(writeTemp(t, []byte(lines)))
+	tr.NewAdapter = func() Adapter { return transcript.NewPiAdapter() }
+	var last transcript.Record
+	for _, e := range recordsEvents(drain(t, newTestSource(t, tr))) {
+		if len(e.Body) > maxRecord+1024 {
+			t.Fatalf("records event of %d bytes, over the caps", len(e.Body))
+		}
+		for _, r := range decodeRecords(t, e) {
+			if r.ID == "a1" {
+				last = r
+			}
+		}
+	}
+	var blocks []struct {
+		Type   string                 `json:"type"`
+		Text   string                 `json:"text"`
+		Name   string                 `json:"name"`
+		Result *transcript.ToolResult `json:"result"`
+	}
+	if err := json.Unmarshal(last.Content, &blocks); err != nil {
+		t.Fatal(err)
+	}
+	if len(blocks) != 2 || blocks[1].Type != "tool_use" || blocks[1].Result == nil {
+		t.Fatalf("want a text block and a tool_use block with its result, got %.300s", last.Content)
+	}
+	return blocks[0].Text, blocks[1].Name, blocks[1].Result.Output
+}
+
+// The event cap drops images from the record as the record cap left it:
+// text already cut stays cut, and only the image goes.
+func TestEventCapDropsImagesFromTheCutRecord(t *testing.T) {
+	text, image := strings.Repeat("t", 5<<20), strings.Repeat("I", 500<<10)
+	var records []transcript.Record
+	for _, id := range []string{"a", "b", "c"} {
+		records = append(records, transcript.Record{Op: transcript.OpMessage, ID: id, Role: transcript.TypeUser, Content: json.RawMessage(
+			`[{"type":"text","text":"` + text + `"},{"type":"image","data":"` + image + `","mimeType":"image/png"}]`)})
+	}
+	b, err := encodeRecords(records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(b)
+	if len(b) > maxBody || strings.Contains(body, "bytes omitted") ||
+		strings.Count(body, "[entire-stream: truncated ") != 3 ||
+		strings.Count(body, "-byte image omitted, over the live stream's event size limit]") != 1 {
+		t.Fatalf("want three cut texts, one image dropped and no record replaced; got %d bytes, %d cut, %d images dropped, placeholder %v",
+			len(b), strings.Count(body, "[entire-stream: truncated "), strings.Count(body, "image omitted"), strings.Contains(body, "bytes omitted"))
 	}
 }
 

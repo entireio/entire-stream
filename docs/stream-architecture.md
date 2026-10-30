@@ -25,11 +25,11 @@ and where future additions go. The behaviour itself is specified in
 
 ```text
             ┌────────────────────────────────────────────────────────────┐
-command     │ streamcmd     flags, `entire stream claude|attach|list`    │
+command     │ streamcmd   flags, `entire stream claude|pi|attach|list`   │
             └───────┬───────────────┬────────────────────────┬───────────┘
                     │               │                        │
             ┌───────▼──────┐        │                ┌───────▼───────┐
-agent       │ claude       │        │                │ entireapi     │  credentials
+agent       │ claude, pi   │        │                │ entireapi     │  credentials
             │ (codex, …)   │        │                │ token, target │  & routing
             └───────┬──────┘        │                └───────┬───────┘
                     │ Transcript    │                        │ satisfies
@@ -46,6 +46,7 @@ protocol    │ livestream                                             │ ─�
 | --- | --- | --- | --- |
 | Command | `internal/streamcmd` (binary `cmd/entire-stream`) | everything below, `localfs` | any layer's internals |
 | Agent | `internal/claude` | `sessionsource`, `cli/transcript` (adapter constructor only), `localfs`, `fsnotify` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings |
+| Agent | `internal/pi` | like `claude` | HTTP, git, seq/ack, event shapes |
 | Credentials | `internal/entireapi` | stdlib (`os/exec`) | everything else |
 | Transcript | `internal/sessionsource` | `livestream`, `cli/transcript` (`Record`) | which agent, hooks, file watching, HTTP |
 | Protocol | `internal/livestream` | stdlib | agents, transcripts, the CLI library, the `entire` binary |
@@ -61,10 +62,12 @@ one is placed on purpose.
 **Does:** speaks entire-api's live-session ingest for any number of streams on
 one HTTP/2 connection.
 
-**Interface:** `NewClient(Config)` (`Credentials`, `StatePath`, `Report`, and
+**Interface:** `NewClient(Config)` (`Credentials`, `StateDir`, `Report`, and
 for tests `HTTPClient`, `FlushDelay`, `MinBackoff`, `MaxBackoff`),
-`Client.Err()` (the state lock failed: `ErrStateLocked`, or a symbolic link
-where the state goes), `Client.Open(ctx, sessionID, Source)`,
+`Client.Err()` (a symbolic link where the state directory goes),
+`Client.Claim(sessionID)` (take the session's lock early: `ErrSessionLocked`
+when another observer streams it), `Client.Open(ctx, sessionID, Source)`,
+`ReadSaved(dir)` (every session's saved stream, read without the locks),
 `Client.Close()`, `Stream.Flush(ctx)` (once the stream ended, why),
 `Stream.Stop()`, `Stream.Done()`. It consumes a `Source` (`ResetTo`, `Next`, `Ready`, `Format`;
 an error matching `ErrSourceChanged` starts a new stream) and `Credentials`
@@ -77,8 +80,8 @@ an error matching `ErrSourceChanged` starts a new stream) and `Credentials`
 - Every server response: acks, retries with backoff, token refresh on 401,
   re-routing on `wrong_cell`, resending from a lower ack by seeking the source,
   terminal refusals.
-- The thin stream state on disk (`.entire/tmp/streaming.json`), its lock
-  (neither ever used through a symbolic link), resuming after a restart, and
+- The thin stream state on disk (`.entire/tmp/streams/`, a file and a lock
+  per session, never used through a symbolic link), resuming after a restart, and
   deciding when a new stream is needed (also when the server holds an
   earlier run's `session.close` whose ack was lost).
 
@@ -92,9 +95,10 @@ N is always the same content for the same transcript.
 
 **Interface:** `NewStarter(client, Options)`, `Starter.Start(ctx, Transcript)` returning a
 `Session` (`Changed`, `Ended`, `Flush`, `Stop`). `Transcript` is `{SessionID,
-Agent, CWD, NewAdapter, Open, ParentSessionID, Subagents}`, where the optional
-`Subagents` (`SubagentNaming`: `ChildSessionID(agentID)`, `Describe(toolName,
-input)`) is the agent-specific part of `subagent.spawned`. It implements `livestream.Source` internally and
+Agent, CWD, NewAdapter, Open, ParentSessionID, Subagents}`, where the
+optional `Subagents` (`SubagentNaming`: `ChildSessionID(agentID)`,
+`Describe(toolName, input)`) is the agent-specific part of
+`subagent.spawned`. It implements `livestream.Source` internally and
 opens the stream itself, so agent layers never see the protocol.
 
 **Hides:**
@@ -103,6 +107,10 @@ opens the stream itself, so agent layers never see the protocol.
   rule (`session.open`, one `records` event per producing line, then one
   `subagent.spawned` per subagent launch in that line's records,
   `session.close`).
+- A `config` event (`{"models":{"currentModelId":…}}`) after a line's
+  other events when its records' per-call usage (`usage.model`, which the
+  CLI's adapters set) names a model other than the last one sent
+  (`sessionsource/4`).
 - Finding launches generically (a tool result with `agent.id`, never a tool
   name or input field), remembering launching calls' descriptions (bounded),
   and sending each launch once.
@@ -155,6 +163,49 @@ other sessions in the same store are never opened. It never writes to
 Claude's files or settings, runs no git and has no HTTP. A session is ended
 only when `end` is closed; its subagents end with it.
 
+### Agent: `pi`
+
+**Does:** finds a Pi session file, watches it, and says when it changed or
+ended. Pi has no subagents here.
+
+**Interface:** the same shape as `claude`'s. `Expect(cfg, dir, file)` (a
+session about to be launched in `dir`, writing to `file`: a path in a
+session folder of Pi's home, which may not exist yet, or "" for a new file
+named as Pi names them), `Locate(cfg, id)` (an existing session of the
+checkout by header ID or a unique prefix of it), `List(cfg)` (the checkout's
+sessions, newest first, as `Listed`: `ID`, `File`, `Dir`, `Modified`,
+`Size`), `Latest(cfg, dir)` (what `pi --continue` continues in `dir`: the
+newest file of its folder whose header Pi accepts, refused with
+`ErrInvalidID` naming the file when Pi accepts its ID but the stream
+can't take it), `CheckSessionDir(cfg,
+dir)` (refuses a `sessionDir` in Pi's or `dir`'s project settings), and
+`Follow(ctx, cfg, Session, Starter, end)` with `claude.Follow`'s stop and
+final-flush semantics. `Config` holds `Repo`, `PiHome`, `Report` and
+`FinalFlush`. Refusals wrap one exported error each: `ErrInvalidID`,
+`ErrUnknownSession`, `ErrAmbiguousID`, `ErrOutsideCheckout`,
+`ErrOutsideSessions`, `ErrSessionDirSet`, `ErrNotRegular`.
+
+**Hides:** how Pi names a session folder under `<PiHome>/sessions` (`--`,
+the cwd with links resolved, as `process.cwd()` is, without its leading
+`/` and with every `/`, `\` and `:` as `-`, then `--`) and a new file (`<timestamp>_<uuidv7>.jsonl`), and that the
+folder name is lossy (a session counts only when its header's `cwd` is
+inside the checkout); that a
+session's ID comes from its header, never its file name, and for a new file
+is read once Pi writes it (its first reply); waiting for a folder Pi hasn't
+created through its nearest existing folder; native file notifications on
+the session folder, safe paths (no symbolic link below `<PiHome>/sessions`),
+the 250 ms debounce and the end settle, which CLI adapter to build
+(`transcript.NewPiAdapter`).
+
+**Promises:** only the given session's file is read; listing reads only
+headers. It never writes to Pi's files or settings, runs no git and has no
+HTTP. A session is ended only when `end` is closed.
+
+The CLI's Pi adapter keys each message by its Pi entry ID, sends it whole
+with its tool results spliced in, and drops it (`OpDrop`) when it leaves the
+active branch, so a `/tree` switch removes the abandoned branch; its records
+fold to what `transcript.Convert` writes for the same bytes.
+
 ### Credentials and routing: `entireapi`
 
 **Does:** gets a bearer token and the repo's ID and cell URL from the `entire`
@@ -180,33 +231,50 @@ own beyond wiring and printing status:
   `--fork-session` refused), `claude.Expect` (or `claude.Locate` for
   `--resume <id>`, running `claude` in the folder the session ran in), then
   runs `claude` in the same terminal with its exit code while
-  `claude.Follow` streams, and closes `Follow`'s `end` when it exits. Status goes to `.entire/tmp/stream.log`
-  while claude runs, and a summary follows.
-- `entire stream attach claude:<id>`: parses the reference (a bare ID, another
-  agent and a subagent are refused), `claude.Locate`, then `claude.Follow`
-  with no end until Ctrl-C or SIGTERM, which leave the stream open.
-- `entire stream list`: `claude.List`, printed with the stream state's marks;
-  read only, without credentials.
+  `claude.Follow` streams, and closes `Follow`'s `end` when it exits. Status goes to a log of
+  this run in `.entire/tmp/logs/` (`runLog`; the newest 10 runs' and running
+  ones' are kept) while claude runs, and a summary follows.
+- `entire stream pi`: the same launch loop for `pi`. It chooses the session
+  file from pi's arguments and always runs `pi --session <absolute file>`,
+  so Pi never resolves or forks one itself: none given is a new file
+  (`pi.Expect`), `--session <path>` that file (`pi.Expect`; it must be in a
+  session folder of Pi's home), `--session <id prefix>` the checkout's one
+  match (`pi.Locate`), `--continue` (`-c`) `pi.Latest` or else a new file;
+  the picker (`--resume`), `--session-id`, `--fork`, `--no-session`,
+  `--session-dir` and `PI_CODING_AGENT_SESSION_DIR` are refused, and
+  nothing after `--` is read as an option (Pi 1.1's parser). A resumed
+  session runs in the folder it ran in, and `pi.CheckSessionDir` refuses a
+  `sessionDir` setting where pi runs.
+- `entire stream attach claude:<id>|pi:<id>`: parses the reference (a bare
+  ID, another agent and a Claude subagent are refused), `claude.Locate` or
+  `pi.Locate`, then that package's `Follow` with no end until Ctrl-C or
+  SIGTERM, which leave the stream open.
+- `entire stream list`: `claude.List` and `pi.List` merged newest first, as
+  `claude:<id>` and `pi:<id>`, printed with the stream state's marks (one
+  agent's failure is reported and the other's rows still print); read only,
+  without credentials.
 
-Its only flag is `--context NAME` (on `claude` and `attach`); everything else
-comes from the environment: the checkout is the git root of the current
-folder, `claude` and `entire` are run from `PATH`, Claude's home is
-`$CLAUDE_CONFIG_DIR` (else `~/.claude`), and a local entire-api target is
-`ENTIRE_STREAM_API` and `ENTIRE_STREAM_REPO_ID`.
+Its only flag is `--context NAME` (on `claude`, `pi` and `attach`);
+everything else comes from the environment: the checkout is the git root of
+the current folder, `claude`, `pi` and `entire` are run from `PATH`,
+Claude's home is `$CLAUDE_CONFIG_DIR` (else `~/.claude`), Pi's is
+`$PI_CODING_AGENT_DIR` (else `~/.pi/agent`), and a local entire-api target
+is `ENTIRE_STREAM_API` and `ENTIRE_STREAM_REPO_ID`.
 
-Both streaming commands resolve the checkout (git), keep `.entire/tmp/` out
+The streaming commands resolve the checkout (git), keep `.entire/tmp/` out
 of git (`info/exclude`), check the credentials before anything starts, and
-share one stream state per checkout (its lock allows one of them at a time).
+share one stream state directory per checkout (a session's lock allows one
+of them per session at a time; different sessions stream side by side).
 It refuses a symbolic link at `.entire` or `.entire/tmp`, and writes the
 status log without following one. `cmd/entire-stream` is its `main`: it exits
-with claude's exit code.
+with the agent's exit code.
 
 ## Where future additions go
 
 | Addition | Where | What changes elsewhere |
 | --- | --- | --- |
 | A new agent that writes a JSONL transcript the CLI has an adapter for (Cursor, Droid) | A new agent package next to `claude`: its paths, its triggers, its adapter constructor | Nothing; `streamcmd` wires it |
-| A new agent whose transcript the CLI can't adapt yet (Codex, Pi, OpenCode) | First an adapter in the CLI's `transcript` package, then an agent package | Nothing here beyond the agent package |
+| A new agent whose transcript the CLI can't adapt yet (Codex, OpenCode) | First an adapter in the CLI's `transcript` package (as `NewPiAdapter` was for Pi), then an agent package | Nothing here beyond the agent package |
 | An agent driven over ACP | An agent package whose trigger is the ACP connection instead of file watching | Nothing; it calls the same `Changed` / `Ended` |
 | Redaction | `sessionsource`, on each complete line before `Feed` | Format version bump (streams restart once) |
 | Turn lifecycle (`turn.start`, `turn.end`) | Markers from the CLI adapter, turned into events in `sessionsource` | Format version bump; agent packages unchanged |
