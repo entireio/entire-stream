@@ -37,8 +37,8 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		"-h":                {run("-h"), top, streaming},
 		"agent-help":        {run("agent-help"), top, streaming},
 		"agent-help --json": {decoded.Help, top, streaming},
-		"claude -h":         {run("claude", "-h"), []string{claudeUsage, "--resume <id>", "--continue", "stream.log"}, streaming},
-		"pi -h":             {run("pi", "-h"), []string{piUsage, "--continue", "stream.log"}, streaming},
+		"claude -h":         {run("claude", "-h"), []string{claudeUsage, "--resume <id>", "--continue", ".entire/tmp/logs/"}, streaming},
+		"pi -h":             {run("pi", "-h"), []string{piUsage, "--continue", ".entire/tmp/logs/"}, streaming},
 		"attach -h":         {run("attach", "-h"), []string{attachUsage, "pi:<session-id>", "Ctrl-C", "entire stream list"}, streaming},
 		"list -h":           {run("list", "-h"), []string{listUsage, "claude:<session-id>", "pi:<session-id>"}, nil},
 	}

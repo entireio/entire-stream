@@ -231,8 +231,9 @@ own beyond wiring and printing status:
   `--fork-session` refused), `claude.Expect` (or `claude.Locate` for
   `--resume <id>`, running `claude` in the folder the session ran in), then
   runs `claude` in the same terminal with its exit code while
-  `claude.Follow` streams, and closes `Follow`'s `end` when it exits. Status goes to `.entire/tmp/stream.log`
-  while claude runs, and a summary follows.
+  `claude.Follow` streams, and closes `Follow`'s `end` when it exits. Status goes to a log of
+  this run in `.entire/tmp/logs/` (`runLog`; the newest 10 runs' and running
+  ones' are kept) while claude runs, and a summary follows.
 - `entire stream pi`: the same launch loop for `pi`. It chooses the session
   file from pi's arguments and always runs `pi --session <absolute file>`,
   so Pi never resolves or forks one itself: none given is a new file

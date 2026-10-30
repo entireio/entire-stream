@@ -613,10 +613,16 @@ token: the target, each session's live link the first time it starts
 (the API's viewer stream URL; a viewer deep link is a follow-up),
 retries and refusals. They never land in Claude's terminal UI: they go to
 stderr only before `claude` starts (the target and the log's path) and
-after it exits; while it runs they are appended, timestamped, to
-`<checkout>/.entire/tmp/stream.log` (0600, never through a symbolic link:
-one there fails the command before `claude` starts; past 1 MiB it moves to
-`stream.log.1` and a new one starts). After `claude` exits the command
+after it exits; while it runs they are appended, timestamped, to a log of
+this run, `<checkout>/.entire/tmp/logs/<UTC start>-<pid>-<claude|pi>.log`
+(0600, never through a symbolic link: a link for `.entire`, `.entire/tmp`
+or `logs` fails the command before `claude` starts; past 1 MiB it moves to
+`<log>.1` and a new one starts). Each run has its own, so `entire stream
+claude` and `entire stream pi` (or two sessions) running at once on one
+checkout never write to or move aside each other's log. Starting a run
+removes the logs of the runs before the newest 10 whose process has
+exited; a running one's log stays whatever its age. After `claude` exits
+the command
 prints a summary on stderr: each session streamed in this run, closed or
 open with its acked events (from the stream state), the lines logged while
 `claude` ran that mean streaming stopped (a stream stopped by the server, a

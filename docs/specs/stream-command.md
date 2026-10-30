@@ -78,7 +78,8 @@ variable.
    quiet, at most 5 s), send `session.close`, flush within 5 s, and exit with
    Claude's exit code. A SIGINT, SIGTERM or SIGHUP meanwhile stops the
    streams at once, leaving them open. Status goes to stderr before and
-   after, and to `.entire/tmp/stream.log` while Claude runs, as today.
+   after, and to a log of this run in `.entire/tmp/logs/` while Claude
+   runs.
 
 ### `entire stream attach claude:<session-id>`
 

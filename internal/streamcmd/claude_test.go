@@ -232,7 +232,7 @@ func TestNoStatusWhileClaudeRuns(t *testing.T) {
 	dir := checkout(t)
 	r := writingClaude(t, dir, "http://127.0.0.1:1", `echo START
 printf '%s\n' "$LINE" > "$TRANSCRIPT"
-for i in $(seq 200); do grep -q 'Streaming Claude session' "$LOG" 2>/dev/null && break; sleep 0.05; done
+for i in $(seq 200); do grep -rqs 'Streaming Claude session' "$LOGS" && break; sleep 0.05; done
 echo END
 `)
 	var term syncBuffer
@@ -250,10 +250,11 @@ echo END
 	if err != nil {
 		t.Fatal(err)
 	}
-	logPath := filepath.Join(repo, statusLog)
-	if !strings.Contains(before, logPath) || !strings.Contains(after, "status while claude ran: "+logPath) {
+	m := regexp.MustCompile(`status while claude runs: (\S+)`).FindStringSubmatch(before)
+	if m == nil || filepath.Dir(m[1]) != filepath.Join(repo, logsDir) || !strings.Contains(after, "status while claude ran: "+m[1]) {
 		t.Fatalf("the log path is not announced before and after claude:\n%s", out)
 	}
+	logPath := m[1]
 	data, err := os.ReadFile(logPath)
 	if err != nil || !strings.Contains(string(data), "Streaming Claude session") {
 		t.Fatalf("status log = %q, %v; want the session's start", data, err)

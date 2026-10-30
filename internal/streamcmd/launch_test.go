@@ -104,7 +104,7 @@ type fakeRun struct {
 // claude that records its arguments, then runs body with ID set to its
 // session (its --session-id, --resume or -r), TRANSCRIPT to that session's
 // transcript (in the project store of the folder it runs in), LINE to a
-// transcript line and LOG to the status log.
+// transcript line and LOGS to the folder of the status logs.
 func writingClaude(t *testing.T, dir, api, body string) fakeRun {
 	t.Helper()
 	repo, err := filepath.EvalSymlinks(dir) // the checkout as git resolves it
@@ -126,7 +126,7 @@ STORE='`+r.home+`/projects/'"$(pwd -P | sed 's/[^a-zA-Z0-9]/-/g')"
 mkdir -p "$STORE"
 TRANSCRIPT="$STORE/$ID.jsonl"
 LINE='`+strings.TrimSuffix(userLine, "\n")+`'
-LOG='`+filepath.Join(repo, statusLog)+`'
+LOGS='`+filepath.Join(repo, logsDir)+`'
 `+body)
 	liveEnv(t, dir, fake, api, r.home)
 	r.args = []string{claudeCmd}
@@ -170,16 +170,17 @@ func TestClaudeExitClosesTheSession(t *testing.T) {
 }
 
 // A symbolic link committed where the live stream keeps its state (.entire,
-// .entire/tmp) or its status log is refused before claude runs, and nothing
-// is written through it.
+// .entire/tmp) or its status logs (.entire/tmp/logs) is refused before
+// claude runs, and nothing is written through it.
 func TestSymlinkedStateIsRefused(t *testing.T) {
+	const refused = "refusing the live stream's state directory"
 	for _, tt := range []struct {
 		name, link, want string
 		file             bool // the link points at a file, else a directory
 	}{
-		{name: "status log", link: statusLog, want: "symbolic links are refused", file: true},
-		{name: "state directory", link: stateDir, want: "refusing the live stream's state directory"},
-		{name: ".entire", link: ".entire", want: "refusing the live stream's state directory"},
+		{name: "status logs", link: logsDir, want: refused},
+		{name: "state directory", link: stateDir, want: refused},
+		{name: ".entire", link: ".entire", want: refused},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := checkout(t)
