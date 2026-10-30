@@ -520,6 +520,89 @@ func TestOversizedToolResultImagesAreDroppedNotTheMessage(t *testing.T) {
 	}
 }
 
+// Pi's adapter inlines a tool's text output into the assistant message's
+// tool_use block. A long one is cut as a result record's output is, so the
+// message's text and tool call stay; an output holding images is cut only
+// after they are dropped, so no truncated base64 streams.
+func TestInlinedToolOutputIsCut(t *testing.T) {
+	const marker = "[entire-stream: truncated "
+	for _, tc := range []struct {
+		name    string
+		content string // the toolResult's content
+		check   func(t *testing.T, out string)
+	}{
+		{"2 MiB text", `[{"type":"text","text":"` + strings.Repeat("x", 2<<20) + `"}]`, func(t *testing.T, out string) {
+			if out != cut(strings.Repeat("x", 2<<20)) {
+				t.Fatalf("want the output cut to %d bytes with the cut marker, got %d bytes ending %q", maxString, len(out), out[max(0, len(out)-80):])
+			}
+		}},
+		{"500 KiB text", `[{"type":"text","text":"` + strings.Repeat("y", 500<<10) + `"}]`, func(t *testing.T, out string) {
+			if out != cut(strings.Repeat("y", 500<<10)) {
+				t.Fatalf("want the output cut to %d bytes with the cut marker, got %d bytes ending %q", maxString, len(out), out[max(0, len(out)-80):])
+			}
+		}},
+		{"small text", `[{"type":"text","text":"3 files changed"}]`, func(t *testing.T, out string) {
+			if out != "3 files changed" {
+				t.Fatalf("want a small output unchanged, got %q", out)
+			}
+		}},
+		{"image and a long item", `[{"type":"image","data":"` + strings.Repeat("A", 1200<<10) + `","mimeType":"image/png"},{"type":"resource","blob":"` + strings.Repeat("z", 500<<10) + `"}]`, func(t *testing.T, out string) {
+			if !strings.Contains(out, "-byte image omitted, over the live stream's record size limit]") || strings.Contains(out, "AAAA") ||
+				!strings.Contains(out, marker) || len(out) > maxString+1024 {
+				t.Fatalf("want the image dropped, then the rest cut; got %d bytes: %.200s", len(out), out)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			text, call, out := piToolResult(t, tc.content)
+			if text != "running it" || call != "bash" {
+				t.Fatalf("want the assistant's text and its tool call kept, got text %q, tool %q, output %.200s", text, call, out)
+			}
+			tc.check(t, out)
+		})
+	}
+}
+
+// piToolResult streams a synthetic Pi session whose one tool call returns
+// content, through the CLI's Pi adapter, and returns the assistant message's
+// text, its tool call's name and the output inlined there, as streamed.
+func piToolResult(t *testing.T, content string) (text, call, output string) {
+	t.Helper()
+	lines := strings.Join([]string{
+		`{"type":"session","version":3,"id":"s1","timestamp":"2026-01-01T00:00:00Z","cwd":"/w"}`,
+		`{"type":"message","id":"u1","parentId":null,"timestamp":"2026-01-01T00:00:01Z","message":{"role":"user","content":[{"type":"text","text":"run it"}]}}`,
+		`{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-01-01T00:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"running it"},{"type":"toolCall","id":"c1","name":"bash","arguments":{"command":"make"}}]}}`,
+		`{"type":"message","id":"t1","parentId":"a1","timestamp":"2026-01-01T00:00:03Z","message":{"role":"toolResult","toolCallId":"c1","toolName":"bash","content":` + content + `,"isError":false}}`,
+		"",
+	}, "\n")
+	tr := fileTranscript(writeTemp(t, []byte(lines)))
+	tr.NewAdapter = func() Adapter { return transcript.NewPiAdapter() }
+	var last transcript.Record
+	for _, e := range recordsEvents(drain(t, newTestSource(t, tr))) {
+		if len(e.Body) > maxRecord+1024 {
+			t.Fatalf("records event of %d bytes, over the caps", len(e.Body))
+		}
+		for _, r := range decodeRecords(t, e) {
+			if r.ID == "a1" {
+				last = r
+			}
+		}
+	}
+	var blocks []struct {
+		Type   string                 `json:"type"`
+		Text   string                 `json:"text"`
+		Name   string                 `json:"name"`
+		Result *transcript.ToolResult `json:"result"`
+	}
+	if err := json.Unmarshal(last.Content, &blocks); err != nil {
+		t.Fatal(err)
+	}
+	if len(blocks) != 2 || blocks[1].Type != "tool_use" || blocks[1].Result == nil {
+		t.Fatalf("want a text block and a tool_use block with its result, got %.300s", last.Content)
+	}
+	return blocks[0].Text, blocks[1].Name, blocks[1].Result.Output
+}
+
 // The event cap drops images from the record as the record cap left it:
 // text already cut stays cut, and only the image goes.
 func TestEventCapDropsImagesFromTheCutRecord(t *testing.T) {

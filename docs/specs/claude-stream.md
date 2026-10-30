@@ -281,10 +281,14 @@ deterministically (same input → same output):
   64 MiB; not streamed (the checkpoint keeps it)`; `entire stream` prefixes
   `Claude` and puts it on the status line, `stream-replay` on its output).
   Checkpoints read the transcript themselves and keep the line.
-- Text, thinking, tool input strings and a result record's `result.output`
+- Text, thinking, tool input strings and a tool's `result.output` (a
+  result record's, or the one Pi's adapter inlines into a `tool_use` block)
   longer than 256 KiB are cut on a rune boundary, with a visible marker
-  (`[entire-stream: truncated N of M bytes]`). The `result.output` Pi's
-  adapter inlines into a `tool_use` block is not cut yet (follow-up 39).
+  (`[entire-stream: truncated N of M bytes]`), so a long tool output no
+  longer takes the assistant's text and tool calls with it. An inlined
+  output holding images (an image-only result's content, as JSON) is not
+  cut, which would stream truncated base64: it is cut once the record cap
+  has replaced its images (below).
 - Images stream as the adapter passes them, inline (Claude's `source.data`,
   Pi's `data`). A record still over 1 MiB has each image block replaced by a
   text block saying `[entire-stream: N-byte image omitted, over the live
@@ -292,8 +296,8 @@ deterministically (same input → same output):
   tool returned (a screenshot, an image read) is in a tool result: Pi's
   adapter writes an image-only result's content as JSON into the
   `result.output` of the `tool_use` block, and that output becomes its
-  text items and a note per image, a line each, so the assistant's text
-  and the tool call stay. Claude's adapter keeps no image of a tool result
+  text items and a note per image, a line each, cut as above, so the
+  assistant's text and the tool call stay. Claude's adapter keeps no image of a tool result
   (a `tool_result` whose content is an array of blocks has an empty
   output).
 - A record still over 1 MiB without its images has its content replaced by

@@ -149,7 +149,8 @@ func cutStrings(r transcript.Record) transcript.Record {
 	return r
 }
 
-// cutContent cuts the long strings of content: a content array of blocks,
+// cutContent cuts the long strings of content: a content array of blocks
+// (text, thinking, tool input strings and an inlined tool result's output),
 // or a bare string. Blocks with nothing to cut keep their bytes.
 func cutContent(content json.RawMessage) json.RawMessage {
 	var str string
@@ -183,6 +184,12 @@ func cutContent(content json.RawMessage) json.RawMessage {
 				cutBlock = true
 			}
 		}
+		if v, ok := block["result"]; ok && len(v) > maxString {
+			if res, ok := cutResult(v); ok {
+				block["result"] = res
+				cutBlock = true
+			}
+		}
 		if cutBlock {
 			blocks[i] = mustMarshal(block, raw)
 			changed = true
@@ -192,6 +199,25 @@ func cutContent(content json.RawMessage) json.RawMessage {
 		return content
 	}
 	return mustMarshal(blocks, content)
+}
+
+// cutResult cuts the output of a tool result inlined in a tool_use block,
+// as Pi's adapter writes it, as a result record's output is cut. An output
+// holding images (an image-only result's content as JSON) is left whole:
+// cutting it would stream truncated base64, so the caps drop its images
+// first (dropImages), then cut what is left. ok is false when nothing was
+// cut.
+func cutResult(raw json.RawMessage) (json.RawMessage, bool) {
+	var res map[string]json.RawMessage
+	var out string
+	if json.Unmarshal(raw, &res) != nil || json.Unmarshal(res["output"], &out) != nil || len(out) <= maxString {
+		return raw, false
+	}
+	if _, images := dropOutputImages(out, ""); images {
+		return raw, false
+	}
+	res["output"] = mustMarshal(cut(out), res["output"])
+	return mustMarshal(res, raw), true
 }
 
 // cutValue cuts every long string in a JSON value, such as a tool input.
@@ -293,7 +319,8 @@ func dropImages(r transcript.Record, limit string) (transcript.Record, bool) {
 			continue
 		}
 		if dropped, ok := dropOutputImages(out, limit); ok {
-			res["output"] = mustMarshal(dropped, res["output"])
+			// What is left is text, cut as cutResult cuts an output.
+			res["output"] = mustMarshal(cut(dropped), res["output"])
 			block["result"] = mustMarshal(res, block["result"])
 			blocks[i] = mustMarshal(block, raw)
 			changed = true
