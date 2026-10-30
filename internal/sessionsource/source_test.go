@@ -473,6 +473,53 @@ func TestOversizedImagesAreDroppedNotTheText(t *testing.T) {
 	}
 }
 
+// A screenshot or an image read by a tool comes back as a tool result. Pi's
+// adapter inlines the result into the assistant message's tool_use block,
+// with an image-only result's content as JSON in result.output. An oversized
+// one is replaced by a note: the assistant's text and the tool call stay.
+// (Claude's adapter keeps no image of a tool result: a tool_result whose
+// content is an array of blocks has an empty output.)
+func TestOversizedToolResultImagesAreDroppedNotTheMessage(t *testing.T) {
+	big := strings.Repeat("A", 1200<<10) // base64, over maxRecord
+	lines := strings.Join([]string{
+		`{"type":"session","version":3,"id":"s1","timestamp":"2026-01-01T00:00:00Z","cwd":"/w"}`,
+		`{"type":"message","id":"u1","parentId":null,"timestamp":"2026-01-01T00:00:01Z","message":{"role":"user","content":[{"type":"text","text":"take a screenshot"}]}}`,
+		`{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-01-01T00:00:02Z","message":{"role":"assistant","content":[{"type":"text","text":"taking one now"},{"type":"toolCall","id":"c1","name":"read","arguments":{"path":"shot.png"}}]}}`,
+		`{"type":"message","id":"t1","parentId":"a1","timestamp":"2026-01-01T00:00:03Z","message":{"role":"toolResult","toolCallId":"c1","toolName":"read","content":[{"type":"image","data":"` + big + `","mimeType":"image/png"}],"isError":false}}`,
+		"",
+	}, "\n")
+	tr := fileTranscript(writeTemp(t, []byte(lines)))
+	tr.NewAdapter = func() Adapter { return transcript.NewPiAdapter() }
+	var last transcript.Record
+	for _, e := range recordsEvents(drain(t, newTestSource(t, tr))) {
+		if len(e.Body) > maxRecord+1024 {
+			t.Fatalf("records event of %d bytes, over the caps", len(e.Body))
+		}
+		for _, r := range decodeRecords(t, e) {
+			if r.ID == "a1" {
+				last = r
+			}
+		}
+	}
+	var blocks []struct {
+		Type   string                 `json:"type"`
+		Text   string                 `json:"text"`
+		Name   string                 `json:"name"`
+		Result *transcript.ToolResult `json:"result"`
+	}
+	if err := json.Unmarshal(last.Content, &blocks); err != nil {
+		t.Fatal(err)
+	}
+	if len(blocks) != 2 || blocks[0].Text != "taking one now" || blocks[1].Type != "tool_use" || blocks[1].Name != "Read" || blocks[1].Result == nil {
+		t.Fatalf("want the assistant's text and its tool call kept, got %.300s", last.Content)
+	}
+	out := blocks[1].Result.Output
+	if !strings.Contains(out, "-byte image omitted, over the live stream's record size limit]") || strings.Contains(out, big[:1024]) ||
+		blocks[1].Result.Status != transcript.ToolStatusSuccess {
+		t.Fatalf("want the result's image replaced by a note, got status %q, output %.300s", blocks[1].Result.Status, out)
+	}
+}
+
 // The event cap drops images from the record as the record cap left it:
 // text already cut stays cut, and only the image goes.
 func TestEventCapDropsImagesFromTheCutRecord(t *testing.T) {

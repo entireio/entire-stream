@@ -299,3 +299,22 @@ what, why, and where it goes, following
     the state directory, using `claim` for the lock) and `streamcmd` (call
     it from `startStreaming`). An earlier build's `streaming.json` and
     `streaming.json.lock` in `.entire/tmp/` can go the same way.
+
+## Content caps
+
+39. **Pi's inlined tool output is not cut at 256 KiB.** What: cut the
+    `result.output` of a `tool_use` block in content as a result record's
+    is cut, after its images are dropped (an image-only output is JSON, and
+    cutting it first would stream truncated base64). Why: Pi's adapter
+    inlines each tool result into the assistant message, so a text output
+    over 1 MiB replaces the whole message (its text and every tool call)
+    with a placeholder, and one between 256 KiB and 1 MiB streams uncut.
+    Where: `sessionsource` (`cutContent`, `encodeRecord`).
+
+40. **Claude's tool results with blocks lose their text.** What: keep the
+    text blocks of a `tool_result` whose content is an array (an MCP tool
+    returning text and a screenshot) in the result's output. Why: the CLI's
+    Claude adapter reads `content` only as a string, so such a result has an
+    empty output, live and in checkpoints (and its image is dropped, which
+    the live stream would otherwise have to cap). Where: entireio/cli
+    (`transcript`, `extractUserContent`), then `go.mod`.
