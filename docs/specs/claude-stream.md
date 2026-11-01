@@ -307,13 +307,25 @@ deterministically (same input → same output):
   64 MiB; not streamed (the checkpoint keeps it)`; `entire stream` prefixes
   `Claude` and puts it on the status line, `stream-replay` on its output).
   Checkpoints read the transcript themselves and keep the line.
-- Text, thinking, tool input strings and `result.output` longer than 256 KiB are
-  cut on a rune boundary, with a visible marker
-  (`[entire-stream: truncated N of M bytes]`).
+- Text, thinking, tool input strings and a tool's `result.output` (a
+  result record's, or the one Pi's adapter inlines into a `tool_use` block)
+  longer than 256 KiB are cut on a rune boundary, with a visible marker
+  (`[entire-stream: truncated N of M bytes]`), so a long tool output no
+  longer takes the assistant's text and tool calls with it. An inlined
+  output holding images (an image-only result's content, as JSON) is not
+  cut, which would stream truncated base64: it is cut once the record cap
+  has replaced its images (below).
 - Images stream as the adapter passes them, inline (Claude's `source.data`,
   Pi's `data`). A record still over 1 MiB has each image block replaced by a
   text block saying `[entire-stream: N-byte image omitted, over the live
-  stream's record size limit]`, so the message's text stays.
+  stream's record size limit]`, so the message's text stays. An image a
+  tool returned (a screenshot, an image read) is in a tool result: Pi's
+  adapter writes an image-only result's content as JSON into the
+  `result.output` of the `tool_use` block, and that output becomes its
+  text items and a note per image, a line each, cut as above, so the
+  assistant's text and the tool call stay. Claude's adapter keeps no image of a tool result
+  (a `tool_result` whose content is an array of blocks has an empty
+  output).
 - A record still over 1 MiB without its images has its content replaced by
   one text block (and its `result.output` by a string) saying
   `[entire-stream: N bytes omitted, over the live stream's record size
@@ -426,7 +438,9 @@ the ID is read from the file, never from its name:
   systems without `flock` in the standard library (Windows), the locks are
   not enforced.
 - An earlier build's single `streaming.json` is not read: a session it had
-  open starts a new stream (the server replaces the old one's events).
+  open starts a new stream (the server replaces the old one's events). It
+  and its `streaming.json.lock` are left in place: a run of that build may
+  still hold the lock (follow-up 38).
 
 ### Resume and new streams
 
@@ -528,12 +542,13 @@ so a session is found and checked without hooks.
   launches in the current folder on `ErrUnknownSession` and `ErrUnreadable`
   (claude still resumes such a session) and refuses on the others.
 - `List(cfg)`: the stores whose name starts with the checkout's encoded path
-  (cut to 200 characters; at most 256 stores), the newest 500 transcripts'
-  first lines read, those inside the checkout returned newest first.
+  (cut to 200 characters; at most 256 stores, in directory order), the first
+  lines of at most 16 384 transcripts read newest first, and up to 500 of
+  those inside the checkout returned newest first.
   `Latest(cfg, dir)`: the newest transcript of `dir`'s own store, which is
   what `claude --continue` in `dir` continues; for a long store name, the
   newest transcript of the stores with its prefix whose `cwd` encodes as
-  `dir` does (Claude's rule for such stores).
+  `dir` does (Claude's rule for such stores; at most 16 384 read).
 - `Follow(ctx, cfg, s, starter, end)`: fsnotify on the session's store and
   its `subagents/` folder (subscribed before anything is read); the root's
   stream starts once its transcript exists ("Waiting for Claude session …"
@@ -631,10 +646,18 @@ token: the target, each session's live link the first time it starts
 (the API's viewer stream URL; a viewer deep link is a follow-up),
 retries and refusals. They never land in Claude's terminal UI: they go to
 stderr only before `claude` starts (the target and the log's path) and
-after it exits; while it runs they are appended, timestamped, to
-`<checkout>/.entire/tmp/stream.log` (0600, never through a symbolic link:
-one there fails the command before `claude` starts; past 1 MiB it moves to
-`stream.log.1` and a new one starts). After `claude` exits the command
+after it exits; while it runs they are appended, timestamped, to a log of
+this run, `<checkout>/.entire/tmp/logs/<UTC start>-<pid>-<claude|pi>.log`
+(0600, never through a symbolic link: a link for `.entire`, `.entire/tmp`
+or `logs` fails the command before `claude` starts; past 1 MiB it moves to
+`<log>.1` and a new one starts). Each run has its own, so `entire stream
+claude` and `entire stream pi` (or two sessions) running at once on one
+checkout never write to or move aside each other's log. Starting a run
+removes the logs of the runs before the newest 10 whose process has
+exited; a running one's log stays whatever its age. It also removes an
+earlier build's shared `.entire/tmp/stream.log` and `stream.log.1` (best
+effort; a symbolic link there is removed, never followed). After `claude` exits
+the command
 prints a summary on stderr: each session streamed in this run, closed or
 open with its acked events (from the stream state), the lines logged while
 `claude` ran that mean streaming stopped (a stream stopped by the server, a
@@ -739,12 +762,7 @@ lines of the transcript file (`stream-replay --check`):
 
 The CLI pin is also in [the follow-ups](../stream-followups.md).
 
-- `github.com/entireio/cli` is pinned by pseudo-version to its merge commit
-  on `main` (`13074dbd5`: per-call usage and model on assistant records,
-  merged from `alex/ent-3337-transcript-converters`, after the adapter
-  export, `result.agent.id` and by-id tool results). Pin the first
-  nightly or release tag that contains it. `mise run lint:pins` fails if a
-  pseudo-version pin is not on its repo's default branch.
+- `github.com/entireio/cli` is pinned by pseudo-version to its merge commit on `main` (`68c520d89`: after per-call usage and model on the Claude adapter's assistant records (#2858) came the Codex and Pi converters' per-call usage and model (#2859, #2862) and a Pi image codec (#2891); before them the adapter export, `result.agent.id` and by-id tool results). Pin the first nightly or release tag that contains it. `mise run lint:pins` fails if a pseudo-version pin is not on its repo's default branch.
 - The 32 MiB per-session server cap is a v0 guess; report real session sizes
   if they get close. Seen so far (phase 7): the end-to-end sessions'
   transcripts were 0.2-0.4 MiB, and the largest of 303 local Claude

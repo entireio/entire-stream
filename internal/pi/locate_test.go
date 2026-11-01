@@ -229,6 +229,16 @@ func TestLatest(t *testing.T) {
 	errorIs(t, "an empty home", err, ErrUnknownSession)
 	_, err = Latest(cfg, "/elsewhere")
 	errorIs(t, "outside the checkout", err, ErrOutsideCheckout)
+
+	// Pi continues a session whose header ID is any string; one the stream
+	// can't take is refused by name, not skipped for an older one Pi would
+	// not continue.
+	odd := writeSession(t, home, "", repo, "e.jsonl", "a.b", t0.Add(10*time.Minute))
+	_, err = Latest(cfg, repo)
+	errorIs(t, "the newest session's ID is not valid", err, ErrInvalidID)
+	if err == nil || !strings.Contains(err.Error(), odd) || !strings.Contains(err.Error(), `"a.b"`) {
+		t.Errorf("Latest's error does not name the file and its ID: %v", err)
+	}
 }
 
 func TestCheckSessionDir(t *testing.T) {

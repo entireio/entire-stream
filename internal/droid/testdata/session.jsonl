@@ -1,0 +1,11 @@
+{"type":"session_start","id":"0d1e2f30-4152-4637-8899-aabbccddeeff","title":"add a greeting","sessionTitle":"Greeting file","owner":"tester","version":2,"cwd":"/work/repo"}
+{"type":"message","id":"m-u1","timestamp":"2026-10-27T10:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"add hello.md with a greeting"}]}}
+{"type":"message","id":"m-a1","timestamp":"2026-10-27T10:00:03.000Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"A small file will do."},{"type":"text","text":"Creating hello.md."},{"type":"tool_use","id":"tu-1","name":"Create","input":{"file_path":"hello.md","content":"# Hello\n"}}],"usage":{"input_tokens":120,"output_tokens":30}}}
+{"type":"message","id":"m-u2","timestamp":"2026-10-27T10:00:04.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu-1","content":"File created"}]}}
+{"type":"todo_state","todos":[{"id":"1","content":"write hello.md","status":"completed"}]}
+{"type":"message","id":"m-a2","timestamp":"2026-10-27T10:00:05.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Done: hello.md has a heading."}],"usage":{"input_tokens":160,"output_tokens":12}}}
+{"type":"message","id":"m-u3","timestamp":"2026-10-27T10:00:09.000Z","message":{"role":"user","content":[{"type":"text","text":"now read it back"}]}}
+{"type":"message","id":"m-a3","timestamp":"2026-10-27T10:00:10.000Z","message":{"role":"assistant","content":[{"type":"tool_use","id":"tu-2","name":"Read","input":{"file_path":"hello.md"}}],"usage":{"input_tokens":180,"output_tokens":9}}}
+{"type":"message","id":"m-u4","timestamp":"2026-10-27T10:00:11.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu-2","content":"# Hello\n"},{"type":"text","text":"good"}]}}
+{"type":"agent_turn_outcome","outcome":"completed"}
+{"type":"message","id":"m-a4","timestamp":"2026-10-27T10:00:12.000Z","message":{"role":"assistant","content":[{"type":"text","text":"It reads \"# Hello\"."}],"usage":{"input_tokens":200,"output_tokens":8}}}

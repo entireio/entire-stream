@@ -1,10 +1,10 @@
 // Package streamcmd is `entire stream`, the Entire external command that streams
-// Claude Code, Pi and Cursor sessions to entire-api's live sessions: it
-// parses flags, builds the live stream's layers (claude, pi or cursor,
-// sessionsource, livestream, entireapi) and connects them. Its commands
-// launch a Claude session (claude), a Pi session (pi) or a Cursor session
-// (cursor), stream one that is already open (attach) and list the
-// checkout's sessions (list).
+// Claude Code, Pi, Factory AI Droid and Cursor sessions to entire-api's live
+// sessions: it parses flags, builds the live stream's layers (claude, pi,
+// droid or cursor, sessionsource, livestream, entireapi) and connects them.
+// Its commands launch a Claude session (claude), a Pi session (pi), a Droid
+// session (droid) or a Cursor session (cursor), stream one that is already
+// open (attach) and list the checkout's sessions (list).
 package streamcmd
 
 import (
@@ -26,10 +26,14 @@ import (
 const (
 	claudeUsage = "entire stream claude [--context NAME] [-- claude-args...]"
 	piUsage     = "entire stream pi [--context NAME] [-- pi-args...]"
+	droidUsage  = "entire stream droid [--context NAME] [-- droid-args...]"
 	cursorUsage = "entire stream cursor [--context NAME] [-- cursor-agent-args...]"
-	attachUsage = "entire stream attach claude:<id>|pi:<id>|cursor:<id> [--context NAME]"
+	attachUsage = "entire stream attach claude:<id>|pi:<id>|droid:<id>|cursor:<id> [--context NAME]"
 	listUsage   = "entire stream list"
 )
+
+// helpCmd is the help subcommand, of entire stream and of droid.
+const helpCmd = "help"
 
 // The local-development overrides of the stream target, from the
 // environment only (the dispatcher forwards ENTIRE_* to plugins).
@@ -53,15 +57,24 @@ const piSessionDirEnv = "PI_CODING_AGENT_SESSION_DIR"
 const claudeAbout = `Runs Claude in this terminal and streams its session, and its subagents, to
 Entire. Exits with Claude's exit code. Arguments after -- go to Claude:
 --resume <id> and --continue resume a session (the --resume picker isn't
-supported). While Claude runs, status goes to .entire/tmp/stream.log.
+supported). While Claude runs, status goes to a log of this run in
+.entire/tmp/logs/, named before and after.
 `
 
 // piAbout describes `entire stream pi` in its -h.
 const piAbout = `Runs Pi in this terminal and streams its session to Entire. Exits with Pi's
 exit code. Arguments after -- go to Pi: --session <file|id> and --continue
 resume a session (the --resume picker, --fork, --no-session, --session-dir
-and a sessionDir setting aren't supported). While Pi runs, status goes to
-.entire/tmp/stream.log.
+and a sessionDir setting aren't supported). While Pi runs, status goes to a
+log of this run in .entire/tmp/logs/, named before and after.
+`
+
+// droidAbout describes `entire stream droid` in its -h.
+const droidAbout = `Runs Droid in this terminal and streams its session to Entire. Exits with
+Droid's exit code. Arguments after -- go to Droid: --resume <id>, resume <id>
+and --resume --last resume a session (the picker, --fork, --cwd, --worktree,
+session links and exec aren't supported). While Droid runs, status goes to a
+log of this run in .entire/tmp/logs/, named before and after.
 `
 
 // cursorAbout describes `entire stream cursor` in its -h.
@@ -69,20 +82,22 @@ const cursorAbout = `Runs cursor-agent in this terminal and streams its session 
 with cursor-agent's exit code. Arguments after -- go to cursor-agent:
 --resume <id>, --continue and resume resume a session (ls, the --resume
 picker, --print, --workspace, --worktree and CURSOR_DATA_DIR aren't
-supported). While cursor-agent runs, status goes to .entire/tmp/stream.log.
+supported). While cursor-agent runs, status goes to a log of this run in
+.entire/tmp/logs/, named before and after.
 `
 
 // attachAbout describes `entire stream attach` in its -h.
 const attachAbout = `Streams a session that is already open, claude:<session-id>,
-pi:<session-id> or cursor:<session-id>, history first, then live, until
-Ctrl-C. Ctrl-C leaves the
+pi:<session-id>, droid:<session-id> or cursor:<session-id>, history first,
+then live, until Ctrl-C. Ctrl-C leaves the
 stream open: the next attach resumes it. Get the reference from
 'entire stream list'.
 `
 
 // listAbout describes `entire stream list` in its -h.
-const listAbout = `Lists this checkout's Claude, Pi and Cursor sessions, newest first, as
-claude:<session-id>, pi:<session-id> and cursor:<session-id>.
+const listAbout = `Lists this checkout's Claude, Pi, Droid and Cursor sessions, newest first,
+as claude:<session-id>, pi:<session-id>, droid:<session-id> and
+cursor:<session-id>.
 `
 
 // newFlagSet is a command's flag set; -h prints its synopsis, about,
@@ -122,13 +137,15 @@ func (o *streamOptions) define(flags *flag.FlagSet) {
 
 // usage is the command's help: what it does, its commands and its flag.
 func usage() string {
-	return `Stream Claude Code, Pi and Cursor sessions to Entire, live.
+	return `Stream Claude Code, Pi, Droid and Cursor sessions to Entire, live.
 
 Usage:
   ` + claudeUsage + `
       run Claude here and stream it
   ` + piUsage + `
       run Pi here and stream it
+  ` + droidUsage + `
+      run Droid here and stream it
   ` + cursorUsage + `
       run Cursor (cursor-agent) here and stream it
   ` + attachUsage + `
@@ -162,13 +179,15 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 	switch args[0] {
 	case "agent-help":
 		return agentHelp(args[1:], out)
-	case "-h", "-help", "--help", "help":
+	case "-h", "-help", "--help", helpCmd:
 		fmt.Fprint(out, usage())
 		return nil
 	case "claude":
 		return runClaude(ctx, args[1:], in, out, errout)
 	case "pi":
 		return runPi(ctx, args[1:], in, out, errout)
+	case droidBinName:
+		return runDroid(ctx, args[1:], in, out, errout)
 	case cursorAgent:
 		return runCursor(ctx, args[1:], in, out, errout)
 	case "attach":

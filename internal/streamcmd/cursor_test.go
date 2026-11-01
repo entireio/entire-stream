@@ -155,13 +155,13 @@ func TestCursorThatIgnoresTheIDStreams(t *testing.T) {
 	if got := in.stored(self); len(got) != 4 || got[3] != kindClose {
 		t.Fatalf("stored %v for %s, want it opened, its two lines, closed\n%s", got, self, term.String())
 	}
-	repo, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		t.Fatal(err)
+	// Reported in this run's status log while cursor-agent runs, after on
+	// the terminal.
+	m := regexp.MustCompile(`status while cursor-agent runs: (\S+)`).FindStringSubmatch(term.String())
+	if m == nil {
+		t.Fatalf("no status log announced:\n%s", term.String())
 	}
-	// Reported in the status log while cursor-agent runs, after on the
-	// terminal.
-	log, _ := os.ReadFile(filepath.Join(repo, statusLog)) //nolint:errcheck // checked below
+	log, _ := os.ReadFile(m[1]) //nolint:errcheck // checked below
 	if out := string(log) + term.String(); !strings.Contains(out, "following its new session "+self) {
 		t.Errorf("not reported:\n%s", out)
 	}

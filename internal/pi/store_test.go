@@ -150,7 +150,7 @@ func TestContinuable(t *testing.T) {
 		"ok.jsonl": true, "unterminated.jsonl": true, "long.jsonl": true, "skipped.jsonl": true,
 		"huge.jsonl": false, "message.jsonl": false, "number.jsonl": false,
 	} {
-		if got := continuableIn(root, name); got != want {
+		if _, got := continuableIn(root, name); got != want {
 			t.Errorf("continuable(%s) = %v, want %v", name, got, want)
 		}
 	}

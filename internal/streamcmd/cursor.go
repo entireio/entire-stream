@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/entireio/entire-stream/internal/cursor"
 )
@@ -150,7 +151,10 @@ func runCursor(ctx context.Context, args []string, in io.Reader, out, errout io.
 		return err
 	}
 	defer s.client.Close()
-	logPath := filepath.Join(project.Repo, statusLog)
+	logPath, err := runLog(project.Repo, cursorAgent, time.Now())
+	if err != nil {
+		return err
+	}
 	status.printf("status while cursor-agent runs: %s", logPath)
 	err = launch(ctx, launchConfig{
 		bin: bin, args: cursorArgs, dir: dir, in: in, out: out, errout: errout,

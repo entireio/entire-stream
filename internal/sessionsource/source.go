@@ -382,6 +382,9 @@ func (s *source) line() ([]byte, bool, error) {
 			s.lines++
 			return line, true, nil
 		case s.skipping || len(s.buf)-s.start > s.maxLine:
+			if !s.skipping && s.t.RewritesInPlace {
+				s.markBoundary() // the boundary before the line skipped
+			}
 			s.skipping = true
 			s.start = len(s.buf)
 		}
@@ -433,7 +436,9 @@ func sizeText(n int) string {
 // incomplete line, which line keeps within s.maxLine: the buffer grows to at
 // most s.maxLine plus one read.
 func (s *source) compact() {
-	if s.t.RewritesInPlace {
+	// While a line over maxLine is skipped, buf[:start] is part of it, not
+	// a line: the last boundary stays.
+	if s.t.RewritesInPlace && !s.skipping {
 		s.markBoundary()
 	}
 	rest := s.buf[s.start:]

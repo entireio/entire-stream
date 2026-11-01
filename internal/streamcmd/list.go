@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/entireio/entire-stream/internal/claude"
+	"github.com/entireio/entire-stream/internal/droid"
 	"github.com/entireio/entire-stream/internal/livestream"
 	"github.com/entireio/entire-stream/internal/localfs"
 	"github.com/entireio/entire-stream/internal/pi"
@@ -35,8 +36,8 @@ type listed struct {
 	size         int64
 }
 
-// runList is `entire stream list`: the checkout's Claude, Pi and Cursor
-// sessions, newest first, as references attach accepts. It needs no
+// runList is `entire stream list`: the checkout's Claude, Pi, Droid and
+// Cursor sessions, newest first, as references attach accepts. It needs no
 // credentials and writes nothing. If an agent's sessions can't be listed,
 // it says so and lists the others'.
 func runList(ctx context.Context, args []string, out, errout io.Writer) error {
@@ -61,16 +62,20 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 	if piErr != nil {
 		fmt.Fprintf(errout, "%scannot list Pi sessions: %v\n", statusPrefix, piErr)
 	}
+	droidRows, droidErr := droidListed(project.Repo)
+	if droidErr != nil {
+		fmt.Fprintf(errout, "%scannot list Droid sessions: %v\n", statusPrefix, droidErr)
+	}
 	cursorRows, cursorErr := cursorListed(project.Repo)
 	if cursorErr != nil {
 		fmt.Fprintf(errout, "%scannot list Cursor sessions: %v\n", statusPrefix, cursorErr)
 	}
-	if claudeErr != nil && piErr != nil && cursorErr != nil {
+	if claudeErr != nil && piErr != nil && droidErr != nil && cursorErr != nil {
 		return errors.New("cannot list the checkout's sessions")
 	}
-	rows := slices.Concat(claudeRows, piRows, cursorRows)
+	rows := slices.Concat(claudeRows, piRows, droidRows, cursorRows)
 	if len(rows) == 0 {
-		_, err := fmt.Fprintf(out, "no Claude, Pi or Cursor sessions in this checkout (%s)\n", project.Repo)
+		_, err := fmt.Fprintf(out, "no Claude, Pi, Droid or Cursor sessions in this checkout (%s)\n", project.Repo)
 		return writeErr(err)
 	}
 	slices.SortFunc(rows, func(a, b listed) int {
@@ -124,6 +129,23 @@ func piListed(repo string) ([]listed, error) {
 	rows := make([]listed, 0, len(sessions))
 	for _, l := range sessions {
 		rows = append(rows, listed{ref: "pi:" + l.ID, id: l.ID, dir: l.Dir, modified: l.Modified, size: l.Size})
+	}
+	return rows, nil
+}
+
+// droidListed is the checkout's Droid sessions, as rows.
+func droidListed(repo string) ([]listed, error) {
+	home, err := droidHome(os.Getenv(droidHomeEnv))
+	if err != nil {
+		return nil, err
+	}
+	sessions, err := droid.List(droid.Config{Repo: repo, Home: home})
+	if err != nil {
+		return nil, fmt.Errorf("in %s: %w", home, err)
+	}
+	rows := make([]listed, 0, len(sessions))
+	for _, l := range sessions {
+		rows = append(rows, listed{ref: "droid:" + l.ID, id: l.ID, dir: l.Dir, modified: l.Modified, size: l.Size})
 	}
 	return rows, nil
 }

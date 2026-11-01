@@ -22,6 +22,7 @@ import (
 
 	"github.com/entireio/entire-stream/internal/claude"
 	"github.com/entireio/entire-stream/internal/cursor"
+	"github.com/entireio/entire-stream/internal/droid"
 	"github.com/entireio/entire-stream/internal/entireapi"
 	"github.com/entireio/entire-stream/internal/livestream"
 	"github.com/entireio/entire-stream/internal/localfs"
@@ -34,9 +35,9 @@ import (
 // git's info/exclude.
 const (
 	stateDir     = ".entire/tmp"
-	streamsDir   = stateDir + "/streams"    // a stream state file per session
-	statusLog    = stateDir + "/stream.log" // status while claude runs
-	maxLogBytes  = 1 << 20                  // then stream.log moves to stream.log.1
+	streamsDir   = stateDir + "/streams" // a stream state file per session
+	logsDir      = stateDir + "/logs"    // a status log per run (runLog)
+	maxLogBytes  = 1 << 20               // then a run's log moves to <log>.1
 	excludeRule  = "/.entire/tmp/"
 	statusPrefix = "entire stream: "
 	// claudeBinName is the claude launched, from PATH.
@@ -117,7 +118,10 @@ func runClaude(ctx context.Context, args []string, in io.Reader, out, errout io.
 		return err
 	}
 	defer s.client.Close()
-	logPath := filepath.Join(project.Repo, statusLog)
+	logPath, err := runLog(project.Repo, claudeBinName, time.Now())
+	if err != nil {
+		return err
+	}
 	status.printf("status while claude runs: %s", logPath)
 	err = launch(ctx, launchConfig{
 		bin: claudeBin, args: claudeArgs, dir: dir, in: in, out: out, errout: errout,
@@ -306,29 +310,40 @@ func newSessionID() (string, error) {
 
 // ensureStateDir creates <repo>/.entire/tmp (0700) if missing, and refuses
 // it when .entire or .entire/tmp is a symbolic link: the stream state, its
-// locks and the status log go there, and a link committed to
+// locks and the status logs go there, and a link committed to
 // a cloned checkout must not send them elsewhere.
 func ensureStateDir(repo string) error {
+	dir, err := openStateDir(repo, stateDir)
+	if err != nil {
+		return err
+	}
+	_ = dir.Close()
+	return nil
+}
+
+// openStateDir opens folder rel of the checkout (stateDir or a folder in
+// it), creating each of its folders (0700) if missing and refusing any that
+// is a symbolic link. The caller closes it.
+func openStateDir(repo, rel string) (*os.Root, error) {
 	dir, err := os.OpenRoot(repo)
 	if err != nil {
-		return fmt.Errorf("open the checkout: %w", err)
+		return nil, fmt.Errorf("open the checkout: %w", err)
 	}
-	rel := ""
-	for _, name := range strings.Split(stateDir, "/") {
-		rel = filepath.Join(rel, name)
+	path := ""
+	for _, name := range strings.Split(rel, "/") {
+		path = filepath.Join(path, name)
 		if err := dir.Mkdir(name, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 			_ = dir.Close()
-			return fmt.Errorf("create %s: %w", filepath.Join(repo, rel), err)
+			return nil, fmt.Errorf("create %s: %w", filepath.Join(repo, path), err)
 		}
 		child, err := localfs.Child(dir, name)
 		_ = dir.Close()
 		if err != nil {
-			return fmt.Errorf("refusing the live stream's state directory %s: %w; remove it (a symbolic link there would write outside the checkout)", filepath.Join(repo, rel), err)
+			return nil, fmt.Errorf("refusing the live stream's state directory %s: %w; remove it (a symbolic link there would write outside the checkout)", filepath.Join(repo, path), err)
 		}
 		dir = child
 	}
-	_ = dir.Close()
-	return nil
+	return dir, nil
 }
 
 // exitCode turns the agent's Wait result into the command's result: nil for
@@ -516,7 +531,7 @@ func (s *statusWriter) writeLog(text string) {
 
 // dropStale drops the kept lines that msg, a stream's start ("Streaming
 // <agent> session <id>", after a retry), makes untrue: that session's own
-// start failures and, for Pi and Cursor, which follow one session, every
+// start failures and, for Pi, Droid and Cursor, which follow one session, every
 // refusal of its file.
 func (s *statusWriter) dropStale(msg string) {
 	rest, ok := strings.CutPrefix(msg, "Streaming ")
@@ -529,14 +544,14 @@ func (s *statusWriter) dropStale(msg string) {
 	}
 	s.serious = slices.DeleteFunc(s.serious, func(l string) bool {
 		return strings.Contains(l, "session "+id+": cannot start its stream") || (agent == pi.AgentName && strings.HasPrefix(l, pi.NotStreaming)) ||
-			(agent == cursor.AgentName && strings.HasPrefix(l, cursor.NotStreaming))
+			(agent == droidLabel && strings.HasPrefix(l, droid.NotStreaming)) || (agent == cursor.AgentName && strings.HasPrefix(l, cursor.NotStreaming))
 	})
 }
 
 // stopsStreaming tells the status lines that mean a stream, or all of
 // them, stopped (as opposed to retries and progress).
 func stopsStreaming(msg string) bool {
-	for _, m := range []string{" stopped: ", "streaming stopped", livestream.ErrUnauthorized.Error(), "cannot start its stream", "were not all sent", "Gave up sending", pi.NotStreaming, cursor.NotStreaming} {
+	for _, m := range []string{" stopped: ", "streaming stopped", livestream.ErrUnauthorized.Error(), "cannot start its stream", "were not all sent", "Gave up sending", pi.NotStreaming, droid.NotStreaming, cursor.NotStreaming} {
 		if strings.Contains(msg, m) {
 			return true
 		}
