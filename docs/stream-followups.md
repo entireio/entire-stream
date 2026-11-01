@@ -489,3 +489,19 @@ what, why, and where it goes, following
     blocks reads `[REDACTED]done …` on the server and `[REDACTED] done …`
     in the check; the streamed blocks themselves match `Convert`. Where:
     `tools/stream-replay` (`check.go`), or entire-api's snapshot text.
+
+## Run summary
+
+58. **"0 of 0 events acked" while events wait.** What: count, in the
+    summary of a session left open, the events read but not yet acked from
+    the stream itself, not from the saved state. Why: `statusWriter.summary`
+    (`streamcmd`) prints `LastAck` of `LastSeq` from the state file, which
+    `livestream` saves only on an ack, a reset, a new stream or close. When
+    the server refused every send (a local entire-api whose auth was down
+    returned 503 throughout), four events waited and the summary read "0 of
+    0 events acked", as if there were nothing to send. Nothing was lost:
+    `attach` resumed the same stream and all four were acked. The line
+    before it ("Gave up sending the last events …") says so; the count
+    contradicts it. Where: `livestream` (expose the numbered and acked
+    counts, or save `lastSeq` when events are numbered) and `streamcmd`
+    (`summary`).
