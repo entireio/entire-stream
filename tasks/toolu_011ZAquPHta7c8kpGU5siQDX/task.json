@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_011ZAquPHta7c8kpGU5siQDX",
+  "agent_id": "a7d0a1eade02a5e2f",
+  "subagent_type": "superpowers:code-reviewer",
+  "task_description": "Review #25/#26 merge resolutions",
+  "token_usage": {
+    "input_tokens": 80,
+    "cache_creation_tokens": 177424,
+    "cache_read_tokens": 5130224,
+    "output_tokens": 3226,
+    "api_call_count": 40
+  },
+  "started_at": "2026-11-01T18:41:36.022829-05:00",
+  "completed_at": "2026-11-01T18:45:13.382786-05:00"
+}

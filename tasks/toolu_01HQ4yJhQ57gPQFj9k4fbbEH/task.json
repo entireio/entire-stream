@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01HQ4yJhQ57gPQFj9k4fbbEH",
+  "agent_id": "a0e5020c8552149df",
+  "subagent_type": "general-purpose",
+  "task_description": "Bring 25/26 onto #24 and run e2e",
+  "token_usage": {
+    "input_tokens": 294,
+    "cache_creation_tokens": 628532,
+    "cache_read_tokens": 22516629,
+    "output_tokens": 3541,
+    "api_call_count": 144
+  },
+  "started_at": "2026-11-01T09:45:53.460576-05:00",
+  "completed_at": "2026-11-01T09:58:32.894598-05:00"
+}
