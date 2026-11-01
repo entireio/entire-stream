@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"time"
 
 	"github.com/entireio/entire-stream/internal/pi"
 )
@@ -139,7 +140,10 @@ func runPi(ctx context.Context, args []string, in io.Reader, out, errout io.Writ
 		return err
 	}
 	defer s.client.Close()
-	logPath := filepath.Join(project.Repo, statusLog)
+	logPath, err := runLog(project.Repo, piBinName, time.Now())
+	if err != nil {
+		return err
+	}
 	status.printf("status while pi runs: %s", logPath)
 	label := cmp.Or(chosen.ID, chosen.File) // a new file has no ID yet
 	err = launch(ctx, launchConfig{

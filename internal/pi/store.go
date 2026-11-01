@@ -189,26 +189,27 @@ func readHeader(root *os.Root, name string) (header, error) {
 // continuableIn reports whether Pi's --continue may pick session file name
 // of the session folder opened as root (findMostRecentSession): its first
 // entry, ending within maxHeader bytes or at the end of the file, is a
-// session header with a string ID.
-func continuableIn(root *os.Root, name string) bool {
+// session header with a string ID, which it returns (it may not match
+// sessionIDPattern).
+func continuableIn(root *os.Root, name string) (string, bool) {
 	f, err := localfs.OpenRead(root, name)
 	if err != nil {
-		return false
+		return "", false
 	}
 	defer f.Close()
 	first, _, over := firstEntry(f)
 	if over {
-		return false
+		return "", false
 	}
 	var h struct {
 		Type string `json:"type"`
 		ID   any    `json:"id"`
 	}
 	if json.Unmarshal(first, &h) != nil {
-		return false
+		return "", false
 	}
-	_, isString := h.ID.(string)
-	return h.Type == "session" && isString
+	id, isString := h.ID.(string)
+	return id, h.Type == "session" && isString
 }
 
 // firstEntry finds a session file's first entry as Pi's readSessionHeader

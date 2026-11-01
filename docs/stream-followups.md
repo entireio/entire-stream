@@ -42,7 +42,7 @@ what, why, and where it goes, following
 
 5. **`notice` events.** What: send the stream's user-relevant diagnostics as
    `notice {level, text}`: content capped, transcript replaced (new stream),
-   stream refused. Why: today they only reach the local `stream.log`, so a
+   stream refused. Why: today they only reach the run's local status log, so a
    viewer can't tell why content is missing. Where: `sessionsource` and
    `livestream` emit; never transcript content.
 
@@ -86,16 +86,7 @@ what, why, and where it goes, following
 
 ## Other agents
 
-9. **Codex on the final path.** Pi is done (`internal/pi`, `entire stream
-   pi`). What: an agent package for Codex, next to `internal/claude`: where
-   its transcripts live, when they change (its hooks or file events), and
-   which CLI adapter to build. Why: the ACP prototype streamed Codex; it is
-   deleted, and nothing streams Codex now. Where: a new `internal/codex` and
-   a `streamcmd` subcommand; nothing changes in `sessionsource` or
-   `livestream`. Copy what helps from git history: commit `ef1e35c` is the
-   last with the prototype: its `internal/stream` (Codex attachment over its
-   app-server, Codex event mapping; native Codex fixtures in the root
-   `testdata/stream/`). Copy, don't restore it as a package.
+9. **Codex on the final path.** Pi is done (`internal/pi`, `entire stream pi`). What: an agent package for Codex, next to `internal/claude`: where its transcripts live, when they change (its hooks or file events), and which CLI adapter to build. Why: the ACP prototype streamed Codex; it is deleted, and nothing streams Codex now. Where: a new `internal/codex` and a `streamcmd` subcommand; nothing changes in `sessionsource` or `livestream`, except that the CLI has no records adapter for Codex yet: it needs one (its converter already writes per-call usage and model on checkpoint lines, and the adapter should carry them in `usage` as Claude's does, so live and stored agree). Copy what helps from git history: commit `ef1e35c` is the last with the prototype: its `internal/stream` (Codex attachment over its app-server, Codex event mapping; native Codex fixtures in the root `testdata/stream/`). Copy, don't restore it as a package.
 
 ## Client robustness
 
@@ -140,16 +131,7 @@ what, why, and where it goes, following
 
 ## Dependencies, release and cleanup
 
-16. **Pin a CLI release tag.** What: `go.mod` pins the CLI's merge commit on
-    `main` (`13074dbd5`, "Merge pull request #2858 from
-    entireio/alex/ent-3337-transcript-converters": per-call usage and model
-    on the Claude adapter's records); no nightly tag contains it yet.
-    Pin the first v0.12.2 nightly (or release) that contains it. Why: a
-    commit on `main` can't disappear, but a tag names a tested build. A
-    pseudo-version pin must stay on its repo's default branch: `mise run
-    lint:pins` (run by `mise run lint` in CI) fails otherwise. Where:
-    `go.mod` (the format string includes the CLI version, so streams restart
-    once).
+16. **Pin a CLI release tag.** What: `go.mod` pins the CLI's merge commit on `main` (`68c520d89`, "Merge pull request #2891 from entireio/soph/pi-image-codec"; it includes #2858, per-call usage and model on the Claude adapter's records, and #2859 and #2862, the same on the Codex and Pi converters' lines); no nightly tag contains it yet. Pin the first v0.12.2 nightly (or release) that contains it. Why: a commit on `main` can't disappear, but a tag names a tested build. A pseudo-version pin must stay on its repo's default branch: `mise run lint:pins` (run by `mise run lint` in CI) fails otherwise. Where: `go.mod` (the format string includes the CLI version, so streams restart once).
 
 17. **Server branches merged and deployed** (for entire-api's owners). What:
     the live-session ingest and viewer routes (`soph/live-session-stream`,
@@ -319,9 +301,24 @@ what, why, and where it goes, following
     stay, since the next run resumes it. Where: `livestream` (a prune of
     the state directory, using `claim` for the lock) and `streamcmd` (call
     it from `startStreaming`). An earlier build's `streaming.json` and
-    `streaming.json.lock` in `.entire/tmp/` can go the same way.
+    `streaming.json.lock` in `.entire/tmp/` stay for now: a run of that
+    build may still hold the lock, so they can go only once no such run
+    can be left (its `stream.log` and `stream.log.1` are removed at the
+    start of each run, `runLog`).
 
-39. **Rewrites the tail check can't see.** What: detect a transcript
+## Content caps
+
+39. **Claude's tool results with blocks lose their text.** What: keep the
+    text blocks of a `tool_result` whose content is an array (an MCP tool
+    returning text and a screenshot) in the result's output. Why: the CLI's
+    Claude adapter reads `content` only as a string, so such a result has an
+    empty output, live and in checkpoints (and its image is dropped, which
+    the live stream would otherwise have to cap). Where: entireio/cli
+    (`transcript`, `extractUserContent`), then `go.mod`.
+
+## Rewrites
+
+40. **Rewrites the tail check can't see.** What: detect a transcript
     rewritten while no stream reads it, and one that keeps every line's
     length. Why: `sessionsource` tells a rewrite from an append by the last
     1 KiB it read, the 1 KiB before its last line boundary and the file's
@@ -344,7 +341,7 @@ what, why, and where it goes, following
 
 ## Droid
 
-40. **Droid's Workers.** What: stream a Worker's session (a Droid
+41. **Droid's Workers.** What: stream a Worker's session (a Droid
     subagent) as a linked child session. Why: Droid writes each Worker's
     session as a sibling file whose header has `callingSessionId` and
     `callingToolUseId`; `entire stream droid` leaves them out (and `list`
@@ -353,7 +350,7 @@ what, why, and where it goes, following
     (mark the launching tool call), then `droid` (find and follow the
     sibling, as `claude` does its subagents, with `Transcript.Subagents`).
 
-41. **Telling a new Droid session apart.** What: identify the session
+42. **Telling a new Droid session apart.** What: identify the session
     `droid` creates without relying on timing. Why: Droid takes no session
     ID for a new interactive session, so `droid.Follow` takes the first new
     file of the launch folder's session folder whose header isn't a
@@ -363,13 +360,13 @@ what, why, and where it goes, following
     e.g. by the child's PID if Droid records it, or a session ID option if
     Factory adds one.
 
-42. **Session switches inside a running Droid.** What: follow the file a
+43. **Session switches inside a running Droid.** What: follow the file a
     running Droid switches to (its new-session or resume commands). Why: as
     for Claude's `/clear` (item 24), the first stream goes quiet; `list`
     shows the new session to `attach`. Where: `droid` (`Follow`) and
     `streamcmd`; needs evidence of what Droid writes.
 
-43. **Refused Droid options.** What: decide for the picker (`-r` or
+44. **Refused Droid options.** What: decide for the picker (`-r` or
     `resume` without an ID), `--fork`, `resume --fork`, `--cwd`,
     `-w`/`--worktree`, session links, `exec`, `--last` without `--resume`
     and `resume --last` with more operands. Why: each is refused because the
@@ -378,7 +375,7 @@ what, why, and where it goes, following
     `streamcmd` (`chooseDroidSession`), with `droid` following a file that
     appears after launch, as for a new session.
 
-44. **Droid's folder naming for punctuated paths.** What: check which name
+45. **Droid's folder naming for punctuated paths.** What: check which name
     Droid gives the session folder of a checkout path with `.`, `_` or other
     punctuation. Why: `Expect` and `Latest` use Droid 0.243's rule (only
     slashes become `-`), read from its binary; the CLI's rule turns every
@@ -386,7 +383,7 @@ what, why, and where it goes, following
     a new session or `--last` in a folder named by the other rule would not
     be found. Where: `droid` (`folderName`).
 
-45. **Droid's `--settings` and `FACTORY_HOME_OVERRIDE`.** What: check that a
+46. **Droid's `--settings` and `FACTORY_HOME_OVERRIDE`.** What: check that a
     runtime settings file can't move the sessions folder, and whether the
     `entire` dispatcher forwards `FACTORY_HOME_OVERRIDE`. Why: `--settings`
     is passed through on the belief that it only merges runtime settings;
@@ -394,14 +391,14 @@ what, why, and where it goes, following
     still agree (neither sees it), but not with a `droid` run outside
     `entire`. Where: `streamcmd` (`chooseDroidSession`, the README).
 
-46. **`droid.Latest` picks by modification time.** What: pick what `droid
+47. **`droid.Latest` picks by modification time.** What: pick what `droid
     --resume --last` picks. Why: `Latest` takes the most recently written
     non-Worker file of the folder (of its first 16 384 entries, as `pi`'s,
     item 33); Droid's own rule may differ (it is given the chosen ID, so it
     can't pick another, but it may not be the one the user meant). Where:
     `droid` (`Latest`).
 
-47. **Droid's `btw` side sessions.** What: decide whether to stream the
+48. **Droid's `btw` side sessions.** What: decide whether to stream the
     `btw` forks Droid keeps in `sessions/btw/`. Why: they are not in
     the launch folder's session folder, so they are neither followed nor
     listed. Where: `droid`.

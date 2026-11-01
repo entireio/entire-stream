@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/entireio/cli/transcript"
@@ -148,7 +149,8 @@ func cutStrings(r transcript.Record) transcript.Record {
 	return r
 }
 
-// cutContent cuts the long strings of content: a content array of blocks,
+// cutContent cuts the long strings of content: a content array of blocks
+// (text, thinking, tool input strings and an inlined tool result's output),
 // or a bare string. Blocks with nothing to cut keep their bytes.
 func cutContent(content json.RawMessage) json.RawMessage {
 	var str string
@@ -182,6 +184,12 @@ func cutContent(content json.RawMessage) json.RawMessage {
 				cutBlock = true
 			}
 		}
+		if v, ok := block["result"]; ok && len(v) > maxString {
+			if res, ok := cutResult(v); ok {
+				block["result"] = res
+				cutBlock = true
+			}
+		}
 		if cutBlock {
 			blocks[i] = mustMarshal(block, raw)
 			changed = true
@@ -191,6 +199,25 @@ func cutContent(content json.RawMessage) json.RawMessage {
 		return content
 	}
 	return mustMarshal(blocks, content)
+}
+
+// cutResult cuts the output of a tool result inlined in a tool_use block,
+// as Pi's adapter writes it, as a result record's output is cut. An output
+// holding images (an image-only result's content as JSON) is left whole:
+// cutting it would stream truncated base64, so the caps drop its images
+// first (dropImages), then cut what is left. ok is false when nothing was
+// cut.
+func cutResult(raw json.RawMessage) (json.RawMessage, bool) {
+	var res map[string]json.RawMessage
+	var out string
+	if json.Unmarshal(raw, &res) != nil || json.Unmarshal(res["output"], &out) != nil || len(out) <= maxString {
+		return raw, false
+	}
+	if _, images := dropOutputImages(out, ""); images {
+		return raw, false
+	}
+	res["output"] = mustMarshal(cut(out), res["output"])
+	return mustMarshal(res, raw), true
 }
 
 // cutValue cuts every long string in a JSON value, such as a tool input.
@@ -254,13 +281,17 @@ func cutTo(s string, limit int) string {
 	return s[:n] + fmt.Sprintf("\n\n[entire-stream: truncated %d of %d bytes]", len(s)-n, len(s))
 }
 
-// dropImages returns r with each image block of its content replaced by a
-// text block saying what was omitted, so the message's text stays; limit
-// names the cap that applied. ok is false when r has no image block. The
-// CLI's adapters pass images through as inline data (Claude's source.data,
-// Pi's data); a block of type "image" is replaced whatever its shape.
+// dropImages returns r with each image of its content replaced by a text
+// block saying what was omitted, so the message's text stays; limit names
+// the cap that applied. ok is false when r has no image. The CLI's adapters
+// pass images through as inline data: in content, a block of type "image"
+// (Claude's source.data, Pi's data), replaced whatever its shape. Pi's
+// adapter inlines a tool result into its tool_use block and writes an
+// image-only result's content there as JSON in result.output (a screenshot,
+// an image read), whose images are replaced in turn. Claude's adapter keeps
+// no image of a tool result, so r.Result never holds one.
 func dropImages(r transcript.Record, limit string) (transcript.Record, bool) {
-	if !bytes.Contains(r.Content, []byte(`"image"`)) {
+	if !bytes.Contains(r.Content, []byte("image")) {
 		return r, false
 	}
 	var blocks []json.RawMessage
@@ -269,21 +300,76 @@ func dropImages(r transcript.Record, limit string) (transcript.Record, bool) {
 	}
 	changed := false
 	for i, raw := range blocks {
-		var block struct {
-			Type string `json:"type"`
-		}
-		if json.Unmarshal(raw, &block) != nil || block.Type != "image" {
+		if !bytes.Contains(raw, []byte("image")) {
 			continue
 		}
-		note := fmt.Sprintf("[entire-stream: %d-byte image omitted, over the live stream's %s size limit]", len(raw), limit)
-		blocks[i] = mustMarshal(map[string]string{"type": transcript.ContentTypeText, "text": note}, raw)
-		changed = true
+		var block map[string]json.RawMessage
+		if json.Unmarshal(raw, &block) != nil {
+			continue
+		}
+		var typ string
+		if json.Unmarshal(block["type"], &typ) == nil && typ == "image" {
+			blocks[i] = mustMarshal(map[string]string{"type": transcript.ContentTypeText, "text": imageNote(len(raw), limit)}, raw)
+			changed = true
+			continue
+		}
+		var res map[string]json.RawMessage
+		var out string
+		if json.Unmarshal(block["result"], &res) != nil || json.Unmarshal(res["output"], &out) != nil {
+			continue
+		}
+		if dropped, ok := dropOutputImages(out, limit); ok {
+			// What is left is text, cut as cutResult cuts an output.
+			res["output"] = mustMarshal(cut(dropped), res["output"])
+			block["result"] = mustMarshal(res, block["result"])
+			blocks[i] = mustMarshal(block, raw)
+			changed = true
+		}
 	}
 	if !changed {
 		return r, false
 	}
 	r.Content = mustMarshal(blocks, r.Content)
 	return r, true
+}
+
+// dropOutputImages returns a tool output that is a JSON array of content
+// items holding an image as plain text: each text item's text and a note
+// for each image, a line each, as Pi's adapter joins text items. ok is
+// false when output has no image item.
+func dropOutputImages(output, limit string) (string, bool) {
+	if !strings.Contains(output, "image") {
+		return output, false
+	}
+	var items []json.RawMessage
+	if json.Unmarshal([]byte(output), &items) != nil {
+		return output, false
+	}
+	lines := make([]string, len(items))
+	changed := false
+	for i, raw := range items {
+		var item struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		_ = json.Unmarshal(raw, &item) //nolint:errcheck // an item that is not an object stays as it is
+		switch item.Type {
+		case "image":
+			lines[i], changed = imageNote(len(raw), limit), true
+		case transcript.ContentTypeText:
+			lines[i] = item.Text
+		default:
+			lines[i] = string(raw)
+		}
+	}
+	if !changed {
+		return output, false
+	}
+	return strings.Join(lines, "\n"), true
+}
+
+func imageNote(size int, limit string) string {
+	return fmt.Sprintf("[entire-stream: %d-byte image omitted, over the live stream's %s size limit]", size, limit)
 }
 
 // placeholder returns r with its content and tool output replaced by a

@@ -46,9 +46,10 @@ const maxReplays = 3
 
 // rewrite is a detected rewrite whose replay is not done yet.
 type rewrite struct {
-	seq int64     // the next event to produce
-	sum []byte    // the digest of the events before seq
-	at  time.Time // when it was detected
+	seq   int64       // the next event to produce
+	sum   []byte      // the digest of the events before seq
+	at    time.Time   // when it was detected
+	tried os.FileInfo // the file a try found half written, or nil
 }
 
 // step is produce for ResetTo: a transcript rewritten in place also needs
@@ -105,7 +106,9 @@ func (s *source) nextReplaying() (livestream.Event, bool, error) {
 // the rewrite is invisible to the stream. Different events are
 // ErrTranscriptShrunk (compaction, rewind). Fewer events may be a rewrite
 // caught half written: done is false with no error, to try again at the next
-// wake, until s.wait has passed since the rewrite was found.
+// wake, until s.wait has passed since the rewrite was found. A wake that
+// finds the file as that try left it (same file, size and modification time)
+// doesn't reread it: the agent's own writes wake the source often.
 func (s *source) replay() (done bool, err error) {
 	if s.stopped {
 		return false, nil
@@ -115,6 +118,15 @@ func (s *source) replay() (done bool, err error) {
 	s.next, s.closed = 1, false
 	if err := s.openFile(); err != nil {
 		return false, err
+	}
+	fi, err := s.f.Stat()
+	if err != nil {
+		return false, fmt.Errorf("sessionsource: transcript of session %s: %w", s.t.SessionID, err)
+	}
+	waiting := time.Since(r.at) < s.wait
+	if waiting && r.tried != nil && os.SameFile(r.tried, fi) &&
+		fi.Size() == r.tried.Size() && fi.ModTime().Equal(r.tried.ModTime()) {
+		return false, nil
 	}
 	for s.next < r.seq {
 		_, ok, err := s.summed()
@@ -126,7 +138,8 @@ func (s *source) replay() (done bool, err error) {
 		}
 		// Fewer events, or session.close (Ended) before r.seq: maybe half
 		// written. Each try rereads the whole file, at most for s.wait.
-		if time.Since(r.at) < s.wait {
+		if waiting {
+			r.tried = fi
 			return false, nil
 		}
 		s.rewrite = nil

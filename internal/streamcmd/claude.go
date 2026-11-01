@@ -34,9 +34,9 @@ import (
 // git's info/exclude.
 const (
 	stateDir     = ".entire/tmp"
-	streamsDir   = stateDir + "/streams"    // a stream state file per session
-	statusLog    = stateDir + "/stream.log" // status while claude runs
-	maxLogBytes  = 1 << 20                  // then stream.log moves to stream.log.1
+	streamsDir   = stateDir + "/streams" // a stream state file per session
+	logsDir      = stateDir + "/logs"    // a status log per run (runLog)
+	maxLogBytes  = 1 << 20               // then a run's log moves to <log>.1
 	excludeRule  = "/.entire/tmp/"
 	statusPrefix = "entire stream: "
 	// claudeBinName is the claude launched, from PATH.
@@ -117,7 +117,10 @@ func runClaude(ctx context.Context, args []string, in io.Reader, out, errout io.
 		return err
 	}
 	defer s.client.Close()
-	logPath := filepath.Join(project.Repo, statusLog)
+	logPath, err := runLog(project.Repo, claudeBinName, time.Now())
+	if err != nil {
+		return err
+	}
 	status.printf("status while claude runs: %s", logPath)
 	err = launch(ctx, launchConfig{
 		bin: claudeBin, args: claudeArgs, dir: dir, in: in, out: out, errout: errout,
@@ -306,29 +309,40 @@ func newSessionID() (string, error) {
 
 // ensureStateDir creates <repo>/.entire/tmp (0700) if missing, and refuses
 // it when .entire or .entire/tmp is a symbolic link: the stream state, its
-// locks and the status log go there, and a link committed to
+// locks and the status logs go there, and a link committed to
 // a cloned checkout must not send them elsewhere.
 func ensureStateDir(repo string) error {
+	dir, err := openStateDir(repo, stateDir)
+	if err != nil {
+		return err
+	}
+	_ = dir.Close()
+	return nil
+}
+
+// openStateDir opens folder rel of the checkout (stateDir or a folder in
+// it), creating each of its folders (0700) if missing and refusing any that
+// is a symbolic link. The caller closes it.
+func openStateDir(repo, rel string) (*os.Root, error) {
 	dir, err := os.OpenRoot(repo)
 	if err != nil {
-		return fmt.Errorf("open the checkout: %w", err)
+		return nil, fmt.Errorf("open the checkout: %w", err)
 	}
-	rel := ""
-	for _, name := range strings.Split(stateDir, "/") {
-		rel = filepath.Join(rel, name)
+	path := ""
+	for _, name := range strings.Split(rel, "/") {
+		path = filepath.Join(path, name)
 		if err := dir.Mkdir(name, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 			_ = dir.Close()
-			return fmt.Errorf("create %s: %w", filepath.Join(repo, rel), err)
+			return nil, fmt.Errorf("create %s: %w", filepath.Join(repo, path), err)
 		}
 		child, err := localfs.Child(dir, name)
 		_ = dir.Close()
 		if err != nil {
-			return fmt.Errorf("refusing the live stream's state directory %s: %w; remove it (a symbolic link there would write outside the checkout)", filepath.Join(repo, rel), err)
+			return nil, fmt.Errorf("refusing the live stream's state directory %s: %w; remove it (a symbolic link there would write outside the checkout)", filepath.Join(repo, path), err)
 		}
 		dir = child
 	}
-	_ = dir.Close()
-	return nil
+	return dir, nil
 }
 
 // exitCode turns the agent's Wait result into the command's result: nil for

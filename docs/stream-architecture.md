@@ -98,9 +98,9 @@ N is always the same content for the same transcript.
 `Session` (`Changed`, `Ended`, `Flush`, `Stop`). `Transcript` is `{SessionID,
 Agent, CWD, NewAdapter, Open, ParentSessionID, Subagents, RewritesInPlace}`,
 where the optional `Subagents` (`SubagentNaming`: `ChildSessionID(agentID)`,
-`Describe(toolName, input)`) is the agent-specific part of
-`subagent.spawned`, and `RewritesInPlace` is set by an agent that rewrites
-its transcript in place. It implements `livestream.Source` internally and
+`Describe(toolName, input)`) is the agent-specific part of `subagent.spawned`,
+and `RewritesInPlace` is set by an agent that rewrites its transcript in
+place. It implements `livestream.Source` internally and
 opens the stream itself, so agent layers never see the protocol.
 
 **Hides:**
@@ -185,7 +185,9 @@ named as Pi names them), `Locate(cfg, id)` (an existing session of the
 checkout by header ID or a unique prefix of it), `List(cfg)` (the checkout's
 sessions, newest first, as `Listed`: `ID`, `File`, `Dir`, `Modified`,
 `Size`), `Latest(cfg, dir)` (what `pi --continue` continues in `dir`: the
-newest file of its folder whose header Pi accepts), `CheckSessionDir(cfg,
+newest file of its folder whose header Pi accepts, refused with
+`ErrInvalidID` naming the file when Pi accepts its ID but the stream
+can't take it), `CheckSessionDir(cfg,
 dir)` (refuses a `sessionDir` in Pi's or `dir`'s project settings), and
 `Follow(ctx, cfg, Session, Starter, end)` with `claude.Follow`'s stop and
 final-flush semantics. `Config` holds `Repo`, `PiHome`, `Report` and
@@ -278,8 +280,9 @@ own beyond wiring and printing status:
   `--fork-session` refused), `claude.Expect` (or `claude.Locate` for
   `--resume <id>`, running `claude` in the folder the session ran in), then
   runs `claude` in the same terminal with its exit code while
-  `claude.Follow` streams, and closes `Follow`'s `end` when it exits. Status goes to `.entire/tmp/stream.log`
-  while claude runs, and a summary follows.
+  `claude.Follow` streams, and closes `Follow`'s `end` when it exits. Status goes to a log of
+  this run in `.entire/tmp/logs/` (`runLog`; the newest 10 runs' and running
+  ones' are kept) while claude runs, and a summary follows.
 - `entire stream pi`: the same launch loop for `pi`. It chooses the session
   file from pi's arguments and always runs `pi --session <absolute file>`,
   so Pi never resolves or forks one itself: none given is a new file

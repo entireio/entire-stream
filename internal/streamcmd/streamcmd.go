@@ -56,23 +56,24 @@ const piSessionDirEnv = "PI_CODING_AGENT_SESSION_DIR"
 const claudeAbout = `Runs Claude in this terminal and streams its session, and its subagents, to
 Entire. Exits with Claude's exit code. Arguments after -- go to Claude:
 --resume <id> and --continue resume a session (the --resume picker isn't
-supported). While Claude runs, status goes to .entire/tmp/stream.log.
+supported). While Claude runs, status goes to a log of this run in
+.entire/tmp/logs/, named before and after.
 `
 
 // piAbout describes `entire stream pi` in its -h.
 const piAbout = `Runs Pi in this terminal and streams its session to Entire. Exits with Pi's
 exit code. Arguments after -- go to Pi: --session <file|id> and --continue
 resume a session (the --resume picker, --fork, --no-session, --session-dir
-and a sessionDir setting aren't supported). While Pi runs, status goes to
-.entire/tmp/stream.log.
+and a sessionDir setting aren't supported). While Pi runs, status goes to a
+log of this run in .entire/tmp/logs/, named before and after.
 `
 
 // droidAbout describes `entire stream droid` in its -h.
 const droidAbout = `Runs Droid in this terminal and streams its session to Entire. Exits with
 Droid's exit code. Arguments after -- go to Droid: --resume <id>, resume <id>
 and --resume --last resume a session (the picker, --fork, --cwd, --worktree,
-session links and exec aren't supported). While Droid runs, status goes to
-.entire/tmp/stream.log.
+session links and exec aren't supported). While Droid runs, status goes to a
+log of this run in .entire/tmp/logs/, named before and after.
 `
 
 // attachAbout describes `entire stream attach` in its -h.

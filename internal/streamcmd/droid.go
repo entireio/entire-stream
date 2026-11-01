@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"time"
 
 	"github.com/entireio/entire-stream/internal/droid"
 )
@@ -133,7 +134,10 @@ func runDroid(ctx context.Context, args []string, in io.Reader, out, errout io.W
 		return err
 	}
 	defer s.client.Close()
-	logPath := filepath.Join(project.Repo, statusLog)
+	logPath, err := runLog(project.Repo, droidBinName, time.Now())
+	if err != nil {
+		return err
+	}
 	status.printf("status while droid runs: %s", logPath)
 	label := cmp.Or(chosen.ID, "(new)")
 	err = launch(ctx, launchConfig{

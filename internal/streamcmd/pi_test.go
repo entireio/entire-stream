@@ -8,9 +8,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/entireio/entire-stream/internal/livestream"
 	"github.com/entireio/entire-stream/internal/pi"
@@ -232,6 +234,33 @@ func TestPiContinueResumesTheNewest(t *testing.T) {
 	}
 }
 
+// --continue whose newest session has an ID the stream can't take (Pi
+// accepts any string) is refused before pi runs, naming the file Pi would
+// continue rather than calling it no session header.
+func TestPiContinueRefusesAnInvalidID(t *testing.T) {
+	dir := checkout(t)
+	repo, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := writingPi(t, dir, "http://127.0.0.1:1", "")
+	file := writePiSession(t, r.home, repo)
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, bytes.Replace(data, []byte(`"id":"`+fakePiID+`"`), []byte(`"id":"a.b"`), 1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err = Run(t.Context(), append(r.args, "--", "-c"), strings.NewReader(""), io.Discard, io.Discard)
+	if !errors.Is(err, pi.ErrInvalidID) || !strings.Contains(err.Error(), file) {
+		t.Fatalf("err = %v, want %v naming %s", err, pi.ErrInvalidID, file)
+	}
+	if got := r.agentArgs(t); got != nil {
+		t.Errorf("pi ran with %q", got)
+	}
+}
+
 // writePiSession writes a session fakePiID that ran in cwd into cwd's
 // session folder of Pi's home, named as Pi names it ("--", cwd without its
 // leading / and with each / as -, "--"), and returns its file.
@@ -389,5 +418,74 @@ func TestSummaryKeepsPiRefusalsOnly(t *testing.T) {
 	}
 	if strings.Contains(out, claudeLimit) {
 		t.Errorf("summary has Claude's subagent limit:\n%s", out)
+	}
+}
+
+// `entire stream claude` and `entire stream pi` running at once on one
+// checkout each log to a file of their own: neither's lines reach the
+// other's log (which one of them would rotate under the other), and each
+// summary names its own.
+func TestConcurrentRunsKeepTheirOwnLogs(t *testing.T) {
+	dir := checkout(t)
+	repo, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, api := newIngest(t)
+	done := filepath.Join(t.TempDir(), "done")
+	// Pi first: writingClaude then sets Claude's home to its fake's.
+	// pi runs until its session's start is in a log, claude until pi exited.
+	p := writingPi(t, dir, api, `mkdir -p "$(dirname "$FILE")"; printf '%s\n%s\n%s\n' "$HDR" "$USER" "$ASSISTANT" > "$FILE"
+for i in $(seq 400); do grep -rqs 'Streaming Pi session' '`+filepath.Join(repo, stateDir)+`' && break; sleep 0.05; done
+`)
+	c := writingClaude(t, dir, api, `printf '%s\n' "$LINE" > "$TRANSCRIPT"
+for i in $(seq 400); do [ -e '`+done+`' ] && break; sleep 0.05; done
+`)
+
+	var claudeTerm syncBuffer
+	claudeErr := make(chan error, 1)
+	go func() { claudeErr <- Run(t.Context(), c.args, strings.NewReader(""), &claudeTerm, &claudeTerm) }()
+	// Pi starts once Claude's session streams, while claude still runs.
+	for i := 0; len(in.ids()) == 0; i++ {
+		if i == 400 {
+			t.Fatalf("Claude's session never streamed:\n%s", claudeTerm.String())
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	var piTerm syncBuffer
+	piErr := Run(t.Context(), p.args, strings.NewReader(""), &piTerm, &piTerm)
+	if err := os.WriteFile(done, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-claudeErr; err != nil {
+		t.Fatalf("claude: %v\n%s", err, claudeTerm.String())
+	}
+	if piErr != nil {
+		t.Fatalf("pi: %v\n%s", piErr, piTerm.String())
+	}
+
+	logOf := func(term, program string) string {
+		t.Helper()
+		m := regexp.MustCompile(`status while ` + program + ` ran: (\S+)`).FindStringSubmatch(term)
+		if m == nil {
+			t.Fatalf("the %s summary names no log:\n%s", program, term)
+		}
+		if !strings.HasPrefix(m[1], filepath.Join(repo, stateDir)+string(filepath.Separator)) {
+			t.Errorf("%s's log %s is not under %s", program, m[1], stateDir)
+		}
+		return m[1]
+	}
+	claudeLog, piLog := logOf(claudeTerm.String(), claudeCmd), logOf(piTerm.String(), piCmd)
+	if claudeLog == piLog {
+		t.Fatalf("both runs log to %s", claudeLog)
+	}
+	for _, l := range []struct{ path, own, other string }{
+		{claudeLog, "Streaming Claude session", "Streaming Pi session"},
+		{piLog, "Streaming Pi session", "Streaming Claude session"},
+	} {
+		data, err := os.ReadFile(l.path)
+		if err != nil || !strings.Contains(string(data), l.own) || strings.Contains(string(data), l.other) {
+			t.Errorf("%s: %v; want %q and not %q in:\n%s", l.path, err, l.own, l.other, data)
+		}
 	}
 }

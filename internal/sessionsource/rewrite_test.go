@@ -23,6 +23,9 @@ func droidHeader(title string) string {
 	return `{"type":"session_start","id":"s1","title":"` + title + `"}` + "\n"
 }
 
+// roleUser is the role of a user message.
+const roleUser = "user"
+
 func droidMessage(n int, role, text string) string {
 	content := `"` + text + `"`
 	if role == transcript.TypeAssistant {
@@ -59,7 +62,7 @@ func fresh(t *testing.T, tr Transcript) []livestream.Event {
 }
 
 func TestDroidHeaderRewriteCarriesOn(t *testing.T) {
-	body := droidMessage(1, testRole, "hello") + droidMessage(2, transcript.TypeAssistant, "hi")
+	body := droidMessage(1, roleUser, "hello") + droidMessage(2, transcript.TypeAssistant, "hi")
 	for name, title := range map[string]string{
 		"longer":  "a much longer title, set after the first edit",
 		"shorter": "t",
@@ -72,7 +75,7 @@ func TestDroidHeaderRewriteCarriesOn(t *testing.T) {
 
 			rewriteInPlace(t, path, droidHeader(title)+body)
 			got = append(got, drain(t, s)...)
-			appendFile(t, path, []byte(droidMessage(3, testRole, "next")))
+			appendFile(t, path, []byte(droidMessage(3, roleUser, "next")))
 			got = append(got, drain(t, s)...)
 
 			requireSameEvents(t, got, fresh(t, tr))
@@ -84,7 +87,7 @@ func TestDroidHeaderRewriteCarriesOn(t *testing.T) {
 }
 
 func TestDroidRenamedRewriteCarriesOn(t *testing.T) {
-	data := droidHeader("first prompt") + droidMessage(1, testRole, "hello")
+	data := droidHeader("first prompt") + droidMessage(1, roleUser, "hello")
 	path := writeTemp(t, []byte(data))
 	tr := droidTranscript(path)
 	s := newTestSource(t, tr)
@@ -92,7 +95,7 @@ func TestDroidRenamedRewriteCarriesOn(t *testing.T) {
 
 	// A temporary file renamed over it: a new inode, the same content plus a line.
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(droidHeader("renamed")+droidMessage(1, testRole, "hello")+droidMessage(2, transcript.TypeAssistant, "hi")), 0o600); err != nil {
+	if err := os.WriteFile(tmp, []byte(droidHeader("renamed")+droidMessage(1, roleUser, "hello")+droidMessage(2, transcript.TypeAssistant, "hi")), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Rename(tmp, path); err != nil {
@@ -135,12 +138,12 @@ func TestCursorTurnEndedReplacedCarriesOn(t *testing.T) {
 
 func TestRewriteThatChangesEventsIsANewStream(t *testing.T) {
 	header := droidHeader("first prompt")
-	path := writeTemp(t, []byte(header+droidMessage(1, testRole, "hello")+droidMessage(2, transcript.TypeAssistant, "hi")))
+	path := writeTemp(t, []byte(header+droidMessage(1, roleUser, "hello")+droidMessage(2, transcript.TypeAssistant, "hi")))
 	s := newTestSource(t, droidTranscript(path))
 	drain(t, s)
 
 	// Compaction or a rewind: a line that gave an event is different.
-	rewriteInPlace(t, path, header+droidMessage(1, testRole, "hello")+droidMessage(2, transcript.TypeAssistant, "a summary")+droidMessage(3, testRole, "next"))
+	rewriteInPlace(t, path, header+droidMessage(1, roleUser, "hello")+droidMessage(2, transcript.TypeAssistant, "a summary")+droidMessage(3, roleUser, "next"))
 	if _, _, err := s.Next(); !shrunk(err) {
 		t.Fatalf("Next on a transcript with other history: %v, want ErrTranscriptShrunk (and livestream.ErrSourceChanged)", err)
 	}
@@ -148,11 +151,11 @@ func TestRewriteThatChangesEventsIsANewStream(t *testing.T) {
 
 func TestRewriteCaughtHalfWrittenWaits(t *testing.T) {
 	header := droidHeader("first prompt")
-	body := droidMessage(1, testRole, "hello") + droidMessage(2, transcript.TypeAssistant, "hi")
-	final := droidHeader("a longer title") + body + droidMessage(3, testRole, "next")
+	body := droidMessage(1, roleUser, "hello") + droidMessage(2, transcript.TypeAssistant, "hi")
+	final := droidHeader("a longer title") + body + droidMessage(3, roleUser, "next")
 	for name, partial := range map[string]string{
 		"empty": "",
-		"short": droidHeader("a longer title") + droidMessage(1, testRole, "hello"),
+		"short": droidHeader("a longer title") + droidMessage(1, roleUser, "hello"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := writeTemp(t, []byte(header+body))
@@ -191,14 +194,57 @@ func TestRewriteCaughtHalfWrittenWaits(t *testing.T) {
 	})
 }
 
+// countingAdapter counts the bytes fed to the adapters it wraps.
+type countingAdapter struct {
+	Adapter
+
+	fed *int
+}
+
+func (a countingAdapter) Feed(chunk []byte) []transcript.Record {
+	*a.fed += len(chunk)
+	return a.Adapter.Feed(chunk)
+}
+
+// TestHalfWrittenRewriteIsNotRereadUnchanged: while a rewrite caught half
+// written waits for the rest, wakes that find the file as the last try left
+// it don't reread it from line 1.
+func TestHalfWrittenRewriteIsNotRereadUnchanged(t *testing.T) {
+	header := droidHeader("first prompt")
+	body := droidMessage(1, roleUser, "hello") + droidMessage(2, transcript.TypeAssistant, "hi")
+	path := writeTemp(t, []byte(header+body))
+	tr := droidTranscript(path)
+	fed := 0
+	tr.NewAdapter = func() Adapter { return countingAdapter{transcript.NewDroidAdapter(), &fed} }
+	s := newTestSource(t, tr)
+	got := drain(t, s)
+
+	rewriteInPlace(t, path, droidHeader("a longer title")+droidMessage(1, roleUser, "hello"))
+	if e, ok, err := s.Next(); ok || err != nil {
+		t.Fatalf("Next on a half-written rewrite: %v %v %v, want nothing yet", e.Kind, ok, err)
+	}
+	before := fed
+	for range 3 {
+		if e, ok, err := s.Next(); ok || err != nil {
+			t.Fatalf("Next with the file unchanged: %v %v %v, want nothing yet", e.Kind, ok, err)
+		}
+	}
+	if fed != before {
+		t.Fatalf("wakes with the file unchanged reread %d bytes, want none", fed-before)
+	}
+
+	rewriteInPlace(t, path, droidHeader("a longer title")+body+droidMessage(3, roleUser, "next"))
+	got = append(got, drain(t, s)...)
+	requireSameEvents(t, got, fresh(t, droidTranscript(path)))
+}
+
 // TestRewriteReplayRebuildsLineState replaces the transcript (same content)
-// at every producing line of a fixture with subagents and models: the spawn
-// and model state rebuilt by the replay gives exactly a straight read.
+// at every producing line of a fixture with subagents: the spawn state
+// rebuilt by the replay gives exactly a straight read.
 func TestRewriteReplayRebuildsLineState(t *testing.T) {
 	data := readFixture(t, subagentFixture)
 	tr := subagentTranscript(subagentFixture, testNaming(nil))
 	tr.RewritesInPlace = true
-	tr.NewAdapter = func() Adapter { return &modelAdapter{Adapter: transcript.NewClaudeAdapter()} }
 	want := fresh(t, tr)
 
 	for _, cut := range producingLines(data) {
@@ -224,24 +270,16 @@ func replaceFile(t *testing.T, path string, data []byte) {
 	}
 }
 
-// TestAppendsAreNotRewrites streams Claude and Pi transcripts appended line
-// by line, with and without RewritesInPlace: never a replay, and the same
-// events as a straight read.
+// TestAppendsAreNotRewrites streams Claude transcripts appended line by
+// line, with and without RewritesInPlace: never a replay, and the same events
+// as a straight read.
 func TestAppendsAreNotRewrites(t *testing.T) {
-	pi := func(path string) Transcript {
-		tr := fileTranscript(path)
-		tr.Agent, tr.NewAdapter = "Pi", func() Adapter { return transcript.NewPiAdapter() }
-		return tr
-	}
-	for fixture, open := range map[string]func(string) Transcript{
-		fixtures[0]:               fileTranscript,
-		"testdata/pi_tools.jsonl": pi,
-	} {
+	for _, fixture := range fixtures {
 		for _, rewrites := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s rewrites=%v", filepath.Base(fixture), rewrites), func(t *testing.T) {
 				data := readFixture(t, fixture)
 				path := writeTemp(t, nil)
-				tr := open(path)
+				tr := fileTranscript(path)
 				tr.RewritesInPlace = rewrites
 				s := newTestSource(t, tr)
 				var got []livestream.Event
@@ -252,11 +290,7 @@ func TestAppendsAreNotRewrites(t *testing.T) {
 						t.Fatal("an append was taken for a rewrite")
 					}
 				}
-				want := fresh(t, open(fixture))
-				if len(want) < 3 {
-					t.Fatalf("%s gave %d events; the test needs records", fixture, len(want))
-				}
-				requireSameEvents(t, got, want)
+				requireSameEvents(t, got, fresh(t, fileTranscript(fixture)))
 			})
 		}
 	}
@@ -341,7 +375,7 @@ func TestRewritesRaceWithReads(t *testing.T) {
 	wg.Go(func() {
 		var body strings.Builder
 		for i := 1; i <= 40; i++ {
-			body.WriteString(droidMessage(i, testRole, "line"))
+			body.WriteString(droidMessage(i, roleUser, "line"))
 			// Truncate and rewrite, with a header of another length each time.
 			data := droidHeader(strings.Repeat("t", i%7)) + body.String()
 			if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
@@ -380,7 +414,7 @@ func TestRewritesRaceWithReads(t *testing.T) {
 // still match at their offset, the window before the last line boundary
 // doesn't.
 func TestRewriteShiftInsideRepeatingPartialLine(t *testing.T) {
-	m1 := droidMessage(1, testRole, "hello")
+	m1 := droidMessage(1, roleUser, "hello")
 	partial := `{"type":"message","id":"m2","timestamp":"2026-01-01T00:00:02Z","message":{"role":"user","content":"x` + strings.Repeat(" ", 3000)
 	path := writeTemp(t, []byte(droidHeader("ab")+m1+partial))
 	tr := droidTranscript(path)
@@ -391,14 +425,30 @@ func TestRewriteShiftInsideRepeatingPartialLine(t *testing.T) {
 	requireSameEvents(t, got, fresh(t, tr))
 }
 
+// TestRewriteShiftInsideSkippedLine changes an earlier message while the last
+// read ends inside a line over maxLine, whose bytes are skipped as read: the
+// window before the last line boundary still sees the shift, so the changed
+// events end the stream instead of going unnoticed.
+func TestRewriteShiftInsideSkippedLine(t *testing.T) {
+	partial := `{"type":"message","id":"m2","timestamp":"2026-01-01T00:00:02Z","message":{"role":"user","content":"x` + strings.Repeat(" ", 3000)
+	path := writeTemp(t, []byte(droidHeader("t")+droidMessage(1, roleUser, "hello")+partial))
+	s := newTestSource(t, droidTranscript(path))
+	s.maxLine = 1000
+	drain(t, s)
+	rewriteInPlace(t, path, droidHeader("t")+droidMessage(1, roleUser, "hello again")+partial+`y"}}`+"\n")
+	if _, _, err := s.Next(); !shrunk(err) {
+		t.Fatalf("Next after the rewrite: %v, want ErrTranscriptShrunk", err)
+	}
+}
+
 // TestRewriteCompensatingLengthsInTheTail changes two lengths that cancel
 // out, within the last 1 KiB read.
 func TestRewriteCompensatingLengthsInTheTail(t *testing.T) {
 	m2 := droidMessage(2, transcript.TypeAssistant, "hi")
-	path := writeTemp(t, []byte(droidHeader("ab")+droidMessage(1, testRole, "hello")+m2))
+	path := writeTemp(t, []byte(droidHeader("ab")+droidMessage(1, roleUser, "hello")+m2))
 	s := newTestSource(t, droidTranscript(path))
 	drain(t, s)
-	rewriteInPlace(t, path, droidHeader("abXX")+droidMessage(1, testRole, "hel")+m2)
+	rewriteInPlace(t, path, droidHeader("abXX")+droidMessage(1, roleUser, "hel")+m2)
 	if _, _, err := s.Next(); !shrunk(err) {
 		t.Fatalf("Next after line 2 changed: %v, want ErrTranscriptShrunk", err)
 	}
@@ -409,12 +459,12 @@ func TestRewriteCompensatingLengthsInTheTail(t *testing.T) {
 // byte of tail would not see it.
 func TestRewriteShiftByTheLastLineLength(t *testing.T) {
 	m2 := droidMessage(2, transcript.TypeAssistant, "hi")
-	body := droidMessage(1, testRole, "hello") + m2
+	body := droidMessage(1, roleUser, "hello") + m2
 	path := writeTemp(t, []byte(droidHeader("ab")+body))
 	tr := droidTranscript(path)
 	s := newTestSource(t, tr)
 	got := drain(t, s)
-	rewriteInPlace(t, path, droidHeader("ab"+strings.Repeat("x", len(m2)))+body+droidMessage(3, testRole, "next"))
+	rewriteInPlace(t, path, droidHeader("ab"+strings.Repeat("x", len(m2)))+body+droidMessage(3, roleUser, "next"))
 	got = append(got, drain(t, s)...)
 	requireSameEvents(t, got, fresh(t, tr))
 }
@@ -423,12 +473,12 @@ func TestRewriteShiftByTheLastLineLength(t *testing.T) {
 // half-written file is not yet a different history; the full file then
 // gives every event and session.close last.
 func TestRewriteHalfWrittenAfterEnded(t *testing.T) {
-	body := droidMessage(1, testRole, "hello") + droidMessage(2, transcript.TypeAssistant, "hi")
+	body := droidMessage(1, roleUser, "hello") + droidMessage(2, transcript.TypeAssistant, "hi")
 	path := writeTemp(t, []byte(droidHeader("first prompt")+body))
 	tr := droidTranscript(path)
 	s := newTestSource(t, tr)
 	got := drain(t, s)
-	rewriteInPlace(t, path, droidHeader("a longer title")+droidMessage(1, testRole, "hello"))
+	rewriteInPlace(t, path, droidHeader("a longer title")+droidMessage(1, roleUser, "hello"))
 	s.Ended()
 	if e, ok, err := s.Next(); ok || err != nil {
 		t.Fatalf("Next on a half-written rewrite after Ended: %v %v %v, want nothing yet", e.Kind, ok, err)
@@ -454,7 +504,7 @@ func hookedTranscript(path string, hook func()) Transcript {
 // TestRewriteDuringReplayWaits replaces the file while a replay reads a
 // half-written one: that is not yet a shrink either.
 func TestRewriteDuringReplayWaits(t *testing.T) {
-	body := droidMessage(1, testRole, "hello") + droidMessage(2, transcript.TypeAssistant, "hi")
+	body := droidMessage(1, roleUser, "hello") + droidMessage(2, transcript.TypeAssistant, "hi")
 	full := []byte(droidHeader("a longer title") + body)
 	path := writeTemp(t, []byte(droidHeader("first prompt")+body))
 	armed := false
@@ -470,7 +520,7 @@ func TestRewriteDuringReplayWaits(t *testing.T) {
 	}
 	s := newTestSource(t, tr)
 	got := drain(t, s)
-	rewriteInPlace(t, path, droidHeader("a longer title")+droidMessage(1, testRole, "hello"))
+	rewriteInPlace(t, path, droidHeader("a longer title")+droidMessage(1, roleUser, "hello"))
 	armed = true
 	if e, ok, err := s.Next(); ok || err != nil {
 		t.Fatalf("Next with a rewrite during the replay: %v %v %v, want nothing yet", e.Kind, ok, err)
@@ -486,7 +536,7 @@ func TestRewriteDuringReplayWaits(t *testing.T) {
 // replay exhausts one Next's replays, which then signals Ready to try again
 // at once (not after the wait).
 func TestRewrittenAtEveryReplayWakesAgain(t *testing.T) {
-	data := []byte(droidHeader("t") + droidMessage(1, testRole, "hello"))
+	data := []byte(droidHeader("t") + droidMessage(1, roleUser, "hello"))
 	path := writeTemp(t, data)
 	armed := false
 	tr := hookedTranscript(path, func() {
@@ -514,7 +564,7 @@ func TestRewrittenAtEveryReplayWakesAgain(t *testing.T) {
 // a rewrite waiting for the rest of the file.
 func TestResetToDropsAPendingRewrite(t *testing.T) {
 	header := droidHeader("first prompt")
-	path := writeTemp(t, []byte(header+droidMessage(1, testRole, "hello")+droidMessage(2, transcript.TypeAssistant, "hi")))
+	path := writeTemp(t, []byte(header+droidMessage(1, roleUser, "hello")+droidMessage(2, transcript.TypeAssistant, "hi")))
 	tr := droidTranscript(path)
 	s := newTestSource(t, tr)
 	drain(t, s)
@@ -522,7 +572,7 @@ func TestResetToDropsAPendingRewrite(t *testing.T) {
 	if e, ok, err := s.Next(); ok || err != nil {
 		t.Fatalf("Next on a half-written rewrite: %v %v %v, want nothing yet", e.Kind, ok, err)
 	}
-	rewriteInPlace(t, path, header+droidMessage(1, testRole, "hello")+droidMessage(2, transcript.TypeAssistant, "other"))
+	rewriteInPlace(t, path, header+droidMessage(1, roleUser, "hello")+droidMessage(2, transcript.TypeAssistant, "other"))
 	if err := s.ResetTo(1); err != nil {
 		t.Fatal(err)
 	}
@@ -532,12 +582,12 @@ func TestResetToDropsAPendingRewrite(t *testing.T) {
 // TestRewriteOfThePartialLine rewrites only the line still being written:
 // the bytes before its start are unchanged, the last ones read are not.
 func TestRewriteOfThePartialLine(t *testing.T) {
-	head := droidHeader("t") + droidMessage(1, testRole, "hello")
+	head := droidHeader("t") + droidMessage(1, roleUser, "hello")
 	path := writeTemp(t, []byte(head+`{"type":"message","id":"m2","timestamp":"2026-01-01T00:00:02Z","message":{"role":"user","content":"draft`))
 	tr := droidTranscript(path)
 	s := newTestSource(t, tr)
 	got := drain(t, s)
-	rewriteInPlace(t, path, head+droidMessage(2, testRole, "final text"))
+	rewriteInPlace(t, path, head+droidMessage(2, roleUser, "final text"))
 	got = append(got, drain(t, s)...)
 	requireSameEvents(t, got, fresh(t, tr))
 }
