@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01SzCU7n5JpgCFsiDHjSGqDa",
+  "agent_id": "aaf843033781f8061",
+  "subagent_type": "general-purpose",
+  "task_description": "Follow-up 40: Claude tool_result blocks",
+  "token_usage": {
+    "input_tokens": 50,
+    "cache_creation_tokens": 168568,
+    "cache_read_tokens": 1693047,
+    "output_tokens": 837,
+    "api_call_count": 25
+  },
+  "started_at": "2026-10-30T09:44:12.242646-04:00",
+  "completed_at": "2026-10-30T09:54:38.072922-04:00"
+}
