@@ -45,8 +45,8 @@ func parseAttachFlags(args []string, errout io.Writer) (o streamOptions, ref str
 	return o, ref, nil
 }
 
-// parseRef reads an <agent>:<id> session reference: claude:<id>, pi:<id>
-// or droid:<id>.
+// parseRef reads an <agent>:<id> session reference: claude:<id>, pi:<id> or
+// droid:<id>.
 func parseRef(ref string) (agent, id string, err error) {
 	agent, id, ok := strings.Cut(ref, ":")
 	if !strings.HasPrefix(ref, "pi:") && !strings.HasPrefix(ref, "droid:") {

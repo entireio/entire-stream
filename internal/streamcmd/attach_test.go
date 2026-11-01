@@ -207,7 +207,7 @@ func noClaudeWrites(t *testing.T, repo, home string, transcripts ...string) {
 	}
 }
 
-// parseRef reads claude: and pi: references and refuses the others.
+// parseRef reads claude:, pi: and droid: references and refuses the others.
 func TestParseRef(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct{ ref, agent, id, err string }{
