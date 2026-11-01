@@ -214,7 +214,33 @@ line 1). If the transcript ends before event `n`, `ResetTo` returns
 `sessionsource.ErrTranscriptShrunk`. `Next` returns the same error when, at the
 end of what it has read, the transcript is shorter than that or a different file
 is at its path (truncated or replaced while streaming). It matches
-`livestream.ErrSourceChanged`, so the stream starts a new one.
+`livestream.ErrSourceChanged`, so the stream starts a new one. That is the
+default: a transcript is append-only (Claude, Pi).
+
+Rewrite handling is opt-in per agent: an agent that rewrites its transcript
+in place sets `Transcript.RewritesInPlace` (Droid rewrites its header line,
+Cursor a trailing `turn_ended` line, either on compaction). Its source
+replays a change to what was read before calling it a shrink. After each read, and at each
+end of file, `Next` checks that two windows of what it read are still at
+their offsets: the last 1 KiB read, and the last 1 KiB before the last line
+boundary consumed (which ends in a newline, so a shift within a partial line
+of repeating bytes doesn't hide); at the end of file it also checks that the
+same file is at its path. An append changes none of this. What is seen is a
+rewrite that changes or moves the bytes of either window (a shorter file,
+any length change before them that another doesn't cancel out), or a
+rename. Then it rereads from line 1 with a fresh
+adapter, as `ResetTo` does, up to the next event to produce, and compares a
+SHA-256 digest of every event's kind and body (an event's `ts` is the read
+time or comes from its line's records) with the digest of the events it
+produced. Equal, it carries on and the server sees nothing; different
+(compaction, rewind), or still fewer events 2 s after the rewrite was seen
+(a file caught half written, or a `session.close` the replay reached early,
+is retried at each wake until then, each try rereading the whole file, and
+the source wakes itself at the 2 s), `Next` returns `ErrTranscriptShrunk`.
+Not replayed: a rewrite that leaves both windows in place (same lengths, or
+length changes that cancel out before them), read on as an append; and one
+seen inside `ResetTo`, which has no digest to compare and no grace period,
+so it is `ErrTranscriptShrunk` at once.
 
 Event `ts` is the timestamp of the line's first record that has one, when it
 parses as RFC 3339; else the read time (always for `session.open` and
@@ -424,7 +450,8 @@ the ID is read from the file, never from its name:
 | Server ack lower than ours | Same `streamId`; `ResetTo(ack+1)` |
 | No state for the session | New stream |
 | Format version differs (CLI library or our rules changed) | New stream |
-| Transcript shorter than `lastAck` events (truncated or replaced): `ResetTo` or `Next` returns `ErrSourceChanged` | New stream, reported |
+| Transcript rewritten with the same events (Droid header, Cursor `turn_ended`, a rename), for an agent with `RewritesInPlace`: `Next` replays it | Same stream, nothing sent again |
+| Transcript shorter than `lastAck` events, or rewritten with other events (truncated, compacted, rewound): `ResetTo` or `Next` returns `ErrSourceChanged` | New stream, reported |
 | `SessionStart` for a session whose stream was closed (Claude resume) | New stream |
 | `409 session_closed` before this run's `session.close` (the close's ack was lost, then Claude resumed) | New stream, reported |
 
@@ -683,7 +710,14 @@ Each package with fakes at its boundary:
   and reported once, with later keys as `Convert`'s with that line empty,
   across every `ResetTo(n)` and any chunking, a never-ending one keeps the
   buffer bounded, and a line exactly at the limit streams; a shrunk
-  transcript is detected; a synthetic
+  transcript is detected, at once and without a replay unless
+  `RewritesInPlace` is set; with it, a rewrite with the same events (Droid header
+  longer or shorter, a rename, Cursor's `turn_ended` replaced, one caught
+  half written or after `Ended`, a shift inside a partial line of repeating
+  bytes or by exactly the last line's length, the partial line itself, a
+  rewrite during the replay, at every line of the subagent fixture, and
+  interleaved with reads under the race detector) carries on with a straight read's events,
+  while one with other events is a new stream; a synthetic
   Claude-shaped fixture with `Agent` calls gives `records` then
   `subagent.spawned` with the exact body, every `ResetTo(n)` included, once
   per tool call, and none with a nil `Subagents`.

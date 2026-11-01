@@ -95,10 +95,11 @@ N is always the same content for the same transcript.
 
 **Interface:** `NewStarter(client, Options)`, `Starter.Start(ctx, Transcript)` returning a
 `Session` (`Changed`, `Ended`, `Flush`, `Stop`). `Transcript` is `{SessionID,
-Agent, CWD, NewAdapter, Open, ParentSessionID, Subagents}`, where the
-optional `Subagents` (`SubagentNaming`: `ChildSessionID(agentID)`,
-`Describe(toolName, input)`) is the agent-specific part of
-`subagent.spawned`. It implements `livestream.Source` internally and
+Agent, CWD, NewAdapter, Open, ParentSessionID, Subagents, RewritesInPlace}`,
+where the optional `Subagents` (`SubagentNaming`: `ChildSessionID(agentID)`,
+`Describe(toolName, input)`) is the agent-specific part of `subagent.spawned`,
+and `RewritesInPlace` is set by an agent that rewrites its transcript in
+place. It implements `livestream.Source` internally and
 opens the stream itself, so agent layers never see the protocol.
 
 **Hides:**
@@ -117,8 +118,16 @@ opens the stream itself, so agent layers never see the protocol.
 - `ResetTo(n)`: rereading from line 1 with a fresh adapter, because adapter keys
   are only stable from line 1, and resuming inside a line's events.
 - Deterministic size caps (including the 64 MiB line limit: a longer line is
-  skipped unbuffered and reported), transcript shrink detection, the format
-  version.
+  skipped unbuffered and reported), the format version.
+- Rewrites, opt-in per agent (`Transcript.RewritesInPlace`, set by Droid and
+  Cursor; without it a transcript is append-only and a shrink or
+  replacement starts a new stream): a transcript rewritten so that the bytes at the last read
+  position move or change (the last 1 KiB read, or the 1 KiB before the last
+  line boundary), or another file at its path, is replayed from line 1 as `ResetTo` does and
+  verified by a digest of the events produced; the same events carry on
+  unseen by the server, other ones (or still fewer after 2 s) are
+  `ErrTranscriptShrunk`, a new stream. Generic: Droid's header rewrites and
+  Cursor's `turn_ended` rewrites need no agent code beyond the flag.
 - Later: redaction of each line before the adapter sees it.
 
 **Promises:** the records it emits fold, with the CLI's `Folder`, to exactly what
@@ -273,7 +282,7 @@ with the agent's exit code.
 
 | Addition | Where | What changes elsewhere |
 | --- | --- | --- |
-| A new agent that writes a JSONL transcript the CLI has an adapter for (Cursor, Droid) | A new agent package next to `claude`: its paths, its triggers, its adapter constructor | Nothing; `streamcmd` wires it |
+| A new agent that writes a JSONL transcript the CLI has an adapter for (Cursor, Droid) | A new agent package next to `claude`: its paths, its triggers, its adapter constructor, and `Transcript.RewritesInPlace` if the agent rewrites its session file rather than only appending (Droid and Cursor do) | Nothing; `streamcmd` wires it |
 | A new agent whose transcript the CLI can't adapt yet (Codex, OpenCode) | First an adapter in the CLI's `transcript` package (as `NewPiAdapter` was for Pi), then an agent package | Nothing here beyond the agent package |
 | An agent driven over ACP | An agent package whose trigger is the ACP connection instead of file watching | Nothing; it calls the same `Changed` / `Ended` |
 | Redaction | `sessionsource`, on each complete line before `Feed` | Format version bump (streams restart once) |

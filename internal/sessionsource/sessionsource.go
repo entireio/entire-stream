@@ -40,6 +40,12 @@ type Transcript struct {
 	// Subagents names the subagents this transcript's tool calls launch,
 	// for its subagent.spawned events; nil sends none.
 	Subagents *SubagentNaming
+	// RewritesInPlace is set for an agent that rewrites its transcript in
+	// place (Factory Droid, Cursor): a change to what was read is replayed
+	// from line 1 and carries on when the events produced are the same.
+	// Without it the transcript is append-only, and a shrink or a
+	// replacement starts a new stream.
+	RewritesInPlace bool
 }
 
 // Session is a started transcript stream, driven by the agent layer.

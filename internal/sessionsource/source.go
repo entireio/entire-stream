@@ -2,9 +2,11 @@ package sessionsource
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"os"
 	"runtime/debug"
@@ -126,8 +128,16 @@ type source struct {
 	skipping bool
 	reported int64 // the last skipped line reported, so a reset reports none again
 
-	maxLine int          // maxLine; tests lower it
-	report  func(string) // Options.Report, or nil
+	// With Transcript.RewritesInPlace only (see rewrite.go):
+	tail    []byte    // the last tailSize bytes read from f
+	mark    []byte    // the last tailSize bytes consumed before markEnd
+	markEnd int64     // a line boundary: the offset of buf[0] after compact
+	sum     hash.Hash // digest of the kind and body of every event produced
+	rewrite *rewrite  // a rewrite to replay before reading on, or nil
+
+	maxLine int           // maxLine; tests lower it
+	wait    time.Duration // rewriteWait; tests change it
+	report  func(string)  // Options.Report, or nil
 }
 
 var _ livestream.Source = (*source)(nil)
@@ -159,6 +169,8 @@ func newSource(t Transcript, opts Options) (*source, error) {
 		now:      time.Now,
 		next:     1,
 		maxLine:  maxLine,
+		wait:     rewriteWait,
+		sum:      sha256.New(),
 		report:   opts.Report,
 	}, nil
 }
@@ -195,10 +207,14 @@ func (s *source) Ready() <-chan struct{} { return s.ready }
 // version (see streamFormat).
 func (s *source) Format() string { return streamFormat() }
 
-// Next implements livestream.Source.
+// Next implements livestream.Source. A transcript the agent rewrites in
+// place is read by nextReplaying instead (rewrite.go).
 func (s *source) Next() (livestream.Event, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.t.RewritesInPlace {
+		return s.nextReplaying()
+	}
 	return s.produce(true)
 }
 
@@ -215,12 +231,12 @@ func (s *source) ResetTo(seq int64) error {
 		return errStopped
 	}
 	s.closeFile()
-	s.next, s.closed = 1, false
+	s.next, s.closed, s.rewrite = 1, false, nil
 	if err := s.openFile(); err != nil {
 		return err
 	}
 	for s.next < seq {
-		_, ok, err := s.produce(false)
+		_, ok, err := s.step(false)
 		if err != nil {
 			return err
 		}
@@ -247,6 +263,7 @@ func (s *source) openFile() error {
 	s.f, s.off, s.buf, s.start, s.adapter = f, 0, s.buf[:0], 0, s.t.NewAdapter()
 	s.lines, s.skipping = 0, false
 	s.spawns, s.pending, s.model = newSpawns(s.t.Subagents), nil, ""
+	s.tail, s.mark, s.markEnd = s.tail[:0], s.mark[:0], 0
 	return nil
 }
 
@@ -365,11 +382,19 @@ func (s *source) line() ([]byte, bool, error) {
 			s.lines++
 			return line, true, nil
 		case s.skipping || len(s.buf)-s.start > s.maxLine:
+			if !s.skipping && s.t.RewritesInPlace {
+				s.markBoundary() // the boundary before the line skipped
+			}
 			s.skipping = true
 			s.start = len(s.buf)
 		}
 		s.compact()
 		n, err := s.f.Read(s.buf[len(s.buf):cap(s.buf)])
+		if n > 0 && s.t.RewritesInPlace {
+			if err := s.checkRead(n); err != nil {
+				return nil, false, err
+			}
+		}
 		s.buf = s.buf[:len(s.buf)+n]
 		s.off += int64(n)
 		if n > 0 {
@@ -411,6 +436,11 @@ func sizeText(n int) string {
 // incomplete line, which line keeps within s.maxLine: the buffer grows to at
 // most s.maxLine plus one read.
 func (s *source) compact() {
+	// While a line over maxLine is skipped, buf[:start] is part of it, not
+	// a line: the last boundary stays.
+	if s.t.RewritesInPlace && !s.skipping {
+		s.markBoundary()
+	}
 	rest := s.buf[s.start:]
 	if cap(s.buf) > 4*readChunk && len(rest) < readChunk {
 		s.buf = nil
@@ -426,8 +456,13 @@ func (s *source) compact() {
 }
 
 // checkSame reports ErrTranscriptShrunk when the transcript at its path is
-// no longer the file being read, or is shorter than what was read of it.
+// no longer the file being read, or is shorter than what was read of it. A
+// transcript the agent rewrites in place is checked by checkRewritten
+// instead (rewrite.go).
 func (s *source) checkSame() error {
+	if s.t.RewritesInPlace {
+		return s.checkRewritten()
+	}
 	held, err := s.f.Stat()
 	if err != nil {
 		return fmt.Errorf("sessionsource: transcript of session %s: %w", s.t.SessionID, err)

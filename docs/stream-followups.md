@@ -312,3 +312,26 @@ what, why, and where it goes, following
     empty output, live and in checkpoints (and its image is dropped, which
     the live stream would otherwise have to cap). Where: entireio/cli
     (`transcript`, `extractUserContent`), then `go.mod`.
+
+## Rewrites
+
+40. **Rewrites the tail check can't see.** What: detect a transcript
+    rewritten while no stream reads it, and one that keeps every line's
+    length. Why: `sessionsource` tells a rewrite from an append by the last
+    1 KiB it read, the 1 KiB before its last line boundary and the file's
+    identity, and verifies a replay against a digest it keeps only in
+    memory. A rewrite that leaves those bytes in place is read on as an
+    append: one that changes no length (a same-length title), or whose
+    length changes cancel out before them (a line 1 longer and a line 2
+    shorter by as much, over 1 KiB before the end). A resume (`ResetTo`,
+    after a restart or a lower ack) rereads from line 1 with nothing to
+    compare and no grace period for a file caught half written, so a
+    transcript compacted or rewound while nothing streamed it resumes the
+    old stream with other events, and one caught half written starts a new
+    stream. Where:
+    `sessionsource` (a digest of the acked events in the stream state, via
+    `livestream`'s saved entry, or a digest of every line read); state
+    format change. Rewrite handling is also opt-in
+    (`Transcript.RewritesInPlace`, set by Droid and Cursor), so Claude and
+    Pi keep the append-only reading; once it has run in the field, make it
+    the default for every agent and drop the flag.
