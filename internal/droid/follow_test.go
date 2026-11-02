@@ -3,6 +3,7 @@ package droid
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -287,6 +288,37 @@ func TestFollowRefusesTwoNewSessions(t *testing.T) {
 	}
 	if e.reports.count(want) != 1 || e.reports.count("was refused (see above)") != 1 {
 		t.Fatalf("reports:\n%s", e.reports)
+	}
+}
+
+// A folder that grows past maxFolderFiles while Follow waits can't be
+// listed whole, so the new session's file may be missing from the listing:
+// Follow refuses it rather than waiting with no word.
+func TestFollowRefusesAFolderGrownPastTheBound(t *testing.T) {
+	t.Parallel()
+	e := newFollowEnv(t)
+	s, err := Expect(e.cfg, e.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(s.store.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i := range maxFolderFiles + 1 {
+		if err := os.WriteFile(filepath.Join(s.store.dir, fmt.Sprintf("other-%05d.txt", i)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := follow(t, e.cfg, s)
+	writeSession(t, e.home, "", e.repo, "new", "", time.Now())
+	want := fmt.Sprintf("%s: %s has more than %d entries", NotStreaming, s.store.dir, maxFolderFiles)
+	waitFor(t, "the refusal", func() bool { return e.reports.count(want) == 1 })
+	close(f.end)
+	if err := f.returned(); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.starter.count(); n != 0 {
+		t.Fatalf("started %d streams", n)
 	}
 }
 
