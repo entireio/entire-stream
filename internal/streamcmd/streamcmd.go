@@ -159,11 +159,12 @@ Run 'entire stream <command> -h' for details. Content is not redacted yet.
 `
 }
 
-// ExitCodeError carries the exit code of the agent `entire stream claude` or
-// `entire stream pi` ran, so the command exits with it. It is never 0.
+// ExitCodeError carries the exit code of the agent `entire stream claude`,
+// `entire stream pi`, `entire stream droid` or `entire stream cursor` ran, so
+// the command exits with it. It is never 0.
 type ExitCodeError struct {
 	Code  int
-	Agent string // the program that exited, "claude", "pi" or "cursor-agent"
+	Agent string // the program that exited, "claude", "pi", "droid" or "cursor-agent"
 }
 
 func (e *ExitCodeError) Error() string {

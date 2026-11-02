@@ -121,7 +121,7 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	fs.StringVar(&o.outageProxy, "outage-proxy", "", "run only an outage proxy listening on `ADDR`, forwarding to --api's host")
 	fs.Usage = func() {
 		fmt.Fprintf(stderr, "Usage: stream-replay --transcript FILE [flags]\n\n"+
-			"Replays a Claude, Pi or Cursor transcript into a working file line by line and streams it\n"+
+			"Replays a Claude, Pi, Droid or Cursor transcript into a working file line by line and streams it\n"+
 			"to entire-api's live-session ingest, imitating a live session.\n\nFlags:\n")
 		fs.VisitAll(func(f *flag.Flag) {
 			if hiddenFlags[f.Name] {
