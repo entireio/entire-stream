@@ -102,8 +102,8 @@ type follower struct {
 	// ignored holds the new files of the folder that are not the session:
 	// a Worker's, another folder's, or not a session file.
 	ignored map[string]bool
-	// ambiguous is set when two new session files appeared at once: neither
-	// is streamed.
+	// ambiguous is set when two new session files appeared at once, or the
+	// folder grew past maxFolderFiles: no file is streamed.
 	ambiguous bool
 
 	id       string                // the header's session ID, once started
@@ -247,6 +247,12 @@ func (f *follower) discover() bool {
 	}
 	if err != nil {
 		f.reportOnce("Cannot list " + st.dir + ": " + err.Error())
+		return false
+	}
+	if len(entries) > maxFolderFiles {
+		// The listing is cut: the new session's file may not be in it.
+		f.ambiguous = true
+		f.refuse(fmt.Sprintf(": %s has more than %d entries, so the new session's file can't be found in it.", st.dir, maxFolderFiles))
 		return false
 	}
 	root, err := st.openRoot()
