@@ -6,8 +6,7 @@ code: the Claude, Pi, Factory AI Droid and Cursor live streams.
 - `cmd/entire-stream`: the `entire stream` external command (`entire stream
   claude`, `entire stream pi`, `entire stream droid`, `entire stream cursor`,
   `entire stream attach claude:<id>|pi:<id>|droid:<id>|cursor:<id>`, `entire
-  stream list`, `entire stream
-  agent-help`). It installs no hooks.
+  stream list`, `entire stream agent-help`). It installs no hooks.
 - `tools/stream-replay`: developer tool, not shipped. It replays a
   transcript to entire-api and checks the server's snapshot (`--check`).
 - `tools/live-session-fake`: developer tool, not shipped. It plays scripted

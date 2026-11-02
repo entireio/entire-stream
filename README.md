@@ -103,7 +103,6 @@ the subcommands with no session (`daemon`, `search`, `update`, `mcp`,
 header line in place (a generated title, a new cwd); the stream replays the
 file and carries on.
 
-`entire stream attach claude:<id>`, `pi:<id>` or `droid:<id>` streams a session that is
 `entire stream cursor` does the same for `cursor-agent`. None given adds
 `--new-session-id <new uuid>` (a hidden cursor-agent option; one given is
 used as is); `--resume <id>` (`--resume=<id>`) is the checkout's session of
@@ -122,8 +121,8 @@ each turn, which the stream replays without a new stream. It has no tool
 results (Cursor keeps those in its own database), and subagents aren't
 streamed yet.
 
-`entire stream attach claude:<id>`, `pi:<id>` or `cursor:<id>` streams a session that is
-already running (or ran) in this checkout: its history, then what it writes,
+`entire stream attach claude:<id>`, `pi:<id>`, `droid:<id>` or `cursor:<id>`
+streams a session that is already running (or ran) in this checkout: its history, then what it writes,
 until Ctrl-C. A bare ID, a Claude subagent's ID and another checkout's
 session are refused.
 
@@ -186,11 +185,11 @@ status (each session's live link, retries, refusals) goes to
 `.entire/tmp/stream.log`. `attach` prints status to stderr.
 
 Only the agent exiting under `entire stream claude`, `pi`, `droid` or
-`cursor` closes a stream.
-Stopping otherwise (Ctrl-C on `attach`, a crash) leaves it open, and the next
-`entire stream claude -- --resume <id>`, `entire stream pi -- --session <id>`,
-`entire stream droid -- --resume <id>`, `entire stream cursor -- --resume <id>` or `attach` resumes it from the last acked event, with nothing lost or
-duplicated. Network and server failures are retried. Resuming a closed
+`cursor` closes a stream. Stopping otherwise (Ctrl-C on `attach`, a crash)
+leaves it open, and the next `entire stream claude -- --resume <id>`,
+`entire stream pi -- --session <id>`, `entire stream droid -- --resume <id>`,
+`entire stream cursor -- --resume <id>` or `attach` resumes it from the last
+acked event, with nothing lost or duplicated. Network and server failures are retried. Resuming a closed
 session starts a new stream that sends the whole transcript.
 
 Files, in `.entire/tmp/` (kept out of git: `/.entire/tmp/` is added to
