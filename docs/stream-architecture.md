@@ -237,7 +237,8 @@ each: `ErrInvalidID`, `ErrUnknownSession`, `ErrAmbiguousID`,
 **Hides:** how Droid names a session folder under `<Home>/.factory/sessions`
 (`-`, then the cwd with links resolved, without leading and trailing `/`,
 each run of `/` as `-`); that the Entire CLI names it with every
-non-alphanumeric character as `-`, so both names are scanned and a session
+non-alphanumeric character as `-`, so both names are scanned (each
+followed by nothing or `-`: `/a/repo2`'s folder is not `/a/repo`'s) and a session
 counts only when its header's `cwd` is inside the checkout; that a Worker's
 header has `callingSessionId`; that a new session is the first new file
 since the folder's files were noted (`streamcmd` notes them again just

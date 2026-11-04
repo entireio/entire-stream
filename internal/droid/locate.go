@@ -232,7 +232,7 @@ func scan(cfg Config, strict bool) ([]sessionFile, error) {
 	var files []sessionFile
 	matched := 0
 	for _, e := range folders[:min(len(folders), maxFolderFiles)] {
-		if !e.IsDir() || !slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(e.Name(), p) }) {
+		if !e.IsDir() || !slices.ContainsFunc(prefixes, func(p string) bool { return folderUnder(e.Name(), p) }) {
 			continue
 		}
 		if matched++; matched > maxFolders {
@@ -255,6 +255,16 @@ func scan(cfg Config, strict bool) ([]sessionFile, error) {
 		files = append(files, sessionFiles(st, entries)...)
 	}
 	return files, nil
+}
+
+// folderUnder reports whether session folder name is named after the
+// folder prefix is named after, or one inside it (or a sibling sharing its
+// prefix): prefix followed by nothing or a -. A folder only starting with
+// it (/a/repo2's for /a/repo) is not, so a short checkout path doesn't
+// match every folder; the header's cwd is checked anyway.
+func folderUnder(name, prefix string) bool {
+	rest, ok := strings.CutPrefix(name, prefix)
+	return ok && (rest == "" || rest[0] == '-' || strings.HasSuffix(prefix, "-"))
 }
 
 // sessionFolders lists the entries of <home>/.factory/sessions, at most
