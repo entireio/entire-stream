@@ -358,6 +358,7 @@ func TestCursorRefusals(t *testing.T) {
 		{name: "continue with none", args: []string{cursorContinueOption}, want: "no Cursor session to continue"},
 		{name: "data dir", env: "/elsewhere", want: cursorDataDirEnv},
 		{name: "an existing new ID", args: []string{cursorNewSessionOption, cursorID}, chat: ".", want: "already a Cursor session"},
+		{name: "resume where it ran, removed", args: []string{cursorResumeOption, cursorID}, chat: "gone", want: "gone, where it ran, no longer exists"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := checkout(t)

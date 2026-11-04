@@ -107,7 +107,8 @@ file and carries on.
 `--new-session-id <new uuid>` (a hidden cursor-agent option; one given is
 used, in lower case like a `--resume` ID, and refused when it is already a
 session's); `--resume <id>` (`--resume=<id>`) is the checkout's session of
-that ID, run in the folder it ran in (Cursor finds a chat by its folder);
+that ID, run in the folder it ran in (Cursor finds a chat by its folder;
+refused when that folder is gone);
 `--continue` and the `resume` subcommand become `--resume <the newest
 session of this folder>`, by Cursor's own rule. Refused before
 `cursor-agent` starts: `ls` and the picker (`--resume` without an ID, or

@@ -138,12 +138,14 @@ func runCursor(ctx context.Context, args []string, in io.Reader, out, errout io.
 		return err
 	}
 	// Cursor finds a chat by the folder it runs in: run it where the session
-	// ran.
+	// ran, which must still be there (run elsewhere, cursor-agent would not
+	// find the chat, and the stream would watch a folder it never writes).
 	if resolved(chosen.Dir) != resolved(dir) {
-		if info, err := os.Stat(chosen.Dir); err == nil && info.IsDir() {
-			dir = chosen.Dir
-			status.printf("resuming Cursor session %s in %s, where it ran", chosen.ID, relativeDir(project.Repo, dir))
+		if info, err := os.Stat(chosen.Dir); err != nil || !info.IsDir() {
+			return fmt.Errorf("--resume %s: %s, where it ran, no longer exists (or is not a folder); Cursor resumes a session only in its folder", chosen.ID, chosen.Dir)
 		}
+		dir = chosen.Dir
+		status.printf("resuming Cursor session %s in %s, where it ran", chosen.ID, relativeDir(project.Repo, dir))
 	}
 
 	s, err := startStreaming(ctx, o.streamOptions, project, chosen.ID, status, "Cursor")

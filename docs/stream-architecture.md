@@ -359,8 +359,9 @@ own beyond wiring and printing status:
   arguments are read as Commander 14 reads them (`--opt=value`, grouped
   short options, optional values; `-c` is the deprecated `--cloud`): none
   given adds `--new-session-id <uuidv4>` (`cursor.Expect`; one given is
-  kept, in lower case like a `--resume` ID), `--resume <id>` is `cursor.Locate` and runs in the folder the
-  session ran in, `--continue` and the `resume` subcommand become
+  kept, in lower case like a `--resume` ID), `--resume <id>` is
+  `cursor.Locate` and runs in the folder the session ran in (refused when
+  it is gone), `--continue` and the `resume` subcommand become
   `--resume <cursor.Latest>`. `ls`, the picker (`--resume` with no ID or
   `-N`), print mode, `--workspace`, `--worktree`, `--worktree-base`,
   `--data-dir`, `CURSOR_DATA_DIR`, `--cloud`, `--background` and the
