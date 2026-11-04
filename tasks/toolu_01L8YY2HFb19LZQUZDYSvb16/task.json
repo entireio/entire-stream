@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01L8YY2HFb19LZQUZDYSvb16",
+  "agent_id": "a9f2cf66485642006",
+  "subagent_type": "general-purpose",
+  "task_description": "Add entire-stream release setup",
+  "token_usage": {
+    "input_tokens": 136,
+    "cache_creation_tokens": 153820,
+    "cache_read_tokens": 8313622,
+    "output_tokens": 11779,
+    "api_call_count": 68
+  },
+  "started_at": "2026-11-04T16:05:45.052842-05:00",
+  "completed_at": "2026-11-04T16:24:24.109908-05:00"
+}
