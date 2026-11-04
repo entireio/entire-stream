@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01SC3QJ1RUCeozB2iE4sX8yh",
+  "agent_id": "a9a4d5dca072fc997",
+  "subagent_type": "Explore",
+  "task_description": "Redaction design for entire stream",
+  "token_usage": {
+    "input_tokens": 52,
+    "cache_creation_tokens": 85680,
+    "cache_read_tokens": 1709478,
+    "output_tokens": 1171,
+    "api_call_count": 26
+  },
+  "started_at": "2026-11-04T16:01:21.878-05:00",
+  "completed_at": "2026-11-04T16:03:22.91634-05:00"
+}

@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01P1Zohyr5Y4Nb4BsSPzZXth",
+  "agent_id": "ad69e0ed347dce749",
+  "subagent_type": "general-purpose",
+  "task_description": "Revive entire.io #5305 viewer",
+  "token_usage": {
+    "input_tokens": 112,
+    "cache_creation_tokens": 103337,
+    "cache_read_tokens": 5161766,
+    "output_tokens": 3919,
+    "api_call_count": 56
+  },
+  "started_at": "2026-11-04T16:05:45.053799-05:00",
+  "completed_at": "2026-11-04T16:19:40.580786-05:00"
+}
