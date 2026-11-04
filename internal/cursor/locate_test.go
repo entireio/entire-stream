@@ -134,6 +134,24 @@ func TestLocateInSeveralBuckets(t *testing.T) {
 	}
 }
 
+// Expect refuses an ID that is already a session's, whether its chat is in
+// any folder's bucket or its transcript in the launch folder's: Follow
+// would never see it start.
+func TestExpectRefusesAnExistingID(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t)
+	e.chat(t, "/elsewhere", id1, metaJSON("/elsewhere", 1, true, false))
+	e.transcript(t, e.repo, id2, userLine)
+	for _, id := range []string{id1, id2} {
+		if _, err := Expect(e.cfg, e.repo, id); !errors.Is(err, ErrSessionExists) {
+			t.Errorf("Expect(%s) = %v, want %v", id, err, ErrSessionExists)
+		}
+	}
+	if _, err := Expect(e.cfg, e.repo, id3); err != nil {
+		t.Errorf("Expect(%s), a new ID: %v", id3, err)
+	}
+}
+
 // Latest follows Cursor's rule for --continue in the launch folder.
 func TestLatest(t *testing.T) {
 	t.Parallel()

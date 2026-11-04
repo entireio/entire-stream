@@ -346,6 +346,7 @@ func TestCursorRefusals(t *testing.T) {
 		name string
 		args []string
 		env  string
+		chat string // a session cursorID ran in this folder of the checkout
 		want string
 	}{
 		{name: cursorPicker, args: []string{cursorResumeOption}, want: cursorPicker},
@@ -356,10 +357,18 @@ func TestCursorRefusals(t *testing.T) {
 		{name: "unknown resume", args: []string{cursorResumeOption, cursorID}, want: "no such Cursor session"},
 		{name: "continue with none", args: []string{cursorContinueOption}, want: "no Cursor session to continue"},
 		{name: "data dir", env: "/elsewhere", want: cursorDataDirEnv},
+		{name: "an existing new ID", args: []string{cursorNewSessionOption, cursorID}, chat: ".", want: "already a Cursor session"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := checkout(t)
 			r := writingCursor(t, dir, "http://127.0.0.1:1", "")
+			if tt.chat != "" {
+				repo, err := filepath.EvalSymlinks(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				cursorChat(t, r.home, filepath.Join(repo, tt.chat), cursorID, 1, cursorU1)
+			}
 			if tt.env != "" {
 				t.Setenv(cursorDataDirEnv, tt.env)
 			}

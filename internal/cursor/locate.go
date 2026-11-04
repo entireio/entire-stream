@@ -25,6 +25,9 @@ var (
 	// ErrOutsideCheckout: the session ran, or is launched, outside the
 	// checkout.
 	ErrOutsideCheckout = errors.New("the Cursor session is not in this checkout")
+	// ErrSessionExists: the ID to launch a new session with (Expect) is
+	// already a Cursor session's.
+	ErrSessionExists = errors.New("already a Cursor session")
 )
 
 const (
@@ -43,7 +46,9 @@ const (
 // folder inside it) with --new-session-id: its transcript will be in the
 // projects folder named after dir with its links resolved, as Cursor's
 // process.cwd() is. An ID in upper case is taken in lower case, as Cursor
-// makes and names them. It remembers the session folders already there, so
+// makes and names them; one that is already a session's (its chat in any
+// folder's bucket, or its transcript in dir's projects folder) is refused
+// with ErrSessionExists. It remembers the session folders already there, so
 // Follow can name the others that appear (it never streams them).
 func Expect(cfg Config, dir, id string) (Session, error) {
 	if err := checkConfig(cfg); err != nil {
@@ -66,7 +71,20 @@ func Expect(cfg Config, dir, id string) (Session, error) {
 	for _, n := range names {
 		known[n] = true
 	}
-	return Session{ID: id, Dir: dir, File: transcriptPath(cfg, folder, id), folder: folder, known: known}, nil
+	file := transcriptPath(cfg, folder, id)
+	if known[id] {
+		return Session{}, fmt.Errorf("cursor: %s is %w (%s); pass --resume %s to continue it, or no --new-session-id for a new one", id, ErrSessionExists, file, id)
+	}
+	err = eachBucket(cfg, false, func(bucket string, root *os.Root) error {
+		if _, err := root.Lstat(id); err == nil {
+			return fmt.Errorf("cursor: %s is %w (%s); pass --resume %s to continue it, or no --new-session-id for a new one", id, ErrSessionExists, filepath.Join(cfg.ConfigDir, chatsFolder, bucket, id), id)
+		}
+		return nil
+	})
+	if err != nil {
+		return Session{}, err
+	}
+	return Session{ID: id, Dir: dir, File: file, folder: folder, known: known}, nil
 }
 
 // chat is a session folder of Cursor's session list.

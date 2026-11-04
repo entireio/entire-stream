@@ -105,7 +105,8 @@ file and carries on.
 
 `entire stream cursor` does the same for `cursor-agent`. None given adds
 `--new-session-id <new uuid>` (a hidden cursor-agent option; one given is
-used as is); `--resume <id>` (`--resume=<id>`) is the checkout's session of
+used, in lower case like a `--resume` ID, and refused when it is already a
+session's); `--resume <id>` (`--resume=<id>`) is the checkout's session of
 that ID, run in the folder it ran in (Cursor finds a chat by its folder);
 `--continue` and the `resume` subcommand become `--resume <the newest
 session of this folder>`, by Cursor's own rule. Refused before

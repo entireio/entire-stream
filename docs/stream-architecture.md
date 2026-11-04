@@ -270,7 +270,8 @@ checkout's sessions, newest first, as `Listed`), and
 `Follow(ctx, cfg, Session, Starter, end)` with `pi.Follow`'s semantics.
 `Config` holds `Repo`, `DataDir` (transcripts), `ConfigDir` (the session
 list), `Report` and `FinalFlush`. Refusals wrap `ErrInvalidID`,
-`ErrUnknownSession`, `ErrOutsideCheckout` or `ErrNotRegular`. An ID given
+`ErrUnknownSession`, `ErrOutsideCheckout`, `ErrSessionExists` (`Expect`
+of an ID that is already a session's) or `ErrNotRegular`. An ID given
 in upper case is taken in lower case, as Cursor makes and names them.
 
 **Hides:** Cursor's two trees: the transcript at
