@@ -117,6 +117,23 @@ func TestLocate(t *testing.T) {
 	}
 }
 
+// A session ID in several buckets (its chat copied, or its folder renamed)
+// is the one whose meta.json was updated last.
+func TestLocateInSeveralBuckets(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t)
+	sub := filepath.Join(e.repo, "sub")
+	e.chat(t, e.repo, id1, metaJSON(e.repo, 5, true, false))
+	e.chat(t, sub, id1, metaJSON(sub, 9, true, false))
+	e.chat(t, e.repo, id2, metaJSON(e.repo, 9, true, false))
+	e.chat(t, sub, id2, metaJSON(sub, 5, true, false))
+	for id, want := range map[string]string{id1: sub, id2: e.repo} {
+		if s, err := Locate(e.cfg, id); err != nil || s.Dir != want {
+			t.Errorf("Locate(%s) = %+v, %v; want it in %s", id, s, err, want)
+		}
+	}
+}
+
 // Latest follows Cursor's rule for --continue in the launch folder.
 func TestLatest(t *testing.T) {
 	t.Parallel()

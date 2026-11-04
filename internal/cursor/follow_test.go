@@ -14,14 +14,21 @@ import (
 
 // fakeSession records what the agent package asks of one started session.
 type fakeSession struct {
-	mu      sync.Mutex
-	changed int
-	calls   []string // "ended", "flush", "stop", in order
+	mu           sync.Mutex
+	changed      int
+	changedAtEnd int      // changed when Ended was called
+	calls        []string // "ended", "flush", "stop", in order
 }
 
 func (s *fakeSession) Changed() { s.mu.Lock(); s.changed++; s.mu.Unlock() }
-func (s *fakeSession) Ended()   { s.record("ended") }
 func (s *fakeSession) Stop()    { s.record("stop") }
+
+func (s *fakeSession) Ended() {
+	s.mu.Lock()
+	s.changedAtEnd = s.changed
+	s.mu.Unlock()
+	s.record("ended")
+}
 
 func (s *fakeSession) Flush(ctx context.Context) error {
 	s.record("flush")
@@ -197,6 +204,65 @@ func TestFollowANewSession(t *testing.T) {
 	}
 }
 
+// A write Cursor makes shortly after it exits (it writes the transcript
+// asynchronously) is still read before the session is ended.
+func TestFollowReadsAWriteAfterExit(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t)
+	e.chat(t, e.repo, id1, metaJSON(e.repo, 1, true, false))
+	path := e.transcript(t, e.repo, id1, userLine)
+	s, err := Locate(e.cfg, id1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := follow(t, e.cfg, s)
+	waitFor(t, "the stream to start", func() bool { return f.starter.count() == 1 })
+	_, sess := f.starter.first()
+	before := sess.changes()
+	close(f.end)
+	// The end itself reads the transcript once; the write comes after that.
+	waitFor(t, "Changed at the end", func() bool { return sess.changes() > before })
+	written := sess.changes()
+	appendLine(t, path, userLine)
+	if err := f.returned(); err != nil {
+		t.Fatal(err)
+	}
+	sess.mu.Lock()
+	atEnd := sess.changedAtEnd
+	sess.mu.Unlock()
+	if atEnd <= written {
+		t.Errorf("ended without reading the write made after exit (Changed %d before it, %d at the end)", written, atEnd)
+	}
+	if got := sess.log(); got != "ended,flush,stop" {
+		t.Errorf("calls %q, want ended,flush,stop", got)
+	}
+}
+
+// Expect in a folder reached through a symbolic link expects the transcript
+// in the projects folder named after the physical folder, as Cursor's
+// process.cwd() is.
+func TestExpectFromALinkedFolder(t *testing.T) {
+	t.Parallel()
+	e := newTestEnv(t)
+	link := filepath.Join(filepath.Dir(e.repo), "link")
+	if err := os.Symlink(e.repo, link); err != nil {
+		t.Fatal(err)
+	}
+	cfg := e.cfg
+	cfg.Repo = link
+	s, err := Expect(cfg, link, id1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := transcriptPath(cfg, folderName(e.repo), id1); s.File != want {
+		t.Fatalf("expects %s, want %s", s.File, want)
+	}
+	f := follow(t, cfg, s)
+	e.chat(t, e.repo, id1, metaJSON(e.repo, 1, false, false))
+	e.transcript(t, e.repo, id1, userLine)
+	waitFor(t, "the stream to start", func() bool { return f.starter.count() == 1 })
+}
+
 // Should Cursor ignore --new-session-id, Follow takes the one new session
 // folder whose chat Cursor made for the launch folder, and says so.
 func TestFollowTakesTheSessionCursorNamed(t *testing.T) {
@@ -240,6 +306,26 @@ func TestFollowNeverTakesAnotherSession(t *testing.T) {
 		if f.starter.count() != 0 {
 			t.Fatal("took the other session")
 		}
+		e.transcript(t, e.repo, id1, userLine)
+		waitFor(t, "the stream to start", func() bool { return f.starter.count() == 1 })
+		if tr, _ := f.starter.first(); tr.SessionID != id1 {
+			t.Fatalf("started %s, want %s", tr.SessionID, id1)
+		}
+	})
+	t.Run("a new folder without a chat (the IDE's)", func(t *testing.T) {
+		t.Parallel()
+		e := newTestEnv(t)
+		s, err := Expect(e.cfg, e.repo, id1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := follow(t, e.cfg, s)
+		e.transcript(t, e.repo, id2, userLine) // the Cursor IDE's agent: no chat
+		time.Sleep(400 * time.Millisecond)
+		if f.starter.count() != 0 {
+			t.Fatal("took the IDE's session")
+		}
+		e.chat(t, e.repo, id1, metaJSON(e.repo, 1, false, false))
 		e.transcript(t, e.repo, id1, userLine)
 		waitFor(t, "the stream to start", func() bool { return f.starter.count() == 1 })
 		if tr, _ := f.starter.first(); tr.SessionID != id1 {
