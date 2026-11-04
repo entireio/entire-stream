@@ -242,7 +242,10 @@ own beyond wiring and printing status:
   runs `claude` in the same terminal with its exit code while
   `claude.Follow` streams, and closes `Follow`'s `end` when it exits. Status goes to a log of
   this run in `.entire/tmp/logs/` (`runLog`; the newest 10 runs' and running
-  ones' are kept) while claude runs, and a summary follows.
+  ones' are kept) while claude runs, and a summary follows. The log is the
+  run's whole record (`statusWriter`): the build's version, the lines
+  printed before claude started, and those after it exited, summary
+  included.
 - `entire stream pi`: the same launch loop for `pi`. It chooses the session
   file from pi's arguments and always runs `pi --session <absolute file>`,
   so Pi never resolves or forks one itself: none given is a new file
@@ -262,6 +265,9 @@ own beyond wiring and printing status:
   `claude:<id>` and `pi:<id>`, printed with the stream state's marks (one
   agent's failure is reported and the other's rows still print); read only,
   without credentials.
+- `entire stream version`: the build (`Version`: the release version
+  goreleaser sets with `-X`, else `go install`'s module version, else `dev`,
+  then the commit from `debug.ReadBuildInfo`).
 
 Its only flag is `--context NAME` (on `claude`, `pi` and `attach`);
 everything else comes from the environment: the checkout is the git root of
@@ -276,7 +282,8 @@ share one stream state directory per checkout (a session's lock allows one
 of them per session at a time; different sessions stream side by side).
 It refuses a symbolic link at `.entire` or `.entire/tmp`, and writes the
 status log without following one. `cmd/entire-stream` is its `main`: it exits
-with the agent's exit code.
+with the agent's exit code. Release builds come from `.goreleaser.yaml`, run
+by `.github/workflows/release.yml` on a `v*` tag.
 
 ## Where future additions go
 

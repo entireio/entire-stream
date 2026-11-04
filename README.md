@@ -21,6 +21,7 @@ entire stream pi [--context NAME] [-- pi-args…]           start a Pi session a
 entire stream attach claude:<session-id> [--context NAME]  stream a session that is already open
 entire stream attach pi:<session-id> [--context NAME]      the same, for a Pi session
 entire stream list                                         this checkout's sessions, as claude:<id> and pi:<id>
+entire stream version                                      this build: release version (or dev) and commit
 entire stream agent-help [--json]
 ```
 
@@ -29,7 +30,8 @@ Prerequisites:
 - `entire login` (or `entire login --context NAME`), and the checkout's repo
   onboarded to Entire: `entire repo view --json` shows its `repoId` and
   `apiUrl`. Only a GitHub `origin` remote resolves. (`list` needs neither.)
-- The plugin, built from this repository:
+- The plugin: a release build ([insider preview install](#insider-preview-install)),
+  or one built from this repository:
 
   ```sh
   go build -o ./bin/entire-stream ./cmd/entire-stream && entire plugin install ./bin/entire-stream
@@ -124,8 +126,12 @@ Status never lands in the agent's terminal UI. `entire stream claude`'s (or
 `pi`'s) stderr shows the target and the log path before the agent starts,
 and after it exits a summary per session (`session <id>: closed, N events
 acked`, or open, plus anything that stopped streaming). While it runs,
-status (each session's live link, retries, refusals) goes to
-`.entire/tmp/stream.log`. `attach` prints status to stderr.
+status (each session's live link, retries, refusals) goes only to a log of
+this run, `.entire/tmp/logs/<UTC start>-<pid>-<claude|pi>.log`. The log is
+the whole run's record: it starts with the build's version (`entire stream
+version`) and the lines printed before the agent started, and ends with
+those after it exited and the summary (the newest 10 runs' logs are kept).
+`attach` prints status to stderr.
 
 Only the agent exiting under `entire stream claude` or `pi` closes a stream.
 Stopping otherwise (Ctrl-C on `attach`, a crash) leaves it open, and the next
@@ -138,9 +144,9 @@ Files, in `.entire/tmp/` (kept out of git: `/.entire/tmp/` is added to
 `.git/info/exclude` unless the CLI's `.entire/.gitignore` ignores it already):
 `streams/`, a `<session>.json` and its `.lock` per session (its stream ID and
 acked events; one `entire stream claude`, `pi` or `attach` per session at a
-time),
-`stream.log` and `stream.log.1`. A symbolic link at `.entire`, `.entire/tmp`
-or one of these files is refused.
+time), and `logs/`, each run's status log (and `<log>.1`, its older part
+once it passes 1 MiB). A symbolic link at `.entire`, `.entire/tmp` or one of these files is
+refused.
 
 Limits:
 
@@ -169,8 +175,8 @@ Limits:
 - The server caps a session at 32 MiB: past it that stream stops
   (`session_too_large`), and the checkpoint keeps the full record.
 - A transcript line over 64 MiB is not streamed (it is reported in the status:
-  `.entire/tmp/stream.log` while the agent runs, stderr for `attach`); the
-  stream goes on after it, and the checkpoint keeps it.
+  the run's log in `.entire/tmp/logs/` while the agent runs, stderr for
+  `attach`); the stream goes on after it, and the checkpoint keeps it.
 - Images stream inline. One that would put its message over 1 MiB is
   replaced by a note (`[entire-stream: N-byte image omitted, …]`); the
   message's text stays, and the checkpoint keeps the image.
@@ -179,10 +185,42 @@ Details: [the spec](docs/specs/claude-stream.md),
 [the architecture](docs/stream-architecture.md) and
 [the follow-ups](docs/stream-followups.md).
 
+## Insider preview install
+
+Release builds are for Entire staff while the repository is private. `entire
+plugin install stream` (the plugin index) and `entire plugin install
+https://github.com/entireio/entire-stream` don't work for it: the CLI
+downloads release assets without a GitHub token. Download one with `gh`
+(logged in with access to this repository) and install the binary as a local
+plugin. Builds exist for `darwin_arm64`, `darwin_amd64`, `linux_arm64` and
+`linux_amd64` (no Windows yet):
+
+```sh
+dir=~/.local/share/entire-stream   # keep it: the plugin links to the binary here
+mkdir -p "$dir"
+gh release download -R entireio/entire-stream -p 'entire-stream_*_darwin_arm64.tar.gz' -O - |
+  tar -xz -C "$dir" entire-stream
+entire plugin install "$dir/entire-stream"
+entire stream version              # entire-stream 0.1.0 (<commit>)
+```
+
+`gh release download` takes the newest release; add its tag (`v0.1.0`)
+after `download` for another one. To update, run the `gh release download …
+| tar …` line again: the installed plugin is a link to `$dir/entire-stream`,
+so the next run uses the new build without reinstalling. Each run's log in
+`.entire/tmp/logs/` starts with the version that wrote it; include it with
+feedback. `entire plugin remove stream` uninstalls it.
+
+Releasing: push a `v*` tag (`git tag v0.1.0 && git push origin v0.1.0`);
+`.github/workflows/release.yml` runs the unit tests and goreleaser
+(`.goreleaser.yaml`), which publishes the archives and `checksums.txt` as
+that tag's GitHub release. `mise run release:check` validates the config and
+builds the same archives into `dist/` without publishing anything.
+
 ## Development
 
-Tooling is pinned in `mise.toml` (Go, golangci-lint, shellcheck); `mise
-install` sets it up.
+Tooling is pinned in `mise.toml` (Go, golangci-lint, shellcheck,
+goreleaser); `mise install` sets it up.
 
 ```sh
 mise run build     # entire-stream and the tools into bin/
@@ -190,6 +228,7 @@ mise run test      # unit tests
 mise run test:ci   # unit tests with -race (what CI runs)
 mise run lint      # golangci-lint, gofmt, go mod tidy, shellcheck, mise.toml
 mise run check     # fmt + lint + test:ci
+mise run release:check  # goreleaser check + a snapshot release into dist/ (nothing published)
 ```
 
 golangci-lint uses the linter set from entireio/cli but only reports issues
