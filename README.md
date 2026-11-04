@@ -94,8 +94,9 @@ session whose ID starts with it (droid gets the full ID and runs in the
 folder it ran in); `--resume --last` and `resume --last` become that form
 with the newest session of this folder. The picker (`-r` or `resume` with
 no ID), `--fork`, `--cwd`, `-w`/`--worktree`, a session link, `exec` and
-the subcommands with no session (`daemon`, `search`, `update`, `mcp`,
-`plugin`, `computer`, `doctor`, `help`) are refused. Droid rewrites its
+the subcommands with no session (Droid 1.1.0's `daemon`, `search`,
+`update`, `mcp`, `plugin`, `doctor`, `help` and the others, hidden ones
+included) are refused. Droid rewrites its
 header line in place (a generated title, a new cwd); the stream replays the
 file and carries on.
 

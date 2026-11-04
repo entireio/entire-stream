@@ -1,6 +1,7 @@
 package streamcmd
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -86,6 +87,24 @@ func TestChooseDroidSession(t *testing.T) {
 		}
 		if err != nil || !slices.Equal(got, want) || session != tt.session {
 			t.Errorf("droid %q = %q, %v (session %q); want %q (session %q)", tt.args, got, err, session, want, tt.session)
+		}
+	}
+}
+
+// Each of droid 1.1.0's subcommands (and their aliases, find and sf) is
+// refused: none starts a session to stream, and exec runs without the UI.
+func TestChooseDroidSessionRefusesSubcommands(t *testing.T) {
+	t.Parallel()
+	for cmd := range strings.FieldsSeq(`computer daemon dataset deployment doctor exec experiments find
+		help mcp plugin pull-request record-triage-input rules search sf software-factory space
+		statusline-probe update wiki-read wiki-search wiki-upload`) {
+		r := droidResolver{
+			newSession: func() error { return errors.New("looked up a session") },
+			byID:       func(string) (string, error) { return "", errors.New("looked up a session") },
+			latest:     func() (string, error) { return "", errors.New("looked up a session") },
+		}
+		if _, err := chooseDroidSession(strings.Fields(cmd+" x"), r); err == nil || !strings.Contains(err.Error(), "droid "+cmd) {
+			t.Errorf("droid %s: err = %v, want it refused", cmd, err)
 		}
 	}
 }

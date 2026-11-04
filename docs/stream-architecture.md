@@ -305,7 +305,8 @@ own beyond wiring and printing status:
   to droid, run in the folder it ran in); `--resume --last` and `resume
   --last` `droid.Latest`, given to droid by ID. The picker, `--fork`,
   `--cwd`, `-w`/`--worktree`, a session link, `exec` and the subcommands
-  with no session are refused.
+  with no session (Droid 1.1.0's, aliases and hidden ones included) are
+  refused.
 - `entire stream attach claude:<id>|pi:<id>|droid:<id>`: parses the
   reference (a bare ID, another agent and a Claude subagent are refused),
   `claude.Locate`, `pi.Locate` or `droid.Locate`, then that package's
