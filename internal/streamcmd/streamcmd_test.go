@@ -28,7 +28,7 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	streaming := []string{"context"} // claude's and attach's flags
-	top := []string{claudeUsage, attachUsage, listUsage, "-h' for details", "not redacted"}
+	top := []string{claudeUsage, attachUsage, listUsage, "-h' for details", "built-in rules only"}
 	helps := map[string]struct {
 		text  string
 		want  []string

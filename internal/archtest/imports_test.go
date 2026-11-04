@@ -36,6 +36,7 @@ var layers = []layer{
 	{pkg: module + "/internal/livestream", stdlibOnly: true},
 	{pkg: module + "/internal/sessionsource", allowed: []string{
 		module + "/internal/livestream",
+		"github.com/entireio/cli/redact",
 		"github.com/entireio/cli/transcript",
 	}, forbidden: []string{netHTTP}},
 	{pkg: module + "/internal/claude", allowed: []string{

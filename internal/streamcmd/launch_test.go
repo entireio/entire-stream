@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // Event kinds the ingest stores.
@@ -27,11 +28,12 @@ const userLine = `{"parentUuid":null,"isSidechain":false,"type":"user","message"
 
 // ingest is a minimal entire-api live-session ingest: it stores each
 // session's events in order, drops duplicates, acks them, and records the
-// streams they came on.
+// streams they came on and every request body.
 type ingest struct {
 	mu      sync.Mutex
 	kinds   map[string][]string // by session ID
 	streams map[string][]string // by session ID, each stream ID once
+	bodies  [][]byte            // every request body received, in order
 }
 
 func newIngest(t *testing.T) (*ingest, string) {
@@ -45,12 +47,14 @@ func newIngest(t *testing.T) (*ingest, string) {
 				Kind string `json:"kind"`
 			} `json:"events"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		body, err := io.ReadAll(r.Body)
+		if err != nil || json.Unmarshal(body, &req) != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		in.mu.Lock()
 		defer in.mu.Unlock()
+		in.bodies = append(in.bodies, body)
 		id, stream := r.PathValue("session"), r.PathValue("stream")
 		if !slices.Contains(in.streams[id], stream) {
 			in.streams[id] = append(in.streams[id], stream)
@@ -72,6 +76,13 @@ func (in *ingest) stored(id string) []string {
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	return append([]string(nil), in.kinds[id]...)
+}
+
+// received returns every request body the ingest got.
+func (in *ingest) received() [][]byte {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	return slices.Clone(in.bodies)
 }
 
 // streamIDs returns the streams session id's events came on.
@@ -320,7 +331,16 @@ func TestResumeOfAnUnreadableSessionLaunchesHere(t *testing.T) {
 		t.Fatal(err)
 	}
 	in, api := newIngest(t)
-	r := writingClaude(t, dir, api, "")
+	// Claude exits once the line is streamed: redacting 17 MiB under the
+	// race detector takes longer than the final flush waits.
+	streamed := filepath.Join(t.TempDir(), "streamed")
+	r := writingClaude(t, dir, api, `for i in $(seq 1200); do [ -e '`+streamed+`' ] && break; sleep 0.05; done`+"\n")
+	go func() {
+		for len(in.stored(givenID)) < 2 && t.Context().Err() == nil {
+			time.Sleep(50 * time.Millisecond)
+		}
+		_ = os.WriteFile(streamed, nil, 0o600) //nolint:errcheck // claude then waits for its timeout
+	}()
 	previous := filepath.Join(r.home, "projects", encode(repo), givenID+".jsonl")
 	if err := os.MkdirAll(filepath.Dir(previous), 0o700); err != nil {
 		t.Fatal(err)

@@ -126,7 +126,8 @@ Usage:
 
 Flags:
 ` + defaults(attachFlags(&streamOptions{}, io.Discard)) + `
-Run 'entire stream <command> -h' for details. Content is not redacted yet.
+Run 'entire stream <command> -h' for details. Secrets are redacted with the
+built-in rules only: the repo's own redaction settings are not applied yet.
 `
 }
 
@@ -231,7 +232,7 @@ func startStreaming(ctx context.Context, o streamOptions, project *gitCheckout, 
 		return nil, err
 	}
 	if apiURL != "" {
-		status.printf("streaming %s sessions of %s to %s (repo %s); content is NOT redacted", agent, project.Repo, apiURL, repoID)
+		status.printf("streaming %s sessions of %s to %s (repo %s); secrets redacted (built-in rules; the repo's redaction settings are not applied yet)", agent, project.Repo, apiURL, repoID)
 	}
 	client := livestream.NewClient(livestream.Config{
 		Credentials: creds,
