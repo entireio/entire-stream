@@ -67,7 +67,7 @@ func redactWhole(t *testing.T, data []byte) []byte {
 func TestLineByLineRedactionEqualsWholeFile(t *testing.T) {
 	t.Parallel()
 	inputs := map[string][]byte{}
-	for _, path := range append(fixtures, "testdata/claude_subagents.jsonl") {
+	for _, path := range allFixtures {
 		inputs[filepath.Base(path)] = readFixture(t, path)
 	}
 	for _, st := range secretTranscripts() {
@@ -94,7 +94,7 @@ func TestStreamedSecretsAreRedacted(t *testing.T) {
 			t.Parallel()
 			tr := fileTranscript(writeTemp(t, st.data))
 			tr.NewAdapter = st.adapter
-			s := newTestSource(t, tr)
+			s := newUncachedSource(t, tr)
 			events := drain(t, s)
 			if err := s.ResetTo(3); err != nil {
 				t.Fatal(err)
@@ -136,7 +136,7 @@ func TestRedactionFailureProducesNothing(t *testing.T) {
 	redact.WithScannerDegradedSole(t) // process-wide: not parallel
 	st := secretTranscripts()[0]
 	tr := fileTranscript(writeTemp(t, st.data))
-	s := newTestSource(t, tr)
+	s := newUncachedSource(t, tr)
 	if e, ok, err := s.Next(); err != nil || !ok || e.Kind != kindOpen {
 		t.Fatalf("first Next = %s, %v, %v; want session.open", e.Kind, ok, err)
 	}

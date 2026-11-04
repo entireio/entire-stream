@@ -2,19 +2,23 @@ package sessionsource
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
 
+	"github.com/entireio/cli/redact"
 	"github.com/entireio/cli/transcript"
 
 	"github.com/entireio/entire-stream/internal/livestream"
@@ -23,6 +27,9 @@ import (
 // fixtures are real Claude Code transcripts (from the CLI's transcript
 // testdata).
 var fixtures = []string{"testdata/claude_full.jsonl", "testdata/claude_full2.jsonl"}
+
+// allFixtures are the transcript fixtures in testdata.
+var allFixtures = append(slices.Clone(fixtures), "testdata/claude_subagents.jsonl")
 
 var foldOpts = transcript.Options{Agent: "claude-code", CLIVersion: "0.5.1"}
 
@@ -39,7 +46,33 @@ func fileTranscript(path string) Transcript {
 	}
 }
 
+// newTestSource is newSource for tests: its read time is readTime, and it
+// starts knowing the clean lines (see redact) that the test sources before
+// it found, and those of every fixture, as a source that has read them once
+// does. A test that reads the same lines with many sources then redacts
+// each line for real once, not once per source: under the race detector
+// redacting claude_full2.jsonl takes about 5 s. Lines with secrets are
+// never clean, so they are always redacted for real.
 func newTestSource(t *testing.T, tr Transcript) *source {
+	t.Helper()
+	s := newUncachedSource(t, tr)
+	seenClean.Lock()
+	maps.Copy(s.clean, knownClean())
+	maps.Copy(s.clean, seenClean.set)
+	seenClean.Unlock()
+	t.Cleanup(func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		seenClean.Lock()
+		defer seenClean.Unlock()
+		maps.Copy(seenClean.set, s.clean)
+	})
+	return s
+}
+
+// newUncachedSource is newTestSource knowing no clean lines: every line it
+// reads is redacted for real.
+func newUncachedSource(t *testing.T, tr Transcript) *source {
 	t.Helper()
 	s, err := newSource(tr, Options{CLIVersion: "0.1.0"})
 	if err != nil {
@@ -49,6 +82,37 @@ func newTestSource(t *testing.T, tr Transcript) *source {
 	t.Cleanup(s.close)
 	return s
 }
+
+// seenClean is the clean lines the test sources found, shared with the
+// sources created after them.
+var seenClean = struct {
+	sync.Mutex
+
+	set map[[sha256.Size]byte]struct{}
+}{set: map[[sha256.Size]byte]struct{}{}}
+
+// knownClean is the digests of the fixtures' lines that redact.JSONLBytes
+// leaves unchanged, computed once with the real redaction, so that tests
+// starting side by side don't each redact the same fixture.
+var knownClean = sync.OnceValue(func() map[[sha256.Size]byte]struct{} {
+	clean := map[[sha256.Size]byte]struct{}{}
+	for _, path := range allFixtures {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			panic(err)
+		}
+		for line := range bytes.Lines(data) {
+			r, err := redact.JSONLBytes(line)
+			if err != nil {
+				panic(err)
+			}
+			if bytes.Equal(r.Bytes(), line) {
+				clean[sha256.Sum256(line)] = struct{}{}
+			}
+		}
+	}
+	return clean
+})
 
 // drain returns every event the source has now.
 func drain(t *testing.T, s *source) []livestream.Event {
@@ -131,15 +195,18 @@ func requireSameEvents(t *testing.T, got, want []livestream.Event) {
 	}
 }
 
+// Read uncached, so every fixture line is redacted for real.
 func TestFoldEqualsConvert(t *testing.T) {
-	for _, path := range fixtures {
+	t.Parallel()
+	for _, path := range allFixtures {
 		t.Run(filepath.Base(path), func(t *testing.T) {
+			t.Parallel()
 			data := readFixture(t, path)
 			want, err := transcript.Convert(data, foldOpts)
 			if err != nil {
 				t.Fatal(err)
 			}
-			events := drain(t, newTestSource(t, fileTranscript(path)))
+			events := drain(t, newUncachedSource(t, fileTranscript(path)))
 			if len(events) < 2 || events[0].Kind != kindOpen {
 				t.Fatalf("want session.open and records, got %d events", len(events))
 			}
@@ -353,6 +420,7 @@ func oversized(t *testing.T) []byte {
 }
 
 func TestCapsAreDeterministicAndBounded(t *testing.T) {
+	t.Parallel()
 	path := writeTemp(t, oversized(t))
 	events := drain(t, newTestSource(t, fileTranscript(path)))
 	requireSameEvents(t, drain(t, newTestSource(t, fileTranscript(path))), events)
@@ -525,6 +593,7 @@ func TestOversizedToolResultImagesAreDroppedNotTheMessage(t *testing.T) {
 // message's text and tool call stay; an output holding images is cut only
 // after they are dropped, so no truncated base64 streams.
 func TestInlinedToolOutputIsCut(t *testing.T) {
+	t.Parallel()
 	const marker = "[entire-stream: truncated "
 	for _, tc := range []struct {
 		name    string
@@ -606,6 +675,7 @@ func piToolResult(t *testing.T, content string) (text, call, output string) {
 // The event cap drops images from the record as the record cap left it:
 // text already cut stays cut, and only the image goes.
 func TestEventCapDropsImagesFromTheCutRecord(t *testing.T) {
+	t.Parallel()
 	text, image := strings.Repeat("t", 5<<20), strings.Repeat("I", 500<<10)
 	var records []transcript.Record
 	for _, id := range []string{"a", "b", "c"} {
