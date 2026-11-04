@@ -708,11 +708,13 @@ stream state read without its locks and never through a symbolic link.
 
 Prints `entire-stream <version>`: the release's version, which goreleaser
 sets at release (`-X …/internal/streamcmd.version={{.Version}}`, e.g.
-`0.1.0`), else the module version `go install …@<version>` records, else
-`dev`; then, when the build recorded it (`debug.ReadBuildInfo`'s
-`vcs.revision`, `vcs.modified`), the commit's first 12 characters, with
-`-dirty` for uncommitted changes: `0.1.0 (3efb0231a2b4)`, `dev
-(3efb0231a2b4-dirty)`, or `dev` from `go run` and `go test`. No flags and
+`0.1.0`), else the main module's version the Go toolchain stamped (`go
+install …@<version>`'s, or for `go build` in a checkout a pseudo-version,
+`+dirty` with uncommitted changes), else `dev`; then, when the build
+recorded it (`debug.ReadBuildInfo`'s `vcs.revision`, `vcs.modified`), the
+commit's first 12 characters, with `-dirty` for uncommitted changes:
+`0.1.0 (3efb0231a2b4)`, `v0.0.0-20261104212218-3efb0231a2b4
+(3efb0231a2b4)`, or `dev` from `go run` and `go test`. No flags and
 no arguments; it needs no checkout or credentials. It is not
 `session.open`'s `cliVersion` (the installed CLI's).
 

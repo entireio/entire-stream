@@ -266,7 +266,7 @@ own beyond wiring and printing status:
   agent's failure is reported and the other's rows still print); read only,
   without credentials.
 - `entire stream version`: the build (`Version`: the release version
-  goreleaser sets with `-X`, else `go install`'s module version, else `dev`,
+  goreleaser sets with `-X`, else the module version Go stamped, else `dev`,
   then the commit from `debug.ReadBuildInfo`).
 
 Its only flag is `--context NAME` (on `claude`, `pi` and `attach`);

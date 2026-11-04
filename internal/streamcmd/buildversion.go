@@ -11,9 +11,10 @@ import (
 const versionUsage = "entire stream version"
 
 // versionAbout describes `entire stream version` in its -h.
-const versionAbout = `Prints this build of entire-stream: its release version (dev for a local
-build) and, when the build recorded it, the commit it was built from. Each
-run's status log in .entire/tmp/logs/ starts with the same line.
+const versionAbout = `Prints this build of entire-stream: its release version (for a local build,
+the pseudo-version Go stamps, or dev) and, when the build recorded it, the
+commit it was built from. Each run's status log in .entire/tmp/logs/ starts
+with the same line.
 `
 
 // version is the release this binary is, set when it is released
@@ -22,10 +23,12 @@ run's status log in .entire/tmp/logs/ starts with the same line.
 var version string
 
 // Version is this build of entire-stream: the release's version, else the
-// module version `go install …@<version>` records, else "dev"; then, when
-// the build recorded it, the commit it was built from, "-dirty" with
-// uncommitted changes. E.g. "0.1.0 (3efb0231a2b4)", "dev (3efb0231a2b4-dirty)"
-// or "dev" (go run, go test).
+// main module's version the Go toolchain stamped (`go install …@<version>`'s,
+// or for `go build` in a checkout a pseudo-version, "+dirty" with
+// uncommitted changes), else "dev"; then, when the build recorded it, the
+// commit it was built from, "-dirty" with uncommitted changes. E.g.
+// "0.1.0 (3efb0231a2b4)", "v0.0.0-20261104212218-3efb0231a2b4
+// (3efb0231a2b4)", or "dev" (go run, go test).
 func Version() string {
 	info, _ := debug.ReadBuildInfo()
 	return versionFrom(version, info)

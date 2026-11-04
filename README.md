@@ -21,7 +21,7 @@ entire stream pi [--context NAME] [-- pi-args…]           start a Pi session a
 entire stream attach claude:<session-id> [--context NAME]  stream a session that is already open
 entire stream attach pi:<session-id> [--context NAME]      the same, for a Pi session
 entire stream list                                         this checkout's sessions, as claude:<id> and pi:<id>
-entire stream version                                      this build: release version (or dev) and commit
+entire stream version                                      this build: release (or pseudo-) version and commit
 entire stream agent-help [--json]
 ```
 
