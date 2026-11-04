@@ -169,6 +169,42 @@ for a in "$@"; do [ "$a" = token ] && { echo tok-SECRET-123; exit 0; }; done; ec
 	}
 }
 
+// A relative FACTORY_HOME_OVERRIDE is resolved against the folder entire
+// stream runs in, and droid gets it so, absolute: droid may run in another
+// folder (a resumed session runs where it ran), where the relative one
+// would name another home.
+func TestDroidGetsAnAbsoluteHome(t *testing.T) {
+	dir := checkout(t)
+	in, api := newIngest(t)
+	envFile := filepath.Join(t.TempDir(), "env")
+	r := writingDroid(t, dir, api, `printf '%s' "$FACTORY_HOME_OVERRIDE" > '`+envFile+`'
+printf '%s\n%s\n' "$HDR" "$USER" > "$FILE"
+`)
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rel, err := filepath.Rel(wd, r.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(droidHomeEnv, rel)
+	var term syncBuffer
+	if err := Run(t.Context(), r.args, strings.NewReader(""), &term, &term); err != nil {
+		t.Fatalf("err = %v\n%s", err, term.String())
+	}
+	got, err := os.ReadFile(envFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != filepath.Join(wd, rel) {
+		t.Errorf("droid's %s = %q, want %q", droidHomeEnv, got, filepath.Join(wd, rel))
+	}
+	if len(in.stored(fakeDroidID)) == 0 {
+		t.Errorf("the session in %s was not streamed\n%s", r.home, term.String())
+	}
+}
+
 // Droid rewrites its header line in place mid-session, longer and then
 // shorter (a title, then lastCwd): the stream replays it and carries on,
 // with every message once and no new stream.

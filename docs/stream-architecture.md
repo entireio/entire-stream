@@ -322,7 +322,8 @@ Its only flag is `--context NAME` (on `claude`, `pi`, `droid` and
 git root of the current folder, `claude`, `pi`, `droid` and `entire` are
 run from `PATH`, Claude's home is `$CLAUDE_CONFIG_DIR` (else `~/.claude`),
 Pi's is `$PI_CODING_AGENT_DIR` (else `~/.pi/agent`), Droid's `.factory` is
-in `$FACTORY_HOME_OVERRIDE` (else `~`), and a local entire-api target
+in `$FACTORY_HOME_OVERRIDE` (else `~`; given to `droid` absolute, as droid
+may run in another folder), and a local entire-api target
 is `ENTIRE_STREAM_API` and `ENTIRE_STREAM_REPO_ID`.
 
 The streaming commands resolve the checkout (git), keep `.entire/tmp/` out

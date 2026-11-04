@@ -247,7 +247,9 @@ what, why, and where it goes, following
     (or `CLAUDE_CONFIG_DIR`) is resolved against `entire stream`'s folder,
     but the agent inherits it unchanged and may run in another folder (a
     resumed session runs where it ran), so they can read different homes.
-    Where: `streamcmd` (`launch`: set it in the child's environment).
+    `entire stream droid` already does this for `FACTORY_HOME_OVERRIDE`
+    (`launchConfig.env`). Where: `streamcmd` (`runClaude`, `runPi`: set
+    `launchConfig.env`).
 
 33. **`pi.Latest` reads at most 16 384 entries of a folder.** What: find the
     newest session of a larger folder. Why: it reads the folder's first

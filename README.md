@@ -123,7 +123,8 @@ Everything else comes from the environment:
   forwards it), and so any provider API key `pi` reads from the environment
   (forward it too, or keep it in Pi's own login).
 - Droid's sessions are in `$FACTORY_HOME_OVERRIDE/.factory`, else
-  `~/.factory`. If the dispatcher filters `FACTORY_HOME_OVERRIDE` out too,
+  `~/.factory`; a relative `FACTORY_HOME_OVERRIDE` is resolved against the
+  folder `entire stream droid` runs in and given to `droid` absolute. If the dispatcher filters `FACTORY_HOME_OVERRIDE` out too,
   forward it with `ENTIRE_PLUGIN_ENV=FACTORY_HOME_OVERRIDE`.
 - Local development: `ENTIRE_STREAM_API=URL` (an entire-api base URL) and
   `ENTIRE_STREAM_REPO_ID=ULID` replace the resolved target (with both, `entire

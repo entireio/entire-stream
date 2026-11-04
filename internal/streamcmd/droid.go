@@ -84,6 +84,12 @@ func runDroid(ctx context.Context, args []string, in io.Reader, out, errout io.W
 	if err != nil {
 		return err
 	}
+	var env []string
+	if os.Getenv(droidHomeEnv) != "" {
+		// droid resolves a relative one against its own folder, which may
+		// not be this one: give it the home the stream watches.
+		env = []string{droidHomeEnv + "=" + home}
+	}
 	status := &statusWriter{w: errout, agent: droidLabel, program: droidBinName}
 	dir := launchDir(project.Repo)
 	cfg := droid.Config{Repo: project.Repo, Home: home, Report: status.line}
@@ -149,7 +155,7 @@ func runDroid(ctx context.Context, args []string, in io.Reader, out, errout io.W
 	}
 	label := cmp.Or(chosen.ID, "(new)")
 	err = launch(ctx, launchConfig{
-		bin: droidBin, args: droidArgs, dir: dir, in: in, out: out, errout: errout,
+		bin: droidBin, args: droidArgs, dir: dir, env: env, in: in, out: out, errout: errout,
 		agent: droidBinName,
 		follow: func(ctx context.Context, end <-chan struct{}) error {
 			if err := droid.Follow(ctx, cfg, chosen, s.starter, end); err != nil {
