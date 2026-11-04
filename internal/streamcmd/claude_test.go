@@ -296,7 +296,7 @@ func TestStatusLogRotatesAndKeepsStops(t *testing.T) {
 }
 
 // A stream that starts after a retry takes its start failures, and for Pi
-// its refusals, out of the summary; another session's stay.
+// and Droid its refusals, out of the summary; another session's stay.
 func TestSummaryDropsFailuresAStartRetried(t *testing.T) {
 	t.Parallel()
 	var term bytes.Buffer
@@ -310,15 +310,17 @@ func TestSummaryDropsFailuresAStartRetried(t *testing.T) {
 		"Claude session c2: cannot start its stream: state locked",
 		"Not streaming Pi session file /x: the first entry is not a Pi session header.",
 		"Not streaming Pi session p1: cannot start its stream: state locked",
+		"Not streaming Droid session file /d: the first line is not a Droid session header.",
 		"Streaming Claude session c1",
 		"Streaming Pi session p1",
+		"Streaming Droid session d1",
 	} {
 		s.line(l)
 	}
 	s.toTerminal()
 	s.summary(nil, filepath.Join(t.TempDir(), "none.json"), logPath)
 	out := term.String()
-	if strings.Contains(out, "c1: cannot start") || strings.Contains(out, "Not streaming Pi") || !strings.Contains(out, "c2: cannot start") {
+	if strings.Contains(out, "c1: cannot start") || strings.Contains(out, "Not streaming Pi") || strings.Contains(out, "Not streaming Droid") || !strings.Contains(out, "c2: cannot start") {
 		t.Errorf("summary keeps a retried start's failures, or drops another session's:\n%s", out)
 	}
 }

@@ -1,6 +1,7 @@
 package droid
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -429,6 +430,98 @@ func TestFollowReportsANewFileOfAnotherFolder(t *testing.T) {
 	}
 	if e.reports.count("was not written") != 0 || e.reports.count("elsewhere.jsonl ("+why+")") != 1 || e.reports.count(why) != 2 {
 		t.Fatalf("reports:\n%s", e.reports)
+	}
+}
+
+// The session's file caught with its header half written is neither set
+// aside nor reported: it is read again once the header is complete.
+func TestFollowWaitsForAHalfWrittenHeader(t *testing.T) {
+	t.Parallel()
+	e := newFollowEnv(t)
+	s, err := Expect(e.cfg, e.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(s.store.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f := follow(t, e.cfg, s)
+	file := filepath.Join(s.store.dir, "half.jsonl")
+	header := headerLine("half", e.repo, "")
+	if err := os.WriteFile(file, []byte(header[:20]), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(3 * changeDelay)
+	if err := os.WriteFile(file, []byte(header+"\n"+userLine("m1", "hi")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if tr, _ := f.started(); tr.SessionID != "half" {
+		t.Fatalf("started %s, want half", tr.SessionID)
+	}
+	if e.reports.count("half.jsonl") != 0 {
+		t.Fatalf("reports:\n%s", e.reports)
+	}
+}
+
+// A write just before droid exits, seen only as end closes, is read
+// before the session ends: the end waits for the file to be quiet.
+func TestFollowReadsAWriteAtTheEnd(t *testing.T) {
+	t.Parallel()
+	e := newFollowEnv(t)
+	file := writeSession(t, e.home, "", e.repo, "s1", "", time.Now())
+	s, err := Locate(e.cfg, "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := follow(t, e.cfg, s)
+	_, sess := f.started()
+	waitFor(t, "the initial Changed", func() bool { return sess.changes() > 0 })
+	time.Sleep(2 * changeDelay) // nothing pending
+	base := sess.changes()
+	appendLines(t, file, userLine("m2", "last"))
+	close(f.end)
+	if err := f.returned(); err != nil {
+		t.Fatal(err)
+	}
+	if calls, _ := sess.log(); sess.changes() <= base || calls != "ended,flush,stop" {
+		t.Fatalf("%d Changed after the last write, then %q; want one before ended,flush,stop", sess.changes()-base, calls)
+	}
+}
+
+// A located session whose file is rewritten before Follow reads it is
+// still refused when its header no longer fits: another session's ID, a
+// Worker's, or a cwd outside the checkout.
+func TestFollowRefusesALocatedFileThatChanged(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name, id, cwd, calling, why string
+	}{
+		{name: "another ID", id: "s2", why: "its header names session s2, not s1"},
+		{name: "a Worker's", id: "s1", calling: "parent", why: "it is a Worker's session"},
+		{name: "outside", id: "s1", cwd: "/elsewhere", why: "it ran in /elsewhere, outside"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := newFollowEnv(t)
+			file := writeSession(t, e.home, "", e.repo, "s1", "", time.Now())
+			s, err := Locate(e.cfg, "s1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			cwd := cmp.Or(tt.cwd, e.repo)
+			if err := os.WriteFile(file, []byte(headerLine(tt.id, cwd, tt.calling)+"\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			end := make(chan struct{})
+			close(end)
+			starter := &fakeStarter{}
+			if err := Follow(t.Context(), e.cfg, s, starter, end); err != nil {
+				t.Fatal(err)
+			}
+			if starter.count() != 0 || e.reports.count(NotStreaming) != 1 || e.reports.count(tt.why) != 1 {
+				t.Fatalf("started %d streams; reports:\n%s", starter.count(), e.reports)
+			}
+		})
 	}
 }
 
