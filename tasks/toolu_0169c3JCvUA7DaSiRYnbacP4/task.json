@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_0169c3JCvUA7DaSiRYnbacP4",
+  "agent_id": "ae30b4a4715a160c1",
+  "subagent_type": "superpowers:code-reviewer",
+  "task_description": "Adversarial review: Droid #25",
+  "token_usage": {
+    "input_tokens": 172,
+    "cache_creation_tokens": 208075,
+    "cache_read_tokens": 11238509,
+    "output_tokens": 14225,
+    "api_call_count": 69
+  },
+  "started_at": "2026-11-04T13:37:36.211431-05:00",
+  "completed_at": "2026-11-04T13:46:12.05498-05:00"
+}

@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01GcwaZhYiZ3hfgLe9Dzexg9",
+  "agent_id": "abc716904d4cf7494",
+  "subagent_type": "Explore",
+  "task_description": "Survey entire stream prod readiness",
+  "token_usage": {
+    "input_tokens": 72,
+    "cache_creation_tokens": 105800,
+    "cache_read_tokens": 2901111,
+    "output_tokens": 666,
+    "api_call_count": 36
+  },
+  "started_at": "2026-11-04T13:47:11.187903-05:00",
+  "completed_at": "2026-11-04T13:50:02.219788-05:00"
+}

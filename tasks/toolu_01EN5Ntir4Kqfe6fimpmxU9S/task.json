@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01EN5Ntir4Kqfe6fimpmxU9S",
+  "agent_id": "a1a66f4800460b460",
+  "subagent_type": "superpowers:code-reviewer",
+  "task_description": "Adversarial review: Cursor #26",
+  "token_usage": {
+    "input_tokens": 102,
+    "cache_creation_tokens": 181549,
+    "cache_read_tokens": 7043096,
+    "output_tokens": 11976,
+    "api_call_count": 51
+  },
+  "started_at": "2026-11-04T13:37:36.212181-05:00",
+  "completed_at": "2026-11-04T13:49:47.76907-05:00"
+}
