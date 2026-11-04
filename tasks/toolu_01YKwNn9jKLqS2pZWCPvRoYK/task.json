@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01YKwNn9jKLqS2pZWCPvRoYK",
+  "agent_id": "a9c1b3d565e65ca4b",
+  "subagent_type": "general-purpose",
+  "task_description": "Fix Droid adversarial findings",
+  "token_usage": {
+    "input_tokens": 176,
+    "cache_creation_tokens": 190706,
+    "cache_read_tokens": 14096690,
+    "output_tokens": 20772,
+    "api_call_count": 88
+  },
+  "started_at": "2026-11-04T13:53:27.876192-05:00",
+  "completed_at": "2026-11-04T14:18:58.04747-05:00"
+}
