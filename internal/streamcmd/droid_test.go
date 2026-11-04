@@ -135,6 +135,40 @@ printf '%s\n%s\n%s\n' "$HDR" "$USER" "$ASSISTANT" > "$FILE"
 	}
 }
 
+// Another droid's new session, written in the launch folder's session
+// folder while the stream starts (credentials, the API) and so after the
+// session was chosen but before droid is launched, is not taken for this
+// droid's: the folder's files are noted just before launch.
+func TestDroidSkipsASessionWrittenBeforeLaunch(t *testing.T) {
+	dir := checkout(t)
+	in, api := newIngest(t)
+	r := writingDroid(t, dir, api, `printf '%s\n%s\n' "$HDR" "$USER" > "$FILE"
+`)
+	repo, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const foreignID = "0d1efa4e-0000-4000-8000-0000000000ff"
+	folder := filepath.Join(r.home, ".factory", "sessions", droidFolder(repo))
+	foreign := filepath.Join(folder, foreignID+".jsonl")
+	// The fake entire writes it when the stream asks for a token.
+	entire := script(t, "entire", `mkdir -p '`+folder+`'
+[ -f '`+foreign+`' ] || printf '%s\n%s\n' '`+droidHeader(foreignID, repo, "")+`' '`+droidUserLine+`' > '`+foreign+`'
+for a in "$@"; do [ "$a" = token ] && { echo tok-SECRET-123; exit 0; }; done; echo "unexpected $*" >&2; exit 2
+`)
+	t.Setenv("PATH", filepath.Dir(entire)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	var term syncBuffer
+	if err := Run(t.Context(), r.args, strings.NewReader(""), &term, &term); err != nil {
+		t.Fatalf("err = %v\n%s", err, term.String())
+	}
+	if _, err := os.Stat(foreign); err != nil {
+		t.Fatalf("the fake entire wrote no session: %v", err)
+	}
+	if ids := in.ids(); !slices.Equal(ids, []string{fakeDroidID}) {
+		t.Fatalf("streamed sessions %q, want only %s\n%s", ids, fakeDroidID, term.String())
+	}
+}
+
 // Droid rewrites its header line in place mid-session, longer and then
 // shorter (a title, then lastCwd): the stream replays it and carries on,
 // with every message once and no new stream.

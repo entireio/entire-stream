@@ -240,7 +240,8 @@ each run of `/` as `-`); that the Entire CLI names it with every
 non-alphanumeric character as `-`, so both names are scanned and a session
 counts only when its header's `cwd` is inside the checkout; that a Worker's
 header has `callingSessionId`; that a new session is the first new file
-after launch whose complete header is not a Worker's and names the launch
+since the folder's files were noted (`streamcmd` notes them again just
+before it launches droid, after the stream started) whose complete header is not a Worker's and names the launch
 folder, that two at once are both refused, and that each other new file is
 reported once with why it isn't the session (and named at the end when
 none was), while one it couldn't read is read again on the folder's next

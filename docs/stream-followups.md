@@ -354,9 +354,11 @@ what, why, and where it goes, following
     `droid` creates without relying on timing. Why: Droid takes no session
     ID for a new interactive session, so `droid.Follow` takes the first new
     file of the launch folder's session folder whose header isn't a
-    Worker's and names the launch folder. Two at once are refused, but
-    another `droid` starting a session there just before ours writes its
-    file would be taken for ours. Where: `droid` (`Expect`, `discover`),
+    Worker's and names the launch folder. Two at once are refused, and the
+    folder's files are noted just before droid is launched (not before
+    the stream starts, which waits on the network), but another `droid`
+    starting a session there between that and ours writing its file would
+    still be taken for ours. Where: `droid` (`Expect`, `discover`),
     e.g. by the child's PID if Droid records it, or a session ID option if
     Factory adds one.
 

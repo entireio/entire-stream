@@ -194,7 +194,8 @@ Limits:
 - A new Droid session is told apart from other droids' only by its file
   appearing after launch in the launch folder's session folder: another
   `droid` starting a session there at the same moment makes both refused,
-  and one starting just before ours writes its file could be taken for it.
+  and one starting after droid is launched but before ours writes its file
+  could be taken for it.
 - No turn events (`turn.start`, `turn.end`: postponed). Subagents are child
   sessions, linked from the parent by `subagent.spawned`.
 - Repo resolution needs a GitHub `origin` remote (or `ENTIRE_STREAM_API` and
