@@ -241,7 +241,10 @@ non-alphanumeric character as `-`, so both names are scanned and a session
 counts only when its header's `cwd` is inside the checkout; that a Worker's
 header has `callingSessionId`; that a new session is the first new file
 after launch whose complete header is not a Worker's and names the launch
-folder, and that two at once are both refused; waiting for a folder Droid
+folder, that two at once are both refused, and that each other new file is
+reported once with why it isn't the session (and named at the end when
+none was), while one it couldn't read is read again on the folder's next
+write; waiting for a folder Droid
 hasn't created; native file notifications, safe paths, the debounce and the
 end settle (as `pi`'s), and which CLI adapter to build
 (`transcript.NewDroidAdapter`). Droid rewrites the header line in place, or

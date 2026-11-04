@@ -260,7 +260,7 @@ func TestFollowSkipsFilesFromBeforeLaunch(t *testing.T) {
 	}
 	writeSession(t, e.home, "", e.repo, "new", "", time.Now())
 	if tr, _ := f.started(); tr.SessionID != "new" {
-		t.Fatalf("started %s, want new", tr.SessionID)
+		t.Fatalf("started %s, want new; reports:\n%s", tr.SessionID, e.reports)
 	}
 }
 
@@ -367,6 +367,68 @@ func TestFollowLocatedSessionThroughRewrites(t *testing.T) {
 	}
 	if calls, _ := sess.log(); calls != "stop" {
 		t.Fatalf("calls %q, want only stop: the stream stays open", calls)
+	}
+}
+
+// A new file that can't be read for a moment (here: its mode, as with a
+// file vanished or open-file limits) is looked at again on the folder's
+// next write, not set aside for good.
+func TestFollowRetriesANewFileItCouldNotRead(t *testing.T) {
+	t.Parallel()
+	e := newFollowEnv(t)
+	s, err := Expect(e.cfg, e.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(s.store.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f := follow(t, e.cfg, s)
+	file := filepath.Join(s.store.dir, "retried.jsonl")
+	if err := os.WriteFile(file, []byte(headerLine("retried", e.repo, "")+"\n"), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the read failure", func() bool { return e.reports.count("Cannot read new Droid session file "+file) == 1 })
+	if err := os.Chmod(file, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	appendLines(t, file, userLine("m1", "hi"))
+	// kqueue can't watch a file it couldn't open, so the write is seen
+	// through the folder: Droid writes <id>.settings.json beside it.
+	if err := os.WriteFile(filepath.Join(s.store.dir, "retried.settings.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if tr, _ := f.started(); tr.SessionID != "retried" {
+		t.Fatalf("started %s, want retried; reports:\n%s", tr.SessionID, e.reports)
+	}
+}
+
+// A new file of the folder that ran in another folder (the launch folder
+// mis-cased, say) is not the session: it is reported once with why, and
+// the end names it rather than saying no file was written.
+func TestFollowReportsANewFileOfAnotherFolder(t *testing.T) {
+	t.Parallel()
+	e := newFollowEnv(t)
+	s, err := Expect(e.cfg, e.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := follow(t, e.cfg, s)
+	other := filepath.Join(filepath.Dir(e.repo), "Other")
+	writeSession(t, e.home, folderName(e.repo), other, "elsewhere", "", time.Now())
+	why := "it ran in " + other + ", not " + e.repo
+	waitFor(t, "the report", func() bool { return e.reports.count(why) == 1 })
+	appendLines(t, filepath.Join(s.store.dir, "elsewhere.jsonl"), userLine("m2", "more"))
+	time.Sleep(2 * changeDelay)
+	close(f.end)
+	if err := f.returned(); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.starter.count(); n != 0 {
+		t.Fatalf("started %d streams", n)
+	}
+	if e.reports.count("was not written") != 0 || e.reports.count("elsewhere.jsonl ("+why+")") != 1 || e.reports.count(why) != 2 {
+		t.Fatalf("reports:\n%s", e.reports)
 	}
 }
 

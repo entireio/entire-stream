@@ -86,6 +86,9 @@ the first new file of this folder's session folder
 (`<home>/.factory/sessions/-<folder, its slashes as ->/<id>.jsonl`) whose
 header isn't a Worker's (a Droid subagent) and names this folder; if two
 appear at once (another `droid` in the same folder), neither is streamed.
+Each other new file there is noted in the status log with why it isn't the
+session (a Worker's, or one that ran in another folder), and if none was,
+the end names them.
 `--resume <id>` (`-r`) and `resume <id> [prompt…]` resume the checkout's
 session whose ID starts with it (droid gets the full ID and runs in the
 folder it ran in); `--resume --last` and `resume --last` become that form

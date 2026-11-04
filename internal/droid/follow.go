@@ -77,7 +77,7 @@ func Follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-
 		return err
 	}
 	defer func() { _ = watch.close() }()
-	f := &follower{ctx: ctx, cfg: cfg, starter: sessions, watch: watch, s: s, reported: map[string]bool{}, ignored: map[string]bool{}}
+	f := &follower{ctx: ctx, cfg: cfg, starter: sessions, watch: watch, s: s, reported: map[string]bool{}, ignored: map[string]string{}, unread: map[string]string{}}
 	defer f.stop()
 	f.wake(time.Now())
 	if f.sess == nil && !f.refused {
@@ -99,9 +99,14 @@ type follower struct {
 	s        Session         // its name and File are set once a new session's file is found
 	reported map[string]bool // messages reported once
 	refused  bool            // the file was seen and refused (see refuse)
-	// ignored holds the new files of the folder that are not the session:
-	// a Worker's, another folder's, or not a session file.
-	ignored map[string]bool
+	// ignored holds the new files of the folder that are not the session,
+	// with why: a Worker's, another folder's, or not a session file. They
+	// are never read again.
+	ignored map[string]string
+	// unread holds the new files of the folder whose header could not be
+	// read (a transient error), with why: they are read again on the next
+	// write.
+	unread map[string]string
 	// ambiguous is set when two new session files appeared at once, or the
 	// folder grew past maxFolderFiles: no file is streamed.
 	ambiguous bool
@@ -234,8 +239,10 @@ func (f *follower) wake(now time.Time) {
 // discover looks for a new session's file: the new files of the folder
 // whose complete header is not a Worker's and names s.Dir (as given or with
 // its links resolved) as cwd. It sets s's name and File when exactly one
-// is; with two or more it refuses them all, for good. A file whose header
-// is not written yet is looked at again on its next write.
+// is; with two or more it refuses them all, for good. Each other new file
+// is reported once with why it is not the session and set aside; a file
+// whose header is not written yet, or could not be read, is looked at
+// again on its next write.
 func (f *follower) discover() bool {
 	if f.ambiguous {
 		return false
@@ -265,17 +272,35 @@ func (f *follower) discover() bool {
 	var found []string
 	ids := map[string]string{}
 	for _, file := range sessionFiles(st, entries) {
-		if f.s.before[file.name] || f.ignored[file.name] {
+		if _, ignored := f.ignored[file.name]; f.s.before[file.name] || ignored {
 			continue
 		}
 		h, err := readHeader(root, file.name)
-		if errors.Is(err, errNoHeader) {
+		why := ""
+		switch {
+		case errors.Is(err, errNoHeader):
 			continue
-		}
-		if err != nil || h.worker() || !slices.Contains(dirs, filepath.Clean(h.CWD)) {
-			if len(f.ignored) < maxIgnored {
-				f.ignored[file.name] = true
+		case errors.Is(err, errBadHeader):
+			why = errBadHeader.Error()
+		case err != nil:
+			// Transient (open-file limits, permissions, the file vanished or
+			// changed while opening): read it again on its next write.
+			if len(f.unread) < maxIgnored {
+				f.unread[file.name] = "cannot read it: " + err.Error()
 			}
+			f.reportOnce("Cannot read new Droid session file " + filepath.Join(st.dir, file.name) + " (read again on its next write): " + err.Error())
+			continue
+		case h.worker():
+			why = "it is a Worker's session"
+		case !slices.Contains(dirs, filepath.Clean(h.CWD)):
+			why = "it ran in " + h.CWD + ", not " + f.s.Dir
+		}
+		delete(f.unread, file.name)
+		if why != "" {
+			if len(f.ignored) < maxIgnored {
+				f.ignored[file.name] = why
+			}
+			f.reportOnce("Skipping new Droid session file " + filepath.Join(st.dir, file.name) + ": " + why + ".")
 			continue
 		}
 		found = append(found, file.name)
@@ -347,6 +372,32 @@ func (f *follower) start() {
 	f.cfg.Report("Streaming Droid session " + h.ID)
 }
 
+// seen lists the new files discover set aside or could not read, with
+// why: at most three, sorted.
+func (f *follower) seen() string {
+	var names []string
+	for name := range f.ignored {
+		names = append(names, name)
+	}
+	for name := range f.unread {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	var list []string
+	for _, name := range names[:min(len(names), 3)] {
+		why, ok := f.ignored[name]
+		if !ok {
+			why = f.unread[name]
+		}
+		list = append(list, name+" ("+why+")")
+	}
+	more := ""
+	if len(names) > 3 {
+		more = fmt.Sprintf(", and %d more", len(names)-3)
+	}
+	return "Seen: " + strings.Join(list, ", ") + more + "."
+}
+
 func (f *follower) nextDue() time.Time {
 	next := f.endAt
 	if !f.changeAt.IsZero() && (next.IsZero() || f.changeAt.Before(next)) {
@@ -367,8 +418,9 @@ func (f *follower) fire(now time.Time) {
 }
 
 // finish ends the session once the end settled (or says why there is
-// none: its file was refused, or never written), then flushes its last
-// events and session.close within cfg.FinalFlush (stop, deferred, stops it).
+// none: its file was refused, none of the new files was it, or it was
+// never written), then flushes its last events and session.close within
+// cfg.FinalFlush (stop, deferred, stops it).
 func (f *follower) finish() {
 	what := "Droid session file " + f.s.File
 	if f.s.name == "" {
@@ -377,6 +429,9 @@ func (f *follower) finish() {
 	switch {
 	case f.sess == nil && f.refused:
 		f.cfg.Report(what + " was refused (see above); nothing was streamed.")
+		return
+	case f.sess == nil && f.s.name == "" && len(f.ignored)+len(f.unread) > 0:
+		f.cfg.Report("None of the new files of " + f.s.store.dir + " was the new Droid session's; nothing was streamed. " + f.seen())
 		return
 	case f.sess == nil:
 		f.cfg.Report(what + " was not written; nothing was streamed.")
