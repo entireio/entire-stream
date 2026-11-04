@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01CM6n8vnfAidVtgkEqzsVNv",
+  "agent_id": "a05756ec2587a8d44",
+  "subagent_type": "general-purpose",
+  "task_description": "Fix Cursor adversarial findings",
+  "token_usage": {
+    "input_tokens": 114,
+    "cache_creation_tokens": 313378,
+    "cache_read_tokens": 8115783,
+    "output_tokens": 18348,
+    "api_call_count": 57
+  },
+  "started_at": "2026-11-04T13:50:09.132365-05:00",
+  "completed_at": "2026-11-04T14:17:55.745035-05:00"
+}
