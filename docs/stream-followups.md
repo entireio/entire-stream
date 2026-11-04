@@ -406,3 +406,13 @@ what, why, and where it goes, following
     `btw` forks Droid keeps in `sessions/btw/`. Why: they are not in
     the launch folder's session folder, so they are neither followed nor
     listed. Where: `droid`.
+
+49. **`droid.List` keeps a folder's first 16 384 entries, not its newest.**
+    What: list the newest sessions of a large session folder. Why: `scan`
+    cuts each folder's listing at `maxFolderFiles` entries in directory
+    order before `List` sorts newest first, so with more entries `entire
+    stream list` can leave out the newest sessions; and Droid writes an
+    `<id>.settings.json` beside each `<id>.jsonl`, so the bound is about
+    8 000 sessions, not 16 384 (`Locate` refuses such a folder instead, and
+    `Latest` has the same cut, item 47). Where: `droid` (`scan`, `List`,
+    `Latest`): read the whole listing, keeping only the newest files.
