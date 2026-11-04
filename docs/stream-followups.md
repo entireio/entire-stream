@@ -491,6 +491,18 @@ what, why, and where it goes, following
     in the check; the streamed blocks themselves match `Convert`. Where:
     `tools/stream-replay` (`check.go`), or entire-api's snapshot text.
 
+59. **Folders past 16 384 entries.** (Numbered after 58, kept with the
+    Cursor items.) What: make `--continue` and `Expect` exact in a folder
+    with more than 16 384 chats or session folders: read the whole bucket
+    (bounded some other way, or refused, as `eachBucket` does past
+    `maxBuckets`). Why: `chatsIn` and `place.dirs` read at most
+    `maxChats` / `maxKnown` entries in directory order, not by time, so
+    past that `Latest` can resume a chat other than Cursor's newest, and
+    `Expect` can miss an existing transcript folder of the ID (its chat
+    is still found) and remember too few known folders, so the end
+    report may name an old session as new. Where: `cursor` (`chatsIn`,
+    `Latest`, `Expect`, `place.dirs`).
+
 ## Run summary
 
 58. **"0 of 0 events acked" while events wait.** What: count, in the
