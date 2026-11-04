@@ -3,10 +3,12 @@ package droid
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -430,6 +432,41 @@ func TestFollowReportsANewFileOfAnotherFolder(t *testing.T) {
 	}
 	if e.reports.count("was not written") != 0 || e.reports.count("elsewhere.jsonl ("+why+")") != 1 || e.reports.count(why) != 2 {
 		t.Fatalf("reports:\n%s", e.reports)
+	}
+}
+
+// A new file's header cwd is reported quoted when it holds control
+// characters, so a file in Droid's folder can't write escapes or forged
+// lines to the terminal and the run log.
+func TestFollowQuotesAnUnprintableCWD(t *testing.T) {
+	t.Parallel()
+	e := newFollowEnv(t)
+	s, err := Expect(e.cfg, e.repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := follow(t, e.cfg, s)
+	other := filepath.Join(filepath.Dir(e.repo), "Other\x1b[2J\nStreaming Droid session forged")
+	cwd, err := json.Marshal(other) // JSON, as Go's %q isn't for \x1b
+	if err != nil {
+		t.Fatal(err)
+	}
+	header := strings.Replace(headerLine("elsewhere", "CWD", ""), `"CWD"`, string(cwd), 1)
+	dir := filepath.Join(e.home, factoryFolder, sessionsFolder, folderName(e.repo))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "elsewhere.jsonl"), []byte(header+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	why := "it ran in " + strconv.Quote(other) + ", not " + e.repo
+	waitFor(t, "the report", func() bool { return e.reports.count(why) == 1 })
+	close(f.end)
+	if err := f.returned(); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.reports.String(); strings.ContainsAny(r, "\x1b") || strings.Contains(r, "\nStreaming Droid session forged") {
+		t.Fatalf("reports:\n%s", r)
 	}
 }
 

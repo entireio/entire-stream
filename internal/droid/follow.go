@@ -7,8 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/entireio/cli/transcript"
 	"github.com/fsnotify/fsnotify"
@@ -288,19 +290,19 @@ func (f *follower) discover() bool {
 			if len(f.unread) < maxIgnored {
 				f.unread[file.name] = "cannot read it: " + err.Error()
 			}
-			f.reportOnce("Cannot read new Droid session file " + filepath.Join(st.dir, file.name) + " (read again on its next write): " + err.Error())
+			f.reportOnce("Cannot read new Droid session file " + printable(filepath.Join(st.dir, file.name)) + " (read again on its next write): " + err.Error())
 			continue
 		case h.worker():
 			why = "it is a Worker's session"
 		case !slices.Contains(dirs, filepath.Clean(h.CWD)):
-			why = "it ran in " + h.CWD + ", not " + f.s.Dir
+			why = "it ran in " + printable(h.CWD) + ", not " + f.s.Dir
 		}
 		delete(f.unread, file.name)
 		if why != "" {
 			if len(f.ignored) < maxIgnored {
 				f.ignored[file.name] = why
 			}
-			f.reportOnce("Skipping new Droid session file " + filepath.Join(st.dir, file.name) + ": " + why + ".")
+			f.reportOnce("Skipping new Droid session file " + printable(filepath.Join(st.dir, file.name)) + ": " + why + ".")
 			continue
 		}
 		found = append(found, file.name)
@@ -315,7 +317,7 @@ func (f *follower) discover() bool {
 	}
 	f.ambiguous = true
 	slices.Sort(found)
-	f.refuse(": " + strings.Join(found, " and ") + " appeared together in " + st.dir +
+	f.refuse(": " + printable(strings.Join(found, " and ")) + " appeared together in " + st.dir +
 		"; another droid runs in this folder, so neither is streamed. Stream one with 'entire stream attach droid:<id>'.")
 	return false
 }
@@ -351,7 +353,7 @@ func (f *follower) start() {
 		f.refuse(" file " + file + ": it is a Worker's session, which streams with its parent (not yet supported).")
 		return
 	case !newCheckout(f.cfg.Repo).contains(h.CWD):
-		f.refuse(" " + h.ID + " (" + file + "): it ran in " + h.CWD + ", outside " + f.cfg.Repo + ".")
+		f.refuse(" " + h.ID + " (" + file + "): it ran in " + printable(h.CWD) + ", outside " + f.cfg.Repo + ".")
 		return
 	}
 	tr := sessionsource.Transcript{
@@ -389,7 +391,7 @@ func (f *follower) seen() string {
 		if !ok {
 			why = f.unread[name]
 		}
-		list = append(list, name+" ("+why+")")
+		list = append(list, printable(name)+" ("+why+")")
 	}
 	more := ""
 	if len(names) > 3 {
@@ -469,4 +471,14 @@ func (f *follower) stop() {
 		f.sess.Stop()
 		f.sess = nil
 	}
+}
+
+// printable is s for a report, quoted when it holds a control or other
+// unprintable character: names and the header's cwd come from files in
+// Droid's folder, and a report goes to the terminal and the run log as is.
+func printable(s string) string {
+	if strings.IndexFunc(s, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0 {
+		return strconv.Quote(s)
+	}
+	return s
 }
