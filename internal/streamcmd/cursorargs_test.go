@@ -20,6 +20,8 @@ const (
 	cursorID         = "11111111-1111-4111-8111-111111111111"
 	cursorNewID      = "22222222-2222-4222-8222-222222222222"
 	cursorLatest     = "33333333-3333-4333-8333-333333333333"
+	cursorUpperID    = "ABCDEFAB-1111-4111-8111-111111111111"
+	cursorLowerID    = "abcdefab-1111-4111-8111-111111111111"
 )
 
 // chooseCursorSession reads cursor-agent's arguments as its parser does and
@@ -41,6 +43,12 @@ func TestChooseCursorSession(t *testing.T) {
 		{"resume", []string{cursorResumeOption, cursorID, cursorGoOn}, []string{cursorResumeOption, cursorID, cursorGoOn}, "resume " + cursorID},
 		{"resume=", []string{cursorResumeOption + "=" + cursorID}, []string{cursorResumeOption + "=" + cursorID}, "resume " + cursorID},
 		{"the last resume wins", []string{cursorResumeOption, "x", cursorResumeOption, cursorID}, []string{cursorResumeOption, "x", cursorResumeOption, cursorID}, "resume " + cursorID},
+		// IDs in upper case are given to cursor-agent, and streamed, in
+		// lower case, as Cursor names the session's files.
+		{"an upper-case new ID", []string{cursorNewSessionOption, cursorUpperID}, []string{cursorNewSessionOption, cursorLowerID}, "new " + cursorLowerID},
+		{"an upper-case new ID, joined", []string{cursorNewSessionOption + "=" + cursorUpperID}, []string{cursorNewSessionOption + "=" + cursorLowerID}, "new " + cursorLowerID},
+		{"an upper-case resume", []string{cursorResumeOption, cursorUpperID, cursorGoOn}, []string{cursorResumeOption, cursorLowerID, cursorGoOn}, "resume " + cursorLowerID},
+		{"an upper-case resume=", []string{cursorResumeOption + "=" + cursorUpperID}, []string{cursorResumeOption + "=" + cursorLowerID}, "resume " + cursorLowerID},
 		{"continue", []string{piModelOption, "m", cursorContinueOption, cursorGoOn}, []string{cursorResumeOption, cursorLatest, piModelOption, "m", cursorGoOn}, "latest"},
 		{"resume subcommand", []string{piModelOption, "m", resumeName}, []string{cursorResumeOption, cursorLatest, piModelOption, "m"}, "latest"},
 		// -c is the deprecated --cloud, refused below; a value that looks like

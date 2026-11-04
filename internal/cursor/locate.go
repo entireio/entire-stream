@@ -42,7 +42,8 @@ const (
 // Expect is session id about to be launched in dir (the checkout root or a
 // folder inside it) with --new-session-id: its transcript will be in the
 // projects folder named after dir with its links resolved, as Cursor's
-// process.cwd() is. It remembers the session folders already there, so
+// process.cwd() is. An ID in upper case is taken in lower case, as Cursor
+// makes and names them. It remembers the session folders already there, so
 // Follow can name the others that appear (it never streams them).
 func Expect(cfg Config, dir, id string) (Session, error) {
 	if err := checkConfig(cfg); err != nil {
@@ -51,6 +52,7 @@ func Expect(cfg Config, dir, id string) (Session, error) {
 	if !ValidID(id) {
 		return Session{}, fmt.Errorf("cursor: %q is %w", id, ErrInvalidID)
 	}
+	id = strings.ToLower(id) // Cursor's own, which names its files
 	if !newCheckout(cfg.Repo).contains(dir) {
 		return Session{}, fmt.Errorf("cursor: %w: %q is not inside %q", ErrOutsideCheckout, dir, cfg.Repo)
 	}
@@ -91,7 +93,9 @@ func (c chat) cwd(repo checkout) string {
 // Locate finds session id of the checkout: the chat folder of that ID in
 // Cursor's session list, which says where it ran (its meta.json's cwd, or
 // the checkout root for a chat without one in the root's bucket). That
-// folder must be the checkout root or inside it. Subagents are left out.
+// folder must be the checkout root or inside it. Subagents are left out;
+// an ID in upper case is taken in lower case, as Cursor makes and names
+// them.
 // It refuses an invalid ID, an unknown session and one outside the
 // checkout, each with its own error.
 func Locate(cfg Config, id string) (Session, error) {
@@ -101,6 +105,7 @@ func Locate(cfg Config, id string) (Session, error) {
 	if !ValidID(id) {
 		return Session{}, fmt.Errorf("cursor: %q is %w", id, ErrInvalidID)
 	}
+	id = strings.ToLower(id) // Cursor's own, which names its files
 	repo := newCheckout(cfg.Repo)
 	var found []chat
 	outside := ""

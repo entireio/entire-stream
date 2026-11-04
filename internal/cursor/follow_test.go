@@ -150,13 +150,14 @@ func (f *following) returned() error {
 	}
 }
 
-func appendLine(t *testing.T, path, line string) {
+// appendLine appends userLine to the file at path.
+func appendLine(t *testing.T, path string) {
 	t.Helper()
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.WriteString(line); err != nil {
+	if _, err := f.WriteString(userLine); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.Close(); err != nil {
@@ -193,7 +194,7 @@ func TestFollowANewSession(t *testing.T) {
 	}
 	_ = r.Close()
 	before := sess.changes()
-	appendLine(t, path, userLine)
+	appendLine(t, path)
 	waitFor(t, "Changed after a write", func() bool { return sess.changes() > before })
 	close(f.end)
 	if err := f.returned(); err != nil {
@@ -223,7 +224,7 @@ func TestFollowReadsAWriteAfterExit(t *testing.T) {
 	// The end itself reads the transcript once; the write comes after that.
 	waitFor(t, "Changed at the end", func() bool { return sess.changes() > before })
 	written := sess.changes()
-	appendLine(t, path, userLine)
+	appendLine(t, path)
 	if err := f.returned(); err != nil {
 		t.Fatal(err)
 	}
@@ -354,7 +355,7 @@ func TestFollowNeverTakesAnotherSession(t *testing.T) {
 		}
 		f := follow(t, e.cfg, s)
 		e.chat(t, e.repo, id2, metaJSON(e.repo, 1, true, false))
-		appendLine(t, e.transcript(t, e.repo, id3, userLine), userLine) // written again: not new
+		appendLine(t, e.transcript(t, e.repo, id3, userLine)) // written again: not new
 		e.transcript(t, e.repo, id2, userLine)
 		time.Sleep(400 * time.Millisecond)
 		close(f.end)
@@ -411,6 +412,38 @@ func TestFollowALocatedSession(t *testing.T) {
 	}
 	if g.starter.count() != 0 || !g.reports.has("was refused") {
 		t.Errorf("started %d, reports %q", g.starter.count(), g.reports.lines)
+	}
+}
+
+// An ID given in upper case is the session's own, lower-case one (Cursor
+// makes lower-case IDs; a case-insensitive file system opens either, but
+// names the files in lower case): the stream has the canonical ID and sees
+// the transcript's writes.
+func TestFollowAnUpperCaseID(t *testing.T) {
+	t.Parallel()
+	const id = "abcdefab-1111-4111-8111-111111111111"
+	e := newTestEnv(t)
+	e.chat(t, e.repo, id, metaJSON(e.repo, 1, true, false))
+	path := e.transcript(t, e.repo, id, userLine)
+	s, err := Locate(e.cfg, strings.ToUpper(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.ID != id || s.File != path {
+		t.Fatalf("Locate = %+v, want %s at %s", s, id, path)
+	}
+	f := follow(t, e.cfg, s)
+	waitFor(t, "the stream to start", func() bool { return f.starter.count() == 1 })
+	tr, sess := f.starter.first()
+	if tr.SessionID != id {
+		t.Fatalf("streams %s, want %s", tr.SessionID, id)
+	}
+	before := sess.changes()
+	appendLine(t, path)
+	waitFor(t, "Changed after a write", func() bool { return sess.changes() > before })
+
+	if s, err := Expect(e.cfg, e.repo, strings.ToUpper(id2)); err != nil || s.ID != id2 || s.File != transcriptPath(e.cfg, folderName(e.repo), id2) {
+		t.Errorf("Expect = %+v, %v; want %s", s, err, id2)
 	}
 }
 

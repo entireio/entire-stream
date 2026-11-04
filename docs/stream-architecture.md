@@ -270,7 +270,8 @@ checkout's sessions, newest first, as `Listed`), and
 `Follow(ctx, cfg, Session, Starter, end)` with `pi.Follow`'s semantics.
 `Config` holds `Repo`, `DataDir` (transcripts), `ConfigDir` (the session
 list), `Report` and `FinalFlush`. Refusals wrap `ErrInvalidID`,
-`ErrUnknownSession`, `ErrOutsideCheckout` or `ErrNotRegular`.
+`ErrUnknownSession`, `ErrOutsideCheckout` or `ErrNotRegular`. An ID given
+in upper case is taken in lower case, as Cursor makes and names them.
 
 **Hides:** Cursor's two trees: the transcript at
 `<DataDir>/projects/<folder>/agent-transcripts/<id>/<id>.jsonl`, `<folder>`
@@ -357,7 +358,7 @@ own beyond wiring and printing status:
   arguments are read as Commander 14 reads them (`--opt=value`, grouped
   short options, optional values; `-c` is the deprecated `--cloud`): none
   given adds `--new-session-id <uuidv4>` (`cursor.Expect`; one given is
-  kept), `--resume <id>` is `cursor.Locate` and runs in the folder the
+  kept, in lower case like a `--resume` ID), `--resume <id>` is `cursor.Locate` and runs in the folder the
   session ran in, `--continue` and the `resume` subcommand become
   `--resume <cursor.Latest>`. `ls`, the picker (`--resume` with no ID or
   `-N`), print mode, `--workspace`, `--worktree`, `--worktree-base`,

@@ -11,6 +11,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/entireio/entire-stream/internal/cursor"
 )
 
 // cursorOptionArg is how a cursor-agent option (2026.10.19's root command)
@@ -221,6 +223,8 @@ var errCursorPicker = errors.New("entire stream cursor must know the session bef
 //   - none of them: a new session, with --new-session-id <newID()> added
 //     unless one is given.
 //
+// A session ID given in upper case is passed on in lower case (lowerID).
+//
 // It refuses what has no session ID before launch (the ls picker, --resume
 // without an ID or with -N), what isn't an interactive local session in
 // the default folders (--print, --output-format, --stream-partial-output,
@@ -270,7 +274,8 @@ func chooseCursorSession(args []string, r cursorResolver, newID func() (string, 
 	case resumed && strings.HasPrefix(resume.value, "-"):
 		return nil, fmt.Errorf("%w: --resume %s picks a session by its age; pass --resume <id> (see 'entire stream list')", errCursorPicker, resume.value)
 	case resumed:
-		if err := r.resume(resume.value); err != nil {
+		args, id := lowerID(args, resume)
+		if err := r.resume(id); err != nil {
 			return nil, err
 		}
 		return args, nil
@@ -287,7 +292,8 @@ func chooseCursorSession(args []string, r cursorResolver, newID func() (string, 
 		}
 		return out, nil
 	case newGiven:
-		if err := r.newSession(given.value); err != nil {
+		args, id := lowerID(args, given)
+		if err := r.newSession(id); err != nil {
 			return nil, err
 		}
 		return args, nil
@@ -300,4 +306,23 @@ func chooseCursorSession(args []string, r cursorResolver, newID func() (string, 
 		return nil, err
 	}
 	return append([]string{cursorNewSessionOption, id}, args...), nil
+}
+
+// lowerID is option o's value, a session ID, in lower case, and args with it
+// so: Cursor makes lower-case IDs and names a session's files after its ID,
+// so an upper-case one would name other files (or, on a case-insensitive
+// file system, the same ones under a name the stream would not recognise).
+// Anything but a session ID is left as it is, for the resolver to refuse.
+func lowerID(args []string, o cursorOpt) ([]string, string) {
+	id := strings.ToLower(o.value)
+	if id == o.value || !cursor.ValidID(o.value) {
+		return args, o.value
+	}
+	args = slices.Clone(args)
+	if args[o.at] == o.name {
+		args[o.at+1] = id
+	} else {
+		args[o.at] = o.name + "=" + id
+	}
+	return args, id
 }
