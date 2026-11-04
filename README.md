@@ -93,13 +93,17 @@ the first new file of this folder's session folder
 (`<home>/.factory/sessions/-<folder, its slashes as ->/<id>.jsonl`) whose
 header isn't a Worker's (a Droid subagent) and names this folder; if two
 appear at once (another `droid` in the same folder), neither is streamed.
+Each other new file there is noted in the status log with why it isn't the
+session (a Worker's, or one that ran in another folder), and if none was,
+the end names them.
 `--resume <id>` (`-r`) and `resume <id> [prompt…]` resume the checkout's
 session whose ID starts with it (droid gets the full ID and runs in the
 folder it ran in); `--resume --last` and `resume --last` become that form
 with the newest session of this folder. The picker (`-r` or `resume` with
 no ID), `--fork`, `--cwd`, `-w`/`--worktree`, a session link, `exec` and
-the subcommands with no session (`daemon`, `search`, `update`, `mcp`,
-`plugin`, `computer`, `doctor`, `help`) are refused. Droid rewrites its
+the subcommands with no session (Droid 1.1.0's `daemon`, `search`,
+`update`, `mcp`, `plugin`, `doctor`, `help` and the others, hidden ones
+included) are refused. Droid rewrites its
 header line in place (a generated title, a new cwd); the stream replays the
 file and carries on.
 
@@ -146,7 +150,8 @@ Everything else comes from the environment:
   forwards it), and so any provider API key `pi` reads from the environment
   (forward it too, or keep it in Pi's own login).
 - Droid's sessions are in `$FACTORY_HOME_OVERRIDE/.factory`, else
-  `~/.factory`. If the dispatcher filters `FACTORY_HOME_OVERRIDE` out too,
+  `~/.factory`; a relative `FACTORY_HOME_OVERRIDE` is resolved against the
+  folder `entire stream droid` runs in and given to `droid` absolute. If the dispatcher filters `FACTORY_HOME_OVERRIDE` out too,
   forward it with `ENTIRE_PLUGIN_ENV=FACTORY_HOME_OVERRIDE`.
 - Cursor's session list is in `$CURSOR_CONFIG_DIR`, else
   `$XDG_CONFIG_HOME/cursor`, else `~/.cursor`, and its transcripts in
@@ -226,7 +231,8 @@ Limits:
 - A new Droid session is told apart from other droids' only by its file
   appearing after launch in the launch folder's session folder: another
   `droid` starting a session there at the same moment makes both refused,
-  and one starting just before ours writes its file could be taken for it.
+  and one starting after droid is launched but before ours writes its file
+  could be taken for it.
 - No turn events (`turn.start`, `turn.end`: postponed). Subagents are child
   sessions, linked from the parent by `subagent.spawned`.
 - Repo resolution needs a GitHub `origin` remote (or `ENTIRE_STREAM_API` and

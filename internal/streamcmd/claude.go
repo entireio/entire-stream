@@ -194,6 +194,7 @@ type launchConfig struct {
 	bin         string
 	args        []string // the agent's, e.g. chosen by chooseSession
 	dir         string   // the agent's working directory
+	env         []string // set in the agent's environment, over this process's
 	in          io.Reader
 	out, errout io.Writer
 	agent       string                                               // the program run, for messages: "claude", "pi"
@@ -221,6 +222,9 @@ func launch(ctx context.Context, c launchConfig) error {
 	defer signal.Stop(signals)
 	cmd := exec.CommandContext(context.WithoutCancel(ctx), c.bin, c.args...) //nolint:gosec // the user's agent and arguments
 	cmd.Dir = c.dir
+	if len(c.env) > 0 {
+		cmd.Env = append(os.Environ(), c.env...) // the last of a name wins
+	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = c.in, c.out, c.errout
 	// The agent owns the terminal from now until it exits: status goes to the
 	// log, never into its TUI.

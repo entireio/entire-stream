@@ -247,7 +247,9 @@ what, why, and where it goes, following
     (or `CLAUDE_CONFIG_DIR`) is resolved against `entire stream`'s folder,
     but the agent inherits it unchanged and may run in another folder (a
     resumed session runs where it ran), so they can read different homes.
-    Where: `streamcmd` (`launch`: set it in the child's environment).
+    `entire stream droid` already does this for `FACTORY_HOME_OVERRIDE`
+    (`launchConfig.env`). Where: `streamcmd` (`runClaude`, `runPi`: set
+    `launchConfig.env`).
 
 33. **`pi.Latest` reads at most 16 384 entries of a folder.** What: find the
     newest session of a larger folder. Why: it reads the folder's first
@@ -354,9 +356,11 @@ what, why, and where it goes, following
     `droid` creates without relying on timing. Why: Droid takes no session
     ID for a new interactive session, so `droid.Follow` takes the first new
     file of the launch folder's session folder whose header isn't a
-    Worker's and names the launch folder. Two at once are refused, but
-    another `droid` starting a session there just before ours writes its
-    file would be taken for ours. Where: `droid` (`Expect`, `discover`),
+    Worker's and names the launch folder. Two at once are refused, and the
+    folder's files are noted just before droid is launched (not before
+    the stream starts, which waits on the network), but another `droid`
+    starting a session there between that and ours writing its file would
+    still be taken for ours. Where: `droid` (`Expect`, `discover`),
     e.g. by the child's PID if Droid records it, or a session ID option if
     Factory adds one.
 
@@ -403,9 +407,19 @@ what, why, and where it goes, following
     the launch folder's session folder, so they are neither followed nor
     listed. Where: `droid`.
 
+49. **`droid.List` keeps a folder's first 16 384 entries, not its newest.**
+    What: list the newest sessions of a large session folder. Why: `scan`
+    cuts each folder's listing at `maxFolderFiles` entries in directory
+    order before `List` sorts newest first, so with more entries `entire
+    stream list` can leave out the newest sessions; and Droid writes an
+    `<id>.settings.json` beside each `<id>.jsonl`, so the bound is about
+    8 000 sessions, not 16 384 (`Locate` refuses such a folder instead, and
+    `Latest` has the same cut, item 47). Where: `droid` (`scan`, `List`,
+    `Latest`): read the whole listing, keeping only the newest files.
+
 ## Cursor
 
-49. **Cursor subagents.** What: stream the transcripts Cursor's subagents
+50. **Cursor subagents.** What: stream the transcripts Cursor's subagents
     write (`agent-transcripts/<parent>/subagents/<id>.jsonl`) as linked
     child sessions, with `subagent.spawned`. Why: the parent's transcript
     shows a subagent only as a `Task` tool call without an ID or a result,
@@ -414,7 +428,7 @@ what, why, and where it goes, following
     the child files, as `claude` does) and the CLI's Cursor adapter (an ID
     for the launch); the child files get the same in-place rewrites.
 
-50. **Rewrites within a turn.** What: check, with a real session, how often
+51. **Rewrites within a turn.** What: check, with a real session, how often
     Cursor rewrites the whole transcript: at each turn's start (seen), on
     `--resume` and compaction (from its code), or at each step (if the last
     message's blob ID changes, the writer rewrites everything). Why: each
@@ -426,7 +440,7 @@ what, why, and where it goes, following
     a turn with tool calls), then `sessionsource` if replays are frequent
     (hold back a trailing `turn_ended` line instead of replaying).
 
-51. **Cursor IDE sessions and chats without a meta.json.** What: list and
+52. **Cursor IDE sessions and chats without a meta.json.** What: list and
     attach sessions that have a transcript but no chat in the CLI's
     session list (the Cursor IDE's agent writes to the same projects
     folder), and chats whose `meta.json` is missing outside the checkout
@@ -437,13 +451,13 @@ what, why, and where it goes, following
     `meta.json` from `store.db`, which this package doesn't read). Where:
     `cursor` (`List`, `Locate`), with the IDE's own session store.
 
-52. **Tool results and images.** What: stream what a Cursor tool returned.
+53. **Tool results and images.** What: stream what a Cursor tool returned.
     Why: Cursor's transcript has the tool calls but no results; those and
     images live only in its SQLite `store.db`, as for the CLI's
     checkpoints. Where: the CLI's Cursor adapter first (checkpoints have
     the same gap), then nothing here.
 
-53. **Cursor's other folders and modes.** What: follow sessions under
+54. **Cursor's other folders and modes.** What: follow sessions under
     `CURSOR_DATA_DIR`, `--data-dir`, `--workspace` and `--worktree`
     (`-w`, `--worktree-base`), and print mode (`-p`). Why: all are refused:
     the first two move the transcripts, the next two run Cursor in another
@@ -452,7 +466,7 @@ what, why, and where it goes, following
     `cursor` (`Config.DataDir`, `Expect` with the workspace folder) and
     `streamcmd` (`chooseCursorSession`).
 
-54. **`--resume -1`, `ls` and the model subcommands.** What: accept
+55. **`--resume -1`, `ls` and the model subcommands.** What: accept
     `--resume -1` (Cursor's latest, as `--continue`), and the hidden
     `opus`, `sonnet`, `gpt5` and `gpt-5` subcommands (a session with that
     model). Why: they are refused with the picker and the other
@@ -460,7 +474,7 @@ what, why, and where it goes, following
     checking that they honour `--new-session-id`. Where: `streamcmd`
     (`chooseCursorSession`).
 
-55. **Verify the rest of the design against a real Cursor.** What: run
+56. **Verify the rest of the design against a real Cursor.** What: run
     `entire stream cursor` against a local entire-api with `stream-replay
     --check --agent cursor` and check: `--new-session-id` in an
     interactive session; that `--add-dir` doesn't change the projects
@@ -472,17 +486,17 @@ what, why, and where it goes, following
     fake. Where: a manual run; fixes in `cursor` or `streamcmd`. Verified on
     2026-10-27 (cursor-agent 2026.10.19): `--new-session-id` names an
     interactive session (so `Follow` streams that ID only, never another
-    new session of the folder), and the rewrite at the second turn (dropping the
-    first `turn_ended`) kept one stream; `stream-replay --check` matched
-    apart from item 57.
+    new session of the folder), and the rewrite at the second turn
+    (dropping the first `turn_ended`) kept one stream; `stream-replay --check` matched
+    apart from item 58.
 
-56. **The CLI's Cursor folder name.** What: collapse runs of `-` in the
+57. **The CLI's Cursor folder name.** What: collapse runs of `-` in the
     CLI's `SanitizePathForCursor`, as Cursor does (`/a/.b` is `a-b`). Why:
     the CLI looks for a transcript in the wrong folder when the path has
     two non-alphanumeric characters in a row. Where: entireio/cli
     (`agent/cursor`).
 
-57. **Messages with several text blocks flatten differently.** What: make
+58. **Messages with several text blocks flatten differently.** What: make
     `stream-replay --check` and entire-api's live snapshot flatten a
     message's text blocks the same way. Why: the checker joins them with
     a blank line (then collapses whitespace), the snapshot concatenates
@@ -491,9 +505,9 @@ what, why, and where it goes, following
     in the check; the streamed blocks themselves match `Convert`. Where:
     `tools/stream-replay` (`check.go`), or entire-api's snapshot text.
 
-59. **Folders past 16 384 entries.** (Numbered after 58, kept with the
-    Cursor items.) What: make `--continue` and `Expect` exact in a folder
-    with more than 16 384 chats or session folders: read the whole bucket
+59. **Folders past 16 384 entries.** What: make `--continue` and
+    `Expect` exact in a folder with more than 16 384 chats or session
+    folders: read the whole bucket
     (bounded some other way, or refused, as `eachBucket` does past
     `maxBuckets`). Why: `chatsIn` and `place.dirs` read at most
     `maxChats` / `maxKnown` entries in directory order, not by time, so
@@ -505,7 +519,7 @@ what, why, and where it goes, following
 
 ## Run summary
 
-58. **"0 of 0 events acked" while events wait.** What: count, in the
+60. **"0 of 0 events acked" while events wait.** What: count, in the
     summary of a session left open, the events read but not yet acked from
     the stream itself, not from the saved state. Why: `statusWriter.summary`
     (`streamcmd`) prints `LastAck` of `LastSeq` from the state file, which

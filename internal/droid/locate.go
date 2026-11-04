@@ -33,9 +33,10 @@ const (
 	maxFolders = 256
 	// maxFolderFiles bounds the entries read from one folder.
 	maxFolderFiles = 1 << 14
-	// maxListed bounds the sessions List returns, newest first.
+	// maxListed bounds the sessions List returns.
 	maxListed = 500
-	// maxHeaders bounds the headers List reads, newest first, to find them.
+	// maxHeaders bounds the headers List reads, newest first of the files
+	// scanned, to find them.
 	maxHeaders = 1 << 14
 )
 
@@ -175,8 +176,11 @@ func Latest(cfg Config, dir string) (Session, error) {
 // List returns the checkout's sessions, newest first: the files of the
 // session folders named after the checkout root and its folders that are
 // not Workers' and whose header cwd is the checkout root or a folder inside
-// it. It lists at most 500 sessions, reading at most the newest 16 384
-// files' headers to find them; symbolic links are skipped.
+// it. It lists at most 500 sessions. It reads the first 16 384 entries of
+// each folder in directory order, not the newest (Droid writes an
+// <id>.settings.json beside each session, so about 8 000 sessions; see
+// follow-up 49), then at most the newest 16 384 of their files' headers;
+// symbolic links are skipped.
 func List(cfg Config) ([]Listed, error) {
 	if err := checkConfig(cfg); err != nil {
 		return nil, err
@@ -232,7 +236,7 @@ func scan(cfg Config, strict bool) ([]sessionFile, error) {
 	var files []sessionFile
 	matched := 0
 	for _, e := range folders[:min(len(folders), maxFolderFiles)] {
-		if !e.IsDir() || !slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(e.Name(), p) }) {
+		if !e.IsDir() || !slices.ContainsFunc(prefixes, func(p string) bool { return folderUnder(e.Name(), p) }) {
 			continue
 		}
 		if matched++; matched > maxFolders {
@@ -255,6 +259,16 @@ func scan(cfg Config, strict bool) ([]sessionFile, error) {
 		files = append(files, sessionFiles(st, entries)...)
 	}
 	return files, nil
+}
+
+// folderUnder reports whether session folder name is named after the
+// folder prefix is named after, or one inside it (or a sibling sharing its
+// prefix): prefix followed by nothing or a -. A folder only starting with
+// it (/a/repo2's for /a/repo) is not, so a short checkout path doesn't
+// match every folder; the header's cwd is checked anyway.
+func folderUnder(name, prefix string) bool {
+	rest, ok := strings.CutPrefix(name, prefix)
+	return ok && (rest == "" || rest[0] == '-' || strings.HasSuffix(prefix, "-"))
 }
 
 // sessionFolders lists the entries of <home>/.factory/sessions, at most

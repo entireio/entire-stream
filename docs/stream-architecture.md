@@ -238,11 +238,16 @@ each: `ErrInvalidID`, `ErrUnknownSession`, `ErrAmbiguousID`,
 **Hides:** how Droid names a session folder under `<Home>/.factory/sessions`
 (`-`, then the cwd with links resolved, without leading and trailing `/`,
 each run of `/` as `-`); that the Entire CLI names it with every
-non-alphanumeric character as `-`, so both names are scanned and a session
+non-alphanumeric character as `-`, so both names are scanned (each
+followed by nothing or `-`: `/a/repo2`'s folder is not `/a/repo`'s) and a session
 counts only when its header's `cwd` is inside the checkout; that a Worker's
 header has `callingSessionId`; that a new session is the first new file
-after launch whose complete header is not a Worker's and names the launch
-folder, and that two at once are both refused; waiting for a folder Droid
+since the folder's files were noted (`streamcmd` notes them again just
+before it launches droid, after the stream started) whose complete header is not a Worker's and names the launch
+folder, that two at once are both refused, and that each other new file is
+reported once with why it isn't the session (and named at the end when
+none was), while one it couldn't read is read again on the folder's next
+write; waiting for a folder Droid
 hasn't created; native file notifications, safe paths, the debounce and the
 end settle (as `pi`'s), and which CLI adapter to build
 (`transcript.NewDroidAdapter`). Droid rewrites the header line in place, or
@@ -354,7 +359,8 @@ own beyond wiring and printing status:
   to droid, run in the folder it ran in); `--resume --last` and `resume
   --last` `droid.Latest`, given to droid by ID. The picker, `--fork`,
   `--cwd`, `-w`/`--worktree`, a session link, `exec` and the subcommands
-  with no session are refused.
+  with no session (Droid 1.1.0's, aliases and hidden ones included) are
+  refused.
 - `entire stream cursor`: the same launch loop for `cursor-agent`. Its
   arguments are read as Commander 14 reads them (`--opt=value`, grouped
   short options, optional values; `-c` is the deprecated `--cloud`): none
@@ -381,7 +387,8 @@ Its only flag is `--context NAME` (on `claude`, `pi`, `droid`, `cursor` and
 git root of the current folder, `claude`, `pi`, `droid`, `cursor-agent` and
 `entire` are run from `PATH`, Claude's home is `$CLAUDE_CONFIG_DIR` (else
 `~/.claude`), Pi's is `$PI_CODING_AGENT_DIR` (else `~/.pi/agent`), Droid's
-`.factory` is in `$FACTORY_HOME_OVERRIDE` (else `~`), Cursor's session list
+`.factory` is in `$FACTORY_HOME_OVERRIDE` (else `~`; given to `droid`
+absolute, as droid may run in another folder), Cursor's session list
 is in `$CURSOR_CONFIG_DIR` (else `$XDG_CONFIG_HOME/cursor`, else
 `~/.cursor`) and its transcripts in `~/.cursor`, and a local entire-api
 target is `ENTIRE_STREAM_API` and `ENTIRE_STREAM_REPO_ID`.

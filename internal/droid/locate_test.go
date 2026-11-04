@@ -153,6 +153,24 @@ func TestLocate(t *testing.T) {
 	}
 }
 
+// A folder whose name only starts with the checkout's (another checkout
+// whose path continues it: /a/repo2 for /a/repo) is not scanned, so a
+// short checkout path doesn't match every folder up to maxFolders.
+func TestLocateScansOnlyTheCheckoutsFolders(t *testing.T) {
+	t.Parallel()
+	repo, home := realDir(t), t.TempDir()
+	cfg := Config{Repo: repo, Home: home}
+	writeSession(t, home, "", repo, "aaaa-1111", "", time.Now())
+	for i := range maxFolders + 1 {
+		if err := os.Mkdir(filepath.Join(home, factoryFolder, sessionsFolder, fmt.Sprintf("%s%d", folderName(repo), i)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s, err := Locate(cfg, "aaaa"); err != nil || s.ID != "aaaa-1111" {
+		t.Fatalf("Locate = %+v, %v", s, err)
+	}
+}
+
 func TestList(t *testing.T) {
 	t.Parallel()
 	repo, home := realDir(t), t.TempDir()

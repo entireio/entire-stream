@@ -313,7 +313,7 @@ func TestSummaryDropsFailuresAStartRetried(t *testing.T) {
 		"Claude session c2: cannot start its stream: state locked",
 		"Not streaming Pi session file /x: the first entry is not a Pi session header.",
 		"Not streaming Pi session p1: cannot start its stream: state locked",
-		"Not streaming Droid session file /x: its header names session b, not a.",
+		"Not streaming Droid session file /d: the first line is not a Droid session header.",
 		"Not streaming Cursor session k1 (/x): it is a symbolic link or not a regular file.",
 		"Streaming Claude session c1",
 		"Streaming Pi session p1",

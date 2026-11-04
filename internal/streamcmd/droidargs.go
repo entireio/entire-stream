@@ -29,10 +29,17 @@ const (
 	droidAutoOption     = "--auto"
 )
 
-// droidCommands are droid's subcommands other than resume, when one is its
-// first operand: exec isn't interactive and may fork or continue sessions
-// itself; the others start no session.
-var droidCommands = []string{"exec", "daemon", "search", "find", "update", "mcp", "plugin", "computer", "doctor", helpCmd}
+// droidCommands are droid's subcommands other than resume and tui (which
+// starts the default interactive mode), with their aliases (find is
+// search's, sf software-factory's), when one is its first operand: exec
+// isn't interactive and may fork or continue sessions itself; the others
+// start no session. The list is Droid 1.1.0's, hidden ones included, read
+// from its binary.
+var droidCommands = []string{
+	"exec", "daemon", "search", "find", "update", "mcp", "plugin", "computer", "doctor", helpCmd,
+	"dataset", "deployment", "experiments", "pull-request", "record-triage-input", "rules",
+	"software-factory", "sf", "space", "statusline-probe", "wiki-read", "wiki-search", "wiki-upload",
+}
 
 // droidResolver answers what chooseDroidSession can't decide from the
 // arguments.
