@@ -404,39 +404,58 @@ func liveLink(id, apiURL, repoID string) string {
 	return "live: session " + id + " at " + apiURL + "/api/v0/repos/" + url.PathEscape(repoID) + "/stream/sessions/" + url.PathEscape(id) + "/events"
 }
 
-// statusWriter prints prefixed status lines, one at a time: to the
-// terminal (stderr), or, while the agent runs, to a log file. Lines that mean
-// streaming stopped are also kept for the summary when they went to the log.
+// statusWriter prints prefixed status lines, one at a time, to the
+// terminal (stderr) and, from the agent's start, to this run's log: while
+// the agent runs only to the log (quiet), so nothing lands in its TUI, and
+// after it exits to both until the summary ends the log. Lines printed
+// before the log opened are kept (the first maxEarlyLines) and start it, so
+// the log records the whole run. Lines that mean streaming stopped are also
+// kept for the summary when they went only to the log.
 type statusWriter struct {
 	mu      sync.Mutex
 	w       io.Writer // the terminal
 	agent   string    // the agent's name, "Claude" or "Pi"
 	program string    // its program, "claude" or "pi"
-	log     *os.File  // non-nil while the agent runs
-	dir     *os.Root  // the log's directory, while the agent runs
+	log     *os.File  // non-nil from the agent's start until the summary
+	dir     *os.Root  // the log's directory, while it is open
 	logPath string
 	logSize int64
 	logErr  error    // the log couldn't be written: lines are dropped
-	serious []string // lines that went to the log and mean streaming stopped
+	quiet   bool     // the agent runs: lines go to the log only
+	early   []string // timestamped lines from before the log opened
+	serious []string // lines that went only to the log and mean streaming stopped
 }
+
+// maxEarlyLines bounds the lines kept for a log that opens later (attach,
+// which never opens one, keeps no more).
+const maxEarlyLines = 256
 
 func (s *statusWriter) line(msg string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.logPath == "" {
+	stamped := time.Now().Format(time.RFC3339) + " " + msg + "\n"
+	switch {
+	case s.logPath == "":
 		fmt.Fprintln(s.w, statusPrefix+msg)
-		return
+		if len(s.early) < maxEarlyLines {
+			s.early = append(s.early, stamped)
+		}
+	case s.quiet:
+		if stopsStreaming(msg) && len(s.serious) < 32 {
+			s.serious = append(s.serious, msg)
+		}
+		s.dropStale(msg)
+		s.writeLog(stamped)
+	default:
+		fmt.Fprintln(s.w, statusPrefix+msg)
+		s.writeLog(stamped)
 	}
-	if stopsStreaming(msg) && len(s.serious) < 32 {
-		s.serious = append(s.serious, msg)
-	}
-	s.dropStale(msg)
-	s.writeLog(time.Now().Format(time.RFC3339) + " " + msg + "\n")
 }
 
 func (s *statusWriter) printf(format string, args ...any) { s.line(fmt.Sprintf(format, args...)) }
 
-// toLog sends the lines to path (appended, 0600) until toTerminal. It
+// toLog opens path (appended, 0600) as this run's log, starting it with the
+// lines printed so far, and sends the lines only there until toTerminal. It
 // fails, keeping the lines on the terminal, when path can't be opened: its
 // directory or path itself is a symbolic link (refused), or it can't be
 // created.
@@ -462,14 +481,19 @@ func (s *statusWriter) toLog(path string) error {
 		s.closeLog()
 		return err
 	}
+	for _, l := range s.early {
+		s.writeLog(l)
+	}
+	s.early, s.quiet = nil, true
 	return nil
 }
 
-// toTerminal sends the lines to the terminal again.
+// toTerminal sends the lines to the terminal again, and still to the log
+// until the summary ends it.
 func (s *statusWriter) toTerminal() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.closeLog()
+	s.quiet = false
 }
 
 func (s *statusWriter) closeLog() {
@@ -481,10 +505,11 @@ func (s *statusWriter) closeLog() {
 		_ = s.dir.Close()
 		s.dir = nil
 	}
-	s.logPath = ""
+	s.logPath, s.quiet = "", false
 }
 
-// openLog opens the log for appending, never through a symbolic link.
+// openLog opens the log for appending, never through a symbolic link; a
+// new one starts with this build's version.
 func (s *statusWriter) openLog() {
 	name := filepath.Base(s.logPath)
 	if info, err := s.dir.Lstat(name); err == nil && !info.Mode().IsRegular() {
@@ -503,6 +528,11 @@ func (s *statusWriter) openLog() {
 		return
 	}
 	s.log, s.logSize = f, info.Size()
+	if s.logSize == 0 {
+		// A new log (or one moved aside) starts with the build that writes
+		// it, so a log sent as feedback says which build produced it.
+		s.writeLog(time.Now().Format(time.RFC3339) + " entire-stream " + Version() + "\n")
+	}
 }
 
 // writeLog appends text, moving a log over maxLogBytes to <log>.1 first.
@@ -559,7 +589,7 @@ func stopsStreaming(msg string) bool {
 // summary prints, once streaming stopped, each streamed session's delivery
 // from the checkout's stream state, the lines that meant streaming stopped
 // while the agent ran, and where the full log is (logPath, "" when there is
-// none).
+// none); then it ends the log, which got these lines too.
 func (s *statusWriter) summary(ids []string, repo, logPath string) {
 	s.mu.Lock()
 	serious, logErr := s.serious, s.logErr
@@ -589,6 +619,9 @@ func (s *statusWriter) summary(ids []string, repo, logPath string) {
 	default:
 		s.printf("status while %s ran: %s", s.program, logPath)
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closeLog()
 }
 
 // cliVersionEnv is set by the entire CLI's external-command dispatcher to its

@@ -28,7 +28,7 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	streaming := []string{"context"} // claude's and attach's flags
-	top := []string{claudeUsage, attachUsage, listUsage, "-h' for details", "not redacted"}
+	top := []string{claudeUsage, attachUsage, listUsage, versionUsage, "-h' for details", "not redacted"}
 	helps := map[string]struct {
 		text  string
 		want  []string
@@ -41,6 +41,7 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		"pi -h":             {run("pi", "-h"), []string{piUsage, "--continue", ".entire/tmp/logs/"}, streaming},
 		"attach -h":         {run("attach", "-h"), []string{attachUsage, "pi:<session-id>", "Ctrl-C", "entire stream list"}, streaming},
 		"list -h":           {run("list", "-h"), []string{listUsage, "claude:<session-id>", "pi:<session-id>"}, nil},
+		"version -h":        {run("version", "-h"), []string{versionUsage, ".entire/tmp/logs/"}, nil},
 	}
 	flagLine := regexp.MustCompile(`(?m)^  -([a-z][a-z-]*)`)
 	for name, h := range helps {

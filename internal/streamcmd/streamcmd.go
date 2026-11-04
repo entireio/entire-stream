@@ -3,7 +3,7 @@
 // builds the live stream's layers (claude or pi, sessionsource, livestream,
 // entireapi) and connects them. Its commands launch a Claude session
 // (claude) or a Pi session (pi), stream one that is already open (attach)
-// and list the checkout's sessions (list).
+// and list the checkout's sessions (list), and version prints the build.
 package streamcmd
 
 import (
@@ -123,6 +123,8 @@ Usage:
       stream an open session until Ctrl-C
   ` + listUsage + `
       this checkout's sessions
+  ` + versionUsage + `
+      this build's version
 
 Flags:
 ` + defaults(attachFlags(&streamOptions{}, io.Discard)) + `
@@ -161,6 +163,8 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 		return runAttach(ctx, args[1:], errout)
 	case "list":
 		return runList(ctx, args[1:], out, errout)
+	case "version":
+		return runVersion(args[1:], out, errout)
 	}
 	fmt.Fprint(errout, usage())
 	return fmt.Errorf("unknown subcommand %q", args[0])
