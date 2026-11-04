@@ -471,7 +471,8 @@ what, why, and where it goes, following
     cursor-agent 2026.10.19's code and file metadata, and the tests use a
     fake. Where: a manual run; fixes in `cursor` or `streamcmd`. Verified on
     2026-10-27 (cursor-agent 2026.10.19): `--new-session-id` names an
-    interactive session, and the rewrite at the second turn (dropping the
+    interactive session (so `Follow` streams that ID only, never another
+    new session of the folder), and the rewrite at the second turn (dropping the
     first `turn_ended`) kept one stream; `stream-replay --check` matched
     apart from item 57.
 

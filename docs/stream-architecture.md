@@ -284,11 +284,12 @@ never has to say; a chat without a valid `meta.json` (Cursor rebuilds it
 from `store.db`, which this package doesn't read) counts only in the
 checkout root's bucket. `Latest` mirrors Cursor's rule: the chat of the
 folder's bucket with a `store.db`, not a subagent, with a conversation and
-the newest `updatedAtMs` (else `store.db`'s time). A new session is looked
-for in the transcripts folder: its own folder, or, should Cursor ignore
-`--new-session-id`, the one new folder whose chat Cursor made for the
-launch folder (never one beside the ID's own chat, never a guess between
-several). Native file notifications through the nearest existing folder,
+the newest `updatedAtMs` (else `store.db`'s time). A new session is
+watched for at its own folder only: another session that appears in the
+launch folder's transcripts folder (another `cursor-agent` there, an older
+chat resumed, the IDE's agent, or Cursor naming its session itself) is
+never streamed, and, should `cursor-agent` exit without writing the
+session's transcript, the end report names it. Native file notifications through the nearest existing folder,
 safe paths (no symbolic link below `DataDir` or `ConfigDir`), the 250 ms
 debounce and the end settle, and the adapter (`transcript.NewCursorAdapter`).
 

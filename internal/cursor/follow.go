@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/entireio/cli/transcript"
@@ -47,11 +48,12 @@ const NotStreaming = "Not streaming Cursor session"
 // the first of a burst. Cursor rewrites the transcript in place at the
 // start of each turn, which sessionsource replays (RewritesInPlace).
 //
-// For a new session (Expect), Follow watches the transcripts folder until
-// the session's folder appears. Should Cursor ignore --new-session-id and
-// name the session itself, Follow takes the one new session folder whose
-// chat Cursor made for the launch folder, as long as no chat of s.ID was
-// made (Cursor honoured the ID), and refuses to guess between several.
+// Follow only ever streams s.ID: a new session (Expect) is watched for at
+// its own folder, through the nearest one that exists. Another session that
+// appears meanwhile (another cursor-agent in the same folder, an older chat
+// resumed there, the IDE's agent, or Cursor naming its session itself) is
+// never taken; should cursor-agent exit without writing s.ID's transcript,
+// the end report names the new ones that appeared instead.
 //
 // When end is closed (Cursor exited), Follow waits until the transcript has
 // been quiet for 750 ms (at most 5 s), ends the session (session.close),
@@ -68,14 +70,10 @@ func Follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-
 	if cfg.FinalFlush <= 0 {
 		cfg.FinalFlush = defaultFinalFlush
 	}
-	f := &follower{ctx: ctx, cfg: cfg, starter: sessions, s: s, id: s.ID, finding: s.known != nil, reported: map[string]bool{}}
-	target := sessionPlace(cfg, s.folder, s.ID)
-	if f.finding {
-		target = transcriptsPlace(cfg, s.folder)
-	}
+	f := &follower{ctx: ctx, cfg: cfg, starter: sessions, s: s, reported: map[string]bool{}}
 	// The watch covers a folder Cursor hasn't created yet through its
 	// nearest existing ancestor; subscribe before reading anything.
-	watch, err := newDirectoryWatch(target)
+	watch, err := newDirectoryWatch(sessionPlace(cfg, s.folder, s.ID))
 	if err != nil {
 		return err
 	}
@@ -101,11 +99,6 @@ type follower struct {
 	reported map[string]bool // messages reported once
 	refused  bool            // the transcript was seen and refused (see refuse)
 
-	// id is the session followed: s.ID, or the one Cursor named itself.
-	id string
-	// finding is set while a new session's folder is looked for in the
-	// transcripts folder.
-	finding  bool
 	sess     sessionsource.Session // nil until started
 	changeAt time.Time             // a debounced Changed is due (zero: none)
 	// endAt, endBy: end was closed; quiet until endAt, at most until endBy.
@@ -143,7 +136,7 @@ func (f *follower) loop(end <-chan struct{}) error {
 			if err != nil {
 				return err
 			}
-			if ok && (name == "" || f.finding || name == f.id+".jsonl") {
+			if ok && (name == "" || name == f.s.ID+".jsonl") {
 				if err := f.wake(time.Now()); err != nil {
 					return err
 				}
@@ -199,8 +192,8 @@ func (f *follower) recover(err error) error {
 	return f.wake(time.Now())
 }
 
-// wake reacts to a change: it finds a new session's folder, starts the
-// stream if it isn't yet (and the transcript exists), and schedules one
+// wake reacts to a change: it starts the stream if it isn't yet (and the
+// transcript exists), and schedules one
 // Changed after changeDelay. A pending Changed is not pushed back, so a
 // steady stream of writes is still read. While the end settles, any write
 // pushes it back, up to endBy.
@@ -211,12 +204,7 @@ func (f *follower) wake(now time.Time) error {
 			f.endAt = f.endBy
 		}
 	}
-	if f.finding {
-		if err := f.find(); err != nil {
-			return err
-		}
-	}
-	if f.sess == nil && !f.finding {
+	if f.sess == nil {
 		f.start()
 	}
 	if f.sess == nil {
@@ -228,60 +216,24 @@ func (f *follower) wake(now time.Time) error {
 	return nil
 }
 
-// find looks for a new session's folder in the transcripts folder, and
-// moves the watch to it once found (the watch is then on the folder before
-// the transcript is looked at).
-func (f *follower) find() error {
-	transcripts := transcriptsPlace(f.cfg, f.s.folder)
-	names, err := transcripts.dirs(maxKnown)
-	if err != nil {
-		f.reportOnce("Cannot look for the Cursor session's transcript yet: " + err.Error())
-		return nil //nolint:nilerr // retried at the next change
-	}
-	var id string
-	switch fresh := slices.DeleteFunc(names, func(n string) bool { return f.s.known[n] || !ValidID(n) }); {
-	case slices.Contains(fresh, f.s.ID):
-		id = f.s.ID
-	case f.chatMade(f.s.ID) || len(fresh) == 0:
-		return nil // Cursor took the ID: its folder comes with the first step
-	case len(fresh) > 1:
-		f.refuse(fmt.Sprintf(": Cursor did not use session ID %s, and %d new sessions appeared in %s; not guessing which is this one.", f.s.ID, len(fresh), transcripts.dir))
-		return nil
-	case !f.chatMade(fresh[0]):
-		return nil // not a chat of the launch folder
-	default:
-		id = fresh[0]
-		f.cfg.Report(fmt.Sprintf("Cursor did not use session ID %s; following its new session %s", f.s.ID, id))
-	}
-	f.finding, f.id = false, id
-	f.s.File = transcriptPath(f.cfg, f.s.folder, id)
-	return f.watch.retarget(sessionPlace(f.cfg, f.s.folder, id))
-}
-
-// chatMade reports whether Cursor made chat id for the launch folder: it
-// makes it at launch, before any transcript.
-func (f *follower) chatMade(id string) bool {
-	info, err := os.Lstat(newPlace(f.cfg.ConfigDir, chatsFolder, bucketName(physical(f.s.Dir)), id).dir)
-	return err == nil && info.IsDir()
-}
-
 // start starts the stream once the transcript exists. A failure is reported
 // once and retried on the transcript's next write.
 func (f *follower) start() {
-	folder, name, file := sessionPlace(f.cfg, f.s.folder, f.id), f.id+".jsonl", f.s.File
+	id := f.s.ID
+	folder, name, file := sessionPlace(f.cfg, f.s.folder, id), id+".jsonl", f.s.File
 	_, ok, err := folder.stat(name)
 	switch {
 	case errors.Is(err, ErrNotRegular):
-		f.refuse(" " + f.id + " (" + file + "): it is a symbolic link or not a regular file.")
+		f.refuse(" " + id + " (" + file + "): it is a symbolic link or not a regular file.")
 		return
 	case err != nil:
-		f.refuse(" " + f.id + " (" + file + "): " + err.Error())
+		f.refuse(" " + id + " (" + file + "): " + err.Error())
 		return
 	case !ok:
 		return // not written yet: its creation wakes it
 	}
 	tr := sessionsource.Transcript{
-		SessionID:  f.id,
+		SessionID:  id,
 		Agent:      AgentName,
 		CWD:        f.cfg.Repo,
 		NewAdapter: func() sessionsource.Adapter { return transcript.NewCursorAdapter() },
@@ -291,11 +243,11 @@ func (f *follower) start() {
 	}
 	started, err := f.starter.Start(f.ctx, tr)
 	if err != nil {
-		f.refuse(" " + f.id + ": cannot start its stream: " + err.Error())
+		f.refuse(" " + id + ": cannot start its stream: " + err.Error())
 		return
 	}
 	f.sess = started
-	f.cfg.Report("Streaming Cursor session " + f.id)
+	f.cfg.Report("Streaming Cursor session " + id)
 }
 
 func (f *follower) nextDue() time.Time {
@@ -318,21 +270,41 @@ func (f *follower) fire(now time.Time) {
 }
 
 // finish ends the session once the end settled (or says why there is
-// none: its transcript was refused, or never written), then flushes its
+// none: its transcript was refused, or never written, naming the new
+// sessions that appeared instead), then flushes its
 // last events and session.close within cfg.FinalFlush (stop, deferred,
 // stops it).
 func (f *follower) finish() {
 	switch {
 	case f.sess == nil && f.refused:
-		f.cfg.Report("Cursor session " + f.id + " was refused (see above); nothing was streamed.")
+		f.cfg.Report("Cursor session " + f.s.ID + " was refused (see above); nothing was streamed.")
 		return
 	case f.sess == nil:
-		f.cfg.Report("Cursor session " + f.id + " wrote no transcript (" + f.s.File + "); nothing was streamed.")
+		f.cfg.Report("Cursor session " + f.s.ID + " wrote no transcript (" + f.s.File + "); nothing was streamed.")
+		if others := f.others(); len(others) > 0 {
+			if len(others) > 3 {
+				others = append(others[:3], fmt.Sprintf("and %d more", len(others)-3))
+			}
+			f.cfg.Report(fmt.Sprintf("New Cursor sessions appeared in %s and were not streamed (entire stream follows only the session it launched): %s", transcriptsPlace(f.cfg, f.s.folder).dir, strings.Join(others, ", ")))
+		}
 		return
 	}
 	f.sess.Ended()
 	f.flush()
-	f.cfg.Report("Cursor session " + f.id + " ended")
+	f.cfg.Report("Cursor session " + f.s.ID + " ended")
+}
+
+// others is, for a new session (Expect), the session folders other than
+// its own that appeared in the transcripts folder since: never streamed.
+func (f *follower) others() []string {
+	if f.s.known == nil {
+		return nil
+	}
+	names, err := transcriptsPlace(f.cfg, f.s.folder).dirs(maxKnown)
+	if err != nil {
+		return nil
+	}
+	return slices.DeleteFunc(names, func(n string) bool { return f.s.known[n] || n == f.s.ID || !ValidID(n) })
 }
 
 // flush flushes the session under Follow's context bounded by
@@ -345,14 +317,14 @@ func (f *follower) flush() {
 	select {
 	case err := <-result:
 		if err != nil {
-			f.cfg.Report(fmt.Sprintf("Cursor session %s: its last events were not all sent: %v", f.id, err))
+			f.cfg.Report(fmt.Sprintf("Cursor session %s: its last events were not all sent: %v", f.s.ID, err))
 		}
 	case <-ctx.Done():
 		if f.ctx.Err() != nil { // Follow's ctx ended: stopped, not timed out
-			f.cfg.Report(fmt.Sprintf("Stopped sending the last events of Cursor session %s; the stream stays open.", f.id))
+			f.cfg.Report(fmt.Sprintf("Stopped sending the last events of Cursor session %s; the stream stays open.", f.s.ID))
 			return
 		}
-		f.cfg.Report(fmt.Sprintf("Gave up sending the last events of Cursor session %s after %v; the stream stays open.", f.id, f.cfg.FinalFlush))
+		f.cfg.Report(fmt.Sprintf("Gave up sending the last events of Cursor session %s after %v; the stream stays open.", f.s.ID, f.cfg.FinalFlush))
 	}
 }
 

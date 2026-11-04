@@ -56,8 +56,9 @@ type Session struct {
 
 	folder string // the projects folder named after Dir
 	// known is, for a new session (Expect), the session folders the
-	// transcripts folder had before Cursor started, so Follow can tell a new
-	// one if Cursor names its session itself; nil otherwise.
+	// transcripts folder had before Cursor started, so Follow can name the
+	// new ones it did not stream should Cursor write no transcript of ID;
+	// nil otherwise.
 	known map[string]bool
 }
 

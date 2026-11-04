@@ -263,32 +263,10 @@ func TestExpectFromALinkedFolder(t *testing.T) {
 	waitFor(t, "the stream to start", func() bool { return f.starter.count() == 1 })
 }
 
-// Should Cursor ignore --new-session-id, Follow takes the one new session
-// folder whose chat Cursor made for the launch folder, and says so.
-func TestFollowTakesTheSessionCursorNamed(t *testing.T) {
-	t.Parallel()
-	e := newTestEnv(t)
-	e.transcript(t, e.repo, id3, userLine) // an earlier session of the folder
-	s, err := Expect(e.cfg, e.repo, id1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f := follow(t, e.cfg, s)
-	e.chat(t, e.repo, id2, metaJSON(e.repo, 1, true, false))
-	appendLine(t, e.transcript(t, e.repo, id3, userLine), userLine) // written again: not new
-	e.transcript(t, e.repo, id2, userLine)
-	waitFor(t, "the stream to start", func() bool { return f.starter.count() == 1 })
-	if tr, _ := f.starter.first(); tr.SessionID != id2 {
-		t.Fatalf("started %s, want %s", tr.SessionID, id2)
-	}
-	if !f.reports.has("did not use session ID " + id1 + "; following its new session " + id2) {
-		t.Errorf("not reported: %q", f.reports.lines)
-	}
-}
-
-// Once Cursor made the chat of the ID it was given, another new session
-// folder (another cursor-agent in the same folder) is never taken; and
-// several new ones, with no chat of the ID, are refused rather than guessed.
+// Follow streams only the session it was given: another new session folder
+// (another cursor-agent in the same folder, an older chat resumed there, the
+// IDE's agent, or Cursor naming its session itself) is never taken, whether
+// or not Cursor made the chat of the ID yet.
 func TestFollowNeverTakesAnotherSession(t *testing.T) {
 	t.Parallel()
 	t.Run("the ID's chat exists", func(t *testing.T) {
@@ -332,42 +310,65 @@ func TestFollowNeverTakesAnotherSession(t *testing.T) {
 			t.Fatalf("started %s, want %s", tr.SessionID, id1)
 		}
 	})
-	t.Run("several new sessions", func(t *testing.T) {
+	t.Run("a concurrent cursor-agent's session", func(t *testing.T) {
 		t.Parallel()
 		e := newTestEnv(t)
 		s, err := Expect(e.cfg, e.repo, id1)
 		if err != nil {
 			t.Fatal(err)
 		}
-		dir := transcriptsPlace(e.cfg, folderName(e.repo)).dir
-		if err := os.MkdirAll(dir, 0o700); err != nil {
+		f := follow(t, e.cfg, s)
+		e.chat(t, e.repo, id2, metaJSON(e.repo, 1, true, false)) // the other's
+		e.transcript(t, e.repo, id2, userLine)                   // its first step, before ours made its chat
+		time.Sleep(400 * time.Millisecond)
+		e.chat(t, e.repo, id1, metaJSON(e.repo, 1, false, false))
+		time.Sleep(400 * time.Millisecond)
+		if f.starter.count() != 0 {
+			tr, _ := f.starter.first()
+			t.Fatalf("took %s, another cursor-agent's session", tr.SessionID)
+		}
+	})
+	t.Run("an old chat resumed elsewhere", func(t *testing.T) {
+		t.Parallel()
+		e := newTestEnv(t)
+		e.chat(t, e.repo, id2, metaJSON(e.repo, 1, false, false)) // never prompted: no transcript
+		s, err := Expect(e.cfg, e.repo, id1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := follow(t, e.cfg, s)
+		e.transcript(t, e.repo, id2, userLine) // resumed by a plain cursor-agent
+		time.Sleep(400 * time.Millisecond)
+		if f.starter.count() != 0 {
+			tr, _ := f.starter.first()
+			t.Fatalf("took %s, an old chat resumed by another cursor-agent", tr.SessionID)
+		}
+	})
+	t.Run("Cursor named its session itself", func(t *testing.T) {
+		t.Parallel()
+		e := newTestEnv(t)
+		e.transcript(t, e.repo, id3, userLine) // an earlier session of the folder
+		s, err := Expect(e.cfg, e.repo, id1)
+		if err != nil {
 			t.Fatal(err)
 		}
 		f := follow(t, e.cfg, s)
 		e.chat(t, e.repo, id2, metaJSON(e.repo, 1, true, false))
-		e.chat(t, e.repo, id3, metaJSON(e.repo, 1, true, false))
-		// Both at once, as one rename brings them.
-		staging := filepath.Join(e.cfg.DataDir, "staging")
-		for _, id := range []string{id2, id3} {
-			if err := os.MkdirAll(filepath.Join(staging, id), 0o700); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := os.Remove(dir); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Rename(staging, dir); err != nil {
-			t.Fatal(err)
-		}
-		waitFor(t, "the refusal", func() bool {
-			return f.reports.has(NotStreaming + ": Cursor did not use session ID " + id1 + ", and 2 new sessions appeared")
-		})
+		appendLine(t, e.transcript(t, e.repo, id3, userLine), userLine) // written again: not new
+		e.transcript(t, e.repo, id2, userLine)
+		time.Sleep(400 * time.Millisecond)
 		close(f.end)
 		if err := f.returned(); err != nil {
 			t.Fatal(err)
 		}
 		if f.starter.count() != 0 {
-			t.Error("started a session")
+			t.Fatal("started a session")
+		}
+		// cursor-agent exited without writing ours: the other is named, not
+		// streamed.
+		if !f.reports.has("Cursor session "+id1+" wrote no transcript") || !f.reports.has("were not streamed") ||
+			!f.reports.has(id2) || f.reports.has(id3) {
+			t.Errorf("reports %q", f.reports.lines)
 		}
 	})
 }

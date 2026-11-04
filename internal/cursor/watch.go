@@ -15,8 +15,7 @@ import (
 
 // Adapted from internal/pi/watch.go (the architecture shares no helpers
 // across agent packages), for the one folder a Cursor follower watches:
-// the session's transcript folder or, while a new session is looked for,
-// the transcripts folder holding it. A folder that doesn't exist yet is
+// the session's transcript folder. A folder that doesn't exist yet is
 // watched through its nearest existing ancestor.
 
 type watchLocation struct {
@@ -52,13 +51,6 @@ func (w *directoryWatch) close() error {
 		return fmt.Errorf("close filesystem watcher: %w", err)
 	}
 	return nil
-}
-
-// retarget moves the watch to another folder. The caller looks at the new
-// folder after it returns: the watch is attached first.
-func (w *directoryWatch) retarget(target place) error {
-	w.target = target
-	return w.refresh()
 }
 
 // watchDirectory is where to watch p: only its base may resolve through

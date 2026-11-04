@@ -43,7 +43,7 @@ const (
 // folder inside it) with --new-session-id: its transcript will be in the
 // projects folder named after dir with its links resolved, as Cursor's
 // process.cwd() is. It remembers the session folders already there, so
-// Follow can find the session should Cursor name it itself.
+// Follow can name the others that appear (it never streams them).
 func Expect(cfg Config, dir, id string) (Session, error) {
 	if err := checkConfig(cfg); err != nil {
 		return Session{}, err

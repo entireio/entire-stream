@@ -140,9 +140,9 @@ func TestCursorNewSessionStreams(t *testing.T) {
 }
 
 // A cursor-agent that ignores --new-session-id and names its session itself
-// is still streamed: the one new session whose chat it made in the launch
-// folder.
-func TestCursorThatIgnoresTheIDStreams(t *testing.T) {
+// is not streamed: only the session entire stream launched is, and the
+// summary says the other appeared.
+func TestCursorThatIgnoresTheIDIsNotStreamed(t *testing.T) {
 	dir := checkout(t)
 	in, api := newIngest(t)
 	r := writingCursor(t, dir, api, `mkdir -p "$TDIR"; printf '%s\n' "$U1" "$A1" > "$T"`+"\n")
@@ -152,17 +152,10 @@ func TestCursorThatIgnoresTheIDStreams(t *testing.T) {
 		t.Fatalf("err = %v\n%s", err, term.String())
 	}
 	const self = "55555555-5555-4555-8555-555555555555"
-	if got := in.stored(self); len(got) != 4 || got[3] != kindClose {
-		t.Fatalf("stored %v for %s, want it opened, its two lines, closed\n%s", got, self, term.String())
+	if got := in.stored(self); got != nil {
+		t.Fatalf("stored %v for %s, a session entire stream did not launch\n%s", got, self, term.String())
 	}
-	// Reported in this run's status log while cursor-agent runs, after on
-	// the terminal.
-	m := regexp.MustCompile(`status while cursor-agent runs: (\S+)`).FindStringSubmatch(term.String())
-	if m == nil {
-		t.Fatalf("no status log announced:\n%s", term.String())
-	}
-	log, _ := os.ReadFile(m[1]) //nolint:errcheck // checked below
-	if out := string(log) + term.String(); !strings.Contains(out, "following its new session "+self) {
+	if out := term.String(); !strings.Contains(out, "wrote no transcript") || !strings.Contains(out, "were not streamed") || !strings.Contains(out, self) {
 		t.Errorf("not reported:\n%s", out)
 	}
 }
