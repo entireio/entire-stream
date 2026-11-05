@@ -50,7 +50,7 @@ protocol    │ livestream                                             │ ─�
 | Agent | `internal/droid` | like `claude` | HTTP, git, seq/ack, event shapes |
 | Agent | `internal/cursor` | like `claude` | HTTP, git, seq/ack, event shapes, Cursor's database |
 | Credentials | `internal/entireapi` | stdlib (`os/exec`) | everything else |
-| Transcript | `internal/sessionsource` | `livestream`, `cli/transcript` (`Record`) | which agent, hooks, file watching, HTTP |
+| Transcript | `internal/sessionsource` | `livestream`, `cli/transcript` (`Record`), `cli/redact` (`JSONLBytes`) | which agent, hooks, file watching, HTTP |
 | Protocol | `internal/livestream` | stdlib | agents, transcripts, the CLI library, the `entire` binary |
 | Shared | `internal/localfs` | stdlib | everything: rooted file helpers only |
 
@@ -106,6 +106,11 @@ opens the stream itself, so agent layers never see the protocol.
 
 **Hides:**
 
+- Redacting each complete line with the CLI's checkpoint redaction
+  (`redact.JSONLBytes`, built-in rules) before the adapter reads it
+  (`sessionsource/5`); a redaction error stops the stream, so a line is never
+  sent unredacted. Lines found clean are remembered by digest, so a reread
+  (`ResetTo`, a rewrite's replay) redacts only the lines with secrets again.
 - Reading complete lines incrementally, feeding the CLI adapter, and the event
   rule (`session.open`, one `records` event per producing line, then one
   `subagent.spawned` per subagent launch in that line's records,
@@ -130,10 +135,10 @@ opens the stream itself, so agent layers never see the protocol.
   unseen by the server, other ones (or still fewer after 2 s) are
   `ErrTranscriptShrunk`, a new stream. Generic: Droid's header rewrites and
   Cursor's `turn_ended` rewrites need no agent code beyond the flag.
-- Later: redaction of each line before the adapter sees it.
 
 **Promises:** the records it emits fold, with the CLI's `Folder`, to exactly what
-`transcript.Convert` produces for the same transcript, except that a line over
+`transcript.Convert` produces for the same transcript redacted as checkpoints
+redact it (`redact.JSONLBytes` of the whole file), except that a line over
 the 64 MiB line limit is read as an empty line (not streamed; the checkpoint
 keeps it).
 
@@ -408,7 +413,7 @@ with the agent's exit code.
 | A new agent that writes a JSONL transcript the CLI has an adapter for (Droid and Cursor were) | A new agent package next to `claude`: its paths, its triggers, its adapter constructor, and `Transcript.RewritesInPlace` if the agent rewrites its session file rather than only appending (Droid and Cursor do) | Nothing; `streamcmd` wires it |
 | A new agent whose transcript the CLI can't adapt yet (Codex, OpenCode) | First an adapter in the CLI's `transcript` package (as `NewPiAdapter` was for Pi), then an agent package | Nothing here beyond the agent package |
 | An agent driven over ACP | An agent package whose trigger is the ACP connection instead of file watching | Nothing; it calls the same `Changed` / `Ended` |
-| Redaction | `sessionsource`, on each complete line before `Feed` | Format version bump (streams restart once) |
+| The repo's redaction settings (custom rules, PII) | A CLI helper that loads a repo's redaction config, called by `streamcmd` before streaming; `sessionsource` keeps calling `redact.JSONLBytes` | Format bump, or the config's fingerprint in the format |
 | Turn lifecycle (`turn.start`, `turn.end`) | Markers from the CLI adapter, turned into events in `sessionsource` | Format version bump; agent packages unchanged |
 | `subagent.spawned` for another agent | Its agent package sets `Transcript.Subagents`; its CLI adapter sets `result.agent.id` | Nothing in `sessionsource` |
 | New event kinds in general | Produced in `sessionsource`, sent unchanged by `livestream` | `livestream` only if the kind needs special handling (it shouldn't) |

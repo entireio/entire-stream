@@ -209,7 +209,12 @@ or one of these files is refused.
 
 Limits:
 
-- **Content is not redacted yet**: use it only in local or trusted environments.
+- **Secrets are redacted with the built-in rules only**: each transcript line
+  goes through the CLI's checkpoint redaction (`redact.JSONLBytes`: known
+  token shapes, entropy, URL passwords, connection strings, credential
+  key=value) before it is sent. The repo's own redaction settings in
+  `.entire/settings.json` (custom rules, PII) are not applied yet. If the
+  redaction scanner fails, the stream stops rather than send the line.
 - `/clear`, or `/resume` of another conversation inside a running Claude,
   switches to a new session ID that isn't followed; the first session's
   stream goes quiet. `entire stream list` shows the new ID at the top, to

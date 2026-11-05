@@ -81,6 +81,7 @@ func requireOneReport(t *testing.T, reports []string, lineNo int) {
 }
 
 func TestOverlongLineIsSkipped(t *testing.T) {
+	t.Parallel()
 	lineKeysAfter := false
 	for _, path := range fixtures {
 		t.Run(filepath.Base(path), func(t *testing.T) {
