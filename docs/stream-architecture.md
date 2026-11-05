@@ -401,8 +401,10 @@ git root of the current folder, `claude`, `pi`, `droid`, `cursor-agent` and
 `.factory` is in `$FACTORY_HOME_OVERRIDE` (else `~`; given to `droid`
 absolute, as droid may run in another folder), Cursor's session list
 is in `$CURSOR_CONFIG_DIR` (else `$XDG_CONFIG_HOME/cursor`, else
-`~/.cursor`) and its transcripts in `~/.cursor`, and a local entire-api
-target is `ENTIRE_STREAM_API` and `ENTIRE_STREAM_REPO_ID`.
+`~/.cursor`) and its transcripts in `~/.cursor`, a local entire-api
+target is `ENTIRE_STREAM_API` and `ENTIRE_STREAM_REPO_ID`, and the web app
+each session's live link points to is `ENTIRE_WEB_BASE_URL`, else the API
+site's (`streamcmd.liveLink`; the spec's status lines).
 
 The streaming commands resolve the checkout (git), keep `.entire/tmp/` out
 of git (`info/exclude`), check the credentials before anything starts, and

@@ -43,6 +43,10 @@ const (
 	repoIDEnv = "ENTIRE_STREAM_REPO_ID" // repo ULID instead of the resolved one
 )
 
+// webBaseEnv is the entire CLI's own override of the web app origin for
+// browser links (its api.WebBaseURLEnvVar), e.g. a local frontend.
+const webBaseEnv = "ENTIRE_WEB_BASE_URL"
+
 // claudeHomeEnv selects Claude's home, as it does for claude.
 const claudeHomeEnv = "CLAUDE_CONFIG_DIR"
 
@@ -291,12 +295,19 @@ func startStreaming(ctx context.Context, o streamOptions, project *gitCheckout, 
 			return nil, fmt.Errorf("start the live stream: %w", err)
 		}
 	}
+	where := linkTarget{apiURL: apiURL, repoID: repoID, web: os.Getenv(webBaseEnv)}
+	if apiURL != "" {
+		// Cached by checkCredentials' Target; without it the link is the API's.
+		if repo, err := creds.Repo(ctx); err == nil {
+			where.repo = repo
+		}
+	}
 	starter := &linkStarter{
 		Starter: sessionsource.NewStarter(client, sessionsource.Options{
 			CLIVersion: cliVersion(ctx, creds, status.line),
 			Report:     func(msg string) { status.line(agent + " " + msg) },
 		}),
-		link: func(id string) { status.line(liveLink(id, apiURL, repoID)) },
+		link: func(id string) { status.line(liveLink(id, where)) },
 	}
 	return &streaming{client: client, starter: starter}, nil
 }

@@ -165,13 +165,19 @@ what, why, and where it goes, following
     leaves the header out hangs without an error. Where: entire-api's viewer
     stream handler.
 
-19. **Viewers.** What: commit the v2 viewer's fixes (one multiplexed
-    connection instead of one per session; subagent ids sent with plain `:`),
-    give it per-session URLs so `streamcmd` can print a deep link, and have
-    entire.io's production viewer render live sessions. Why: the v2 fixes are
-    uncommitted in `web-viewer-v2`, the live link today is the API's event
-    stream URL, and production has no live view yet. Where: `web-viewer-v2`,
-    then `streamcmd` (`liveLink`), and entire.io.
+19. **Viewers.** Done: `streamcmd` (`liveLink`) prints each session's
+    entire.io page, `<web>/<forge>/<project>/<repo>/live/<id>` (entire.io's
+    `$forge/$project/$repo/live/$sessionId` route, branch
+    `peyton/live-session-viewer`), with the web origin picked as the CLI's
+    `auth.WebBaseURL` does (spec, status lines). What is left: merge and
+    ship that route to production, so the printed links open there; commit
+    the v2 viewer's fixes (one multiplexed connection instead of one per
+    session; subagent ids sent with plain `:`) or retire it for entire.io's.
+    Why: until the route ships, entire.com links of production sessions
+    404. If the CLI ever exposes its web origin to plugins (a `repo view
+    --json` field or an env var the dispatcher sets), use it instead of the
+    mirrored rule, which knows only `entire.io` and `partial.to`. Where:
+    entire.io, `web-viewer-v2`, entire CLI.
 
 20. **Distribution.** What exists: a `v*` tag runs
     `.github/workflows/release.yml`, goreleaser (`.goreleaser.yaml`) publishes

@@ -118,6 +118,9 @@ func TestTokenAndTargetAreCachedUntilRefreshed(t *testing.T) {
 		if err != nil || apiURL != localAPI || repoID != testRepoID {
 			t.Fatalf("Target = %q, %q, %v", apiURL, repoID, err)
 		}
+		if repoPath, err := r.Repo(ctx); err != nil || repoPath != "/gh/acme/web" {
+			t.Fatalf("Repo = %q, %v; want repo view's repo", repoPath, err)
+		}
 	}
 	if got := f.calls(); len(got) != 2 {
 		t.Fatalf("entire ran %d times, want once per command: %q", len(got), got)
@@ -141,6 +144,9 @@ func TestTokenAndTargetAreCachedUntilRefreshed(t *testing.T) {
 		apiURL, repoID, err := r.Target(ctx)
 		if err != nil || apiURL != "https://aws-us-east-2.api.entire.io" || repoID != "01NEWREPO" {
 			t.Fatalf("Target after refresh = %q, %q, %v", apiURL, repoID, err)
+		}
+		if repoPath, err := r.Repo(ctx); err != nil || repoPath != "" {
+			t.Fatalf("Repo after refresh = %q, %v; want none, as repo view gave none", repoPath, err)
 		}
 	}
 	if n, m := f.countCalls("auth token"), f.countCalls("repo view --json"); n != 2 || m != 2 {
@@ -243,6 +249,9 @@ func TestOverridesSkipRepoView(t *testing.T) {
 		apiURL, repoID, err := r.Target(t.Context())
 		if err != nil || apiURL != localAPI || repoID != "01ARZ3NDEKTSV4RRFFQ69G5FAV" {
 			t.Fatalf("Target = %q, %q, %v", apiURL, repoID, err)
+		}
+		if repoPath, err := r.Repo(t.Context()); err != nil || repoPath != "" {
+			t.Fatalf("Repo = %q, %v; want none without repo view", repoPath, err)
 		}
 		if err := r.RefreshTarget(t.Context()); err != nil {
 			t.Fatal(err)

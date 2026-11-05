@@ -489,7 +489,8 @@ Shell out to the `entire` binary on `PATH`, with `entire stream`'s `--context`
 
 - `entire auth token` → bearer token (cached; refreshed on 401).
 - `entire repo view --json` in the checkout → `repoId`, `apiUrl` (cached;
-  refreshed on `409 wrong_cell`). Missing fields mean the repo isn't onboarded:
+  refreshed on `409 wrong_cell`), and `repo` (the repo's path,
+  `/gh/OWNER/REPO`, only for the live link; `Resolver.Repo`). Missing fields mean the repo isn't onboarded:
   fail with that message. Only GitHub-hosted `origin` remotes resolve.
 - Local development overrides, from the environment only:
   `ENTIRE_STREAM_API=URL` replaces `apiUrl` (`http://localhost:8082`,
@@ -663,9 +664,22 @@ development, `ENTIRE_STREAM_API` and `ENTIRE_STREAM_REPO_ID` (above).
    inherited stdin/stdout/stderr and environment.
 
 Status lines are prefixed `entire stream: ` and never carry content or the
-token: the target, each session's live link the first time it starts
-(the API's viewer stream URL; a viewer deep link is a follow-up),
-retries and refusals. They never land in Claude's terminal UI: they go to
+token: the target, each session's live link the first time it starts,
+retries and refusals. The live link is `live: session <id> at <url>`: the
+session's page in the web app, `<web>/<forge>/<project>/<repo>/live/<id>`
+(e.g. `https://entire.com/gh/entireio/entire-stream/live/<id>`; each path
+segment escaped, a subagent's `:` kept), with `<forge>/<project>/<repo>`
+from `repo view`'s `repo` and `<web>` picked as the entire CLI picks its
+browser links (`auth.WebBaseURL`): `ENTIRE_WEB_BASE_URL` when set (the
+dispatcher forwards `ENTIRE_*`), else `https://entire.com` for an API host
+that is `entire.io` or under it (the cells, staging) and
+`https://partial.to` for `partial.to`. The CLI exposes no web origin to
+plugins (no `repo view` or `auth` field), so the rule is mirrored. Where
+the CLI would use any other data host as the web origin, the live link
+instead keeps the API's viewer stream URL
+(`<apiUrl>/api/v0/repos/<repoId>/stream/sessions/<id>/events`), since a
+loopback or custom API serves no web app; so does a run with both
+`ENTIRE_STREAM_*` overrides (no `repo view`, so no repo path). They never land in Claude's terminal UI: they go to
 stderr only before `claude` starts (the target and the log's path) and
 after it exits; while it runs only to a log of this run. The log records
 the whole run, each line timestamped: it starts with the lines printed

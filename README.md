@@ -162,10 +162,17 @@ Everything else comes from the environment:
   forwards an API key; `cursor-agent login` needs none).
 - Local development: `ENTIRE_STREAM_API=URL` (an entire-api base URL) and
   `ENTIRE_STREAM_REPO_ID=ULID` replace the resolved target (with both, `entire
-  repo view` isn't run). The live link is the API's event stream URL. The URL
+  repo view` isn't run). The URL
   (this one or the resolved one) must be `https`, or plain `http` only to
   `localhost`, `127.0.0.1` or `::1`; anything else is refused before `claude`
   starts.
+- Each session's live link (`live: session <id> at <url>`) is its page in the
+  web app, e.g. `https://entire.com/gh/entireio/entire-stream/live/<id>`,
+  picked as the entire CLI picks its browser links: `ENTIRE_WEB_BASE_URL`
+  when set (e.g. `http://localhost:5173` for a local frontend), else
+  `https://entire.com` for an API under `entire.io`. A local API without
+  `ENTIRE_WEB_BASE_URL`, or both `ENTIRE_STREAM_*` overrides (no `repo view`,
+  so no repo path), print the API's event stream URL instead.
 
 ```sh
 ENTIRE_STREAM_API=http://localhost:8082 ENTIRE_STREAM_REPO_ID=01M5CMNQ3J4T730J7VG190KSD0 \
