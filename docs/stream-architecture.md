@@ -25,12 +25,12 @@ and where future additions go. The behaviour itself is specified in
 
 ```text
             ┌────────────────────────────────────────────────────────────┐
-command     │ streamcmd   flags, `entire stream claude|pi|attach|list`   │
+command     │ streamcmd   flags, `entire stream <agent>|attach|list`     │
             └───────┬───────────────┬────────────────────────┬───────────┘
                     │               │                        │
             ┌───────▼──────┐        │                ┌───────▼───────┐
-agent       │ claude, pi   │        │                │ entireapi     │  credentials
-            │ (codex, …)   │        │                │ token, target │  & routing
+agent       │ claude, pi,  │        │                │ entireapi     │  credentials
+            │ droid (…)    │        │                │ token, target │  & routing
             └───────┬──────┘        │                └───────┬───────┘
                     │ Transcript    │                        │ satisfies
             ┌───────▼───────────────▼───┐                    │ Credentials
@@ -47,6 +47,7 @@ protocol    │ livestream                                             │ ─�
 | Command | `internal/streamcmd` (binary `cmd/entire-stream`) | everything below, `localfs` | any layer's internals |
 | Agent | `internal/claude` | `sessionsource`, `cli/transcript` (adapter constructor only), `localfs`, `fsnotify` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings |
 | Agent | `internal/pi` | like `claude` | HTTP, git, seq/ack, event shapes |
+| Agent | `internal/droid` | like `claude` | HTTP, git, seq/ack, event shapes |
 | Credentials | `internal/entireapi` | stdlib (`os/exec`) | everything else |
 | Transcript | `internal/sessionsource` | `livestream`, `cli/transcript` (`Record`) | which agent, hooks, file watching, HTTP |
 | Protocol | `internal/livestream` | stdlib | agents, transcripts, the CLI library, the `entire` binary |
@@ -215,6 +216,50 @@ with its tool results spliced in, and drops it (`OpDrop`) when it leaves the
 active branch, so a `/tree` switch removes the abandoned branch; its records
 fold to what `transcript.Convert` writes for the same bytes.
 
+### Agent: `droid`
+
+**Does:** finds a Factory AI Droid session file, watches it, and says when
+it changed or ended. Droid's Workers (subagents) are not streamed here.
+
+**Interface:** the same shape as `pi`'s. `Expect(cfg, dir)` (the new
+session Droid is about to start in `dir`: Droid names its file, so Expect
+notes the files of `dir`'s session folder and `Follow` finds the new one),
+`Locate(cfg, id)` (an existing session of the checkout by header ID or a
+unique prefix of it), `Latest(cfg, dir)` (what `droid --resume --last`
+resumes in `dir`: the newest file of its folder that isn't a Worker's),
+`List(cfg)` (the checkout's sessions, newest first, as `Listed`), and
+`Follow(ctx, cfg, Session, Starter, end)` with `pi.Follow`'s stop and
+final-flush semantics. `Config` holds `Repo`, `Home` (the folder holding
+`.factory`), `Report` and `FinalFlush`. Refusals wrap one exported error
+each: `ErrInvalidID`, `ErrUnknownSession`, `ErrAmbiguousID`,
+`ErrOutsideCheckout`, `ErrNotRegular`.
+
+**Hides:** how Droid names a session folder under `<Home>/.factory/sessions`
+(`-`, then the cwd with links resolved, without leading and trailing `/`,
+each run of `/` as `-`); that the Entire CLI names it with every
+non-alphanumeric character as `-`, so both names are scanned (each
+followed by nothing or `-`: `/a/repo2`'s folder is not `/a/repo`'s) and a session
+counts only when its header's `cwd` is inside the checkout; that a Worker's
+header has `callingSessionId`; that a new session is the first new file
+since the folder's files were noted (`streamcmd` notes them again just
+before it launches droid, after the stream started) whose complete header is not a Worker's and names the launch
+folder, that two at once are both refused, and that each other new file is
+reported once with why it isn't the session (and named at the end when
+none was), while one it couldn't read is read again on the folder's next
+write; waiting for a folder Droid
+hasn't created; native file notifications, safe paths, the debounce and the
+end settle (as `pi`'s), and which CLI adapter to build
+(`transcript.NewDroidAdapter`). Droid rewrites the header line in place, or
+renames a new copy over the file: its `Transcript` sets
+`RewritesInPlace`, so `sessionsource` replays the file (its
+`session_start` line gives no records, so the events are the same), and
+`Follow` only wakes the stream.
+
+**Promises:** only the given session's file is read once it is known
+(before, only headers of the folder's new files); listing reads only
+headers. It never writes to Droid's files or settings, runs no git and has
+no HTTP. A session is ended only when `end` is closed.
+
 ### Credentials and routing: `entireapi`
 
 **Does:** gets a bearer token and the repo's ID and cell URL from the `entire`
@@ -254,20 +299,32 @@ own beyond wiring and printing status:
   nothing after `--` is read as an option (Pi 1.1's parser). A resumed
   session runs in the folder it ran in, and `pi.CheckSessionDir` refuses a
   `sessionDir` setting where pi runs.
-- `entire stream attach claude:<id>|pi:<id>`: parses the reference (a bare
-  ID, another agent and a Claude subagent are refused), `claude.Locate` or
-  `pi.Locate`, then that package's `Follow` with no end until Ctrl-C or
+- `entire stream droid`: the same launch loop for `droid`, with the
+  session chosen from droid's arguments (Commander's rules): none given is
+  a new session (`droid.Expect`); `-r`/`--resume <id prefix>` and `resume
+  <id prefix>` the checkout's one match (`droid.Locate`, its full ID given
+  to droid, run in the folder it ran in); `--resume --last` and `resume
+  --last` `droid.Latest`, given to droid by ID. The picker, `--fork`,
+  `--cwd`, `-w`/`--worktree`, a session link, `exec` and the subcommands
+  with no session (Droid 1.1.0's, aliases and hidden ones included) are
+  refused.
+- `entire stream attach claude:<id>|pi:<id>|droid:<id>`: parses the
+  reference (a bare ID, another agent and a Claude subagent are refused),
+  `claude.Locate`, `pi.Locate` or `droid.Locate`, then that package's
+  `Follow` with no end until Ctrl-C or
   SIGTERM, which leave the stream open.
-- `entire stream list`: `claude.List` and `pi.List` merged newest first, as
-  `claude:<id>` and `pi:<id>`, printed with the stream state's marks (one
-  agent's failure is reported and the other's rows still print); read only,
-  without credentials.
+- `entire stream list`: `claude.List`, `pi.List` and `droid.List` merged
+  newest first, as `claude:<id>`, `pi:<id>` and `droid:<id>`, printed with
+  the stream state's marks (an agent's failure is reported and the others'
+  rows still print); read only, without credentials.
 
-Its only flag is `--context NAME` (on `claude`, `pi` and `attach`);
-everything else comes from the environment: the checkout is the git root of
-the current folder, `claude`, `pi` and `entire` are run from `PATH`,
-Claude's home is `$CLAUDE_CONFIG_DIR` (else `~/.claude`), Pi's is
-`$PI_CODING_AGENT_DIR` (else `~/.pi/agent`), and a local entire-api target
+Its only flag is `--context NAME` (on `claude`, `pi`, `droid` and
+`attach`); everything else comes from the environment: the checkout is the
+git root of the current folder, `claude`, `pi`, `droid` and `entire` are
+run from `PATH`, Claude's home is `$CLAUDE_CONFIG_DIR` (else `~/.claude`),
+Pi's is `$PI_CODING_AGENT_DIR` (else `~/.pi/agent`), Droid's `.factory` is
+in `$FACTORY_HOME_OVERRIDE` (else `~`; given to `droid` absolute, as droid
+may run in another folder), and a local entire-api target
 is `ENTIRE_STREAM_API` and `ENTIRE_STREAM_REPO_ID`.
 
 The streaming commands resolve the checkout (git), keep `.entire/tmp/` out
@@ -282,7 +339,7 @@ with the agent's exit code.
 
 | Addition | Where | What changes elsewhere |
 | --- | --- | --- |
-| A new agent that writes a JSONL transcript the CLI has an adapter for (Cursor, Droid) | A new agent package next to `claude`: its paths, its triggers, its adapter constructor, and `Transcript.RewritesInPlace` if the agent rewrites its session file rather than only appending (Droid and Cursor do) | Nothing; `streamcmd` wires it |
+| A new agent that writes a JSONL transcript the CLI has an adapter for (Cursor; Droid was one) | A new agent package next to `claude`: its paths, its triggers, its adapter constructor, and `Transcript.RewritesInPlace` if the agent rewrites its session file rather than only appending (Droid and Cursor do) | Nothing; `streamcmd` wires it |
 | A new agent whose transcript the CLI can't adapt yet (Codex, OpenCode) | First an adapter in the CLI's `transcript` package (as `NewPiAdapter` was for Pi), then an agent package | Nothing here beyond the agent package |
 | An agent driven over ACP | An agent package whose trigger is the ACP connection instead of file watching | Nothing; it calls the same `Changed` / `Ended` |
 | Redaction | `sessionsource`, on each complete line before `Feed` | Format version bump (streams restart once) |

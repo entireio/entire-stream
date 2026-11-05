@@ -1,5 +1,5 @@
 // Command entire-stream is the Entire external command `entire stream`: it
-// streams Claude Code and Pi sessions to entire-api's live sessions
+// streams Claude Code, Pi and Droid sessions to entire-api's live sessions
 // (internal/streamcmd).
 package main
 
