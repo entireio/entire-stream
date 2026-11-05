@@ -1,0 +1,13 @@
+can you review this trail? https://entire.com/gh/entireio/entire-stream/trails/22 — READ-ONLY review: do not post, comment, approve, request changes, add or resolve findings, merge, push, or change the trail or its PR in any way. Report your review here only.
+
+---
+
+<pasted_content id="3d32">
+Review finished? Reply with ONLY this block, nothing before it:
+===VERDICT===
+verdict: APPROVE or NEEDS_ATTENTION
+reason: <one sentence>
+issues:
+- <each blocking or notable issue with file:line, or "none">
+===END===
+</pasted_content id="3d32">
