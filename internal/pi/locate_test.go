@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/entireio/entire-stream/internal/sessionfiles"
 )
 
 // writeSession writes a Pi session file for cwd into folder (a session
@@ -198,7 +200,7 @@ func TestListPastABusySibling(t *testing.T) {
 	cfg := Config{Repo: repo, PiHome: home}
 	t0 := time.Now().Add(-time.Hour)
 	writeSession(t, home, "", repo, "mine.jsonl", "0199-mine", t0)
-	for i := range maxListed + 10 {
+	for i := range sessionfiles.MaxListed + 10 {
 		writeSession(t, home, "", repo+"-other", fmt.Sprintf("o%d.jsonl", i), fmt.Sprintf("0199-o%d", i), t0.Add(time.Duration(i+1)*time.Second))
 	}
 	listed, err := List(cfg)

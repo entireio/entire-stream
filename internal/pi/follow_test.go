@@ -7,143 +7,22 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
+	"github.com/entireio/entire-stream/internal/followtest"
 	"github.com/entireio/entire-stream/internal/sessionsource"
 	"github.com/entireio/entire-stream/internal/trigger"
 )
 
-// fakeSession records what the agent package asks of one started session.
-type fakeSession struct {
-	mu            sync.Mutex
-	changed       int
-	calls         []string // "ended", "flush", "stop", in order
-	flushDeadline bool     // Flush had a context with a deadline
-	hang          chan struct{}
-}
+// The shared fakes, under the names these tests use.
+type (
+	fakeSession = followtest.Session
+	fakeStarter = followtest.Starter
+	reports     = followtest.Reports
+)
 
-func (s *fakeSession) Changed() { s.mu.Lock(); s.changed++; s.mu.Unlock() }
-func (s *fakeSession) Ended()   { s.record("ended") }
-func (s *fakeSession) Stop()    { s.record("stop") }
-
-func (s *fakeSession) record(call string) {
-	s.mu.Lock()
-	s.calls = append(s.calls, call)
-	s.mu.Unlock()
-}
-
-func (s *fakeSession) Flush(ctx context.Context) error {
-	s.mu.Lock()
-	_, s.flushDeadline = ctx.Deadline()
-	s.calls = append(s.calls, "flush")
-	hang := s.hang
-	s.mu.Unlock()
-	if hang != nil {
-		<-hang
-	}
-	return ctx.Err()
-}
-
-func (s *fakeSession) changes() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.changed
-}
-
-func (s *fakeSession) log() (calls string, deadline bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return strings.Join(s.calls, ","), s.flushDeadline
-}
-
-// fakeStarter records every Start.
-type fakeStarter struct {
-	hang     chan struct{} // given to every session's Flush
-	fail     error         // when set, every Start fails with it
-	mu       sync.Mutex
-	starts   []sessionsource.Transcript
-	sessions []*fakeSession
-}
-
-func (f *fakeStarter) Start(_ context.Context, t sessionsource.Transcript) (sessionsource.Session, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.fail != nil {
-		return nil, f.fail
-	}
-	s := &fakeSession{hang: f.hang}
-	f.starts = append(f.starts, t)
-	f.sessions = append(f.sessions, s)
-	return s, nil
-}
-
-// started returns the transcripts and sessions started for id, in order.
-func (f *fakeStarter) started(id string) ([]sessionsource.Transcript, []*fakeSession) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var ts []sessionsource.Transcript
-	var ss []*fakeSession
-	for i, t := range f.starts {
-		if t.SessionID == id {
-			ts = append(ts, t)
-			ss = append(ss, f.sessions[i])
-		}
-	}
-	return ts, ss
-}
-
-func (f *fakeStarter) count() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return len(f.starts)
-}
-
-// waitFor polls cond until it holds or a deadline passes.
-func waitFor(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-}
-
-// reports collects Config.Report lines.
-type reports struct {
-	mu    sync.Mutex
-	lines []string
-}
-
-func (r *reports) add(line string) { r.mu.Lock(); r.lines = append(r.lines, line); r.mu.Unlock() }
-
-// count is how many lines contain s.
-func (r *reports) count(s string) int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	n := 0
-	for _, l := range r.lines {
-		if strings.Contains(l, s) {
-			n++
-		}
-	}
-	return n
-}
-
-// find is the first line containing s, or "".
-func (r *reports) find(s string) string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for _, l := range r.lines {
-		if strings.Contains(l, s) {
-			return l
-		}
-	}
-	return ""
-}
+var waitFor = followtest.WaitFor
 
 // followEnv is a temporary Pi home and checkout, with a Config reporting
 // into reports.
@@ -156,7 +35,7 @@ type followEnv struct {
 func newFollowEnv(t *testing.T) *followEnv {
 	t.Helper()
 	e := &followEnv{repo: realDir(t), home: t.TempDir(), reports: &reports{}}
-	e.cfg = Config{Repo: e.repo, PiHome: e.home, Report: e.reports.add}
+	e.cfg = Config{Repo: e.repo, PiHome: e.home, Report: e.reports.Add}
 	return e
 }
 
@@ -200,8 +79,8 @@ func (f *following) returned() error {
 // startedOnce waits for id's first Start and returns it.
 func (f *following) startedOnce(id string) (sessionsource.Transcript, *fakeSession) {
 	f.t.Helper()
-	waitFor(f.t, id+" to start", func() bool { ts, _ := f.starter.started(id); return len(ts) > 0 })
-	ts, ss := f.starter.started(id)
+	waitFor(f.t, id+" to start", func() bool { ts, _ := f.starter.Started(id); return len(ts) > 0 })
+	ts, ss := f.starter.Started(id)
 	return ts[0], ss[0]
 }
 
@@ -247,7 +126,7 @@ func TestFollowWaitsForTheFolderAndFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := follow(t, e.cfg, s)
-	waitFor(t, "the waiting report", func() bool { return e.reports.count("Waiting for Pi session file "+s.File) == 1 })
+	waitFor(t, "the waiting report", func() bool { return e.reports.Count("Waiting for Pi session file "+s.File) == 1 })
 	if _, err := os.Stat(filepath.Join(e.home, sessionsFolder)); !os.IsNotExist(err) {
 		t.Fatalf("Follow created the sessions folder: %v", err)
 	}
@@ -260,11 +139,11 @@ func TestFollowWaitsForTheFolderAndFile(t *testing.T) {
 	if err := f.returned(); err != nil {
 		t.Fatal(err)
 	}
-	if calls, deadline := sess.log(); calls != "ended,flush,stop" || !deadline {
+	if calls, deadline := sess.Log(); calls != "ended,flush,stop" || !deadline {
 		t.Errorf("calls %q (flush deadline %v), want ended, a bounded flush, stop", calls, deadline)
 	}
-	if e.reports.count("Streaming Pi session 0199-ffff") != 1 || e.reports.count("Pi session 0199-ffff ended") != 1 {
-		t.Errorf("reports = %q", e.reports.lines)
+	if e.reports.Count("Streaming Pi session 0199-ffff") != 1 || e.reports.Count("Pi session 0199-ffff ended") != 1 {
+		t.Errorf("reports = %q", e.reports.String())
 	}
 }
 
@@ -292,11 +171,11 @@ func TestFollowChangedOnWrite(t *testing.T) {
 	s := e.existing(t)
 	f := follow(t, e.cfg, s)
 	_, sess := f.startedOnce(existingID)
-	waitFor(t, "the initial Changed", func() bool { return sess.changes() > 0 })
+	waitFor(t, "the initial Changed", func() bool { return sess.Changes() > 0 })
 	for range 2 {
-		base := sess.changes()
+		base := sess.Changes()
 		appendLines(t, s.File, userEntry("u2", "u1", "more"))
-		waitFor(t, "Changed after a write", func() bool { return sess.changes() > base })
+		waitFor(t, "Changed after a write", func() bool { return sess.Changes() > base })
 	}
 }
 
@@ -310,7 +189,7 @@ func TestFollowStopsWithoutEndingOnCancel(t *testing.T) {
 	if err := f.returned(); err != nil {
 		t.Fatal(err)
 	}
-	if calls, _ := sess.log(); calls != "stop" {
+	if calls, _ := sess.Log(); calls != "stop" {
 		t.Fatalf("calls %q, want only stop", calls)
 	}
 }
@@ -327,11 +206,11 @@ func TestFollowReportsNoFile(t *testing.T) {
 	if err := f.returned(); err != nil {
 		t.Fatal(err)
 	}
-	if n := f.starter.count(); n != 0 {
+	if n := f.starter.Count(); n != 0 {
 		t.Fatalf("started %d streams", n)
 	}
-	if e.reports.count("was not written; nothing was streamed") != 1 {
-		t.Fatalf("reports = %q", e.reports.lines)
+	if e.reports.Count("was not written; nothing was streamed") != 1 {
+		t.Fatalf("reports = %q", e.reports.String())
 	}
 }
 
@@ -344,7 +223,7 @@ func refusedOnce(t *testing.T, e *followEnv, s Session, write func(), want strin
 	if write != nil {
 		write()
 	}
-	waitFor(t, "the report "+want, func() bool { return e.reports.count(want) > 0 })
+	waitFor(t, "the report "+want, func() bool { return e.reports.Count(want) > 0 })
 	for range 3 {
 		appendLines(t, s.File, userEntry("u1", "", "hi"))
 	}
@@ -353,17 +232,17 @@ func refusedOnce(t *testing.T, e *followEnv, s Session, write func(), want strin
 	if err := f.returned(); err != nil {
 		t.Fatal(err)
 	}
-	if n := f.starter.count(); n != 0 {
+	if n := f.starter.Count(); n != 0 {
 		t.Fatalf("started %d streams", n)
 	}
-	if n := e.reports.count(want); n != 1 {
-		t.Fatalf("reported %q %d times: %q", want, n, e.reports.lines)
+	if n := e.reports.Count(want); n != 1 {
+		t.Fatalf("reported %q %d times: %q", want, n, e.reports.String())
 	}
-	if line := e.reports.find(want); !strings.HasPrefix(line, NotStreaming) {
+	if line := e.reports.Find(want); !strings.HasPrefix(line, NotStreaming) {
 		t.Fatalf("refusal %q does not start with NotStreaming", line)
 	}
-	if e.reports.count("was not written") != 0 || e.reports.count("was refused (see above)") != 1 {
-		t.Fatalf("the end does not say the file was refused: %q", e.reports.lines)
+	if e.reports.Count("was not written") != 0 || e.reports.Count("was refused (see above)") != 1 {
+		t.Fatalf("the end does not say the file was refused: %q", e.reports.String())
 	}
 }
 
@@ -415,14 +294,14 @@ func TestFollowIgnoresOtherFiles(t *testing.T) {
 	s := e.existing(t)
 	f := follow(t, e.cfg, s)
 	_, sess := f.startedOnce(existingID)
-	waitFor(t, "the initial Changed", func() bool { return sess.changes() > 0 })
-	base := sess.changes()
+	waitFor(t, "the initial Changed", func() bool { return sess.Changes() > 0 })
+	base := sess.Changes()
 	writeSession(t, e.home, "", e.repo, "other.jsonl", "0199-bbbb", time.Now())
 	time.Sleep(2 * trigger.DefaultDebounce)
-	if n := f.starter.count(); n != 1 {
+	if n := f.starter.Count(); n != 1 {
 		t.Fatalf("started %d streams, want 1", n)
 	}
-	if n := sess.changes(); n != base {
+	if n := sess.Changes(); n != base {
 		t.Fatalf("%d Changed calls after another file's write, want %d", n, base)
 	}
 }
@@ -446,13 +325,13 @@ func TestFollowReportsAStartFailure(t *testing.T) {
 	defer cancel()
 	end := make(chan struct{})
 	close(end)
-	if err := Follow(ctx, e.cfg, s, &fakeStarter{fail: errors.New("state locked")}, end); err != nil {
+	if err := Follow(ctx, e.cfg, s, &fakeStarter{Fail: errors.New("state locked")}, end); err != nil {
 		t.Fatal(err)
 	}
-	if e.reports.count(NotStreaming+" "+existingID+": cannot start its stream: state locked") != 1 {
-		t.Fatalf("reports = %q", e.reports.lines)
+	if e.reports.Count(NotStreaming+" "+existingID+": cannot start its stream: state locked") != 1 {
+		t.Fatalf("reports = %q", e.reports.String())
 	}
-	if e.reports.count("was not written") != 0 || e.reports.count("was refused (see above)") != 1 {
-		t.Fatalf("the end does not say the file was refused: %q", e.reports.lines)
+	if e.reports.Count("was not written") != 0 || e.reports.Count("was refused (see above)") != 1 {
+		t.Fatalf("the end does not say the file was refused: %q", e.reports.String())
 	}
 }

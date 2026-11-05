@@ -15,11 +15,9 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/entireio/entire-stream/internal/claude"
-	"github.com/entireio/entire-stream/internal/droid"
 	"github.com/entireio/entire-stream/internal/livestream"
 	"github.com/entireio/entire-stream/internal/localfs"
-	"github.com/entireio/entire-stream/internal/pi"
+	"github.com/entireio/entire-stream/internal/sessionfiles"
 )
 
 // listFlags is `entire stream list`'s flag set: it has no flags (it needs
@@ -54,22 +52,19 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("resolve checkout: %w", err)
 	}
-	claudeRows, claudeErr := claudeListed(project.Repo)
-	if claudeErr != nil {
-		fmt.Fprintf(errout, "%scannot list Claude sessions: %v\n", statusPrefix, claudeErr)
+	var rows []listed
+	failed := 0
+	for _, a := range agents {
+		agentRows, err := listAgent(&a, project.Repo)
+		if err != nil {
+			failed++
+			fmt.Fprintf(errout, "%scannot list %s sessions: %v\n", statusPrefix, a.name, err)
+		}
+		rows = append(rows, agentRows...)
 	}
-	piRows, piErr := piListed(project.Repo)
-	if piErr != nil {
-		fmt.Fprintf(errout, "%scannot list Pi sessions: %v\n", statusPrefix, piErr)
-	}
-	droidRows, droidErr := droidListed(project.Repo)
-	if droidErr != nil {
-		fmt.Fprintf(errout, "%scannot list Droid sessions: %v\n", statusPrefix, droidErr)
-	}
-	if claudeErr != nil && piErr != nil && droidErr != nil {
+	if failed == len(agents) {
 		return errors.New("cannot list the checkout's sessions")
 	}
-	rows := slices.Concat(claudeRows, piRows, droidRows)
 	if len(rows) == 0 {
 		_, err := fmt.Fprintf(out, "no Claude, Pi or Droid sessions in this checkout (%s)\n", project.Repo)
 		return writeErr(err)
@@ -95,55 +90,17 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 	return writeErr(w.Flush())
 }
 
-// claudeListed is the checkout's Claude sessions, as rows.
-func claudeListed(repo string) ([]listed, error) {
-	home, err := claudeHome(os.Getenv(claudeHomeEnv))
+// listAgent is the checkout's sessions of a, as rows.
+func listAgent(a *agent, repo string) ([]listed, error) {
+	agentSessions, err := a.open(repo, nil)
 	if err != nil {
 		return nil, err
 	}
-	sessions, err := claude.List(claude.Config{Repo: repo, ClaudeHome: home})
-	if err != nil {
-		return nil, fmt.Errorf("in %s: %w", home, err)
+	rows, err := agentSessions.list()
+	for i := range rows {
+		rows[i].ref = a.program + ":" + rows[i].id
 	}
-	rows := make([]listed, 0, len(sessions))
-	for _, l := range sessions {
-		rows = append(rows, listed{ref: "claude:" + l.ID, id: l.ID, dir: l.Dir, modified: l.Modified, size: l.Size})
-	}
-	return rows, nil
-}
-
-// piListed is the checkout's Pi sessions, as rows.
-func piListed(repo string) ([]listed, error) {
-	home, err := piHome(os.Getenv(piHomeEnv))
-	if err != nil {
-		return nil, err
-	}
-	sessions, err := pi.List(pi.Config{Repo: repo, PiHome: home})
-	if err != nil {
-		return nil, fmt.Errorf("in %s: %w", home, err)
-	}
-	rows := make([]listed, 0, len(sessions))
-	for _, l := range sessions {
-		rows = append(rows, listed{ref: "pi:" + l.ID, id: l.ID, dir: l.Dir, modified: l.Modified, size: l.Size})
-	}
-	return rows, nil
-}
-
-// droidListed is the checkout's Droid sessions, as rows.
-func droidListed(repo string) ([]listed, error) {
-	home, err := droidHome(os.Getenv(droidHomeEnv))
-	if err != nil {
-		return nil, err
-	}
-	sessions, err := droid.List(droid.Config{Repo: repo, Home: home})
-	if err != nil {
-		return nil, fmt.Errorf("in %s: %w", home, err)
-	}
-	rows := make([]listed, 0, len(sessions))
-	for _, l := range sessions {
-		rows = append(rows, listed{ref: "droid:" + l.ID, id: l.ID, dir: l.Dir, modified: l.Modified, size: l.Size})
-	}
-	return rows, nil
+	return rows, err
 }
 
 func writeErr(err error) error {
@@ -181,14 +138,7 @@ func readSaved(repo string) (map[string]livestream.Saved, error) {
 }
 
 // relativeDir is dir relative to the checkout root ("." for the root).
-func relativeDir(repo, dir string) string {
-	for _, root := range []string{repo, resolved(repo)} {
-		if rel, err := filepath.Rel(root, dir); err == nil && filepath.IsLocal(rel) {
-			return rel
-		}
-	}
-	return dir
-}
+func relativeDir(repo, dir string) string { return sessionfiles.NewCheckout(repo).Relative(dir) }
 
 // size is n bytes, readable.
 func size(n int64) string {

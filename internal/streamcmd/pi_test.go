@@ -53,7 +53,7 @@ USER='`+piUserLine+`'
 ASSISTANT='`+piAssistantLine+`'
 `+body)
 	liveEnv(t, dir, fake, api, filepath.Join(base, "claude-home"))
-	t.Setenv(piHomeEnv, r.home)
+	t.Setenv(pi.HomeEnv, r.home)
 	t.Setenv(piSessionDirEnv, "") // the developer's own would be refused
 	r.args = []string{piCmd}
 	return r
@@ -338,30 +338,6 @@ printf '%s\n' "$ASSISTANT" >> "$FILE"
 	}
 }
 
-// piHome follows Pi's rule for $PI_CODING_AGENT_DIR.
-func TestPiHome(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	abs := func(p string) string {
-		a, err := filepath.Abs(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return a
-	}
-	for env, want := range map[string]string{
-		"":         filepath.Join(home, ".pi", "agent"),
-		"~":        home,
-		"~/x":      filepath.Join(home, "x"),
-		"~x":       abs("~x"),
-		"rel/home": abs("rel/home"),
-	} {
-		if got, err := piHome(env); err != nil || got != want {
-			t.Errorf("piHome(%q) = %q, %v; want %q", env, got, err, want)
-		}
-	}
-}
-
 // noStarter fails every Start: the refused session must never start.
 type noStarter struct{}
 
@@ -392,7 +368,7 @@ func TestSummaryKeepsPiRefusalsOnly(t *testing.T) {
 	}
 	writeHeader("0199-aaaa")
 	var term bytes.Buffer
-	status := &statusWriter{w: &term, agent: "Pi", program: piCmd}
+	status := newStatusWriter(&term, agentNamed("pi"))
 	logPath := filepath.Join(t.TempDir(), "stream.log")
 	if err := status.toLog(logPath); err != nil {
 		t.Fatal(err)

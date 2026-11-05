@@ -1,16 +1,14 @@
 package droid
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
-	"github.com/entireio/entire-stream/internal/localfs"
+	"github.com/entireio/entire-stream/internal/sessionfiles"
 )
 
 // Why Expect, Locate or Latest refused a session. Each error wraps one of
@@ -27,19 +25,6 @@ var (
 	ErrOutsideCheckout = errors.New("the Droid session is not in this checkout")
 )
 
-const (
-	// maxFolders bounds the session folders scanned: those of the checkout
-	// root and its folders (and of siblings sharing its prefix).
-	maxFolders = 256
-	// maxFolderFiles bounds the entries read from one folder.
-	maxFolderFiles = 1 << 14
-	// maxListed bounds the sessions List returns.
-	maxListed = 500
-	// maxHeaders bounds the headers List reads, newest first of the files
-	// scanned, to find them.
-	maxHeaders = 1 << 14
-)
-
 // Expect is the new session Droid is about to start in dir (the checkout
 // root or a folder inside it): Droid names its file itself, so Follow finds
 // it as the first new session file of dir's session folder (named after dir
@@ -50,18 +35,18 @@ func Expect(cfg Config, dir string) (Session, error) {
 	if err := checkConfig(cfg); err != nil {
 		return Session{}, err
 	}
-	if !newCheckout(cfg.Repo).contains(dir) {
+	if !sessionfiles.NewCheckout(cfg.Repo).Contains(dir) {
 		return Session{}, fmt.Errorf("droid: %w: %q is not inside %q", ErrOutsideCheckout, dir, cfg.Repo)
 	}
 	dir = filepath.Clean(dir)
-	st := newStore(cfg.Home, folderName(droidCWD(dir)))
+	st := newStore(cfg.Home, folderName(sessionfiles.Resolved(dir)))
 	entries, err := st.readDir()
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 	case err != nil:
 		return Session{}, err
-	case len(entries) > maxFolderFiles:
-		return Session{}, fmt.Errorf("droid: session folder %s has more than %d entries", st.dir, maxFolderFiles)
+	case len(entries) > sessionfiles.MaxFolderFiles:
+		return Session{}, fmt.Errorf("droid: session folder %s has more than %d entries", st.dir, sessionfiles.MaxFolderFiles)
 	}
 	before := map[string]bool{}
 	for _, e := range entries {
@@ -88,53 +73,27 @@ func Locate(cfg Config, id string) (Session, error) {
 	if err != nil {
 		return Session{}, err
 	}
-	type found struct {
-		file   sessionFile
-		header header
-	}
-	var exact, prefixed []found
-	repo := newCheckout(cfg.Repo)
-	var hs headers
-	defer hs.close()
-	for _, f := range files {
-		h, err := hs.read(f)
-		if err != nil || h.worker() || !repo.contains(h.CWD) {
-			continue
-		}
-		switch {
-		case h.ID == id:
-			exact = append(exact, found{f, h})
-		case strings.HasPrefix(h.ID, id):
-			prefixed = append(prefixed, found{f, h})
-		}
-	}
-	matches := exact
-	if len(matches) == 0 {
-		matches = prefixed
-	}
-	if len(matches) == 0 {
+	hs := sessionfiles.NewHeaders(readHeader)
+	defer hs.Close()
+	m, err := sessionfiles.Locate(files, hs, userSession(cfg), id)
+	switch {
+	case errors.Is(err, sessionfiles.ErrUnknown):
 		return Session{}, fmt.Errorf("droid: %w %s in the session folders of %s (see 'entire stream list')", ErrUnknownSession, id, cfg.Repo)
+	case err != nil:
+		return Session{}, fmt.Errorf("droid: %w: %w; use a longer prefix (see 'entire stream list')", ErrAmbiguousID, err)
 	}
-	var ids []string
-	for _, m := range matches {
-		if !slices.Contains(ids, m.header.ID) {
-			ids = append(ids, m.header.ID)
-		}
-	}
-	if len(ids) > 1 {
-		slices.Sort(ids)
-		shown := strings.Join(ids[:min(len(ids), 5)], ", ")
-		if len(ids) > 5 {
-			shown += ", …"
-		}
-		return Session{}, fmt.Errorf("droid: %w: %s matches %s; use a longer prefix (see 'entire stream list')", ErrAmbiguousID, id, shown)
-	}
-	m := slices.MaxFunc(matches, func(a, b found) int { return a.file.info.ModTime().Compare(b.file.info.ModTime()) })
-	return session(m.file, m.header, filepath.Clean(m.header.CWD)), nil
+	return session(cfg, m.File, m.Header, filepath.Clean(m.Header.CWD)), nil
 }
 
-func session(f sessionFile, h header, dir string) Session {
-	return Session{ID: h.ID, Dir: dir, CWD: h.CWD, File: filepath.Join(f.store.dir, f.name), store: f.store, name: f.name}
+// userSession keeps the sessions of the checkout that are not Workers'.
+func userSession(cfg Config) func(header) bool {
+	repo := sessionfiles.NewCheckout(cfg.Repo)
+	return func(h header) bool { return !h.worker() && repo.Contains(h.CWD) }
+}
+
+func session(cfg Config, f sessionfiles.File, h header, dir string) Session {
+	st := newStore(cfg.Home, filepath.Base(f.Store.Dir))
+	return Session{ID: h.ID, Dir: dir, CWD: h.CWD, File: f.Path(), store: st, name: f.Name}
 }
 
 // Latest is the session `droid --resume --last` run in dir (the checkout
@@ -146,12 +105,11 @@ func Latest(cfg Config, dir string) (Session, error) {
 	if err := checkConfig(cfg); err != nil {
 		return Session{}, err
 	}
-	repo := newCheckout(cfg.Repo)
-	if !repo.contains(dir) {
+	if !sessionfiles.NewCheckout(cfg.Repo).Contains(dir) {
 		return Session{}, fmt.Errorf("droid: %w: %q is not inside %q", ErrOutsideCheckout, dir, cfg.Repo)
 	}
 	dir = filepath.Clean(dir)
-	st := newStore(cfg.Home, folderName(droidCWD(dir)))
+	st := newStore(cfg.Home, folderName(sessionfiles.Resolved(dir)))
 	entries, err := st.readDir()
 	if errors.Is(err, fs.ErrNotExist) {
 		return Session{}, fmt.Errorf("droid: %w launched in %s (%s does not exist)", ErrUnknownSession, dir, st.dir)
@@ -159,16 +117,10 @@ func Latest(cfg Config, dir string) (Session, error) {
 	if err != nil {
 		return Session{}, err
 	}
-	files := sessionFiles(st, entries)
-	newestFirst(files)
-	var hs headers
-	defer hs.close()
-	for _, f := range files {
-		h, err := hs.read(f)
-		if err != nil || h.worker() || !repo.contains(h.CWD) {
-			continue
-		}
-		return session(f, h, dir), nil
+	hs := sessionfiles.NewHeaders(readHeader)
+	defer hs.Close()
+	if found := sessionfiles.List(sessionfiles.Files(st.fs, entries), hs, userSession(cfg)); len(found) > 0 {
+		return session(cfg, found[0].File, found[0].Header, dir), nil
 	}
 	return Session{}, fmt.Errorf("droid: %w launched in %s (none in %s)", ErrUnknownSession, dir, st.dir)
 }
@@ -189,28 +141,13 @@ func List(cfg Config) ([]Listed, error) {
 	if err != nil {
 		return nil, err
 	}
-	newestFirst(files)
-	repo := newCheckout(cfg.Repo)
+	hs := sessionfiles.NewHeaders(readHeader)
+	defer hs.Close()
 	var listed []Listed
-	var hs headers
-	defer hs.close()
-	for i, f := range files {
-		if i >= maxHeaders || len(listed) >= maxListed {
-			break
-		}
-		h, err := hs.read(f)
-		if err != nil || h.worker() || !repo.contains(h.CWD) {
-			continue
-		}
-		listed = append(listed, Listed{ID: h.ID, File: filepath.Join(f.store.dir, f.name), Dir: h.CWD, Modified: f.info.ModTime(), Size: f.info.Size()})
+	for _, f := range sessionfiles.List(files, hs, userSession(cfg)) {
+		listed = append(listed, Listed{ID: f.Header.ID, File: f.File.Path(), Dir: f.Header.CWD, Modified: f.File.Info.ModTime(), Size: f.File.Info.Size()})
 	}
 	return listed, nil
-}
-
-func newestFirst(files []sessionFile) {
-	slices.SortFunc(files, func(a, b sessionFile) int {
-		return cmp.Or(b.info.ModTime().Compare(a.info.ModTime()), strings.Compare(a.name, b.name))
-	})
 }
 
 // scan lists the session files of the folders named, by Droid's rule or
@@ -218,45 +155,16 @@ func newestFirst(files []sessionFile) {
 // sibling sharing its prefix). A missing home or sessions folder has none.
 // Past maxFolders folders, or maxFolderFiles entries in one, it fails when
 // strict and stops there otherwise.
-func scan(cfg Config, strict bool) ([]sessionFile, error) {
-	folders, err := sessionFolders(cfg.Home)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if len(folders) > maxFolderFiles && strict {
-		return nil, fmt.Errorf("droid: %s has more than %d entries; not searching them", filepath.Join(cfg.Home, factoryFolder, sessionsFolder), maxFolderFiles)
-	}
+func scan(cfg Config, strict bool) ([]sessionfiles.File, error) {
 	var prefixes []string
-	for _, root := range newCheckout(cfg.Repo).roots {
+	for _, root := range sessionfiles.NewCheckout(cfg.Repo).Roots {
 		prefixes = append(prefixes, folderName(root), cliFolderName(root))
 	}
-	var files []sessionFile
-	matched := 0
-	for _, e := range folders[:min(len(folders), maxFolderFiles)] {
-		if !e.IsDir() || !slices.ContainsFunc(prefixes, func(p string) bool { return folderUnder(e.Name(), p) }) {
-			continue
-		}
-		if matched++; matched > maxFolders {
-			if strict {
-				return nil, fmt.Errorf("droid: more than %d session folders match the checkout", maxFolders)
-			}
-			break
-		}
-		st := newStore(cfg.Home, e.Name())
-		entries, err := st.readDir()
-		if err != nil {
-			return nil, err
-		}
-		if len(entries) > maxFolderFiles {
-			if strict {
-				return nil, fmt.Errorf("droid: session folder %s has more than %d entries", st.dir, maxFolderFiles)
-			}
-			entries = entries[:maxFolderFiles]
-		}
-		files = append(files, sessionFiles(st, entries)...)
+	files, err := sessionfiles.Scan(sessionfiles.NewStore(filepath.Join(cfg.Home, factoryFolder), sessionsFolder), func(name string) bool {
+		return slices.ContainsFunc(prefixes, func(p string) bool { return folderUnder(name, p) })
+	}, strict)
+	if err != nil {
+		return nil, fmt.Errorf("droid: %w", err)
 	}
 	return files, nil
 }
@@ -269,58 +177,4 @@ func scan(cfg Config, strict bool) ([]sessionFile, error) {
 func folderUnder(name, prefix string) bool {
 	rest, ok := strings.CutPrefix(name, prefix)
 	return ok && (rest == "" || rest[0] == '-' || strings.HasSuffix(prefix, "-"))
-}
-
-// sessionFolders lists the entries of <home>/.factory/sessions, at most
-// maxFolderFiles+1 of them.
-func sessionFolders(home string) ([]fs.DirEntry, error) {
-	root, err := os.OpenRoot(filepath.Join(home, factoryFolder))
-	if err != nil {
-		return nil, fmt.Errorf("open Droid's home: %w", err)
-	}
-	sessions, err := localfs.Child(root, sessionsFolder)
-	_ = root.Close()
-	if err != nil {
-		return nil, fmt.Errorf("open Droid's sessions folder: %w", err)
-	}
-	defer sessions.Close()
-	return readDir(sessions, filepath.Join(home, factoryFolder, sessionsFolder), maxFolderFiles)
-}
-
-// droidCWD is the cwd Droid reports when launched in dir: process.cwd(),
-// which has its links resolved. It names Droid's session folder. dir is
-// returned as is when it can't be resolved.
-func droidCWD(dir string) string {
-	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
-		return resolved
-	}
-	return dir
-}
-
-// checkout is the directory tree Droid sessions must have run in: the
-// checkout root as configured and, if it differs, with links resolved.
-type checkout struct{ roots []string }
-
-func newCheckout(repo string) checkout {
-	clean := filepath.Clean(repo)
-	c := checkout{roots: []string{clean}}
-	if resolved, err := filepath.EvalSymlinks(clean); err == nil && resolved != clean {
-		c.roots = append(c.roots, resolved)
-	}
-	return c
-}
-
-// contains reports whether dir is an absolute path, after cleaning (so ..
-// never escapes), at the checkout root or inside it. It only compares paths.
-func (c checkout) contains(dir string) bool {
-	if !filepath.IsAbs(dir) {
-		return false
-	}
-	dir = filepath.Clean(dir)
-	for _, root := range c.roots {
-		if rel, err := filepath.Rel(root, dir); err == nil && filepath.IsLocal(rel) {
-			return true
-		}
-	}
-	return false
 }

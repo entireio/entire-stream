@@ -41,20 +41,26 @@ var layers = []layer{
 	{pkg: module + "/internal/claude", allowed: []string{
 		module + "/internal/sessionsource",
 		module + "/internal/trigger",
+		module + "/internal/sessionfiles",
 		module + "/internal/localfs",
 		"github.com/entireio/cli/transcript",
 	}, forbidden: []string{netHTTP}},
 	{pkg: module + "/internal/pi", allowed: []string{
 		module + "/internal/sessionsource",
 		module + "/internal/trigger",
+		module + "/internal/sessionfiles",
 		module + "/internal/localfs",
 		"github.com/entireio/cli/transcript",
 	}, forbidden: []string{netHTTP}},
 	{pkg: module + "/internal/droid", allowed: []string{
 		module + "/internal/sessionsource",
 		module + "/internal/trigger",
+		module + "/internal/sessionfiles",
 		module + "/internal/localfs",
 		"github.com/entireio/cli/transcript",
+	}, forbidden: []string{netHTTP}},
+	{pkg: module + "/internal/sessionfiles", allowed: []string{
+		module + "/internal/localfs",
 	}, forbidden: []string{netHTTP}},
 	{pkg: module + "/internal/trigger", allowed: []string{
 		module + "/internal/localfs",
@@ -68,6 +74,7 @@ var layers = []layer{
 		module + "/internal/sessionsource",
 		module + "/internal/livestream",
 		module + "/internal/entireapi",
+		module + "/internal/sessionfiles",
 		module + "/internal/localfs",
 	}},
 }
@@ -80,6 +87,7 @@ var final = []string{
 	module + "/internal/pi",
 	module + "/internal/droid",
 	module + "/internal/trigger",
+	module + "/internal/sessionfiles",
 	module + "/internal/sessionsource",
 	module + "/internal/livestream",
 	module + "/internal/entireapi",
@@ -92,6 +100,7 @@ var final = []string{
 // behaviour: helpers with no behaviour of their own, and this test.
 var shared = []string{
 	module + "/internal/localfs",
+	module + "/internal/followtest",
 	module + "/internal/archtest",
 }
 

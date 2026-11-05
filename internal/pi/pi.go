@@ -1,8 +1,8 @@
-// Package pi finds a Pi session's file, watches it through native file
-// notifications, and says when it changed or ended. It hands the file, with
-// the Pi adapter, to sessionsource. It owns only where Pi's sessions are and
-// when they change: it knows nothing about the stream protocol, event
-// shapes or HTTP, and it never writes to Pi's files or settings.
+// Package pi is what is specific to Pi: where its session files are and how
+// they are named, its header, which session its arguments choose, and
+// following one session (through trigger) with the CLI's Pi adapter. It
+// knows nothing about the stream protocol or HTTP, and never writes to Pi's
+// files or settings.
 package pi
 
 import (

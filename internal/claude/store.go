@@ -4,13 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 
-	"github.com/entireio/entire-stream/internal/localfs"
+	"github.com/entireio/entire-stream/internal/sessionfiles"
 	"github.com/entireio/entire-stream/internal/trigger"
 )
 
@@ -108,7 +109,7 @@ func storePrefix(dir string) string {
 // do, or nil when none does yet (or name is ""). It also returns every store
 // with that prefix (at most maxListStores; links skipped).
 func (s *store) findLong(name string) (found *store, candidates []*store, err error) {
-	names, err := storeNames(s.home, maxStores)
+	names, err := newStore(s.home, "projects").readDir()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -137,42 +138,14 @@ func (s *store) findLong(name string) (found *store, candidates []*store, err er
 	return found, candidates, nil
 }
 
-// checkout is the directory tree Claude sessions must be launched in: the
-// checkout root as configured and, if it differs, with links resolved.
-type checkout struct{ roots []string }
-
-func newCheckout(repo string) checkout {
-	clean := filepath.Clean(repo)
-	c := checkout{roots: []string{clean}}
-	if resolved, err := filepath.EvalSymlinks(clean); err == nil && resolved != clean {
-		c.roots = append(c.roots, resolved)
-	}
-	return c
-}
-
-// contains reports whether dir is an absolute path, after cleaning (so ..
-// never escapes), at the checkout root or inside it. It only compares paths.
-func (c checkout) contains(dir string) bool {
-	if !filepath.IsAbs(dir) {
-		return false
-	}
-	dir = filepath.Clean(dir)
-	for _, root := range c.roots {
-		if rel, err := filepath.Rel(root, dir); err == nil && filepath.IsLocal(rel) {
-			return true
-		}
-	}
-	return false
-}
-
 // encoded returns how the project store names of the checkout root and its
 // folders start, for the root as configured and with links resolved: a
 // store whose name starts with one of them may hold the checkout's sessions
 // (the encoding is lossy and long names are cut, so it may also hold a
 // sibling's, e.g. /repo-other's for /repo).
-func (c checkout) encoded() []string {
-	names := make([]string, 0, len(c.roots))
-	for _, root := range c.roots {
+func encoded(c sessionfiles.Checkout) []string {
+	names := make([]string, 0, len(c.Roots))
+	for _, root := range c.Roots {
 		names = append(names, storePrefix(root))
 	}
 	return names
@@ -218,36 +191,13 @@ func (s *store) subagents(parent string) (*store, error) {
 	return child, nil
 }
 
-func (s *store) openRoot() (*os.Root, error) {
-	root, err := os.OpenRoot(s.home)
-	if err != nil {
-		return nil, fmt.Errorf("open Claude home: %w", err)
-	}
-	for _, folder := range s.folders {
-		child, err := localfs.Child(root, folder)
-		_ = root.Close()
-		if err != nil {
-			return nil, fmt.Errorf("open Claude session folder: %w", err)
-		}
-		root = child
-	}
-	return root, nil
-}
+func (s *store) files() *sessionfiles.Store { return sessionfiles.NewStore(s.home, s.folders...) }
 
-// openRead opens a transcript read-only, refusing links on every component
-// below the home.
-func (s *store) openRead(name string) (*os.File, error) {
-	root, err := s.openRoot()
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close()
-	f, err := localfs.OpenRead(root, name)
-	if err != nil {
-		return nil, fmt.Errorf("open transcript file: %w", err)
-	}
-	return f, nil
-}
+func (s *store) openRoot() (*os.Root, error)            { return s.files().Root() }
+func (s *store) openRead(name string) (*os.File, error) { return s.files().Open(name) }
+
+// readDir lists the store's entries, at most sessionfiles.MaxFolderFiles+1.
+func (s *store) readDir() ([]fs.DirEntry, error) { return s.files().ReadDir() }
 
 func (s *store) lstat(name string) (os.FileInfo, error) {
 	if filepath.Base(name) != name {
@@ -266,23 +216,11 @@ func (s *store) lstat(name string) (os.FileInfo, error) {
 }
 
 // errNotRegular reports a transcript that is a link or not a file.
-var errNotRegular = errors.New("transcript is not a regular file (no symlinks)")
+var errNotRegular = sessionfiles.ErrNotRegular
 
 // present reports whether the transcript exists, refusing anything but a
 // regular file.
-func (s *store) present(name string) (bool, error) {
-	info, err := s.lstat(name)
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if !info.Mode().IsRegular() {
-		return false, errNotRegular
-	}
-	return true, nil
-}
+func (s *store) present(name string) (bool, error) { return s.files().Present(name, nil) }
 
 func childSessionID(parent, agent string) string { return parent + ":agent:" + agent }
 

@@ -19,6 +19,9 @@ code: the Claude, Pi and Factory AI Droid live streams.
   (transcript), `internal/trigger` (when to look again: debounced file
   notifications and the end settle, for every agent package),
   `internal/livestream` (protocol), `internal/entireapi` (credentials).
+- `internal/sessionfiles`: an agent's folders of session files, read
+  safely; find by ID prefix, list newest first.
+- `internal/followtest`: the fakes the agent packages' tests share.
 - `internal/localfs`: rooted file helpers, with no live stream behaviour.
 
 Follow [the spec](docs/specs/claude-stream.md),
@@ -33,8 +36,9 @@ stream state and the tests the spec lists are in scope.
   package. `internal/archtest` enforces the table and that every package of
   the module is classified (add a new one to its lists and here).
 - A new agent (Codex) is a new agent package next to `internal/claude`,
-  `internal/pi` and `internal/droid`, and a `streamcmd` subcommand;
-  `sessionsource` and `livestream` don't change. The earlier ACP prototype
+  `internal/pi` and `internal/droid`, built on `sessionfiles` and
+  `trigger`, and one row in `streamcmd`'s `agents`; `sessionsource` and
+  `livestream` don't change. The earlier ACP prototype
   streamed Codex; its code is in git history (up to `ef1e35c`) to copy
   from, never to restore as a dependency.
 

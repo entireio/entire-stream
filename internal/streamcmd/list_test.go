@@ -8,6 +8,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/entireio/entire-stream/internal/claude"
+	"github.com/entireio/entire-stream/internal/droid"
+	"github.com/entireio/entire-stream/internal/pi"
 )
 
 // list prints the checkout's sessions newest first, as claude:<id>
@@ -71,9 +75,9 @@ func TestListPrintsReferencesAttachAccepts(t *testing.T) {
 // With no session, list says so.
 func TestListEmpty(t *testing.T) {
 	dir := checkout(t)
-	t.Setenv(claudeHomeEnv, filepath.Join(t.TempDir(), "none"))
-	t.Setenv(piHomeEnv, filepath.Join(t.TempDir(), "none"))
-	t.Setenv(droidHomeEnv, filepath.Join(t.TempDir(), "none"))
+	t.Setenv(claude.HomeEnv, filepath.Join(t.TempDir(), "none"))
+	t.Setenv(pi.HomeEnv, filepath.Join(t.TempDir(), "none"))
+	t.Setenv(droid.HomeEnv, filepath.Join(t.TempDir(), "none"))
 	t.Chdir(dir)
 	var out bytes.Buffer
 	if err := Run(t.Context(), []string{"list"}, strings.NewReader(""), &out, &out); err != nil {

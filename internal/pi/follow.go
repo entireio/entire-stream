@@ -9,6 +9,7 @@ import (
 
 	"github.com/entireio/cli/transcript"
 
+	"github.com/entireio/entire-stream/internal/sessionfiles"
 	"github.com/entireio/entire-stream/internal/sessionsource"
 	"github.com/entireio/entire-stream/internal/trigger"
 )
@@ -138,7 +139,7 @@ func (f *follower) start() {
 	case f.s.ID != "" && h.ID != f.s.ID:
 		f.refuse(" file " + file + ": its header names session " + h.ID + ", not " + f.s.ID + ".")
 		return
-	case !newCheckout(f.cfg.Repo).contains(h.CWD):
+	case !sessionfiles.NewCheckout(f.cfg.Repo).Contains(h.CWD):
 		f.refuse(" " + h.ID + " (" + file + "): it ran in " + h.CWD + ", outside " + f.cfg.Repo + ".")
 		return
 	}

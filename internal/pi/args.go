@@ -1,4 +1,4 @@
-package streamcmd
+package pi
 
 // Which Pi session `entire stream pi` launches, from the arguments it passes
 // to pi: the session file must be known before pi starts, so it can be
@@ -65,7 +65,7 @@ func scanPiArgs(args []string) piChoice {
 		case "-c", "--continue":
 			c.continues = append(c.continues, i)
 			continue
-		case "-r", resumeOption:
+		case "-r", "--resume":
 			c.resume = true
 			continue
 		case "--no-session":

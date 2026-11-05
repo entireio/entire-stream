@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/entireio/entire-stream/internal/sessionfiles"
 )
 
 // realDir is a new temporary folder, its links resolved (as git and Droid
@@ -161,7 +163,7 @@ func TestLocateScansOnlyTheCheckoutsFolders(t *testing.T) {
 	repo, home := realDir(t), t.TempDir()
 	cfg := Config{Repo: repo, Home: home}
 	writeSession(t, home, "", repo, "aaaa-1111", "", time.Now())
-	for i := range maxFolders + 1 {
+	for i := range sessionfiles.MaxFolders + 1 {
 		if err := os.Mkdir(filepath.Join(home, factoryFolder, sessionsFolder, fmt.Sprintf("%s%d", folderName(repo), i)), 0o700); err != nil {
 			t.Fatal(err)
 		}

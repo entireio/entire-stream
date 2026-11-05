@@ -1,7 +1,6 @@
 package pi
 
 import (
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/entireio/entire-stream/internal/localfs"
+	"github.com/entireio/entire-stream/internal/sessionfiles"
 )
 
 // Why Expect, Locate or Latest refused a session. Each error wraps one of
@@ -36,21 +35,8 @@ var (
 	ErrSessionDirSet = errors.New("Pi's sessionDir setting is set") //nolint:staticcheck // Pi is a name
 )
 
-const (
-	// maxFolders bounds the session folders scanned: those of the checkout
-	// root and its folders (and of siblings sharing its prefix).
-	maxFolders = 256
-	// maxFolderFiles bounds the entries read from one folder.
-	maxFolderFiles = 1 << 14
-	// maxListed bounds the sessions List returns, newest first.
-	maxListed = 500
-	// maxHeaders bounds the headers List reads, newest first, to find them:
-	// files of siblings sharing the checkout's prefix are read, then left
-	// out, without counting toward maxListed.
-	maxHeaders = 1 << 14
-	// maxSettings bounds reading a settings file.
-	maxSettings = 1 << 20
-)
+// maxSettings bounds reading a settings file.
+const maxSettings = 1 << 20
 
 // Expect is the session about to be launched in dir (the checkout root or a
 // folder inside it) writing to file: file is a path in a session folder of
@@ -62,8 +48,8 @@ func Expect(cfg Config, dir, file string) (Session, error) {
 	if err := checkConfig(cfg); err != nil {
 		return Session{}, err
 	}
-	repo := newCheckout(cfg.Repo)
-	if !repo.contains(dir) {
+	repo := sessionfiles.NewCheckout(cfg.Repo)
+	if !repo.Contains(dir) {
 		return Session{}, fmt.Errorf("pi: %w: %q is not inside %q", ErrOutsideCheckout, dir, cfg.Repo)
 	}
 	dir = filepath.Clean(dir)
@@ -72,7 +58,7 @@ func Expect(cfg Config, dir, file string) (Session, error) {
 		if err != nil {
 			return Session{}, err
 		}
-		st := newStore(cfg.PiHome, folderName(piCWD(dir)))
+		st := newStore(cfg.PiHome, folderName(sessionfiles.Resolved(dir)))
 		return Session{Dir: dir, File: filepath.Join(st.dir, name), store: st, name: name}, nil
 	}
 	sessions := filepath.Join(cfg.PiHome, sessionsFolder)
@@ -90,7 +76,7 @@ func Expect(cfg Config, dir, file string) (Session, error) {
 		return s, nil // Pi may be writing it
 	case err != nil:
 		return Session{}, fmt.Errorf("pi: %s: %w", file, err)
-	case !repo.contains(h.CWD):
+	case !repo.Contains(h.CWD):
 		return Session{}, fmt.Errorf("pi: %w: session %s (%s) ran in %q, outside %q", ErrOutsideCheckout, h.ID, file, h.CWD, cfg.Repo)
 	}
 	s.ID, s.CWD = h.ID, h.CWD
@@ -130,56 +116,22 @@ func Locate(cfg Config, id string) (Session, error) {
 	if err != nil {
 		return Session{}, err
 	}
-	type found struct {
-		file   sessionFile
-		header header
-	}
-	var exact, prefixed []found
-	repo := newCheckout(cfg.Repo)
-	var hs headers
-	defer hs.close()
-	for _, f := range files {
-		h, err := hs.read(f)
-		if err != nil || !repo.contains(h.CWD) {
-			continue
-		}
-		switch {
-		case h.ID == id:
-			exact = append(exact, found{f, h})
-		case strings.HasPrefix(h.ID, id):
-			prefixed = append(prefixed, found{f, h})
-		}
-	}
-	matches := exact
-	if len(matches) == 0 {
-		matches = prefixed
-	}
-	if len(matches) == 0 {
+	hs := sessionfiles.NewHeaders(readHeader)
+	defer hs.Close()
+	m, err := sessionfiles.Locate(files, hs, inCheckout(cfg), id)
+	switch {
+	case errors.Is(err, sessionfiles.ErrUnknown):
 		return Session{}, fmt.Errorf("pi: %w %s in the session folders of %s (see 'entire stream list')", ErrUnknownSession, id, cfg.Repo)
+	case err != nil:
+		return Session{}, fmt.Errorf("pi: %w: %w; use a longer prefix (see 'entire stream list')", ErrAmbiguousID, err)
 	}
-	var ids []string
-	for _, m := range matches {
-		if !slices.Contains(ids, m.header.ID) {
-			ids = append(ids, m.header.ID)
-		}
-	}
-	if len(ids) > 1 {
-		slices.Sort(ids)
-		shown := strings.Join(ids[:min(len(ids), 5)], ", ")
-		if len(ids) > 5 {
-			shown += ", …"
-		}
-		return Session{}, fmt.Errorf("pi: %w: %s matches %s; use a longer prefix (see 'entire stream list')", ErrAmbiguousID, id, shown)
-	}
-	m := slices.MaxFunc(matches, func(a, b found) int { return a.file.info.ModTime().Compare(b.file.info.ModTime()) })
-	return Session{
-		ID:    m.header.ID,
-		Dir:   filepath.Clean(m.header.CWD),
-		CWD:   m.header.CWD,
-		File:  filepath.Join(m.file.store.dir, m.file.name),
-		store: m.file.store,
-		name:  m.file.name,
-	}, nil
+	st := newStore(cfg.PiHome, filepath.Base(m.File.Store.Dir))
+	return Session{ID: m.Header.ID, Dir: filepath.Clean(m.Header.CWD), CWD: m.Header.CWD, File: m.File.Path(), store: st, name: m.File.Name}, nil
+}
+
+func inCheckout(cfg Config) func(header) bool {
+	repo := sessionfiles.NewCheckout(cfg.Repo)
+	return func(h header) bool { return repo.Contains(h.CWD) }
 }
 
 // List returns the checkout's sessions, newest first: the files of the
@@ -196,22 +148,11 @@ func List(cfg Config) ([]Listed, error) {
 	if err != nil {
 		return nil, err
 	}
-	slices.SortFunc(files, func(a, b sessionFile) int {
-		return cmp.Or(b.info.ModTime().Compare(a.info.ModTime()), strings.Compare(a.name, b.name))
-	})
-	repo := newCheckout(cfg.Repo)
+	hs := sessionfiles.NewHeaders(readHeader)
+	defer hs.Close()
 	var listed []Listed
-	var hs headers
-	defer hs.close()
-	for i, f := range files {
-		if i >= maxHeaders || len(listed) >= maxListed {
-			break
-		}
-		h, err := hs.read(f)
-		if err != nil || !repo.contains(h.CWD) {
-			continue
-		}
-		listed = append(listed, Listed{ID: h.ID, File: filepath.Join(f.store.dir, f.name), Dir: h.CWD, Modified: f.info.ModTime(), Size: f.info.Size()})
+	for _, f := range sessionfiles.List(files, hs, inCheckout(cfg)) {
+		listed = append(listed, Listed{ID: f.Header.ID, File: f.File.Path(), Dir: f.Header.CWD, Modified: f.File.Info.ModTime(), Size: f.File.Info.Size()})
 	}
 	return listed, nil
 }
@@ -229,34 +170,32 @@ func Latest(cfg Config, dir string) (Listed, error) {
 	if err := checkConfig(cfg); err != nil {
 		return Listed{}, err
 	}
-	if !newCheckout(cfg.Repo).contains(dir) {
+	if !sessionfiles.NewCheckout(cfg.Repo).Contains(dir) {
 		return Listed{}, fmt.Errorf("pi: %w: %q is not inside %q", ErrOutsideCheckout, dir, cfg.Repo)
 	}
 	dir = filepath.Clean(dir)
-	st := newStore(cfg.PiHome, folderName(piCWD(dir)))
-	entries, err := st.readDir(maxFolderFiles)
+	st := newStore(cfg.PiHome, folderName(sessionfiles.Resolved(dir)))
+	entries, err := st.fs.ReadDir()
 	if errors.Is(err, fs.ErrNotExist) {
 		return Listed{}, fmt.Errorf("pi: %w launched in %s (%s does not exist)", ErrUnknownSession, dir, st.dir)
 	}
 	if err != nil {
 		return Listed{}, err
 	}
-	files := sessionFiles(st, entries)
-	slices.SortFunc(files, func(a, b sessionFile) int {
-		return cmp.Or(b.info.ModTime().Compare(a.info.ModTime()), strings.Compare(a.name, b.name))
-	})
+	files := sessionfiles.Files(st.fs, entries)
+	sessionfiles.NewestFirst(files)
 	root, err := st.openRoot()
 	if err != nil {
 		return Listed{}, err
 	}
 	defer root.Close()
 	for _, f := range files {
-		id, ok := continuableIn(root, f.name)
+		id, ok := continuableIn(root, f.Name)
 		if !ok {
 			continue
 		}
-		file := filepath.Join(st.dir, f.name)
-		h, err := readHeader(root, f.name)
+		file := f.Path()
+		h, err := readHeader(root, f.Name)
 		switch {
 		case errors.Is(err, errBadHeader) && !sessionIDPattern.MatchString(id):
 			// Pi takes any string ID, and an older file is not the one it
@@ -266,7 +205,7 @@ func Latest(cfg Config, dir string) (Listed, error) {
 			return Listed{}, fmt.Errorf("pi: pi --continue would resume %s: %w", file, err)
 		}
 		// With no complete header yet, its ID is read when followed.
-		return Listed{ID: h.ID, File: file, Dir: dir, Modified: f.info.ModTime(), Size: f.info.Size()}, nil
+		return Listed{ID: h.ID, File: file, Dir: dir, Modified: f.Info.ModTime(), Size: f.Info.Size()}, nil
 	}
 	return Listed{}, fmt.Errorf("pi: %w launched in %s (none in %s)", ErrUnknownSession, dir, st.dir)
 }
@@ -315,153 +254,18 @@ func readSettings(path string) ([]byte, error) {
 	return data, nil
 }
 
-// sessionFile is a regular .jsonl file of a session folder.
-type sessionFile struct {
-	store *store
-	name  string
-	info  fs.FileInfo
-}
-
-// sessionFiles is entries' regular .jsonl files.
-func sessionFiles(st *store, entries []fs.DirEntry) []sessionFile {
-	var files []sessionFile
-	for _, e := range entries {
-		if !strings.HasSuffix(e.Name(), ".jsonl") || !e.Type().IsRegular() {
-			continue
-		}
-		info, err := e.Info()
-		if err != nil {
-			continue // removed since
-		}
-		files = append(files, sessionFile{st, e.Name(), info})
-	}
-	return files
-}
-
 // scan lists the session files of the folders named after the checkout
-// root or a folder inside it (or a sibling sharing its prefix). A missing
-// home or sessions folder has none. Past maxFolders folders, or
-// maxFolderFiles entries in one, it fails when strict and stops there
-// otherwise.
-func scan(cfg Config, strict bool) ([]sessionFile, error) {
-	folders, err := sessionFolders(cfg.PiHome)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	sessions := filepath.Join(cfg.PiHome, sessionsFolder)
-	if len(folders) > maxFolderFiles && strict {
-		return nil, fmt.Errorf("pi: %s has more than %d entries; not searching them", sessions, maxFolderFiles)
-	}
+// root or a folder inside it (or a sibling sharing its prefix).
+func scan(cfg Config, strict bool) ([]sessionfiles.File, error) {
 	var prefixes []string
-	for _, root := range newCheckout(cfg.Repo).roots {
+	for _, root := range sessionfiles.NewCheckout(cfg.Repo).Roots {
 		prefixes = append(prefixes, strings.TrimSuffix(folderName(root), "--"))
 	}
-	var files []sessionFile
-	matched := 0
-	for _, e := range folders[:min(len(folders), maxFolderFiles)] {
-		if !e.IsDir() || !slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(e.Name(), p) }) {
-			continue
-		}
-		if matched++; matched > maxFolders {
-			if strict {
-				return nil, fmt.Errorf("pi: more than %d session folders match the checkout", maxFolders)
-			}
-			break
-		}
-		st := newStore(cfg.PiHome, e.Name())
-		entries, err := st.readDir(maxFolderFiles)
-		if err != nil {
-			return nil, err
-		}
-		if len(entries) > maxFolderFiles {
-			if strict {
-				return nil, fmt.Errorf("pi: session folder %s has more than %d entries", st.dir, maxFolderFiles)
-			}
-			entries = entries[:maxFolderFiles]
-		}
-		files = append(files, sessionFiles(st, entries)...)
+	files, err := sessionfiles.Scan(sessionfiles.NewStore(cfg.PiHome, sessionsFolder), func(name string) bool {
+		return slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(name, p) })
+	}, strict)
+	if err != nil {
+		return nil, fmt.Errorf("pi: %w", err)
 	}
 	return files, nil
-}
-
-// sessionFolders lists the entries of <home>/sessions, at most
-// maxFolderFiles+1 of them.
-func sessionFolders(home string) ([]fs.DirEntry, error) {
-	root, err := os.OpenRoot(home)
-	if err != nil {
-		return nil, fmt.Errorf("open Pi's home: %w", err)
-	}
-	sessions, err := localfs.Child(root, sessionsFolder)
-	_ = root.Close()
-	if err != nil {
-		return nil, fmt.Errorf("open Pi's sessions folder: %w", err)
-	}
-	defer sessions.Close()
-	return readDir(sessions, filepath.Join(home, sessionsFolder), maxFolderFiles)
-}
-
-// readDir lists s's entries, at most limit+1 of them, without following
-// links.
-func (s *store) readDir(limit int) ([]fs.DirEntry, error) {
-	root, err := s.openRoot()
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close()
-	return readDir(root, s.dir, limit)
-}
-
-// readDir lists root's entries (root is path), at most limit+1 of them.
-func readDir(root *os.Root, path string, limit int) ([]fs.DirEntry, error) {
-	dir, err := root.Open(".")
-	if err != nil {
-		return nil, fmt.Errorf("open Pi session folder %s: %w", path, err)
-	}
-	defer dir.Close()
-	entries, err := dir.ReadDir(limit + 1)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("list Pi session folder %s: %w", path, err)
-	}
-	return entries, nil
-}
-
-// piCWD is the cwd Pi reports when launched in dir: process.cwd(), which
-// has its links resolved. It names Pi's session folder. dir is returned as
-// is when it can't be resolved.
-func piCWD(dir string) string {
-	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
-		return resolved
-	}
-	return dir
-}
-
-// checkout is the directory tree Pi sessions must have run in: the
-// checkout root as configured and, if it differs, with links resolved.
-type checkout struct{ roots []string }
-
-func newCheckout(repo string) checkout {
-	clean := filepath.Clean(repo)
-	c := checkout{roots: []string{clean}}
-	if resolved, err := filepath.EvalSymlinks(clean); err == nil && resolved != clean {
-		c.roots = append(c.roots, resolved)
-	}
-	return c
-}
-
-// contains reports whether dir is an absolute path, after cleaning (so ..
-// never escapes), at the checkout root or inside it. It only compares paths.
-func (c checkout) contains(dir string) bool {
-	if !filepath.IsAbs(dir) {
-		return false
-	}
-	dir = filepath.Clean(dir)
-	for _, root := range c.roots {
-		if rel, err := filepath.Rel(root, dir); err == nil && filepath.IsLocal(rel) {
-			return true
-		}
-	}
-	return false
 }

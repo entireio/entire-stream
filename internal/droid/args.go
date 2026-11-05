@@ -1,4 +1,4 @@
-package streamcmd
+package droid
 
 // Which Droid session `entire stream droid` launches, from the arguments it
 // passes to droid: a resumed session is located before droid starts, and a
@@ -36,7 +36,7 @@ const (
 // start no session. The list is Droid 1.1.0's, hidden ones included, read
 // from its binary.
 var droidCommands = []string{
-	"exec", "daemon", "search", "find", "update", "mcp", "plugin", "computer", "doctor", helpCmd,
+	"exec", "daemon", "search", "find", "update", "mcp", "plugin", "computer", "doctor", "help",
 	"dataset", "deployment", "experiments", "pull-request", "record-triage-input", "rules",
 	"software-factory", "sf", "space", "statusline-probe", "wiki-read", "wiki-search", "wiki-upload",
 }

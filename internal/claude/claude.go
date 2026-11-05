@@ -1,8 +1,8 @@
-// Package claude finds a Claude Code session's transcript and its
-// subagents', follows their changes through trigger, and hands each to
-// sessionsource with the CLI's Claude adapter. It knows nothing about the
-// stream protocol, event shapes or HTTP, and never writes to Claude's files
-// or settings.
+// Package claude is what is specific to Claude Code: where its transcripts
+// are and how their folders are named, which session its arguments choose,
+// and following a session and its subagents (through trigger) with the CLI's
+// Claude adapter. It knows nothing about the stream protocol or HTTP, and
+// never writes to Claude's files or settings.
 package claude
 
 import (
