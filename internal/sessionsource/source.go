@@ -36,6 +36,10 @@ import (
 // rather than resuming with redacted events after raw ones.
 const Format = "sessionsource/5"
 
+// maxCleanLines bounds the clean lines a source remembers (source.redact):
+// about 8 MiB of digests and map entries.
+const maxCleanLines = 1 << 17
+
 // cliModule is the module of the CLI's transcript library, whose adapters
 // decide the records: its version is part of the stream format.
 const cliModule = "github.com/entireio/cli"
@@ -131,8 +135,10 @@ type source struct {
 	// are dropped as they are read, until its newline.
 	skipping bool
 	reported int64 // the last skipped line reported, so a reset reports none again
-	// clean holds the digests of lines redaction left unchanged (see redact).
-	clean map[[sha256.Size]byte]struct{}
+	// clean holds the digests of lines redaction left unchanged (see redact),
+	// at most cleanMax of them.
+	clean    map[[sha256.Size]byte]struct{}
+	cleanMax int
 
 	// With Transcript.RewritesInPlace only (see rewrite.go):
 	tail    []byte    // the last tailSize bytes read from f
@@ -179,6 +185,7 @@ func newSource(t Transcript, opts Options) (*source, error) {
 		sum:      sha256.New(),
 		report:   opts.Report,
 		clean:    map[[sha256.Size]byte]struct{}{},
+		cleanMax: maxCleanLines,
 	}, nil
 }
 
@@ -362,7 +369,10 @@ func (s *source) produce(build bool) (livestream.Event, bool, error) {
 //
 // Redaction depends only on the line, so a line found clean is remembered
 // by its digest: rereading the transcript (ResetTo, a rewrite's replay)
-// redacts again only the lines that had secrets.
+// redacts again only the lines that had secrets. At most cleanMax lines are
+// remembered, so memory stays bounded however long the transcript: lines
+// past that are redacted again on a reread, which costs time, not
+// correctness.
 func (s *source) redact(line []byte) ([]byte, error) {
 	sum := sha256.Sum256(line)
 	if _, ok := s.clean[sum]; ok {
@@ -373,7 +383,7 @@ func (s *source) redact(line []byte) ([]byte, error) {
 		return nil, fmt.Errorf("not sent, redaction failed: %w", err)
 	}
 	out := r.Bytes()
-	if bytes.Equal(out, line) {
+	if bytes.Equal(out, line) && len(s.clean) < s.cleanMax {
 		s.clean[sum] = struct{}{}
 	}
 	return out, nil

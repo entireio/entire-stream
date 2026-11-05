@@ -149,3 +149,23 @@ func TestRedactionFailureProducesNothing(t *testing.T) {
 		t.Fatal("ResetTo over a line the scanner failed: no error")
 	}
 }
+
+// A source remembers at most cleanMax clean lines, so its memory is bounded
+// however long the transcript; a reread still gives the same events.
+func TestCleanLinesAreBounded(t *testing.T) {
+	t.Parallel()
+	s := newUncachedSource(t, fileTranscript(fixtures[0]))
+	s.cleanMax = 2
+	s.Ended()
+	straight := drain(t, s)
+	if len(s.clean) != 2 {
+		t.Fatalf("remembered %d clean lines, want 2", len(s.clean))
+	}
+	if err := s.ResetTo(1); err != nil {
+		t.Fatal(err)
+	}
+	requireSameEvents(t, drain(t, s), straight)
+	if len(s.clean) != 2 {
+		t.Fatalf("remembered %d clean lines after a reread, want 2", len(s.clean))
+	}
+}
