@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.11.6-nightly.202610180623.a334cb698.0.20261019104705-f36367e6fd2f",
+  "checkpoint_id": "01M6NVX3XYZKFMQP21TFX1DQCR",
+  "strategy": "manual-commit",
+  "branch": "victor/stream-trigger",
+  "checkpoints_count": 15,
+  "files_touched": [
+    "AGENTS.md",
+    "docs/specs/claude-stream.md",
+    "docs/stream-architecture.md",
+    "docs/stream-followups.md",
+    "internal/archtest/imports_test.go",
+    "internal/claude/claude.go",
+    "internal/claude/claude_test.go",
+    "internal/claude/store.go",
+    "internal/claude/watch.go",
+    "internal/droid/follow.go",
+    "internal/droid/follow_test.go",
+    "internal/droid/watch.go",
+    "internal/pi/follow.go",
+    "internal/pi/follow_test.go",
+    "internal/pi/watch.go",
+    "internal/sessionsource/end.go",
+    "internal/trigger/filewatch.go",
+    "internal/trigger/filewatch_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 232,
+    "cache_creation_tokens": 216692,
+    "cache_read_tokens": 16634057,
+    "output_tokens": 111440,
+    "api_call_count": 102
+  }
+}
