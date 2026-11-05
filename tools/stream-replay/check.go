@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/entireio/cli/redact"
 	"github.com/entireio/cli/transcript"
 
 	"github.com/entireio/entire-stream/internal/entireapi"
@@ -64,7 +65,7 @@ type expectation struct {
 }
 
 // checkSnapshot compares session's snapshot on the server with the
-// transcript file; see docs/specs/claude-stream-plan.md (phase 4) for
+// transcript file, redacted as the stream redacts it; see docs/specs/claude-stream-plan.md (phase 4) for
 // the rules. It prints what it compared and returns errMismatch on a
 // difference.
 func checkSnapshot(ctx context.Context, o options, creds *entireapi.Resolver, out io.Writer) error {
@@ -72,7 +73,13 @@ func checkSnapshot(ctx context.Context, o options, creds *entireapi.Resolver, ou
 	if err != nil {
 		return err
 	}
-	want, err := expect(src, o.agent)
+	// The stream redacts each line before the adapter reads it, as
+	// checkpoints redact the transcript: compare with the redacted one.
+	redacted, err := redact.JSONLBytes(src)
+	if err != nil {
+		return fmt.Errorf("redact the transcript: %w", err)
+	}
+	want, err := expect(redacted.Bytes(), o.agent)
 	if err != nil {
 		return err
 	}

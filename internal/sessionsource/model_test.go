@@ -140,9 +140,9 @@ func TestConfigFollowsSubagentEvents(t *testing.T) {
 	}
 }
 
-func TestFormatIsVersion4(t *testing.T) {
+func TestFormatIsVersion5(t *testing.T) {
 	t.Parallel()
-	if Format != "sessionsource/4" {
+	if Format != "sessionsource/5" {
 		t.Fatalf("Format = %q", Format)
 	}
 }

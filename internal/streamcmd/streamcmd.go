@@ -1,9 +1,11 @@
 // Package streamcmd is `entire stream`, the Entire external command that streams
-// Claude Code and Pi sessions to entire-api's live sessions: it parses flags,
-// builds the live stream's layers (claude or pi, sessionsource, livestream,
-// entireapi) and connects them. Its commands launch a Claude session
-// (claude) or a Pi session (pi), stream one that is already open (attach)
-// and list the checkout's sessions (list), and version prints the build.
+// Claude Code, Pi, Factory AI Droid and Cursor sessions to entire-api's live
+// sessions: it parses flags, builds the live stream's layers (claude, pi,
+// droid or cursor, sessionsource, livestream, entireapi) and connects them.
+// Its commands launch a Claude session (claude), a Pi session (pi), a Droid
+// session (droid) or a Cursor session (cursor), stream one that is already
+// open (attach) and list the checkout's sessions (list), and version prints
+// the build.
 package streamcmd
 
 import (
@@ -25,9 +27,14 @@ import (
 const (
 	claudeUsage = "entire stream claude [--context NAME] [-- claude-args...]"
 	piUsage     = "entire stream pi [--context NAME] [-- pi-args...]"
-	attachUsage = "entire stream attach claude:<id>|pi:<id> [--context NAME]"
+	droidUsage  = "entire stream droid [--context NAME] [-- droid-args...]"
+	cursorUsage = "entire stream cursor [--context NAME] [-- cursor-agent-args...]"
+	attachUsage = "entire stream attach claude:<id>|pi:<id>|droid:<id>|cursor:<id> [--context NAME]"
 	listUsage   = "entire stream list"
 )
+
+// helpCmd is the help subcommand, of entire stream and of droid.
+const helpCmd = "help"
 
 // The local-development overrides of the stream target, from the
 // environment only (the dispatcher forwards ENTIRE_* to plugins).
@@ -63,16 +70,35 @@ and a sessionDir setting aren't supported). While Pi runs, status goes to a
 log of this run in .entire/tmp/logs/, named before and after.
 `
 
+// droidAbout describes `entire stream droid` in its -h.
+const droidAbout = `Runs Droid in this terminal and streams its session to Entire. Exits with
+Droid's exit code. Arguments after -- go to Droid: --resume <id>, resume <id>
+and --resume --last resume a session (the picker, --fork, --cwd, --worktree,
+session links and exec aren't supported). While Droid runs, status goes to a
+log of this run in .entire/tmp/logs/, named before and after.
+`
+
+// cursorAbout describes `entire stream cursor` in its -h.
+const cursorAbout = `Runs cursor-agent in this terminal and streams its session to Entire. Exits
+with cursor-agent's exit code. Arguments after -- go to cursor-agent:
+--resume <id>, --continue and resume resume a session (ls, the --resume
+picker, --print, --workspace, --worktree and CURSOR_DATA_DIR aren't
+supported). While cursor-agent runs, status goes to a log of this run in
+.entire/tmp/logs/, named before and after.
+`
+
 // attachAbout describes `entire stream attach` in its -h.
-const attachAbout = `Streams a session that is already open, claude:<session-id> or
-pi:<session-id>, history first, then live, until Ctrl-C. Ctrl-C leaves the
+const attachAbout = `Streams a session that is already open, claude:<session-id>,
+pi:<session-id>, droid:<session-id> or cursor:<session-id>, history first,
+then live, until Ctrl-C. Ctrl-C leaves the
 stream open: the next attach resumes it. Get the reference from
 'entire stream list'.
 `
 
 // listAbout describes `entire stream list` in its -h.
-const listAbout = `Lists this checkout's Claude and Pi sessions, newest first, as
-claude:<session-id> and pi:<session-id>.
+const listAbout = `Lists this checkout's Claude, Pi, Droid and Cursor sessions, newest first,
+as claude:<session-id>, pi:<session-id>, droid:<session-id> and
+cursor:<session-id>.
 `
 
 // newFlagSet is a command's flag set; -h prints its synopsis, about,
@@ -112,13 +138,17 @@ func (o *streamOptions) define(flags *flag.FlagSet) {
 
 // usage is the command's help: what it does, its commands and its flag.
 func usage() string {
-	return `Stream Claude Code and Pi sessions to Entire, live.
+	return `Stream Claude Code, Pi, Droid and Cursor sessions to Entire, live.
 
 Usage:
   ` + claudeUsage + `
       run Claude here and stream it
   ` + piUsage + `
       run Pi here and stream it
+  ` + droidUsage + `
+      run Droid here and stream it
+  ` + cursorUsage + `
+      run Cursor (cursor-agent) here and stream it
   ` + attachUsage + `
       stream an open session until Ctrl-C
   ` + listUsage + `
@@ -128,15 +158,17 @@ Usage:
 
 Flags:
 ` + defaults(attachFlags(&streamOptions{}, io.Discard)) + `
-Run 'entire stream <command> -h' for details. Content is not redacted yet.
+Run 'entire stream <command> -h' for details. Secrets are redacted with the
+built-in rules only: the repo's own redaction settings are not applied yet.
 `
 }
 
-// ExitCodeError carries the exit code of the agent `entire stream claude` or
-// `entire stream pi` ran, so the command exits with it. It is never 0.
+// ExitCodeError carries the exit code of the agent `entire stream claude`,
+// `entire stream pi`, `entire stream droid` or `entire stream cursor` ran, so
+// the command exits with it. It is never 0.
 type ExitCodeError struct {
 	Code  int
-	Agent string // the program that exited, "claude" or "pi"
+	Agent string // the program that exited, "claude", "pi", "droid" or "cursor-agent"
 }
 
 func (e *ExitCodeError) Error() string {
@@ -152,13 +184,17 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 	switch args[0] {
 	case "agent-help":
 		return agentHelp(args[1:], out)
-	case "-h", "-help", "--help", "help":
+	case "-h", "-help", "--help", helpCmd:
 		fmt.Fprint(out, usage())
 		return nil
 	case "claude":
 		return runClaude(ctx, args[1:], in, out, errout)
 	case "pi":
 		return runPi(ctx, args[1:], in, out, errout)
+	case droidBinName:
+		return runDroid(ctx, args[1:], in, out, errout)
+	case cursorAgent:
+		return runCursor(ctx, args[1:], in, out, errout)
 	case "attach":
 		return runAttach(ctx, args[1:], errout)
 	case "list":
@@ -235,7 +271,7 @@ func startStreaming(ctx context.Context, o streamOptions, project *gitCheckout, 
 		return nil, err
 	}
 	if apiURL != "" {
-		status.printf("streaming %s sessions of %s to %s (repo %s); content is NOT redacted", agent, project.Repo, apiURL, repoID)
+		status.printf("streaming %s sessions of %s to %s (repo %s); secrets redacted (built-in rules; the repo's redaction settings are not applied yet)", agent, project.Repo, apiURL, repoID)
 	}
 	client := livestream.NewClient(livestream.Config{
 		Credentials: creds,

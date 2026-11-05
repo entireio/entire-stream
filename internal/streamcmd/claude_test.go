@@ -76,8 +76,9 @@ func fakeEntire(t *testing.T) string {
 
 // liveEnv is the environment `entire stream` runs in: the current folder is
 // dir, a fake entire and fakeClaude (unless "") are first on PATH, Claude's
-// home is home and the stream goes to api, as ENTIRE_STREAM_API and
-// ENTIRE_STREAM_REPO_ID say. Tests using it don't run in parallel.
+// home is home (and Droid's is inside it), Cursor's environment is cleared,
+// and the stream goes to api, as ENTIRE_STREAM_API and ENTIRE_STREAM_REPO_ID
+// say. Tests using it don't run in parallel.
 func liveEnv(t *testing.T, dir, fakeClaude, api, home string) {
 	t.Helper()
 	path := filepath.Dir(fakeEntire(t))
@@ -86,6 +87,8 @@ func liveEnv(t *testing.T, dir, fakeClaude, api, home string) {
 	}
 	t.Setenv("PATH", path+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv(claudeHomeEnv, home)
+	t.Setenv(droidHomeEnv, filepath.Join(home, "factory-home")) // never the developer's own
+	cursorEnv(t)                                                // never the developer's Cursor folders
 	t.Setenv(apiEnv, api)
 	t.Setenv(repoIDEnv, testRepoID)
 	t.Chdir(dir)
@@ -243,29 +246,43 @@ echo END
 	}
 	out := term.String()
 	before, rest, ok1 := strings.Cut(out, "START\n")
-	during, after, ok2 := strings.Cut(rest, "END\n")
+	during, _, ok2 := strings.Cut(rest, "END\n")
 	if !ok1 || !ok2 || during != "" {
 		t.Fatalf("terminal output while claude ran: %q (all: %q)", during, out)
 	}
+	if !strings.Contains(before, "status while claude runs: ") {
+		t.Fatalf("the log path is not announced before claude:\n%s", out)
+	}
+	logPath := checkRunLog(t, dir, out, claudeBinName)
+	if data, err := os.ReadFile(logPath); err != nil || !strings.Contains(string(data), "Streaming Claude session") {
+		t.Fatalf("status log = %q, %v; want the session's start", data, err)
+	}
+}
+
+// checkRunLog checks that the run of program on the checkout dir, which
+// printed out, named its log after the agent exited, and that the log is in
+// the checkout's logs folder, private, starts with the build's version and
+// records the whole run: every status line the terminal got is in it too.
+// It returns the log's path.
+func checkRunLog(t *testing.T, dir, out, program string) string {
+	t.Helper()
 	repo, err := filepath.EvalSymlinks(dir) // the checkout as git resolves it
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := regexp.MustCompile(`status while claude runs: (\S+)`).FindStringSubmatch(before)
-	if m == nil || filepath.Dir(m[1]) != filepath.Join(repo, logsDir) || !strings.Contains(after, "status while claude ran: "+m[1]) {
-		t.Fatalf("the log path is not announced before and after claude:\n%s", out)
+	m := regexp.MustCompile(`status while ` + regexp.QuoteMeta(program) + ` ran: (\S+)`).FindStringSubmatch(out)
+	if m == nil || filepath.Dir(m[1]) != filepath.Join(repo, logsDir) {
+		t.Fatalf("the log path is not announced after %s:\n%s", program, out)
 	}
 	logPath := m[1]
 	data, err := os.ReadFile(logPath)
-	if err != nil || !strings.Contains(string(data), "Streaming Claude session") {
-		t.Fatalf("status log = %q, %v; want the session's start", data, err)
+	if err != nil {
+		t.Fatal(err)
 	}
 	if first, _, _ := strings.Cut(string(data), "\n"); !strings.HasSuffix(first, " entire-stream "+Version()) {
 		t.Errorf("status log starts %q, want the build's version", first)
 	}
-	// The log records the whole run: the status lines printed before
-	// claude started and after it exited are in it too.
-	for _, l := range strings.Split(before+after, "\n") {
+	for _, l := range strings.Split(out, "\n") {
 		if msg, ok := strings.CutPrefix(l, statusPrefix); ok && !strings.Contains(string(data), " "+msg+"\n") {
 			t.Errorf("status log lacks the terminal's %q:\n%s", msg, data)
 		}
@@ -273,6 +290,7 @@ echo END
 	if info, err := os.Stat(logPath); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("status log mode: %v %v", info, err)
 	}
+	return logPath
 }
 
 // The log moves aside past maxLogBytes, and lines that mean streaming
@@ -344,8 +362,9 @@ func TestStatusLogRecordsTheWholeRun(t *testing.T) {
 	}
 }
 
-// A stream that starts after a retry takes its start failures, and for Pi
-// its refusals, out of the summary; another session's stay.
+// A stream that starts after a retry takes its start failures, and for Pi,
+// Droid and Cursor their refusals, out of the summary; another session's
+// stay.
 func TestSummaryDropsFailuresAStartRetried(t *testing.T) {
 	t.Parallel()
 	var term bytes.Buffer
@@ -359,27 +378,34 @@ func TestSummaryDropsFailuresAStartRetried(t *testing.T) {
 		"Claude session c2: cannot start its stream: state locked",
 		"Not streaming Pi session file /x: the first entry is not a Pi session header.",
 		"Not streaming Pi session p1: cannot start its stream: state locked",
+		"Not streaming Droid session file /d: the first line is not a Droid session header.",
+		"Not streaming Cursor session k1 (/x): it is a symbolic link or not a regular file.",
 		"Streaming Claude session c1",
 		"Streaming Pi session p1",
+		"Streaming Droid session d1",
+		"Streaming Cursor session k1",
 	} {
 		s.line(l)
 	}
 	s.toTerminal()
 	s.summary(nil, filepath.Join(t.TempDir(), "none.json"), logPath)
 	out := term.String()
-	if strings.Contains(out, "c1: cannot start") || strings.Contains(out, "Not streaming Pi") || !strings.Contains(out, "c2: cannot start") {
+	if strings.Contains(out, "c1: cannot start") || strings.Contains(out, "Not streaming Pi") || strings.Contains(out, "Not streaming Droid") ||
+		strings.Contains(out, "Not streaming Cursor") || !strings.Contains(out, "c2: cannot start") {
 		t.Errorf("summary keeps a retried start's failures, or drops another session's:\n%s", out)
 	}
 }
 
-// A Pi refusal reaches the summary; Claude's "Not streaming" lines (a
-// subagent past the limit, a linked transcript) don't, as before Pi.
+// A Pi, Droid or Cursor refusal reaches the summary; Claude's "Not streaming"
+// lines (a subagent past the limit, a linked transcript) don't, as before Pi.
 func TestStopsStreamingKeepsPiRefusals(t *testing.T) {
 	t.Parallel()
 	for msg, want := range map[string]bool{
 		"Not streaming Pi session file /x: it is a symbolic link or not a regular file.":                 true,
 		"Not streaming Pi session file /x: the first entry is not a Pi session header.":                  true,
 		"Not streaming Pi session file /x: its header names session b, not a.":                           true,
+		"Not streaming Droid session file /x: the first line is not a Droid session header.":             true,
+		"Not streaming Cursor session k1 (/x): it is a symbolic link or not a regular file.":             true,
 		"Not streaming Claude session abc: its transcript is not a regular file (symlinks are refused).": false,
 		"Not streaming more Claude subagents of session abc: the limit is 256.":                          false,
 		"retrying in 2s": false,

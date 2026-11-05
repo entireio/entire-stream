@@ -1,18 +1,36 @@
 # Stream follow-ups
 
 What is left after [the Claude stream spec](specs/claude-stream.md)
-([plan](specs/claude-stream-plan.md)) and `entire stream pi`. Each item says
+([plan](specs/claude-stream-plan.md)), `entire stream pi` and `entire
+stream droid`. Each item says
 what, why, and where it goes, following
 [the architecture](stream-architecture.md).
 
 ## Protocol and content
 
-1. **Redaction.** Required before any non-local environment. What: redact each
-   complete transcript line (`redact.JSONLBytes`) before the adapter sees it;
-   later a CLI helper that applies the repo's settings. Why: content is sent
-   unredacted today, so secrets in prompts or tool output reach the server.
-   Where: `sessionsource`, before `Feed`; bump `sessionsource.Format` (streams
-   restart once).
+1. **Redaction: the repo's settings.** Built-in rules are done
+   (`sessionsource/5`): each complete line goes through
+   `redact.JSONLBytes` before the adapter reads it, a redaction error stops
+   the stream, and `stream-replay --check` compares with the redacted
+   transcript (see the spec's event sequence). Left: what the repo's
+   `.entire/settings.json` (and `settings.local.json`) and
+   `.entire/redactors/` choose: the scanner set (betterleaks, goredact), PII
+   detection, inline `custom_redactions` and rule packs. Why: a team that
+   added rules for its own secrets or turned on PII gets them in its
+   checkpoints but not in its live stream: the live view shows what the
+   checkpoints hide. Where: a small exported helper in the CLI that loads one repo's
+   redaction config from a given checkout root and calls the `redact.Configure*`
+   setters (today only `strategy.EnsureRedactionConfigured` does, and it
+   pulls in the strategy package and go-git and reads the repo of the
+   current folder), called by `streamcmd` once before streaming; then decide
+   whether the stream format includes `redact.ConfigFingerprint()`, so that a
+   change to the rules starts a new stream instead of resuming with events
+   redacted under other rules (the format already restarts streams when the
+   CLI library changes). Until then betterleaks always runs, so
+   `redact.ErrScannerDegraded` (goredact failing with betterleaks off) does
+   not occur; a replacement that did not land
+   (`redact.ErrRedactionIncomplete`) still stops a stream. Also: the CLI's redaction pulls in
+   betterleaks and its rules, which took `entire-stream` from 11 MB to 27 MB.
 
 2. **Turn events.** `subagent.spawned` is done (`sessionsource/2`: from
    the CLI's `result.agent.id`, named through `Transcript.Subagents`; see
@@ -85,7 +103,7 @@ what, why, and where it goes, following
 
 ## Other agents
 
-9. **Codex on the final path.** Pi is done (`internal/pi`, `entire stream pi`). What: an agent package for Codex, next to `internal/claude`: where its transcripts live, when they change (its hooks or file events), and which CLI adapter to build. Why: the ACP prototype streamed Codex; it is deleted, and nothing streams Codex now. Where: a new `internal/codex` and a `streamcmd` subcommand; nothing changes in `sessionsource` or `livestream`, except that the CLI has no records adapter for Codex yet: it needs one (its converter already writes per-call usage and model on checkpoint lines, and the adapter should carry them in `usage` as Claude's does, so live and stored agree). Copy what helps from git history: commit `ef1e35c` is the last with the prototype: its `internal/stream` (Codex attachment over its app-server, Codex event mapping; native Codex fixtures in the root `testdata/stream/`). Copy, don't restore it as a package.
+9. **Codex on the final path.** Pi, Droid and Cursor are done (`internal/pi`, `entire stream pi`; `internal/droid`, `entire stream droid`; `internal/cursor`, `entire stream cursor`). What: an agent package for Codex, next to `internal/claude`: where its transcripts live, when they change (its hooks or file events), and which CLI adapter to build. Why: the ACP prototype streamed Codex; it is deleted, and nothing streams Codex now. Where: a new `internal/codex` and a `streamcmd` subcommand; nothing changes in `sessionsource` or `livestream`, except that the CLI has no records adapter for Codex yet: it needs one (its converter already writes per-call usage and model on checkpoint lines, and the adapter should carry them in `usage` as Claude's does, so live and stored agree). Copy what helps from git history: commit `ef1e35c` is the last with the prototype: its `internal/stream` (Codex attachment over its app-server, Codex event mapping; native Codex fixtures in the root `testdata/stream/`). Copy, don't restore it as a package.
 
 ## Client robustness
 
@@ -258,7 +276,9 @@ what, why, and where it goes, following
     (or `CLAUDE_CONFIG_DIR`) is resolved against `entire stream`'s folder,
     but the agent inherits it unchanged and may run in another folder (a
     resumed session runs where it ran), so they can read different homes.
-    Where: `streamcmd` (`launch`: set it in the child's environment).
+    `entire stream droid` already does this for `FACTORY_HOME_OVERRIDE`
+    (`launchConfig.env`). Where: `streamcmd` (`runClaude`, `runPi`: set
+    `launchConfig.env`).
 
 33. **`pi.Latest` reads at most 16 384 entries of a folder.** What: find the
     newest session of a larger folder. Why: it reads the folder's first
@@ -270,7 +290,9 @@ what, why, and where it goes, following
     stream a half-migrated file. Why: Pi rewrites a session file older than
     version 3 when it opens it, while `Follow` may already be reading it, so
     such a session can stream mixed content; start a new session, or attach
-    after Pi migrated it. Where: `pi` (`Follow`; detect the header version).
+    after Pi migrated it (or set `Transcript.RewritesInPlace` for Pi, which
+    replays such a rewrite and starts a new stream when its events differ).
+    Where: `pi` (`Follow`; detect the header version).
 
 35. **A busy sibling can hide Claude sessions from `list`.** What: count
     only the checkout's sessions toward `claude.List`'s 500, with a
@@ -347,3 +369,195 @@ what, why, and where it goes, following
     (`Transcript.RewritesInPlace`, set by Droid and Cursor), so Claude and
     Pi keep the append-only reading; once it has run in the field, make it
     the default for every agent and drop the flag.
+
+## Droid
+
+41. **Droid's Workers.** What: stream a Worker's session (a Droid
+    subagent) as a linked child session. Why: Droid writes each Worker's
+    session as a sibling file whose header has `callingSessionId` and
+    `callingToolUseId`; `entire stream droid` leaves them out (and `list`
+    hides them), and the CLI's Droid adapter sets no `result.agent.id`, so
+    no `subagent.spawned` can name them. Where: the CLI's Droid adapter
+    (mark the launching tool call), then `droid` (find and follow the
+    sibling, as `claude` does its subagents, with `Transcript.Subagents`).
+
+42. **Telling a new Droid session apart.** What: identify the session
+    `droid` creates without relying on timing. Why: Droid takes no session
+    ID for a new interactive session, so `droid.Follow` takes the first new
+    file of the launch folder's session folder whose header isn't a
+    Worker's and names the launch folder. Two at once are refused, and the
+    folder's files are noted just before droid is launched (not before
+    the stream starts, which waits on the network), but another `droid`
+    starting a session there between that and ours writing its file would
+    still be taken for ours. Where: `droid` (`Expect`, `discover`),
+    e.g. by the child's PID if Droid records it, or a session ID option if
+    Factory adds one.
+
+43. **Session switches inside a running Droid.** What: follow the file a
+    running Droid switches to (its new-session or resume commands). Why: as
+    for Claude's `/clear` (item 24), the first stream goes quiet; `list`
+    shows the new session to `attach`. Where: `droid` (`Follow`) and
+    `streamcmd`; needs evidence of what Droid writes.
+
+44. **Refused Droid options.** What: decide for the picker (`-r` or
+    `resume` without an ID), `--fork`, `resume --fork`, `--cwd`,
+    `-w`/`--worktree`, session links, `exec`, `--last` without `--resume`
+    and `resume --last` with more operands. Why: each is refused because the
+    session, or its folder, isn't known before droid starts (or, for the
+    last two, Droid's reading of the arguments is unverified). Where:
+    `streamcmd` (`chooseDroidSession`), with `droid` following a file that
+    appears after launch, as for a new session.
+
+45. **Droid's folder naming for punctuated paths.** What: check which name
+    Droid gives the session folder of a checkout path with `.`, `_` or other
+    punctuation. Why: `Expect` and `Latest` use Droid 0.243's rule (only
+    slashes become `-`), read from its binary; the CLI's rule turns every
+    non-alphanumeric character into `-`. `Locate` and `List` scan both, but
+    a new session or `--last` in a folder named by the other rule would not
+    be found. Where: `droid` (`folderName`).
+
+46. **Droid's `--settings` and `FACTORY_HOME_OVERRIDE`.** What: check that a
+    runtime settings file can't move the sessions folder, and whether the
+    `entire` dispatcher forwards `FACTORY_HOME_OVERRIDE`. Why: `--settings`
+    is passed through on the belief that it only merges runtime settings;
+    if the dispatcher filters the variable out, `droid` and the observer
+    still agree (neither sees it), but not with a `droid` run outside
+    `entire`. Where: `streamcmd` (`chooseDroidSession`, the README).
+
+47. **`droid.Latest` picks by modification time.** What: pick what `droid
+    --resume --last` picks. Why: `Latest` takes the most recently written
+    non-Worker file of the folder (of its first 16 384 entries, as `pi`'s,
+    item 33); Droid's own rule may differ (it is given the chosen ID, so it
+    can't pick another, but it may not be the one the user meant). Where:
+    `droid` (`Latest`).
+
+48. **Droid's `btw` side sessions.** What: decide whether to stream the
+    `btw` forks Droid keeps in `sessions/btw/`. Why: they are not in
+    the launch folder's session folder, so they are neither followed nor
+    listed. Where: `droid`.
+
+49. **`droid.List` keeps a folder's first 16 384 entries, not its newest.**
+    What: list the newest sessions of a large session folder. Why: `scan`
+    cuts each folder's listing at `maxFolderFiles` entries in directory
+    order before `List` sorts newest first, so with more entries `entire
+    stream list` can leave out the newest sessions; and Droid writes an
+    `<id>.settings.json` beside each `<id>.jsonl`, so the bound is about
+    8 000 sessions, not 16 384 (`Locate` refuses such a folder instead, and
+    `Latest` has the same cut, item 47). Where: `droid` (`scan`, `List`,
+    `Latest`): read the whole listing, keeping only the newest files.
+
+## Cursor
+
+50. **Cursor subagents.** What: stream the transcripts Cursor's subagents
+    write (`agent-transcripts/<parent>/subagents/<id>.jsonl`) as linked
+    child sessions, with `subagent.spawned`. Why: the parent's transcript
+    shows a subagent only as a `Task` tool call without an ID or a result,
+    so the adapter can't set `result.agent.id`; `entire stream cursor`
+    follows the parent alone. Where: `cursor` (`Follow`: find and follow
+    the child files, as `claude` does) and the CLI's Cursor adapter (an ID
+    for the launch); the child files get the same in-place rewrites.
+
+51. **Rewrites within a turn.** What: check, with a real session, how often
+    Cursor rewrites the whole transcript: at each turn's start (seen), on
+    `--resume` and compaction (from its code), or at each step (if the last
+    message's blob ID changes, the writer rewrites everything). Why: each
+    rewrite makes `sessionsource` replay the transcript from line 1, which
+    is cheap per turn but grows with the session if it happens at each
+    step; a rewrite that changes an earlier line (compaction, rewind,
+    `--resume` by a Cursor that writes the lines differently) starts a new
+    stream. Where: a real session (watch the file's size and inode through
+    a turn with tool calls), then `sessionsource` if replays are frequent
+    (hold back a trailing `turn_ended` line instead of replaying).
+
+52. **Cursor IDE sessions and chats without a meta.json.** What: list and
+    attach sessions that have a transcript but no chat in the CLI's
+    session list (the Cursor IDE's agent writes to the same projects
+    folder), and chats whose `meta.json` is missing outside the checkout
+    root's bucket. Why: the session's folder comes from its chat's
+    `meta.json`, since the transcript has no header; without it the
+    folder can't be told from the lossy projects folder name, so `list`
+    leaves them out and `attach` refuses them (Cursor rebuilds a missing
+    `meta.json` from `store.db`, which this package doesn't read). Where:
+    `cursor` (`List`, `Locate`), with the IDE's own session store.
+
+53. **Tool results and images.** What: stream what a Cursor tool returned.
+    Why: Cursor's transcript has the tool calls but no results; those and
+    images live only in its SQLite `store.db`, as for the CLI's
+    checkpoints. Where: the CLI's Cursor adapter first (checkpoints have
+    the same gap), then nothing here.
+
+54. **Cursor's other folders and modes.** What: follow sessions under
+    `CURSOR_DATA_DIR`, `--data-dir`, `--workspace` and `--worktree`
+    (`-w`, `--worktree-base`), and print mode (`-p`). Why: all are refused:
+    the first two move the transcripts, the next two run Cursor in another
+    folder (named after it), and print mode is not an interactive session
+    (it could be streamed, but its exit is the session's end). Where:
+    `cursor` (`Config.DataDir`, `Expect` with the workspace folder) and
+    `streamcmd` (`chooseCursorSession`).
+
+55. **`--resume -1`, `ls` and the model subcommands.** What: accept
+    `--resume -1` (Cursor's latest, as `--continue`), and the hidden
+    `opus`, `sonnet`, `gpt5` and `gpt-5` subcommands (a session with that
+    model). Why: they are refused with the picker and the other
+    subcommands; `-1` is `cursor.Latest`, and the model subcommands need
+    checking that they honour `--new-session-id`. Where: `streamcmd`
+    (`chooseCursorSession`).
+
+56. **Verify the rest of the design against a real Cursor.** What: run
+    `entire stream cursor` against a local entire-api with `stream-replay
+    --check --agent cursor` and check: `--new-session-id` in an
+    interactive session; that `--add-dir` doesn't change the projects
+    folder; the folder of a symlinked checkout (Cursor names it after the
+    physical path, as this package assumes); `--resume <id>` from another
+    folder of the checkout; and that `CURSOR_DATA_DIR` moves the
+    transcripts in this version. Why: the design comes from
+    cursor-agent 2026.10.19's code and file metadata, and the tests use a
+    fake. Where: a manual run; fixes in `cursor` or `streamcmd`. Verified on
+    2026-10-27 (cursor-agent 2026.10.19): `--new-session-id` names an
+    interactive session (so `Follow` streams that ID only, never another
+    new session of the folder), and the rewrite at the second turn
+    (dropping the first `turn_ended`) kept one stream; `stream-replay --check` matched
+    apart from item 58.
+
+57. **The CLI's Cursor folder name.** What: collapse runs of `-` in the
+    CLI's `SanitizePathForCursor`, as Cursor does (`/a/.b` is `a-b`). Why:
+    the CLI looks for a transcript in the wrong folder when the path has
+    two non-alphanumeric characters in a row. Where: entireio/cli
+    (`agent/cursor`).
+
+58. **Messages with several text blocks flatten differently.** What: make
+    `stream-replay --check` and entire-api's live snapshot flatten a
+    message's text blocks the same way. Why: the checker joins them with
+    a blank line (then collapses whitespace), the snapshot concatenates
+    them with nothing between, so a Cursor reply written as two text
+    blocks reads `[REDACTED]done …` on the server and `[REDACTED] done …`
+    in the check; the streamed blocks themselves match `Convert`. Where:
+    `tools/stream-replay` (`check.go`), or entire-api's snapshot text.
+
+59. **Folders past 16 384 entries.** What: make `--continue` and
+    `Expect` exact in a folder with more than 16 384 chats or session
+    folders: read the whole bucket
+    (bounded some other way, or refused, as `eachBucket` does past
+    `maxBuckets`). Why: `chatsIn` and `place.dirs` read at most
+    `maxChats` / `maxKnown` entries in directory order, not by time, so
+    past that `Latest` can resume a chat other than Cursor's newest, and
+    `Expect` can miss an existing transcript folder of the ID (its chat
+    is still found) and remember too few known folders, so the end
+    report may name an old session as new. Where: `cursor` (`chatsIn`,
+    `Latest`, `Expect`, `place.dirs`).
+
+## Run summary
+
+60. **"0 of 0 events acked" while events wait.** What: count, in the
+    summary of a session left open, the events read but not yet acked from
+    the stream itself, not from the saved state. Why: `statusWriter.summary`
+    (`streamcmd`) prints `LastAck` of `LastSeq` from the state file, which
+    `livestream` saves only on an ack, a reset, a new stream or close. When
+    the server refused every send (a local entire-api whose auth was down
+    returned 503 throughout), four events waited and the summary read "0 of
+    0 events acked", as if there were nothing to send. Nothing was lost:
+    `attach` resumed the same stream and all four were acked. The line
+    before it ("Gave up sending the last events …") says so; the count
+    contradicts it. Where: `livestream` (expose the numbered and acked
+    counts, or save `lastSeq` when events are numbered) and `streamcmd`
+    (`summary`).
