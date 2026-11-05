@@ -1,7 +1,8 @@
 # Stream follow-ups
 
 What is left after [the Claude stream spec](specs/claude-stream.md)
-([plan](specs/claude-stream-plan.md)) and `entire stream pi`. Each item says
+([plan](specs/claude-stream-plan.md)), `entire stream pi` and `entire
+stream droid`. Each item says
 what, why, and where it goes, following
 [the architecture](stream-architecture.md).
 
@@ -102,7 +103,7 @@ what, why, and where it goes, following
 
 ## Other agents
 
-9. **Codex on the final path.** Pi is done (`internal/pi`, `entire stream pi`). What: an agent package for Codex, next to `internal/claude`: where its transcripts live, when they change (its hooks or file events), and which CLI adapter to build. Why: the ACP prototype streamed Codex; it is deleted, and nothing streams Codex now. Where: a new `internal/codex` and a `streamcmd` subcommand; nothing changes in `sessionsource` or `livestream`, except that the CLI has no records adapter for Codex yet: it needs one (its converter already writes per-call usage and model on checkpoint lines, and the adapter should carry them in `usage` as Claude's does, so live and stored agree). Copy what helps from git history: commit `ef1e35c` is the last with the prototype: its `internal/stream` (Codex attachment over its app-server, Codex event mapping; native Codex fixtures in the root `testdata/stream/`). Copy, don't restore it as a package.
+9. **Codex on the final path.** Pi and Droid are done (`internal/pi`, `entire stream pi`; `internal/droid`, `entire stream droid`). What: an agent package for Codex, next to `internal/claude`: where its transcripts live, when they change (its hooks or file events), and which CLI adapter to build. Why: the ACP prototype streamed Codex; it is deleted, and nothing streams Codex now. Where: a new `internal/codex` and a `streamcmd` subcommand; nothing changes in `sessionsource` or `livestream`, except that the CLI has no records adapter for Codex yet: it needs one (its converter already writes per-call usage and model on checkpoint lines, and the adapter should carry them in `usage` as Claude's does, so live and stored agree). Copy what helps from git history: commit `ef1e35c` is the last with the prototype: its `internal/stream` (Codex attachment over its app-server, Codex event mapping; native Codex fixtures in the root `testdata/stream/`). Copy, don't restore it as a package.
 
 ## Client robustness
 
@@ -263,7 +264,9 @@ what, why, and where it goes, following
     (or `CLAUDE_CONFIG_DIR`) is resolved against `entire stream`'s folder,
     but the agent inherits it unchanged and may run in another folder (a
     resumed session runs where it ran), so they can read different homes.
-    Where: `streamcmd` (`launch`: set it in the child's environment).
+    `entire stream droid` already does this for `FACTORY_HOME_OVERRIDE`
+    (`launchConfig.env`). Where: `streamcmd` (`runClaude`, `runPi`: set
+    `launchConfig.env`).
 
 33. **`pi.Latest` reads at most 16 384 entries of a folder.** What: find the
     newest session of a larger folder. Why: it reads the folder's first
@@ -275,7 +278,9 @@ what, why, and where it goes, following
     stream a half-migrated file. Why: Pi rewrites a session file older than
     version 3 when it opens it, while `Follow` may already be reading it, so
     such a session can stream mixed content; start a new session, or attach
-    after Pi migrated it. Where: `pi` (`Follow`; detect the header version).
+    after Pi migrated it (or set `Transcript.RewritesInPlace` for Pi, which
+    replays such a rewrite and starts a new stream when its events differ).
+    Where: `pi` (`Follow`; detect the header version).
 
 35. **A busy sibling can hide Claude sessions from `list`.** What: count
     only the checkout's sessions toward `claude.List`'s 500, with a
@@ -352,3 +357,79 @@ what, why, and where it goes, following
     (`Transcript.RewritesInPlace`, set by Droid and Cursor), so Claude and
     Pi keep the append-only reading; once it has run in the field, make it
     the default for every agent and drop the flag.
+
+## Droid
+
+41. **Droid's Workers.** What: stream a Worker's session (a Droid
+    subagent) as a linked child session. Why: Droid writes each Worker's
+    session as a sibling file whose header has `callingSessionId` and
+    `callingToolUseId`; `entire stream droid` leaves them out (and `list`
+    hides them), and the CLI's Droid adapter sets no `result.agent.id`, so
+    no `subagent.spawned` can name them. Where: the CLI's Droid adapter
+    (mark the launching tool call), then `droid` (find and follow the
+    sibling, as `claude` does its subagents, with `Transcript.Subagents`).
+
+42. **Telling a new Droid session apart.** What: identify the session
+    `droid` creates without relying on timing. Why: Droid takes no session
+    ID for a new interactive session, so `droid.Follow` takes the first new
+    file of the launch folder's session folder whose header isn't a
+    Worker's and names the launch folder. Two at once are refused, and the
+    folder's files are noted just before droid is launched (not before
+    the stream starts, which waits on the network), but another `droid`
+    starting a session there between that and ours writing its file would
+    still be taken for ours. Where: `droid` (`Expect`, `discover`),
+    e.g. by the child's PID if Droid records it, or a session ID option if
+    Factory adds one.
+
+43. **Session switches inside a running Droid.** What: follow the file a
+    running Droid switches to (its new-session or resume commands). Why: as
+    for Claude's `/clear` (item 24), the first stream goes quiet; `list`
+    shows the new session to `attach`. Where: `droid` (`Follow`) and
+    `streamcmd`; needs evidence of what Droid writes.
+
+44. **Refused Droid options.** What: decide for the picker (`-r` or
+    `resume` without an ID), `--fork`, `resume --fork`, `--cwd`,
+    `-w`/`--worktree`, session links, `exec`, `--last` without `--resume`
+    and `resume --last` with more operands. Why: each is refused because the
+    session, or its folder, isn't known before droid starts (or, for the
+    last two, Droid's reading of the arguments is unverified). Where:
+    `streamcmd` (`chooseDroidSession`), with `droid` following a file that
+    appears after launch, as for a new session.
+
+45. **Droid's folder naming for punctuated paths.** What: check which name
+    Droid gives the session folder of a checkout path with `.`, `_` or other
+    punctuation. Why: `Expect` and `Latest` use Droid 0.243's rule (only
+    slashes become `-`), read from its binary; the CLI's rule turns every
+    non-alphanumeric character into `-`. `Locate` and `List` scan both, but
+    a new session or `--last` in a folder named by the other rule would not
+    be found. Where: `droid` (`folderName`).
+
+46. **Droid's `--settings` and `FACTORY_HOME_OVERRIDE`.** What: check that a
+    runtime settings file can't move the sessions folder, and whether the
+    `entire` dispatcher forwards `FACTORY_HOME_OVERRIDE`. Why: `--settings`
+    is passed through on the belief that it only merges runtime settings;
+    if the dispatcher filters the variable out, `droid` and the observer
+    still agree (neither sees it), but not with a `droid` run outside
+    `entire`. Where: `streamcmd` (`chooseDroidSession`, the README).
+
+47. **`droid.Latest` picks by modification time.** What: pick what `droid
+    --resume --last` picks. Why: `Latest` takes the most recently written
+    non-Worker file of the folder (of its first 16 384 entries, as `pi`'s,
+    item 33); Droid's own rule may differ (it is given the chosen ID, so it
+    can't pick another, but it may not be the one the user meant). Where:
+    `droid` (`Latest`).
+
+48. **Droid's `btw` side sessions.** What: decide whether to stream the
+    `btw` forks Droid keeps in `sessions/btw/`. Why: they are not in
+    the launch folder's session folder, so they are neither followed nor
+    listed. Where: `droid`.
+
+49. **`droid.List` keeps a folder's first 16 384 entries, not its newest.**
+    What: list the newest sessions of a large session folder. Why: `scan`
+    cuts each folder's listing at `maxFolderFiles` entries in directory
+    order before `List` sorts newest first, so with more entries `entire
+    stream list` can leave out the newest sessions; and Droid writes an
+    `<id>.settings.json` beside each `<id>.jsonl`, so the bound is about
+    8 000 sessions, not 16 384 (`Locate` refuses such a folder instead, and
+    `Latest` has the same cut, item 47). Where: `droid` (`scan`, `List`,
+    `Latest`): read the whole listing, keeping only the newest files.

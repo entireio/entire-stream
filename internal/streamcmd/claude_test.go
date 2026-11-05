@@ -76,8 +76,8 @@ func fakeEntire(t *testing.T) string {
 
 // liveEnv is the environment `entire stream` runs in: the current folder is
 // dir, a fake entire and fakeClaude (unless "") are first on PATH, Claude's
-// home is home and the stream goes to api, as ENTIRE_STREAM_API and
-// ENTIRE_STREAM_REPO_ID say. Tests using it don't run in parallel.
+// home is home (and Droid's is inside it) and the stream goes to api, as
+// ENTIRE_STREAM_API and ENTIRE_STREAM_REPO_ID say. Tests using it don't run in parallel.
 func liveEnv(t *testing.T, dir, fakeClaude, api, home string) {
 	t.Helper()
 	path := filepath.Dir(fakeEntire(t))
@@ -86,6 +86,7 @@ func liveEnv(t *testing.T, dir, fakeClaude, api, home string) {
 	}
 	t.Setenv("PATH", path+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv(claudeHomeEnv, home)
+	t.Setenv(droidHomeEnv, filepath.Join(home, "factory-home")) // never the developer's own
 	t.Setenv(apiEnv, api)
 	t.Setenv(repoIDEnv, testRepoID)
 	t.Chdir(dir)
@@ -295,7 +296,7 @@ func TestStatusLogRotatesAndKeepsStops(t *testing.T) {
 }
 
 // A stream that starts after a retry takes its start failures, and for Pi
-// its refusals, out of the summary; another session's stay.
+// and Droid its refusals, out of the summary; another session's stay.
 func TestSummaryDropsFailuresAStartRetried(t *testing.T) {
 	t.Parallel()
 	var term bytes.Buffer
@@ -309,15 +310,17 @@ func TestSummaryDropsFailuresAStartRetried(t *testing.T) {
 		"Claude session c2: cannot start its stream: state locked",
 		"Not streaming Pi session file /x: the first entry is not a Pi session header.",
 		"Not streaming Pi session p1: cannot start its stream: state locked",
+		"Not streaming Droid session file /d: the first line is not a Droid session header.",
 		"Streaming Claude session c1",
 		"Streaming Pi session p1",
+		"Streaming Droid session d1",
 	} {
 		s.line(l)
 	}
 	s.toTerminal()
 	s.summary(nil, filepath.Join(t.TempDir(), "none.json"), logPath)
 	out := term.String()
-	if strings.Contains(out, "c1: cannot start") || strings.Contains(out, "Not streaming Pi") || !strings.Contains(out, "c2: cannot start") {
+	if strings.Contains(out, "c1: cannot start") || strings.Contains(out, "Not streaming Pi") || strings.Contains(out, "Not streaming Droid") || !strings.Contains(out, "c2: cannot start") {
 		t.Errorf("summary keeps a retried start's failures, or drops another session's:\n%s", out)
 	}
 }

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/entireio/entire-stream/internal/claude"
+	"github.com/entireio/entire-stream/internal/droid"
 	"github.com/entireio/entire-stream/internal/entireapi"
 	"github.com/entireio/entire-stream/internal/livestream"
 	"github.com/entireio/entire-stream/internal/localfs"
@@ -192,6 +193,7 @@ type launchConfig struct {
 	bin         string
 	args        []string // the agent's, e.g. chosen by chooseSession
 	dir         string   // the agent's working directory
+	env         []string // set in the agent's environment, over this process's
 	in          io.Reader
 	out, errout io.Writer
 	agent       string                                               // the program run, for messages: "claude", "pi"
@@ -219,6 +221,9 @@ func launch(ctx context.Context, c launchConfig) error {
 	defer signal.Stop(signals)
 	cmd := exec.CommandContext(context.WithoutCancel(ctx), c.bin, c.args...) //nolint:gosec // the user's agent and arguments
 	cmd.Dir = c.dir
+	if len(c.env) > 0 {
+		cmd.Env = append(os.Environ(), c.env...) // the last of a name wins
+	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = c.in, c.out, c.errout
 	// The agent owns the terminal from now until it exits: status goes to the
 	// log, never into its TUI.
@@ -529,8 +534,8 @@ func (s *statusWriter) writeLog(text string) {
 
 // dropStale drops the kept lines that msg, a stream's start ("Streaming
 // <agent> session <id>", after a retry), makes untrue: that session's own
-// start failures and, for Pi, which follows one session, every refusal of
-// its file.
+// start failures and, for Pi and Droid, which follow one session, every
+// refusal of its file.
 func (s *statusWriter) dropStale(msg string) {
 	rest, ok := strings.CutPrefix(msg, "Streaming ")
 	if !ok {
@@ -541,14 +546,14 @@ func (s *statusWriter) dropStale(msg string) {
 		return
 	}
 	s.serious = slices.DeleteFunc(s.serious, func(l string) bool {
-		return strings.Contains(l, "session "+id+": cannot start its stream") || (agent == pi.AgentName && strings.HasPrefix(l, pi.NotStreaming))
+		return strings.Contains(l, "session "+id+": cannot start its stream") || (agent == pi.AgentName && strings.HasPrefix(l, pi.NotStreaming)) || (agent == droidLabel && strings.HasPrefix(l, droid.NotStreaming))
 	})
 }
 
 // stopsStreaming tells the status lines that mean a stream, or all of
 // them, stopped (as opposed to retries and progress).
 func stopsStreaming(msg string) bool {
-	for _, m := range []string{" stopped: ", "streaming stopped", livestream.ErrUnauthorized.Error(), "cannot start its stream", "were not all sent", "Gave up sending", pi.NotStreaming} {
+	for _, m := range []string{" stopped: ", "streaming stopped", livestream.ErrUnauthorized.Error(), "cannot start its stream", "were not all sent", "Gave up sending", pi.NotStreaming, droid.NotStreaming} {
 		if strings.Contains(msg, m) {
 			return true
 		}
