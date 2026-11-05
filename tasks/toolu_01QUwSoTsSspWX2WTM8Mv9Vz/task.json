@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01QUwSoTsSspWX2WTM8Mv9Vz",
+  "agent_id": "a1ff982a26dc75158",
+  "subagent_type": "Explore",
+  "task_description": "Scope live session sharing",
+  "token_usage": {
+    "input_tokens": 30,
+    "cache_creation_tokens": 82746,
+    "cache_read_tokens": 906660,
+    "output_tokens": 689,
+    "api_call_count": 15
+  },
+  "started_at": "2026-11-05T10:32:27.52493-08:00",
+  "completed_at": "2026-11-05T10:34:00.228686-08:00"
+}
