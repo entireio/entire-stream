@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01NZKx8SbAkUY8Tv311ii5ct",
+  "agent_id": "a6557e6c4d71e55cf",
+  "subagent_type": "general-purpose",
+  "task_description": "entire-api: push access sees all live sessions",
+  "token_usage": {
+    "input_tokens": 100,
+    "cache_creation_tokens": 185831,
+    "cache_read_tokens": 7362702,
+    "output_tokens": 27252,
+    "api_call_count": 50
+  },
+  "started_at": "2026-11-05T10:41:46.831905-08:00",
+  "completed_at": "2026-11-05T10:55:31.138031-08:00"
+}

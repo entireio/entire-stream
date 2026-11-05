@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01EGVqRafewCSaVPPa8KtYqg",
+  "agent_id": "a448355406cfbabb4",
+  "subagent_type": "general-purpose",
+  "task_description": "Print the entire.com live page link",
+  "token_usage": {
+    "input_tokens": 70,
+    "cache_creation_tokens": 111728,
+    "cache_read_tokens": 3206011,
+    "output_tokens": 4254,
+    "api_call_count": 35
+  },
+  "started_at": "2026-11-05T10:48:07.335739-08:00",
+  "completed_at": "2026-11-05T10:54:47.257729-08:00"
+}
