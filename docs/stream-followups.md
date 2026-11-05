@@ -8,12 +8,29 @@ what, why, and where it goes, following
 
 ## Protocol and content
 
-1. **Redaction.** Required before any non-local environment. What: redact each
-   complete transcript line (`redact.JSONLBytes`) before the adapter sees it;
-   later a CLI helper that applies the repo's settings. Why: content is sent
-   unredacted today, so secrets in prompts or tool output reach the server.
-   Where: `sessionsource`, before `Feed`; bump `sessionsource.Format` (streams
-   restart once).
+1. **Redaction: the repo's settings.** Built-in rules are done
+   (`sessionsource/5`): each complete line goes through
+   `redact.JSONLBytes` before the adapter reads it, a redaction error stops
+   the stream, and `stream-replay --check` compares with the redacted
+   transcript (see the spec's event sequence). Left: what the repo's
+   `.entire/settings.json` (and `settings.local.json`) and
+   `.entire/redactors/` choose: the scanner set (betterleaks, goredact), PII
+   detection, inline `custom_redactions` and rule packs. Why: a team that
+   added rules for its own secrets or turned on PII gets them in its
+   checkpoints but not in its live stream: the live view shows what the
+   checkpoints hide. Where: a small exported helper in the CLI that loads one repo's
+   redaction config from a given checkout root and calls the `redact.Configure*`
+   setters (today only `strategy.EnsureRedactionConfigured` does, and it
+   pulls in the strategy package and go-git and reads the repo of the
+   current folder), called by `streamcmd` once before streaming; then decide
+   whether the stream format includes `redact.ConfigFingerprint()`, so that a
+   change to the rules starts a new stream instead of resuming with events
+   redacted under other rules (the format already restarts streams when the
+   CLI library changes). Until then betterleaks always runs, so
+   `redact.ErrScannerDegraded` (goredact failing with betterleaks off) does
+   not occur; a replacement that did not land
+   (`redact.ErrRedactionIncomplete`) still stops a stream. Also: the CLI's redaction pulls in
+   betterleaks and its rules, which took `entire-stream` from 11 MB to 27 MB.
 
 2. **Turn events.** `subagent.spawned` is done (`sessionsource/2`: from
    the CLI's `result.agent.id`, named through `Transcript.Subagents`; see
