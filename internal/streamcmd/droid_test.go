@@ -9,8 +9,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/entireio/entire-stream/internal/droid"
 )
 
 const (
@@ -73,7 +71,7 @@ ASSISTANT='`+droidAssistantLine+`'
 USER2='`+droidUser2Line+`'
 `+body)
 	liveEnv(t, dir, fake, api, filepath.Join(base, "claude-home"))
-	t.Setenv(droid.HomeEnv, r.home)
+	t.Setenv(droidHomeEnv, r.home)
 	r.args = []string{droidCmd}
 	return r
 }
@@ -190,7 +188,7 @@ printf '%s\n%s\n' "$HDR" "$USER" > "$FILE"
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(droid.HomeEnv, rel)
+	t.Setenv(droidHomeEnv, rel)
 	var term syncBuffer
 	if err := Run(t.Context(), r.args, strings.NewReader(""), &term, &term); err != nil {
 		t.Fatalf("err = %v\n%s", err, term.String())
@@ -200,7 +198,7 @@ printf '%s\n%s\n' "$HDR" "$USER" > "$FILE"
 		t.Fatal(err)
 	}
 	if string(got) != filepath.Join(wd, rel) {
-		t.Errorf("droid's %s = %q, want %q", droid.HomeEnv, got, filepath.Join(wd, rel))
+		t.Errorf("droid's %s = %q, want %q", droidHomeEnv, got, filepath.Join(wd, rel))
 	}
 	if len(in.stored(fakeDroidID)) == 0 {
 		t.Errorf("the session in %s was not streamed\n%s", r.home, term.String())
@@ -326,7 +324,7 @@ func TestDroidRefusals(t *testing.T) {
 // Ctrl-C, which leaves the stream open; list shows it with the others.
 func TestAttachAndListDroid(t *testing.T) {
 	e := newAttachEnv(t)
-	home := os.Getenv(droid.HomeEnv)
+	home := os.Getenv(droidHomeEnv)
 	now := time.Now()
 	file := writeDroidSession(t, home, e.repo, resumedDroidID, now.Add(-time.Minute))
 	writeDroidSession(t, home, "/elsewhere", fakeDroidID, now)

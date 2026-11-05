@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/entireio/entire-stream/internal/sessionfiles"
 )
 
 // The subagent listing counts transcripts, not files: Claude writes up to
@@ -175,7 +173,7 @@ func TestLatestPastABusyLongSibling(t *testing.T) {
 		}
 	}
 	session(e.longStore(long, "xz5dyc"), long, "mine", t0)
-	for i := range sessionfiles.MaxListed + 10 {
+	for i := range maxListed + 10 {
 		session(e.longStore(other, "zz9"), other, fmt.Sprintf("o%d", i), t0.Add(time.Duration(i+1)*time.Second))
 	}
 	latest, err := Latest(e.cfg, long)

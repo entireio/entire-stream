@@ -1,8 +1,10 @@
-// Package streamcmd is `entire stream`, the Entire external command that
-// streams agent sessions to entire-api's live sessions. It knows no agent:
-// each is a row of the agents table (agents.go), and one launch loop, attach
-// and list serve them all. It builds the layers (the agent's package,
-// sessionsource, livestream, entireapi) and connects them.
+// Package streamcmd is `entire stream`, the Entire external command that streams
+// Claude Code, Pi and Factory AI Droid sessions to entire-api's live sessions:
+// it parses flags, builds the live stream's layers (claude, pi or droid,
+// sessionsource, livestream, entireapi) and connects them. Its commands launch
+// a Claude session (claude), a Pi session (pi) or a Droid session (droid),
+// stream one that is already open (attach) and list the checkout's sessions
+// (list).
 package streamcmd
 
 import (
@@ -38,6 +40,17 @@ const (
 	apiEnv    = "ENTIRE_STREAM_API"     // entire-api base URL instead of the repo's cell
 	repoIDEnv = "ENTIRE_STREAM_REPO_ID" // repo ULID instead of the resolved one
 )
+
+// claudeHomeEnv selects Claude's home, as it does for claude.
+const claudeHomeEnv = "CLAUDE_CONFIG_DIR"
+
+// piHomeEnv selects Pi's home, as it does for pi.
+const piHomeEnv = "PI_CODING_AGENT_DIR"
+
+// piSessionDirEnv moves Pi's sessions out of its home's session folders,
+// over Pi's sessionDir setting; entire stream pi refuses it as it does the
+// setting.
+const piSessionDirEnv = "PI_CODING_AGENT_SESSION_DIR"
 
 // claudeAbout describes `entire stream claude` in its -h.
 const claudeAbout = `Runs Claude in this terminal and streams its session, and its subagents, to
@@ -103,7 +116,7 @@ func defaults(flags *flag.FlagSet) string {
 // and the repo target ('entire repo view --json'), from PATH.
 const entireBin = "entire"
 
-// streamOptions are the flags of the commands that stream (an agent's, attach).
+// streamOptions are the flags of the commands that stream (claude, attach).
 type streamOptions struct{ context string }
 
 func (o *streamOptions) define(flags *flag.FlagSet) {
@@ -156,13 +169,16 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 	case "-h", "-help", "--help", helpCmd:
 		fmt.Fprint(out, usage())
 		return nil
+	case "claude":
+		return runClaude(ctx, args[1:], in, out, errout)
+	case "pi":
+		return runPi(ctx, args[1:], in, out, errout)
+	case droidBinName:
+		return runDroid(ctx, args[1:], in, out, errout)
 	case "attach":
 		return runAttach(ctx, args[1:], errout)
 	case "list":
 		return runList(ctx, args[1:], out, errout)
-	}
-	if a := agentNamed(args[0]); a != nil {
-		return runAgent(ctx, a, args[1:], in, out, errout)
 	}
 	fmt.Fprint(errout, usage())
 	return fmt.Errorf("unknown subcommand %q", args[0])
@@ -186,7 +202,21 @@ func agentHelp(args []string, out io.Writer) error {
 	return nil
 }
 
-// streaming is what an agent run and attach stream with: the stream client and
+// checkoutAndHome resolves the checkout (git's root of the current folder)
+// and Claude's home ($CLAUDE_CONFIG_DIR, else ~/.claude).
+func checkoutAndHome(ctx context.Context) (*gitCheckout, string, error) {
+	project, err := resolveCheckout(ctx, ".")
+	if err != nil {
+		return nil, "", fmt.Errorf("resolve checkout: %w", err)
+	}
+	home, err := claudeHome(os.Getenv(claudeHomeEnv))
+	if err != nil {
+		return nil, "", err
+	}
+	return project, home, nil
+}
+
+// streaming is what claude and attach stream with: the stream client and
 // the starter that prints each session's link.
 type streaming struct {
 	client  *livestream.Client
@@ -247,4 +277,28 @@ func startStreaming(ctx context.Context, o streamOptions, project *gitCheckout, 
 		link: func(id string) { status.line(liveLink(id, apiURL, repoID)) },
 	}
 	return &streaming{client: client, starter: starter}, nil
+}
+
+// piHome resolves Pi's home as Pi does: home, else ~/.pi/agent; "~" and a
+// leading "~/" are the user's home.
+func piHome(home string) (string, error) {
+	if home == "" || home == "~" || strings.HasPrefix(home, "~/") {
+		userHome, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("resolve user home: %w", err)
+		}
+		switch home {
+		case "":
+			home = filepath.Join(userHome, ".pi", "agent")
+		case "~":
+			home = userHome
+		default:
+			home = filepath.Join(userHome, home[2:])
+		}
+	}
+	abs, err := filepath.Abs(home)
+	if err != nil {
+		return "", fmt.Errorf("resolve Pi home: %w", err)
+	}
+	return abs, nil
 }

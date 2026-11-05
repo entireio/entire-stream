@@ -1,4 +1,4 @@
-package droid
+package streamcmd
 
 import (
 	"errors"

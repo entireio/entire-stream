@@ -13,7 +13,6 @@ import (
 	"strings"
 
 	"github.com/entireio/entire-stream/internal/localfs"
-	"github.com/entireio/entire-stream/internal/sessionfiles"
 )
 
 // factoryFolder and sessionsFolder are where, below the Factory home, Droid
@@ -52,35 +51,89 @@ func cliFolderName(dir string) string {
 	return nonAlnum.ReplaceAllString(dir, "-")
 }
 
-// store is one session folder, <home>/.factory/sessions/<folder>.
+// store is one session folder, <home>/.factory/sessions/<folder>, opened
+// below home without following links (home itself may be a link the user
+// made).
 type store struct {
-	fs                *sessionfiles.Store
-	home, folder, dir string // home is the Factory home's .factory folder
+	home   string // the Factory home's .factory folder, absolute
+	folder string // the session folder's name
+	dir    string // <home>/sessions/<folder>, for messages and watching
 }
 
 func newStore(home, folder string) *store {
 	factory := filepath.Join(home, factoryFolder)
-	fs := sessionfiles.NewStore(factory, sessionsFolder, folder)
-	return &store{fs: fs, home: factory, folder: folder, dir: fs.Dir}
+	return &store{home: factory, folder: folder, dir: filepath.Join(factory, sessionsFolder, folder)}
 }
 
-func (s *store) openRoot() (*os.Root, error)            { return s.fs.Root() }
-func (s *store) openRead(name string) (*os.File, error) { return s.fs.Open(name) }
-func (s *store) readDir() ([]fs.DirEntry, error)        { return s.fs.ReadDir() }
+func (s *store) openRoot() (*os.Root, error) {
+	root, err := os.OpenRoot(s.home)
+	if err != nil {
+		return nil, fmt.Errorf("open Droid's home: %w", err)
+	}
+	path := s.home
+	for _, name := range []string{sessionsFolder, s.folder} {
+		path = filepath.Join(path, name)
+		child, err := localfs.Child(root, name)
+		if err != nil {
+			// localfs.Child has no sentinel for a link or a file: look again.
+			if info, lerr := root.Lstat(name); lerr == nil && info.Mode().Type() != os.ModeDir {
+				err = fmt.Errorf("%w: %s", ErrNotRegular, path)
+			}
+		}
+		_ = root.Close()
+		if err != nil {
+			return nil, fmt.Errorf("open Droid's session folder: %w", err)
+		}
+		root = child
+	}
+	return root, nil
+}
+
+// openRead opens session file name read-only, refusing links on every
+// component below the Factory home.
+func (s *store) openRead(name string) (*os.File, error) {
+	root, err := s.openRoot()
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	f, err := localfs.OpenRead(root, name)
+	if err != nil {
+		return nil, fmt.Errorf("open session file: %w", err)
+	}
+	return f, nil
+}
 
 // ErrNotRegular: a session file, or its session folder, is a symbolic link
 // or not a regular file or directory.
-var ErrNotRegular = sessionfiles.ErrNotRegular
+var ErrNotRegular = errors.New("the Droid session file or its folder is a symbolic link or not a regular file")
 
 // present reports whether session file name exists, refusing anything but
-// a regular file, and reads its header when it does.
+// a regular file, and reads its header when it does (with header's errors).
 func (s *store) present(name string) (bool, header, error) {
-	var h header
-	ok, err := s.fs.Present(name, func(root *os.Root) (err error) {
-		h, err = readHeader(root, name)
-		return err
-	})
-	return ok, h, err
+	if filepath.Base(name) != name {
+		return false, header{}, errors.New("invalid session file name")
+	}
+	root, err := s.openRoot()
+	if errors.Is(err, os.ErrNotExist) {
+		return false, header{}, nil
+	}
+	if err != nil {
+		return false, header{}, err
+	}
+	defer root.Close()
+	info, err := root.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, header{}, nil
+	}
+	if err != nil {
+		return false, header{}, fmt.Errorf("inspect session file: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return false, header{}, ErrNotRegular
+	}
+	h, err := readHeader(root, name)
+	return true, h, err
 }
 
 // header is a session file's first line, session_start.
@@ -94,8 +147,6 @@ type header struct {
 
 // worker reports whether the session is a Worker's, not a user's.
 func (h header) worker() bool { return h.CallingSessionID != "" }
-
-func (h header) SessionID() string { return h.ID }
 
 var (
 	// errNoHeader: the file's first line is not complete yet (Droid is
@@ -133,4 +184,79 @@ func readHeader(root *os.Root, name string) (header, error) {
 		return header{}, errBadHeader
 	}
 	return h.header, nil
+}
+
+// headers reads the headers of scanned files, keeping the last one's
+// session folder open: consecutive files of a folder open it once.
+type headers struct {
+	st   *store
+	root *os.Root
+	err  error // opening st's folder
+}
+
+func (h *headers) read(f sessionFile) (header, error) {
+	if f.store != h.st {
+		h.close()
+		h.st = f.store
+		h.root, h.err = f.store.openRoot()
+	}
+	if h.err != nil {
+		return header{}, h.err
+	}
+	return readHeader(h.root, f.name)
+}
+
+func (h *headers) close() {
+	if h.root != nil {
+		_ = h.root.Close()
+		h.root = nil
+	}
+}
+
+// sessionFile is a regular .jsonl file of a session folder.
+type sessionFile struct {
+	store *store
+	name  string
+	info  fs.FileInfo
+}
+
+// sessionFiles is entries' regular .jsonl files.
+func sessionFiles(st *store, entries []fs.DirEntry) []sessionFile {
+	var files []sessionFile
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), ".jsonl") || !e.Type().IsRegular() {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue // removed since
+		}
+		files = append(files, sessionFile{st, e.Name(), info})
+	}
+	return files
+}
+
+// readDir lists s's entries, at most maxFolderFiles+1 of them, without
+// following links.
+func (s *store) readDir() ([]fs.DirEntry, error) {
+	root, err := s.openRoot()
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	return readDir(root, s.dir, maxFolderFiles)
+}
+
+// readDir lists root's entries (root is path), at most limit+1 of them.
+func readDir(root *os.Root, path string, limit int) ([]fs.DirEntry, error) {
+	dir, err := root.Open(".")
+	if err != nil {
+		return nil, fmt.Errorf("open Droid session folder %s: %w", path, err)
+	}
+	defer dir.Close()
+	entries, err := dir.ReadDir(limit + 1)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("list Droid session folder %s: %w", path, err)
+	}
+	return entries, nil
 }

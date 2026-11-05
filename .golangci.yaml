@@ -93,10 +93,6 @@ linters:
       enable-all: true
     unparam:
       check-exported: true
-    wrapcheck:
-      # sessionfiles' errors already name the file or folder they are about.
-      ignore-package-globs:
-        - github.com/entireio/entire-stream/internal/sessionfiles
   exclusions:
     presets:
       - comments

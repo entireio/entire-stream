@@ -286,9 +286,8 @@ func TestStreamsProgressIndependently(t *testing.T) {
 	h.fs.setDown("stuck", true)
 	stuck := h.open("stuck", newFakeSource(session(2, false)...))
 	streamLive(t, h, "ok")
-	eventually(t, "the stuck stream's retry report", func() bool { return h.reported("live stream stuck: ") })
-	if n := len(h.fs.stored("stuck")); n != 0 {
-		t.Fatalf("stored %d events of the stuck stream; want it retrying", n)
+	if !h.reported("live stream stuck: ") || len(h.fs.stored("stuck")) != 0 {
+		t.Fatalf("reports %q, stored %d; want the stuck stream retrying", h.reports, len(h.fs.stored("stuck")))
 	}
 	select {
 	case <-stuck.Done():

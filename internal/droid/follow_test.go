@@ -10,24 +10,126 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
-	"github.com/entireio/entire-stream/internal/followtest"
-	"github.com/entireio/entire-stream/internal/sessionfiles"
 	"github.com/entireio/entire-stream/internal/sessionsource"
 	"github.com/entireio/entire-stream/internal/trigger"
 )
 
-// The shared fakes, under the names these tests use.
-type (
-	fakeSession = followtest.Session
-	fakeStarter = followtest.Starter
-	reports     = followtest.Reports
-)
+// fakeSession records what the agent package asks of one started session.
+type fakeSession struct {
+	mu            sync.Mutex
+	changed       int
+	calls         []string // "ended", "flush", "stop", in order
+	flushDeadline bool     // Flush had a context with a deadline
+}
 
-var waitFor = followtest.WaitFor
+func (s *fakeSession) Changed() { s.mu.Lock(); s.changed++; s.mu.Unlock() }
+func (s *fakeSession) Ended()   { s.record("ended") }
+func (s *fakeSession) Stop()    { s.record("stop") }
 
+func (s *fakeSession) record(call string) {
+	s.mu.Lock()
+	s.calls = append(s.calls, call)
+	s.mu.Unlock()
+}
+
+func (s *fakeSession) Flush(ctx context.Context) error {
+	s.mu.Lock()
+	_, s.flushDeadline = ctx.Deadline()
+	s.calls = append(s.calls, "flush")
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *fakeSession) changes() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.changed
+}
+
+func (s *fakeSession) log() (calls string, deadline bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return strings.Join(s.calls, ","), s.flushDeadline
+}
+
+// fakeStarter records every Start.
+type fakeStarter struct {
+	fail     error // when set, every Start fails with it
+	mu       sync.Mutex
+	starts   []sessionsource.Transcript
+	sessions []*fakeSession
+}
+
+func (f *fakeStarter) Start(_ context.Context, t sessionsource.Transcript) (sessionsource.Session, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fail != nil {
+		return nil, f.fail
+	}
+	s := &fakeSession{}
+	f.starts = append(f.starts, t)
+	f.sessions = append(f.sessions, s)
+	return s, nil
+}
+
+func (f *fakeStarter) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.starts)
+}
+
+// first returns the first transcript started and its session.
+func (f *fakeStarter) first() (sessionsource.Transcript, *fakeSession) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.starts[0], f.sessions[0]
+}
+
+// waitFor polls cond until it holds or a deadline passes.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// reports collects Config.Report lines.
+type reports struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (r *reports) add(line string) { r.mu.Lock(); r.lines = append(r.lines, line); r.mu.Unlock() }
+
+// count is how many lines contain s.
+func (r *reports) count(s string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := 0
+	for _, l := range r.lines {
+		if strings.Contains(l, s) {
+			n++
+		}
+	}
+	return n
+}
+
+func (r *reports) String() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return strings.Join(r.lines, "\n")
+}
+
+// followEnv is a temporary Factory home and checkout, with a Config
+// reporting into reports.
 type followEnv struct {
 	repo, home string
 	cfg        Config
@@ -37,7 +139,7 @@ type followEnv struct {
 func newFollowEnv(t *testing.T) *followEnv {
 	t.Helper()
 	e := &followEnv{repo: realDir(t), home: t.TempDir(), reports: &reports{}}
-	e.cfg = Config{Repo: e.repo, Home: e.home, Report: e.reports.Add}
+	e.cfg = Config{Repo: e.repo, Home: e.home, Report: e.reports.add}
 	return e
 }
 
@@ -81,8 +183,8 @@ func (f *following) returned() error {
 // started waits for the first Start and returns it.
 func (f *following) started() (sessionsource.Transcript, *fakeSession) {
 	f.t.Helper()
-	waitFor(f.t, "a stream to start", func() bool { return f.starter.Count() > 0 })
-	return f.starter.First()
+	waitFor(f.t, "a stream to start", func() bool { return f.starter.count() > 0 })
+	return f.starter.first()
 }
 
 // A new session's folder doesn't exist yet: Follow waits for it, skips a
@@ -97,7 +199,7 @@ func TestFollowFindsTheNewSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := follow(t, e.cfg, s)
-	waitFor(t, "the waiting report", func() bool { return e.reports.Count("Waiting for the new Droid session's file") == 1 })
+	waitFor(t, "the waiting report", func() bool { return e.reports.count("Waiting for the new Droid session's file") == 1 })
 	if _, err := os.Stat(filepath.Join(e.home, factoryFolder)); !os.IsNotExist(err) {
 		t.Fatalf("Follow created .factory: %v", err)
 	}
@@ -108,7 +210,7 @@ func TestFollowFindsTheNewSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(2 * trigger.DefaultDebounce)
-	if n := f.starter.Count(); n != 0 {
+	if n := f.starter.count(); n != 0 {
 		t.Fatalf("started %d streams before the session's file", n)
 	}
 	file := writeSession(t, e.home, "", e.repo, "0d1e-new", "", time.Now())
@@ -121,25 +223,25 @@ func TestFollowFindsTheNewSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = r.Close()
-	waitFor(t, "the initial Changed", func() bool { return sess.Changes() > 0 })
+	waitFor(t, "the initial Changed", func() bool { return sess.changes() > 0 })
 	// The partial file completes as another session's: nothing changes.
 	if err := os.WriteFile(partial, []byte(headerLine("partial", e.repo, "")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	base := sess.Changes()
+	base := sess.changes()
 	appendLines(t, file, userLine("m2", "more"))
-	waitFor(t, "Changed after a write", func() bool { return sess.Changes() > base })
+	waitFor(t, "Changed after a write", func() bool { return sess.changes() > base })
 	close(f.end)
 	if err := f.returned(); err != nil {
 		t.Fatal(err)
 	}
-	if n := f.starter.Count(); n != 1 {
+	if n := f.starter.count(); n != 1 {
 		t.Fatalf("started %d streams, want 1", n)
 	}
-	if calls, deadline := sess.Log(); calls != "ended,flush,stop" || !deadline {
+	if calls, deadline := sess.log(); calls != "ended,flush,stop" || !deadline {
 		t.Errorf("calls %q (flush deadline %v), want ended, a bounded flush, stop", calls, deadline)
 	}
-	if e.reports.Count("Streaming Droid session 0d1e-new") != 1 || e.reports.Count("Droid session 0d1e-new ended") != 1 {
+	if e.reports.count("Streaming Droid session 0d1e-new") != 1 || e.reports.count("Droid session 0d1e-new ended") != 1 {
 		t.Errorf("reports:\n%s", e.reports)
 	}
 }
@@ -157,7 +259,7 @@ func TestFollowSkipsFilesFromBeforeLaunch(t *testing.T) {
 	f := follow(t, e.cfg, s)
 	appendLines(t, old, userLine("m2", "more"))
 	time.Sleep(2 * trigger.DefaultDebounce)
-	if n := f.starter.Count(); n != 0 {
+	if n := f.starter.count(); n != 0 {
 		t.Fatalf("started %d streams for the old file", n)
 	}
 	writeSession(t, e.home, "", e.repo, "new", "", time.Now())
@@ -179,16 +281,16 @@ func TestFollowRefusesTwoNewSessions(t *testing.T) {
 	writeSession(t, e.home, "", e.repo, "two", "", time.Now())
 	f := follow(t, e.cfg, s)
 	want := NotStreaming + ": one.jsonl and two.jsonl appeared together"
-	waitFor(t, "the refusal", func() bool { return e.reports.Count(want) == 1 })
+	waitFor(t, "the refusal", func() bool { return e.reports.count(want) == 1 })
 	writeSession(t, e.home, "", e.repo, "three", "", time.Now())
 	close(f.end)
 	if err := f.returned(); err != nil {
 		t.Fatal(err)
 	}
-	if n := f.starter.Count(); n != 0 {
+	if n := f.starter.count(); n != 0 {
 		t.Fatalf("started %d streams", n)
 	}
-	if e.reports.Count(want) != 1 || e.reports.Count("was refused (see above)") != 1 {
+	if e.reports.count(want) != 1 || e.reports.count("was refused (see above)") != 1 {
 		t.Fatalf("reports:\n%s", e.reports)
 	}
 }
@@ -206,20 +308,20 @@ func TestFollowRefusesAFolderGrownPastTheBound(t *testing.T) {
 	if err := os.MkdirAll(s.store.dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for i := range sessionfiles.MaxFolderFiles + 1 {
+	for i := range maxFolderFiles + 1 {
 		if err := os.WriteFile(filepath.Join(s.store.dir, fmt.Sprintf("other-%05d.txt", i)), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	f := follow(t, e.cfg, s)
 	writeSession(t, e.home, "", e.repo, "new", "", time.Now())
-	want := fmt.Sprintf("%s: %s has more than %d entries", NotStreaming, s.store.dir, sessionfiles.MaxFolderFiles)
-	waitFor(t, "the refusal", func() bool { return e.reports.Count(want) == 1 })
+	want := fmt.Sprintf("%s: %s has more than %d entries", NotStreaming, s.store.dir, maxFolderFiles)
+	waitFor(t, "the refusal", func() bool { return e.reports.count(want) == 1 })
 	close(f.end)
 	if err := f.returned(); err != nil {
 		t.Fatal(err)
 	}
-	if n := f.starter.Count(); n != 0 {
+	if n := f.starter.count(); n != 0 {
 		t.Fatalf("started %d streams", n)
 	}
 }
@@ -240,34 +342,34 @@ func TestFollowLocatedSessionThroughRewrites(t *testing.T) {
 	if tr.SessionID != "0d1e-old" {
 		t.Fatalf("started %s", tr.SessionID)
 	}
-	waitFor(t, "the initial Changed", func() bool { return sess.Changes() > 0 })
+	waitFor(t, "the initial Changed", func() bool { return sess.changes() > 0 })
 	data, err := os.ReadFile(file)
 	if err != nil {
 		t.Fatal(err)
 	}
 	longer := strings.Replace(string(data), `"title":"t"`, `"title":"a longer title"`, 1)
-	base := sess.Changes()
+	base := sess.changes()
 	if err := os.WriteFile(file, []byte(longer), 0o600); err != nil { // truncates in place
 		t.Fatal(err)
 	}
-	waitFor(t, "Changed after the rewrite", func() bool { return sess.Changes() > base })
+	waitFor(t, "Changed after the rewrite", func() bool { return sess.changes() > base })
 	tmp := file + ".tmp"
 	if err := os.WriteFile(tmp, []byte(longer+userLine("m2", "more")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	base = sess.Changes()
+	base = sess.changes()
 	if err := os.Rename(tmp, file); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "Changed after the rename", func() bool { return sess.Changes() > base })
+	waitFor(t, "Changed after the rename", func() bool { return sess.changes() > base })
 	f.cancel()
 	if err := f.returned(); err != nil {
 		t.Fatal(err)
 	}
-	if n := f.starter.Count(); n != 1 {
+	if n := f.starter.count(); n != 1 {
 		t.Fatalf("started %d streams, want 1", n)
 	}
-	if calls, _ := sess.Log(); calls != "stop" {
+	if calls, _ := sess.log(); calls != "stop" {
 		t.Fatalf("calls %q, want only stop: the stream stays open", calls)
 	}
 }
@@ -290,7 +392,7 @@ func TestFollowRetriesANewFileItCouldNotRead(t *testing.T) {
 	if err := os.WriteFile(file, []byte(headerLine("retried", e.repo, "")+"\n"), 0o000); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the read failure", func() bool { return e.reports.Count("Cannot read new Droid session file "+file) == 1 })
+	waitFor(t, "the read failure", func() bool { return e.reports.count("Cannot read new Droid session file "+file) == 1 })
 	if err := os.Chmod(file, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -319,17 +421,17 @@ func TestFollowReportsANewFileOfAnotherFolder(t *testing.T) {
 	other := filepath.Join(filepath.Dir(e.repo), "Other")
 	writeSession(t, e.home, folderName(e.repo), other, "elsewhere", "", time.Now())
 	why := "it ran in " + other + ", not " + e.repo
-	waitFor(t, "the report", func() bool { return e.reports.Count(why) == 1 })
+	waitFor(t, "the report", func() bool { return e.reports.count(why) == 1 })
 	appendLines(t, filepath.Join(s.store.dir, "elsewhere.jsonl"), userLine("m2", "more"))
 	time.Sleep(2 * trigger.DefaultDebounce)
 	close(f.end)
 	if err := f.returned(); err != nil {
 		t.Fatal(err)
 	}
-	if n := f.starter.Count(); n != 0 {
+	if n := f.starter.count(); n != 0 {
 		t.Fatalf("started %d streams", n)
 	}
-	if e.reports.Count("was not written") != 0 || e.reports.Count("elsewhere.jsonl ("+why+")") != 1 || e.reports.Count(why) != 2 {
+	if e.reports.count("was not written") != 0 || e.reports.count("elsewhere.jsonl ("+why+")") != 1 || e.reports.count(why) != 2 {
 		t.Fatalf("reports:\n%s", e.reports)
 	}
 }
@@ -359,7 +461,7 @@ func TestFollowQuotesAnUnprintableCWD(t *testing.T) {
 		t.Fatal(err)
 	}
 	why := "it ran in " + strconv.Quote(other) + ", not " + e.repo
-	waitFor(t, "the report", func() bool { return e.reports.Count(why) == 1 })
+	waitFor(t, "the report", func() bool { return e.reports.count(why) == 1 })
 	close(f.end)
 	if err := f.returned(); err != nil {
 		t.Fatal(err)
@@ -394,7 +496,7 @@ func TestFollowWaitsForAHalfWrittenHeader(t *testing.T) {
 	if tr, _ := f.started(); tr.SessionID != "half" {
 		t.Fatalf("started %s, want half", tr.SessionID)
 	}
-	if e.reports.Count("half.jsonl") != 0 {
+	if e.reports.count("half.jsonl") != 0 {
 		t.Fatalf("reports:\n%s", e.reports)
 	}
 }
@@ -411,16 +513,16 @@ func TestFollowReadsAWriteAtTheEnd(t *testing.T) {
 	}
 	f := follow(t, e.cfg, s)
 	_, sess := f.started()
-	waitFor(t, "the initial Changed", func() bool { return sess.Changes() > 0 })
+	waitFor(t, "the initial Changed", func() bool { return sess.changes() > 0 })
 	time.Sleep(2 * trigger.DefaultDebounce) // nothing pending
-	base := sess.Changes()
+	base := sess.changes()
 	appendLines(t, file, userLine("m2", "last"))
 	close(f.end)
 	if err := f.returned(); err != nil {
 		t.Fatal(err)
 	}
-	if calls, _ := sess.Log(); sess.Changes() <= base || calls != "ended,flush,stop" {
-		t.Fatalf("%d Changed after the last write, then %q; want one before ended,flush,stop", sess.Changes()-base, calls)
+	if calls, _ := sess.log(); sess.changes() <= base || calls != "ended,flush,stop" {
+		t.Fatalf("%d Changed after the last write, then %q; want one before ended,flush,stop", sess.changes()-base, calls)
 	}
 }
 
@@ -454,8 +556,8 @@ func TestFollowRefusesALocatedFileThatChanged(t *testing.T) {
 			if err := Follow(t.Context(), e.cfg, s, starter, end); err != nil {
 				t.Fatal(err)
 			}
-			if starter.Count() != 0 || e.reports.Count(NotStreaming) != 1 || e.reports.Count(tt.why) != 1 {
-				t.Fatalf("started %d streams; reports:\n%s", starter.Count(), e.reports)
+			if starter.count() != 0 || e.reports.count(NotStreaming) != 1 || e.reports.count(tt.why) != 1 {
+				t.Fatalf("started %d streams; reports:\n%s", starter.count(), e.reports)
 			}
 		})
 	}
@@ -473,10 +575,10 @@ func TestFollowReportsNoFile(t *testing.T) {
 	if err := f.returned(); err != nil {
 		t.Fatal(err)
 	}
-	if n := f.starter.Count(); n != 0 {
+	if n := f.starter.count(); n != 0 {
 		t.Fatalf("started %d streams", n)
 	}
-	if e.reports.Count("The new Droid session's file was not written; nothing was streamed.") != 1 {
+	if e.reports.count("The new Droid session's file was not written; nothing was streamed.") != 1 {
 		t.Fatalf("reports:\n%s", e.reports)
 	}
 }
@@ -491,10 +593,10 @@ func TestFollowReportsAStartFailure(t *testing.T) {
 	}
 	end := make(chan struct{})
 	close(end)
-	if err := Follow(t.Context(), e.cfg, s, &fakeStarter{Fail: errors.New("state locked")}, end); err != nil {
+	if err := Follow(t.Context(), e.cfg, s, &fakeStarter{fail: errors.New("state locked")}, end); err != nil {
 		t.Fatal(err)
 	}
-	if e.reports.Count(NotStreaming+" s1: cannot start its stream: state locked") != 1 || e.reports.Count("was refused (see above)") != 1 {
+	if e.reports.count(NotStreaming+" s1: cannot start its stream: state locked") != 1 || e.reports.count("was refused (see above)") != 1 {
 		t.Fatalf("reports:\n%s", e.reports)
 	}
 }

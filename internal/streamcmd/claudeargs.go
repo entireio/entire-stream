@@ -1,4 +1,4 @@
-package claude
+package streamcmd
 
 // Which Claude session `entire stream claude` launches, from the arguments it
 // passes to claude: the session's ID must be known before claude starts, so

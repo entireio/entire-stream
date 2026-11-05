@@ -32,11 +32,32 @@ func fold(t *testing.T, data []byte, n int) []byte {
 	return out
 }
 
+// Live equals stored: folding the Droid adapter's records over a session
+// file gives what transcript.Convert, which detects the Droid format, gives
+// for it, however the file is read.
+func TestLiveEqualsStored(t *testing.T) {
+	t.Parallel()
+	data, err := os.ReadFile("testdata/session.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := transcript.Convert(data, transcript.Options{Agent: droidAgent})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lines := bytes.Count(stored, []byte("\n")); lines != 7 {
+		t.Fatalf("Convert gave %d lines, want the fixture's 4 user and 3 visible assistant messages:\n%s", lines, stored)
+	}
+	for _, n := range []int{len(data), 1, 7, 100} {
+		if live := fold(t, data, n); !bytes.Equal(live, stored) {
+			t.Errorf("chunks of %d: live\n%s\nwant stored\n%s", n, live, stored)
+		}
+	}
+}
+
 // Droid rewrites its header line (a new title, lastCwd) in place: the
 // records, and so the stream's events, are the same for any header, which
-// is what lets the reader replay a rewritten file and carry on. The CLI
-// doesn't promise this (its own tests cover live equals stored), so it is
-// checked here.
+// is what lets the reader replay a rewritten file and carry on.
 func TestHeaderRewritesKeepTheRecords(t *testing.T) {
 	t.Parallel()
 	data, err := os.ReadFile("testdata/session.jsonl")

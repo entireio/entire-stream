@@ -14,7 +14,6 @@ import (
 
 	"github.com/entireio/cli/transcript"
 
-	"github.com/entireio/entire-stream/internal/sessionfiles"
 	"github.com/entireio/entire-stream/internal/sessionsource"
 	"github.com/entireio/entire-stream/internal/trigger"
 )
@@ -134,7 +133,7 @@ type follower struct {
 	// read again on their next write.
 	ignored, unread map[string]string
 	// ambiguous: two new session files appeared at once, or the folder grew
-	// past sessionfiles.MaxFolderFiles; nothing is streamed.
+	// past maxFolderFiles; nothing is streamed.
 	ambiguous bool
 
 	id   string // the header's session ID, once started
@@ -189,10 +188,10 @@ func (f *follower) discover() bool {
 		f.reportOnce("Cannot list " + st.dir + ": " + err.Error())
 		return false
 	}
-	if len(entries) > sessionfiles.MaxFolderFiles {
+	if len(entries) > maxFolderFiles {
 		// The listing is cut: the new session's file may not be in it.
 		f.ambiguous = true
-		f.refuse(fmt.Sprintf(": %s has more than %d entries, so the new session's file can't be found in it.", st.dir, sessionfiles.MaxFolderFiles))
+		f.refuse(fmt.Sprintf(": %s has more than %d entries, so the new session's file can't be found in it.", st.dir, maxFolderFiles))
 		return false
 	}
 	root, err := st.openRoot()
@@ -201,14 +200,14 @@ func (f *follower) discover() bool {
 		return false
 	}
 	defer root.Close()
-	dirs := []string{f.s.Dir, sessionfiles.Resolved(f.s.Dir)}
+	dirs := []string{f.s.Dir, droidCWD(f.s.Dir)}
 	var found []string
 	ids := map[string]string{}
-	for _, file := range sessionfiles.Files(st.fs, entries) {
-		if _, ignored := f.ignored[file.Name]; f.s.before[file.Name] || ignored {
+	for _, file := range sessionFiles(st, entries) {
+		if _, ignored := f.ignored[file.name]; f.s.before[file.name] || ignored {
 			continue
 		}
-		h, err := readHeader(root, file.Name)
+		h, err := readHeader(root, file.name)
 		why := ""
 		switch {
 		case errors.Is(err, errNoHeader):
@@ -219,25 +218,25 @@ func (f *follower) discover() bool {
 			// Transient (open-file limits, permissions, the file vanished or
 			// changed while opening): read it again on its next write.
 			if len(f.unread) < maxIgnored {
-				f.unread[file.Name] = "cannot read it: " + err.Error()
+				f.unread[file.name] = "cannot read it: " + err.Error()
 			}
-			f.reportOnce("Cannot read new Droid session file " + printable(filepath.Join(st.dir, file.Name)) + " (read again on its next write): " + err.Error())
+			f.reportOnce("Cannot read new Droid session file " + printable(filepath.Join(st.dir, file.name)) + " (read again on its next write): " + err.Error())
 			continue
 		case h.worker():
 			why = "it is a Worker's session"
 		case !slices.Contains(dirs, filepath.Clean(h.CWD)):
 			why = "it ran in " + printable(h.CWD) + ", not " + f.s.Dir
 		}
-		delete(f.unread, file.Name)
+		delete(f.unread, file.name)
 		if why != "" {
 			if len(f.ignored) < maxIgnored {
-				f.ignored[file.Name] = why
+				f.ignored[file.name] = why
 			}
-			f.reportOnce("Skipping new Droid session file " + printable(filepath.Join(st.dir, file.Name)) + ": " + why + ".")
+			f.reportOnce("Skipping new Droid session file " + printable(filepath.Join(st.dir, file.name)) + ": " + why + ".")
 			continue
 		}
-		found = append(found, file.Name)
-		ids[file.Name] = h.ID
+		found = append(found, file.name)
+		ids[file.name] = h.ID
 	}
 	switch len(found) {
 	case 0:
@@ -281,7 +280,7 @@ func (f *follower) start() {
 	case h.worker():
 		f.refuse(" file " + file + ": it is a Worker's session, which streams with its parent (not yet supported).")
 		return
-	case !sessionfiles.NewCheckout(f.cfg.Repo).Contains(h.CWD):
+	case !newCheckout(f.cfg.Repo).contains(h.CWD):
 		f.refuse(" " + h.ID + " (" + file + "): it ran in " + printable(h.CWD) + ", outside " + f.cfg.Repo + ".")
 		return
 	}

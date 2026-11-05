@@ -8,8 +8,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/entireio/entire-stream/internal/sessionfiles"
 )
 
 // Locate finds a session in the store of a folder inside the checkout
@@ -161,7 +159,7 @@ func TestListPastABusySibling(t *testing.T) {
 		}
 	}
 	session(e.repo, "mine", t0)
-	for i := range sessionfiles.MaxListed + 10 {
+	for i := range maxListed + 10 {
 		session(e.repo+"-other", fmt.Sprintf("o%d", i), t0.Add(time.Duration(i+1)*time.Second))
 	}
 	listed, err := List(e.cfg)

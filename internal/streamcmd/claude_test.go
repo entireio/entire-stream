@@ -13,8 +13,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/entireio/entire-stream/internal/claude"
-	"github.com/entireio/entire-stream/internal/droid"
 	"github.com/entireio/entire-stream/internal/entireapi"
 	"github.com/entireio/entire-stream/internal/livestream"
 )
@@ -40,7 +38,7 @@ func checkout(t *testing.T) string {
 
 func TestParseClaudeFlags(t *testing.T) {
 	t.Parallel()
-	o, err := parseAgentFlags(agentNamed("claude"), []string{"--context", "localhost:8180", "--", "-p", "hi there", resumeOption, badID}, io.Discard)
+	o, err := parseClaudeFlags([]string{"--context", "localhost:8180", "--", "-p", "hi there", resumeOption, badID}, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,11 +49,11 @@ func TestParseClaudeFlags(t *testing.T) {
 		t.Fatalf("claude args = %q, want %q", o.args, want)
 	}
 	for _, removed := range []string{"--no-launch", "--install-hooks", "--cwd", "--claude", "--claude-config-dir", "--api", "--repo-id", "--entire", "--viewer"} {
-		if _, err := parseAgentFlags(agentNamed("claude"), []string{removed, "x"}, io.Discard); err == nil {
+		if _, err := parseClaudeFlags([]string{removed, "x"}, io.Discard); err == nil {
 			t.Errorf("%s is still accepted", removed)
 		}
 	}
-	if _, err := parseAgentFlags(agentNamed("claude"), []string{"-p", "x"}, io.Discard); err == nil {
+	if _, err := parseClaudeFlags([]string{"-p", "x"}, io.Discard); err == nil {
 		t.Fatal("a claude flag before -- was accepted")
 	}
 }
@@ -87,8 +85,8 @@ func liveEnv(t *testing.T, dir, fakeClaude, api, home string) {
 		path = filepath.Dir(fakeClaude) + string(os.PathListSeparator) + path
 	}
 	t.Setenv("PATH", path+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv(claude.HomeEnv, home)
-	t.Setenv(droid.HomeEnv, filepath.Join(home, "factory-home")) // never the developer's own
+	t.Setenv(claudeHomeEnv, home)
+	t.Setenv(droidHomeEnv, filepath.Join(home, "factory-home")) // never the developer's own
 	t.Setenv(apiEnv, api)
 	t.Setenv(repoIDEnv, testRepoID)
 	t.Chdir(dir)
@@ -273,7 +271,7 @@ func TestStatusLogRotatesAndKeepsStops(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "stream.log")
 	var term bytes.Buffer
-	s := newStatusWriter(&term, agentNamed("claude"))
+	s := &statusWriter{w: &term, agent: "Claude", program: claudeBinName}
 	if err := s.toLog(path); err != nil {
 		t.Fatal(err)
 	}
@@ -301,48 +299,29 @@ func TestStatusLogRotatesAndKeepsStops(t *testing.T) {
 // and Droid its refusals, out of the summary; another session's stay.
 func TestSummaryDropsFailuresAStartRetried(t *testing.T) {
 	t.Parallel()
-	for _, tt := range []struct {
-		agent      string
-		lines      []string
-		gone, kept []string
-	}{
-		{agent: "claude", lines: []string{
-			"Claude session c1: cannot start its stream: state locked",
-			"Claude session c2: cannot start its stream: state locked",
-			"Streaming Claude session c1",
-		}, gone: []string{"c1: cannot start"}, kept: []string{"c2: cannot start"}},
-		{agent: "pi", lines: []string{
-			"Not streaming Pi session file /x: the first entry is not a Pi session header.",
-			"Not streaming Pi session p1: cannot start its stream: state locked",
-			"Streaming Pi session p1",
-		}, gone: []string{"Not streaming Pi"}},
-		{agent: droidCmd, lines: []string{
-			"Not streaming Droid session file /d: the first line is not a Droid session header.",
-			"Streaming Droid session d1",
-		}, gone: []string{"Not streaming Droid"}},
+	var term bytes.Buffer
+	s := &statusWriter{w: &term, agent: "Claude", program: claudeBinName}
+	logPath := filepath.Join(t.TempDir(), "stream.log")
+	if err := s.toLog(logPath); err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range []string{
+		"Claude session c1: cannot start its stream: state locked",
+		"Claude session c2: cannot start its stream: state locked",
+		"Not streaming Pi session file /x: the first entry is not a Pi session header.",
+		"Not streaming Pi session p1: cannot start its stream: state locked",
+		"Not streaming Droid session file /d: the first line is not a Droid session header.",
+		"Streaming Claude session c1",
+		"Streaming Pi session p1",
+		"Streaming Droid session d1",
 	} {
-		var term bytes.Buffer
-		s := newStatusWriter(&term, agentNamed(tt.agent))
-		logPath := filepath.Join(t.TempDir(), "stream.log")
-		if err := s.toLog(logPath); err != nil {
-			t.Fatal(err)
-		}
-		for _, l := range tt.lines {
-			s.line(l)
-		}
-		s.toTerminal()
-		s.summary(nil, filepath.Join(t.TempDir(), "none.json"), logPath)
-		out := term.String()
-		for _, g := range tt.gone {
-			if strings.Contains(out, g) {
-				t.Errorf("%s: summary keeps %q, which a retried start made untrue:\n%s", tt.agent, g, out)
-			}
-		}
-		for _, k := range tt.kept {
-			if !strings.Contains(out, k) {
-				t.Errorf("%s: summary drops %q, another session's:\n%s", tt.agent, k, out)
-			}
-		}
+		s.line(l)
+	}
+	s.toTerminal()
+	s.summary(nil, filepath.Join(t.TempDir(), "none.json"), logPath)
+	out := term.String()
+	if strings.Contains(out, "c1: cannot start") || strings.Contains(out, "Not streaming Pi") || strings.Contains(out, "Not streaming Droid") || !strings.Contains(out, "c2: cannot start") {
+		t.Errorf("summary keeps a retried start's failures, or drops another session's:\n%s", out)
 	}
 }
 
@@ -358,7 +337,7 @@ func TestStopsStreamingKeepsPiRefusals(t *testing.T) {
 		"Not streaming more Claude subagents of session abc: the limit is 256.":                          false,
 		"retrying in 2s": false,
 	} {
-		if got := newStatusWriter(io.Discard, agentNamed("pi")).stopsStreaming(msg); got != want {
+		if got := stopsStreaming(msg); got != want {
 			t.Errorf("stopsStreaming(%q) = %v, want %v", msg, got, want)
 		}
 	}

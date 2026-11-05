@@ -1,8 +1,8 @@
-// Package droid is what is specific to Factory AI Droid: where its session
-// files are and how they are named, its header and Workers, which session
-// its arguments choose, finding a new session's file, and following one
-// session (through trigger) with the CLI's Droid adapter. It knows nothing
-// about the stream protocol or HTTP, and never writes to Droid's files or
+// Package droid finds a Factory AI Droid session's file, watches it through
+// native file notifications, and says when it changed or ended. It hands the
+// file, with the Droid adapter, to sessionsource. It owns only where Droid's
+// sessions are and when they change: it knows nothing about the stream
+// protocol, event shapes or HTTP, and it never writes to Droid's files or
 // settings.
 package droid
 

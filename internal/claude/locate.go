@@ -13,9 +13,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-
-	"github.com/entireio/entire-stream/internal/localfs"
-	"github.com/entireio/entire-stream/internal/sessionfiles"
 )
 
 // Why Locate or Expect refused a session. Each error wraps one of these,
@@ -44,8 +41,17 @@ const (
 	// maxStores bounds the project stores Locate looks in: one per launch
 	// directory Claude was ever started in.
 	maxStores = 1 << 14
-	// maxListStores bounds the project stores findLong looks in.
-	maxListStores = sessionfiles.MaxFolders
+	// maxListStores bounds the project stores List scans: those of the
+	// checkout root and its folders (and of siblings sharing its prefix).
+	maxListStores = 256
+	// maxStoreFiles bounds the entries List reads from one project store.
+	maxStoreFiles = 1 << 14
+	// maxListed bounds the sessions List returns, newest first.
+	maxListed = 500
+	// maxHeaders bounds the transcripts List and Latest check (their first
+	// lines are read), newest first: those of siblings sharing the prefix
+	// are read, then left out, without counting toward maxListed.
+	maxHeaders = 1 << 14
 	// maxCWDLines and maxCWDBytes bound reading a transcript's first lines
 	// for its cwd. A line may hold a pasted image.
 	maxCWDLines = 100
@@ -90,7 +96,7 @@ func Expect(cfg Config, dir, id string) (Session, error) {
 	if err := checkID(id); err != nil {
 		return Session{}, err
 	}
-	if !sessionfiles.NewCheckout(cfg.Repo).Contains(dir) {
+	if !newCheckout(cfg.Repo).contains(dir) {
 		return Session{}, fmt.Errorf("claude: %w: %q is not inside %q", ErrOutsideCheckout, dir, cfg.Repo)
 	}
 	st, err := projectStore(cfg.ClaudeHome, dir)
@@ -125,7 +131,7 @@ func Locate(cfg Config, id string) (Session, error) {
 	if err := checkID(id); err != nil {
 		return Session{}, err
 	}
-	names, err := newStore(cfg.ClaudeHome, "projects").readDir()
+	names, err := storeNames(cfg.ClaudeHome, maxStores)
 	if errors.Is(err, fs.ErrNotExist) {
 		return Session{}, fmt.Errorf("claude: %w %s: %s does not exist", ErrUnknownSession, id, projectsDir(cfg.ClaudeHome))
 	}
@@ -142,7 +148,7 @@ func Locate(cfg Config, id string) (Session, error) {
 	var inside []found
 	var outside, linked string
 	var unreadable error // the last copy whose cwd couldn't be read
-	repo := sessionfiles.NewCheckout(cfg.Repo)
+	repo := newCheckout(cfg.Repo)
 	for _, e := range names {
 		file := id + ".jsonl"
 		path := filepath.Join(projectsDir(cfg.ClaudeHome), e.Name(), file)
@@ -170,7 +176,7 @@ func Locate(cfg Config, id string) (Session, error) {
 			unreadable = fmt.Errorf("claude: session %s (%s): %w: %w", id, path, ErrUnreadable, err)
 			continue
 		}
-		if !repo.Contains(cwd) {
+		if !repo.contains(cwd) {
 			outside = cwd
 			continue
 		}
@@ -200,38 +206,61 @@ func List(cfg Config) ([]Listed, error) {
 	if err := checkConfig(cfg); err != nil {
 		return nil, err
 	}
-	repo := sessionfiles.NewCheckout(cfg.Repo)
-	prefixes := encoded(repo)
-	files, err := sessionfiles.Scan(sessionfiles.NewStore(cfg.ClaudeHome, "projects"), func(name string) bool {
-		return slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(name, p) })
-	}, false)
-	if err != nil {
-		return nil, fmt.Errorf("claude: %w", err)
+	names, err := storeNames(cfg.ClaudeHome, maxStores)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
 	}
-	files = slices.DeleteFunc(files, func(f sessionfiles.File) bool { return validSessionID(strings.TrimSuffix(f.Name, ".jsonl")) != nil })
-	hs := sessionfiles.NewHeaders(readHeader)
-	defer hs.Close()
+	if err != nil {
+		return nil, err
+	}
+	repo := newCheckout(cfg.Repo)
+	prefixes := repo.encoded()
+	type candidate struct {
+		store *store
+		name  string
+		info  fs.FileInfo
+	}
+	var candidates []candidate
+	stores := 0
+	for _, e := range names {
+		if !e.IsDir() || !slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(e.Name(), p) }) {
+			continue
+		}
+		if stores++; stores > maxListStores {
+			break
+		}
+		st := newStore(cfg.ClaudeHome, "projects", e.Name())
+		files, err := st.readDir(maxStoreFiles)
+		if err != nil {
+			return nil, err
+		}
+		for _, file := range files {
+			id, ok := strings.CutSuffix(file.Name(), ".jsonl")
+			if !ok || !file.Type().IsRegular() || validSessionID(id) != nil {
+				continue
+			}
+			info, err := file.Info()
+			if err != nil {
+				continue // removed since
+			}
+			candidates = append(candidates, candidate{st, file.Name(), info})
+		}
+	}
+	slices.SortFunc(candidates, func(a, b candidate) int {
+		return cmp.Or(b.info.ModTime().Compare(a.info.ModTime()), strings.Compare(a.name, b.name))
+	})
 	var listed []Listed
-	for _, f := range sessionfiles.List(files, hs, func(h header) bool { return repo.Contains(h.cwd) }) {
-		listed = append(listed, Listed{ID: f.Header.id, Dir: f.Header.cwd, Modified: f.File.Info.ModTime(), Size: f.File.Info.Size()})
+	for i, c := range candidates {
+		if i >= maxHeaders || len(listed) >= maxListed {
+			break
+		}
+		cwd, err := c.store.cwd(c.name)
+		if err != nil || !repo.contains(cwd) {
+			continue
+		}
+		listed = append(listed, Listed{ID: strings.TrimSuffix(c.name, ".jsonl"), Dir: cwd, Modified: c.info.ModTime(), Size: c.info.Size()})
 	}
 	return listed, nil
-}
-
-// header is what List reads of a transcript: its session ID (its name) and
-// the cwd of its first lines.
-type header struct{ id, cwd string }
-
-func (h header) SessionID() string { return h.id }
-
-func readHeader(root *os.Root, name string) (header, error) {
-	f, err := localfs.OpenRead(root, name)
-	if err != nil {
-		return header{}, fmt.Errorf("open transcript file: %w", err)
-	}
-	defer f.Close()
-	cwd, err := firstCWD(f)
-	return header{id: strings.TrimSuffix(name, ".jsonl"), cwd: cwd}, err
 }
 
 // Latest is the newest session launched in dir (the checkout root or a
@@ -246,7 +275,7 @@ func Latest(cfg Config, dir string) (Listed, error) {
 	if err := checkConfig(cfg); err != nil {
 		return Listed{}, err
 	}
-	if !sessionfiles.NewCheckout(cfg.Repo).Contains(dir) {
+	if !newCheckout(cfg.Repo).contains(dir) {
 		return Listed{}, fmt.Errorf("claude: %w: %q is not inside %q", ErrOutsideCheckout, dir, cfg.Repo)
 	}
 	st, err := projectStore(cfg.ClaudeHome, dir)
@@ -256,7 +285,7 @@ func Latest(cfg Config, dir string) (Listed, error) {
 	if st.prefix != "" {
 		return latestLong(cfg, st)
 	}
-	files, err := st.readDir()
+	files, err := st.readDir(maxStoreFiles)
 	if errors.Is(err, fs.ErrNotExist) {
 		return Listed{}, fmt.Errorf("claude: %w launched in %s (%s does not exist)", ErrUnknownSession, dir, st.dir)
 	}
@@ -285,7 +314,7 @@ func Latest(cfg Config, dir string) (Listed, error) {
 
 // latestLong is Latest for a launch directory whose project store is known
 // only by its prefix (st.prefix): of the transcripts in the stores with that
-// prefix, newest first (the first lines of at most sessionfiles.MaxHeaders read), the
+// prefix, newest first (the first lines of at most maxHeaders read), the
 // first whose cwd has the launch directory's encoded name.
 func latestLong(cfg Config, st *store) (Listed, error) {
 	_, stores, err := st.findLong("")
@@ -302,7 +331,7 @@ func latestLong(cfg Config, st *store) (Listed, error) {
 	}
 	var candidates []candidate
 	for _, s := range stores {
-		files, err := s.readDir()
+		files, err := s.readDir(maxStoreFiles)
 		if err != nil {
 			continue // removed since, or unreadable: not this folder's
 		}
@@ -321,7 +350,7 @@ func latestLong(cfg Config, st *store) (Listed, error) {
 	})
 	want := encodeDir(st.launch)
 	for i, c := range candidates {
-		if i >= sessionfiles.MaxHeaders {
+		if i >= maxHeaders {
 			break
 		}
 		if cwd, err := c.store.cwd(c.id + ".jsonl"); err == nil && encodeDir(filepath.Clean(cwd)) == want {
@@ -329,6 +358,31 @@ func latestLong(cfg Config, st *store) (Listed, error) {
 		}
 	}
 	return Listed{}, fmt.Errorf("claude: %w launched in %s (none in %s)", ErrUnknownSession, st.launch, st.dir)
+}
+
+// storeNames lists the entries of <home>/projects, at most limit+1 of them.
+func storeNames(home string, limit int) ([]fs.DirEntry, error) {
+	return newStore(home, "projects").readDir(limit)
+}
+
+// readDir lists s's entries, at most limit+1 of them, without following
+// links.
+func (s *store) readDir(limit int) ([]fs.DirEntry, error) {
+	root, err := s.openRoot()
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	dir, err := root.Open(".")
+	if err != nil {
+		return nil, fmt.Errorf("open Claude project directory: %w", err)
+	}
+	defer dir.Close()
+	entries, err := dir.ReadDir(limit + 1)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("list Claude project directory %s: %w", s.dir, err)
+	}
+	return entries, nil
 }
 
 // cwd is the cwd of transcript name's first line that has one, read from
@@ -339,11 +393,7 @@ func (s *store) cwd(name string) (string, error) {
 		return "", err
 	}
 	defer f.Close()
-	return firstCWD(f)
-}
-
-func firstCWD(r io.Reader) (string, error) {
-	lines := bufio.NewScanner(io.LimitReader(r, maxCWDBytes))
+	lines := bufio.NewScanner(io.LimitReader(f, maxCWDBytes))
 	lines.Buffer(nil, maxCWDBytes)
 	for i := 0; i < maxCWDLines && lines.Scan(); i++ {
 		var line struct {

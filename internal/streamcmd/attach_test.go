@@ -12,8 +12,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/entireio/entire-stream/internal/pi"
 )
 
 const attachedID = "44444444-4444-4444-8444-444444444444"
@@ -76,7 +74,7 @@ func newAttachEnv(t *testing.T) *attachEnv {
 	in, api := newIngest(t)
 	e := &attachEnv{repo: repo, home: filepath.Join(t.TempDir(), "claude-home"), piHome: filepath.Join(t.TempDir(), "pi-home"), api: api, in: in}
 	liveEnv(t, repo, "", api, e.home)
-	t.Setenv(pi.HomeEnv, e.piHome)
+	t.Setenv(piHomeEnv, e.piHome)
 	return e
 }
 
@@ -230,8 +228,8 @@ func TestParseRef(t *testing.T) {
 			}
 			continue
 		}
-		if err != nil || agent.program != tt.agent || id != tt.id {
-			t.Errorf("parseRef(%q) = %q, %q, %v, want %q, %q", tt.ref, agent.program, id, err, tt.agent, tt.id)
+		if err != nil || agent != tt.agent || id != tt.id {
+			t.Errorf("parseRef(%q) = %q, %q, %v, want %q, %q", tt.ref, agent, id, err, tt.agent, tt.id)
 		}
 	}
 }

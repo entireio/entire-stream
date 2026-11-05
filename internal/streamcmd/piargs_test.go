@@ -1,4 +1,4 @@
-package pi
+package streamcmd
 
 import (
 	"errors"
@@ -6,14 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-)
-
-const (
-	printArg       = "-p"
-	promptX        = "x"
-	continueOption = "--continue"
-	resumeOption   = "--resume"
-	pickerRefusal  = "session picker"
 )
 
 const (

@@ -9,10 +9,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
-	"github.com/entireio/entire-stream/internal/followtest"
 	"github.com/entireio/entire-stream/internal/sessionsource"
 	"github.com/entireio/entire-stream/internal/trigger"
 )
@@ -36,13 +36,80 @@ func userLine(cwd, id string) string {
 	return string(line) + "\n"
 }
 
-// The shared fakes, under the names these tests use.
-type (
-	fakeSession = followtest.Session
-	fakeStarter = followtest.Starter
-)
+// fakeSession records what the agent package asks of one started session.
+type fakeSession struct {
+	mu            sync.Mutex
+	changed       int
+	calls         []string // "ended", "flush", "stop", in order
+	flushDeadline bool     // Flush had a context with a deadline
+	hang          chan struct{}
+}
 
-var waitFor = followtest.WaitFor
+func (s *fakeSession) Changed() { s.mu.Lock(); s.changed++; s.mu.Unlock() }
+func (s *fakeSession) Ended()   { s.record("ended") }
+func (s *fakeSession) Stop()    { s.record("stop") }
+
+func (s *fakeSession) record(call string) {
+	s.mu.Lock()
+	s.calls = append(s.calls, call)
+	s.mu.Unlock()
+}
+
+func (s *fakeSession) Flush(ctx context.Context) error {
+	s.mu.Lock()
+	_, s.flushDeadline = ctx.Deadline()
+	s.calls = append(s.calls, "flush")
+	hang := s.hang
+	s.mu.Unlock()
+	if hang != nil {
+		<-hang
+	}
+	return ctx.Err()
+}
+
+func (s *fakeSession) changes() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.changed
+}
+
+func (s *fakeSession) log() (calls string, deadline bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return strings.Join(s.calls, ","), s.flushDeadline
+}
+
+// fakeStarter records every Start.
+type fakeStarter struct {
+	hang     chan struct{} // given to every session's Flush
+	mu       sync.Mutex
+	starts   []sessionsource.Transcript
+	sessions []*fakeSession
+}
+
+func (f *fakeStarter) Start(_ context.Context, t sessionsource.Transcript) (sessionsource.Session, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	s := &fakeSession{hang: f.hang}
+	f.starts = append(f.starts, t)
+	f.sessions = append(f.sessions, s)
+	return s, nil
+}
+
+// started returns the transcripts and sessions started for id, in order.
+func (f *fakeStarter) started(id string) ([]sessionsource.Transcript, []*fakeSession) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var ts []sessionsource.Transcript
+	var ss []*fakeSession
+	for i, t := range f.starts {
+		if t.SessionID == id {
+			ts = append(ts, t)
+			ss = append(ss, f.sessions[i])
+		}
+	}
+	return ts, ss
+}
 
 // nonAlphanumeric is what Claude replaces with '-' in a launch folder's
 // ASCII path to name its project store.
@@ -95,6 +162,18 @@ func write(t *testing.T, path string, lines ...string) {
 	}
 }
 
+// eventually polls cond until it holds or a deadline passes.
+func eventually(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 // following is a running Follow.
 type following struct {
 	t       *testing.T
@@ -135,22 +214,22 @@ func (f *following) returned() error {
 // startedOnce waits for id's first Start and returns it.
 func (f *following) startedOnce(id string) (sessionsource.Transcript, *fakeSession) {
 	f.t.Helper()
-	waitFor(f.t, id+" to start", func() bool { ts, _ := f.starter.Started(id); return len(ts) > 0 })
-	ts, ss := f.starter.Started(id)
+	eventually(f.t, id+" to start", func() bool { ts, _ := f.starter.started(id); return len(ts) > 0 })
+	ts, ss := f.starter.started(id)
 	return ts[0], ss[0]
 }
 
 func (f *following) startCount(id string) int {
-	ts, _ := f.starter.Started(id)
+	ts, _ := f.starter.started(id)
 	return len(ts)
 }
 
 // changedAfter appends a line to path and waits for s to see a Changed.
 func changedAfter(t *testing.T, s *fakeSession, path, line string) {
 	t.Helper()
-	before := s.Changes()
+	before := s.changes()
 	write(t, path, line)
-	waitFor(t, "Changed after a write", func() bool { return s.Changes() > before })
+	eventually(t, "Changed after a write", func() bool { return s.changes() > before })
 }
 
 const sessionID = "8f2d0c4e-3b1a-4c55-9d7e-1a2b3c4d5e6f"
@@ -298,7 +377,7 @@ func TestEndEndsAfterTheSettleAndFlushes(t *testing.T) {
 		t.Fatalf("ended %v after end closed, want the %v settle", took, trigger.DefaultQuiet)
 	}
 	for name, sess := range map[string]*fakeSession{"root": root, "subagent": child} {
-		if calls, deadline := sess.Log(); calls != "ended,flush,stop" || !deadline {
+		if calls, deadline := sess.log(); calls != "ended,flush,stop" || !deadline {
 			t.Errorf("%s: calls %q (flush deadline %v), want ended, a bounded flush, stop", name, calls, deadline)
 		}
 	}
@@ -316,13 +395,13 @@ func TestHangingFinalFlushIsBounded(t *testing.T) {
 	}
 	hang := make(chan struct{})
 	defer close(hang)
-	f := follow(t, e.cfg, s, &fakeStarter{Hang: hang})
+	f := follow(t, e.cfg, s, &fakeStarter{hang: hang})
 	_, sess := f.startedOnce(sessionID)
 	close(f.end)
 	if err := f.returned(); err != nil {
 		t.Fatal(err)
 	}
-	if calls, _ := sess.Log(); calls != "ended,flush,stop" {
+	if calls, _ := sess.log(); calls != "ended,flush,stop" {
 		t.Fatalf("calls %q, want ended, the flush given up, stop", calls)
 	}
 }
@@ -345,7 +424,7 @@ func TestCancelOnlyStops(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, sess := range map[string]*fakeSession{"root": root, "subagent": child} {
-		if calls, _ := sess.Log(); calls != "stop" {
+		if calls, _ := sess.log(); calls != "stop" {
 			t.Errorf("%s: calls %q, want only stop", name, calls)
 		}
 	}
