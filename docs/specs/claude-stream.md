@@ -71,7 +71,8 @@ Dependencies point down only. No package imports a sibling or a package above it
 | --- | --- | --- | --- |
 | `internal/livestream` | The protocol: seq, ack, send buffer, POSTs, retries, stream state files | Agents, transcripts, the CLI library, the `entire` binary | stdlib |
 | `internal/sessionsource` | Reading a transcript with an adapter, the event sequence, `ResetTo`, size caps | Claude, fsnotify, HTTP | `livestream`, `cli/transcript` (`Record`) |
-| `internal/claude` | Where Claude transcripts live (finding a session, listing the checkout's), fsnotify, building the Claude adapter | HTTP, git, seq/ack, event shapes, Claude's settings | `sessionsource`, `cli/transcript` (`NewClaudeAdapter`), `localfs`, `fsnotify` (no `net/http`) |
+| `internal/claude` | Where Claude transcripts live (finding a session, listing the checkout's), which changes concern it, building the Claude adapter | HTTP, git, seq/ack, event shapes, Claude's settings | `sessionsource`, `trigger`, `cli/transcript` (`NewClaudeAdapter`), `localfs` (no `net/http`) |
+| `internal/trigger` | Native file notifications on folders, the debounce, the end settle | Sessions, transcripts, agents, HTTP | `localfs`, `fsnotify` |
 | `internal/entireapi` | Token and repo target from the `entire` CLI, caching | Everything else | stdlib (`os/exec`) |
 | `internal/streamcmd` | `entire stream` (`claude`, `attach`, `list`, `agent-help`), flags, git, wiring | Any internals | all of the above, `localfs` |
 
@@ -549,11 +550,12 @@ so a session is found and checked without hooks.
   what `claude --continue` in `dir` continues; for a long store name, the
   newest transcript of the stores with its prefix whose `cwd` encodes as
   `dir` does (Claude's rule for such stores; at most 16 384 read).
-- `Follow(ctx, cfg, s, starter, end)`: fsnotify on the session's store and
-  its `subagents/` folder (subscribed before anything is read); the root's
-  stream starts once its transcript exists ("Waiting for Claude session …"
-  until then); writes call `Changed` 250 ms after the first of a burst (a
-  pending `Changed` is not pushed back). Other sessions' transcripts in the
+- `Follow(ctx, cfg, s, starter, end)`: a `trigger.FileWatch` on the
+  session's store and its `subagents/` folder (subscribed before anything is
+  read); the root's stream starts on the first `Event` once its transcript
+  exists ("Waiting for Claude session …" until then), and every `Event` of
+  a started transcript calls `Changed`: 250 ms after the first write of a
+  burst (not pushed back). Other sessions' transcripts in the
   store are ignored, never read. No polling: idle sessions have no timers
   and no reads. A watcher overflow rechecks everything; any other watcher
   error ends `Follow` with it.

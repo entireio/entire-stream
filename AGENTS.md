@@ -16,8 +16,9 @@ code: the Claude, Pi and Factory AI Droid live streams.
   one session's transcript), `internal/pi` (agent: finds and follows a Pi
   session file), `internal/droid` (agent: finds and follows a Droid session
   file), `internal/sessionsource`
-  (transcript), `internal/livestream` (protocol), `internal/entireapi`
-  (credentials).
+  (transcript), `internal/trigger` (when to look again: debounced file
+  notifications and the end settle, for every agent package),
+  `internal/livestream` (protocol), `internal/entireapi` (credentials).
 - `internal/localfs`: rooted file helpers, with no live stream behaviour.
 
 Follow [the spec](docs/specs/claude-stream.md),

@@ -11,11 +11,8 @@ import (
 	"strings"
 
 	"github.com/entireio/entire-stream/internal/localfs"
+	"github.com/entireio/entire-stream/internal/trigger"
 )
-
-// Copied from the earlier ACP prototype's Claude observer (removed; its
-// store.go and subagents.go are in git history up to ef1e35c), Claude parts
-// only.
 
 var (
 	sessionIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$`)
@@ -47,6 +44,9 @@ type store struct {
 	// over maxStoreName (see projectStore). findLong resolves it.
 	prefix string
 }
+
+// folder is the store as a trigger.Folder, to watch it.
+func (s *store) folder() *trigger.Folder { return &trigger.Folder{Home: s.home, Path: s.folders} }
 
 func newStore(home string, folders ...string) *store {
 	return &store{home: home, folders: folders, dir: filepath.Join(append([]string{home}, folders...)...)}

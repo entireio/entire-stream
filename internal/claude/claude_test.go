@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/entireio/entire-stream/internal/sessionsource"
+	"github.com/entireio/entire-stream/internal/trigger"
 )
 
 // snapshotLine is a real-shaped first transcript line without a cwd.
@@ -287,41 +288,6 @@ func TestFollowStartsOnceAndChangesPerWrite(t *testing.T) {
 	}
 }
 
-// Writes within changeDelay make one Changed, a pending one is not pushed
-// back, and an idle session has nothing due: no timer, no reads.
-func TestDebounceAndIdle(t *testing.T) {
-	t.Parallel()
-	s := &fakeSession{}
-	root := &tracked{id: "r", sess: s}
-	f := &follower{root: root, children: map[string]*tracked{}}
-	now := time.Now()
-	if !f.nextDue().IsZero() {
-		t.Fatal("an idle session has a timer")
-	}
-	f.wake(root, now)
-	f.wake(root, now.Add(100*time.Millisecond))
-	if due := f.nextDue(); !due.Equal(now.Add(changeDelay)) {
-		t.Fatalf("due %v, want the first write + %v", due.Sub(now), changeDelay)
-	}
-	f.fire(now.Add(changeDelay - time.Millisecond))
-	if n := s.changes(); n != 0 {
-		t.Fatalf("Changed %d times before the delay", n)
-	}
-	f.fire(now.Add(changeDelay))
-	if n := s.changes(); n != 1 {
-		t.Fatalf("Changed %d times, want 1", n)
-	}
-	if !f.nextDue().IsZero() {
-		t.Fatal("a timer is left after the Changed ran")
-	}
-	// While the end settles, a write pushes it back, at most to endBy.
-	f.endAt, f.endBy = now.Add(endQuiet), now.Add(endSettleMax)
-	f.wake(root, now.Add(endSettleMax-time.Millisecond))
-	if !f.endAt.Equal(f.endBy) {
-		t.Fatalf("end due %v, want capped at %v", f.endAt.Sub(now), endSettleMax)
-	}
-}
-
 // Expect's transcript doesn't exist yet, nor its project store: the stream
 // starts once Claude creates it.
 func TestExpectStartsWhenTheTranscriptAppears(t *testing.T) {
@@ -407,8 +373,8 @@ func TestEndEndsAfterTheSettleAndFlushes(t *testing.T) {
 	if err := f.returned(); err != nil {
 		t.Fatal(err)
 	}
-	if took := time.Since(closed); took < endQuiet {
-		t.Fatalf("ended %v after end closed, want the %v settle", took, endQuiet)
+	if took := time.Since(closed); took < trigger.DefaultQuiet {
+		t.Fatalf("ended %v after end closed, want the %v settle", took, trigger.DefaultQuiet)
 	}
 	for name, sess := range map[string]*fakeSession{"root": root, "subagent": child} {
 		if calls, deadline := sess.log(); calls != "ended,flush,stop" || !deadline {
