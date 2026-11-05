@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01FqRo6Dt2abSzuvu95x62dd",
+  "agent_id": "a26cd51c2a604a039",
+  "subagent_type": "general-purpose",
+  "task_description": "Build stream redaction PR",
+  "token_usage": {
+    "input_tokens": 246,
+    "cache_creation_tokens": 978270,
+    "cache_read_tokens": 20035147,
+    "output_tokens": 22695,
+    "api_call_count": 122
+  },
+  "started_at": "2026-11-04T16:05:45.052853-05:00",
+  "completed_at": "2026-11-04T16:40:02.811245-05:00"
+}
