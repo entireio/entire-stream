@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01VPBbPWx6KRK5bX2uvbdx4x",
+  "agent_id": "a64f528797a6874b7",
+  "subagent_type": "general-purpose",
+  "task_description": "Bring Codex streaming onto main",
+  "token_usage": {
+    "input_tokens": 214,
+    "cache_creation_tokens": 398666,
+    "cache_read_tokens": 18859466,
+    "output_tokens": 13802,
+    "api_call_count": 107
+  },
+  "started_at": "2026-11-05T12:00:52.961941-08:00",
+  "completed_at": "2026-11-05T12:50:09.512006-08:00"
+}
