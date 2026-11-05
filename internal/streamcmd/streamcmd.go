@@ -1,10 +1,10 @@
 // Package streamcmd is `entire stream`, the Entire external command that streams
-// Claude Code, Pi and Factory AI Droid sessions to entire-api's live sessions:
-// it parses flags, builds the live stream's layers (claude, pi or droid,
-// sessionsource, livestream, entireapi) and connects them. Its commands launch
-// a Claude session (claude), a Pi session (pi) or a Droid session (droid),
-// stream one that is already open (attach) and list the checkout's sessions
-// (list).
+// Claude Code, Pi, Factory AI Droid and Cursor sessions to entire-api's live
+// sessions: it parses flags, builds the live stream's layers (claude, pi,
+// droid or cursor, sessionsource, livestream, entireapi) and connects them.
+// Its commands launch a Claude session (claude), a Pi session (pi), a Droid
+// session (droid) or a Cursor session (cursor), stream one that is already
+// open (attach) and list the checkout's sessions (list).
 package streamcmd
 
 import (
@@ -27,7 +27,8 @@ const (
 	claudeUsage = "entire stream claude [--context NAME] [-- claude-args...]"
 	piUsage     = "entire stream pi [--context NAME] [-- pi-args...]"
 	droidUsage  = "entire stream droid [--context NAME] [-- droid-args...]"
-	attachUsage = "entire stream attach claude:<id>|pi:<id>|droid:<id> [--context NAME]"
+	cursorUsage = "entire stream cursor [--context NAME] [-- cursor-agent-args...]"
+	attachUsage = "entire stream attach claude:<id>|pi:<id>|droid:<id>|cursor:<id> [--context NAME]"
 	listUsage   = "entire stream list"
 )
 
@@ -76,16 +77,27 @@ session links and exec aren't supported). While Droid runs, status goes to a
 log of this run in .entire/tmp/logs/, named before and after.
 `
 
+// cursorAbout describes `entire stream cursor` in its -h.
+const cursorAbout = `Runs cursor-agent in this terminal and streams its session to Entire. Exits
+with cursor-agent's exit code. Arguments after -- go to cursor-agent:
+--resume <id>, --continue and resume resume a session (ls, the --resume
+picker, --print, --workspace, --worktree and CURSOR_DATA_DIR aren't
+supported). While cursor-agent runs, status goes to a log of this run in
+.entire/tmp/logs/, named before and after.
+`
+
 // attachAbout describes `entire stream attach` in its -h.
 const attachAbout = `Streams a session that is already open, claude:<session-id>,
-pi:<session-id> or droid:<session-id>, history first, then live, until Ctrl-C. Ctrl-C leaves the
+pi:<session-id>, droid:<session-id> or cursor:<session-id>, history first,
+then live, until Ctrl-C. Ctrl-C leaves the
 stream open: the next attach resumes it. Get the reference from
 'entire stream list'.
 `
 
 // listAbout describes `entire stream list` in its -h.
-const listAbout = `Lists this checkout's Claude, Pi and Droid sessions, newest first, as
-claude:<session-id>, pi:<session-id> and droid:<session-id>.
+const listAbout = `Lists this checkout's Claude, Pi, Droid and Cursor sessions, newest first,
+as claude:<session-id>, pi:<session-id>, droid:<session-id> and
+cursor:<session-id>.
 `
 
 // newFlagSet is a command's flag set; -h prints its synopsis, about,
@@ -125,7 +137,7 @@ func (o *streamOptions) define(flags *flag.FlagSet) {
 
 // usage is the command's help: what it does, its commands and its flag.
 func usage() string {
-	return `Stream Claude Code, Pi and Droid sessions to Entire, live.
+	return `Stream Claude Code, Pi, Droid and Cursor sessions to Entire, live.
 
 Usage:
   ` + claudeUsage + `
@@ -134,6 +146,8 @@ Usage:
       run Pi here and stream it
   ` + droidUsage + `
       run Droid here and stream it
+  ` + cursorUsage + `
+      run Cursor (cursor-agent) here and stream it
   ` + attachUsage + `
       stream an open session until Ctrl-C
   ` + listUsage + `
@@ -146,11 +160,11 @@ Run 'entire stream <command> -h' for details. Content is not redacted yet.
 }
 
 // ExitCodeError carries the exit code of the agent `entire stream claude`,
-// `entire stream pi` or `entire stream droid` ran, so the command exits with
-// it. It is never 0.
+// `entire stream pi`, `entire stream droid` or `entire stream cursor` ran, so
+// the command exits with it. It is never 0.
 type ExitCodeError struct {
 	Code  int
-	Agent string // the program that exited, "claude", "pi" or "droid"
+	Agent string // the program that exited, "claude", "pi", "droid" or "cursor-agent"
 }
 
 func (e *ExitCodeError) Error() string {
@@ -175,6 +189,8 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 		return runPi(ctx, args[1:], in, out, errout)
 	case droidBinName:
 		return runDroid(ctx, args[1:], in, out, errout)
+	case cursorAgent:
+		return runCursor(ctx, args[1:], in, out, errout)
 	case "attach":
 		return runAttach(ctx, args[1:], errout)
 	case "list":

@@ -36,10 +36,10 @@ type listed struct {
 	size         int64
 }
 
-// runList is `entire stream list`: the checkout's Claude, Pi and Droid
-// sessions, newest first, as references attach accepts. It needs no
-// credentials and writes nothing. If an agent's sessions can't be listed, it
-// says so and lists the others'.
+// runList is `entire stream list`: the checkout's Claude, Pi, Droid and
+// Cursor sessions, newest first, as references attach accepts. It needs no
+// credentials and writes nothing. If an agent's sessions can't be listed,
+// it says so and lists the others'.
 func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 	flags := listFlags(errout)
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
@@ -66,12 +66,16 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 	if droidErr != nil {
 		fmt.Fprintf(errout, "%scannot list Droid sessions: %v\n", statusPrefix, droidErr)
 	}
-	if claudeErr != nil && piErr != nil && droidErr != nil {
+	cursorRows, cursorErr := cursorListed(project.Repo)
+	if cursorErr != nil {
+		fmt.Fprintf(errout, "%scannot list Cursor sessions: %v\n", statusPrefix, cursorErr)
+	}
+	if claudeErr != nil && piErr != nil && droidErr != nil && cursorErr != nil {
 		return errors.New("cannot list the checkout's sessions")
 	}
-	rows := slices.Concat(claudeRows, piRows, droidRows)
+	rows := slices.Concat(claudeRows, piRows, droidRows, cursorRows)
 	if len(rows) == 0 {
-		_, err := fmt.Fprintf(out, "no Claude, Pi or Droid sessions in this checkout (%s)\n", project.Repo)
+		_, err := fmt.Fprintf(out, "no Claude, Pi, Droid or Cursor sessions in this checkout (%s)\n", project.Repo)
 		return writeErr(err)
 	}
 	slices.SortFunc(rows, func(a, b listed) int {
