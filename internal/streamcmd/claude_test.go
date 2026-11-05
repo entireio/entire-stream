@@ -229,8 +229,9 @@ func (b *syncBuffer) String() string {
 }
 
 // While claude runs no status line reaches the terminal: a status line
-// caused meanwhile (its session starting) goes to the log, and the summary
-// follows claude's exit.
+// caused meanwhile (its session starting) goes to the log, which starts with
+// the build's version and also has every line the terminal got before and
+// after, and the summary follows claude's exit.
 func TestNoStatusWhileClaudeRuns(t *testing.T) {
 	dir := checkout(t)
 	r := writingClaude(t, dir, "http://127.0.0.1:1", `echo START
@@ -245,26 +246,51 @@ echo END
 	}
 	out := term.String()
 	before, rest, ok1 := strings.Cut(out, "START\n")
-	during, after, ok2 := strings.Cut(rest, "END\n")
+	during, _, ok2 := strings.Cut(rest, "END\n")
 	if !ok1 || !ok2 || during != "" {
 		t.Fatalf("terminal output while claude ran: %q (all: %q)", during, out)
 	}
+	if !strings.Contains(before, "status while claude runs: ") {
+		t.Fatalf("the log path is not announced before claude:\n%s", out)
+	}
+	logPath := checkRunLog(t, dir, out, claudeBinName)
+	if data, err := os.ReadFile(logPath); err != nil || !strings.Contains(string(data), "Streaming Claude session") {
+		t.Fatalf("status log = %q, %v; want the session's start", data, err)
+	}
+}
+
+// checkRunLog checks that the run of program on the checkout dir, which
+// printed out, named its log after the agent exited, and that the log is in
+// the checkout's logs folder, private, starts with the build's version and
+// records the whole run: every status line the terminal got is in it too.
+// It returns the log's path.
+func checkRunLog(t *testing.T, dir, out, program string) string {
+	t.Helper()
 	repo, err := filepath.EvalSymlinks(dir) // the checkout as git resolves it
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := regexp.MustCompile(`status while claude runs: (\S+)`).FindStringSubmatch(before)
-	if m == nil || filepath.Dir(m[1]) != filepath.Join(repo, logsDir) || !strings.Contains(after, "status while claude ran: "+m[1]) {
-		t.Fatalf("the log path is not announced before and after claude:\n%s", out)
+	m := regexp.MustCompile(`status while ` + regexp.QuoteMeta(program) + ` ran: (\S+)`).FindStringSubmatch(out)
+	if m == nil || filepath.Dir(m[1]) != filepath.Join(repo, logsDir) {
+		t.Fatalf("the log path is not announced after %s:\n%s", program, out)
 	}
 	logPath := m[1]
 	data, err := os.ReadFile(logPath)
-	if err != nil || !strings.Contains(string(data), "Streaming Claude session") {
-		t.Fatalf("status log = %q, %v; want the session's start", data, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first, _, _ := strings.Cut(string(data), "\n"); !strings.HasSuffix(first, " entire-stream "+Version()) {
+		t.Errorf("status log starts %q, want the build's version", first)
+	}
+	for _, l := range strings.Split(out, "\n") {
+		if msg, ok := strings.CutPrefix(l, statusPrefix); ok && !strings.Contains(string(data), " "+msg+"\n") {
+			t.Errorf("status log lacks the terminal's %q:\n%s", msg, data)
+		}
 	}
 	if info, err := os.Stat(logPath); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatalf("status log mode: %v %v", info, err)
 	}
+	return logPath
 }
 
 // The log moves aside past maxLogBytes, and lines that mean streaming
@@ -294,6 +320,45 @@ func TestStatusLogRotatesAndKeepsStops(t *testing.T) {
 	s.summary(nil, t.TempDir(), path)
 	if !strings.Contains(term.String(), "live stream s1 stopped: refused") {
 		t.Fatalf("summary = %q", term.String())
+	}
+}
+
+// Lines printed before the log opens (a resumed session starts streaming
+// before the agent does) start it, after the version, and stay on the
+// terminal; lines after the agent exits go to both, and the summary ends
+// the log.
+func TestStatusLogRecordsTheWholeRun(t *testing.T) {
+	t.Parallel()
+	const started = "Streaming Claude session c1"
+	path := filepath.Join(t.TempDir(), "run.log")
+	var term bytes.Buffer
+	s := &statusWriter{w: &term, agent: "Claude", program: claudeBinName}
+	s.line(started)
+	if err := s.toLog(path); err != nil {
+		t.Fatal(err)
+	}
+	s.line("while claude runs")
+	s.toTerminal()
+	s.line("after claude exited")
+	s.summary(nil, t.TempDir(), path)
+	s.line("after the summary")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, l := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+		_, msg, _ := strings.Cut(l, " ") // drop the timestamp
+		got = append(got, msg)
+	}
+	want := []string{"entire-stream " + Version(), started, "while claude runs", "after claude exited", "no Claude session was streamed", "status while claude ran: " + path}
+	if !slices.Equal(got, want) {
+		t.Errorf("log lines = %q, want %q", got, want)
+	}
+	for l, onTerm := range map[string]bool{started: true, "while claude runs": false, "after claude exited": true, "after the summary": true} {
+		if strings.Contains(term.String(), l) != onTerm {
+			t.Errorf("terminal has %q: %v, want %v:\n%s", l, !onTerm, onTerm, term.String())
+		}
 	}
 }
 

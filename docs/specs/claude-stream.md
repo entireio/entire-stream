@@ -604,6 +604,7 @@ prototype's `internal/streamobserver` (`store.go`, `watch.go`,
 entire stream claude [--context NAME] [-- claude-args…]   start a Claude session and stream it
 entire stream attach claude:<session-id> [--context NAME]  stream a session that is already open
 entire stream list                                         recent sessions of this checkout, as claude:<id>
+entire stream version                                      this build's version
 entire stream agent-help [--json]
 ```
 
@@ -666,11 +667,16 @@ token: the target, each session's live link the first time it starts
 (the API's viewer stream URL; a viewer deep link is a follow-up),
 retries and refusals. They never land in Claude's terminal UI: they go to
 stderr only before `claude` starts (the target and the log's path) and
-after it exits; while it runs they are appended, timestamped, to a log of
-this run, `<checkout>/.entire/tmp/logs/<UTC start>-<pid>-<claude|pi>.log`
+after it exits; while it runs only to a log of this run. The log records
+the whole run, each line timestamped: it starts with the lines printed
+before `claude` started (a resumed session's stream may start then),
+gets every line while it runs, and the lines after it exited, the summary
+included (stderr gets those too). The log is `<checkout>/.entire/tmp/logs/<UTC start>-<pid>-<claude|pi|droid|cursor>.log`
 (0600, never through a symbolic link: a link for `.entire`, `.entire/tmp`
 or `logs` fails the command before `claude` starts; past 1 MiB it moves to
-`<log>.1` and a new one starts). Each run has its own, so `entire stream
+`<log>.1` and a new one starts; a new log's first line is
+`entire-stream <version>`, as `entire stream version` prints it, so a log
+sent as feedback names its build). Each run has its own, so `entire stream
 claude` and `entire stream pi` (or two sessions) running at once on one
 checkout never write to or move aside each other's log. Starting a run
 removes the logs of the runs before the newest 10 whose process has
@@ -717,6 +723,30 @@ it ran in relative to the checkout root (`.` for the root), the last write
 when `.entire/tmp/streams/` has the session. Empty: "no Claude
 sessions in this checkout". Read only: no credentials, no state written, the
 stream state read without its locks and never through a symbolic link.
+
+### `entire stream version`
+
+Prints `entire-stream <version>`: the release's version, which goreleaser
+sets at release (`-X …/internal/streamcmd.version={{.Version}}`, e.g.
+`0.1.0`), else the main module's version the Go toolchain stamped (`go
+install …@<version>`'s, or for `go build` in a checkout a pseudo-version,
+`+dirty` with uncommitted changes), else `dev`; then, when the build
+recorded it (`debug.ReadBuildInfo`'s `vcs.revision`, `vcs.modified`), the
+commit's first 12 characters, with `-dirty` for uncommitted changes:
+`0.1.0 (3efb0231a2b4)`, `v0.0.0-20261104212218-3efb0231a2b4
+(3efb0231a2b4)`, or `dev` from `go run` and `go test`. No flags and
+no arguments; it needs no checkout or credentials. It is not
+`session.open`'s `cliVersion` (the installed CLI's).
+
+Releases: a `v*` tag runs `.github/workflows/release.yml` (the unit tests,
+then goreleaser with `.goreleaser.yaml`), which publishes
+`entire-stream_<version>_<darwin|linux>_<amd64|arm64>.tar.gz` and
+`checksums.txt`, the asset shape `entire plugin install` expects, as the
+tag's GitHub release. No Windows build until its locks and symlink refusal
+exist ([follow-up 14](../stream-followups.md)). While the repository is
+private the CLI can't download them (no token), so the README's install
+downloads one with `gh` and installs the binary as a local
+plugin.
 
 ## Testing
 

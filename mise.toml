@@ -2,6 +2,8 @@
 # Please also keep the version aligned in the go.mod file
 go = { version = '1.27.3', postinstall = "go install gotest.tools/gotestsum@latest" }
 golangci-lint = '2.15.0'
+# Builds the release archives (.goreleaser.yaml), locally and in release.yml.
+goreleaser = '2.19.0'
 shellcheck = 'latest'
 
 [tasks.fmt]
@@ -11,6 +13,10 @@ run = "gofmt -s -w ."
 [tasks.build]
 description = "Build entire-stream and the tools into bin/"
 run = "go build -o bin/ ./cmd/... ./tools/..."
+
+[tasks."release:check"]
+description = "Validate .goreleaser.yaml and build a snapshot release into dist/ (nothing is published)"
+run = "goreleaser check && goreleaser release --snapshot --clean"
 
 [tasks.test]
 description = "Run unit tests"

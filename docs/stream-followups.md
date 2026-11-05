@@ -138,7 +138,8 @@ what, why, and where it goes, following
     on Windows, and run the suite there. Why: the locks are no-ops and
     `O_NOFOLLOW` is Unix only (`os.Root` still blocks escapes), and nothing
     was tested on Windows. Where: `livestream` (`lock_other.go`, state), and
-    `streamcmd` (`nofollow_other.go`).
+    `streamcmd` (`nofollow_other.go`), then add `windows` to the release's
+    `goos` (`.goreleaser.yaml`).
 
 15. **Human check of the interactive TUI.** What: check permission prompts,
     Ctrl-C and `/resume` under `entire stream claude` behave exactly as
@@ -172,10 +173,21 @@ what, why, and where it goes, following
     stream URL, and production has no live view yet. Where: `web-viewer-v2`,
     then `streamcmd` (`liveLink`), and entire.io.
 
-20. **Distribution.** What: build and publish `entire-stream` for users (or
-    bundle it with the CLI's managed plugins). Why: today it is `go build`
-    plus `entire plugin install` from a checkout. Where: release automation,
-    decided with the CLI's owners.
+20. **Distribution.** What exists: a `v*` tag runs
+    `.github/workflows/release.yml`, goreleaser (`.goreleaser.yaml`) publishes
+    darwin and linux (amd64, arm64) archives and `checksums.txt` as a GitHub
+    release, `entire-plugin.yml` names the plugin `stream`, and `entire stream
+    version` (and each run log's first line) names the build. Users install
+    with `gh release download` and `entire plugin install <path>` (README).
+    What is left: making the repository public, once it is ready, so
+    `entire plugin install stream` works. Why: the CLI downloads release
+    assets without a token, so while the repository is private the plugin
+    index and URL installs fail. Where: first audit the git history (secrets,
+    fixtures, the `docs/superpowers` specs that are in it), then make the
+    repository public, add `stream` to entireio/plugin-index, and change the
+    README's Install section to `entire plugin install stream`, dropping the
+    `gh release download` steps. Windows archives wait for item 14 (`goos`
+    in `.goreleaser.yaml`).
 
 21. **Pull request.** What: open a PR for this branch (the trail exists) once
     item 16's dependency is merged, since CI pins it. Where: entire-stream.
