@@ -1,0 +1,5 @@
+what is the trail of this ?
+
+---
+
+there is a low finding and also.. I don't understant how can it be, we refactor the code to delete duplications on each agents but, we end up with almos positive net code .
