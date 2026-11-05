@@ -1,0 +1,1 @@
+I think it is not worth the refactor. revert last refactor, keep the trigger module though
