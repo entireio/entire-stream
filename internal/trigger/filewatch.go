@@ -218,7 +218,7 @@ func (w *FileWatch) run() {
 			out, next = w.events, w.ready[0]
 		}
 		var tick <-chan time.Time
-		if at := w.nextDue(); !at.IsZero() {
+		if at := w.nextDue(now); !at.IsZero() {
 			timer.Reset(time.Until(at))
 			tick = timer.C
 		} else {
@@ -276,7 +276,9 @@ func (w *FileWatch) due(now time.Time) {
 	}
 }
 
-func (w *FileWatch) nextDue() time.Time {
+// nextDue is when run must wake next. A settle that is over is left out:
+// what is left is delivering the ready Events, which wakes run itself.
+func (w *FileWatch) nextDue(now time.Time) time.Time {
 	var next time.Time
 	earliest := func(t time.Time) {
 		if !t.IsZero() && (next.IsZero() || t.Before(next)) {
@@ -286,7 +288,7 @@ func (w *FileWatch) nextDue() time.Time {
 	for _, at := range w.pending {
 		earliest(at)
 	}
-	if w.settling && !w.settledDone {
+	if w.settling && !w.settledDone && w.settleAt.After(now) {
 		earliest(w.settleAt)
 	}
 	return next

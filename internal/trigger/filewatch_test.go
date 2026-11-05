@@ -369,3 +369,22 @@ func TestCloseTwice(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Once the settle is over and only ready Events are left to receive, run has
+// no timer to wake for: an expired one would fire again on every pass.
+func TestNoTimerWhileOnlyDeliveryIsLeft(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	w := &FileWatch{
+		pending:  map[Event]time.Time{},
+		ready:    []Event{{Name: "a"}},
+		settling: true, settleAt: now.Add(-time.Millisecond), settleBy: now.Add(time.Second),
+	}
+	if at := w.nextDue(now); !at.IsZero() {
+		t.Fatalf("next wake at %v (in %v), want none", at, time.Until(at))
+	}
+	w.settleAt = now.Add(time.Millisecond)
+	if at := w.nextDue(now); !at.Equal(w.settleAt) {
+		t.Fatalf("next wake at %v, want the settle at %v", at, w.settleAt)
+	}
+}
