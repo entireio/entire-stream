@@ -1,0 +1,28 @@
+{
+  "cli_version": "0.11.6-nightly.202610180623.a334cb698.0.20261019104705-f36367e6fd2f",
+  "checkpoint_id": "01M6P1AA77YE2Y5NZP69H7XMBE",
+  "strategy": "manual-commit",
+  "branch": "victor/stream-trigger",
+  "checkpoints_count": 8,
+  "files_touched": [
+    "internal/followtest/followtest.go",
+    "internal/sessionfiles/sessionfiles.go",
+    "internal/streamcmd/agents.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 230,
+    "cache_creation_tokens": 200250,
+    "cache_read_tokens": 40096168,
+    "output_tokens": 101324,
+    "api_call_count": 107
+  }
+}

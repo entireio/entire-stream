@@ -1,0 +1,26 @@
+what is left on each agent impl?
+
+---
+
+what is the adapter_test from droid about?
+
+---
+
+do we really need test inside this plugin to test external code ?
+
+---
+
+Address Entire trail finding 01M6NW2NH7HAYWB1Z1SEYQ1PXN (low, internal/trigger/filewatch.go:253): After Settle, once settleAt has passed, nextDue() keeps returning the past settleAt while w.ready is non-empty. run() then re-arms an already-expired timer every iteration, so the tick case fires immediately each time and the loop busy-spins at full CPU until the consumer receives the remaining ready events. Follow's handlers can block on Start (network), so this can be prolonged. Exclude settleAt from nextDue when the settle is over and only delivery is pending.
+Read it with `entire trail finding show 01M6NW2NH7HAYWB1Z1SEYQ1PXN` first.
+
+---
+
+great, now you know what I want to achieve, agent code should be as thin as possible, anything that is not agent specific should be move to a proper module. Any other suggestions to achieve it?
+
+---
+
+give me an overview of the final code arquitecture of this refactor?
+
+---
+
+do it, in this PR. Make sure we don't break it so test it e2e as I have entire-api running locally so we make sure refactor is green
