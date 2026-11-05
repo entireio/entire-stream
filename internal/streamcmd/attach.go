@@ -38,34 +38,34 @@ func parseAttachFlags(args []string, errout io.Writer) (o streamOptions, ref str
 	}
 	switch {
 	case ref == "":
-		return o, "", errors.New("missing the session to attach: entire stream attach claude:<session-id>, pi:<session-id> or droid:<session-id> ('entire stream list' shows them)")
+		return o, "", errors.New("missing the session to attach: entire stream attach claude:<session-id>, pi:<session-id>, droid:<session-id> or cursor:<session-id> ('entire stream list' shows them)")
 	case len(rest) > 0:
 		return o, "", fmt.Errorf("unexpected arguments %q: attach takes one session", rest)
 	}
 	return o, ref, nil
 }
 
-// parseRef reads an <agent>:<id> session reference: claude:<id>, pi:<id> or
-// droid:<id>.
+// parseRef reads an <agent>:<id> session reference: claude:<id>, pi:<id>,
+// droid:<id> or cursor:<id>.
 func parseRef(ref string) (agent, id string, err error) {
 	agent, id, ok := strings.Cut(ref, ":")
-	if !strings.HasPrefix(ref, "pi:") && !strings.HasPrefix(ref, "droid:") {
+	if !strings.HasPrefix(ref, "pi:") && !strings.HasPrefix(ref, "droid:") && !strings.HasPrefix(ref, cursorAgent+":") {
 		if root, _, sub := strings.Cut(strings.TrimPrefix(ref, "claude:"), ":agent:"); sub {
 			return "", "", fmt.Errorf("%q is a subagent, which streams with its root session: entire stream attach claude:%s", ref, root)
 		}
 	}
 	switch {
 	case !ok:
-		return "", "", fmt.Errorf("%q names no agent: use claude:%s, pi:%s or droid:%s", ref, ref, ref, ref)
-	case agent != "claude" && agent != "pi" && agent != droidBinName:
-		return "", "", fmt.Errorf("unknown agent %q in %q: use claude:<session-id>, pi:<session-id> or droid:<session-id>", agent, ref)
+		return "", "", fmt.Errorf("%q names no agent: use claude:%s, pi:%s, droid:%s or cursor:%s", ref, ref, ref, ref, ref)
+	case agent != "claude" && agent != "pi" && agent != droidBinName && agent != cursorAgent:
+		return "", "", fmt.Errorf("unknown agent %q in %q: use claude:<session-id>, pi:<session-id>, droid:<session-id> or cursor:<session-id>", agent, ref)
 	case id == "":
 		return "", "", fmt.Errorf("missing the session ID: use %s:<session-id>", agent)
 	}
 	return agent, id, nil
 }
 
-// runAttach is `entire stream attach claude:<id>|pi:<id>|droid:<id>`: it streams the
+// runAttach is `entire stream attach claude:<id>|pi:<id>|droid:<id>|cursor:<id>`: it streams the
 // session's history, then what it writes, until Ctrl-C (SIGINT) or SIGTERM,
 // which stop streaming and leave the stream open.
 func runAttach(ctx context.Context, args []string, errout io.Writer) error {
@@ -85,6 +85,8 @@ func runAttach(ctx context.Context, args []string, errout io.Writer) error {
 		return attachPi(ctx, o, ref, id, errout)
 	case droidBinName:
 		return attachDroid(ctx, o, ref, id, errout)
+	case cursorAgent:
+		return attachCursor(ctx, o, ref, id, errout)
 	}
 	project, home, err := checkoutAndHome(ctx)
 	if err != nil {

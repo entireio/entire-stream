@@ -1,13 +1,15 @@
 # entire-stream
 
-Streams live agent sessions to Entire: Claude Code, Pi and Factory AI Droid
-sessions to entire-api's live sessions, with the `entire stream` command.
+Streams live agent sessions to Entire: Claude Code, Pi, Factory AI Droid and
+Cursor sessions to entire-api's live sessions, with the `entire stream`
+command.
 
-## Stream Claude, Pi and Droid sessions to Entire (live, read-only)
+## Stream Claude, Pi, Droid and Cursor sessions to Entire (live, read-only)
 
 `entire stream` streams this checkout's Claude Code sessions, and their
-subagents (as linked child sessions), and its Pi and Droid sessions to
-entire-api, so entire.io shows them live. The content is the agent's own transcript,
+subagents (as linked child sessions), and its Pi, Droid and Cursor CLI
+(`cursor-agent`) sessions to entire-api, so
+entire.io shows them live. The content is the agent's own transcript,
 converted with the CLI's transcript library (Pi's through a streaming
 adapter in `internal/pi` until the CLI has one), so the live view folds like
 the checkpoint. The session's model is sent as a `config` event when a reply
@@ -19,10 +21,12 @@ the `entire-stream` binary from `cmd/entire-stream`.
 entire stream claude [--context NAME] [-- claude-args…]   start a Claude session and stream it
 entire stream pi [--context NAME] [-- pi-args…]           start a Pi session and stream it
 entire stream droid [--context NAME] [-- droid-args…]     start a Droid session and stream it
+entire stream cursor [--context NAME] [-- cursor-agent-args…]  start a Cursor session and stream it
 entire stream attach claude:<session-id> [--context NAME]  stream a session that is already open
 entire stream attach pi:<session-id> [--context NAME]      the same, for a Pi session
 entire stream attach droid:<session-id> [--context NAME]   the same, for a Droid session
-entire stream list                                         this checkout's sessions, as claude:<id>, pi:<id> and droid:<id>
+entire stream attach cursor:<session-id> [--context NAME]  the same, for a Cursor session
+entire stream list                                         this checkout's sessions, as claude:<id>, pi:<id>, droid:<id> and cursor:<id>
 entire stream agent-help [--json]
 ```
 
@@ -54,6 +58,9 @@ entire stream attach pi:<session>             # a Pi started without entire stre
 entire stream droid                           # a new Droid session
 entire stream droid -- --resume --last        # the newest Droid session of this folder
 entire stream attach droid:<session>          # a Droid started without entire stream; Ctrl-C stops
+entire stream cursor                          # a new cursor-agent session
+entire stream cursor -- --continue            # the newest Cursor session of this folder
+entire stream attach cursor:<session>         # a cursor-agent started without entire stream
 ```
 
 `entire stream claude` checks the login and the repo, runs `claude` and exits
@@ -100,20 +107,40 @@ included) are refused. Droid rewrites its
 header line in place (a generated title, a new cwd); the stream replays the
 file and carries on.
 
-`entire stream attach claude:<id>`, `pi:<id>` or `droid:<id>` streams a session that is
-already running (or ran) in this checkout: its history, then what it writes,
+`entire stream cursor` does the same for `cursor-agent`. None given adds
+`--new-session-id <new uuid>` (a hidden cursor-agent option; one given is
+used, in lower case like a `--resume` ID, and refused when it is already a
+session's); `--resume <id>` (`--resume=<id>`) is the checkout's session of
+that ID, run in the folder it ran in (Cursor finds a chat by its folder;
+refused when that folder is gone);
+`--continue` and the `resume` subcommand become `--resume <the newest
+session of this folder>`, by Cursor's own rule. Refused before
+`cursor-agent` starts: `ls` and the picker (`--resume` without an ID, or
+`--resume -N`), `--print` (`-p`), `--output-format`,
+`--stream-partial-output`, `--workspace`, `--worktree` (`-w`),
+`--worktree-base`, `--data-dir`, `CURSOR_DATA_DIR`, `--cloud` (`-c`, not
+continue), `--background` (`-b`) and the subcommands that run no session
+(`login`, `persist`, `worker`, …). Cursor writes the transcript
+(`~/.cursor/projects/<folder>/agent-transcripts/<id>/<id>.jsonl`) at the
+first step after the first prompt, and rewrites it in place at the start of
+each turn, which the stream replays without a new stream. It has no tool
+results (Cursor keeps those in its own database), and subagents aren't
+streamed yet.
+
+`entire stream attach claude:<id>`, `pi:<id>`, `droid:<id>` or `cursor:<id>`
+streams a session that is already running (or ran) in this checkout: its history, then what it writes,
 until Ctrl-C. A bare ID, a Claude subagent's ID and another checkout's
 session are refused.
 
 The only flag is `--context NAME` (the `entire` login context), on `claude`,
-`pi`, `droid` and `attach`; `ENTIRE_CONTEXT=NAME entire stream …` works too (the
+`pi`, `droid`, `cursor` and `attach`; `ENTIRE_CONTEXT=NAME entire stream …` works too (the
 dispatcher forwards `ENTIRE_*`), but the CLI's global form `entire --context
 NAME stream …` does not: the CLI rejects `live` as an unknown command.
 Everything else comes from the environment:
 
 - The checkout is the git root of the current folder; the agent runs in the
   current folder (a resumed session in the folder it ran in).
-- `claude`, `pi`, `droid` and `entire` are run from `PATH`.
+- `claude`, `pi`, `droid`, `cursor-agent` and `entire` are run from `PATH`.
 - Claude's home is `$CLAUDE_CONFIG_DIR`, else `~/.claude`. Entire's
   dispatcher filters `CLAUDE_CONFIG_DIR` out of a plugin's environment unless
   `ENTIRE_PLUGIN_ENV=CLAUDE_CONFIG_DIR` forwards it; either way the launched
@@ -126,6 +153,11 @@ Everything else comes from the environment:
   `~/.factory`; a relative `FACTORY_HOME_OVERRIDE` is resolved against the
   folder `entire stream droid` runs in and given to `droid` absolute. If the dispatcher filters `FACTORY_HOME_OVERRIDE` out too,
   forward it with `ENTIRE_PLUGIN_ENV=FACTORY_HOME_OVERRIDE`.
+- Cursor's session list is in `$CURSOR_CONFIG_DIR`, else
+  `$XDG_CONFIG_HOME/cursor`, else `~/.cursor`, and its transcripts in
+  `~/.cursor` (a `CURSOR_DATA_DIR` that moves them is refused). The
+  dispatcher filters `CURSOR_*` out too (`ENTIRE_PLUGIN_ENV=CURSOR_API_KEY`
+  forwards an API key; `cursor-agent login` needs none).
 - Local development: `ENTIRE_STREAM_API=URL` (an entire-api base URL) and
   `ENTIRE_STREAM_REPO_ID=ULID` replace the resolved target (with both, `entire
   repo view` isn't run). The live link is the API's event stream URL. The URL
@@ -146,30 +178,32 @@ ran in, each non-alphanumeric character as ->/<id>.jsonl` prints `MATCH` when th
 snapshot matches the transcript (add `--expect-open` for an attached session,
 which stays open). For a Pi session add `--agent pi` and pass its session file
 (`~/.pi/agent/sessions/<folder>/<time>_<id>.jsonl`); for a Droid session,
-`--agent droid` and `~/.factory/sessions/<folder>/<id>.jsonl`.
+`--agent droid` and `~/.factory/sessions/<folder>/<id>.jsonl`; for a Cursor
+session, `--agent cursor` and its transcript
+(`~/.cursor/projects/<folder>/agent-transcripts/<id>/<id>.jsonl`).
 
 For the viewer, `go run ./tools/live-session-fake --context localhost:8180 --api http://localhost:8082 --repo-id 01M5CMNQ3J4T730J7VG190KSD0 --repo-slug <forge/project/repo> --scenario tools` plays a scripted session (`basic`, `tools`, `long` or `drop`) with what a Claude transcript doesn't give yet: turn events, replies growing a few words at a time, drop records. It prints each session's viewer link, and Ctrl-C closes the sessions as detached.
 
 Status never lands in the agent's terminal UI. `entire stream claude`'s (or
-`pi`'s, or `droid`'s) stderr shows the target and the log path before the agent starts,
+`pi`'s, `droid`'s or `cursor`'s) stderr shows the target and the log path before the agent starts,
 and after it exits a summary per session (`session <id>: closed, N events
 acked`, or open, plus anything that stopped streaming). While it runs,
 status (each session's live link, retries, refusals) goes to
 `.entire/tmp/stream.log`. `attach` prints status to stderr.
 
-Only the agent exiting under `entire stream claude`, `pi` or `droid` closes
-a stream.
-Stopping otherwise (Ctrl-C on `attach`, a crash) leaves it open, and the next
-`entire stream claude -- --resume <id>`, `entire stream pi -- --session <id>`,
-`entire stream droid -- --resume <id>` or `attach` resumes it from the last acked event, with nothing lost or
-duplicated. Network and server failures are retried. Resuming a closed
+Only the agent exiting under `entire stream claude`, `pi`, `droid` or
+`cursor` closes a stream. Stopping otherwise (Ctrl-C on `attach`, a crash)
+leaves it open, and the next `entire stream claude -- --resume <id>`,
+`entire stream pi -- --session <id>`, `entire stream droid -- --resume <id>`,
+`entire stream cursor -- --resume <id>` or `attach` resumes it from the last
+acked event, with nothing lost or duplicated. Network and server failures are retried. Resuming a closed
 session starts a new stream that sends the whole transcript.
 
 Files, in `.entire/tmp/` (kept out of git: `/.entire/tmp/` is added to
 `.git/info/exclude` unless the CLI's `.entire/.gitignore` ignores it already):
 `streams/`, a `<session>.json` and its `.lock` per session (its stream ID and
-acked events; one `entire stream claude`, `pi`, `droid` or `attach` per
-session at a time),
+acked events; one `entire stream claude`, `pi`, `droid`, `cursor` or `attach`
+per session at a time),
 `stream.log` and `stream.log.1`. A symbolic link at `.entire`, `.entire/tmp`
 or one of these files is refused.
 
@@ -186,15 +220,16 @@ Limits:
   stream goes quiet. `entire stream list` shows the new ID at the top, to
   `attach` it. The same holds for `/new`, `/resume` and `/fork` inside Pi,
   and for whatever switches sessions inside a running Droid.
-- Pi subagents (separate `pi` processes started by extensions) aren't
-  linked or followed, nor are Droid's Workers (its subagents), whose
-  sessions `list` leaves out.
+- Pi subagents (separate `pi` processes started by extensions) and Cursor
+  subagents aren't linked or followed, nor are Droid's Workers (its
+  subagents), whose sessions `list` leaves out; Cursor IDE sessions aren't
+  listed.
 - An attached session never gets `session.close` (there is no end signal): it
   stays open until the next run or the server's retention.
 - The `--resume` picker and `--fork-session` without `--session-id` are
   refused.
-- One `entire stream claude`, `pi`, `droid` or `attach` per session at a
-  time (the session's stream state lock); different sessions of one
+- One `entire stream claude`, `pi`, `droid`, `cursor` or `attach` per
+  session at a time (the session's stream state lock); different sessions of one
   checkout stream side by side, each from its own command. A new Pi or
   Droid session's ID is known only once the agent writes its file, so a
   clash with it shows then, as its stream failing to start.

@@ -103,7 +103,7 @@ what, why, and where it goes, following
 
 ## Other agents
 
-9. **Codex on the final path.** Pi and Droid are done (`internal/pi`, `entire stream pi`; `internal/droid`, `entire stream droid`). What: an agent package for Codex, next to `internal/claude`: where its transcripts live, when they change (its hooks or file events), and which CLI adapter to build. Why: the ACP prototype streamed Codex; it is deleted, and nothing streams Codex now. Where: a new `internal/codex` and a `streamcmd` subcommand; nothing changes in `sessionsource` or `livestream`, except that the CLI has no records adapter for Codex yet: it needs one (its converter already writes per-call usage and model on checkpoint lines, and the adapter should carry them in `usage` as Claude's does, so live and stored agree). Copy what helps from git history: commit `ef1e35c` is the last with the prototype: its `internal/stream` (Codex attachment over its app-server, Codex event mapping; native Codex fixtures in the root `testdata/stream/`). Copy, don't restore it as a package.
+9. **Codex on the final path.** Pi, Droid and Cursor are done (`internal/pi`, `entire stream pi`; `internal/droid`, `entire stream droid`; `internal/cursor`, `entire stream cursor`). What: an agent package for Codex, next to `internal/claude`: where its transcripts live, when they change (its hooks or file events), and which CLI adapter to build. Why: the ACP prototype streamed Codex; it is deleted, and nothing streams Codex now. Where: a new `internal/codex` and a `streamcmd` subcommand; nothing changes in `sessionsource` or `livestream`, except that the CLI has no records adapter for Codex yet: it needs one (its converter already writes per-call usage and model on checkpoint lines, and the adapter should carry them in `usage` as Claude's does, so live and stored agree). Copy what helps from git history: commit `ef1e35c` is the last with the prototype: its `internal/stream` (Codex attachment over its app-server, Codex event mapping; native Codex fixtures in the root `testdata/stream/`). Copy, don't restore it as a package.
 
 ## Client robustness
 
@@ -433,3 +433,119 @@ what, why, and where it goes, following
     8 000 sessions, not 16 384 (`Locate` refuses such a folder instead, and
     `Latest` has the same cut, item 47). Where: `droid` (`scan`, `List`,
     `Latest`): read the whole listing, keeping only the newest files.
+
+## Cursor
+
+50. **Cursor subagents.** What: stream the transcripts Cursor's subagents
+    write (`agent-transcripts/<parent>/subagents/<id>.jsonl`) as linked
+    child sessions, with `subagent.spawned`. Why: the parent's transcript
+    shows a subagent only as a `Task` tool call without an ID or a result,
+    so the adapter can't set `result.agent.id`; `entire stream cursor`
+    follows the parent alone. Where: `cursor` (`Follow`: find and follow
+    the child files, as `claude` does) and the CLI's Cursor adapter (an ID
+    for the launch); the child files get the same in-place rewrites.
+
+51. **Rewrites within a turn.** What: check, with a real session, how often
+    Cursor rewrites the whole transcript: at each turn's start (seen), on
+    `--resume` and compaction (from its code), or at each step (if the last
+    message's blob ID changes, the writer rewrites everything). Why: each
+    rewrite makes `sessionsource` replay the transcript from line 1, which
+    is cheap per turn but grows with the session if it happens at each
+    step; a rewrite that changes an earlier line (compaction, rewind,
+    `--resume` by a Cursor that writes the lines differently) starts a new
+    stream. Where: a real session (watch the file's size and inode through
+    a turn with tool calls), then `sessionsource` if replays are frequent
+    (hold back a trailing `turn_ended` line instead of replaying).
+
+52. **Cursor IDE sessions and chats without a meta.json.** What: list and
+    attach sessions that have a transcript but no chat in the CLI's
+    session list (the Cursor IDE's agent writes to the same projects
+    folder), and chats whose `meta.json` is missing outside the checkout
+    root's bucket. Why: the session's folder comes from its chat's
+    `meta.json`, since the transcript has no header; without it the
+    folder can't be told from the lossy projects folder name, so `list`
+    leaves them out and `attach` refuses them (Cursor rebuilds a missing
+    `meta.json` from `store.db`, which this package doesn't read). Where:
+    `cursor` (`List`, `Locate`), with the IDE's own session store.
+
+53. **Tool results and images.** What: stream what a Cursor tool returned.
+    Why: Cursor's transcript has the tool calls but no results; those and
+    images live only in its SQLite `store.db`, as for the CLI's
+    checkpoints. Where: the CLI's Cursor adapter first (checkpoints have
+    the same gap), then nothing here.
+
+54. **Cursor's other folders and modes.** What: follow sessions under
+    `CURSOR_DATA_DIR`, `--data-dir`, `--workspace` and `--worktree`
+    (`-w`, `--worktree-base`), and print mode (`-p`). Why: all are refused:
+    the first two move the transcripts, the next two run Cursor in another
+    folder (named after it), and print mode is not an interactive session
+    (it could be streamed, but its exit is the session's end). Where:
+    `cursor` (`Config.DataDir`, `Expect` with the workspace folder) and
+    `streamcmd` (`chooseCursorSession`).
+
+55. **`--resume -1`, `ls` and the model subcommands.** What: accept
+    `--resume -1` (Cursor's latest, as `--continue`), and the hidden
+    `opus`, `sonnet`, `gpt5` and `gpt-5` subcommands (a session with that
+    model). Why: they are refused with the picker and the other
+    subcommands; `-1` is `cursor.Latest`, and the model subcommands need
+    checking that they honour `--new-session-id`. Where: `streamcmd`
+    (`chooseCursorSession`).
+
+56. **Verify the rest of the design against a real Cursor.** What: run
+    `entire stream cursor` against a local entire-api with `stream-replay
+    --check --agent cursor` and check: `--new-session-id` in an
+    interactive session; that `--add-dir` doesn't change the projects
+    folder; the folder of a symlinked checkout (Cursor names it after the
+    physical path, as this package assumes); `--resume <id>` from another
+    folder of the checkout; and that `CURSOR_DATA_DIR` moves the
+    transcripts in this version. Why: the design comes from
+    cursor-agent 2026.10.19's code and file metadata, and the tests use a
+    fake. Where: a manual run; fixes in `cursor` or `streamcmd`. Verified on
+    2026-10-27 (cursor-agent 2026.10.19): `--new-session-id` names an
+    interactive session (so `Follow` streams that ID only, never another
+    new session of the folder), and the rewrite at the second turn
+    (dropping the first `turn_ended`) kept one stream; `stream-replay --check` matched
+    apart from item 58.
+
+57. **The CLI's Cursor folder name.** What: collapse runs of `-` in the
+    CLI's `SanitizePathForCursor`, as Cursor does (`/a/.b` is `a-b`). Why:
+    the CLI looks for a transcript in the wrong folder when the path has
+    two non-alphanumeric characters in a row. Where: entireio/cli
+    (`agent/cursor`).
+
+58. **Messages with several text blocks flatten differently.** What: make
+    `stream-replay --check` and entire-api's live snapshot flatten a
+    message's text blocks the same way. Why: the checker joins them with
+    a blank line (then collapses whitespace), the snapshot concatenates
+    them with nothing between, so a Cursor reply written as two text
+    blocks reads `[REDACTED]done …` on the server and `[REDACTED] done …`
+    in the check; the streamed blocks themselves match `Convert`. Where:
+    `tools/stream-replay` (`check.go`), or entire-api's snapshot text.
+
+59. **Folders past 16 384 entries.** What: make `--continue` and
+    `Expect` exact in a folder with more than 16 384 chats or session
+    folders: read the whole bucket
+    (bounded some other way, or refused, as `eachBucket` does past
+    `maxBuckets`). Why: `chatsIn` and `place.dirs` read at most
+    `maxChats` / `maxKnown` entries in directory order, not by time, so
+    past that `Latest` can resume a chat other than Cursor's newest, and
+    `Expect` can miss an existing transcript folder of the ID (its chat
+    is still found) and remember too few known folders, so the end
+    report may name an old session as new. Where: `cursor` (`chatsIn`,
+    `Latest`, `Expect`, `place.dirs`).
+
+## Run summary
+
+60. **"0 of 0 events acked" while events wait.** What: count, in the
+    summary of a session left open, the events read but not yet acked from
+    the stream itself, not from the saved state. Why: `statusWriter.summary`
+    (`streamcmd`) prints `LastAck` of `LastSeq` from the state file, which
+    `livestream` saves only on an ack, a reset, a new stream or close. When
+    the server refused every send (a local entire-api whose auth was down
+    returned 503 throughout), four events waited and the summary read "0 of
+    0 events acked", as if there were nothing to send. Nothing was lost:
+    `attach` resumed the same stream and all four were acked. The line
+    before it ("Gave up sending the last events …") says so; the count
+    contradicts it. Where: `livestream` (expose the numbered and acked
+    counts, or save `lastSeq` when events are numbered) and `streamcmd`
+    (`summary`).

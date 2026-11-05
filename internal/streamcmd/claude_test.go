@@ -76,8 +76,9 @@ func fakeEntire(t *testing.T) string {
 
 // liveEnv is the environment `entire stream` runs in: the current folder is
 // dir, a fake entire and fakeClaude (unless "") are first on PATH, Claude's
-// home is home (and Droid's is inside it) and the stream goes to api, as
-// ENTIRE_STREAM_API and ENTIRE_STREAM_REPO_ID say. Tests using it don't run in parallel.
+// home is home (and Droid's is inside it), Cursor's environment is cleared,
+// and the stream goes to api, as ENTIRE_STREAM_API and ENTIRE_STREAM_REPO_ID
+// say. Tests using it don't run in parallel.
 func liveEnv(t *testing.T, dir, fakeClaude, api, home string) {
 	t.Helper()
 	path := filepath.Dir(fakeEntire(t))
@@ -87,6 +88,7 @@ func liveEnv(t *testing.T, dir, fakeClaude, api, home string) {
 	t.Setenv("PATH", path+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv(claudeHomeEnv, home)
 	t.Setenv(droidHomeEnv, filepath.Join(home, "factory-home")) // never the developer's own
+	cursorEnv(t)                                                // never the developer's Cursor folders
 	t.Setenv(apiEnv, api)
 	t.Setenv(repoIDEnv, testRepoID)
 	t.Chdir(dir)
@@ -295,8 +297,9 @@ func TestStatusLogRotatesAndKeepsStops(t *testing.T) {
 	}
 }
 
-// A stream that starts after a retry takes its start failures, and for Pi
-// and Droid its refusals, out of the summary; another session's stay.
+// A stream that starts after a retry takes its start failures, and for Pi,
+// Droid and Cursor their refusals, out of the summary; another session's
+// stay.
 func TestSummaryDropsFailuresAStartRetried(t *testing.T) {
 	t.Parallel()
 	var term bytes.Buffer
@@ -311,28 +314,33 @@ func TestSummaryDropsFailuresAStartRetried(t *testing.T) {
 		"Not streaming Pi session file /x: the first entry is not a Pi session header.",
 		"Not streaming Pi session p1: cannot start its stream: state locked",
 		"Not streaming Droid session file /d: the first line is not a Droid session header.",
+		"Not streaming Cursor session k1 (/x): it is a symbolic link or not a regular file.",
 		"Streaming Claude session c1",
 		"Streaming Pi session p1",
 		"Streaming Droid session d1",
+		"Streaming Cursor session k1",
 	} {
 		s.line(l)
 	}
 	s.toTerminal()
 	s.summary(nil, filepath.Join(t.TempDir(), "none.json"), logPath)
 	out := term.String()
-	if strings.Contains(out, "c1: cannot start") || strings.Contains(out, "Not streaming Pi") || strings.Contains(out, "Not streaming Droid") || !strings.Contains(out, "c2: cannot start") {
+	if strings.Contains(out, "c1: cannot start") || strings.Contains(out, "Not streaming Pi") || strings.Contains(out, "Not streaming Droid") ||
+		strings.Contains(out, "Not streaming Cursor") || !strings.Contains(out, "c2: cannot start") {
 		t.Errorf("summary keeps a retried start's failures, or drops another session's:\n%s", out)
 	}
 }
 
-// A Pi refusal reaches the summary; Claude's "Not streaming" lines (a
-// subagent past the limit, a linked transcript) don't, as before Pi.
+// A Pi, Droid or Cursor refusal reaches the summary; Claude's "Not streaming"
+// lines (a subagent past the limit, a linked transcript) don't, as before Pi.
 func TestStopsStreamingKeepsPiRefusals(t *testing.T) {
 	t.Parallel()
 	for msg, want := range map[string]bool{
 		"Not streaming Pi session file /x: it is a symbolic link or not a regular file.":                 true,
 		"Not streaming Pi session file /x: the first entry is not a Pi session header.":                  true,
 		"Not streaming Pi session file /x: its header names session b, not a.":                           true,
+		"Not streaming Droid session file /x: the first line is not a Droid session header.":             true,
+		"Not streaming Cursor session k1 (/x): it is a symbolic link or not a regular file.":             true,
 		"Not streaming Claude session abc: its transcript is not a regular file (symlinks are refused).": false,
 		"Not streaming more Claude subagents of session abc: the limit is 256.":                          false,
 		"retrying in 2s": false,

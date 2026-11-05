@@ -104,8 +104,6 @@ func count(kinds []string, kind string) int {
 	return n
 }
 
-const kindRecords = "records"
-
 // Droid starts a new session, launches a Worker beside it, and exits: the
 // session, found as the new file in the launch folder's session folder, is
 // streamed and closed; the Worker is not; droid's arguments pass unchanged.

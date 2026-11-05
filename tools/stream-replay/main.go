@@ -1,10 +1,11 @@
-// Command stream-replay streams a Claude (or, with --agent pi or droid, a Pi
-// or Factory AI Droid) transcript file to entire-api's live-session ingest as
-// if the agent were writing it: it copies the transcript into a working file
-// line by line at a steady pace and streams that file through sessionsource
-// and livestream, with the token and repo target from the entire CLI
-// (entireapi). It is a developer tool for checking the stream against a real
-// server (plan phase 4) and has no agent, hooks or file watching.
+// Command stream-replay streams a Claude (or, with --agent pi, droid or
+// cursor, a Pi, Factory AI Droid or Cursor) transcript file to entire-api's
+// live-session ingest as if the agent were writing it: it copies the
+// transcript into a working file line by line at a steady pace and streams
+// that file through sessionsource and livestream, with the token and repo
+// target from the entire CLI (entireapi). It is a developer tool for
+// checking the stream against a real server (plan phase 4) and has no
+// agent, hooks or file watching.
 //
 //	stream-replay --transcript internal/sessionsource/testdata/claude_full2.jsonl \
 //	    --context localhost:8180 --api http://localhost:8082 --repo-id 01M5CMNQ3J4T730J7VG190KSD0
@@ -60,6 +61,7 @@ var agents = map[string]agent{
 	"claude": {name: "Claude Code", label: "claude-code", adapter: func() sessionsource.Adapter { return transcript.NewClaudeAdapter() }},
 	"pi":     {name: "Pi", label: "pi", adapter: func() sessionsource.Adapter { return transcript.NewPiAdapter() }},
 	"droid":  {name: "Factory AI Droid", label: "factoryai-droid", adapter: func() sessionsource.Adapter { return transcript.NewDroidAdapter() }},
+	"cursor": {name: "Cursor", label: "cursor", adapter: func() sessionsource.Adapter { return transcript.NewCursorAdapter() }},
 }
 
 // options are the command's flags.
@@ -100,7 +102,7 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	var o options
 	fs := flag.NewFlagSet("stream-replay", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	agentName := fs.String("agent", "claude", "the transcript's `AGENT`: claude, pi or droid")
+	agentName := fs.String("agent", "claude", "the transcript's `AGENT`: claude, pi, droid or cursor")
 	fs.StringVar(&o.transcript, "transcript", "", "transcript `FILE` to replay (required)")
 	fs.StringVar(&o.work, "work", "", "working transcript `FILE` the replay appends to (default: a new temporary directory); required with --resume")
 	fs.StringVar(&o.session, "session", "", "session `ID` to stream as (default: replay-<time>)")
@@ -119,7 +121,7 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	fs.StringVar(&o.outageProxy, "outage-proxy", "", "run only an outage proxy listening on `ADDR`, forwarding to --api's host")
 	fs.Usage = func() {
 		fmt.Fprintf(stderr, "Usage: stream-replay --transcript FILE [flags]\n\n"+
-			"Replays a Claude, Pi or Droid transcript into a working file line by line and streams it\n"+
+			"Replays a Claude, Pi, Droid or Cursor transcript into a working file line by line and streams it\n"+
 			"to entire-api's live-session ingest, imitating a live session.\n\nFlags:\n")
 		fs.VisitAll(func(f *flag.Flag) {
 			if hiddenFlags[f.Name] {
@@ -138,7 +140,7 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	}
 	var known bool
 	if o.agent, known = agents[*agentName]; !known {
-		return o, fmt.Errorf("--agent %q: want claude, pi or droid", *agentName)
+		return o, fmt.Errorf("--agent %q: want claude, pi, droid or cursor", *agentName)
 	}
 	switch {
 	case fs.NArg() > 0:
