@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01X16LCUNBskHcuvAr5iAuH6",
+  "agent_id": "abc63845a50fd76e3",
+  "subagent_type": "general-purpose",
+  "task_description": "Update #29: merge main, drop preview wording",
+  "token_usage": {
+    "input_tokens": 58,
+    "cache_creation_tokens": 106013,
+    "cache_read_tokens": 2402106,
+    "output_tokens": 6022,
+    "api_call_count": 29
+  },
+  "started_at": "2026-11-05T10:07:24.997634-08:00",
+  "completed_at": "2026-11-05T10:16:20.961527-08:00"
+}
