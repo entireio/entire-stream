@@ -36,7 +36,7 @@ Prerequisites:
 - `entire login` (or `entire login --context NAME`), and the checkout's repo
   onboarded to Entire: `entire repo view --json` shows its `repoId` and
   `apiUrl`. Only a GitHub `origin` remote resolves. (`list` needs neither.)
-- The plugin: a release build ([insider preview install](#insider-preview-install)),
+- The plugin: a release build ([install](#install)),
   or one built from this repository:
 
   ```sh
@@ -263,9 +263,9 @@ Details: [the spec](docs/specs/claude-stream.md),
 [the architecture](docs/stream-architecture.md) and
 [the follow-ups](docs/stream-followups.md).
 
-## Insider preview install
+## Install
 
-Release builds are for Entire staff while the repository is private. `entire
+Releases are built on a `v*` tag. The repository is private, so `entire
 plugin install stream` (the plugin index) and `entire plugin install
 https://github.com/entireio/entire-stream` don't work for it: the CLI
 downloads release assets without a GitHub token. Download one with `gh`

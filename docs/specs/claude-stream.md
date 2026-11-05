@@ -744,8 +744,8 @@ then goreleaser with `.goreleaser.yaml`), which publishes
 `checksums.txt`, the asset shape `entire plugin install` expects, as the
 tag's GitHub release. No Windows build until its locks and symlink refusal
 exist ([follow-up 14](../stream-followups.md)). While the repository is
-private the CLI can't download them (no token), so the README's insider
-preview install downloads one with `gh` and installs the binary as a local
+private the CLI can't download them (no token), so the README's install
+downloads one with `gh` and installs the binary as a local
 plugin.
 
 ## Testing
