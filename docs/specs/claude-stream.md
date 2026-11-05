@@ -671,7 +671,7 @@ after it exits; while it runs only to a log of this run. The log records
 the whole run, each line timestamped: it starts with the lines printed
 before `claude` started (a resumed session's stream may start then),
 gets every line while it runs, and the lines after it exited, the summary
-included (stderr gets those too). The log is `<checkout>/.entire/tmp/logs/<UTC start>-<pid>-<claude|pi>.log`
+included (stderr gets those too). The log is `<checkout>/.entire/tmp/logs/<UTC start>-<pid>-<claude|pi|droid|cursor>.log`
 (0600, never through a symbolic link: a link for `.entire`, `.entire/tmp`
 or `logs` fails the command before `claude` starts; past 1 MiB it moves to
 `<log>.1` and a new one starts; a new log's first line is
