@@ -236,6 +236,13 @@ end of what it has read, the transcript is shorter than that or a different file
 is at its path (truncated or replaced while streaming). It matches
 `livestream.ErrSourceChanged`, so the stream starts a new one. That is the
 default: a transcript is append-only (Claude, Pi).
+The transcript is open only while it is read: at its end `Next` closes it,
+keeping the offset and the file's identity, and the next read reopens it
+there, a different file at its path being a replaced one, as above. Windows
+refuses to rename a file over one another process has open, whatever it
+shares, so a held transcript would make an agent's atomic replace (Droid's
+and Cursor's rewrites, Node's `write-file-atomic`) fail; a rename that
+lands while a read has it open still fails there.
 
 Rewrite handling is opt-in per agent: an agent that rewrites its transcript
 in place sets `Transcript.RewritesInPlace` (Droid rewrites its header line,

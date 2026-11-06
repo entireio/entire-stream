@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -379,6 +380,9 @@ func TestFollowLocatedSessionThroughRewrites(t *testing.T) {
 // next write, not set aside for good.
 func TestFollowRetriesANewFileItCouldNotRead(t *testing.T) {
 	t.Parallel()
+	if runtime.GOOS == windows {
+		t.Skip("a file's mode doesn't make it unreadable on Windows")
+	}
 	e := newFollowEnv(t)
 	s, err := Expect(e.cfg, e.repo)
 	if err != nil {

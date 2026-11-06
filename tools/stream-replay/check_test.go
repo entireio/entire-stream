@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -161,6 +162,9 @@ func TestCheckMatchesARedactedReplay(t *testing.T) {
 	}, "\n") + "\n"
 	if err := os.WriteFile(file, []byte(data), 0o600); err != nil {
 		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("fake entire is a shell script")
 	}
 	entire := filepath.Join(dir, "entire")
 	if err := os.WriteFile(entire, []byte("#!/bin/sh\necho tok-123\n"), 0o700); err != nil {

@@ -905,3 +905,26 @@ func TestStartRejectsIncompleteTranscript(t *testing.T) {
 func openShared(path string) (*os.File, error) {
 	return os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
 }
+
+// Between reads the transcript is closed, so the agent can rename a new one
+// over it (Windows refuses that while it is open): an append after that is
+// read on, and a different file at the path is a replaced transcript.
+func TestTranscriptIsClosedBetweenReads(t *testing.T) {
+	data := readFixture(t, fixtures[0])
+	whole := drain(t, newTestSource(t, fileTranscript(fixtures[0])))
+	cut := producingLines(data)[1]
+
+	path := writeTemp(t, data[:cut])
+	s := newTestSource(t, fileTranscript(path))
+	got := drain(t, s)
+	if s.f != nil {
+		t.Fatal("the transcript is open after everything in it was read")
+	}
+	appendFile(t, path, data[cut:])
+	requireSameEvents(t, append(got, drain(t, s)...), whole)
+
+	replaceFile(t, path, data)
+	if _, _, err := s.Next(); !errors.Is(err, ErrTranscriptShrunk) || !strings.Contains(err.Error(), "different file") {
+		t.Fatalf("Next after the transcript was replaced: %v, want ErrTranscriptShrunk (a different file)", err)
+	}
+}

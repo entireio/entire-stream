@@ -341,6 +341,7 @@ printf '%s\n' "$ASSISTANT" >> "$FILE"
 func TestPiHome(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // os.UserHomeDir's on Windows
 	abs := func(p string) string {
 		a, err := filepath.Abs(p)
 		if err != nil {

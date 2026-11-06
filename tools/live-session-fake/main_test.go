@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -71,6 +72,9 @@ func newIngest(t *testing.T) (*ingest, *httptest.Server) {
 // fakeEntire is an entire CLI that prints a token for `entire auth token`.
 func fakeEntire(t *testing.T) string {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("fake entire is a shell script")
+	}
 	path := filepath.Join(t.TempDir(), "entire")
 	body := `#!/bin/sh
 for a in "$@"; do [ "$a" = token ] && { echo tok-123; exit 0; }; done; echo "unexpected $*" >&2; exit 2

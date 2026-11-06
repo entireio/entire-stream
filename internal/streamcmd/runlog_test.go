@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -20,6 +21,9 @@ import (
 // process exited; and no other file.
 func TestRunLogPrunesIdleLogsOnly(t *testing.T) {
 	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("logs are not pruned on Windows yet (follow-up 14)")
+	}
 	repo := t.TempDir()
 	exited := exec.CommandContext(t.Context(), "true")
 	if err := exited.Run(); err != nil {

@@ -118,8 +118,11 @@ type source struct {
 	endMu sync.Mutex
 	ended bool
 
-	mu      sync.Mutex
-	f       *os.File
+	mu sync.Mutex
+	f  *os.File // the transcript, open while reading; nil between reads (park)
+	// held is the file read, while f is closed between reads (park); nil
+	// before the transcript is opened.
+	held    os.FileInfo
 	adapter Adapter
 	off     int64  // bytes read from f
 	buf     []byte // bytes read from f; buf[start:] is not consumed yet
@@ -274,7 +277,7 @@ func (s *source) openFile() error {
 	if err != nil {
 		return fmt.Errorf("sessionsource: opening transcript of session %s: %w", s.t.SessionID, err)
 	}
-	s.f, s.off, s.buf, s.start, s.adapter = f, 0, s.buf[:0], 0, s.t.NewAdapter()
+	s.f, s.held, s.off, s.buf, s.start, s.adapter = f, nil, 0, s.buf[:0], 0, s.t.NewAdapter()
 	s.lines, s.skipping = 0, false
 	s.spawns, s.pending, s.model = newSpawns(s.t.Subagents), nil, ""
 	s.tail, s.mark, s.markEnd = s.tail[:0], s.mark[:0], 0
@@ -286,6 +289,50 @@ func (s *source) closeFile() {
 		_ = s.f.Close()
 		s.f = nil
 	}
+	s.held = nil
+}
+
+// park closes the transcript once everything in it is read, keeping where
+// reading stopped: an agent replaces its transcript atomically (a rename
+// over it: Droid's header rewrite, Cursor's, Node's write-file-atomic), and
+// Windows refuses that while another process has the file open, whatever
+// it shares. So the file is open only while reading; resume reopens it.
+func (s *source) park() {
+	info, err := s.f.Stat()
+	if err != nil {
+		return // keep it open; the next read reports what is wrong
+	}
+	_ = s.f.Close()
+	s.f, s.held = nil, info
+}
+
+// resume reopens the parked transcript where reading stopped. A different
+// file at its path is a replaced transcript, as checkSame reports it: what
+// the agent wrote to the file read before replacing it is in the new one.
+func (s *source) resume() error {
+	f, err := s.t.Open()
+	if err != nil {
+		return fmt.Errorf("sessionsource: reopening transcript of session %s: %w", s.t.SessionID, err)
+	}
+	info, err := f.Stat()
+	switch {
+	case err != nil:
+		err = fmt.Errorf("sessionsource: transcript of session %s: %w", s.t.SessionID, err)
+	case !os.SameFile(s.held, info) && s.t.RewritesInPlace:
+		err = fmt.Errorf("%w: a different file is at its path now", errRewritten)
+	case !os.SameFile(s.held, info):
+		err = fmt.Errorf("%w: a different file is at its path now", ErrTranscriptShrunk)
+	default:
+		if _, err = f.Seek(s.off, io.SeekStart); err != nil {
+			err = fmt.Errorf("sessionsource: transcript of session %s: %w", s.t.SessionID, err)
+		}
+	}
+	if err != nil {
+		_ = f.Close()
+		return err
+	}
+	s.f, s.held = f, nil
+	return nil
 }
 
 // produce returns the event numbered s.next, if the transcript has it yet.
@@ -308,7 +355,11 @@ func (s *source) produce(build bool) (livestream.Event, bool, error) {
 		return e, true, nil
 	}
 	if s.f == nil {
-		if err := s.openFile(); err != nil {
+		open := s.openFile
+		if s.held != nil {
+			open = s.resume
+		}
+		if err := open(); err != nil {
 			return livestream.Event{}, false, err
 		}
 	}
@@ -451,7 +502,11 @@ func (s *source) line() ([]byte, bool, error) {
 		if err != nil && !errors.Is(err, io.EOF) {
 			return nil, false, fmt.Errorf("sessionsource: reading transcript of session %s: %w", s.t.SessionID, err)
 		}
-		return nil, false, s.checkSame()
+		if err := s.checkSame(); err != nil {
+			return nil, false, err
+		}
+		s.park()
+		return nil, false, nil
 	}
 }
 
