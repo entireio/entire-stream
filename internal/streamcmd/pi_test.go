@@ -126,7 +126,8 @@ func TestPiBesideAnotherObserver(t *testing.T) {
 	}
 }
 
-// pi's exit code is the command's, and a pi that wrote nothing is reported.
+// pi's exit code is the command's; a new session pi never wrote has no ID,
+// so no log, and the terminal says nothing either.
 func TestPiExitCode(t *testing.T) {
 	dir := checkout(t)
 	_, api := newIngest(t)
@@ -137,8 +138,8 @@ func TestPiExitCode(t *testing.T) {
 	if !errors.As(err, &exit) || exit.Code != 4 || exit.Agent != piCmd {
 		t.Fatalf("err = %v, want pi's exit code 4\n%s", err, term.String())
 	}
-	if !strings.Contains(statusLogs(t, dir), "no Pi session was streamed") {
-		t.Errorf("summary does not say nothing was streamed:\n%s", statusLogs(t, dir))
+	if logs := statusLogs(t, dir); logs != "" || term.String() != "" {
+		t.Errorf("a session never written left log %q and printed %q", logs, term.String())
 	}
 }
 
@@ -409,7 +410,7 @@ func TestSummaryKeepsPiRefusalsOnly(t *testing.T) {
 	if err := pi.Follow(t.Context(), cfg, s, noStarter{}, end); err != nil {
 		t.Fatal(err)
 	}
-	status.summary(nil, filepath.Join(t.TempDir(), "none.json"))
+	status.summary(nil, filepath.Join(t.TempDir(), "none.json"), false)
 	out := term.String()
 	if !strings.Contains(out, "header names session 0199-bbbb, not 0199-aaaa") {
 		t.Errorf("summary lacks the Pi refusal:\n%s", out)

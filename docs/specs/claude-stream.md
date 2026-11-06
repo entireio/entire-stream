@@ -456,8 +456,10 @@ the ID is read from the file, never from its name:
   the process's exit) from its claim until it closes. When another observer
   holds it, `Claim` and `Open` fail with a `*LockedError` (`errors.Is`
   `ErrSessionLocked`): the lock file and who holds it. A client that takes a
-  lock writes in it, as JSON, its pid, `Config.Holder` and the time; the
-  refused one reads that back (pid 0 when nothing readable is there yet: the
+  lock writes in it, as JSON, its pid, `Config.Holder` and the time, and
+  clears it when it releases the lock; the refused one reads that back, and
+  `ReadHolder` reads it without taking the lock (`entire stream list` marks
+  a session `streaming now (pid N)` while that pid runs) (pid 0 when nothing readable is there yet: the
   holder is between taking the lock and writing it). So observers on one checkout stream different sessions side by side
   but never the same one (they would replace each other's streams). On
   systems without `flock` in the standard library (Windows), the locks are
@@ -682,31 +684,31 @@ never to the terminal (so never into Claude's TUI); the terminal gets only
 the closing lines and the problems after the run (below). The log is the
 session's: `<checkout>/.entire/tmp/logs/<claude|pi|droid|cursor>-<session
 ID>.log`, and every run of the session appends to it. Each run's lines
-start with `entire-stream <version> (pid <pid>)`, the version as `entire
-stream version` prints it, so the runs are told apart and a log sent as
-feedback names its build; then the lines written before `claude` started
+start with `entire-stream <version> (pid <pid>): streaming started`, the
+version as `entire stream version` prints it, so the runs are told apart
+and a log sent as feedback names its build, and end with `streaming
+ended`; between them, the lines written before `claude` started
 (kept until the log opens; a resumed session's stream may start then),
 every line while it runs, and the lines after it exited, the summary
 last, each line timestamped. A new Pi or Droid session has no ID until the
-agent writes its file: its log starts as `<pi|droid>-new-<pid>.log` and is
-renamed after the session when its stream starts (never over a log of that
-session already there; it then keeps its name and says why). An ID that is
-not a plain file name (letters, digits, `.`, `_`, `-`, at most 128, not
-starting with `.`) keeps the pending name too. The log is 0600, never
+agent writes its file: its lines are kept (the first 256) until its stream
+starts, which opens its log; one that never starts, or an ID that is not a
+plain file name (letters, digits, `.`, `_`, `-`, at most 128, not starting
+with `.`), has no log. The log is 0600, never
 written through a symbolic link: a link for `.entire`, `.entire/tmp` or
 `logs` fails the command before `claude` starts; past 1 MiB it moves to
 `<log>.1` and a new one starts. The session's stream state lock, taken
 before the log opens, keeps two runs of one session from writing its log at
 once; runs of other sessions on one checkout (`entire stream claude` and
 `entire stream pi`, or two sessions) never write to or move aside each
-other's log. A run holds its log (a shared `flock`) while it writes it.
-Starting a run removes the session logs beyond the 10 most recently
-written that no run holds (and those moved aside); a held one stays
-whatever its age. On systems without `flock` (not released) no session log
-is removed. It also removes an earlier build's per-run logs
-(`<UTC start>-<pid>-<program>.log`) whose process has exited, and its shared
-`.entire/tmp/stream.log` and `stream.log.1` (best effort; a symbolic link
-there is removed, never followed). After `claude` exits
+other's log. Starting a run removes the session logs beyond the 10 most
+recently written (and those moved aside), except those of a session being
+streamed, whatever their age: its stream state lock's record names a
+running process. A run of an earlier build writes no record, so its log can
+be removed while it streams: it then loses its later lines, never any
+streaming (best effort). Earlier builds' per-run logs
+(`<UTC start>-<pid>-<program>.log`, `.entire/tmp/stream.log`) are left
+alone: delete them by hand. After `claude` exits
 the command
 writes a summary to the log: each session streamed in this run, closed or
 open with its acked events (from the stream state). The terminal gets, per

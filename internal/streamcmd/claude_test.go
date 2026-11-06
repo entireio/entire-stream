@@ -157,7 +157,7 @@ func TestSecondObserverOfASessionFailsWithWhatToDo(t *testing.T) {
 	ran := filepath.Join(t.TempDir(), "ran")
 	fake := script(t, "claude", "touch '"+ran+"'\n")
 	err := Run(t.Context(), append(claudeCommand(t, dir, fake), "--", "--resume", id), strings.NewReader(""), io.Discard, io.Discard)
-	want := "session " + id + " is already being streamed: stop that one first, or stream another session" // its holder, this process, is not named
+	want := fmt.Sprintf("session %s is already being streamed by pid %d: stop that one first, or stream another session", id, os.Getpid()) // held here, by this process
 	if !errors.Is(err, livestream.ErrSessionLocked) || err.Error() != want {
 		t.Fatalf("err = %v, want the lock error and what to do", err)
 	}
@@ -333,7 +333,7 @@ func TestStatusLogRotatesAndKeepsStops(t *testing.T) {
 			t.Fatalf("%s: %v %v", p, info, err)
 		}
 	}
-	s.summary(nil, t.TempDir())
+	s.summary(nil, t.TempDir(), false)
 	if !strings.Contains(term.String(), "live stream s1 stopped: refused") {
 		t.Fatalf("summary = %q", term.String())
 	}
@@ -355,7 +355,7 @@ func TestStatusLogRecordsTheWholeRun(t *testing.T) {
 	}
 	s.line("while claude runs")
 	s.line("after claude exited")
-	s.summary(nil, t.TempDir())
+	s.summary(nil, t.TempDir(), false)
 	s.line("after the summary")
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -366,7 +366,7 @@ func TestStatusLogRecordsTheWholeRun(t *testing.T) {
 		_, msg, _ := strings.Cut(l, " ") // drop the timestamp
 		got = append(got, msg)
 	}
-	want := []string{fmt.Sprintf("entire-stream %s (pid %d)", Version(), os.Getpid()), started, "while claude runs", "after claude exited", "no Claude session was streamed"}
+	want := []string{fmt.Sprintf("entire-stream %s (pid %d): %s", Version(), os.Getpid(), runStarted), started, "while claude runs", "after claude exited", "no Claude session was streamed", runEnded}
 	if !slices.Equal(got, want) {
 		t.Errorf("log lines = %q, want %q", got, want)
 	}
@@ -387,7 +387,7 @@ func TestSummaryPrintsProblemsOnly(t *testing.T) {
 	}
 	s.line("Streaming Claude session c1")
 	s.line("live stream c1 stopped: session_too_large")
-	s.summary(nil, t.TempDir())
+	s.summary(nil, t.TempDir(), false)
 	want := "live stream c1 stopped: session_too_large\n" + "details: " + path + "\n"
 	if term.String() != want {
 		t.Errorf("terminal = %q, want %q", term.String(), want)
@@ -419,7 +419,7 @@ func TestSummaryDropsFailuresAStartRetried(t *testing.T) {
 	} {
 		s.line(l)
 	}
-	s.summary(nil, filepath.Join(t.TempDir(), "none.json"))
+	s.summary(nil, filepath.Join(t.TempDir(), "none.json"), false)
 	out := term.String()
 	if strings.Contains(out, "c1: cannot start") || strings.Contains(out, "Not streaming Pi") || strings.Contains(out, "Not streaming Droid") ||
 		strings.Contains(out, "Not streaming Cursor") || !strings.Contains(out, "c2: cannot start") {

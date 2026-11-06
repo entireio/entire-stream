@@ -16,11 +16,10 @@ const noFollow = 0
 // package uses the standard library only, which has no file lock on these
 // systems (Windows among them). A second observer of the same session is
 // then not refused; the two would take turns replacing each other's streams.
-func lockFile(dir *os.Root, name string, holder []byte) (*os.File, error) {
+func lockFile(dir *os.Root, name string) (*os.File, error) {
 	f, err := openFile(dir, name, os.O_RDWR|os.O_CREATE)
 	if err != nil {
 		return nil, fmt.Errorf("open the stream state lock %s: %w", filepath.Join(dir.Name(), name), err)
 	}
-	writeHolder(f, holder)
 	return f, nil
 }

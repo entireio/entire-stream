@@ -8,10 +8,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/entireio/entire-stream/internal/cursor"
 )
@@ -168,7 +166,7 @@ func runCursor(ctx context.Context, args []string, in io.Reader, out, errout io.
 		status: status, log: logPath,
 	})
 	s.client.Close() // its last reports go to stderr, before the summary
-	status.summary(s.starter.started(), project.Repo)
+	status.summary(s.starter.started(), project.Repo, true)
 	return err
 }
 
@@ -188,22 +186,9 @@ func attachCursor(ctx context.Context, o streamOptions, ref, id string, errout i
 		return fmt.Errorf("attach %s: %w", ref, err)
 	}
 
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	s, err := startStreaming(ctx, o, project, session.ID, status, "Cursor", "entire stream attach cursor:"+session.ID)
-	if err != nil {
-		return err
-	}
-	defer s.client.Close()
-	if err := status.toSessionLog(project.Repo, session.ID); err != nil {
-		return err
-	}
-	status.printf("attached to Cursor session %s (it ran in %s); Ctrl-C stops streaming and leaves the stream open", session.ID, session.Dir)
-	followCtx, cancel := untilFailed(ctx, s.client)
-	err = cursor.Follow(followCtx, cfg, session, s.starter, nil) // no end signal: until Ctrl-C, or streaming stopped for good
-	cancel()
-	stop()
-	return endAttach(s, status, project.Repo, o.context, err, "follow Cursor session "+session.ID)
+	return attachSession(ctx, o, project, status, session.ID, session.Dir, func(ctx context.Context, st *linkStarter) error {
+		return cursor.Follow(ctx, cfg, session, st, nil)
+	})
 }
 
 // cursorListed is the checkout's Cursor sessions, as rows.

@@ -18,7 +18,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/entireio/entire-stream/internal/entireapi"
 	"github.com/entireio/entire-stream/internal/livestream"
@@ -308,7 +307,7 @@ func startStreaming(ctx context.Context, o streamOptions, project *gitCheckout, 
 			Report:     func(msg string) { status.line(agent + " " + msg) },
 		}),
 		link: func(id string) {
-			status.nameLog(id) // a new Pi or Droid session's log, now that its ID is known
+			_ = status.toSessionLog(project.Repo, id) //nolint:errcheck // a new Pi or Droid session's log, now that its ID is known; else the lines stay kept
 			status.line(liveLink(id, apiURL, repoID))
 		},
 	}
@@ -323,18 +322,16 @@ func startStreaming(ctx context.Context, o streamOptions, project *gitCheckout, 
 // log, not to the terminal.
 type SessionStreamedError struct {
 	SessionID string
-	PID       int    // the run streaming it; 0 when unknown
-	Holder    string // that run, e.g. "entire stream claude"; "" when unknown
-	Since     time.Time
+	Holder    livestream.Holder // the run streaming it; zero when unknown
 	Err       error
 }
 
 // Error is short: the session, the pid streaming it when known, and what
-// to do; the holder's command and since when are in the fields and the log.
+// to do; the holder's command and since when are in Holder and the log.
 func (e *SessionStreamedError) Error() string {
 	msg := "session " + e.SessionID + " is already being streamed"
-	if e.PID > 0 {
-		msg += fmt.Sprintf(" by pid %d", e.PID)
+	if e.Holder.PID > 0 {
+		msg += fmt.Sprintf(" by pid %d", e.Holder.PID)
 	}
 	return msg + ": stop that one first, or stream another session"
 }
@@ -347,16 +344,14 @@ func (e *SessionStreamedError) Unwrap() error { return e.Err }
 // lines so far, and the log ends.
 func (s *statusWriter) refused(repo, id string, err error) error {
 	e := &SessionStreamedError{SessionID: id, Err: err}
-	if le, ok := errors.AsType[*livestream.LockedError](err); ok && le.PID != os.Getpid() && processRunning(le.PID) {
-		e.PID, e.Holder, e.Since = le.PID, le.Holder, le.Since
+	if le, ok := errors.AsType[*livestream.LockedError](err); ok && processRunning(le.Holder.PID) {
+		e.Holder = le.Holder
 	}
 	s.printf("not streaming: %v", err)
-	if s.toSessionLog(repo, id) == nil {
-		s.mu.Lock()
-		s.closeLog()
-		s.ended = true
-		s.mu.Unlock()
-	}
+	_ = s.toSessionLog(repo, id) //nolint:errcheck // best effort: the error says what matters
+	s.mu.Lock()
+	s.endLog()
+	s.mu.Unlock()
 	return e
 }
 
