@@ -14,9 +14,11 @@ import (
 const noFollow = syscall.O_NOFOLLOW
 
 // lockFile opens name in dir and takes an exclusive, non-blocking flock on
-// it. The lock lasts until the file is closed or the process exits, so a
-// crashed observer never leaves a session locked.
-func lockFile(dir *os.Root, name string) (*os.File, error) {
+// it, then writes holder (who holds it) in it. The lock lasts until the
+// file is closed or the process exits, so a crashed observer never leaves a
+// session locked. A lock another client holds fails with a *LockedError,
+// with what that client wrote there.
+func lockFile(dir *os.Root, name string, holder []byte) (*os.File, error) {
 	path := filepath.Join(dir.Name(), name)
 	f, err := openFile(dir, name, os.O_RDWR|os.O_CREATE)
 	if err != nil {
@@ -29,11 +31,12 @@ func lockFile(dir *os.Root, name string) (*os.File, error) {
 		}
 	}
 	if err != nil {
-		_ = f.Close()
+		defer f.Close()
 		if errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, fmt.Errorf("%w: %s", ErrSessionLocked, path)
+			return nil, lockedBy(f, path)
 		}
 		return nil, fmt.Errorf("lock the stream state %s: %w", path, err)
 	}
+	writeHolder(f, holder)
 	return f, nil
 }

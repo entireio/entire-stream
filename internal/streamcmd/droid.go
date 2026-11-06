@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"time"
 
 	"github.com/entireio/entire-stream/internal/droid"
 )
@@ -135,16 +134,15 @@ func runDroid(ctx context.Context, args []string, in io.Reader, out, errout io.W
 
 	// A new session has no ID until Droid writes its file: its stream claims
 	// it when it opens.
-	s, err := startStreaming(ctx, o.streamOptions, project, chosen.ID, status, droidLabel)
+	s, err := startStreaming(ctx, o.streamOptions, project, chosen.ID, status, droidLabel, "entire stream "+droidBinName)
 	if err != nil {
 		return err
 	}
 	defer s.client.Close()
-	logPath, err := runLog(project.Repo, droidBinName, time.Now())
+	logPath, err := runLog(project.Repo, droidBinName, chosen.ID)
 	if err != nil {
 		return err
 	}
-	status.printf("status while droid runs: %s", logPath)
 	if chosen.ID == "" {
 		// A new session is the first new file after the folder's files are
 		// noted: note them again, as late as possible, so a session another
@@ -166,6 +164,6 @@ func runDroid(ctx context.Context, args []string, in io.Reader, out, errout io.W
 		status: status, log: logPath,
 	})
 	s.client.Close() // its last reports go to stderr, before the summary
-	status.summary(s.starter.started(), project.Repo, logPath)
+	status.summary(s.starter.started(), project.Repo)
 	return err
 }

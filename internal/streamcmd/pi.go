@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"time"
 
 	"github.com/entireio/entire-stream/internal/pi"
 )
@@ -135,16 +134,15 @@ func runPi(ctx context.Context, args []string, in io.Reader, out, errout io.Writ
 
 	// A new session has no ID until Pi writes its file: its stream claims it
 	// when it opens.
-	s, err := startStreaming(ctx, o.streamOptions, project, chosen.ID, status, "Pi")
+	s, err := startStreaming(ctx, o.streamOptions, project, chosen.ID, status, "Pi", "entire stream "+piBinName)
 	if err != nil {
 		return err
 	}
 	defer s.client.Close()
-	logPath, err := runLog(project.Repo, piBinName, time.Now())
+	logPath, err := runLog(project.Repo, piBinName, chosen.ID)
 	if err != nil {
 		return err
 	}
-	status.printf("status while pi runs: %s", logPath)
 	label := cmp.Or(chosen.ID, chosen.File) // a new file has no ID yet
 	err = launch(ctx, launchConfig{
 		bin: piBin, args: piArgs, dir: dir, in: in, out: out, errout: errout,
@@ -158,6 +156,6 @@ func runPi(ctx context.Context, args []string, in io.Reader, out, errout io.Writ
 		status: status, log: logPath,
 	})
 	s.client.Close() // its last reports go to stderr, before the summary
-	status.summary(s.starter.started(), project.Repo, logPath)
+	status.summary(s.starter.started(), project.Repo)
 	return err
 }

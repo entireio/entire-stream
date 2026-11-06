@@ -56,19 +56,19 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 	}
 	claudeRows, claudeErr := claudeListed(project.Repo)
 	if claudeErr != nil {
-		fmt.Fprintf(errout, "%scannot list Claude sessions: %v\n", statusPrefix, claudeErr)
+		fmt.Fprintf(errout, "cannot list Claude sessions: %v\n", claudeErr)
 	}
 	piRows, piErr := piListed(project.Repo)
 	if piErr != nil {
-		fmt.Fprintf(errout, "%scannot list Pi sessions: %v\n", statusPrefix, piErr)
+		fmt.Fprintf(errout, "cannot list Pi sessions: %v\n", piErr)
 	}
 	droidRows, droidErr := droidListed(project.Repo)
 	if droidErr != nil {
-		fmt.Fprintf(errout, "%scannot list Droid sessions: %v\n", statusPrefix, droidErr)
+		fmt.Fprintf(errout, "cannot list Droid sessions: %v\n", droidErr)
 	}
 	cursorRows, cursorErr := cursorListed(project.Repo)
 	if cursorErr != nil {
-		fmt.Fprintf(errout, "%scannot list Cursor sessions: %v\n", statusPrefix, cursorErr)
+		fmt.Fprintf(errout, "cannot list Cursor sessions: %v\n", cursorErr)
 	}
 	if claudeErr != nil && piErr != nil && droidErr != nil && cursorErr != nil {
 		return errors.New("cannot list the checkout's sessions")
@@ -83,7 +83,7 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 	})
 	streams, err := readSaved(project.Repo)
 	if err != nil {
-		fmt.Fprintf(errout, "%scannot tell which sessions are streamed: %v\n", statusPrefix, err)
+		fmt.Fprintf(errout, "cannot tell which sessions are streamed: %v\n", err)
 	}
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	for _, l := range rows {

@@ -1,6 +1,7 @@
 package livestream
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -13,11 +14,85 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 // ErrSessionLocked is Claim's and Open's error when another client (another
-// observer on the same checkout) holds the session's stream state lock.
+// observer on the same checkout) holds the session's stream state lock: a
+// *LockedError, which says who, matches it with errors.Is.
 var ErrSessionLocked = errors.New("another observer is streaming this session (it holds the session's stream state lock)")
+
+// LockedError is Claim's and Open's error when another client holds
+// session SessionID's stream state lock: the lock file, and who holds it as
+// that client wrote it there when it took the lock (Config.Holder and its
+// pid). PID is 0 when nothing readable is there yet (the holder is between
+// taking the lock and writing it); the PID of a holder that just took the
+// lock may be its predecessor's for that moment.
+type LockedError struct {
+	SessionID string
+	Path      string    // the lock file
+	PID       int       // the holder's process
+	Holder    string    // its Config.Holder, e.g. "entire stream claude"
+	Since     time.Time // when it took the lock
+}
+
+func (e *LockedError) Error() string {
+	msg := ErrSessionLocked.Error() + ": " + e.Path
+	if e.PID > 0 {
+		msg += fmt.Sprintf(", held by pid %d", e.PID)
+		if e.Holder != "" {
+			msg += " (" + e.Holder + ")"
+		}
+		if !e.Since.IsZero() {
+			msg += " since " + e.Since.Format(time.RFC3339)
+		}
+	}
+	return msg
+}
+
+// Is makes errors.Is(err, ErrSessionLocked) true.
+func (e *LockedError) Is(target error) bool { return target == ErrSessionLocked }
+
+// lockHolder is what a lock file holds: who holds the lock.
+type lockHolder struct {
+	PID    int       `json:"pid"`
+	Holder string    `json:"holder,omitempty"`
+	Since  time.Time `json:"since"`
+}
+
+// maxHolderBytes bounds what is read of a lock file.
+const maxHolderBytes = 4 << 10
+
+// holderRecord is this process's lockHolder, holder its description.
+func holderRecord(holder string) []byte {
+	b, err := json.Marshal(lockHolder{PID: os.Getpid(), Holder: holder, Since: time.Now().UTC().Truncate(time.Second)})
+	if err != nil {
+		return nil // never: plain fields; the lock then says nothing of its holder
+	}
+	return append(b, '\n')
+}
+
+// writeHolder replaces f's content, a lock just taken, with holder. It is
+// best effort: who holds a lock is for messages only.
+func writeHolder(f *os.File, holder []byte) {
+	if err := f.Truncate(0); err != nil {
+		return
+	}
+	_, _ = f.WriteAt(holder, 0) //nolint:errcheck // best effort
+}
+
+// lockedBy is the *LockedError for the lock file f at path, which another
+// client holds, with what that client wrote in it.
+func lockedBy(f *os.File, path string) *LockedError {
+	e := &LockedError{Path: path}
+	b := make([]byte, maxHolderBytes)
+	n, _ := f.ReadAt(b, 0) //nolint:errcheck // a short read is what was written
+	var h lockHolder
+	if json.Unmarshal(bytes.TrimSpace(b[:n]), &h) == nil && h.PID > 0 {
+		e.PID, e.Holder, e.Since = h.PID, h.Holder, h.Since
+	}
+	return e
+}
 
 // ErrSourceChanged is what a Source's ResetTo or Next returns, wrapped or as
 // is, when it can no longer produce the events the stream already has (its
@@ -43,7 +118,8 @@ type stateEntry struct {
 // client takes when it first claims the session and holds until it closes.
 // Without a directory it keeps the entries in memory only.
 type stateStore struct {
-	dir *os.Root // nil without a directory, or closed
+	dir    *os.Root // nil without a directory, or closed
+	holder []byte   // written in a lock this client takes (holderRecord)
 
 	mu      sync.Mutex
 	entries map[string]stateEntry
@@ -58,8 +134,8 @@ const maxStateBytes = 64 << 10
 // Its sessions are read as they are claimed. The directory, the files and
 // their locks are never used through a symbolic link: a link planted in the
 // checkout is refused, so nothing is written outside it.
-func openState(dir string) (*stateStore, error) {
-	st := &stateStore{entries: map[string]stateEntry{}, locks: map[string]*os.File{}}
+func openState(dir, holder string) (*stateStore, error) {
+	st := &stateStore{entries: map[string]stateEntry{}, locks: map[string]*os.File{}, holder: holderRecord(holder)}
 	if dir == "" {
 		return st, nil
 	}
@@ -85,8 +161,11 @@ func (st *stateStore) claim(id string, warn func(format string, args ...any)) er
 		return nil
 	}
 	name := stateFileName(id)
-	lock, err := lockFile(st.dir, name+".lock")
+	lock, err := lockFile(st.dir, name+".lock", st.holder)
 	if err != nil {
+		if le, ok := errors.AsType[*LockedError](err); ok {
+			le.SessionID = id
+		}
 		return err
 	}
 	path := filepath.Join(st.dir.Name(), name+".json")
