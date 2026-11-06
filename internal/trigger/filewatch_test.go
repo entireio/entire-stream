@@ -1,6 +1,7 @@
 package trigger
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -228,23 +229,6 @@ func TestSymlinkedFolderIsRefused(t *testing.T) {
 	waitFor(t, w, ok, "f")
 }
 
-// After Unwatch a folder makes no Events.
-func TestUnwatch(t *testing.T) {
-	t.Parallel()
-	home := t.TempDir()
-	mkdir(t, filepath.Join(home, "s"))
-	w := newWatch(t)
-	f := &Folder{Home: home, Path: []string{"s"}}
-	if err := w.Watch(f, nil); err != nil {
-		t.Fatal(err)
-	}
-	write(t, filepath.Join(home, "s", "a"), "x\n")
-	if err := w.Unwatch(f); err != nil {
-		t.Fatal(err)
-	}
-	none(t, w, 3*testOptions.Debounce)
-}
-
 // With nothing changing, Settled closes Quiet after Settle.
 func TestSettleWhenQuiet(t *testing.T) {
 	t.Parallel()
@@ -379,12 +363,59 @@ func TestNoTimerWhileOnlyDeliveryIsLeft(t *testing.T) {
 		pending:  map[Event]time.Time{},
 		ready:    []Event{{Name: "a"}},
 		settling: true, settleAt: now.Add(-time.Millisecond), settleBy: now.Add(time.Second),
+		draining: true, drainLeft: 1,
 	}
-	if at := w.nextDue(now); !at.IsZero() {
+	if at := w.nextDue(); !at.IsZero() {
 		t.Fatalf("next wake at %v (in %v), want none", at, time.Until(at))
 	}
-	w.settleAt = now.Add(time.Millisecond)
-	if at := w.nextDue(now); !at.Equal(w.settleAt) {
+	w.draining, w.settleAt = false, now.Add(time.Millisecond)
+	if at := w.nextDue(); !at.Equal(w.settleAt) {
 		t.Fatalf("next wake at %v, want the settle at %v", at, w.settleAt)
+	}
+}
+
+// Files that keep changing after the settle ended don't hold Settled back,
+// even when the caller reads Events slowly: it closes about QuietMax after
+// Settle, once the Events due then were received.
+func TestSettleBoundedUnderSteadyWritesAndASlowReader(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	mkdir(t, filepath.Join(home, "s"))
+	w := newWatch(t)
+	if err := w.Watch(&Folder{Home: home, Path: []string{"s"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			case <-time.After(2 * time.Millisecond):
+				if err := appendTo(filepath.Join(home, "s", fmt.Sprintf("f%d", i%20)), "x\n"); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		}
+	}()
+	time.Sleep(50 * time.Millisecond)
+	start := time.Now()
+	w.Settle()
+	deadline := time.After(5 * time.Second)
+	for {
+		select {
+		case <-w.Events():
+			time.Sleep(20 * time.Millisecond) // a slow reader
+			continue
+		case <-w.Settled():
+		case <-deadline:
+			t.Fatalf("not settled %v after Settle under steady writes", time.Since(start))
+		}
+		break
+	}
+	if took := time.Since(start); took > testOptions.QuietMax+2*time.Second {
+		t.Fatalf("settled after %v, want about %v", took, testOptions.QuietMax)
 	}
 }

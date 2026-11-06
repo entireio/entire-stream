@@ -74,7 +74,12 @@ type FileWatch struct {
 	// the latest settleBy.
 	settling           bool
 	settleAt, settleBy time.Time
-	settledDone        bool
+	// draining: the settle is over; settled closes once drainLeft more
+	// Events (those due when it ended) were received. Later ones don't
+	// hold it back.
+	draining    bool
+	drainLeft   int
+	settledDone bool
 
 	events   chan Event
 	errs     chan error
@@ -143,23 +148,6 @@ func (w *FileWatch) Watch(f *Folder, match func(name string) bool) error {
 	return err
 }
 
-// Unwatch stops watching f and drops its Events not yet delivered.
-func (w *FileWatch) Unwatch(f *Folder) error {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if _, ok := w.targets[f]; !ok {
-		return nil
-	}
-	delete(w.targets, f)
-	for ev := range w.pending {
-		if ev.Folder == f {
-			delete(w.pending, ev)
-		}
-	}
-	w.ready = slices.DeleteFunc(w.ready, func(ev Event) bool { return ev.Folder == f })
-	return w.refresh()
-}
-
 // Events delivers the debounced Events.
 func (w *FileWatch) Events() <-chan Event { return w.events }
 
@@ -218,7 +206,7 @@ func (w *FileWatch) run() {
 			out, next = w.events, w.ready[0]
 		}
 		var tick <-chan time.Time
-		if at := w.nextDue(now); !at.IsZero() {
+		if at := w.nextDue(); !at.IsZero() {
 			timer.Reset(time.Until(at))
 			tick = timer.C
 		} else {
@@ -232,8 +220,9 @@ func (w *FileWatch) run() {
 		case <-tick:
 		case out <- next:
 			w.mu.Lock()
-			if len(w.ready) > 0 && w.ready[0] == next {
-				w.ready = w.ready[1:]
+			w.ready = w.ready[1:] // only run removes from ready
+			if w.drainLeft > 0 {
+				w.drainLeft--
 			}
 			w.mu.Unlock()
 		case event, ok := <-w.native.Events:
@@ -260,25 +249,33 @@ func (w *FileWatch) run() {
 
 func (w *FileWatch) fail(err error) { w.errs <- err }
 
-// due moves the Events due to ready; when the settle is over it moves them
-// all and closes settled once they were received.
+// due moves the Events due to ready. When the settle ends it moves every
+// pending one too, and settled closes once those, and the ready ones before
+// them, were received.
 func (w *FileWatch) due(now time.Time) {
-	settleOver := w.settling && !w.settledDone && !w.settleAt.After(now)
+	if w.settling && !w.draining && !w.settleAt.After(now) {
+		w.draining = true
+		for ev := range w.pending {
+			delete(w.pending, ev)
+			w.ready = append(w.ready, ev)
+		}
+		w.drainLeft = len(w.ready)
+	}
 	for ev, at := range w.pending {
-		if settleOver || !at.After(now) {
+		if !at.After(now) {
 			delete(w.pending, ev)
 			w.ready = append(w.ready, ev)
 		}
 	}
-	if settleOver && len(w.ready) == 0 {
+	if w.draining && w.drainLeft == 0 && !w.settledDone {
 		w.settledDone = true
 		close(w.settled)
 	}
 }
 
-// nextDue is when run must wake next. A settle that is over is left out:
-// what is left is delivering the ready Events, which wakes run itself.
-func (w *FileWatch) nextDue(now time.Time) time.Time {
+// nextDue is when run must wake next. Once the settle is over, what is left
+// is delivering the ready Events, which wakes run itself.
+func (w *FileWatch) nextDue() time.Time {
 	var next time.Time
 	earliest := func(t time.Time) {
 		if !t.IsZero() && (next.IsZero() || t.Before(next)) {
@@ -288,7 +285,7 @@ func (w *FileWatch) nextDue(now time.Time) time.Time {
 	for _, at := range w.pending {
 		earliest(at)
 	}
-	if w.settling && !w.settledDone && w.settleAt.After(now) {
+	if w.settling && !w.draining {
 		earliest(w.settleAt)
 	}
 	return next
@@ -297,7 +294,7 @@ func (w *FileWatch) nextDue(now time.Time) time.Time {
 // schedule makes ev due after Debounce unless it already is, and pushes back
 // the settle.
 func (w *FileWatch) schedule(ev Event, now time.Time) {
-	if w.settling && !w.settledDone {
+	if w.settling && !w.draining {
 		w.settleAt = now.Add(w.opts.Quiet)
 		if w.settleAt.After(w.settleBy) {
 			w.settleAt = w.settleBy
@@ -413,6 +410,9 @@ func samePaths(a, b map[string]os.FileInfo) bool {
 	return true
 }
 
+// attach makes the subscriptions desired, recording each change in w.paths
+// as it is made, so a failure part way leaves w.paths true and a later
+// refresh removes what it added.
 func (w *FileWatch) attach(desired map[string]os.FileInfo) error {
 	current := w.native.WatchList()
 	for path, info := range desired {
@@ -424,10 +424,12 @@ func (w *FileWatch) attach(desired map[string]os.FileInfo) error {
 			if err := w.remove(path); err != nil {
 				return err
 			}
+			delete(w.paths, path)
 		}
 		if err := w.native.Add(path); err != nil {
 			return fmt.Errorf("trigger: watch %s (check filesystem support and open-file/watch limits): %w", path, err)
 		}
+		w.paths[path] = info
 		after, err := os.Lstat(path)
 		if err != nil || !after.IsDir() || after.Mode()&os.ModeSymlink != 0 || !os.SameFile(info, after) {
 			return fmt.Errorf("trigger: watched folder %s changed while attaching; restart 'entire stream'", path)
@@ -438,9 +440,9 @@ func (w *FileWatch) attach(desired map[string]os.FileInfo) error {
 			if err := w.remove(path); err != nil {
 				return err
 			}
+			delete(w.paths, path)
 		}
 	}
-	w.paths = desired
 	return nil
 }
 

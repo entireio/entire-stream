@@ -23,6 +23,7 @@ func End(ctx context.Context, timeout time.Duration, report func(string), what s
 	for _, s := range sessions {
 		s.Session.Ended()
 	}
+	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	type result struct {
@@ -44,7 +45,7 @@ func End(ctx context.Context, timeout time.Duration, report func(string), what s
 				report(fmt.Sprintf("%s: its last events were not all sent: %v", r.name, r.err))
 			}
 		case <-ctx.Done():
-			if ctx.Err() == context.Canceled {
+			if parent.Err() != nil { // the caller stopped it, not the timeout
 				report(fmt.Sprintf("Stopped sending the last events of %s; %s.", what, left))
 			} else {
 				report(fmt.Sprintf("Gave up sending the last events of %s after %v; %s.", what, timeout, left))

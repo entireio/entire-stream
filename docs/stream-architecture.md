@@ -101,7 +101,7 @@ order, or the stream stops with a visible reason.
 **Interface:** `NewFileWatch(Options)` (`Debounce`, `Quiet`, `QuietMax`:
 250 ms, 750 ms, 5 s by default), `Watch(*Folder, match)` (a `Home` and a
 `Path` below it that may not exist yet; `match` picks the file names that
-count, nil every one), `Unwatch`, `Events()` (`Event{Folder, Name}`; `Name`
+count, nil every one; watching again replaces it), `Events()` (`Event{Folder, Name}`; `Name`
 "" rechecks the folder, a nil `Folder` every folder), `Settle()`,
 `Settled()`, `Errors()`, `Close()`.
 
