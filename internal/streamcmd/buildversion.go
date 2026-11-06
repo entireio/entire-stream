@@ -13,8 +13,8 @@ const versionUsage = "entire stream version"
 // versionAbout describes `entire stream version` in its -h.
 const versionAbout = `Prints this build of entire-stream: its release version (for a local build,
 the pseudo-version Go stamps, or dev) and, when the build recorded it, the
-commit it was built from. Each run's status log in .entire/tmp/logs/ starts
-with the same line.
+commit it was built from. Each run's part of a session's status log in
+.entire/tmp/logs/ starts with the same line.
 `
 
 // version is the release this binary is, set when it is released

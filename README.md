@@ -186,16 +186,27 @@ session, `--agent cursor` and its transcript
 
 For the viewer, `go run ./tools/live-session-fake --context localhost:8180 --api http://localhost:8082 --repo-id 01M5CMNQ3J4T730J7VG190KSD0 --repo-slug <forge/project/repo> --scenario tools` plays a scripted session (`basic`, `tools`, `long` or `drop`) with what a Claude transcript doesn't give yet: turn events, replies growing a few words at a time, drop records. It prints each session's viewer link, and Ctrl-C closes the sessions as detached.
 
-Status never lands in the agent's terminal UI. `entire stream claude`'s (or
-`pi`'s, `droid`'s or `cursor`'s) stderr shows the target and the log path before the agent starts,
-and after it exits a summary per session (`session <id>: closed, N events
-acked`, or open, plus anything that stopped streaming). While it runs,
-status (each session's live link, retries, refusals) goes only to a log of
-this run, `.entire/tmp/logs/<UTC start>-<pid>-<claude|pi|droid|cursor>.log`. The log is
-the whole run's record: it starts with the build's version (`entire stream
-version`) and the lines printed before the agent started, and ends with
-those after it exited and the summary (the newest 10 runs' logs are kept).
-`attach` prints status to stderr.
+`entire stream` prints no status while it streams: all status (the target, each session's live link, retries, refusals, the
+summary per session) goes to the session's log,
+`.entire/tmp/logs/<claude|pi|droid|cursor>-<session ID>.log` (a new Pi or
+Droid session's is named once the agent writes its file), for `attach`
+too. Every run of the session appends to it, each run's part its whole
+record: the build's version (`entire stream version`) and pid, then every
+line, the summary last (`session <id>: closed, N events acked`, or open).
+The 10 most recently written logs are kept, and those of sessions being
+streamed. `entire stream list` marks those `streaming now (pid N)`. The
+terminal gets an error that stops the command, and, when streaming stops, a
+closing line per session with what this run delivered:
+
+```
+streamed claude:<id>: 120 events delivered in 5m12s; the stream is closed
+stopped streaming claude:<id>: 21 events delivered in 16s
+```
+
+then the problems: a stream that stopped (refused by the server, a login refused, a
+session that couldn't start), a session left open or with events not
+acked, then `details: <log>`. Nothing it prints is prefixed: it is plainly
+`entire stream`'s.
 
 Only the agent exiting under `entire stream claude`, `pi`, `droid` or
 `cursor` closes a stream. Stopping otherwise (Ctrl-C on `attach`, a crash)
@@ -209,7 +220,7 @@ Files, in `.entire/tmp/` (kept out of git: `/.entire/tmp/` is added to
 `.git/info/exclude` unless the CLI's `.entire/.gitignore` ignores it already):
 `streams/`, a `<session>.json` and its `.lock` per session (its stream ID and
 acked events; one `entire stream claude`, `pi`, `droid`, `cursor` or `attach`
-per session at a time), and `logs/`, each run's status log (and `<log>.1`, its
+per session at a time), and `logs/`, each session's status log (and `<log>.1`, its
 older part once it passes 1 MiB). A symbolic link at `.entire`, `.entire/tmp`
 or one of these files is refused.
 
@@ -253,8 +264,7 @@ Limits:
 - The server caps a session at 32 MiB: past it that stream stops
   (`session_too_large`), and the checkpoint keeps the full record.
 - A transcript line over 64 MiB is not streamed (it is reported in the status:
-  the run's log in `.entire/tmp/logs/` while the agent runs, stderr for
-  `attach`); the stream goes on after it, and the checkpoint keeps it.
+  the session's log in `.entire/tmp/logs/`); the stream goes on after it, and the checkpoint keeps it.
 - Images stream inline. One that would put its message over 1 MiB is
   replaced by a note (`[entire-stream: N-byte image omitted, …]`); the
   message's text stays, and the checkpoint keeps the image.
@@ -285,8 +295,8 @@ entire stream version              # entire-stream 0.1.0 (<commit>)
 `gh release download` takes the newest release; add its tag (`v0.1.0`)
 after `download` for another one. To update, run the `gh release download …
 | tar …` line again: the installed plugin is a link to `$dir/entire-stream`,
-so the next run uses the new build without reinstalling. Each run's log in
-`.entire/tmp/logs/` starts with the version that wrote it; include it with
+so the next run uses the new build without reinstalling. Each run's part of a
+session's log in `.entire/tmp/logs/` starts with the version that wrote it; include it with
 feedback. `entire plugin remove stream` uninstalls it.
 
 Releasing: push a `v*` tag (`git tag v0.1.0 && git push origin v0.1.0`);

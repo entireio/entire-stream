@@ -111,6 +111,7 @@ type Credentials interface {
 type Config struct {
 	Credentials Credentials
 	StateDir    string       // stream state directory, a file per session; "" keeps it in memory
+	Holder      string       // who this client is ("entire stream claude"), written in the locks it takes
 	Report      func(string) // status lines, serialized; nil discards them
 	HTTPClient  *http.Client // nil: a clone of http.DefaultTransport, one HTTP/2 connection for all streams, no redirects
 	FlushDelay, MinBackoff, MaxBackoff time.Duration // 0: 250 ms, 250 ms, 10 s
@@ -453,8 +454,13 @@ the ID is read from the file, never from its name:
   restart would start a new stream).
 - The client holds a session's lock (`flock`, released by `Client.Close` or
   the process's exit) from its claim until it closes. When another observer
-  holds it, `Claim` and `Open` fail with `ErrSessionLocked`, naming the lock
-  file. So observers on one checkout stream different sessions side by side
+  holds it, `Claim` and `Open` fail with a `*LockedError` (`errors.Is`
+  `ErrSessionLocked`): the lock file and who holds it. A client that takes a
+  lock writes in it, as JSON, its pid, `Config.Holder` and the time, and
+  clears it when it releases the lock; the refused one reads that back, and
+  `ReadHolder` reads it without taking the lock (`entire stream list` marks
+  a session `streaming now (pid N)` while that pid runs) (pid 0 when nothing readable is there yet: the
+  holder is between taking the lock and writing it). So observers on one checkout stream different sessions side by side
   but never the same one (they would replace each other's streams). On
   systems without `flock` in the standard library (Windows), the locks are
   not enforced.
@@ -652,45 +658,72 @@ development, `ENTIRE_STREAM_API` and `ENTIRE_STREAM_REPO_ID` (above).
    `.entire/tmp/` out of git: nothing when git already ignores
    `.entire/tmp/streams/session.json` (the CLI's `.entire/.gitignore` has `tmp/`),
    else `/.entire/tmp/` is added to git's `info/exclude`.
-4. Builds `entireapi.New("entire", --context, checkout, ENTIRE_STREAM_API/ENTIRE_STREAM_REPO_ID)` and
-   gets the token and the target once: not logged in or a repo that isn't
+4. Builds `entireapi.New("entire", --context, checkout, ENTIRE_STREAM_API/ENTIRE_STREAM_REPO_ID)`,
+   then `livestream.NewClient` with `<checkout>/.entire/tmp/streams/` and
+   `Holder` `entire stream claude` (`entire stream attach claude:<id>` for
+   attach), then `Client.Claim` of the session. When another run streams it
+   (`ErrSessionLocked`) the command fails, before the credentials are
+   checked and before `claude` starts, with a `*SessionStreamedError`: one
+   line, `session <id> is already being streamed by pid 4321: stop that one
+   first, or stream another session`, the pid while that run is still
+   running (without `by pid …` when it is not known; the error's fields also
+   have the run's command and since when). The refusal itself, with the lock file, goes to the session's log
+   with the run's lines so far. One per session at a time; other sessions of
+   the checkout stream side by side.
+5. Gets the token and the target once: not logged in or a repo that isn't
    onboarded fails before Claude starts; other failures are reported and
    retried by the client.
-5. `livestream.NewClient` with `<checkout>/.entire/tmp/streams/`, then
-   `Client.Claim` of the session; when another `entire stream claude` or
-   `attach` streams it (`ErrSessionLocked`) it fails before `claude` starts,
-   saying to stop that one first or stream another session. One per session
-   at a time; other sessions of the checkout stream side by side.
 6. Starts `claude.Follow` and runs `claude` with the arguments, the
    inherited stdin/stdout/stderr and environment.
 
-Status lines are prefixed `entire stream: ` and never carry content or the
+Status lines never carry content or the
 token: the target, each session's live link the first time it starts
 (the API's viewer stream URL; a viewer deep link is a follow-up),
-retries and refusals. They never land in Claude's terminal UI: they go to
-stderr only before `claude` starts (the target and the log's path) and
-after it exits; while it runs only to a log of this run. The log records
-the whole run, each line timestamped: it starts with the lines printed
-before `claude` started (a resumed session's stream may start then),
-gets every line while it runs, and the lines after it exited, the summary
-included (stderr gets those too). The log is `<checkout>/.entire/tmp/logs/<UTC start>-<pid>-<claude|pi|droid|cursor>.log`
-(0600, never through a symbolic link: a link for `.entire`, `.entire/tmp`
-or `logs` fails the command before `claude` starts; past 1 MiB it moves to
-`<log>.1` and a new one starts; a new log's first line is
-`entire-stream <version>`, as `entire stream version` prints it, so a log
-sent as feedback names its build). Each run has its own, so `entire stream
-claude` and `entire stream pi` (or two sessions) running at once on one
-checkout never write to or move aside each other's log. Starting a run
-removes the logs of the runs before the newest 10 whose process has
-exited; a running one's log stays whatever its age. It also removes an
-earlier build's shared `.entire/tmp/stream.log` and `stream.log.1` (best
-effort; a symbolic link there is removed, never followed). After `claude` exits
+retries, refusals and the summary. They go only to the session's log,
+never to the terminal (so never into Claude's TUI); the terminal gets only
+the closing lines and the problems after the run (below). The log is the
+session's: `<checkout>/.entire/tmp/logs/<claude|pi|droid|cursor>-<session
+ID>.log`, and every run of the session appends to it. Each run's lines
+start with `entire-stream <version> (pid <pid>): streaming started`, the
+version as `entire stream version` prints it, so the runs are told apart
+and a log sent as feedback names its build, and end with `streaming
+ended`; between them, the lines written before `claude` started
+(kept until the log opens; a resumed session's stream may start then),
+every line while it runs, and the lines after it exited, the summary
+last, each line timestamped. A new Pi or Droid session has no ID until the
+agent writes its file: its lines are kept (the first 256) until its stream
+starts, which opens its log; one that never starts, or an ID that is not a
+plain file name (letters, digits, `.`, `_`, `-`, at most 128, not starting
+with `.`), has no log. The log is 0600, never
+written through a symbolic link: a link for `.entire`, `.entire/tmp` or
+`logs` fails the command before `claude` starts; past 1 MiB it moves to
+`<log>.1` and a new one starts. The session's stream state lock, taken
+before the log opens, keeps two runs of one session from writing its log at
+once; runs of other sessions on one checkout (`entire stream claude` and
+`entire stream pi`, or two sessions) never write to or move aside each
+other's log. Starting a run removes the session logs beyond the 10 most
+recently written (and those moved aside), except those of a session being
+streamed, whatever their age: its stream state lock's record names a
+running process. A run of an earlier build writes no record, so its log can
+be removed while it streams: it then loses its later lines, never any
+streaming (best effort). Earlier builds' per-run logs
+(`<UTC start>-<pid>-<program>.log`, `.entire/tmp/stream.log`) are left
+alone: delete them by hand. After `claude` exits
 the command
-prints a summary on stderr: each session streamed in this run, closed or
-open with its acked events (from the stream state), the lines logged while
-`claude` ran that mean streaming stopped (a stream stopped by the server, a
-login refused, a session that couldn't start, the watch failing), and the
-log's path. While `claude` runs, Ctrl-C is left to it (the terminal delivers
+writes a summary to the log: each session streamed in this run, closed or
+open with its acked events (from the stream state). The terminal gets, per
+session that went well (its subagents counted in it), a closing line with
+what this run delivered (events acked since the run started, or all of a
+stream it started) and how long it streamed: `streamed claude:<id>: N events
+delivered in 5m12s; the stream is closed`, or `stopped streaming
+claude:<id>: N events delivered in 16s` (a stream left open); no session streamed prints none. Then the problems: the lines
+that mean streaming stopped (a stream stopped by the server, a login
+refused, a session that couldn't start, the watch failing), a session whose
+delivery is unknown, left open (the agent's exit should have closed it) or
+with events not acked, and a log that couldn't be written; then
+`details: <log>`. An error that stops the command is printed as it is.
+Nothing the command prints is prefixed (`entire stream` is plainly what
+printed it); `list`'s warnings neither. While `claude` runs, Ctrl-C is left to it (the terminal delivers
 it to `claude`; the command ignores it); the first SIGTERM or SIGHUP is
 forwarded, and a second one kills a `claude` that ignored the first.
 When `claude` exits the command closes `Follow`'s `end` (the settle, then
@@ -711,10 +744,16 @@ that sends the whole transcript.
    says what was found and touches nothing.
 3. Steps 3 to 5 above, then `claude.Follow` with no end: history from line 1
    (or resumed from the stream state), then live writes, with its subagents.
-   Status goes to stderr.
+   Status goes to the session's log, `claude-<id>.log`, as for `entire
+   stream claude`; attach prints its closing line when it stops, then any
+   problem (a stream left open is not one: only events not acked are).
 4. Ctrl-C (SIGINT) or SIGTERM stops it: the streams are stopped, never
    closed (there is no end signal for a session someone else started), and
-   the summary says so. The next `attach`, or `entire stream claude -- --resume
+   the summary says so. A client that stopped for good (`Client.Failed`: the
+   login refused after a token refresh) ends it too, nothing more being
+   sent: the command fails with `streaming stopped: <why>`, said once, and,
+   with no `--context` given, `(no --context was given: the default login's
+   token was sent)`. The next `attach`, or `entire stream claude -- --resume
    <id>`, resumes the same stream.
 
 ### `entire stream list`

@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -73,8 +72,8 @@ func TestPiExitClosesTheSession(t *testing.T) {
 	if len(got) == 0 || got[0] != kindOpen || got[len(got)-1] != kindClose || !slices.Contains(got, kindConfig) {
 		t.Fatalf("stored %v, want the session opened, its config, and closed\n%s", got, term.String())
 	}
-	if !strings.Contains(term.String(), "session "+fakePiID+": closed") {
-		t.Errorf("summary does not report the closed session:\n%s", term.String())
+	if !strings.Contains(statusLogs(t, dir), "session "+fakePiID+": closed") {
+		t.Errorf("summary does not report the closed session:\n%s", statusLogs(t, dir))
 	}
 }
 
@@ -110,7 +109,7 @@ func TestPiBesideAnotherObserver(t *testing.T) {
 	r = writingPi(t, dir, api, write)
 	file := writePiSession(t, r.home, repo)
 	err = Run(t.Context(), append(r.args, "--", piSessionOption, file), strings.NewReader(""), io.Discard, io.Discard)
-	if !errors.Is(err, livestream.ErrSessionLocked) || !strings.Contains(err.Error(), "streams session "+fakePiID) {
+	if !errors.Is(err, livestream.ErrSessionLocked) || !strings.Contains(err.Error(), "session "+fakePiID+" is already being streamed") {
 		t.Fatalf("resuming a held session: err = %v, want the lock error", err)
 	}
 	if got := r.agentArgs(t); got != nil {
@@ -127,7 +126,8 @@ func TestPiBesideAnotherObserver(t *testing.T) {
 	}
 }
 
-// pi's exit code is the command's, and a pi that wrote nothing is reported.
+// pi's exit code is the command's; a new session pi never wrote has no ID,
+// so no log, and the terminal says nothing either.
 func TestPiExitCode(t *testing.T) {
 	dir := checkout(t)
 	_, api := newIngest(t)
@@ -138,8 +138,8 @@ func TestPiExitCode(t *testing.T) {
 	if !errors.As(err, &exit) || exit.Code != 4 || exit.Agent != piCmd {
 		t.Fatalf("err = %v, want pi's exit code 4\n%s", err, term.String())
 	}
-	if !strings.Contains(term.String(), "no Pi session was streamed") {
-		t.Errorf("summary does not say nothing was streamed:\n%s", term.String())
+	if logs := statusLogs(t, dir); logs != "" || term.String() != "" {
+		t.Errorf("a session never written left log %q and printed %q", logs, term.String())
 	}
 }
 
@@ -331,7 +331,7 @@ printf '%s\n' "$ASSISTANT" >> "$FILE"
 			if got, err := os.ReadFile(ranIn); err != nil || strings.TrimSpace(string(got)) != sub {
 				t.Errorf("pi ran in %q (%v), want %s where the session ran", got, err, sub)
 			}
-			if out := term.String(); !strings.Contains(out, "resuming Pi session "+fakePiID+" in sub, where it ran") {
+			if out := statusLogs(t, dir); !strings.Contains(out, "resuming Pi session "+fakePiID+" in sub, where it ran") {
 				t.Errorf("the launch folder is not reported:\n%s", out)
 			}
 		})
@@ -410,8 +410,7 @@ func TestSummaryKeepsPiRefusalsOnly(t *testing.T) {
 	if err := pi.Follow(t.Context(), cfg, s, noStarter{}, end); err != nil {
 		t.Fatal(err)
 	}
-	status.toTerminal()
-	status.summary(nil, filepath.Join(t.TempDir(), "none.json"), logPath)
+	status.summary(nil, filepath.Join(t.TempDir(), "none.json"), false)
 	out := term.String()
 	if !strings.Contains(out, "header names session 0199-bbbb, not 0199-aaaa") {
 		t.Errorf("summary lacks the Pi refusal:\n%s", out)
@@ -422,9 +421,8 @@ func TestSummaryKeepsPiRefusalsOnly(t *testing.T) {
 }
 
 // `entire stream claude` and `entire stream pi` running at once on one
-// checkout each log to a file of their own: neither's lines reach the
-// other's log (which one of them would rotate under the other), and each
-// summary names its own.
+// checkout each log to their session's file: neither's lines reach the
+// other's log (which one of them would rotate under the other).
 func TestConcurrentRunsKeepTheirOwnLogs(t *testing.T) {
 	dir := checkout(t)
 	repo, err := filepath.EvalSymlinks(dir)
@@ -464,18 +462,13 @@ for i in $(seq 400); do [ -e '`+done+`' ] && break; sleep 0.05; done
 		t.Fatalf("pi: %v\n%s", piErr, piTerm.String())
 	}
 
-	logOf := func(term, program string) string {
-		t.Helper()
-		m := regexp.MustCompile(`status while ` + program + ` ran: (\S+)`).FindStringSubmatch(term)
-		if m == nil {
-			t.Fatalf("the %s summary names no log:\n%s", program, term)
-		}
-		if !strings.HasPrefix(m[1], filepath.Join(repo, stateDir)+string(filepath.Separator)) {
-			t.Errorf("%s's log %s is not under %s", program, m[1], stateDir)
-		}
-		return m[1]
+	args := c.agentArgs(t)
+	i := slices.Index(args, "--session-id")
+	if i < 0 || i+1 == len(args) {
+		t.Fatalf("claude ran with %q, want a --session-id", args)
 	}
-	claudeLog, piLog := logOf(claudeTerm.String(), claudeCmd), logOf(piTerm.String(), piCmd)
+	claudeLog := checkRunLog(t, dir, claudeTerm.String(), claudeCmd, args[i+1])
+	piLog := checkRunLog(t, dir, piTerm.String(), piCmd, fakePiID)
 	if claudeLog == piLog {
 		t.Fatalf("both runs log to %s", claudeLog)
 	}

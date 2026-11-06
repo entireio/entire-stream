@@ -6,12 +6,17 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/entireio/entire-stream/internal/livestream"
 )
 
 const attachedID = "44444444-4444-4444-8444-444444444444"
@@ -131,8 +136,13 @@ func TestAttachStreamsHistoryThenLiveAndResumes(t *testing.T) {
 	if got := e.in.stored(attachedID); !slices.Equal(got, records(3)) {
 		t.Fatalf("stored %v, want %v (no session.close)\n%s", got, records(3), stderr)
 	}
-	if !strings.Contains(stderr, "session "+attachedID+": open") {
-		t.Errorf("the summary does not say the stream is open:\n%s", stderr)
+	// Only the closing line, with what this attach delivered (the open and
+	// three records).
+	if !regexp.MustCompile(`^stopped streaming claude:` + attachedID + `: 4 events delivered in [0-9]+s\n$`).MatchString(stderr) {
+		t.Errorf("attach printed %q, want its closing line only", stderr)
+	}
+	if !strings.Contains(statusLogs(t, e.repo), "session "+attachedID+": open") {
+		t.Errorf("the summary does not say the stream is open:\n%s", statusLogs(t, e.repo))
 	}
 
 	appendTo(t, path, transcriptLine(sub, attachedID, 4)) // written while nobody attached
@@ -141,8 +151,12 @@ func TestAttachStreamsHistoryThenLiveAndResumes(t *testing.T) {
 	appendTo(t, path, transcriptLine(sub, attachedID, 5))
 	waitFor(t, "the next live line", func() bool { return len(e.in.stored(attachedID)) == 6 })
 	time.Sleep(300 * time.Millisecond) // a duplicate or a close would arrive by now
-	if stderr, err := stop(); err != nil {
+	stderr, err = stop()
+	if err != nil {
 		t.Fatalf("second attach: %v\n%s", err, stderr)
+	}
+	if want := ": 2 events delivered in "; !strings.Contains(stderr, want) { // this attach's, not the stream's 6
+		t.Errorf("second attach printed %q, want %q", stderr, want)
 	}
 	if got := e.in.stored(attachedID); !slices.Equal(got, records(5)) {
 		t.Fatalf("stored %v, want %v", got, records(5))
@@ -253,7 +267,42 @@ func TestAttachPi(t *testing.T) {
 	if len(got) == 0 || got[0] != kindOpen || slices.Contains(got, kindClose) {
 		t.Fatalf("stored %v, want the session opened with its records and not closed\n%s", got, stderr)
 	}
-	if !strings.Contains(stderr, "attached to Pi session "+fakePiID) {
-		t.Errorf("attach does not say which Pi session it attached:\n%s", stderr)
+	if log := statusLogs(t, e.repo); !strings.Contains(log, "attached to Pi session "+fakePiID) {
+		t.Errorf("attach does not say which Pi session it attached:\n%s", log)
+	}
+}
+
+// An attach whose login the server refuses (401, also after a token
+// refresh) sends nothing more, so it ends by itself instead of waiting for
+// Ctrl-C: with the refusal as its error, said once, and a hint that no
+// --context was given.
+func TestAttachEndsWhenTheLoginIsRefused(t *testing.T) {
+	e := newAttachEnv(t)
+	refusing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(refusing.Close)
+	t.Setenv(apiEnv, refusing.URL)
+	appendTo(t, e.transcript(e.repo, attachedID), transcriptLine(e.repo, attachedID, 1))
+
+	var stderr syncBuffer
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(t.Context(), e.args("attach", "claude:"+attachedID), strings.NewReader(""), &stderr, &stderr)
+	}()
+	var err error
+	select {
+	case err = <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatalf("attach still runs after its login was refused\n%s", statusLogs(t, e.repo))
+	}
+	if !errors.Is(err, livestream.ErrUnauthorized) || !strings.HasPrefix(err.Error(), "streaming stopped: ") || !strings.Contains(err.Error(), "no --context was given") {
+		t.Errorf("err = %v, want the refused login, with the --context hint", err)
+	}
+	if strings.Contains(stderr.String(), livestream.ErrUnauthorized.Error()) {
+		t.Errorf("the refusal is printed besides the error:\n%s", stderr.String())
+	}
+	if !strings.Contains(statusLogs(t, e.repo), livestream.ErrUnauthorized.Error()) {
+		t.Errorf("the session's log lacks the refusal:\n%s", statusLogs(t, e.repo))
 	}
 }

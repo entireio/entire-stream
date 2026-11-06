@@ -13,6 +13,7 @@ import (
 
 	"github.com/entireio/entire-stream/internal/claude"
 	"github.com/entireio/entire-stream/internal/droid"
+	"github.com/entireio/entire-stream/internal/livestream"
 	"github.com/entireio/entire-stream/internal/pi"
 )
 
@@ -99,20 +100,51 @@ func runAttach(ctx context.Context, args []string, errout io.Writer) error {
 		return fmt.Errorf("attach %s: %w", ref, err)
 	}
 
+	return attachSession(ctx, o, project, status, id, session.Dir, func(ctx context.Context, st *linkStarter) error {
+		return claude.Follow(ctx, cfg, session, st, nil)
+	})
+}
+
+// attachSession streams session id of status's agent (it ran in dir) with
+// follow, which has no end signal, until Ctrl-C or SIGTERM, or until the
+// client stopped for good (its login refused: nothing more would be sent);
+// then it writes the summary, leaving the stream open. Status goes to the
+// session's log. A client that stopped for good is the error (said once:
+// the summary leaves it to the error), with a hint when no --context was
+// given.
+func attachSession(ctx context.Context, o streamOptions, project *gitCheckout, status *statusWriter, id, dir string,
+	follow func(ctx context.Context, st *linkStarter) error,
+) error {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	s, err := startStreaming(ctx, o, project, id, status, "Claude")
+	s, err := startStreaming(ctx, o, project, id, status, status.agent, "entire stream attach "+status.program+":"+id)
 	if err != nil {
 		return err
 	}
 	defer s.client.Close()
-	status.printf("attached to Claude session %s (it ran in %s); Ctrl-C stops streaming and leaves the stream open", id, session.Dir)
-	err = claude.Follow(ctx, cfg, session, s.starter, nil) // no end signal: until Ctrl-C
-	stop()
+	if err := status.toSessionLog(project.Repo, id); err != nil {
+		return err
+	}
+	status.printf("attached to %s session %s (it ran in %s); Ctrl-C stops streaming and leaves the stream open", status.agent, id, dir)
+	followCtx, cancel := context.WithCancel(ctx)
+	defer context.AfterFunc(s.client.Context(), cancel)()
+	err = follow(followCtx, s.starter)
+	cancel()
+	fatal := s.client.Fatal()
 	s.client.Close()
-	status.summary(s.starter.started(), project.Repo, "")
-	if err != nil {
-		return fmt.Errorf("follow Claude session %s: %w", id, err)
+	if fatal != nil {
+		status.dropProblem(fatal.Error())
+	}
+	status.summary(s.starter.started(), project.Repo, false)
+	switch {
+	case fatal != nil:
+		hint := ""
+		if o.context == "" && errors.Is(fatal, livestream.ErrUnauthorized) {
+			hint = " (no --context was given: the default login's token was sent)"
+		}
+		return fmt.Errorf("streaming stopped: %w%s", fatal, hint)
+	case err != nil:
+		return fmt.Errorf("follow %s session %s: %w", status.agent, id, err)
 	}
 	return nil
 }
@@ -134,23 +166,10 @@ func attachPi(ctx context.Context, o streamOptions, ref, id string, errout io.Wr
 		return fmt.Errorf("attach %s: %w", ref, err)
 	}
 
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	s, err := startStreaming(ctx, o, project, session.ID, status, "Pi")
-	if err != nil {
-		return err
-	}
-	defer s.client.Close()
 	// id may be a prefix: name the session by its full ID from here on.
-	status.printf("attached to Pi session %s (it ran in %s); Ctrl-C stops streaming and leaves the stream open", session.ID, session.Dir)
-	err = pi.Follow(ctx, cfg, session, s.starter, nil) // no end signal: until Ctrl-C
-	stop()
-	s.client.Close()
-	status.summary(s.starter.started(), project.Repo, "")
-	if err != nil {
-		return fmt.Errorf("follow Pi session %s: %w", session.ID, err)
-	}
-	return nil
+	return attachSession(ctx, o, project, status, session.ID, session.Dir, func(ctx context.Context, st *linkStarter) error {
+		return pi.Follow(ctx, cfg, session, st, nil)
+	})
 }
 
 // attachDroid is runAttach for droid:<id>.
@@ -170,21 +189,8 @@ func attachDroid(ctx context.Context, o streamOptions, ref, id string, errout io
 		return fmt.Errorf("attach %s: %w", ref, err)
 	}
 
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	s, err := startStreaming(ctx, o, project, session.ID, status, droidLabel)
-	if err != nil {
-		return err
-	}
-	defer s.client.Close()
 	// id may be a prefix: name the session by its full ID from here on.
-	status.printf("attached to Droid session %s (it ran in %s); Ctrl-C stops streaming and leaves the stream open", session.ID, session.Dir)
-	err = droid.Follow(ctx, cfg, session, s.starter, nil) // no end signal: until Ctrl-C
-	stop()
-	s.client.Close()
-	status.summary(s.starter.started(), project.Repo, "")
-	if err != nil {
-		return fmt.Errorf("follow Droid session %s: %w", session.ID, err)
-	}
-	return nil
+	return attachSession(ctx, o, project, status, session.ID, session.Dir, func(ctx context.Context, st *linkStarter) error {
+		return droid.Follow(ctx, cfg, session, st, nil)
+	})
 }

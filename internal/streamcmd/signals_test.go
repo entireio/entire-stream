@@ -79,8 +79,9 @@ exit 5
 			if !errors.As(err, &exit) || exit.Code != 5 {
 				t.Errorf("err = %v, want claude's exit code 5", err)
 			}
-			if out := term.String(); !strings.Contains(out, "open (the next run or attach resumes it)") {
-				t.Errorf("summary does not report the stream open:\n%s", out)
+			// Left open, though claude exited: a problem, so the terminal hears of it.
+			if out := term.String(); !strings.HasPrefix(out, "session ") || !strings.Contains(out, ": open") || !strings.Contains(out, "\ndetails: ") {
+				t.Errorf("summary does not report the stream open with events unacked:\n%s", out)
 			}
 		})
 	}

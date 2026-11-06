@@ -56,19 +56,19 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 	}
 	claudeRows, claudeErr := claudeListed(project.Repo)
 	if claudeErr != nil {
-		fmt.Fprintf(errout, "%scannot list Claude sessions: %v\n", statusPrefix, claudeErr)
+		fmt.Fprintf(errout, "cannot list Claude sessions: %v\n", claudeErr)
 	}
 	piRows, piErr := piListed(project.Repo)
 	if piErr != nil {
-		fmt.Fprintf(errout, "%scannot list Pi sessions: %v\n", statusPrefix, piErr)
+		fmt.Fprintf(errout, "cannot list Pi sessions: %v\n", piErr)
 	}
 	droidRows, droidErr := droidListed(project.Repo)
 	if droidErr != nil {
-		fmt.Fprintf(errout, "%scannot list Droid sessions: %v\n", statusPrefix, droidErr)
+		fmt.Fprintf(errout, "cannot list Droid sessions: %v\n", droidErr)
 	}
 	cursorRows, cursorErr := cursorListed(project.Repo)
 	if cursorErr != nil {
-		fmt.Fprintf(errout, "%scannot list Cursor sessions: %v\n", statusPrefix, cursorErr)
+		fmt.Fprintf(errout, "cannot list Cursor sessions: %v\n", cursorErr)
 	}
 	if claudeErr != nil && piErr != nil && droidErr != nil && cursorErr != nil {
 		return errors.New("cannot list the checkout's sessions")
@@ -81,9 +81,19 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 	slices.SortFunc(rows, func(a, b listed) int {
 		return cmp.Or(b.modified.Compare(a.modified), strings.Compare(a.ref, b.ref))
 	})
-	streams, err := readSaved(project.Repo)
+	root, err := openStreams(project.Repo)
+	streams := map[string]livestream.Saved{}
+	if errors.Is(err, fs.ErrNotExist) {
+		err = nil
+	}
+	if root != nil {
+		defer root.Close()
+		if streams, err = livestream.ReadSaved(root); err != nil {
+			err = fmt.Errorf("read the stream state %s: %w", filepath.Join(project.Repo, streamsDir), err)
+		}
+	}
 	if err != nil {
-		fmt.Fprintf(errout, "%scannot tell which sessions are streamed: %v\n", statusPrefix, err)
+		fmt.Fprintf(errout, "cannot tell which sessions are streamed: %v\n", err)
 	}
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	for _, l := range rows {
@@ -92,6 +102,11 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 			mark = "\tstream open"
 			if saved.Closed {
 				mark = "\tstream closed"
+			}
+		}
+		if root != nil {
+			if h, live := liveHolder(root, l.id); live {
+				mark = fmt.Sprintf("\tstreaming now (pid %d)", h.PID)
 			}
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s%s\n", l.ref, relativeDir(project.Repo, l.dir), l.modified.Local().Format("2006-01-02 15:04:05"), size(l.size), mark)
@@ -161,20 +176,12 @@ func writeErr(err error) error {
 // stream state, read only and never through a symbolic link. No state is no
 // sessions.
 func readSaved(repo string) (map[string]livestream.Saved, error) {
-	root, err := os.OpenRoot(repo)
-	if err != nil {
-		return nil, fmt.Errorf("open the checkout: %w", err)
+	root, err := openStreams(repo)
+	if errors.Is(err, fs.ErrNotExist) {
+		return map[string]livestream.Saved{}, nil
 	}
-	for _, name := range strings.Split(streamsDir, "/") {
-		child, err := localfs.Child(root, name)
-		_ = root.Close()
-		if errors.Is(err, fs.ErrNotExist) {
-			return map[string]livestream.Saved{}, nil
-		}
-		if err != nil {
-			return nil, fmt.Errorf("the stream state's directory: %w", err)
-		}
-		root = child
+	if err != nil {
+		return nil, err
 	}
 	defer root.Close()
 	saved, err := livestream.ReadSaved(root)
@@ -182,6 +189,24 @@ func readSaved(repo string) (map[string]livestream.Saved, error) {
 		return nil, fmt.Errorf("read the stream state %s: %w", filepath.Join(repo, streamsDir), err)
 	}
 	return saved, nil
+}
+
+// openStreams opens the checkout's stream state directory, read only and
+// never through a symbolic link; an fs.ErrNotExist when there is none.
+func openStreams(repo string) (*os.Root, error) {
+	root, err := os.OpenRoot(repo)
+	if err != nil {
+		return nil, fmt.Errorf("open the checkout: %w", err)
+	}
+	for _, name := range strings.Split(streamsDir, "/") {
+		child, err := localfs.Child(root, name)
+		_ = root.Close()
+		if err != nil {
+			return nil, fmt.Errorf("the stream state's directory: %w", err)
+		}
+		root = child
+	}
+	return root, nil
 }
 
 // relativeDir is dir relative to the checkout root ("." for the root).

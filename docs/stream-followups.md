@@ -326,8 +326,8 @@ what, why, and where it goes, following
     it from `startStreaming`). An earlier build's `streaming.json` and
     `streaming.json.lock` in `.entire/tmp/` stay for now: a run of that
     build may still hold the lock, so they can go only once no such run
-    can be left (its `stream.log` and `stream.log.1` are removed at the
-    start of each run, `runLog`).
+    can be left (so do its `stream.log`, `stream.log.1` and per-run logs in
+    `.entire/tmp/logs/`; nothing removes them now).
 
 ## Content caps
 
