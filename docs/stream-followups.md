@@ -559,15 +559,25 @@ what, why, and where it goes, following
     counts, or save `lastSeq` when events are numbered) and `streamcmd`
     (`summary`).
 
-61. **Windows: renames over a transcript while it is read.** What: measure,
-    and if needed shorten, the time a read holds a transcript open (reading
-    to its end in one go, fewer reads per wake). Why: Windows refuses to
-    rename a file over one another process has open, so an agent's atomic
-    rewrite fails while `sessionsource` reads the transcript (it is closed
-    between reads). On Windows Server 2025 (with 523dcf2, which also reopened
-    the path at each end of file) a loop renaming over a real Droid
-    transcript every 15 ms, appending a line each time, saw 10% of renames
-    refused with an observer (2% with lines that make no records, 0%
-    without). Real agents rewrite far less often; graceful-fs (in
-    `write-file-atomic`) retries such a rename, Node's plain `fs.rename`
-    doesn't. Where: `sessionsource` (`line`, `park`).
+61. **Windows: renames over a transcript while it is read.** What: make an
+    agent's rename over a transcript wait for the reader instead of failing,
+    if the agents need it: first check whether Droid and Cursor replace
+    their transcript by rename or rewrite it in place (truncate and write,
+    which never conflicts); if by rename, hold a read-handle oplock
+    (`FSCTL_REQUEST_OPLOCK`, READ|HANDLE caching, through
+    `syscall.DeviceIoControl`, still standard library only) and close the
+    file on its break, so the rename waits for the close. Why: Windows
+    refuses to rename a file over one another process has open, and
+    `sessionsource` has the transcript open while it reads it (it is closed
+    between reads). On Windows Server 2025 (e909a31), with a real Droid
+    transcript appended every 15 ms: a rename after every append was
+    refused 66 and 58 times of 300 (about 20%; 31 of 300 with 523dcf2,
+    which reopened the path at each end of file), a rename every 25th
+    append 5 of 20; with no observer 0 of 20 and 0 of 50. The stream itself
+    stayed whole (303 records folding byte for byte). Droid 1.5.0's Windows
+    build renames a temporary file over a session file at least when it
+    claims a session for an organization (`renameSync(tempPath,
+    sessionPath)`, an error returned, no retry); its header rewrites were not
+    traced. graceful-fs (in `write-file-atomic`) retries such a rename,
+    Node's plain `fs.rename` doesn't. Where: `sessionsource` (`line`,
+    `park`), with the Windows part in a `_windows.go` file.
