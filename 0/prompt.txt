@@ -1,0 +1,18 @@
+why do we still ne this? internal/streamcmd/runlog.go
+
+---
+
+it's ok. look for dead code
+
+---
+
+commit and push
+
+---
+
+Address Entire trail finding 01M6RNWHRC2KTZ80Y7BQX83K6W (low, internal/livestream/state.go:186): `claim` now writes the holder record (`writeHolder`) right after taking the lock. The `errNotRegular` branch then closes the lock with a bare `lock.Close()`. Only `stateStore.close` truncates the record, so this path leaves a record naming this live pid in the lock file. While this process runs, `liveHolder` and `ReadHolder` report that session as streamed. That keeps `pruneLogs` from removing its log, and attach/list may show a stream that isn't running. Truncate the record before closing on this error path.
+Read it with `entire trail finding show 01M6RNWHRC2KTZ80Y7BQX83K6W` first.
+
+---
+
+is it legit?
