@@ -1,0 +1,25 @@
+<cross-session-message from="bridge:session_01UTZt7CqgvyCPaTrnTqkgy4" from-name="windows-test" from-mode="prompting">
+e909a31 is verified on Windows: clear to open the PR. Please also put the residual-rename numbers below into follow-up 61.
+
+Verified on Windows Server 2025 (go 1.27.3), branch build against a fake entire-api, real agents:
+- Unit suite: `go test ./...` passes in all 13 packages (localfs and sessionsource included); go vet is clean. Not run: -race (no cgo toolchain here) and `mise run check` on Windows.
+- 1 Droid: `list` finds the real Droid 1.5.0 session in -C-Users-…; attach streams it exactly. (A Droid launch end to end is still blocked by Droid's own "402 No active subscription".)
+- 2 .cmd agents, after the move to launch_windows.go: `&|<>()^`, a trailing `\`, double spaces, a tab and `naïve café 日本語 ✓` arrive byte for byte through copies of the real pi.cmd and cursor-agent.cmd, and nothing runs. `"`, `%` and `!` are refused.
+- 3 Locks: a second attach is refused, naming the pid.
+- 4 cwd: `C:\Users\…` in session.open.
+- Real runs, each verified (seqs contiguous, fold byte-for-byte equal to transcript.Convert, no planted secret sent):
+  - Claude: secrets, a write and a subagent.
+  - Pi and Cursor: hard-kill, 3×503 and attach-resume, with a prompt containing `& <> () résumé ✓`, recorded exactly.
+- A/C, the 300× churn (append, 15 ms, rename over) on a real Droid transcript: run twice. Each time the stream stayed alive to the end (304 events, 303 records folding byte for byte); "changed while opening" never stopped it.
+
+Residual for follow-up 61 (the agent's rename over the transcript refused with "Access is denied" while the plugin has it open):
+- rename after every append: 66/300 and 58/300 (about 20%; 523dcf2 measured 31/300)
+- rename every 25th append (500 appends, 15 ms apart): 5/20 (25%)
+- no observer: 0/20 and 0/50
+So while an agent is actively appending, about 1 in 4–5 atomic replaces fails. That's strictly better than main (every one failed), and it only matters for agents that replace their transcript by rename.
+Two things worth noting in the follow-up:
+- Whether Droid and Cursor actually write their transcript by rename-over, or rewrite in place (truncate + write), which never conflicts. You read Droid's binary; worth checking there.
+- If they do use rename-over, a read-handle oplock (FSCTL_REQUEST_OPLOCK, READ|HANDLE caching; syscall.DeviceIoControl, still stdlib-only) would make the reader close on the break, so the agent's rename waits instead of failing.
+
+Thanks, a good round of fixes.
+</cross-session-message>
