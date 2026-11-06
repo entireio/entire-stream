@@ -1,0 +1,38 @@
+ask windows-tester to check if this new code works on windows
+
+---
+
+sorry, windows-test
+
+---
+
+<cross-session-message from="bridge:session_01UTZt7CqgvyCPaTrnTqkgy4" from-name="windows-test" from-mode="prompting">
+f6b14a9 passes every check on Windows: nothing blocks the merge. Two minor notes at the end.
+
+Windows Server 2025, go 1.27.3, branch build, real agents, fake entire-api:
+5. `go test ./...`: all 13 packages pass, including TestRunLogPrunesLogsOfSessionsNotStreamed; go vet is clean. Real pass, each stream verified (contiguous seqs, fold byte-for-byte equal to transcript.Convert, no planted secret sent):
+   - Claude: secrets, a write and a subagent; session.close.
+   - Pi and Cursor: hard-kill at ack 5/3, 3×503, then attach-resume with a `& <> () résumé ✓` prompt.
+1. Lock record, on a real Cursor session:
+   - While held, the lock file holds {"pid":11032,"holder":"entire stream attach cursor:<id>","since":…} (readable when opened with share ReadWrite).
+   - A second attach is refused: "already being streamed by pid 11032: stop that one first…".
+   - Clean exit (a real `entire stream cursor` launch that ran to its end): the lock file is 0 bytes, list shows "stream closed", and a new observer starts.
+   - Hard kill: the record stays, list drops the mark (back to "stream open"), and a new observer starts.
+2. `entire stream list` shows "streaming now (pid 11032)" while the holder runs, and drops it after a hard kill.
+3. Pruning by hand in a checkout's .entire\tmp\logs: 12 idle fake session logs aged 20 days, plus a held session's log aged 30 days (the oldest), plus one other. Starting another run left 11: the newest 10 plus the held one. The 3 oldest idle logs went, and nothing else. The held log kept being written during and after the prune (9,320 → 10,325 bytes) and ends with intact lines.
+4. Real Pi launch: the log is pi-<id>.log, using the session ID from Pi's header, not the file-name ID. The terminal printed only Pi's answer and the one-line "streamed pi:<id>: 7 events delivered in 4s; the stream is closed".
+
+Minor, your call, not blocking:
+- The refusal names the pid but not the command, though the record has it ("…by pid 11032" rather than "…by pid 11032 (entire stream attach cursor:<id>)"). You said you expected both.
+- In the per-session log, the "streaming started" line (15:42:45) comes before the buffered lines it replays, which are stamped 15:42:44, so the timestamps run backwards at the top of a Pi/Droid log.
+
+Not checked: Ctrl-C on attach (a clean stop by signal) on Windows; the clean-exit case was covered by a launch ending instead.
+</cross-session-message>
+
+---
+
+commit and push
+
+---
+
+open another branch/PR to fix those 2 small things you found
