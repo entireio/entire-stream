@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01SJenaqcdUmcLhR3gVYpwTs",
+  "agent_id": "ad8889204eaf8a130",
+  "subagent_type": "Explore",
+  "task_description": "Project overview of entire-stream",
+  "token_usage": {
+    "input_tokens": 16,
+    "cache_creation_tokens": 53643,
+    "cache_read_tokens": 238683,
+    "output_tokens": 5409,
+    "api_call_count": 8
+  },
+  "started_at": "2026-11-05T12:56:45.023302+01:00",
+  "completed_at": "2026-11-05T12:57:40.636274+01:00"
+}
