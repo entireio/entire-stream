@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01UNtha4UmqNhEARtPbhezwQ",
+  "agent_id": "af4d85a6a11b8b1d1",
+  "subagent_type": "general-purpose",
+  "task_description": "Reuse review of branch",
+  "token_usage": {
+    "input_tokens": 20,
+    "cache_creation_tokens": 54929,
+    "cache_read_tokens": 493823,
+    "output_tokens": 4499,
+    "api_call_count": 10
+  },
+  "started_at": "2026-11-06T15:49:42.435997+01:00",
+  "completed_at": "2026-11-06T15:50:38.052791+01:00"
+}

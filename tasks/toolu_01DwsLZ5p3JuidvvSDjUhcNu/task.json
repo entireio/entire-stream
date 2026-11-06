@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01DwsLZ5p3JuidvvSDjUhcNu",
+  "agent_id": "a8652bac4888afe76",
+  "subagent_type": "general-purpose",
+  "task_description": "Altitude review of branch",
+  "token_usage": {
+    "input_tokens": 12,
+    "cache_creation_tokens": 47885,
+    "cache_read_tokens": 266789,
+    "output_tokens": 4499,
+    "api_call_count": 6
+  },
+  "started_at": "2026-11-06T15:49:42.436558+01:00",
+  "completed_at": "2026-11-06T15:50:38.269592+01:00"
+}

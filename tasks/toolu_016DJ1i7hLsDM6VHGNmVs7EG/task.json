@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_016DJ1i7hLsDM6VHGNmVs7EG",
+  "agent_id": "a1661c8fd789f0871",
+  "subagent_type": "general-purpose",
+  "task_description": "Simplification review of branch",
+  "token_usage": {
+    "input_tokens": 14,
+    "cache_creation_tokens": 53118,
+    "cache_read_tokens": 334955,
+    "output_tokens": 4548,
+    "api_call_count": 7
+  },
+  "started_at": "2026-11-06T15:49:42.435998+01:00",
+  "completed_at": "2026-11-06T15:50:35.963661+01:00"
+}

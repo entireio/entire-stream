@@ -1,0 +1,55 @@
+{
+  "cli_version": "0.11.6-nightly.202610180623.a334cb698.0.20261019104705-f36367e6fd2f",
+  "checkpoint_id": "01M6RNV435PM7JQ588N3TX46K3",
+  "strategy": "manual-commit",
+  "branch": "victor/stream-logs",
+  "checkpoints_count": 10,
+  "files_touched": [
+    "README.md",
+    "docs/specs/claude-stream.md",
+    "docs/stream-architecture.md",
+    "docs/stream-followups.md",
+    "internal/livestream/livestream.go",
+    "internal/livestream/lock_other.go",
+    "internal/livestream/lock_unix.go",
+    "internal/livestream/state.go",
+    "internal/streamcmd/attach.go",
+    "internal/streamcmd/claude.go",
+    "internal/streamcmd/claude_test.go",
+    "internal/streamcmd/cursor.go",
+    "internal/streamcmd/droid.go",
+    "internal/streamcmd/holder_test.go",
+    "internal/streamcmd/list.go",
+    "internal/streamcmd/list_test.go",
+    "internal/streamcmd/loglock_other.go",
+    "internal/streamcmd/loglock_unix.go",
+    "internal/streamcmd/pi.go",
+    "internal/streamcmd/pi_test.go",
+    "internal/streamcmd/runlog.go",
+    "internal/streamcmd/runlog_test.go",
+    "internal/streamcmd/streamcmd.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 154,
+    "cache_creation_tokens": 92346,
+    "cache_read_tokens": 21480159,
+    "output_tokens": 58888,
+    "api_call_count": 66,
+    "subagent_tokens": {
+      "input_tokens": 58,
+      "cache_creation_tokens": 196653,
+      "cache_read_tokens": 1324573,
+      "output_tokens": 16518,
+      "api_call_count": 29
+    }
+  }
+}

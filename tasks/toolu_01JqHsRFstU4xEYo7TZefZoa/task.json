@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01JqHsRFstU4xEYo7TZefZoa",
+  "agent_id": "a068a21407789b488",
+  "subagent_type": "general-purpose",
+  "task_description": "Efficiency review of branch",
+  "token_usage": {
+    "input_tokens": 12,
+    "cache_creation_tokens": 40721,
+    "cache_read_tokens": 229006,
+    "output_tokens": 2972,
+    "api_call_count": 6
+  },
+  "started_at": "2026-11-06T15:49:42.436238+01:00",
+  "completed_at": "2026-11-06T15:50:19.576197+01:00"
+}
