@@ -1,0 +1,42 @@
+is it working?
+
+---
+
+why do I get this output?
+
+
+<pasted_content id="88f7">
+Installed plugin "stream" → /Users/gtrrz-victor/.local/share/entire/plugins/bin/entire-stream
+gtrrz-victor@Victors-Mac-Studio ~/w/e/entire-stream (victor/stream-trigger)> entire stream
+Stream Claude Code, Pi and Droid sessions to Entire, live.
+
+Usage:
+  entire stream claude [--context NAME] [-- claude-args...]
+      run Claude here and stream it
+  entire stream pi [--context NAME] [-- pi-args...]
+      run Pi here and stream it
+  entire stream droid [--context NAME] [-- droid-args...]
+      run Droid here and stream it
+  entire stream attach claude:<id>|pi:<id>|droid:<id> [--context NAME]
+      stream an open session until Ctrl-C
+  entire stream list
+      this checkout's sessions
+
+Flags:
+  -context NAME
+        Entire login NAME (default: $ENTIRE_CONTEXT, then the active one)
+
+Run 'entire stream <command> -h' for details. Content is not redacted yet.
+entire-stream: missing subcommand
+</pasted_content id="88f7">
+
+
+I should get the subcommand list which are each agent implemented?
+
+---
+
+not now
+
+---
+
+there are conflicts with main, fix them
