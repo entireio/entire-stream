@@ -3,23 +3,36 @@
   "checkpoint_id": "01M6RM9101PDMYJNNAX5W6CXDD",
   "strategy": "manual-commit",
   "branch": "victor/stream-logs",
-  "checkpoints_count": 6,
+  "checkpoints_count": 26,
   "files_touched": [
     "README.md",
+    "cmd/entire-stream/main.go",
     "docs/specs/claude-stream.md",
     "docs/specs/stream-command.md",
     "docs/stream-architecture.md",
+    "internal/livestream/livestream.go",
+    "internal/livestream/lock_other.go",
+    "internal/livestream/lock_unix.go",
+    "internal/livestream/state.go",
     "internal/streamcmd/attach.go",
+    "internal/streamcmd/attach_test.go",
     "internal/streamcmd/buildversion.go",
     "internal/streamcmd/claude.go",
     "internal/streamcmd/claude_test.go",
     "internal/streamcmd/cursor.go",
+    "internal/streamcmd/cursor_test.go",
     "internal/streamcmd/droid.go",
     "internal/streamcmd/droid_test.go",
+    "internal/streamcmd/holder_test.go",
+    "internal/streamcmd/launch_test.go",
+    "internal/streamcmd/list.go",
+    "internal/streamcmd/loglock_other.go",
+    "internal/streamcmd/loglock_unix.go",
     "internal/streamcmd/pi.go",
     "internal/streamcmd/pi_test.go",
     "internal/streamcmd/runlog.go",
     "internal/streamcmd/runlog_test.go",
+    "internal/streamcmd/signals_test.go",
     "internal/streamcmd/streamcmd.go"
   ],
   "sessions": [
@@ -36,13 +49,20 @@
       "compact_transcript": "/1/transcript.jsonl",
       "content_hash": "/1/content_hash.txt",
       "prompt": "/1/prompt.txt"
+    },
+    {
+      "metadata": "/2/metadata.json",
+      "transcript": "/2/full.jsonl",
+      "compact_transcript": "/2/transcript.jsonl",
+      "content_hash": "/2/content_hash.txt",
+      "prompt": "/2/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 30,
-    "cache_creation_tokens": 37655,
-    "cache_read_tokens": 473329,
-    "output_tokens": 3927,
-    "api_call_count": 10
+    "input_tokens": 394,
+    "cache_creation_tokens": 284399,
+    "cache_read_tokens": 28952175,
+    "output_tokens": 133991,
+    "api_call_count": 170
   }
 }
