@@ -558,3 +558,16 @@ what, why, and where it goes, following
     contradicts it. Where: `livestream` (expose the numbered and acked
     counts, or save `lastSeq` when events are numbered) and `streamcmd`
     (`summary`).
+
+61. **Windows: renames over a transcript while it is read.** What: measure,
+    and if needed shorten, the time a read holds a transcript open (reading
+    to its end in one go, fewer reads per wake). Why: Windows refuses to
+    rename a file over one another process has open, so an agent's atomic
+    rewrite fails while `sessionsource` reads the transcript (it is closed
+    between reads). On Windows Server 2025 (with 523dcf2, which also reopened
+    the path at each end of file) a loop renaming over a real Droid
+    transcript every 15 ms, appending a line each time, saw 10% of renames
+    refused with an observer (2% with lines that make no records, 0%
+    without). Real agents rewrite far less often; graceful-fs (in
+    `write-file-atomic`) retries such a rename, Node's plain `fs.rename`
+    doesn't. Where: `sessionsource` (`line`, `park`).

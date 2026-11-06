@@ -510,13 +510,20 @@ func TestRewriteDuringReplayWaits(t *testing.T) {
 	armed := false
 	tr := droidTranscript(path)
 	tr.Open = func() (*os.File, error) {
-		f, err := openShared(path)
-		if armed && err == nil {
-			// The replay has the half-written file; the full one replaces it.
-			armed = false
-			replaceFile(t, path, full)
+		if !armed {
+			return openShared(path)
 		}
-		return f, err
+		// The replay gets the half-written file, which the full one replaces
+		// once it is open. Windows refuses a rename over an open file, so
+		// the replay reads the half-written one as moved aside, as POSIX
+		// keeps it for a reader.
+		armed = false
+		half := filepath.Join(filepath.Dir(path), "half-written.jsonl")
+		if err := os.Rename(path, half); err != nil {
+			t.Fatal(err)
+		}
+		replaceFile(t, path, full)
+		return openShared(half)
 	}
 	s := newTestSource(t, tr)
 	got := drain(t, s)
@@ -532,10 +539,13 @@ func TestRewriteDuringReplayWaits(t *testing.T) {
 	requireSameEvents(t, got, fresh(t, droidTranscript(path)))
 }
 
-// TestRewrittenAtEveryReplayWakesAgain: a transcript replaced again at each
-// replay exhausts one Next's replays, which then signals Ready to try again
-// at once (not after the wait).
-func TestRewrittenAtEveryReplayWakesAgain(t *testing.T) {
+// TestReplacedAtEveryWakeIsReplayed: a transcript replaced (renamed over)
+// before every open is seen at the next wake, when the source reopens it,
+// and replayed each time: never a shrink, nothing produced twice, and
+// reading settles once the file stays. Nothing opens the path between
+// reads, so a rename is seen at the next wake, not within the Next that
+// read the file.
+func TestReplacedAtEveryWakeIsReplayed(t *testing.T) {
 	data := []byte(droidHeader("t") + droidMessage(1, roleUser, "hello"))
 	path := writeTemp(t, data)
 	armed := false
@@ -546,18 +556,17 @@ func TestRewrittenAtEveryReplayWakesAgain(t *testing.T) {
 	})
 	s := newTestSource(t, tr)
 	s.wait = time.Hour
-	drain(t, s)
+	got := drain(t, s)
 	armed = true
-	if e, ok, err := s.Next(); ok || err != nil {
-		t.Fatalf("Next: %v %v %v, want nothing yet", e.Kind, ok, err)
-	}
-	if !ready(s) {
-		t.Fatal("no Ready after the replays ran out")
+	for range 5 {
+		if e, ok, err := s.Next(); ok || err != nil {
+			t.Fatalf("Next on a replaced transcript: %v %v %v, want nothing new", e.Kind, ok, err)
+		}
 	}
 	armed = false
-	if e, ok, err := s.Next(); ok || err != nil {
-		t.Fatalf("Next once the file stays: %v %v %v, want nothing new", e.Kind, ok, err)
-	}
+	appendFile(t, path, []byte(droidMessage(2, transcript.TypeAssistant, "hi")))
+	got = append(got, drain(t, s)...)
+	requireSameEvents(t, got, fresh(t, droidTranscript(path)))
 }
 
 // TestResetToDropsAPendingRewrite: a reset (the client's new stream) forgets

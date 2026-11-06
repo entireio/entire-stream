@@ -122,18 +122,19 @@ type source struct {
 	f  *os.File // the transcript, open while reading; nil between reads (park)
 	// held is the file read, while f is closed between reads (park); nil
 	// before the transcript is opened.
-	held    os.FileInfo
-	adapter Adapter
-	off     int64  // bytes read from f
-	buf     []byte // bytes read from f; buf[start:] is not consumed yet
-	start   int
-	next    int64              // seq of the next event produced
-	spawns  *spawns            // nil without Transcript.Subagents
-	pending []livestream.Event // events of the line last read not produced yet
-	model   string             // the model last sent in a config event
-	closed  bool               // session.close produced: nothing follows
-	stopped bool               // the session stopped: nothing is read any more
-	lines   int64              // complete lines read, skipped ones included
+	held       os.FileInfo
+	openFailed time.Time // when Next first failed to open the transcript, if it still does
+	adapter    Adapter
+	off        int64  // bytes read from f
+	buf        []byte // bytes read from f; buf[start:] is not consumed yet
+	start      int
+	next       int64              // seq of the next event produced
+	spawns     *spawns            // nil without Transcript.Subagents
+	pending    []livestream.Event // events of the line last read not produced yet
+	model      string             // the model last sent in a config event
+	closed     bool               // session.close produced: nothing follows
+	stopped    bool               // the session stopped: nothing is read any more
+	lines      int64              // complete lines read, skipped ones included
 	// skipping is set while the line being read is over maxLine: its bytes
 	// are dropped as they are read, until its newline.
 	skipping bool
@@ -229,10 +230,34 @@ func (s *source) Format() string { return streamFormat() }
 func (s *source) Next() (livestream.Event, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var e livestream.Event
+	var ok bool
+	var err error
 	if s.t.RewritesInPlace {
-		return s.nextReplaying()
+		e, ok, err = s.nextReplaying()
+	} else {
+		e, ok, err = s.produce(true)
 	}
-	return s.produce(true)
+	return e, ok, s.retryOpen(err)
+}
+
+// retryOpen is Next's error err, except that a transcript Next could not
+// open (openError) is tried again openRetry later, until it has failed for
+// s.wait: an agent replacing it may have raced the open.
+func (s *source) retryOpen(err error) error {
+	var oe *openError
+	if !errors.As(err, &oe) {
+		s.openFailed = time.Time{}
+		return err
+	}
+	if s.openFailed.IsZero() {
+		s.openFailed = time.Now()
+	}
+	if time.Since(s.openFailed) >= s.wait {
+		return err
+	}
+	time.AfterFunc(openRetry, s.signal)
+	return nil
 }
 
 // ResetTo implements livestream.Source: it rereads the transcript from line
@@ -275,7 +300,7 @@ func (s *source) close() {
 func (s *source) openFile() error {
 	f, err := s.t.Open()
 	if err != nil {
-		return fmt.Errorf("sessionsource: opening transcript of session %s: %w", s.t.SessionID, err)
+		return &openError{fmt.Errorf("sessionsource: opening transcript of session %s: %w", s.t.SessionID, err)}
 	}
 	s.f, s.held, s.off, s.buf, s.start, s.adapter = f, nil, 0, s.buf[:0], 0, s.t.NewAdapter()
 	s.lines, s.skipping = 0, false
@@ -296,23 +321,49 @@ func (s *source) closeFile() {
 // reading stopped: an agent replaces its transcript atomically (a rename
 // over it: Droid's header rewrite, Cursor's, Node's write-file-atomic), and
 // Windows refuses that while another process has the file open, whatever
-// it shares. So the file is open only while reading; resume reopens it.
-func (s *source) park() {
+// it shares. So the file is open only while reading, and nothing else opens
+// its path meanwhile; resume reopens it, checking it is the same file.
+//
+// Before closing it, park reports ErrTranscriptShrunk when the file is
+// shorter than what was read of it; a transcript rewritten in place is
+// checked by checkTail instead (rewrite.go), errRewritten when what was
+// read is no longer in place.
+func (s *source) park() error {
+	if s.t.RewritesInPlace {
+		if err := s.checkTail(); err != nil {
+			return err
+		}
+	}
 	info, err := s.f.Stat()
 	if err != nil {
-		return // keep it open; the next read reports what is wrong
+		return fmt.Errorf("sessionsource: transcript of session %s: %w", s.t.SessionID, err)
+	}
+	if !s.t.RewritesInPlace && info.Size() < s.off {
+		return fmt.Errorf("%w: %d bytes, %d already read", ErrTranscriptShrunk, info.Size(), s.off)
 	}
 	_ = s.f.Close()
 	s.f, s.held = nil, info
+	return nil
 }
 
+// openError is a failure to open the transcript at its path: maybe an
+// agent's rename racing the open, which Next retries for a while.
+type openError struct{ err error }
+
+func (e *openError) Error() string { return e.err.Error() }
+func (e *openError) Unwrap() error { return e.err }
+
+// openRetry is how soon Next tries again a transcript it could not open.
+const openRetry = 50 * time.Millisecond
+
 // resume reopens the parked transcript where reading stopped. A different
-// file at its path is a replaced transcript, as checkSame reports it: what
-// the agent wrote to the file read before replacing it is in the new one.
+// file at its path is a replaced transcript (truncated or replaced while
+// streaming): what the agent wrote to the file read before replacing it is
+// in the new one.
 func (s *source) resume() error {
 	f, err := s.t.Open()
 	if err != nil {
-		return fmt.Errorf("sessionsource: reopening transcript of session %s: %w", s.t.SessionID, err)
+		return &openError{fmt.Errorf("sessionsource: reopening transcript of session %s: %w", s.t.SessionID, err)}
 	}
 	info, err := f.Stat()
 	switch {
@@ -502,11 +553,7 @@ func (s *source) line() ([]byte, bool, error) {
 		if err != nil && !errors.Is(err, io.EOF) {
 			return nil, false, fmt.Errorf("sessionsource: reading transcript of session %s: %w", s.t.SessionID, err)
 		}
-		if err := s.checkSame(); err != nil {
-			return nil, false, err
-		}
-		s.park()
-		return nil, false, nil
+		return nil, false, s.park()
 	}
 }
 
@@ -556,36 +603,6 @@ func (s *source) compact() {
 	}
 	s.buf = s.buf[:copy(s.buf, rest)]
 	s.start = 0
-}
-
-// checkSame reports ErrTranscriptShrunk when the transcript at its path is
-// no longer the file being read, or is shorter than what was read of it. A
-// transcript the agent rewrites in place is checked by checkRewritten
-// instead (rewrite.go).
-func (s *source) checkSame() error {
-	if s.t.RewritesInPlace {
-		return s.checkRewritten()
-	}
-	held, err := s.f.Stat()
-	if err != nil {
-		return fmt.Errorf("sessionsource: transcript of session %s: %w", s.t.SessionID, err)
-	}
-	if held.Size() < s.off {
-		return fmt.Errorf("%w: %d bytes, %d already read", ErrTranscriptShrunk, held.Size(), s.off)
-	}
-	cur, err := s.t.Open()
-	if err != nil {
-		return fmt.Errorf("sessionsource: reopening transcript of session %s: %w", s.t.SessionID, err)
-	}
-	defer func() { _ = cur.Close() }()
-	info, err := cur.Stat()
-	if err != nil {
-		return fmt.Errorf("sessionsource: transcript of session %s: %w", s.t.SessionID, err)
-	}
-	if !os.SameFile(held, info) {
-		return fmt.Errorf("%w: a different file is at its path now", ErrTranscriptShrunk)
-	}
-	return nil
 }
 
 // eventTime is the timestamp of the first record that has an RFC 3339 one,

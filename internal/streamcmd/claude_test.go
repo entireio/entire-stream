@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -58,19 +57,6 @@ func TestParseClaudeFlags(t *testing.T) {
 	if _, err := parseClaudeFlags([]string{"-p", "x"}, io.Discard); err == nil {
 		t.Fatal("a claude flag before -- was accepted")
 	}
-}
-
-// script writes an executable shell script into a new directory.
-func script(t *testing.T, name, body string) string {
-	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("fake agents and entire are shell scripts")
-	}
-	path := filepath.Join(t.TempDir(), name)
-	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	return path
 }
 
 // fakeEntire prints a token for `entire [--context X] auth token`.

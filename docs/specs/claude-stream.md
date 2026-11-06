@@ -236,13 +236,18 @@ end of what it has read, the transcript is shorter than that or a different file
 is at its path (truncated or replaced while streaming). It matches
 `livestream.ErrSourceChanged`, so the stream starts a new one. That is the
 default: a transcript is append-only (Claude, Pi).
-The transcript is open only while it is read: at its end `Next` closes it,
-keeping the offset and the file's identity, and the next read reopens it
-there, a different file at its path being a replaced one, as above. Windows
-refuses to rename a file over one another process has open, whatever it
-shares, so a held transcript would make an agent's atomic replace (Droid's
-and Cursor's rewrites, Node's `write-file-atomic`) fail; a rename that
-lands while a read has it open still fails there.
+The transcript is open only while it is read: at its end `Next` checks the
+size (or the windows below), closes it, keeping the offset and the file's
+identity, and the next read reopens it there, a different file at its path
+being a replaced one, as above. Nothing opens the path while it is read.
+Windows refuses to rename a file over one another process has open, whatever
+it shares, so a held transcript would make an agent's atomic replace
+(Droid's and Cursor's rewrites, Node's `write-file-atomic`) fail. A reopen
+that fails (a rename landing between `localfs.OpenRead`'s inspection and its
+open, which it already tries 4 times) is tried again 50 ms later, without an
+error, until it has failed for 2 s. A replay waiting for a half-written
+rewrite closes the file between tries too. Residual on Windows: a rename
+that lands while a read has the file open is still refused (follow-up 61).
 
 Rewrite handling is opt-in per agent: an agent that rewrites its transcript
 in place sets `Transcript.RewritesInPlace` (Droid rewrites its header line,
@@ -251,8 +256,8 @@ replays a change to what was read before calling it a shrink. After each read, a
 end of file, `Next` checks that two windows of what it read are still at
 their offsets: the last 1 KiB read, and the last 1 KiB before the last line
 boundary consumed (which ends in a newline, so a shift within a partial line
-of repeating bytes doesn't hide); at the end of file it also checks that the
-same file is at its path. An append changes none of this. What is seen is a
+of repeating bytes doesn't hide); at the next read, reopening it, it also
+checks that the same file is at its path. An append changes none of this. What is seen is a
 rewrite that changes or moves the bytes of either window (a shorter file,
 any length change before them that another doesn't cancel out), or a
 rename. Then it rereads from line 1 with a fresh

@@ -928,3 +928,41 @@ func TestTranscriptIsClosedBetweenReads(t *testing.T) {
 		t.Fatalf("Next after the transcript was replaced: %v, want ErrTranscriptShrunk (a different file)", err)
 	}
 }
+
+// A transcript that can't be reopened for a moment (an agent's rename racing
+// the open) is tried again soon, without an error, until it has failed for
+// the wait; then Next reports it.
+func TestReopenFailureIsRetried(t *testing.T) {
+	data := readFixture(t, fixtures[0])
+	cut := producingLines(data)[1]
+	path := writeTemp(t, data[:cut])
+	failing := false
+	tr := fileTranscript(path)
+	tr.Open = func() (*os.File, error) {
+		if failing {
+			return nil, errors.New("session.jsonl changed while opening")
+		}
+		return openShared(path)
+	}
+	s := newTestSource(t, tr)
+	s.wait = time.Hour
+	got := drain(t, s)
+	failing = true
+	if e, ok, err := s.Next(); ok || err != nil {
+		t.Fatalf("Next while the transcript can't be opened: %v %v %v, want nothing yet", e.Kind, ok, err)
+	}
+	select {
+	case <-s.Ready():
+	case <-time.After(5 * time.Second):
+		t.Fatal("no Ready to try the open again")
+	}
+	failing = false
+	appendFile(t, path, data[cut:])
+	requireSameEvents(t, append(got, drain(t, s)...), drain(t, newTestSource(t, fileTranscript(fixtures[0]))))
+
+	s.wait = 0
+	failing = true
+	if _, _, err := s.Next(); err == nil || !strings.Contains(err.Error(), "changed while opening") {
+		t.Fatalf("Next once the wait has passed: %v, want the open's error", err)
+	}
+}
