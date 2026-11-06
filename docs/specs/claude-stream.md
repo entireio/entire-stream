@@ -464,7 +464,7 @@ the ID is read from the file, never from its name:
   acks): reported as a warning and treated as missing; the next write
   replaces it. A failed write is reported once and streaming goes on (a
   restart would start a new stream).
-- The client holds a session's lock (`flock`; on Windows `LockFileEx`), released by `Client.Close` or
+- The client holds a session's lock (`flock`, or `LockFileEx` on Windows, released by `Client.Close` or
   the process's exit) from its claim until it closes. When another observer
   holds it, `Claim` and `Open` fail with a `*LockedError` (`errors.Is`
   `ErrSessionLocked`): the lock file and who holds it. A client that takes a
