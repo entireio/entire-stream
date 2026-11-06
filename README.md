@@ -31,6 +31,10 @@ entire stream version                                      this build: release (
 entire stream agent-help [--json]
 ```
 
+`entire stream` on its own (or `-h`, `help`) does nothing but list these
+subcommands; `entire stream <command> -h` (or `entire stream help <command>`)
+is each one's own help, with its flags.
+
 Prerequisites:
 
 - `entire login` (or `entire login --context NAME`), and the checkout's repo

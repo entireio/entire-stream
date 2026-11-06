@@ -22,6 +22,7 @@ import (
 	"github.com/entireio/entire-stream/internal/entireapi"
 	"github.com/entireio/entire-stream/internal/livestream"
 	"github.com/entireio/entire-stream/internal/sessionsource"
+	"github.com/spf13/cobra"
 )
 
 const (
@@ -33,7 +34,7 @@ const (
 	listUsage   = "entire stream list"
 )
 
-// helpCmd is the help subcommand, of entire stream and of droid.
+// helpCmd is droid's help subcommand.
 const helpCmd = "help"
 
 // The local-development overrides of the stream target, from the
@@ -55,38 +56,51 @@ const piHomeEnv = "PI_CODING_AGENT_DIR"
 const piSessionDirEnv = "PI_CODING_AGENT_SESSION_DIR"
 
 // claudeAbout describes `entire stream claude` in its -h.
-const claudeAbout = `Runs Claude in this terminal and streams its session, and its subagents, to
-Entire. Exits with Claude's exit code. Arguments after -- go to Claude:
---resume <id> and --continue resume a session (the --resume picker isn't
-supported). While Claude runs, status goes to the session's log,
-.entire/tmp/logs/claude-<session ID>.log; the terminal hears only of problems.
+const claudeAbout = `Runs Claude in this terminal and streams the session to Entire while it
+runs. Arguments after -- go to Claude.
+
+Examples:
+  entire stream claude
+  entire stream claude -- --resume <session-id>
+  entire stream claude -- --continue
+
+Log: .entire/tmp/logs/claude-<session-id>.log
 `
 
 // piAbout describes `entire stream pi` in its -h.
-const piAbout = `Runs Pi in this terminal and streams its session to Entire. Exits with Pi's
-exit code. Arguments after -- go to Pi: --session <file|id> and --continue
-resume a session (the --resume picker, --fork, --no-session, --session-dir
-and a sessionDir setting aren't supported). While Pi runs, status goes to
-the session's log, .entire/tmp/logs/pi-<session ID>.log; the terminal hears
-only of problems.
+const piAbout = `Runs Pi in this terminal and streams the session to Entire while it runs.
+Arguments after -- go to Pi.
+
+Examples:
+  entire stream pi
+  entire stream pi -- --session <session-id>
+  entire stream pi -- --continue
+
+Log: .entire/tmp/logs/pi-<session-id>.log
 `
 
 // droidAbout describes `entire stream droid` in its -h.
-const droidAbout = `Runs Droid in this terminal and streams its session to Entire. Exits with
-Droid's exit code. Arguments after -- go to Droid: --resume <id>, resume <id>
-and --resume --last resume a session (the picker, --fork, --cwd, --worktree,
-session links and exec aren't supported). While Droid runs, status goes to
-the session's log, .entire/tmp/logs/droid-<session ID>.log; the terminal
-hears only of problems.
+const droidAbout = `Runs Droid in this terminal and streams the session to Entire while it
+runs. Arguments after -- go to Droid.
+
+Examples:
+  entire stream droid
+  entire stream droid -- --resume <session-id>
+  entire stream droid -- --resume --last
+
+Log: .entire/tmp/logs/droid-<session-id>.log
 `
 
 // cursorAbout describes `entire stream cursor` in its -h.
-const cursorAbout = `Runs cursor-agent in this terminal and streams its session to Entire. Exits
-with cursor-agent's exit code. Arguments after -- go to cursor-agent:
---resume <id>, --continue and resume resume a session (ls, the --resume
-picker, --print, --workspace, --worktree and CURSOR_DATA_DIR aren't
-supported). While cursor-agent runs, status goes to the session's log,
-.entire/tmp/logs/cursor-<session ID>.log; the terminal hears only of problems.
+const cursorAbout = `Runs cursor-agent in this terminal and streams the session to Entire while
+it runs. Arguments after -- go to cursor-agent.
+
+Examples:
+  entire stream cursor
+  entire stream cursor -- --resume <session-id>
+  entire stream cursor -- --continue
+
+Log: .entire/tmp/logs/cursor-<session-id>.log
 `
 
 // attachAbout describes `entire stream attach` in its -h.
@@ -139,33 +153,6 @@ func (o *streamOptions) define(flags *flag.FlagSet) {
 	flags.StringVar(&o.context, "context", "", "Entire login `NAME` (default: $ENTIRE_CONTEXT, then the active one)")
 }
 
-// usage is the command's help: what it does, its commands and its flag.
-func usage() string {
-	return `Stream Claude Code, Pi, Droid and Cursor sessions to Entire, live.
-
-Usage:
-  ` + claudeUsage + `
-      run Claude here and stream it
-  ` + piUsage + `
-      run Pi here and stream it
-  ` + droidUsage + `
-      run Droid here and stream it
-  ` + cursorUsage + `
-      run Cursor (cursor-agent) here and stream it
-  ` + attachUsage + `
-      stream an open session until Ctrl-C
-  ` + listUsage + `
-      this checkout's sessions
-  ` + versionUsage + `
-      this build's version
-
-Flags:
-` + defaults(attachFlags(&streamOptions{}, io.Discard)) + `
-Run 'entire stream <command> -h' for details. Secrets are redacted with the
-built-in rules only: the repo's own redaction settings are not applied yet.
-`
-}
-
 // ExitCodeError carries the exit code of the agent `entire stream claude`,
 // `entire stream pi`, `entire stream droid` or `entire stream cursor` ran, so
 // the command exits with it. It is never 0.
@@ -180,48 +167,92 @@ func (e *ExitCodeError) Error() string {
 
 // Run is the command's entry point, with injectable I/O for tests.
 func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer) error {
-	if len(args) == 0 {
-		fmt.Fprint(errout, usage())
-		return errors.New("missing subcommand")
-	}
-	switch args[0] {
-	case "agent-help":
-		return agentHelp(args[1:], out)
-	case "-h", "-help", "--help", helpCmd:
-		fmt.Fprint(out, usage())
-		return nil
-	case "claude":
-		return runClaude(ctx, args[1:], in, out, errout)
-	case "pi":
-		return runPi(ctx, args[1:], in, out, errout)
-	case droidBinName:
-		return runDroid(ctx, args[1:], in, out, errout)
-	case cursorAgent:
-		return runCursor(ctx, args[1:], in, out, errout)
-	case "attach":
-		return runAttach(ctx, args[1:], errout)
-	case "list":
-		return runList(ctx, args[1:], out, errout)
-	case "version":
-		return runVersion(args[1:], out, errout)
-	}
-	fmt.Fprint(errout, usage())
-	return fmt.Errorf("unknown subcommand %q", args[0])
+	root := newRootCmd(in, out, errout)
+	root.SetArgs(args)
+	return root.ExecuteContext(ctx) //nolint:wrapcheck // the subcommand's own error, as main reports it
 }
 
-func agentHelp(args []string, out io.Writer) error {
+// newRootCmd is entire stream: it does nothing itself, so cobra lists its
+// subcommands. Each subcommand parses its own arguments (flags, -h and
+// what follows --), so cobra passes them through untouched.
+func newRootCmd(in io.Reader, out, errout io.Writer) *cobra.Command {
+	root := &cobra.Command{
+		Use:         "stream",
+		Annotations: map[string]string{cobra.CommandDisplayNameAnnotation: "entire stream"},
+		Short:       "Stream Claude Code, Pi, Droid and Cursor sessions to Entire, live",
+		// main prints the error; an agent's exit code is not a usage error.
+		SilenceErrors:     true,
+		SilenceUsage:      true,
+		CompletionOptions: cobra.CompletionOptions{DisableDefaultCmd: true},
+	}
+	root.SetIn(in)
+	root.SetOut(out)
+	root.SetErr(errout)
+	sub := func(name, short string, run func(ctx context.Context, args []string) error) *cobra.Command {
+		cmd := &cobra.Command{
+			Use:                name,
+			Short:              short,
+			DisableFlagParsing: true,
+			RunE:               func(cmd *cobra.Command, args []string) error { return run(cmd.Context(), args) },
+		}
+		// entire stream help <name> is the subcommand's own -h.
+		cmd.SetHelpFunc(func(cmd *cobra.Command, _ []string) { _ = run(cmd.Context(), []string{"-h"}) }) //nolint:errcheck // -h's flag.ErrHelp
+		return cmd
+	}
+	root.AddCommand(
+		sub(claudeBinName, "Run Claude here and stream it", func(ctx context.Context, args []string) error {
+			return runClaude(ctx, args, in, out, errout)
+		}),
+		sub(piBinName, "Run Pi here and stream it", func(ctx context.Context, args []string) error {
+			return runPi(ctx, args, in, out, errout)
+		}),
+		sub(droidBinName, "Run Droid here and stream it", func(ctx context.Context, args []string) error {
+			return runDroid(ctx, args, in, out, errout)
+		}),
+		sub(cursorAgent, "Run Cursor (cursor-agent) here and stream it", func(ctx context.Context, args []string) error {
+			return runCursor(ctx, args, in, out, errout)
+		}),
+		sub("attach", "Stream a session that is already open, until Ctrl-C", func(ctx context.Context, args []string) error {
+			return runAttach(ctx, args, errout)
+		}),
+		sub("list", "List this checkout's sessions", func(ctx context.Context, args []string) error {
+			return runList(ctx, args, out, errout)
+		}),
+		sub(versionCmd, "Print this build's version", func(_ context.Context, args []string) error {
+			return runVersion(args, out, errout)
+		}),
+	)
+	agentHelpCmd := sub("agent-help", "Help for agents, as text or --json", func(_ context.Context, args []string) error {
+		var help strings.Builder
+		root.InitDefaultHelpFlag() // as entire stream -h shows it
+		root.SetOut(&help)
+		err := root.Help()
+		root.SetOut(out)
+		if err != nil {
+			return fmt.Errorf("write help: %w", err)
+		}
+		return agentHelp(args, help.String(), out)
+	})
+	agentHelpCmd.Hidden = true
+	root.AddCommand(agentHelpCmd)
+	return root
+}
+
+// agentHelp is entire stream agent-help: help, the root's help, as text,
+// or with --json as the plugin's JSON help.
+func agentHelp(args []string, help string, out io.Writer) error {
 	if len(args) > 0 && args[len(args)-1] == "--json" {
-		help := struct {
+		v := struct {
 			Name     string `json:"name"`
 			Audience string `json:"audience"`
 			Help     string `json:"help"`
-		}{"stream", "user-owned", usage()}
-		if err := json.NewEncoder(out).Encode(help); err != nil {
+		}{"stream", "user-owned", help}
+		if err := json.NewEncoder(out).Encode(v); err != nil {
 			return fmt.Errorf("write agent help: %w", err)
 		}
 		return nil
 	}
-	if _, err := io.WriteString(out, usage()); err != nil {
+	if _, err := io.WriteString(out, help); err != nil {
 		return fmt.Errorf("write help: %w", err)
 	}
 	return nil

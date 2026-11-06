@@ -9,9 +9,10 @@ import (
 	"testing"
 )
 
-// The help (entire stream -h, agent-help, --json too, and each command's -h)
-// describes claude, attach and list, their only flag (--context, not on
-// list) and their environment, and nothing of hooks or the removed flags.
+// entire stream itself (no command, -h, help, agent-help, --json too) only
+// lists the subcommands; each command's -h (and help <command>) describes
+// it, its only flag (--context, not on list or version) and its
+// environment; none mentions hooks or the removed flags.
 func TestHelpDescribesTheCommands(t *testing.T) {
 	t.Parallel()
 	run := func(args ...string) string {
@@ -28,16 +29,23 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	streaming := []string{"context"} // claude's and attach's flags
-	top := []string{claudeUsage, attachUsage, listUsage, versionUsage, "-h' for details", "built-in rules only"}
+	top := []string{"entire stream [command]"}
+	for _, c := range []string{claudeBinName, piBinName, droidBinName, cursorAgent, "attach", listCmd, versionCmd} {
+		top = append(top, "\n  "+c+" ")
+	}
+	topFlags := []string{"h"} // cobra's -h, --help
 	helps := map[string]struct {
 		text  string
 		want  []string
 		flags []string // the flags it lists
 	}{
-		"-h":                {run("-h"), top, streaming},
-		"agent-help":        {run("agent-help"), top, streaming},
-		"agent-help --json": {decoded.Help, top, streaming},
-		"claude -h":         {run("claude", "-h"), []string{claudeUsage, "--resume <id>", "--continue", ".entire/tmp/logs/"}, streaming},
+		"(no command)":      {run(), top, topFlags},
+		"-h":                {run("-h"), top, topFlags},
+		"help":              {run("help"), top, topFlags},
+		"agent-help":        {run("agent-help"), top, topFlags},
+		"agent-help --json": {decoded.Help, top, topFlags},
+		"help pi":           {run("help", "pi"), []string{piUsage, "Runs Pi in this terminal"}, streaming},
+		"claude -h":         {run("claude", "-h"), []string{claudeUsage, "-- --resume <session-id>", "-- --continue", "Log: .entire/tmp/logs/claude-"}, streaming},
 		"pi -h":             {run("pi", "-h"), []string{piUsage, "--continue", ".entire/tmp/logs/"}, streaming},
 		"attach -h":         {run("attach", "-h"), []string{attachUsage, "pi:<session-id>", "Ctrl-C", "entire stream list"}, streaming},
 		"list -h":           {run("list", "-h"), []string{listUsage, "claude:<session-id>", "pi:<session-id>"}, nil},
@@ -71,8 +79,8 @@ func TestHookCommandsAreGone(t *testing.T) {
 	for _, args := range [][]string{{"hook"}, {"hooks", "install"}, {"hooks", "uninstall"}} {
 		var out, errout bytes.Buffer
 		err := Run(t.Context(), args, strings.NewReader(""), &out, &errout)
-		if err == nil || !strings.Contains(err.Error(), "unknown subcommand") {
-			t.Errorf("%q: err = %v, want an unknown subcommand", args, err)
+		if err == nil || !strings.Contains(err.Error(), "unknown command") {
+			t.Errorf("%q: err = %v, want an unknown command", args, err)
 		}
 	}
 }

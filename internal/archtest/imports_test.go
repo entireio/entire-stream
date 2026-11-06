@@ -77,6 +77,7 @@ var layers = []layer{
 		module + "/internal/livestream",
 		module + "/internal/entireapi",
 		module + "/internal/localfs",
+		"github.com/spf13/cobra",
 	}},
 }
 

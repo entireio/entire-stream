@@ -8,7 +8,10 @@ import (
 	"runtime/debug"
 )
 
-const versionUsage = "entire stream version"
+const (
+	versionCmd   = "version"
+	versionUsage = "entire stream " + versionCmd
+)
 
 // versionAbout describes `entire stream version` in its -h.
 const versionAbout = `Prints this build of entire-stream: its release version (for a local build,

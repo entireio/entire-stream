@@ -74,7 +74,7 @@ Dependencies point down only. No package imports a sibling or a package above it
 | `internal/claude` | Where Claude transcripts live (finding a session, listing the checkout's), which changes concern it, building the Claude adapter | HTTP, git, seq/ack, event shapes, Claude's settings | `sessionsource`, `trigger`, `cli/transcript` (`NewClaudeAdapter`), `localfs` (no `net/http`) |
 | `internal/trigger` | Native file notifications on folders, the debounce, the end settle | Sessions, transcripts, agents, HTTP | `localfs`, `fsnotify` |
 | `internal/entireapi` | Token and repo target from the `entire` CLI, caching | Everything else | stdlib (`os/exec`) |
-| `internal/streamcmd` | `entire stream` (`claude`, `attach`, `list`, `agent-help`), flags, git, wiring | Any internals | all of the above, `localfs` |
+| `internal/streamcmd` | `entire stream` (a cobra root that only lists its subcommands; `claude`, `pi`, `droid`, `cursor`, `attach`, `list`, `version`, `agent-help`, each parsing its own flags and `-h`), git, wiring | Any internals | all of the above, `localfs`, `spf13/cobra` |
 
 The agent package's only jobs are *where* the transcript is and *when* it
 changed. Code it took from the prototype's `internal/streamobserver` (safe
@@ -615,6 +615,11 @@ entire stream list                                         recent sessions of th
 entire stream version                                      this build's version
 entire stream agent-help [--json]
 ```
+
+`entire stream` itself is a cobra root with no action: with no command (or
+`-h`, `help`) it lists the subcommands. Each subcommand parses its own
+arguments (cobra passes them through untouched) and prints its own `-h`,
+which `entire stream help <command>` shows too.
 
 The only flag is `--context NAME`, on `claude` and `attach` (`ENTIRE_CONTEXT`
 works too; the CLI's global `entire --context NAME stream …` does not reach
