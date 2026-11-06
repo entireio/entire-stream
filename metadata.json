@@ -3,7 +3,7 @@
   "checkpoint_id": "01M6RM9101PDMYJNNAX5W6CXDD",
   "strategy": "manual-commit",
   "branch": "victor/stream-logs",
-  "checkpoints_count": 26,
+  "checkpoints_count": 27,
   "files_touched": [
     "README.md",
     "cmd/entire-stream/main.go",
@@ -56,13 +56,20 @@
       "compact_transcript": "/2/transcript.jsonl",
       "content_hash": "/2/content_hash.txt",
       "prompt": "/2/prompt.txt"
+    },
+    {
+      "metadata": "/3/metadata.json",
+      "transcript": "/3/full.jsonl",
+      "compact_transcript": "/3/transcript.jsonl",
+      "content_hash": "/3/content_hash.txt",
+      "prompt": "/3/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 394,
-    "cache_creation_tokens": 284399,
-    "cache_read_tokens": 28952175,
-    "output_tokens": 133991,
-    "api_call_count": 170
+    "input_tokens": 396,
+    "cache_creation_tokens": 300428,
+    "cache_read_tokens": 28982003,
+    "output_tokens": 134162,
+    "api_call_count": 171
   }
 }
