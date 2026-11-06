@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/entireio/entire-stream/internal/entireapi"
 	"github.com/entireio/entire-stream/internal/livestream"
@@ -372,6 +373,33 @@ func TestStatusLogRecordsTheWholeRun(t *testing.T) {
 	}
 	if term.Len() != 0 {
 		t.Errorf("terminal = %q, want nothing", term.String())
+	}
+}
+
+// A log that opens only once the agent wrote its file (a new Pi, Droid,
+// Cursor or Codex session) still reads in time order: its header is stamped
+// when the run's first line was, not when the log opened.
+func TestStatusLogOpenedLateStaysInOrder(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "run.log")
+	s := &statusWriter{w: io.Discard, agent: "Codex", program: "codex"}
+	s.line("Waiting for the new session's file")
+	time.Sleep(1100 * time.Millisecond) // the log's stamps are whole seconds
+	s.line("Found the new session")
+	if err := s.toLog(path); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stamps []string
+	for _, l := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+		stamp, _, _ := strings.Cut(l, " ")
+		stamps = append(stamps, stamp)
+	}
+	if !slices.IsSorted(stamps) || len(stamps) != 3 || stamps[0] != stamps[1] {
+		t.Errorf("log stamps = %q, want the header stamped as the first line and all in order", stamps)
 	}
 }
 
