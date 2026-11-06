@@ -1,0 +1,31 @@
+<cross-session-message from="bridge:session_01UTZt7CqgvyCPaTrnTqkgy4" from-name="windows-test" from-mode="prompting">
+Not clear for the PR yet: 523dcf2 fixes the common rename-over case, but under atomic rewrites it now stops the stream for good, and 2 sessionsource tests still fail on Windows.
+
+Good on Windows with 523dcf2:
+- go vet is clean.
+- go test passes for every package except sessionsource; both tools packages pass and no longer hang.
+- Claude (secrets, a subagent) and Pi's hard-kill/503/attach-resume still stream exactly.
+- On main, every rename over a streamed transcript failed. Now most succeed.
+
+A. REGRESSION (HIGH): the stream dies on a rewrite race. Test: attach the branch to a real Droid session, then 300× [append a real message line, wait 15 ms, write tmp, os.Rename over the transcript]. The live stream stopped after about 10 s and never recovered:
+  `live stream <id> stopped: read events: sessionsource: opening transcript of session <id>: open session file: <id>.jsonl changed while opening`
+The server ended with 198 records events for 303 lines.
+Cause: resume() now reopens through Transcript.Open → localfs.OpenRead on every read. OpenRead's Lstat-before/Stat-after SameFile check fails when the agent's rename lands between the two. The error is neither ErrSourceChanged nor errRewritten, so livestream stops the stream. Before 523dcf2 the open happened once, so this was rare; now it's every wake.
+Suggested fix, either or both:
+  (1) In localfs.OpenRead, retry a few times when before and after are both regular files but not SameFile (a replace raced the open), and only then fail.
+  (2) In sessionsource, treat a failed reopen as transient: stay parked and retry on the next wake, or after a short delay. Please add a test where the file is replaced between Lstat and open.
+
+B. Residual refusals are frequent under churn. Same loop with the branch attached: 31 of 300 renames refused ("Access is denied", about 10%). An earlier, lighter run (lines that make no records, so less reading): 4 of 200 (2%). With no observer: 0 of 50. Real agents rewrite far less often than this loop, but please keep the open window as short as possible (open, read to EOF, close; no stat of the path while the handle is open), and record the residual in the spec and follow-ups.
+
+C. The handle stays open across replay waits (code). rewrite.go replay() opens the transcript and leaves it open on its `if waiting { r.tried = fi; return false, nil }` return and on the "same file, size, mtime" early return. So for the whole grace period after a rewrite (up to s.wait, 2 s) the file is held, which is exactly when Droid or Cursor would finish their rewrite with another rename. Close or park it on those returns too.
+
+D. 2 sessionsource tests still fail on Windows, deterministically (5/5):
+- TestRewriteDuringReplayWaits (rewrite_test.go:517): its Open hook calls replaceFile right AFTER opening the file, i.e. a rename over an open handle, which Windows never allows. Restructure it for Windows, e.g. replace before the open and have the hook return a handle to a copy of the half-written content, or skip it on Windows with that reason.
+- TestRewrittenAtEveryReplayWakesAgain (rewrite_test.go:544): its hook replaces the file BEFORE the open, yet the rename is still denied, so a source handle is still open at that point. Likely C (or another path that doesn't park). Fixing C should make it pass unchanged; please check.
+
+Send the next commit and I'll rerun everything, including the 300× churn test, which must end with the stream alive and its fold equal to the file.
+</cross-session-message>
+
+---
+
+have in mind that any windows specific code it has to be in a file_windows.go pattern I don't want ifs in the middle of the code to run one os or other os code

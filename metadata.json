@@ -1,0 +1,55 @@
+{
+  "cli_version": "0.11.6-nightly.202610180623.a334cb698.0.20261019104705-f36367e6fd2f",
+  "checkpoint_id": "01M6RQFB7R74E8K7PQYH6R7ECB",
+  "strategy": "manual-commit",
+  "branch": "victor/stream-windows",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/specs/claude-stream.md",
+    "docs/stream-followups.md",
+    "internal/droid/folder_other.go",
+    "internal/droid/folder_other_test.go",
+    "internal/droid/folder_windows.go",
+    "internal/droid/folder_windows_test.go",
+    "internal/droid/follow_other_test.go",
+    "internal/droid/follow_test.go",
+    "internal/droid/locate_test.go",
+    "internal/droid/store.go",
+    "internal/localfs/localfs.go",
+    "internal/localfs/localfs_test.go",
+    "internal/sessionsource/rewrite.go",
+    "internal/sessionsource/rewrite_test.go",
+    "internal/sessionsource/source.go",
+    "internal/sessionsource/source_test.go",
+    "internal/streamcmd/batch.go",
+    "internal/streamcmd/batch_test.go",
+    "internal/streamcmd/claude_test.go",
+    "internal/streamcmd/launch_windows.go",
+    "internal/streamcmd/launch_windows_test.go",
+    "internal/streamcmd/runlog_other_test.go",
+    "internal/streamcmd/runlog_test.go",
+    "internal/streamcmd/script_other_test.go",
+    "internal/streamcmd/script_windows_test.go",
+    "tools/live-session-fake/fakeentire_other_test.go",
+    "tools/live-session-fake/fakeentire_windows_test.go",
+    "tools/live-session-fake/main_test.go",
+    "tools/stream-replay/check_other_test.go",
+    "tools/stream-replay/check_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 48,
+    "cache_creation_tokens": 36676,
+    "cache_read_tokens": 4600084,
+    "output_tokens": 28447,
+    "api_call_count": 22
+  }
+}
