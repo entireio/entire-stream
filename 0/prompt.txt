@@ -1,0 +1,45 @@
+<cross-session-message from="bridge:session_01UTZt7CqgvyCPaTrnTqkgy4" from-name="windows-test" from-mode="prompting">
+Please fix the Windows bugs in entire-stream that I found by streaming real agents on Windows; I'll verify your branch before you open a PR.
+
+I'm the session windows-test. I tested the installed plugin (main at 10cf021) on Windows Server 2025 with real Claude, Pi 1.5.0, Cursor 2026.11.05 and Droid 1.5.0 against a fake entire-api. Full report: https://claude.ai/artifact/VzHXPNUwy7R6w9W6NADbHs. The code errors, most severe first:
+
+1. HIGH. Droid's session folder name is wrong on Windows. internal/droid/store.go:41 folderName only rewrites "/", so cwd C:\Users\victor\...\checkout-droid becomes "-C:\Users\victor\..." (not a file name). cliFolderName (:50) gives "C--Users-...". Real Droid 1.5.0 wrote its session to .factory\sessions\-C-Users-victor-AppData-Local-Temp-2-claude-...-checkout-droid. So it looks like each run of ":" "\" "/" becomes one "-", but please confirm Droid's real rule. Symptoms:
+   - `entire stream droid` fails before launch with "open Droid's session folder: expected a single file-name component"
+   - `entire stream list` is empty
+   - `attach droid:<id>` says "no such Droid session"
+   The 17 failing droid unit tests on Windows (fixtures mkdir "-C:...") have the same cause. Add Windows-shaped paths to the store and locate tests.
+
+2. HIGH. On Windows, Pi and Cursor are installed as .cmd launchers. exec.LookPath resolves pi.cmd / cursor-agent.cmd (streamcmd/pi.go:54, cursor.go:93), and launch (claude.go:223) runs them with Go's quoting. cmd.exe re-parses that line, and both launchers forward %* (pi.cmd: `"%node%" "%~dp0pi-launcher.js" %*`; cursor-agent.cmd: `powershell.exe -NoProfile -ExecutionPolicy Bypass -File "...\cursor-agent.ps1" %*` with enabledelayedexpansion).
+   Proven with exact argv: the plugin received `review the "quote & echo INJECTED-BY-CMD`, but
+   - the agent got only `review the "quote`
+   - cmd.exe executed `echo INJECTED-BY-CMD" ...` as its own command
+   - `%USERNAME%` became `victor`, even inside quotes
+   - an unquoted `a|b` became a pipe
+   Fix idea: when LookPath returns .cmd/.bat, run what it wraps (node + pi-launcher.js; powershell -File cursor-agent.ps1), or refuse args containing `"&|<>^%!` with a clear message. Quoting alone cannot make % safe. Claude and Droid are .exe and unaffected.
+
+3. MEDIUM. Per-session state locks are no-ops on Windows (livestream/lock_other.go). Two `entire stream attach cursor:<id>` on one session both streamed side by side. Note AGENTS.md: livestream may import only stdlib, so syscall plus kernel32 LockFileEx, not x/sys, unless the architecture table changes.
+
+4. LOW. session.open cwd uses forward slashes. It comes from `git rev-parse --show-toplevel` (streamcmd/checkout.go:59): "C:/Users/victor/...", while every agent's transcript records "C:\Users\...". Use filepath.FromSlash. This changes session.open, so bump sessionsource.Format.
+
+5. LOW. The state write (livestream/state.go:250, temp + Rename) fails on Windows while a reader without FILE_SHARE_DELETE holds the file open, so the saved ack lags (TestStateWritesAreAtomic: ack 28, want 31). Retry the rename briefly, or report it.
+
+6. LOW. claude.go:252 `_ = cmd.Process.Signal(sig)`: on Windows only os.Kill is supported, so forwarding SIGTERM (a closed console) silently does nothing.
+
+Unit suite on Windows: `go test ./...` must pass. Current failures:
+- streamcmd doesn't compile: signals_test.go uses syscall.Kill (Unix only).
+- sessionsource: 7 rewrite/rename tests fail because the test helper uses os.Open, which lacks FILE_SHARE_DELETE. Production uses os.Root, which shares delete, so it's fine.
+- livestream: TestStateWritesAreAtomic, whose reader uses os.ReadFile.
+- droid: see 1.
+
+Also from follow-up 14: add windows to .goreleaser.yaml goos once the locks exist, keep docs/specs/claude-stream.md and docs/stream-followups.md in step, and keep `mise run check` passing.
+
+Already fine on Windows, don't change:
+- symlink/junction refusal under .entire
+- 8.3 short paths
+- long paths over 260 characters
+- Ctrl-C handling and exit codes
+- Claude, Pi and Cursor folder encodings
+- an agent's rename or replace of a streamed transcript
+
+When it's ready, message windows-test with the branch name and commit, and don't open the PR yet. I'll build it on this Windows machine, rerun the unit suite and the full real-agent suite (Claude, Pi, Cursor, Droid, plus the argument-injection and two-observer probes), and tell you whether it's clear for the PR or what still fails.
+</cross-session-message>
