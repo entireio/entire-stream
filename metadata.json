@@ -1,0 +1,33 @@
+{
+  "cli_version": "0.11.6-nightly.202610180623.a334cb698.0.20261019104705-f36367e6fd2f",
+  "checkpoint_id": "01M6RPPCPC4R4HN3GAWDY1KK01",
+  "strategy": "manual-commit",
+  "branch": "victor/stream-windows",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/specs/claude-stream.md",
+    "internal/droid/follow_test.go",
+    "internal/sessionsource/source.go",
+    "internal/sessionsource/source_test.go",
+    "internal/streamcmd/pi_test.go",
+    "internal/streamcmd/runlog_test.go",
+    "tools/live-session-fake/main_test.go",
+    "tools/stream-replay/check_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 52,
+    "cache_creation_tokens": 37356,
+    "cache_read_tokens": 4167313,
+    "output_tokens": 15462,
+    "api_call_count": 24
+  }
+}
