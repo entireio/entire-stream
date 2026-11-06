@@ -1,0 +1,26 @@
+{
+  "cli_version": "0.11.6-nightly.202610180623.a334cb698.0.20261019104705-f36367e6fd2f",
+  "checkpoint_id": "01M6RR4XDEA2AX5D32AAJJ3WBW",
+  "strategy": "manual-commit",
+  "branch": "victor/stream-windows",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/specs/claude-stream.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 8,
+    "cache_creation_tokens": 10889,
+    "cache_read_tokens": 758983,
+    "output_tokens": 2922,
+    "api_call_count": 3
+  }
+}
