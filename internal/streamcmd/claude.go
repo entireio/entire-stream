@@ -429,6 +429,7 @@ type statusWriter struct {
 	began   time.Time                   // streaming started (baseline)
 	before  map[string]livestream.Saved // the stream state then, to count this run's events
 	early   []string                    // timestamped lines from before the log opened
+	first   time.Time                   // when the first of them was written
 	serious []string                    // lines that mean streaming stopped
 }
 
@@ -446,6 +447,9 @@ func (s *statusWriter) line(msg string) {
 	}
 	s.dropStale(msg)
 	if s.logPath == "" {
+		if s.first.IsZero() {
+			s.first = time.Now()
+		}
 		if len(s.early) < maxEarlyLines {
 			s.early = append(s.early, stamped(msg))
 		}
@@ -486,11 +490,18 @@ func (s *statusWriter) toLog(path string) error {
 	// The run's part starts with the build and pid, so a log every run of the
 	// session appends to tells its runs apart, and a log sent as feedback
 	// says which build produced it.
-	s.writeLog(stamped(fmt.Sprintf("entire-stream %s (pid %d): %s", Version(), os.Getpid(), runStarted)))
+	// It is stamped when the run's first line was, not when the log opened
+	// (for a new session, once the agent wrote its file), so the lines kept
+	// until then follow it in time order.
+	at := time.Now()
+	if !s.first.IsZero() {
+		at = s.first
+	}
+	s.writeLog(stampedAt(at, fmt.Sprintf("entire-stream %s (pid %d): %s", Version(), os.Getpid(), runStarted)))
 	for _, l := range s.early {
 		s.writeLog(l)
 	}
-	s.early = nil
+	s.early, s.first = nil, time.Time{}
 	return nil
 }
 
