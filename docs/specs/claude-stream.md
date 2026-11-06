@@ -664,10 +664,10 @@ development, `ENTIRE_STREAM_API` and `ENTIRE_STREAM_REPO_ID` (above).
    attach), then `Client.Claim` of the session. When another run streams it
    (`ErrSessionLocked`) the command fails, before the credentials are
    checked and before `claude` starts, with a `*SessionStreamedError`: one
-   line, `session <id> is already being streamed by pid 4321: stop that one
-   first, or stream another session`, the pid while that run is still
-   running (without `by pid …` when it is not known; the error's fields also
-   have the run's command and since when). The refusal itself, with the lock file, goes to the session's log
+   line, `session <id> is already being streamed by pid 4321 (entire stream
+   claude): stop that one first, or stream another session`, the pid and
+   command while that run is still running (without `by pid …` when it is
+   not known; the error's fields also have since when). The refusal itself, with the lock file, goes to the session's log
    with the run's lines so far. One per session at a time; other sessions of
    the checkout stream side by side.
 5. Gets the token and the target once: not logged in or a repo that isn't

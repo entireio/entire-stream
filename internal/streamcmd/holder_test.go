@@ -91,7 +91,7 @@ func TestSessionStreamedByAnotherRunNamesIt(t *testing.T) {
 	if h := streamed.Holder; streamed.SessionID != id || h.PID != pid || h.Command != "entire stream claude" || h.Since.Before(start.Add(-time.Minute)) {
 		t.Errorf("SessionStreamedError = %+v, want session %s held by pid %d (entire stream claude)", streamed, id, pid)
 	}
-	if want := fmt.Sprintf("session %s is already being streamed by pid %d: stop that one first, or stream another session", id, pid); err.Error() != want {
+	if want := fmt.Sprintf("session %s is already being streamed by pid %d (entire stream claude): stop that one first, or stream another session", id, pid); err.Error() != want {
 		t.Errorf("err = %q, want %q", err.Error(), want)
 	}
 	if term.String() != "" {

@@ -118,3 +118,34 @@ func TestSessionLogAppendsEachRun(t *testing.T) {
 		t.Fatalf("log = %q, want each run after its own header", data)
 	}
 }
+
+// Lines written before the log opens (a new Pi or Droid session's, until
+// its ID is known) follow the run's first line, which is stamped no later
+// than they are: the log's times never go back.
+func TestSessionLogStartsAtTheRunsFirstLine(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "pi-p1.log")
+	s := &statusWriter{w: io.Discard, agent: "Pi", program: "pi"}
+	s.line("before the log opened")
+	time.Sleep(1100 * time.Millisecond) // past a second: stamps have one-second precision
+	if err := s.toLog(path); err != nil {
+		t.Fatal(err)
+	}
+	s.summary(nil, t.TempDir(), false)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var last time.Time
+	for _, l := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		stamp, _, _ := strings.Cut(l, " ")
+		at, err := time.Parse(time.RFC3339, stamp)
+		if err != nil {
+			t.Fatalf("line %q: %v", l, err)
+		}
+		if at.Before(last) {
+			t.Fatalf("log goes back in time at %q:\n%s", l, data)
+		}
+		last = at
+	}
+}

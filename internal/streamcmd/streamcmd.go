@@ -326,12 +326,15 @@ type SessionStreamedError struct {
 	Err       error
 }
 
-// Error is short: the session, the pid streaming it when known, and what
-// to do; the holder's command and since when are in Holder and the log.
+// Error is short: the session, the run streaming it when known (its pid
+// and command), and what to do; since when is in Holder and the log.
 func (e *SessionStreamedError) Error() string {
 	msg := "session " + e.SessionID + " is already being streamed"
 	if e.Holder.PID > 0 {
 		msg += fmt.Sprintf(" by pid %d", e.Holder.PID)
+		if e.Holder.Command != "" {
+			msg += " (" + e.Holder.Command + ")"
+		}
 	}
 	return msg + ": stop that one first, or stream another session"
 }
