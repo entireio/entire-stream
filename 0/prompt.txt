@@ -1,0 +1,42 @@
+I want to have as a subcommand each agent, so entire stream will ( for now ), only display the subcommands, claude, pi, droid... attach instead of the custom output
+
+---
+
+I don't want the custom helper, just the normal cobra pattern, each subcommand in in charge of printing its stuff, stream should do nothing
+
+---
+
+<task-notification>
+<task-id>b924asi8s</task-id>
+<tool-use-id>toolu_01CYr2G16MruAPU6WB3FVtpK</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-worktree-brave-stone-dcf0/058a5ae2-d71a-4e04-a2af-f1d3ac89da80/tasks/b924asi8s.output</output-file>
+<status>completed</status>
+<summary>Background command "sed -i '' 's/{"pi", "Run Pi/{piBinName, "Run Pi/; s/^\tcase "pi":\n\t\treturn runPi/X/' internal/streamcmd/streamcmd.go &amp;&amp; sed -i '' '/^\tcase "pi":$/{N;s/case "pi":\n\t\treturn runPi/case piBinName:\n\t\treturn runPi/;}' internal/streamcmd/streamcmd.go; grep -n 'case \|Run Pi' internal/streamcmd/streamcmd.go; mise run lint:go 2&gt;&amp;1 | tail -3; mise run lint:pins 2&gt;&amp;1 | tail -2; go test -race ./... 2&gt;&amp;1 | tail -15" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+this text is just nuts:
+
+
+<pasted_content id="0f5e">
+gtrrz-victor@Victors-Mac-Studio ~/.h/w/e/worktree-brave-stone-dcf0 (worktree/brave-stone-dcf0) [1]> entire stream claude --help
+Usage: entire stream claude [--context NAME] [-- claude-args...]
+
+Runs Claude in this terminal and streams its session, and its subagents, to
+Entire. Exits with Claude's exit code. Arguments after -- go to Claude:
+--resume <id> and --continue resume a session (the --resume picker isn't
+supported). While Claude runs, status goes to the session's log,
+.entire/tmp/logs/claude-<session ID>.log; the terminal hears only of problems.
+</pasted_content id="0f5e">
+
+
+keep the logs hint, the session is streamed while this process is running. and give examples of how to resume a session command
+
+---
+
+delete this:  with its subagents,
+
+---
+
+commit and push
