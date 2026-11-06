@@ -556,6 +556,14 @@ func TestSymlinkedStateIsRefused(t *testing.T) {
 			if entries, err := os.ReadDir(filepath.Dir(outside)); err != nil || len(entries) != 0 {
 				t.Fatalf("written outside the checkout: %v %v", entries, err)
 			}
+			// A refused claim keeps no lock, so its lock file names no holder
+			// (else the session would read as streamed by this live process).
+			if root, err := os.OpenRoot(dir); err == nil {
+				defer root.Close()
+				if h, ok := livestream.ReadHolder(root, "s1"); ok {
+					t.Errorf("the refused claim left a holder record: %+v", h)
+				}
+			}
 		})
 	}
 }

@@ -32,12 +32,12 @@ const (
 const lockOffsetHigh = 1 << 30
 
 // lockFile opens name in dir and takes an exclusive, non-blocking lock on
-// it (LockFileEx), then writes holder (who holds it) in it. The lock lasts
+// it (LockFileEx). The lock lasts
 // until the file is closed or the process exits, so a crashed observer
 // never leaves a session locked. A lock another client holds, in this
 // process or another, fails with a *LockedError, with what that client
 // wrote there.
-func lockFile(dir *os.Root, name string, holder []byte) (*os.File, error) {
+func lockFile(dir *os.Root, name string) (*os.File, error) {
 	path := filepath.Join(dir.Name(), name)
 	f, err := openFile(dir, name, os.O_RDWR|os.O_CREATE)
 	if err != nil {
@@ -52,7 +52,6 @@ func lockFile(dir *os.Root, name string, holder []byte) (*os.File, error) {
 		}
 		return nil, fmt.Errorf("lock the stream state %s: %w", path, errno)
 	}
-	writeHolder(f, holder)
 	return f, nil
 }
 

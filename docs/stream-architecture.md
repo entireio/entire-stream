@@ -378,12 +378,13 @@ own beyond wiring and printing status:
   `claude.Follow` streams, and closes `Follow`'s `end` when it exits. Status goes to the
   session's log in `.entire/tmp/logs/`, `claude-<session ID>.log` (`runLog`;
   every run of the session appends to it; the 10 most recently written and
-  those a run holds are kept), never the terminal, and a summary ends it.
+  those of sessions being streamed, by their stream lock's record, are
+  kept), never the terminal, and a summary ends it.
   Each run's part is its whole record (`statusWriter`): the build's version
   and pid, then every line, the summary last. The terminal hears only of
   problems, after the run (`summary`), with the log's path. `attach` writes
-  the session's log the same way. A new Pi or Droid session's log is renamed
-  after the session once its stream starts (`nameLog`).
+  the session's log the same way. A new Pi or Droid session's log opens once
+  its stream starts, its ID known (`toSessionLog`).
 - `entire stream pi`: the same launch loop for `pi`. It chooses the session
   file from pi's arguments and always runs `pi --session <absolute file>`,
   so Pi never resolves or forks one itself: none given is a new file

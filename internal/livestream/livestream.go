@@ -202,17 +202,14 @@ func NewClient(cfg Config) *Client {
 	return c
 }
 
-// Failed is closed once the client stopped for good (ErrUnauthorized): every
+// Context is done once the client stopped for good (ErrUnauthorized): every
 // stream stopped and nothing more is sent. Fatal says why. Close does not
-// close it.
-func (c *Client) Failed() <-chan struct{} { return c.ctx.Done() }
+// end it.
+func (c *Client) Context() context.Context { return c.ctx }
 
 // Fatal is why the client stopped for good (ErrUnauthorized), or nil while
 // it runs.
 func (c *Client) Fatal() error {
-	if c.ctx.Err() == nil {
-		return nil
-	}
 	return context.Cause(c.ctx) //nolint:wrapcheck // the cause is this package's own ErrUnauthorized
 }
 

@@ -164,6 +164,6 @@ func runDroid(ctx context.Context, args []string, in io.Reader, out, errout io.W
 		status: status, log: logPath,
 	})
 	s.client.Close() // its last reports go to stderr, before the summary
-	status.summary(s.starter.started(), project.Repo)
+	status.summary(s.starter.started(), project.Repo, true)
 	return err
 }

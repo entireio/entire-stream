@@ -193,7 +193,8 @@ Droid session's is named once the agent writes its file), for `attach`
 too. Every run of the session appends to it, each run's part its whole
 record: the build's version (`entire stream version`) and pid, then every
 line, the summary last (`session <id>: closed, N events acked`, or open).
-The 10 most recently written logs are kept, and any a run is writing. The
+The 10 most recently written logs are kept, and those of sessions being
+streamed. `entire stream list` marks those `streaming now (pid N)`. The
 terminal gets an error that stops the command, and, when streaming stops, a
 closing line per session with what this run delivered:
 

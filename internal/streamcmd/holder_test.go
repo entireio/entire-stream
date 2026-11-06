@@ -88,7 +88,7 @@ func TestSessionStreamedByAnotherRunNamesIt(t *testing.T) {
 	if !ok || !errors.Is(err, livestream.ErrSessionLocked) {
 		t.Fatalf("err = %v, want a *SessionStreamedError", err)
 	}
-	if streamed.SessionID != id || streamed.PID != pid || streamed.Holder != "entire stream claude" || streamed.Since.Before(start.Add(-time.Minute)) {
+	if h := streamed.Holder; streamed.SessionID != id || h.PID != pid || h.Command != "entire stream claude" || h.Since.Before(start.Add(-time.Minute)) {
 		t.Errorf("SessionStreamedError = %+v, want session %s held by pid %d (entire stream claude)", streamed, id, pid)
 	}
 	if want := fmt.Sprintf("session %s is already being streamed by pid %d: stop that one first, or stream another session", id, pid); err.Error() != want {

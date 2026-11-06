@@ -134,15 +134,13 @@ what, why, and where it goes, following
     distinct error for an unknown context, like `ErrNotLoggedIn`), which
     `streamcmd` already refuses before launching.
 
-14. **Windows: status logs and fake agents.** What: hold and prune the
-    status logs on Windows (a shared `LockFileEx` while a run writes one, an
-    exclusive one to remove it), and run `streamcmd`'s fake-agent tests
-    there (fakes as `.cmd` files or Go helpers). Why: the state locks,
-    Droid's folder name, batch file agents and the unit suite now work on
+14. **Windows: fake-agent tests.** What: run `streamcmd`'s fake-agent tests
+    on Windows (fakes as `.cmd` files or Go helpers). Why: the state locks,
+    Droid's folder name, batch file agents and the unit suite work on
     Windows (checked on Windows Server 2025 with real Claude, Pi, Cursor and
-    Droid), but `holdLog` and `removeIdleLog` are no-ops there, so session
-    logs pile up, and the fake agents are shell scripts, so those tests skip.
-    Where: `streamcmd` (`loglock_other.go`, `claude_test.go`'s `script`).
+    Droid), but the fake agents and `entire` are shell scripts, so those
+    tests skip there. Where: `streamcmd` (`script_windows_test.go`), and the
+    tools' `fakeEntire`.
 
 15. **Human check of the interactive TUI.** What: check permission prompts,
     Ctrl-C and `/resume` under `entire stream claude` behave exactly as
@@ -330,8 +328,8 @@ what, why, and where it goes, following
     it from `startStreaming`). An earlier build's `streaming.json` and
     `streaming.json.lock` in `.entire/tmp/` stay for now: a run of that
     build may still hold the lock, so they can go only once no such run
-    can be left (its `stream.log` and `stream.log.1` are removed at the
-    start of each run, `runLog`).
+    can be left (so do its `stream.log`, `stream.log.1` and per-run logs in
+    `.entire/tmp/logs/`; nothing removes them now).
 
 ## Content caps
 
