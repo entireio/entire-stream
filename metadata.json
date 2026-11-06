@@ -1,0 +1,41 @@
+{
+  "cli_version": "0.11.6-nightly.202610180623.a334cb698.0.20261019104705-f36367e6fd2f",
+  "checkpoint_id": "01M6RM9101PDMYJNNAX5W6CXDD",
+  "strategy": "manual-commit",
+  "branch": "victor/stream-logs",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "README.md",
+    "docs/specs/claude-stream.md",
+    "docs/specs/stream-command.md",
+    "docs/stream-architecture.md",
+    "internal/streamcmd/attach.go",
+    "internal/streamcmd/buildversion.go",
+    "internal/streamcmd/claude.go",
+    "internal/streamcmd/claude_test.go",
+    "internal/streamcmd/cursor.go",
+    "internal/streamcmd/droid.go",
+    "internal/streamcmd/droid_test.go",
+    "internal/streamcmd/pi.go",
+    "internal/streamcmd/pi_test.go",
+    "internal/streamcmd/runlog.go",
+    "internal/streamcmd/runlog_test.go",
+    "internal/streamcmd/streamcmd.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 2,
+    "cache_creation_tokens": 12310,
+    "cache_read_tokens": 29828,
+    "output_tokens": 135,
+    "api_call_count": 1
+  }
+}
