@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01BPGZHvpUXBpdCjbLzeaSHL",
+  "agent_id": "ad64230bdb5ecce26",
+  "subagent_type": "general-purpose",
+  "task_description": "Switch entire stream codex to file-following",
+  "token_usage": {
+    "input_tokens": 326,
+    "cache_creation_tokens": 1922473,
+    "cache_read_tokens": 51413022,
+    "output_tokens": 35538,
+    "api_call_count": 162
+  },
+  "started_at": "2026-11-06T09:49:06.943802-08:00",
+  "completed_at": "2026-11-06T10:38:43.057878-08:00"
+}
