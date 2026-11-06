@@ -1,0 +1,29 @@
+version: 2
+project_name: entire-stream
+
+git:
+  # A tag from before this repository's releases, not a version: the first
+  # release's changelog and a snapshot's version don't start from it.
+  ignore_tags: [legacy]
+
+builds:
+  - main: ./cmd/entire-stream
+    binary: entire-stream
+    env: [CGO_ENABLED=0]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w
+      # `entire stream version`, and the first line of each run's status log.
+      - -X github.com/entireio/entire-stream/internal/streamcmd.version={{.Version}}
+    # Windows is left out until its state locks and symlink refusal exist
+    # (docs/stream-followups.md, item 14).
+    goos: [darwin, linux]
+    goarch: [amd64, arm64]
+
+# Asset shape consumed by `entire plugin install`:
+#   entire-stream_<version>_<os>_<arch>.tar.gz + checksums.txt
+archives:
+  - formats: [tar.gz]
+
+checksum:
+  name_template: checksums.txt

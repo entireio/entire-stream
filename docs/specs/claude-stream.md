@@ -44,7 +44,7 @@ Deferred (tracked, not forgotten; the first four are in [the follow-ups](../stre
 
 | Item | Why deferred | How it comes back |
 | --- | --- | --- |
-| Redaction | Keep the first path small | `redact.JSONLBytes` per complete line in `sessionsource`, before `Feed`; later a CLI helper that applies repo settings. **Required before any non-local environment.** |
+| The repo's redaction settings | Built-in rules are applied (`sessionsource/5`, below); the CLI has no helper yet that loads a repo's config without its git strategy | A small exported CLI helper that loads a repo's redaction config, called before streaming (follow-up 1) |
 | `turn.start` / `turn.end` | Postponed: the CLI library's turn markers are not settled | New event kinds from the records, format version bump; events keep `turn` 0 until then |
 | Heartbeat | Server has no seq-less liveness signal | Empty-batch heartbeat proposed by the server side; open sessions silent > 1 h drop out of the session list until then (still reachable by ID) |
 | Image externalization | Images stream inline as base64 (see the size caps); they count toward the server's 32 MiB per session | The CLI's image externalization in its adapters (follow-up 7) |
@@ -70,7 +70,7 @@ Dependencies point down only. No package imports a sibling or a package above it
 | Package | Owns | Must not know | Imports |
 | --- | --- | --- | --- |
 | `internal/livestream` | The protocol: seq, ack, send buffer, POSTs, retries, stream state files | Agents, transcripts, the CLI library, the `entire` binary | stdlib |
-| `internal/sessionsource` | Reading a transcript with an adapter, the event sequence, `ResetTo`, size caps | Claude, fsnotify, HTTP | `livestream`, `cli/transcript` (`Record`) |
+| `internal/sessionsource` | Reading a transcript with an adapter, redaction, the event sequence, `ResetTo`, size caps | Claude, fsnotify, HTTP | `livestream`, `cli/transcript` (`Record`), `cli/redact` |
 | `internal/claude` | Where Claude transcripts live (finding a session, listing the checkout's), which changes concern it, building the Claude adapter | HTTP, git, seq/ack, event shapes, Claude's settings | `sessionsource`, `trigger`, `cli/transcript` (`NewClaudeAdapter`), `localfs` (no `net/http`) |
 | `internal/trigger` | Native file notifications on folders, the debounce, the end settle | Sessions, transcripts, agents, HTTP | `localfs`, `fsnotify` |
 | `internal/entireapi` | Token and repo target from the `entire` CLI, caching | Everything else | stdlib (`os/exec`) |
@@ -206,6 +206,24 @@ again by re-reading the transcript:
 3. Last: `session.close` `{reason: "ended"}`, only when Claude's `SessionEnd`
    arrives. Stopping or crashing the observer never closes the stream.
 
+Each complete line is redacted before the adapter reads it, with the CLI's
+checkpoint redaction and its built-in rules (`redact.JSONLBytes`: betterleaks,
+entropy, provider prefixes, URL passwords, database connection strings,
+credential key=value); a secret becomes `REDACTED`. A line is redacted alone,
+as checkpoints redact a transcript line by line, so the events equal those of
+the transcript redacted whole, and the folded records equal what a
+checkpoint stores. The repo's own settings (`.entire/settings.json` custom
+rules, PII) are not applied yet (follow-up 1). A redaction error (the
+scanner degraded, a replacement that did not land) stops the stream with
+`live stream <id> stopped: … transcript line N: not sent, redaction failed:
+…`, reported in the run's status log and its summary; nothing of that line
+is sent, and the stream stays open for the next run. Redaction costs
+0.06-0.25 s/MB of transcript (0.25 s/MB for `claude_full2.jsonl`; a 275 MiB
+real transcript took 16 s, its slowest line, 74 KB, 54 ms); a line found clean
+is remembered by its digest, so a reread (`ResetTo`, a rewrite's replay)
+redacts only the lines that had secrets again, but opening a stream (new or
+resumed) reads, and so redacts, the transcript from line 1.
+
 A trailing partial line is never fed to the adapter (`Flush` is never called).
 A line over 64 MiB (before its newline) is skipped: see the line limit under
 size caps.
@@ -276,15 +294,17 @@ content. `sessionsource` knows no tool names or input fields:
   `ResetTo`, and a reset that lands between a line's `records` event and its
   spawns resumes exactly there.
 
-`Source.Format()` is the event rules' version `sessionsource/4`
+`Source.Format()` is the event rules' version `sessionsource/5`
 (`sessionsource.Format`; 2 added `subagent.spawned`, so `sessionsource/1`
 streams restart once; 3 added the line limit, which skips lines the earlier
 formats streamed, so earlier streams restart once; 4 adds `config` events
 naming the model its records' `usage.model` reports, and replaces an
-oversized record's images before its content) plus the `github.com/entireio/cli`
+oversized record's images before its content; 5 redacts every line, so a
+stream that sent unredacted events restarts once, redacted, instead of
+resuming with redacted events after raw ones) plus the `github.com/entireio/cli`
 module version this binary was built with, from `runtime/debug.ReadBuildInfo`:
-`sessionsource/4 cli@v0.11.6`, or with a `replace`
-`sessionsource/4 cli@v0.11.6=>/path/to/cli` (so a binary built from another
+`sessionsource/5 cli@v0.11.6`, or with a `replace`
+`sessionsource/5 cli@v0.11.6=>/path/to/cli` (so a binary built from another
 local CLI checkout starts new streams too); `cli@unknown` without build
 information. Any change to which events a transcript produces or to their
 bodies (kinds, `session.open` fields, caps, markers) bumps `sessionsource.Format`.
@@ -411,7 +431,7 @@ name over 150 bytes is cut to 100 and gets `~` and a hash of the ID, so
 the ID is read from the file, never from its name:
 
 ```json
-{"sessionId": "<sessionId>", "streamId": "01J…", "lastSeq": 120, "lastAck": 118, "format": "sessionsource/4 cli@v0.11.6", "closed": false}
+{"sessionId": "<sessionId>", "streamId": "01J…", "lastSeq": 120, "lastAck": 118, "format": "sessionsource/5 cli@v0.11.6", "closed": false}
 ```
 
 `closed` is set once the server has the session's `session.close` (acked, or
@@ -586,6 +606,7 @@ prototype's `internal/streamobserver` (`store.go`, `watch.go`,
 entire stream claude [--context NAME] [-- claude-args…]   start a Claude session and stream it
 entire stream attach claude:<session-id> [--context NAME]  stream a session that is already open
 entire stream list                                         recent sessions of this checkout, as claude:<id>
+entire stream version                                      this build's version
 entire stream agent-help [--json]
 ```
 
@@ -648,11 +669,16 @@ token: the target, each session's live link the first time it starts
 (the API's viewer stream URL; a viewer deep link is a follow-up),
 retries and refusals. They never land in Claude's terminal UI: they go to
 stderr only before `claude` starts (the target and the log's path) and
-after it exits; while it runs they are appended, timestamped, to a log of
-this run, `<checkout>/.entire/tmp/logs/<UTC start>-<pid>-<claude|pi>.log`
+after it exits; while it runs only to a log of this run. The log records
+the whole run, each line timestamped: it starts with the lines printed
+before `claude` started (a resumed session's stream may start then),
+gets every line while it runs, and the lines after it exited, the summary
+included (stderr gets those too). The log is `<checkout>/.entire/tmp/logs/<UTC start>-<pid>-<claude|pi|droid|cursor>.log`
 (0600, never through a symbolic link: a link for `.entire`, `.entire/tmp`
 or `logs` fails the command before `claude` starts; past 1 MiB it moves to
-`<log>.1` and a new one starts). Each run has its own, so `entire stream
+`<log>.1` and a new one starts; a new log's first line is
+`entire-stream <version>`, as `entire stream version` prints it, so a log
+sent as feedback names its build). Each run has its own, so `entire stream
 claude` and `entire stream pi` (or two sessions) running at once on one
 checkout never write to or move aside each other's log. Starting a run
 removes the logs of the runs before the newest 10 whose process has
@@ -700,6 +726,30 @@ when `.entire/tmp/streams/` has the session. Empty: "no Claude
 sessions in this checkout". Read only: no credentials, no state written, the
 stream state read without its locks and never through a symbolic link.
 
+### `entire stream version`
+
+Prints `entire-stream <version>`: the release's version, which goreleaser
+sets at release (`-X …/internal/streamcmd.version={{.Version}}`, e.g.
+`0.1.0`), else the main module's version the Go toolchain stamped (`go
+install …@<version>`'s, or for `go build` in a checkout a pseudo-version,
+`+dirty` with uncommitted changes), else `dev`; then, when the build
+recorded it (`debug.ReadBuildInfo`'s `vcs.revision`, `vcs.modified`), the
+commit's first 12 characters, with `-dirty` for uncommitted changes:
+`0.1.0 (3efb0231a2b4)`, `v0.0.0-20261104212218-3efb0231a2b4
+(3efb0231a2b4)`, or `dev` from `go run` and `go test`. No flags and
+no arguments; it needs no checkout or credentials. It is not
+`session.open`'s `cliVersion` (the installed CLI's).
+
+Releases: a `v*` tag runs `.github/workflows/release.yml` (the unit tests,
+then goreleaser with `.goreleaser.yaml`), which publishes
+`entire-stream_<version>_<darwin|linux>_<amd64|arm64>.tar.gz` and
+`checksums.txt`, the asset shape `entire plugin install` expects, as the
+tag's GitHub release. No Windows build until its locks and symlink refusal
+exist ([follow-up 14](../stream-followups.md)). While the repository is
+private the CLI can't download them (no token), so the README's install
+downloads one with `gh` and installs the binary as a local
+plugin.
+
 ## Testing
 
 Each package with fakes at its boundary:
@@ -708,6 +758,10 @@ Each package with fakes at its boundary:
   refusal above) and a fake `Source`; restart from a state file.
 - `sessionsource`: real Claude transcript fixtures; `ResetTo(n)` equals reading
   straight through; folding the streamed records equals `transcript.Convert`;
+  Claude and Pi transcripts with planted secrets stream none of them, also
+  after a `ResetTo`, and fold to `transcript.Convert` of the transcript
+  redacted whole; redacting line by line equals redacting the whole file for
+  every fixture; a failing scanner gives an error, not an event;
   caps are deterministic; a line over the limit (lowered in tests) is skipped
   and reported once, with later keys as `Convert`'s with that line empty,
   across every `ResetTo(n)` and any chunking, a never-ending one keeps the
@@ -726,10 +780,14 @@ Each package with fakes at its boundary:
 - `claude`: transcript files written line by line, with a recording
   `Starter`.
 - `streamcmd`: a fake `claude` script (recording its arguments, writing a
-  transcript for its `--session-id` or `--resume`) and a fake ingest.
+  transcript for its `--session-id` or `--resume`) and a fake ingest; no
+  request carries a planted secret, and a failing scanner stops the stream
+  before any records are sent, with the reason in the summary.
 - Real server (phase 4): `tools/stream-replay` replays a transcript file
   through `sessionsource`, `livestream` and `entireapi` to a local entire-api,
-  and `--check` compares the session's snapshot with the transcript (below).
+  and `--check` compares the session's snapshot with the transcript redacted
+  as the stream redacts it (below); a test replays a transcript with secrets
+  to an `httptest` model of the ingest and its snapshot and checks it MATCHes.
   The runbook is in [the plan](claude-stream-plan.md#phase-4-runbook).
 - End to end: a real Claude session against a local entire-api with
   `LIVE_SESSIONS_ENABLED=true`, watched in the v2 viewer; kill and restart the
@@ -740,7 +798,8 @@ Each package with fakes at its boundary:
 The viewer stream's first frame, `snapshot`, carries the session's messages as
 entire-api renders them (`TranscriptMessage` plus `position`), not compact
 lines, so "the snapshot matches `transcript.Convert`" means, for the complete
-lines of the transcript file (`stream-replay --check`):
+lines of the transcript file, redacted with `redact.JSONLBytes` as the stream
+redacts them (`stream-replay --check`):
 
 1. Folding the Claude adapter's records, fed one line at a time, equals
    `transcript.Convert` byte for byte (the reference).

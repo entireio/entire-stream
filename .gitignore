@@ -2,3 +2,6 @@
 
 # Local mise overrides (per-developer task/env tweaks)
 mise.local.toml
+
+# goreleaser output (mise run release:check)
+/dist/

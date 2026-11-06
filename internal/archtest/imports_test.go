@@ -36,6 +36,7 @@ var layers = []layer{
 	{pkg: module + "/internal/livestream", stdlibOnly: true},
 	{pkg: module + "/internal/sessionsource", allowed: []string{
 		module + "/internal/livestream",
+		"github.com/entireio/cli/redact",
 		"github.com/entireio/cli/transcript",
 	}, forbidden: []string{netHTTP}},
 	{pkg: module + "/internal/claude", allowed: []string{
@@ -60,11 +61,18 @@ var layers = []layer{
 		module + "/internal/localfs",
 		"github.com/fsnotify/fsnotify",
 	}, forbidden: []string{netHTTP}},
+	{pkg: module + "/internal/cursor", allowed: []string{
+		module + "/internal/sessionsource",
+		module + "/internal/trigger",
+		module + "/internal/localfs",
+		"github.com/entireio/cli/transcript",
+	}, forbidden: []string{netHTTP}},
 	{pkg: module + "/internal/entireapi"},
 	{pkg: module + "/internal/streamcmd", allowed: []string{
 		module + "/internal/claude",
 		module + "/internal/pi",
 		module + "/internal/droid",
+		module + "/internal/cursor",
 		module + "/internal/sessionsource",
 		module + "/internal/livestream",
 		module + "/internal/entireapi",
@@ -80,6 +88,7 @@ var final = []string{
 	module + "/internal/pi",
 	module + "/internal/droid",
 	module + "/internal/trigger",
+	module + "/internal/cursor",
 	module + "/internal/sessionsource",
 	module + "/internal/livestream",
 	module + "/internal/entireapi",

@@ -207,7 +207,8 @@ func noClaudeWrites(t *testing.T, repo, home string, transcripts ...string) {
 	}
 }
 
-// parseRef reads claude:, pi: and droid: references and refuses the others.
+// parseRef reads claude:, pi:, droid: and cursor: references and refuses the
+// others.
 func TestParseRef(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct{ ref, agent, id, err string }{
@@ -215,8 +216,9 @@ func TestParseRef(t *testing.T) {
 		{ref: "pi:0199ab", agent: "pi", id: "0199ab"},
 		{ref: "droid:0d1e", agent: "droid", id: "0d1e"},
 		{ref: "droid:x:agent:a1", agent: "droid", id: "x:agent:a1"}, // Locate refuses the ID
-		{ref: "codex:x", err: "claude:<session-id>, pi:<session-id> or droid:<session-id>"},
-		{ref: "x", err: "names no agent: use claude:x, pi:x or droid:x"},
+		{ref: "cursor:11111111-1111-4111-8111-111111111111", agent: "cursor", id: "11111111-1111-4111-8111-111111111111"},
+		{ref: "codex:x", err: "claude:<session-id>, pi:<session-id>, droid:<session-id> or cursor:<session-id>"},
+		{ref: "x", err: "names no agent: use claude:x, pi:x, droid:x or cursor:x"},
 		{ref: "x:agent:a1", err: "attach claude:x"},
 		{ref: "claude:x:agent:a1", err: "attach claude:x"},
 		{ref: "pi:", err: "missing the session ID"},

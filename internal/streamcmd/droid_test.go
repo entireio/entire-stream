@@ -104,11 +104,10 @@ func count(kinds []string, kind string) int {
 	return n
 }
 
-const kindRecords = "records"
-
 // Droid starts a new session, launches a Worker beside it, and exits: the
 // session, found as the new file in the launch folder's session folder, is
-// streamed and closed; the Worker is not; droid's arguments pass unchanged.
+// streamed and closed; the Worker is not; droid's arguments pass unchanged;
+// the run's log records the whole run.
 func TestDroidNewSessionStreamsAndCloses(t *testing.T) {
 	dir := checkout(t)
 	in, api := newIngest(t)
@@ -133,6 +132,7 @@ printf '%s\n%s\n%s\n' "$HDR" "$USER" "$ASSISTANT" > "$FILE"
 	if !strings.Contains(term.String(), "session "+fakeDroidID+": closed") {
 		t.Errorf("summary does not report the closed session:\n%s", term.String())
 	}
+	checkRunLog(t, dir, term.String(), droidBinName)
 }
 
 // Another droid's new session, written in the launch folder's session
