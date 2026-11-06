@@ -1,0 +1,87 @@
+cursor has been implemented before we did apply this refactor. please, refactor cursor code following this new module
+
+---
+
+it is installe dnow
+
+---
+
+commit and push
+
+---
+
+run review code subagent to check everything is ok
+
+---
+
+<task-notification>
+<task-id>ae2b404aa280bfcdb</task-id>
+<tool-use-id>toolu_01S5Zk46q3tCkkZ4hihzN9FZ</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor-wks-entire-entire-stream/73337b98-6551-4232-ad91-63f739487678/tasks/ae2b404aa280bfcdb.output</output-file>
+<status>completed</status>
+<summary>Agent "/code-review 32" finished</summary>
+<note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>
+<result>```json
+[
+  {
+    "file": "internal/trigger/filewatch.go",
+    "line": 287,
+    "summary": "Once the settle time has passed, `due` keeps moving newly scheduled Events into `ready` and closes `settled` only when `ready` is empty, so QuietMax no longer bounds how long Settle can take.",
+    "failure_scenario": "In droid discovery mode (match nil), other droids keep writing several files in the same sessions folder after Settle. Each new native event for a different file goes back into pending and then ready while the consumer is busy in discover() reading headers. `ready` is never empty at the top of the loop, so `settled` never closes and Follow never ends or flushes the session. The old code finished at endBy no matter what writes were pending. TestSettlePushedBackAtMostToQuietMax only covers one file, where dedup hides this."
+  },
+  {
+    "file": "internal/trigger/filewatch.go",
+    "line": 232,
+    "summary": "`run` takes `next` from `ready` under mu and then sends it without the lock, so an Unwatch that runs in between can still have its 'dropped' Event delivered.",
+    "failure_scenario": "Unwatch(f) removes f's Events from `ready` while `run` sits in `select` holding `next` for f. The consumer then gets an Event for a folder it already unwatched, which breaks the documented promise that Unwatch drops undelivered Events. The `ready[0] == next` check only avoids the slice bookkeeping."
+  },
+  {
+    "file": "internal/sessionsource/end.go",
+    "line": 46,
+    "summary": "End decides between 'stopped' and 'timed out' from the derived context's error, while the old flush checked the parent context, so a parent that expires by deadline is reported as a FinalFlush timeout.",
+    "failure_scenario": "Follow's ctx carries a deadline (or ends with DeadlineExceeded) during the final flush. The derived ctx.Err() is DeadlineExceeded, so End reports 'Gave up sending the last events ... after 5s' when the stream was actually stopped by the caller. The old code checked f.ctx.Err() != nil and reported 'Stopped'."
+  },
+  {
+    "file": "internal/trigger/filewatch.go",
+    "line": 382,
+    "summary": "If `attach` fails partway, the paths it already added to the native watcher are never written to `w.paths`, so no later refresh removes them.",
+    "failure_scenario": "Watch(f) fails after native.Add succeeded for one path (for example, the post-add Lstat check fails). `w.paths` keeps its old value, so the cleanup loop never removes the new path. On kqueue that leaks a descriptor per file in that directory for the life of the watch, and its native events still go through `changed`."
+  },
+  {
+    "file": "internal/trigger/filewatch.go",
+    "line": 154,
+    "summary": "Unwatch is exported, tested and documented, but no production code calls it: an API for a hypothetical need.",
+    "failure_scenario": "AGENTS.md: \"Prefer a few concrete functions and files over frameworks, generic registries, or abstractions for hypothetical requirements.\" Only filewatch_test.go uses Unwatch, and it carries the delivery race above. Removing it removes that code and that race."
+  },
+  {
+    "file": "internal/droid/follow.go",
+    "line": 66,
+    "summary": "The error path in `narrow` is dead code: Watch on a folder that is already watched only replaces match and always returns nil.",
+    "failure_scenario": "`narrow` and its `if err := narrow(); err != nil { return err }` checks after every loop iteration handle an error that can never happen. Calling `watch.Watch(folder, f.s.match())` inline once the name is found (or giving match a pointer to f.s) does the same with less code."
+  },
+  {
+    "file": "internal/trigger/filewatch.go",
+    "line": 336,
+    "summary": "`refresh` calls `locations()` twice per pass, and each call re-runs EvalSymlinks, OpenRoot and a rooted open of every path part for every target, on every ancestor-level event.",
+    "failure_scenario": "While a Claude store or subagents folder is missing, every create or rename in the watched ancestor that leads to it triggers refresh, which resolves all targets twice (with awaitStore, the projects folder plus every candidate store). That is repeated filesystem syscalls on the event path. Checking only the changed target's location, or reusing the first result unless attach moved something, would be cheaper."
+  },
+  {
+    "file": "internal/claude/claude.go",
+    "line": 128,
+    "summary": "The end-of-session wake only wakes the root transcript, and the deleted TestDebounceAndIdle (debounce, not pushed back, settle capped at endBy) has no equivalent agent-level test against the new trigger.",
+    "failure_scenario": "A subagent transcript written right before Claude exits gets no Changed until its debounced trigger Event arrives. Whether that Event comes before Settled now depends entirely on the trigger's drain-before-settle ordering, and no Claude test checks that a subagent's last write is read before Ended now that the old unit test is gone."
+  },
+  {
+    "file": "internal/trigger/filewatch.go",
+    "line": 274,
+    "summary": "`schedule` scans `ready` with `slices.Contains` on every native event, and `ready` can grow to maxPending entries.",
+    "failure_scenario": "During an event storm after an overflow, or with many subagent or droid files, each native event does an O(len(ready)) scan while holding mu, up to 4096 entries. A set alongside `ready` (map[Event]struct{}) would make the dedup O(1)."
+  }
+]
+```</result>
+<usage><subagent_tokens>114751</subagent_tokens><tool_uses>21</tool_uses><duration_ms>245595</duration_ms></usage>
+</task-notification>
+
+---
+
+commit and push
