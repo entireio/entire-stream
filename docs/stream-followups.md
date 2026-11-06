@@ -134,12 +134,15 @@ what, why, and where it goes, following
     distinct error for an unknown context, like `ErrNotLoggedIn`), which
     `streamcmd` already refuses before launching.
 
-14. **Windows.** What: enforce the per-session state locks and refuse symlinks
-    on Windows, and run the suite there. Why: the locks are no-ops and
-    `O_NOFOLLOW` is Unix only (`os.Root` still blocks escapes), and nothing
-    was tested on Windows. Where: `livestream` (`lock_other.go`, state), and
-    `streamcmd` (`nofollow_other.go`), then add `windows` to the release's
-    `goos` (`.goreleaser.yaml`).
+14. **Windows: status logs and fake agents.** What: hold and prune the
+    status logs on Windows (a shared `LockFileEx` while a run writes one, an
+    exclusive one to remove it), and run `streamcmd`'s fake-agent tests
+    there (fakes as `.cmd` files or Go helpers). Why: the state locks,
+    Droid's folder name, batch file agents and the unit suite now work on
+    Windows (checked on Windows Server 2025 with real Claude, Pi, Cursor and
+    Droid), but `holdLog` and `removeIdleLog` are no-ops there, so session
+    logs pile up, and the fake agents are shell scripts, so those tests skip.
+    Where: `streamcmd` (`loglock_other.go`, `claude_test.go`'s `script`).
 
 15. **Human check of the interactive TUI.** What: check permission prompts,
     Ctrl-C and `/resume` under `entire stream claude` behave exactly as
@@ -186,8 +189,9 @@ what, why, and where it goes, following
     fixtures, the `docs/superpowers` specs that are in it), then make the
     repository public, add `stream` to entireio/plugin-index, and change the
     README's Install section to `entire plugin install stream`, dropping the
-    `gh release download` steps. Windows archives wait for item 14 (`goos`
-    in `.goreleaser.yaml`).
+    `gh release download` steps. Windows archives are `.tar.gz` like the
+    others (the asset shape the CLI expects): check `entire plugin install`
+    unpacks one on Windows.
 
 21. **Pull request.** What: open a PR for this branch (the trail exists) once
     item 16's dependency is merged, since CI pins it. Where: entire-stream.
@@ -402,8 +406,9 @@ what, why, and where it goes, following
 
 45. **Droid's folder naming for punctuated paths.** What: check which name
     Droid gives the session folder of a checkout path with `.`, `_` or other
-    punctuation. Why: `Expect` and `Latest` use Droid 0.243's rule (only
-    slashes become `-`), read from its binary; the CLI's rule turns every
+    punctuation. Why: `Expect` and `Latest` use Droid's rule (only
+    slashes become `-`, and on Windows `\` and a drive's `:` too), read from
+    its 0.243 and 1.5.0 binaries; the CLI's rule turns every
     non-alphanumeric character into `-`. `Locate` and `List` scan both, but
     a new session or `--last` in a folder named by the other rule would not
     be found. Where: `droid` (`folderName`).

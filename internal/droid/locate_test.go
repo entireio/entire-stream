@@ -67,15 +67,28 @@ func writeSession(t *testing.T, home, folder, cwd, id, calling string, mod time.
 	return path
 }
 
+// windows is the GOOS whose folder names Droid's Windows build writes.
+const windows = "windows"
+
 func TestFolderNames(t *testing.T) {
 	t.Parallel()
-	for _, tt := range []struct{ dir, droid, cli string }{
-		{"/Users/me/repo", "-Users-me-repo", "-Users-me-repo"},
-		{"/Users/me/my.repo_x", "-Users-me-my.repo_x", "-Users-me-my-repo-x"},
-		{"//a//b/", "-a-b", "--a--b-"},
+	for _, tt := range []struct{ goos, dir, droid, cli string }{
+		{"darwin", "/Users/me/repo", "-Users-me-repo", "-Users-me-repo"},
+		{"linux", "/Users/me/my.repo_x", "-Users-me-my.repo_x", "-Users-me-my-repo-x"},
+		{"linux", "//a//b/", "-a-b", "--a--b-"},
+		// What Droid 1.5.0 wrote on Windows Server 2025 for a checkout in
+		// the temp folder.
+		{
+			windows, `C:\Users\victor\AppData\Local\Temp\2\claude-1\checkout-droid`,
+			"-C-Users-victor-AppData-Local-Temp-2-claude-1-checkout-droid",
+			"C--Users-victor-AppData-Local-Temp-2-claude-1-checkout-droid",
+		},
+		{windows, `c:\my.repo_x\`, "-c-my.repo_x", "c--my-repo-x-"},
+		{windows, `D:/a//b\c`, "-D-a-b-c", "D--a--b-c"},
+		{windows, `\\server\share\repo`, "--server-share-repo", "--server-share-repo"},
 	} {
-		if got := folderName(tt.dir); got != tt.droid {
-			t.Errorf("folderName(%q) = %q, want %q", tt.dir, got, tt.droid)
+		if got := folderNameOn(tt.goos, tt.dir); got != tt.droid {
+			t.Errorf("folderNameOn(%s, %q) = %q, want %q", tt.goos, tt.dir, got, tt.droid)
 		}
 		if got := cliFolderName(tt.dir); got != tt.cli {
 			t.Errorf("cliFolderName(%q) = %q, want %q", tt.dir, got, tt.cli)

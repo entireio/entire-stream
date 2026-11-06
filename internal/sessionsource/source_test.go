@@ -42,7 +42,7 @@ func fileTranscript(path string) Transcript {
 		Agent:      "Claude Code",
 		CWD:        "/work/repo",
 		NewAdapter: func() Adapter { return transcript.NewClaudeAdapter() },
-		Open:       func() (*os.File, error) { return os.Open(path) },
+		Open:       func() (*os.File, error) { return openShared(path) },
 	}
 }
 
@@ -896,4 +896,12 @@ func TestStartRejectsIncompleteTranscript(t *testing.T) {
 			t.Errorf("%s: Start succeeded", name)
 		}
 	}
+}
+
+// openShared opens path for reading as the agent packages do, through
+// os.Root: on Windows that shares deletion, so the agent (here the test)
+// can still rename or replace the file while the source has it open, which
+// os.Open's handle forbids.
+func openShared(path string) (*os.File, error) {
+	return os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
 }

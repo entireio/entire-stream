@@ -40,3 +40,7 @@ func lockFile(dir *os.Root, name string, holder []byte) (*os.File, error) {
 	writeHolder(f, holder)
 	return f, nil
 }
+
+// retryRename reports whether a failed rename is worth retrying: never here,
+// where a reader never blocks it.
+func retryRename(error) bool { return false }

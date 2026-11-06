@@ -60,12 +60,14 @@ func resolveCheckout(ctx context.Context, cwd string) (*gitCheckout, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve checkout (run inside a git repository): %w", err)
 	}
-	root := strings.TrimSpace(string(repo))
+	// git prints C:/Users/... on Windows; agents record C:\Users\..., and so
+	// does session.open's cwd.
+	root := filepath.FromSlash(strings.TrimSpace(string(repo)))
 	common, err := gitCmd(ctx, root, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		return nil, fmt.Errorf("resolve git common directory: %w", err)
 	}
-	gitDir := strings.TrimSpace(string(common))
+	gitDir := filepath.FromSlash(strings.TrimSpace(string(common)))
 	if !filepath.IsAbs(root) || !filepath.IsAbs(gitDir) {
 		return nil, errors.New("git returned a non-absolute repository path")
 	}

@@ -279,8 +279,8 @@ plugin install stream` (the plugin index) and `entire plugin install
 https://github.com/entireio/entire-stream` don't work for it: the CLI
 downloads release assets without a GitHub token. Download one with `gh`
 (logged in with access to this repository) and install the binary as a local
-plugin. Builds exist for `darwin_arm64`, `darwin_amd64`, `linux_arm64` and
-`linux_amd64` (no Windows yet):
+plugin. Builds exist for `darwin_arm64`, `darwin_amd64`, `linux_arm64`,
+`linux_amd64`, `windows_amd64` and `windows_arm64`:
 
 ```sh
 dir=~/.local/share/entire-stream   # keep it: the plugin links to the binary here

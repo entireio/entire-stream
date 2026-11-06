@@ -203,12 +203,18 @@ type launchConfig struct {
 
 // launch runs the agent in this terminal and follows its session (c.follow).
 // Ctrl-C reaches the agent from the terminal and is left to it; the first
-// SIGTERM or SIGHUP is forwarded, and a second one kills the agent. When the
+// SIGTERM or SIGHUP is forwarded (on Windows, where a closed console, a
+// logoff or a shutdown reads as SIGTERM, the console sends it to the agent
+// itself), and a second one kills the agent. When the
 // agent exits, the session's last lines are read, it is closed and flushed
 // (c.follow's end), and the agent's exit code is returned. A SIGINT, SIGTERM
 // or SIGHUP during that wind-down stops the streams at once, leaving them
 // open for the next run.
 func launch(ctx context.Context, c launchConfig) error {
+	cmd := exec.CommandContext(context.WithoutCancel(ctx), c.bin, c.args...) //nolint:gosec // the user's agent and arguments
+	if err := prepareAgent(cmd); err != nil {
+		return fmt.Errorf("run %s: %w", c.agent, err)
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	end := make(chan struct{})
@@ -218,7 +224,6 @@ func launch(ctx context.Context, c launchConfig) error {
 	signals := make(chan os.Signal, 4)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(signals)
-	cmd := exec.CommandContext(context.WithoutCancel(ctx), c.bin, c.args...) //nolint:gosec // the user's agent and arguments
 	cmd.Dir = c.dir
 	if len(c.env) > 0 {
 		cmd.Env = append(os.Environ(), c.env...) // the last of a name wins
@@ -248,7 +253,7 @@ func launch(ctx context.Context, c launchConfig) error {
 			case sig == os.Interrupt: // Ctrl-C reached the agent from the terminal
 			case !forwarded:
 				forwarded = true
-				_ = cmd.Process.Signal(sig) //nolint:errcheck // the agent may have exited already
+				forwardSignal(cmd.Process, sig)
 			default:
 				// The agent ignored the first one: whoever sent them wants it gone.
 				c.status.printf("%v again: killing %s", sig, c.agent)

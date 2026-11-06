@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"github.com/entireio/entire-stream/internal/localfs"
@@ -33,12 +34,31 @@ var sessionIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$`)
 // ValidID reports whether id can be a Droid session ID.
 func ValidID(id string) bool { return sessionIDPattern.MatchString(id) }
 
-var slashes = regexp.MustCompile(`/+`)
+var (
+	slashes    = regexp.MustCompile(`/+`)
+	separators = regexp.MustCompile(`[\\/]+`)
+	drive      = regexp.MustCompile(`^([A-Za-z]):`)
+)
 
 // folderName is Droid's name for the session folder of working directory
-// dir (its links resolved): "-", then dir without leading and trailing
-// slashes and with each run of slashes as one -. Other characters stay.
-func folderName(dir string) string {
+// dir (its links resolved), by this system's rule (folderNameOn).
+func folderName(dir string) string { return folderNameOn(runtime.GOOS, dir) }
+
+// folderNameOn is Droid's name for the session folder of dir on goos, read
+// from Droid 1.5.0's builds (getSessionsDirectory), which differ:
+//
+//   - on Windows: "-", then dir without trailing \ or /, a leading drive's
+//     colon dropped and each run of \ or / as one -
+//     (C:\Users\me\repo is -C-Users-me-repo);
+//   - elsewhere: "-", then dir without leading and trailing slashes and with
+//     each run of slashes as one - (/Users/me/repo is -Users-me-repo).
+//
+// Other characters stay.
+func folderNameOn(goos, dir string) string {
+	if goos == "windows" {
+		dir = drive.ReplaceAllString(strings.TrimRight(dir, `\/`), "$1")
+		return "-" + separators.ReplaceAllString(dir, "-")
+	}
 	return "-" + slashes.ReplaceAllString(strings.Trim(dir, "/"), "-")
 }
 

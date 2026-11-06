@@ -250,7 +250,7 @@ func TestRewriteReplayRebuildsLineState(t *testing.T) {
 	for _, cut := range producingLines(data) {
 		path := writeTemp(t, data[:cut])
 		live := tr
-		live.Open = func() (*os.File, error) { return os.Open(path) }
+		live.Open = func() (*os.File, error) { return openShared(path) }
 		s := newTestSource(t, live)
 		got := drain(t, s)
 		replaceFile(t, path, data)
@@ -496,7 +496,7 @@ func hookedTranscript(path string, hook func()) Transcript {
 	tr := droidTranscript(path)
 	tr.Open = func() (*os.File, error) {
 		hook()
-		return os.Open(path)
+		return openShared(path)
 	}
 	return tr
 }
@@ -510,7 +510,7 @@ func TestRewriteDuringReplayWaits(t *testing.T) {
 	armed := false
 	tr := droidTranscript(path)
 	tr.Open = func() (*os.File, error) {
-		f, err := os.Open(path)
+		f, err := openShared(path)
 		if armed && err == nil {
 			// The replay has the half-written file; the full one replaces it.
 			armed = false

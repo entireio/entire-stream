@@ -460,8 +460,11 @@ the ID is read from the file, never from its name:
   refused one reads that back (pid 0 when nothing readable is there yet: the
   holder is between taking the lock and writing it). So observers on one checkout stream different sessions side by side
   but never the same one (they would replace each other's streams). On
-  systems without `flock` in the standard library (Windows), the locks are
-  not enforced.
+  Windows the lock is `LockFileEx` on one byte far past the holder (Windows
+  locks are mandatory, and the holder must stay readable); on systems with
+  neither (none released), the locks are not enforced.
+- On Windows a state file's rename fails while another process reads it
+  without sharing deletion: the write retries it for up to a second.
 - An earlier build's single `streaming.json` is not read: a session it had
   open starts a new stream (the server replaces the old one's events). It
   and its `streaming.json.lock` are left in place: a run of that build may
@@ -723,7 +726,15 @@ with events not acked, and a log that couldn't be written; then
 Nothing the command prints is prefixed (`entire stream` is plainly what
 printed it); `list`'s warnings neither. While `claude` runs, Ctrl-C is left to it (the terminal delivers
 it to `claude`; the command ignores it); the first SIGTERM or SIGHUP is
-forwarded, and a second one kills a `claude` that ignored the first.
+forwarded, and a second one kills a `claude` that ignored the first. On
+Windows, where a closed console, a logoff or a shutdown reads as SIGTERM,
+nothing is forwarded: Windows sends that console event to `claude` itself.
+An agent installed as a batch file (`pi.cmd`, `cursor-agent.cmd`, an npm
+`claude.cmd`) runs through `cmd.exe /d /e:on /v:off /s /c` with every
+argument quoted (trailing backslashes doubled), so `&`, `|`, `<`, `>`, `(`,
+`)` and `^` reach it unchanged; an argument with `"`, `%`, `!` or a control
+character is refused before anything starts, since `cmd.exe` would rewrite
+it or run part of it as a command even inside quotes.
 When `claude` exits the command closes `Follow`'s `end` (the settle, then
 `session.close` flushed within 5 s), closes the client and exits with
 `claude`'s exit code (128+N when a signal killed it). A SIGINT, SIGTERM or
@@ -779,10 +790,9 @@ no arguments; it needs no checkout or credentials. It is not
 
 Releases: a `v*` tag runs `.github/workflows/release.yml` (the unit tests,
 then goreleaser with `.goreleaser.yaml`), which publishes
-`entire-stream_<version>_<darwin|linux>_<amd64|arm64>.tar.gz` and
+`entire-stream_<version>_<darwin|linux|windows>_<amd64|arm64>.tar.gz` and
 `checksums.txt`, the asset shape `entire plugin install` expects, as the
-tag's GitHub release. No Windows build until its locks and symlink refusal
-exist ([follow-up 14](../stream-followups.md)). While the repository is
+tag's GitHub release. While the repository is
 private the CLI can't download them (no token), so the README's install
 downloads one with `gh` and installs the binary as a local
 plugin.
