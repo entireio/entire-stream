@@ -41,27 +41,31 @@ var layers = []layer{
 	}, forbidden: []string{netHTTP}},
 	{pkg: module + "/internal/claude", allowed: []string{
 		module + "/internal/sessionsource",
+		module + "/internal/trigger",
 		module + "/internal/localfs",
 		"github.com/entireio/cli/transcript",
-		"github.com/fsnotify/fsnotify",
 	}, forbidden: []string{netHTTP}},
 	{pkg: module + "/internal/pi", allowed: []string{
 		module + "/internal/sessionsource",
+		module + "/internal/trigger",
 		module + "/internal/localfs",
 		"github.com/entireio/cli/transcript",
-		"github.com/fsnotify/fsnotify",
 	}, forbidden: []string{netHTTP}},
 	{pkg: module + "/internal/droid", allowed: []string{
 		module + "/internal/sessionsource",
+		module + "/internal/trigger",
 		module + "/internal/localfs",
 		"github.com/entireio/cli/transcript",
+	}, forbidden: []string{netHTTP}},
+	{pkg: module + "/internal/trigger", allowed: []string{
+		module + "/internal/localfs",
 		"github.com/fsnotify/fsnotify",
 	}, forbidden: []string{netHTTP}},
 	{pkg: module + "/internal/cursor", allowed: []string{
 		module + "/internal/sessionsource",
+		module + "/internal/trigger",
 		module + "/internal/localfs",
 		"github.com/entireio/cli/transcript",
-		"github.com/fsnotify/fsnotify",
 	}, forbidden: []string{netHTTP}},
 	{pkg: module + "/internal/entireapi"},
 	{pkg: module + "/internal/streamcmd", allowed: []string{
@@ -83,6 +87,7 @@ var final = []string{
 	module + "/internal/claude",
 	module + "/internal/pi",
 	module + "/internal/droid",
+	module + "/internal/trigger",
 	module + "/internal/cursor",
 	module + "/internal/sessionsource",
 	module + "/internal/livestream",

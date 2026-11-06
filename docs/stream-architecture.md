@@ -11,8 +11,8 @@ and where future additions go. The behaviour itself is specified in
 - **Dependencies point down only.** No layer imports a layer beside it or above
   it. A dependency test enforces the import table below.
 - **Agent-specific code is as small as possible.** An agent layer answers
-  *where* a transcript is and *when* it changed, and picks the CLI adapter.
-  Nothing else.
+  *where* a transcript is and *which* changes concern it, and picks the CLI
+  adapter. Noticing changes, and their timing, is `trigger`'s.
 - **The transcript is the source of truth.** Every event can be rebuilt from the
   agent's transcript, so the protocol layer keeps only a thin state
   (`streamId`, `lastSeq`, `lastAck`) and its buffer is a cache.
@@ -31,9 +31,12 @@ command     │ streamcmd   flags, `entire stream <agent>|attach|list`     │
             ┌───────▼──────┐        │                ┌───────▼───────┐
 agent       │ claude, pi,  │        │                │ entireapi     │  credentials
             │ droid, cursor│        │                │ token, target │  & routing
-            └───────┬──────┘        │                └───────┬───────┘
-                    │ Transcript    │                        │ satisfies
-            ┌───────▼───────────────▼───┐                    │ Credentials
+            └───┬──────┬───┘        │                └───────┬───────┘
+                │  ┌───▼───────┐    │                        │
+trigger         │  │ trigger   │    │                        │
+                │  └───────────┘    │                        │
+                │ Transcript        │                        │ satisfies
+            ┌───▼───────────────────▼───┐                    │ Credentials
 transcript  │ sessionsource             │                    │
             └───────┬───────────────────┘                    │
                     │ Source                                 │
@@ -45,17 +48,18 @@ protocol    │ livestream                                             │ ─�
 | Layer | Package | Imports | Must not know |
 | --- | --- | --- | --- |
 | Command | `internal/streamcmd` (binary `cmd/entire-stream`) | everything below, `localfs` | any layer's internals |
-| Agent | `internal/claude` | `sessionsource`, `cli/transcript` (adapter constructor only), `localfs`, `fsnotify` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings |
+| Agent | `internal/claude` | `sessionsource`, `trigger`, `cli/transcript` (adapter constructor only), `localfs` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings |
 | Agent | `internal/pi` | like `claude` | HTTP, git, seq/ack, event shapes |
 | Agent | `internal/droid` | like `claude` | HTTP, git, seq/ack, event shapes |
 | Agent | `internal/cursor` | like `claude` | HTTP, git, seq/ack, event shapes, Cursor's database |
+| Trigger | `internal/trigger` | `localfs`, `fsnotify` (no `net/http`) | sessions, transcripts, streams, agents, HTTP |
 | Credentials | `internal/entireapi` | stdlib (`os/exec`) | everything else |
 | Transcript | `internal/sessionsource` | `livestream`, `cli/transcript` (`Record`), `cli/redact` (`JSONLBytes`) | which agent, hooks, file watching, HTTP |
 | Protocol | `internal/livestream` | stdlib | agents, transcripts, the CLI library, the `entire` binary |
 | Shared | `internal/localfs` | stdlib | everything: rooted file helpers only |
 
 `internal/archtest` checks each row. Every package of the module must be
-listed in it as final (the layers, `cmd/entire-stream`,
+listed in it as final (the layers, `trigger` among them, `cmd/entire-stream`,
 `tools/stream-replay`, `tools/live-session-fake`) or shared (`localfs`, the test itself), so a new
 one is placed on purpose.
 
@@ -90,13 +94,36 @@ an error matching `ErrSourceChanged` starts a new stream) and `Credentials`
 **Promises:** the server ends up with the source's events exactly once, in
 order, or the stream stops with a visible reason.
 
+### Trigger: `trigger`
+
+**Does:** tells an agent layer when to look at its files again.
+
+**Interface:** `NewFileWatch(Options)` (`Debounce`, `Quiet`, `QuietMax`:
+250 ms, 750 ms, 5 s by default), `Watch(*Folder, match)` (a `Home` and a
+`Path` below it that may not exist yet; `match` picks the file names that
+count, nil every one; watching again replaces it), `Events()` (`Event{Folder, Name}`; `Name`
+"" rechecks the folder, a nil `Folder` every folder), `Settle()`,
+`Settled()`, `Errors()`, `Close()`.
+
+**Hides:** one `fsnotify` watcher for every folder, a missing folder watched
+through its nearest existing ancestor, no link followed below `Home`; the
+debounce (an `Event` per file `Debounce` after the first change of a burst,
+not pushed back); the settle (after `Settle`, `Settled` closes once no
+matching change came for `Quiet`, at most `QuietMax`, after every due
+`Event` was received); overflows.
+
+**Promises:** it never opens a watched file. A matching change is followed
+by an `Event` within `Debounce`, or by an error.
+
 ### Transcript: `sessionsource`
 
 **Does:** turns one agent transcript into a deterministic event sequence: event
 N is always the same content for the same transcript.
 
 **Interface:** `NewStarter(client, Options)`, `Starter.Start(ctx, Transcript)` returning a
-`Session` (`Changed`, `Ended`, `Flush`, `Stop`). `Transcript` is `{SessionID,
+`Session` (`Changed`, `Ended`, `Flush`, `Stop`), and `End(ctx, timeout,
+report, what, []Named)` (end sessions and flush them together, reporting
+what was not sent). `Transcript` is `{SessionID,
 Agent, CWD, NewAdapter, Open, ParentSessionID, Subagents, RewritesInPlace}`,
 where the optional `Subagents` (`SubagentNaming`: `ChildSessionID(agentID)`,
 `Describe(toolName, input)`) is the agent-specific part of `subagent.spawned`,
@@ -166,9 +193,10 @@ the package is tested with a fake. `Config` holds `Repo`, `ClaudeHome`,
 UTF-16 code unit; a name over 200 characters cut and hashed, so found by its
 prefix), and that it is lossy (`/repo-other` shares `/repo`'s prefix, so a
 session counts only when its transcript's `cwd` is inside the checkout),
-native file notifications on the store and the session's `subagents/` folder, safe
+which changes concern it (a `trigger.FileWatch` on the store and the
+session's `subagents/` folder, matching its transcript and `agent-*.jsonl`), safe
 transcript paths (no symbolic link below the Claude home), subagent
-discovery, the 250 ms debounce and the end settle, which CLI adapter to build
+discovery, which CLI adapter to build
 (`transcript.NewClaudeAdapter`), and how a root's subagents are named
 (`<parent>:agent:<agentId>`, the child stream's ID) and described (`Agent`
 input's `subagent_type` and `description`). It maps all of it onto `Start`,
@@ -208,9 +236,9 @@ folder name is lossy (a session counts only when its header's `cwd` is
 inside the checkout); that a
 session's ID comes from its header, never its file name, and for a new file
 is read once Pi writes it (its first reply); waiting for a folder Pi hasn't
-created through its nearest existing folder; native file notifications on
-the session folder, safe paths (no symbolic link below `<PiHome>/sessions`),
-the 250 ms debounce and the end settle, which CLI adapter to build
+created (a `trigger.FileWatch` on the session folder, matching the session's
+file), safe paths (no symbolic link below `<PiHome>/sessions`), which CLI
+adapter to build
 (`transcript.NewPiAdapter`).
 
 **Promises:** only the given session's file is read; listing reads only
@@ -253,8 +281,9 @@ folder, that two at once are both refused, and that each other new file is
 reported once with why it isn't the session (and named at the end when
 none was), while one it couldn't read is read again on the folder's next
 write; waiting for a folder Droid
-hasn't created; native file notifications, safe paths, the debounce and the
-end settle (as `pi`'s), and which CLI adapter to build
+hasn't created (a `trigger.FileWatch` on the session folder, matching every
+file until the session's is known, then only it), safe paths (as `pi`'s),
+and which CLI adapter to build
 (`transcript.NewDroidAdapter`). Droid rewrites the header line in place, or
 renames a new copy over the file: its `Transcript` sets
 `RewritesInPlace`, so `sessionsource` replays the file (its
@@ -301,9 +330,10 @@ watched for at its own folder only: another session that appears in the
 launch folder's transcripts folder (another `cursor-agent` there, an older
 chat resumed, the IDE's agent, or Cursor naming its session itself) is
 never streamed, and, should `cursor-agent` exit without writing the
-session's transcript, the end report names it. Native file notifications through the nearest existing folder,
-safe paths (no symbolic link below `DataDir` or `ConfigDir`), the 250 ms
-debounce and the end settle, and the adapter (`transcript.NewCursorAdapter`).
+session's transcript, the end report names it. Which changes concern it (a
+`trigger.FileWatch` on the session's transcript folder, matching its
+transcript), safe paths (no symbolic link below `DataDir` or `ConfigDir`),
+and the adapter (`transcript.NewCursorAdapter`).
 
 **Promises:** only the given session's transcript is read; listing reads
 only `meta.json` files and file times. It never writes to Cursor's files
@@ -419,7 +449,7 @@ by `.github/workflows/release.yml` on a `v*` tag.
 | --- | --- | --- |
 | A new agent that writes a JSONL transcript the CLI has an adapter for (Droid and Cursor were) | A new agent package next to `claude`: its paths, its triggers, its adapter constructor, and `Transcript.RewritesInPlace` if the agent rewrites its session file rather than only appending (Droid and Cursor do) | Nothing; `streamcmd` wires it |
 | A new agent whose transcript the CLI can't adapt yet (Codex, OpenCode) | First an adapter in the CLI's `transcript` package (as `NewPiAdapter` was for Pi), then an agent package | Nothing here beyond the agent package |
-| An agent driven over ACP | An agent package whose trigger is the ACP connection instead of file watching | Nothing; it calls the same `Changed` / `Ended` |
+| An agent driven over ACP | An agent package whose trigger is the ACP connection instead of file watching (a sibling of `FileWatch` in `trigger` if more than one agent needs it) | Nothing; it calls the same `Changed` / `Ended` |
 | The repo's redaction settings (custom rules, PII) | A CLI helper that loads a repo's redaction config, called by `streamcmd` before streaming; `sessionsource` keeps calling `redact.JSONLBytes` | Format bump, or the config's fingerprint in the format |
 | Turn lifecycle (`turn.start`, `turn.end`) | Markers from the CLI adapter, turned into events in `sessionsource` | Format version bump; agent packages unchanged |
 | `subagent.spawned` for another agent | Its agent package sets `Transcript.Subagents`; its CLI adapter sets `result.agent.id` | Nothing in `sessionsource` |
