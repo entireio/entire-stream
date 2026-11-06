@@ -176,7 +176,6 @@ func (st *stateStore) claim(id string, warn func(format string, args ...any)) er
 	if err != nil {
 		return err
 	}
-	writeHolder(lock, st.holder)
 	path := filepath.Join(st.dir.Name(), name+".json")
 	e, err := readEntry(st.dir, name+".json")
 	switch {
@@ -191,6 +190,9 @@ func (st *stateStore) claim(id string, warn func(format string, args ...any)) er
 	default:
 		st.entries[id] = e
 	}
+	// Only a lock kept names its holder: a claim that fails above leaves no
+	// record (close clears it on release).
+	writeHolder(lock, st.holder)
 	st.locks[id] = lock
 	return nil
 }
