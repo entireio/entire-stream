@@ -1,12 +1,13 @@
 # Live stream implementation guidance
 
 This repository streams live agent sessions to entire-api. It is production
-code: the Claude, Pi, Factory AI Droid and Cursor live streams.
+code: the Claude, Pi, Factory AI Droid, Cursor and Codex live streams.
 
 - `cmd/entire-stream`: the `entire stream` external command (`entire stream
   claude`, `entire stream pi`, `entire stream droid`, `entire stream cursor`,
-  `entire stream attach claude:<id>|pi:<id>|droid:<id>|cursor:<id>`, `entire
-  stream list`, `entire stream agent-help`). It installs no hooks.
+  `entire stream codex`, `entire stream attach
+  claude:<id>|pi:<id>|droid:<id>|cursor:<id>|codex:<id>`, `entire stream
+  list`, `entire stream agent-help`). It installs no hooks.
 - `tools/stream-replay`: developer tool, not shipped. It replays a
   transcript to entire-api and checks the server's snapshot (`--check`).
 - `tools/live-session-fake`: developer tool, not shipped. It plays scripted
@@ -16,7 +17,8 @@ code: the Claude, Pi, Factory AI Droid and Cursor live streams.
   one session's transcript), `internal/pi` (agent: finds and follows a Pi
   session file), `internal/droid` (agent: finds and follows a Droid session
   file), `internal/cursor` (agent: finds and follows a Cursor CLI session's
-  transcript), `internal/sessionsource`
+  transcript), `internal/codex` (agent: finds and follows a Codex
+  session's saved rollout files), `internal/sessionsource`
   (transcript), `internal/trigger` (when to look again: debounced file
   notifications and the end settle, for every agent package),
   `internal/livestream` (protocol), `internal/entireapi` (credentials).
@@ -33,10 +35,10 @@ stream state and the tests the spec lists are in scope.
   architecture's table allows, and agent-specific code stays in its agent
   package. `internal/archtest` enforces the table and that every package of
   the module is classified (add a new one to its lists and here).
-- A new agent (Codex) is a new agent package next to `internal/claude`,
-  `internal/pi`, `internal/droid` and `internal/cursor`, and a `streamcmd`
-  subcommand; `sessionsource` and `livestream` don't change. The earlier ACP
-  prototype streamed Codex; its code is in git history (up to `ef1e35c`) to
+- A new agent (OpenCode) is a new agent package next to `internal/claude`,
+  `internal/pi`, `internal/droid`, `internal/cursor` and `internal/codex`,
+  and a `streamcmd` subcommand; `sessionsource` and `livestream` don't
+  change. The earlier ACP prototype is in git history (up to `ef1e35c`) to
   copy from, never to restore as a dependency.
 
 ## Working rules
@@ -48,9 +50,10 @@ stream state and the tests the spec lists are in scope.
   controls the agent, nothing is written to its settings), session isolation,
   no lost or duplicated events, and honest delivery status.
 - Test the uncertain behaviour and the real integration boundaries (fake
-  `claude`, `pi`, `droid`, `cursor-agent` and `entire` on `PATH`, an `httptest` model of
-  entire-api, and runs against a local entire-api checked with
-  `stream-replay --check`). Avoid tests that only mirror the implementation.
+  `claude`, `pi`, `droid`, `cursor-agent`, `codex` and `entire` on `PATH`,
+  an `httptest` model of entire-api, and runs against a local entire-api
+  checked with `stream-replay --check`). Tests never run the real Codex.
+  Avoid tests that only mirror the implementation.
 - Keep the spec in step with what is built, and file what is left as a
   follow-up with what, why and where.
 - `mise run check` (gofmt, golangci-lint, `go mod tidy`, shellcheck, unit
