@@ -28,23 +28,26 @@ const userLine = `{"parentUuid":null,"isSidechain":false,"type":"user","message"
 
 // ingest is a minimal entire-api live-session ingest: it stores each
 // session's events in order, drops duplicates, acks them, and records the
-// streams they came on and every request body.
+// streams they came on and every request body. A new stream of a session
+// replaces its events, as the server's newer stream does.
 type ingest struct {
-	mu      sync.Mutex
-	kinds   map[string][]string // by session ID
-	streams map[string][]string // by session ID, each stream ID once
-	bodies  [][]byte            // every request body received, in order
+	mu       sync.Mutex
+	kinds    map[string][]string          // by session ID, the current stream's
+	bodies   map[string][]json.RawMessage // by session ID, the current stream's
+	streams  map[string][]string          // by session ID, each stream ID once
+	requests [][]byte                     // every request body received, in order
 }
 
 func newIngest(t *testing.T) (*ingest, string) {
 	t.Helper()
-	in := &ingest{kinds: map[string][]string{}, streams: map[string][]string{}}
+	in := &ingest{kinds: map[string][]string{}, bodies: map[string][]json.RawMessage{}, streams: map[string][]string{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v0/repos/{repo}/stream/sessions/{session}/streams/{stream}/events", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Events []struct {
-				Seq  int    `json:"seq"`
-				Kind string `json:"kind"`
+				Seq  int             `json:"seq"`
+				Kind string          `json:"kind"`
+				Body json.RawMessage `json:"body"`
 			} `json:"events"`
 		}
 		body, err := io.ReadAll(r.Body)
@@ -54,14 +57,16 @@ func newIngest(t *testing.T) (*ingest, string) {
 		}
 		in.mu.Lock()
 		defer in.mu.Unlock()
-		in.bodies = append(in.bodies, body)
+		in.requests = append(in.requests, body)
 		id, stream := r.PathValue("session"), r.PathValue("stream")
-		if !slices.Contains(in.streams[id], stream) {
+		if streams := in.streams[id]; len(streams) == 0 || streams[len(streams)-1] != stream {
 			in.streams[id] = append(in.streams[id], stream)
+			in.kinds[id], in.bodies[id] = nil, nil
 		}
 		for _, e := range req.Events {
 			if e.Seq == len(in.kinds[id])+1 {
 				in.kinds[id] = append(in.kinds[id], e.Kind)
+				in.bodies[id] = append(in.bodies[id], e.Body)
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -82,7 +87,7 @@ func (in *ingest) stored(id string) []string {
 func (in *ingest) received() [][]byte {
 	in.mu.Lock()
 	defer in.mu.Unlock()
-	return slices.Clone(in.bodies)
+	return slices.Clone(in.requests)
 }
 
 // streamIDs returns the streams session id's events came on.

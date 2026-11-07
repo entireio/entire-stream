@@ -382,7 +382,7 @@ func TestStatusLogRecordsTheWholeRun(t *testing.T) {
 func TestStatusLogOpenedLateStaysInOrder(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "run.log")
-	s := &statusWriter{w: io.Discard, agent: "Codex", program: "codex"}
+	s := &statusWriter{w: io.Discard, agent: "Codex", program: codexCmd}
 	s.line("Waiting for the new session's file")
 	time.Sleep(1100 * time.Millisecond) // the log's stamps are whole seconds
 	s.line("Found the new session")
