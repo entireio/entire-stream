@@ -275,6 +275,22 @@ func TestRepoIDOverrideStillAsksForTheURL(t *testing.T) {
 	}
 }
 
+// A repo ID override naming another repo than the checkout's drops repo
+// view's path, so no web page of the checkout's repo is linked; one naming
+// the same repo keeps it.
+func TestRepoIDOverrideOfAnotherRepoHasNoPath(t *testing.T) {
+	f := newFakeEntire(t)
+	f.set(viewOut, `{"apiUrl":"https://aws-us-east-2.api.entire.io","repoId":"01ARZ3NDEKTSV4RRFFQ69G5FAV","repo":"/gh/acme/web"}`)
+	other := entireapi.New(f.bin, "", realDir(t), entireapi.WithRepoID("01BX5ZZKBKACTAV9WEVGEMMVRZ"))
+	if repoPath, err := other.Repo(t.Context()); err != nil || repoPath != "" {
+		t.Fatalf("Repo with another repo's ID = %q, %v; want none", repoPath, err)
+	}
+	same := entireapi.New(f.bin, "", realDir(t), entireapi.WithRepoID("01ARZ3NDEKTSV4RRFFQ69G5FAV"))
+	if repoPath, err := same.Repo(t.Context()); err != nil || repoPath != "/gh/acme/web" {
+		t.Fatalf("Repo with the checkout's own ID = %q, %v; want repo view's", repoPath, err)
+	}
+}
+
 func TestRepoIDOverrideMustBeAULID(t *testing.T) {
 	f := newFakeEntire(t)
 	for _, id := range []string{"dev/entire-api", "01ARZ3NDEKTSV4RRFFQ69G5FA", "01ARZ3NDEKTSV4RRFFQ69G5FAI", "81ARZ3NDEKTSV4RRFFQ69G5FAV"} {

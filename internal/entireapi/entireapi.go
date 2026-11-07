@@ -226,8 +226,10 @@ func (r *Resolver) fetchTarget(ctx context.Context) (target, error) {
 		repoID: strings.TrimSpace(view.RepoID),
 		repo:   strings.TrimSpace(view.Repo),
 	}
-	if r.repoID != "" {
-		t.repoID = r.repoID
+	if r.repoID != "" && r.repoID != t.repoID {
+		// Streaming to another repo than the checkout's: its path is not
+		// this repo's, so there is none to link to.
+		t.repoID, t.repo = r.repoID, ""
 	}
 	if t.repoID == "" || t.apiURL == "" {
 		return target{}, fmt.Errorf("%w (%s in %s gave no repoId/apiUrl); %s", ErrRepoNotOnboarded, r.command(args...), r.repoDir, onboardHint)
