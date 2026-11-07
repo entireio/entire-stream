@@ -62,24 +62,26 @@ const piSessionDirEnv = "PI_CODING_AGENT_SESSION_DIR"
 const claudeAbout = `Runs Claude in this terminal and streams its session, and its subagents, to
 Entire. Exits with Claude's exit code. Arguments after -- go to Claude:
 --resume <id> and --continue resume a session (the --resume picker isn't
-supported). While Claude runs, status goes to a log of this run in
-.entire/tmp/logs/, named before and after.
+supported). While Claude runs, status goes to the session's log,
+.entire/tmp/logs/claude-<session ID>.log; the terminal hears only of problems.
 `
 
 // piAbout describes `entire stream pi` in its -h.
 const piAbout = `Runs Pi in this terminal and streams its session to Entire. Exits with Pi's
 exit code. Arguments after -- go to Pi: --session <file|id> and --continue
 resume a session (the --resume picker, --fork, --no-session, --session-dir
-and a sessionDir setting aren't supported). While Pi runs, status goes to a
-log of this run in .entire/tmp/logs/, named before and after.
+and a sessionDir setting aren't supported). While Pi runs, status goes to
+the session's log, .entire/tmp/logs/pi-<session ID>.log; the terminal hears
+only of problems.
 `
 
 // droidAbout describes `entire stream droid` in its -h.
 const droidAbout = `Runs Droid in this terminal and streams its session to Entire. Exits with
 Droid's exit code. Arguments after -- go to Droid: --resume <id>, resume <id>
 and --resume --last resume a session (the picker, --fork, --cwd, --worktree,
-session links and exec aren't supported). While Droid runs, status goes to a
-log of this run in .entire/tmp/logs/, named before and after.
+session links and exec aren't supported). While Droid runs, status goes to
+the session's log, .entire/tmp/logs/droid-<session ID>.log; the terminal
+hears only of problems.
 `
 
 // cursorAbout describes `entire stream cursor` in its -h.
@@ -87,16 +89,17 @@ const cursorAbout = `Runs cursor-agent in this terminal and streams its session 
 with cursor-agent's exit code. Arguments after -- go to cursor-agent:
 --resume <id>, --continue and resume resume a session (ls, the --resume
 picker, --print, --workspace, --worktree and CURSOR_DATA_DIR aren't
-supported). While cursor-agent runs, status goes to a log of this run in
-.entire/tmp/logs/, named before and after.
+supported). While cursor-agent runs, status goes to the session's log,
+.entire/tmp/logs/cursor-<session ID>.log; the terminal hears only of problems.
 `
 
 // attachAbout describes `entire stream attach` in its -h.
 const attachAbout = `Streams a session that is already open, claude:<session-id>,
 pi:<session-id>, droid:<session-id> or cursor:<session-id>, history first,
 then live, until Ctrl-C. Ctrl-C leaves the
-stream open: the next attach resumes it. Get the reference from
-'entire stream list'.
+stream open: the next attach resumes it. Status goes to the session's log,
+.entire/tmp/logs/<agent>-<session ID>.log; the terminal hears only of
+problems. Get the reference from 'entire stream list'.
 `
 
 // listAbout describes `entire stream list` in its -h.
@@ -255,7 +258,11 @@ type streaming struct {
 // another observer streams is refused before anything starts. An empty id
 // (a new Pi session, whose ID comes from its file) claims nothing yet: its
 // stream claims it when it opens. The caller closes the client.
-func startStreaming(ctx context.Context, o streamOptions, project *gitCheckout, id string, status *statusWriter, agent string) (*streaming, error) {
+// command is who streams, as the lock file of a session claimed says (e.g.
+// "entire stream claude"); a session another run streams fails with a
+// *SessionStreamedError, before the credentials are checked, its detail in
+// the session's log.
+func startStreaming(ctx context.Context, o streamOptions, project *gitCheckout, id string, status *statusWriter, agent, command string) (*streaming, error) {
 	if err := ensureStateDir(project.Repo); err != nil {
 		return nil, err
 	}
@@ -270,16 +277,10 @@ func startStreaming(ctx context.Context, o streamOptions, project *gitCheckout, 
 		opts = append(opts, entireapi.WithRepoID(repoID))
 	}
 	creds := entireapi.New(entireBin, o.context, project.Repo, opts...)
-	apiURL, repoID, err := checkCredentials(ctx, creds, status)
-	if err != nil {
-		return nil, err
-	}
-	if apiURL != "" {
-		status.printf("streaming %s sessions of %s to %s (repo %s); secrets redacted (built-in rules; the repo's redaction settings are not applied yet)", agent, project.Repo, apiURL, repoID)
-	}
 	client := livestream.NewClient(livestream.Config{
 		Credentials: creds,
 		StateDir:    filepath.Join(project.Repo, streamsDir),
+		Holder:      command,
 		Report:      status.line,
 	})
 	if err := client.Err(); err != nil {
@@ -290,10 +291,19 @@ func startStreaming(ctx context.Context, o streamOptions, project *gitCheckout, 
 		if err := client.Claim(id); err != nil {
 			client.Close()
 			if errors.Is(err, livestream.ErrSessionLocked) {
-				return nil, fmt.Errorf("start the live stream: %w; another 'entire stream claude', 'entire stream pi' or 'entire stream attach' streams session %s: stop that one first, or stream another session", err, id)
+				return nil, status.refused(project.Repo, id, err)
 			}
 			return nil, fmt.Errorf("start the live stream: %w", err)
 		}
+	}
+	status.baseline(project.Repo)
+	apiURL, repoID, err := checkCredentials(ctx, creds, status)
+	if err != nil {
+		client.Close()
+		return nil, err
+	}
+	if apiURL != "" {
+		status.printf("streaming %s sessions of %s to %s (repo %s); secrets redacted (built-in rules; the repo's redaction settings are not applied yet)", agent, project.Repo, apiURL, repoID)
 	}
 	where := linkTarget{apiURL: apiURL, repoID: repoID, web: os.Getenv(webBaseEnv)}
 	if apiURL != "" {
@@ -307,9 +317,53 @@ func startStreaming(ctx context.Context, o streamOptions, project *gitCheckout, 
 			CLIVersion: cliVersion(ctx, creds, status.line),
 			Report:     func(msg string) { status.line(agent + " " + msg) },
 		}),
-		link: func(id string) { status.line(liveLink(id, where)) },
+		link: func(id string) {
+			_ = status.toSessionLog(project.Repo, id) //nolint:errcheck // a new Pi or Droid session's log, now that its ID is known; else the lines stay kept
+			status.line(liveLink(id, where))
+		},
 	}
 	return &streaming{client: client, starter: starter}, nil
+}
+
+// SessionStreamedError is the command's error when the session it would
+// stream is already streamed by another run on the checkout (it holds the
+// session's stream state lock): which run, when it is known, and what to do.
+// Err is the refusal itself, a *livestream.LockedError with the lock file
+// (errors.Is finds livestream.ErrSessionLocked); it goes to the session's
+// log, not to the terminal.
+type SessionStreamedError struct {
+	SessionID string
+	Holder    livestream.Holder // the run streaming it; zero when unknown
+	Err       error
+}
+
+// Error is short: the session, the pid streaming it when known, and what
+// to do; the holder's command and since when are in Holder and the log.
+func (e *SessionStreamedError) Error() string {
+	msg := "session " + e.SessionID + " is already being streamed"
+	if e.Holder.PID > 0 {
+		msg += fmt.Sprintf(" by pid %d", e.Holder.PID)
+	}
+	return msg + ": stop that one first, or stream another session"
+}
+
+func (e *SessionStreamedError) Unwrap() error { return e.Err }
+
+// refused is the *SessionStreamedError for session id, which err (Claim's
+// ErrSessionLocked) refused, naming the run that holds it while that run is
+// still running; err, the whole refusal, goes to the session's log with the
+// lines so far, and the log ends.
+func (s *statusWriter) refused(repo, id string, err error) error {
+	e := &SessionStreamedError{SessionID: id, Err: err}
+	if le, ok := errors.AsType[*livestream.LockedError](err); ok && processRunning(le.Holder.PID) {
+		e.Holder = le.Holder
+	}
+	s.printf("not streaming: %v", err)
+	_ = s.toSessionLog(repo, id) //nolint:errcheck // best effort: the error says what matters
+	s.mu.Lock()
+	s.endLog()
+	s.mu.Unlock()
+	return e
 }
 
 // piHome resolves Pi's home as Pi does: home, else ~/.pi/agent; "~" and a

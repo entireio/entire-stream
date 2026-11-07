@@ -1,6 +1,7 @@
 package livestream
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -13,11 +14,96 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 // ErrSessionLocked is Claim's and Open's error when another client (another
-// observer on the same checkout) holds the session's stream state lock.
+// observer on the same checkout) holds the session's stream state lock: a
+// *LockedError, which says who, matches it with errors.Is.
 var ErrSessionLocked = errors.New("another observer is streaming this session (it holds the session's stream state lock)")
+
+// LockedError is Claim's and Open's error when another client holds a
+// session's stream state lock: the lock file, and who holds it as that
+// client wrote it there when it took the lock (zero when nothing readable is
+// there yet: the holder is between taking the lock and writing it).
+type LockedError struct {
+	Path   string // the lock file
+	Holder Holder
+}
+
+func (e *LockedError) Error() string {
+	msg := ErrSessionLocked.Error() + ": " + e.Path
+	if h := e.Holder; h.PID > 0 {
+		msg += fmt.Sprintf(", held by pid %d (%s) since %s", h.PID, h.Command, h.Since.Format(time.RFC3339))
+	}
+	return msg
+}
+
+// Is makes errors.Is(err, ErrSessionLocked) true.
+func (e *LockedError) Is(target error) bool { return target == ErrSessionLocked }
+
+// Holder is who holds a session's stream state lock, as that client wrote
+// it in the lock file when it took the lock (and clears when it releases
+// it).
+type Holder struct {
+	PID     int       `json:"pid"`
+	Command string    `json:"holder,omitempty"` // its Config.Holder, e.g. "entire stream claude"
+	Since   time.Time `json:"since"`
+}
+
+// maxHolderBytes bounds what is read of a lock file.
+const maxHolderBytes = 4 << 10
+
+// holderRecord is this process's Holder, command its Config.Holder.
+func holderRecord(command string) []byte {
+	b, err := json.Marshal(Holder{PID: os.Getpid(), Command: command, Since: time.Now().UTC().Truncate(time.Second)})
+	if err != nil {
+		return nil // never: plain fields; the lock then says nothing of its holder
+	}
+	return append(b, '\n')
+}
+
+// writeHolder replaces f's content, a lock just taken, with holder. It is
+// best effort: who holds a lock is for messages only.
+func writeHolder(f *os.File, holder []byte) {
+	if err := f.Truncate(0); err != nil {
+		return
+	}
+	_, _ = f.WriteAt(holder, 0) //nolint:errcheck // best effort
+}
+
+// readHolder is what the lock file f holds; ok is false when nothing
+// readable is there.
+func readHolder(f *os.File) (h Holder, ok bool) {
+	b := make([]byte, maxHolderBytes)
+	n, _ := f.ReadAt(b, 0) //nolint:errcheck // a short read is what was written
+	if json.Unmarshal(bytes.TrimSpace(b[:n]), &h) != nil || h.PID <= 0 {
+		return Holder{}, false
+	}
+	return h, true
+}
+
+// ReadHolder is who holds session sessionID's stream state lock in the
+// state directory dir, as written there; ok is false when nothing readable
+// is (no lock, released, or taken by an earlier build). It reads the lock
+// file without taking the lock, so it never gets in the way of a client
+// claiming the session. A holder that crashed leaves its record: whether
+// the holder still holds it is the caller's check (its PID still running).
+func ReadHolder(dir *os.Root, sessionID string) (Holder, bool) {
+	f, err := openFile(dir, stateFileName(sessionID)+".lock", os.O_RDONLY)
+	if err != nil {
+		return Holder{}, false
+	}
+	defer f.Close()
+	return readHolder(f)
+}
+
+// lockedBy is the *LockedError for the lock file f at path, which another
+// client holds, with what that client wrote in it.
+func lockedBy(f *os.File, path string) *LockedError {
+	h, _ := readHolder(f)
+	return &LockedError{Path: path, Holder: h}
+}
 
 // ErrSourceChanged is what a Source's ResetTo or Next returns, wrapped or as
 // is, when it can no longer produce the events the stream already has (its
@@ -43,7 +129,8 @@ type stateEntry struct {
 // client takes when it first claims the session and holds until it closes.
 // Without a directory it keeps the entries in memory only.
 type stateStore struct {
-	dir *os.Root // nil without a directory, or closed
+	dir    *os.Root // nil without a directory, or closed
+	holder []byte   // written in a lock this client takes (holderRecord)
 
 	mu      sync.Mutex
 	entries map[string]stateEntry
@@ -58,8 +145,8 @@ const maxStateBytes = 64 << 10
 // Its sessions are read as they are claimed. The directory, the files and
 // their locks are never used through a symbolic link: a link planted in the
 // checkout is refused, so nothing is written outside it.
-func openState(dir string) (*stateStore, error) {
-	st := &stateStore{entries: map[string]stateEntry{}, locks: map[string]*os.File{}}
+func openState(dir, holder string) (*stateStore, error) {
+	st := &stateStore{entries: map[string]stateEntry{}, locks: map[string]*os.File{}, holder: holderRecord(holder)}
 	if dir == "" {
 		return st, nil
 	}
@@ -103,6 +190,9 @@ func (st *stateStore) claim(id string, warn func(format string, args ...any)) er
 	default:
 		st.entries[id] = e
 	}
+	// Only a lock kept names its holder: a claim that fails above leaves no
+	// record (close clears it on release).
+	writeHolder(lock, st.holder)
 	st.locks[id] = lock
 	return nil
 }
@@ -260,7 +350,10 @@ func (st *stateStore) close() {
 	defer st.mu.Unlock()
 	for id, lock := range st.locks {
 		if lock != nil {
-			_ = lock.Close() // closing the file releases its lock
+			// The record goes first, so a lock file names a holder only while
+			// it is held (or after a crash, a process no longer running).
+			_ = lock.Truncate(0) //nolint:errcheck // best effort: a record left names a process soon gone
+			_ = lock.Close()     // closing the file releases its lock
 		}
 		delete(st.locks, id)
 	}

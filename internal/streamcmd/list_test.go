@@ -3,6 +3,7 @@ package streamcmd
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,9 +58,13 @@ func TestListPrintsReferencesAttachAccepts(t *testing.T) {
 		}
 	}
 
-	// Its first reference attaches, and then shows as streamed.
+	// Its first reference attaches, shows as streaming now while attached,
+	// and then as its stream open.
 	stop := e.attach(t, strings.Fields(lines[0])[0])
 	waitFor(t, "the attached session", func() bool { return len(e.in.stored(attachedID)) == 2 })
+	if out := list(); !strings.Contains(strings.Split(out, "\n")[0], fmt.Sprintf("streaming now (pid %d)", os.Getpid())) {
+		t.Errorf("list while attached:\n%s\nwant the first marked streaming now", out)
+	}
 	if stderr, err := stop(); err != nil {
 		t.Fatalf("attach %s: %v\n%s", strings.Fields(lines[0])[0], err, stderr)
 	}

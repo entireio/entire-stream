@@ -134,8 +134,8 @@ func TestCursorNewSessionStreams(t *testing.T) {
 	if !slices.Equal(got, []string{kindOpen, kindRecords, kindRecords, kindRecords, kindClose}) {
 		t.Fatalf("stored %v, want the session's three lines, opened and closed\n%s", got, term.String())
 	}
-	if !strings.Contains(term.String(), "session "+args[1]+": closed") {
-		t.Errorf("summary does not report the closed session:\n%s", term.String())
+	if !strings.Contains(statusLogs(t, dir), "session "+args[1]+": closed") {
+		t.Errorf("summary does not report the closed session:\n%s", statusLogs(t, dir))
 	}
 }
 
@@ -155,7 +155,7 @@ func TestCursorThatIgnoresTheIDIsNotStreamed(t *testing.T) {
 	if got := in.stored(self); got != nil {
 		t.Fatalf("stored %v for %s, a session entire stream did not launch\n%s", got, self, term.String())
 	}
-	if out := term.String(); !strings.Contains(out, "wrote no transcript") || !strings.Contains(out, "were not streamed") || !strings.Contains(out, self) {
+	if out := statusLogs(t, dir); !strings.Contains(out, "wrote no transcript") || !strings.Contains(out, "were not streamed") || !strings.Contains(out, self) {
 		t.Errorf("not reported:\n%s", out)
 	}
 }
@@ -309,8 +309,8 @@ printf '%s\n' "$U1" "$A1" "$A2" "$U2" > "$T"
 	if got := in.stored(cursorID); !slices.Equal(got, []string{kindOpen, kindRecords, kindRecords, kindRecords, kindRecords, kindClose}) {
 		t.Errorf("stored %v, want its four lines\n%s", got, term.String())
 	}
-	if !strings.Contains(term.String(), "resuming Cursor session "+cursorID+" in sub, where it ran") {
-		t.Errorf("the launch folder is not reported:\n%s", term.String())
+	if !strings.Contains(statusLogs(t, dir), "resuming Cursor session "+cursorID+" in sub, where it ran") {
+		t.Errorf("the launch folder is not reported:\n%s", statusLogs(t, dir))
 	}
 }
 
@@ -433,8 +433,8 @@ func TestAttachAndListCursor(t *testing.T) {
 	if got := e.in.stored(cursorID); slices.Contains(got, kindClose) {
 		t.Errorf("stored %v, want the stream left open", got)
 	}
-	if !strings.Contains(stderr, "attached to Cursor session "+cursorID) {
-		t.Errorf("attach does not say which session it attached:\n%s", stderr)
+	if log := statusLogs(t, e.repo); !strings.Contains(log, "attached to Cursor session "+cursorID) {
+		t.Errorf("attach does not say which session it attached:\n%s", log)
 	}
 	if _, err := os.Stat(filepath.Join(e.repo, "sub", ".entire")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("state written in the session's folder: %v", err)

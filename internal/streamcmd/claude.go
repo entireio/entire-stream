@@ -34,12 +34,11 @@ import (
 // ignored by the CLI's .entire/.gitignore; without it, excludeRule goes into
 // git's info/exclude.
 const (
-	stateDir     = ".entire/tmp"
-	streamsDir   = stateDir + "/streams" // a stream state file per session
-	logsDir      = stateDir + "/logs"    // a status log per run (runLog)
-	maxLogBytes  = 1 << 20               // then a run's log moves to <log>.1
-	excludeRule  = "/.entire/tmp/"
-	statusPrefix = "entire stream: "
+	stateDir    = ".entire/tmp"
+	streamsDir  = stateDir + "/streams" // a stream state file per session
+	logsDir     = stateDir + "/logs"    // a status log per session (runLog)
+	maxLogBytes = 1 << 20               // then a run's log moves to <log>.1
+	excludeRule = "/.entire/tmp/"
 	// claudeBinName is the claude launched, from PATH.
 	claudeBinName = "claude"
 	// piBinName is the pi launched, from PATH.
@@ -113,16 +112,15 @@ func runClaude(ctx context.Context, args []string, in io.Reader, out, errout io.
 		return err
 	}
 
-	s, err := startStreaming(ctx, o.streamOptions, project, id, status, "Claude")
+	s, err := startStreaming(ctx, o.streamOptions, project, id, status, "Claude", "entire stream "+claudeBinName)
 	if err != nil {
 		return err
 	}
 	defer s.client.Close()
-	logPath, err := runLog(project.Repo, claudeBinName, time.Now())
+	logPath, err := runLog(project.Repo, claudeBinName, id)
 	if err != nil {
 		return err
 	}
-	status.printf("status while claude runs: %s", logPath)
 	err = launch(ctx, launchConfig{
 		bin: claudeBin, args: claudeArgs, dir: dir, in: in, out: out, errout: errout,
 		agent: claudeBinName,
@@ -135,7 +133,7 @@ func runClaude(ctx context.Context, args []string, in io.Reader, out, errout io.
 		status: status, log: logPath,
 	})
 	s.client.Close() // its last reports go to stderr, before the summary
-	status.summary(s.starter.started(), project.Repo, logPath)
+	status.summary(s.starter.started(), project.Repo, true)
 	return err
 }
 
@@ -200,16 +198,18 @@ type launchConfig struct {
 	agent       string                                               // the program run, for messages: "claude", "pi"
 	follow      func(ctx context.Context, end <-chan struct{}) error // follows its session until ctx ends or end closes
 	status      *statusWriter
-	log         string // status log while the agent runs
+	log         string // the session's status log; "" until its ID is known
 }
 
 // launch runs the agent in this terminal and follows its session (c.follow).
 // Ctrl-C reaches the agent from the terminal and is left to it; the first
 // SIGTERM or SIGHUP is forwarded, and a second one kills the agent. When the
 // agent exits, the session's last lines are read, it is closed and flushed
-// (c.follow's end), and the agent's exit code is returned. A SIGINT, SIGTERM
-// or SIGHUP during that wind-down stops the streams at once, leaving them
-// open for the next run.
+// (c.follow's end), and the agent's exit code is returned. A SIGTERM or
+// SIGHUP during that wind-down stops the streams at once, leaving them
+// open for the next run, and so does a Ctrl-C (SIGINT) after the first
+// interruptGrace: one sooner is the rest of the Ctrl-C presses that quit
+// the agent, and the session is closed as usual.
 func launch(ctx context.Context, c launchConfig) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -226,13 +226,14 @@ func launch(ctx context.Context, c launchConfig) error {
 		cmd.Env = append(os.Environ(), c.env...) // the last of a name wins
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = c.in, c.out, c.errout
-	// The agent owns the terminal from now until it exits: status goes to the
-	// log, never into its TUI.
-	if err := c.status.toLog(c.log); err != nil {
-		return fmt.Errorf("the status log: %w", err)
+	// Status goes to the session's log, never to the terminal (the agent's
+	// TUI from now until it exits).
+	if c.log != "" { // else a new Pi or Droid session's, opened once its ID is known
+		if err := c.status.toLog(c.log); err != nil {
+			return fmt.Errorf("the status log: %w", err)
+		}
 	}
 	if err := cmd.Start(); err != nil {
-		c.status.toTerminal()
 		return fmt.Errorf("start %s: %w", c.agent, err)
 	}
 	exited := make(chan error, 1)
@@ -243,7 +244,6 @@ func launch(ctx context.Context, c launchConfig) error {
 		select {
 		case waitErr = <-exited:
 			running = false
-			c.status.toTerminal()
 		case sig := <-signals:
 			switch {
 			case sig == os.Interrupt: // Ctrl-C reached the agent from the terminal
@@ -261,6 +261,7 @@ func launch(ctx context.Context, c launchConfig) error {
 		}
 	}
 	close(end)
+	exitedAt := time.Now()
 	for observed != nil {
 		select {
 		case err := <-observed:
@@ -269,6 +270,9 @@ func launch(ctx context.Context, c launchConfig) error {
 			}
 			observed = nil
 		case sig := <-signals:
+			if sig == os.Interrupt && time.Since(exitedAt) < interruptGrace {
+				continue // the Ctrl-C that quit the agent, pressed twice
+			}
 			// The agent has exited: stop streaming now rather than after the
 			// settle and the final flush. c.follow only stops the streams.
 			c.status.printf("%v: stopping the streams without closing them; the next run resumes them", sig)
@@ -277,6 +281,10 @@ func launch(ctx context.Context, c launchConfig) error {
 	}
 	return exitCode(c.agent, waitErr)
 }
+
+// interruptGrace is how long after the agent exits a Ctrl-C is taken for
+// one of those that quit it, not a request to stop streaming.
+const interruptGrace = 2 * time.Second
 
 // launchDir is where claude runs: this process's directory when it is in
 // the checkout, else the checkout root.
@@ -459,61 +467,62 @@ func webOrigin(apiURL, override string) string {
 	}
 }
 
-// statusWriter prints prefixed status lines, one at a time, to the
-// terminal (stderr) and, from the agent's start, to this run's log: while
-// the agent runs only to the log (quiet), so nothing lands in its TUI, and
-// after it exits to both until the summary ends the log. Lines printed
-// before the log opened are kept (the first maxEarlyLines) and start it, so
-// the log records the whole run. Lines that mean streaming stopped are also
-// kept for the summary when they went only to the log.
+// statusWriter writes the status lines, one at a time and timestamped, to
+// the session's log only: the terminal (stderr) gets no status, so nothing
+// lands in the agent's TUI and a run that went well prints nothing. Lines
+// written before the log opened are kept (the first maxEarlyLines) and
+// start it, so the log records the whole run. Lines that mean streaming
+// stopped are also kept for the summary, the one time the terminal hears
+// from it: when something went wrong.
 type statusWriter struct {
 	mu      sync.Mutex
-	w       io.Writer // the terminal
+	w       io.Writer // the terminal, for the summary's problems only
 	agent   string    // the agent's name, "Claude" or "Pi"
 	program string    // its program, "claude" or "pi"
-	log     *os.File  // non-nil from the agent's start until the summary
+	log     *os.File  // non-nil from toLog until the summary
 	dir     *os.Root  // the log's directory, while it is open
 	logPath string
 	logSize int64
-	logErr  error    // the log couldn't be written: lines are dropped
-	quiet   bool     // the agent runs: lines go to the log only
-	early   []string // timestamped lines from before the log opened
-	serious []string // lines that went only to the log and mean streaming stopped
+	logErr  error                       // the log couldn't be written: lines are dropped
+	ended   bool                        // endLog ended the log: later lines are dropped
+	began   time.Time                   // streaming started (baseline)
+	before  map[string]livestream.Saved // the stream state then, to count this run's events
+	early   []string                    // timestamped lines from before the log opened
+	first   time.Time                   // when the first of them was written
+	serious []string                    // lines that mean streaming stopped
 }
 
-// maxEarlyLines bounds the lines kept for a log that opens later (attach,
-// which never opens one, keeps no more).
+// maxEarlyLines bounds the lines kept for a log that opens later.
 const maxEarlyLines = 256
 
 func (s *statusWriter) line(msg string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	stamped := time.Now().Format(time.RFC3339) + " " + msg + "\n"
-	switch {
-	case s.logPath == "":
-		fmt.Fprintln(s.w, statusPrefix+msg)
-		if len(s.early) < maxEarlyLines {
-			s.early = append(s.early, stamped)
-		}
-	case s.quiet:
-		if stopsStreaming(msg) && len(s.serious) < 32 {
-			s.serious = append(s.serious, msg)
-		}
-		s.dropStale(msg)
-		s.writeLog(stamped)
-	default:
-		fmt.Fprintln(s.w, statusPrefix+msg)
-		s.writeLog(stamped)
+	if s.ended {
+		return
 	}
+	if stopsStreaming(msg) && len(s.serious) < 32 {
+		s.serious = append(s.serious, msg)
+	}
+	s.dropStale(msg)
+	if s.logPath == "" {
+		if s.first.IsZero() {
+			s.first = time.Now()
+		}
+		if len(s.early) < maxEarlyLines {
+			s.early = append(s.early, stamped(msg))
+		}
+		return
+	}
+	s.writeLog(stamped(msg))
 }
 
 func (s *statusWriter) printf(format string, args ...any) { s.line(fmt.Sprintf(format, args...)) }
 
-// toLog opens path (appended, 0600) as this run's log, starting it with the
-// lines printed so far, and sends the lines only there until toTerminal. It
-// fails, keeping the lines on the terminal, when path can't be opened: its
+// toLog opens path (appended, 0600) as the session's log, starting it with
+// the lines written so far. It fails when path can't be opened: its
 // directory or path itself is a symbolic link (refused), or it can't be
-// created.
+// created; the lines are then kept for a later toLog.
 func (s *statusWriter) toLog(path string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -534,21 +543,35 @@ func (s *statusWriter) toLog(path string) error {
 	if s.log == nil {
 		err := s.logErr
 		s.closeLog()
+		s.logErr = nil
 		return err
 	}
+	// The run's part starts with the build and pid, so a log every run of the
+	// session appends to tells its runs apart, and a log sent as feedback
+	// says which build produced it.
+	// It is stamped when the run's first line was, not when the log opened
+	// (for a new session, once the agent wrote its file), so the lines kept
+	// until then follow it in time order.
+	at := time.Now()
+	if !s.first.IsZero() {
+		at = s.first
+	}
+	s.writeLog(stampedAt(at, fmt.Sprintf("entire-stream %s (pid %d): %s", Version(), os.Getpid(), runStarted)))
 	for _, l := range s.early {
 		s.writeLog(l)
 	}
-	s.early, s.quiet = nil, true
+	s.early, s.first = nil, time.Time{}
 	return nil
 }
 
-// toTerminal sends the lines to the terminal again, and still to the log
-// until the summary ends it.
-func (s *statusWriter) toTerminal() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.quiet = false
+// endLog ends this run's part of the log (runEnded) and the log: later
+// lines are dropped. s.mu is held.
+func (s *statusWriter) endLog() {
+	if s.log != nil {
+		s.writeLog(stamped(runEnded))
+	}
+	s.closeLog()
+	s.ended = true
 }
 
 func (s *statusWriter) closeLog() {
@@ -560,11 +583,10 @@ func (s *statusWriter) closeLog() {
 		_ = s.dir.Close()
 		s.dir = nil
 	}
-	s.logPath, s.quiet = "", false
+	s.logPath = ""
 }
 
-// openLog opens the log for appending, never through a symbolic link; a
-// new one starts with this build's version.
+// openLog opens the log for appending, never through a symbolic link.
 func (s *statusWriter) openLog() {
 	name := filepath.Base(s.logPath)
 	if info, err := s.dir.Lstat(name); err == nil && !info.Mode().IsRegular() {
@@ -583,11 +605,6 @@ func (s *statusWriter) openLog() {
 		return
 	}
 	s.log, s.logSize = f, info.Size()
-	if s.logSize == 0 {
-		// A new log (or one moved aside) starts with the build that writes
-		// it, so a log sent as feedback says which build produced it.
-		s.writeLog(time.Now().Format(time.RFC3339) + " entire-stream " + Version() + "\n")
-	}
 }
 
 // writeLog appends text, moving a log over maxLogBytes to <log>.1 first.
@@ -631,6 +648,14 @@ func (s *statusWriter) dropStale(msg string) {
 	})
 }
 
+// dropProblem drops from the summary's problems the lines that contain msg,
+// which the command's error says instead.
+func (s *statusWriter) dropProblem(msg string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.serious = slices.DeleteFunc(s.serious, func(l string) bool { return strings.Contains(l, msg) })
+}
+
 // stopsStreaming tells the status lines that mean a stream, or all of
 // them, stopped (as opposed to retries and progress).
 func stopsStreaming(msg string) bool {
@@ -642,42 +667,140 @@ func stopsStreaming(msg string) bool {
 	return false
 }
 
-// summary prints, once streaming stopped, each streamed session's delivery
-// from the checkout's stream state, the lines that meant streaming stopped
-// while the agent ran, and where the full log is (logPath, "" when there is
-// none); then it ends the log, which got these lines too.
-func (s *statusWriter) summary(ids []string, repo, logPath string) {
+// baseline records when streaming starts and the checkout's stream state
+// then, so the summary counts what this run delivered.
+func (s *statusWriter) baseline(repo string) {
+	saved, _ := readSaved(repo) //nolint:errcheck // unreadable: every acked event counts as this run's
 	s.mu.Lock()
-	serious, logErr := s.serious, s.logErr
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	s.began, s.before = time.Now(), saved
+}
+
+// summary writes to the log, once streaming stopped, each streamed
+// session's delivery from the checkout's stream state; then it ends the log.
+// The terminal gets a closing line per session (its subagents counted in
+// their session's), what this run delivered and how long it streamed
+// (closeLine), then the problems, and where the log is when there are any
+// : the lines that meant streaming stopped, a session whose delivery is
+// unknown, or left open when the agent's exit should have closed it (closes:
+// a launch's, not an attach's), or with events not acked (the next
+// run or attach resumes it), and a log that couldn't be written.
+func (s *statusWriter) summary(ids []string, repo string, closes bool) {
 	if len(ids) == 0 {
 		s.printf("no %s session was streamed", s.agent)
 	}
+	s.mu.Lock()
+	began, before := s.began, s.before
+	s.mu.Unlock()
+	var problems []string
+	type tally struct {
+		events, subagents int64
+		closed, problem   bool
+	}
+	tallies := map[string]*tally{}
+	var roots []string
 	saved, _ := readSaved(repo) //nolint:errcheck // an unreadable state shows as unknown below
 	for _, id := range ids {
+		root, _, sub := strings.Cut(id, ":agent:")
+		t := tallies[root]
+		if t == nil {
+			t = &tally{}
+			tallies[root] = t
+			roots = append(roots, root)
+		}
+		if sub {
+			t.subagents++
+		}
 		e, ok := saved[id]
+		var msg string
 		switch {
 		case !ok:
-			s.printf("session %s: delivery unknown", id)
+			msg = fmt.Sprintf("session %s: delivery unknown", id)
+			problems = append(problems, msg)
+			t.problem = true
 		case e.Closed:
-			s.printf("session %s: closed, %d events acked", id, e.LastAck)
+			msg = fmt.Sprintf("session %s: closed, %d events acked", id, e.LastAck)
+		case e.LastAck < e.LastSeq:
+			msg = fmt.Sprintf("session %s: open, %d of %d events acked (the next run or attach sends the rest)", id, e.LastAck, e.LastSeq)
+			problems = append(problems, msg)
+			t.problem = true
 		default:
-			s.printf("session %s: open (the next run or attach resumes it), %d of %d events acked", id, e.LastAck, e.LastSeq)
+			msg = fmt.Sprintf("session %s: open (the next run or attach resumes it), %d events acked", id, e.LastAck)
+			if closes {
+				problems = append(problems, msg)
+				t.problem = true
+			}
 		}
-	}
-	for _, msg := range serious {
+		if ok {
+			t.events += delivered(e, before[id])
+			if !sub {
+				t.closed = e.Closed
+			}
+		}
 		s.line(msg)
 	}
-	switch {
-	case logPath == "": // nothing went to a log
-	case logErr != nil:
-		s.printf("the status log %s could not be written: %v", logPath, logErr)
-	default:
-		s.printf("status while %s ran: %s", s.program, logPath)
+	var closing []string
+	for _, root := range roots {
+		if t := tallies[root]; !t.problem {
+			closing = append(closing, closeLine(s.program, root, t.events, t.subagents, time.Since(began), t.closed))
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.closeLog()
+	problems = append(slices.Clone(s.serious), problems...)
+	logPath, logErr := s.logPath, s.logErr
+	for _, l := range closing {
+		s.writeLog(stamped(l))
+	}
+	s.endLog()
+	if logErr != nil {
+		problems = append(problems, fmt.Sprintf("the status log %s could not be written: %v", logPath, logErr))
+	}
+	for _, msg := range closing {
+		fmt.Fprintln(s.w, msg)
+	}
+	if len(problems) == 0 {
+		return
+	}
+	for _, msg := range problems {
+		fmt.Fprintln(s.w, msg)
+	}
+	if logPath != "" && logErr == nil {
+		fmt.Fprintln(s.w, "details: "+logPath)
+	}
+}
+
+// delivered is how many of now's events this run delivered: those acked
+// since before, the same stream's state when the run started, or all of
+// them on a stream the run started.
+func delivered(now, before livestream.Saved) int64 {
+	if before.StreamID == now.StreamID {
+		return max(0, now.LastAck-before.LastAck)
+	}
+	return now.LastAck
+}
+
+// closeLine is the terminal's closing line for program's session id, which
+// went well: what this run delivered (its subagents' included), in how long,
+// and, when it is, that the stream is closed (one left open, for the next
+// run or attach, is not said: that only confused).
+func closeLine(program, id string, events, subagents int64, took time.Duration, closed bool) string {
+	what := fmt.Sprintf("%d events", events)
+	if events == 1 {
+		what = "1 event"
+	}
+	switch subagents {
+	case 0:
+	case 1:
+		what += " (1 subagent's included)"
+	default:
+		what += fmt.Sprintf(" (%d subagents' included)", subagents)
+	}
+	took = max(took.Round(time.Second), 0)
+	if closed {
+		return fmt.Sprintf("streamed %s:%s: %s delivered in %v; the stream is closed", program, id, what, took)
+	}
+	return fmt.Sprintf("stopped streaming %s:%s: %s delivered in %v", program, id, what, took)
 }
 
 // cliVersionEnv is set by the entire CLI's external-command dispatcher to its

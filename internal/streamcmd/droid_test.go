@@ -129,10 +129,10 @@ printf '%s\n%s\n%s\n' "$HDR" "$USER" "$ASSISTANT" > "$FILE"
 	if ids := in.ids(); len(ids) != 1 {
 		t.Errorf("streamed sessions %q, want only %s", ids, fakeDroidID)
 	}
-	if !strings.Contains(term.String(), "session "+fakeDroidID+": closed") {
-		t.Errorf("summary does not report the closed session:\n%s", term.String())
+	if !strings.Contains(statusLogs(t, dir), "session "+fakeDroidID+": closed") {
+		t.Errorf("summary does not report the closed session:\n%s", statusLogs(t, dir))
 	}
-	checkRunLog(t, dir, term.String(), droidBinName)
+	checkRunLog(t, dir, term.String(), droidBinName, fakeDroidID) // named once its file gave the ID
 }
 
 // Another droid's new session, written in the launch folder's session
@@ -352,7 +352,7 @@ func TestAttachAndListDroid(t *testing.T) {
 	if got := e.in.stored(resumedDroidID); got[0] != kindOpen || slices.Contains(got, kindClose) {
 		t.Fatalf("stored %v, want the session opened with its records and not closed\n%s", got, stderr)
 	}
-	if !strings.Contains(stderr, "attached to Droid session "+resumedDroidID) {
-		t.Errorf("attach does not say which Droid session it attached:\n%s", stderr)
+	if log := statusLogs(t, e.repo); !strings.Contains(log, "attached to Droid session "+resumedDroidID) {
+		t.Errorf("attach does not say which Droid session it attached:\n%s", log)
 	}
 }

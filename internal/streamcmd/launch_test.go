@@ -175,8 +175,11 @@ func TestClaudeExitClosesTheSession(t *testing.T) {
 	if got := in.stored(ids[0]); len(got) == 0 || got[0] != kindOpen || got[len(got)-1] != kindClose {
 		t.Fatalf("stored %v, want the session opened and closed\n%s", got, term.String())
 	}
-	if !strings.Contains(term.String(), "session "+ids[0]+": closed") {
-		t.Errorf("summary does not report the closed session:\n%s", term.String())
+	if !regexp.MustCompile(`^streamed claude:` + ids[0] + `: [0-9]+ events delivered in [0-9]+s; the stream is closed\n$`).MatchString(term.String()) {
+		t.Errorf("a run that went well printed %q, want its closing line only", term.String())
+	}
+	if !strings.Contains(statusLogs(t, dir), "session "+ids[0]+": closed") {
+		t.Errorf("summary does not report the closed session:\n%s", statusLogs(t, dir))
 	}
 }
 
@@ -315,7 +318,7 @@ printf '%s\n' "$LINE" >> "$TRANSCRIPT"
 	if got := in.stored(givenID); len(got) < 3 || got[0] != kindOpen || got[len(got)-1] != kindClose {
 		t.Fatalf("stored %v, want the session's two lines, opened and closed\n%s", got, term.String())
 	}
-	if out := term.String(); !strings.Contains(out, "in sub, where it ran") {
+	if out := statusLogs(t, dir); !strings.Contains(out, "in sub, where it ran") {
 		t.Errorf("the launch folder is not reported:\n%s", out)
 	}
 }

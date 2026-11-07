@@ -21,7 +21,7 @@ func main() {
 		if errors.As(err, &exit) {
 			os.Exit(exit.Code) // the agent's own exit code; the agent printed its errors
 		}
-		fmt.Fprintln(os.Stderr, "entire-stream:", err)
+		fmt.Fprintln(os.Stderr, err) // unprefixed: `entire stream` is plainly what failed
 		os.Exit(1)
 	}
 }

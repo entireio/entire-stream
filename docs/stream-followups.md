@@ -315,14 +315,6 @@ what, why, and where it goes, following
     session, so its checkpoint has no transcript (as before the adapter).
     Where: entireio/cli (`transcript`, `pijsonl`), then `go.mod`.
 
-37. **Claude's watch can miss a store created while it moves.** What: look
-    the watch location up again after attaching, until it holds, as `pi`'s
-    `refresh` does. Why: a folder created between choosing the nearest
-    existing ancestor and attaching to it is never reported, nor what is
-    written in it, until another event there; `pi`'s copy hung its tests
-    about one run in twenty on macOS. Where: `claude` (`watch.go`,
-    `refresh`).
-
 ## Local state
 
 38. **Stream state files are never pruned.** What: remove the state of
@@ -340,8 +332,8 @@ what, why, and where it goes, following
     it from `startStreaming`). An earlier build's `streaming.json` and
     `streaming.json.lock` in `.entire/tmp/` stay for now: a run of that
     build may still hold the lock, so they can go only once no such run
-    can be left (its `stream.log` and `stream.log.1` are removed at the
-    start of each run, `runLog`).
+    can be left (so do its `stream.log`, `stream.log.1` and per-run logs in
+    `.entire/tmp/logs/`; nothing removes them now).
 
 ## Content caps
 

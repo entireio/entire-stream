@@ -75,7 +75,12 @@ type Config struct {
 	// the directory out of git is the caller's job. Empty keeps the state in
 	// memory: every client starts new streams.
 	StateDir string
-	Report   func(string) // user-visible status lines; nil discards them. Calls are serialized.
+	// Holder says who this client is, e.g. "entire stream claude": it is
+	// written, with this process's pid and the time, in each session lock the
+	// client takes, so a client refused that session (a *LockedError) can say
+	// who streams it. It must carry no secret or content.
+	Holder string
+	Report func(string) // user-visible status lines; nil discards them. Calls are serialized.
 
 	// HTTPClient sends the POSTs. Nil uses a client of its own whose
 	// transport carries every stream over one HTTP/2 connection and which
@@ -193,8 +198,19 @@ func NewClient(cfg Config) *Client {
 	}
 	ctx, fail := context.WithCancelCause(context.Background())
 	c := &Client{cfg: cfg, http: hc, ctx: ctx, fail: fail, sessions: map[string]*Stream{}}
-	c.state, c.stateErr = openState(cfg.StateDir)
+	c.state, c.stateErr = openState(cfg.StateDir, cfg.Holder)
 	return c
+}
+
+// Context is done once the client stopped for good (ErrUnauthorized): every
+// stream stopped and nothing more is sent. Fatal says why. Close does not
+// end it.
+func (c *Client) Context() context.Context { return c.ctx }
+
+// Fatal is why the client stopped for good (ErrUnauthorized), or nil while
+// it runs.
+func (c *Client) Fatal() error {
+	return context.Cause(c.ctx) //nolint:wrapcheck // the cause is this package's own ErrUnauthorized
 }
 
 // Err returns why the stream state directory could not be opened, or nil.

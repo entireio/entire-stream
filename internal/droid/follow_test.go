@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/entireio/entire-stream/internal/sessionsource"
+	"github.com/entireio/entire-stream/internal/trigger"
 )
 
 // fakeSession records what the agent package asks of one started session.
@@ -208,7 +209,7 @@ func TestFollowFindsTheNewSession(t *testing.T) {
 	if err := os.WriteFile(partial, []byte(`{"type":"session_start","id":"partial"`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(2 * changeDelay)
+	time.Sleep(2 * trigger.DefaultDebounce)
 	if n := f.starter.count(); n != 0 {
 		t.Fatalf("started %d streams before the session's file", n)
 	}
@@ -257,7 +258,7 @@ func TestFollowSkipsFilesFromBeforeLaunch(t *testing.T) {
 	}
 	f := follow(t, e.cfg, s)
 	appendLines(t, old, userLine("m2", "more"))
-	time.Sleep(2 * changeDelay)
+	time.Sleep(2 * trigger.DefaultDebounce)
 	if n := f.starter.count(); n != 0 {
 		t.Fatalf("started %d streams for the old file", n)
 	}
@@ -422,7 +423,7 @@ func TestFollowReportsANewFileOfAnotherFolder(t *testing.T) {
 	why := "it ran in " + other + ", not " + e.repo
 	waitFor(t, "the report", func() bool { return e.reports.count(why) == 1 })
 	appendLines(t, filepath.Join(s.store.dir, "elsewhere.jsonl"), userLine("m2", "more"))
-	time.Sleep(2 * changeDelay)
+	time.Sleep(2 * trigger.DefaultDebounce)
 	close(f.end)
 	if err := f.returned(); err != nil {
 		t.Fatal(err)
@@ -488,7 +489,7 @@ func TestFollowWaitsForAHalfWrittenHeader(t *testing.T) {
 	if err := os.WriteFile(file, []byte(header[:20]), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(3 * changeDelay)
+	time.Sleep(3 * trigger.DefaultDebounce)
 	if err := os.WriteFile(file, []byte(header+"\n"+userLine("m1", "hi")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -513,7 +514,7 @@ func TestFollowReadsAWriteAtTheEnd(t *testing.T) {
 	f := follow(t, e.cfg, s)
 	_, sess := f.started()
 	waitFor(t, "the initial Changed", func() bool { return sess.changes() > 0 })
-	time.Sleep(2 * changeDelay) // nothing pending
+	time.Sleep(2 * trigger.DefaultDebounce) // nothing pending
 	base := sess.changes()
 	appendLines(t, file, userLine("m2", "last"))
 	close(f.end)

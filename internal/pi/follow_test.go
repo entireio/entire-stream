@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/entireio/entire-stream/internal/sessionsource"
+	"github.com/entireio/entire-stream/internal/trigger"
 )
 
 // fakeSession records what the agent package asks of one started session.
@@ -417,7 +418,7 @@ func TestFollowIgnoresOtherFiles(t *testing.T) {
 	waitFor(t, "the initial Changed", func() bool { return sess.changes() > 0 })
 	base := sess.changes()
 	writeSession(t, e.home, "", e.repo, "other.jsonl", "0199-bbbb", time.Now())
-	time.Sleep(2 * changeDelay)
+	time.Sleep(2 * trigger.DefaultDebounce)
 	if n := f.starter.count(); n != 1 {
 		t.Fatalf("started %d streams, want 1", n)
 	}

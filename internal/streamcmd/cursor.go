@@ -8,11 +8,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"strings"
-	"syscall"
-	"time"
 
 	"github.com/entireio/entire-stream/internal/cursor"
 )
@@ -98,7 +95,7 @@ func runCursor(ctx context.Context, args []string, in io.Reader, out, errout io.
 	if err != nil {
 		return fmt.Errorf("resolve checkout: %w", err)
 	}
-	status := &statusWriter{w: errout, agent: "Cursor", program: cursorBinName}
+	status := &statusWriter{w: errout, agent: "Cursor", program: cursorAgent}
 	cfg, err := cursorConfig(project.Repo, status.line)
 	if err != nil {
 		return err
@@ -148,16 +145,15 @@ func runCursor(ctx context.Context, args []string, in io.Reader, out, errout io.
 		status.printf("resuming Cursor session %s in %s, where it ran", chosen.ID, relativeDir(project.Repo, dir))
 	}
 
-	s, err := startStreaming(ctx, o.streamOptions, project, chosen.ID, status, "Cursor")
+	s, err := startStreaming(ctx, o.streamOptions, project, chosen.ID, status, "Cursor", "entire stream "+cursorAgent)
 	if err != nil {
 		return err
 	}
 	defer s.client.Close()
-	logPath, err := runLog(project.Repo, cursorAgent, time.Now())
+	logPath, err := runLog(project.Repo, cursorAgent, chosen.ID)
 	if err != nil {
 		return err
 	}
-	status.printf("status while cursor-agent runs: %s", logPath)
 	err = launch(ctx, launchConfig{
 		bin: bin, args: cursorArgs, dir: dir, in: in, out: out, errout: errout,
 		agent: cursorBinName,
@@ -170,7 +166,7 @@ func runCursor(ctx context.Context, args []string, in io.Reader, out, errout io.
 		status: status, log: logPath,
 	})
 	s.client.Close() // its last reports go to stderr, before the summary
-	status.summary(s.starter.started(), project.Repo, logPath)
+	status.summary(s.starter.started(), project.Repo, true)
 	return err
 }
 
@@ -180,7 +176,7 @@ func attachCursor(ctx context.Context, o streamOptions, ref, id string, errout i
 	if err != nil {
 		return fmt.Errorf("resolve checkout: %w", err)
 	}
-	status := &statusWriter{w: errout, agent: "Cursor", program: cursorBinName}
+	status := &statusWriter{w: errout, agent: "Cursor", program: cursorAgent}
 	cfg, err := cursorConfig(project.Repo, status.line)
 	if err != nil {
 		return err
@@ -190,22 +186,9 @@ func attachCursor(ctx context.Context, o streamOptions, ref, id string, errout i
 		return fmt.Errorf("attach %s: %w", ref, err)
 	}
 
-	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	s, err := startStreaming(ctx, o, project, session.ID, status, "Cursor")
-	if err != nil {
-		return err
-	}
-	defer s.client.Close()
-	status.printf("attached to Cursor session %s (it ran in %s); Ctrl-C stops streaming and leaves the stream open", session.ID, session.Dir)
-	err = cursor.Follow(ctx, cfg, session, s.starter, nil) // no end signal: until Ctrl-C
-	stop()
-	s.client.Close()
-	status.summary(s.starter.started(), project.Repo, "")
-	if err != nil {
-		return fmt.Errorf("follow Cursor session %s: %w", session.ID, err)
-	}
-	return nil
+	return attachSession(ctx, o, project, status, session.ID, session.Dir, func(ctx context.Context, st *linkStarter) error {
+		return cursor.Follow(ctx, cfg, session, st, nil)
+	})
 }
 
 // cursorListed is the checkout's Cursor sessions, as rows.
