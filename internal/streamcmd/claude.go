@@ -205,9 +205,11 @@ type launchConfig struct {
 // Ctrl-C reaches the agent from the terminal and is left to it; the first
 // SIGTERM or SIGHUP is forwarded, and a second one kills the agent. When the
 // agent exits, the session's last lines are read, it is closed and flushed
-// (c.follow's end), and the agent's exit code is returned. A SIGINT, SIGTERM
-// or SIGHUP during that wind-down stops the streams at once, leaving them
-// open for the next run.
+// (c.follow's end), and the agent's exit code is returned. A SIGTERM or
+// SIGHUP during that wind-down stops the streams at once, leaving them
+// open for the next run, and so does a Ctrl-C (SIGINT) after the first
+// interruptGrace: one sooner is the rest of the Ctrl-C presses that quit
+// the agent, and the session is closed as usual.
 func launch(ctx context.Context, c launchConfig) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -259,6 +261,7 @@ func launch(ctx context.Context, c launchConfig) error {
 		}
 	}
 	close(end)
+	exitedAt := time.Now()
 	for observed != nil {
 		select {
 		case err := <-observed:
@@ -267,6 +270,9 @@ func launch(ctx context.Context, c launchConfig) error {
 			}
 			observed = nil
 		case sig := <-signals:
+			if sig == os.Interrupt && time.Since(exitedAt) < interruptGrace {
+				continue // the Ctrl-C that quit the agent, pressed twice
+			}
 			// The agent has exited: stop streaming now rather than after the
 			// settle and the final flush. c.follow only stops the streams.
 			c.status.printf("%v: stopping the streams without closing them; the next run resumes them", sig)
@@ -275,6 +281,10 @@ func launch(ctx context.Context, c launchConfig) error {
 	}
 	return exitCode(c.agent, waitErr)
 }
+
+// interruptGrace is how long after the agent exits a Ctrl-C is taken for
+// one of those that quit it, not a request to stop streaming.
+const interruptGrace = 2 * time.Second
 
 // launchDir is where claude runs: this process's directory when it is in
 // the checkout, else the checkout root.
