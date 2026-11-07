@@ -36,10 +36,10 @@ type listed struct {
 	size         int64
 }
 
-// runList is `entire stream list`: the checkout's Claude, Pi, Droid and
-// Cursor sessions, newest first, as references attach accepts. It needs no
-// credentials and writes nothing. If an agent's sessions can't be listed,
-// it says so and lists the others'.
+// runList is `entire stream list`: the checkout's Claude, Pi, Droid, Cursor
+// and Codex sessions, newest first, as references attach accepts. It needs
+// no credentials, writes nothing and runs nothing of Codex. If an
+// agent's sessions can't be listed, it says so and lists the others'.
 func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 	flags := listFlags(errout)
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
@@ -70,12 +70,26 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 	if cursorErr != nil {
 		fmt.Fprintf(errout, "cannot list Cursor sessions: %v\n", cursorErr)
 	}
-	if claudeErr != nil && piErr != nil && droidErr != nil && cursorErr != nil {
+	codexRows, codexErr := codexListed(ctx, project.Repo, errout)
+	if codexErr != nil {
+		fmt.Fprintf(errout, "cannot list Codex sessions: %v\n", codexErr)
+	}
+	// The error is for every agent failing.
+	failed := 0
+	for _, err := range []error{claudeErr, piErr, droidErr, cursorErr, codexErr} {
+		if err != nil {
+			failed++
+		}
+	}
+	if failed == 5 {
 		return errors.New("cannot list the checkout's sessions")
 	}
-	rows := slices.Concat(claudeRows, piRows, droidRows, cursorRows)
+	rows := slices.Concat(claudeRows, piRows, droidRows, cursorRows, codexRows)
+	if len(rows) == 0 && failed > 0 {
+		return nil // the failures are reported; "no sessions" would mislead
+	}
 	if len(rows) == 0 {
-		_, err := fmt.Fprintf(out, "no Claude, Pi, Droid or Cursor sessions in this checkout (%s)\n", project.Repo)
+		_, err := fmt.Fprintf(out, "no Claude, Pi, Droid, Cursor or Codex sessions in this checkout (%s)\n", project.Repo)
 		return writeErr(err)
 	}
 	slices.SortFunc(rows, func(a, b listed) int {
@@ -219,9 +233,11 @@ func relativeDir(repo, dir string) string {
 	return dir
 }
 
-// size is n bytes, readable.
+// size is n bytes, readable; "-" when unknown (negative).
 func size(n int64) string {
 	switch {
+	case n < 0:
+		return "-"
 	case n >= 1<<20:
 		return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20))
 	case n >= 1<<10:

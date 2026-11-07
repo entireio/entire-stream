@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/entireio/entire-stream/internal/claude"
+	"github.com/entireio/entire-stream/internal/codex"
 	"github.com/entireio/entire-stream/internal/cursor"
 	"github.com/entireio/entire-stream/internal/droid"
 	"github.com/entireio/entire-stream/internal/entireapi"
@@ -600,7 +601,7 @@ func (s *statusWriter) dropProblem(msg string) {
 // stopsStreaming tells the status lines that mean a stream, or all of
 // them, stopped (as opposed to retries and progress).
 func stopsStreaming(msg string) bool {
-	for _, m := range []string{" stopped: ", "streaming stopped", livestream.ErrUnauthorized.Error(), "cannot start its stream", "were not all sent", "Gave up sending", pi.NotStreaming, droid.NotStreaming, cursor.NotStreaming} {
+	for _, m := range []string{" stopped: ", "streaming stopped", livestream.ErrUnauthorized.Error(), "cannot start its stream", "were not all sent", "Gave up sending", pi.NotStreaming, droid.NotStreaming, cursor.NotStreaming, codex.NotStreaming} {
 		if strings.Contains(msg, m) {
 			return true
 		}

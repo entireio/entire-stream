@@ -218,8 +218,13 @@ func (s *source) endState() bool {
 func (s *source) Ready() <-chan struct{} { return s.ready }
 
 // Format implements livestream.Source: the event rules and the CLI library
-// version (see streamFormat).
-func (s *source) Format() string { return streamFormat() }
+// version (see streamFormat), plus "+<tag>" for a Transcript.FormatTag.
+func (s *source) Format() string {
+	if s.t.FormatTag == "" {
+		return streamFormat()
+	}
+	return streamFormat() + "+" + s.t.FormatTag
+}
 
 // Next implements livestream.Source. A transcript the agent rewrites in
 // place is read by nextReplaying instead (rewrite.go).

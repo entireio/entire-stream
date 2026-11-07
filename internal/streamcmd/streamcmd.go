@@ -1,11 +1,12 @@
 // Package streamcmd is `entire stream`, the Entire external command that streams
-// Claude Code, Pi, Factory AI Droid and Cursor sessions to entire-api's live
-// sessions: it parses flags, builds the live stream's layers (claude, pi,
-// droid or cursor, sessionsource, livestream, entireapi) and connects them.
-// Its commands launch a Claude session (claude), a Pi session (pi), a Droid
-// session (droid) or a Cursor session (cursor), stream one that is already
-// open (attach) and list the checkout's sessions (list), and version prints
-// the build.
+// Claude Code, Pi, Factory AI Droid, Cursor and Codex sessions to
+// entire-api's live sessions: it parses flags, builds the live stream's
+// layers (claude, pi, droid, cursor or codex, sessionsource, livestream,
+// entireapi) and connects them. Its commands launch a Claude session
+// (claude), a Pi session (pi), a Droid session (droid), a Cursor session
+// (cursor) or a Codex session (codex), stream one that is already open
+// (attach) and list the checkout's sessions (list), and version prints the
+// build.
 package streamcmd
 
 import (
@@ -29,7 +30,8 @@ const (
 	piUsage     = "entire stream pi [--context NAME] [-- pi-args...]"
 	droidUsage  = "entire stream droid [--context NAME] [-- droid-args...]"
 	cursorUsage = "entire stream cursor [--context NAME] [-- cursor-agent-args...]"
-	attachUsage = "entire stream attach claude:<id>|pi:<id>|droid:<id>|cursor:<id> [--context NAME]"
+	codexUsage  = "entire stream codex [--context NAME] [-- codex-args...]"
+	attachUsage = "entire stream attach claude:<id>|pi:<id>|droid:<id>|cursor:<id>|codex:<id> [--context NAME]"
 	listUsage   = "entire stream list"
 )
 
@@ -48,6 +50,9 @@ const claudeHomeEnv = "CLAUDE_CONFIG_DIR"
 
 // piHomeEnv selects Pi's home, as it does for pi.
 const piHomeEnv = "PI_CODING_AGENT_DIR"
+
+// codexHomeEnv selects Codex's home, as it does for codex.
+const codexHomeEnv = "CODEX_HOME"
 
 // piSessionDirEnv moves Pi's sessions out of its home's session folders,
 // over Pi's sessionDir setting; entire stream pi refuses it as it does the
@@ -89,19 +94,35 @@ supported). While cursor-agent runs, status goes to the session's log,
 .entire/tmp/logs/cursor-<session ID>.log; the terminal hears only of problems.
 `
 
+// codexAbout describes `entire stream codex` in its -h.
+const codexAbout = `Runs codex in this terminal and streams its session to Entire, from the
+session files Codex saves in its home ($CODEX_HOME, else ~/.codex): each
+step appears once it completes. Exits with Codex's exit code. Arguments
+after -- go to codex unchanged: resume <id> and resume --last resume a
+session (the resume picker, resume by name, other subcommands, --remote,
+-C/--cd, --worktree, -h and -V aren't supported). A new session is found
+once Codex saves it, at the first prompt. While codex runs, status goes to
+the session's log, .entire/tmp/logs/codex-<session ID>.log; the terminal
+hears only of problems.
+`
+
 // attachAbout describes `entire stream attach` in its -h.
 const attachAbout = `Streams a session that is already open, claude:<session-id>,
-pi:<session-id>, droid:<session-id> or cursor:<session-id>, history first,
-then live, until Ctrl-C. Ctrl-C leaves the
-stream open: the next attach resumes it. Status goes to the session's log,
-.entire/tmp/logs/<agent>-<session ID>.log; the terminal hears only of
-problems. Get the reference from 'entire stream list'.
+pi:<session-id>, droid:<session-id>, cursor:<session-id> or
+codex:<session-id>, history first, then live, until Ctrl-C. Ctrl-C leaves
+the stream open: the next attach resumes it. Status goes to the session's
+log, .entire/tmp/logs/<agent>-<session ID>.log; the terminal hears only of
+problems. Get the reference from 'entire stream list'. A Codex session
+(plain codex, codex exec, an IDE's or an app-server's) is followed through
+its saved session files in Codex's home ($CODEX_HOME, else ~/.codex): each
+step appears once it completes.
 `
 
 // listAbout describes `entire stream list` in its -h.
-const listAbout = `Lists this checkout's Claude, Pi, Droid and Cursor sessions, newest first,
-as claude:<session-id>, pi:<session-id>, droid:<session-id> and
-cursor:<session-id>.
+const listAbout = `Lists this checkout's Claude, Pi, Droid, Cursor and Codex sessions, newest
+first, as claude:<session-id>, pi:<session-id>, droid:<session-id>,
+cursor:<session-id> and codex:<session-id>. Codex's come from its saved
+session files ($CODEX_HOME, else ~/.codex).
 `
 
 // newFlagSet is a command's flag set; -h prints its synopsis, about,
@@ -141,7 +162,7 @@ func (o *streamOptions) define(flags *flag.FlagSet) {
 
 // usage is the command's help: what it does, its commands and its flag.
 func usage() string {
-	return `Stream Claude Code, Pi, Droid and Cursor sessions to Entire, live.
+	return `Stream Claude Code, Pi, Droid, Cursor and Codex sessions to Entire, live.
 
 Usage:
   ` + claudeUsage + `
@@ -152,6 +173,8 @@ Usage:
       run Droid here and stream it
   ` + cursorUsage + `
       run Cursor (cursor-agent) here and stream it
+  ` + codexUsage + `
+      run Codex here and stream it
   ` + attachUsage + `
       stream an open session until Ctrl-C
   ` + listUsage + `
@@ -167,11 +190,11 @@ built-in rules only: the repo's own redaction settings are not applied yet.
 }
 
 // ExitCodeError carries the exit code of the agent `entire stream claude`,
-// `entire stream pi`, `entire stream droid` or `entire stream cursor` ran, so
-// the command exits with it. It is never 0.
+// `entire stream pi`, `entire stream droid`, `entire stream cursor` or
+// `entire stream codex` ran, so the command exits with it. It is never 0.
 type ExitCodeError struct {
 	Code  int
-	Agent string // the program that exited, "claude", "pi", "droid" or "cursor-agent"
+	Agent string // the program that exited, "claude", "pi", "droid", "cursor-agent" or "codex"
 }
 
 func (e *ExitCodeError) Error() string {
@@ -198,6 +221,8 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 		return runDroid(ctx, args[1:], in, out, errout)
 	case cursorAgent:
 		return runCursor(ctx, args[1:], in, out, errout)
+	case codexBinName:
+		return runCodex(ctx, args[1:], in, out, errout)
 	case "attach":
 		return runAttach(ctx, args[1:], errout)
 	case "list":
