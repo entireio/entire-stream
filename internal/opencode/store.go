@@ -1,0 +1,306 @@
+package opencode
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+
+	"github.com/entireio/cli/redact"
+	"github.com/entireio/cli/transcript"
+
+	"github.com/entireio/entire-stream/internal/localfs"
+)
+
+// logDir is the folder of the session logs, in the checkout.
+var logDir = []string{".entire", "tmp", "opencode"}
+
+// logName is session id's log: the redacted snapshots of its messages, one
+// per line, each written when it changed, and a drop line for each message
+// the session no longer has. It only grows, so a run that restarts reads it
+// again from line 1 and gets the same events.
+func logName(id string) string { return id + ".redacted.jsonl" }
+
+// logPath is session id's log, for messages.
+func logPath(cfg Config, id string) string {
+	return filepath.Join(append(append([]string{cfg.Repo}, logDir...), logName(id))...)
+}
+
+// dropKey is the one key of a drop line, {"entireStreamDrop":"<message id>"}:
+// the message left the session (a revert, a compaction). Not a message, so
+// the CLI adapter would ignore it; the package's adapter turns it into Drop.
+const dropKey = "entireStreamDrop"
+
+// maxLogLine bounds a log line read back (one message's snapshot).
+const maxLogLine = 256 << 20
+
+// openLogDir opens the folder of the session logs, creating each of its
+// folders (0700) if missing and refusing any that is a symbolic link.
+func openLogDir(repo string) (*os.Root, error) {
+	dir, err := os.OpenRoot(repo)
+	if err != nil {
+		return nil, fmt.Errorf("open the checkout: %w", err)
+	}
+	for _, name := range logDir {
+		if err := dir.Mkdir(name, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+			_ = dir.Close()
+			return nil, fmt.Errorf("create %s: %w", name, err)
+		}
+		child, err := localfs.Child(dir, name)
+		_ = dir.Close()
+		if err != nil {
+			return nil, fmt.Errorf("the session logs' folder: %w", err)
+		}
+		dir = child
+	}
+	return dir, nil
+}
+
+// logSize is the size of session id's log, 0 when there is none.
+func logSize(cfg Config, id string) int64 {
+	info, err := os.Lstat(logPath(cfg, id))
+	if err != nil || !info.Mode().IsRegular() {
+		return 0
+	}
+	return info.Size()
+}
+
+// sessionLog appends a session's message snapshots to its log.
+type sessionLog struct {
+	dir  *os.Root
+	name string
+	f    *os.File // appending
+	// written is the digest of the last line written of each message the
+	// session has; order lists each message first written, so drops are
+	// written in a stable order.
+	written map[string][sha256.Size]byte
+	order   []string
+	ordered map[string]bool // in order
+	// newline: the log ends in a partial line (a write cut short), to end
+	// before the next one.
+	newline bool
+}
+
+// createLog creates session id's log if it is missing (empty), so the
+// stream can open it before anything is written.
+func createLog(repo, id string) error {
+	dir, err := openLogDir(repo)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	f, err := localfs.OpenAppend(dir, logName(id), 0o600)
+	if err != nil {
+		return fmt.Errorf("the session log: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("the session log: %w", err)
+	}
+	return nil
+}
+
+// openLog opens session id's log for appending, reading what it holds
+// already: the last snapshot of each message, so a message unchanged since
+// is not written again, and which were dropped.
+func openLog(repo, id string) (*sessionLog, error) {
+	dir, err := openLogDir(repo)
+	if err != nil {
+		return nil, err
+	}
+	l := &sessionLog{dir: dir, name: logName(id), written: map[string][sha256.Size]byte{}, ordered: map[string]bool{}}
+	if err := l.load(); err != nil {
+		_ = dir.Close()
+		return nil, err
+	}
+	if l.f, err = localfs.OpenAppend(dir, l.name, 0o600); err != nil {
+		_ = dir.Close()
+		return nil, fmt.Errorf("the session log: %w", err)
+	}
+	return l, nil
+}
+
+// load reads the log written so far, if any.
+func (l *sessionLog) load() error {
+	f, err := localfs.OpenRead(l.dir, l.name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("the session log: %w", err)
+	}
+	defer f.Close()
+	r := bufio.NewReader(f)
+	for {
+		line, err := readLine(r)
+		if len(line) > 0 {
+			l.newline = line[len(line)-1] != '\n'
+			l.remember(bytes.TrimSuffix(line, []byte("\n")))
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("read the session log: %w", err)
+		}
+	}
+}
+
+// readLine reads one line, its newline included; one longer than
+// maxLogLine is read but returned empty (it can't be a message's snapshot
+// this package wrote).
+func readLine(r *bufio.Reader) ([]byte, error) {
+	var line []byte
+	for {
+		chunk, err := r.ReadSlice('\n')
+		if len(line)+len(chunk) <= maxLogLine {
+			line = append(line, chunk...)
+		} else {
+			line = []byte{}
+		}
+		if !errors.Is(err, bufio.ErrBufferFull) {
+			return line, err //nolint:wrapcheck // the caller wraps it
+		}
+	}
+}
+
+// remember notes a line of the log: a message's snapshot, or its drop.
+func (l *sessionLog) remember(line []byte) {
+	if id, ok := dropped(line); ok {
+		delete(l.written, id)
+		return
+	}
+	id, ok := messageID(line)
+	if !ok {
+		return
+	}
+	l.note(id, sha256.Sum256(line))
+}
+
+// note records the last line written of message id.
+func (l *sessionLog) note(id string, digest [sha256.Size]byte) {
+	if !l.ordered[id] {
+		l.ordered[id] = true
+		l.order = append(l.order, id)
+	}
+	l.written[id] = digest
+}
+
+// update appends export's messages that changed since they were last
+// written (new ones in the export's order, which is the session's), each
+// redacted with the CLI's checkpoint redaction before it is written, then
+// a drop line for each message written before that the export no longer
+// has. It writes nothing when nothing changed. An export it can't read
+// changes nothing.
+func (l *sessionLog) update(exported []byte) (changed, drops int, err error) {
+	lines, err := transcript.OpenCodeSnapshotLines(exported)
+	if err != nil {
+		return 0, 0, fmt.Errorf("read the export: %w", err)
+	}
+	var buf bytes.Buffer
+	if l.newline {
+		buf.WriteByte('\n')
+	}
+	present := make(map[string]bool, len(lines))
+	type written struct {
+		id     string
+		digest [sha256.Size]byte
+	}
+	var news []written
+	for _, line := range lines {
+		r, err := redact.JSONLBytes(line)
+		if err != nil {
+			return 0, 0, fmt.Errorf("not written, redaction failed: %w", err)
+		}
+		red := r.Bytes()
+		id, ok := messageID(red)
+		if !ok {
+			continue
+		}
+		present[id] = true
+		digest := sha256.Sum256(red)
+		if last, ok := l.written[id]; ok && last == digest {
+			continue
+		}
+		buf.Write(red)
+		buf.WriteByte('\n')
+		news = append(news, written{id, digest})
+	}
+	var gone []string
+	for _, id := range l.order {
+		if _, ok := l.written[id]; ok && !present[id] {
+			line, err := json.Marshal(map[string]string{dropKey: id})
+			if err != nil {
+				return 0, 0, fmt.Errorf("encode a drop: %w", err)
+			}
+			buf.Write(line)
+			buf.WriteByte('\n')
+			gone = append(gone, id)
+		}
+	}
+	if len(news) == 0 && len(gone) == 0 {
+		return 0, 0, nil
+	}
+	if _, err := l.f.Write(buf.Bytes()); err != nil {
+		return 0, 0, fmt.Errorf("write the session log: %w", err)
+	}
+	l.newline = false
+	for _, w := range news {
+		l.note(w.id, w.digest)
+	}
+	for _, id := range gone {
+		delete(l.written, id)
+	}
+	return len(news), len(gone), nil
+}
+
+// openLogRead opens session id's log read-only, for the stream.
+func openLogRead(repo, id string) (*os.File, error) {
+	dir, err := openLogDir(repo)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	f, err := localfs.OpenRead(dir, logName(id))
+	if err != nil {
+		return nil, fmt.Errorf("the session log: %w", err)
+	}
+	return f, nil
+}
+
+func (l *sessionLog) close() {
+	if l.f != nil {
+		_ = l.f.Close()
+	}
+	_ = l.dir.Close()
+}
+
+// messageID is the info.id of a message snapshot line.
+func messageID(line []byte) (string, bool) {
+	var m struct {
+		Info struct {
+			ID string `json:"id"`
+		} `json:"info"`
+	}
+	if json.Unmarshal(line, &m) != nil || m.Info.ID == "" {
+		return "", false
+	}
+	return m.Info.ID, true
+}
+
+// dropped is the message a drop line drops.
+func dropped(line []byte) (string, bool) {
+	if !bytes.HasPrefix(bytes.TrimSpace(line), []byte(`{"`+dropKey+`"`)) {
+		return "", false
+	}
+	var m map[string]string
+	if json.Unmarshal(line, &m) != nil || len(m) != 1 || m[dropKey] == "" {
+		return "", false
+	}
+	return m[dropKey], true
+}

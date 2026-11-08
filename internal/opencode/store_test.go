@@ -1,0 +1,225 @@
+package opencode
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/entireio/cli/transcript"
+)
+
+const testID = "ses_test1"
+
+func fixture(t *testing.T, name string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// update writes export to session id's log in repo, as a run does, and
+// returns how many messages it wrote and dropped.
+func update(t *testing.T, repo, id string, export []byte) (changed, drops int) {
+	t.Helper()
+	l, err := openLog(repo, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.close()
+	changed, drops, err = l.update(export)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return changed, drops
+}
+
+func readLog(t *testing.T, repo, id string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(logPath(Config{Repo: repo}, id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+// fold is what the stream sends for a log, folded: the package's adapter
+// fed the log from line 1, a line at a time, as sessionsource feeds it.
+func fold(t *testing.T, log []byte) []byte {
+	t.Helper()
+	a := newAdapter()
+	var records []transcript.Record
+	for _, line := range bytes.SplitAfter(log, []byte("\n")) {
+		records = append(records, a.Feed(line)...)
+	}
+	got, err := transcript.Fold(records, transcript.Options{Agent: "opencode"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// wantFold is what a checkpoint stores for export: transcript.Convert.
+func wantFold(t *testing.T, export []byte) []byte {
+	t.Helper()
+	want, err := transcript.Convert(export, transcript.Options{Agent: "opencode"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(want) == 0 {
+		t.Fatal("the fixture converts to nothing: it tests nothing")
+	}
+	return want
+}
+
+// A session exported as it grows: a message is written again only when it
+// changed (a replacement, not a duplicate: the fold has it once), unchanged
+// ones are not, and a revert writes a drop line; what the log streams folds
+// to what a checkpoint stores for the last export.
+func TestLogWritesChangesAndDrops(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	steps := []struct {
+		file           string
+		changed, drops int
+	}{
+		{"v1_1.json", 2, 0}, // msg_u1, msg_a1
+		{"v1_1.json", 0, 0}, // the same export: nothing
+		{"v1_2.json", 2, 0}, // msg_a1 grew, msg_a2 is new; msg_u1 unchanged
+		{"v1_3.json", 3, 0}, // msg_a2 grew, msg_u2 and msg_a3 are new
+		{"v1_4.json", 0, 2}, // the revert: msg_u2 and msg_a3 dropped
+		{"v1_4.json", 0, 0},
+	}
+	for _, s := range steps {
+		if changed, drops := update(t, repo, testID, fixture(t, s.file)); changed != s.changed || drops != s.drops {
+			t.Fatalf("%s: wrote %d and dropped %d, want %d and %d", s.file, changed, drops, s.changed, s.drops)
+		}
+		if got, want := fold(t, readLog(t, repo, testID)), wantFold(t, fixture(t, s.file)); !bytes.Equal(got, want) {
+			t.Fatalf("after %s the log folds to\n%s\nwant\n%s", s.file, got, want)
+		}
+	}
+	log := readLog(t, repo, testID)
+	if n := bytes.Count(log, []byte("\n")); n != 9 {
+		t.Errorf("the log has %d lines, want 9 (7 snapshots, 2 drops):\n%s", n, log)
+	}
+	// A reverted message that comes back is written again and restored.
+	if changed, _ := update(t, repo, testID, fixture(t, "v1_3.json")); changed != 2 {
+		t.Fatalf("restored %d messages, want 2", changed)
+	}
+	if got, want := fold(t, readLog(t, repo, testID)), wantFold(t, fixture(t, "v1_3.json")); !bytes.Equal(got, want) {
+		t.Fatalf("after the restore the log folds to\n%s\nwant\n%s", got, want)
+	}
+}
+
+// A run that starts again reads the log it left: unchanged messages are not
+// written again, and messages removed while no run streamed (a revert) are
+// dropped by the first export.
+func TestLogResumesWithoutDuplicates(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	update(t, repo, testID, fixture(t, "v1_3.json"))
+	before := readLog(t, repo, testID)
+	if changed, drops := update(t, repo, testID, fixture(t, "v1_3.json")); changed+drops != 0 {
+		t.Fatalf("a new run wrote %d and dropped %d of an unchanged session", changed, drops)
+	}
+	if changed, drops := update(t, repo, testID, fixture(t, "v1_4.json")); changed != 0 || drops != 2 {
+		t.Fatalf("the revert made while no run streamed: wrote %d, dropped %d, want 0 and 2", changed, drops)
+	}
+	after := readLog(t, repo, testID)
+	if !bytes.HasPrefix(after, before) {
+		t.Fatal("the log was rewritten, not appended to")
+	}
+	if got, want := fold(t, after), wantFold(t, fixture(t, "v1_4.json")); !bytes.Equal(got, want) {
+		t.Fatalf("the log folds to\n%s\nwant\n%s", got, want)
+	}
+	// The drops are read back too: nothing more to drop.
+	if changed, drops := update(t, repo, testID, fixture(t, "v1_4.json")); changed+drops != 0 {
+		t.Fatalf("wrote %d and dropped %d again", changed, drops)
+	}
+}
+
+// A log cut short in a line (a write that did not finish) gets its newline
+// before the next lines, and the cut message is written again whole.
+func TestLogEndsAPartialLine(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	update(t, repo, testID, fixture(t, "v1_1.json"))
+	path := logPath(Config{Repo: repo}, testID)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(`{"info":{"id":"msg_a2","ro`); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	update(t, repo, testID, fixture(t, "v1_2.json"))
+	if got, want := fold(t, readLog(t, repo, testID)), wantFold(t, fixture(t, "v1_2.json")); !bytes.Equal(got, want) {
+		t.Fatalf("the log folds to\n%s\nwant\n%s", got, want)
+	}
+}
+
+// OpenCode 2 exports (flat typed messages, an idle marker, a compaction)
+// are written in the 1.x shape the adapter reads, and fold as Convert does.
+func TestLogReadsOpenCode2Exports(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	for _, file := range []string{"v2_1.json", "v2_2.json"} {
+		update(t, repo, "ses_test2", fixture(t, file))
+		if got, want := fold(t, readLog(t, repo, "ses_test2")), wantFold(t, fixture(t, file)); !bytes.Equal(got, want) {
+			t.Fatalf("after %s the log folds to\n%s\nwant\n%s", file, got, want)
+		}
+	}
+}
+
+// A secret in a message never reaches the disk: lines are redacted before
+// they are written.
+func TestLogIsRedactedBeforeDisk(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	secret := "AKIA" + "Q3XZ7MTW5RVKJ2PN"
+	export := strings.Replace(string(fixture(t, "v1_1.json")), "Rename the helper.", "Use key "+secret+" to rename the helper.", 1)
+	update(t, repo, testID, []byte(export))
+	log := readLog(t, repo, testID)
+	if bytes.Contains(log, []byte(secret)) {
+		t.Fatalf("the secret is in the log:\n%s", log)
+	}
+	if !bytes.Contains(log, []byte("to rename the helper")) {
+		t.Fatalf("the message is not in the log:\n%s", log)
+	}
+	if changed, _ := update(t, repo, testID, []byte(export)); changed != 0 {
+		t.Errorf("an unchanged message with a secret was written again (%d)", changed)
+	}
+}
+
+// The log's folder and file are never used through a symbolic link.
+func TestLogRefusesLinks(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	elsewhere := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, ".entire"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, filepath.Join(repo, ".entire", "tmp")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openLog(repo, testID); err == nil {
+		t.Fatal("a linked .entire/tmp was used")
+	}
+	repo = t.TempDir()
+	if err := createLog(repo, "ses_other"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(elsewhere, "x"), logPath(Config{Repo: repo}, testID)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openLog(repo, testID); err == nil {
+		t.Fatal("a linked log was opened")
+	}
+	if _, err := os.Stat(filepath.Join(elsewhere, "x")); err == nil {
+		t.Fatal("written through the link")
+	}
+}
