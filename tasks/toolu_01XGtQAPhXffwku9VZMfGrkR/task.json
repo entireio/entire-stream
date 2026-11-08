@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01XGtQAPhXffwku9VZMfGrkR",
+  "agent_id": "a93ba843b62826e4d",
+  "subagent_type": "general-purpose",
+  "task_description": "CLI: OpenCode streaming adapter",
+  "token_usage": {
+    "input_tokens": 100,
+    "cache_creation_tokens": 359016,
+    "cache_read_tokens": 7027901,
+    "output_tokens": 29748,
+    "api_call_count": 50
+  },
+  "started_at": "2026-11-08T06:28:35.293486+08:00",
+  "completed_at": "2026-11-08T07:12:53.912298+08:00"
+}
