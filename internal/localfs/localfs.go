@@ -119,3 +119,20 @@ func WriteAtomic(root *os.Root, name string, data []byte, mode os.FileMode) (err
 	}
 	return nil
 }
+
+// OpenAppend opens leaf name below root for appending, creating it with mode
+// if missing, never through a link: it must be a regular file.
+func OpenAppend(root *os.Root, name string, mode os.FileMode) (*os.File, error) {
+	if err := leaf(name); err != nil {
+		return nil, err
+	}
+	f, err := root.OpenFile(name, os.O_WRONLY|os.O_APPEND|os.O_CREATE|appendFlags, mode)
+	if err != nil {
+		return nil, fmt.Errorf("open file %s: %w", name, err)
+	}
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, errors.Join(fmt.Errorf("%s: expected a regular file (no symlinks)", name), err, f.Close())
+	}
+	return f, nil
+}
