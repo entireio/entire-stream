@@ -320,8 +320,8 @@ func TestFollowRetriesAFailedExport(t *testing.T) {
 }
 
 // A database change opencode's own run made (its files as it left them) is
-// not a change of the session: with nothing new, the stream is not woken
-// again and again.
+// not a change of the session: once the session has been quiet for a while,
+// the stream is not woken again and again.
 func TestFollowIgnoresItsOwnRuns(t *testing.T) {
 	t.Parallel()
 	for _, version := range openCodeVersions {
@@ -356,7 +356,7 @@ func TestFollowIgnoresItsOwnRuns(t *testing.T) {
 				}
 				return info.Size()
 			}
-			time.Sleep(3 * time.Second) // the confirming export, then quiet
+			time.Sleep(active + poll) // the exports while active, then quiet
 			before := size()
 			time.Sleep(3 * time.Second)
 			runs = int(size() - before)
@@ -367,6 +367,37 @@ func TestFollowIgnoresItsOwnRuns(t *testing.T) {
 			}
 			if got := st.sessions[0].log(); got != "stop" {
 				t.Errorf("session calls %q, want only stop (no end: ctx ended)", got)
+			}
+		})
+	}
+}
+
+// A change of the session made while opencode ran shows in no database
+// change of its own (it is taken for the run's); while the session is
+// active it is still exported, without waiting for the session's next change.
+func TestFollowExportsAChangeMadeWhileOpenCodeRan(t *testing.T) {
+	t.Parallel()
+	for _, version := range openCodeVersions {
+		t.Run(version, func(t *testing.T) {
+			t.Parallel()
+			o := newFakeOpenCode(t, version)
+			o.sessions(t, testID, o.cfg.Repo)
+			o.exports(t, "v1_1.json")
+			s, err := Locate(t.Context(), o.cfg, testID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			st := &fakeStarter{}
+			end, done := follow(t, o, s, st)
+			waitFor(t, "the first export", func() bool { return logSize(o.cfg, testID) > 0 })
+			first := logSize(o.cfg, testID)
+			time.Sleep(minGap + poll) // past the confirming export
+			o.exports(t, "v1_2.json") // no touch: the database looks as the last run left it
+			waitFor(t, "the change exported while active", func() bool { return logSize(o.cfg, testID) > first })
+			close(end)
+			finished(t, done)
+			if got, want := fold(t, readLog(t, o.cfg.Repo, testID)), wantFold(t, fixture(t, "v1_2.json")); !bytes.Equal(got, want) {
+				t.Fatalf("the log folds to\n%s\nwant\n%s", got, want)
 			}
 		})
 	}

@@ -30,6 +30,11 @@ const (
 	// were after the last run (a stat, no opencode run), should a change
 	// not be notified.
 	poll = 2 * time.Second
+	// active is how long after an export that changed something the session
+	// is exported every poll, changed database or not: a write OpenCode made
+	// while opencode ran is taken for the run's own, and must not wait for
+	// the session's next change.
+	active = 10 * time.Second
 	// maxReported bounds the status lines remembered as said.
 	maxReported = 256
 )
@@ -54,8 +59,10 @@ const NotStreaming = "Not streaming OpenCode session"
 // that changed something is followed by one more, so a change made while
 // it ran isn't left waiting for the next. opencode itself touches the
 // database, so a change it made (its files as they were when it exited) is
-// not taken for one of the session's. An export that fails is reported and
-// tried again on the next change.
+// not taken for one of the session's; a change of the session's made while
+// opencode ran looks the same, so for 10 s after an export that changed
+// something the session is exported every 2 s whatever the database shows.
+// An export that fails is reported and tried again on the next change.
 //
 // For a new session (Expect), each change first runs `opencode session
 // list`: the one new session that ran in s.Dir is it; two at once are both
@@ -118,6 +125,9 @@ func Follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-
 			}
 		case <-ticker.C:
 			if !f.ending {
+				if time.Now().Before(f.activeUntil) {
+					f.again = true
+				}
 				arm()
 			}
 		case <-due:
@@ -145,10 +155,13 @@ type follower struct {
 	ambiguous bool // two new sessions appeared at once: none is streamed
 	ending    bool // end was closed
 
-	print  string    // the database files as the last opencode run left them
-	last   time.Time // when the last opencode run ended
-	again  bool      // the last export changed something: export once more
-	failed bool      // the last export failed
+	print string    // the database files as the last opencode run left them
+	last  time.Time // when the last opencode run ended
+	again bool      // the last export changed something: export once more
+	// activeUntil is when the session stops being exported every poll
+	// (active after an export that changed something).
+	activeUntil time.Time
+	failed      bool // the last export failed
 
 	sess sessionsource.Session
 	log  *sessionLog
@@ -206,7 +219,7 @@ func (f *follower) look(force bool) {
 		var changed, drops int
 		changed, drops, err = f.log.update(exported)
 		if changed+drops > 0 {
-			f.again = true
+			f.again, f.activeUntil = true, time.Now().Add(active)
 			f.sess.Changed()
 		}
 	}

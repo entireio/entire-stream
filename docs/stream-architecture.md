@@ -385,7 +385,9 @@ shown, its stderr kept only for the error's first line; when to export (a
 and times compared every 2 s; at most one run a second; a change that
 `opencode`'s own run made, which touches the database, is told apart by the
 files' state when it exited; an export that changed something is followed
-by one more); the session log, `.entire/tmp/opencode/<id>.redacted.jsonl`
+by one more, and for 10 s the session is exported every 2 s whatever the
+database shows, since a write made while `opencode` ran looks like the run's
+own); the session log, `.entire/tmp/opencode/<id>.redacted.jsonl`
 (created without following links; 0600): each export's messages, split by
 `transcript.OpenCodeSnapshotLines` (either version's export, as OpenCode 1
 messages) and redacted (`redact.JSONLBytes`) before they are written, are

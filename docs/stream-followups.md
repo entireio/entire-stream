@@ -570,15 +570,15 @@ what, why, and where it goes, following
     and 2.2.6's help and bundled code, and the tests use a fake. Where: a
     manual run; fixes in `opencode` or `streamcmd`.
 
-62. **A change made while an export ran.** What: never miss OpenCode's last
-    write of a burst. Why: a change made while `opencode` ran, after it read
-    the session, is taken for the run's own (the database's state when it
-    exited is the baseline); an export that changed something is followed
-    by one more, which covers a burst, but a write during an export that
-    changed nothing waits for the next change (or the export at the end).
-    Where: `opencode` (`follower.look`): a slow periodic export while the
-    session is active, or a cheaper change signal (OpenCode's own
-    `time.updated` of the session, via `session list`).
+62. **A change made while an export ran, after a quiet spell.** What: a
+    cheaper and exact change signal. Why: a change of the session made while
+    `opencode` ran is taken for the run's own (the database's state when it
+    exited is the baseline). For 10 s after an export that changed
+    something the session is exported every 2 s, which covers a turn; a
+    write landing during an export after the session was quiet longer (an
+    export another session's change caused) waits for the session's next
+    change or the export at the end. Where: `opencode` (`follower.look`):
+    OpenCode's own `time.updated` of the session, via `session list`.
 
 63. **`stream-replay --check` for OpenCode.** What: `--agent opencode` with
     a session log (`.entire/tmp/opencode/<id>.redacted.jsonl`), or with a
