@@ -36,8 +36,9 @@ type listed struct {
 	size         int64
 }
 
-// runList is `entire stream list`: the checkout's Claude, Pi, Droid and
-// Cursor sessions, newest first, as references attach accepts. It needs no
+// runList is `entire stream list`: the checkout's Claude, Pi, Droid,
+// Cursor and OpenCode sessions (OpenCode's as opencode lists them; none
+// without opencode on PATH), newest first, as references attach accepts. It needs no
 // credentials and writes nothing. If an agent's sessions can't be listed,
 // it says so and lists the others'.
 func runList(ctx context.Context, args []string, out, errout io.Writer) error {
@@ -70,12 +71,16 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 	if cursorErr != nil {
 		fmt.Fprintf(errout, "cannot list Cursor sessions: %v\n", cursorErr)
 	}
-	if claudeErr != nil && piErr != nil && droidErr != nil && cursorErr != nil {
+	openCodeRows, openCodeErr := openCodeListed(ctx, project.Repo)
+	if openCodeErr != nil {
+		fmt.Fprintf(errout, "cannot list OpenCode sessions: %v\n", openCodeErr)
+	}
+	if claudeErr != nil && piErr != nil && droidErr != nil && cursorErr != nil && openCodeErr != nil {
 		return errors.New("cannot list the checkout's sessions")
 	}
-	rows := slices.Concat(claudeRows, piRows, droidRows, cursorRows)
+	rows := slices.Concat(claudeRows, piRows, droidRows, cursorRows, openCodeRows)
 	if len(rows) == 0 {
-		_, err := fmt.Fprintf(out, "no Claude, Pi, Droid or Cursor sessions in this checkout (%s)\n", project.Repo)
+		_, err := fmt.Fprintf(out, "no Claude, Pi, Droid, Cursor or OpenCode sessions in this checkout (%s)\n", project.Repo)
 		return writeErr(err)
 	}
 	slices.SortFunc(rows, func(a, b listed) int {

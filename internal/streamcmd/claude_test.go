@@ -24,11 +24,16 @@ const (
 	claudeCmd  = "claude"
 )
 
-// checkout is a new git checkout, away from the developer's git config and
-// home. Tests using it don't run in parallel: git inherits the environment.
+// checkout is a new git checkout, away from the developer's git config,
+// home and OpenCode (an opencode first on PATH that has no sessions, and
+// OpenCode's data folder in the new home). Tests using it don't run in
+// parallel: git inherits the environment.
 func checkout(t *testing.T) string {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv(xdgDataHomeEnv, "")
+	noOpenCode := script(t, "opencode", `case "$*" in --version) echo 1.18.33;; "session list --format json") ;; *) echo "Error: unexpected $*" >&2; exit 2;; esac`+"\n")
+	t.Setenv("PATH", filepath.Dir(noOpenCode)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	dir := t.TempDir()

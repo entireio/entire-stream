@@ -1,9 +1,10 @@
 // Package streamcmd is `entire stream`, the Entire external command that streams
-// Claude Code, Pi, Factory AI Droid and Cursor sessions to entire-api's live
-// sessions: it parses flags, builds the live stream's layers (claude, pi,
-// droid or cursor, sessionsource, livestream, entireapi) and connects them.
-// Its commands launch a Claude session (claude), a Pi session (pi), a Droid
-// session (droid) or a Cursor session (cursor), stream one that is already
+// Claude Code, Pi, Factory AI Droid, Cursor and OpenCode sessions to
+// entire-api's live sessions: it parses flags, builds the live stream's
+// layers (claude, pi, droid, cursor or opencode, sessionsource, livestream,
+// entireapi) and connects them. Its commands launch a Claude session
+// (claude), a Pi session (pi), a Droid session (droid), a Cursor session
+// (cursor) or an OpenCode session (opencode), stream one that is already
 // open (attach) and list the checkout's sessions (list), and version prints
 // the build.
 package streamcmd
@@ -25,12 +26,13 @@ import (
 )
 
 const (
-	claudeUsage = "entire stream claude [--context NAME] [-- claude-args...]"
-	piUsage     = "entire stream pi [--context NAME] [-- pi-args...]"
-	droidUsage  = "entire stream droid [--context NAME] [-- droid-args...]"
-	cursorUsage = "entire stream cursor [--context NAME] [-- cursor-agent-args...]"
-	attachUsage = "entire stream attach claude:<id>|pi:<id>|droid:<id>|cursor:<id> [--context NAME]"
-	listUsage   = "entire stream list"
+	claudeUsage   = "entire stream claude [--context NAME] [-- claude-args...]"
+	piUsage       = "entire stream pi [--context NAME] [-- pi-args...]"
+	droidUsage    = "entire stream droid [--context NAME] [-- droid-args...]"
+	cursorUsage   = "entire stream cursor [--context NAME] [-- cursor-agent-args...]"
+	openCodeUsage = "entire stream opencode [--context NAME] [-- opencode-args...]"
+	attachUsage   = "entire stream attach claude:<id>|pi:<id>|droid:<id>|cursor:<id>|opencode:<id> [--context NAME]"
+	listUsage     = "entire stream list"
 )
 
 // helpCmd is the help subcommand, of entire stream and of droid.
@@ -89,9 +91,22 @@ supported). While cursor-agent runs, status goes to the session's log,
 .entire/tmp/logs/cursor-<session ID>.log; the terminal hears only of problems.
 `
 
+// openCodeAbout describes `entire stream opencode` in its -h.
+const openCodeAbout = `Runs OpenCode (1.x or 2.x) in this terminal and streams its session to
+Entire. Exits with opencode's exit code. Arguments after -- go to opencode:
+--session <id> and --continue resume a session (and, on OpenCode 1, --fork
+forks it); a project path, subcommands and OpenCode 2's --server aren't
+supported. OpenCode keeps sessions in its database, so each change is read
+with opencode's own export; the redacted messages are logged to
+.entire/tmp/opencode/<session ID>.redacted.jsonl. While opencode runs, status
+goes to the session's log, .entire/tmp/logs/opencode-<session ID>.log; the
+terminal hears only of problems.
+`
+
 // attachAbout describes `entire stream attach` in its -h.
 const attachAbout = `Streams a session that is already open, claude:<session-id>,
-pi:<session-id>, droid:<session-id> or cursor:<session-id>, history first,
+pi:<session-id>, droid:<session-id>, cursor:<session-id> or
+opencode:<session-id>, history first,
 then live, until Ctrl-C. Ctrl-C leaves the
 stream open: the next attach resumes it. Status goes to the session's log,
 .entire/tmp/logs/<agent>-<session ID>.log; the terminal hears only of
@@ -99,9 +114,9 @@ problems. Get the reference from 'entire stream list'.
 `
 
 // listAbout describes `entire stream list` in its -h.
-const listAbout = `Lists this checkout's Claude, Pi, Droid and Cursor sessions, newest first,
-as claude:<session-id>, pi:<session-id>, droid:<session-id> and
-cursor:<session-id>.
+const listAbout = `Lists this checkout's Claude, Pi, Droid, Cursor and OpenCode sessions, newest
+first, as claude:<session-id>, pi:<session-id>, droid:<session-id>,
+cursor:<session-id> and opencode:<session-id>.
 `
 
 // newFlagSet is a command's flag set; -h prints its synopsis, about,
@@ -141,7 +156,7 @@ func (o *streamOptions) define(flags *flag.FlagSet) {
 
 // usage is the command's help: what it does, its commands and its flag.
 func usage() string {
-	return `Stream Claude Code, Pi, Droid and Cursor sessions to Entire, live.
+	return `Stream Claude Code, Pi, Droid, Cursor and OpenCode sessions to Entire, live.
 
 Usage:
   ` + claudeUsage + `
@@ -152,6 +167,8 @@ Usage:
       run Droid here and stream it
   ` + cursorUsage + `
       run Cursor (cursor-agent) here and stream it
+  ` + openCodeUsage + `
+      run OpenCode here and stream it
   ` + attachUsage + `
       stream an open session until Ctrl-C
   ` + listUsage + `
@@ -167,11 +184,11 @@ built-in rules only: the repo's own redaction settings are not applied yet.
 }
 
 // ExitCodeError carries the exit code of the agent `entire stream claude`,
-// `entire stream pi`, `entire stream droid` or `entire stream cursor` ran, so
-// the command exits with it. It is never 0.
+// `entire stream pi`, `entire stream droid`, `entire stream cursor` or
+// `entire stream opencode` ran, so the command exits with it. It is never 0.
 type ExitCodeError struct {
 	Code  int
-	Agent string // the program that exited, "claude", "pi", "droid" or "cursor-agent"
+	Agent string // the program that exited, "claude", "pi", "droid", "cursor-agent" or "opencode"
 }
 
 func (e *ExitCodeError) Error() string {
@@ -198,6 +215,8 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 		return runDroid(ctx, args[1:], in, out, errout)
 	case cursorAgent:
 		return runCursor(ctx, args[1:], in, out, errout)
+	case openCodeBinName:
+		return runOpenCode(ctx, args[1:], in, out, errout)
 	case "attach":
 		return runAttach(ctx, args[1:], errout)
 	case "list":

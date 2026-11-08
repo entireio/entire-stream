@@ -85,7 +85,7 @@ func TestListEmpty(t *testing.T) {
 	if err := Run(t.Context(), []string{"list"}, strings.NewReader(""), &out, &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(out.String(), "no Claude, Pi, Droid or Cursor sessions in this checkout") {
+	if !strings.HasPrefix(out.String(), "no Claude, Pi, Droid, Cursor or OpenCode sessions in this checkout") {
 		t.Fatalf("list = %q", out.String())
 	}
 }

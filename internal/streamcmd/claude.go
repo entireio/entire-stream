@@ -26,6 +26,7 @@ import (
 	"github.com/entireio/entire-stream/internal/entireapi"
 	"github.com/entireio/entire-stream/internal/livestream"
 	"github.com/entireio/entire-stream/internal/localfs"
+	"github.com/entireio/entire-stream/internal/opencode"
 	"github.com/entireio/entire-stream/internal/pi"
 	"github.com/entireio/entire-stream/internal/sessionsource"
 )
@@ -595,7 +596,8 @@ func (s *statusWriter) dropStale(msg string) {
 	}
 	s.serious = slices.DeleteFunc(s.serious, func(l string) bool {
 		return strings.Contains(l, "session "+id+": cannot start its stream") || (agent == pi.AgentName && strings.HasPrefix(l, pi.NotStreaming)) ||
-			(agent == droidLabel && strings.HasPrefix(l, droid.NotStreaming)) || (agent == cursor.AgentName && strings.HasPrefix(l, cursor.NotStreaming))
+			(agent == droidLabel && strings.HasPrefix(l, droid.NotStreaming)) || (agent == cursor.AgentName && strings.HasPrefix(l, cursor.NotStreaming)) ||
+			(agent == opencode.AgentName && strings.HasPrefix(l, opencode.NotStreaming))
 	})
 }
 
@@ -610,7 +612,7 @@ func (s *statusWriter) dropProblem(msg string) {
 // stopsStreaming tells the status lines that mean a stream, or all of
 // them, stopped (as opposed to retries and progress).
 func stopsStreaming(msg string) bool {
-	for _, m := range []string{" stopped: ", "streaming stopped", livestream.ErrUnauthorized.Error(), "cannot start its stream", "were not all sent", "Gave up sending", pi.NotStreaming, droid.NotStreaming, cursor.NotStreaming} {
+	for _, m := range []string{" stopped: ", "streaming stopped", livestream.ErrUnauthorized.Error(), "cannot start its stream", "were not all sent", "Gave up sending", pi.NotStreaming, droid.NotStreaming, cursor.NotStreaming, opencode.NotStreaming} {
 		if strings.Contains(msg, m) {
 			return true
 		}
