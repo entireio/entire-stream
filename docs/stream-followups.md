@@ -103,7 +103,7 @@ what, why, and where it goes, following
 
 ## Other agents
 
-9. **Codex on the final path.** Pi, Droid and Cursor are done (`internal/pi`, `entire stream pi`; `internal/droid`, `entire stream droid`; `internal/cursor`, `entire stream cursor`). What: an agent package for Codex, next to `internal/claude`: where its transcripts live, when they change (its hooks or file events), and which CLI adapter to build. Why: the ACP prototype streamed Codex; it is deleted, and nothing streams Codex now. Where: a new `internal/codex` and a `streamcmd` subcommand; nothing changes in `sessionsource` or `livestream`, except that the CLI has no records adapter for Codex yet: it needs one (its converter already writes per-call usage and model on checkpoint lines, and the adapter should carry them in `usage` as Claude's does, so live and stored agree). Copy what helps from git history: commit `ef1e35c` is the last with the prototype: its `internal/stream` (Codex attachment over its app-server, Codex event mapping; native Codex fixtures in the root `testdata/stream/`). Copy, don't restore it as a package.
+9. **Codex on the final path.** Pi, Droid, Cursor and OpenCode are done (`internal/pi`, `entire stream pi`; `internal/droid`, `entire stream droid`; `internal/cursor`, `entire stream cursor`; `internal/opencode`, `entire stream opencode`). What: an agent package for Codex, next to `internal/claude`: where its transcripts live, when they change (its hooks or file events), and which CLI adapter to build. Why: the ACP prototype streamed Codex; it is deleted, and nothing streams Codex now. Where: a new `internal/codex` and a `streamcmd` subcommand; nothing changes in `sessionsource` or `livestream`, except that the CLI has no records adapter for Codex yet: it needs one (its converter already writes per-call usage and model on checkpoint lines, and the adapter should carry them in `usage` as Claude's does, so live and stored agree). Copy what helps from git history: commit `ef1e35c` is the last with the prototype: its `internal/stream` (Codex attachment over its app-server, Codex event mapping; native Codex fixtures in the root `testdata/stream/`). Copy, don't restore it as a package.
 
 ## Client robustness
 
@@ -553,3 +553,79 @@ what, why, and where it goes, following
     contradicts it. Where: `livestream` (expose the numbered and acked
     counts, or save `lastSeq` when events are numbered) and `streamcmd`
     (`summary`).
+
+## OpenCode
+
+61. **Verify against real OpenCode 1 and 2.** What: run `entire stream
+    opencode` (1.18 and 2.2) against a local entire-api and check: a new
+    session is found at its first prompt (and OpenCode 2's TUI, which runs
+    in the shared background service, writes the same `opencode.db`);
+    `session list --standalone --max-count 1000` is accepted by OpenCode 2
+    (the bound is not documented; 100 is its default); the database
+    notifications and the 2 s stat check catch every change, and
+    `opencode`'s own runs don't loop (each touches the database: the
+    fingerprint taken when it exits tells them apart); export time and CPU
+    on a long session (one export a second at most, while the database
+    changes for any session). Why: the design comes from OpenCode 1.18.33's
+    and 2.2.6's help and bundled code, and the tests use a fake. Where: a
+    manual run; fixes in `opencode` or `streamcmd`.
+
+62. **A change made while an export ran.** What: never miss OpenCode's last
+    write of a burst. Why: a change made while `opencode` ran, after it read
+    the session, is taken for the run's own (the database's state when it
+    exited is the baseline); an export that changed something is followed
+    by one more, which covers a burst, but a write during an export that
+    changed nothing waits for the next change (or the export at the end).
+    Where: `opencode` (`follower.look`): a slow periodic export while the
+    session is active, or a cheaper change signal (OpenCode's own
+    `time.updated` of the session, via `session list`).
+
+63. **`stream-replay --check` for OpenCode.** What: `--agent opencode` with
+    a session log (`.entire/tmp/opencode/<id>.redacted.jsonl`), or with a
+    final export. Why: the check reads transcripts with the CLI's
+    adapters; an OpenCode log's drop lines need `internal/opencode`'s
+    adapter, which is unexported. Where: `tools/stream-replay` and an
+    exported constructor in `opencode`.
+
+64. **Session logs pile up and grow.** What: prune old
+    `.entire/tmp/opencode/` logs (as the status logs are, keeping those of
+    sessions being streamed and those whose stream is open), and bound a
+    log's growth. Why: a message is written again whole each time it
+    changes (at most once a second while it streams), so a long reply
+    with large tool output can write it many times; the log is kept for a
+    later run to resume from. Where: `opencode` (store) and `streamcmd`
+    (`pruneLogs`).
+
+65. **A session log lost while its stream is open.** What: start a new
+    stream when the log is gone but the stream state is not. Why: a new
+    log, rebuilt from the latest export, gives fewer and different events
+    than the stream sent (the superseded snapshots are missing), and
+    `sessionsource` treats the log as append-only: a shorter one is
+    `ErrTranscriptShrunk` (a new stream, which is right), but one rebuilt
+    longer than what was acked resumes inside different events. Where:
+    `opencode` (`Follow`: a missing log with an open stream state means a
+    new stream), with `livestream` exposing the saved state per session.
+
+66. **OpenCode subagents.** What: stream the `task` tool's child sessions
+    (OpenCode 2's `subagent`) as linked child sessions, with
+    `subagent.spawned`. Why: they are separate sessions (`parentID`), left
+    out of `session list` (roots only), so only the parent is streamed.
+    Where: `opencode` (export each child the parent's tool parts name,
+    `state.metadata.sessionId`, into its own log) and the CLI's OpenCode
+    adapter (`result.agent.id`).
+
+67. **OpenCode's other modes.** What: stream `opencode run`, `mini`,
+    `--server` (OpenCode 2), a project path, and `-s <new id>` (OpenCode 2
+    creates a session of a given ID, which would let a new session be known
+    before launch, as Cursor's `--new-session-id`). Why: all are refused
+    or unsupported: `run` and `mini` take other arguments, `--server` may
+    keep sessions elsewhere, and a project path runs opencode in another
+    folder. Where: `streamcmd` (`chooseOpenCodeSession`) and `opencode`
+    (`Expect` with a given ID).
+
+68. **`--pure` for the exports.** What: run OpenCode 1's `export` with
+    `--pure` (no external plugins). Why: an export loads the project's
+    plugins, the CLI's Entire plugin among them; it fires no hooks for an
+    export today, but a passive observer should load none. Not done
+    because yargs is strict and older 1.x versions may lack `--pure`.
+    Where: `opencode` (`exportArgs`, with a fallback).

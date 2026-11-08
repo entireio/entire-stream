@@ -235,7 +235,8 @@ line 1). If the transcript ends before event `n`, `ResetTo` returns
 end of what it has read, the transcript is shorter than that or a different file
 is at its path (truncated or replaced while streaming). It matches
 `livestream.ErrSourceChanged`, so the stream starts a new one. That is the
-default: a transcript is append-only (Claude, Pi).
+default: a transcript is append-only (Claude, Pi, and OpenCode's session
+log, which `internal/opencode` writes from exports and only appends to).
 
 Rewrite handling is opt-in per agent: an agent that rewrites its transcript
 in place sets `Transcript.RewritesInPlace` (Droid rewrites its header line,
@@ -682,7 +683,7 @@ token: the target, each session's live link the first time it starts
 retries, refusals and the summary. They go only to the session's log,
 never to the terminal (so never into Claude's TUI); the terminal gets only
 the closing lines and the problems after the run (below). The log is the
-session's: `<checkout>/.entire/tmp/logs/<claude|pi|droid|cursor>-<session
+session's: `<checkout>/.entire/tmp/logs/<claude|pi|droid|cursor|opencode>-<session
 ID>.log`, and every run of the session appends to it. Each run's lines
 start with `entire-stream <version> (pid <pid>): streaming started`, the
 version as `entire stream version` prints it, so the runs are told apart
@@ -690,8 +691,8 @@ and a log sent as feedback names its build, and end with `streaming
 ended`; between them, the lines written before `claude` started
 (kept until the log opens; a resumed session's stream may start then),
 every line while it runs, and the lines after it exited, the summary
-last, each line timestamped. A new Pi or Droid session has no ID until the
-agent writes its file: its lines are kept (the first 256) until its stream
+last, each line timestamped. A new Pi, Droid or OpenCode session has no ID until the
+agent writes its file (OpenCode: until it lists the session): its lines are kept (the first 256) until its stream
 starts, which opens its log; one that never starts, or an ID that is not a
 plain file name (letters, digits, `.`, `_`, `-`, at most 128, not starting
 with `.`), has no log. The log is 0600, never

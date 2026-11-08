@@ -31,6 +31,7 @@ command     │ streamcmd   flags, `entire stream <agent>|attach|list`     │
             ┌───────▼──────┐        │                ┌───────▼───────┐
 agent       │ claude, pi,  │        │                │ entireapi     │  credentials
             │ droid, cursor│        │                │ token, target │  & routing
+            │ opencode     │        │                │               │
             └───┬──────┬───┘        │                └───────┬───────┘
                 │  ┌───▼───────┐    │                        │
 trigger         │  │ trigger   │    │                        │
@@ -52,6 +53,7 @@ protocol    │ livestream                                             │ ─�
 | Agent | `internal/pi` | like `claude` | HTTP, git, seq/ack, event shapes |
 | Agent | `internal/droid` | like `claude` | HTTP, git, seq/ack, event shapes |
 | Agent | `internal/cursor` | like `claude` | HTTP, git, seq/ack, event shapes, Cursor's database |
+| Agent | `internal/opencode` | like `claude`, and `cli/redact` (`JSONLBytes`: its session log is redacted before it is written) | HTTP, git, seq/ack, event shapes, OpenCode's database (it runs `opencode`) |
 | Trigger | `internal/trigger` | `localfs`, `fsnotify` (no `net/http`) | sessions, transcripts, streams, agents, HTTP |
 | Credentials | `internal/entireapi` | stdlib (`os/exec`) | everything else |
 | Transcript | `internal/sessionsource` | `livestream`, `cli/transcript` (`Record`), `cli/redact` (`JSONLBytes`) | which agent, hooks, file watching, HTTP |
@@ -348,6 +350,61 @@ replays from line 1 instead of starting a new stream, carrying on when the
 events it sent are unchanged. Lines have no IDs or times, so every key is line-based and events carry the
 read time; the transcript has tool calls but no tool results.
 
+### Agent: `opencode`
+
+**Does:** finds an OpenCode session (1.x or 2.x), follows it as OpenCode's
+database changes, and says when it changed or ended. OpenCode's subagents
+(child sessions) aren't streamed.
+
+**Interface:** the same shape as `droid`'s, with a context (each runs
+`opencode`). `DetectVersion(ctx, bin)` (`opencode --version`, as the CLI
+reads it: only 0.x or 1.x selects OpenCode 1's commands; an unreadable
+version is a guess, and a command that fails is tried with the other
+version's), `Expect(ctx, cfg, dir)` (the new session about to be launched
+in `dir`: OpenCode names it at the first prompt, so Expect notes the
+sessions it lists now and `Follow` finds the new one), `Locate(ctx, cfg,
+id)` (a top-level session of the checkout by its full ID), `Latest(ctx,
+cfg, dir)` (the newest session that ran in `dir`), `List(ctx, cfg)`, and
+`Follow(ctx, cfg, Session, Starter, end)` with `pi.Follow`'s stop and
+final-flush semantics. `Config` holds `Repo`, `Bin` (opencode), `Version`,
+`DataDir` (`$XDG_DATA_HOME/opencode`, else `~/.local/share/opencode`, for
+both versions), `Report` and `FinalFlush`. Refusals wrap `ErrInvalidID`,
+`ErrUnknownSession` or `ErrOutsideCheckout`.
+
+**Hides:** that OpenCode keeps sessions in SQLite (`opencode.db`, rewriting
+a message's rows while it grows), so there is no transcript to tail; that
+the sessions are asked of `opencode` itself: `session list --format json`
+(the project's top-level sessions: every checkout of the repository, so a
+session counts only when its `directory` is the checkout or inside it) and
+`export <id>`, or OpenCode 2's `session list --standalone --format json
+--max-count 1000` and `session export --standalone <id>` (`--standalone`: a
+private server for the one command, never the shared background service),
+each within 30 s, its output bounded (256 MiB for an export) and never
+shown, its stderr kept only for the error's first line; when to export (a
+`trigger.FileWatch` on `opencode.db` and `opencode.db-wal`, and their sizes
+and times compared every 2 s; at most one run a second; a change that
+`opencode`'s own run made, which touches the database, is told apart by the
+files' state when it exited; an export that changed something is followed
+by one more); the session log, `.entire/tmp/opencode/<id>.redacted.jsonl`
+(created without following links; 0600): each export's messages, split by
+`transcript.OpenCodeSnapshotLines` (either version's export, as OpenCode 1
+messages) and redacted (`redact.JSONLBytes`) before they are written, are
+appended when their redacted line changed, new ones in the session's order,
+and a message the session no longer has (a revert, a compaction) gets a
+drop line (`{"entireStreamDrop":"<message id>"}`); the log is read back on
+start, so a restart writes nothing twice and drops what was removed while
+no run streamed; the stream reads the log with an adapter that feeds
+snapshots to `transcript.NewOpenCodeAdapter` and turns a drop line into its
+`Drop`; that the stream starts (taking the session's lock) before the
+first write, so one writer appends at a time. A new session is the one new
+session of the launch folder; two at once are both refused, and new ones
+elsewhere are reported once.
+
+**Promises:** only the given session is exported (before it is known, only
+the session list is read). Nothing unredacted is written to disk. It never
+writes to OpenCode's files or settings, runs no git and has no HTTP. A
+session is ended only when `end` is closed, after a last export.
+
 ### Credentials and routing: `entireapi`
 
 **Does:** gets a bearer token and the repo's ID and cell URL from the `entire`
@@ -414,23 +471,35 @@ own beyond wiring and printing status:
   `-N`), print mode, `--workspace`, `--worktree`, `--worktree-base`,
   `--data-dir`, `CURSOR_DATA_DIR`, `--cloud`, `--background` and the
   subcommands that run no session are refused.
-- `entire stream attach claude:<id>|pi:<id>|droid:<id>|cursor:<id>`: parses
+- `entire stream opencode`: the same launch loop for `opencode`, its
+  version read first (`opencode.DetectVersion`), and its arguments read as
+  that version's root command does (OpenCode 1's yargs options, OpenCode
+  2's root and global flags): none given is a new session
+  (`opencode.Expect`, noted just before the launch); `-s`/`--session <id>`
+  is `opencode.Locate`, run in the folder it ran in; `-c`/`--continue`
+  becomes `--session <opencode.Latest>`; OpenCode 1's `--fork` with either
+  is a new session. A project path, the subcommands, `--help`,
+  `--version`, `--fork` alone, OpenCode 2's `--server`, `--wizard` and
+  `--completions`, and grouped short options with `-c` or `-s` are refused.
+- `entire stream attach claude:<id>|pi:<id>|droid:<id>|cursor:<id>|opencode:<id>`: parses
   the reference (a bare ID, another agent and a Claude subagent are
   refused), that agent's `Locate`, then its `Follow` with no end until
   Ctrl-C or SIGTERM, which leave the stream open.
-- `entire stream list`: `claude.List`, `pi.List`, `droid.List` and
-  `cursor.List` merged newest first, as `claude:<id>`, `pi:<id>`,
-  `droid:<id>` and `cursor:<id>`, printed with the stream state's marks (an
+- `entire stream list`: `claude.List`, `pi.List`, `droid.List`,
+  `cursor.List` and `opencode.List` (none without `opencode` on `PATH`)
+  merged newest first, as `claude:<id>`, `pi:<id>`, `droid:<id>`,
+  `cursor:<id>` and `opencode:<id>`, printed with the stream state's marks (an
   agent's failure is reported and the others' rows still print); read only,
   without credentials.
 - `entire stream version`: the build (`Version`: the release version
   goreleaser sets with `-X`, else the module version Go stamped, else `dev`,
   then the commit from `debug.ReadBuildInfo`).
 
-Its only flag is `--context NAME` (on `claude`, `pi`, `droid`, `cursor` and
-`attach`); everything else comes from the environment: the checkout is the
-git root of the current folder, `claude`, `pi`, `droid`, `cursor-agent` and
-`entire` are run from `PATH`, Claude's home is `$CLAUDE_CONFIG_DIR` (else
+Its only flag is `--context NAME` (on `claude`, `pi`, `droid`, `cursor`,
+`opencode` and `attach`); everything else comes from the environment: the
+checkout is the git root of the current folder, `claude`, `pi`, `droid`,
+`cursor-agent`, `opencode` and `entire` are run from `PATH`, OpenCode's
+data folder is `$XDG_DATA_HOME/opencode` (else `~/.local/share/opencode`), Claude's home is `$CLAUDE_CONFIG_DIR` (else
 `~/.claude`), Pi's is `$PI_CODING_AGENT_DIR` (else `~/.pi/agent`), Droid's
 `.factory` is in `$FACTORY_HOME_OVERRIDE` (else `~`; given to `droid`
 absolute, as droid may run in another folder), Cursor's session list
@@ -452,7 +521,8 @@ by `.github/workflows/release.yml` on a `v*` tag.
 | Addition | Where | What changes elsewhere |
 | --- | --- | --- |
 | A new agent that writes a JSONL transcript the CLI has an adapter for (Droid and Cursor were) | A new agent package next to `claude`: its paths, its triggers, its adapter constructor, and `Transcript.RewritesInPlace` if the agent rewrites its session file rather than only appending (Droid and Cursor do) | Nothing; `streamcmd` wires it |
-| A new agent whose transcript the CLI can't adapt yet (Codex, OpenCode) | First an adapter in the CLI's `transcript` package (as `NewPiAdapter` was for Pi), then an agent package | Nothing here beyond the agent package |
+| A new agent whose transcript the CLI can't adapt yet (Codex) | First an adapter in the CLI's `transcript` package (as `NewPiAdapter` was for Pi), then an agent package | Nothing here beyond the agent package |
+| A new agent with no transcript file (a database, as OpenCode) | An agent package that writes its own append-only, redacted log from the agent's export, and an adapter for that log (`internal/opencode`) | Nothing in `sessionsource` or `livestream` |
 | An agent driven over ACP | An agent package whose trigger is the ACP connection instead of file watching (a sibling of `FileWatch` in `trigger` if more than one agent needs it) | Nothing; it calls the same `Changed` / `Ended` |
 | The repo's redaction settings (custom rules, PII) | A CLI helper that loads a repo's redaction config, called by `streamcmd` before streaming; `sessionsource` keeps calling `redact.JSONLBytes` | Format bump, or the config's fingerprint in the format |
 | Turn lifecycle (`turn.start`, `turn.end`) | Markers from the CLI adapter, turned into events in `sessionsource` | Format version bump; agent packages unchanged |

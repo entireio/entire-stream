@@ -1,14 +1,14 @@
 # entire-stream
 
-Streams live agent sessions to Entire: Claude Code, Pi, Factory AI Droid and
-Cursor sessions to entire-api's live sessions, with the `entire stream`
-command.
+Streams live agent sessions to Entire: Claude Code, Pi, Factory AI Droid,
+Cursor and OpenCode sessions to entire-api's live sessions, with the `entire
+stream` command.
 
-## Stream Claude, Pi, Droid and Cursor sessions to Entire (live, read-only)
+## Stream Claude, Pi, Droid, Cursor and OpenCode sessions to Entire (live, read-only)
 
 `entire stream` streams this checkout's Claude Code sessions, and their
-subagents (as linked child sessions), and its Pi, Droid and Cursor CLI
-(`cursor-agent`) sessions to entire-api, so
+subagents (as linked child sessions), and its Pi, Droid, Cursor CLI
+(`cursor-agent`) and OpenCode (1.x and 2.x) sessions to entire-api, so
 entire.io shows them live. The content is the agent's own transcript,
 converted with the CLI's transcript library (Pi's through a streaming
 adapter in `internal/pi` until the CLI has one), so the live view folds like
@@ -22,11 +22,13 @@ entire stream claude [--context NAME] [-- claude-args…]   start a Claude sessi
 entire stream pi [--context NAME] [-- pi-args…]           start a Pi session and stream it
 entire stream droid [--context NAME] [-- droid-args…]     start a Droid session and stream it
 entire stream cursor [--context NAME] [-- cursor-agent-args…]  start a Cursor session and stream it
+entire stream opencode [--context NAME] [-- opencode-args…]   start an OpenCode session and stream it
 entire stream attach claude:<session-id> [--context NAME]  stream a session that is already open
 entire stream attach pi:<session-id> [--context NAME]      the same, for a Pi session
 entire stream attach droid:<session-id> [--context NAME]   the same, for a Droid session
 entire stream attach cursor:<session-id> [--context NAME]  the same, for a Cursor session
-entire stream list                                         this checkout's sessions, as claude:<id>, pi:<id>, droid:<id> and cursor:<id>
+entire stream attach opencode:<session-id> [--context NAME]  the same, for an OpenCode session
+entire stream list                                         this checkout's sessions, as claude:<id>, pi:<id>, droid:<id>, cursor:<id> and opencode:<id>
 entire stream version                                      this build: release (or pseudo-) version and commit
 entire stream agent-help [--json]
 ```
@@ -63,6 +65,9 @@ entire stream attach droid:<session>          # a Droid started without entire s
 entire stream cursor                          # a new cursor-agent session
 entire stream cursor -- --continue            # the newest Cursor session of this folder
 entire stream attach cursor:<session>         # a cursor-agent started without entire stream
+entire stream opencode                        # a new OpenCode session
+entire stream opencode -- --continue          # the newest OpenCode session of this folder
+entire stream attach opencode:<session>       # an opencode started without entire stream
 ```
 
 `entire stream claude` checks the login and the repo, runs `claude` and exits
@@ -129,20 +134,43 @@ each turn, which the stream replays without a new stream. It has no tool
 results (Cursor keeps those in its own database), and subagents aren't
 streamed yet.
 
-`entire stream attach claude:<id>`, `pi:<id>`, `droid:<id>` or `cursor:<id>`
-streams a session that is already running (or ran) in this checkout: its history, then what it writes,
+`entire stream opencode` does the same for `opencode`, 1.x or 2.x (it reads
+`opencode --version` first, and takes that version's arguments and
+commands). OpenCode names a new session at the first prompt, so none given
+is the one new session that appears in this folder (another opencode
+starting one there at the same moment makes both refused); `-s`/`--session
+<id>` is the checkout's session of that ID, run in the folder it ran in;
+`-c`/`--continue` becomes `--session <the newest session of this folder>`;
+OpenCode 1's `--fork` with either streams the fork. Refused before `opencode`
+starts: a project path, its subcommands (`run`, `serve`, `session`, `mini`,
+…), `--help`, `--version`, `--fork` alone, OpenCode 2's `--server`, and
+grouped short options with `-c` or `-s`. OpenCode keeps sessions in its
+database (`$XDG_DATA_HOME/opencode/opencode.db`, else
+`~/.local/share/opencode`), so on each change of it (at most once a second)
+the stream runs `opencode export <id>` (OpenCode 2: `opencode session export
+--standalone <id>`, which uses no background service), and appends the
+messages that changed, redacted, to
+`.entire/tmp/opencode/<session ID>.redacted.jsonl`, which it streams: a
+message that grows is sent again whole and replaces the earlier one, and a
+message reverted away is dropped. A failed export is reported and run again
+on the next change; when `opencode` exits, a last export runs before the
+stream closes. Subagents (child sessions) aren't streamed yet.
+
+`entire stream attach claude:<id>`, `pi:<id>`, `droid:<id>`, `cursor:<id>` or
+`opencode:<id>` streams a session that is already running (or ran) in this checkout: its history, then what it writes,
 until Ctrl-C. A bare ID, a Claude subagent's ID and another checkout's
 session are refused.
 
 The only flag is `--context NAME` (the `entire` login context), on `claude`,
-`pi`, `droid`, `cursor` and `attach`; `ENTIRE_CONTEXT=NAME entire stream …` works too (the
+`pi`, `droid`, `cursor`, `opencode` and `attach`; `ENTIRE_CONTEXT=NAME entire stream …` works too (the
 dispatcher forwards `ENTIRE_*`), but the CLI's global form `entire --context
 NAME stream …` does not: the CLI rejects `live` as an unknown command.
 Everything else comes from the environment:
 
 - The checkout is the git root of the current folder; the agent runs in the
   current folder (a resumed session in the folder it ran in).
-- `claude`, `pi`, `droid`, `cursor-agent` and `entire` are run from `PATH`.
+- `claude`, `pi`, `droid`, `cursor-agent`, `opencode` and `entire` are run
+  from `PATH` (`list` leaves OpenCode out when there is no `opencode`).
 - Claude's home is `$CLAUDE_CONFIG_DIR`, else `~/.claude`. Entire's
   dispatcher filters `CLAUDE_CONFIG_DIR` out of a plugin's environment unless
   `ENTIRE_PLUGIN_ENV=CLAUDE_CONFIG_DIR` forwards it; either way the launched
@@ -160,6 +188,8 @@ Everything else comes from the environment:
   `~/.cursor` (a `CURSOR_DATA_DIR` that moves them is refused). The
   dispatcher filters `CURSOR_*` out too (`ENTIRE_PLUGIN_ENV=CURSOR_API_KEY`
   forwards an API key; `cursor-agent login` needs none).
+- OpenCode's data folder is `$XDG_DATA_HOME/opencode`, else
+  `~/.local/share/opencode`, as OpenCode's.
 - Local development: `ENTIRE_STREAM_API=URL` (an entire-api base URL) and
   `ENTIRE_STREAM_REPO_ID=ULID` replace the resolved target (with both, `entire
   repo view` isn't run). The live link is the API's event stream URL. The URL
@@ -188,8 +218,8 @@ For the viewer, `go run ./tools/live-session-fake --context localhost:8180 --api
 
 `entire stream` prints no status while it streams: all status (the target, each session's live link, retries, refusals, the
 summary per session) goes to the session's log,
-`.entire/tmp/logs/<claude|pi|droid|cursor>-<session ID>.log` (a new Pi or
-Droid session's is named once the agent writes its file), for `attach`
+`.entire/tmp/logs/<claude|pi|droid|cursor|opencode>-<session ID>.log` (a new
+Pi, Droid or OpenCode session's is named once its ID is known), for `attach`
 too. Every run of the session appends to it, each run's part its whole
 record: the build's version (`entire stream version`) and pid, then every
 line, the summary last (`session <id>: closed, N events acked`, or open).
@@ -208,20 +238,23 @@ session that couldn't start), a session left open or with events not
 acked, then `details: <log>`. Nothing it prints is prefixed: it is plainly
 `entire stream`'s.
 
-Only the agent exiting under `entire stream claude`, `pi`, `droid` or
-`cursor` closes a stream. Stopping otherwise (Ctrl-C on `attach`, a crash)
+Only the agent exiting under `entire stream claude`, `pi`, `droid`, `cursor`
+or `opencode` closes a stream. Stopping otherwise (Ctrl-C on `attach`, a crash)
 leaves it open, and the next `entire stream claude -- --resume <id>`,
 `entire stream pi -- --session <id>`, `entire stream droid -- --resume <id>`,
-`entire stream cursor -- --resume <id>` or `attach` resumes it from the last
+`entire stream cursor -- --resume <id>`, `entire stream opencode --
+--session <id>` or `attach` resumes it from the last
 acked event, with nothing lost or duplicated. Network and server failures are retried. Resuming a closed
 session starts a new stream that sends the whole transcript.
 
 Files, in `.entire/tmp/` (kept out of git: `/.entire/tmp/` is added to
 `.git/info/exclude` unless the CLI's `.entire/.gitignore` ignores it already):
 `streams/`, a `<session>.json` and its `.lock` per session (its stream ID and
-acked events; one `entire stream claude`, `pi`, `droid`, `cursor` or `attach`
-per session at a time), and `logs/`, each session's status log (and `<log>.1`, its
-older part once it passes 1 MiB). A symbolic link at `.entire`, `.entire/tmp`
+acked events; one `entire stream claude`, `pi`, `droid`, `cursor`, `opencode`
+or `attach` per session at a time), `logs/`, each session's status log (and `<log>.1`, its
+older part once it passes 1 MiB), and `opencode/`, each OpenCode session's
+redacted message log (what its stream reads; kept, so a later run resumes
+from it). A symbolic link at `.entire`, `.entire/tmp`
 or one of these files is refused.
 
 Limits:
@@ -245,8 +278,8 @@ Limits:
   stays open until the next run or the server's retention.
 - The `--resume` picker and `--fork-session` without `--session-id` are
   refused.
-- One `entire stream claude`, `pi`, `droid`, `cursor` or `attach` per
-  session at a time (the session's stream state lock); different sessions of one
+- One `entire stream claude`, `pi`, `droid`, `cursor`, `opencode` or `attach`
+  per session at a time (the session's stream state lock); different sessions of one
   checkout stream side by side, each from its own command. A new Pi or
   Droid session's ID is known only once the agent writes its file, so a
   clash with it shows then, as its stream failing to start.
