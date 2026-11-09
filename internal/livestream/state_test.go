@@ -22,6 +22,7 @@ type savedStream struct {
 	LastSeq   int64  `json:"lastSeq"`
 	LastAck   int64  `json:"lastAck"`
 	Format    string `json:"format"`
+	Target    string `json:"target"`
 	Closed    bool   `json:"closed"`
 }
 
@@ -109,7 +110,8 @@ func TestRestartResumesTheSameStream(t *testing.T) {
 	all := session(6, true)
 	sendPart(t, h, "s1", all[:4])
 	streamID := h.fs.streamID("s1")
-	if got := readState(t, dir)["s1"]; got != (savedStream{SessionID: "s1", StreamID: streamID, LastSeq: 4, LastAck: 4, Format: "fake/1"}) {
+	target := testRepo + " " + h.fs.srv.URL + "/"
+	if got := readState(t, dir)["s1"]; got != (savedStream{SessionID: "s1", StreamID: streamID, LastSeq: 4, LastAck: 4, Format: "fake/1", Target: target}) {
 		t.Fatalf("saved %+v, want stream %s acked to 4", got, streamID)
 	}
 	if runtime.GOOS != windows {
@@ -240,7 +242,7 @@ func TestNewStreamFromSeqOne(t *testing.T) {
 			}
 			checkStored(t, h.fs, "s1", tt.want)
 			wantSaved := savedStream{SessionID: "s1", StreamID: newID, LastSeq: int64(len(tt.want)), LastAck: int64(len(tt.want)), Format: src.Format(),
-				Closed: tt.want[len(tt.want)-1].Kind == closeEvent().Kind}
+				Target: testRepo + " " + h.fs.srv.URL + "/", Closed: tt.want[len(tt.want)-1].Kind == closeEvent().Kind}
 			if got := readState(t, dir)["s1"]; got != wantSaved {
 				t.Errorf("saved %+v, want %+v", got, wantSaved)
 			}
@@ -575,4 +577,106 @@ func symlink(t *testing.T, target, link string) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// A stream saved for another API (or repo) is not resumed: its acks are
+// another server's, so the session starts a new stream from seq 1 there and
+// that server gets every event. Resuming would send nothing when every
+// event was acked by the first server, leaving the second without the
+// session at all.
+func TestStateForAnotherTargetStartsANewStream(t *testing.T) {
+	dir := stateDir(t)
+	first := newHarness(t, withState(dir))
+	part := session(6, true)[:4]
+	sendPart(t, first, "s1", part)
+	first.c.Close()
+
+	second := newHarness(t, withState(dir))
+	src := newFakeSource(part...)
+	s := second.open("s1", src)
+	if err := s.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s.Stop()
+	if got := src.resetsSeen(); !slices.Equal(got, []int64{1}) {
+		t.Errorf("ResetTo calls %v, want [1]: a new stream from the start", got)
+	}
+	checkStored(t, second.fs, "s1", part)
+	if !second.reported("went to another API or repo") {
+		t.Errorf("reports %v: no word of the new target", second.reports)
+	}
+	if got := readState(t, dir)["s1"]; got.Target != testRepo+" "+second.fs.srv.URL+"/" || got.StreamID == first.fs.streamID("s1") {
+		t.Errorf("saved %+v, want a new stream for the second target", got)
+	}
+}
+
+// A state file written before the target was saved resumes as it did.
+func TestStateWithoutATargetResumes(t *testing.T) {
+	dir := stateDir(t)
+	h := newHarness(t, withState(dir))
+	all := session(6, true)
+	sendPart(t, h, "s1", all[:4])
+	h.c.Close()
+	path := filepath.Join(dir, "s1.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var e map[string]any
+	if err := json.Unmarshal(data, &e); err != nil {
+		t.Fatal(err)
+	}
+	delete(e, "target")
+	if data, err = json.Marshal(e); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.c = livestream.NewClient(h.cfg)
+	src := newFakeSource(all...)
+	finish(t, h.open("s1", src))
+	if got := src.resetsSeen(); !slices.Equal(got, []int64{5}) {
+		t.Errorf("ResetTo calls %v, want [5]: resume after the saved ack", got)
+	}
+}
+
+// A target lookup that fails at Open is not fatal: the stream resumes as
+// before, the POSTs retry the lookup, and the target they find is saved.
+func TestTargetLookupFailingAtOpenIsRetried(t *testing.T) {
+	dir := stateDir(t)
+	h := newHarness(t, withState(dir))
+	all := session(6, true)
+	sendPart(t, h, "s1", all[:4])
+	h.restart()
+	h.creds.targetFails = 1
+	src := newFakeSource(all...)
+	finish(t, h.open("s1", src))
+	if got := src.resetsSeen(); !slices.Equal(got, []int64{5}) {
+		t.Errorf("ResetTo calls %v, want [5]: resume after the saved ack", got)
+	}
+	checkStored(t, h.fs, "s1", all)
+	if got := readState(t, dir)["s1"]; got.Target != testRepo+" "+h.fs.srv.URL+"/" {
+		t.Errorf("saved target %q, want the one the POSTs found", got.Target)
+	}
+}
+
+// A wrong_cell refresh moves the stream to the repo's new target, and the
+// saved stream follows it: a restart resumes there instead of starting over.
+func TestSavedTargetFollowsAWrongCellRefresh(t *testing.T) {
+	dir := stateDir(t)
+	h := newHarness(t, withState(dir))
+	h.creds.repoID, h.creds.freshRepoID = "moved-repo", testRepo
+	all := session(6, true)
+	sendPart(t, h, "s1", all[:4])
+	if got := readState(t, dir)["s1"]; got.Target != testRepo+" "+h.fs.srv.URL+"/" {
+		t.Fatalf("saved target %q after the refresh, want the repo's new one", got.Target)
+	}
+	h.restart()
+	src := newFakeSource(all...)
+	finish(t, h.open("s1", src))
+	if got := src.resetsSeen(); !slices.Equal(got, []int64{5}) {
+		t.Errorf("ResetTo calls %v, want [5]: resume on the new target, not a new stream", got)
+	}
+	checkStored(t, h.fs, "s1", all)
 }

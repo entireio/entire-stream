@@ -280,6 +280,13 @@ func (c *Client) Open(ctx context.Context, sessionID string, src Source) (*Strea
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("open live stream %s: %w", sessionID, err)
 	}
+	// The target the saved stream must match. A lookup that fails now is
+	// retried by the first POST, as before; the stream then resumes as if
+	// the target were unchanged and saves the one it finds.
+	target := ""
+	if apiURL, repoID, err := c.cfg.Credentials.Target(ctx); err == nil {
+		target = targetOf(apiURL, repoID)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
@@ -292,15 +299,18 @@ func (c *Client) Open(ctx context.Context, sessionID string, src Source) (*Strea
 		return nil, fmt.Errorf("open live stream %s: %w", sessionID, err)
 	}
 	format := src.Format()
-	st, err := c.begin(sessionID, format, src)
+	st, err := c.begin(sessionID, format, target, src)
 	if err != nil {
 		return nil, fmt.Errorf("open live stream %s: %w", sessionID, err)
 	}
-	s := newStream(c, sessionID, format, src, st)
+	s := newStream(c, sessionID, format, target, src, st)
 	c.sessions[sessionID] = s
 	go s.run()
 	return s, nil
 }
+
+// targetOf is how a stream's target is saved: "<repo ID> <API URL>".
+func targetOf(apiURL, repoID string) string { return repoID + " " + apiURL }
 
 // streamState is what a stream needs to start sending: which stream carries
 // the session, and the last seq the server is known to have.
@@ -310,16 +320,18 @@ type streamState struct {
 }
 
 // begin decides how the stream of session id starts and positions src
-// there. A saved stream that is open and has the same format resumes after
-// its last ack (the server's first answer corrects that ack if it is off);
-// otherwise, or when src can no longer produce the saved events, a new
-// stream starts from seq 1.
-func (c *Client) begin(id, format string, src Source) (streamState, error) {
+// there. A saved stream that is open, has the same format and went to the
+// same target resumes after its last ack (the server's first answer
+// corrects that ack if it is off); otherwise, or when src can no longer
+// produce the saved events, a new stream starts from seq 1.
+func (c *Client) begin(id, format, target string, src Source) (streamState, error) {
 	e, ok := c.state.get(id)
 	switch {
 	case !ok || e.Closed:
 	case e.Format != format:
 		c.report("live stream %s: the event format changed (%s, was %s); starting a new stream", id, format, e.Format)
+	case e.Target != "" && target != "" && e.Target != target:
+		c.report("live stream %s: its saved stream went to another API or repo; starting a new stream", id)
 	default:
 		err := src.ResetTo(e.LastAck + 1)
 		if err == nil {
@@ -330,13 +342,13 @@ func (c *Client) begin(id, format string, src Source) (streamState, error) {
 		}
 		c.report("live stream %s: %v; starting a new stream", id, err)
 	}
-	return c.startNew(id, format, e.StreamID, src)
+	return c.startNew(id, format, target, e.StreamID, src)
 }
 
 // startNew starts a new stream of session id, replacing stream prev (or
 // ""): a fresh ULID that sorts after prev, src at seq 1, and the state
 // entry replaced.
-func (c *Client) startNew(id, format, prev string, src Source) (streamState, error) {
+func (c *Client) startNew(id, format, target, prev string, src Source) (streamState, error) {
 	streamID, err := ulids.nextAfter(time.Now(), prev)
 	if err != nil {
 		return streamState{}, err
@@ -344,7 +356,7 @@ func (c *Client) startNew(id, format, prev string, src Source) (streamState, err
 	if err := src.ResetTo(1); err != nil {
 		return streamState{}, fmt.Errorf("read events from the start: %w", err)
 	}
-	c.state.put(id, stateEntry{StreamID: streamID, Format: format}, c.report)
+	c.state.put(id, stateEntry{StreamID: streamID, Format: format, Target: target}, c.report)
 	return streamState{streamID: streamID}, nil
 }
 
