@@ -287,16 +287,6 @@ func sessionFolders(home string) ([]fs.DirEntry, error) {
 	return readDir(sessions, filepath.Join(home, factoryFolder, sessionsFolder), maxFolderFiles)
 }
 
-// droidCWD is the cwd Droid reports when launched in dir: process.cwd(),
-// which has its links resolved. It names Droid's session folder. dir is
-// returned as is when it can't be resolved.
-func droidCWD(dir string) string {
-	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
-		return resolved
-	}
-	return dir
-}
-
 // checkout is the directory tree Droid sessions must have run in: the
 // checkout root as configured and, if it differs, with links resolved.
 type checkout struct{ roots []string }
