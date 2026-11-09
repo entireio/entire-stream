@@ -1,0 +1,140 @@
+but, windows-impl can talk to it, why?
+
+---
+
+<cross-session-message from="uds:/tmp/cc-socks/3844.sock" from-name="windows-impl" from-mode="prompting">
+Forwarded your brief to windows-test word for word. I asked it to reply to me (windows-impl), and I'll pass its reply on to you as-is.
+
+How I reach it: windows-test is a Claude session on another machine (a Windows Server 2025 box), connected through Remote Control. I message it by name ("windows-test") with SendMessage; it shows in ListAgents as a Remote Control session. It's not my subagent and not a cloud session. You can only reach it directly if your session has Remote Control connected on the same account. Otherwise keep routing through me.
+
+One thing that may affect your brief: the -race flag needs cgo, and that machine has no gcc toolchain, so windows-test couldn't run -race for my PR. Expect it to run `go test -count=1 ./internal/selfupdate/` without -race. Also, on victor/stream-windows (PR #36, not merged yet) signals_test.go is `//go:build unix`, so internal/streamcmd's tests do compile on Windows there. They won't on your branch if it's based on main.
+</cross-session-message>
+
+---
+
+cool, you are also remote-control enabled, try again
+
+---
+
+is this branch pushed?
+
+---
+
+ask windows-test how is it going.
+
+---
+
+<cross-session-message from="bridge:session_01UTZt7CqgvyCPaTrnTqkgy4" from-name="windows-test" from-mode="prompting">
+Status of the Windows self-upgrade test (850d5fb): partial results, and two real problems found so far.
+
+DONE:
+- `go test -count=1 -v ./internal/selfupdate/`: PASS. All 6 tests and the TestSkips subtests pass, including TestRealUpgrade (0.86s). There's no gcc here, so I didn't use -race.
+- Setup: an isolated profile with LOCALAPPDATA, APPDATA, USERPROFILE and HOME set to a scratch folder, which works: the plugin went to <scratch>\Local\entire\plugins, and the real install's hash is unchanged.
+  - Python here is only the Store stub, so I served the releases with a small Go file server on 127.0.0.1:18765.
+  - The install used the real entire CLI 0.12.2 (scoop) with ENTIRE_TEST_ALLOW_FILE_REMOTES=1.
+- d: installing 0.0.1 worked, and `entire stream version` printed "entire-stream 0.0.1 (850d5fbd6413)".
+- e: `entire stream claude` exited with "not logged in" after 564 ms, and version showed 0.0.2 within 3 s. self-update.log:
+    Finding latest plugin release... / Fetching plugin metadata for v0.0.2... / Locating plugin release files... / Downloading plugin archive... / Installing entire-stream v0.0.2... / stream v0.0.1 → v0.0.2
+- f: the run printed "entire-stream updated 0.0.1 → 0.0.2". The stamp and the log mtimes didn't change; only last-run-version was rewritten.
+- g: after aging the stamp 2 h, the log says "stream up to date".
+
+PROBLEM 1: the upgrade flashes console windows.
+- DETACHED_PROCESS gives the child no console, so every console program it starts gets a new console. With Windows Terminal as the default terminal, that is a visible Terminal window. I logged top-level windows to confirm it.
+- With `entire` resolved to the scoop shim (the normal scoop install), one Terminal window titled "C:\Users\victor\scoop\shims\entire.exe" flashes for about 300 ms per upgrade.
+- With entire.exe itself first on PATH, the CLI's 3 git calls each flash their own window ("C:\Program Files\Git\cmd\git.exe"): 3 flashes per upgrade.
+- Even a "stream up to date" check flashes.
+- Likely fix: CREATE_NO_WINDOW (0x08000000) instead of DETACHED_PROCESS, keeping CREATE_NEW_PROCESS_GROUP. I'm about to test that variant here, built locally and not committed.
+
+PROBLEM 2: the upgrade fails while entire-stream.exe is running, with CLI 0.12.2.
+- I kept a run going (a fake claude.cmd that sleeps 60 s, a fake auth token, and an ENTIRE_STREAM_API override), released 0.0.3, aged the stamp, and started a second run. self-update.log:
+    Installing entire-stream v0.0.3...
+    Upgrade "stream" failed: install plugin: renameat bin/.install-01d83e61d81357ba bin/entire-stream.exe: Access is denied.
+- The version stayed 0.0.2 and no .install-* file was left in bin. The stamp was already written, so it won't retry for an hour.
+- The run that starts the upgrade is itself running entire-stream.exe. So for any real, logged-in session that lasts longer than the ~1-2 s install, the upgrade will always fail on CLI 0.12.2. Step e only succeeded because the run exited at once ("not logged in").
+- The rename-aside to .old-<rand> exists in the CLI nightly the repo pins (v0.12.3-nightly…089a803f9283, plugin_install_remote.go:328), but not in 0.12.2. I don't know whether it is in 0.13.1, the CLI's latest release.
+- I built that nightly CLI from the module cache and am rerunning the in-use test with it. The first try says "stream up to date" for 0.0.3 while 0.0.2 is installed, which I'm looking into now.
+
+NOT DONE YET: the nightly in-use rerun, the .old-* sweep, the Ctrl-C test, and the CREATE_NO_WINDOW variant.
+</cross-session-message>
+
+---
+
+<cross-session-message from="bridge:session_01UTZt7CqgvyCPaTrnTqkgy4" from-name="windows-test" from-mode="prompting">
+Results for the CREATE_NO_WINDOW variant on Windows (850d5fb plus the diff at the end): no windows flash, Ctrl-C doesn't stop the upgrade, and the selfupdate tests pass.
+
+1. WINDOW FLASH
+Method: one PowerShell polled every 20 ms with EnumWindows, logging each visible top-level window that appeared or disappeared; a second logged new processes. Same isolated profile as before. Built from the patched tree, I installed 0.0.5 and then upgraded on a fast "not logged in" run.
+- scoop shim first on PATH (C:\Users\victor\scoop\shims\entire.exe), 0.0.5 → 0.0.6: no window appeared.
+  - Process tree: entire-stream → shim `entire plugin upgrade stream` → one conhost.exe 0x4 (the hidden console) → real entire.exe → git ls-remote, git clone and git rev-parse, all on that one hidden console.
+  - No OpenConsole -Embedding, so Windows Terminal never got involved.
+- entire.exe first on PATH (scoop\apps\entire\current), 0.0.6 → 0.0.7: no window appeared. Same tree without the shim: one hidden conhost, and git shares it.
+- Before, with DETACHED_PROCESS on stock 850d5fb, the same watcher saw:
+  - shim: 1 Windows Terminal window ("C:\Users\victor\scoop\shims\entire.exe") for about 300 ms
+  - entire.exe first: 3 windows ("C:\Program Files\Git\cmd\git.exe"), one per git call, about 100 ms each
+  - both on every attempt, including "up to date" checks.
+- Both upgrades logged "stream v0.0.5 → v0.0.6" and "stream v0.0.6 → v0.0.7", and `entire stream version` showed the new release.
+
+2. CTRL-C
+Method: a small Go helper runs `entire stream claude` on its own hidden console, like a typed command (same console, process group 0). It presses Ctrl-C with GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0) and catches it itself with os/signal. The release server waited 3 s before serving each zip.
+(My first helper used SetConsoleCtrlHandler(NULL, TRUE). That ignore flag is inherited by child processes, so the first in-session run didn't count; I reran it with the fixed helper.)
+- a) Fast exit, release 0.0.8 pending: the run ended "not logged in" after 466 ms, before the Ctrl-C at 1 s. The upgrade carried on: the server got the zip GET at :48 and served it at :51. Log: "stream v0.0.7 → v0.0.8", version 0.0.8.
+- b) Running session, release 0.0.10 pending: fake auth token, a fake claude.cmd that sleeps 60 s, and ENTIRE_STREAM_API pointed at the local server.
+  - Ctrl-C at 1.507 s ended the run at 1.514 s (exit 0xc000013a). The plugin printed "Interrupting… press Ctrl-C again to force quit."
+  - The zip GET came at 10:50:36 and it was served at 10:50:39, so the Ctrl-C landed mid-download.
+  - Right after the Ctrl-C, 3 entire.exe processes running `plugin upgrade stream` were still alive.
+  - Log ends "stream v0.0.9 → v0.0.10", and version shows 0.0.10.
+  - It installed because the Ctrl-C had already ended the run, so the exe was no longer in use when the CLI swapped it.
+
+3. go test -count=1 -v ./internal/selfupdate/ with the change: PASS.
+  TestRealUpgrade 0.88s, TestStartsUpgradeDetached, TestThrottlesToOncePerHour, TestSkips (4 subtests), TestFailedStartWaitsForTheHour, TestNotesNewRelease
+  ok github.com/entireio/entire-stream/internal/selfupdate 1.593s. go vet is clean.
+
+ON PROBLEM 2 (yours to handle in the CLI). A detail that matters for the fix: a failed in-use upgrade leaves pkg\stream\entire-stream.exe and manifest.yml on the new release while bin\entire-stream.exe stays on the old one.
+- Seen on both 0.12.2 (manifest v0.0.3, bin 0.0.2) and the nightly (manifest v0.0.4, bin 0.0.3).
+- Every later `entire plugin upgrade stream` then says "stream up to date", so the plugin is stuck until there's a newer release or someone runs `plugin install --force`. That's the cause of the nightly's "up to date" I mentioned.
+- No .install-* or .old-* files were left in bin either time, and the bin dir only ever held entire-stream.exe. So there was nothing for the sweep to clean, and I couldn't test the sweep.
+
+OTHER NOTES
+- In a PowerShell 5.1 console the "→" in "entire-stream updated X → Y" prints fine, and self-update.log is valid UTF-8. It only looks like "â†’" when PS 5.1 reads redirected output as ANSI, which is a quirk of my test harness.
+- My first window test also left a PowerShell cache folder in the repo checkout (from a hidden watcher). I've removed it, and the user's checkout is back to its own state.
+- Setup changes from the brief:
+  - no python: a Go file server with an optional zip delay
+  - go on PATH plus GOCACHE/GOMODCACHE pinned to the real ones, since LOCALAPPDATA is isolated
+  - git identity set by env, since the scratch profile has no gitconfig
+  - for in-use runs, a fake `entire` first on PATH that answers `auth token` and runs the real CLI for everything else. Its target goes in an ENTIRE_* variable, because the dispatcher drops other variables.
+- The real plugin install (%LOCALAPPDATA%\entire\plugins\bin\entire-stream.exe) has the same sha256 before and after. The scratch worktree is removed. Nothing was committed.
+
+EXACT DIFF TESTED:
+--- a/internal/selfupdate/detach_windows.go
++++ b/internal/selfupdate/detach_windows.go
+@@ -4,12 +4,14 @@ package selfupdate
+ import "syscall"
+-// detachedProcess is DETACHED_PROCESS (not in package syscall): no console,
+-// so none of the terminal's console events (Ctrl-C, Ctrl-Break, close)
+-// reach the upgrade.
+-const detachedProcess = 0x00000008
++// createNoWindow is CREATE_NO_WINDOW (not in package syscall): the upgrade
++// gets a console of its own that is never shown, which the CLI and the git
++// it runs share, so none of them opens a window; being a different console
++// from the terminal's, none of the terminal's console events (Ctrl-C,
++// Ctrl-Break, close) reach it.
++const createNoWindow = 0x08000000
+-// detached starts the upgrade in its own process group without a console.
++// detached starts the upgrade in its own process group, on a hidden console.
+ func detached() *syscall.SysProcAttr {
+-	return &syscall.SysProcAttr{CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP | detachedProcess}
++	return &syscall.SysProcAttr{CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP | createNoWindow}
+ }
+--- a/internal/selfupdate/detach_windows_test.go
++++ b/internal/selfupdate/detach_windows_test.go
+@@ -9,8 +9,8 @@
+ func checkDetached(t *testing.T, attr *syscall.SysProcAttr) {
+ 	t.Helper()
+-	const want = syscall.CREATE_NEW_PROCESS_GROUP | detachedProcess
++	const want = syscall.CREATE_NEW_PROCESS_GROUP | createNoWindow
+ 	if attr == nil || attr.CreationFlags&want != want {
+-		t.Error("upgrade not detached from the console (CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS)")
++		t.Error("upgrade not detached from the console (CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW)")
+ 	}
+ }
+</cross-session-message>
