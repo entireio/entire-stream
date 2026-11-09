@@ -29,7 +29,7 @@ const (
 
 // Command is entire stream cursor.
 func Command(in io.Reader, out, errout io.Writer) *cobra.Command {
-	return agentrun.Command(Name, "Run Cursor (cursor-agent) here and stream it", func(ctx context.Context, args []string) error {
+	return agentrun.Command(Name, "Cursor CLI (cursor-agent)", func(ctx context.Context, args []string) error {
 		return Run(ctx, args, in, out, errout)
 	})
 }

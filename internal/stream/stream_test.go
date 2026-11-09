@@ -43,7 +43,7 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	streaming := []string{"context"} // claude's and attach's flags
-	top := []string{"entire stream [command]"}
+	top := []string{"entire stream [command]", "Run an agent here and stream its session:\n  claude ", "Other commands:\n  attach "}
 	for _, c := range []string{claude.Name, pi.Name, droid.Name, cursor.Name, "attach", listCmd, versionCmd} {
 		top = append(top, "\n  "+c+" ")
 	}

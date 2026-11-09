@@ -36,6 +36,12 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 	return root.ExecuteContext(ctx) //nolint:wrapcheck // the subcommand's own error, as main reports it
 }
 
+// The groups of entire stream's commands in its help.
+const (
+	agentsGroup = "agents"
+	otherGroup  = "other"
+)
+
 // newRootCmd is entire stream: it does nothing itself, so cobra lists its
 // subcommands. Each subcommand parses its own arguments (flags, -h and
 // what follows --), so cobra passes them through untouched.
@@ -52,11 +58,22 @@ func newRootCmd(in io.Reader, out, errout io.Writer) *cobra.Command {
 	root.SetIn(in)
 	root.SetOut(out)
 	root.SetErr(errout)
-	root.AddCommand(
+	// The agents' commands, then the rest (help included).
+	root.AddGroup(
+		&cobra.Group{ID: agentsGroup, Title: "Run an agent here and stream its session:"},
+		&cobra.Group{ID: otherGroup, Title: "Other commands:"},
+	)
+	root.SetHelpCommandGroupID(otherGroup)
+	for _, cmd := range []*cobra.Command{
 		claude.Command(in, out, errout),
 		pi.Command(in, out, errout),
 		droid.Command(in, out, errout),
 		cursor.Command(in, out, errout),
+	} {
+		cmd.GroupID = agentsGroup
+		root.AddCommand(cmd)
+	}
+	for _, cmd := range []*cobra.Command{
 		agentrun.Command("attach", "Stream a session that is already open, until Ctrl-C", func(ctx context.Context, args []string) error {
 			return runAttach(ctx, args, errout)
 		}),
@@ -66,7 +83,10 @@ func newRootCmd(in io.Reader, out, errout io.Writer) *cobra.Command {
 		agentrun.Command(versionCmd, "Print this build's version", func(_ context.Context, args []string) error {
 			return runVersion(args, out, errout)
 		}),
-	)
+	} {
+		cmd.GroupID = otherGroup
+		root.AddCommand(cmd)
+	}
 	agentHelpCmd := agentrun.Command("agent-help", "Help for agents, as text or --json", func(_ context.Context, args []string) error {
 		var help strings.Builder
 		root.InitDefaultHelpFlag() // as entire stream -h shows it

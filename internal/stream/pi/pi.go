@@ -29,7 +29,7 @@ const Name = piBinName
 
 // Command is entire stream pi.
 func Command(in io.Reader, out, errout io.Writer) *cobra.Command {
-	return agentrun.Command(Name, "Run Pi here and stream it", func(ctx context.Context, args []string) error {
+	return agentrun.Command(Name, "Pi", func(ctx context.Context, args []string) error {
 		return Run(ctx, args, in, out, errout)
 	})
 }

@@ -27,7 +27,7 @@ const Name = claudeBinName
 
 // Command is entire stream claude.
 func Command(in io.Reader, out, errout io.Writer) *cobra.Command {
-	return agentrun.Command(Name, "Run Claude here and stream it", func(ctx context.Context, args []string) error {
+	return agentrun.Command(Name, "Claude Code", func(ctx context.Context, args []string) error {
 		return Run(ctx, args, in, out, errout)
 	})
 }
