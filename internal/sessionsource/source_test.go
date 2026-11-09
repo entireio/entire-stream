@@ -912,7 +912,8 @@ func openShared(path string) (*os.File, error) {
 func TestTranscriptIsClosedBetweenReads(t *testing.T) {
 	data := readFixture(t, fixtures[0])
 	whole := drain(t, newTestSource(t, fileTranscript(fixtures[0])))
-	cut := producingLines(data)[1]
+	before, _, _ := splitAtMiddleLine(data)
+	cut := len(before)
 
 	path := writeTemp(t, data[:cut])
 	s := newTestSource(t, fileTranscript(path))
@@ -929,12 +930,35 @@ func TestTranscriptIsClosedBetweenReads(t *testing.T) {
 	}
 }
 
+// A transcript rewritten in place while closed between reads, still the same
+// file to os.SameFile (as one deleted and recreated where the filesystem
+// reuses its inode is), with what was read changed and as much or more after
+// it: reading on from the offset would stream another file's bytes, so Next
+// reports it shrunk.
+func TestRewrittenSameFileIsNotReadOn(t *testing.T) {
+	data := readFixture(t, fixtures[0])
+	before, _, _ := splitAtMiddleLine(data)
+	cut := len(before)
+	path := writeTemp(t, data[:cut])
+	s := newTestSource(t, fileTranscript(path))
+	drain(t, s)
+	other := bytes.Clone(data)
+	copy(other[cut-8:cut-1], "XXXXXXX")
+	if err := os.WriteFile(path, other, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Next(); !errors.Is(err, ErrTranscriptShrunk) || !strings.Contains(err.Error(), "changed") {
+		t.Fatalf("Next after the transcript was rewritten in place: %v, want ErrTranscriptShrunk (bytes changed)", err)
+	}
+}
+
 // A transcript that can't be reopened for a moment (an agent's rename racing
 // the open) is tried again soon, without an error, until it has failed for
 // the wait; then Next reports it.
 func TestReopenFailureIsRetried(t *testing.T) {
 	data := readFixture(t, fixtures[0])
-	cut := producingLines(data)[1]
+	before, _, _ := splitAtMiddleLine(data)
+	cut := len(before)
 	path := writeTemp(t, data[:cut])
 	failing := false
 	tr := fileTranscript(path)

@@ -338,8 +338,14 @@ func (s *source) park() error {
 	if err != nil {
 		return fmt.Errorf("sessionsource: transcript of session %s: %w", s.t.SessionID, err)
 	}
-	if !s.t.RewritesInPlace && info.Size() < s.off {
-		return fmt.Errorf("%w: %d bytes, %d already read", ErrTranscriptShrunk, info.Size(), s.off)
+	if !s.t.RewritesInPlace {
+		if info.Size() < s.off {
+			return fmt.Errorf("%w: %d bytes, %d already read", ErrTranscriptShrunk, info.Size(), s.off)
+		}
+		// Kept by each read when rewritten in place (checkRead).
+		if err := s.keepTail(); err != nil {
+			return err
+		}
 	}
 	_ = s.f.Close()
 	s.f, s.held = nil, info
@@ -374,15 +380,55 @@ func (s *source) resume() error {
 	case !os.SameFile(s.held, info):
 		err = fmt.Errorf("%w: a different file is at its path now", ErrTranscriptShrunk)
 	default:
-		if _, err = f.Seek(s.off, io.SeekStart); err != nil {
-			err = fmt.Errorf("sessionsource: transcript of session %s: %w", s.t.SessionID, err)
+		s.f = f
+		if err = s.checkResumed(info); err == nil {
+			if _, err = f.Seek(s.off, io.SeekStart); err != nil {
+				err = fmt.Errorf("sessionsource: transcript of session %s: %w", s.t.SessionID, err)
+			}
 		}
 	}
 	if err != nil {
 		_ = f.Close()
+		s.f = nil
 		return err
 	}
-	s.f, s.held = f, nil
+	s.held = nil
+	return nil
+}
+
+// checkResumed checks that the reopened transcript, the same file as far as
+// os.SameFile can tell, still holds what was read: no shorter than s.off,
+// with the last bytes read in place (checkTail). Closed between reads, a
+// transcript truncated and rewritten, or deleted and recreated where the
+// filesystem reuses its inode, passes os.SameFile.
+func (s *source) checkResumed(info os.FileInfo) error {
+	if info.Size() < s.off {
+		if s.t.RewritesInPlace {
+			return fmt.Errorf("%w: %d bytes, %d already read", errRewritten, info.Size(), s.off)
+		}
+		return fmt.Errorf("%w: %d bytes, %d already read", ErrTranscriptShrunk, info.Size(), s.off)
+	}
+	if err := s.checkTail(); err != nil {
+		if errors.Is(err, errRewritten) && !s.t.RewritesInPlace {
+			return fmt.Errorf("%w: the bytes before offset %d changed", ErrTranscriptShrunk, s.off)
+		}
+		return err
+	}
+	return nil
+}
+
+// keepTail keeps, in s.tail, the last bytes read (at most tailSize) for
+// checkResumed: a transcript not rewritten in place keeps none while read.
+func (s *source) keepTail() error {
+	n := min(int64(tailSize), s.off)
+	if int64(cap(s.tail)) < n {
+		s.tail = make([]byte, 0, tailSize)
+	}
+	s.tail = s.tail[:n]
+	if _, err := s.f.ReadAt(s.tail, s.off-n); err != nil {
+		s.tail = s.tail[:0]
+		return fmt.Errorf("sessionsource: reading transcript of session %s: %w", s.t.SessionID, err)
+	}
 	return nil
 }
 

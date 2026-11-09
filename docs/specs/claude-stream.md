@@ -237,9 +237,13 @@ is at its path (truncated or replaced while streaming). It matches
 `livestream.ErrSourceChanged`, so the stream starts a new one. That is the
 default: a transcript is append-only (Claude, Pi).
 The transcript is open only while it is read: at its end `Next` checks the
-size (or the windows below), closes it, keeping the offset and the file's
-identity, and the next read reopens it there, a different file at its path
-being a replaced one, as above. Nothing opens the path while it is read.
+size (or the windows below), closes it, keeping the offset, the file's
+identity and the last 1 KiB read, and the next read reopens it there, a
+different file at its path being a replaced one, as above. The same file
+must also be no shorter than the offset and still hold that last 1 KiB at
+it (the windows below, when rewritten in place): closed, a file truncated
+and rewritten, or deleted and recreated on a filesystem that reuses its
+inode, is the same file to its identity. Nothing opens the path while it is read.
 Windows refuses to rename a file over one another process has open, whatever
 it shares, so a held transcript would make an agent's atomic replace
 (Droid's and Cursor's rewrites, Node's `write-file-atomic`) fail. A reopen
