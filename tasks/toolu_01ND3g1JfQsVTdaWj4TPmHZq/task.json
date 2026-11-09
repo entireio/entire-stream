@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01ND3g1JfQsVTdaWj4TPmHZq",
+  "agent_id": "a11404c5ba91d796c",
+  "subagent_type": "general-purpose",
+  "task_description": "Spike: Codex headless input",
+  "token_usage": {
+    "input_tokens": 120,
+    "cache_creation_tokens": 138033,
+    "cache_read_tokens": 6031631,
+    "output_tokens": 5107,
+    "api_call_count": 60
+  },
+  "started_at": "2026-11-09T15:57:23.182875+09:00",
+  "completed_at": "2026-11-09T16:18:53.024995+09:00"
+}

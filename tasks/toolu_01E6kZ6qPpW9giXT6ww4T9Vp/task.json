@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01E6kZ6qPpW9giXT6ww4T9Vp",
+  "agent_id": "a58cbae854f9d3f02",
+  "subagent_type": "general-purpose",
+  "task_description": "Spike: Claude Code headless input",
+  "token_usage": {
+    "input_tokens": 90,
+    "cache_creation_tokens": 123933,
+    "cache_read_tokens": 4317859,
+    "output_tokens": 5816,
+    "api_call_count": 45
+  },
+  "started_at": "2026-11-09T15:57:23.682402+09:00",
+  "completed_at": "2026-11-09T16:14:06.681659+09:00"
+}

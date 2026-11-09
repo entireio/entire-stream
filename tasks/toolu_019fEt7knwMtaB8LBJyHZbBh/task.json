@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_019fEt7knwMtaB8LBJyHZbBh",
+  "agent_id": "aea827273681326db",
+  "subagent_type": "general-purpose",
+  "task_description": "Spike: OpenCode headless input",
+  "token_usage": {
+    "input_tokens": 130,
+    "cache_creation_tokens": 150397,
+    "cache_read_tokens": 6894306,
+    "output_tokens": 9680,
+    "api_call_count": 65
+  },
+  "started_at": "2026-11-09T15:57:23.18312+09:00",
+  "completed_at": "2026-11-09T16:20:20.268143+09:00"
+}
