@@ -1,0 +1,30 @@
+{
+  "cli_version": "0.11.6-nightly.202610180623.a334cb698.0.20261019104705-f36367e6fd2f",
+  "checkpoint_id": "01M70CM8H8JZKFZHEWDJV3ANYS",
+  "strategy": "manual-commit",
+  "branch": "victor/stream-windows",
+  "checkpoints_count": 7,
+  "files_touched": [
+    "docs/stream-architecture.md",
+    "internal/droid/folder_other.go",
+    "internal/droid/folder_windows.go",
+    "internal/droid/folder_windows_test.go",
+    "internal/droid/locate.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 34,
+    "cache_creation_tokens": 19294,
+    "cache_read_tokens": 1533838,
+    "output_tokens": 8988,
+    "api_call_count": 16
+  }
+}
