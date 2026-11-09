@@ -57,3 +57,7 @@ func TestLatestInAFolderEnteredByItsShortName(t *testing.T) {
 		t.Fatalf("Latest = %+v, %v; want the session in %s", s, err, folderName(repo))
 	}
 }
+
+// linkedCWD is the cwd Droid reports when launched through link, a link to
+// repo: GetCurrentDirectory keeps the link.
+func linkedCWD(link, _ string) string { return link }
