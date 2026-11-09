@@ -568,4 +568,12 @@ what, why, and where it goes, following
     install`/`upgrade` works while entireio/entire-stream is internal: the
     CLI lists tags with git's credentials but downloads release assets with
     a plain HTTPS GET, so an upgrade from a non-public repo may fail (it
-    would show in `self-update.log`).
+    would show in `self-update.log`). On Windows the upgrade fails while any
+    `entire-stream.exe` runs, which includes the run that started it: the
+    CLI swaps `bin\entire-stream.exe` with a plain rename (`plugin_store.go`,
+    v0.13.1 and main), without the rename-aside fallback `replaceBinary`
+    gives the `pkg\` copy, so it gets "Access is denied". It also leaves the
+    manifest and `pkg\` on the new release while `bin\` stays on the old one,
+    so later upgrades say "up to date" until a newer release or `plugin
+    install --force`. Fix in the CLI (rename the running entry aside, then
+    retry) before Windows testers rely on this.

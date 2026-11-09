@@ -9,8 +9,8 @@ import (
 
 func checkDetached(t *testing.T, attr *syscall.SysProcAttr) {
 	t.Helper()
-	const want = syscall.CREATE_NEW_PROCESS_GROUP | detachedProcess
+	const want = syscall.CREATE_NEW_PROCESS_GROUP | createNoWindow
 	if attr == nil || attr.CreationFlags&want != want {
-		t.Error("upgrade not detached from the console (CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS)")
+		t.Error("upgrade not detached from the console (CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW)")
 	}
 }
