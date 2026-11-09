@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>b82ugi1zp</task-id>
+<tool-use-id>toolu_01RKkCdLFjc51C5ptDfTumFa</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-worktree-silver-cloud-a60f/d8d3bb30-54f6-49a7-a4a1-3bad01d9d265/tasks/b82ugi1zp.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for the Windows run and show package times" completed (exit code 0)</summary>
+</task-notification>
