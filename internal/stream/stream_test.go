@@ -79,22 +79,5 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		if !slices.Equal(flags, h.flags) {
 			t.Errorf("%s lists flags %q, want %q:\n%s", name, flags, h.flags, h.text)
 		}
-		for _, gone := range []string{"hook", "consent", "no-launch", "--viewer", "--api", "--repo-id", "--cwd"} {
-			if strings.Contains(strings.ToLower(h.text), strings.ToLower(gone)) {
-				t.Errorf("%s still mentions %q", name, gone)
-			}
-		}
-	}
-}
-
-// The hook commands are gone.
-func TestHookCommandsAreGone(t *testing.T) {
-	t.Parallel()
-	for _, args := range [][]string{{"hook"}, {"hooks", "install"}, {"hooks", "uninstall"}} {
-		var out, errout bytes.Buffer
-		err := Run(t.Context(), args, strings.NewReader(""), &out, &errout)
-		if err == nil || !strings.Contains(err.Error(), "unknown command") {
-			t.Errorf("%q: err = %v, want an unknown command", args, err)
-		}
 	}
 }

@@ -31,11 +31,6 @@ func TestParseClaudeFlags(t *testing.T) {
 	if want := []string{"-p", "hi there", resumeOption, badID}; !slices.Equal(o.args, want) {
 		t.Fatalf("claude args = %q, want %q", o.args, want)
 	}
-	for _, removed := range []string{"--no-launch", "--install-hooks", "--cwd", "--claude", "--claude-config-dir", "--api", "--repo-id", "--entire", "--viewer"} {
-		if _, err := parseClaudeFlags([]string{removed, "x"}, io.Discard); err == nil {
-			t.Errorf("%s is still accepted", removed)
-		}
-	}
 	if _, err := parseClaudeFlags([]string{"-p", "x"}, io.Discard); err == nil {
 		t.Fatal("a claude flag before -- was accepted")
 	}

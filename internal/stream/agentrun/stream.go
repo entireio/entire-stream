@@ -27,7 +27,7 @@ import (
 // environment only (the dispatcher forwards ENTIRE_* to plugins).
 const (
 	APIEnv    = "ENTIRE_STREAM_API"     // entire-api base URL instead of the repo's cell
-	RepoIDEnv = "ENTIRE_STREAM_REPO_ID" // repo ULID instead of the resolved one
+	repoIDEnv = "ENTIRE_STREAM_REPO_ID" // repo ULID instead of the resolved one
 )
 
 // entireBin is the entire CLI that gives the token ('entire auth token')
@@ -62,7 +62,7 @@ func StartStreaming(ctx context.Context, o Options, project *Checkout, id string
 	if api := os.Getenv(APIEnv); api != "" {
 		opts = append(opts, entireapi.WithAPIURL(api))
 	}
-	if repoID := os.Getenv(RepoIDEnv); repoID != "" {
+	if repoID := os.Getenv(repoIDEnv); repoID != "" {
 		opts = append(opts, entireapi.WithRepoID(repoID))
 	}
 	creds := entireapi.New(entireBin, o.Context, project.Repo, opts...)
