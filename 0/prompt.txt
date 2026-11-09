@@ -1,0 +1,60 @@
+this is the help text right now:
+
+
+<pasted_content id="0f5e">
+Stream Claude Code, Pi, Droid and Cursor sessions to Entire, live
+
+Usage:
+  entire stream [command]
+
+Available Commands:
+  attach      Stream a session that is already open, until Ctrl-C
+  claude      Run Claude here and stream it
+  cursor      Run Cursor (cursor-agent) here and stream it
+  droid       Run Droid here and stream it
+  help        Help about any command
+  list        List this checkout's sessions
+  pi          Run Pi here and stream it
+  version     Print this build's version
+
+Flags:
+  -h, --help   help for entire stream
+
+Use "entire stream [command] --help" for more information about a command.
+</pasted_content id="0f5e">
+
+
+I'm thingking on having different command groups. 1 would be all the run agent + stream and rest attach,list,version,help
+
+---
+
+are we printing the plugin version into the logs?
+
+---
+
+Address Entire trail finding 01M6ZZVFY2AF07492450ZB310C (medium, internal/stream/agentrun/launch.go:112): The old `interruptGrace` handling was removed. Previously a SIGINT within 2s of the agent exiting was ignored, because it was the second Ctrl-C of the usual double-Ctrl-C quit. Now any SIGINT during the wind-down calls `cancel()`. The final transcript read, close and flush are aborted, and the stream is left open. Trailing events can be lost, or the session is never closed, on a normal quit. Restore the grace window, or only treat SIGINT as a stop request after a delay.
+Read it with `entire trail finding show 01M6ZZVFY2AF07492450ZB310C` first.
+
+---
+
+is all the code pushed?
+
+---
+
+did i ask you about whether or not are we checking agent specific flags ?
+
+---
+
+2. how do we do it for other agents?
+
+---
+
+I would drop all the args maps, and so far, just keep the very specific flags we need for the purpose you just told me, to know which session id is about to be created so we can later on, track those session files.
+
+---
+
+add a follow up to reconsider this way to know which session id we have to track, it's a bit flaky inspect the flags to find out that session id, there should be another way to do so, but not in this PR
+
+---
+
+push it all!

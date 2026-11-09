@@ -1,0 +1,30 @@
+{
+  "cli_version": "0.11.6-nightly.202610180623.a334cb698.0.20261019104705-f36367e6fd2f",
+  "checkpoint_id": "01M70240T55R2NGWQARYMPM4XZ",
+  "strategy": "manual-commit",
+  "branch": "worktree/brave-stone-dcf0",
+  "checkpoints_count": 6,
+  "files_touched": [
+    "internal/stream/claude/claude.go",
+    "internal/stream/cursor/cursor.go",
+    "internal/stream/pi/pi.go",
+    "internal/stream/stream.go",
+    "internal/stream/stream_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 96,
+    "cache_creation_tokens": 70937,
+    "cache_read_tokens": 17210401,
+    "output_tokens": 32801,
+    "api_call_count": 42
+  }
+}
