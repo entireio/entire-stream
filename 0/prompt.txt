@@ -1,0 +1,64 @@
+<cross-session-message from="uds:/tmp/cc-socks/11494.sock" from-name="cli-a6" from-mode="prompting">
+Task: implement a background self-upgrade in entire-stream (~/wks/entire/entire-stream) so testers stay current, with tests.
+
+Context (verified in a session in the entire CLI repo):
+- entire-stream is an Entire CLI plugin (entire-plugin.yml name: stream). Installed via `entire plugin install <repo url>`; updated via `entire plugin upgrade stream`. The CLI itself only prints a 24h update notice, never auto-installs plugins.
+- goreleaser builds darwin/linux only (amd64, arm64). `internal/streamcmd.version` is set via ldflags only on releases; it's empty for dev builds.
+- CLI's `entire plugin upgrade` swaps the binary with an atomic rename (cmd/entire/cli/plugin_install_remote.go:334 in the cli repo), so replacing the binary while it runs is safe on Unix. There's no lock; concurrent upgrades just land the same tag, which is harmless.
+- streamcmd already shells out to `entire` from PATH (const entireBin in internal/streamcmd/streamcmd.go).
+- Only stable semver tags are picked by upgrade (prereleases ignored; --pin installs are skipped). Testers should get v0.x.y tags.
+- Open risk, not part of this task but worth knowing: entireio/entire-stream is INTERNAL with no releases yet. The CLI lists tags with the user's git credentials but downloads release assets with a plain HTTPS GET (no credential helper), so installs/upgrades from a non-public repo may fail. Untested.
+
+Design to implement:
+1. New package internal/selfupdate with `Start(release string)`:
+   - Return immediately if release == "" (dev build) or any of ENTIRE_NO_AUTO_UPDATE, ENTIRE_STREAM_NO_SELF_UPDATE, CI is set.
+   - State dir: os.UserCacheDir()/entire-stream (0700).
+   - Throttle: stamp file self-update.stamp; skip if mtime < 1h ago. Write the stamp BEFORE spawning, so failures don't retry for an hour and an unwritable cache costs nothing (mirrors the CLI's plugin version check).
+   - Spawn `entire plugin upgrade stream` via exec.LookPath("entire") + exec.Command (NOT CommandContext, so Ctrl-C/ctx cancel doesn't kill a half-done upgrade). Use SysProcAttr{Setsid: true} so it's out of the terminal's process group and has no controlling TTY. Stdin nil, stdout/stderr to <cache>/entire-stream/self-update.log (truncate). Env: os.Environ() plus ENTIRE_NO_AUTO_UPDATE=1 (skip the CLI's own update check in the child) and GIT_TERMINAL_PROMPT=0 (ls-remote must never prompt). cmd.Start() then Process.Release(); never wait, never fail the run.
+   - The unix implementation goes behind `//go:build unix`; a no-op Start goes in a `!unix` file.
+2. Call selfupdate.Start(version) in streamcmd.Run (internal/streamcmd/streamcmd.go ~182), only for the agent-launching subcommands: claude, pi, droidBinName, cursorAgent, attach. Not for version/list/help/agent-help.
+3. Optional: record the last-run version in the cache dir, and print a one-line "entire-stream updated X → Y" to stderr on the first run of a new version.
+4. Tests: inject seams for LookPath/process start and the cache dir (t.TempDir()). Cover: throttle (second call within the hour doesn't spawn), each opt-out env, empty release skips, the child's args/env/Setsid. Follow the repo's own conventions (read its AGENTS.md first; t.Parallel except where t.Setenv is used).
+5. Run the repo's lint/test tasks (see mise.toml) before reporting back. Don't commit or push unless the user asks.
+
+This is meant for the testing phase only; note in a doc comment that it's temporary.
+</cross-session-message>
+
+---
+
+how does it work?
+
+---
+
+proof me it works. Don't add anything to skip it. it is enable by default. if we need that, we will add it later on
+
+---
+
+show me how it works highlevel vision.
+
+---
+
+a few questions:
+- where do we store the version check cache? 
+- does the auto-upgrade works while streaming sessions? as we replace the binary that is being used
+- do we have any skip/it mode to manage this autoupgrade?
+
+---
+
+is it the simplest way to implement this feature? btw, it should also work on Windows
+
+---
+
+where does this code live inside the proejct? is it under its own module?
+
+---
+
+what is the piece of code that enables/disables this mecanisim?
+
+---
+
+there is a remote session running on real windows, called windows-test, talk to him so it can test this autoupgrade feature on real windows.
+
+---
+
+commit unsign

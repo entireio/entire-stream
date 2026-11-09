@@ -1,0 +1,32 @@
+{
+  "cli_version": "0.11.6-nightly.202610180623.a334cb698.0.20261019104705-f36367e6fd2f",
+  "checkpoint_id": "01M6ZX1T2NH09N73DTVPXHY9JB",
+  "strategy": "manual-commit",
+  "branch": "worktree/silver-meadow-cb6f",
+  "checkpoints_count": 5,
+  "files_touched": [
+    "AGENTS.md",
+    "docs/stream-architecture.md",
+    "docs/stream-followups.md",
+    "internal/archtest/imports_test.go",
+    "internal/selfupdate/selfupdate.go",
+    "internal/selfupdate/selfupdate_test.go",
+    "internal/streamcmd/streamcmd.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 134,
+    "cache_creation_tokens": 107348,
+    "cache_read_tokens": 5353247,
+    "output_tokens": 48529,
+    "api_call_count": 57
+  }
+}
