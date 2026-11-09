@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_016Jo66j6F2CFYCFV9iH3NSJ",
+  "agent_id": "a421905dfc16d757f",
+  "subagent_type": "Explore",
+  "task_description": "Summarize entire-stream repo",
+  "token_usage": {
+    "input_tokens": 20,
+    "cache_creation_tokens": 56102,
+    "cache_read_tokens": 359524,
+    "output_tokens": 4714,
+    "api_call_count": 10
+  },
+  "started_at": "2026-11-09T11:19:30.0534879Z",
+  "completed_at": "2026-11-09T11:20:23.39553Z"
+}
