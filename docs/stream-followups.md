@@ -568,15 +568,16 @@ what, why, and where it goes, following
     matching `stream-replay --check`; but no model login worked, so every
     reply was an error message. Where: a manual run; fixes in `opencode`.
 
-62. **A change made while an export ran, after a quiet spell.** What: a
-    cheaper and exact change signal. Why: a change of the session made while
-    `opencode` ran is taken for the run's own (the database's state when it
-    exited is the baseline). For 10 s after an export that changed
-    something the session is exported every 2 s, which covers a turn; a
-    write landing during an export after the session was quiet longer (an
-    export another session's change caused) waits for the session's next
-    change or the export at the end. Where: `opencode` (`follower.look`):
-    OpenCode's own `time.updated` of the session, via `session list`.
+62. **A change made while a confirming export ran.** What: a cheaper and
+    exact change signal. Why: a change of the session made while `opencode`
+    ran is taken for the run's own (the database's state when it exited is
+    the baseline). An export that changed something is followed by 10 s of
+    exports every 2 s, and one that changed nothing while the database
+    changed under it by one confirming export; a write landing during that
+    confirming export (which asks for no other, or opencode's own touch
+    would loop) waits for the session's next change or the export at the
+    end. Where: `opencode` (`follower.look`): OpenCode's own `time.updated`
+    of the session, via `session list`.
 
 64. **Session logs pile up and grow.** What: prune old
     `.entire/tmp/opencode/` logs (as the status logs are, keeping those of

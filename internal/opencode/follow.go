@@ -60,8 +60,10 @@ const NotStreaming = "Not streaming OpenCode session"
 // it ran isn't left waiting for the next. opencode itself touches the
 // database, so a change it made (its files as they were when it exited) is
 // not taken for one of the session's; a change of the session's made while
-// opencode ran looks the same, so for 10 s after an export that changed
-// something the session is exported every 2 s whatever the database shows.
+// opencode ran looks the same, so an export that changed nothing while the
+// database changed under it is confirmed by one more, and for 10 s after an
+// export that changed something the session is exported every 2 s whatever
+// the database shows.
 // An export that fails is reported and tried again on the next change.
 //
 // For a new session (Expect), each change first runs `opencode session
@@ -158,6 +160,9 @@ type follower struct {
 	print string    // the database files as the last opencode run left them
 	last  time.Time // when the last opencode run ended
 	again bool      // the last export changed something: export once more
+	// confirming: the next export confirms one that changed nothing while
+	// the database changed under it.
+	confirming bool
 	// activeUntil is when the session stops being exported every poll
 	// (active after an export that changed something).
 	activeUntil time.Time
@@ -206,7 +211,8 @@ func (f *follower) look(force bool) {
 	if f.ambiguous || !force && f.fingerprint() == f.print {
 		return
 	}
-	f.again = false
+	confirming := f.confirming
+	f.again, f.confirming = false, false
 	defer func() { f.print, f.last = f.fingerprint(), time.Now() }()
 	if f.s.ID == "" && !f.discover() {
 		return
@@ -214,13 +220,20 @@ func (f *follower) look(force bool) {
 	if f.sess == nil && !f.start() {
 		return
 	}
+	before := f.fingerprint()
 	exported, err := export(f.ctx, f.cfg, f.s.ID)
 	if err == nil {
 		var changed, drops int
 		changed, drops, err = f.log.update(exported)
-		if changed+drops > 0 {
+		switch {
+		case changed+drops > 0:
 			f.again, f.activeUntil = true, time.Now().Add(active)
 			f.sess.Changed()
+		case !confirming && f.fingerprint() != before:
+			// The database changed while opencode ran: its own touch, or
+			// a write the export may have missed. Export once more; that
+			// export's own touch asks for no other.
+			f.again, f.confirming = true, true
 		}
 	}
 	f.failed = err != nil

@@ -402,3 +402,44 @@ func TestFollowExportsAChangeMadeWhileOpenCodeRan(t *testing.T) {
 		})
 	}
 }
+
+// A write that lands while an export runs, after the session went quiet (an
+// export that changes nothing), is taken for opencode's own touch; the
+// confirming export catches it without waiting for the session's next
+// change.
+func TestFollowConfirmsAQuietExport(t *testing.T) {
+	t.Parallel()
+	for _, version := range openCodeVersions {
+		t.Run(version, func(t *testing.T) {
+			t.Parallel()
+			o := newFakeOpenCode(t, version)
+			o.sessions(t, testID, o.cfg.Repo)
+			o.exports(t, "v1_1.json")
+			update(t, o.cfg.Repo, testID, fixture(t, "v1_1.json")) // streamed before: nothing new
+			// While it runs, this export's session gains a message (swap)
+			// and the database changes, after the export read it.
+			script, err := os.ReadFile(o.cfg.Bin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wal := filepath.Join(o.cfg.DataDir, "opencode.db-wal")
+			swap := `if [ -f "$D/swap" ]; then mv "$D/swap" "$D/export-$1.json"; printf x >> '` + wal + `'; fi` + "\n"
+			script = bytes.Replace(script, []byte(`	cat "$D/export-$1.json"`+"\n"), []byte(`	cat "$D/export-$1.json"`+"\n\t"+swap), 1)
+			if err := os.WriteFile(o.cfg.Bin, script, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			o.write(t, "swap", string(fixture(t, "v1_2.json")))
+			s, err := Locate(t.Context(), o.cfg, testID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			st := &fakeStarter{}
+			end, done := follow(t, o, s, st)
+			waitFor(t, "the write made during the quiet export", func() bool {
+				return bytes.Equal(fold(t, readLog(t, o.cfg.Repo, testID)), wantFold(t, fixture(t, "v1_2.json")))
+			})
+			close(end)
+			finished(t, done)
+		})
+	}
+}
