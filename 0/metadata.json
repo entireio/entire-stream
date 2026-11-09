@@ -1,0 +1,29 @@
+{
+  "cli_version": "0.11.6-nightly.202610180623.a334cb698.0.20261019104705-f36367e6fd2f",
+  "checkpoint_id": "01M70DG3X44RAQ01ZADQM8DP1Y",
+  "session_id": "d8d3bb30-54f6-49a7-a4a1-3bad01d9d265",
+  "strategy": "manual-commit",
+  "created_at": "2026-11-09T15:05:48.484214Z",
+  "branch": "victor/stream-windows",
+  "checkpoints_count": 2,
+  "save_step_count": 1,
+  "files_touched": [
+    ".github/workflows/ci.yml"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "e46a109031e4",
+  "checkpoint_transcript_start": 2071,
+  "transcript_lines_at_start": 2071,
+  "compact_transcript_start": 236,
+  "token_usage": {
+    "input_tokens": 10,
+    "cache_creation_tokens": 5773,
+    "cache_read_tokens": 477155,
+    "output_tokens": 2839,
+    "api_call_count": 4
+  },
+  "session_metrics": {
+    "turn_count": 13
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "cli_version": "0.11.6-nightly.202610180623.a334cb698.0.20261019104705-f36367e6fd2f",
+  "checkpoint_id": "01M70DG3X44RAQ01ZADQM8DP1Y",
+  "strategy": "manual-commit",
+  "branch": "victor/stream-windows",
+  "checkpoints_count": 2,
+  "files_touched": [
+    ".github/workflows/ci.yml"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 10,
+    "cache_creation_tokens": 5773,
+    "cache_read_tokens": 477155,
+    "output_tokens": 2839,
+    "api_call_count": 4
+  }
+}

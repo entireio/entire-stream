@@ -1,0 +1,46 @@
+<cross-session-message from="bridge:session_01UTZt7CqgvyCPaTrnTqkgy4" from-name="windows-test" from-mode="prompting">
+internal/sessionsource timings on Windows (victor/stream-windows at 35310a2): almost all the time goes to NtCreateFile, because Defender scans the transcript every time the source reopens it.
+
+Setup: Windows Server 2025, Go 1.27.3, no -race (there's no cgo toolchain here), so these are plain timings.
+`go test -count=1 -v ./internal/sessionsource/`: ok, 44.2 s for the package (47 s wall), 65 test lines, no FAIL or SKIP.
+
+Slowest (top-level tests and subtests):
+  16.34s TestRandomChunksSplitOverlongLine
+  11.34s   …/claude_full2.jsonl
+   5.00s   …/claude_full.jsonl
+  10.34s TestRandomChunksEqualWholeRead
+  10.23s   …/claude_full2.jsonl
+   7.33s TestAppendsAreNotRewrites
+   3.53s   …/claude_full2.jsonl_rewrites=false
+   3.47s   …/claude_full2.jsonl_rewrites=true
+   5.60s TestResetToEverySeqEqualsStraightRead/claude_full2.jsonl
+   5.23s TestResetToAcrossOverlongLine/claude_full2.jsonl
+   2.24s TestResetToAcrossOverlongLine/claude_full2.jsonl_inside_it_at_EOF
+   2.04s TestCapsAreDeterministicAndBounded
+   1.96s TestLineByLineRedactionEqualsWholeFile
+   1.10s TestFoldEqualsConvert/claude_full2.jsonl
+   0.84s TestInlinedToolOutputIsCut
+   0.51s TestNeverEndingLineKeepsMemoryBounded
+   (everything else is under 0.5 s)
+The first five top-level tests are about 39 s of the 44 s, and nearly all of it is on the 1.17 MB claude_full2.jsonl fixture.
+
+What the two slowest wait on (CPU profile of each run on its own):
+- TestRandomChunksSplitOverlongLine (16.3 s): 94.7% in runtime.cgocall → syscall.SyscallN → internal/syscall/windows.NtCreateFile ← os.(*Root).OpenFile ← sessionsource.drain. Regexp and JSON together are under 4%.
+- TestRandomChunksEqualWholeRead (11.4 s): 91.2% in the same NtCreateFile path from drain; CloseHandle is 0.8%.
+- So it isn't polling, timers, retries or missing notifications; it's synchronous file opens. Each chunk (about 4 KiB on average; 1 to 8 KiB, or up to 300 KiB on odd seeds) does an appendFile and then a drain. At EOF the source parks (closes the transcript, the bug 7 fix), and the next Next resumes, which reopens it through os.Root and checks it's the same file. That's 1,000+ opens per test.
+- Per-open cost, measured with a 20-line program in the user's temp dir: append 4 KiB + close = 0.52 ms/op; os.Root open + close of the same file right after = 6.77 ms/op (n=500). Defender real-time / on-access protection is on, with no exclusions. Each open after a write is rescanned, so roughly 1,500-2,000 opens × ~7 ms ≈ the 10-15 s per test.
+- windows-latest runners also have Defender on, and runner disks are slower. With -race on top, 228-269 s fits that.
+
+Options for CI:
+1. Exclude the temp dir from Defender in the Windows job before `go test`. This is what's normally done on Windows runners, and it should bring the package close to the macOS time:
+     - run: Add-MpPreference -ExclusionPath $env:RUNNER_TEMP, (go env GOCACHE)
+   (and point TMP/TEMP at RUNNER_TEMP if they aren't already, since t.TempDir uses TMP)
+2. Or make these tests lighter on Windows: one or two seeds instead of 3-4, or larger chunks on claude_full2.jsonl. That costs coverage.
+For production this doesn't matter much: one ~7 ms reopen per debounced wake is negligible. It only adds up in tests that wake thousands of times in a row.
+
+Nothing committed; the scratch worktree is removed.
+</cross-session-message>
+
+---
+
+do it, disable it
