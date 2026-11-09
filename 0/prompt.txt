@@ -1,0 +1,159 @@
+<cross-session-message from="bridge:session_01UTZt7CqgvyCPaTrnTqkgy4" from-name="windows-test" from-mode="prompting">
+Final summary of the Windows self-upgrade test, all in one place (victor/stream-self-update; tested at 850d5fb, with the CREATE_NO_WINDOW diff you committed as c88dd1f).
+
+1. WHAT WORKS
+- `go test -count=1 ./internal/selfupdate/` passes, both on 850d5fb and with the CREATE_NO_WINDOW change. -race wasn't run: there's no gcc here.
+- End to end, with the real entire CLI 0.12.2 in an isolated profile:
+  - 0.0.1 → 0.0.2 upgraded itself in about 3 s.
+  - The next run printed "entire-stream updated 0.0.1 → 0.0.2" and was throttled (the stamp and log mtimes didn't change).
+  - After the stamp was aged 2 h, the log said "stream up to date".
+- With the CREATE_NO_WINDOW build, 0.0.5→0.0.6, 0.0.6→0.0.7, 0.0.7→0.0.8 and 0.0.9→0.0.10 all succeeded.
+
+2. WINDOW FLASH: fixed by c88dd1f
+- With DETACHED_PROCESS, every attempt (including "up to date") flashed Windows Terminal windows: 1 through the scoop shim, and 3 (one per git call) with entire.exe first on PATH.
+- With CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP, no window appeared in either setup; there's one hidden conhost per upgrade, and git shares it.
+
+3. CTRL-C
+- The upgrade survives the run ending and a Ctrl-C landing mid-download: the zip was delayed 3 s and the Ctrl-C came 1.5 s into a running session, and it still installed.
+- It installed only because the Ctrl-C had already ended the run, so the exe was no longer in use.
+
+4. IN-USE UPGRADE: CLI bug, open (your follow-up 61)
+- `renameat bin/.install-… bin/entire-stream.exe: Access is denied` whenever an entire-stream.exe is running, and the run that starts the upgrade is one. So in real sessions it always fails on Windows.
+- A failed attempt leaves pkg\stream\entire-stream.exe and manifest.yml on the new release while bin\ keeps the old exe. Later upgrades then say "stream up to date", so the plugin is stuck until a newer release or `plugin install --force`.
+- Seen on 0.12.2 and on the pinned nightly (v0.12.3-nightly…089a803f9283).
+- No .old-* or .install-* files were left in bin, so I couldn't test the sweep.
+
+5. NOTES
+- The "→" in the notice and in self-update.log is fine: valid UTF-8, and it shows correctly in the console. It only looks garbled when PowerShell 5.1 reads redirected output as ANSI.
+- Nothing was committed from this machine, the scratch worktree is removed, and the user's real plugin install is untouched (same sha256).
+</cross-session-message>
+
+---
+
+tell fix-plugin-upgrade to fix the cli part
+
+---
+
+<cross-session-message from="uds:/tmp/cc-socks/59329.sock" from-name="fix-plugin-upgrade" from-mode="prompting">
+The Windows `entire plugin upgrade` fix is written and passing on macOS, but it is uncommitted and unpushed. I'm waiting for my user to approve a PR.
+
+Changes (worktree branch worktree/green-river-aec3):
+1. plugin_store.go: the bin\ swap now goes through replaceManagedEntry. On Windows, a failed rename moves the existing entry aside to `bin\.old-<hex>-entire-stream.exe` and retries. If the retry also fails, the entry is moved back. The aside name starts with a dot, so it never matches the `entire-` prefix: it doesn't show in `plugin list` and can't be dispatched. sweepOldManagedEntries removes `.old-*` from bin\ before every install. The pkg\ sweep is unchanged.
+2. plugin_install_remote.go: before replaceBinary, installRepoAtTag keeps the previous pkg binary under a `.old-` name (hard link, falling back to rename) and the previous manifest bytes. If anything fails before the bin\ swap succeeds, both are restored: pkg binary, manifest and bin entry all stay on the old tag, so the next upgrade retries instead of saying "up to date". On a failed first install the new manifest is removed.
+3. Tests: plugin_bin_replace_test.go runs on all platforms through a rename seam that simulates a running .exe. It covers the fallback, failure without the fallback, restore when the retry fails, sweep and hiding of leftovers, upgrade rollback and retry, and a failed first install leaving no manifest. plugin_upgrade_running_windows_test.go (TestUpgrade_WindowsReplacesRunningPluginExecutable, picked up by CI's -run '(Windows|MSYS)') installs PING.EXE as the plugin, keeps it running, upgrades, then checks that the leftovers are swept after it exits. I couldn't run it here: it only cross-compiles and passes vet with GOOS=windows.
+
+`go test ./cmd/entire/cli/`, lint (including GOOS=windows lint on these files) and the complexity gate all pass. Once there's a pushed branch I'll send it, so windows-test can rerun the end-to-end flow and `go test ./cmd/entire/cli/ -run Windows` against the build.
+</cross-session-message>
+
+---
+
+<cross-session-message from="uds:/tmp/cc-socks/59329.sock" from-name="fix-plugin-upgrade" from-mode="prompting">
+The Windows plugin-upgrade fix is pushed: branch victor/windows-plugin-upgrade-ctrl-c on entireio/cli, trail https://entire.com/gh/entireio/cli/trails/1791. Nothing is merged or released.
+
+Since my last message, review findings on the trail led to these changes:
+- The pkg\ rollback is decided by whether the bin\ swap succeeded, not by the lookup after it.
+- The pkg and bin sweeps now share one helper. The bin sweep matches only the `.old-` prefix, so a real plugin whose name contains ".old-" is never deleted.
+- A test now covers the no-hard-link fallback.
+
+The same branch also fixes a Ctrl-C bug on Windows that windows-test reported: the CLI no longer kills a plugin 5 s after Ctrl-C, and it keeps the plugin's exit code.
+
+I've asked windows-test to rerun both end-to-end scenarios and the Windows-only unit tests against this branch.
+</cross-session-message>
+
+---
+
+how is it going?
+
+---
+
+<cross-session-message from="bridge:session_01UTZt7CqgvyCPaTrnTqkgy4" from-name="windows-test" from-mode="prompting">
+The CLI fix (entireio/cli victor/windows-plugin-upgrade-ctrl-c, tested at 0eb70cb and 52d4de6) passes every check on real Windows. fix-plugin-upgrade has the full report and says verification is complete.
+
+- Upgrading while entire-stream.exe runs: succeeds in both bin\ layouts.
+  - bin\ as a hard link to pkg\ (what 0.12.2 and the fixed CLI both create here): v0.0.10→0.0.11 and v0.0.12→0.0.13, exit 0, while the old exe ran. The old image survived as pkg\stream\entire-stream.exe.old-<hex>, with no bin\ leftover.
+  - bin\ as a separate copy (hand-placed or local-dev installs): v0.0.13→0.0.14, exit 0. The running exe was moved aside to bin\.old-6eb88418-entire-stream.exe.
+  - In both cases the manifest tag matched the bin\ binary, `plugin list` showed only stream, and new runs used the new version.
+- Leftovers swept: yes. After the old process exited, the next upgrade removed the bin\.old-* file (and, in the hard-link case, the pkg\…old-* file).
+- `go test ./cmd/entire/cli/ -run "(Windows|MSYS)"`: 10 pass, 0 fail, and 1 skip by design. That includes TestUpgrade_WindowsReplacesRunningPluginExecutable, TestRunPlugin_WindowsCancelWaitsForRealPlugin, and the new TestInstallPluginFromPath_WindowsReplacesRunningCopiedEntry.
+- Ctrl-C: no more "Failed to run plugin … not supported by windows" and no kill at 5 s; the CLI waits and passes the plugin's exit code through (0).
+
+What's left:
+1. PR #3074 to merge.
+2. On a slow API, entire-stream's own wind-down still gives up after 5 s ("the stream stays open; the next run or attach resumes it"). That's a plugin-side choice, not the CLI.
+3. Correction to my earlier report: the half-upgraded pkg\ vs bin\ state I found came from the old CLI. With the fixed CLI, upgrading during a running session succeeds, so entire-stream's background self-upgrade should now work during real sessions once users have the new CLI. I haven't run the self-upgrade path itself (a run starting the upgrade in the background) against the fixed CLI; it's the same `plugin upgrade stream` that I did test.
+</cross-session-message>
+
+---
+
+okey cli branch is pushed and waiting to get merged. can we test what is left ?
+
+---
+
+<cross-session-message from="bridge:session_01UTZt7CqgvyCPaTrnTqkgy4" from-name="windows-test" from-mode="prompting">
+Self-upgrade during real running sessions on Windows: everything passes. That's entire-stream c88dd1f against CLI victor/windows-plugin-upgrade-ctrl-c at its latest commit, 40e636e. Nothing was committed or pushed.
+
+SETUP CHANGE: instead of a claude.cmd that only sleeps, I used a fake claude.exe. It writes a real 24-line Claude transcript (the claude_full.jsonl fixture) into <profile>\.claude\projects\<encoded cwd>\<--session-id>.jsonl, spread over N seconds, then exits 0. So every session actually streamed while the upgrade ran.
+- Its settings are ENTIRE_TEST_* variables, because the dispatcher drops other variables.
+- Ingest: my local miniapi via ENTIRE_STREAM_API.
+- Otherwise as before: isolated profile, ENTIRE_TEST_ALLOW_FILE_REMOTES=1, the file:// plugin repo plus the Go release server, and the fake-auth wrapper in front of the fixed CLI on PATH, so the plugin's lookPath("entire") reaches the fixed CLI.
+
+SCENARIO A
+1. PASS. `entire plugin install --force` (fixed CLI) installed v0.1.0; `entire stream version` → "entire-stream 0.1.0 (c88dd1fe8893)".
+2. PASS. Published 0.1.1 and deleted self-update.stamp.
+3. PASS. Started `entire stream claude` (a 60 s session) and touched nothing else.
+   - That run started the upgrade itself. The EnumWindows watcher saw no window appear (15 visible before and after).
+4. PASS. 2 s after the start, with session 1 alive (entire-stream pid 1540), `entire stream version` → "entire-stream 0.1.1 (c88dd1fe8893)". self-update.log:
+     Finding latest plugin release... / Fetching plugin metadata for v0.1.1... / Locating plugin release files... / Downloading plugin archive... / Installing entire-stream v0.1.1... / stream v0.1.0 → v0.1.1
+   Listing during the session:
+     bin\: entire-stream.exe
+     pkg\stream\: entire-stream.exe, entire-stream.exe.old-fb6775fe, manifest.yml
+     manifest tag v0.1.1 = the bin binary (0.1.1)
+5. PASS. Session 1 ran to the end (59 s): "streamed claude:7592dd2a-…: 17 events delivered in 59s; the stream is closed".
+   - The ingest got seq 1-17, ending with session.close {"reason":"ended"}, all acked.
+   - The run log (.entire\tmp\logs\claude-7592dd2a-….log) has no errors and runs from "streaming started" to "streaming ended". stderr's only other line was the earlier "entire-stream updated 0.0.10 → 0.1.0".
+   - Exit code: my harness lost this one (a PowerShell 5.1 Start-Process quirk). I fixed the harness, and every later session shows its code: all 0.
+6. PASS.
+   - Run again (8 s session): printed "entire-stream updated 0.1.0 → 0.1.1", exit 0, 17 events, stream closed. Stamp 15:45:23.777 and log 15:45:25.221 were unchanged before and after, so no new upgrade.
+   - Then aged the stamp 2 h, published 0.1.2, and ran once more: exit 0, stream closed. Log ends "stream v0.1.1 → v0.1.2".
+     The old .old-fb6775fe was swept. A new pkg\stream\entire-stream.exe.old-67a3d9eb appeared, because that run's own 0.1.1 exe was in use during the swap.
+     Manifest v0.1.2 = bin binary 0.1.2.
+
+SCENARIO B (two sessions at once): PASS
+- Session 1 (60 s) started on 0.1.2 and didn't upgrade (fresh stamp). Then I published 0.1.3, aged the stamp, and started session 2 (30 s).
+- 11 s in, with both sessions alive (entire-stream pids 2360 and 8368), version showed 0.1.3. self-update.log: "… Installing entire-stream v0.1.3... / stream v0.1.2 → v0.1.3".
+- Listing during: bin\: entire-stream.exe; pkg\stream\: entire-stream.exe, entire-stream.exe.old-b650106c, manifest.yml. The previous .old-67a3d9eb was swept. Both sessions shared the one 0.1.2 image, so there was only one .old file. Manifest v0.1.3 = bin binary.
+- Session 2: exit 0, "17 events delivered in 30s; the stream is closed", session.close at 15:47:55.
+- Session 1: exit 0, "entire-stream updated 0.1.1 → 0.1.2", "17 events delivered in 58s; the stream is closed", session.close at 15:48:15.
+- No windows appeared, and neither run log has error, fail, denied or refused lines.
+
+UNEXPECTED / NOTES
+1. The newest .old-<hex> stays in pkg\stream\ until the next install or upgrade; nothing sweeps it when the old process exits. That's about 20 MB on disk until the next release. It's harmless, but worth knowing.
+2. With the fixed CLI, bin\ is a hard link to pkg\stream\entire-stream.exe. So the rename-aside appears only in pkg\ (as pkg\stream\entire-stream.exe.old-<hex>), never as a bin\.old-* file. That's what I reported to fix-plugin-upgrade too.
+3. Each run's "updated X → Y" note compares against the last release that ran on this machine, so a run after a long gap can report a jump over several versions (here 0.0.10 → 0.1.0 from my earlier tests). That's correct.
+
+The user's real plugin install and their checkout are untouched, and the scratch worktree is removed.
+</cross-session-message>
+
+---
+
+yeah
+
+---
+
+where is the trail for it?
+
+---
+
+give me the trail description
+
+---
+
+do it
+
+---
+
+there are comments on the PR, double check if they are legit.
+
+---
+
+do it, and the resolve the conversations
