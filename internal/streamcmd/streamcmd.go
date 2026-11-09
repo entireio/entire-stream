@@ -21,6 +21,7 @@ import (
 
 	"github.com/entireio/entire-stream/internal/entireapi"
 	"github.com/entireio/entire-stream/internal/livestream"
+	"github.com/entireio/entire-stream/internal/selfupdate"
 	"github.com/entireio/entire-stream/internal/sessionsource"
 )
 
@@ -183,6 +184,11 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 	if len(args) == 0 {
 		fmt.Fprint(errout, usage())
 		return errors.New("missing subcommand")
+	}
+	switch args[0] {
+	case claudeBinName, piBinName, droidBinName, cursorAgent, "attach":
+		// Testers stay on the latest release (temporary, see selfupdate).
+		selfupdate.Start(ctx, version, errout)
 	}
 	switch args[0] {
 	case "agent-help":

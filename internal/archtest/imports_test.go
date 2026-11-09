@@ -68,6 +68,7 @@ var layers = []layer{
 		"github.com/entireio/cli/transcript",
 	}, forbidden: []string{netHTTP}},
 	{pkg: module + "/internal/entireapi"},
+	{pkg: module + "/internal/selfupdate", stdlibOnly: true},
 	{pkg: module + "/internal/streamcmd", allowed: []string{
 		module + "/internal/claude",
 		module + "/internal/pi",
@@ -76,6 +77,7 @@ var layers = []layer{
 		module + "/internal/sessionsource",
 		module + "/internal/livestream",
 		module + "/internal/entireapi",
+		module + "/internal/selfupdate",
 		module + "/internal/localfs",
 	}},
 }
@@ -92,6 +94,7 @@ var final = []string{
 	module + "/internal/sessionsource",
 	module + "/internal/livestream",
 	module + "/internal/entireapi",
+	module + "/internal/selfupdate",
 	module + "/cmd/entire-stream",
 	module + "/tools/stream-replay",
 	module + "/tools/live-session-fake",
