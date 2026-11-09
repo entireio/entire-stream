@@ -280,6 +280,46 @@ func (l *sessionLog) close() {
 	_ = l.dir.Close()
 }
 
+// LogExport is the session a log holds, as an OpenCode 1 export: each
+// message's last snapshot, in the order it was first written, without the
+// messages dropped since (one written again after its drop is back, in its
+// first place). transcript.Convert of it is what the log's records fold to,
+// so a replay of the log can be checked against it.
+func LogExport(log []byte) []byte {
+	var order []string
+	last := map[string][]byte{}
+	gone := map[string]bool{}
+	for _, line := range bytes.Split(log, []byte("\n")) {
+		if id, ok := dropped(line); ok {
+			gone[id] = true
+			continue
+		}
+		id, ok := messageID(line)
+		if !ok {
+			continue
+		}
+		if _, seen := last[id]; !seen {
+			order = append(order, id)
+		}
+		last[id], gone[id] = line, false
+	}
+	var b bytes.Buffer
+	b.WriteString(`{"info":{},"messages":[`)
+	n := 0
+	for _, id := range order {
+		if gone[id] {
+			continue
+		}
+		if n > 0 {
+			b.WriteByte(',')
+		}
+		b.Write(last[id])
+		n++
+	}
+	b.WriteString("]}")
+	return b.Bytes()
+}
+
 // messageID is the info.id of a message snapshot line.
 func messageID(line []byte) (string, bool) {
 	var m struct {

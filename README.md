@@ -212,7 +212,10 @@ which stays open). For a Pi session add `--agent pi` and pass its session file
 (`~/.pi/agent/sessions/<folder>/<time>_<id>.jsonl`); for a Droid session,
 `--agent droid` and `~/.factory/sessions/<folder>/<id>.jsonl`; for a Cursor
 session, `--agent cursor` and its transcript
-(`~/.cursor/projects/<folder>/agent-transcripts/<id>/<id>.jsonl`).
+(`~/.cursor/projects/<folder>/agent-transcripts/<id>/<id>.jsonl`); for an
+OpenCode session, `--agent opencode` and the stream's own session log
+(`.entire/tmp/opencode/<id>.redacted.jsonl` in the checkout), whose last
+state is what the snapshot must show.
 
 For the viewer, `go run ./tools/live-session-fake --context localhost:8180 --api http://localhost:8082 --repo-id 01M5CMNQ3J4T730J7VG190KSD0 --repo-slug <forge/project/repo> --scenario tools` plays a scripted session (`basic`, `tools`, `long` or `drop`) with what a Claude transcript doesn't give yet: turn events, replies growing a few words at a time, drop records. It prints each session's viewer link, and Ctrl-C closes the sessions as detached.
 

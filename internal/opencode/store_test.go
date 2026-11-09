@@ -100,6 +100,9 @@ func TestLogWritesChangesAndDrops(t *testing.T) {
 		if got, want := fold(t, readLog(t, repo, testID)), wantFold(t, fixture(t, s.file)); !bytes.Equal(got, want) {
 			t.Fatalf("after %s the log folds to\n%s\nwant\n%s", s.file, got, want)
 		}
+		if got, want := wantFold(t, LogExport(readLog(t, repo, testID))), wantFold(t, fixture(t, s.file)); !bytes.Equal(got, want) {
+			t.Fatalf("after %s the log's export converts to\n%s\nwant\n%s", s.file, got, want)
+		}
 	}
 	log := readLog(t, repo, testID)
 	if n := bytes.Count(log, []byte("\n")); n != 9 {
@@ -111,6 +114,9 @@ func TestLogWritesChangesAndDrops(t *testing.T) {
 	}
 	if got, want := fold(t, readLog(t, repo, testID)), wantFold(t, fixture(t, "v1_3.json")); !bytes.Equal(got, want) {
 		t.Fatalf("after the restore the log folds to\n%s\nwant\n%s", got, want)
+	}
+	if got, want := wantFold(t, LogExport(readLog(t, repo, testID))), wantFold(t, fixture(t, "v1_3.json")); !bytes.Equal(got, want) {
+		t.Fatalf("after the restore the log's export converts to\n%s\nwant\n%s", got, want)
 	}
 }
 

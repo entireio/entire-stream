@@ -556,19 +556,17 @@ what, why, and where it goes, following
 
 ## OpenCode
 
-61. **Verify against real OpenCode 1 and 2.** What: run `entire stream
-    opencode` (1.18 and 2.2) against a local entire-api and check: a new
-    session is found at its first prompt (and OpenCode 2's TUI, which runs
-    in the shared background service, writes the same `opencode.db`);
-    `session list --standalone --max-count 1000` is accepted by OpenCode 2
-    (the bound is not documented; 100 is its default); the database
-    notifications and the 2 s stat check catch every change, and
-    `opencode`'s own runs don't loop (each touches the database: the
-    fingerprint taken when it exits tells them apart); export time and CPU
-    on a long session (one export a second at most, while the database
-    changes for any session). Why: the design comes from OpenCode 1.18.33's
-    and 2.2.6's help and bundled code, and the tests use a fake. Where: a
-    manual run; fixes in `opencode` or `streamcmd`.
+61. **Verify a streaming reply against real OpenCode.** What: run `entire
+    stream opencode` (1.18 and 2.2) with a working model and check a long
+    reply streams as it grows (replacements, no duplicates), and export time
+    and CPU on a long session (one export a second at most, while the
+    database changes for any session). Why: the live runs against a local
+    entire-api (1.18.33 and 2.2.6) checked a new session, `--session`,
+    `--continue`, undo and redo while streaming, an undo while nothing
+    streamed, close, and that 2.2.6 accepts `session list --standalone
+    --max-count 1000` and its TUI writes the same `opencode.db`, each
+    matching `stream-replay --check`; but no model login worked, so every
+    reply was an error message. Where: a manual run; fixes in `opencode`.
 
 62. **A change made while an export ran, after a quiet spell.** What: a
     cheaper and exact change signal. Why: a change of the session made while
@@ -579,13 +577,6 @@ what, why, and where it goes, following
     export another session's change caused) waits for the session's next
     change or the export at the end. Where: `opencode` (`follower.look`):
     OpenCode's own `time.updated` of the session, via `session list`.
-
-63. **`stream-replay --check` for OpenCode.** What: `--agent opencode` with
-    a session log (`.entire/tmp/opencode/<id>.redacted.jsonl`), or with a
-    final export. Why: the check reads transcripts with the CLI's
-    adapters; an OpenCode log's drop lines need `internal/opencode`'s
-    adapter, which is unexported. Where: `tools/stream-replay` and an
-    exported constructor in `opencode`.
 
 64. **Session logs pile up and grow.** What: prune old
     `.entire/tmp/opencode/` logs (as the status logs are, keeping those of

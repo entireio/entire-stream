@@ -4,6 +4,8 @@ import (
 	"bytes"
 
 	"github.com/entireio/cli/transcript"
+
+	"github.com/entireio/entire-stream/internal/sessionsource"
 )
 
 // adapter reads a session log: message snapshots go to the CLI's OpenCode
@@ -13,6 +15,10 @@ import (
 type adapter struct{ inner *transcript.OpenCodeAdapter }
 
 func newAdapter() *adapter { return &adapter{inner: transcript.NewOpenCodeAdapter()} }
+
+// NewAdapter returns the adapter that reads a session log, for a tool that
+// replays one (stream-replay).
+func NewAdapter() sessionsource.Adapter { return newAdapter() }
 
 // Feed reads complete lines (sessionsource feeds one at a time).
 func (a *adapter) Feed(chunk []byte) []transcript.Record {
