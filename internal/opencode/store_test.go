@@ -2,6 +2,8 @@ package opencode
 
 import (
 	"bytes"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -164,6 +166,47 @@ func TestLogEndsAPartialLine(t *testing.T) {
 	_ = f.Close()
 	update(t, repo, testID, fixture(t, "v1_2.json"))
 	if got, want := fold(t, readLog(t, repo, testID)), wantFold(t, fixture(t, "v1_2.json")); !bytes.Equal(got, want) {
+		t.Fatalf("the log folds to\n%s\nwant\n%s", got, want)
+	}
+}
+
+// shortWriter writes the first n bytes of the next write, then fails, as a
+// full disk does.
+type shortWriter struct {
+	io.WriteCloser
+
+	n int
+}
+
+func (w shortWriter) Write(p []byte) (int, error) {
+	n, err := w.WriteCloser.Write(p[:min(w.n, len(p))])
+	if err != nil {
+		return n, err
+	}
+	return n, errors.New("no space left on device")
+}
+
+// A write that fails partway leaves a partial line; the next write starts
+// on a line of its own, so neither the cut message nor the next is lost.
+func TestLogRecoversFromAWriteCutShort(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	update(t, repo, testID, fixture(t, "v1_1.json"))
+	l, err := openLog(repo, testID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.close()
+	file := l.f
+	l.f = shortWriter{WriteCloser: file, n: 20}
+	if _, _, err := l.update(fixture(t, "v1_2.json")); err == nil {
+		t.Fatal("the write cut short returned no error")
+	}
+	l.f = file
+	if _, _, err := l.update(fixture(t, "v1_3.json")); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := fold(t, readLog(t, repo, testID)), wantFold(t, fixture(t, "v1_3.json")); !bytes.Equal(got, want) {
 		t.Fatalf("the log folds to\n%s\nwant\n%s", got, want)
 	}
 }

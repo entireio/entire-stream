@@ -75,7 +75,7 @@ func logSize(cfg Config, id string) int64 {
 type sessionLog struct {
 	dir  *os.Root
 	name string
-	f    *os.File // appending
+	f    io.WriteCloser // appending
 	// written is the digest of the last line written of each message the
 	// session has; order lists each message first written, so drops are
 	// written in a stable order.
@@ -246,7 +246,10 @@ func (l *sessionLog) update(exported []byte) (changed, drops int, err error) {
 	if len(news) == 0 && len(gone) == 0 {
 		return 0, 0, nil
 	}
-	if _, err := l.f.Write(buf.Bytes()); err != nil {
+	if n, err := l.f.Write(buf.Bytes()); err != nil {
+		// A write cut short leaves a partial line: the next one starts
+		// on a line of its own.
+		l.newline = n > 0
 		return 0, 0, fmt.Errorf("write the session log: %w", err)
 	}
 	l.newline = false
