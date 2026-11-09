@@ -1,0 +1,40 @@
+{
+  "cli_version": "0.11.6-nightly.202610180623.a334cb698.0.20261019104705-f36367e6fd2f",
+  "checkpoint_id": "01M7028BFRFGCKM60GE7J6AQWH",
+  "strategy": "manual-commit",
+  "branch": "worktree/brave-stone-dcf0",
+  "checkpoints_count": 6,
+  "files_touched": [
+    "README.md",
+    "docs/specs/claude-stream.md",
+    "docs/stream-architecture.md",
+    "docs/stream-followups.md",
+    "internal/stream/claude/args.go",
+    "internal/stream/claude/args_test.go",
+    "internal/stream/cursor/args.go",
+    "internal/stream/cursor/args_test.go",
+    "internal/stream/cursor/cursor_test.go",
+    "internal/stream/droid/args.go",
+    "internal/stream/droid/args_test.go",
+    "internal/stream/droid/droid.go",
+    "internal/stream/droid/droid_test.go",
+    "internal/stream/pi/args.go",
+    "internal/stream/pi/args_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 16,
+    "cache_creation_tokens": 10913,
+    "cache_read_tokens": 3163732,
+    "output_tokens": 5219,
+    "api_call_count": 7
+  }
+}
