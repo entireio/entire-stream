@@ -1,0 +1,27 @@
+{
+  "cli_version": "0.11.6-nightly.202610180623.a334cb698.0.20261019104705-f36367e6fd2f",
+  "checkpoint_id": "01M700BKDSNGGZ74Q4W5S0JZ12",
+  "session_id": "058a5ae2-d71a-4e04-a2af-f1d3ac89da80",
+  "strategy": "manual-commit",
+  "created_at": "2026-11-09T11:16:09.703385Z",
+  "branch": "worktree/brave-stone-dcf0",
+  "checkpoints_count": 2,
+  "save_step_count": 1,
+  "files_touched": [],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "3feb901697c6",
+  "checkpoint_transcript_start": 1300,
+  "transcript_lines_at_start": 1300,
+  "compact_transcript_start": 184,
+  "token_usage": {
+    "input_tokens": 44,
+    "cache_creation_tokens": 21201,
+    "cache_read_tokens": 7279308,
+    "output_tokens": 11686,
+    "api_call_count": 20
+  },
+  "session_metrics": {
+    "turn_count": 5
+  }
+}
