@@ -1,0 +1,29 @@
+okey, don't fix it. comment as not for now
+
+---
+
+test on windows have failed
+
+---
+
+it is hanging for way too long. why?
+
+---
+
+<task-notification>
+<task-id>bkkwbedel</task-id>
+<tool-use-id>toolu_01RvyaBK9zBA4x2euLjDncCq</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-worktree-silver-cloud-a60f/d8d3bb30-54f6-49a7-a4a1-3bad01d9d265/tasks/bkkwbedel.output</output-file>
+<status>failed</status>
+<summary>Background command "Wait for Windows test and lint checks on PR 36" failed with exit code 1</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bul3ffx4t</task-id>
+<tool-use-id>toolu_01A5kSygZEdoxKPFab8UxCQF</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-worktree-silver-cloud-a60f/d8d3bb30-54f6-49a7-a4a1-3bad01d9d265/tasks/bul3ffx4t.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for the latest Windows test run to finish" completed (exit code 0)</summary>
+</task-notification>
