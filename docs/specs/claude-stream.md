@@ -436,10 +436,11 @@ the ID is read from the file, never from its name:
 ```
 
 `closed` is set once the server has the session's `session.close` (acked, or
-`409 session_closed`). `target` is where the events went (the credentials'
-repo ID and API URL when the stream opened): the acks are that server's, so
-a stream saved for another target is not resumed. A file without it (written
-before it existed) resumes as before.
+`409 session_closed`). `target` is where the events went (the repo ID and
+API URL of the stream's last POST, so it follows a `wrong_cell` refresh): the
+acks are that server's, so a stream saved for another target is not resumed.
+A file without it (written before it existed) resumes as before, and so does
+a stream whose target lookup fails at open (the POSTs retry it).
 
 - `NewClient` creates the directory (0700) if missing. The directory, the
   files and their locks are never used through a symbolic link: a link at

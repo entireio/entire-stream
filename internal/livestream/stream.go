@@ -36,7 +36,7 @@ type Stream struct {
 	c         *Client
 	sessionID string
 	format    string // src.Format(), saved with the stream
-	target    string // where the events go ("<repo ID> <API URL>"), saved with the stream
+	target    string // where the events go (targetOf), saved with the stream; "" until known
 	src       Source
 
 	ctx      context.Context // cancelled by Stop and by the client's failure
@@ -502,6 +502,9 @@ func (s *Stream) post(body []byte) (response, error) {
 	if err != nil {
 		return response{}, fmt.Errorf("get repo target: %w", err)
 	}
+	// The next save records where the events go now (the first known
+	// target, or the one a wrong_cell refresh moved to).
+	s.target = targetOf(apiURL, repoID)
 	u := strings.TrimRight(apiURL, "/") + "/api/v0/repos/" + url.PathEscape(repoID) +
 		"/stream/sessions/" + url.PathEscape(s.sessionID) + "/streams/" + s.streamID + "/events"
 	ctx, cancel := context.WithTimeout(s.ctx, requestTimeout)

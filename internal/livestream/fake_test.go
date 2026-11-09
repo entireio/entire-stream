@@ -435,6 +435,7 @@ type fakeCreds struct {
 	afterRefresh   string // token after RefreshToken; "" keeps token
 	apiURL, repoID string
 	freshRepoID    string // repo ID after RefreshTarget; "" keeps repoID
+	targetFails    int    // the next Target calls that fail
 	tokenRefreshes int
 	targetRefresh  int
 }
@@ -448,6 +449,10 @@ func (c *fakeCreds) Token(context.Context) (string, error) {
 func (c *fakeCreds) Target(context.Context) (string, string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.targetFails > 0 {
+		c.targetFails--
+		return "", "", errors.New("repo view: temporarily unavailable")
+	}
 	return c.apiURL, c.repoID, nil
 }
 

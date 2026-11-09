@@ -280,11 +280,13 @@ func (c *Client) Open(ctx context.Context, sessionID string, src Source) (*Strea
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("open live stream %s: %w", sessionID, err)
 	}
-	apiURL, repoID, err := c.cfg.Credentials.Target(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("open live stream %s: %w", sessionID, err)
+	// The target the saved stream must match. A lookup that fails now is
+	// retried by the first POST, as before; the stream then resumes as if
+	// the target were unchanged and saves the one it finds.
+	target := ""
+	if apiURL, repoID, err := c.cfg.Credentials.Target(ctx); err == nil {
+		target = targetOf(apiURL, repoID)
 	}
-	target := repoID + " " + apiURL
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
@@ -307,6 +309,9 @@ func (c *Client) Open(ctx context.Context, sessionID string, src Source) (*Strea
 	return s, nil
 }
 
+// targetOf is how a stream's target is saved: "<repo ID> <API URL>".
+func targetOf(apiURL, repoID string) string { return repoID + " " + apiURL }
+
 // streamState is what a stream needs to start sending: which stream carries
 // the session, and the last seq the server is known to have.
 type streamState struct {
@@ -325,7 +330,7 @@ func (c *Client) begin(id, format, target string, src Source) (streamState, erro
 	case !ok || e.Closed:
 	case e.Format != format:
 		c.report("live stream %s: the event format changed (%s, was %s); starting a new stream", id, format, e.Format)
-	case e.Target != "" && e.Target != target:
+	case e.Target != "" && target != "" && e.Target != target:
 		c.report("live stream %s: its saved stream went to another API or repo; starting a new stream", id)
 	default:
 		err := src.ResetTo(e.LastAck + 1)

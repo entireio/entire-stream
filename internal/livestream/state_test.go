@@ -640,3 +640,43 @@ func TestStateWithoutATargetResumes(t *testing.T) {
 		t.Errorf("ResetTo calls %v, want [5]: resume after the saved ack", got)
 	}
 }
+
+// A target lookup that fails at Open is not fatal: the stream resumes as
+// before, the POSTs retry the lookup, and the target they find is saved.
+func TestTargetLookupFailingAtOpenIsRetried(t *testing.T) {
+	dir := stateDir(t)
+	h := newHarness(t, withState(dir))
+	all := session(6, true)
+	sendPart(t, h, "s1", all[:4])
+	h.restart()
+	h.creds.targetFails = 1
+	src := newFakeSource(all...)
+	finish(t, h.open("s1", src))
+	if got := src.resetsSeen(); !slices.Equal(got, []int64{5}) {
+		t.Errorf("ResetTo calls %v, want [5]: resume after the saved ack", got)
+	}
+	checkStored(t, h.fs, "s1", all)
+	if got := readState(t, dir)["s1"]; got.Target != testRepo+" "+h.fs.srv.URL+"/" {
+		t.Errorf("saved target %q, want the one the POSTs found", got.Target)
+	}
+}
+
+// A wrong_cell refresh moves the stream to the repo's new target, and the
+// saved stream follows it: a restart resumes there instead of starting over.
+func TestSavedTargetFollowsAWrongCellRefresh(t *testing.T) {
+	dir := stateDir(t)
+	h := newHarness(t, withState(dir))
+	h.creds.repoID, h.creds.freshRepoID = "moved-repo", testRepo
+	all := session(6, true)
+	sendPart(t, h, "s1", all[:4])
+	if got := readState(t, dir)["s1"]; got.Target != testRepo+" "+h.fs.srv.URL+"/" {
+		t.Fatalf("saved target %q after the refresh, want the repo's new one", got.Target)
+	}
+	h.restart()
+	src := newFakeSource(all...)
+	finish(t, h.open("s1", src))
+	if got := src.resetsSeen(); !slices.Equal(got, []int64{5}) {
+		t.Errorf("ResetTo calls %v, want [5]: resume on the new target, not a new stream", got)
+	}
+	checkStored(t, h.fs, "s1", all)
+}
