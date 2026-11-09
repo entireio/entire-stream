@@ -804,7 +804,9 @@ no arguments; it needs no checkout or credentials. It is not
 
 Releases: a `v*` tag runs `.github/workflows/release.yml` (the unit tests,
 then goreleaser with `.goreleaser.yaml`), which publishes
-`entire-stream_<version>_<darwin|linux|windows>_<amd64|arm64>.tar.gz` and
+`entire-stream_<version>_<darwin|linux>_<amd64|arm64>.tar.gz`,
+`entire-stream_<version>_windows_<amd64|arm64>.zip` (holding
+`entire-stream.exe`; the CLI tries `.zip` first on Windows) and
 `checksums.txt`, the asset shape `entire plugin install` expects, as the
 tag's GitHub release. While the repository is
 private the CLI can't download them (no token), so the README's install

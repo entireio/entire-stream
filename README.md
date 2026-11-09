@@ -292,6 +292,9 @@ entire plugin install "$dir/entire-stream"
 entire stream version              # entire-stream 0.1.0 (<commit>)
 ```
 
+On Windows the asset is `entire-stream_*_windows_amd64.zip`, holding
+`entire-stream.exe`.
+
 `gh release download` takes the newest release; add its tag (`v0.1.0`)
 after `download` for another one. To update, run the `gh release download …
 | tar …` line again: the installed plugin is a link to `$dir/entire-stream`,
