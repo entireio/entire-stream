@@ -1,0 +1,34 @@
+commit and push and create the trail
+
+---
+
+right now, we have one massive file which uncludes all the agents commands. I want to have a simplify arch of our commands. Each agent command should be in its own agent command file, if the agent command impl is complex, it should be in a different module inside the streamcmd module. Each agent implementation should care of its matters, I don't want to have a file with all agent implementations.
+
+---
+
+where are we here?
+
+---
+
+do we need cmd suffix for all the modules?
+
+---
+
+y
+
+---
+
+can we rename streamcmd with just stream?
+
+---
+
+are we adding specific agent arg validations?
+
+---
+
+I saw you creating files with claude flags inside a map, why?
+
+---
+
+fix : - StartStreaming still takes the agent's name even though its status writer already has it. I kept the signature as it was; trimming it is a small follow-up.
+and commit and push on this branch
