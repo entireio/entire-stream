@@ -128,13 +128,14 @@ func noteUpdated(dir *os.Root, release string, errout io.Writer) {
 	_ = dir.WriteFile(lastName, []byte(release+"\n"), 0o600) //nolint:errcheck // a missed note is harmless
 }
 
-// startDetached starts cmd and lets it go: it is never waited for.
+// startDetached starts cmd and lets it go: the run never waits for it. A
+// goroutine reaps it if it ends while the run lasts, so it doesn't linger as
+// a zombie (Process.Release would leave one on Unix); if the run ends first,
+// the upgrade carries on and the system reaps it.
 func startDetached(cmd *exec.Cmd) error {
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start upgrade: %w", err)
 	}
-	if err := cmd.Process.Release(); err != nil {
-		return fmt.Errorf("release upgrade: %w", err)
-	}
+	go func() { _ = cmd.Wait() }() //nolint:errcheck // its outcome is in the log
 	return nil
 }
