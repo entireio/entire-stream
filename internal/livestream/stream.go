@@ -36,6 +36,7 @@ type Stream struct {
 	c         *Client
 	sessionID string
 	format    string // src.Format(), saved with the stream
+	target    string // where the events go (targetOf), saved with the stream; "" until known
 	src       Source
 
 	ctx      context.Context // cancelled by Stop and by the client's failure
@@ -92,10 +93,10 @@ type response struct {
 	message string
 }
 
-func newStream(c *Client, sessionID, format string, src Source, st streamState) *Stream {
+func newStream(c *Client, sessionID, format, target string, src Source, st streamState) *Stream {
 	ctx, cancel := context.WithCancel(c.ctx)
 	s := &Stream{
-		c: c, sessionID: sessionID, streamID: st.streamID, format: format, src: src,
+		c: c, sessionID: sessionID, streamID: st.streamID, format: format, target: target, src: src,
 		ctx: ctx, cancel: cancel,
 		flushReq: make(chan *flushWaiter),
 		done:     make(chan struct{}),
@@ -468,7 +469,7 @@ func (s *Stream) resync(ack int64) error {
 // the old stream has, so the server replaces them with the new stream's.
 func (s *Stream) restart(cause error) error {
 	s.c.report("live stream %s: %v; starting a new stream", s.sessionID, cause)
-	st, err := s.c.startNew(s.sessionID, s.format, s.streamID, s.src)
+	st, err := s.c.startNew(s.sessionID, s.format, s.target, s.streamID, s.src)
 	if err != nil {
 		return err
 	}
@@ -486,7 +487,7 @@ func (s *Stream) restart(cause error) error {
 // the server has its session.close.
 func (s *Stream) save(closed bool) {
 	s.c.state.put(s.sessionID, stateEntry{
-		StreamID: s.streamID, LastSeq: s.lastSeq, LastAck: s.lastAck, Format: s.format, Closed: closed,
+		StreamID: s.streamID, LastSeq: s.lastSeq, LastAck: s.lastAck, Format: s.format, Target: s.target, Closed: closed,
 	}, s.c.report)
 }
 
@@ -501,6 +502,9 @@ func (s *Stream) post(body []byte) (response, error) {
 	if err != nil {
 		return response{}, fmt.Errorf("get repo target: %w", err)
 	}
+	// The next save records where the events go now (the first known
+	// target, or the one a wrong_cell refresh moved to).
+	s.target = targetOf(apiURL, repoID)
 	u := strings.TrimRight(apiURL, "/") + "/api/v0/repos/" + url.PathEscape(repoID) +
 		"/stream/sessions/" + url.PathEscape(s.sessionID) + "/streams/" + s.streamID + "/events"
 	ctx, cancel := context.WithTimeout(s.ctx, requestTimeout)

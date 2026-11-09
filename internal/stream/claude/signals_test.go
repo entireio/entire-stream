@@ -64,7 +64,11 @@ exit 5
 			var term streamtest.SyncBuffer
 			done := runAsync(t, r, &term)
 			waitFile(t, exited)
-			time.Sleep(200 * time.Millisecond) // claude has exited: the wind-down runs
+			wait := 200 * time.Millisecond // claude has exited: the wind-down runs
+			if sig == syscall.SIGINT {
+				wait += agentrun.InterruptGrace // sooner, it is taken for the Ctrl-C that quit claude
+			}
+			time.Sleep(wait)
 			sent := time.Now()
 			if err := syscall.Kill(os.Getpid(), sig); err != nil {
 				t.Fatal(err)
@@ -138,5 +142,41 @@ while :; do sleep 0.05; done
 				t.Errorf("err = %v, want claude killed (137)", err)
 			}
 		})
+	}
+}
+
+// A Ctrl-C pressed again just after the agent quit on the first one
+// doesn't leave the stream open: the session is closed as usual.
+func TestCtrlCJustAfterExitStillCloses(t *testing.T) {
+	catchSignals(t, syscall.SIGINT)
+	dir := streamtest.Checkout(t)
+	in, api := streamtest.NewIngest(t)
+	exited := filepath.Join(t.TempDir(), "exited")
+	r := streamtest.WritingClaude(t, dir, api, `printf '%s\n' "$LINE" > "$TRANSCRIPT"
+sleep 0.5
+touch '`+exited+`'
+exit 0
+`)
+	var term streamtest.SyncBuffer
+	done := runAsync(t, r, &term)
+	waitFile(t, exited)
+	time.Sleep(100 * time.Millisecond)
+	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("err = %v\n%s", err, term.String())
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("entire stream claude did not return")
+	}
+	ids := in.IDs()
+	if len(ids) != 1 {
+		t.Fatalf("sessions %v", ids)
+	}
+	if got := in.Stored(ids[0]); len(got) == 0 || got[len(got)-1] != streamtest.KindClose {
+		t.Fatalf("stored %v, want the session closed\n%s", got, term.String())
 	}
 }

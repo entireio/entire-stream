@@ -435,11 +435,15 @@ name over 150 bytes is cut to 100 and gets `~` and a hash of the ID, so
 the ID is read from the file, never from its name:
 
 ```json
-{"sessionId": "<sessionId>", "streamId": "01J…", "lastSeq": 120, "lastAck": 118, "format": "sessionsource/5 cli@v0.11.6", "closed": false}
+{"sessionId": "<sessionId>", "streamId": "01J…", "lastSeq": 120, "lastAck": 118, "format": "sessionsource/5 cli@v0.11.6", "target": "<repo ID> <API URL>", "closed": false}
 ```
 
 `closed` is set once the server has the session's `session.close` (acked, or
-`409 session_closed`).
+`409 session_closed`). `target` is where the events went (the repo ID and
+API URL of the stream's last POST, so it follows a `wrong_cell` refresh): the
+acks are that server's, so a stream saved for another target is not resumed.
+A file without it (written before it existed) resumes as before, and so does
+a stream whose target lookup fails at open (the POSTs retry it).
 
 - `NewClient` creates the directory (0700) if missing. The directory, the
   files and their locks are never used through a symbolic link: a link at
@@ -476,10 +480,11 @@ the ID is read from the file, never from its name:
 
 | Situation | Action |
 | --- | --- |
-| Restart, state found, same format | Same `streamId`; `lastSeq = lastAck`; `ResetTo(lastAck+1)`; the first response gives the server's real ack |
+| Restart, state found, same format and target | Same `streamId`; `lastSeq = lastAck`; `ResetTo(lastAck+1)`; the first response gives the server's real ack |
 | Server ack lower than ours | Same `streamId`; `ResetTo(ack+1)` |
 | No state for the session | New stream |
 | Format version differs (CLI library or our rules changed) | New stream |
+| Saved for another target (another API or repo: a login or `ENTIRE_STREAM_API` changed) | New stream, reported: resuming would send nothing the new server lacks when every event was acked by the old one |
 | Transcript rewritten with the same events (Droid header, Cursor `turn_ended`, a rename), for an agent with `RewritesInPlace`: `Next` replays it | Same stream, nothing sent again |
 | Transcript shorter than `lastAck` events, or rewritten with other events (truncated, compacted, rewound): `ResetTo` or `Next` returns `ErrSourceChanged` | New stream, reported |
 | `SessionStart` for a session whose stream was closed (Claude resume) | New stream |
