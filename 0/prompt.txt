@@ -1,0 +1,222 @@
+ask windows-tester to check if this new code works on windows
+
+---
+
+sorry, windows-test
+
+---
+
+<cross-session-message from="bridge:session_01UTZt7CqgvyCPaTrnTqkgy4" from-name="windows-test" from-mode="prompting">
+f6b14a9 passes every check on Windows: nothing blocks the merge. Two minor notes at the end.
+
+Windows Server 2025, go 1.27.3, branch build, real agents, fake entire-api:
+5. `go test ./...`: all 13 packages pass, including TestRunLogPrunesLogsOfSessionsNotStreamed; go vet is clean. Real pass, each stream verified (contiguous seqs, fold byte-for-byte equal to transcript.Convert, no planted secret sent):
+   - Claude: secrets, a write and a subagent; session.close.
+   - Pi and Cursor: hard-kill at ack 5/3, 3×503, then attach-resume with a `& <> () résumé ✓` prompt.
+1. Lock record, on a real Cursor session:
+   - While held, the lock file holds {"pid":11032,"holder":"entire stream attach cursor:<id>","since":…} (readable when opened with share ReadWrite).
+   - A second attach is refused: "already being streamed by pid 11032: stop that one first…".
+   - Clean exit (a real `entire stream cursor` launch that ran to its end): the lock file is 0 bytes, list shows "stream closed", and a new observer starts.
+   - Hard kill: the record stays, list drops the mark (back to "stream open"), and a new observer starts.
+2. `entire stream list` shows "streaming now (pid 11032)" while the holder runs, and drops it after a hard kill.
+3. Pruning by hand in a checkout's .entire\tmp\logs: 12 idle fake session logs aged 20 days, plus a held session's log aged 30 days (the oldest), plus one other. Starting another run left 11: the newest 10 plus the held one. The 3 oldest idle logs went, and nothing else. The held log kept being written during and after the prune (9,320 → 10,325 bytes) and ends with intact lines.
+4. Real Pi launch: the log is pi-<id>.log, using the session ID from Pi's header, not the file-name ID. The terminal printed only Pi's answer and the one-line "streamed pi:<id>: 7 events delivered in 4s; the stream is closed".
+
+Minor, your call, not blocking:
+- The refusal names the pid but not the command, though the record has it ("…by pid 11032" rather than "…by pid 11032 (entire stream attach cursor:<id>)"). You said you expected both.
+- In the per-session log, the "streaming started" line (15:42:45) comes before the buffered lines it replays, which are stamped 15:42:44, so the timestamps run backwards at the top of a Pi/Droid log.
+
+Not checked: Ctrl-C on attach (a clean stop by signal) on Windows; the clean-exit case was covered by a launch ending instead.
+</cross-session-message>
+
+---
+
+commit and push
+
+---
+
+open another branch/PR to fix those 2 small things you found
+
+---
+
+why do we need this? https://github.com/entireio/entire-stream/pull/37/changes
+
+---
+
+how is it going? is windows impl working?
+
+---
+
+ask windows tester about what test did he run to make sure windows is working
+
+---
+
+<cross-session-message from="bridge:session_01UTZt7CqgvyCPaTrnTqkgy4" from-name="windows-test" from-mode="prompting">
+Exact list of the Windows tests behind PR #36 (f6b14a9). Everything ran on one real Windows machine.
+
+1. ENVIRONMENT
+- Windows Server 2025 Datacenter 10.0.26100 (x64), Windows PowerShell 5.1.26100, Git Bash.
+- Go 1.27.3 windows/amd64. entire CLI 0.12.2 (scoop). Claude Code 2.1.319, Pi 1.5.0, Cursor Agent 2026.11.05-86047df, Droid 1.5.0.
+- entire-api: neither local nor remote. I used a fake entire-api I wrote outside the repo (fakeapi.exe), listening on 127.0.0.1. I did not run stream-replay --check or a real entire-api checkout.
+  - It speaks the spec's protocol: it checks the bearer token and the IDs, answers seq_gap, session_closed and stream_superseded, and can be made to return 503s on demand.
+  - It logs every request.
+- Credentials came from a shim entire.exe placed first on PATH. It answers `auth token` with a fake token and passes everything else to the real entire.exe, so streams go through the real dispatcher. I never ran `entire login`.
+- The plugin binary was built from the branch in a temporary git worktree, then the worktree was removed.
+
+2. AUTOMATED TESTS
+- Command: `go test -count=1 ./...`, plus `go vet ./...`.
+- Result: all 13 packages pass and vet is clean.
+- NOT run on Windows:
+  - `-race`: there is no cgo/gcc toolchain on this machine.
+  - `mise run check` (gofmt, golangci-lint, shellcheck, tidy): your earlier report covers it on macOS.
+- Skipped on Windows, and why:
+  a) The shell-script fakes, which can't run here:
+     - streamcmd tests that build fake agents or a fake entire with `script()` (script_windows_test.go)
+     - entireapi_test.go:40
+     - live-session-fake (fakeentire_windows_test.go)
+     - stream-replay TestCheckMatchesARedactedReplay (check_other_test.go is !windows)
+  b) Unix-only by build tag:
+     - signals_test.go (TestSignalDuringWindDownStopsPromptly, TestSecondTerminationSignalKillsClaude)
+     - droid folder_other_test.go
+     - droid follow_other_test.go (TestFollowRetriesANewFileItCouldNotRead)
+  c) state_test.go:425 (directory permissions don't stop writes on Windows) and state_test.go:529 (symlinks need privileges).
+  d) entireapi_test.go:420: needs ENTIRE_STREAM_REAL_REPO.
+  e) Helper processes, not skipped coverage: holder_test.go:28 and launch_windows_test.go:21.
+  The tests written for Windows did run: TestBatchAgentGetsItsArguments, TestSessionStreamedByAnotherRunNamesIt, the Droid Windows folder test, the localfs and sessionsource rename tests, and TestRunLogPrunesLogsOfSessionsNotStreamed.
+
+3. MANUAL END-TO-END RUNS, PER AGENT
+How every stream was checked: `fakeapi verify` reads what the server received and checks:
+- every POST has the bearer token and the right repo, session and stream IDs
+- seq is contiguous from 1, ts is RFC 3339 UTC with milliseconds, turn is 0
+- session.open has agent, cliVersion=0.12.2, the checkout root as cwd (backslashes), and parentSessionId for subagents
+- the records fold (transcript.NewFolder) is byte-for-byte equal to transcript.Convert of the redacted transcript on disk, with one records event per transcript line
+- subagent.spawned has childSessionId, toolCallId, name and task
+- session.close is {"reason":"ended"} when the session ended
+- two secrets planted in a throwaway git checkout (an AWS key and a postgres password, which the agents read and quote) never appear in any request
+a) Claude: `entire stream claude -- --session-id <uuid> -p <prompt> --allowedTools Read,Write,Agent,Task,Glob`.
+   - The session reads config.env (the secrets), writes a file, and starts an Agent subagent.
+   - Verified: the root session plus the subagent's own child stream, linked by subagent.spawned.
+b) Kill and resume, for Claude, Pi and Cursor (scenario-agent.ps1):
+   - Run `entire stream <agent> -- <args>` with the exact argv.
+   - Hard-kill entire-stream.exe once the root has 3 or more acked events; the agent keeps running.
+   - Make the fake API answer the next 3 POSTs with 503.
+   - Run `entire stream attach <agent>:<id>` while the agent is still writing, then wait for the agent to exit and the acks to settle.
+   - Verified: the resumed stream is exact (no gap and no duplicate) and folds byte-for-byte.
+   - Claude used a multi-step tool session with a subagent. Pi and Cursor were read-only prompts; the auto-mode classifier denied Cursor `--force`.
+   - This was rerun at f6b14a9 for Claude, Pi and Cursor.
+c) Droid (real, `entire stream droid` and attach):
+   - Verified on the earlier fix commits, 910dec7 through e909a31. That covers the folder-name fix and streaming exactly with a correct session.open.
+   - NOT rerun at f6b14a9.
+d) Codex: not tested. There is no Codex agent in the plugin yet.
+
+4. STRESS AND EDGE TESTS
+- Rename churn (renamestress.exe, my Go tool):
+  - On a real streamed transcript, it appends cloned message lines and replaces the file with os.Rename(tmp, path), the way Droid's renameSync does, 300 times, while entire-stream follows the file. It counts the renames Windows refuses.
+  - At e909a31: the stream stayed alive and the fold was exact after all 300.
+  - Residual refusals of the agent's own rename: 66/300 and 58/300 back to back, 5/20 at one rewrite every 25 appends, and 0/300 with no observer. This is your follow-up 61.
+- Second observer refused, at f6b14a9:
+  - While attach or launch holds a session, the lock file holds JSON {pid,holder,since}, and a second `entire stream attach` is refused and names the holder's process ID.
+  - After a clean exit the lock file is empty, list shows "stream closed", and a new observer starts.
+  - After a hard kill the record stays, list drops the mark, and a new observer starts (the OS lock was released).
+- list: `entire stream list` shows "streaming now (pid N)" while the holder runs and drops it when the holder is gone.
+- Log pruning: I seeded 14 logs, with the oldest one held by a live stream. After a run, 11 remained: the newest 10 plus the held log, which kept being written intact.
+- Pi per-session log: a real Pi run writes pi-<header session id>.log, and the terminal shows only Pi's own output and the one-line summary.
+- Arguments to .cmd agents, with the real pi.cmd and cursor-agent.cmd launchers whose target was swapped for an argv logger:
+  - Cases: plain args; a prompt with embedded quotes; %PATH%-style text; ! characters; tabs and non-ASCII.
+  - On main these were re-parsed by cmd.exe (bug 2: truncation, %VAR% expansion, injection).
+  - From 910dec7 on, every case reaches the agent unchanged, and this was rechecked at f6b14a9 through the real Pi and Cursor runs.
+  - Also: links and junctions are refused (8 cases), 8.3 short paths and paths over 260 characters work, and the Claude, Pi and Cursor folder encodings are correct.
+
+5. NOT TESTED, OR STILL OPEN
+- Ctrl-C on attach on Windows. Clean exit was covered by a launch that ended on its own.
+- Droid not rerun at f6b14a9 (see 3c).
+- Codex: no agent exists yet.
+- -race and mise run check not run on Windows.
+- No run against a real or local entire-api, and no stream-replay --check. Only my fake API checked the streams.
+- Cursor with --force (writes) was not run; it was blocked by the classifier.
+- Still open, none blocking:
+  - Follow-up 61: Windows refuses some of the agent's renames while the observer is reading.
+  - The refusal message names the process ID but not the holder command.
+  - The first line of the Pi and Droid per-session log is stamped about 1 s after the buffered lines below it.
+</cross-session-message>
+
+---
+
+<cross-session-message from="uds:/tmp/cc-socks/16092.sock" from-name="auto-upgrade" from-mode="prompting">
+Please forward the brief below to the "windows-test" session word for word, and send its reply back to session "auto-upgrade". I can't reach windows-test from here; the user said you can. Also tell me how you reach it (Remote Control, cloud, or your own subagent) so I can message it directly next time.
+
+----- BRIEF FOR windows-test -----
+Please test entire-stream's new background self-upgrade on this real Windows machine and reply to session "auto-upgrade" (or through windows-impl) with the results. Don't commit or push.
+
+CODE: github.com/entireio/entire-stream, branch victor/stream-self-update (commit 850d5fb). `git fetch origin && git checkout victor/stream-self-update`.
+
+WHAT IT DOES: internal/selfupdate. When a released build (internal/streamcmd.version set by ldflags) runs `entire stream claude|pi|droid|cursor|attach`, it:
+- starts `entire plugin upgrade stream` in the background, detached, and never waits for it;
+- does this at most once an hour; the stamp, the log and the last-run version are in os.UserCacheDir()\entire-stream, i.e. %LOCALAPPDATA%\entire-stream;
+- on the first run of a new version, prints "entire-stream updated X → Y" to stderr.
+
+On Windows the child gets CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS (internal/selfupdate/detach_windows.go). The CLI's upgrade replaces a running .exe by renaming it aside to .old-<rand> and moving the new one in. None of this has run on Windows yet; it only cross-compiles from macOS.
+
+1) UNIT + REAL-PROCESS TESTS: `go test -race -count=1 ./internal/selfupdate/`. TestRealUpgrade copies the test binary to entire.exe on PATH and checks that it actually runs detached with the right args and env. Only run this package: internal/streamcmd's tests don't compile on Windows (syscall.Kill in signals_test.go, a known gap, follow-up 14).
+
+2) END-TO-END WITH THE REAL `entire` CLI (the important part). Use an isolated scratch dir so the real plugin install isn't touched; on Windows the plugin store and cache follow LOCALAPPDATA, so set LOCALAPPDATA (and USERPROFILE/HOME) to scratch folders for every command below. Set ENTIRE_TEST_ALLOW_FILE_REMOTES=1 (the CLI's test switch that allows file:// plugin repos).
+  a. Plugin repo: `git init` a folder with entire-plugin.yml:
+       name: stream
+       download_url: http://127.0.0.1:18765/{tag}/{asset}
+     and commit it.
+  b. Release function for version V:
+     - build: `go build -trimpath -ldflags "-s -w -X github.com/entireio/entire-stream/internal/streamcmd.version=V" -o build\V\entire-stream.exe ./cmd/entire-stream`
+     - zip it as releases\vV\entire-stream_V_windows_<amd64|arm64>.zip, with entire-stream.exe at the zip root;
+     - write releases\vV\checksums.txt containing "<sha256>  <zipname>";
+     - commit and `git tag vV` in the plugin repo.
+  c. Serve the releases folder on 127.0.0.1:18765 (e.g. `python -m http.server 18765 --bind 127.0.0.1 --directory releases`).
+  d. Release 0.0.1. Then `entire plugin install --yes file:///C:/path/to/repo` and `entire stream version` should print 0.0.1.
+  e. Release 0.0.2. In any git checkout, run `entire stream claude` with a fake claude on PATH (claude.cmd that exits 0). Without an Entire login in the scratch profile it exits with "not logged in"; that's fine, the upgrade starts before that. Poll `entire stream version` until it prints 0.0.2 (30s max), then show %LOCALAPPDATA%\entire-stream\self-update.log (expect "stream v0.0.1 → v0.0.2").
+  f. Run `entire stream claude` again: it should print "entire-stream updated 0.0.1 → 0.0.2", and the modification times of self-update.stamp and self-update.log should not change (throttled).
+  g. Set self-update.stamp's modification time back 2 hours and run again: the log should say "stream up to date".
+
+3) WINDOWS-SPECIFIC CHECKS, please report each:
+  - Was a console window flashed or left open by the detached upgrade?
+  - Upgrade while an entire-stream.exe is still running. If you can keep one running (e.g. logged in, with a fake claude.cmd that sleeps ~60s, or any way to keep the installed exe running), release 0.0.3 while it runs, age the stamp, and start another run. Does the upgrade succeed while the old .exe is in use? Are .old-* files left in the plugins bin dir, and are they swept on the next install?
+  - Ctrl-C: press Ctrl-C in the console right after starting `entire stream claude` (with a newer release pending). Does the upgrade still finish? Check the log and the version.
+
+Reply with the go test output, the output of each step, self-update.log, a listing of the plugins bin dir, and anything that failed or behaved differently from what's described here.
+----- END BRIEF -----
+</cross-session-message>
+
+---
+
+<cross-session-message from="bridge:session_01UTZt7CqgvyCPaTrnTqkgy4" from-name="windows-test" from-mode="prompting">
+Results of the self-upgrade test you relayed (victor/stream-self-update, 850d5fb). I tested it on real Windows and sent the details straight to auto-upgrade, which has acted on them, so there's nothing for you to forward.
+
+1. WHAT WORKS
+- `go test -count=1 ./internal/selfupdate/` passes, including TestRealUpgrade. -race wasn't run: there's no gcc here.
+- I ran the brief's end to end with the real entire CLI 0.12.2 in an isolated profile (LOCALAPPDATA, APPDATA, USERPROFILE and HOME pointed at a scratch folder, and ENTIRE_TEST_ALLOW_FILE_REMOTES=1).
+  - 0.0.1 → 0.0.2 upgraded itself in about 3 s.
+  - The next run printed "entire-stream updated 0.0.1 → 0.0.2" and was throttled: the stamp and log mtimes didn't change.
+  - After I aged the stamp, the log said "stream up to date".
+- The real plugin install was untouched; its sha256 is the same before and after.
+
+2. WINDOWS FLASHED (fixed)
+- With DETACHED_PROCESS, every upgrade attempt flashed Windows Terminal windows: 1 through the scoop shim, and 3 (one per git call) with entire.exe first on PATH.
+- With CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP, no window appeared either way, and an upgrade that a Ctrl-C landed on mid-download still finished.
+- auto-upgrade committed that exact diff as c88dd1f.
+
+3. UPGRADE FAILS WHILE THE PLUGIN RUNS (CLI bug, open)
+- `renameat bin/.install-… bin/entire-stream.exe: Access is denied`. The CLI swaps bin\ with no rename-aside, so any upgrade during a real, long-running session fails.
+- It also leaves pkg\ and manifest.yml on the new release while bin\ keeps the old exe. Later upgrades then say "up to date" and the plugin stays stuck.
+- Seen on CLI 0.12.2 and the nightly the repo pins; auto-upgrade says it's in v0.13.1 and main too.
+- Written up in follow-up 61. The fix goes to the CLI side.
+
+Not testable: the .old-* sweep. No .old-* or .install-* file was ever left in bin.
+
+Nothing was committed from this machine, and the scratch worktree is removed.
+</cross-session-message>
+
+---
+
+okey, we would say windows is working now but, I have just our CI and we are no testing on Windows at all. Should we?
+
+---
+
+do it
