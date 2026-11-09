@@ -9,17 +9,16 @@ import (
 )
 
 const (
-	piSessionDir  = "/h/sessions/f/"
-	piNewFile     = piSessionDir + "new.jsonl"
-	piLatestFile  = piSessionDir + "latest.jsonl"
-	piIDPrefix    = "0199ab"
-	piIDFile      = piSessionDir + piIDPrefix + ".jsonl"
-	piXFile       = "x.jsonl"
-	piModelOption = "--model"
-	piNoSession   = "--no-session"
-	piModeOption  = "--mode"
-	printArg      = "-p"
-	promptX       = "x"
+	piSessionDir = "/h/sessions/f/"
+	piNewFile    = piSessionDir + "new.jsonl"
+	piLatestFile = piSessionDir + "latest.jsonl"
+	piIDPrefix   = "0199ab"
+	piIDFile     = piSessionDir + piIDPrefix + ".jsonl"
+	piXFile      = "x.jsonl"
+	piNoSession  = "--no-session"
+	piModeOption = "--mode"
+	printArg     = "-p"
+	promptX      = "x"
 
 	continueOption = "--continue"
 	resumeOption   = "--resume"
@@ -37,11 +36,9 @@ func fakePiResolver(latest string) piResolver {
 	}
 }
 
-// choosePiSession reads pi's options as Pi does: exact tokens, values
-// taken only when there is a next argument, other options' values skipped,
-// and the last --session winning.
-const piListCmd = "list"
-
+// choosePiSession reads the options that choose Pi's session as Pi does:
+// exact tokens, --session's value taken only when there is a next argument,
+// the last --session winning, and nothing after "--".
 func TestChoosePiSession(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
@@ -53,8 +50,6 @@ func TestChoosePiSession(t *testing.T) {
 	}{
 		{args: nil, file: piNewFile, want: []string{piSessionOption, piNewFile}},
 		{args: []string{printArg, "hi"}, file: piNewFile, want: []string{piSessionOption, piNewFile, printArg, "hi"}},
-		// --session is --model's value.
-		{args: []string{piModelOption, piSessionOption}, file: piNewFile, want: []string{piSessionOption, piNewFile, piModelOption, piSessionOption}},
 		// A trailing --session takes no value: Pi ignores it.
 		{args: []string{printArg, piSessionOption}, file: piNewFile, want: []string{piSessionOption, piNewFile, printArg, piSessionOption}},
 		{args: []string{piSessionOption, piXFile, printArg, promptX}, file: piSessionDir + piXFile, want: []string{piSessionOption, piSessionDir + piXFile, printArg, promptX}},
@@ -71,26 +66,15 @@ func TestChoosePiSession(t *testing.T) {
 		// After "--" everything is message text, options included.
 		{args: []string{"--", "-c"}, latest: piLatestFile, file: piNewFile, want: []string{piSessionOption, piNewFile, "--", "-c"}},
 		{args: []string{printArg, "--", resumeOption, piNoSession}, file: piNewFile, want: []string{piSessionOption, piNewFile, printArg, "--", resumeOption, piNoSession}},
-		// -c is --name's (and --exclude-tools') value.
-		{args: []string{"--name", "-c"}, latest: piLatestFile, file: piNewFile, want: []string{piSessionOption, piNewFile, "--name", "-c"}},
-		{args: []string{"-xt", "-c"}, latest: piLatestFile, file: piNewFile, want: []string{piSessionOption, piNewFile, "-xt", "-c"}},
-		// --mode and --use-theme take no value starting with '-'.
-		{args: []string{piModeOption, "-c"}, latest: piLatestFile, file: piLatestFile, want: []string{piSessionOption, piLatestFile, piModeOption}},
-		{args: []string{"--use-theme", piSessionOption, piIDPrefix}, file: piIDFile, want: []string{"--use-theme", piSessionOption, piIDFile}},
+		// Other options are passed on as they are.
 		{args: []string{piModeOption, "json", "-c"}, latest: piLatestFile, file: piLatestFile, want: []string{piSessionOption, piLatestFile, piModeOption, "json"}},
-		// A subcommand name is a prompt unless it is Pi's first argument.
-		{args: []string{printArg, piListCmd}, file: piNewFile, want: []string{piSessionOption, piNewFile, printArg, piListCmd}},
 		// Refused: the session file is unknown, missing or elsewhere.
 		{args: []string{resumeOption}, refused: pickerRefusal},
 		{args: []string{"-r"}, refused: pickerRefusal},
 		{args: []string{"--fork", "x"}, refused: "--fork"},
 		{args: []string{piSessionIDOption, "x"}, refused: piSessionIDOption},
-		{args: []string{"auth"}, refused: "pi auth is a pi subcommand"},
-		{args: []string{"mcp", "x"}, refused: "pi mcp is a pi subcommand"},
 		{args: []string{piNoSession}, refused: piNoSession},
 		{args: []string{"--session-dir", "/d"}, refused: "--session-dir"},
-		{args: []string{"config"}, refused: "pi config is a pi subcommand"},
-		{args: []string{piListCmd, "x"}, refused: "pi list is a pi subcommand"},
 		{args: []string{piSessionOption, "a", "-c"}, latest: piLatestFile, refused: "either"},
 	} {
 		file, got, err := choosePiSession(tt.args, fakePiResolver(tt.latest))

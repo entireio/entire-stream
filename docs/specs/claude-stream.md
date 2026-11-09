@@ -644,10 +644,10 @@ development, `ENTIRE_STREAM_API` and `ENTIRE_STREAM_REPO_ID` (above).
 1. Resolves the checkout (git's root of the current folder), the Claude
    home and `claude`. Claude runs in the current folder, except for a
    `--resume` (below).
-2. Chooses the session from the arguments after `--`, read the way claude's
-   parser reads them (values attached, `--resume=<id>`, `-r<id>`, or
-   separate; other options' values, which may look like options, skipped;
-   short options combined, `-pc`; nothing after `--`):
+2. Chooses the session from the arguments after `--`, reading only the
+   options below, each a whole argument (`--resume=<id>` too) before a
+   `--` of claude's; claude's other options are passed on unread, so a
+   value of one that looks like these (`-p --resume`) is taken for it:
    - none of the flags below: a new UUID, added as `--session-id <uuid>`
      before the user's arguments;
    - `--session-id <uuid>`: that session (it must be a UUID);

@@ -402,29 +402,33 @@ package next to them, added to the root's commands, `attach` and `list`.
   match (`pi.Locate`), `--continue` (`-c`) `pi.Latest` or else a new file;
   the picker (`--resume`), `--session-id`, `--fork`, `--no-session`,
   `--session-dir` and `PI_CODING_AGENT_SESSION_DIR` are refused, and
-  nothing after `--` is read as an option (Pi 1.1's parser). A resumed
+  nothing after `--` is read as an option. A resumed
   session runs in the folder it ran in, and `pi.CheckSessionDir` refuses a
   `sessionDir` setting where pi runs.
 - `entire stream droid`: the same launch loop for `droid`, with the
-  session chosen from droid's arguments (Commander's rules): none given is
+  session chosen from droid's arguments: none given is
   a new session (`droid.Expect`); `-r`/`--resume <id prefix>` and `resume
   <id prefix>` the checkout's one match (`droid.Locate`, its full ID given
   to droid, run in the folder it ran in); `--resume --last` and `resume
-  --last` `droid.Latest`, given to droid by ID. The picker, `--fork`,
-  `--cwd`, `-w`/`--worktree`, a session link, `exec` and the subcommands
-  with no session (Droid 1.1.0's, aliases and hidden ones included) are
-  refused.
-- `entire stream cursor`: the same launch loop for `cursor-agent`. Its
-  arguments are read as Commander 14 reads them (`--opt=value`, grouped
-  short options, optional values; `-c` is the deprecated `--cloud`): none
+  --last` `droid.Latest`, given to droid by ID (`resume` only as droid's
+  first argument). The picker, `--fork`, `--cwd`, `-w`/`--worktree` and a
+  session link are refused.
+- `entire stream cursor`: the same launch loop for `cursor-agent`: none
   given adds `--new-session-id <uuidv4>` (`cursor.Expect`; one given is
   kept, in lower case like a `--resume` ID), `--resume <id>` is
   `cursor.Locate` and runs in the folder the session ran in (refused when
   it is gone), `--continue` and the `resume` subcommand become
-  `--resume <cursor.Latest>`. `ls`, the picker (`--resume` with no ID or
-  `-N`), print mode, `--workspace`, `--worktree`, `--worktree-base`,
-  `--data-dir`, `CURSOR_DATA_DIR`, `--cloud`, `--background` and the
-  subcommands that run no session are refused.
+  `--resume <cursor.Latest>` (`resume` and `ls` only as the first
+  argument). `ls`, the picker (`--resume` with no ID), `--workspace`,
+  `--worktree`, `--worktree-base`, `--data-dir` and `CURSOR_DATA_DIR` are
+  refused.
+
+  Each agent's command reads only the options that choose the session or
+  put its files elsewhere, as whole arguments (a long one may carry its
+  value, `--resume=<id>`) before `--`; the agent's other options are passed
+  on unread, with no table of them to keep in step with the agent. An
+  argument that is another option's value and looks like one of these is
+  taken for it.
 - `entire stream attach claude:<id>|pi:<id>|droid:<id>|cursor:<id>`: parses
   the reference (a bare ID, another agent and a Claude subagent are
   refused), that agent's `Locate`, then its `Follow` with no end until

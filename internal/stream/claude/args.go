@@ -12,52 +12,9 @@ import (
 	"strings"
 )
 
-// argKind is how claude's command line parser (commander) reads an option.
-type argKind int
-
-const (
-	boolArg     argKind = iota // no value
-	requiredArg                // <value>, <values...>: the next argument, whatever it is
-	optionalArg                // [value]: the next argument unless it starts with '-'
-)
-
-// claudeLongOptions are claude's long options that take a value (claude
-// --help, 2.1.x, and a few hidden ones), so a value is never read as an
-// option. Unknown options are read as having no value; claude refuses them.
-// A variadic option's further values never start with '-', so they read as
-// positional arguments, which are skipped.
-var claudeLongOptions = map[string]argKind{
-	"add-dir": requiredArg, "agent": requiredArg, "agents": requiredArg,
-	"allowedTools": requiredArg, "allowed-tools": requiredArg,
-	"append-system-prompt": requiredArg, "append-system-prompt-file": requiredArg,
-	"autocompact": requiredArg, "betas": requiredArg, "cloud": optionalArg,
-	"debug": optionalArg, "debug-file": requiredArg,
-	"disallowedTools": requiredArg, "disallowed-tools": requiredArg,
-	"effort": requiredArg, "environment": requiredArg, "fallback-model": requiredArg,
-	"file": requiredArg, "from-pr": optionalArg, "input-format": requiredArg,
-	"json-schema": requiredArg, "max-budget-usd": requiredArg, "max-turns": requiredArg,
-	"max-thinking-tokens": requiredArg, "mcp-config": requiredArg, "model": requiredArg,
-	"name": requiredArg, "output-format": requiredArg, "permission-mode": requiredArg,
-	"permission-prompt-tool": requiredArg, "permission-prompts": requiredArg,
-	"plugin-dir": requiredArg, "plugin-url": requiredArg, "prompt-suggestions": optionalArg,
-	"remote-control": optionalArg, "remote-control-session-name-prefix": requiredArg,
-	resumeName: optionalArg, "resume-session-at": requiredArg, "session-id": requiredArg,
-	"setting-sources": requiredArg, "settings": requiredArg, "system-prompt": requiredArg,
-	"system-prompt-file": requiredArg, "system-prompt-snapshot": requiredArg,
-	"teleport": optionalArg, "tools": requiredArg, "worktree": optionalArg,
-}
-
-// claudeShortOptions are claude's short options, by letter, and their long
-// names.
-var claudeShortOptions = map[byte]string{
-	'c': "continue", 'd': "debug", 'h': "help", 'n': "name", 'p': "print",
-	'r': resumeName, 'v': "version", 'w': "worktree",
-}
-
 const (
 	sessionIDOption = "--session-id"
-	resumeName      = "resume"
-	resumeOption    = "--" + resumeName
+	resumeOption    = "--resume"
 )
 
 // uuidPattern is what claude accepts as a session ID.
@@ -68,82 +25,44 @@ type sessionChoice struct {
 	sessionID          string // --session-id's value ("" when absent)
 	resume             string // the last --resume's value ("" when absent or without a value)
 	hasResume, hasFork bool
-	continues          []argAt // where --continue / -c are
+	continues          []int // where --continue / -c are
 }
 
-// argAt is an option's place: its argument and, for a short option in a
-// group (-pc), its letter's index in it (else -1).
-type argAt struct{ arg, letter int }
-
-// scanClaudeArgs reads claude's arguments the way claude's parser does:
-// values attached (--resume=<id>, -r<id>) or separate, values of other
-// options skipped, short options combined (-pc), and nothing after "--".
+// scanClaudeArgs finds the options that choose claude's session, and only
+// those, before "--": --session-id <uuid>, --resume [id] (-r), --continue
+// (-c) and --fork-session, each a whole argument (a long one may carry its
+// value, --resume=<id>). --resume takes the next argument as its ID unless
+// it starts with '-'. Claude's other options aren't read, so an argument
+// that is another option's value and looks like one of these (-p --resume)
+// is taken for it.
 func scanClaudeArgs(args []string) sessionChoice {
 	var c sessionChoice
-	isOption := func(a string) bool { return len(a) > 1 && a[0] == '-' }
-	set := func(name, value string, hasValue bool, at argAt) {
-		switch name {
-		case "session-id":
-			c.sessionID = value
-		case resumeName:
-			c.hasResume, c.resume = true, ""
-			if hasValue {
-				c.resume = value
-			}
-		case "fork-session":
-			c.hasFork = true
-		case "continue":
-			c.continues = append(c.continues, at)
-		}
-	}
-	// value takes the value of an option of kind that is not attached:
-	// the argument after i, when kind takes it.
-	value := func(kind argKind, i int) (string, bool) {
-		if i+1 >= len(args) || kind == boolArg || (kind == optionalArg && isOption(args[i+1])) {
-			return "", false
-		}
-		return args[i+1], true
-	}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if a == "--" {
 			break
 		}
-		if !isOption(a) {
-			continue // a positional argument, or the next value of a variadic option
+		name, value, attached := a, "", false
+		if strings.HasPrefix(a, "--") {
+			name, value, attached = strings.Cut(a, "=")
 		}
-		if long, ok := strings.CutPrefix(a, "--"); ok {
-			name, v, attached := strings.Cut(long, "=")
-			kind := claudeLongOptions[name]
-			if attached {
-				set(name, v, true, argAt{i, -1})
-				continue
-			}
-			v, took := value(kind, i)
-			set(name, v, took, argAt{i, -1})
-			if took {
+		switch name {
+		case sessionIDOption:
+			if !attached && i+1 < len(args) {
+				value = args[i+1]
 				i++
 			}
-			continue
-		}
-		// Short options, possibly combined: -pc is -p -c, -r<id> is -r <id>.
-		for j := 1; j < len(a); j++ {
-			name := claudeShortOptions[a[j]]
-			kind := claudeLongOptions[name]
-			at := argAt{i, j}
-			if kind == boolArg {
-				set(name, "", false, at)
-				continue
-			}
-			if j+1 < len(a) {
-				set(name, a[j+1:], true, at)
-			} else if v, took := value(kind, i); took {
-				set(name, v, true, at)
+			c.sessionID = value
+		case resumeOption, "-r":
+			if !attached && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				value = args[i+1]
 				i++
-			} else {
-				set(name, "", false, at)
 			}
-			break
+			c.hasResume, c.resume = true, value
+		case "--fork-session":
+			c.hasFork = true
+		case "--continue", "-c":
+			c.continues = append(c.continues, i)
 		}
 	}
 	return c
@@ -156,7 +75,7 @@ var errPicker = errors.New("entire stream claude must know the session's ID befo
 // arguments to run it with, and says whether --resume chose it (resumed):
 //
 //   - --session-id <uuid>: that session, the arguments unchanged;
-//   - --resume <id> (-r, --resume=<id>): that session, unchanged, resumed;
+//   - --resume <id> (-r <id>, --resume=<id>): that session, unchanged, resumed;
 //   - --continue (-c): the newest session of the launch folder (latest),
 //     passed as --resume <id> instead;
 //   - none of them: a new session, newID, with --session-id <id> added first.
@@ -196,37 +115,15 @@ func chooseSession(args []string, latest, newID func() (string, error)) (id stri
 	return id, append([]string{sessionIDOption, id}, args...), false, nil
 }
 
-// replaceContinue replaces each --continue (or -c, also in a group of
-// short options) at with --resume <id>. In a group, --resume <id> goes
-// first: the group's last option may take the next argument as its value
-// (-cn name is --resume <id> -n name).
-func replaceContinue(args []string, at []argAt, id string) []string {
-	out := make([]string, 0, len(args)+2)
+// replaceContinue replaces each --continue (or -c) at with --resume <id>.
+func replaceContinue(args []string, at []int, id string) []string {
+	out := make([]string, 0, len(args)+1)
 	for i, a := range args {
-		var letters []int
-		for _, p := range at {
-			if p.arg == i {
-				letters = append(letters, p.letter)
-			}
-		}
-		if len(letters) == 0 {
-			out = append(out, a)
+		if slices.Contains(at, i) {
+			out = append(out, resumeOption, id)
 			continue
 		}
-		out = append(out, resumeOption, id)
-		if !slices.Contains(letters, -1) {
-			// -c takes no value: removing it from its group leaves the
-			// other options as they were.
-			var rest []byte
-			for j := 1; j < len(a); j++ {
-				if !slices.Contains(letters, j) {
-					rest = append(rest, a[j])
-				}
-			}
-			if len(rest) > 0 {
-				out = append(out, "-"+string(rest))
-			}
-		}
+		out = append(out, a)
 	}
 	return out
 }

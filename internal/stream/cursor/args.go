@@ -8,80 +8,23 @@ package cursor
 import (
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 
 	agent "github.com/entireio/entire-stream/internal/cursor"
 )
 
-// cursorOptionArg is how a cursor-agent option (2026.10.19's root command)
-// takes a value.
-type cursorOptionArg int
-
-const (
-	cursorFlag     cursorOptionArg = iota // no value
-	cursorRequired                        // <value>: the next argument, whatever it is
-	cursorOptional                        // [value]: the next argument unless it is an option
-)
-
-// cursorOptionKinds are cursor-agent's root options, the hidden ones included,
-// by their long name; cursorShort maps the short ones to it.
-var cursorOptionKinds = map[string]cursorOptionArg{
-	cursorVersionOption: cursorFlag, "--debug": cursorFlag, "--stderr": cursorFlag, cursorHelpOption: cursorFlag,
-	"--api-key": cursorRequired, "--header": cursorRequired, "--statsig-overrides": cursorRequired,
-	"--disable-project-configs": cursorFlag, "--auth-token": cursorRequired, "--endpoint": cursorRequired,
-	"--website-url": cursorRequired, "--agent-endpoint": cursorRequired, "--base-url": cursorRequired,
-	"--local-agent-api-key": cursorRequired, "--enable-bedrock": cursorFlag, "--enable-local-bedrock": cursorFlag,
-	"--authless": cursorFlag, "--insecure": cursorFlag, "--http-version": cursorRequired,
-	"--repo-endpoint": cursorRequired, "--repo-insecure": cursorFlag, "--repo-http-version": cursorRequired,
-	"--print": cursorFlag, "--output-format": cursorRequired, "--stream-partial-output": cursorFlag,
-	"--show-thinking": cursorFlag, "--printenv": cursorFlag, "--single-turn": cursorFlag,
-	"--background-shell-timeout": cursorRequired, "--image": cursorRequired, "--disable-indexing": cursorFlag,
-	"--disable-codebase-ref": cursorFlag, "--warm-request-context": cursorFlag, "--mode": cursorRequired,
-	"--plan": cursorFlag, "--cloud": cursorFlag, "--background": cursorFlag, cursorResumeOption: cursorOptional,
-	cursorContinueOption: cursorFlag, cursorNewSessionOption: cursorRequired, "--model": cursorRequired,
-	"--dev-raw-model-slug": cursorRequired, "--list-models": cursorFlag, "--system-prompt": cursorRequired,
-	"--conversation-history-file": cursorRequired, "--harness": cursorRequired,
-	"--computer-use-coords": cursorRequired, "--exclude-workspace-context": cursorFlag,
-	"--allowed-tools": cursorRequired, "--exclude-tools": cursorRequired, "--data-dir": cursorRequired,
-	"--force": cursorFlag, "--yolo": cursorFlag, "--auto-review": cursorFlag, "--sandbox": cursorRequired,
-	"--approve-mcps": cursorFlag, "--trust": cursorFlag, "--workspace": cursorRequired,
-	"--add-dir": cursorRequired, "--plugin-dir": cursorRequired, "--worktree": cursorOptional,
-	"--worktree-base": cursorRequired, "--skip-worktree-setup": cursorFlag, "--min-version": cursorRequired,
-	"--disable-auto-update": cursorFlag, "--endless-retries": cursorFlag,
-	"--retry-all-inference-errors": cursorFlag, "--conversation-group-id": cursorRequired,
-}
-
-var cursorShort = map[string]string{
-	"-v": cursorVersionOption, "-h": cursorHelpOption, "-H": "--header", "-e": "--endpoint", "-k": "--insecure",
-	"-p": "--print", "-c": "--cloud", "-b": "--background", "-f": "--force", "-w": "--worktree",
-}
-
 const (
 	cursorResumeOption     = "--resume"
 	cursorContinueOption   = "--continue"
 	cursorNewSessionOption = "--new-session-id"
-	cursorHelpOption       = "--help"
-	cursorHelpCommand      = "help"
-	cursorVersionOption    = "--version"
-	cursorMCPCommand       = "mcp"
-	cursorUpdateCommand    = "update"
 )
 
-// cursorSubcommands are cursor-agent's commands, hidden ones and aliases
-// included, other than agent (the root command again), resume and ls: as
-// its first operand, cursor-agent runs one of them instead of a session.
-var cursorSubcommands = []string{
-	"about", "acp", "automations", "bedrock", "cleanup-install-versions", "cloud", "create-chat",
-	"dev", "dev-login", "env", "generate-rule", "rule", "get-channel", cursorHelpCommand, "install",
-	"install-shell-integration", "local-worker", "login", "logout", cursorMCPCommand, "models", "persist",
-	"plugin", "record", "repaint-debug", "repo", "sandbox", "set-channel", "shell-integration",
-	"status", "whoami", "team", "uninstall-shell-integration", cursorUpdateCommand, "upgrade", "worker",
-	"worker-server", "opus", "sonnet", "gpt5", "gpt-5",
-}
+// cursorElsewhere are the options that put the session's files outside
+// this folder or Cursor's default folders: refused.
+var cursorElsewhere = []string{"--workspace", "--worktree", "-w", "--worktree-base", "--data-dir"}
 
-// cursorOpt is one option cursor-agent's parser reads.
+// cursorOpt is one of the options that choose the session.
 type cursorOpt struct {
 	name     string // its long name
 	value    string
@@ -89,10 +32,12 @@ type cursorOpt struct {
 	at       int // the argument it is in
 }
 
-// cursorParsed is what cursor-agent's parser reads from its arguments.
+// cursorParsed is what cursor-agent's arguments say about its session.
 type cursorParsed struct {
-	opts     []cursorOpt
-	operands []int // where the operands are, before any unknown option
+	resumeCmd bool // resume is cursor-agent's first argument
+	lsCmd     bool // ls is
+	opts      []cursorOpt
+	elsewhere string // the first option of cursorElsewhere given
 }
 
 // last is the last occurrence of option name.
@@ -105,99 +50,55 @@ func (p cursorParsed) last(name string) (cursorOpt, bool) {
 	return cursorOpt{}, false
 }
 
-func (p cursorParsed) has(names ...string) string {
-	for _, o := range p.opts {
-		if slices.Contains(names, o.name) {
-			return o.name
-		}
-	}
-	return ""
-}
-
-// optionLike is Commander's test for an option: two characters or more,
-// starting with -.
-func optionLike(a string) bool { return len(a) > 1 && a[0] == '-' }
-
-var negativeNumber = regexp.MustCompile(`^-\d*\.?\d+(e[+-]?\d+)?$`)
-
-// cursorOption is the long name and value kind of option a, exact.
-func cursorOption(a string) (string, cursorOptionArg, bool) {
-	if long, ok := cursorShort[a]; ok {
-		a = long
-	}
-	kind, ok := cursorOptionKinds[a]
-	return a, kind, ok
-}
-
-// scanCursorArgs reads cursor-agent's arguments the way its parser
-// (Commander 14) does: options anywhere (the root command reads them for
-// its subcommands too), --opt=value, grouped short options and a value
-// joined to a short one, an option's value skipped, and everything after
-// "--" an operand.
+// scanCursorArgs finds the options that choose cursor-agent's session, and
+// only those, before "--": --resume [id], --continue, --new-session-id <id>
+// (a long one may carry its value, --resume=<id>), the resume and ls
+// subcommands as cursor-agent's first argument, and cursorElsewhere.
+// --resume takes the next argument as its ID unless it starts with '-'.
+// cursor-agent's other options aren't read, so an argument that is another
+// option's value and looks like one of these is taken for it.
 func scanCursorArgs(args []string) cursorParsed {
 	var p cursorParsed
-	type token struct {
-		s  string
-		at int
-	}
-	queue := make([]token, len(args))
-	for i, a := range args {
-		queue[i] = token{a, i}
-	}
-	unknown := false
-	operand := func(at int) {
-		if !unknown && (len(p.operands) == 0 || p.operands[len(p.operands)-1] != at) {
-			p.operands = append(p.operands, at)
+	start := 0
+	if len(args) > 0 {
+		switch args[0] {
+		case "resume":
+			p.resumeCmd, start = true, 1
+		case "ls":
+			p.lsCmd = true
 		}
 	}
-	for len(queue) > 0 {
-		t := queue[0]
-		queue = queue[1:]
-		if t.s == "--" {
-			for _, rest := range queue {
-				operand(rest.at)
-			}
+	for i := start; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
 			break
 		}
-		if optionLike(t.s) {
-			if name, kind, ok := cursorOption(t.s); ok {
-				o := cursorOpt{name: name, at: t.at}
-				switch {
-				case kind == cursorRequired && len(queue) > 0:
-					o.value, o.hasValue = queue[0].s, true
-					queue = queue[1:]
-				case kind == cursorOptional && len(queue) > 0 && (!optionLike(queue[0].s) || negativeNumber.MatchString(queue[0].s)):
-					o.value, o.hasValue = queue[0].s, true
-					queue = queue[1:]
-				}
-				p.opts = append(p.opts, o)
-				continue
-			}
+		name, value, attached := a, "", false
+		if strings.HasPrefix(a, "--") {
+			name, value, attached = strings.Cut(a, "=")
 		}
-		if len(t.s) > 2 && t.s[0] == '-' && t.s[1] != '-' {
-			if name, kind, ok := cursorOption(t.s[:2]); ok {
-				if kind == cursorFlag {
-					p.opts = append(p.opts, cursorOpt{name: name, at: t.at})
-					queue = append([]token{{"-" + t.s[2:], t.at}}, queue...)
-				} else {
-					p.opts = append(p.opts, cursorOpt{name: name, value: t.s[2:], hasValue: true, at: t.at})
-				}
-				continue
+		o := cursorOpt{name: name, value: value, hasValue: attached, at: i}
+		switch {
+		case name == cursorResumeOption:
+			if !attached && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				o.value, o.hasValue = args[i+1], true
+				i++
 			}
-		}
-		if strings.HasPrefix(t.s, "--") {
-			if name, value, ok := strings.Cut(t.s, "="); ok {
-				if name, kind, ok := cursorOption(name); ok && kind != cursorFlag {
-					p.opts = append(p.opts, cursorOpt{name: name, value: value, hasValue: true, at: t.at})
-					continue
-				}
+		case name == cursorNewSessionOption:
+			if !attached && i+1 < len(args) {
+				o.value, o.hasValue = args[i+1], true
+				i++
 			}
-		}
-		if optionLike(t.s) {
-			unknown = true // cursor-agent fails on it; later operands are not its
+		case name == cursorContinueOption:
+		case slices.Contains(cursorElsewhere, name):
+			if p.elsewhere == "" {
+				p.elsewhere = name
+			}
+			continue
+		default:
 			continue
 		}
-		operand(t.at)
+		p.opts = append(p.opts, o)
 	}
 	return p
 }
@@ -226,44 +127,20 @@ var errCursorPicker = errors.New("entire stream cursor must know the session bef
 // A session ID given in upper case is passed on in lower case (lowerID).
 //
 // It refuses what has no session ID before launch (the ls picker, --resume
-// without an ID or with -N), what isn't an interactive local session in
-// the default folders (--print, --output-format, --stream-partial-output,
-// --workspace, --worktree, --worktree-base, --data-dir, --cloud,
-// --background), and cursor-agent's other subcommands and options that run
-// no session.
+// without an ID) and what puts the session's files elsewhere
+// (cursorElsewhere).
 func chooseCursorSession(args []string, r cursorResolver, newID func() (string, error)) ([]string, error) {
 	p := scanCursorArgs(args)
-	resumeCmd := -1
-	if len(p.operands) > 0 {
-		first := args[p.operands[0]]
-		switch {
-		case first == "agent":
-		case first == "resume":
-			if len(p.operands) > 1 {
-				return nil, fmt.Errorf("cursor-agent resume takes no prompt (got %q)", args[p.operands[1]])
-			}
-			resumeCmd = p.operands[0]
-		case first == "ls":
-			return nil, fmt.Errorf("%w: cursor-agent ls opens Cursor's session picker; pass --resume <id> (see 'entire stream list')", errCursorPicker)
-		case slices.Contains(cursorSubcommands, first):
-			return nil, fmt.Errorf("cursor-agent %s is a cursor-agent subcommand, not a session entire stream cursor can stream; run it as plain cursor-agent", first)
-		}
+	if p.lsCmd {
+		return nil, fmt.Errorf("%w: cursor-agent ls opens Cursor's session picker; pass --resume <id> (see 'entire stream list')", errCursorPicker)
 	}
-	if o := p.has("--print", "--output-format", "--stream-partial-output"); o != "" {
-		return nil, fmt.Errorf("%s runs cursor-agent without its interactive session; entire stream cursor streams interactive sessions only", o)
-	}
-	if o := p.has("--workspace", "--worktree", "--worktree-base", "--data-dir"); o != "" {
-		return nil, fmt.Errorf("%s moves the session out of this folder or Cursor's default folders; not supported by entire stream cursor", o)
-	}
-	if o := p.has("--cloud", "--background"); o != "" {
-		return nil, fmt.Errorf("%s is deprecated and runs no local session; not supported by entire stream cursor", o)
-	}
-	if o := p.has(cursorVersionOption, cursorHelpOption, "--list-models"); o != "" {
-		return nil, fmt.Errorf("%s runs no session; run it as plain cursor-agent", o)
+	if p.elsewhere != "" {
+		return nil, fmt.Errorf("%s moves the session out of this folder or Cursor's default folders; not supported by entire stream cursor", p.elsewhere)
 	}
 	resume, resumed := p.last(cursorResumeOption)
 	given, newGiven := p.last(cursorNewSessionOption)
-	continues := resumeCmd >= 0 || p.has(cursorContinueOption) != ""
+	_, continued := p.last(cursorContinueOption)
+	continues := p.resumeCmd || continued
 	switch {
 	case newGiven && (resumed || continues):
 		return nil, fmt.Errorf("%s cannot be combined with --resume, --continue or resume", cursorNewSessionOption)
@@ -271,8 +148,6 @@ func chooseCursorSession(args []string, r cursorResolver, newID func() (string, 
 		return nil, errors.New("pass either --resume or --continue (or resume) to cursor-agent, not both")
 	case resumed && (!resume.hasValue || resume.value == ""):
 		return nil, fmt.Errorf("%w: --resume without an ID opens Cursor's session picker; pass --resume <id> (see 'entire stream list')", errCursorPicker)
-	case resumed && strings.HasPrefix(resume.value, "-"):
-		return nil, fmt.Errorf("%w: --resume %s picks a session by its age; pass --resume <id> (see 'entire stream list')", errCursorPicker, resume.value)
 	case resumed:
 		args, id := lowerID(args, resume)
 		if err := r.resume(id); err != nil {
@@ -286,9 +161,10 @@ func chooseCursorSession(args []string, r cursorResolver, newID func() (string, 
 		}
 		out := []string{cursorResumeOption, id}
 		for i, a := range args {
-			if i != resumeCmd && !(a == cursorContinueOption && slices.ContainsFunc(p.opts, func(o cursorOpt) bool { return o.at == i && o.name == cursorContinueOption })) {
-				out = append(out, a)
+			if (i == 0 && p.resumeCmd) || slices.ContainsFunc(p.opts, func(o cursorOpt) bool { return o.at == i && o.name == cursorContinueOption }) {
+				continue
 			}
+			out = append(out, a)
 		}
 		return out, nil
 	case newGiven:

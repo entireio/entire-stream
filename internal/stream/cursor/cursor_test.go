@@ -256,9 +256,7 @@ func TestCursorRefusals(t *testing.T) {
 	}{
 		{name: cursorPicker, args: []string{cursorResumeOption}, want: cursorPicker},
 		{name: "ls", args: []string{"ls"}, want: cursorPicker},
-		{name: "print", args: []string{"-p", "hi"}, want: cursorPrint},
-		{name: "worktree", args: []string{"-w"}, want: cursorWorktree},
-		{name: cursorPersist, args: []string{cursorPersist}, want: cursorSubcommand},
+		{name: "worktree", args: []string{cursorWorktree}, want: cursorWorktree},
 		{name: "unknown resume", args: []string{cursorResumeOption, cursorID}, want: "no such Cursor session"},
 		{name: "continue with none", args: []string{cursorContinueOption}, want: "no Cursor session to continue"},
 		{name: "data dir", env: "/elsewhere", want: cursorDataDirEnv},

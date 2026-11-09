@@ -11,23 +11,6 @@ import (
 	"strings"
 )
 
-// piValueOptions are pi's options that take the next argument as their
-// value, whatever it is, when there is one (Pi 1.1's cli/args.js); a
-// trailing one takes none.
-var piValueOptions = []string{
-	"--provider", "--model", "--api-key", "--system-prompt",
-	"--append-system-prompt", "--name", "-n", piSessionOption, piSessionIDOption,
-	piForkOption, piSessionDirOption, "--models", "--tools", "-t",
-	"--exclude-tools", "-xt", "--thinking", "--export", "--extension", "-e",
-	"--skill", "--prompt-template", "--theme",
-}
-
-// piDashlessValueOptions take the next argument as their value only when it
-// does not start with '-'. --list-models, --print (-p) and unknown long
-// options also need it not to start with '@' (--print accepts "---..."), so
-// their values are never options either and need no skipping.
-var piDashlessValueOptions = []string{"--mode", "--use-theme", "--tui-mode"}
-
 const (
 	piSessionOption    = "--session"
 	piSessionIDOption  = "--session-id"
@@ -52,38 +35,29 @@ type piChoice struct {
 	sessionID                        bool // --session-id <id>
 }
 
-// scanPiArgs reads pi's arguments the way Pi's parser does: one by one,
-// exact tokens only (no --opt=value, no grouped short options), values of
-// options skipped, and nothing after "--", which is all message text.
+// scanPiArgs finds the options that choose Pi's session file, and only
+// those, before "--" (after it, all is message text): --session <path or ID>,
+// --continue (-c), and those it refuses (--resume, -r, --session-id, --fork,
+// --no-session, --session-dir), each a whole argument, as Pi reads them.
+// Pi's other options aren't read, so an argument that is another option's
+// value and looks like one of these is taken for it.
 func scanPiArgs(args []string) piChoice {
 	var c piChoice
 	for i := 0; i < len(args); i++ {
-		a := args[i]
-		switch a {
+		switch args[i] {
 		case "--":
 			return c
 		case "-c", "--continue":
 			c.continues = append(c.continues, i)
-			continue
 		case "-r", "--resume":
 			c.resume = true
-			continue
 		case "--no-session":
 			c.noSession = true
-			continue
-		}
-		if slices.Contains(piDashlessValueOptions, a) {
-			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+		case piSessionOption:
+			if i+1 < len(args) {
+				c.sessions = append(c.sessions, i)
 				i++ // the value
 			}
-			continue
-		}
-		if !slices.Contains(piValueOptions, a) || i+1 >= len(args) {
-			continue
-		}
-		switch a {
-		case piSessionOption:
-			c.sessions = append(c.sessions, i)
 		case piSessionIDOption:
 			c.sessionID = true
 		case piForkOption:
@@ -91,14 +65,9 @@ func scanPiArgs(args []string) piChoice {
 		case piSessionDirOption:
 			c.sessDir = true
 		}
-		i++ // the value
 	}
 	return c
 }
-
-// piSubcommands are what Pi runs as a command, not a session, when one is
-// its first argument (Pi's handleConfigCommand and parsePackageCommand).
-var piSubcommands = []string{"config", "install", "uninstall", "remove", "update", "list", "auth", "mcp"}
 
 // errPiPicker is the refusal of Pi's interactive session picker.
 var errPiPicker = errors.New("entire stream pi must know the session file before pi starts")
@@ -114,15 +83,11 @@ var errPiPicker = errors.New("entire stream pi must know the session file before
 //     one when there is none, with --continue removed;
 //   - none of them: a new session file.
 //
-// It refuses Pi's subcommands (config, install, ...), the picker (--resume,
-// -r), --session-id, --fork, --no-session and --session-dir: the session
-// file would be unknown, missing or elsewhere. Arguments after "--" are
+// It refuses the picker (--resume, -r), --session-id, --fork, --no-session
+// and --session-dir: the session file would be unknown, missing or
+// elsewhere. Arguments after "--" are
 // message text, passed on as they are.
 func choosePiSession(args []string, r piResolver) (file string, piArgs []string, err error) {
-	// --session <file> goes first, so Pi would read a subcommand as a prompt.
-	if len(args) > 0 && slices.Contains(piSubcommands, args[0]) {
-		return "", nil, fmt.Errorf("pi %s is a pi subcommand with no session to stream; run it as plain pi", args[0])
-	}
 	c := scanPiArgs(args)
 	if n := len(c.sessions); n > 0 && args[c.sessions[n-1]+1] == "" {
 		args = replaceSessions(args, c.sessions, "")

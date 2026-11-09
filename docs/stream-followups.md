@@ -208,6 +208,45 @@ what, why, and where it goes, following
 
 ## Command shape
 
+61. **Agent arguments read without the agents' option tables.** What:
+    watch for the cases the session options are misread in, now that each
+    agent command reads only those options (`--resume`, `--session-id`,
+    `--continue`, Pi's `--session`, …) as whole arguments, and passes the
+    rest on unread. Why: the tables of every agent's options (which of them
+    take a value, grouped short options, the subcommands) were copied from
+    one version of each agent and nothing checked them when it changed;
+    they are gone. What they caught and is now passed on: a value of
+    another option that looks like a session option (`-p --resume`, Pi's
+    `--name -c`) is taken for it; `-r<id>`, `-pc` and Claude's grouped
+    short options aren't read (so `-pc` continues a session Claude picks
+    while a new one is streamed); Droid's `exec` and subcommands, and
+    Cursor's `--print`, `--cloud`, `--background`, `-v` and subcommands,
+    run, and the stream finds no session (or, for `--print`, a
+    non-interactive one); `resume` is Droid's and Cursor's subcommand only
+    as their first argument. Where: `stream/claude`, `stream/pi`,
+    `stream/droid` and `stream/cursor` (`args.go`), if a case matters in
+    use.
+
+62. **Know the session without reading the agent's arguments.** What:
+    find another way to learn which session an agent run opens, so the
+    agent commands stop inspecting the agent's flags (`args.go`) for
+    `--resume`, `--session-id`, `--continue`, `--session` and the like.
+    Why: reading another program's command line is flaky: it depends on
+    each agent's flag syntax and version, misreads values that look like
+    session options (item 61), and must change whenever an agent adds a
+    way to pick a session. Candidates to evaluate: the agent telling us
+    (a hook, an environment variable or an option that names the session
+    file or ID, where the agent has one), watching the agent's session
+    folders for the file the launched process creates or opens (by its
+    pid, or the first new or touched file under the launch folder after
+    launch, as Droid's new sessions already are), or asking the agent
+    (its own session list) right after it starts. Constraint: the
+    session's ID is needed before its stream opens (its lock, its log,
+    following from its first line), and nothing may prompt or configure
+    the agent. Where: `stream/claude`, `stream/pi`, `stream/droid`,
+    `stream/cursor` and their agent packages (`Expect`, `Locate`,
+    `Latest`); not part of the per-agent command split.
+
 24. **`/clear` and `/resume` inside Claude switch sessions.** What: follow
     the session Claude switches to. Why: `/clear`, or `/resume` of another
     conversation inside a running Claude, starts a new session ID that
@@ -393,7 +432,7 @@ what, why, and where it goes, following
 
 44. **Refused Droid options.** What: decide for the picker (`-r` or
     `resume` without an ID), `--fork`, `resume --fork`, `--cwd`,
-    `-w`/`--worktree`, session links, `exec`, `--last` without `--resume`
+    `-w`/`--worktree`, session links, `--last` without `--resume`
     and `resume --last` with more operands. Why: each is refused because the
     session, or its folder, isn't known before droid starts (or, for the
     last two, Droid's reading of the arguments is unverified). Where:
@@ -488,12 +527,12 @@ what, why, and where it goes, following
     `stream/cursor` (`chooseCursorSession`).
 
 55. **`--resume -1`, `ls` and the model subcommands.** What: accept
-    `--resume -1` (Cursor's latest, as `--continue`), and the hidden
+    `--resume -1` (Cursor's latest, as `--continue`), and check the hidden
     `opus`, `sonnet`, `gpt5` and `gpt-5` subcommands (a session with that
-    model). Why: they are refused with the picker and the other
-    subcommands; `-1` is `cursor.Latest`, and the model subcommands need
-    checking that they honour `--new-session-id`. Where: `stream/cursor`
-    (`chooseCursorSession`).
+    model). Why: `--resume -1` is refused with the picker; `-1` is
+    `cursor.Latest`. The model subcommands are passed on (only the session
+    options are read) and need checking that they honour
+    `--new-session-id`. Where: `stream/cursor` (`chooseCursorSession`).
 
 56. **Verify the rest of the design against a real Cursor.** What: run
     `entire stream cursor` against a local entire-api with `stream-replay

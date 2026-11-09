@@ -212,8 +212,6 @@ func TestDroidRefusals(t *testing.T) {
 		{"-r"},
 		{droidResumeCmd, droidForkOption},
 		{droidForkOption, streamtest.ResumedDroidID},
-		{"exec", "hi"},
-		{"daemon"},
 		{"-r", "https://app.factory.ai/sessions/" + streamtest.ResumedDroidID},
 		{droidCwdOption, "/x"},
 		{"-w"},

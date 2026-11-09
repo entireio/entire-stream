@@ -34,7 +34,7 @@ const Name = droidBinName
 
 // Command is entire stream droid.
 func Command(in io.Reader, out, errout io.Writer) *cobra.Command {
-	return agentrun.Command(Name, "Run Droid here and stream it", func(ctx context.Context, args []string) error {
+	return agentrun.Command(Name, "Factory AI Droid", func(ctx context.Context, args []string) error {
 		return Run(ctx, args, in, out, errout)
 	})
 }
@@ -52,9 +52,6 @@ Examples:
 
 Log: .entire/tmp/logs/droid-<session-id>.log
 `
-
-// helpCmd is droid's help subcommand.
-const helpCmd = "help"
 
 // droidOptions are `entire stream droid`'s flags and the arguments after
 // them, which go to droid.

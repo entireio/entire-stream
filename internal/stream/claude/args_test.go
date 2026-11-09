@@ -27,9 +27,8 @@ const (
 	badID          = "abc"
 )
 
-// chooseSession reads claude's options as claude does: attached and
-// separate values, combined short options, other options' values (which
-// may look like options) and arguments after "--".
+// chooseSession reads the options that choose claude's session, with their
+// values separate or attached (--resume=<id>), and nothing after "--".
 func TestChooseSession(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
@@ -46,23 +45,12 @@ func TestChooseSession(t *testing.T) {
 		{args: []string{resumeOption, givenID, printArg, promptX}, id: givenID},
 		{args: []string{"-r", givenID}, id: givenID},
 		{args: []string{"--resume=" + givenID}, id: givenID},
-		{args: []string{"-r" + givenID}, id: givenID},
-		{args: []string{"-pr", givenID}, id: givenID},
 		{args: []string{continueOption, printArg, promptX}, id: latestID, want: []string{resumeOption, latestID, printArg, promptX}},
 		{args: []string{"-c"}, id: latestID, want: []string{resumeOption, latestID}},
-		// -c in a group: --resume <id> goes before the rest of the group,
-		// whose last option may take the next argument as its value.
-		{args: []string{"-pc", promptX}, id: latestID, want: []string{resumeOption, latestID, printArg, promptX}},
-		{args: []string{"-cp", promptX}, id: latestID, want: []string{resumeOption, latestID, printArg, promptX}},
-		{args: []string{"-cn", "myname", printArg, promptX}, id: latestID, want: []string{resumeOption, latestID, "-n", "myname", printArg, promptX}},
-		{args: []string{"-cd", "api"}, id: latestID, want: []string{resumeOption, latestID, "-d", "api"}},
-		{args: []string{"-cnfoo"}, id: latestID, want: []string{resumeOption, latestID, "-nfoo"}},
 		{args: []string{"--allowedTools", "Bash", "Read", "-c"}, id: latestID, want: []string{"--allowedTools", "Bash", "Read", resumeOption, latestID}},
 		{args: []string{forkOption, continueOption, sessionIDOption, givenID}, id: givenID},
-		// Values of other options are not options.
-		{args: []string{"--append-system-prompt", resumeOption, printArg, promptX}, id: newID, want: []string{sessionIDOption, newID, "--append-system-prompt", resumeOption, printArg, promptX}},
-		{args: []string{"--model", "-c"}, id: newID, want: []string{sessionIDOption, newID, "--model", "-c"}},
-		{args: []string{"-nc"}, id: newID, want: []string{sessionIDOption, newID, "-nc"}},
+		// Other options are passed on as they are.
+		{args: []string{"--model", "opus", "-nc"}, id: newID, want: []string{sessionIDOption, newID, "--model", "opus", "-nc"}},
 		{args: []string{"--", resumeOption}, id: newID, want: []string{sessionIDOption, newID, "--", resumeOption}},
 		// The picker and an unknown new ID are refused.
 		{args: []string{resumeOption}, refused: pickerRefusal},
