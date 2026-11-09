@@ -25,7 +25,7 @@ and where future additions go. The behaviour itself is specified in
 
 ```text
             ┌────────────────────────────────────────────────────────────┐
-command     │ streamcmd   flags, `entire stream <agent>|attach|list`     │
+command     │ stream      `entire stream <agent>|attach|list`, agentrun  │
             └───────┬───────────────┬────────────────────────┬───────────┘
                     │               │                        │
             ┌───────▼──────┐        │                ┌───────▼───────┐
@@ -47,7 +47,9 @@ protocol    │ livestream                                             │ ─�
 
 | Layer | Package | Imports | Must not know |
 | --- | --- | --- | --- |
-| Command | `internal/streamcmd` (binary `cmd/entire-stream`) | everything below, `localfs`, `spf13/cobra` | any layer's internals |
+| Command | `internal/stream` (binary `cmd/entire-stream`): the root command, `attach` and `list` | `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra` | any agent's internals |
+| Command | `internal/stream/claude`, `stream/pi`, `stream/droid`, `stream/cursor`: one agent's command, its `attach` and `list` | `stream/agentrun`, its own agent package, `spf13/cobra` | another agent |
+| Command | `internal/stream/agentrun`: what the agent commands share (checkout, state folder, launch, attach, status and logs) | `sessionsource`, `livestream`, `entireapi`, `localfs`, `spf13/cobra` | any agent |
 | Agent | `internal/claude` | `sessionsource`, `trigger`, `cli/transcript` (adapter constructor only), `localfs` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings |
 | Agent | `internal/pi` | like `claude` | HTTP, git, seq/ack, event shapes |
 | Agent | `internal/droid` | like `claude` | HTTP, git, seq/ack, event shapes |
@@ -275,7 +277,7 @@ non-alphanumeric character as `-`, so both names are scanned (each
 followed by nothing or `-`: `/a/repo2`'s folder is not `/a/repo`'s) and a session
 counts only when its header's `cwd` is inside the checkout; that a Worker's
 header has `callingSessionId`; that a new session is the first new file
-since the folder's files were noted (`streamcmd` notes them again just
+since the folder's files were noted (`stream/droid` notes them again just
 before it launches droid, after the stream started) whose complete header is not a Worker's and names the launch
 folder, that two at once are both refused, and that each other new file is
 reported once with why it isn't the session (and named at the end when
@@ -362,10 +364,19 @@ importing it); `ErrNotLoggedIn`, `ErrRepoNotOnboarded`, `ErrAPIURLRefused`
 **Hides:** running `entire auth token` and `entire repo view --json`, caching,
 and turning their failures into clear errors.
 
-### Command: `streamcmd`
+### Command: `stream`
 
 **Does:** parses flags, builds the layers and connects them. No logic of its
-own beyond wiring and printing status:
+own beyond wiring and printing status. Each agent's command is a package of
+its own, `internal/stream/<agent>` (`claude`, `pi`, `droid`, `cursor`): its
+cobra subcommand, flags and `-h`, the reading of the agent's arguments
+(`args.go`), its run, `Attach` and `List`. They share
+`internal/stream/agentrun` (the checkout, the state folder, `StartStreaming`,
+`Launch`, `AttachSession`, `Status` and the logs), which knows no agent. The
+root package, `internal/stream`, is the cobra root (it does nothing itself,
+so it lists the subcommands), `attach` and `list`, which route a session
+reference to its agent's package, and `version`. A new agent is a new
+package next to them, added to the root's commands, `attach` and `list`.
 
 - `entire stream claude`: chooses the session from claude's arguments (a new
   `--session-id`, a given `--session-id` or `--resume <id>`, `--continue`
@@ -374,13 +385,13 @@ own beyond wiring and printing status:
   `--resume <id>`, running `claude` in the folder the session ran in), then
   runs `claude` in the same terminal with its exit code while
   `claude.Follow` streams, and closes `Follow`'s `end` when it exits. Status goes to the
-  session's log in `.entire/tmp/logs/`, `claude-<session ID>.log` (`runLog`;
+  session's log in `.entire/tmp/logs/`, `claude-<session ID>.log` (`agentrun.RunLog`;
   every run of the session appends to it; the 10 most recently written and
   those of sessions being streamed, by their stream lock's record, are
   kept), never the terminal, and a summary ends it.
-  Each run's part is its whole record (`statusWriter`): the build's version
+  Each run's part is its whole record (`agentrun.Status`): the build's version
   and pid, then every line, the summary last. The terminal hears only of
-  problems, after the run (`summary`), with the log's path. `attach` writes
+  problems, after the run (`Status.Summary`), with the log's path. `attach` writes
   the session's log the same way. A new Pi or Droid session's log opens once
   its stream starts, its ID known (`toSessionLog`).
 - `entire stream pi`: the same launch loop for `pi`. It chooses the session
@@ -451,10 +462,10 @@ by `.github/workflows/release.yml` on a `v*` tag.
 
 | Addition | Where | What changes elsewhere |
 | --- | --- | --- |
-| A new agent that writes a JSONL transcript the CLI has an adapter for (Droid and Cursor were) | A new agent package next to `claude`: its paths, its triggers, its adapter constructor, and `Transcript.RewritesInPlace` if the agent rewrites its session file rather than only appending (Droid and Cursor do) | Nothing; `streamcmd` wires it |
+| A new agent that writes a JSONL transcript the CLI has an adapter for (Droid and Cursor were) | A new agent package next to `claude`: its paths, its triggers, its adapter constructor, and `Transcript.RewritesInPlace` if the agent rewrites its session file rather than only appending (Droid and Cursor do) | Its command, `internal/stream/<agent>` (on `agentrun`), added to the root's commands, `attach` and `list` |
 | A new agent whose transcript the CLI can't adapt yet (Codex, OpenCode) | First an adapter in the CLI's `transcript` package (as `NewPiAdapter` was for Pi), then an agent package | Nothing here beyond the agent package |
 | An agent driven over ACP | An agent package whose trigger is the ACP connection instead of file watching (a sibling of `FileWatch` in `trigger` if more than one agent needs it) | Nothing; it calls the same `Changed` / `Ended` |
-| The repo's redaction settings (custom rules, PII) | A CLI helper that loads a repo's redaction config, called by `streamcmd` before streaming; `sessionsource` keeps calling `redact.JSONLBytes` | Format bump, or the config's fingerprint in the format |
+| The repo's redaction settings (custom rules, PII) | A CLI helper that loads a repo's redaction config, called by the agent commands (`internal/stream`) before streaming; `sessionsource` keeps calling `redact.JSONLBytes` | Format bump, or the config's fingerprint in the format |
 | Turn lifecycle (`turn.start`, `turn.end`) | Markers from the CLI adapter, turned into events in `sessionsource` | Format version bump; agent packages unchanged |
 | `subagent.spawned` for another agent | Its agent package sets `Transcript.Subagents`; its CLI adapter sets `result.agent.id` | Nothing in `sessionsource` |
 | New event kinds in general | Produced in `sessionsource`, sent unchanged by `livestream` | `livestream` only if the kind needs special handling (it shouldn't) |

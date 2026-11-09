@@ -1,0 +1,104 @@
+// Package stream is entire stream, the Entire external command that
+// streams Claude Code, Pi, Factory AI Droid and Cursor sessions to
+// entire-api's live sessions. Each agent's command is its own package
+// (claude, pi, droid, cursor), on what they share (agentrun); this one is
+// the root command, attach and list, which route a session to its agent's
+// package, and version.
+package stream
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"strings"
+
+	"github.com/entireio/entire-stream/internal/stream/agentrun"
+	"github.com/entireio/entire-stream/internal/stream/claude"
+	"github.com/entireio/entire-stream/internal/stream/cursor"
+	"github.com/entireio/entire-stream/internal/stream/droid"
+	"github.com/entireio/entire-stream/internal/stream/pi"
+	"github.com/spf13/cobra"
+)
+
+// ExitCodeError carries the exit code of the agent an agent command ran, so
+// the command exits with it.
+type ExitCodeError = agentrun.ExitCodeError
+
+// SessionStreamedError is the error of a command refused the session it
+// would stream, because another run streams it.
+type SessionStreamedError = agentrun.SessionStreamedError
+
+// Run is the command's entry point, with injectable I/O for tests.
+func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer) error {
+	root := newRootCmd(in, out, errout)
+	root.SetArgs(args)
+	return root.ExecuteContext(ctx) //nolint:wrapcheck // the subcommand's own error, as main reports it
+}
+
+// newRootCmd is entire stream: it does nothing itself, so cobra lists its
+// subcommands. Each subcommand parses its own arguments (flags, -h and
+// what follows --), so cobra passes them through untouched.
+func newRootCmd(in io.Reader, out, errout io.Writer) *cobra.Command {
+	root := &cobra.Command{
+		Use:         "stream",
+		Annotations: map[string]string{cobra.CommandDisplayNameAnnotation: "entire stream"},
+		Short:       "Stream Claude Code, Pi, Droid and Cursor sessions to Entire, live",
+		// main prints the error; an agent's exit code is not a usage error.
+		SilenceErrors:     true,
+		SilenceUsage:      true,
+		CompletionOptions: cobra.CompletionOptions{DisableDefaultCmd: true},
+	}
+	root.SetIn(in)
+	root.SetOut(out)
+	root.SetErr(errout)
+	root.AddCommand(
+		claude.Command(in, out, errout),
+		pi.Command(in, out, errout),
+		droid.Command(in, out, errout),
+		cursor.Command(in, out, errout),
+		agentrun.Command("attach", "Stream a session that is already open, until Ctrl-C", func(ctx context.Context, args []string) error {
+			return runAttach(ctx, args, errout)
+		}),
+		agentrun.Command("list", "List this checkout's sessions", func(ctx context.Context, args []string) error {
+			return runList(ctx, args, out, errout)
+		}),
+		agentrun.Command(versionCmd, "Print this build's version", func(_ context.Context, args []string) error {
+			return runVersion(args, out, errout)
+		}),
+	)
+	agentHelpCmd := agentrun.Command("agent-help", "Help for agents, as text or --json", func(_ context.Context, args []string) error {
+		var help strings.Builder
+		root.InitDefaultHelpFlag() // as entire stream -h shows it
+		root.SetOut(&help)
+		err := root.Help()
+		root.SetOut(out)
+		if err != nil {
+			return fmt.Errorf("write help: %w", err)
+		}
+		return agentHelp(args, help.String(), out)
+	})
+	agentHelpCmd.Hidden = true
+	root.AddCommand(agentHelpCmd)
+	return root
+}
+
+// agentHelp is entire stream agent-help: help, the root's help, as text,
+// or with --json as the plugin's JSON help.
+func agentHelp(args []string, help string, out io.Writer) error {
+	if len(args) > 0 && args[len(args)-1] == "--json" {
+		v := struct {
+			Name     string `json:"name"`
+			Audience string `json:"audience"`
+			Help     string `json:"help"`
+		}{"stream", "user-owned", help}
+		if err := json.NewEncoder(out).Encode(v); err != nil {
+			return fmt.Errorf("write agent help: %w", err)
+		}
+		return nil
+	}
+	if _, err := io.WriteString(out, help); err != nil {
+		return fmt.Errorf("write help: %w", err)
+	}
+	return nil
+}

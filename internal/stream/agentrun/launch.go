@@ -1,0 +1,166 @@
+package agentrun
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+)
+
+// ExitCodeError carries the exit code of the agent `entire stream claude`,
+// `entire stream pi`, `entire stream droid` or `entire stream cursor` ran, so
+// the command exits with it. It is never 0.
+type ExitCodeError struct {
+	Code  int
+	Agent string // the program that exited, "claude", "pi", "droid" or "cursor-agent"
+}
+
+func (e *ExitCodeError) Error() string {
+	return fmt.Sprintf("%s exited with status %d", e.Agent, e.Code)
+}
+
+// LaunchConfig is what launch needs.
+type LaunchConfig struct {
+	Bin         string
+	Args        []string // the agent's, e.g. chosen by chooseSession
+	Dir         string   // the agent's working directory
+	Env         []string // set in the agent's environment, over this process's
+	In          io.Reader
+	Out, Errout io.Writer
+	Program     string                                               // the program run, for messages: "claude", "pi"
+	Follow      func(ctx context.Context, end <-chan struct{}) error // follows its session until ctx ends or end closes
+	Status      *Status
+	Log         string // the session's status log; "" until its ID is known
+}
+
+// Launch runs the agent in this terminal and follows its session (c.follow).
+// Ctrl-C reaches the agent from the terminal and is left to it; the first
+// SIGTERM or SIGHUP is forwarded, and a second one kills the agent. When the
+// agent exits, the session's last lines are read, it is closed and flushed
+// (c.follow's end), and the agent's exit code is returned. A SIGINT, SIGTERM
+// or SIGHUP during that wind-down stops the streams at once, leaving them
+// open for the next run.
+func Launch(ctx context.Context, c LaunchConfig) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	end := make(chan struct{})
+	observed := make(chan error, 1)
+	go func() { observed <- c.Follow(ctx, end) }()
+
+	signals := make(chan os.Signal, 4)
+	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(signals)
+	cmd := exec.CommandContext(context.WithoutCancel(ctx), c.Bin, c.Args...) //nolint:gosec // the user's agent and arguments
+	cmd.Dir = c.Dir
+	if len(c.Env) > 0 {
+		cmd.Env = append(os.Environ(), c.Env...) // the last of a name wins
+	}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = c.In, c.Out, c.Errout
+	// Status goes to the session's log, never to the terminal (the agent's
+	// TUI from now until it exits).
+	if c.Log != "" { // else a new Pi or Droid session's, opened once its ID is known
+		if err := c.Status.toLog(c.Log); err != nil {
+			return fmt.Errorf("the status log: %w", err)
+		}
+	}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("start %s: %w", c.Program, err)
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- cmd.Wait() }()
+	var waitErr error
+	forwarded := false
+	for running := true; running; {
+		select {
+		case waitErr = <-exited:
+			running = false
+		case sig := <-signals:
+			switch {
+			case sig == os.Interrupt: // Ctrl-C reached the agent from the terminal
+			case !forwarded:
+				forwarded = true
+				_ = cmd.Process.Signal(sig) //nolint:errcheck // the agent may have exited already
+			default:
+				// The agent ignored the first one: whoever sent them wants it gone.
+				c.Status.Printf("%v again: killing %s", sig, c.Program)
+				_ = cmd.Process.Kill() //nolint:errcheck // the agent may have exited already
+			}
+		case err := <-observed:
+			c.Status.Printf("streaming stopped: %v; %s keeps running unobserved", err, c.Program)
+			observed = nil
+		}
+	}
+	close(end)
+	for observed != nil {
+		select {
+		case err := <-observed:
+			if err != nil {
+				c.Status.Printf("%v", err)
+			}
+			observed = nil
+		case sig := <-signals:
+			// The agent has exited: stop streaming now rather than after the
+			// settle and the final flush. c.follow only stops the streams.
+			c.Status.Printf("%v: stopping the streams without closing them; the next run resumes them", sig)
+			cancel()
+		}
+	}
+	return exitCode(c.Program, waitErr)
+}
+
+// LaunchDir is where claude runs: this process's directory when it is in
+// the checkout, else the checkout root.
+func LaunchDir(repo string) string {
+	wd, err := os.Getwd()
+	if err != nil {
+		return repo
+	}
+	for _, d := range []string{wd, Resolved(wd)} {
+		if rel, err := filepath.Rel(repo, d); err == nil && filepath.IsLocal(rel) {
+			return d
+		}
+	}
+	return repo
+}
+
+func Resolved(path string) string {
+	if r, err := filepath.EvalSymlinks(path); err == nil {
+		return r
+	}
+	return path
+}
+
+// NewSessionID is a random (version 4) UUID, as claude's --session-id needs.
+func NewSessionID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("generate a session ID: %w", err)
+	}
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	h := hex.EncodeToString(b[:])
+	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:], nil
+}
+
+// exitCode turns the agent's Wait result into the command's result: nil for
+// status 0, an *ExitCodeError otherwise (128+N when a signal killed it).
+func exitCode(agent string, err error) error {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		if err != nil {
+			return fmt.Errorf("run %s: %w", agent, err)
+		}
+		return nil
+	}
+	if ws, ok := exit.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+		return &ExitCodeError{Code: 128 + int(ws.Signal()), Agent: agent}
+	}
+	return &ExitCodeError{Code: exit.ExitCode(), Agent: agent}
+}

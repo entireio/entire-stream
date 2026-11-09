@@ -1,0 +1,356 @@
+package agentrun
+
+import (
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/entireio/entire-stream/internal/livestream"
+)
+
+// Status writes the status lines, one at a time and timestamped, to
+// the session's log only: the terminal (stderr) gets no status, so nothing
+// lands in the agent's TUI and a run that went well prints nothing. Lines
+// written before the log opened are kept (the first maxEarlyLines) and
+// start it, so the log records the whole run. Lines that mean streaming
+// stopped are also kept for the summary, the one time the terminal hears
+// from it: when something went wrong.
+type Status struct {
+	mu      sync.Mutex
+	w       io.Writer // the terminal, for the summary's problems only
+	agent   string    // the agent's name, "Claude" or "Pi"
+	program string    // its program, "claude" or "pi"
+	// notStreaming starts the agent's lines refusing its session's file
+	// (e.g. pi.NotStreaming), which reach the summary; "" for none.
+	notStreaming string
+	log          *os.File // non-nil from toLog until the summary
+	dir          *os.Root // the log's directory, while it is open
+	logPath      string
+	logSize      int64
+	logErr       error                       // the log couldn't be written: lines are dropped
+	ended        bool                        // endLog ended the log: later lines are dropped
+	began        time.Time                   // streaming started (baseline)
+	before       map[string]livestream.Saved // the stream state then, to count this run's events
+	early        []string                    // timestamped lines from before the log opened
+	serious      []string                    // lines that mean streaming stopped
+}
+
+// NewStatus is the status of a run of agent (its name in status lines, e.g.
+// "Pi") whose program is program ("pi"; its logs are named after it), with
+// the summary's problems written to w. notStreaming starts the agent's lines
+// refusing its session's file, which mean streaming stopped; "" for an agent
+// whose refusals don't (Claude's concern subagents and linked transcripts).
+func NewStatus(w io.Writer, agent, program, notStreaming string) *Status {
+	return &Status{w: w, agent: agent, program: program, notStreaming: notStreaming}
+}
+
+// maxEarlyLines bounds the lines kept for a log that opens later.
+const maxEarlyLines = 256
+
+func (s *Status) Line(msg string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ended {
+		return
+	}
+	if stopsStreaming(msg, s.notStreaming) && len(s.serious) < 32 {
+		s.serious = append(s.serious, msg)
+	}
+	s.dropStale(msg)
+	if s.logPath == "" {
+		if len(s.early) < maxEarlyLines {
+			s.early = append(s.early, stamped(msg))
+		}
+		return
+	}
+	s.writeLog(stamped(msg))
+}
+
+func (s *Status) Printf(format string, args ...any) { s.Line(fmt.Sprintf(format, args...)) }
+
+// toLog opens path (appended, 0600) as the session's log, starting it with
+// the lines written so far. It fails when path can't be opened: its
+// directory or path itself is a symbolic link (refused), or it can't be
+// created; the lines are then kept for a later toLog.
+func (s *Status) toLog(path string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	dir := filepath.Dir(path)
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return fmt.Errorf("inspect the status log's directory: %w", err)
+	}
+	if info.Mode().Type() != fs.ModeDir {
+		return fmt.Errorf("%s must be a real directory (symbolic links are refused)", dir)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", dir, err)
+	}
+	s.dir, s.logPath = root, path
+	s.openLog()
+	if s.log == nil {
+		err := s.logErr
+		s.closeLog()
+		s.logErr = nil
+		return err
+	}
+	// The run's part starts with the build and pid, so a log every run of the
+	// session appends to tells its runs apart, and a log sent as feedback
+	// says which build produced it.
+	s.writeLog(stamped(fmt.Sprintf("entire-stream %s (pid %d): %s", Version(), os.Getpid(), runStarted)))
+	for _, l := range s.early {
+		s.writeLog(l)
+	}
+	s.early = nil
+	return nil
+}
+
+// endLog ends this run's part of the log (runEnded) and the log: later
+// lines are dropped. s.mu is held.
+func (s *Status) endLog() {
+	if s.log != nil {
+		s.writeLog(stamped(runEnded))
+	}
+	s.closeLog()
+	s.ended = true
+}
+
+func (s *Status) closeLog() {
+	if s.log != nil {
+		_ = s.log.Close()
+		s.log = nil
+	}
+	if s.dir != nil {
+		_ = s.dir.Close()
+		s.dir = nil
+	}
+	s.logPath = ""
+}
+
+// openLog opens the log for appending, never through a symbolic link.
+func (s *Status) openLog() {
+	name := filepath.Base(s.logPath)
+	if info, err := s.dir.Lstat(name); err == nil && !info.Mode().IsRegular() {
+		s.logErr = fmt.Errorf("%s is not a regular file (symbolic links are refused); remove it", s.logPath)
+		return
+	}
+	f, err := s.dir.OpenFile(name, os.O_WRONLY|os.O_APPEND|os.O_CREATE|noFollow, 0o600)
+	if err != nil {
+		s.logErr = err
+		return
+	}
+	info, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		s.logErr = err
+		return
+	}
+	s.log, s.logSize = f, info.Size()
+}
+
+// writeLog appends text, moving a log over maxLogBytes to <log>.1 first.
+func (s *Status) writeLog(text string) {
+	if s.log != nil && s.logSize+int64(len(text)) > maxLogBytes {
+		_ = s.log.Close()
+		s.log = nil
+		// Rename replaces the name itself, never a link's target.
+		name := filepath.Base(s.logPath)
+		if err := s.dir.Rename(name, name+".1"); err != nil {
+			s.logErr = err
+		}
+		s.openLog()
+	}
+	if s.log == nil {
+		return
+	}
+	n, err := s.log.WriteString(text)
+	s.logSize += int64(n)
+	if err != nil {
+		s.logErr = err
+	}
+}
+
+// dropStale drops the kept lines that msg, a stream's start ("Streaming
+// <agent> session <id>", after a retry), makes untrue: that session's own
+// start failures and, for an agent that follows one session (Pi, Droid,
+// Cursor: notStreaming), every refusal of its file.
+func (s *Status) dropStale(msg string) {
+	rest, ok := strings.CutPrefix(msg, "Streaming ")
+	if !ok {
+		return
+	}
+	agent, id, ok := strings.Cut(rest, " session ")
+	if !ok {
+		return
+	}
+	s.serious = slices.DeleteFunc(s.serious, func(l string) bool {
+		return strings.Contains(l, "session "+id+": cannot start its stream") ||
+			(s.notStreaming != "" && agent == s.agent && strings.HasPrefix(l, s.notStreaming))
+	})
+}
+
+// dropProblem drops from the summary's problems the lines that contain msg,
+// which the command's error says instead.
+func (s *Status) dropProblem(msg string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.serious = slices.DeleteFunc(s.serious, func(l string) bool { return strings.Contains(l, msg) })
+}
+
+// stopsStreaming tells the status lines that mean a stream, or all of
+// them, stopped (as opposed to retries and progress); notStreaming is the
+// agent's (NewStatus).
+func stopsStreaming(msg, notStreaming string) bool {
+	if notStreaming != "" && strings.Contains(msg, notStreaming) {
+		return true
+	}
+	for _, m := range []string{" stopped: ", "streaming stopped", livestream.ErrUnauthorized.Error(), "cannot start its stream", "were not all sent", "Gave up sending"} {
+		if strings.Contains(msg, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// baseline records when streaming starts and the checkout's stream state
+// then, so the summary counts what this run delivered.
+func (s *Status) baseline(repo string) {
+	saved, _ := readSaved(repo) //nolint:errcheck // unreadable: every acked event counts as this run's
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.began, s.before = time.Now(), saved
+}
+
+// Summary writes to the log, once streaming stopped, each streamed
+// session's delivery from the checkout's stream state; then it ends the log.
+// The terminal gets a closing line per session (its subagents counted in
+// their session's), what this run delivered and how long it streamed
+// (closeLine), then the problems, and where the log is when there are any
+// : the lines that meant streaming stopped, a session whose delivery is
+// unknown, or left open when the agent's exit should have closed it (closes:
+// a launch's, not an attach's), or with events not acked (the next
+// run or attach resumes it), and a log that couldn't be written.
+func (s *Status) Summary(ids []string, repo string, closes bool) {
+	if len(ids) == 0 {
+		s.Printf("no %s session was streamed", s.agent)
+	}
+	s.mu.Lock()
+	began, before := s.began, s.before
+	s.mu.Unlock()
+	var problems []string
+	type tally struct {
+		events, subagents int64
+		closed, problem   bool
+	}
+	tallies := map[string]*tally{}
+	var roots []string
+	saved, _ := readSaved(repo) //nolint:errcheck // an unreadable state shows as unknown below
+	for _, id := range ids {
+		root, _, sub := strings.Cut(id, ":agent:")
+		t := tallies[root]
+		if t == nil {
+			t = &tally{}
+			tallies[root] = t
+			roots = append(roots, root)
+		}
+		if sub {
+			t.subagents++
+		}
+		e, ok := saved[id]
+		var msg string
+		switch {
+		case !ok:
+			msg = fmt.Sprintf("session %s: delivery unknown", id)
+			problems = append(problems, msg)
+			t.problem = true
+		case e.Closed:
+			msg = fmt.Sprintf("session %s: closed, %d events acked", id, e.LastAck)
+		case e.LastAck < e.LastSeq:
+			msg = fmt.Sprintf("session %s: open, %d of %d events acked (the next run or attach sends the rest)", id, e.LastAck, e.LastSeq)
+			problems = append(problems, msg)
+			t.problem = true
+		default:
+			msg = fmt.Sprintf("session %s: open (the next run or attach resumes it), %d events acked", id, e.LastAck)
+			if closes {
+				problems = append(problems, msg)
+				t.problem = true
+			}
+		}
+		if ok {
+			t.events += delivered(e, before[id])
+			if !sub {
+				t.closed = e.Closed
+			}
+		}
+		s.Line(msg)
+	}
+	var closing []string
+	for _, root := range roots {
+		if t := tallies[root]; !t.problem {
+			closing = append(closing, closeLine(s.program, root, t.events, t.subagents, time.Since(began), t.closed))
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	problems = append(slices.Clone(s.serious), problems...)
+	logPath, logErr := s.logPath, s.logErr
+	for _, l := range closing {
+		s.writeLog(stamped(l))
+	}
+	s.endLog()
+	if logErr != nil {
+		problems = append(problems, fmt.Sprintf("the status log %s could not be written: %v", logPath, logErr))
+	}
+	for _, msg := range closing {
+		fmt.Fprintln(s.w, msg)
+	}
+	if len(problems) == 0 {
+		return
+	}
+	for _, msg := range problems {
+		fmt.Fprintln(s.w, msg)
+	}
+	if logPath != "" && logErr == nil {
+		fmt.Fprintln(s.w, "details: "+logPath)
+	}
+}
+
+// delivered is how many of now's events this run delivered: those acked
+// since before, the same stream's state when the run started, or all of
+// them on a stream the run started.
+func delivered(now, before livestream.Saved) int64 {
+	if before.StreamID == now.StreamID {
+		return max(0, now.LastAck-before.LastAck)
+	}
+	return now.LastAck
+}
+
+// closeLine is the terminal's closing line for program's session id, which
+// went well: what this run delivered (its subagents' included), in how long,
+// and, when it is, that the stream is closed (one left open, for the next
+// run or attach, is not said: that only confused).
+func closeLine(program, id string, events, subagents int64, took time.Duration, closed bool) string {
+	what := fmt.Sprintf("%d events", events)
+	if events == 1 {
+		what = "1 event"
+	}
+	switch subagents {
+	case 0:
+	case 1:
+		what += " (1 subagent's included)"
+	default:
+		what += fmt.Sprintf(" (%d subagents' included)", subagents)
+	}
+	took = max(took.Round(time.Second), 0)
+	if closed {
+		return fmt.Sprintf("streamed %s:%s: %s delivered in %v; the stream is closed", program, id, what, took)
+	}
+	return fmt.Sprintf("stopped streaming %s:%s: %s delivered in %v", program, id, what, took)
+}

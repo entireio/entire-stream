@@ -58,7 +58,8 @@ The layers, what each one hides, and where future additions go are described in
 Dependencies point down only. No package imports a sibling or a package above it.
 
 ```text
-                 streamcmd            wiring only: flags, builds and connects the rest
+                 stream               wiring only: the root command, attach, list;
+                   |                  stream/claude (one per agent), on stream/agentrun
                 /     |     \     \
            claude     |      \    entireapi
               \       |       \
@@ -74,7 +75,9 @@ Dependencies point down only. No package imports a sibling or a package above it
 | `internal/claude` | Where Claude transcripts live (finding a session, listing the checkout's), which changes concern it, building the Claude adapter | HTTP, git, seq/ack, event shapes, Claude's settings | `sessionsource`, `trigger`, `cli/transcript` (`NewClaudeAdapter`), `localfs` (no `net/http`) |
 | `internal/trigger` | Native file notifications on folders, the debounce, the end settle | Sessions, transcripts, agents, HTTP | `localfs`, `fsnotify` |
 | `internal/entireapi` | Token and repo target from the `entire` CLI, caching | Everything else | stdlib (`os/exec`) |
-| `internal/streamcmd` | `entire stream` (a cobra root that only lists its subcommands; `claude`, `pi`, `droid`, `cursor`, `attach`, `list`, `version`, `agent-help`, each parsing its own flags and `-h`), git, wiring | Any internals | all of the above, `localfs`, `spf13/cobra` |
+| `internal/stream` | `entire stream`: a cobra root that only lists its subcommands; `attach` and `list`, which route a session to its agent's command; `version`, `agent-help` | Any agent's internals | `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra` |
+| `internal/stream/claude` (and `stream/pi`, `stream/droid`, `stream/cursor`) | One agent's command (`entire stream claude`): its flags and `-h`, the reading of claude's arguments, its run, `Attach` and `List` | Another agent | `stream/agentrun`, `internal/claude`, `spf13/cobra` |
+| `internal/stream/agentrun` | What the agent commands share: the checkout (git) and its state folder, the stream (`StartStreaming`), running the agent (`Launch`), `AttachSession`, the status and its logs | Any agent | `sessionsource`, `livestream`, `entireapi`, `localfs`, `spf13/cobra` |
 
 The agent package's only jobs are *where* the transcript is and *when* it
 changed. Code it took from the prototype's `internal/streamobserver` (safe
@@ -422,7 +425,7 @@ must match `[A-Za-z0-9._:-]{1,128}` (Claude's UUIDs and
 `Config.StateDir`, `<checkout>/.entire/tmp/streams/` in the command.
 `livestream` knows nothing about git: keeping the directory out of git is the
 caller's job (`.entire/tmp/` is ignored by the CLI's `.entire/.gitignore`; if a
-repo lacks that rule, `streamcmd` adds `/.entire/tmp/` to git's local
+repo lacks that rule, `stream/agentrun` adds `/.entire/tmp/` to git's local
 `info/exclude`). An empty `StateDir` keeps the state in memory only.
 
 A file per session (subagents included), `<name>.json`, with its lock
@@ -773,7 +776,7 @@ stream state read without its locks and never through a symbolic link.
 ### `entire stream version`
 
 Prints `entire-stream <version>`: the release's version, which goreleaser
-sets at release (`-X …/internal/streamcmd.version={{.Version}}`, e.g.
+sets at release (`-X …/internal/stream/agentrun.version={{.Version}}`, e.g.
 `0.1.0`), else the main module's version the Go toolchain stamped (`go
 install …@<version>`'s, or for `go build` in a checkout a pseudo-version,
 `+dirty` with uncommitted changes), else `dev`; then, when the build
@@ -823,7 +826,7 @@ Each package with fakes at its boundary:
   per tool call, and none with a nil `Subagents`.
 - `claude`: transcript files written line by line, with a recording
   `Starter`.
-- `streamcmd`: a fake `claude` script (recording its arguments, writing a
+- `stream/claude`: a fake `claude` script (recording its arguments, writing a
   transcript for its `--session-id` or `--resume`) and a fake ingest; no
   request carries a planted secret, and a failing scanner stops the stream
   before any records are sent, with the reason in the summary.

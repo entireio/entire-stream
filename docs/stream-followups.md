@@ -22,7 +22,7 @@ what, why, and where it goes, following
    redaction config from a given checkout root and calls the `redact.Configure*`
    setters (today only `strategy.EnsureRedactionConfigured` does, and it
    pulls in the strategy package and go-git and reads the repo of the
-   current folder), called by `streamcmd` once before streaming; then decide
+   current folder), called by the agent commands (`stream/agentrun`, `StartStreaming`) once before streaming; then decide
    whether the stream format includes `redact.ConfigFingerprint()`, so that a
    change to the rules starts a new stream instead of resuming with events
    redacted under other rules (the format already restarts streams when the
@@ -103,7 +103,7 @@ what, why, and where it goes, following
 
 ## Other agents
 
-9. **Codex on the final path.** Pi, Droid and Cursor are done (`internal/pi`, `entire stream pi`; `internal/droid`, `entire stream droid`; `internal/cursor`, `entire stream cursor`). What: an agent package for Codex, next to `internal/claude`: where its transcripts live, when they change (its hooks or file events), and which CLI adapter to build. Why: the ACP prototype streamed Codex; it is deleted, and nothing streams Codex now. Where: a new `internal/codex` and a `streamcmd` subcommand; nothing changes in `sessionsource` or `livestream`, except that the CLI has no records adapter for Codex yet: it needs one (its converter already writes per-call usage and model on checkpoint lines, and the adapter should carry them in `usage` as Claude's does, so live and stored agree). Copy what helps from git history: commit `ef1e35c` is the last with the prototype: its `internal/stream` (Codex attachment over its app-server, Codex event mapping; native Codex fixtures in the root `testdata/stream/`). Copy, don't restore it as a package.
+9. **Codex on the final path.** Pi, Droid and Cursor are done (`internal/pi`, `entire stream pi`; `internal/droid`, `entire stream droid`; `internal/cursor`, `entire stream cursor`). What: an agent package for Codex, next to `internal/claude`: where its transcripts live, when they change (its hooks or file events), and which CLI adapter to build. Why: the ACP prototype streamed Codex; it is deleted, and nothing streams Codex now. Where: a new `internal/codex` and its command package, `internal/stream/codex` (on `agentrun`); nothing changes in `sessionsource` or `livestream`, except that the CLI has no records adapter for Codex yet: it needs one (its converter already writes per-call usage and model on checkpoint lines, and the adapter should carry them in `usage` as Claude's does, so live and stored agree). Copy what helps from git history: commit `ef1e35c` is the last with the prototype: its `internal/stream` (Codex attachment over its app-server, Codex event mapping; native Codex fixtures in the root `testdata/stream/`). Copy, don't restore it as a package.
 
 ## Client robustness
 
@@ -132,20 +132,20 @@ what, why, and where it goes, following
     launches Claude anyway, and nothing is ever sent: the retries keep
     failing for the whole session. Where: `entireapi` (`fetchToken`: a
     distinct error for an unknown context, like `ErrNotLoggedIn`), which
-    `streamcmd` already refuses before launching.
+    `stream/agentrun` already refuses before launching.
 
 14. **Windows.** What: enforce the per-session state locks and refuse symlinks
     on Windows, and run the suite there. Why: the locks are no-ops and
     `O_NOFOLLOW` is Unix only (`os.Root` still blocks escapes), and nothing
     was tested on Windows. Where: `livestream` (`lock_other.go`, state), and
-    `streamcmd` (`nofollow_other.go`), then add `windows` to the release's
+    `stream/agentrun` (`nofollow_other.go`), then add `windows` to the release's
     `goos` (`.goreleaser.yaml`).
 
 15. **Human check of the interactive TUI.** What: check permission prompts,
     Ctrl-C and `/resume` under `entire stream claude` behave exactly as
     without it. Why: interactive sessions stream (checked by hand), but these
     interactions were never checked. Where: the plan's phase 7 item; fix in
-    `streamcmd` (`launch`) if anything differs.
+    `stream/agentrun` (`Launch`) if anything differs.
 
 ## Dependencies, release and cleanup
 
@@ -167,11 +167,11 @@ what, why, and where it goes, following
 
 19. **Viewers.** What: commit the v2 viewer's fixes (one multiplexed
     connection instead of one per session; subagent ids sent with plain `:`),
-    give it per-session URLs so `streamcmd` can print a deep link, and have
+    give it per-session URLs so `entire stream` can print a deep link, and have
     entire.io's production viewer render live sessions. Why: the v2 fixes are
     uncommitted in `web-viewer-v2`, the live link today is the API's event
     stream URL, and production has no live view yet. Where: `web-viewer-v2`,
-    then `streamcmd` (`liveLink`), and entire.io.
+    then `stream/agentrun` (`liveLink`), and entire.io.
 
 20. **Distribution.** What exists: a `v*` tag runs
     `.github/workflows/release.yml`, goreleaser (`.goreleaser.yaml`) publishes
@@ -214,7 +214,7 @@ what, why, and where it goes, following
     `entire stream claude` doesn't follow; the first session's stream goes
     quiet (`entire stream list` shows the new ID at the top, to `attach` it by
     hand). Where: `claude` (`Follow`: notice a new transcript in the store
-    whose first lines continue the followed one) and `streamcmd`; needs
+    whose first lines continue the followed one) and `stream/claude`; needs
     evidence of what Claude writes on a switch.
 
 25. **Attached sessions are never closed.** What: an end signal for a
@@ -226,7 +226,7 @@ what, why, and where it goes, following
 
 26. **The `--resume` picker and an ID-less `--fork-session`.** What: support
     them under `entire stream claude`. Why: both are refused, since the
-    session's ID must be known before Claude starts. Where: `streamcmd` plus
+    session's ID must be known before Claude starts. Where: `stream/claude` plus
     `claude` (follow the transcript that appears in the store after launch),
     if users need them.
 
@@ -235,7 +235,7 @@ what, why, and where it goes, following
     `--bg` and `--no-session-persistence`. Why: they run the session in
     another folder, elsewhere, or without a transcript; `entire stream claude`
     passes them through and then streams nothing ("wrote no transcript").
-    Where: `streamcmd` (`chooseSession`: refuse them with a hint, or follow).
+    Where: `stream/claude` (`chooseSession`: refuse them with a hint, or follow).
 
 ## Pi
 
@@ -251,7 +251,7 @@ what, why, and where it goes, following
     file Pi switches to. Why: Pi then writes another session file, which
     isn't followed (as Claude's `/clear`, item 24); the first stream goes
     quiet, and `entire stream list` shows the new one to `attach`. Where:
-    `pi` (`Follow`: notice a new file in the folder) and `streamcmd`.
+    `pi` (`Follow`: notice a new file in the folder) and `stream/pi`.
 
 30. **Pi's `--session-dir`, `PI_CODING_AGENT_SESSION_DIR` and `sessionDir`
     setting.** What: follow sessions in the folder they name. Why: all three
@@ -261,7 +261,7 @@ what, why, and where it goes, following
     and Go's JSON decoding matches `sessionDir` case-insensitively, so it
     can refuse a setting Pi cancels or ignores (conservative: it never lets
     one through). Where: `pi` (`Config`, `Expect`, `Locate`, `List`,
-    `CheckSessionDir`) and `streamcmd` (`choosePiSession`).
+    `CheckSessionDir`) and `stream/pi` (`choosePiSession`).
 
 31. **Pin the CLI's Pi adapter on its main branch.** What: `go.mod` pins
     `transcript.NewPiAdapter` from the CLI branch `victor/pi-stream-adapter`
@@ -277,8 +277,8 @@ what, why, and where it goes, following
     but the agent inherits it unchanged and may run in another folder (a
     resumed session runs where it ran), so they can read different homes.
     `entire stream droid` already does this for `FACTORY_HOME_OVERRIDE`
-    (`launchConfig.env`). Where: `streamcmd` (`runClaude`, `runPi`: set
-    `launchConfig.env`).
+    (`agentrun.LaunchConfig.Env`). Where: `stream/claude` and `stream/pi`
+    (`Run`: set `LaunchConfig.Env`).
 
 33. **`pi.Latest` reads at most 16 384 entries of a folder.** What: find the
     newest session of a larger folder. Why: it reads the folder's first
@@ -322,8 +322,8 @@ what, why, and where it goes, following
     that is gone while another creates and locks a new one, so two
     observers would stream the same session. An open session's state must
     stay, since the next run resumes it. Where: `livestream` (a prune of
-    the state directory, using `claim` for the lock) and `streamcmd` (call
-    it from `startStreaming`). An earlier build's `streaming.json` and
+    the state directory, using `claim` for the lock) and `stream/agentrun`
+    (call it from `StartStreaming`). An earlier build's `streaming.json` and
     `streaming.json.lock` in `.entire/tmp/` stay for now: a run of that
     build may still hold the lock, so they can go only once no such run
     can be left (so do its `stream.log`, `stream.log.1` and per-run logs in
@@ -389,7 +389,7 @@ what, why, and where it goes, following
     running Droid switches to (its new-session or resume commands). Why: as
     for Claude's `/clear` (item 24), the first stream goes quiet; `list`
     shows the new session to `attach`. Where: `droid` (`Follow`) and
-    `streamcmd`; needs evidence of what Droid writes.
+    `stream/droid`; needs evidence of what Droid writes.
 
 44. **Refused Droid options.** What: decide for the picker (`-r` or
     `resume` without an ID), `--fork`, `resume --fork`, `--cwd`,
@@ -397,7 +397,7 @@ what, why, and where it goes, following
     and `resume --last` with more operands. Why: each is refused because the
     session, or its folder, isn't known before droid starts (or, for the
     last two, Droid's reading of the arguments is unverified). Where:
-    `streamcmd` (`chooseDroidSession`), with `droid` following a file that
+    `stream/droid` (`chooseDroidSession`), with `droid` following a file that
     appears after launch, as for a new session.
 
 45. **Droid's folder naming for punctuated paths.** What: check which name
@@ -414,7 +414,7 @@ what, why, and where it goes, following
     is passed through on the belief that it only merges runtime settings;
     if the dispatcher filters the variable out, `droid` and the observer
     still agree (neither sees it), but not with a `droid` run outside
-    `entire`. Where: `streamcmd` (`chooseDroidSession`, the README).
+    `entire`. Where: `stream/droid` (`chooseDroidSession`, the README).
 
 47. **`droid.Latest` picks by modification time.** What: pick what `droid
     --resume --last` picks. Why: `Latest` takes the most recently written
@@ -485,14 +485,14 @@ what, why, and where it goes, following
     folder (named after it), and print mode is not an interactive session
     (it could be streamed, but its exit is the session's end). Where:
     `cursor` (`Config.DataDir`, `Expect` with the workspace folder) and
-    `streamcmd` (`chooseCursorSession`).
+    `stream/cursor` (`chooseCursorSession`).
 
 55. **`--resume -1`, `ls` and the model subcommands.** What: accept
     `--resume -1` (Cursor's latest, as `--continue`), and the hidden
     `opus`, `sonnet`, `gpt5` and `gpt-5` subcommands (a session with that
     model). Why: they are refused with the picker and the other
     subcommands; `-1` is `cursor.Latest`, and the model subcommands need
-    checking that they honour `--new-session-id`. Where: `streamcmd`
+    checking that they honour `--new-session-id`. Where: `stream/cursor`
     (`chooseCursorSession`).
 
 56. **Verify the rest of the design against a real Cursor.** What: run
@@ -504,7 +504,7 @@ what, why, and where it goes, following
     folder of the checkout; and that `CURSOR_DATA_DIR` moves the
     transcripts in this version. Why: the design comes from
     cursor-agent 2026.10.19's code and file metadata, and the tests use a
-    fake. Where: a manual run; fixes in `cursor` or `streamcmd`. Verified on
+    fake. Where: a manual run; fixes in `cursor` or `stream/cursor`. Verified on
     2026-10-27 (cursor-agent 2026.10.19): `--new-session-id` names an
     interactive session (so `Follow` streams that ID only, never another
     new session of the folder), and the rewrite at the second turn
@@ -542,8 +542,8 @@ what, why, and where it goes, following
 
 60. **"0 of 0 events acked" while events wait.** What: count, in the
     summary of a session left open, the events read but not yet acked from
-    the stream itself, not from the saved state. Why: `statusWriter.summary`
-    (`streamcmd`) prints `LastAck` of `LastSeq` from the state file, which
+    the stream itself, not from the saved state. Why: `Status.Summary`
+    (`stream/agentrun`) prints `LastAck` of `LastSeq` from the state file, which
     `livestream` saves only on an ack, a reset, a new stream or close. When
     the server refused every send (a local entire-api whose auth was down
     returned 503 throughout), four events waited and the summary read "0 of
@@ -551,5 +551,5 @@ what, why, and where it goes, following
     `attach` resumed the same stream and all four were acked. The line
     before it ("Gave up sending the last events …") says so; the count
     contradicts it. Where: `livestream` (expose the numbered and acked
-    counts, or save `lastSeq` when events are numbered) and `streamcmd`
-    (`summary`).
+    counts, or save `lastSeq` when events are numbered) and
+    `stream/agentrun` (`Status.Summary`).

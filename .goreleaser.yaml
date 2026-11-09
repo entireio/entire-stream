@@ -14,7 +14,7 @@ builds:
     ldflags:
       - -s -w
       # `entire stream version`, and the first line of each run's status log.
-      - -X github.com/entireio/entire-stream/internal/streamcmd.version={{.Version}}
+      - -X github.com/entireio/entire-stream/internal/stream/agentrun.version={{.Version}}
     # Windows is left out until its state locks and symlink refusal exist
     # (docs/stream-followups.md, item 14).
     goos: [darwin, linux]
