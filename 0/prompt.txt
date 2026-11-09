@@ -1,0 +1,19 @@
+<task-notification>
+<task-id>bhk2s1k9i</task-id>
+<tool-use-id>toolu_014nb8JJDksXNV96s2wudKxT</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-worktree-silver-cloud-a60f/d8d3bb30-54f6-49a7-a4a1-3bad01d9d265/tasks/bhk2s1k9i.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for the Windows run on the new commit" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+checking goreleaser, does it work for windows binaries? should we add the .exe extension to windows binaries? are we missing it?
+
+---
+
+y
+
+---
+
+test are still way to slow, you fix didn't work
