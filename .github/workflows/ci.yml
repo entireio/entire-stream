@@ -33,6 +33,11 @@ jobs:
       # Transcripts and test data are read byte for byte: keep LF endings.
       - name: Keep line endings
         run: git config --global core.autocrlf false
+      # Defender rescans a file at each open after a write (~7 ms), and the
+      # sessionsource tests reopen their transcript after each of thousands
+      # of appends: with it on, that package alone takes ~4 minutes.
+      - name: Turn off real-time scanning
+        run: Set-MpPreference -DisableRealtimeMonitoring $true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
