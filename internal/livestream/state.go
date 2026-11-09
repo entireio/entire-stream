@@ -120,6 +120,11 @@ type stateEntry struct {
 	LastSeq   int64  `json:"lastSeq"`
 	LastAck   int64  `json:"lastAck"`
 	Format    string `json:"format"`
+	// Target is where the stream's events went: the API URL and repo ID,
+	// as "<repo ID> <API URL>". A stream saved for another target is not
+	// resumed (its acks are another server's). Empty in files written
+	// before it existed, which resume as they did.
+	Target string `json:"target,omitempty"`
 	// Closed is set once the server has the session's session.close.
 	Closed bool `json:"closed"`
 }

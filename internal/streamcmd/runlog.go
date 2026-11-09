@@ -124,7 +124,10 @@ func (s *statusWriter) toSessionLog(repo, sessionID string) error {
 	return nil
 }
 
-// stamped is msg as a log line: timestamped, ending the line.
-func stamped(msg string) string {
-	return time.Now().Format(time.RFC3339) + " " + strings.TrimSuffix(msg, "\n") + "\n"
+// stamped is msg as a log line: timestamped now, ending the line.
+func stamped(msg string) string { return stampedAt(time.Now(), msg) }
+
+// stampedAt is msg as a log line stamped at.
+func stampedAt(at time.Time, msg string) string {
+	return at.Format(time.RFC3339) + " " + strings.TrimSuffix(msg, "\n") + "\n"
 }

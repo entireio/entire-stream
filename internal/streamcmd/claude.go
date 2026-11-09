@@ -207,9 +207,11 @@ type launchConfig struct {
 // logoff or a shutdown reads as SIGTERM, the console sends it to the agent
 // itself), and a second one kills the agent. When the
 // agent exits, the session's last lines are read, it is closed and flushed
-// (c.follow's end), and the agent's exit code is returned. A SIGINT, SIGTERM
-// or SIGHUP during that wind-down stops the streams at once, leaving them
-// open for the next run.
+// (c.follow's end), and the agent's exit code is returned. A SIGTERM or
+// SIGHUP during that wind-down stops the streams at once, leaving them
+// open for the next run, and so does a Ctrl-C (SIGINT) after the first
+// interruptGrace: one sooner is the rest of the Ctrl-C presses that quit
+// the agent, and the session is closed as usual.
 func launch(ctx context.Context, c launchConfig) error {
 	cmd := exec.CommandContext(context.WithoutCancel(ctx), c.bin, c.args...) //nolint:gosec // the user's agent and arguments
 	if err := prepareAgent(cmd); err != nil {
@@ -264,6 +266,7 @@ func launch(ctx context.Context, c launchConfig) error {
 		}
 	}
 	close(end)
+	exitedAt := time.Now()
 	for observed != nil {
 		select {
 		case err := <-observed:
@@ -272,6 +275,9 @@ func launch(ctx context.Context, c launchConfig) error {
 			}
 			observed = nil
 		case sig := <-signals:
+			if sig == os.Interrupt && time.Since(exitedAt) < interruptGrace {
+				continue // the Ctrl-C that quit the agent, pressed twice
+			}
 			// The agent has exited: stop streaming now rather than after the
 			// settle and the final flush. c.follow only stops the streams.
 			c.status.printf("%v: stopping the streams without closing them; the next run resumes them", sig)
@@ -280,6 +286,10 @@ func launch(ctx context.Context, c launchConfig) error {
 	}
 	return exitCode(c.agent, waitErr)
 }
+
+// interruptGrace is how long after the agent exits a Ctrl-C is taken for
+// one of those that quit it, not a request to stop streaming.
+const interruptGrace = 2 * time.Second
 
 // launchDir is where claude runs: this process's directory when it is in
 // the checkout, else the checkout root.
@@ -434,6 +444,7 @@ type statusWriter struct {
 	began   time.Time                   // streaming started (baseline)
 	before  map[string]livestream.Saved // the stream state then, to count this run's events
 	early   []string                    // timestamped lines from before the log opened
+	first   time.Time                   // when the first of them was written
 	serious []string                    // lines that mean streaming stopped
 }
 
@@ -451,6 +462,9 @@ func (s *statusWriter) line(msg string) {
 	}
 	s.dropStale(msg)
 	if s.logPath == "" {
+		if s.first.IsZero() {
+			s.first = time.Now()
+		}
 		if len(s.early) < maxEarlyLines {
 			s.early = append(s.early, stamped(msg))
 		}
@@ -491,11 +505,18 @@ func (s *statusWriter) toLog(path string) error {
 	// The run's part starts with the build and pid, so a log every run of the
 	// session appends to tells its runs apart, and a log sent as feedback
 	// says which build produced it.
-	s.writeLog(stamped(fmt.Sprintf("entire-stream %s (pid %d): %s", Version(), os.Getpid(), runStarted)))
+	// It is stamped when the run's first line was, not when the log opened
+	// (for a new session, once the agent wrote its file), so the lines kept
+	// until then follow it in time order.
+	at := time.Now()
+	if !s.first.IsZero() {
+		at = s.first
+	}
+	s.writeLog(stampedAt(at, fmt.Sprintf("entire-stream %s (pid %d): %s", Version(), os.Getpid(), runStarted)))
 	for _, l := range s.early {
 		s.writeLog(l)
 	}
-	s.early = nil
+	s.early, s.first = nil, time.Time{}
 	return nil
 }
 
