@@ -1,0 +1,99 @@
+package claude
+
+import (
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+)
+
+// Bounds of what HooksOff reads.
+const (
+	// maxSettingsBytes bounds what is read of one Claude settings file.
+	maxSettingsBytes = 1 << 20
+	// maxDropIns bounds the managed drop-in documents read.
+	maxDropIns = 64
+)
+
+// managedSettingsDir is the folder of an organization's managed settings,
+// which override every other, by operating system (Claude Code 2.1.322):
+// managed-settings.json and the drop-ins in managed-settings.d/.
+var managedSettingsDir = map[string]string{
+	"darwin": "/Library/Application Support/ClaudeCode",
+	"linux":  "/etc/claude-code",
+}
+
+// HooksOff says why Claude won't run hooks passed on its command line
+// (--settings), or "" when nothing read says so: the managed settings
+// disable all hooks or allow only managed ones, or the user's settings in
+// the Claude home disable all hooks. It only reads, and only files: the
+// MDM profiles and server-managed settings are not checked. An unreadable
+// file says nothing.
+func HooksOff(cfg Config) string {
+	return hooksOff(managedSettingsDir[runtime.GOOS], filepath.Join(cfg.ClaudeHome, "settings.json"))
+}
+
+func hooksOff(managedDir, user string) string {
+	if managedDir != "" {
+		for _, path := range managedDocuments(managedDir) {
+			var m struct {
+				DisableAllHooks       bool `json:"disableAllHooks"`
+				AllowManagedHooksOnly bool `json:"allowManagedHooksOnly"`
+			}
+			if !readSettings(path, &m) {
+				continue
+			}
+			switch {
+			case m.DisableAllHooks:
+				return "Claude's managed settings (" + path + ") disable all hooks"
+			case m.AllowManagedHooksOnly:
+				return "Claude's managed settings (" + path + ") allow only managed hooks"
+			}
+		}
+	}
+	var u struct {
+		DisableAllHooks bool `json:"disableAllHooks"`
+	}
+	if readSettings(user, &u) && u.DisableAllHooks {
+		return "Claude's settings (" + user + ") disable all hooks"
+	}
+	return ""
+}
+
+// managedDocuments is the managed settings file of dir, then its drop-ins
+// (managed-settings.d/*.json, not hidden, in name order), as Claude Code
+// reads them.
+func managedDocuments(dir string) []string {
+	docs := []string{filepath.Join(dir, "managed-settings.json")}
+	dropIns := filepath.Join(dir, "managed-settings.d")
+	entries, err := os.ReadDir(dropIns)
+	if err != nil {
+		return docs
+	}
+	for _, e := range entries {
+		if len(docs) > maxDropIns {
+			break
+		}
+		if n := e.Name(); strings.HasSuffix(n, ".json") && !strings.HasPrefix(n, ".") {
+			docs = append(docs, filepath.Join(dropIns, n))
+		}
+	}
+	return docs
+}
+
+// readSettings decodes the JSON settings file path into v; false when it
+// is missing, too large or unreadable.
+func readSettings(path string, v any) bool {
+	f, err := os.Open(path) //nolint:gosec // Claude's own settings files, read only
+	if err != nil {
+		return false
+	}
+	defer func() { _ = f.Close() }()
+	data, err := io.ReadAll(io.LimitReader(f, maxSettingsBytes+1))
+	if err != nil || len(data) > maxSettingsBytes {
+		return false
+	}
+	return json.Unmarshal(data, v) == nil
+}

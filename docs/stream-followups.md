@@ -572,3 +572,14 @@ what, why, and where it goes, following
     transcript-derived state (the agent's first absolute path) rather than
     the launch, or by the agent package passing a spelling taken from the
     transcript.
+
+62. **`claude.HooksOff` reads only files.** What: also report hooks turned
+    off by the MDM profiles (`/Library/Managed Preferences/[<user>/]` plists
+    on macOS, the HKLM policy key on Windows), the server-managed settings,
+    and a project's `.claude/settings.json` / `settings.local.json`. Why:
+    Claude Code 2.1.322 reads `disableAllHooks` and `allowManagedHooksOnly`
+    from those too; when one of them turns the hook off, the agent gets no
+    heads-up and nothing says why (people are still told). The managed
+    settings file and its `managed-settings.d/` drop-ins and the Claude
+    home's `settings.json` are checked today. Where: `internal/claude`
+    (`hooks.go`), reporting only, never writing.
