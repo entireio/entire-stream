@@ -262,8 +262,12 @@ func (c *Client) Close() {
 }
 
 // Open starts (or resumes) the stream of sessionID, reading events from src.
-// ctx bounds only the opening: the stream runs until Stop, its end, or the
-// client's failure. A session has at most one open stream per client.
+// ctx bounds the target lookup and is checked before the session is opened;
+// it does not cut short src.ResetTo, which takes no context (a long source
+// read again, an open it retries: up to 2 s each for sessionsource, twice
+// when a resume falls back to a new stream). The stream runs until Stop,
+// its end, or the client's failure. A session has at most one open stream
+// per client.
 func (c *Client) Open(ctx context.Context, sessionID string, src Source) (*Stream, error) {
 	switch {
 	case sessionID == "":

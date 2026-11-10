@@ -246,11 +246,13 @@ and rewritten, or deleted and recreated on a filesystem that reuses its
 inode, is the same file to its identity. Nothing opens the path while it is read.
 Windows refuses to rename a file over one another process has open, whatever
 it shares, so a held transcript would make an agent's atomic replace
-(Droid's and Cursor's rewrites, Node's `write-file-atomic`) fail. A reopen
-that fails (a rename landing between `localfs.OpenRead`'s inspection and its
-open, which it already tries 4 times) is tried again 50 ms later, without an
-error, until it has failed for 2 s; `ResetTo` (a stream's open, a resync)
-tries again the same way before it returns. A replay waiting for a half-written
+(Droid's and Cursor's rewrites, Node's `write-file-atomic`) fail. An open or
+reopen that fails (a rename landing between `localfs.OpenRead`'s inspection
+and its open, which it already tries 4 times; a transcript not there yet or
+gone) is tried again 50 ms later, without an error, until it has failed for
+2 s, so a transcript that never appears fails after 2 s, not at once;
+`ResetTo` (a stream's open, a resync) tries again the same way before it
+returns. A replay waiting for a half-written
 rewrite closes the file between tries too. Residual on Windows: a rename
 that lands while a read has the file open is still refused (follow-up 61).
 
@@ -396,7 +398,10 @@ Sending:
   for a 3 MiB POST goes alone (the server decides).
 - Event `ts` is RFC 3339 in UTC with milliseconds; a zero `TS` is sent as the
   time the client took the event.
-- `Open`'s context bounds only the opening; a stream runs until `Stop`, its
+- `Open`'s context bounds the target lookup and is checked before the
+  session is opened; it doesn't cut short the source's `ResetTo`, which
+  takes no context (a transcript read again; an open retried for up to 2 s,
+  twice when a resume falls back to a new stream). A stream runs until `Stop`, its
   end, or the client's failure. A client has at most one open stream per
   session: `Open` reserves it under the client's lock (a second `Open` of
   it is refused, also while the first is still opening) and opens it

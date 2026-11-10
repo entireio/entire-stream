@@ -570,9 +570,15 @@ what, why, and where it goes, following
     `sessionsource` has the transcript open while it reads it (it is closed
     between reads). On Windows Server 2025 (e909a31), with a real Droid
     transcript appended every 15 ms: a rename after every append was
-    refused 66 and 58 times of 300 (about 20%; 31 of 300 with 523dcf2,
-    which reopened the path at each end of file), a rename every 25th
-    append 5 of 20; with no observer 0 of 20 and 0 of 50. The stream itself
+    refused 66 and 58 times of 300 (about 20%), a rename every 25th append
+    5 of 20; with no observer 0 of 20 and 0 of 50. The 31 of 300 measured
+    with 523dcf2 is not a lower rate: that run's stream died about 10 s in
+    (a rename racing its reopen, "changed while opening"; 198 of 303
+    records), so it held no handle for the rest of the run. e909a31 keeps
+    the stream alive through those races (`localfs.OpenRead` tries 4 times,
+    a failed reopen is retried), and opens the path no more often per wake
+    than 523dcf2, which also reopened it at each end of file to compare
+    identities. The stream itself
     stayed whole (303 records folding byte for byte). Droid 1.5.0's Windows
     build renames a temporary file over a session file at least when it
     claims a session for an organization (`renameSync(tempPath,
