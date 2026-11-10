@@ -83,6 +83,23 @@ func newAttachEnv(t *testing.T) *attachEnv {
 	return e
 }
 
+// waitAcked waits until session id's saved stream has its ack at n: the
+// attach read the server's ack of the events it stored. Stopped before that,
+// the attach counts one event fewer and the next one sends it again (the
+// server keeps it once).
+func (e *attachEnv) waitAcked(t *testing.T, id string, n int64) {
+	t.Helper()
+	waitFor(t, fmt.Sprintf("the ack of %d events", n), func() bool {
+		dir, err := os.OpenRoot(filepath.Join(e.repo, streamsDir))
+		if err != nil {
+			return false
+		}
+		defer dir.Close()
+		saved, err := livestream.ReadSaved(dir)
+		return err == nil && saved[id].LastAck == n
+	})
+}
+
 // transcript is session id's transcript, launched in dir.
 func (e *attachEnv) transcript(dir, id string) string {
 	return filepath.Join(e.home, "projects", encode(dir), id+".jsonl")
@@ -129,6 +146,7 @@ func TestAttachStreamsHistoryThenLiveAndResumes(t *testing.T) {
 	waitFor(t, "the history", func() bool { return len(e.in.stored(attachedID)) == 3 })
 	appendTo(t, path, transcriptLine(sub, attachedID, 3))
 	waitFor(t, "the live line", func() bool { return len(e.in.stored(attachedID)) == 4 })
+	e.waitAcked(t, attachedID, 4)
 	stderr, err := stop()
 	if err != nil {
 		t.Fatalf("attach: %v\n%s", err, stderr)
@@ -151,6 +169,7 @@ func TestAttachStreamsHistoryThenLiveAndResumes(t *testing.T) {
 	appendTo(t, path, transcriptLine(sub, attachedID, 5))
 	waitFor(t, "the next live line", func() bool { return len(e.in.stored(attachedID)) == 6 })
 	time.Sleep(300 * time.Millisecond) // a duplicate or a close would arrive by now
+	e.waitAcked(t, attachedID, 6)
 	stderr, err = stop()
 	if err != nil {
 		t.Fatalf("second attach: %v\n%s", err, stderr)
