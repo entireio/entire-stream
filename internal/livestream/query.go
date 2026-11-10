@@ -35,6 +35,10 @@ type ReadError struct {
 	StatusCode int    // HTTP status
 	Code       string // the server's error code; may be empty
 	Message    string // the server's message, or the start of its body
+	// JSONError: the body was entire-api's JSON error. A 404 without one
+	// comes from a router or proxy that doesn't know the route (an older
+	// entire-api), not from the route itself.
+	JSONError bool
 }
 
 func (e *ReadError) Error() string {
@@ -183,7 +187,7 @@ func (c *Client) get(ctx context.Context, path string, query url.Values, limit i
 			}
 		default:
 			res := parseResponse(status, data)
-			return &ReadError{StatusCode: status, Code: res.code, Message: res.message}
+			return &ReadError{StatusCode: status, Code: res.code, Message: res.message, JSONError: res.jsonError}
 		}
 	}
 }

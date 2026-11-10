@@ -92,6 +92,9 @@ type response struct {
 	hasAck  bool
 	code    string
 	message string
+	// jsonError: the body was entire-api's JSON error ({"error": …} or
+	// {"code": …}), not a router's or a proxy's page.
+	jsonError bool
 }
 
 func newStream(c *Client, sessionID, format, target string, src Source, st streamState) *Stream {
@@ -546,6 +549,7 @@ func parseResponse(status int, data []byte) response {
 		r.ack, r.hasAck = *v.Ack, true
 	}
 	r.code = v.Code
+	r.jsonError = v.Error != "" || v.Code != ""
 	r.message = v.Message
 	if r.message == "" && v.Error != v.Code {
 		r.message = v.Error

@@ -174,8 +174,36 @@ func TestOverlapsOfAnUnknownSessionAreAnError(t *testing.T) {
 	_, _, c := newAPIModel(t, nil)
 	_, err := c.Overlaps(t.Context(), "nope")
 	var se *livestream.ReadError
-	if !errors.As(err, &se) || se.StatusCode != http.StatusNotFound || se.Code != "" || se.Message != "no live session with that id" {
-		t.Fatalf("err = %v, want the 404 with the server's message", err)
+	if !errors.As(err, &se) || se.StatusCode != http.StatusNotFound || se.Code != "" || se.Message != "no live session with that id" || !se.JSONError {
+		t.Fatalf("err = %+v, want the 404 with the server's JSON error", se)
+	}
+}
+
+// An entire-api without the overlaps route answers from its router (chi's
+// plain-text 404) or, behind the gateway, a problem+json page: neither is
+// its JSON error.
+func TestARouteMissingIsNotAJSONError(t *testing.T) {
+	t.Parallel()
+	for name, h := range map[string]http.HandlerFunc{
+		"router": http.NotFound,
+		"gateway": func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusNotFound)
+			writeString(w, `{"title":"Not Found","status":404,"detail":"not found"}`)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			srv := httptest.NewServer(h)
+			t.Cleanup(srv.Close)
+			c := livestream.NewClient(livestream.Config{Credentials: &fakeCreds{token: goodToken, apiURL: srv.URL, repoID: testRepo}})
+			t.Cleanup(c.Close)
+			_, err := c.Overlaps(t.Context(), "s1")
+			var se *livestream.ReadError
+			if !errors.As(err, &se) || se.StatusCode != http.StatusNotFound || se.JSONError {
+				t.Fatalf("err = %+v, want a 404 that is not a JSON error", se)
+			}
+		})
 	}
 }
 

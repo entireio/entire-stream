@@ -285,12 +285,17 @@ func TestHeadsUpReportsEachFailureOnce(t *testing.T) {
 		t.Fatalf("status lines %q, want %q", lines, want)
 	}
 	// A refusal that isn't for good: still asking.
-	src.set(nil, &livestream.ReadError{StatusCode: 404, Code: "not_visible"})
+	src.set(nil, &livestream.ReadError{StatusCode: 404, Message: "no live session with that id", JSONError: true})
+	h.poll(t.Context())
+	src.set(nil, &livestream.ReadError{StatusCode: 404, Message: "no live session with that id", JSONError: true})
 	h.poll(t.Context())
 	src.set(nil, &livestream.ReadError{StatusCode: 403})
 	h.poll(t.Context())
 	if h.off {
 		t.Fatal("stopped on a refusal that may mend")
+	}
+	if n := len(lines); n != 5 || !strings.HasSuffix(lines[3], "(retrying): server answered 404 Not Found: no live session with that id") {
+		t.Fatalf("status lines %q, want the session-gone 404 reported once, as retrying", lines)
 	}
 }
 

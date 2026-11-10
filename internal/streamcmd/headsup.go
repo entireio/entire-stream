@@ -230,14 +230,15 @@ func (h *headsUp) take(ctx context.Context, items []livestream.Overlap, err erro
 }
 
 // permanent reports a failure that asking again won't mend: the login
-// refused for good, or a 404 without an error code (an entire-api without
-// the overlaps route; the route's own refusals are JSON).
+// refused for good, or a 404 that isn't entire-api's JSON error (its router
+// or the gateway: an entire-api without the overlaps route). The route's
+// own 404 (a session it doesn't know) is JSON and is retried.
 func permanent(err error) bool {
 	if errors.Is(err, livestream.ErrUnauthorized) {
 		return true
 	}
 	var re *livestream.ReadError
-	return errors.As(err, &re) && re.StatusCode == http.StatusNotFound && re.Code == ""
+	return errors.As(err, &re) && re.StatusCode == http.StatusNotFound && !re.JSONError
 }
 
 // pending is the note of the overlaps of the last answer not given to the
