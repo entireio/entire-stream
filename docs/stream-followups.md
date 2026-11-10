@@ -223,30 +223,81 @@ what, why, and where it goes, following
     `-w<path>`, Cursor `-w<path>` and an argument after `resume`);
     Droid's `exec` and subcommands, and Cursor's `--print`, `--cloud`,
     `--background`, `-v` and subcommands, run, and the stream finds no
-    session (or, for `--print`, a non-interactive one); `resume` is Droid's and Cursor's subcommand only
-    as their first argument. Where: `stream/claude`, `stream/pi`,
+    session (or, for `--print`, a non-interactive one); `resume` is
+    Droid's and Cursor's subcommand only as their first argument. Where: `stream/claude`, `stream/pi`,
     `stream/droid` and `stream/cursor` (`args.go`), if a case matters in
     use.
 
-62. **Know the session without reading the agent's arguments.** What:
-    find another way to learn which session an agent run opens, so the
-    agent commands stop inspecting the agent's flags (`args.go`) for
-    `--resume`, `--session-id`, `--continue`, `--session` and the like.
-    Why: reading another program's command line is flaky: it depends on
-    each agent's flag syntax and version, misreads values that look like
-    session options (item 61), and must change whenever an agent adds a
-    way to pick a session. Candidates to evaluate: the agent telling us
-    (a hook, an environment variable or an option that names the session
-    file or ID, where the agent has one), watching the agent's session
-    folders for the file the launched process creates or opens (by its
-    pid, or the first new or touched file under the launch folder after
-    launch, as Droid's new sessions already are), or asking the agent
-    (its own session list) right after it starts. Constraint: the
-    session's ID is needed before its stream opens (its lock, its log,
-    following from its first line), and nothing may prompt or configure
-    the agent. Where: `stream/claude`, `stream/pi`, `stream/droid`,
-    `stream/cursor` and their agent packages (`Expect`, `Locate`,
-    `Latest`); not part of the per-agent command split.
+62. **Rethink how a run's session is known: stop inferring it from the
+    agent's arguments.** A large redesign, its own PR (or several), not a
+    patch to `args.go`.
+
+    What is done now. Before launching the agent, each agent command
+    decides which session the agent will open, from the agent's
+    command line, and then makes the agent open that one:
+    - a session named in the arguments (`--resume <id>`, Pi's
+      `--session`, Droid's `-r <id>`, Cursor's `--resume <id>`) is read,
+      completed from a prefix and passed on;
+    - "the newest" (`-c`/`--continue`, Droid's `--resume --last`,
+      Cursor's `resume`) is predicted by `Latest`, a copy of each agent's
+      own rule (most recent transcript of the folder's store, Cursor's
+      `updatedAtMs` and its session scan in `chat.ts`, …), and the flag
+      is replaced by `--resume <id>` / `--session <file>`;
+    - a new session gets an ID we make (`--session-id`,
+      `--new-session-id`, a new Pi session file), except Droid, which
+      takes none: the first new file in the launch folder is followed
+      (`Expect`);
+    - what can't be known before launch is refused: the pickers, forks,
+      `--worktree`/`-w`, `--cwd`, `--workspace`, `--data-dir`, subcommands
+      in some positions.
+
+    Why it is wrong. It is a second, partial parser of four programs'
+    command lines and a second copy of four programs' session rules, kept
+    by hand, that nothing checks when an agent changes:
+    - arguments are misread without the option tables (item 61): an
+      option's value that looks like a session option, grouped short
+      options, `-r<id>`; Cursor's `resume --model m <x>` still sends `<x>`
+      as a prompt to the newest session (only `resume <x>` is refused);
+    - the rewrite changes what the user typed: an invalid command
+      (`cursor-agent resume <x>` takes no arguments) becomes a valid one
+      that does something else;
+    - `Latest` can drift from the agent's rule: `--continue` then opens
+      another chat than plain `--continue` would (streamed correctly,
+      but not what the user asked);
+    - Droid's new sessions are matched by timing, so a second droid in
+      the same folder can be followed instead;
+    - every refusal is a use of the agent `entire stream` can't stream
+      (items 26, 27, 30, 44, 54, 55), and switches inside a running agent
+      (`/clear`, `/resume`, `/new`, `/fork`: items 24, 29, 43) are missed,
+      since the session is fixed before launch.
+
+    What to look for: a way to learn the session from what the agent
+    does, not from what it was told, without prompting or configuring it
+    (passive observation). Candidates, per agent:
+    - the agent says so: a hook, an environment variable, a status or
+      session file, its output, an option that names the session file;
+    - the launched process says so: the session file it creates or opens
+      (by its pid: `lsof`/`/proc/<pid>/fd`, fsevents/inotify on its
+      session folders, filtered by the process), which also follows
+      switches inside the run;
+    - the agent's own listing right after start, if it has one.
+
+    Constraints: the ID is needed before the stream opens (its lock, its
+    log, following from the first line), so a late-learned ID must still
+    stream from the start of the transcript, with nothing lost or
+    duplicated; session isolation holds with several agents in one
+    folder; macOS and Linux (Windows: item 14).
+
+    Decide, per agent: which signal is reliable, what of `args.go`,
+    `Latest` and `Expect` can go, which refusals then disappear, and
+    whether arguments are passed through untouched. Outcome: the agent
+    commands pass the agent's arguments on as typed, and items 61 and
+    the related refusals close or shrink.
+
+    Where: `stream/claude`, `stream/pi`, `stream/droid`, `stream/cursor`
+    (`args.go`), the agent packages (`Locate`, `Latest`, `Expect`) and
+    possibly `agentrun` (a shared "find the process's session file"
+    helper, if one works for several agents).
 
 24. **`/clear` and `/resume` inside Claude switch sessions.** What: follow
     the session Claude switches to. Why: `/clear`, or `/resume` of another
