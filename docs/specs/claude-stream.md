@@ -220,6 +220,7 @@ func HeadsUpHooks(command func(event string) string) map[string][]any // UserPro
 func WithHooks(args []string, settingsAt []int, dir string, hooks map[string][]any, write func([]byte) (string, error)) ([]string, error)
 func Subcommand(first string) bool                          // claude mcp …: no session
 func WriteHookContext(w io.Writer, event, text string) error // a hook's additionalContext answer
+func InSubagent(input []byte, mainAgent string) (bool, error) // a hook's stdin: fired in a subagent?
 var ErrInvalidID, ErrSubagentID, ErrUnknownSession, ErrOutsideCheckout, ErrNotRegular error
 ```
 
@@ -958,7 +959,9 @@ The agent's note (`entire stream claude` only):
   `PostToolUse` hook (matcher `^(Write|Edit|MultiEdit|NotebookEdit)$`),
   `"timeout": 5`, each running `'<this binary>' heads-up --socket
   '<socket>' --event <event>` (shell-quoted; the binary is
-  `os.Executable`). Nothing is written to Claude's settings.
+  `os.Executable`), the `PostToolUse` one with `--main-agent '<name>'`
+  when claude's arguments carry `--agent <name>` (the last one, either
+  form). Nothing is written to Claude's settings.
 - An owner's `--settings` (`<v>` or `=<v>`) gets the hooks appended to its
   own. Inline JSON stays inline, up to 64 KiB with the hooks. A file (read
   relative to claude's folder, a regular file of at most 1 MiB, opened
@@ -997,7 +1000,18 @@ The agent's note (`entire stream claude` only):
   follow-up 65). Within 200 ms it reads the note (at most 16 KiB), prints
   `{"hookSpecificOutput":{"hookEventName":"<event>","additionalContext":"<note>"}}`
   and then acknowledges with one byte; no note, no socket, an unknown event
-  or too slow prints nothing. It never reads its stdin and always exits 0.
+  or too slow prints nothing. For `PostToolUse` it first reads the hook's
+  stdin (Claude's input JSON, at most 1 MiB, within the same 200 ms; a
+  stdin that doesn't end in time is no answer) and connects only when the
+  hook fired in the main agent: `PostToolUse` fires inside subagents too,
+  whose `agent_id` is set (absent for the main agent, unless claude was
+  launched with `--agent`, which sets `agent_id` and `agent_type`, its
+  name, for the main agent too: an `agent_type` equal to `--main-agent`
+  is the main agent). In a subagent, or with an input it can't read or
+  parse, it prints nothing and takes nothing, so the note stays queued for
+  the main agent's next edit or prompt (a subagent's context ends with
+  it). `UserPromptSubmit`, which never fires in a subagent, doesn't read
+  its stdin. It always exits 0.
   The note's overlaps are marked given only on that byte: a lost note is
   worse than a repeated FYI.
 - The note: the overlaps of the latest answer that were told and not given
@@ -1112,7 +1126,9 @@ Each package with fakes at its boundary:
   notifications as arguments, at most one a minute; the hook subcommand
   against the socket (printed once and acknowledged, nothing without a
   note, the 200 ms limit, refused folders and non-sockets, stale sockets
-  pruned, the command run through a shell); `--settings` merging (none,
+  pruned, the command run through a shell; a `PostToolUse` in a subagent,
+  with a stalled or unreadable stdin, or of another agent than `--agent`'s
+  printing nothing and leaving the note queued); `--settings` merging (none,
   `<v>`, `=<v>`, file, inline, twice, unparseable, a FIFO); a fake `claude`
   that runs the `UserPromptSubmit` hook from its `--settings` as Claude does
   (`sh -c`) and gets the note once; the heads-up from an `httptest` overlaps

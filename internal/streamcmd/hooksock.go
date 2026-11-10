@@ -35,6 +35,8 @@ const (
 	maxSocketPath = 103
 	// maxNoteBytes bounds what the subcommand reads.
 	maxNoteBytes = 16 << 10
+	// mainAgentFlag names claude's --agent to the subcommand.
+	mainAgentFlag = "--main-agent"
 )
 
 // socketDir is the folder of the sessions' sockets: entire-stream in
@@ -205,20 +207,33 @@ func (s *hookSocket) close() {
 }
 
 // runHeadsUp is the hidden `entire stream heads-up --socket <path> --event
-// <name>` the Claude hooks run: it prints the note the running `entire
-// stream` gives as the hook's additionalContext, or nothing (no note, no
-// socket, not this user's, too slow). It always succeeds and never reads
-// its input: a hook never gets in the agent's way.
-func runHeadsUp(args []string, out io.Writer) error {
+// <name> [--main-agent <name>]` the Claude hooks run: it prints the note the
+// running `entire stream` gives as the hook's additionalContext, or nothing
+// (no note, no socket, not this user's, too slow). For PostToolUse it first
+// reads the hook's input (in) and prints nothing when the hook fired in a
+// subagent, or when it can't tell: the note stays queued for the main
+// agent's next step (a subagent's context ends with it). It always
+// succeeds, within hookWait in all: a hook never gets in the agent's way.
+func runHeadsUp(args []string, in io.Reader, out io.Writer) error {
 	flags := flag.NewFlagSet("entire stream "+headsUpCmd, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	socket := flags.String("socket", "", "")
 	event := flags.String("event", "", "")
+	mainAgent := flags.String(strings.TrimPrefix(mainAgentFlag, "--"), "", "")
 	if flags.Parse(args) != nil || *socket == "" || (*event != claude.UserPromptSubmit && *event != claude.PostToolUse) {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), hookWait)
 	defer cancel()
+	if *event == claude.PostToolUse {
+		input, err := readHookInput(ctx, in)
+		if err != nil {
+			return nil
+		}
+		if sub, err := claude.InSubagent(input, *mainAgent); err != nil || sub {
+			return nil
+		}
+	}
 	note, err := dialNote(ctx, *socket)
 	if err != nil {
 		return nil
@@ -236,6 +251,33 @@ func runHeadsUp(args []string, out io.Writer) error {
 	// but not printed would be lost.
 	_ = note.ack() //nolint:errcheck // unacknowledged, the next hook gives it again
 	return nil
+}
+
+// readHookInput reads the hook's input from in, at most
+// claude.MaxHookInput bytes, until in ends or ctx does: a stdin that stays
+// open is no answer, and its read is left behind (the subcommand exits).
+func readHookInput(ctx context.Context, in io.Reader) ([]byte, error) {
+	type result struct {
+		data []byte
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		data, err := io.ReadAll(io.LimitReader(in, claude.MaxHookInput+1))
+		done <- result{data, err}
+	}()
+	select {
+	case r := <-done:
+		if r.err != nil {
+			return nil, r.err
+		}
+		if len(r.data) > claude.MaxHookInput {
+			return nil, errors.New("the hook input is too long")
+		}
+		return r.data, nil
+	case <-ctx.Done():
+		return nil, ctx.Err() //nolint:wrapcheck // never shown
+	}
 }
 
 // errNotMine refuses a socket, or its peer, that is not this user's.

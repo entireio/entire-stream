@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/entireio/entire-stream/internal/claude"
@@ -13,6 +14,8 @@ import (
 const (
 	// ownSettings is the owner's --settings file in the tests.
 	ownSettings = "s.json"
+	// agentOption is claude's --agent.
+	agentOption = "--agent"
 	// claudeMCP is claude's mcp subcommand.
 	claudeMCP = "mcp"
 )
@@ -20,7 +23,7 @@ const (
 // testHooks is the heads-up hooks of a program at a path with a space and a
 // quote.
 func testHooks() map[string][]any {
-	return headsUpHooks("/opt/my bin/it's/entire-stream", "/tmp/s.sock")
+	return headsUpHooks("/opt/my bin/it's/entire-stream", "/tmp/s.sock", "")
 }
 
 // hookCommands is the commands of settings' hooks for event.
@@ -58,6 +61,33 @@ func TestHeadsUpHooksQuoteTheirArguments(t *testing.T) {
 		want := `'/opt/my bin/it'\''s/entire-stream' heads-up --socket '/tmp/s.sock' --event ` + event
 		if got := hookCommands(t, args[1], event); !slices.Equal(got, []string{want}) {
 			t.Fatalf("%s hooks %q, want %q", event, got, want)
+		}
+	}
+	// claude --agent <name>: the PostToolUse hook names the main agent.
+	args, err = withHeadsUp(nil, "/", headsUpHooks("/bin/es", "/tmp/s.sock", "my 'rev'"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `'/bin/es' heads-up --socket '/tmp/s.sock' --event PostToolUse --main-agent 'my '\''rev'\'''`
+	if got := hookCommands(t, args[1], claude.PostToolUse); !slices.Equal(got, []string{want}) {
+		t.Fatalf("PostToolUse hooks %q, want %q", got, want)
+	}
+	if got := hookCommands(t, args[1], claude.UserPromptSubmit); len(got) != 1 || strings.Contains(got[0], mainAgentFlag) {
+		t.Fatalf("UserPromptSubmit hooks %q", got)
+	}
+}
+
+// The main agent's name is claude's last --agent, either form.
+func TestScanFindsTheMainAgent(t *testing.T) {
+	t.Parallel()
+	for want, args := range map[string][]string{
+		"":    {"-p", "an agent"},
+		"rev": {agentOption, "rev", "-p", "x"},
+		"b":   {agentOption + "=a", agentOption, "b"},
+		"x":   {"--agents", "{}", "--agent=x"},
+	} {
+		if got := scanClaudeArgs(args).agent; got != want {
+			t.Errorf("%q: agent %q, want %q", args, got, want)
 		}
 	}
 }
@@ -109,7 +139,7 @@ func TestHeadsUpFindsTheSettingsAndSubcommands(t *testing.T) {
 		}
 	}
 	// A prompt is no subcommand, nor is an option's value.
-	for _, args := range [][]string{{"-p", "update the readme"}, {"--agent", claudeMCP}, {"--debug", "doctor"}} {
+	for _, args := range [][]string{{"-p", "update the readme"}, {agentOption, claudeMCP}, {"--debug", "doctor"}} {
 		if got, err := withHeadsUp(args, "/", testHooks(), ""); err != nil || got[0] != claude.SettingsOption {
 			t.Errorf("%q: %q, %v; want the hooks", args, got, err)
 		}

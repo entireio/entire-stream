@@ -483,7 +483,7 @@ func hookAgent(args []string, dir, repo, id string, cfg claude.Config, h *headsU
 	}
 	pruneStale(filepath.Dir(sock.path), sock.path)
 	settingsFile := settingsPath(sock.path)
-	hooked, err := withHeadsUp(args, dir, headsUpHooks(exe, sock.path), settingsFile)
+	hooked, err := withHeadsUp(args, dir, headsUpHooks(exe, sock.path, scanClaudeArgs(args).agent), settingsFile)
 	if err != nil {
 		sock.close()
 		_ = os.Remove(settingsFile) // a write that failed half way

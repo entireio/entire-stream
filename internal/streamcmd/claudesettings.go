@@ -23,10 +23,16 @@ func claudeSubcommand(args []string) (string, bool) {
 }
 
 // headsUpHooks is the heads-up's hooks, each running exe's heads-up
-// subcommand on socket, every argument shell-quoted.
-func headsUpHooks(exe, socket string) map[string][]any {
+// subcommand on socket, every argument shell-quoted; the PostToolUse one
+// names mainAgent, claude's --agent (when given), so a subagent's edit can
+// be told from the main agent's.
+func headsUpHooks(exe, socket, mainAgent string) map[string][]any {
 	return claude.HeadsUpHooks(func(event string) string {
-		return shellQuote(exe) + " " + headsUpCmd + " --socket " + shellQuote(socket) + " --event " + event
+		cmd := shellQuote(exe) + " " + headsUpCmd + " --socket " + shellQuote(socket) + " --event " + event
+		if event == claude.PostToolUse && mainAgent != "" {
+			cmd += " " + mainAgentFlag + " " + shellQuote(mainAgent)
+		}
+		return cmd
 	})
 }
 

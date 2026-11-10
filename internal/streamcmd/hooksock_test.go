@@ -43,15 +43,84 @@ func servedHeadsUp(t *testing.T, answer ...livestream.Overlap) (*hookSocket, *he
 	return sock, h
 }
 
-// hookOutput runs the subcommand as a hook would and returns what it
-// printed.
+// mainAgentInput is a PostToolUse hook's input in the main agent (no
+// agent_id) and subagentInput one in a subagent.
+const (
+	mainAgentInput = `{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"Write","tool_input":{"file_path":"a.go"}}`
+	subagentInput  = `{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"Write","agent_id":"a1b2","agent_type":"Explore"}`
+)
+
+// hookOutput runs the subcommand as a hook in the main agent would and
+// returns what it printed.
 func hookOutput(t *testing.T, args ...string) string {
 	t.Helper()
+	return hookOutputWith(t, strings.NewReader(mainAgentInput), args...)
+}
+
+// hookOutputWith is hookOutput with in as the hook's input.
+func hookOutputWith(t *testing.T, in io.Reader, args ...string) string {
+	t.Helper()
 	var out bytes.Buffer
-	if err := Run(t.Context(), append([]string{headsUpCmd}, args...), strings.NewReader(""), &out, &out); err != nil {
+	if err := Run(t.Context(), append([]string{headsUpCmd}, args...), in, &out, &out); err != nil {
 		t.Fatalf("heads-up failed: %v", err)
 	}
 	return out.String()
+}
+
+// A PostToolUse hook in a subagent, or whose input can't be read in time
+// or isn't Claude's, prints nothing and takes nothing: the note stays
+// queued for the main agent, whose next hook gives it.
+func TestHookInASubagentLeavesTheNote(t *testing.T) {
+	t.Parallel()
+	sock, h := servedHeadsUp(t, overlap("o1", "o1", "bob", "a.go", time.Minute, false))
+	post := []string{socketFlag, sock.path, eventFlag, claude.PostToolUse}
+	stalled, w := io.Pipe() // a stdin that never ends
+	t.Cleanup(func() { _ = w.Close() })
+	start := time.Now()
+	if out := hookOutputWith(t, stalled, post...); out != "" {
+		t.Fatalf("a stalled input printed %q", out)
+	}
+	if took := time.Since(start); took > 2*time.Second {
+		t.Fatalf("a stalled input held the hook %v", took)
+	}
+	for name, input := range map[string]string{
+		"subagent":     subagentInput,
+		"empty":        "",
+		"not json":     "{",
+		"not object":   `["agent_id"]`,
+		"bad agent_id": `{"agent_id":1}`,
+		"too long":     `{"x":"` + strings.Repeat("x", claude.MaxHookInput) + `"}`,
+	} {
+		if out := hookOutputWith(t, strings.NewReader(input), post...); out != "" {
+			t.Errorf("%s: printed %q", name, out)
+		}
+	}
+	// A main agent launched with --agent has an agent_id too: its name
+	// tells it from a subagent.
+	named := `{"agent_id":"m1","agent_type":"reviewer"}`
+	if out := hookOutputWith(t, strings.NewReader(named), append(post, mainAgentFlag, "planner")...); out != "" {
+		t.Fatalf("another agent's hook printed %q", out)
+	}
+	if text, _ := h.pending(); !strings.Contains(text, `"a.go"`) {
+		t.Fatalf("the note is no longer queued: %q", text)
+	}
+	if out := hookOutputWith(t, strings.NewReader(named), append(post, mainAgentFlag, "reviewer")...); !strings.Contains(out, `\"a.go\"`) {
+		t.Fatalf("the --agent main agent's hook printed %q", out)
+	}
+	// Marked given once the socket has read the acknowledgement.
+	waitFor(t, "the note given", func() bool { text, _ := h.pending(); return text == "" })
+}
+
+// UserPromptSubmit (which never fires in a subagent) doesn't need its
+// input: one that never ends still gets the note.
+func TestPromptHookIgnoresItsInput(t *testing.T) {
+	t.Parallel()
+	sock, _ := servedHeadsUp(t, overlap("o1", "o1", "bob", "a.go", time.Minute, false))
+	stalled, w := io.Pipe()
+	t.Cleanup(func() { _ = w.Close() })
+	if out := hookOutputWith(t, stalled, socketFlag, sock.path, eventFlag, claude.UserPromptSubmit); !strings.Contains(out, `\"a.go\"`) {
+		t.Fatalf("printed %q", out)
+	}
 }
 
 func TestHookPrintsTheNoteOnce(t *testing.T) {
@@ -296,7 +365,7 @@ func (failingWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
 func TestHookAcknowledgesOnlyWhatItPrinted(t *testing.T) {
 	t.Parallel()
 	sock, _ := servedHeadsUp(t, overlap("o1", "o1", "bob", "a.go", time.Minute, false))
-	if err := runHeadsUp([]string{socketFlag, sock.path, eventFlag, claude.UserPromptSubmit}, failingWriter{}); err != nil {
+	if err := runHeadsUp([]string{socketFlag, sock.path, eventFlag, claude.UserPromptSubmit}, strings.NewReader(""), failingWriter{}); err != nil {
 		t.Fatal(err)
 	}
 	if out := hookOutput(t, socketFlag, sock.path, eventFlag, claude.UserPromptSubmit); !strings.Contains(out, `a.go`) {
@@ -328,16 +397,20 @@ func TestHookCommandRunsInAShell(t *testing.T) {
 			} `json:"hooks"`
 		} `json:"hooks"`
 	}
-	args, err := withHeadsUp(nil, "/", headsUpHooks(link, sock.path), "")
+	const agent = "my 'rev'" // claude --agent "my 'rev'"
+	args, err := withHeadsUp(nil, "/", headsUpHooks(link, sock.path, agent), "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := json.Unmarshal([]byte(args[1]), &settings); err != nil {
 		t.Fatal(err)
 	}
-	command := settings.Hooks[claude.UserPromptSubmit][0].Hooks[0].Command
-	out, err := exec.CommandContext(t.Context(), "/bin/sh", "-c", command).Output()
-	if err != nil || !strings.Contains(string(out), `\"a.go\"`) || !strings.Contains(string(out), claude.UserPromptSubmit) {
+	// The PostToolUse one, with the main agent's name, in that agent.
+	command := settings.Hooks[claude.PostToolUse][0].Hooks[0].Command
+	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", command)
+	cmd.Stdin = strings.NewReader(`{"agent_id":"m1","agent_type":"my 'rev'"}`)
+	out, err := cmd.Output()
+	if err != nil || !strings.Contains(string(out), `\"a.go\"`) || !strings.Contains(string(out), claude.PostToolUse) {
 		t.Fatalf("%s printed %q, %v", command, out, err)
 	}
 }

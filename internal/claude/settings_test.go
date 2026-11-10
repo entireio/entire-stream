@@ -157,7 +157,7 @@ func TestHeadsUpLeavesSettingsItCantMerge(t *testing.T) {
 		"no file":     {SettingsOption, "missing.json"},
 		"a folder":    {SettingsOption, "."},
 		"array":       {SettingsOption, "[]"},
-		"null":        {SettingsOption, "null"},
+		jsonNull:      {SettingsOption, jsonNull},
 		"bad hooks":   {SettingsOption, `{"hooks":[]}`},
 		"hook object": {SettingsOption, `{"hooks":{"Stop":{}}}`},
 	} {
@@ -204,5 +204,31 @@ func TestWriteHookContext(t *testing.T) {
 	}
 	if want := `{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"FYI \"a.go\""}}` + "\n"; b.String() != want {
 		t.Fatalf("answer %s, want %s", b.String(), want)
+	}
+}
+
+// A hook fired in a subagent has an agent_id; the main agent has none,
+// unless launched with --agent, whose name is then its agent_type.
+func TestInSubagent(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		input, main string
+		sub, err    bool
+	}{
+		{`{"session_id":"s","tool_name":"Write"}`, "", false, false},
+		{`{"agent_id":null,"agent_type":null}`, "", false, false},
+		{`{"agent_id":"a1","agent_type":"Explore"}`, "", true, false},
+		{`{"agent_id":"a1","agent_type":"Explore"}`, "reviewer", true, false},
+		{`{"agent_id":"m1","agent_type":"reviewer"}`, "reviewer", false, false},
+		{`{"agent_id":"","agent_type":"reviewer"}`, "", false, false},
+		{``, "", false, true},
+		{`null`, "", false, true},
+		{`[]`, "", false, true},
+		{`{"agent_id":7}`, "", false, true},
+	} {
+		sub, err := InSubagent([]byte(c.input), c.main)
+		if sub != c.sub || (err != nil) != c.err {
+			t.Errorf("InSubagent(%s, %q) = %v, %v", c.input, c.main, sub, err)
+		}
 	}
 }

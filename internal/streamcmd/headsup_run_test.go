@@ -476,3 +476,23 @@ func TestHeldSignalsDontEndTheProcess(t *testing.T) {
 	}
 	time.Sleep(100 * time.Millisecond) // a SIGHUP not held would have ended the test binary by now
 }
+
+// claude launched with --agent <name>: its PostToolUse hook names that
+// agent, so the main agent's edits (which carry an agent_id then) still
+// get the note.
+func TestAgentRunNamesTheMainAgent(t *testing.T) {
+	dir := checkout(t)
+	_, api := newIngest(t)
+	r := writingClaude(t, dir, api, `printf '%s\n' "$LINE" > "$TRANSCRIPT"`+"\n")
+	var term syncBuffer
+	if err := Run(t.Context(), append(r.args, "--", agentOption, "reviewer", "-p", "x"), strings.NewReader(""), &term, &term); err != nil {
+		t.Fatalf("%v\n%s", err, term.String())
+	}
+	args := r.agentArgs(t)
+	if len(args) < 2 || args[0] != claude.SettingsOption {
+		t.Fatalf("claude got %q", args)
+	}
+	if got := hookCommands(t, args[1], claude.PostToolUse); len(got) != 1 || !strings.HasSuffix(got[0], " "+mainAgentFlag+" 'reviewer'") {
+		t.Fatalf("PostToolUse hooks %q", got)
+	}
+}

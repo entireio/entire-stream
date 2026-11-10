@@ -14,7 +14,7 @@ import (
 // system's Claude settings.
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == headsUpCmd {
-		_ = runHeadsUp(os.Args[2:], os.Stdout) //nolint:errcheck // it always succeeds
+		_ = runHeadsUp(os.Args[2:], os.Stdin, os.Stdout) //nolint:errcheck // it always succeeds
 		os.Exit(0)
 	}
 	notifyRun = func(context.Context, string, ...string) error { return nil }

@@ -667,20 +667,21 @@ what, why, and where it goes, following
     match.
 
 71. **Claude's hook behaviour, checked end to end.** What: check against a
-    real Claude (2.1.322 or later) whether `PostToolUse` fires for a
-    subagent's tool calls, whether the Claude home's `disableAllHooks`
-    blocks hooks passed with `--settings` (`HooksOff` reports that it
-    does), and that the managed settings' paths and `allowManagedHooksOnly`
-    are what `HooksOff` reads. Why: verified so far (2.1.319) is only that
-    `--settings` hooks run and their `additionalContext` reaches the agent.
-    If `PostToolUse` fires inside a subagent, a note may be given to the
-    subagent and marked given, so the main agent never hears of it; if it
-    doesn't, the main agent hears only at its own next edit or prompt while
-    subagents work. A wrong `HooksOff` makes the status log say the agent
-    is told when it isn't, or the reverse. Where: the end-to-end run
-    (`entire stream claude` against a local entire-api), then
-    `internal/claude` (`settings.go`: the hook's matcher, or a
-    `SubagentStop` hook; `hooks.go`).
+    real Claude (2.1.322 or later) whether the Claude home's
+    `disableAllHooks` blocks hooks passed with `--settings` (`HooksOff`
+    reports that it does), and that the managed settings' paths and
+    `allowManagedHooksOnly` are what `HooksOff` reads. Why: verified end
+    to end are that `--settings` hooks run, that their `additionalContext`
+    reaches the agent, and that `PostToolUse` fires inside subagents (now
+    handled: the subcommand reads the hook's `agent_id`/`agent_type` and
+    leaves the note queued for the main agent). A wrong `HooksOff` makes
+    the status log say the agent is told when it isn't, or the reverse.
+    Also: a main agent set by the `agent` setting rather than `--agent`
+    has an `agent_id` the subcommand takes for a subagent's (its notes
+    then come only at its next prompt), and a subagent of the `--agent`
+    type is taken for the main agent. Where: the end-to-end run (`entire
+    stream claude` against a local entire-api), then `internal/claude`
+    (`hooks.go`; `settings.go`, `InSubagent`).
 
 72. **Overlaps while the root session is idle.** What: when the root
     session has had no event for over an hour (the live-session idle

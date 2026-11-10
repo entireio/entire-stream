@@ -32,6 +32,8 @@ const (
 	hookTimeout = 5
 	// maxSettingsFile bounds a --settings file read.
 	maxSettingsFile = 1 << 20
+	// jsonNull is JSON's null, as a raw value.
+	jsonNull = "null"
 	// maxInlineSettings bounds an inline --settings with the hooks: the
 	// command line has a size limit.
 	maxInlineSettings = 64 << 10
@@ -136,7 +138,7 @@ func mergeHooks(value string, inline bool, dir string, hooks map[string][]any) (
 		return nil, errors.New("--settings is not a JSON object")
 	}
 	own := map[string][]json.RawMessage{}
-	if raw, ok := settings[hooksKey]; ok && string(raw) != "null" {
+	if raw, ok := settings[hooksKey]; ok && string(raw) != jsonNull {
 		if err := json.Unmarshal(raw, &own); err != nil {
 			return nil, errors.New("--settings has hooks that are not an object of arrays")
 		}
@@ -186,6 +188,33 @@ func readSettingsFile(path, dir string) ([]byte, error) {
 		return nil, fmt.Errorf("--settings file %s is over %d bytes", path, maxSettingsFile)
 	}
 	return data, nil
+}
+
+// MaxHookInput bounds the hook input InSubagent is given: the JSON Claude
+// writes on a hook's stdin (a PostToolUse input holds the tool's input and
+// result, a Write's whole file among them).
+const MaxHookInput = 1 << 20
+
+// InSubagent reports whether the hook whose input (its stdin JSON) is
+// input fired inside a subagent: agent_id is set there, and absent for the
+// main agent, unless claude was launched with --agent, which sets agent_id
+// and agent_type (its name) for the main agent too; mainAgent is that
+// name ("" without --agent). Input that isn't a JSON object is an error:
+// the caller can't tell. (UserPromptSubmit never fires in a subagent.)
+func InSubagent(input []byte, mainAgent string) (bool, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(input, &fields); err != nil || fields == nil {
+		return false, errors.New("the hook input is not a JSON object")
+	}
+	var id, typ string
+	for name, v := range map[string]*string{"agent_id": &id, "agent_type": &typ} {
+		if raw, ok := fields[name]; ok && string(raw) != jsonNull {
+			if err := json.Unmarshal(raw, v); err != nil {
+				return false, fmt.Errorf("the hook input's %s is not a string", name)
+			}
+		}
+	}
+	return id != "" && (mainAgent == "" || typ != mainAgent), nil
 }
 
 // WriteHookContext writes the answer of a hook for event that adds text to
