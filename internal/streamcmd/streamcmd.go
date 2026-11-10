@@ -30,7 +30,7 @@ const (
 	droidUsage  = "entire stream droid [--context NAME] [-- droid-args...]"
 	cursorUsage = "entire stream cursor [--context NAME] [-- cursor-agent-args...]"
 	attachUsage = "entire stream attach claude:<id>|pi:<id>|droid:<id>|cursor:<id> [--context NAME] [--no-heads-up]"
-	listUsage   = "entire stream list"
+	listUsage   = "entire stream list [--live [--touching [paths...]] [--json] [--context NAME]]"
 )
 
 // helpCmd is the help subcommand, of entire stream and of droid.
@@ -103,7 +103,12 @@ problems. Get the reference from 'entire stream list'.
 // listAbout describes `entire stream list` in its -h.
 const listAbout = `Lists this checkout's Claude, Pi, Droid and Cursor sessions, newest first,
 as claude:<session-id>, pi:<session-id>, droid:<session-id> and
-cursor:<session-id>.
+cursor:<session-id>. It needs no login.
+
+With --live, lists the repo's live sessions in Entire instead (everyone's,
+with write access to the repo; else your own); with --touching, only those that
+edited the paths given (relative to this folder), or with none given the
+files changed in the working tree (git status, the first 100).
 `
 
 // newFlagSet is a command's flag set; -h prints its synopsis, about,
@@ -166,7 +171,7 @@ Usage:
   ` + attachUsage + `
       stream an open session until Ctrl-C
   ` + listUsage + `
-      this checkout's sessions
+      this checkout's sessions; --live: the repo's live sessions in Entire
   ` + versionUsage + `
       this build's version
 
@@ -279,14 +284,7 @@ func startStreaming(ctx context.Context, o streamOptions, project *gitCheckout, 
 	if err := project.ensureExcluded(ctx, streamsDir+"/session.json", excludeRule, "# Live stream state (entire-stream)"); err != nil {
 		return nil, fmt.Errorf("keep %s out of git: %w", stateDir, err)
 	}
-	var opts []entireapi.Option
-	if api := os.Getenv(apiEnv); api != "" {
-		opts = append(opts, entireapi.WithAPIURL(api))
-	}
-	if repoID := os.Getenv(repoIDEnv); repoID != "" {
-		opts = append(opts, entireapi.WithRepoID(repoID))
-	}
-	creds := entireapi.New(entireBin, o.context, project.Repo, opts...)
+	creds := newCredentials(o, project.Repo)
 	client := livestream.NewClient(livestream.Config{
 		Credentials: creds,
 		StateDir:    filepath.Join(project.Repo, streamsDir),
@@ -335,6 +333,19 @@ func startStreaming(ctx context.Context, o streamOptions, project *gitCheckout, 
 		},
 	}
 	return &streaming{client: client, starter: starter, edited: edited}, nil
+}
+
+// newCredentials is the token and target of checkout repo, for login
+// o.context, with the local-development overrides of the environment.
+func newCredentials(o streamOptions, repo string) *entireapi.Resolver {
+	var opts []entireapi.Option
+	if api := os.Getenv(apiEnv); api != "" {
+		opts = append(opts, entireapi.WithAPIURL(api))
+	}
+	if repoID := os.Getenv(repoIDEnv); repoID != "" {
+		opts = append(opts, entireapi.WithRepoID(repoID))
+	}
+	return entireapi.New(entireBin, o.context, repo, opts...)
 }
 
 // SessionStreamedError is the command's error when the session it would

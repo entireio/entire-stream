@@ -34,7 +34,13 @@ type gitCheckout struct {
 // gitCmd runs git on dir, ignoring git's repository environment variables
 // (-C selects the checkout, whatever the environment says).
 func gitCmd(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	return gitCmdWithin(ctx, 5*time.Second, dir, args...)
+}
+
+// gitCmdWithin is gitCmd, given wait to finish; past it, the error is
+// context.DeadlineExceeded.
+func gitCmdWithin(ctx context.Context, wait time.Duration, dir string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	argv := append([]string{"-C", dir}, args...)
 	cmd := exec.CommandContext(ctx, "git", argv...) //nolint:gosec // fixed executable and internal argument lists; no shell
@@ -47,6 +53,9 @@ func gitCmd(ctx context.Context, dir string, args ...string) ([]byte, error) {
 		cmd.Env = append(cmd.Env, e)
 	}
 	out, err := cmd.Output()
+	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return out, fmt.Errorf("run git: no answer within %v: %w", wait, context.DeadlineExceeded)
+	}
 	if err != nil {
 		return out, fmt.Errorf("run git: %w", err)
 	}
