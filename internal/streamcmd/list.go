@@ -22,10 +22,22 @@ import (
 	"github.com/entireio/entire-stream/internal/pi"
 )
 
-// listFlags is `entire stream list`'s flag set: it has no flags (it needs
-// no credentials, so no --context), only -h.
-func listFlags(errout io.Writer) *flag.FlagSet {
-	return newFlagSet("entire stream list", listUsage, listAbout, errout)
+// listOptions are `entire stream list`'s flags: without --live it lists
+// the checkout's own sessions and needs no credentials.
+type listOptions struct {
+	streamOptions // --context, for --live
+
+	live, touching, json bool
+}
+
+// listFlags is `entire stream list`'s flag set.
+func listFlags(o *listOptions, errout io.Writer) *flag.FlagSet {
+	flags := newFlagSet("entire stream list", listUsage, listAbout, errout)
+	o.define(flags)
+	flags.BoolVar(&o.json, "json", false, "with --live: print the server's sessions as JSON")
+	flags.BoolVar(&o.live, "live", false, "list the repo's live sessions in Entire (everyone's you may see), not this checkout's")
+	flags.BoolVar(&o.touching, "touching", false, "with --live: only those that edited the paths given after the flags, or else the files changed in the working tree")
+	return flags
 }
 
 // listed is one row of `entire stream list`: a session as a reference
@@ -38,16 +50,22 @@ type listed struct {
 
 // runList is `entire stream list`: the checkout's Claude, Pi, Droid and
 // Cursor sessions, newest first, as references attach accepts. It needs no
-// credentials and writes nothing. If an agent's sessions can't be listed,
+// credentials and writes nothing. With --live, it is runListLive. If an agent's sessions can't be listed,
 // it says so and lists the others'.
 func runList(ctx context.Context, args []string, out, errout io.Writer) error {
-	flags := listFlags(errout)
+	var o listOptions
+	flags := listFlags(&o, errout)
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
 		return nil
 	} else if err != nil {
 		return fmt.Errorf("parse stream list flags: %w", err)
 	}
-	if flags.NArg() > 0 {
+	switch {
+	case o.live:
+		return runListLive(ctx, o, flags.Args(), out, errout)
+	case o.touching || o.json || o.context != "":
+		return errors.New("--touching, --json and --context go with --live")
+	case flags.NArg() > 0:
 		return fmt.Errorf("unexpected arguments %q", flags.Args())
 	}
 	project, err := resolveCheckout(ctx, ".")

@@ -10,8 +10,9 @@ import (
 )
 
 // The help (entire stream -h, agent-help, --json too, and each command's -h)
-// describes claude, attach and list, their only flag (--context, not on
-// list) and their environment, and nothing of hooks or the removed flags.
+// describes claude, attach and list, their flags (--context, and
+// --no-heads-up for Claude; list's --live ones) and their environment, and
+// nothing of hooks or the removed flags.
 func TestHelpDescribesTheCommands(t *testing.T) {
 	t.Parallel()
 	run := func(args ...string) string {
@@ -41,7 +42,7 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		"claude -h":         {run("claude", "-h"), []string{claudeUsage, "--resume <id>", "--continue", ".entire/tmp/logs/"}, streaming},
 		"pi -h":             {run("pi", "-h"), []string{piUsage, "--continue", ".entire/tmp/logs/"}, []string{contextFlag}},
 		"attach -h":         {run("attach", "-h"), []string{attachUsage, "pi:<session-id>", "Ctrl-C", "entire stream list"}, streaming},
-		"list -h":           {run("list", "-h"), []string{listUsage, "claude:<session-id>", "pi:<session-id>"}, nil},
+		"list -h":           {run("list", "-h"), []string{listUsage, "claude:<session-id>", "pi:<session-id>", liveFlag}, strings.Fields(contextFlag + " json live touching")},
 		"version -h":        {run("version", "-h"), []string{versionUsage, ".entire/tmp/logs/"}, nil},
 	}
 	flagLine := regexp.MustCompile(`(?m)^  -([a-z][a-z-]*)`)

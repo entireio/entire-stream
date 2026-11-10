@@ -30,7 +30,7 @@ const (
 	droidUsage  = "entire stream droid [--context NAME] [-- droid-args...]"
 	cursorUsage = "entire stream cursor [--context NAME] [-- cursor-agent-args...]"
 	attachUsage = "entire stream attach claude:<id>|pi:<id>|droid:<id>|cursor:<id> [--context NAME] [--no-heads-up]"
-	listUsage   = "entire stream list"
+	listUsage   = "entire stream list [--live [--touching [paths...]] [--json] [--context NAME]]"
 )
 
 // helpCmd is the help subcommand, of entire stream and of droid.
@@ -104,7 +104,12 @@ problems. Get the reference from 'entire stream list'.
 // listAbout describes `entire stream list` in its -h.
 const listAbout = `Lists this checkout's Claude, Pi, Droid and Cursor sessions, newest first,
 as claude:<session-id>, pi:<session-id>, droid:<session-id> and
-cursor:<session-id>.
+cursor:<session-id>. It needs no login.
+
+With --live, lists the repo's live sessions in Entire instead (everyone's,
+with push on the repo; else your own); with --touching, only those that
+edited the paths given (relative to this folder), or with none given the
+files changed in the working tree (git status, the first 100).
 `
 
 // newFlagSet is a command's flag set; -h prints its synopsis, about,
@@ -167,7 +172,7 @@ Usage:
   ` + attachUsage + `
       stream an open session until Ctrl-C
   ` + listUsage + `
-      this checkout's sessions
+      this checkout's sessions; --live: the repo's live sessions in Entire
   ` + versionUsage + `
       this build's version
 

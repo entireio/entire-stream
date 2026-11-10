@@ -247,6 +247,14 @@ func (p *edits) editPath(v string) (string, bool) {
 	if !ok {
 		return "", false
 	}
+	return EditedPath(rel)
+}
+
+// EditedPath is rel, a path relative to the checkout root and
+// slash-separated, as files.edited sends it: in NFC, so a decomposed
+// spelling of a name meets the composed one; and whether entire-api keeps
+// it (validPath). A caller asking the server about paths spells them so.
+func EditedPath(rel string) (string, bool) {
 	rel = norm.NFC.String(rel)
 	return rel, validPath(rel)
 }
