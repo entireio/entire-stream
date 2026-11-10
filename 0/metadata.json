@@ -3,7 +3,7 @@
   "checkpoint_id": "01M72S33E6CDP3RSNK6PARHPA9",
   "session_id": "d1a45cbd-80bb-4c0e-9b3e-451d679f478b",
   "strategy": "manual-commit",
-  "created_at": "2026-11-10T13:07:07.899941Z",
+  "created_at": "2026-11-10T13:07:51.622639Z",
   "branch": "peyton/stream-overlaps-agent",
   "checkpoints_count": 2,
   "save_step_count": 425,
@@ -21,11 +21,11 @@
     "output_tokens": 0,
     "api_call_count": 0,
     "subagent_tokens": {
-      "input_tokens": 50,
-      "cache_creation_tokens": 51166,
-      "cache_read_tokens": 6469011,
-      "output_tokens": 10506,
-      "api_call_count": 25
+      "input_tokens": 6,
+      "cache_creation_tokens": 3835,
+      "cache_read_tokens": 840690,
+      "output_tokens": 1454,
+      "api_call_count": 3
     }
   },
   "redaction": {
