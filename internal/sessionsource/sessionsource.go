@@ -40,6 +40,9 @@ type Transcript struct {
 	// Subagents names the subagents this transcript's tool calls launch,
 	// for its subagent.spawned events; nil sends none.
 	Subagents *SubagentNaming
+	// Edits names the agent's edit tools and the directories their paths
+	// are resolved against, for its files.edited events; nil sends none.
+	Edits *EditNaming
 	// RewritesInPlace is set for an agent that rewrites its transcript in
 	// place (Factory Droid, Cursor): a change to what was read is replayed
 	// from line 1 and carries on when the events produced are the same.
@@ -69,6 +72,10 @@ type Options struct {
 	// MiB), the first time it is skipped; nil discards them. The line names
 	// the session but not the agent, for the caller to prefix.
 	Report func(string)
+	// Edited is called with the session's ID each time Next produces a
+	// files.edited event (not while ResetTo skips events), so the caller
+	// can ask about overlaps soon; nil ignores it. It must not block.
+	Edited func(sessionID string)
 }
 
 // Starter starts sessions on a livestream client.
