@@ -1,0 +1,16 @@
+<cross-session-message from="uds:/tmp/cc-socks/45522.sock" from-name="worktree-brave-stone-dcf0-64" from-mode="prompting">
+Victor asked me to hand you the code-review findings for trail #38 (branch worktree/brave-stone-dcf0, reviewed as origin/main...HEAD at 14cf038) and have you fix them. The build, go vet and go test ./internal/stream/... pass. Finding 4 was confirmed by running the built binary; the rest come from reading the code, so check each one before you fix it.
+
+1. internal/stream/claude/args.go:41: scanClaudeArgs only recognises whole arguments. `-r<uuid>` and grouped short flags (`-pc`, `-cp`) get through, and chooseSession adds `--session-id NEW` in front, so Claude either refuses or resumes a different session while the stream follows NEW. Refuse them, as dfd4ef7 did for Droid's `-r<id>`. Follow-up 62 records this narrowing, so update it to match.
+2. internal/stream/cursor/args.go:66: the refusals of Cursor's subcommands (login, mcp, update, status, …) and of --print/-p, --cloud/-c, --background/-b, -v and --help were removed. `entire stream cursor -- login` now runs `cursor-agent --new-session-id X login` and ends with "no Cursor session was streamed". Restore them, as a37d043 did for Pi, and check whether Droid lost its subcommand refusal the same way. Update follow-up 62 here too.
+3. internal/stream/claude/args.go:117: replaceContinue turns every -c/--continue into --resume <id>, so a repeated -c gives a repeated --resume, and the scanner takes -c even when it is another option's value (`--append-system-prompt -c` becomes `--append-system-prompt --resume <id>`).
+4. internal/stream/stream.go:96: `entire stream agent-help -h` and `agent-help help` print "unknown command" and exit 1. Handle -h, --help and help.
+5. internal/stream/stream.go:97: --json only counts as the last argument, so `agent-help --json claude` returns text or an error. Accept it in any position.
+6. internal/stream/stream.go:46: the root has no Run, so a bare `entire stream` prints help and exits 0. It used to exit 1 with "missing subcommand"; bring that back.
+7. internal/stream/stream.go:74: selfUpdate is a PreRun on the agent commands and attach, but their -h is handled inside RunE (DisableFlagParsing), so `entire stream claude -h` starts the background upgrade and uses up the hourly stamp. Only a real launch or attach should trigger it.
+8. internal/stream/list.go:70: `failed == 4` is hard-coded. Compare against the length of the agent slice, so a fifth agent (Codex) doesn't break the "every agent failed" error.
+9. internal/stream/agentrun/launch.go:77: when cmd.Start fails, Launch returns while the Follow goroutine started at line 62 is still running. The caller then closes the client and writes the summary underneath it. Cancel the goroutine and wait for it before returning.
+10. internal/stream/list.go:82: runList duplicates agentrun's unexported readSaved (missing directory treated as empty, the same error wording). Export readSaved, or a variant that also returns the root for LiveHolder, and use it here.
+
+Add tests for the behaviour that changes. Run `mise run check` before you commit. When you're done, report what you fixed and how you verified it.
+</cross-session-message>
