@@ -996,8 +996,11 @@ The agent's note (`entire stream claude` only):
 - The hidden `heads-up` subcommand checks the folder (this user's, 0700, not
   a link) and the socket (this user's socket), and on Linux
   (`SO_PEERCRED`) and macOS (`LOCAL_PEERCRED`) that the peer is this user,
-  as the socket checks its caller (elsewhere the folder is the check;
-  follow-up 66). Within 200 ms it reads the note (at most 16 KiB), prints
+  as the socket checks its caller. Elsewhere the caller can't be verified,
+  so it fails closed: no socket is opened, claude gets no hook (the status
+  log says once `heads-up: the agent isn't told of overlaps on <GOOS>: the
+  socket's caller can't be verified`; people are still told), and the
+  subcommand connects to nothing (follow-up 66). Within 200 ms it reads the note (at most 16 KiB), prints
   `{"hookSpecificOutput":{"hookEventName":"<event>","additionalContext":"<note>"}}`
   and then acknowledges with one byte; no note, no socket, an unknown event
   or too slow prints nothing. For `PostToolUse` it first reads the hook's

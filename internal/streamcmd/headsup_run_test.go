@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -494,5 +495,52 @@ func TestAgentRunNamesTheMainAgent(t *testing.T) {
 	}
 	if got := hookCommands(t, args[1], claude.PostToolUse); len(got) != 1 || !strings.HasSuffix(got[0], " "+mainAgentFlag+" 'reviewer'") {
 		t.Fatalf("PostToolUse hooks %q", got)
+	}
+}
+
+// setPeerChecked makes the socket's peer checkable or not for the test.
+// Tests using it don't run in parallel.
+func setPeerChecked(t *testing.T, ok bool) {
+	t.Helper()
+	before := peerChecked
+	peerChecked = ok
+	t.Cleanup(func() { peerChecked = before })
+}
+
+// Where the socket's caller can't be verified, the heads-up fails closed:
+// no socket, no hook for claude (said once), and a hook's subcommand
+// connects to nothing; people are still told.
+func TestNoPeerCredentialsFailClosed(t *testing.T) {
+	setHeadsUpEvery(t, 50*time.Millisecond)
+	sock, h := servedHeadsUp(t, overlap("o1", "o1", "bob", "a.go", time.Minute, false))
+	setPeerChecked(t, false)
+	if out := hookOutput(t, socketFlag, sock.path, eventFlag, claude.UserPromptSubmit); out != "" {
+		t.Fatalf("the hook printed %q", out)
+	}
+	if text, _ := h.pending(); text == "" {
+		t.Fatal("the note was taken")
+	}
+	if _, err := listenHook(filepath.Join(shortTempDir(t), "entire-stream"), "/repo", "s2"); err == nil {
+		t.Fatal("a socket was opened")
+	}
+
+	dir := checkout(t)
+	in, api := newIngest(t)
+	in.setOverlaps(`{"overlaps":[{"path":"notes.txt","sessionId":"other","familyRoot":"other","owner":{"id":"u2","login":"bob"},"own":false}]}`)
+	r := writingClaude(t, dir, api, `printf '%s\n' "$LINE" > "$TRANSCRIPT"; sleep 0.5`+"\n")
+	var term syncBuffer
+	if err := Run(t.Context(), append(r.args, "--", "-p", "x"), strings.NewReader(""), &term, &term); err != nil {
+		t.Fatalf("%v\n%s", err, term.String())
+	}
+	if args := r.agentArgs(t); slices.Contains(args, claude.SettingsOption) {
+		t.Fatalf("claude got %q", args)
+	}
+	logs := statusLogs(t, dir)
+	notTold := "heads-up: the agent isn't told of overlaps on " + runtime.GOOS + ": the socket's caller can't be verified"
+	if strings.Count(logs, notTold) != 1 || !strings.Contains(logs, `heads-up: "bob"'s live session also edited "notes.txt"`) {
+		t.Fatalf("status log:\n%s", logs)
+	}
+	if left := leftInSocketDir(t); len(left) != 0 {
+		t.Fatalf("left: %q", left)
 	}
 }

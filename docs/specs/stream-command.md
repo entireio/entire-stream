@@ -23,7 +23,9 @@ file notifications. Two facts make the hooks unnecessary:
 
 The result: nothing is written into the user's Claude settings, and opt-in is
 explicit (you launched Claude through `entire stream`, or named a session to
-attach).
+attach). Finding and following sessions needs no hook and no local
+receiver; the overlap heads-up's agent note is the one approved hook and
+socket ([below](#commands)), for another purpose.
 
 ## Commands
 
@@ -72,9 +74,11 @@ because the hook is a short-lived subprocess that must get the note from the
 process that holds it and acknowledge it, so a note is given once (marked
 given only on the acknowledgement). The socket is private to the run: in a
 per-user folder of mode 0700 (checked: this user's, not a link), itself
-0600, with the peer's credentials checked on Linux (`SO_PEERCRED`) and macOS
-(`LOCAL_PEERCRED`) and the folder check alone elsewhere; at a run's start,
-only sockets no run answers (and their merged settings) are removed.
+0600, with the peer's credentials checked at both ends; at a run's start,
+only sockets no run answers (and their merged settings) are removed. This
+approval covers Linux (`SO_PEERCRED`) and macOS (`LOCAL_PEERCRED`) only:
+where the caller can't be verified there is no socket and no hook (the
+agent isn't told; people still are).
 `--no-heads-up` removes all of it: no hook, no socket, no questions. See
 [the Claude stream spec](claude-stream.md#overlap-heads-up).
 

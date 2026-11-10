@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -463,7 +464,7 @@ func startHeadsUp(ctx context.Context, s *streaming, id string, report func(stri
 // hookAgent gives claude, launched with args in dir, the heads-up hooks for
 // this run (withHeadsUp) and serves them h's notes on session id's socket.
 // When the agent can't be hooked (no socket: a folder refused, a path too
-// long, a system without unix sockets of known owners; a --settings that
+// long, a system that can't name a socket's peer; a --settings that
 // can't be merged into) args are returned as they are, and that is
 // reported: people are still told. Settings that keep Claude from running
 // the hooks are only reported. The returned unhook stops serving and
@@ -471,6 +472,10 @@ func startHeadsUp(ctx context.Context, s *streaming, id string, report func(stri
 // nothing.
 func hookAgent(args []string, dir, repo, id string, cfg claude.Config, h *headsUp, report func(string)) ([]string, func()) {
 	const notTold = "; the agent won't be told of overlaps (people still are)"
+	if !peerChecked {
+		report("heads-up: the agent isn't told of overlaps on " + runtime.GOOS + ": the socket's caller can't be verified")
+		return args, func() {}
+	}
 	exe, err := os.Executable()
 	if err != nil {
 		report("heads-up: cannot find this program's path: " + strip(err.Error()) + notTold)

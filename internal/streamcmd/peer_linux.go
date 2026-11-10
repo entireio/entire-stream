@@ -7,6 +7,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// peerCredentials: this system names a unix socket's peer (SO_PEERCRED).
+const peerCredentials = true
+
 // peerUID is the user of a unix socket's peer (SO_PEERCRED).
 func peerUID(rc syscall.RawConn) (int, error) {
 	var cred *unix.Ucred

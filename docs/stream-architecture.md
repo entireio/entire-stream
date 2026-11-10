@@ -16,6 +16,14 @@ and where future additions go. The behaviour itself is specified in
 - **The transcript is the source of truth.** Every event can be rebuilt from the
   agent's transcript, so the protocol layer keeps only a thin state
   (`streamId`, `lastSeq`, `lastAck`) and its buffer is a cache.
+- **Passive observation, one approved exception.** Sessions are found and
+  followed without hooks and without any local receiver: nothing listens
+  for the agent, and nothing is written to its settings. The one approved
+  exception is the overlap heads-up's agent note: `entire stream claude`
+  passes Claude a hook for the run on its command line and serves the note
+  on a private unix socket, on Linux and macOS only (where the socket's
+  caller can be verified), off with `--no-heads-up`
+  ([approval](specs/stream-command.md#commands), `streamcmd` below).
 - **No shared helpers across layers.** There is no common "utils" package. The
   one exception is `internal/localfs`, a few rooted, no-symlink file helpers
   with no live stream behaviour. (Code taken from the earlier ACP prototype,
@@ -471,8 +479,10 @@ own beyond wiring and printing status:
   Claude's settings) and, being a short-lived subprocess, gets the note
   from the running stream over the socket and acknowledges it, so a note is
   given once. The socket is private: a per-user 0700 folder, a 0600
-  socket, the peer's credentials checked on Linux and macOS (the folder
-  check alone elsewhere), and only sockets no run answers pruned.
+  socket, the peer's credentials checked at both ends, and only sockets no
+  run answers pruned. It exists only on Linux and macOS: elsewhere the
+  caller can't be verified, so there is no socket and no hook (the status
+  log says so once; people are still told).
   `--no-heads-up` removes it ([the heads-up](specs/claude-stream.md#overlap-heads-up)).
 - `entire stream version`: the build (`Version`: the release version
   goreleaser sets with `-X`, else the module version Go stamped, else `dev`,

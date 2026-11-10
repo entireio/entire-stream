@@ -72,6 +72,9 @@ type hookSocket struct {
 // the path, left by a run that crashed, is replaced: the caller holds the
 // session's lock, so no other run serves it.
 func listenHook(dir, repo, id string) (*hookSocket, error) {
+	if !peerChecked {
+		return nil, errNoPeerCred
+	}
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return nil, fmt.Errorf("create %s: %w", dir, err)
 	}
@@ -289,6 +292,9 @@ type noteConn struct{ net.Conn }
 // dialNote connects to socket path, which must be this user's socket in a
 // folder only this user can open, served by this user.
 func dialNote(ctx context.Context, path string) (*noteConn, error) {
+	if !peerChecked {
+		return nil, errNoPeerCred
+	}
 	if err := ownPrivateDir(filepath.Dir(path)); err != nil {
 		return nil, err
 	}
@@ -345,12 +351,16 @@ func ownPrivateDir(dir string) error {
 	return nil
 }
 
-// peerIsMe reports whether conn's other end is a process of this user's.
-// Where the system can't tell (peerUID's errNoPeerCred), the socket
-// folder's mode is the check.
+// peerChecked: the socket's peer can be checked here (peerCredentials, a
+// variable for tests). Without it the socket isn't used, either end: the
+// folder's mode alone would trust any caller that got in.
+var peerChecked = peerCredentials
+
+// peerIsMe reports whether conn's other end is a process of this user's;
+// false where the system can't tell.
 func peerIsMe(conn net.Conn) bool {
 	uc, ok := conn.(*net.UnixConn)
-	if !ok {
+	if !ok || !peerChecked {
 		return false
 	}
 	rc, err := uc.SyscallConn()
@@ -358,9 +368,6 @@ func peerIsMe(conn net.Conn) bool {
 		return false
 	}
 	uid, err := peerUID(rc)
-	if errors.Is(err, errNoPeerCred) {
-		return true
-	}
 	return err == nil && uid == os.Getuid()
 }
 

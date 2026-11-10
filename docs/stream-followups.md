@@ -636,15 +636,16 @@ what, why, and where it goes, following
     (`internal/httpapi/live_sessions.go`, `LiveSessionSummary.Open`), then
     `livestream.LiveSessions` (a smaller bound once the server omits it).
 
-66. **The heads-up socket's peer on BSD.** What: check that the other end
-    of the heads-up socket is this user's on FreeBSD, OpenBSD and NetBSD
-    too (`LOCAL_PEERCRED`/`getpeereid`, `SO_PEERCRED` on OpenBSD), as
-    Linux (`SO_PEERCRED`) and macOS (`LOCAL_PEERCRED`) are checked today.
-    Why: elsewhere the only check is the socket folder (this user's, mode
-    0700, not a link) and the socket's owner; that keeps other users out,
-    but a peer check would also hold if the folder's mode were changed
-    while a run serves it. Where: `internal/streamcmd` (`peer_other.go`,
-    one `peer_<os>.go` per system with `golang.org/x/sys/unix`).
+66. **The agent's note on BSD.** What: check that the other end of the
+    heads-up socket is this user's on FreeBSD, OpenBSD and NetBSD too
+    (`LOCAL_PEERCRED`/`getpeereid`, `SO_PEERCRED` on OpenBSD), as Linux
+    (`SO_PEERCRED`) and macOS (`LOCAL_PEERCRED`) are checked today, and
+    then give the agent its note there. Why: without a peer check the
+    heads-up fails closed (no socket, no hook: the agent isn't told, people
+    still are), since the folder's mode alone would trust any caller that
+    got in. Where: `internal/streamcmd` (`peer_other.go`, one
+    `peer_<os>.go` per system with `golang.org/x/sys/unix`, setting
+    `peerCredentials`).
 
 67. **Other agents' edits and notes.** What: `Transcript.Edits` for Pi,
     Droid and Cursor (and Codex and OpenCode once they stream), and an

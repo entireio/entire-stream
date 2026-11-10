@@ -246,7 +246,7 @@ within the last 2 h, both sessions still open), `entire stream claude` and
 file: a `heads-up:` line in the session's log and a desktop notification
 (macOS, Linux; at most one a minute, later ones counted in the next).
 Nothing needs to be committed or pushed: overlaps come from the live
-edits. `entire stream claude` also tells Claude, at its next prompt or
+edits. On Linux and macOS, `entire stream claude` also tells Claude, at its next prompt or
 edit (the main agent's, not a subagent's), through a hook passed for that run only (`claude --settings`;
 nothing is written to Claude's settings, and an owner's own `--settings`
 gets the hooks merged in): `FYI from Entire (information only, not an
