@@ -1,0 +1,350 @@
+package streamcmd
+
+// The heads-up: while a Claude session streams, its overlaps (other live
+// sessions of the repo editing the same files) are asked for and reported
+// to its person, in the status log and on the desktop, once each. The agent
+// is not told: it is only observed.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/entireio/entire-stream/internal/livestream"
+	"github.com/entireio/entire-stream/internal/sessionsource"
+)
+
+// When a session's overlaps are asked for (variables for tests): every
+// headsUpEvery, and headsUpAfterEdit after a files.edited event is produced
+// (its batch is sent within the flush delay). Until the session's stream
+// has started, whether it has is checked every headsUpStartCheck, so the
+// first question follows the start.
+var (
+	headsUpEvery      = 10 * time.Second
+	headsUpAfterEdit  = 2 * time.Second
+	headsUpStartCheck = 500 * time.Millisecond
+)
+
+// maxShownValue cuts each value a heads-up line quotes, in bytes.
+const maxShownValue = 120
+
+// overlapSource is what the heads-up needs of the stream client.
+type overlapSource interface {
+	Overlaps(ctx context.Context, sessionID string) ([]livestream.Overlap, error)
+	LoadHeadsUp(sessionID string) (livestream.HeadsUp, error)
+	SaveHeadsUp(sessionID string, h livestream.HeadsUp) error
+}
+
+// headsUp is one session's heads-up.
+type headsUp struct {
+	src     overlapSource
+	session string       // the root session asked about (its family's overlaps)
+	report  func(string) // the status log
+	desktop *desktop     // desktop notifications; nil without
+	now     func() time.Time
+	// started reports whether the session's stream started: until then
+	// the server doesn't know it. Nil: started.
+	started func() bool
+
+	mu     sync.Mutex
+	state  livestream.HeadsUp
+	seen   map[livestream.OverlapKey]bool
+	failed map[string]bool // failures reported since the last answer
+	off    bool            // a failure that stops the questions for this run
+	// answered: a question succeeded this run. Until then the route's own
+	// 404 (a session it doesn't know) isn't reported: the session.open
+	// may not be acked yet.
+	answered bool
+	noSave   bool   // the file couldn't be read: never written over this run
+	seq      uint64 // the state's version: one up per change
+
+	saveMu     sync.Mutex      // one save at a time
+	savedSeq   uint64          // the newest version saved (or tried)
+	saveFailed map[string]bool // save failures reported since the last save
+}
+
+// maxFailures bounds the failures remembered as reported; past it, they
+// are forgotten (and may be reported again).
+const maxFailures = 64
+
+// snapshot is a version of a heads-up's state to save.
+type snapshot struct {
+	seq   uint64
+	state livestream.HeadsUp
+}
+
+// newHeadsUp is session's heads-up, with what earlier runs told already.
+func newHeadsUp(src overlapSource, session string, report func(string), desktop *desktop) *headsUp {
+	h := &headsUp{src: src, session: session, report: report, desktop: desktop, now: time.Now,
+		seen: map[livestream.OverlapKey]bool{}, failed: map[string]bool{}, saveFailed: map[string]bool{}}
+	// A file that isn't this session's heads-up is reported and starts
+	// empty: the first save replaces it. Any other failure (I/O, the
+	// session not claimed) says nothing of the file, which is then left
+	// as it is for this run.
+	state, err := src.LoadHeadsUp(session)
+	switch {
+	case errors.Is(err, livestream.ErrHeadsUpUnreadable):
+		report("heads-up: " + strip(err.Error()) + "; it is replaced")
+		state = livestream.HeadsUp{}
+	case err != nil:
+		report("heads-up: " + strip(err.Error()) + "; heads-ups may repeat after a restart")
+		state = livestream.HeadsUp{}
+		h.noSave = true
+	}
+	h.state = state
+	for _, k := range state.Seen {
+		h.seen[k] = true
+	}
+	return h
+}
+
+// overlapKey identifies an overlap: the other session's family and the
+// path, so a session and its subagents editing one file are one overlap.
+func overlapKey(o livestream.Overlap) livestream.OverlapKey {
+	s := o.FamilyRoot
+	if s == "" {
+		s = o.SessionID
+	}
+	return livestream.OverlapKey{Session: s, Path: o.Path}
+}
+
+// run asks for the overlaps at once, then every headsUpEvery, and
+// headsUpAfterEdit after the latest signal on edited, until ctx ends or a
+// failure stops the questions (the login refused, or a server without the
+// route).
+// Signals coalesce: a line of many edits signals once per files.edited
+// event, and gets one question. A burst of signals can't postpone the
+// question past headsUpAfterEdit twice over from its first signal, nor past
+// the next periodic one.
+func (h *headsUp) run(ctx context.Context, edited <-chan struct{}) {
+	periodic := time.Now()  // the next periodic question
+	var firstEdit time.Time // the first signal not asked after; zero: none
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-edited:
+			now := time.Now()
+			if firstEdit.IsZero() {
+				firstEdit = now
+			}
+			wait := min(headsUpAfterEdit, time.Until(firstEdit.Add(2*headsUpAfterEdit)), time.Until(periodic))
+			timer.Reset(wait)
+		case <-timer.C:
+			if h.started != nil && !h.started() {
+				timer.Reset(headsUpStartCheck)
+				continue
+			}
+			if h.poll(ctx) {
+				return
+			}
+			firstEdit = time.Time{}
+			periodic = time.Now().Add(headsUpEvery)
+			timer.Reset(headsUpEvery)
+		}
+	}
+}
+
+// poll asks for the overlaps once: each new one is reported and shown on
+// the desktop, and the answer replaces the last one. A failure is reported
+// once until a poll succeeds; stop is true after one that stops the
+// questions for this run.
+func (h *headsUp) poll(ctx context.Context) (stop bool) {
+	if h.started != nil && !h.started() {
+		return false
+	}
+	h.mu.Lock()
+	off := h.off
+	h.mu.Unlock()
+	if off {
+		return true
+	}
+	items, err := h.src.Overlaps(ctx, h.session)
+	lines, snap, stop := h.take(ctx, items, err)
+	// Not under h.mu: the file and the notifier may take a while.
+	h.save(snap)
+	if h.desktop != nil {
+		if len(lines) > 0 {
+			h.desktop.show(ctx, lines...)
+		} else {
+			h.desktop.flush(ctx)
+		}
+	}
+	return stop
+}
+
+// take applies an answer and returns the lines of the new overlaps, the
+// state to save (nil: none) and whether the questions stop.
+func (h *headsUp) take(ctx context.Context, items []livestream.Overlap, err error) ([]string, *snapshot, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, nil, false
+		}
+		msg := strip(err.Error())
+		if permanent(err) {
+			h.off = true
+			h.report("heads-up off: " + msg)
+			return nil, nil, true
+		}
+		if !h.answered && sessionUnknown(err) {
+			return nil, nil, false // the stream's open not acked yet: asked again quietly
+		}
+		if !h.failed[msg] {
+			if len(h.failed) >= maxFailures {
+				clear(h.failed)
+			}
+			h.failed[msg] = true
+			h.report("heads-up: cannot ask for overlaps (retrying): " + msg)
+		}
+		return nil, nil, false
+	}
+	clear(h.failed)
+	h.answered = true
+	var lines []string
+	for _, o := range items {
+		k := overlapKey(o)
+		if h.seen[k] {
+			continue
+		}
+		h.seen[k] = true
+		h.state.Seen = append(h.state.Seen, k)
+		line := overlapSentence(o, h.now())
+		h.report(fmt.Sprintf("heads-up: %s (session %s)", line, clean(o.SessionID)))
+		lines = append(lines, line)
+	}
+	if len(lines) == 0 {
+		return nil, nil, false
+	}
+	return lines, h.snapshot(), false
+}
+
+// permanent reports a failure that asking again won't mend: the login
+// refused for good, or a 404 that isn't entire-api's JSON error (its router
+// or the gateway: an entire-api without the overlaps route). The route's
+// own 404 (a session it doesn't know) is JSON and is retried.
+func permanent(err error) bool {
+	if errors.Is(err, livestream.ErrUnauthorized) {
+		return true
+	}
+	var re *livestream.ReadError
+	return errors.As(err, &re) && re.StatusCode == http.StatusNotFound && !re.JSONError
+}
+
+// sessionUnknown reports the route's own 404: entire-api doesn't know the
+// session (yet, or any more).
+func sessionUnknown(err error) bool {
+	var re *livestream.ReadError
+	return errors.As(err, &re) && re.StatusCode == http.StatusNotFound && re.JSONError
+}
+
+// snapshot is the state's next version, to save outside h.mu (held); nil
+// when the file is not to be written this run.
+func (h *headsUp) snapshot() *snapshot {
+	if h.noSave {
+		return nil
+	}
+	h.seq++
+	return &snapshot{seq: h.seq, state: livestream.HeadsUp{Seen: slices.Clone(h.state.Seen)}}
+}
+
+// save writes snap unless a newer version was written already; h.mu is not
+// held. Each failure is reported once until a save succeeds: a restart may
+// then tell again.
+func (h *headsUp) save(snap *snapshot) {
+	if snap == nil {
+		return
+	}
+	h.saveMu.Lock()
+	defer h.saveMu.Unlock()
+	if snap.seq <= h.savedSeq {
+		return
+	}
+	h.savedSeq = snap.seq
+	err := h.src.SaveHeadsUp(h.session, snap.state)
+	if err == nil {
+		clear(h.saveFailed)
+		return
+	}
+	if msg := strip(err.Error()); !h.saveFailed[msg] {
+		if len(h.saveFailed) >= maxFailures {
+			clear(h.saveFailed)
+		}
+		h.saveFailed[msg] = true
+		h.report("heads-up: " + msg)
+	}
+}
+
+// overlapSentence says one overlap, from server data only, each value
+// cleaned and quoted.
+func overlapSentence(o livestream.Overlap, now time.Time) string {
+	who := quoted(o.Owner.Login) + "'s live session"
+	switch {
+	case o.Own:
+		who = "your other live session"
+	case o.Owner.Login == "":
+		who = "another live session"
+	}
+	if o.LastEditAt.IsZero() { // no time: no age
+		return fmt.Sprintf("%s also edited %s and is still running.", who, quoted(o.Path))
+	}
+	mins := max(0, int(now.Sub(o.LastEditAt).Minutes()))
+	return fmt.Sprintf("%s also edited %s %d min ago and is still running.", who, quoted(o.Path), mins)
+}
+
+// quoted is s cleaned and Go-quoted: inner quotes and backslashes escaped.
+func quoted(s string) string { return strconv.Quote(clean(s)) }
+
+// clean is s stripped and cut to maxShownValue bytes on a rune boundary.
+func clean(s string) string {
+	s = strip(s)
+	if len(s) <= maxShownValue {
+		return s
+	}
+	n := maxShownValue
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+// strip drops from s what could change how a line reads where it is shown
+// unquoted (the status log, the list, a notification) or hide part of it:
+// the characters entire-api refuses in a path (sessionsource.MisleadingRune)
+// and invalid UTF-8.
+func strip(s string) string {
+	return strings.Map(func(r rune) rune {
+		if sessionsource.MisleadingRune(r) || r == utf8.RuneError {
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(s, ""))
+}
+
+// startHeadsUp starts session id's heads-up on s's client: asked for every
+// headsUpEvery and after each files.edited, once the session's stream has
+// started, and told in the status log (report) and on the desktop. The
+// session must be claimed already (its heads-up file is read under the
+// claim). The returned stop ends it and waits, so nothing is saved after it
+// returns; calling it again does nothing.
+func startHeadsUp(ctx context.Context, s *streaming, id string, report func(string)) func() {
+	h := newHeadsUp(s.client, id, report, newDesktop(report))
+	h.started = func() bool { return slices.Contains(s.starter.started(), id) }
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.run(ctx, s.edited)
+	}()
+	return sync.OnceFunc(func() { cancel(); <-done })
+}

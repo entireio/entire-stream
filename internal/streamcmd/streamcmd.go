@@ -25,11 +25,11 @@ import (
 )
 
 const (
-	claudeUsage = "entire stream claude [--context NAME] [-- claude-args...]"
+	claudeUsage = "entire stream claude [--context NAME] [--no-heads-up] [-- claude-args...]"
 	piUsage     = "entire stream pi [--context NAME] [-- pi-args...]"
 	droidUsage  = "entire stream droid [--context NAME] [-- droid-args...]"
 	cursorUsage = "entire stream cursor [--context NAME] [-- cursor-agent-args...]"
-	attachUsage = "entire stream attach claude:<id>|pi:<id>|droid:<id>|cursor:<id> [--context NAME]"
+	attachUsage = "entire stream attach claude:<id>|pi:<id>|droid:<id>|cursor:<id> [--context NAME] [--no-heads-up]"
 	listUsage   = "entire stream list"
 )
 
@@ -60,6 +60,8 @@ Entire. Exits with Claude's exit code. Arguments after -- go to Claude:
 --resume <id> and --continue resume a session (the --resume picker isn't
 supported). While Claude runs, status goes to the session's log,
 .entire/tmp/logs/claude-<session ID>.log; the terminal hears only of problems.
+When another live session of the repo edits a file this one edited, you hear
+of it (the log, a desktop notification); --no-heads-up turns that off.
 `
 
 // piAbout describes `entire stream pi` in its -h.
@@ -133,10 +135,19 @@ func defaults(flags *flag.FlagSet) string {
 const entireBin = "entire"
 
 // streamOptions are the flags of the commands that stream (claude, attach).
-type streamOptions struct{ context string }
+type streamOptions struct {
+	context   string
+	noHeadsUp bool // --no-heads-up (claude and attach only)
+}
 
 func (o *streamOptions) define(flags *flag.FlagSet) {
 	flags.StringVar(&o.context, "context", "", "Entire login `NAME` (default: $ENTIRE_CONTEXT, then the active one)")
+}
+
+// defineHeadsUp adds --no-heads-up, of the commands that stream Claude
+// sessions.
+func (o *streamOptions) defineHeadsUp(flags *flag.FlagSet) {
+	flags.BoolVar(&o.noHeadsUp, "no-heads-up", false, "Claude sessions: don't tell (the log, the desktop) of other live sessions editing the same files")
 }
 
 // usage is the command's help: what it does, its commands and its flag.
@@ -246,6 +257,9 @@ func checkoutAndHome(ctx context.Context) (*gitCheckout, string, error) {
 type streaming struct {
 	client  *livestream.Client
 	starter *linkStarter
+	// edited is signalled (buffered, never blocking) when a session's
+	// files.edited event is produced.
+	edited chan struct{}
 }
 
 // startStreaming prepares the state directory (kept out of git), checks
@@ -301,17 +315,26 @@ func startStreaming(ctx context.Context, o streamOptions, project *gitCheckout, 
 	if apiURL != "" {
 		status.printf("streaming %s sessions of %s to %s (repo %s); secrets redacted (built-in rules; the repo's redaction settings are not applied yet)", agent, project.Repo, apiURL, repoID)
 	}
+	edited := make(chan struct{}, 1)
 	starter := &linkStarter{
 		Starter: sessionsource.NewStarter(client, sessionsource.Options{
 			CLIVersion: cliVersion(ctx, creds, status.line),
 			Report:     func(msg string) { status.line(agent + " " + msg) },
+			// A signal waiting already covers this one: the heads-up asks
+			// once after the latest.
+			Edited: func(string) {
+				select {
+				case edited <- struct{}{}:
+				default:
+				}
+			},
 		}),
 		link: func(id string) {
 			_ = status.toSessionLog(project.Repo, id) //nolint:errcheck // a new Pi or Droid session's log, now that its ID is known; else the lines stay kept
 			status.line(liveLink(id, apiURL, repoID))
 		},
 	}
-	return &streaming{client: client, starter: starter}, nil
+	return &streaming{client: client, starter: starter, edited: edited}, nil
 }
 
 // SessionStreamedError is the command's error when the session it would

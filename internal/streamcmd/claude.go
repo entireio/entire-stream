@@ -57,6 +57,7 @@ type claudeOptions struct {
 func claudeFlags(o *claudeOptions, errout io.Writer) *flag.FlagSet {
 	flags := newFlagSet("entire stream claude", claudeUsage, claudeAbout, errout)
 	o.define(flags) // streamOptions'
+	o.defineHeadsUp(flags)
 	return flags
 }
 
@@ -121,6 +122,15 @@ func runClaude(ctx context.Context, args []string, in io.Reader, out, errout io.
 	if err != nil {
 		return err
 	}
+	// The heads-up: only the root session is asked about (its family's
+	// overlaps), after the claim (its file is read under it). Nothing is
+	// asked before the session's stream starts: a claude subcommand (claude
+	// mcp …) starts none.
+	stopHeadsUp := func() {}
+	if !o.noHeadsUp {
+		stopHeadsUp = startHeadsUp(ctx, s, id, status.line)
+	}
+	defer stopHeadsUp()
 	err = launch(ctx, launchConfig{
 		bin: claudeBin, args: claudeArgs, dir: dir, in: in, out: out, errout: errout,
 		agent: claudeBinName,
@@ -132,6 +142,7 @@ func runClaude(ctx context.Context, args []string, in io.Reader, out, errout io.
 		},
 		status: status, log: logPath,
 	})
+	stopHeadsUp()    // before the client closes: it saves through the client
 	s.client.Close() // its last reports go to stderr, before the summary
 	status.summary(s.starter.started(), project.Repo, true)
 	return err

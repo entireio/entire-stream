@@ -186,7 +186,7 @@ func attachCursor(ctx context.Context, o streamOptions, ref, id string, errout i
 		return fmt.Errorf("attach %s: %w", ref, err)
 	}
 
-	return attachSession(ctx, o, project, status, session.ID, session.Dir, func(ctx context.Context, st *linkStarter) error {
+	return attachSession(ctx, o, project, status, session.ID, session.Dir, false, func(ctx context.Context, st *linkStarter) error {
 		return cursor.Follow(ctx, cfg, session, st, nil)
 	})
 }
