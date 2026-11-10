@@ -1,0 +1,17 @@
+is it pushed?
+
+---
+
+there is one low finding, can you give me more info about it?
+
+---
+
+any side effects of doing 1? would we break anything else?
+
+---
+
+but why that lock is locking all the other sessions?
+
+---
+
+go for it
