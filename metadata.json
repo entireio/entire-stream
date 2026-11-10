@@ -1,0 +1,42 @@
+{
+  "cli_version": "0.11.6-nightly.202610180623.a334cb698.0.20261019104705-f36367e6fd2f",
+  "checkpoint_id": "01M72SGYJWHWFT197ZDN4WCXMM",
+  "strategy": "manual-commit",
+  "branch": "worktree/brave-stone-dcf0",
+  "checkpoints_count": 2,
+  "files_touched": [
+    "AGENTS.md",
+    "docs/specs/claude-stream.md",
+    "docs/stream-architecture.md",
+    "docs/stream-followups.md",
+    "internal/archtest/imports_test.go",
+    "internal/selfupdate/detach_other.go",
+    "internal/selfupdate/detach_other_test.go",
+    "internal/selfupdate/detach_unix.go",
+    "internal/selfupdate/detach_unix_test.go",
+    "internal/selfupdate/detach_windows.go",
+    "internal/selfupdate/detach_windows_test.go",
+    "internal/selfupdate/selfupdate.go",
+    "internal/selfupdate/selfupdate_test.go",
+    "internal/stream/agentrun/selfupdate.go",
+    "internal/stream/attach.go",
+    "internal/stream/stream.go",
+    "internal/stream/stream_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 40,
+    "cache_creation_tokens": 18879,
+    "cache_read_tokens": 2652673,
+    "output_tokens": 10149,
+    "api_call_count": 18
+  }
+}
