@@ -553,3 +553,19 @@ what, why, and where it goes, following
     contradicts it. Where: `livestream` (expose the numbered and acked
     counts, or save `lastSeq` when events are numbered) and `streamcmd`
     (`summary`).
+
+## Overlap heads-up
+
+61. **Edits spelled through a link outside the checkout.** What: send a
+    `files.edited` path that Claude wrote through a link outside the
+    checkout (a session launched from `~/link/sub` where `~/link` points at
+    the checkout, editing `~/link/sub/a.go`). Why: such a path isn't sent
+    today. Only the resolved working folder and the root (as given and
+    resolved) place a path, because the launch folder as given differs from
+    the transcript's cwd that a resume or attach knows: using it would give
+    a launch an event that a resume doesn't, shifting seqs. Relative paths
+    and paths under the root are sent either way. Where: `sessionsource`
+    (`edits.relPath`), for instance by recording the link's spelling in the
+    transcript-derived state (the agent's first absolute path) rather than
+    the launch, or by the agent package passing a spelling taken from the
+    transcript.

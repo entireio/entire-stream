@@ -2,6 +2,7 @@ package sessionsource
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"path"
 	"path/filepath"
@@ -33,7 +34,12 @@ type EditNaming struct {
 	// with symbolic links resolved ("" or equal when it has none).
 	Root, RootResolved string
 	// Dir is the agent's working directory (a relative path is joined to
-	// it) as the agent sees it; DirResolved is it resolved.
+	// it) as the agent sees it; DirResolved is it resolved ("" means Dir).
+	//
+	// Dir's spelling differs between a launch (the folder as given, maybe
+	// through a link) and a resume or attach (the transcript's cwd), so
+	// only DirResolved decides which paths are sent: the same transcript
+	// then gives the same events, whichever way it was found.
 	Dir, DirResolved string
 }
 
@@ -90,14 +96,13 @@ func newEdits(naming *EditNaming) *edits {
 		return nil
 	}
 	e := &edits{naming: naming, calls: map[string]*editCall{}}
-	// Resolved against resolved first: the launch folder (as given, maybe
-	// through a link inside the checkout) and the transcript's cwd (as the
-	// agent resolved it) then give the same base.
-	for _, p := range [][2]string{
-		{naming.RootResolved, naming.DirResolved}, {naming.Root, naming.Dir},
-		{naming.Root, naming.DirResolved}, {naming.RootResolved, naming.Dir},
-	} {
-		if rel, ok := under(p[0], p[1]); ok {
+	// Only the resolved working folder: the launch folder (as given, maybe
+	// through a link) and the transcript's cwd (as the agent resolved it)
+	// then give the same base. Against the resolved root first, then the
+	// root as the agent sees it.
+	dir := cmp.Or(naming.DirResolved, naming.Dir)
+	for _, root := range []string{cmp.Or(naming.RootResolved, naming.Root), naming.Root} {
+		if rel, ok := under(root, dir); ok {
 			e.base = rel
 			break
 		}
@@ -132,6 +137,11 @@ func (p *edits) feed(records []transcript.Record) []editedPath {
 		case transcript.OpMessage, transcript.OpAppend:
 			out = p.content(out, r)
 		case transcript.OpResult:
+			// A result without a ToolUseID targets the last tool_use block
+			// of its message (the CLI's records.go), and only while that
+			// message is the last one with a tool_use: an older message's
+			// last block is not remembered, and guessing could count an
+			// edit that did not happen.
 			id := r.ToolUseID
 			if id == "" && r.ID == p.lastMsg {
 				id = p.last
@@ -145,8 +155,11 @@ func (p *edits) feed(records []transcript.Record) []editedPath {
 // content notes the edit tool_use blocks of a message or append record,
 // with the record's time; a result inlined in a block completes it.
 func (p *edits) content(out []editedPath, r transcript.Record) []editedPath {
+	// A restated message replaces its content: its last tool_use block is
+	// whatever the new content's is, and none if it has none. A call it no
+	// longer shows stays noted by ID, so a result naming it still counts.
 	if r.Op == transcript.OpMessage && r.ID == p.lastMsg {
-		p.last = "" // the message's content is replaced
+		p.last = ""
 	}
 	var blocks []json.RawMessage
 	if !bytes.Contains(r.Content, toolUseMarker) || json.Unmarshal(r.Content, &blocks) != nil {
@@ -248,23 +261,12 @@ func (p *edits) relPath(v string) (string, bool) {
 		}
 		return rel, true
 	}
-	v = filepath.Clean(v)
-	if rel, ok := p.underRoot(v); ok && rel != "." {
+	// An absolute path counts only under a form of the root. One spelled
+	// through a link outside the checkout (the launch folder as given) is
+	// not sent: Dir as given is not the same at launch and on a resume, and
+	// trying it would make the events depend on how the session was found.
+	if rel, ok := p.underRoot(filepath.Clean(v)); ok && rel != "." {
 		return rel, true
-	}
-	// The agent's own spelling of its working directory, when it reaches
-	// the root through a link that neither root form shows.
-	if p.base == "" {
-		return "", false
-	}
-	for _, d := range []string{p.naming.Dir, p.naming.DirResolved} {
-		if d == "" {
-			continue
-		}
-		if r, err := filepath.Rel(d, v); err == nil && filepath.IsLocal(r) {
-			rel := path.Join(p.base, filepath.ToSlash(r))
-			return rel, rel != "."
-		}
 	}
 	return "", false
 }

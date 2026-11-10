@@ -3,6 +3,7 @@ package sessionsource
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -146,7 +147,9 @@ func TestEditPathsAgainstLinkedRootsAndDirs(t *testing.T) {
 	}{
 		{"/tmp/repo/a.go", "a.go", true},
 		{"/private/tmp/repo/b/c.go", "b/c.go", true},
-		{"/home/me/link/sub/d.go", "sub/d.go", true}, // the agent's own spelling of its cwd
+		// Through the launch link outside the checkout: not sent, as a
+		// resume (Dir is then the transcript's cwd) couldn't place it.
+		{"/home/me/link/sub/d.go", "", false},
 		{"e.go", "sub/e.go", true},
 		{"./x/../f.go", "sub/f.go", true},
 		{"../g.go", "g.go", true},
@@ -286,12 +289,24 @@ func TestFilesEditedOrderAndBatching(t *testing.T) {
 
 func TestEditCallsAreBounded(t *testing.T) {
 	t.Parallel()
+	// One call more than the bound: the oldest is forgotten, so its
+	// success counts nothing, while the newest one's still counts.
 	e := newEdits(claudeEdits("/r", "/r"))
-	for i := range maxEditCalls + 10 {
-		e.note(fmt.Sprintf("t%d", i), "Write", json.RawMessage(`{"file_path":"/r/a.go"}`), ts("01"))
+	for i := range maxEditCalls + 1 {
+		e.note(fmt.Sprintf("t%d", i), "Write", json.RawMessage(fmt.Sprintf(`{"file_path":"/r/f%d.go"}`, i)), ts("01"))
 	}
-	if len(e.calls) != maxEditCalls || len(e.order) != maxEditCalls || e.calls["t0"] != nil {
-		t.Fatalf("%d calls remembered, t0 %v; want %d, the oldest dropped", len(e.calls), e.calls["t0"], maxEditCalls)
+	result := func(id string) []editedPath {
+		return e.feed([]transcript.Record{{Op: transcript.OpResult, ID: "m1", ToolUseID: id, Result: success()}})
+	}
+	if got := result("t0"); len(got) != 0 {
+		t.Fatalf("the forgotten call t0 counted %v", got)
+	}
+	if got := result("t1"); len(got) != 1 || got[0].Path != "f1.go" {
+		t.Fatalf("the oldest remembered call t1 counted %v, want f1.go", got)
+	}
+	last := fmt.Sprintf("t%d", maxEditCalls)
+	if got := result(last); len(got) != 1 || got[0].Path != fmt.Sprintf("f%d.go", maxEditCalls) {
+		t.Fatalf("the newest call %s counted %v", last, got)
 	}
 }
 
@@ -382,5 +397,81 @@ func TestEditedIsCalledPerFilesEditedProduced(t *testing.T) {
 	}
 	if len(calls) != 0 {
 		t.Fatalf("ResetTo called Edited %v", calls)
+	}
+}
+
+// A session launched through a link outside the checkout: Claude may spell
+// its edits through the link at launch, but a resume or attach knows only
+// the transcript's cwd. Both namings give the same events, so a ResetTo
+// after a restart neither loses nor repeats one.
+func TestOutsideLaunchLinkGivesTheSameEvents(t *testing.T) {
+	t.Parallel()
+	const root, sub, link = "/work/repo", "/work/repo/sub", "/home/me/link"
+	launch := &EditNaming{Tools: claudeEdits("", "").Tools, Root: root, RootResolved: root, Dir: link, DirResolved: sub}
+	resume := &EditNaming{Tools: launch.Tools, Root: root, RootResolved: root, Dir: sub, DirResolved: sub}
+	content := func(id, path string) json.RawMessage {
+		return json.RawMessage("[" + toolUse(id, "Write", path) + "]")
+	}
+	var lines [][]transcript.Record
+	for i, path := range []string{link + "/a.go", "b.go", sub + "/c.go", root + "/d.go"} {
+		id, msg := fmt.Sprintf("t%d", i), fmt.Sprintf("m%d", i)
+		lines = append(lines,
+			[]transcript.Record{{Op: transcript.OpMessage, ID: msg, Role: transcript.TypeAssistant, TS: ts("01"), Content: content(id, path)}},
+			[]transcript.Record{{Op: transcript.OpResult, ID: msg, ToolUseID: id, Result: success()}})
+	}
+	run := func(n *EditNaming) []livestream.Event {
+		tr := scriptedTranscript(t, lines)
+		tr.Edits = n
+		return drain(t, newTestSource(t, tr))
+	}
+	a, b := run(launch), run(resume)
+	requireSameEvents(t, a, b)
+	want := []string{
+		`{"paths":[{"path":"sub/b.go","at":"2026-10-21T09:00:01.000Z"}]}`,
+		`{"paths":[{"path":"sub/c.go","at":"2026-10-21T09:00:01.000Z"}]}`,
+		`{"paths":[{"path":"d.go","at":"2026-10-21T09:00:01.000Z"}]}`,
+	}
+	if got := edited(t, a); !slices.Equal(got, want) {
+		t.Fatalf("files.edited bodies:\ngot  %q\nwant %q", got, want)
+	}
+}
+
+// For a transcript rewritten in place, Edited follows the files.edited
+// events Next returns; the replay of what was already produced calls
+// nothing.
+func TestEditedIsNotCalledByARewriteReplay(t *testing.T) {
+	t.Parallel()
+	lines := [][]transcript.Record{
+		{{Op: transcript.OpMessage, ID: "m1", Role: transcript.TypeAssistant, TS: ts("01"), Content: json.RawMessage("[" + toolUse("t1", "Write", "/r/a.go") + "]")}},
+		{{Op: transcript.OpResult, ID: "m1", ToolUseID: "t1", Result: success()}},
+		{{Op: transcript.OpMessage, ID: "m2", Role: transcript.TypeAssistant, TS: ts("02"), Content: json.RawMessage("[" + toolUse("t2", "Write", "/r/b.go") + "]")}},
+		{{Op: transcript.OpResult, ID: "m2", ToolUseID: "t2", Result: success()}},
+	}
+	tr := scriptedTranscript(t, lines)
+	path := writeTemp(t, []byte("{}\n{}\n"))
+	adapters := 0
+	tr.Open = func() (*os.File, error) { return os.Open(path) }
+	tr.NewAdapter = func() Adapter { adapters++; return &scripted{lines: lines} }
+	tr.RewritesInPlace = true
+	calls := 0
+	s, err := newSource(tr, Options{Edited: func(string) { calls++ }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.close)
+	got := drain(t, s)
+	if calls != 1 {
+		t.Fatalf("Edited called %d times for the first edit", calls)
+	}
+	// The first line rewritten (longer, the same records) and two lines
+	// appended: the four events already produced are replayed, then the
+	// new ones returned.
+	rewriteInPlace(t, path, "{ }\n{}\n{}\n{}\n")
+	got = append(got, drain(t, s)...)
+	if adapters < 2 {
+		t.Fatal("the rewrite was not replayed")
+	}
+	if n := len(edited(t, got)); n != 2 || calls != n {
+		t.Fatalf("Edited called %d times for %d files.edited events returned, want 2", calls, n)
 	}
 }
