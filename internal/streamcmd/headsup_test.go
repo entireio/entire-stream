@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -671,4 +672,33 @@ func TestHeadsUpAsksOnceTheStreamStarted(t *testing.T) {
 	}
 	started.Store(true)
 	waitFor(t, "a question once the stream started", func() bool { return asked() == 1 })
+}
+
+// A note names at most maxNoteItems overlaps; only those are given, and the
+// ones it only counts are named by the next note.
+func TestHeadsUpGivesOnlyTheNamedOverlaps(t *testing.T) {
+	t.Parallel()
+	src := &fakeOverlaps{}
+	var lines []string
+	h := newTestHeadsUp(src, &lines)
+	var many []livestream.Overlap
+	for i := range maxNoteItems + 2 {
+		many = append(many, overlap(fmt.Sprintf("o%d", i), fmt.Sprintf("o%d", i), "bob", fmt.Sprintf("f%d.go", i), time.Minute, false))
+	}
+	src.set(many, nil)
+	h.poll(t.Context())
+	text, keys := h.pending()
+	if len(keys) != maxNoteItems || !strings.HasSuffix(text, " (and 2 more)") {
+		t.Fatalf("first note gives %d keys: %s", len(keys), text)
+	}
+	h.markGiven(keys)
+	text, keys = h.pending()
+	if len(keys) != 2 || strings.Contains(text, "more)") {
+		t.Fatalf("second note gives %d keys: %s", len(keys), text)
+	}
+	for _, o := range many[maxNoteItems:] {
+		if !strings.Contains(text, strconv.Quote(o.Path)) {
+			t.Fatalf("second note leaves out %s: %s", o.Path, text)
+		}
+	}
 }

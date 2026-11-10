@@ -296,7 +296,9 @@ func (h *headsUp) pending() (string, []livestream.OverlapKey) {
 		items = append(items, o)
 		keys = append(keys, k)
 	}
-	return note(items, now), keys
+	// Only the overlaps the note names are given; the ones it only counts
+	// ("and N more") stay queued for the next hook.
+	return note(items, now), keys[:min(len(keys), maxNoteItems)]
 }
 
 // markGiven records that the agent got keys.
