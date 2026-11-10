@@ -1,0 +1,276 @@
+//go:build unix
+
+package streamcmd
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/entireio/entire-stream/internal/livestream"
+)
+
+const (
+	socketFlag = "--socket"
+	eventFlag  = "--event"
+)
+
+// servedHeadsUp is a heads-up with answer polled, served on a socket in a
+// new socket folder.
+func servedHeadsUp(t *testing.T, answer ...livestream.Overlap) (*hookSocket, *headsUp) {
+	t.Helper()
+	src := &fakeOverlaps{answer: answer}
+	var lines []string
+	h := newTestHeadsUp(src, &lines)
+	h.poll(t.Context())
+	sock, err := listenHook(filepath.Join(shortTempDir(t), "entire-stream"), "/repo", "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); sock.serve(h) }()
+	t.Cleanup(func() { sock.close(); <-done })
+	return sock, h
+}
+
+// hookOutput runs the subcommand as a hook would and returns what it
+// printed.
+func hookOutput(t *testing.T, args ...string) string {
+	t.Helper()
+	var out bytes.Buffer
+	if err := Run(t.Context(), append([]string{headsUpCmd}, args...), strings.NewReader(""), &out, &out); err != nil {
+		t.Fatalf("heads-up failed: %v", err)
+	}
+	return out.String()
+}
+
+func TestHookPrintsTheNoteOnce(t *testing.T) {
+	t.Parallel()
+	sock, h := servedHeadsUp(t, overlap("o1", "o1", "bob", "a.go", time.Minute, false))
+	out := hookOutput(t, socketFlag, sock.path, eventFlag, hookPostToolUse)
+	var got struct {
+		Output struct {
+			Event   string `json:"hookEventName"`
+			Context string `json:"additionalContext"`
+		} `json:"hookSpecificOutput"`
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("output %q: %v", out, err)
+	}
+	if got.Output.Event != hookPostToolUse || got.Output.Context != notePrefix+`"bob"'s live session also edited "a.go" 1 min ago and is still running.` {
+		t.Fatalf("output %+v", got)
+	}
+	// Given: the next hook prints nothing.
+	if out := hookOutput(t, socketFlag, sock.path, eventFlag, hookUserPromptSubmit); out != "" {
+		t.Fatalf("second hook printed %q", out)
+	}
+	if text, _ := h.pending(); text != "" {
+		t.Fatalf("still pending: %s", text)
+	}
+}
+
+func TestHookPrintsNothingWithoutANote(t *testing.T) {
+	t.Parallel()
+	sock, _ := servedHeadsUp(t)
+	missing := filepath.Join(filepath.Dir(sock.path), "missing.sock")
+	for _, args := range [][]string{
+		{socketFlag, sock.path, eventFlag, hookUserPromptSubmit}, // no overlaps
+		{socketFlag, missing, eventFlag, hookUserPromptSubmit},   // entire stream isn't running
+		{socketFlag, sock.path, eventFlag, "Stop"},               // not an event it answers
+		{socketFlag, sock.path, "--unknown"},
+		{socketFlag, sock.path},
+		{},
+	} {
+		if out := hookOutput(t, args...); out != "" {
+			t.Errorf("%q printed %q", args, out)
+		}
+	}
+}
+
+func TestHookGivesUpAfter200ms(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(shortTempDir(t), "entire-stream")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "slow.sock")
+	var lc net.ListenConfig
+	ln, err := lc.Listen(t.Context(), "unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			t.Cleanup(func() { _ = conn.Close() }) // accepted, never answered
+		}
+	}()
+	start := time.Now()
+	if out := hookOutput(t, socketFlag, path, eventFlag, hookUserPromptSubmit); out != "" {
+		t.Fatalf("printed %q", out)
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("took %v, want about %v", took, hookWait)
+	}
+}
+
+func TestHookRefusesAnOpenSocketFolder(t *testing.T) {
+	t.Parallel()
+	sock, h := servedHeadsUp(t, overlap("o1", "o1", "bob", "a.go", time.Minute, false))
+	dir := filepath.Dir(sock.path)
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out := hookOutput(t, socketFlag, sock.path, eventFlag, hookUserPromptSubmit); out != "" {
+		t.Fatalf("read a socket in a folder others can open: %q", out)
+	}
+	if text, _ := h.pending(); text == "" {
+		t.Fatal("the note was given")
+	}
+	// And a new socket isn't opened there.
+	if _, err := listenHook(dir, "/other", "s2"); err == nil {
+		t.Fatal("listened in a folder others can open")
+	}
+	// Nor through a link to a private folder.
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(filepath.Dir(dir), "link")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	if out := hookOutput(t, socketFlag, filepath.Join(link, filepath.Base(sock.path)), eventFlag, hookUserPromptSubmit); out != "" {
+		t.Fatalf("read a socket through a link: %q", out)
+	}
+	if _, err := listenHook(link, "/other", "s2"); err == nil {
+		t.Fatal("listened in a link")
+	}
+}
+
+func TestHookRefusesWhatIsNotASocket(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(shortTempDir(t), "entire-stream")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// A file where the socket would be is neither read nor replaced.
+	path := socketPath(dir, "/repo", "s1")
+	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out := hookOutput(t, socketFlag, path, eventFlag, hookUserPromptSubmit); out != "" {
+		t.Fatalf("printed %q", out)
+	}
+	if _, err := listenHook(dir, "/repo", "s1"); err == nil {
+		t.Fatal("replaced a file that is not a socket")
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "x" {
+		t.Fatalf("the file: %q, %v", data, err)
+	}
+}
+
+func TestSocketPathIsBounded(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(shortTempDir(t), strings.Repeat("d", 100))
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := listenHook(filepath.Join(dir, "entire-stream"), "/repo", "s1"); err == nil || !strings.Contains(err.Error(), "103") {
+		t.Fatalf("a socket path over %d bytes: %v", maxSocketPath, err)
+	}
+}
+
+func TestSocketIsPrivateAndRemoved(t *testing.T) {
+	t.Parallel()
+	const id = "8f2d0c4e-3b1a-4c55-9d7e-1a2b3c4d5e6f:agent:a1"
+	dir := filepath.Join(shortTempDir(t), "entire-stream")
+	sock, err := listenHook(dir, "/repo", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]os.FileMode{dir: 0o700, sock.path: 0o600} {
+		info, err := os.Lstat(path)
+		if err != nil || info.Mode().Perm() != want {
+			t.Fatalf("%s: %v, %v; want mode %o", path, info.Mode(), err, want)
+		}
+	}
+	// Another session of the checkout, and the same session in another
+	// checkout, get sockets of their own.
+	second, err := listenHook(dir, "/repo", "9a8b7c6d-0000-4000-8000-000000000000")
+	if err != nil || second.path == sock.path {
+		t.Fatalf("a second session's socket: %v, %v", second, err)
+	}
+	second.close()
+	if other := socketPath(dir, "/other", id); other == sock.path {
+		t.Fatal("two checkouts share a socket")
+	}
+	// A stale socket (a crashed run's: its file left behind) is replaced.
+	ul, ok := sock.ln.(*net.UnixListener)
+	if !ok {
+		t.Fatalf("listener %T", sock.ln)
+	}
+	ul.SetUnlinkOnClose(false)
+	_ = ul.Close()
+	again, err := listenHook(dir, "/repo", id)
+	if err != nil {
+		t.Fatalf("listening over a stale socket: %v", err)
+	}
+	again.close()
+	if _, err := os.Lstat(again.path); !os.IsNotExist(err) {
+		t.Fatalf("the socket is still there: %v", err)
+	}
+}
+
+// A hook that reads the note but doesn't acknowledge it (it was killed, or
+// ran out of time) leaves it queued for the next one.
+func TestNoteStaysQueuedUntilAcknowledged(t *testing.T) {
+	t.Parallel()
+	sock, h := servedHeadsUp(t, overlap("o1", "o1", "bob", "a.go", time.Minute, false))
+	var d net.Dialer
+	conn, err := d.DialContext(t.Context(), "unix", sock.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := io.ReadAll(conn)
+	_ = conn.Close()
+	if err != nil || !strings.Contains(string(data), `"a.go"`) {
+		t.Fatalf("read %q, %v", data, err)
+	}
+	// The server gives up on the acknowledgement after hookWait.
+	time.Sleep(2 * hookWait)
+	if text, _ := h.pending(); text == "" {
+		t.Fatal("an unacknowledged note was marked given")
+	}
+	if out := hookOutput(t, socketFlag, sock.path, eventFlag, hookUserPromptSubmit); !strings.Contains(out, `a.go`) {
+		t.Fatalf("the next hook printed %q", out)
+	}
+}
+
+// The socket folder is the user's runtime folder on Linux when there is
+// one, else the temporary folder.
+func TestSocketDir(t *testing.T) {
+	t.Setenv("TMPDIR", "/tmp/es-tmp")
+	t.Setenv("XDG_RUNTIME_DIR", "/run/user/es")
+	want := "/tmp/es-tmp/entire-stream"
+	if runtime.GOOS == "linux" {
+		want = "/run/user/es/entire-stream"
+	}
+	if got := socketDir(); got != want {
+		t.Fatalf("socketDir() = %s, want %s", got, want)
+	}
+	t.Setenv("XDG_RUNTIME_DIR", "relative")
+	if got := socketDir(); got != "/tmp/es-tmp/entire-stream" {
+		t.Fatalf("with a relative XDG_RUNTIME_DIR: %s", got)
+	}
+}
