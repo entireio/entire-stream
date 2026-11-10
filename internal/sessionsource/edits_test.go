@@ -32,7 +32,7 @@ func claudeEdits(root, dir string) *EditNaming {
 			"Write": {filePathField}, "Edit": {filePathField}, "MultiEdit": {filePathField},
 			"NotebookEdit": {"notebook_path"},
 		},
-		Root: root, Dir: dir,
+		Root: root, Dir: dir, DirResolved: dir,
 	}
 }
 
@@ -473,5 +473,19 @@ func TestEditedIsNotCalledByARewriteReplay(t *testing.T) {
 	}
 	if n := len(edited(t, got)); n != 2 || calls != n {
 		t.Fatalf("Edited called %d times for %d files.edited events returned, want 2", calls, n)
+	}
+}
+
+// Without a resolved working folder (the agent layer couldn't resolve it),
+// a relative path is placed by nothing: Dir as given depends on how the
+// session was found. An absolute path under the root still counts.
+func TestUnresolvedDirPlacesNoRelativePath(t *testing.T) {
+	t.Parallel()
+	e := newEdits(&EditNaming{Tools: claudeEdits("", "").Tools, Root: "/r", RootResolved: "/r", Dir: "/r/sub"})
+	if got, ok := e.relPath("a.go"); ok {
+		t.Fatalf("relPath(a.go) = %q, want nothing without DirResolved", got)
+	}
+	if got, ok := e.relPath("/r/sub/a.go"); !ok || got != "sub/a.go" {
+		t.Fatalf("relPath(/r/sub/a.go) = %q, %v", got, ok)
 	}
 }

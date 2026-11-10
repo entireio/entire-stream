@@ -33,12 +33,13 @@ type EditNaming struct {
 	// Root is the checkout root as the agent sees it; RootResolved is it
 	// with symbolic links resolved ("" or equal when it has none).
 	Root, RootResolved string
-	// Dir is the agent's working directory (a relative path is joined to
-	// it) as the agent sees it; DirResolved is it resolved ("" means Dir).
+	// Dir is the agent's working directory as the agent sees it;
+	// DirResolved is it resolved, which a relative path is joined to, or ""
+	// when it couldn't be resolved: relative paths then count nothing.
 	//
 	// Dir's spelling differs between a launch (the folder as given, maybe
 	// through a link) and a resume or attach (the transcript's cwd), so
-	// only DirResolved decides which paths are sent: the same transcript
+	// it places no path: only DirResolved does, and the same transcript
 	// then gives the same events, whichever way it was found.
 	Dir, DirResolved string
 }
@@ -100,7 +101,7 @@ func newEdits(naming *EditNaming) *edits {
 	// through a link) and the transcript's cwd (as the agent resolved it)
 	// then give the same base. Against the resolved root first, then the
 	// root as the agent sees it.
-	dir := cmp.Or(naming.DirResolved, naming.Dir)
+	dir := naming.DirResolved
 	for _, root := range []string{cmp.Or(naming.RootResolved, naming.Root), naming.Root} {
 		if rel, ok := under(root, dir); ok {
 			e.base = rel

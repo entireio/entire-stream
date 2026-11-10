@@ -112,6 +112,7 @@ func Follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-
 	f := &follower{
 		ctx: ctx, cfg: cfg, starter: sessions,
 		root:      &tracked{id: s.ID, name: name, store: s.store},
+		edits:     editNaming(cfg.Repo, s.Dir),
 		subagents: subagents, children: map[string]*tracked{}, reported: map[string]bool{},
 	}
 	defer f.stopAll()
@@ -224,6 +225,9 @@ type follower struct {
 	subagents *store
 	children  map[string]*tracked // by agent ID
 	reported  map[string]bool
+	// edits is the edit hook of the root and its subagents: they run in
+	// the session's folder.
+	edits *sessionsource.EditNaming
 }
 
 // reportOnce reports msg the first time it is seen (bounded).
@@ -323,6 +327,7 @@ func (f *follower) start(t *tracked) {
 		CWD:        f.cfg.Repo,
 		NewAdapter: func() sessionsource.Adapter { return transcript.NewClaudeAdapter() },
 		Open:       func() (*os.File, error) { return st.openRead(name) },
+		Edits:      f.edits,
 	}
 	if t.child {
 		tr.ParentSessionID = f.root.id

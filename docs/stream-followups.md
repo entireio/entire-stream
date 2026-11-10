@@ -564,7 +564,10 @@ what, why, and where it goes, following
     resolved) place a path, because the launch folder as given differs from
     the transcript's cwd that a resume or attach knows: using it would give
     a launch an event that a resume doesn't, shifting seqs. Relative paths
-    and paths under the root are sent either way. Where: `sessionsource`
+    and paths under the root are sent either way, except that relative
+    paths are not sent when the working folder can't be resolved (removed,
+    a broken link): `claude` then leaves `DirResolved` empty rather than
+    fall back to the folder as given. Where: `sessionsource`
     (`edits.relPath`), for instance by recording the link's spelling in the
     transcript-derived state (the agent's first absolute path) rather than
     the launch, or by the agent package passing a spelling taken from the
