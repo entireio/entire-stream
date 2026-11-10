@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01Wwv9bGjv923FTkYPKWtG3n",
+  "agent_id": "a6d237bb80ad0632b",
+  "subagent_type": "general-purpose",
+  "task_description": "Implement stream Task 12 docs",
+  "token_usage": {
+    "input_tokens": 92,
+    "cache_creation_tokens": 202002,
+    "cache_read_tokens": 7489844,
+    "output_tokens": 20349,
+    "api_call_count": 46
+  },
+  "started_at": "2026-11-10T19:15:13.118187+09:00",
+  "completed_at": "2026-11-10T19:23:43.6052+09:00"
+}
