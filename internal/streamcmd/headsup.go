@@ -28,10 +28,13 @@ import (
 
 // When a session's overlaps are asked for (variables for tests): every
 // headsUpEvery, and headsUpAfterEdit after a files.edited event is produced
-// (its batch is sent within the flush delay).
+// (its batch is sent within the flush delay). Until the session's stream
+// has started, whether it has is checked every headsUpStartCheck, so the
+// first question follows the start.
 var (
-	headsUpEvery     = 10 * time.Second
-	headsUpAfterEdit = 2 * time.Second
+	headsUpEvery      = 10 * time.Second
+	headsUpAfterEdit  = 2 * time.Second
+	headsUpStartCheck = 500 * time.Millisecond
 )
 
 const (
@@ -151,6 +154,10 @@ func (h *headsUp) run(ctx context.Context, edited <-chan struct{}) {
 			wait := min(headsUpAfterEdit, time.Until(firstEdit.Add(2*headsUpAfterEdit)), time.Until(periodic))
 			timer.Reset(wait)
 		case <-timer.C:
+			if h.started != nil && !h.started() {
+				timer.Reset(headsUpStartCheck)
+				continue
+			}
 			if h.poll(ctx) {
 				return
 			}

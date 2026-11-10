@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -529,4 +530,28 @@ func TestNewDesktopIsThisSystems(t *testing.T) {
 	if want := runtime.GOOS == "darwin" || runtime.GOOS == linux; (d != nil) != want {
 		t.Fatalf("newDesktop on %s = %v", runtime.GOOS, d)
 	}
+}
+
+// The first question follows the session's stream starting, not the next
+// periodic question.
+func TestHeadsUpAsksOnceTheStreamStarted(t *testing.T) {
+	before, beforeCheck := headsUpEvery, headsUpStartCheck
+	headsUpEvery, headsUpStartCheck = time.Hour, 50*time.Millisecond
+	t.Cleanup(func() { headsUpEvery, headsUpStartCheck = before, beforeCheck })
+	src := &fakeOverlaps{}
+	var lines []string
+	h := newTestHeadsUp(src, &lines)
+	var started atomic.Bool
+	h.started = started.Load
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); h.run(ctx, make(chan struct{})) }()
+	t.Cleanup(func() { cancel(); <-done })
+	asked := func() int { src.mu.Lock(); defer src.mu.Unlock(); return src.asked }
+	time.Sleep(200 * time.Millisecond)
+	if asked() != 0 {
+		t.Fatal("asked before the session's stream started")
+	}
+	started.Store(true)
+	waitFor(t, "a question once the stream started", func() bool { return asked() == 1 })
 }

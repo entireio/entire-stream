@@ -898,7 +898,8 @@ error from a router's or a proxy's page).
 The poller (`streamcmd`):
 
 - It asks once the session's stream has started (the server doesn't know
-  the session before `session.open`), at once and then every 10 s, and 2 s
+  the session before `session.open`; until then it checks every 500 ms, so
+  the first question follows the start), then every 10 s, and 2 s
   after the latest `files.edited` signal (`Options.Edited`): signals
   coalesce, and a burst can't put the question off past 4 s after its first
   signal nor past the next periodic one. The root session is asked about:
