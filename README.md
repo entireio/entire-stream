@@ -251,8 +251,9 @@ see only your own sessions and no overlaps.
 
 `entire stream list --live` lists the repo's live sessions in Entire
 (session, agent, owner, last event); with `--touching`, only those that
-edited the paths given (after the flags, relative to the current folder,
-at most 100) or, with none, a file changed in the working tree (`git
+edited the paths given (relative to the current folder, at most 100; the
+flags may come before or after them, and a path starting with `-` goes
+after `--`) or, with none, a file changed in the working tree (`git
 status`, the first 100), with the paths each touched. `--json` prints the
 server's items (`{"sessions":[…]}`). It writes nothing; `list` without
 `--live` stays local and needs no login.

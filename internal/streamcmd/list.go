@@ -36,7 +36,7 @@ func listFlags(o *listOptions, errout io.Writer) *flag.FlagSet {
 	o.define(flags)
 	flags.BoolVar(&o.json, "json", false, "with --live: print the server's sessions as JSON")
 	flags.BoolVar(&o.live, "live", false, "list the repo's live sessions in Entire (everyone's you may see), not this checkout's")
-	flags.BoolVar(&o.touching, "touching", false, "with --live: only those that edited the paths given after the flags, or else the files changed in the working tree")
+	flags.BoolVar(&o.touching, "touching", false, "with --live: only those that edited the paths given, or else the files changed in the working tree")
 	return flags
 }
 
@@ -48,6 +48,28 @@ type listed struct {
 	size         int64
 }
 
+// parseInterleaved parses args with flags, the flags before and after the
+// arguments (list --live --touching a.go --json): an argument that starts
+// with - is a flag, unless it comes after --. It returns the arguments.
+func parseInterleaved(flags *flag.FlagSet, args []string) ([]string, error) {
+	var rest []string
+	for {
+		if err := flags.Parse(args); err != nil {
+			return nil, err //nolint:wrapcheck // the caller says which flags
+		}
+		left := flags.Args()
+		if consumed := len(args) - len(left); consumed > 0 && args[consumed-1] == "--" {
+			return append(rest, left...), nil // after --: all arguments
+		}
+		i := slices.IndexFunc(left, func(a string) bool { return strings.HasPrefix(a, "-") && a != "-" })
+		if i < 0 {
+			return append(rest, left...), nil
+		}
+		rest = append(rest, left[:i]...)
+		args = left[i:]
+	}
+}
+
 // runList is `entire stream list`: the checkout's Claude, Pi, Droid and
 // Cursor sessions, newest first, as references attach accepts. It needs no
 // credentials and writes nothing. With --live, it is runListLive. If an agent's sessions can't be listed,
@@ -55,18 +77,19 @@ type listed struct {
 func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 	var o listOptions
 	flags := listFlags(&o, errout)
-	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
+	paths, err := parseInterleaved(flags, args)
+	if errors.Is(err, flag.ErrHelp) {
 		return nil
 	} else if err != nil {
 		return fmt.Errorf("parse stream list flags: %w", err)
 	}
 	switch {
 	case o.live:
-		return runListLive(ctx, o, flags.Args(), out, errout)
+		return runListLive(ctx, o, paths, out, errout)
 	case o.touching || o.json || o.context != "":
 		return errors.New("--touching, --json and --context go with --live")
-	case flags.NArg() > 0:
-		return fmt.Errorf("unexpected arguments %q", flags.Args())
+	case len(paths) > 0:
+		return fmt.Errorf("unexpected arguments %q", paths)
 	}
 	project, err := resolveCheckout(ctx, ".")
 	if err != nil {

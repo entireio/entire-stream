@@ -56,6 +56,9 @@ const (
 	givenPath    = "a.go" // editedPath, from src
 	liveFlag     = "--live"
 	touchingFlag = "--touching"
+	jsonFlag     = "--json"
+	// contextOption is the login option.
+	contextOption = "--context"
 )
 
 // liveSessions is a list answer whose login carries a U+202E (a bidi
@@ -124,15 +127,11 @@ func TestListLiveTouching(t *testing.T) {
 		{liveFlag, touchingFlag, "/etc/passwd"},
 		{liveFlag, touchingFlag, ".."},
 		{liveFlag, touchingFlag, "zw\u200b.go"},
-		{liveFlag, touchingFlag, givenPath, "--json"},
 		{liveFlag, givenPath},
 	} {
 		if out, err := listLive(t, refused...); err == nil {
 			t.Errorf("%q was accepted: %s", refused, out)
 		}
-	}
-	if _, err := listLive(t, liveFlag, touchingFlag, givenPath, "--json"); err == nil || !strings.Contains(err.Error(), "flags go before them") {
-		t.Fatalf("a flag after the paths: %v", err)
 	}
 	if got := len(l.touching()); got != 2 {
 		t.Fatalf("a refused list asked the server (%d questions)", got)
@@ -169,7 +168,7 @@ func TestListLiveTouchingChangedFiles(t *testing.T) {
 		t.Fatalf("%v, asked %q\n%s", err, l.touching(), out)
 	}
 	// With --json, stdout stays JSON.
-	if out, errout, err := listLiveApart(t, liveFlag, touchingFlag, "--json"); err != nil || out != `{"sessions":[]}`+"\n" || !strings.Contains(errout, "no files changed") {
+	if out, errout, err := listLiveApart(t, liveFlag, touchingFlag, jsonFlag); err != nil || out != `{"sessions":[]}`+"\n" || !strings.Contains(errout, "no files changed") {
 		t.Fatalf("printed %q and %q, %v", out, errout, err)
 	}
 	var files []string
@@ -248,7 +247,7 @@ func TestListLiveJSON(t *testing.T) {
 	dir := checkout(t)
 	l, api := newLiveList(t, liveSessions)
 	liveEnv(t, dir, "", api, filepath.Join(t.TempDir(), "claude-home"))
-	out, err := listLive(t, liveFlag, "--json")
+	out, err := listLive(t, liveFlag, jsonFlag)
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -270,9 +269,56 @@ func TestListLiveJSON(t *testing.T) {
 		t.Fatalf("--live wrote %s: %v", stateDir, err)
 	}
 	// The live flags need --live; list alone stays local.
-	for _, args := range [][]string{{touchingFlag}, {"--json"}, {"--context", "x"}} {
+	for _, args := range [][]string{{touchingFlag}, {jsonFlag}, {contextOption, "x"}} {
 		if _, err := listLive(t, args...); err == nil {
 			t.Errorf("%q without --live was accepted", args)
+		}
+	}
+}
+
+// The flags may come after the paths too, as the usage line shows them; a
+// path that starts with - comes after -- (or is written ./-x).
+func TestListLiveFlagsAfterThePaths(t *testing.T) {
+	dir := checkout(t)
+	l, api := newLiveList(t, liveSessions)
+	writeFiles(t, dir, editedPath, "-dash.go")
+	liveEnv(t, dir, "", api, filepath.Join(t.TempDir(), "claude-home"))
+	out, err := listLive(t, touchingFlag, editedPath, liveFlag, jsonFlag)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !strings.HasPrefix(out, `{"sessions":[`) {
+		t.Fatalf("--json after the paths printed %s", out)
+	}
+	if _, err := listLive(t, liveFlag, touchingFlag, editedPath, "--", "-dash.go"); err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{{editedPath}, {editedPath, "-dash.go"}}
+	if got := l.touching(); !slices.EqualFunc(got, want, slices.Equal) {
+		t.Fatalf("asked about %q, want %q", got, want)
+	}
+	if _, err := listLive(t, liveFlag, touchingFlag, editedPath, "-x"); err == nil || !strings.Contains(err.Error(), "-x") {
+		t.Fatalf("an unknown flag after the paths: %v", err)
+	}
+}
+
+func TestParseInterleaved(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		args, paths []string
+		context     string
+		json        bool
+	}{
+		{[]string{liveFlag, touchingFlag, "notes.txt", contextOption, "ctx-a"}, []string{"notes.txt"}, "ctx-a", false},
+		{[]string{"a", jsonFlag, "b", "--context=c", "d"}, []string{"a", "b", "d"}, "c", true},
+		{[]string{"a", "--", jsonFlag, "-"}, []string{"a", jsonFlag, "-"}, "", false},
+		{[]string{"-", "a"}, []string{"-", "a"}, "", false},
+	} {
+		var o listOptions
+		flags := listFlags(&o, io.Discard)
+		paths, err := parseInterleaved(flags, c.args)
+		if err != nil || !slices.Equal(paths, c.paths) || o.context != c.context || o.json != c.json {
+			t.Errorf("%q: paths %q, context %q, json %v, %v", c.args, paths, o.context, o.json, err)
 		}
 	}
 }

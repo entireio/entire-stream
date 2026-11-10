@@ -31,11 +31,6 @@ func runListLive(ctx context.Context, o listOptions, paths []string, out, errout
 	if len(paths) > 0 && !o.touching {
 		return fmt.Errorf("unexpected arguments %q (paths go with --touching)", paths)
 	}
-	for _, p := range paths {
-		if strings.HasPrefix(p, "-") {
-			return fmt.Errorf("%q after the paths: flags go before them (a path starting with - is written ./%s)", p, p)
-		}
-	}
 	project, err := resolveCheckout(ctx, ".")
 	if err != nil {
 		return fmt.Errorf("resolve checkout: %w", err)

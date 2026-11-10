@@ -949,7 +949,8 @@ lists the repo's live sessions from the list route: `SESSION`, `AGENT`,
 `OWNER` (login, else the automation's label), `LAST EVENT`, and with
 `--touching` `TOUCHING` (the paths each edited); each value stripped and
 cut, `-` when empty; `no live sessions` when there are none. `--touching`
-asks about the paths given after the flags (relative to the current folder
+asks about the paths given (the flags before or after them; a path that
+starts with `-` after `--`, or written `./-x`; relative to the current folder
 or absolute, inside the checkout as given or resolved, not its root, in NFC
 and valid as `files.edited` paths; at most 100, else refused; a folder
 matches only itself, which is said), or with none the working tree's
