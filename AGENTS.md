@@ -22,7 +22,9 @@ code: the Claude, Pi, Factory AI Droid and Cursor live streams.
   transcript), `internal/sessionsource`
   (transcript), `internal/trigger` (when to look again: debounced file
   notifications and the end settle, for every agent package),
-  `internal/livestream` (protocol), `internal/entireapi` (credentials).
+  `internal/livestream` (protocol), `internal/entireapi` (credentials),
+  `internal/selfupdate` (temporary, for testers: a released build starts
+  `entire plugin upgrade stream` in the background, at most hourly).
 - `internal/localfs`: rooted file helpers, with no live stream behaviour.
 
 Follow [the spec](docs/specs/claude-stream.md),

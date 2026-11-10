@@ -230,7 +230,7 @@ The sequence is a pure function of the transcript, given the same folder
 layout, so any seq can be produced again by re-reading the transcript
 (`files.edited` places relative paths against the session's folder and the
 root with links resolved when the stream starts: a launch subfolder removed
-or relinked between runs changes those events; follow-up 61):
+or relinked between runs changes those events; follow-up 62):
 
 1. seq 1: `session.open` `{agent: "Claude Code", cliVersion, cwd, parentSessionId?}`.
    `cliVersion` is the installed entire CLI's version, the same value
@@ -364,13 +364,13 @@ edits.
   paths are not sent. An absolute one must be under the root as given or
   resolved. Either way it must be inside the checkout, not the root itself.
   Only these spelling-invariant forms place a path: a path written through a
-  link outside the checkout is not sent (follow-up 61), so launch, attach
+  link outside the checkout is not sent (follow-up 62), so launch, attach
   and resume (whose launch folders are spelled differently) give the same
   events, given the same folder layout. It is sent relative to the root, slash-separated, case kept.
 - `Rebase` then maps it: for Claude, an edit in one of its worktrees inside
   the checkout, `.claude/worktrees/<name>/<rest>`, is sent as `<rest>`, so
   it meets the same file's edits elsewhere; the worktree folder itself is
-  dropped. Worktrees outside the checkout aren't mapped (follow-up 63).
+  dropped. Worktrees outside the checkout aren't mapped (follow-up 64).
 - The result is put in NFC (`golang.org/x/text/unicode/norm`) and checked as
   entire-api's `ValidPath` checks it: valid UTF-8, at most 1,024 bytes, no
   empty, `.` or `..` segment, no segment starting or ending with a space, no
@@ -902,7 +902,7 @@ newest first; `own`: the caller owns it too; `login` may be empty) and
 `touching`, the asked paths they edited). Redirects are never followed; a
 401 refreshes the token and a 409 `wrong_cell` the target once each; each
 read is bounded to 15 s and its answer to 4 MiB (overlaps) or 64 MiB (the
-list, whose items carry their `session.open` body; follow-up 64). Any other
+list, whose items carry their `session.open` body; follow-up 65). Any other
 answer is a `*livestream.ReadError` (`JSONError` tells entire-api's JSON
 error from a router's or a proxy's page).
 
@@ -917,7 +917,7 @@ The poller (`streamcmd`):
   the route covers its subagents. A root idle for over an hour (the
   live-session idle window) has no overlaps in entire-api's answer (`[]`)
   even while a subagent of it edits, so nothing is reported until the root
-  has an event again: nothing is lost, only delayed (follow-up 72).
+  has an event again: nothing is lost, only delayed (follow-up 73).
 - An overlap is (the other session's family root, or its ID when empty;
   path), so a session and its subagents editing one file are one overlap. A
   new one is written to the status log (`heads-up: "<login>"'s live session
@@ -981,7 +981,7 @@ The agent's note (`entire stream claude` only):
   drop-ins in name order, at most 64, a later value winning) with
   `disableAllHooks` or `allowManagedHooksOnly`, or the Claude home's
   `settings.json` with `disableAllHooks`. MDM profiles, server-managed and
-  project settings aren't read (follow-up 62).
+  project settings aren't read (follow-up 63).
 - The socket: `<16 hex of sha256(checkout, session)>.sock`, 0600, in
   `$XDG_RUNTIME_DIR/entire-stream` on Linux when that is an absolute path
   to an existing folder of this user's, else `$TMPDIR/entire-stream-<uid>`;
@@ -997,7 +997,7 @@ The agent's note (`entire stream claude` only):
   a link) and the socket (this user's socket), and on Linux
   (`SO_PEERCRED`) and macOS (`LOCAL_PEERCRED`) that the peer is this user,
   as the socket checks its caller (elsewhere the folder is the check;
-  follow-up 65). Within 200 ms it reads the note (at most 16 KiB), prints
+  follow-up 66). Within 200 ms it reads the note (at most 16 KiB), prints
   `{"hookSpecificOutput":{"hookEventName":"<event>","additionalContext":"<note>"}}`
   and then acknowledges with one byte; no note, no socket, an unknown event
   or too slow prints nothing. For `PostToolUse` it first reads the hook's

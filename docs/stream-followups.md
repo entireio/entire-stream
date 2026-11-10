@@ -554,9 +554,27 @@ what, why, and where it goes, following
     counts, or save `lastSeq` when events are numbered) and `streamcmd`
     (`summary`).
 
+## Distribution
+
+61. **Remove the self-update after the testing phase.** What: delete
+    `internal/selfupdate` and its call in `streamcmd.Run`. A released
+    build's `claude`, `pi`, `droid`, `cursor` and `attach` start `entire
+    plugin upgrade stream` in the background, at most once an hour (stamp,
+    log and last-run version in `os.UserCacheDir()/entire-stream`; always
+    on for a release, with no switch to turn it off yet). Why:
+    it keeps testers current, but a plugin that upgrades itself is the
+    CLI's job, not this one's. Where: `internal/selfupdate`, `streamcmd`,
+    the archtest table. Before relying on it, check that `entire plugin
+    install`/`upgrade` works while entireio/entire-stream is internal: the
+    CLI lists tags with git's credentials but downloads release assets with
+    a plain HTTPS GET, so an upgrade from a non-public repo may fail (it
+    would show in `self-update.log`). On Windows this needs a CLI with
+    entireio/cli#3074: earlier ones can't replace a running
+    `bin\entire-stream.exe`, so the upgrade fails while any run is going.
+
 ## Overlap heads-up
 
-61. **Edits spelled through a link outside the checkout.** What: send a
+62. **Edits spelled through a link outside the checkout.** What: send a
     `files.edited` path that Claude wrote through a link outside the
     checkout (a session launched from `~/link/sub` where `~/link` points at
     the checkout, editing `~/link/sub/a.go`). Why: such a path isn't sent
@@ -578,7 +596,7 @@ what, why, and where it goes, following
     the launch, or by the agent package passing a spelling taken from the
     transcript.
 
-62. **`claude.HooksOff` reads only files.** What: also report hooks turned
+63. **`claude.HooksOff` reads only files.** What: also report hooks turned
     off by the MDM profiles (`/Library/Managed Preferences/[<user>/]` plists
     on macOS, the HKLM policy key on Windows), the server-managed settings,
     and a project's `.claude/settings.json` / `settings.local.json`. Why:
@@ -591,7 +609,7 @@ what, why, and where it goes, following
     ones are unread. Where: `internal/claude`
     (`hooks.go`), reporting only, never writing.
 
-63. **Claude worktrees outside the checkout.** What: send the edits made in
+64. **Claude worktrees outside the checkout.** What: send the edits made in
     a worktree of the repo that is not under the checkout (`git worktree
     add ../other`, or a Claude worktree of another checkout). Why: only
     Claude's own `.claude/worktrees/<name>/` inside the checkout is
@@ -606,7 +624,7 @@ what, why, and where it goes, following
     (`edits.go`), with the worktree list fixed when the stream starts or
     taken from the transcript.
 
-64. **A lean live-session listing.** What: ask entire-api for a listing
+65. **A lean live-session listing.** What: ask entire-api for a listing
     without each session's `open` (the stream's `session.open` body,
     verbatim), at least when `touching` is given, or with a field
     selection. Why: an `open` body can be up to 2 MiB and the list holds up
@@ -618,7 +636,7 @@ what, why, and where it goes, following
     (`internal/httpapi/live_sessions.go`, `LiveSessionSummary.Open`), then
     `livestream.LiveSessions` (a smaller bound once the server omits it).
 
-65. **The heads-up socket's peer on BSD.** What: check that the other end
+66. **The heads-up socket's peer on BSD.** What: check that the other end
     of the heads-up socket is this user's on FreeBSD, OpenBSD and NetBSD
     too (`LOCAL_PEERCRED`/`getpeereid`, `SO_PEERCRED` on OpenBSD), as
     Linux (`SO_PEERCRED`) and macOS (`LOCAL_PEERCRED`) are checked today.
@@ -628,7 +646,7 @@ what, why, and where it goes, following
     while a run serves it. Where: `internal/streamcmd` (`peer_other.go`,
     one `peer_<os>.go` per system with `golang.org/x/sys/unix`).
 
-66. **Other agents' edits and notes.** What: `Transcript.Edits` for Pi,
+67. **Other agents' edits and notes.** What: `Transcript.Edits` for Pi,
     Droid and Cursor (and Codex and OpenCode once they stream), and an
     agent note through each agent's own hook or plugin mechanism. Why: only
     Claude sessions send `files.edited`, so other agents' sessions neither
@@ -638,27 +656,27 @@ what, why, and where it goes, following
     folder), and in `streamcmd` the agent's hook and `startHeadsUp` for its
     commands; nothing in `sessionsource` or `livestream`.
 
-67. **Branches.** What: name the other session's branch in the note, the
+68. **Branches.** What: name the other session's branch in the note, the
     status log and `list --live`. Why: transcript records carry no branch,
     so two sessions on different branches overlap as if on one, and the
     note can't say whether the overlap matters. Where: `session.open`
     (`sessionsource`, a format bump) or the server's own lookup, then
     `streamcmd` (`overlapSentence`, `listlive.go`).
 
-68. **Shell-command edits.** What: count files changed by `rm`, `mv`,
+69. **Shell-command edits.** What: count files changed by `rm`, `mv`,
     `sed -i` and editors run through Bash. Why: only Claude's edit tools
     count, so a file rewritten by a shell command overlaps with nothing.
     Where: an agent-side parser in the agent package (`internal/claude`),
     behind `EditNaming`, deterministic from the transcript (a format bump).
 
-69. **Heads-up in the replay tool.** What: have `tools/stream-replay` set
+70. **Heads-up in the replay tool.** What: have `tools/stream-replay` set
     `Edits` (the root and working folder from flags) and `--check` compare
     the server's stored paths (`stream_session_paths`) with the
     transcript's edits. Why: replays send no `files.edited` today, so the
     contract check doesn't cover it; only unit tests and the local
     end-to-end run do. Where: `tools/stream-replay` (`main.go`, `check.go`).
 
-70. **Case-insensitive filesystems.** What: fold path case on macOS and
+71. **Case-insensitive filesystems.** What: fold path case on macOS and
     Windows checkouts, or let the server match paths without case. Why:
     `Src/A.go` and `src/a.go` are one file there but two paths here, so
     two sessions spelling it differently don't overlap. Where:
@@ -666,7 +684,7 @@ what, why, and where it goes, following
     `streamcmd`'s `list --live --touching` paths, or entire-api's path
     match.
 
-71. **Claude's hook behaviour, checked end to end.** What: check against a
+72. **Claude's hook behaviour, checked end to end.** What: check against a
     real Claude (2.1.322 or later) whether the Claude home's
     `disableAllHooks` blocks hooks passed with `--settings` (`HooksOff`
     reports that it does), and that the managed settings' paths and
@@ -683,7 +701,7 @@ what, why, and where it goes, following
     stream claude` against a local entire-api), then `internal/claude`
     (`hooks.go`; `settings.go`, `InSubagent`).
 
-72. **Overlaps while the root session is idle.** What: when the root
+73. **Overlaps while the root session is idle.** What: when the root
     session has had no event for over an hour (the live-session idle
     window) but one of its subagents still streams, ask entire-api about
     the most recent live child instead (or have the server count a family
