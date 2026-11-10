@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_018hWmNsAserdaxD4PYxRL2N",
+  "agent_id": "a684efbcece3d4c22",
+  "subagent_type": "claude-code-guide",
+  "task_description": "Claude hook input for subagents",
+  "token_usage": {
+    "input_tokens": 92,
+    "cache_creation_tokens": 47884,
+    "cache_read_tokens": 312891,
+    "output_tokens": 1642,
+    "api_call_count": 11
+  },
+  "started_at": "2026-11-10T21:54:17.103849+09:00",
+  "completed_at": "2026-11-10T21:56:57.218817+09:00"
+}

@@ -1,0 +1,7 @@
+{
+  "tool_use_id": "toolu_01T2JT9KvaZqGjQ9Tov1wCWu",
+  "agent_id": "a3eeb6dac704fc267",
+  "subagent_type": "general-purpose",
+  "task_description": "Split the stream PR in two",
+  "started_at": "2026-11-10T21:36:00.392192+09:00"
+}
