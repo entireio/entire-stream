@@ -15,6 +15,9 @@ import (
 	"github.com/entireio/entire-stream/internal/stream/pi"
 )
 
+// attachCmd is entire stream attach's name.
+const attachCmd = "attach"
+
 const attachUsage = "entire stream attach claude:<id>|pi:<id>|droid:<id>|cursor:<id> [--context NAME]"
 
 // attachAbout describes `entire stream attach` in its -h.

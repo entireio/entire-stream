@@ -49,13 +49,14 @@ protocol    │ livestream                                             │ ─�
 | --- | --- | --- | --- |
 | Command | `internal/stream` (binary `cmd/entire-stream`): the root command, `attach` and `list` | `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra` | any agent's internals |
 | Command | `internal/stream/claude`, `stream/pi`, `stream/droid`, `stream/cursor`: one agent's command, its `attach` and `list` | `stream/agentrun`, its own agent package, `spf13/cobra` | another agent |
-| Command | `internal/stream/agentrun`: what the agent commands share (checkout, state folder, launch, attach, status and logs) | `sessionsource`, `livestream`, `entireapi`, `localfs`, `spf13/cobra` | any agent |
+| Command | `internal/stream/agentrun`: what the agent commands share (checkout, state folder, launch, attach, status and logs; the temporary self-update) | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` | any agent |
 | Agent | `internal/claude` | `sessionsource`, `trigger`, `cli/transcript` (adapter constructor only), `localfs` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings |
 | Agent | `internal/pi` | like `claude` | HTTP, git, seq/ack, event shapes |
 | Agent | `internal/droid` | like `claude` | HTTP, git, seq/ack, event shapes |
 | Agent | `internal/cursor` | like `claude` | HTTP, git, seq/ack, event shapes, Cursor's database |
 | Trigger | `internal/trigger` | `localfs`, `fsnotify` (no `net/http`) | sessions, transcripts, streams, agents, HTTP |
 | Credentials | `internal/entireapi` | stdlib (`os/exec`) | everything else |
+| Self-update | `internal/selfupdate` (temporary, testing phase) | stdlib (`os/exec`) | everything else: it only starts `entire plugin upgrade stream` |
 | Transcript | `internal/sessionsource` | `livestream`, `cli/transcript` (`Record`), `cli/redact` (`JSONLBytes`) | which agent, hooks, file watching, HTTP |
 | Protocol | `internal/livestream` | stdlib | agents, transcripts, the CLI library, the `entire` binary |
 | Shared | `internal/localfs` | stdlib | everything: rooted file helpers only |

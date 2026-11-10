@@ -65,6 +65,9 @@ func newRootCmd(in io.Reader, out, errout io.Writer) *cobra.Command {
 		&cobra.Group{ID: otherGroup, Title: "Other commands:"},
 	)
 	root.SetHelpCommandGroupID(otherGroup)
+	// The commands that launch or attach to an agent keep testers on the
+	// latest release (temporary, see selfupdate).
+	selfUpdate := func(cmd *cobra.Command, _ []string) { agentrun.SelfUpdate(cmd.Context(), errout) }
 	for _, cmd := range []*cobra.Command{
 		claude.Command(in, out, errout),
 		pi.Command(in, out, errout),
@@ -72,10 +75,11 @@ func newRootCmd(in io.Reader, out, errout io.Writer) *cobra.Command {
 		cursor.Command(in, out, errout),
 	} {
 		cmd.GroupID = agentsGroup
+		cmd.PreRun = selfUpdate
 		root.AddCommand(cmd)
 	}
 	for _, cmd := range []*cobra.Command{
-		agentrun.Command("attach", "Stream a session that is already open, until Ctrl-C", func(ctx context.Context, args []string) error {
+		agentrun.Command(attachCmd, "Stream a session that is already open, until Ctrl-C", func(ctx context.Context, args []string) error {
 			return runAttach(ctx, args, errout)
 		}),
 		agentrun.Command("list", "List this checkout's sessions", func(ctx context.Context, args []string) error {
@@ -86,6 +90,9 @@ func newRootCmd(in io.Reader, out, errout io.Writer) *cobra.Command {
 		}),
 	} {
 		cmd.GroupID = otherGroup
+		if cmd.Name() == attachCmd {
+			cmd.PreRun = selfUpdate
+		}
 		root.AddCommand(cmd)
 	}
 	agentHelpCmd := agentrun.Command("agent-help", "Help for agents, as text or --json", func(_ context.Context, args []string) error {

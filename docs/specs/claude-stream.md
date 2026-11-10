@@ -77,7 +77,7 @@ Dependencies point down only. No package imports a sibling or a package above it
 | `internal/entireapi` | Token and repo target from the `entire` CLI, caching | Everything else | stdlib (`os/exec`) |
 | `internal/stream` | `entire stream`: a cobra root that only lists its subcommands; `attach` and `list`, which route a session to its agent's command; `version`, `agent-help` | Any agent's internals | `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra` |
 | `internal/stream/claude` (and `stream/pi`, `stream/droid`, `stream/cursor`) | One agent's command (`entire stream claude`): its flags and `-h`, the reading of claude's arguments, its run, `Attach` and `List` | Another agent | `stream/agentrun`, `internal/claude`, `spf13/cobra` |
-| `internal/stream/agentrun` | What the agent commands share: the checkout (git) and its state folder, the stream (`StartStreaming`), running the agent (`Launch`), `AttachSession`, the status and its logs | Any agent | `sessionsource`, `livestream`, `entireapi`, `localfs`, `spf13/cobra` |
+| `internal/stream/agentrun` | What the agent commands share: the checkout (git) and its state folder, the stream (`StartStreaming`), running the agent (`Launch`), `AttachSession`, the status and its logs | Any agent | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` |
 
 The agent package's only jobs are *where* the transcript is and *when* it
 changed. Code it took from the prototype's `internal/streamobserver` (safe

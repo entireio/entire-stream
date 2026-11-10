@@ -208,7 +208,7 @@ what, why, and where it goes, following
 
 ## Command shape
 
-61. **Agent arguments read without the agents' option tables.** What:
+62. **Agent arguments read without the agents' option tables.** What:
     watch for the cases the session options are misread in, now that each
     agent command reads only those options (`--resume`, `--session-id`,
     `--continue`, Pi's `--session`, …) as whole arguments, and passes the
@@ -228,7 +228,7 @@ what, why, and where it goes, following
     `stream/droid` and `stream/cursor` (`args.go`), if a case matters in
     use.
 
-62. **Rethink how a run's session is known: stop inferring it from the
+63. **Rethink how a run's session is known: stop inferring it from the
     agent's arguments.** A large redesign, its own PR (or several), not a
     patch to `args.go`.
 
@@ -254,7 +254,7 @@ what, why, and where it goes, following
     Why it is wrong. It is a second, partial parser of four programs'
     command lines and a second copy of four programs' session rules, kept
     by hand, that nothing checks when an agent changes:
-    - arguments are misread without the option tables (item 61): an
+    - arguments are misread without the option tables (item 62): an
       option's value that looks like a session option, grouped short
       options, `-r<id>`; Cursor's `resume --model m <x>` still sends `<x>`
       as a prompt to the newest session (only `resume <x>` is refused);
@@ -291,7 +291,7 @@ what, why, and where it goes, following
     Decide, per agent: which signal is reliable, what of `args.go`,
     `Latest` and `Expect` can go, which refusals then disappear, and
     whether arguments are passed through untouched. Outcome: the agent
-    commands pass the agent's arguments on as typed, and items 61 and
+    commands pass the agent's arguments on as typed, and items 62 and
     the related refusals close or shrink.
 
     Where: `stream/claude`, `stream/pi`, `stream/droid`, `stream/cursor`
@@ -644,3 +644,23 @@ what, why, and where it goes, following
     contradicts it. Where: `livestream` (expose the numbered and acked
     counts, or save `lastSeq` when events are numbered) and
     `stream/agentrun` (`Status.Summary`).
+
+## Distribution
+
+61. **Remove the self-update after the testing phase.** What: delete
+    `internal/selfupdate` and its call, `agentrun.SelfUpdate`, which
+    `internal/stream` runs before `claude`, `pi`, `droid`, `cursor` and
+    `attach`. A released
+    build's `claude`, `pi`, `droid`, `cursor` and `attach` start `entire
+    plugin upgrade stream` in the background, at most once an hour (stamp,
+    log and last-run version in `os.UserCacheDir()/entire-stream`; always
+    on for a release, with no switch to turn it off yet). Why:
+    it keeps testers current, but a plugin that upgrades itself is the
+    CLI's job, not this one's. Where: `internal/selfupdate`,
+    `stream/agentrun`, `internal/stream`, the archtest table. Before relying
+    on it, check that `entire plugin install`/`upgrade` works while entireio/entire-stream is internal: the
+    CLI lists tags with git's credentials but downloads release assets with
+    a plain HTTPS GET, so an upgrade from a non-public repo may fail (it
+    would show in `self-update.log`). On Windows this needs a CLI with
+    entireio/cli#3074: earlier ones can't replace a running
+    `bin\entire-stream.exe`, so the upgrade fails while any run is going.

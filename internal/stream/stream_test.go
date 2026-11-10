@@ -3,6 +3,7 @@ package stream
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"regexp"
 	"slices"
 	"strings"
@@ -37,7 +38,7 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 	}
 	streaming := []string{"context"} // claude's and attach's flags
 	top := []string{"entire stream [command]", "Run an agent here and stream its session:\n  claude ", "Other commands:\n  attach "}
-	for _, c := range []string{claude.Name, pi.Name, droid.Name, cursor.Name, "attach", listCmd, versionCmd} {
+	for _, c := range []string{claude.Name, pi.Name, droid.Name, cursor.Name, attachCmd, listCmd, versionCmd} {
 		top = append(top, "\n  "+c+" ")
 	}
 	topFlags := []string{"h"} // cobra's -h, --help
@@ -52,7 +53,7 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		"help pi":      {run("help", "pi"), []string{piUsage, "Runs Pi in this terminal"}, streaming},
 		"claude -h":    {run("claude", "-h"), []string{claudeUsage, "-- --resume <session-id>", "-- --continue", "Log: .entire/tmp/logs/claude-"}, streaming},
 		"pi -h":        {run("pi", "-h"), []string{piUsage, "--continue", ".entire/tmp/logs/"}, streaming},
-		"attach -h":    {run("attach", "-h"), []string{attachUsage, "pi:<session-id>", "Ctrl-C", "entire stream list"}, streaming},
+		"attach -h":    {run(attachCmd, "-h"), []string{attachUsage, "pi:<session-id>", "Ctrl-C", "entire stream list"}, streaming},
 		"list -h":      {run("list", "-h"), []string{listUsage, "claude:<session-id>", "pi:<session-id>"}, nil},
 		"version -h":   {run("version", "-h"), []string{versionUsage, ".entire/tmp/logs/"}, nil},
 	}
@@ -106,7 +107,7 @@ func TestAgentHelpHasEveryCommandsHelp(t *testing.T) {
 		if !strings.HasPrefix(text, top) {
 			t.Errorf("%s does not start with entire stream -h:\n%s", name, text)
 		}
-		for _, cmd := range []string{claude.Name, pi.Name, droid.Name, cursor.Name, "attach", listCmd, versionCmd} {
+		for _, cmd := range []string{claude.Name, pi.Name, droid.Name, cursor.Name, attachCmd, listCmd, versionCmd} {
 			if own := must(cmd, "-h"); !strings.Contains(text, "## entire stream "+cmd+"\n\n"+own) {
 				t.Errorf("%s lacks %s's help:\n%s", name, cmd, text)
 			}
@@ -120,5 +121,22 @@ func TestAgentHelpHasEveryCommandsHelp(t *testing.T) {
 	}
 	if _, err := run("agent-help", "nope"); err == nil || !strings.Contains(err.Error(), "unknown command") {
 		t.Errorf("agent-help nope: err = %v", err)
+	}
+}
+
+// The commands that launch or attach to an agent, and only those, start
+// the self-update (temporary, see selfupdate), as on the old command.
+func TestSelfUpdateRunsBeforeTheAgentCommands(t *testing.T) {
+	t.Parallel()
+	root := newRootCmd(strings.NewReader(""), io.Discard, io.Discard)
+	want := []string{attachCmd, claude.Name, cursor.Name, droid.Name, pi.Name}
+	var got []string
+	for _, cmd := range root.Commands() {
+		if cmd.PreRun != nil {
+			got = append(got, cmd.Name())
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("self-update before %q, want %q", got, want)
 	}
 }
