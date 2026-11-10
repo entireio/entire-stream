@@ -1,0 +1,362 @@
+package sessionsource
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/entireio/cli/transcript"
+
+	"github.com/entireio/entire-stream/internal/livestream"
+)
+
+// editsFixture is a synthetic, Claude-shaped transcript launched in
+// /work/repo/sub: a Write, a failed Edit and a successful one of a relative
+// path, then a MultiEdit outside the checkout, a NotebookEdit and a Read in
+// one message, with one result per line.
+const editsFixture = "testdata/claude_edits.jsonl"
+
+const (
+	filePathField = "file_path"
+	linkedRoot    = "/tmp/repo"
+)
+
+// claudeEdits is Claude's edit tools, for checkout root and working
+// directory dir as the agent sees them.
+func claudeEdits(root, dir string) *EditNaming {
+	return &EditNaming{
+		Tools: map[string][]string{
+			"Write": {filePathField}, "Edit": {filePathField}, "MultiEdit": {filePathField},
+			"NotebookEdit": {"notebook_path"},
+		},
+		Root: root, Dir: dir,
+	}
+}
+
+func editsTranscript(path string, naming *EditNaming) Transcript {
+	tr := fileTranscript(path)
+	tr.Edits = naming
+	return tr
+}
+
+// edited is every files.edited body of events, in order.
+func edited(t *testing.T, events []livestream.Event) []string {
+	t.Helper()
+	var bodies []string
+	for _, e := range events {
+		if e.Kind == kindEdited {
+			bodies = append(bodies, string(e.Body))
+		}
+	}
+	return bodies
+}
+
+func TestFilesEditedFollowsItsLine(t *testing.T) {
+	t.Parallel()
+	events := drain(t, newTestSource(t, editsTranscript(editsFixture, claudeEdits("/work/repo", "/work/repo/sub"))))
+	want := []string{
+		`{"paths":[{"path":"src/a.go","at":"2026-10-21T09:00:01.000Z"}]}`,
+		// The failed Edit of rel/b.go counts nothing; the next one does,
+		// joined to the working directory.
+		`{"paths":[{"path":"sub/rel/b.go","at":"2026-10-21T09:00:05.000Z"}]}`,
+		// The MultiEdit outside the checkout and the Read count nothing.
+		`{"paths":[{"path":"nb.ipynb","at":"2026-10-21T09:00:07.000Z"}]}`,
+	}
+	if got := edited(t, events); !slices.Equal(got, want) {
+		t.Fatalf("files.edited bodies:\ngot  %q\nwant %q", got, want)
+	}
+	for i, e := range events {
+		if e.Kind != kindEdited {
+			continue
+		}
+		// Right after the records event of the line holding the result,
+		// at that line's time.
+		prev := events[i-1]
+		if prev.Kind != kindRecords || !e.TS.Equal(prev.TS) {
+			t.Fatalf("seq %d: files.edited after %s at %s, want right after its line's records, at %s", i+1, prev.Kind, prev.TS, e.TS)
+		}
+		if r := decodeRecords(t, prev); r[0].Op != transcript.OpResult {
+			t.Fatalf("seq %d: files.edited follows %+v, want the result's line", i+1, r)
+		}
+	}
+}
+
+func TestEditsNilEmitsNoFilesEdited(t *testing.T) {
+	t.Parallel()
+	with := drain(t, newTestSource(t, editsTranscript(editsFixture, claudeEdits("/work/repo", "/work/repo/sub"))))
+	without := drain(t, newTestSource(t, editsTranscript(editsFixture, nil)))
+	var rest []livestream.Event
+	for _, e := range with {
+		if e.Kind != kindEdited {
+			rest = append(rest, e)
+		}
+	}
+	if len(rest) == len(with) {
+		t.Fatal("the fixture has no files.edited events")
+	}
+	requireSameEvents(t, without, rest)
+}
+
+func TestFilesEditedResetToEverySeqEqualsStraightRead(t *testing.T) {
+	t.Parallel()
+	for _, path := range []string{editsFixture, subagentFixture} {
+		tr := editsTranscript(path, claudeEdits("/work/repo", "/work/repo/sub"))
+		tr.Subagents = testNaming(nil)
+		s := newTestSource(t, tr)
+		s.Ended()
+		straight := drain(t, s)
+		for n := int64(1); n <= int64(len(straight))+1; n++ {
+			if err := s.ResetTo(n); err != nil {
+				t.Fatalf("%s: ResetTo(%d): %v", path, n, err)
+			}
+			requireSameEvents(t, drain(t, s), straight[n-1:])
+		}
+		// A new source (a restart, an attach) produces the same events.
+		again := newTestSource(t, tr)
+		again.Ended()
+		requireSameEvents(t, drain(t, again), straight)
+	}
+}
+
+func TestFilesEditedTimeIsTheToolUsesNotTheReadTime(t *testing.T) {
+	t.Parallel()
+	// An attach of an old session reads it long after: the edit's time is
+	// still its message's.
+	s := newTestSource(t, editsTranscript(editsFixture, claudeEdits("/work/repo", "/work/repo/sub")))
+	for _, b := range edited(t, drain(t, s)) {
+		if strings.Contains(b, readTime.Format(editedLayout)) || !strings.Contains(b, `"at":"2026-10-21T09:00:0`) {
+			t.Fatalf("body %s, want the tool_use message's time", b)
+		}
+	}
+}
+
+func TestEditPathsAgainstLinkedRootsAndDirs(t *testing.T) {
+	t.Parallel()
+	n := &EditNaming{
+		Tools: map[string][]string{"Write": {filePathField}},
+		Root:  linkedRoot, RootResolved: "/private/tmp/repo",
+		Dir: "/home/me/link/sub", DirResolved: "/private/tmp/repo/sub",
+	}
+	e := newEdits(n)
+	for _, c := range []struct {
+		in, want string
+		ok       bool
+	}{
+		{"/tmp/repo/a.go", "a.go", true},
+		{"/private/tmp/repo/b/c.go", "b/c.go", true},
+		{"/home/me/link/sub/d.go", "sub/d.go", true}, // the agent's own spelling of its cwd
+		{"e.go", "sub/e.go", true},
+		{"./x/../f.go", "sub/f.go", true},
+		{"../g.go", "g.go", true},
+		{"../../outside.go", "", false},
+		{"/etc/passwd", "", false},
+		{linkedRoot, "", false}, // the root itself is no file
+		{"/tmp/repo/../other/h.go", "", false},
+		{"", "", false},
+		{"Src/Mixed.GO", "sub/Src/Mixed.GO", true}, // case kept as written
+	} {
+		got, ok := e.relPath(c.in)
+		if got != c.want || ok != c.ok {
+			t.Errorf("relPath(%q) = %q, %v; want %q, %v", c.in, got, ok, c.want, c.ok)
+		}
+	}
+	// A working directory outside the checkout resolves no relative path.
+	if _, ok := newEdits(&EditNaming{Tools: n.Tools, Root: linkedRoot, Dir: "/elsewhere"}).relPath("a.go"); ok {
+		t.Fatal("a relative path from outside the checkout was kept")
+	}
+}
+
+// scripted is an adapter that returns lines[i] for transcript line i: the
+// records an edge case needs, which a real Claude transcript rarely has.
+type scripted struct {
+	lines [][]transcript.Record
+	n     int
+}
+
+func (a *scripted) Feed(chunk []byte) []transcript.Record {
+	var out []transcript.Record
+	for range strings.Count(string(chunk), "\n") {
+		if a.n < len(a.lines) {
+			out = append(out, a.lines[a.n]...)
+		}
+		a.n++
+	}
+	return out
+}
+
+// scriptedTranscript streams lines through a scripted adapter, one
+// transcript line ("{}") per entry.
+func scriptedTranscript(t *testing.T, lines [][]transcript.Record) Transcript {
+	t.Helper()
+	path := writeTemp(t, []byte(strings.Repeat("{}\n", len(lines))))
+	tr := fileTranscript(path)
+	tr.NewAdapter = func() Adapter { return &scripted{lines: lines} }
+	tr.Edits = claudeEdits("/r", "/r")
+	return tr
+}
+
+func ts(s string) json.RawMessage { return json.RawMessage(`"2026-10-21T09:00:` + s + `.000Z"`) }
+
+func toolUse(id, name, path string) string {
+	return fmt.Sprintf(`{"type":"tool_use","id":%q,"name":%q,"input":{"file_path":%q}}`, id, name, path)
+}
+
+func success() *transcript.ToolResult {
+	return &transcript.ToolResult{Status: transcript.ToolStatusSuccess}
+}
+
+func TestFilesEditedEdgeCases(t *testing.T) {
+	t.Parallel()
+	content := func(blocks ...string) json.RawMessage { return json.RawMessage("[" + strings.Join(blocks, ",") + "]") }
+	lines := [][]transcript.Record{
+		// 1: two edits in one message; a result without a ToolUseID
+		// targets the message's last tool_use block (b.go).
+		{{Op: transcript.OpMessage, ID: "m1", Role: transcript.TypeAssistant, TS: ts("01"), Content: content(toolUse("t1", "Write", "/r/a.go"), toolUse("t2", "Edit", "/r/b.go"))}},
+		{{Op: transcript.OpResult, ID: "m1", Result: success()}},
+		// 3: the message restated (later time): counted once, at the
+		// first time; t1's result then counts a.go.
+		{{Op: transcript.OpMessage, ID: "m1", Role: transcript.TypeAssistant, TS: ts("05"), Content: content(toolUse("t1", "Write", "/r/a.go"), toolUse("t2", "Edit", "/r/b.go"))}},
+		{{Op: transcript.OpResult, ID: "m1", ToolUseID: "t2", Result: success()}, {Op: transcript.OpResult, ID: "m1", ToolUseID: "t1", Result: success()}},
+		// 5: an append carries a new edit with its own time; an error
+		// result counts nothing, and a later success for it neither.
+		{{Op: transcript.OpAppend, ID: "m1", TS: ts("06"), Content: content(toolUse("t3", "Write", "/r/c.go"))}},
+		{{Op: transcript.OpResult, ID: "m1", ToolUseID: "t3", Result: &transcript.ToolResult{Status: transcript.ToolStatusError}}},
+		{{Op: transcript.OpResult, ID: "m1", ToolUseID: "t3", Result: success()}},
+		// 8: a result inlined in its block counts at once; a message
+		// without a time notes nothing.
+		{{Op: transcript.OpMessage, ID: "m2", Role: transcript.TypeAssistant, TS: ts("08"), Content: content(`{"type":"tool_use","id":"t4","name":"Write","input":{"file_path":"/r/d.go"},"result":{"status":"success","output":""}}`)}},
+		{{Op: transcript.OpMessage, ID: "m3", Role: transcript.TypeAssistant, Content: content(toolUse("t5", "Write", "/r/e.go"))}},
+		{{Op: transcript.OpResult, ID: "m3", ToolUseID: "t5", Result: success()}},
+		// 11: two results for one path in a line: one entry, its latest time.
+		{{Op: transcript.OpMessage, ID: "m4", Role: transcript.TypeAssistant, TS: ts("11"), Content: content(toolUse("t6", "Edit", "/r/f.go"))}, {Op: transcript.OpAppend, ID: "m4", TS: ts("12"), Content: content(toolUse("t7", "Edit", "/r/f.go"))}},
+		{{Op: transcript.OpResult, ID: "m4", ToolUseID: "t6", Result: success()}, {Op: transcript.OpResult, ID: "m4", ToolUseID: "t7", Result: success()}},
+	}
+	got := edited(t, drain(t, newTestSource(t, scriptedTranscript(t, lines))))
+	want := []string{
+		`{"paths":[{"path":"b.go","at":"2026-10-21T09:00:01.000Z"}]}`,
+		`{"paths":[{"path":"a.go","at":"2026-10-21T09:00:01.000Z"}]}`,
+		`{"paths":[{"path":"d.go","at":"2026-10-21T09:00:08.000Z"}]}`,
+		`{"paths":[{"path":"f.go","at":"2026-10-21T09:00:12.000Z"}]}`,
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("files.edited bodies:\ngot  %q\nwant %q", got, want)
+	}
+}
+
+func TestFilesEditedOrderAndBatching(t *testing.T) {
+	t.Parallel()
+	var blocks []string
+	var res []transcript.Record
+	for i := range 250 {
+		id := fmt.Sprintf("t%d", i)
+		blocks = append(blocks, toolUse(id, "Write", fmt.Sprintf("/r/f%03d.go", i)))
+		res = append(res, transcript.Record{Op: transcript.OpResult, ID: "m1", ToolUseID: id, Result: success()})
+	}
+	agent := `{"type":"tool_use","id":"ta","name":"Agent","input":{}}`
+	res = append(res, transcript.Record{Op: transcript.OpResult, ID: "m1", ToolUseID: "ta", Result: &transcript.ToolResult{Status: transcript.ToolStatusSuccess, Agent: &transcript.ToolResultAgent{ID: "a1"}}})
+	res = append(res, transcript.Record{Op: transcript.OpUsage, ID: "m1", Usage: &transcript.CallUsage{Model: "m-1"}})
+	lines := [][]transcript.Record{
+		{{Op: transcript.OpMessage, ID: "m1", Role: transcript.TypeAssistant, TS: ts("01"), Content: json.RawMessage("[" + strings.Join(append(blocks, agent), ",") + "]")}},
+		res,
+	}
+	tr := scriptedTranscript(t, lines)
+	tr.Subagents = testNaming(nil)
+	events := drain(t, newTestSource(t, tr))
+	want := []string{kindOpen, kindRecords, kindRecords, kindSpawned, kindConfig, kindEdited, kindEdited, kindEdited}
+	if got := kinds(events); !slices.Equal(got, want) {
+		t.Fatalf("kinds:\ngot  %v\nwant %v", got, want)
+	}
+	var total int
+	for i, b := range edited(t, events) {
+		var body editedBody
+		if err := json.Unmarshal([]byte(b), &body); err != nil {
+			t.Fatal(err)
+		}
+		if n := len(body.Paths); n != []int{100, 100, 50}[i] {
+			t.Fatalf("event %d has %d paths", i, n)
+		}
+		if body.Paths[0].Path != fmt.Sprintf("f%03d.go", total) {
+			t.Fatalf("event %d starts at %s, want record order", i, body.Paths[0].Path)
+		}
+		total += len(body.Paths)
+	}
+}
+
+func TestEditCallsAreBounded(t *testing.T) {
+	t.Parallel()
+	e := newEdits(claudeEdits("/r", "/r"))
+	for i := range maxEditCalls + 10 {
+		e.note(fmt.Sprintf("t%d", i), "Write", json.RawMessage(`{"file_path":"/r/a.go"}`), ts("01"))
+	}
+	if len(e.calls) != maxEditCalls || len(e.order) != maxEditCalls || e.calls["t0"] != nil {
+		t.Fatalf("%d calls remembered, t0 %v; want %d, the oldest dropped", len(e.calls), e.calls["t0"], maxEditCalls)
+	}
+}
+
+// A session launched through a link inside the checkout (Expect: the
+// folder as given) and the same session found by its transcript's cwd
+// (Locate: as the agent resolved it) produce the same events.
+func TestLaunchAndResumeSpellingsGiveTheSameEvents(t *testing.T) {
+	t.Parallel()
+	const root, sub = "/work/repo", "/work/repo/sub"
+	launch := claudeEdits(root, root+"/lnk") // repo/lnk -> repo/sub
+	launch.RootResolved, launch.DirResolved = root, sub
+	resume := claudeEdits(root, sub)
+	resume.RootResolved, resume.DirResolved = root, sub
+	a := drain(t, newTestSource(t, editsTranscript(editsFixture, launch)))
+	b := drain(t, newTestSource(t, editsTranscript(editsFixture, resume)))
+	requireSameEvents(t, a, b)
+	// The fixture's relative edit (rel/b.go) is under sub/, not lnk/.
+	if got := edited(t, a); len(got) != 3 || !strings.Contains(got[1], `"sub/rel/b.go"`) {
+		t.Fatalf("files.edited %q", got)
+	}
+}
+
+// Paths entire-api would drop (its ValidPath) are never sent, and a line
+// whose every edit is such a path sends no event.
+func TestInvalidPathsAreNotSent(t *testing.T) {
+	t.Parallel()
+	for _, p := range []string{
+		"a\x01b.go", "evil\u202egp.go", "zw\u200b.go", "bom\ufeff.go", "iso\u2066.go",
+		"line\u2028.go", "bad\xff.go", strings.Repeat("x", maxPathBytes+1),
+		// Format characters: zero-width, tag, soft hyphen; a variation
+		// selector; space separators other than U+0020.
+		"a\u200bb", "a\U000E0041b", "a\uFE0Fb", "a\u00ADb", "a\u00A0b", "a\u3000b",
+		// Not clean: a segment that is empty, "." or "..", or starts or
+		// ends with a space; an absolute path.
+		"dir/ x", "x /y", " a", "a ", "a//b", "./a", "a/../b", "a/", "/a",
+	} {
+		if validPath(p) {
+			t.Errorf("validPath(%q) = true", p)
+		}
+	}
+	for _, p := range []string{"src/" + strings.Repeat("é", 510), "a b", "dir/a b/c.go", "caf\u00e9.go"} {
+		if !validPath(p) {
+			t.Errorf("validPath(%q) = false", p)
+		}
+	}
+	input, err := json.Marshal(map[string]string{"file_path": "/r/evil\u202egp.go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := [][]transcript.Record{
+		{{Op: transcript.OpMessage, ID: "m1", Role: transcript.TypeAssistant, TS: ts("01"),
+			Content: json.RawMessage(`[{"type":"tool_use","id":"t1","name":"Write","input":` + string(input) + `}]`)}},
+		{{Op: transcript.OpResult, ID: "m1", ToolUseID: "t1", Result: success()}},
+	}
+	if got := edited(t, drain(t, newTestSource(t, scriptedTranscript(t, lines)))); len(got) != 0 {
+		t.Fatalf("sent %q", got)
+	}
+}
+
+// A path is sent in NFC, so a decomposed spelling (as macOS file names
+// often come) meets the composed one.
+func TestEditPathsAreSentInNFC(t *testing.T) {
+	t.Parallel()
+	got, ok := newEdits(claudeEdits("/r", "/r")).editPath("/r/cafe\u0301/x.go")
+	if !ok || got != "caf\u00e9/x.go" {
+		t.Fatalf("editPath = %q, %v; want the NFC form", got, ok)
+	}
+}

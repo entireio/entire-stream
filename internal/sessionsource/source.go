@@ -34,7 +34,11 @@ import (
 // sessionsource/5 redacts each line before the adapter reads it (see
 // source.redact): a stream that sent unredacted events restarts redacted
 // rather than resuming with redacted events after raw ones.
-const Format = "sessionsource/5"
+//
+// sessionsource/6 adds files.edited events after a line's records,
+// subagent.spawned and config events, naming the files its tool results
+// completed successful edits of (Transcript.Edits).
+const Format = "sessionsource/6"
 
 // maxCleanLines bounds the clean lines a source remembers (source.redact):
 // about 8 MiB of digests and map entries.
@@ -45,8 +49,8 @@ const maxCleanLines = 1 << 17
 const cliModule = "github.com/entireio/cli"
 
 // streamFormat is what the source's Format returns: Format plus the CLI
-// library this binary was built with, e.g. "sessionsource/5 cli@v0.11.6", or
-// with a replace "sessionsource/5 cli@v0.11.6=>../cli" (a different local
+// library this binary was built with, e.g. "sessionsource/6 cli@v0.11.6", or
+// with a replace "sessionsource/6 cli@v0.11.6=>../cli" (a different local
 // checkout of the library then starts new streams too). It is "cli@unknown"
 // without build information.
 var streamFormat = sync.OnceValue(func() string {
@@ -126,6 +130,7 @@ type source struct {
 	start   int
 	next    int64              // seq of the next event produced
 	spawns  *spawns            // nil without Transcript.Subagents
+	edits   *edits             // nil without Transcript.Edits
 	pending []livestream.Event // events of the line last read not produced yet
 	model   string             // the model last sent in a config event
 	closed  bool               // session.close produced: nothing follows
@@ -276,7 +281,7 @@ func (s *source) openFile() error {
 	}
 	s.f, s.off, s.buf, s.start, s.adapter = f, 0, s.buf[:0], 0, s.t.NewAdapter()
 	s.lines, s.skipping = 0, false
-	s.spawns, s.pending, s.model = newSpawns(s.t.Subagents), nil, ""
+	s.spawns, s.edits, s.pending, s.model = newSpawns(s.t.Subagents), newEdits(s.t.Edits), nil, ""
 	s.tail, s.mark, s.markEnd = s.tail[:0], s.mark[:0], 0
 	return nil
 }
@@ -292,7 +297,8 @@ func (s *source) closeFile() {
 // Without build, it only advances past the event: ResetTo skips encoding the
 // records events it discards. A line gives its records event, then a
 // subagent.spawned event per launch in its records, then a config event when
-// its records report a new model (pending until produced).
+// its records report a new model, then files.edited events for its
+// successful edits (pending until produced).
 func (s *source) produce(build bool) (livestream.Event, bool, error) {
 	if s.closed || s.stopped {
 		return livestream.Event{}, false, nil
@@ -333,15 +339,17 @@ func (s *source) produce(build bool) (livestream.Event, bool, error) {
 		}
 		config := s.modelConfig(records)
 		spawned := s.spawns.feed(records)
+		edited := s.edits.feed(records)
 		s.next++
 		var ts time.Time
-		if build || len(spawned) > 0 || config != nil {
+		if build || len(spawned) > 0 || config != nil || len(edited) > 0 {
 			ts = s.eventTime(records)
 		}
 		s.pending = spawnEvents(spawned, ts)
 		if config != nil {
 			s.pending = append(s.pending, livestream.Event{Kind: kindConfig, TS: ts, Body: config})
 		}
+		s.pending = append(s.pending, editedEvents(edited, ts)...)
 		if !build {
 			return livestream.Event{}, true, nil
 		}
