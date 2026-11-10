@@ -50,6 +50,8 @@ func TestChooseDroidSession(t *testing.T) {
 		{args: []string{droidCwdOption, "/x"}, refused: droidCwdOption},
 		{args: []string{"--cwd=/x"}, refused: droidCwdOption},
 		{args: []string{"-w"}, refused: droidWorktreeOption},
+		{args: []string{"-w../other"}, refused: droidWorktreeOption},
+		{args: []string{"-r" + droidPrefix}, refused: "two arguments"},
 		{args: []string{droidWorktreeOption, "name"}, refused: droidWorktreeOption},
 		{args: []string{"-r", "https://app.factory.ai/sessions/abc"}, refused: "session link"},
 		{args: []string{droidResumeCmd, "app.factory.ai/s/abc"}, refused: "session link"},

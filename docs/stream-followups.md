@@ -217,11 +217,12 @@ what, why, and where it goes, following
     one version of each agent and nothing checked them when it changed;
     they are gone. What they caught and is now passed on: a value of
     another option that looks like a session option (`-p --resume`, Pi's
-    `--name -c`) is taken for it; `-r<id>`, `-pc` and Claude's grouped
-    short options aren't read (so `-pc` continues a session Claude picks
-    while a new one is streamed); Droid's `exec` and subcommands, and
-    Cursor's `--print`, `--cloud`, `--background`, `-v` and subcommands,
-    run, and the stream finds no session (or, for `--print`, a
+    `--name -c`) is taken for it; Claude's `-r<id>`, `-pc` and grouped
+    short options aren't read (so `-pc` continues a session Claude
+    picks while a new one is streamed; Droid refuses `-r<id>` and
+    `-w<path>`, Cursor `-w<path>` and an argument after `resume`);
+    Droid's `exec` and subcommands, and Cursor's `--print`, `--cloud`,
+    `--background`, `-v` and subcommands, run, and the stream finds no session (or, for `--print`, a
     non-interactive one); `resume` is Droid's and Cursor's subcommand only
     as their first argument. Where: `stream/claude`, `stream/pi`,
     `stream/droid` and `stream/cursor` (`args.go`), if a case matters in

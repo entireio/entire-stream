@@ -34,8 +34,9 @@ type cursorOpt struct {
 
 // cursorParsed is what cursor-agent's arguments say about its session.
 type cursorParsed struct {
-	resumeCmd bool // resume is cursor-agent's first argument
-	lsCmd     bool // ls is
+	resumeCmd bool   // resume is cursor-agent's first argument
+	lsCmd     bool   // ls is
+	resumeArg string // the argument after resume, when it isn't an option
 	opts      []cursorOpt
 	elsewhere string // the first option of cursorElsewhere given
 }
@@ -53,7 +54,8 @@ func (p cursorParsed) last(name string) (cursorOpt, bool) {
 // scanCursorArgs finds the options that choose cursor-agent's session, and
 // only those, before "--": --resume [id], --continue, --new-session-id <id>
 // (a long one may carry its value, --resume=<id>), the resume and ls
-// subcommands as cursor-agent's first argument, and cursorElsewhere.
+// subcommands as cursor-agent's first argument (and what follows resume, if
+// not an option), and cursorElsewhere (-w also with its value, -w<path>).
 // --resume takes the next argument as its ID unless it starts with '-'.
 // cursor-agent's other options aren't read, so an argument that is another
 // option's value and looks like one of these is taken for it.
@@ -64,6 +66,9 @@ func scanCursorArgs(args []string) cursorParsed {
 		switch args[0] {
 		case "resume":
 			p.resumeCmd, start = true, 1
+			if len(args) > 1 && !strings.HasPrefix(args[1], "-") {
+				p.resumeArg = args[1]
+			}
 		case "ls":
 			p.lsCmd = true
 		}
@@ -90,7 +95,10 @@ func scanCursorArgs(args []string) cursorParsed {
 				i++
 			}
 		case name == cursorContinueOption:
-		case slices.Contains(cursorElsewhere, name):
+		case slices.Contains(cursorElsewhere, name) || (strings.HasPrefix(a, "-w") && !strings.HasPrefix(a, "--")):
+			if !strings.HasPrefix(name, "--") {
+				name = "-w" // -w<path>
+			}
 			if p.elsewhere == "" {
 				p.elsewhere = name
 			}
@@ -127,12 +135,16 @@ var errCursorPicker = errors.New("entire stream cursor must know the session bef
 // A session ID given in upper case is passed on in lower case (lowerID).
 //
 // It refuses what has no session ID before launch (the ls picker, --resume
-// without an ID) and what puts the session's files elsewhere
+// without an ID), an argument after resume, which cursor-agent would send
+// to the newest session as a prompt, and what puts the session's files elsewhere
 // (cursorElsewhere).
 func chooseCursorSession(args []string, r cursorResolver, newID func() (string, error)) ([]string, error) {
 	p := scanCursorArgs(args)
 	if p.lsCmd {
 		return nil, fmt.Errorf("%w: cursor-agent ls opens Cursor's session picker; pass --resume <id> (see 'entire stream list')", errCursorPicker)
+	}
+	if p.resumeArg != "" {
+		return nil, fmt.Errorf("cursor-agent resume takes no session ID or prompt (got %q): it resumes the newest session; pass --resume <id> for another (see 'entire stream list')", p.resumeArg)
 	}
 	if p.elsewhere != "" {
 		return nil, fmt.Errorf("%s moves the session out of this folder or Cursor's default folders; not supported by entire stream cursor", p.elsewhere)

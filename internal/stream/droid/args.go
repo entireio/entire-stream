@@ -41,7 +41,8 @@ type droidScan struct {
 // those, before "--": -r/--resume [id] (--resume=<id>), --last, the resume
 // subcommand as droid's first argument (its ID the next argument), and those
 // that put the session's files elsewhere, refused (--fork, --cwd,
-// -w/--worktree). An ID is the next argument unless it starts with '-'.
+// -w/--worktree, -w<path>). -r<id>, which droid reads as -r <id>, is
+// refused: pass the ID as its own argument. An ID is the next argument unless it starts with '-'.
 // Droid's other options aren't read, so an argument that is another
 // option's value and looks like one of these is taken for it.
 func scanDroidArgs(args []string) droidScan {
@@ -72,13 +73,15 @@ func scanDroidArgs(args []string) droidScan {
 			}
 		case name == droidResumeOption:
 			c.resume, c.resumeValue = i, i
+		case strings.HasPrefix(a, "-r") && !strings.HasPrefix(a, "--"):
+			refuse(fmt.Errorf("pass -r and the session ID as two arguments, not %q", a))
 		case a == droidLastOption:
 			c.last = append(c.last, i)
 		case name == droidForkOption:
 			refuse(errors.New("--fork copies a session into a new one droid names itself; not supported by entire stream droid"))
 		case name == droidCwdOption:
 			refuse(errors.New("--cwd runs droid in another folder; run entire stream droid from that folder instead"))
-		case name == droidWorktreeOption || a == "-w":
+		case name == droidWorktreeOption || (strings.HasPrefix(a, "-w") && !strings.HasPrefix(a, "--")):
 			refuse(errors.New("--worktree runs droid in a new git worktree, whose sessions are another folder's; not supported by entire stream droid"))
 		}
 	}
@@ -98,7 +101,7 @@ var errDroidPicker = errors.New("entire stream droid must know the session befor
 //     another;
 //   - none of them: a new session, whose file droid names.
 //
-// It refuses the picker (-r or resume with no ID), --fork, --cwd,
+// It refuses the picker (-r or resume with no ID), -r<id>, --fork, --cwd,
 // -w/--worktree and a session link. Arguments after "--" are passed on as
 // they are.
 func chooseDroidSession(args []string, r droidResolver) ([]string, error) {
