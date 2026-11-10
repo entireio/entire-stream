@@ -1,0 +1,7 @@
+{
+  "tool_use_id": "toolu_018hWmNsAserdaxD4PYxRL2N",
+  "agent_id": "a684efbcece3d4c22",
+  "subagent_type": "claude-code-guide",
+  "task_description": "Claude hook input for subagents",
+  "started_at": "2026-11-10T21:54:17.103849+09:00"
+}
