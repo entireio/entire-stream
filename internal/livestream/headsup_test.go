@@ -1,0 +1,169 @@
+package livestream_test
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/entireio/entire-stream/internal/livestream"
+)
+
+func newStateClient(t *testing.T, dir string) *livestream.Client {
+	t.Helper()
+	c := livestream.NewClient(livestream.Config{Credentials: &fakeCreds{token: goodToken}, StateDir: dir})
+	t.Cleanup(c.Close)
+	return c
+}
+
+func TestHeadsUpSurvivesARestart(t *testing.T) {
+	t.Parallel()
+	dir := stateDir(t)
+	const id = "root:agent:a1" // a subagent's ID: its file name is escaped
+	c := newStateClient(t, dir)
+	if err := c.Claim(id); err != nil {
+		t.Fatal(err)
+	}
+	if h, err := c.LoadHeadsUp(id); err != nil || len(h.Seen)+len(h.Given) != 0 {
+		t.Fatalf("a new session's heads-up: %+v, %v", h, err)
+	}
+	want := livestream.HeadsUp{
+		Seen:  []livestream.OverlapKey{{Session: "o1", Path: "a.go"}, {Session: "o2", Path: "b.go"}},
+		Given: []livestream.OverlapKey{{Session: "o1", Path: "a.go"}},
+	}
+	if err := c.SaveHeadsUp(id, want); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "root%3Aagent%3Aa1.heads-up.json")); err != nil {
+		t.Fatalf("the heads-up file is not beside the state file: %v", err)
+	}
+	c.Close()
+	again := newStateClient(t, dir)
+	if err := again.Claim(id); err != nil {
+		t.Fatal(err)
+	}
+	got, err := again.LoadHeadsUp(id)
+	if err != nil || !slices.Equal(got.Seen, want.Seen) || !slices.Equal(got.Given, want.Given) {
+		t.Fatalf("after a restart: %+v, %v; want %+v", got, err, want)
+	}
+	// It is no stream state: listing the saved streams skips it.
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	saved, err := livestream.ReadSaved(root)
+	if err != nil || len(saved) != 0 {
+		t.Fatalf("ReadSaved = %v, %v; want nothing", saved, err)
+	}
+}
+
+func TestHeadsUpNeedsTheSessionsLock(t *testing.T) {
+	t.Parallel()
+	c := newStateClient(t, stateDir(t))
+	if _, err := c.LoadHeadsUp("s1"); err == nil {
+		t.Fatal("read an unclaimed session's heads-up")
+	}
+	if err := c.SaveHeadsUp("s1", livestream.HeadsUp{}); err == nil {
+		t.Fatal("wrote an unclaimed session's heads-up")
+	}
+}
+
+func TestHeadsUpRefusesALink(t *testing.T) {
+	t.Parallel()
+	dir := stateDir(t)
+	target := filepath.Join(t.TempDir(), "elsewhere.json")
+	if err := os.WriteFile(target, []byte(`{"sessionId":"s1","seen":[],"given":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, "s1.heads-up.json")); err != nil {
+		t.Fatal(err)
+	}
+	c := newStateClient(t, dir)
+	if err := c.Claim("s1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.LoadHeadsUp("s1"); err == nil {
+		t.Fatal("read the heads-up through a symbolic link")
+	}
+	// A save replaces the link itself, never its target.
+	if err := c.SaveHeadsUp("s1", livestream.HeadsUp{Seen: []livestream.OverlapKey{{Session: "o", Path: "p"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(target); err != nil || string(data) != `{"sessionId":"s1","seen":[],"given":[]}` {
+		t.Fatalf("the link's target changed: %s, %v", data, err)
+	}
+	if _, err := c.LoadHeadsUp("s1"); err != nil {
+		t.Fatalf("after the save: %v", err)
+	}
+}
+
+func TestHeadsUpWithoutAStateDirectoryIsEmpty(t *testing.T) {
+	t.Parallel()
+	c := newStateClient(t, "")
+	if err := c.Claim("s1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SaveHeadsUp("s1", livestream.HeadsUp{Seen: []livestream.OverlapKey{{Session: "o", Path: "p"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if h, err := c.LoadHeadsUp("s1"); err != nil || len(h.Seen) != 0 {
+		t.Fatalf("LoadHeadsUp = %+v, %v; want empty", h, err)
+	}
+}
+
+func TestHeadsUpKeepsTheNewestKeys(t *testing.T) {
+	t.Parallel()
+	c := newStateClient(t, stateDir(t))
+	if err := c.Claim("s1"); err != nil {
+		t.Fatal(err)
+	}
+	var keys []livestream.OverlapKey
+	for i := range 1030 {
+		keys = append(keys, livestream.OverlapKey{Session: "o", Path: fmt.Sprintf("f%d.go", i)})
+	}
+	if err := c.SaveHeadsUp("s1", livestream.HeadsUp{Seen: keys, Given: keys[:3]}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.LoadHeadsUp("s1")
+	if err != nil || !slices.Equal(got.Seen, keys[6:]) || !slices.Equal(got.Given, keys[:3]) {
+		t.Fatalf("LoadHeadsUp kept %d seen (first %v) and %v, %v; want the newest 1024", len(got.Seen), got.Seen[:1], got.Given, err)
+	}
+}
+
+func TestAnUnreadableHeadsUpIsReplaced(t *testing.T) {
+	t.Parallel()
+	for name, content := range map[string]string{
+		"truncated":         `{"sessionId":`,
+		"another session's": `{"sessionId":"s2","seen":[{"session":"o","path":"p"}],"given":[]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := stateDir(t)
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "s1.heads-up.json"), []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			c := newStateClient(t, dir)
+			if err := c.Claim("s1"); err != nil {
+				t.Fatal(err)
+			}
+			if h, err := c.LoadHeadsUp("s1"); err == nil {
+				t.Fatalf("LoadHeadsUp = %+v, want an error", h)
+			}
+			want := livestream.HeadsUp{Seen: []livestream.OverlapKey{{Session: "o1", Path: "c.go"}}}
+			if err := c.SaveHeadsUp("s1", want); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := c.LoadHeadsUp("s1"); err != nil || !slices.Equal(got.Seen, want.Seen) {
+				t.Fatalf("after the save: %+v, %v", got, err)
+			}
+		})
+	}
+}

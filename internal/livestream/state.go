@@ -325,6 +325,11 @@ func (st *stateStore) write(name string, e stateEntry) error {
 	if err != nil {
 		return fmt.Errorf("encode the stream state: %w", err)
 	}
+	return st.writeFile(name, data)
+}
+
+// writeFile replaces the file name with data and a newline, as write does.
+func (st *stateStore) writeFile(name string, data []byte) error {
 	var id [8]byte
 	if _, err := rand.Read(id[:]); err != nil {
 		return fmt.Errorf("write the stream state: %w", err)
@@ -383,6 +388,9 @@ const maxSavedFiles = 10000
 // dir (Config.StateDir, opened by the caller without following a symbolic
 // link), by session ID. It takes no lock: a file being replaced reads as its
 // old or new version. Files that are not a session's state are skipped.
+// Heads-up files (headsup.go) are skipped unread; at most one per session,
+// they count toward the maxSavedFiles names read, so the listing covers at
+// least half that many sessions.
 func ReadSaved(dir *os.Root) (map[string]Saved, error) {
 	f, err := dir.Open(".")
 	if err != nil {
@@ -395,7 +403,7 @@ func ReadSaved(dir *os.Root) (map[string]Saved, error) {
 	}
 	saved := map[string]Saved{}
 	for _, name := range names {
-		if !strings.HasSuffix(name, ".json") {
+		if !strings.HasSuffix(name, ".json") || strings.HasSuffix(name, headsUpSuffix) {
 			continue
 		}
 		e, err := readEntry(dir, name)
