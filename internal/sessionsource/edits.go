@@ -33,15 +33,21 @@ type EditNaming struct {
 	// Root is the checkout root as the agent sees it; RootResolved is it
 	// with symbolic links resolved ("" or equal when it has none).
 	Root, RootResolved string
-	// Dir is the agent's working directory as the agent sees it;
-	// DirResolved is it resolved, which a relative path is joined to, or ""
-	// when it couldn't be resolved: relative paths then count nothing.
+	// WorkDir is the agent's resolved working folder, which a relative
+	// path is joined to; empty means relative paths count nothing.
 	//
-	// Dir's spelling differs between a launch (the folder as given, maybe
-	// through a link) and a resume or attach (the transcript's cwd), so
-	// it places no path: only DirResolved does, and the same transcript
-	// then gives the same events, whichever way it was found.
-	Dir, DirResolved string
+	// It is resolved because the folder as given differs between a launch
+	// (maybe through a link) and a resume or attach (the transcript's
+	// cwd): the same transcript then gives the same events, whichever way
+	// it was found.
+	WorkDir string
+	// Rebase, when set, maps the root-relative, slash-separated path of an
+	// edit to the path sent, or drops it (false): an agent's checkouts
+	// nested in the root (Claude's .claude/worktrees/<name>/) are re-rooted
+	// so their edits meet the same files' elsewhere. It must be a pure
+	// function of the path, and a change to it must bump Format, as the
+	// events depend on it. Its result is checked like any path.
+	Rebase func(rel string) (string, bool)
 }
 
 // Bounds of the edit state, which is per stream and rebuilt from line 1 by
@@ -84,7 +90,7 @@ type editCall struct {
 // too.
 type edits struct {
 	naming *EditNaming
-	base   string // Dir relative to the root ("." at the root); "" outside it
+	base   string // WorkDir relative to the root ("." at the root); "" outside it
 	calls  map[string]*editCall
 	order  []string
 	// last is the last tool_use block of the message lastMsg, which a
@@ -97,13 +103,9 @@ func newEdits(naming *EditNaming) *edits {
 		return nil
 	}
 	e := &edits{naming: naming, calls: map[string]*editCall{}}
-	// Only the resolved working folder: the launch folder (as given, maybe
-	// through a link) and the transcript's cwd (as the agent resolved it)
-	// then give the same base. Against the resolved root first, then the
-	// root as the agent sees it.
-	dir := naming.DirResolved
+	// Against the resolved root first, then the root as the agent sees it.
 	for _, root := range []string{cmp.Or(naming.RootResolved, naming.Root), naming.Root} {
-		if rel, ok := under(root, dir); ok {
+		if rel, ok := under(root, naming.WorkDir); ok {
 			e.base = rel
 			break
 		}
@@ -234,10 +236,14 @@ func (p *edits) result(out []editedPath, id string, res *transcript.ToolResult) 
 }
 
 // editPath is v, a path the agent named, as files.edited sends it:
-// relative to the root (relPath), in NFC, so that a decomposed spelling of a
-// name meets the composed one, and one entire-api keeps (validPath).
+// relative to the root (relPath), re-rooted by the agent (Rebase), in NFC,
+// so that a decomposed spelling of a name meets the composed one, and one
+// entire-api keeps (validPath).
 func (p *edits) editPath(v string) (string, bool) {
 	rel, ok := p.relPath(v)
+	if ok && p.naming.Rebase != nil {
+		rel, ok = p.naming.Rebase(rel)
+	}
 	if !ok {
 		return "", false
 	}
@@ -264,8 +270,9 @@ func (p *edits) relPath(v string) (string, bool) {
 	}
 	// An absolute path counts only under a form of the root. One spelled
 	// through a link outside the checkout (the launch folder as given) is
-	// not sent: Dir as given is not the same at launch and on a resume, and
-	// trying it would make the events depend on how the session was found.
+	// not sent: that spelling is not the same at launch and on a resume,
+	// and trying it would make the events depend on how the session was
+	// found.
 	if rel, ok := p.underRoot(filepath.Clean(v)); ok && rel != "." {
 		return rel, true
 	}

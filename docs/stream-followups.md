@@ -567,7 +567,9 @@ what, why, and where it goes, following
     and paths under the root are sent either way, except that relative
     paths are not sent when the working folder can't be resolved (removed,
     a broken link): `claude` then leaves `DirResolved` empty rather than
-    fall back to the folder as given. Where: `sessionsource`
+    fall back to the folder as given. So a working folder removed between
+    a launch and a resume changes the relative-path events (sent at
+    launch, not on resume): rare, but a seq shift for that stream. Where: `sessionsource`
     (`edits.relPath`), for instance by recording the link's spelling in the
     transcript-derived state (the agent's first absolute path) rather than
     the launch, or by the agent package passing a spelling taken from the
@@ -581,5 +583,22 @@ what, why, and where it goes, following
     from those too; when one of them turns the hook off, the agent gets no
     heads-up and nothing says why (people are still told). The managed
     settings file and its `managed-settings.d/` drop-ins and the Claude
-    home's `settings.json` are checked today. Where: `internal/claude`
+    home's `settings.json` are checked today, merged in Claude's order (a
+    later value wins), at most 64 drop-ins besides the base file: later
+    ones are unread. Where: `internal/claude`
     (`hooks.go`), reporting only, never writing.
+
+63. **Claude worktrees outside the checkout.** What: send the edits made in
+    a worktree of the repo that is not under the checkout (`git worktree
+    add ../other`, or a Claude worktree of another checkout). Why: only
+    Claude's own `.claude/worktrees/<name>/` inside the checkout is
+    re-rooted (`claude.rebaseWorktree`); a path anywhere else outside the
+    root is dropped, so two sessions editing one file through different
+    worktrees don't overlap. Mapping it needs the worktree list of the repo
+    (`git worktree list`), which changes over time, and the events must
+    stay a pure function of the transcript. Also: a subagent running with
+    worktree isolation has the parent's working folder in its edit hook,
+    so its relative paths (Claude's tools use absolute ones) would be
+    placed against the parent's folder. Where: `internal/claude`
+    (`edits.go`), with the worktree list fixed when the stream starts or
+    taken from the transcript.

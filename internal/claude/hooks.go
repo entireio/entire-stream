@@ -37,20 +37,32 @@ func HooksOff(cfg Config) string {
 
 func hooksOff(managedDir, user string) string {
 	if managedDir != "" {
+		// Claude merges the documents in order, a later value winning; the
+		// message names the document that set the value that stands.
+		var off, only struct {
+			on  bool
+			doc string
+		}
 		for _, path := range managedDocuments(managedDir) {
 			var m struct {
-				DisableAllHooks       bool `json:"disableAllHooks"`
-				AllowManagedHooksOnly bool `json:"allowManagedHooksOnly"`
+				DisableAllHooks       *bool `json:"disableAllHooks"`
+				AllowManagedHooksOnly *bool `json:"allowManagedHooksOnly"`
 			}
 			if !readSettings(path, &m) {
 				continue
 			}
-			switch {
-			case m.DisableAllHooks:
-				return "Claude's managed settings (" + path + ") disable all hooks"
-			case m.AllowManagedHooksOnly:
-				return "Claude's managed settings (" + path + ") allow only managed hooks"
+			if m.DisableAllHooks != nil {
+				off.on, off.doc = *m.DisableAllHooks, path
 			}
+			if m.AllowManagedHooksOnly != nil {
+				only.on, only.doc = *m.AllowManagedHooksOnly, path
+			}
+		}
+		switch {
+		case off.on:
+			return "Claude's managed settings (" + off.doc + ") disable all hooks"
+		case only.on:
+			return "Claude's managed settings (" + only.doc + ") allow only managed hooks"
 		}
 	}
 	var u struct {
@@ -64,7 +76,7 @@ func hooksOff(managedDir, user string) string {
 
 // managedDocuments is the managed settings file of dir, then its drop-ins
 // (managed-settings.d/*.json, not hidden, in name order), as Claude Code
-// reads them.
+// reads them; at most maxDropIns drop-ins, the later ones unread.
 func managedDocuments(dir string) []string {
 	docs := []string{filepath.Join(dir, "managed-settings.json")}
 	dropIns := filepath.Join(dir, "managed-settings.d")
@@ -84,8 +96,12 @@ func managedDocuments(dir string) []string {
 }
 
 // readSettings decodes the JSON settings file path into v; false when it
-// is missing, too large or unreadable.
+// is missing, not a regular file (a FIFO would block the open), too large
+// or malformed.
 func readSettings(path string, v any) bool {
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return false
+	}
 	f, err := os.Open(path) //nolint:gosec // Claude's own settings files, read only
 	if err != nil {
 		return false

@@ -32,7 +32,7 @@ func claudeEdits(root, dir string) *EditNaming {
 			"Write": {filePathField}, "Edit": {filePathField}, "MultiEdit": {filePathField},
 			"NotebookEdit": {"notebook_path"},
 		},
-		Root: root, Dir: dir, DirResolved: dir,
+		Root: root, WorkDir: dir,
 	}
 }
 
@@ -138,7 +138,7 @@ func TestEditPathsAgainstLinkedRootsAndDirs(t *testing.T) {
 	n := &EditNaming{
 		Tools: map[string][]string{"Write": {filePathField}},
 		Root:  linkedRoot, RootResolved: "/private/tmp/repo",
-		Dir: "/home/me/link/sub", DirResolved: "/private/tmp/repo/sub",
+		WorkDir: "/private/tmp/repo/sub",
 	}
 	e := newEdits(n)
 	for _, c := range []struct {
@@ -148,7 +148,7 @@ func TestEditPathsAgainstLinkedRootsAndDirs(t *testing.T) {
 		{"/tmp/repo/a.go", "a.go", true},
 		{"/private/tmp/repo/b/c.go", "b/c.go", true},
 		// Through the launch link outside the checkout: not sent, as a
-		// resume (Dir is then the transcript's cwd) couldn't place it.
+		// resume (whose working folder is the transcript's cwd) couldn't place it.
 		{"/home/me/link/sub/d.go", "", false},
 		{"e.go", "sub/e.go", true},
 		{"./x/../f.go", "sub/f.go", true},
@@ -166,7 +166,7 @@ func TestEditPathsAgainstLinkedRootsAndDirs(t *testing.T) {
 		}
 	}
 	// A working directory outside the checkout resolves no relative path.
-	if _, ok := newEdits(&EditNaming{Tools: n.Tools, Root: linkedRoot, Dir: "/elsewhere"}).relPath("a.go"); ok {
+	if _, ok := newEdits(&EditNaming{Tools: n.Tools, Root: linkedRoot, WorkDir: "/elsewhere"}).relPath("a.go"); ok {
 		t.Fatal("a relative path from outside the checkout was kept")
 	}
 }
@@ -317,9 +317,9 @@ func TestLaunchAndResumeSpellingsGiveTheSameEvents(t *testing.T) {
 	t.Parallel()
 	const root, sub = "/work/repo", "/work/repo/sub"
 	launch := claudeEdits(root, root+"/lnk") // repo/lnk -> repo/sub
-	launch.RootResolved, launch.DirResolved = root, sub
+	launch.RootResolved, launch.WorkDir = root, sub
 	resume := claudeEdits(root, sub)
-	resume.RootResolved, resume.DirResolved = root, sub
+	resume.RootResolved, resume.WorkDir = root, sub
 	a := drain(t, newTestSource(t, editsTranscript(editsFixture, launch)))
 	b := drain(t, newTestSource(t, editsTranscript(editsFixture, resume)))
 	requireSameEvents(t, a, b)
@@ -407,8 +407,10 @@ func TestEditedIsCalledPerFilesEditedProduced(t *testing.T) {
 func TestOutsideLaunchLinkGivesTheSameEvents(t *testing.T) {
 	t.Parallel()
 	const root, sub, link = "/work/repo", "/work/repo/sub", "/home/me/link"
-	launch := &EditNaming{Tools: claudeEdits("", "").Tools, Root: root, RootResolved: root, Dir: link, DirResolved: sub}
-	resume := &EditNaming{Tools: launch.Tools, Root: root, RootResolved: root, Dir: sub, DirResolved: sub}
+	// Both resolve the working folder to sub; the launch's own spelling
+	// (link) is no input, as it would be the one difference.
+	launch := &EditNaming{Tools: claudeEdits("", "").Tools, Root: root, RootResolved: root, WorkDir: sub}
+	resume := &EditNaming{Tools: launch.Tools, Root: root, RootResolved: root, WorkDir: sub}
 	content := func(id, path string) json.RawMessage {
 		return json.RawMessage("[" + toolUse(id, "Write", path) + "]")
 	}
@@ -477,15 +479,54 @@ func TestEditedIsNotCalledByARewriteReplay(t *testing.T) {
 }
 
 // Without a resolved working folder (the agent layer couldn't resolve it),
-// a relative path is placed by nothing: Dir as given depends on how the
+// a relative path is placed by nothing: the folder as given depends on how the
 // session was found. An absolute path under the root still counts.
 func TestUnresolvedDirPlacesNoRelativePath(t *testing.T) {
 	t.Parallel()
-	e := newEdits(&EditNaming{Tools: claudeEdits("", "").Tools, Root: "/r", RootResolved: "/r", Dir: "/r/sub"})
+	e := newEdits(&EditNaming{Tools: claudeEdits("", "").Tools, Root: "/r", RootResolved: "/r"})
 	if got, ok := e.relPath("a.go"); ok {
-		t.Fatalf("relPath(a.go) = %q, want nothing without DirResolved", got)
+		t.Fatalf("relPath(a.go) = %q, want nothing without WorkDir", got)
 	}
 	if got, ok := e.relPath("/r/sub/a.go"); !ok || got != "sub/a.go" {
 		t.Fatalf("relPath(/r/sub/a.go) = %q, %v", got, ok)
+	}
+}
+
+// Rebase maps the root-relative path of each edit (an agent's nested
+// checkouts) or drops it, after the path is placed and before it is
+// checked; nil keeps it.
+func TestRebaseMapsOrDropsEditPaths(t *testing.T) {
+	t.Parallel()
+	n := claudeEdits("/r", "/r/nested/w1")
+	n.Rebase = func(rel string) (string, bool) {
+		rest, ok := strings.CutPrefix(rel, "nested/w1/")
+		switch {
+		case ok:
+			return rest, true
+		case rel == "nested/w1":
+			return "", false
+		}
+		return rel, true
+	}
+	e := newEdits(n)
+	for _, c := range []struct {
+		in, want string
+		ok       bool
+	}{
+		{"/r/nested/w1/src/a.go", "src/a.go", true},
+		{"c.go", "c.go", true}, // relative to the working folder, nested/w1
+		{"/r/src/a.go", "src/a.go", true},
+		{"/r/nested/w1", "", false},
+		{"/r/nested/w1/cafe\u0301.go", "caf\u00e9.go", true},
+	} {
+		got, ok := e.editPath(c.in)
+		if got != c.want || ok != c.ok {
+			t.Errorf("editPath(%q) = %q, %v; want %q, %v", c.in, got, ok, c.want, c.ok)
+		}
+	}
+	// A rebased path is still checked: one entire-api would drop is not sent.
+	n.Rebase = func(string) (string, bool) { return "../x.go", true }
+	if got, ok := newEdits(n).editPath("/r/a.go"); ok {
+		t.Fatalf("an invalid rebased path %q was kept", got)
 	}
 }
