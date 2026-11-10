@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01T2JT9KvaZqGjQ9Tov1wCWu",
+  "agent_id": "a3eeb6dac704fc267",
+  "subagent_type": "general-purpose",
+  "task_description": "Split the stream PR in two",
+  "token_usage": {
+    "input_tokens": 358,
+    "cache_creation_tokens": 756430,
+    "cache_read_tokens": 47388769,
+    "output_tokens": 47558,
+    "api_call_count": 175
+  },
+  "started_at": "2026-11-10T21:36:00.392192+09:00",
+  "completed_at": "2026-11-10T22:21:59.425157+09:00"
+}
