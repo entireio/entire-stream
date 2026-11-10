@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01TjmRbPJqcB67KK6WfJP2o8",
+  "agent_id": "a920189ab1b11b376",
+  "subagent_type": "general-purpose",
+  "task_description": "Implement stream Chunk 6",
+  "token_usage": {
+    "input_tokens": 142,
+    "cache_creation_tokens": 392712,
+    "cache_read_tokens": 11562507,
+    "output_tokens": 16653,
+    "api_call_count": 69
+  },
+  "started_at": "2026-11-10T18:44:42.566014+09:00",
+  "completed_at": "2026-11-10T19:00:20.315532+09:00"
+}
