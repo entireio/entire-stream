@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01C35nodRJ8oxTBYSyvJEBxC",
+  "agent_id": "ae2e0d97d3a040689",
+  "subagent_type": "general-purpose",
+  "task_description": "Review overlap heads-up spec",
+  "token_usage": {
+    "input_tokens": 42,
+    "cache_creation_tokens": 93258,
+    "cache_read_tokens": 1546322,
+    "output_tokens": 7010,
+    "api_call_count": 21
+  },
+  "started_at": "2026-11-10T11:47:27.621297+09:00",
+  "completed_at": "2026-11-10T11:49:56.338615+09:00"
+}

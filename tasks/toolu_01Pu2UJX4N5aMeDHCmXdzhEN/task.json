@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01Pu2UJX4N5aMeDHCmXdzhEN",
+  "agent_id": "a66bb6257b9085ff5",
+  "subagent_type": "general-purpose",
+  "task_description": "Write entire-api overlap plan",
+  "token_usage": {
+    "input_tokens": 218,
+    "cache_creation_tokens": 343708,
+    "cache_read_tokens": 24559799,
+    "output_tokens": 60884,
+    "api_call_count": 108
+  },
+  "started_at": "2026-11-10T12:00:50.344543+09:00",
+  "completed_at": "2026-11-10T12:25:44.580087+09:00"
+}

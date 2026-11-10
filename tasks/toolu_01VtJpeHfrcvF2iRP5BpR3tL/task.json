@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01VtJpeHfrcvF2iRP5BpR3tL",
+  "agent_id": "af58749c7450c9ada",
+  "subagent_type": "general-purpose",
+  "task_description": "Fourth review of collaboration spec",
+  "token_usage": {
+    "input_tokens": 10,
+    "cache_creation_tokens": 57656,
+    "cache_read_tokens": 277501,
+    "output_tokens": 158,
+    "api_call_count": 5
+  },
+  "started_at": "2026-11-09T18:23:35.090468+09:00",
+  "completed_at": "2026-11-09T18:24:30.106332+09:00"
+}

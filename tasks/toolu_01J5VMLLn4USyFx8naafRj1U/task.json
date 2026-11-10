@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01J5VMLLn4USyFx8naafRj1U",
+  "agent_id": "ad38a9ffe640c4b32",
+  "subagent_type": "superpowers:code-reviewer",
+  "task_description": "Review Task 2 (spec then quality)",
+  "token_usage": {
+    "input_tokens": 10,
+    "cache_creation_tokens": 77186,
+    "cache_read_tokens": 332347,
+    "output_tokens": 2190,
+    "api_call_count": 5
+  },
+  "started_at": "2026-11-10T13:08:35.217263+09:00",
+  "completed_at": "2026-11-10T13:09:48.540668+09:00"
+}

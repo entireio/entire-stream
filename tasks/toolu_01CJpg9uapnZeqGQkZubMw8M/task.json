@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01CJpg9uapnZeqGQkZubMw8M",
+  "agent_id": "a944467c07db555e1",
+  "subagent_type": "general-purpose",
+  "task_description": "Review stream plan chunks 1-2",
+  "token_usage": {
+    "input_tokens": 52,
+    "cache_creation_tokens": 153166,
+    "cache_read_tokens": 3345059,
+    "output_tokens": 406,
+    "api_call_count": 26
+  },
+  "started_at": "2026-11-09T23:33:41.59673+09:00",
+  "completed_at": "2026-11-09T23:37:56.371524+09:00"
+}

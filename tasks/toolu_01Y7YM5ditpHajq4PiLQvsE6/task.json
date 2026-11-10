@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01Y7YM5ditpHajq4PiLQvsE6",
+  "agent_id": "ad3a336d95c896030",
+  "subagent_type": "Explore",
+  "task_description": "Map entire-api conventions for plan",
+  "token_usage": {
+    "input_tokens": 96,
+    "cache_creation_tokens": 194158,
+    "cache_read_tokens": 6247251,
+    "output_tokens": 15396,
+    "api_call_count": 48
+  },
+  "started_at": "2026-11-09T21:11:05.49077+09:00",
+  "completed_at": "2026-11-09T21:16:00.493558+09:00"
+}

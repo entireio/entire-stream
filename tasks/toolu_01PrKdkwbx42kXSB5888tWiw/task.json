@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01PrKdkwbx42kXSB5888tWiw",
+  "agent_id": "a35de763dcec2ac45",
+  "subagent_type": "general-purpose",
+  "task_description": "Write entire-api collaboration plan",
+  "token_usage": {
+    "input_tokens": 362,
+    "cache_creation_tokens": 4035488,
+    "cache_read_tokens": 103406172,
+    "output_tokens": 194624,
+    "api_call_count": 177
+  },
+  "started_at": "2026-11-09T21:17:34.421726+09:00",
+  "completed_at": "2026-11-09T22:30:09.921604+09:00"
+}

@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01TGEsnwsAdrCotffDUmLNrJ",
+  "agent_id": "a95412c387d13475d",
+  "subagent_type": "general-purpose",
+  "task_description": "Write entire-stream overlap plan",
+  "token_usage": {
+    "input_tokens": 318,
+    "cache_creation_tokens": 844920,
+    "cache_read_tokens": 45893214,
+    "output_tokens": 60014,
+    "api_call_count": 158
+  },
+  "started_at": "2026-11-10T12:00:50.351925+09:00",
+  "completed_at": "2026-11-10T12:42:09.694559+09:00"
+}

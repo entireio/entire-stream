@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01UA3zTB9WDURA3LNgQpNQBo",
+  "agent_id": "aeb8b03ece3fc4b18",
+  "subagent_type": "general-purpose",
+  "task_description": "Review overlap stream plan chunks 1-3",
+  "token_usage": {
+    "input_tokens": 52,
+    "cache_creation_tokens": 156786,
+    "cache_read_tokens": 3176880,
+    "output_tokens": 10889,
+    "api_call_count": 26
+  },
+  "started_at": "2026-11-10T12:42:45.060574+09:00",
+  "completed_at": "2026-11-10T12:47:36.099153+09:00"
+}

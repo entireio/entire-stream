@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01CMR5ZUj4a1NadQykomysYn",
+  "agent_id": "a44d2da105bcd7db4",
+  "subagent_type": "general-purpose",
+  "task_description": "Re-review fixed stream plan",
+  "token_usage": {
+    "input_tokens": 32,
+    "cache_creation_tokens": 170689,
+    "cache_read_tokens": 1937054,
+    "output_tokens": 13285,
+    "api_call_count": 16
+  },
+  "started_at": "2026-11-09T23:52:56.659011+09:00",
+  "completed_at": "2026-11-09T23:57:12.929088+09:00"
+}

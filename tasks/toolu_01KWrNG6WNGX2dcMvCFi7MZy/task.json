@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01KWrNG6WNGX2dcMvCFi7MZy",
+  "agent_id": "a795f1acb935f65dd",
+  "subagent_type": "general-purpose",
+  "task_description": "Review collaboration spec",
+  "token_usage": {
+    "input_tokens": 14,
+    "cache_creation_tokens": 80385,
+    "cache_read_tokens": 427751,
+    "output_tokens": 5598,
+    "api_call_count": 7
+  },
+  "started_at": "2026-11-09T18:05:31.774971+09:00",
+  "completed_at": "2026-11-09T18:07:01.09105+09:00"
+}

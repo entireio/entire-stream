@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01LXNVypBXXeRmGQ826gRYbY",
+  "agent_id": "af4b01e63a2023877",
+  "subagent_type": "general-purpose",
+  "task_description": "Re-review collaboration spec",
+  "token_usage": {
+    "input_tokens": 8,
+    "cache_creation_tokens": 75942,
+    "cache_read_tokens": 184542,
+    "output_tokens": 2362,
+    "api_call_count": 4
+  },
+  "started_at": "2026-11-09T18:18:58.98278+09:00",
+  "completed_at": "2026-11-09T18:20:16.574378+09:00"
+}

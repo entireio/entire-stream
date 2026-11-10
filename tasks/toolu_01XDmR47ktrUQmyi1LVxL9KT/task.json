@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01XDmR47ktrUQmyi1LVxL9KT",
+  "agent_id": "a77e9ea9fee270ffa",
+  "subagent_type": "superpowers:code-reviewer",
+  "task_description": "Review the review-fix commit",
+  "token_usage": {
+    "input_tokens": 26,
+    "cache_creation_tokens": 102787,
+    "cache_read_tokens": 1157469,
+    "output_tokens": 119,
+    "api_call_count": 13
+  },
+  "started_at": "2026-11-10T14:31:53.773584+09:00",
+  "completed_at": "2026-11-10T14:35:21.465524+09:00"
+}

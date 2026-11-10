@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01EL1jDqYGa45dWdwDtdocfK",
+  "agent_id": "a4d2a0d4e9426db6e",
+  "subagent_type": "general-purpose",
+  "task_description": "Implement Task 1: migration and purge",
+  "token_usage": {
+    "input_tokens": 16,
+    "cache_creation_tokens": 68176,
+    "cache_read_tokens": 450022,
+    "output_tokens": 1123,
+    "api_call_count": 8
+  },
+  "started_at": "2026-11-10T13:04:45.368278+09:00",
+  "completed_at": "2026-11-10T13:05:38.759996+09:00"
+}

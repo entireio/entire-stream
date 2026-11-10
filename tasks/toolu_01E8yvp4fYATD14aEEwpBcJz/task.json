@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01E8yvp4fYATD14aEEwpBcJz",
+  "agent_id": "a2dea68018756c8be",
+  "subagent_type": "general-purpose",
+  "task_description": "Fix adversarial review findings",
+  "token_usage": {
+    "input_tokens": 150,
+    "cache_creation_tokens": 437563,
+    "cache_read_tokens": 12402832,
+    "output_tokens": 22905,
+    "api_call_count": 71
+  },
+  "started_at": "2026-11-10T14:00:52.148443+09:00",
+  "completed_at": "2026-11-10T14:25:12.452624+09:00"
+}

@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_015RS8BdqW9p5fY6yaFD2vxp",
+  "agent_id": "abb8d34ca168f02e9",
+  "subagent_type": "superpowers:code-reviewer",
+  "task_description": "Adversarial review of overlaps branch",
+  "token_usage": {
+    "input_tokens": 64,
+    "cache_creation_tokens": 147320,
+    "cache_read_tokens": 3938373,
+    "output_tokens": 24559,
+    "api_call_count": 32
+  },
+  "started_at": "2026-11-10T13:53:56.788989+09:00",
+  "completed_at": "2026-11-10T14:00:21.970729+09:00"
+}

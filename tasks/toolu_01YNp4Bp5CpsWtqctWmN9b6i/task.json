@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01YNp4Bp5CpsWtqctWmN9b6i",
+  "agent_id": "adea3c1f7c7cb6ad8",
+  "subagent_type": "general-purpose",
+  "task_description": "Review overlap API plan chunks 1-2",
+  "token_usage": {
+    "input_tokens": 36,
+    "cache_creation_tokens": 119155,
+    "cache_read_tokens": 1858727,
+    "output_tokens": 2431,
+    "api_call_count": 18
+  },
+  "started_at": "2026-11-10T12:26:06.766494+09:00",
+  "completed_at": "2026-11-10T12:29:09.142191+09:00"
+}
