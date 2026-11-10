@@ -132,7 +132,7 @@ func TestClaudeLaunchesTheChosenSession(t *testing.T) {
 				}
 			}
 			var term syncBuffer
-			err := Run(t.Context(), append(r.args, append([]string{"--"}, tt.args...)...), strings.NewReader(""), &term, &term)
+			err := Run(t.Context(), append(r.args, append([]string{"--no-heads-up", "--"}, tt.args...)...), strings.NewReader(""), &term, &term)
 			got := r.agentArgs(t)
 			id, ok := tt.want(got)
 			if !ok {

@@ -61,7 +61,8 @@ Entire. Exits with Claude's exit code. Arguments after -- go to Claude:
 supported). While Claude runs, status goes to the session's log,
 .entire/tmp/logs/claude-<session ID>.log; the terminal hears only of problems.
 When another live session of the repo edits a file this one edited, you hear
-of it (the log, a desktop notification); --no-heads-up turns that off.
+of it (the log, a desktop notification) and so does Claude, at its next step,
+as information only; --no-heads-up turns that off.
 `
 
 // piAbout describes `entire stream pi` in its -h.
@@ -152,7 +153,7 @@ func (o *streamOptions) define(flags *flag.FlagSet) {
 // defineHeadsUp adds --no-heads-up, of the commands that stream Claude
 // sessions.
 func (o *streamOptions) defineHeadsUp(flags *flag.FlagSet) {
-	flags.BoolVar(&o.noHeadsUp, "no-heads-up", false, "Claude sessions: don't tell (the log, the desktop) of other live sessions editing the same files")
+	flags.BoolVar(&o.noHeadsUp, "no-heads-up", false, "Claude sessions: don't tell (the log, the desktop, Claude) of other live sessions editing the same files")
 }
 
 // usage is the command's help: what it does, its commands and its flag.

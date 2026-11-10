@@ -113,7 +113,7 @@ func runAttach(ctx context.Context, args []string, errout io.Writer) error {
 // session's log. A client that stopped for good is the error (said once:
 // the summary leaves it to the error), with a hint when no --context was
 // given. With headsUp, the session's overlaps are told to its person (the
-// status log, the desktop).
+// status log, the desktop); a running agent can't be given a hook.
 func attachSession(ctx context.Context, o streamOptions, project *gitCheckout, status *statusWriter, id, dir string, headsUp bool,
 	follow func(ctx context.Context, st *linkStarter) error,
 ) error {
@@ -132,7 +132,7 @@ func attachSession(ctx context.Context, o streamOptions, project *gitCheckout, s
 	defer context.AfterFunc(s.client.Context(), cancel)()
 	stopHeadsUp := func() {}
 	if headsUp {
-		stopHeadsUp = startHeadsUp(followCtx, s, id, status.line)
+		_, stopHeadsUp = startHeadsUp(followCtx, s, id, status.line)
 	}
 	err = follow(followCtx, s.starter)
 	cancel()
