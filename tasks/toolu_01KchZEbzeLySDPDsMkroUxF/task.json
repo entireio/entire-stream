@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01KchZEbzeLySDPDsMkroUxF",
+  "agent_id": "a142164884c5223a5",
+  "subagent_type": "general-purpose",
+  "task_description": "Fix whole-branch review minors",
+  "token_usage": {
+    "input_tokens": 58,
+    "cache_creation_tokens": 104184,
+    "cache_read_tokens": 2784923,
+    "output_tokens": 8395,
+    "api_call_count": 29
+  },
+  "started_at": "2026-11-10T20:53:41.816272+09:00",
+  "completed_at": "2026-11-10T21:01:22.336361+09:00"
+}
