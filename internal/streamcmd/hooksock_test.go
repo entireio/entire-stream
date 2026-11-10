@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -300,6 +301,44 @@ func TestHookAcknowledgesOnlyWhatItPrinted(t *testing.T) {
 	}
 	if out := hookOutput(t, socketFlag, sock.path, eventFlag, claude.UserPromptSubmit); !strings.Contains(out, `a.go`) {
 		t.Fatalf("the next hook printed %q", out)
+	}
+}
+
+// The hook command, run by a shell as Claude runs it, reaches the socket
+// from a program whose path has a space and a quote.
+func TestHookCommandRunsInAShell(t *testing.T) {
+	t.Parallel()
+	sock, _ := servedHeadsUp(t, overlap("o1", "o1", "bob", "a.go", time.Minute, false))
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "my bin", "it's")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "entire-stream")
+	if err := os.Symlink(exe, link); err != nil {
+		t.Fatal(err)
+	}
+	var settings struct {
+		Hooks map[string][]struct {
+			Hooks []struct {
+				Command string `json:"command"`
+			} `json:"hooks"`
+		} `json:"hooks"`
+	}
+	args, err := withHeadsUp(nil, "/", headsUpHooks(link, sock.path), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(args[1]), &settings); err != nil {
+		t.Fatal(err)
+	}
+	command := settings.Hooks[claude.UserPromptSubmit][0].Hooks[0].Command
+	out, err := exec.CommandContext(t.Context(), "/bin/sh", "-c", command).Output()
+	if err != nil || !strings.Contains(string(out), `\"a.go\"`) || !strings.Contains(string(out), claude.UserPromptSubmit) {
+		t.Fatalf("%s printed %q, %v", command, out, err)
 	}
 }
 

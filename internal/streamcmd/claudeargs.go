@@ -69,6 +69,8 @@ type sessionChoice struct {
 	resume             string // the last --resume's value ("" when absent or without a value)
 	hasResume, hasFork bool
 	continues          []argAt // where --continue / -c are
+	settings           []argAt // where --settings is (--settings <v> or --settings=<v>)
+	first              string  // the first positional argument ("" when none): a subcommand, or the prompt
 }
 
 // argAt is an option's place: its argument and, for a short option in a
@@ -94,6 +96,8 @@ func scanClaudeArgs(args []string) sessionChoice {
 			c.hasFork = true
 		case "continue":
 			c.continues = append(c.continues, at)
+		case "settings":
+			c.settings = append(c.settings, at)
 		}
 	}
 	// value takes the value of an option of kind that is not attached:
@@ -110,6 +114,9 @@ func scanClaudeArgs(args []string) sessionChoice {
 			break
 		}
 		if !isOption(a) {
+			if c.first == "" {
+				c.first = a
+			}
 			continue // a positional argument, or the next value of a variadic option
 		}
 		if long, ok := strings.CutPrefix(a, "--"); ok {
