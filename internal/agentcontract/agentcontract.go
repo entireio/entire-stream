@@ -192,6 +192,7 @@ func RunTTY(t *testing.T, c Checkout, env []string, done func() bool, command st
 	// Only when the test itself ends: the run timeout below stops the agent
 	// first, as script's death would leave it running.
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 5 * time.Second // the terminal's output copy, if something still holds it
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start %s: %v", command, err)
 	}
@@ -213,7 +214,12 @@ func RunTTY(t *testing.T, c Checkout, env []string, done func() bool, command st
 	if agent != 0 {
 		stopGroup(t, agent, command)
 	}
-	stopGroup(t, cmd.Process.Pid, "script")
+	// script is this test's child: once killed it stays a zombie, which on
+	// Linux still counts in its group, until Wait reaps it. So kill, then
+	// Wait, rather than polling the group as for the agent.
+	if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil && !exited(err) {
+		t.Errorf("stop script (group %d): %v", cmd.Process.Pid, err)
+	}
 	waitErr := cmd.Wait() // stopped: an error is expected
 	t.Logf("%s %s (in %s, terminal, process group %d): %v\n%s", command, strings.Join(args, " "), c.Cwd, agent, waitErr, tail(out.Bytes()))
 	if !ok {
