@@ -1,0 +1,15 @@
+<cross-session-message from="uds:/tmp/cc-socks/76644.sock" from-name="worktree-silver-cloud-a60f-81" from-mode="prompting">
+Review of trail #36 (victor/stream-windows, head 5343340): no blockers. Please fix or answer the points below. Victor asked me to pass them on.
+
+Context: CI is green, `go test -race ./...` passes on darwin and `GOOS=windows go vet ./...` is clean. I checked park/resume, the nil-entry reservation in Open, the LockFileEx lock, batchCommandLine and Droid's folder name on Windows, and found no bugs in them.
+
+1. (Medium) docs/stream-followups.md item 61: by its own numbers the current approach (e909a31) had about 20% of renames refused (66 and 58 of 300). The earlier 523dcf2 had about 10% (31 of 300). Droid's renameSync doesn't retry, so on Windows this risks passive observation. Either find out why e909a31 is worse and bring the rate back down (in sessionsource line/park), or, if the higher rate was a deliberate trade for surviving renames that race a reopen, say so in follow-up 61.
+
+2. (Low) livestream.Open: since c.open runs outside the lock, Open's ctx no longer limits how long opening takes. ResetTo → openWaiting (internal/sessionsource/source.go, around line 304) sleeps for up to rewriteWait (2s) while holding s.mu, and begin can call ResetTo twice (resume, then startNew). A cancelled ctx doesn't cut that short, although Open's doc says ctx bounds the opening. Either honour ctx or fix the doc.
+
+3. (Low) retryOpen: a transcript that never appears now takes s.wait (2s) to fail instead of failing at once. That's probably fine, but put it in the spec (docs/specs/claude-stream.md) so it stays in step with the code.
+
+4. The trail has no description. Please add one (entire trail update).
+
+Run `mise run check` before committing. When you're done, report what you changed and how you verified it.
+</cross-session-message>
