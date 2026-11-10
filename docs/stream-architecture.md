@@ -47,8 +47,8 @@ protocol    │ livestream                                             │ ─�
 
 | Layer | Package | Imports | Must not know |
 | --- | --- | --- | --- |
-| Command | `internal/streamcmd` (binary `cmd/entire-stream`) | everything below, `localfs` | any layer's internals |
-| Agent | `internal/claude` | `sessionsource`, `trigger`, `cli/transcript` (adapter constructor only), `localfs` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings |
+| Command | `internal/streamcmd` (binary `cmd/entire-stream`) | everything below, `localfs`, `x/sys/unix` (the heads-up socket's peer credentials) | any layer's internals |
+| Agent | `internal/claude` | `sessionsource`, `trigger`, `cli/transcript` (adapter constructor only), `localfs` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings (beyond `HooksOff` reading which disable hooks, and the heads-up's hooks for one run's `--settings`) |
 | Agent | `internal/pi` | like `claude` | HTTP, git, seq/ack, event shapes |
 | Agent | `internal/droid` | like `claude` | HTTP, git, seq/ack, event shapes |
 | Agent | `internal/cursor` | like `claude` | HTTP, git, seq/ack, event shapes, Cursor's database |
@@ -220,7 +220,13 @@ discovery, which CLI adapter to build
 (`<parent>:agent:<agentId>`, the child stream's ID) and described (`Agent`
 input's `subagent_type` and `description`), Claude's edit tools and its
 worktrees inside the checkout (`.claude/worktrees/<name>/`, re-rooted:
-`edits.go`). It maps all of it onto `Start`,
+`edits.go`), which of Claude's settings files turn off hooks passed on
+its command line (`HooksOff`, read only: `hooks.go`), and the heads-up's
+hooks for one run (`settings.go`: the `UserPromptSubmit` and `PostToolUse`
+hooks and the edit tools' matcher, their merge into an owner's
+`--settings`, inline or a file written by the caller, claude's
+subcommands, which run no session, and a hook's `additionalContext`
+answer). It maps all of it onto `Start`,
 `Changed`, `Ended` and `Stop`.
 
 **Promises:** only the one session it was given (and its subagents) is read;
@@ -451,10 +457,22 @@ own beyond wiring and printing status:
   `--no-heads-up`): the poller (`headsup.go`: `startHeadsUp` asks for the
   root session's overlaps every 10 s and after `Options.Edited`, tells the
   status log and the desktop once per overlap, keeps what was told through
-  `LoadHeadsUp`/`SaveHeadsUp`) and desktop notifications (`notify.go`: argv
-  only, at most one a minute). It only reads and tells the person: the
-  agent is not told (its note comes in a later change).
-  `--no-heads-up` turns it off ([the heads-up](specs/claude-stream.md#overlap-heads-up)).
+  `LoadHeadsUp`/`SaveHeadsUp`), desktop notifications (`notify.go`: argv
+  only, at most one a minute), and for `claude` only the agent's note
+  (`hookAgent`): the per-session socket in a private per-user folder and
+  the hidden `heads-up` hook subcommand (`hooksock.go`, peer checks in
+  `peer_<os>.go`), and the hooks passed with `--settings`
+  (`claudesettings.go`: the subcommand's command line, the private merged
+  file; the settings and their merge are `claude`'s). This hook and socket are the one approved
+  exception to hook-free observation ([`entire stream`](specs/stream-command.md#commands)):
+  they don't find or follow sessions, which stays hook-free, but hand the
+  agent a note. The hook is passed for the run only (nothing is written to
+  Claude's settings) and, being a short-lived subprocess, gets the note
+  from the running stream over the socket and acknowledges it, so a note is
+  given once. The socket is private: a per-user 0700 folder, a 0600
+  socket, the peer's credentials checked on Linux and macOS (the folder
+  check alone elsewhere), and only sockets no run answers pruned.
+  `--no-heads-up` removes it ([the heads-up](specs/claude-stream.md#overlap-heads-up)).
 - `entire stream version`: the build (`Version`: the release version
   goreleaser sets with `-X`, else the module version Go stamped, else `dev`,
   then the commit from `debug.ReadBuildInfo`).
@@ -489,7 +507,7 @@ by `.github/workflows/release.yml` on a `v*` tag.
 | An agent driven over ACP | An agent package whose trigger is the ACP connection instead of file watching (a sibling of `FileWatch` in `trigger` if more than one agent needs it) | Nothing; it calls the same `Changed` / `Ended` |
 | The repo's redaction settings (custom rules, PII) | A CLI helper that loads a repo's redaction config, called by `streamcmd` before streaming; `sessionsource` keeps calling `redact.JSONLBytes` | Format bump, or the config's fingerprint in the format |
 | Turn lifecycle (`turn.start`, `turn.end`) | Markers from the CLI adapter, turned into events in `sessionsource` | Format version bump; agent packages unchanged |
-| The heads-up for another agent (Pi, Droid, Cursor, Codex) | Its agent package sets `Transcript.Edits` | Nothing in `sessionsource` or `livestream` |
+| The heads-up for another agent (Pi, Droid, Cursor, Codex) | Its agent package sets `Transcript.Edits`; its own hook or plugin mechanism for the agent's note, in `streamcmd` | Nothing in `sessionsource` or `livestream` |
 | `subagent.spawned` for another agent | Its agent package sets `Transcript.Subagents`; its CLI adapter sets `result.agent.id` | Nothing in `sessionsource` |
 | New event kinds in general | Produced in `sessionsource`, sent unchanged by `livestream` | `livestream` only if the kind needs special handling (it shouldn't) |
 | Heartbeat | `livestream` (outside the seq space) | Needs the server's empty-batch support first |

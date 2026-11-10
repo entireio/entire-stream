@@ -6,7 +6,10 @@ code: the Claude, Pi, Factory AI Droid and Cursor live streams.
 - `cmd/entire-stream`: the `entire stream` external command (`entire stream
   claude`, `entire stream pi`, `entire stream droid`, `entire stream cursor`,
   `entire stream attach claude:<id>|pi:<id>|droid:<id>|cursor:<id>`, `entire
-  stream list [--live]`, `entire stream agent-help`). It installs no hooks.
+  stream list [--live]`, `entire stream agent-help`). It installs no hooks
+  (nothing is written to an agent's settings); `entire stream claude`
+  passes Claude one heads-up hook for that run only, on its command line
+  (below).
 - `tools/stream-replay`: developer tool, not shipped. It replays a
   transcript to entire-api and checks the server's snapshot (`--check`).
 - `tools/live-session-fake`: developer tool, not shipped. It plays scripted
@@ -50,6 +53,14 @@ stream state and the tests the spec lists are in scope.
 - Preserve the essential behaviour: passive observation (nothing prompts or
   controls the agent, nothing is written to its settings), session isolation,
   no lost or duplicated events, and honest delivery status.
+- The one exception to passive observation: `entire stream claude` passes
+  Claude, for that run only and on its command line (`--settings`), a
+  `UserPromptSubmit` and a `PostToolUse` hook whose note (another live
+  session also edited a file this one edited) is added to the agent's
+  context as information only. It never prompts, blocks or controls the
+  agent, nothing is written to Claude's settings (an owner's `--settings`
+  file is merged into a private copy for the run, removed at exit), and
+  `--no-heads-up` turns it off.
 - Test the uncertain behaviour and the real integration boundaries (fake
   `claude`, `pi`, `droid`, `cursor-agent` and `entire` on `PATH`, an `httptest` model of
   entire-api, and runs against a local entire-api checked with

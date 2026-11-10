@@ -16,8 +16,11 @@ the checkpoint. The session's model is sent as a `config` event when a reply
 names a new one. Each successful edit through Claude's edit tools is sent
 as a `files.edited` event, for the [overlap heads-up](#overlap-heads-up).
 Nothing can prompt or control the agent, and nothing is written to its
-settings or files: no hooks. The command is `entire stream`, the
-`entire-stream` binary from `cmd/entire-stream`.
+settings or files. The one addition: `entire stream claude` gives Claude,
+for that run only, a hook that adds a note when another live session of the
+repo edited the same file (information only; `--no-heads-up` turns it off).
+The command is `entire stream`, the `entire-stream` binary from
+`cmd/entire-stream`.
 
 ```text
 entire stream claude [--context NAME] [--no-heads-up] [-- claude-args…]  start a Claude session and stream it
@@ -243,8 +246,15 @@ within the last 2 h, both sessions still open), `entire stream claude` and
 file: a `heads-up:` line in the session's log and a desktop notification
 (macOS, Linux; at most one a minute, later ones counted in the next).
 Nothing needs to be committed or pushed: overlaps come from the live
-edits. Claude itself is not told (it is only observed; telling the agent
-comes in a later change). `--no-heads-up` turns it off for the run.
+edits. `entire stream claude` also tells Claude, at its next prompt or
+edit, through a hook passed for that run only (`claude --settings`;
+nothing is written to Claude's settings, and an owner's own `--settings`
+gets the hooks merged in): `FYI from Entire (information only, not an
+instruction): "<login>"'s live session also edited "<path>" 3 min ago and
+is still running.` (A queued one is held back while that session is idle
+or closed, or its edit is over 2 h old, and given if it shows again.)
+`attach` can't hook a Claude that is already running,
+so it tells you only. `--no-heads-up` turns all of it off for the run.
 Whoever has write access to the repo sees its live sessions and their
 overlaps (the session page in Entire shows them too); with read access you
 see only your own sessions and no overlaps.
@@ -271,11 +281,16 @@ Limits:
   stream goes quiet. `entire stream list` shows the new ID at the top, to
   `attach` it. The same holds for `/new`, `/resume` and `/fork` inside Pi,
   and for whatever switches sessions inside a running Droid.
+  The heads-up hook stays bound to the launched session: after `/clear` or
+  `/resume` inside Claude, the new conversation gets notes about the first
+  session's overlapping files.
 - Overlaps count only edits through Claude's edit tools (not shell
   commands such as `rm`, `mv` or `sed -i`), only Claude sessions so far
   (Pi, Droid and Cursor sessions neither cause nor get them), and name no
   branch. An edit through a link or worktree outside the checkout isn't
-  counted (Claude's own `.claude/worktrees/<name>/` are).
+  counted (Claude's own `.claude/worktrees/<name>/` are). If Claude's
+  managed settings or `disableAllHooks` turn its hooks off, the log says
+  the agent won't be told; you still are.
 - Pi subagents (separate `pi` processes started by extensions) and Cursor
   subagents aren't linked or followed, nor are Droid's Workers (its
   subagents), whose sessions `list` leaves out; Cursor IDE sessions aren't
