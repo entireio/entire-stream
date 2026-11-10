@@ -78,6 +78,7 @@ var layers = []layer{
 		module + "/internal/livestream",
 		module + "/internal/entireapi",
 		module + "/internal/localfs",
+		"golang.org/x/sys/unix",
 	}},
 }
 

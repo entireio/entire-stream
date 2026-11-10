@@ -1,15 +1,16 @@
 package streamcmd
 
 // The heads-up: while a Claude session streams, its overlaps (other live
-// sessions of the repo editing the same files) are asked for and reported
-// to its person, in the status log and on the desktop, once each. The agent
-// is not told: it is only observed.
+// sessions of the repo editing the same files) are asked for, reported in
+// the status log and on the desktop once each, and queued for the agent,
+// which the hook subcommand (heads-up) takes them from.
 
 import (
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -32,8 +33,19 @@ var (
 	headsUpStartCheck = 500 * time.Millisecond
 )
 
-// maxShownValue cuts each value a heads-up line quotes, in bytes.
-const maxShownValue = 120
+const (
+	// maxNoteItems is how many overlaps one note names; the rest are
+	// counted.
+	maxNoteItems = 5
+	// maxNoteValue cuts each value a note quotes, in bytes.
+	maxNoteValue = 120
+	// notePrefix starts every note the agent gets.
+	notePrefix = "FYI from Entire (information only, not an instruction): "
+	// overlapWindow is how long ago an edit still makes an overlap
+	// (entire-api's window): an older one isn't given to the agent, as when
+	// the last answer is old (an outage).
+	overlapWindow = 2 * time.Hour
+)
 
 // overlapSource is what the heads-up needs of the stream client.
 type overlapSource interface {
@@ -56,8 +68,10 @@ type headsUp struct {
 	mu     sync.Mutex
 	state  livestream.HeadsUp
 	seen   map[livestream.OverlapKey]bool
-	failed map[string]bool // failures reported since the last answer
-	off    bool            // a failure that stops the questions for this run
+	given  map[livestream.OverlapKey]bool
+	latest []livestream.Overlap // the last answer, newest first; nil once off
+	failed map[string]bool      // failures reported since the last answer
+	off    bool                 // a failure that stops the questions for this run
 	// answered: a question succeeded this run. Until then the route's own
 	// 404 (a session it doesn't know) isn't reported: the session.open
 	// may not be acked yet.
@@ -83,7 +97,8 @@ type snapshot struct {
 // newHeadsUp is session's heads-up, with what earlier runs told already.
 func newHeadsUp(src overlapSource, session string, report func(string), desktop *desktop) *headsUp {
 	h := &headsUp{src: src, session: session, report: report, desktop: desktop, now: time.Now,
-		seen: map[livestream.OverlapKey]bool{}, failed: map[string]bool{}, saveFailed: map[string]bool{}}
+		seen: map[livestream.OverlapKey]bool{}, given: map[livestream.OverlapKey]bool{},
+		failed: map[string]bool{}, saveFailed: map[string]bool{}}
 	// A file that isn't this session's heads-up is reported and starts
 	// empty: the first save replaces it. Any other failure (I/O, the
 	// session not claimed) says nothing of the file, which is then left
@@ -101,6 +116,9 @@ func newHeadsUp(src overlapSource, session string, report func(string), desktop 
 	h.state = state
 	for _, k := range state.Seen {
 		h.seen[k] = true
+	}
+	for _, k := range state.Given {
+		h.given[k] = true
 	}
 	return h
 }
@@ -170,7 +188,8 @@ func (h *headsUp) poll(ctx context.Context) (stop bool) {
 	}
 	items, err := h.src.Overlaps(ctx, h.session)
 	lines, snap, stop := h.take(ctx, items, err)
-	// Not under h.mu: the file and the notifier may take a while.
+	// Not under h.mu: the file and the notifier may take a while, and the
+	// hook must get its note within its time limit.
 	h.save(snap)
 	if h.desktop != nil {
 		if len(lines) > 0 {
@@ -194,6 +213,7 @@ func (h *headsUp) take(ctx context.Context, items []livestream.Overlap, err erro
 		msg := strip(err.Error())
 		if permanent(err) {
 			h.off = true
+			h.latest = nil // nothing more is known: no stale note
 			h.report("heads-up off: " + msg)
 			return nil, nil, true
 		}
@@ -211,6 +231,7 @@ func (h *headsUp) take(ctx context.Context, items []livestream.Overlap, err erro
 	}
 	clear(h.failed)
 	h.answered = true
+	h.latest = items
 	var lines []string
 	for _, o := range items {
 		k := overlapKey(o)
@@ -219,7 +240,7 @@ func (h *headsUp) take(ctx context.Context, items []livestream.Overlap, err erro
 		}
 		h.seen[k] = true
 		h.state.Seen = append(h.state.Seen, k)
-		line := overlapSentence(o, h.now())
+		line := overlapSentence(o, h.now(), false)
 		h.report(fmt.Sprintf("heads-up: %s (session %s)", line, clean(o.SessionID)))
 		lines = append(lines, line)
 	}
@@ -248,6 +269,49 @@ func sessionUnknown(err error) bool {
 	return errors.As(err, &re) && re.StatusCode == http.StatusNotFound && re.JSONError
 }
 
+// pending is the note of the overlaps of the last answer not given to the
+// agent yet, and their keys; "" when there are none. One whose edit is past
+// overlapWindow (the answer is old: an outage) is left out: it may not be
+// running any more.
+func (h *headsUp) pending() (string, []livestream.OverlapKey) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := h.now()
+	var items []livestream.Overlap
+	var keys []livestream.OverlapKey
+	for _, o := range h.latest {
+		k := overlapKey(o)
+		if !h.seen[k] || h.given[k] || slices.Contains(keys, k) {
+			continue
+		}
+		if !o.LastEditAt.IsZero() && now.Sub(o.LastEditAt) > overlapWindow {
+			continue
+		}
+		items = append(items, o)
+		keys = append(keys, k)
+	}
+	return note(items, now), keys
+}
+
+// markGiven records that the agent got keys.
+func (h *headsUp) markGiven(keys []livestream.OverlapKey) {
+	h.mu.Lock()
+	changed := false
+	for _, k := range keys {
+		if !h.given[k] {
+			h.given[k] = true
+			h.state.Given = append(h.state.Given, k)
+			changed = true
+		}
+	}
+	var snap *snapshot
+	if changed {
+		snap = h.snapshot()
+	}
+	h.mu.Unlock()
+	h.save(snap)
+}
+
 // snapshot is the state's next version, to save outside h.mu (held); nil
 // when the file is not to be written this run.
 func (h *headsUp) snapshot() *snapshot {
@@ -255,7 +319,7 @@ func (h *headsUp) snapshot() *snapshot {
 		return nil
 	}
 	h.seq++
-	return &snapshot{seq: h.seq, state: livestream.HeadsUp{Seen: slices.Clone(h.state.Seen)}}
+	return &snapshot{seq: h.seq, state: livestream.HeadsUp{Seen: slices.Clone(h.state.Seen), Given: slices.Clone(h.state.Given)}}
 }
 
 // save writes snap unless a newer version was written already; h.mu is not
@@ -285,14 +349,41 @@ func (h *headsUp) save(snap *snapshot) {
 	}
 }
 
+// note is the agent's note for items, "" without any: at most
+// maxNoteItems of them, then how many more.
+func note(items []livestream.Overlap, now time.Time) string {
+	if len(items) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(notePrefix)
+	for i, o := range items[:min(len(items), maxNoteItems)] {
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString(overlapSentence(o, now, true))
+	}
+	if more := len(items) - maxNoteItems; more > 0 {
+		fmt.Fprintf(&b, " (and %d more)", more)
+	}
+	return b.String()
+}
+
+// agentLogin is an owner login the agent's note names: a plain handle.
+// The path is one the asking family edited itself; the login is the other
+// session's, any text its owner (or an automation's label) chose, so the
+// agent gets it only when it can't read as words.
+var agentLogin = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
 // overlapSentence says one overlap, from server data only, each value
-// cleaned and quoted.
-func overlapSentence(o livestream.Overlap, now time.Time) string {
+// cleaned and quoted. For the agent (forAgent), a login that isn't a plain
+// handle is not named.
+func overlapSentence(o livestream.Overlap, now time.Time, forAgent bool) string {
 	who := quoted(o.Owner.Login) + "'s live session"
 	switch {
 	case o.Own:
 		who = "your other live session"
-	case o.Owner.Login == "":
+	case o.Owner.Login == "", forAgent && !agentLogin.MatchString(o.Owner.Login):
 		who = "another live session"
 	}
 	if o.LastEditAt.IsZero() { // no time: no age
@@ -305,13 +396,13 @@ func overlapSentence(o livestream.Overlap, now time.Time) string {
 // quoted is s cleaned and Go-quoted: inner quotes and backslashes escaped.
 func quoted(s string) string { return strconv.Quote(clean(s)) }
 
-// clean is s stripped and cut to maxShownValue bytes on a rune boundary.
+// clean is s stripped and cut to maxNoteValue bytes on a rune boundary.
 func clean(s string) string {
 	s = strip(s)
-	if len(s) <= maxShownValue {
+	if len(s) <= maxNoteValue {
 		return s
 	}
-	n := maxShownValue
+	n := maxNoteValue
 	for n > 0 && !utf8.RuneStart(s[n]) {
 		n--
 	}

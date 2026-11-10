@@ -1,0 +1,326 @@
+package streamcmd
+
+// The hook's channel to the running `entire stream`: a unix socket per
+// session, in a folder only this user can open, which answers each
+// connection with the note of the overlaps not given to the agent yet.
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/entireio/entire-stream/internal/claude"
+)
+
+const (
+	// headsUpCmd is the hidden subcommand the hooks run.
+	headsUpCmd = "heads-up"
+	// hookWait bounds the hook subcommand, connecting and reading, and the
+	// socket's wait for its acknowledgement.
+	hookWait = 200 * time.Millisecond
+	// maxSocketPath is the longest unix socket path (macOS's sun_path,
+	// less its NUL).
+	maxSocketPath = 103
+	// maxNoteBytes bounds what the subcommand reads.
+	maxNoteBytes = 16 << 10
+)
+
+// socketDir is the folder of the sessions' sockets: entire-stream in
+// $XDG_RUNTIME_DIR on Linux when that is an absolute path to an existing
+// folder of this user's (the user's own, short), else entire-stream-<uid>
+// in $TMPDIR (named by the user, so one user's folder in a shared /tmp
+// doesn't lock others out).
+func socketDir() string {
+	if d := os.Getenv("XDG_RUNTIME_DIR"); runtime.GOOS == "linux" && filepath.IsAbs(d) {
+		if info, err := os.Lstat(d); err == nil && info.IsDir() && ownedByMe(info) { //nolint:gosec // the user's own runtime folder, checked here
+			return filepath.Join(d, "entire-stream")
+		}
+	}
+	return filepath.Join(os.TempDir(), "entire-stream-"+strconv.Itoa(os.Getuid()))
+}
+
+// socketPath is the socket of session id streamed from checkout repo: a
+// short hash of both, so the path stays under the socket path limit.
+func socketPath(dir, repo, id string) string {
+	sum := sha256.Sum256([]byte(repo + "\x00" + id))
+	return filepath.Join(dir, hex.EncodeToString(sum[:8])+".sock")
+}
+
+// hookSocket serves a session's notes.
+type hookSocket struct {
+	path string
+	ln   net.Listener
+}
+
+// listenHook opens session id's socket in dir (created 0700 if missing; it
+// must be a folder of this user's, not a link, and one that others can
+// open is made 0700). A stale socket at
+// the path, left by a run that crashed, is replaced: the caller holds the
+// session's lock, so no other run serves it.
+func listenHook(dir, repo, id string) (*hookSocket, error) {
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return nil, fmt.Errorf("create %s: %w", dir, err)
+	}
+	if info, err := os.Lstat(dir); err == nil && info.IsDir() && ownedByMe(info) && info.Mode().Perm()&0o077 != 0 {
+		if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // a folder: 0700 is private
+			return nil, fmt.Errorf("restrict %s: %w", dir, err)
+		}
+	}
+	if err := ownPrivateDir(dir); err != nil {
+		return nil, err
+	}
+	path := socketPath(dir, repo, id)
+	if len(path) > maxSocketPath {
+		return nil, fmt.Errorf("the socket path %s is over %d bytes (set TMPDIR to a shorter folder)", path, maxSocketPath)
+	}
+	if info, err := os.Lstat(path); err == nil {
+		if info.Mode().Type() != fs.ModeSocket || !ownedByMe(info) {
+			return nil, fmt.Errorf("%s is not this user's socket; remove it", path)
+		}
+		if err := os.Remove(path); err != nil {
+			return nil, fmt.Errorf("remove the stale socket %s: %w", path, err)
+		}
+	}
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "unix", path)
+	if err != nil {
+		return nil, fmt.Errorf("listen on %s: %w", path, err)
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		_ = ln.Close()
+		return nil, fmt.Errorf("restrict %s: %w", path, err)
+	}
+	return &hookSocket{path: path, ln: ln}, nil
+}
+
+// settingsSuffix ends the merged --settings file beside a session's socket.
+const settingsSuffix = ".settings.json"
+
+// settingsPath is the merged --settings file of the socket at sock.
+func settingsPath(sock string) string {
+	return strings.TrimSuffix(sock, ".sock") + settingsSuffix
+}
+
+// pruneStale removes, from socket folder dir (already checked private),
+// what runs that ended without cleaning up (killed, crashed) left: this
+// user's sockets that no one answers and the merged settings whose socket
+// no one answers. A socket a run serves is kept, and so are its settings
+// (its claude may read them again); so is keep, this run's own socket.
+func pruneStale(dir, keep string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		name := e.Name()
+		var sock string
+		switch {
+		case strings.HasSuffix(name, ".sock"):
+			sock = filepath.Join(dir, name)
+		case strings.HasSuffix(name, settingsSuffix):
+			sock = filepath.Join(dir, strings.TrimSuffix(name, settingsSuffix)+".sock")
+		default:
+			continue
+		}
+		path := filepath.Join(dir, name)
+		if sock == keep || answers(sock) {
+			continue
+		}
+		if info, err := os.Lstat(path); err == nil && ownedByMe(info) {
+			_ = os.Remove(path) // best effort: the next run tries again
+		}
+	}
+}
+
+// answers reports whether a run serves the socket at path: it is this
+// user's socket and takes a connection.
+func answers(path string) bool {
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode().Type() != fs.ModeSocket || !ownedByMe(info) {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), hookWait)
+	defer cancel()
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "unix", path)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close() // unread: its run's answer ends at once, nothing given
+	return true
+}
+
+// serve answers each connection, one at a time, with h's pending note
+// (nothing when there is none), until the socket closes.
+func (s *hookSocket) serve(h *headsUp) {
+	for {
+		conn, err := s.ln.Accept()
+		if err != nil {
+			return // closed
+		}
+		answer(conn, h)
+	}
+}
+
+// answer writes h's note on conn, when its peer is this user, then marks
+// the note's overlaps given once the subcommand acknowledges it has read
+// the whole note (one byte back, within hookWait); else they stay queued
+// for the next hook.
+func answer(conn net.Conn, h *headsUp) {
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(hookWait)) //nolint:errcheck // a connection that can't take a deadline fails below
+	if !peerIsMe(conn) {
+		return
+	}
+	text, keys := h.pending()
+	if _, err := io.WriteString(conn, text); err != nil || text == "" {
+		return
+	}
+	// The end of the note, for the subcommand's read.
+	if uc, ok := conn.(*net.UnixConn); !ok || uc.CloseWrite() != nil {
+		return
+	}
+	var ack [1]byte
+	if n, _ := conn.Read(ack[:]); n == 1 { //nolint:errcheck // no byte is no acknowledgement
+		h.markGiven(keys)
+	}
+}
+
+// close stops serving and removes the socket.
+func (s *hookSocket) close() {
+	_ = s.ln.Close()
+	_ = os.Remove(s.path) // gone already, or left for the next run to replace
+}
+
+// runHeadsUp is the hidden `entire stream heads-up --socket <path> --event
+// <name>` the Claude hooks run: it prints the note the running `entire
+// stream` gives as the hook's additionalContext, or nothing (no note, no
+// socket, not this user's, too slow). It always succeeds and never reads
+// its input: a hook never gets in the agent's way.
+func runHeadsUp(args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("entire stream "+headsUpCmd, flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	socket := flags.String("socket", "", "")
+	event := flags.String("event", "", "")
+	if flags.Parse(args) != nil || *socket == "" || (*event != claude.UserPromptSubmit && *event != claude.PostToolUse) {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), hookWait)
+	defer cancel()
+	note, err := dialNote(ctx, *socket)
+	if err != nil {
+		return nil
+	}
+	defer note.Close()
+	text, err := note.read()
+	if err != nil || text == "" {
+		return nil
+	}
+	if err := claude.WriteHookContext(out, *event, text); err != nil {
+		return nil // not printed: not acknowledged, so it stays queued
+	}
+	// Printed: acknowledge it, so it is marked given. A note printed but
+	// not acknowledged is given again (a repeated FYI); one acknowledged
+	// but not printed would be lost.
+	_ = note.ack() //nolint:errcheck // unacknowledged, the next hook gives it again
+	return nil
+}
+
+// errNotMine refuses a socket, or its peer, that is not this user's.
+var errNotMine = errors.New("not this user's socket")
+
+// noteConn is a connection to a session's socket.
+type noteConn struct{ net.Conn }
+
+// dialNote connects to socket path, which must be this user's socket in a
+// folder only this user can open, served by this user.
+func dialNote(ctx context.Context, path string) (*noteConn, error) {
+	if err := ownPrivateDir(filepath.Dir(path)); err != nil {
+		return nil, err
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // never shown
+	}
+	if info.Mode().Type() != fs.ModeSocket || !ownedByMe(info) {
+		return nil, errNotMine
+	}
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "unix", path)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // never shown
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline) //nolint:errcheck // the read fails instead
+	}
+	if !peerIsMe(conn) {
+		_ = conn.Close()
+		return nil, errNotMine
+	}
+	return &noteConn{conn}, nil
+}
+
+// read reads the whole note ("" when there is none).
+func (c *noteConn) read() (string, error) {
+	data, err := io.ReadAll(io.LimitReader(c, maxNoteBytes+1))
+	if err != nil {
+		return "", err //nolint:wrapcheck // never shown
+	}
+	if len(data) > maxNoteBytes {
+		return "", errors.New("the note is too long")
+	}
+	return string(data), nil
+}
+
+// ack tells the socket the note was given to the agent.
+func (c *noteConn) ack() error {
+	_, err := c.Write([]byte{'\n'})
+	return err //nolint:wrapcheck // never shown
+}
+
+// ownPrivateDir refuses dir unless it is a real folder (not a link) of
+// this user's that no one else can open.
+func ownPrivateDir(dir string) error {
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return fmt.Errorf("the socket folder: %w", err)
+	}
+	if !info.IsDir() || !ownedByMe(info) || info.Mode().Perm()&0o077 != 0 {
+		return fmt.Errorf("the socket folder %s must be this user's, mode 0700, not a link", dir)
+	}
+	return nil
+}
+
+// peerIsMe reports whether conn's other end is a process of this user's.
+// Where the system can't tell (peerUID's errNoPeerCred), the socket
+// folder's mode is the check.
+func peerIsMe(conn net.Conn) bool {
+	uc, ok := conn.(*net.UnixConn)
+	if !ok {
+		return false
+	}
+	rc, err := uc.SyscallConn()
+	if err != nil {
+		return false
+	}
+	uid, err := peerUID(rc)
+	if errors.Is(err, errNoPeerCred) {
+		return true
+	}
+	return err == nil && uid == os.Getuid()
+}
+
+// errNoPeerCred: this system can't name a unix socket's peer.
+var errNoPeerCred = errors.New("no peer credentials here")

@@ -218,6 +218,8 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 		return runAttach(ctx, args[1:], errout)
 	case "list":
 		return runList(ctx, args[1:], out, errout)
+	case headsUpCmd: // hidden: the Claude hooks of `entire stream claude` run it
+		return runHeadsUp(args[1:], out)
 	case "version":
 		return runVersion(args[1:], out, errout)
 	}
