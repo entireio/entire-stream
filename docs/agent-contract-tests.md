@@ -1,0 +1,75 @@
+# Agent contract tests
+
+The stream command never asks an agent where its session is: each agent
+package predicts it, by re-implementing the agent's own rules (its home
+folder and environment variable, how it names a folder after the
+directory it runs in, how it names a session file, what a session's first
+line holds). An agent release that changes one of those rules breaks the
+stream silently: it waits for a file that never appears, or follows
+another session.
+
+The contract tests run the **real** agent and compare.
+
+## What they check
+
+For each agent (`internal/<agent>/contract_test.go`, build tag
+`agentcontract`), in a fresh git checkout and a temporary agent home:
+
+1. Predict the session's place with the package's own `Expect`, as the
+   stream command does before launch.
+2. Run the agent once, with a one-line prompt.
+3. Diff the agent home before and after: the agent must have written
+   exactly one session file, at the predicted place. A failure prints the
+   agent's version, the predicted path and the paths it wrote.
+4. `Locate`, `Latest` (the session `--continue` resumes) and `List` must
+   find it, as having run in the launch folder.
+
+Each runs in folders chosen to exercise the naming rules
+(`agentcontract.Checkouts`):
+
+| Case | Exercises |
+|---|---|
+| plain | the layout |
+| punctuation (`my.repo_v2 (x)`) | how dots, `_`, spaces and parentheses are encoded |
+| unicode (`répo-😀`) | non-ASCII and UTF-16 surrogate pairs |
+| subfolder | a launch folder inside the checkout |
+| long (over 200 characters) | Claude's cut-and-hash store names; skipped for Pi, Droid and Cursor, which don't shorten names and can't start there |
+| symlink | launched through a link: names come from the resolved path |
+
+Claude and Pi also run once without the session flag the stream command
+adds, so the agent names the session itself: `Latest` must pick it.
+
+| Agent | Mode run | Login |
+|---|---|---|
+| Claude | `claude -p --session-id <id>`, then `claude -p` | none: it writes the transcript, then fails "Not logged in" |
+| Pi | `pi -p --session <file>`, then `pi -p` | a dummy `ANTHROPIC_API_KEY` (a real one in the environment is used) |
+| Droid | `droid exec` (the stream command refuses it, but it writes where an interactive droid does) | a dummy `FACTORY_API_KEY` (likewise) |
+| Cursor | interactive, in a pseudo-terminal (`script`): `--print` ignores `--new-session-id` | a real login: `CURSOR_API_KEY`, or `cursor-agent login`; skipped without |
+
+Cursor's cases run one at a time: cursor-agents started together stall.
+
+## Running
+
+Locally, against the agents on `PATH`:
+
+```sh
+mise run test:agents
+```
+
+Nightly in CI (`.github/workflows/agents-nightly.yml`), one job per agent
+against its latest release; a scheduled failure opens (or comments on) an
+issue "Agent contract tests failing". The Cursor job needs the
+`CURSOR_API_KEY` secret; without it the test skips with a warning.
+
+They are not part of `mise run check`: they need the agents installed and
+reach their APIs.
+
+## Not covered
+
+- The flags the stream command parses to choose the session (follow-up 62).
+- The content of the transcript lines, which `github.com/entireio/cli`'s
+  adapters read; `stream-replay --check` covers it against a recorded
+  transcript.
+- Whether an agent only appends to its file (Claude, Pi) or rewrites it
+  (Droid, Cursor).
+- Claude's subagent transcripts.

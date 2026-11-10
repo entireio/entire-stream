@@ -1,4 +1,8 @@
 version: "2"
+run:
+  # Lint the agent contract tests (docs/agent-contract-tests.md) too.
+  build-tags:
+    - agentcontract
 issues:
   max-issues-per-linter: 0
   max-same-issues: 0
@@ -98,6 +102,11 @@ linters:
       - comments
       - std-error-handling
     rules:
+      # Test helpers that start the real agents on PATH (G204) in folders
+      # of temporary checkouts.
+      - path: internal/agentcontract/
+        linters:
+          - gosec
       - path: _test\.go
         linters:
           - gosec

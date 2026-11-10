@@ -1,0 +1,79 @@
+name: Agent contract tests
+# Each night, against each agent's latest release: does the agent still
+# write its sessions where the stream command looks for them?
+# See docs/agent-contract-tests.md.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 4 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  contract:
+    name: ${{ matrix.agent }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false # one agent's change must not hide another's
+      matrix:
+        include:
+          - agent: claude
+            install: npm install -g @anthropic-ai/claude-code@latest
+            command: claude
+          - agent: pi
+            install: npm install -g @earendil-works/pi-coding-agent@latest
+            command: pi
+          - agent: droid
+            install: curl -fsSL https://app.factory.ai/cli | sh
+            command: droid
+          - agent: cursor
+            install: curl -fsSL https://cursor.com/install | bash
+            command: cursor-agent
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@f10502fc09dadecfefb962fff68ce77213930204 # v4
+
+      - name: Install the latest ${{ matrix.agent }}
+        run: |
+          ${{ matrix.install }}
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Version
+        run: ${{ matrix.command }} --version
+
+      # Claude, Pi and Droid write their sessions with no login (a dummy key
+      # at most). Cursor checks its login first: without the secret its test
+      # skips.
+      - name: Contract test
+        env:
+          CURSOR_API_KEY: ${{ matrix.agent == 'cursor' && secrets.CURSOR_API_KEY || '' }}
+        run: |
+          if [ "${{ matrix.agent }}" = cursor ] && [ -z "$CURSOR_API_KEY" ]; then
+            echo "::warning::CURSOR_API_KEY is not set: the Cursor contract test skips"
+          fi
+          go test -tags agentcontract -run TestContract -count=1 -v ./internal/${{ matrix.agent }}/
+
+  # A nightly failure nobody sees is no check: keep one open issue while any
+  # agent fails.
+  report:
+    needs: contract
+    if: ${{ failure() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Agent contract tests failing"
+          n=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number')
+          if [ -n "$n" ]; then
+            gh issue comment "$n" --body "Still failing: $RUN"
+          else
+            gh issue create --title "$title" --body "An agent's latest release no longer writes its sessions where the stream command looks (docs/agent-contract-tests.md). Run: $RUN"
+          fi

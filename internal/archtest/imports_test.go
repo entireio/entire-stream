@@ -102,6 +102,7 @@ var final = []string{
 var shared = []string{
 	module + "/internal/localfs",
 	module + "/internal/archtest",
+	module + "/internal/agentcontract",
 }
 
 // listed is the part of `go list -json` this test reads.

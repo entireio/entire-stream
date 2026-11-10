@@ -21,6 +21,10 @@ code: the Claude, Pi, Factory AI Droid and Cursor live streams.
   notifications and the end settle, for every agent package),
   `internal/livestream` (protocol), `internal/entireapi` (credentials).
 - `internal/localfs`: rooted file helpers, with no live stream behaviour.
+- `internal/agentcontract`: helpers for the agent contract tests (build tag
+  `agentcontract`, `mise run test:agents`, nightly in CI), which check that
+  the real agents still write their sessions where the agent packages look
+  ([docs](docs/agent-contract-tests.md)). No live stream behaviour.
 
 Follow [the spec](docs/specs/claude-stream.md),
 [the architecture](docs/stream-architecture.md) and

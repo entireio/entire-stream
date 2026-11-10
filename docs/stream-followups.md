@@ -553,3 +553,30 @@ what, why, and where it goes, following
     contradicts it. Where: `livestream` (expose the numbered and acked
     counts, or save `lastSeq` when events are numbered) and `streamcmd`
     (`summary`).
+
+## Agent contract tests
+
+61. **A session launched in a subfolder: the transcript is under the git
+    root's folder.** What: predict, and look for, a Cursor transcript in
+    the projects folder named after the workspace Cursor picks (the git
+    root of the folder it runs in), not after that folder. Why: the agent
+    contract test (`internal/cursor/contract_test.go`, `subfolder`) found
+    that cursor-agent 2026.11.05, launched in `<repo>/pkg/sub`, writes
+    `projects/<folderName(repo)>/agent-transcripts/<id>/<id>.jsonl`, while
+    its chat stays in the subfolder's bucket (`chats/<md5(pkg/sub)>`,
+    `meta.json` cwd `pkg/sub`). `Expect` uses `folderName(pkg/sub)`, so
+    `entire stream cursor` run from a subfolder waits for a transcript that
+    never appears; `Locate` and `List` derive the same folder from the
+    chat's cwd. The root, a symlinked checkout and other folder names
+    match. Where: `cursor` (`Expect`, `Locate`, `List`: the transcripts
+    folder from the workspace root, the bucket from the cwd).
+
+62. **The flags the stream command parses.** What: a contract test that
+    compares each agent's `--help` (options, which take a value,
+    subcommands) with `claudeLongOptions`, `piValueOptions`,
+    `droidValueOptions`, `cursorOptionKinds` and the subcommand lists.
+    Why: the location tests (`docs/agent-contract-tests.md`) check where
+    sessions are written, not how the arguments that choose them are
+    read; a new option taking a value would have its value read as an
+    option. Where: `streamcmd` (a `contract_test.go`, build tag
+    `agentcontract`).
