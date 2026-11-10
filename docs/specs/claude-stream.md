@@ -621,13 +621,16 @@ entire stream claude [--context NAME] [-- claude-args…]   start a Claude sessi
 entire stream attach claude:<session-id> [--context NAME]  stream a session that is already open
 entire stream list                                         recent sessions of this checkout, as claude:<id>
 entire stream version                                      this build's version
-entire stream agent-help [--json]
+entire stream agent-help [command] [--json]
 ```
 
 `entire stream` itself is a cobra root with no action: with no command (or
 `-h`, `help`) it lists the subcommands. Each subcommand parses its own
 arguments (cobra passes them through untouched) and prints its own `-h`,
-which `entire stream help <command>` shows too.
+which `entire stream help <command>` shows too. `agent-help` is the list
+followed by every listed command's `-h`, so an agent learns how to call them
+(`--json` wraps it as the plugin's JSON help); `agent-help <command>` is that
+command's `-h`.
 
 The only flag is `--context NAME`, on `claude` and `attach` (`ENTIRE_CONTEXT`
 works too; the CLI's global `entire --context NAME stream …` does not reach

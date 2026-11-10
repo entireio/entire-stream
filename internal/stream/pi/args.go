@@ -69,6 +69,10 @@ func scanPiArgs(args []string) piChoice {
 	return c
 }
 
+// piSubcommands are what Pi runs as a command, not a session, when one is
+// its first argument (Pi's handleConfigCommand and parsePackageCommand).
+var piSubcommands = []string{"config", "install", "uninstall", "remove", "update", "list", "auth", "mcp"}
+
 // errPiPicker is the refusal of Pi's interactive session picker.
 var errPiPicker = errors.New("entire stream pi must know the session file before pi starts")
 
@@ -83,11 +87,15 @@ var errPiPicker = errors.New("entire stream pi must know the session file before
 //     one when there is none, with --continue removed;
 //   - none of them: a new session file.
 //
-// It refuses the picker (--resume, -r), --session-id, --fork, --no-session
-// and --session-dir: the session file would be unknown, missing or
-// elsewhere. Arguments after "--" are
+// It refuses Pi's subcommands (piSubcommands) as its first argument: with
+// --session <file> put first, Pi would read one as a prompt. It refuses the
+// picker (--resume, -r), --session-id, --fork, --no-session and
+// --session-dir: the session file would be unknown, missing or elsewhere. Arguments after "--" are
 // message text, passed on as they are.
 func choosePiSession(args []string, r piResolver) (file string, piArgs []string, err error) {
+	if len(args) > 0 && slices.Contains(piSubcommands, args[0]) {
+		return "", nil, fmt.Errorf("pi %s is a pi subcommand with no session to stream; run it as plain pi", args[0])
+	}
 	c := scanPiArgs(args)
 	if n := len(c.sessions); n > 0 && args[c.sessions[n-1]+1] == "" {
 		args = replaceSessions(args, c.sessions, "")

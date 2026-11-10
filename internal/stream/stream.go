@@ -7,6 +7,7 @@
 package stream
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -88,25 +89,57 @@ func newRootCmd(in io.Reader, out, errout io.Writer) *cobra.Command {
 		root.AddCommand(cmd)
 	}
 	agentHelpCmd := agentrun.Command("agent-help", "Help for agents, as text or --json", func(_ context.Context, args []string) error {
-		var help strings.Builder
-		root.InitDefaultHelpFlag() // as entire stream -h shows it
-		root.SetOut(&help)
-		err := root.Help()
-		root.SetOut(out)
-		if err != nil {
-			return fmt.Errorf("write help: %w", err)
+		asJSON := len(args) > 0 && args[len(args)-1] == "--json"
+		if asJSON {
+			args = args[:len(args)-1]
 		}
-		return agentHelp(args, help.String(), out)
+		help, err := fullHelp(args)
+		if err != nil {
+			return err
+		}
+		return agentHelp(asJSON, help, out)
 	})
 	agentHelpCmd.Hidden = true
 	root.AddCommand(agentHelpCmd)
 	return root
 }
 
-// agentHelp is entire stream agent-help: help, the root's help, as text,
-// or with --json as the plugin's JSON help.
-func agentHelp(args []string, help string, out io.Writer) error {
-	if len(args) > 0 && args[len(args)-1] == "--json" {
+// fullHelp is what agent-help prints: for no command, entire stream's
+// list of commands followed by each listed command's own help (its usage,
+// flags and examples), so an agent learns how to call them; for a command,
+// that command's help.
+func fullHelp(args []string) (string, error) {
+	var help bytes.Buffer
+	root := newRootCmd(strings.NewReader(""), &help, &help) // the help, written to help
+	if len(args) > 0 {
+		cmd, rest, err := root.Find(args)
+		if err != nil || cmd == root || len(rest) > 0 || cmd.Hidden {
+			return "", fmt.Errorf("agent-help: unknown command %q: see entire stream agent-help", strings.Join(args, " "))
+		}
+		cmd.HelpFunc()(cmd, nil)
+		return help.String(), nil
+	}
+	root.InitDefaultHelpCmd() // as entire stream -h shows them
+	root.InitDefaultHelpFlag()
+	if err := root.Help(); err != nil {
+		return "", fmt.Errorf("write help: %w", err)
+	}
+	for _, group := range []string{agentsGroup, otherGroup} { // as the list
+		for _, cmd := range root.Commands() {
+			if cmd.GroupID != group || !cmd.IsAvailableCommand() || cmd.Name() == "help" {
+				continue
+			}
+			fmt.Fprintf(&help, "\n## entire stream %s\n\n", cmd.Name())
+			cmd.HelpFunc()(cmd, nil)
+		}
+	}
+	return help.String(), nil
+}
+
+// agentHelp is entire stream agent-help: help as text, or asJSON as the
+// plugin's JSON help.
+func agentHelp(asJSON bool, help string, out io.Writer) error {
+	if asJSON {
 		v := struct {
 			Name     string `json:"name"`
 			Audience string `json:"audience"`

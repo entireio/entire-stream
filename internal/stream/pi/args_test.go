@@ -72,6 +72,8 @@ func TestChoosePiSession(t *testing.T) {
 		{args: []string{resumeOption}, refused: pickerRefusal},
 		{args: []string{"-r"}, refused: pickerRefusal},
 		{args: []string{"--fork", "x"}, refused: "--fork"},
+		{args: []string{"install", "npm:x"}, refused: "pi install is a pi subcommand"},
+		{args: []string{"config"}, refused: "pi config is a pi subcommand"},
 		{args: []string{piSessionIDOption, "x"}, refused: piSessionIDOption},
 		{args: []string{piNoSession}, refused: piNoSession},
 		{args: []string{"--session-dir", "/d"}, refused: "--session-dir"},

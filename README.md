@@ -28,12 +28,14 @@ entire stream attach droid:<session-id> [--context NAME]   the same, for a Droid
 entire stream attach cursor:<session-id> [--context NAME]  the same, for a Cursor session
 entire stream list                                         this checkout's sessions, as claude:<id>, pi:<id>, droid:<id> and cursor:<id>
 entire stream version                                      this build: release (or pseudo-) version and commit
-entire stream agent-help [--json]
+entire stream agent-help [command] [--json]
 ```
 
 `entire stream` on its own (or `-h`, `help`) does nothing but list these
 subcommands; `entire stream <command> -h` (or `entire stream help <command>`)
-is each one's own help, with its flags.
+is each one's own help, with its flags. `entire stream agent-help` (what
+`entire agent-help stream` shows) is the list followed by every command's
+help; `agent-help <command>` is that command's.
 
 Prerequisites:
 

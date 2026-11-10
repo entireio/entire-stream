@@ -23,8 +23,7 @@ const (
 // listCmd is entire stream list.
 const listCmd = "list"
 
-// entire stream itself (no command, -h, help, agent-help, --json too) only
-// lists the subcommands; each command's -h (and help <command>) describes
+// entire stream itself (no command, -h, help) only lists the subcommands; each command's -h (and help <command>) describes
 // it, its only flag (--context, not on list or version) and its
 // environment; none mentions hooks or the removed flags.
 func TestHelpDescribesTheCommands(t *testing.T) {
@@ -35,12 +34,6 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 			t.Fatalf("%q: %v", args, err)
 		}
 		return out.String() + errout.String() // -h writes to stderr
-	}
-	var decoded struct {
-		Help string `json:"help"`
-	}
-	if err := json.Unmarshal([]byte(run("agent-help", "--json")), &decoded); err != nil {
-		t.Fatal(err)
 	}
 	streaming := []string{"context"} // claude's and attach's flags
 	top := []string{"entire stream [command]", "Run an agent here and stream its session:\n  claude ", "Other commands:\n  attach "}
@@ -53,17 +46,15 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		want  []string
 		flags []string // the flags it lists
 	}{
-		"(no command)":      {run(), top, topFlags},
-		"-h":                {run("-h"), top, topFlags},
-		"help":              {run("help"), top, topFlags},
-		"agent-help":        {run("agent-help"), top, topFlags},
-		"agent-help --json": {decoded.Help, top, topFlags},
-		"help pi":           {run("help", "pi"), []string{piUsage, "Runs Pi in this terminal"}, streaming},
-		"claude -h":         {run("claude", "-h"), []string{claudeUsage, "-- --resume <session-id>", "-- --continue", "Log: .entire/tmp/logs/claude-"}, streaming},
-		"pi -h":             {run("pi", "-h"), []string{piUsage, "--continue", ".entire/tmp/logs/"}, streaming},
-		"attach -h":         {run("attach", "-h"), []string{attachUsage, "pi:<session-id>", "Ctrl-C", "entire stream list"}, streaming},
-		"list -h":           {run("list", "-h"), []string{listUsage, "claude:<session-id>", "pi:<session-id>"}, nil},
-		"version -h":        {run("version", "-h"), []string{versionUsage, ".entire/tmp/logs/"}, nil},
+		"(no command)": {run(), top, topFlags},
+		"-h":           {run("-h"), top, topFlags},
+		"help":         {run("help"), top, topFlags},
+		"help pi":      {run("help", "pi"), []string{piUsage, "Runs Pi in this terminal"}, streaming},
+		"claude -h":    {run("claude", "-h"), []string{claudeUsage, "-- --resume <session-id>", "-- --continue", "Log: .entire/tmp/logs/claude-"}, streaming},
+		"pi -h":        {run("pi", "-h"), []string{piUsage, "--continue", ".entire/tmp/logs/"}, streaming},
+		"attach -h":    {run("attach", "-h"), []string{attachUsage, "pi:<session-id>", "Ctrl-C", "entire stream list"}, streaming},
+		"list -h":      {run("list", "-h"), []string{listUsage, "claude:<session-id>", "pi:<session-id>"}, nil},
+		"version -h":   {run("version", "-h"), []string{versionUsage, ".entire/tmp/logs/"}, nil},
 	}
 	flagLine := regexp.MustCompile(`(?m)^  -([a-z][a-z-]*)`)
 	for name, h := range helps {
@@ -79,5 +70,55 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		if !slices.Equal(flags, h.flags) {
 			t.Errorf("%s lists flags %q, want %q:\n%s", name, flags, h.flags, h.text)
 		}
+	}
+}
+
+// agent-help tells an agent how to call every command: the list, then each
+// command's own help (usage, flags, examples), as text or --json;
+// agent-help <command> is that command's help.
+func TestAgentHelpHasEveryCommandsHelp(t *testing.T) {
+	t.Parallel()
+	run := func(args ...string) (string, error) {
+		var out, errout bytes.Buffer
+		err := Run(t.Context(), args, strings.NewReader(""), &out, &errout)
+		return out.String() + errout.String(), err
+	}
+	must := func(args ...string) string {
+		t.Helper()
+		text, err := run(args...)
+		if err != nil {
+			t.Fatalf("%q: %v", args, err)
+		}
+		return text
+	}
+	var decoded struct {
+		Name string `json:"name"`
+		Help string `json:"help"`
+	}
+	if err := json.Unmarshal([]byte(must("agent-help", "--json")), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Name != "stream" {
+		t.Errorf("agent-help --json name = %q", decoded.Name)
+	}
+	top := must("-h")
+	for name, text := range map[string]string{"agent-help": must("agent-help"), "agent-help --json": decoded.Help} {
+		if !strings.HasPrefix(text, top) {
+			t.Errorf("%s does not start with entire stream -h:\n%s", name, text)
+		}
+		for _, cmd := range []string{claude.Name, pi.Name, droid.Name, cursor.Name, "attach", listCmd, versionCmd} {
+			if own := must(cmd, "-h"); !strings.Contains(text, "## entire stream "+cmd+"\n\n"+own) {
+				t.Errorf("%s lacks %s's help:\n%s", name, cmd, text)
+			}
+		}
+		if !strings.Contains(text, "entire stream claude -- --resume <session-id>") || strings.Contains(text, "agent-help\n") {
+			t.Errorf("%s:\n%s", name, text)
+		}
+	}
+	if got, want := must("agent-help", claude.Name), must(claude.Name, "-h"); got != want {
+		t.Errorf("agent-help claude = %q, want claude -h %q", got, want)
+	}
+	if _, err := run("agent-help", "nope"); err == nil || !strings.Contains(err.Error(), "unknown command") {
+		t.Errorf("agent-help nope: err = %v", err)
 	}
 }
