@@ -29,7 +29,7 @@ func TestContractSessionPlace(t *testing.T) {
 			}
 			home := agentcontract.Home(t)
 			cfg := Config{Repo: c.Repo, Home: home}
-			env := agentcontract.Env([]string{"FACTORY_HOME_OVERRIDE=" + home}, []string{"FACTORY_API_KEY=fk-invalid"})
+			env := agentcontract.Env("FACTORY_HOME_OVERRIDE="+home, "FACTORY_API_KEY=fk-invalid")
 
 			predicted, err := Expect(cfg, c.Dir)
 			if err != nil {

@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -133,28 +134,19 @@ func firstLine(s string) string {
 	return line
 }
 
-// Env is the environment to run an agent with: this process's, with each of
-// set's NAME=value pairs replacing that variable, and each of fallback's
-// used only when the variable is unset or empty (a dummy API key, so a
-// real one in the environment is still used).
-func Env(set, fallback []string) []string {
+// Env is the environment to run an agent with: this process's, with each
+// NAME=value of set replacing that variable, and each bare NAME removing
+// it. Claude, Pi and Droid run with no login or a dummy API key, even when
+// a real one is in the environment: the tests need only the session
+// written, not a model call.
+func Env(set ...string) []string {
 	env := os.Environ()
-	put := func(kv string, keep bool) {
-		name, _, _ := strings.Cut(kv, "=")
-		i := slices.IndexFunc(env, func(e string) bool { return strings.HasPrefix(e, name+"=") })
-		switch {
-		case i < 0:
-			env = append(env, kv)
-		case keep && env[i] != name+"=":
-		default:
-			env[i] = kv
-		}
-	}
 	for _, kv := range set {
-		put(kv, false)
-	}
-	for _, kv := range fallback {
-		put(kv, true)
+		name, _, _ := strings.Cut(kv, "=")
+		env = slices.DeleteFunc(env, func(e string) bool { return strings.HasPrefix(e, name+"=") })
+		if strings.Contains(kv, "=") {
+			env = append(env, kv)
+		}
 	}
 	return env
 }
@@ -168,7 +160,6 @@ func Run(t *testing.T, c Checkout, env []string, command string, args ...string)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, command, args...)
 	cmd.Dir, cmd.Env = c.Cwd, withPWD(env, c.Cwd)
-	cmd.Stdin = nil
 	out, err := cmd.CombinedOutput()
 	t.Logf("%s %s (in %s): %v\n%s", command, strings.Join(args, " "), c.Cwd, err, tail(out))
 	if ctx.Err() != nil {
@@ -179,45 +170,105 @@ func Run(t *testing.T, c Checkout, env []string, command string, args ...string)
 // RunTTY runs an interactive agent in a pseudo-terminal (script(1)) in
 // c.Cwd until done reports true, then stops it. It fails the test when done
 // isn't true within the run timeout.
+//
+// script starts the agent in a new session, so the agent is in its own
+// process group, not script's: RunTTY finds it (script's child), stops that
+// group (SIGTERM, then SIGKILL) and waits until it is gone before
+// returning, so nothing writes into the test's temporary folders during
+// their cleanup. A process the agent moves to yet another group is not
+// tracked.
 func RunTTY(t *testing.T, c Checkout, env []string, done func() bool, command string, args ...string) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), runTimeout)
-	defer cancel()
 	var cmd *exec.Cmd
 	if runtime.GOOS == "darwin" {
-		cmd = exec.CommandContext(ctx, "script", append([]string{"-q", "/dev/null", command}, args...)...)
+		cmd = exec.CommandContext(t.Context(), "script", append([]string{"-q", "/dev/null", command}, args...)...)
 	} else { // util-linux
-		cmd = exec.CommandContext(ctx, "script", "-qfec", shellQuote(append([]string{command}, args...)), "/dev/null")
+		cmd = exec.CommandContext(t.Context(), "script", "-qfec", shellQuote(append([]string{command}, args...)), "/dev/null")
 	}
 	cmd.Dir, cmd.Env = c.Cwd, withPWD(env, c.Cwd)
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// Only when the test itself ends: the run timeout below stops the agent
+	// first, as script's death would leave it running.
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start %s: %v", command, err)
 	}
+	agent := 0 // the agent's process (and group) ID, once seen
+	deadline := time.Now().Add(runTimeout)
 	ok := false
-	for ctx.Err() == nil {
+	for time.Now().Before(deadline) {
+		if agent == 0 {
+			agent = child(t, cmd.Process.Pid)
+		}
 		if ok = done(); ok {
 			break
 		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(500 * time.Millisecond):
-		}
+		time.Sleep(500 * time.Millisecond)
 	}
 	if ok {
 		time.Sleep(time.Second) // let it finish the write done saw begin
 	}
-	if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
-		t.Errorf("stop %s: %v", command, err)
+	if agent != 0 {
+		stopGroup(t, agent, command)
 	}
-	waitErr := cmd.Wait() // killed: an error is expected
-	t.Logf("%s %s (in %s, terminal): %v\n%s", command, strings.Join(args, " "), c.Cwd, waitErr, tail(out.Bytes()))
+	stopGroup(t, cmd.Process.Pid, "script")
+	waitErr := cmd.Wait() // stopped: an error is expected
+	t.Logf("%s %s (in %s, terminal, process group %d): %v\n%s", command, strings.Join(args, " "), c.Cwd, agent, waitErr, tail(out.Bytes()))
 	if !ok {
 		t.Fatalf("%s did not write its session within %v", command, runTimeout)
 	}
+}
+
+// child is the process ID of pid's child (pgrep -P), or 0 while it has none.
+func child(t *testing.T, pid int) int {
+	t.Helper()
+	out, err := exec.CommandContext(t.Context(), "pgrep", "-P", strconv.Itoa(pid)).Output()
+	if err != nil { // exit status 1: no child yet
+		return 0
+	}
+	n, err := strconv.Atoi(firstLine(strings.TrimSpace(string(out))))
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+// exited reports whether a signal to a process group failed because the
+// group is gone: ESRCH, or EPERM, which macOS returns when only an exited,
+// not yet reaped process is left in it (every process here is this user's,
+// so EPERM never means another user's group).
+func exited(err error) bool {
+	return errors.Is(err, syscall.ESRCH) || errors.Is(err, syscall.EPERM)
+}
+
+// stopGroup stops process group pgid: SIGTERM, then SIGKILL if it is still
+// there after a few seconds. It fails the test if the group outlives that.
+func stopGroup(t *testing.T, pgid int, what string) {
+	t.Helper()
+	gone := func(wait time.Duration) bool {
+		for end := time.Now().Add(wait); ; time.Sleep(100 * time.Millisecond) {
+			if exited(syscall.Kill(-pgid, 0)) {
+				return true
+			}
+			if time.Now().After(end) {
+				return false
+			}
+		}
+	}
+	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
+		if err := syscall.Kill(-pgid, sig); exited(err) {
+			return
+		} else if err != nil {
+			t.Errorf("stop %s (group %d): %v", what, pgid, err)
+			return
+		}
+		if gone(3 * time.Second) {
+			return
+		}
+	}
+	t.Errorf("%s (group %d) is still running after SIGKILL", what, pgid)
 }
 
 func withPWD(env []string, dir string) []string {

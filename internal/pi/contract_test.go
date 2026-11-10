@@ -26,7 +26,7 @@ func TestContractSessionPlace(t *testing.T) {
 			}
 			home := agentcontract.Home(t)
 			cfg := Config{Repo: c.Repo, PiHome: home}
-			env := agentcontract.Env([]string{"PI_CODING_AGENT_DIR=" + home}, []string{"ANTHROPIC_API_KEY=sk-ant-invalid"})
+			env := agentcontract.Env("PI_CODING_AGENT_DIR="+home, "ANTHROPIC_API_KEY=sk-ant-invalid")
 
 			// The stream command's new session: --session <file it names>.
 			predicted, err := Expect(cfg, c.Dir, "")

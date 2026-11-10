@@ -27,7 +27,9 @@ func TestContractTranscriptPlace(t *testing.T) {
 			t.Parallel()
 			home := agentcontract.Home(t)
 			cfg := Config{Repo: c.Repo, ClaudeHome: home}
-			env := agentcontract.Env([]string{"CLAUDE_CONFIG_DIR=" + home}, nil)
+			// No login: claude writes the transcript, then fails "Not logged in".
+			env := agentcontract.Env("CLAUDE_CONFIG_DIR="+home,
+				"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX")
 
 			// The stream command's new session: --session-id <id>.
 			id := agentcontract.NewUUID(t)
@@ -39,17 +41,20 @@ func TestContractTranscriptPlace(t *testing.T) {
 			if len(got) != 1 {
 				t.Fatalf("%s: predicted %s, claude wrote %v", version, predicted.Transcript, got)
 			}
-			checkPlace(t, version, cfg, c, predicted, got[0])
-			checkFound(t, version, cfg, c, id, got[0])
+			first := got[0]
+			checkPlace(t, version, cfg, c, predicted, first)
+			checkFound(t, version, cfg, c, id, first)
 
-			// A session claude names itself, which --continue picks.
+			// A session claude names itself, which --continue picks: in the
+			// store the first run wrote to (for a long name, the one with the
+			// hash claude chose).
 			got = runClaude(t, c, home, env)
 			if len(got) != 1 {
 				t.Fatalf("%s: claude without --session-id wrote %v, want one transcript", version, got)
 			}
 			own := strings.TrimSuffix(filepath.Base(got[0]), ".jsonl")
-			if filepath.Dir(got[0]) != filepath.Dir(predicted.Transcript) && predicted.store.prefix == "" {
-				t.Errorf("%s: claude named its session %s, in another store than %s", version, got[0], filepath.Dir(predicted.Transcript))
+			if filepath.Dir(got[0]) != filepath.Dir(first) {
+				t.Errorf("%s: claude named its session %s, in another store than %s", version, got[0], filepath.Dir(first))
 			}
 			checkFound(t, version, cfg, c, own, got[0])
 		})

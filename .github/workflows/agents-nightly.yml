@@ -87,3 +87,23 @@ jobs:
           else
             gh issue create --title "$title" --body "An agent's latest release no longer writes its sessions where the stream command looks (docs/agent-contract-tests.md). Run: $RUN"
           fi
+
+  # ...and close it once the nightly is green again.
+  recovered:
+    needs: contract
+    if: ${{ success() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Agent contract tests failing"
+          n=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number')
+          if [ -n "$n" ]; then
+            gh issue close "$n" --comment "Passing again: $RUN"
+          fi

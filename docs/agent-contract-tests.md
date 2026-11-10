@@ -32,7 +32,7 @@ Each runs in folders chosen to exercise the naming rules
 | plain | the layout |
 | punctuation (`my.repo_v2 (x)`) | how dots, `_`, spaces and parentheses are encoded |
 | unicode (`répo-😀`) | non-ASCII and UTF-16 surrogate pairs |
-| subfolder | a launch folder inside the checkout |
+| subfolder | a launch folder inside the checkout; skipped for Cursor until follow-up 61 is fixed (it writes the transcript under the git root's folder) |
 | long (over 200 characters) | Claude's cut-and-hash store names; skipped for Pi, Droid and Cursor, which don't shorten names and can't start there |
 | symlink | launched through a link: names come from the resolved path |
 
@@ -42,11 +42,19 @@ adds, so the agent names the session itself: `Latest` must pick it.
 | Agent | Mode run | Login |
 |---|---|---|
 | Claude | `claude -p --session-id <id>`, then `claude -p` | none: it writes the transcript, then fails "Not logged in" |
-| Pi | `pi -p --session <file>`, then `pi -p` | a dummy `ANTHROPIC_API_KEY` (a real one in the environment is used) |
-| Droid | `droid exec` (the stream command refuses it, but it writes where an interactive droid does) | a dummy `FACTORY_API_KEY` (likewise) |
+| Pi | `pi -p --session <file>`, then `pi -p` | a dummy `ANTHROPIC_API_KEY` |
+| Droid | `droid exec` (the stream command refuses it, but it writes where an interactive droid does) | a dummy `FACTORY_API_KEY` |
 | Cursor | interactive, in a pseudo-terminal (`script`): `--print` ignores `--new-session-id` | a real login: `CURSOR_API_KEY`, or `cursor-agent login`; skipped without |
 
-Cursor's cases run one at a time: cursor-agents started together stall.
+Claude, Pi and Droid always run with no login or a dummy key, even when a
+real one is in the environment (Claude's `ANTHROPIC_API_KEY`, OAuth token
+and Bedrock/Vertex switches are removed): no model is called and nothing is
+spent. Cursor makes one real model call per case.
+
+Cursor's cases run one at a time: cursor-agents started together stall. It
+runs in `script`, which starts it in its own session; `RunTTY` stops that
+process group (SIGTERM, then SIGKILL) and waits for it to be gone, so it
+writes nothing during the temporary folders' cleanup.
 
 ## Running
 
@@ -57,8 +65,10 @@ mise run test:agents
 ```
 
 Nightly in CI (`.github/workflows/agents-nightly.yml`), one job per agent
-against its latest release; a scheduled failure opens (or comments on) an
-issue "Agent contract tests failing". The Cursor job needs the
+against its latest release, and on pushes that change the agent packages
+(not on pull requests from forks, which get no secrets). A scheduled
+failure opens (or comments on) an issue "Agent contract tests failing"; the
+next green scheduled run closes it. The Cursor job needs the
 `CURSOR_API_KEY` secret; without it the test skips with a warning.
 
 They are not part of `mise run check`: they need the agents installed and

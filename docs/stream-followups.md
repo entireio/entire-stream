@@ -569,7 +569,8 @@ what, why, and where it goes, following
     never appears; `Locate` and `List` derive the same folder from the
     chat's cwd. The root, a symlinked checkout and other folder names
     match. Where: `cursor` (`Expect`, `Locate`, `List`: the transcripts
-    folder from the workspace root, the bucket from the cwd).
+    folder from the workspace root, the bucket from the cwd); the fix
+    removes the contract test's skip of `subfolder`.
 
 62. **The flags the stream command parses.** What: a contract test that
     compares each agent's `--help` (options, which take a value,
