@@ -27,7 +27,8 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 	if err := json.Unmarshal([]byte(run("agent-help", "--json")), &decoded); err != nil {
 		t.Fatal(err)
 	}
-	streaming := []string{"context"} // claude's and attach's flags
+	const contextFlag = "context"
+	streaming := []string{contextFlag, "no-heads-up"} // claude's and attach's flags
 	top := []string{claudeUsage, attachUsage, listUsage, versionUsage, "-h' for details", "built-in rules only"}
 	helps := map[string]struct {
 		text  string
@@ -38,7 +39,7 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		"agent-help":        {run("agent-help"), top, streaming},
 		"agent-help --json": {decoded.Help, top, streaming},
 		"claude -h":         {run("claude", "-h"), []string{claudeUsage, "--resume <id>", "--continue", ".entire/tmp/logs/"}, streaming},
-		"pi -h":             {run("pi", "-h"), []string{piUsage, "--continue", ".entire/tmp/logs/"}, streaming},
+		"pi -h":             {run("pi", "-h"), []string{piUsage, "--continue", ".entire/tmp/logs/"}, []string{contextFlag}},
 		"attach -h":         {run("attach", "-h"), []string{attachUsage, "pi:<session-id>", "Ctrl-C", "entire stream list"}, streaming},
 		"list -h":           {run("list", "-h"), []string{listUsage, "claude:<session-id>", "pi:<session-id>"}, nil},
 		"version -h":        {run("version", "-h"), []string{versionUsage, ".entire/tmp/logs/"}, nil},

@@ -21,6 +21,7 @@ import (
 func attachFlags(o *streamOptions, errout io.Writer) *flag.FlagSet {
 	flags := newFlagSet("entire stream attach", attachUsage, attachAbout, errout)
 	o.define(flags)
+	o.defineHeadsUp(flags)
 	return flags
 }
 
@@ -100,7 +101,7 @@ func runAttach(ctx context.Context, args []string, errout io.Writer) error {
 		return fmt.Errorf("attach %s: %w", ref, err)
 	}
 
-	return attachSession(ctx, o, project, status, id, session.Dir, func(ctx context.Context, st *linkStarter) error {
+	return attachSession(ctx, o, project, status, id, session.Dir, !o.noHeadsUp, func(ctx context.Context, st *linkStarter) error {
 		return claude.Follow(ctx, cfg, session, st, nil)
 	})
 }
@@ -111,8 +112,9 @@ func runAttach(ctx context.Context, args []string, errout io.Writer) error {
 // then it writes the summary, leaving the stream open. Status goes to the
 // session's log. A client that stopped for good is the error (said once:
 // the summary leaves it to the error), with a hint when no --context was
-// given.
-func attachSession(ctx context.Context, o streamOptions, project *gitCheckout, status *statusWriter, id, dir string,
+// given. With headsUp, the session's overlaps are told to its person (the
+// status log, the desktop); a running agent can't be given a hook.
+func attachSession(ctx context.Context, o streamOptions, project *gitCheckout, status *statusWriter, id, dir string, headsUp bool,
 	follow func(ctx context.Context, st *linkStarter) error,
 ) error {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
@@ -128,8 +130,13 @@ func attachSession(ctx context.Context, o streamOptions, project *gitCheckout, s
 	status.printf("attached to %s session %s (it ran in %s); Ctrl-C stops streaming and leaves the stream open", status.agent, id, dir)
 	followCtx, cancel := context.WithCancel(ctx)
 	defer context.AfterFunc(s.client.Context(), cancel)()
+	stopHeadsUp := func() {}
+	if headsUp {
+		_, stopHeadsUp = startHeadsUp(followCtx, s, id, status.line)
+	}
 	err = follow(followCtx, s.starter)
 	cancel()
+	stopHeadsUp() // before the client closes: it saves through the client
 	fatal := s.client.Fatal()
 	s.client.Close()
 	if fatal != nil {
@@ -167,7 +174,7 @@ func attachPi(ctx context.Context, o streamOptions, ref, id string, errout io.Wr
 	}
 
 	// id may be a prefix: name the session by its full ID from here on.
-	return attachSession(ctx, o, project, status, session.ID, session.Dir, func(ctx context.Context, st *linkStarter) error {
+	return attachSession(ctx, o, project, status, session.ID, session.Dir, false, func(ctx context.Context, st *linkStarter) error {
 		return pi.Follow(ctx, cfg, session, st, nil)
 	})
 }
@@ -190,7 +197,7 @@ func attachDroid(ctx context.Context, o streamOptions, ref, id string, errout io
 	}
 
 	// id may be a prefix: name the session by its full ID from here on.
-	return attachSession(ctx, o, project, status, session.ID, session.Dir, func(ctx context.Context, st *linkStarter) error {
+	return attachSession(ctx, o, project, status, session.ID, session.Dir, false, func(ctx context.Context, st *linkStarter) error {
 		return droid.Follow(ctx, cfg, session, st, nil)
 	})
 }

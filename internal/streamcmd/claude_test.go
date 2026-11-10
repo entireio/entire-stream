@@ -93,6 +93,8 @@ func liveEnv(t *testing.T, dir, fakeClaude, api, home string) {
 	cursorEnv(t)                                                // never the developer's Cursor folders
 	t.Setenv(apiEnv, api)
 	t.Setenv(repoIDEnv, testRepoID)
+	t.Setenv("TMPDIR", shortTempDir(t)) // the heads-up socket's folder, never the developer's
+	t.Setenv("XDG_RUNTIME_DIR", "")     // nor Linux's runtime folder
 	t.Chdir(dir)
 }
 
@@ -113,7 +115,7 @@ cat
 echo to-stderr >&2
 exit `+code+"\n")
 	var out, errout bytes.Buffer
-	err = Run(t.Context(), append(claudeCommand(t, dir, fake), "--", "-p", "a b"), strings.NewReader("from-stdin\n"), &out, &errout)
+	err = Run(t.Context(), append(claudeCommand(t, dir, fake), "--no-heads-up", "--", "-p", "a b"), strings.NewReader("from-stdin\n"), &out, &errout)
 	return out.String(), errout.String(), err
 }
 

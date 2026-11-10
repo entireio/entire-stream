@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/entireio/entire-stream/internal/claude"
 	"github.com/entireio/entire-stream/internal/livestream"
 	"github.com/entireio/entire-stream/internal/sessionsource"
 )
@@ -379,4 +381,72 @@ func strip(s string) string {
 		}
 		return r
 	}, strings.ToValidUTF8(s, ""))
+}
+
+// hooksOff says why Claude won't run the hooks given on its command line,
+// or "" (a variable for tests, which never read the system's settings).
+var hooksOff = claude.HooksOff
+
+// startHeadsUp starts session id's heads-up on s's client: asked for every
+// headsUpEvery and after each files.edited, once the session's stream has
+// started, and told in the status log (report) and on the desktop. The
+// session must be claimed already (its heads-up file is read under the
+// claim). The returned stop ends it and waits, so nothing is saved after it
+// returns; calling it again does nothing.
+func startHeadsUp(ctx context.Context, s *streaming, id string, report func(string)) (*headsUp, func()) {
+	h := newHeadsUp(s.client, id, report, newDesktop(report))
+	h.started = func() bool { return slices.Contains(s.starter.started(), id) }
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.run(ctx, s.edited)
+	}()
+	return h, sync.OnceFunc(func() { cancel(); <-done })
+}
+
+// hookAgent gives claude, launched with args in dir, the heads-up hooks for
+// this run (withHeadsUp) and serves them h's notes on session id's socket.
+// When the agent can't be hooked (no socket: a folder refused, a path too
+// long, a system without unix sockets of known owners; a --settings that
+// can't be merged into) args are returned as they are, and that is
+// reported: people are still told. Settings that keep Claude from running
+// the hooks are only reported. The returned unhook stops serving and
+// removes the socket and the merged settings file; calling it again does
+// nothing.
+func hookAgent(args []string, dir, repo, id string, cfg claude.Config, h *headsUp, report func(string)) ([]string, func()) {
+	const notTold = "; the agent won't be told of overlaps (people still are)"
+	exe, err := os.Executable()
+	if err != nil {
+		report("heads-up: cannot find this program's path: " + strip(err.Error()) + notTold)
+		return args, func() {}
+	}
+	sock, err := listenHook(socketDir(), repo, id)
+	if err != nil {
+		report("heads-up: " + strip(err.Error()) + notTold)
+		return args, func() {}
+	}
+	settingsFile := strings.TrimSuffix(sock.path, ".sock") + ".settings.json"
+	hooked, err := withHeadsUp(args, dir, headsUpHooks(exe, sock.path), settingsFile)
+	if err != nil {
+		sock.close()
+		_ = os.Remove(settingsFile) // a write that failed half way
+		report("heads-up: " + strip(err.Error()) + notTold)
+		return args, func() {}
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		sock.serve(h)
+	}()
+	if why := hooksOff(cfg); why != "" {
+		report("heads-up: " + strip(why) + notTold)
+	} else {
+		report("heads-up: the agent is told of overlaps by a hook for this run (--no-heads-up turns it off)")
+	}
+	return hooked, sync.OnceFunc(func() {
+		sock.close()
+		<-done
+		_ = os.Remove(settingsFile) // there only for an owner's --settings file
+	})
 }

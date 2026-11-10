@@ -4,17 +4,22 @@ import (
 	"context"
 	"os"
 	"testing"
+
+	"github.com/entireio/entire-stream/internal/claude"
 )
 
 // TestMain runs the heads-up subcommand when the hooks of a test's
 // `entire stream claude` run this program (os.Executable: the test binary),
-// and keeps tests from showing desktop notifications.
+// and keeps tests from showing desktop notifications or reading the
+// system's Claude settings.
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == headsUpCmd {
 		_ = runHeadsUp(os.Args[2:], os.Stdout) //nolint:errcheck // it always succeeds
 		os.Exit(0)
 	}
 	notifyRun = func(context.Context, string, ...string) error { return nil }
+	hooksOff = func(claude.Config) string { return "" } // never the system's managed settings
+
 	os.Exit(m.Run())
 }
 
