@@ -1,0 +1,9 @@
+now, lets check the high finding. analyze it
+
+---
+
+why when we did run the ci test it didn't fail?
+
+---
+
+do it
