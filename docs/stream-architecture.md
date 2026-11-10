@@ -48,7 +48,7 @@ protocol    │ livestream                                             │ ─�
 | Layer | Package | Imports | Must not know |
 | --- | --- | --- | --- |
 | Command | `internal/streamcmd` (binary `cmd/entire-stream`) | everything below, `localfs`, `x/sys/unix` (the heads-up socket's peer credentials) | any layer's internals |
-| Agent | `internal/claude` | `sessionsource`, `trigger`, `cli/transcript` (adapter constructor only), `localfs` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings |
+| Agent | `internal/claude` | `sessionsource`, `trigger`, `cli/transcript` (adapter constructor only), `localfs` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings (beyond `HooksOff` reading which disable hooks) |
 | Agent | `internal/pi` | like `claude` | HTTP, git, seq/ack, event shapes |
 | Agent | `internal/droid` | like `claude` | HTTP, git, seq/ack, event shapes |
 | Agent | `internal/cursor` | like `claude` | HTTP, git, seq/ack, event shapes, Cursor's database |
@@ -75,7 +75,12 @@ for tests `HTTPClient`, `FlushDelay`, `MinBackoff`, `MaxBackoff`),
 when another observer streams it), `Client.Open(ctx, sessionID, Source)`,
 `ReadSaved(dir)` (every session's saved stream, read without the locks),
 `Client.Close()`, `Stream.Flush(ctx)` (once the stream ended, why),
-`Stream.Stop()`, `Stream.Done()`. It consumes a `Source` (`ResetTo`, `Next`, `Ready`, `Format`;
+`Stream.Stop()`, `Stream.Done()`; the reads beside the ingest,
+`Client.Overlaps(ctx, sessionID)` and `Client.LiveSessions(ctx, touching)`
+(a refusal is a `*ReadError`), and the session's heads-up file,
+`Client.LoadHeadsUp(sessionID)` / `SaveHeadsUp(sessionID, HeadsUp)` (only
+under the session's lock; `ErrHeadsUpUnreadable` for a file that isn't
+its heads-up). It consumes a `Source` (`ResetTo`, `Next`, `Ready`, `Format`;
 an error matching `ErrSourceChanged` starts a new stream) and `Credentials`
 (`Token`, `Target`, `RefreshToken`, `RefreshTarget`).
 
@@ -86,8 +91,11 @@ an error matching `ErrSourceChanged` starts a new stream) and `Credentials`
 - Every server response: acks, retries with backoff, token refresh on 401,
   re-routing on `wrong_cell`, resending from a lower ack by seeking the source,
   terminal refusals.
+- The reads' HTTP: the same credentials, refresh on 401 and `wrong_cell`
+  (once each), no redirect, bounded answers.
 - The thin stream state on disk (`.entire/tmp/streams/`, a file and a lock
-  per session, never used through a symbolic link), resuming after a restart, and
+  per session, and a Claude session's `.heads-up.json` beside them, never
+  used through a symbolic link), resuming after a restart, and
   deciding when a new stream is needed (also when the server holds an
   earlier run's `session.close` whose ack was lost).
 
@@ -124,11 +132,15 @@ N is always the same content for the same transcript.
 `Session` (`Changed`, `Ended`, `Flush`, `Stop`), and `End(ctx, timeout,
 report, what, []Named)` (end sessions and flush them together, reporting
 what was not sent). `Transcript` is `{SessionID,
-Agent, CWD, NewAdapter, Open, ParentSessionID, Subagents, RewritesInPlace}`,
+Agent, CWD, NewAdapter, Open, ParentSessionID, Subagents, Edits, RewritesInPlace}`,
 where the optional `Subagents` (`SubagentNaming`: `ChildSessionID(agentID)`,
 `Describe(toolName, input)`) is the agent-specific part of `subagent.spawned`,
-and `RewritesInPlace` is set by an agent that rewrites its transcript in
-place. It implements `livestream.Source` internally and
+the optional `Edits` (`EditNaming`: `Tools`, tool name → path fields;
+`Root`/`RootResolved`; `WorkDir`, resolved; `Rebase`) the agent-specific
+part of `files.edited`, and `RewritesInPlace` is set by an agent that rewrites its transcript in
+place. `Options.Edited(sessionID)` is called when a `files.edited` is
+produced, and `EditedPath(rel)` spells a path as `files.edited` sends it
+(NFC, and whether entire-api keeps it). It implements `livestream.Source` internally and
 opens the stream itself, so agent layers never see the protocol.
 
 **Hides:**
@@ -146,6 +158,13 @@ opens the stream itself, so agent layers never see the protocol.
   other events when its records' per-call usage (`usage.model`, which the
   CLI's adapters set) names a model other than the last one sent
   (`sessionsource/4`).
+- `files.edited` after a line's other events (`sessionsource/6`): edit
+  `tool_use` blocks noted by ID with their record's time (bounded), counted
+  once on a `success` result, paths placed only through spelling-invariant
+  folders (the root as given and resolved, the resolved working folder),
+  made relative to the checkout root, re-rooted by the agent, in NFC and
+  checked as entire-api's `ValidPath`; at most 100 per event. Generic, from
+  `Transcript.Edits`.
 - Finding launches generically (a tool result with `agent.id`, never a tool
   name or input field), remembering launching calls' descriptions (bounded),
   and sending each launch once.
@@ -199,7 +218,10 @@ transcript paths (no symbolic link below the Claude home), subagent
 discovery, which CLI adapter to build
 (`transcript.NewClaudeAdapter`), and how a root's subagents are named
 (`<parent>:agent:<agentId>`, the child stream's ID) and described (`Agent`
-input's `subagent_type` and `description`). It maps all of it onto `Start`,
+input's `subagent_type` and `description`), Claude's edit tools and its
+worktrees inside the checkout (`.claude/worktrees/<name>/`, re-rooted:
+`edits.go`), and which of Claude's settings files turn off hooks passed on
+its command line (`HooksOff`, read only: `hooks.go`). It maps all of it onto `Start`,
 `Changed`, `Ended` and `Stop`.
 
 **Promises:** only the one session it was given (and its subagents) is read;
@@ -422,13 +444,27 @@ own beyond wiring and printing status:
   `cursor.List` merged newest first, as `claude:<id>`, `pi:<id>`,
   `droid:<id>` and `cursor:<id>`, printed with the stream state's marks (an
   agent's failure is reported and the others' rows still print); read only,
-  without credentials.
+  without credentials. `list --live [--touching [paths…]] [--json]`
+  (`listlive.go`): `livestream.LiveSessions`, with the paths given or the
+  working tree's changed files (`git --no-optional-locks status`), every
+  server value stripped.
+- The overlap heads-up of a Claude session (`claude` and `attach`, off with
+  `--no-heads-up`): the poller (`headsup.go`: `startHeadsUp` asks for the
+  root session's overlaps every 10 s and after `Options.Edited`, tells the
+  status log and the desktop once per overlap, keeps what was told through
+  `LoadHeadsUp`/`SaveHeadsUp`), desktop notifications (`notify.go`: argv
+  only, at most one a minute), and for `claude` only the agent's note
+  (`hookAgent`): the per-session socket in a private per-user folder and
+  the hidden `heads-up` hook subcommand (`hooksock.go`, peer checks in
+  `peer_<os>.go`), and the hooks passed with `--settings`, merged into an
+  owner's (`claudesettings.go`).
 - `entire stream version`: the build (`Version`: the release version
   goreleaser sets with `-X`, else the module version Go stamped, else `dev`,
   then the commit from `debug.ReadBuildInfo`).
 
-Its only flag is `--context NAME` (on `claude`, `pi`, `droid`, `cursor` and
-`attach`); everything else comes from the environment: the checkout is the
+Its flags are `--context NAME` (on `claude`, `pi`, `droid`, `cursor`,
+`attach` and `list --live`), `--no-heads-up` (on `claude` and `attach`) and
+`list`'s `--live`, `--touching` and `--json`; everything else comes from the environment: the checkout is the
 git root of the current folder, `claude`, `pi`, `droid`, `cursor-agent` and
 `entire` are run from `PATH`, Claude's home is `$CLAUDE_CONFIG_DIR` (else
 `~/.claude`), Pi's is `$PI_CODING_AGENT_DIR` (else `~/.pi/agent`), Droid's
@@ -456,6 +492,7 @@ by `.github/workflows/release.yml` on a `v*` tag.
 | An agent driven over ACP | An agent package whose trigger is the ACP connection instead of file watching (a sibling of `FileWatch` in `trigger` if more than one agent needs it) | Nothing; it calls the same `Changed` / `Ended` |
 | The repo's redaction settings (custom rules, PII) | A CLI helper that loads a repo's redaction config, called by `streamcmd` before streaming; `sessionsource` keeps calling `redact.JSONLBytes` | Format bump, or the config's fingerprint in the format |
 | Turn lifecycle (`turn.start`, `turn.end`) | Markers from the CLI adapter, turned into events in `sessionsource` | Format version bump; agent packages unchanged |
+| The heads-up for another agent (Pi, Droid, Cursor, Codex) | Its agent package sets `Transcript.Edits`; its own hook or plugin mechanism for the agent's note, in `streamcmd` | Nothing in `sessionsource` or `livestream` |
 | `subagent.spawned` for another agent | Its agent package sets `Transcript.Subagents`; its CLI adapter sets `result.agent.id` | Nothing in `sessionsource` |
 | New event kinds in general | Produced in `sessionsource`, sent unchanged by `livestream` | `livestream` only if the kind needs special handling (it shouldn't) |
 | Heartbeat | `livestream` (outside the seq space) | Needs the server's empty-batch support first |

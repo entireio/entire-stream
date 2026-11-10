@@ -1,8 +1,8 @@
 # Stream follow-ups
 
 What is left after [the Claude stream spec](specs/claude-stream.md)
-([plan](specs/claude-stream-plan.md)), `entire stream pi` and `entire
-stream droid`. Each item says
+([plan](specs/claude-stream-plan.md)), `entire stream pi`, `entire
+stream droid` and the overlap heads-up. Each item says
 what, why, and where it goes, following
 [the architecture](stream-architecture.md).
 
@@ -624,3 +624,57 @@ what, why, and where it goes, following
     but a peer check would also hold if the folder's mode were changed
     while a run serves it. Where: `internal/streamcmd` (`peer_other.go`,
     one `peer_<os>.go` per system with `golang.org/x/sys/unix`).
+
+66. **Other agents' edits and notes.** What: `Transcript.Edits` for Pi,
+    Droid and Cursor (and Codex and OpenCode once they stream), and an
+    agent note through each agent's own hook or plugin mechanism. Why: only
+    Claude sessions send `files.edited`, so other agents' sessions neither
+    cause nor get overlaps (their `attach` accepts `--no-heads-up` and asks
+    nothing). Where: each agent package (an `edits.go` like
+    `internal/claude`'s: its edit tools and path fields, its working
+    folder), and in `streamcmd` the agent's hook and `startHeadsUp` for its
+    commands; nothing in `sessionsource` or `livestream`.
+
+67. **Branches.** What: name the other session's branch in the note, the
+    status log and `list --live`. Why: transcript records carry no branch,
+    so two sessions on different branches overlap as if on one, and the
+    note can't say whether the overlap matters. Where: `session.open`
+    (`sessionsource`, a format bump) or the server's own lookup, then
+    `streamcmd` (`overlapSentence`, `listlive.go`).
+
+68. **Shell-command edits.** What: count files changed by `rm`, `mv`,
+    `sed -i` and editors run through Bash. Why: only Claude's edit tools
+    count, so a file rewritten by a shell command overlaps with nothing.
+    Where: an agent-side parser in the agent package (`internal/claude`),
+    behind `EditNaming`, deterministic from the transcript (a format bump).
+
+69. **Heads-up in the replay tool.** What: have `tools/stream-replay` set
+    `Edits` (the root and working folder from flags) and `--check` compare
+    the server's stored paths (`stream_session_paths`) with the
+    transcript's edits. Why: replays send no `files.edited` today, so the
+    contract check doesn't cover it; only unit tests and the local
+    end-to-end run do. Where: `tools/stream-replay` (`main.go`, `check.go`).
+
+70. **Case-insensitive filesystems.** What: fold path case on macOS and
+    Windows checkouts, or let the server match paths without case. Why:
+    `Src/A.go` and `src/a.go` are one file there but two paths here, so
+    two sessions spelling it differently don't overlap. Where:
+    `sessionsource` edits (`edits.editPath`, a format bump) and
+    `streamcmd`'s `list --live --touching` paths, or entire-api's path
+    match.
+
+71. **Claude's hook behaviour, checked end to end.** What: check against a
+    real Claude (2.1.322 or later) whether `PostToolUse` fires for a
+    subagent's tool calls, whether the Claude home's `disableAllHooks`
+    blocks hooks passed with `--settings` (`HooksOff` reports that it
+    does), and that the managed settings' paths and `allowManagedHooksOnly`
+    are what `HooksOff` reads. Why: verified so far (2.1.319) is only that
+    `--settings` hooks run and their `additionalContext` reaches the agent.
+    If `PostToolUse` fires inside a subagent, a note may be given to the
+    subagent and marked given, so the main agent never hears of it; if it
+    doesn't, the main agent hears only at its own next edit or prompt while
+    subagents work. A wrong `HooksOff` makes the status log say the agent
+    is told when it isn't, or the reverse. Where: the end-to-end run
+    (`entire stream claude` against a local entire-api), then
+    `internal/streamcmd` (`claudesettings.go`: the hook's matcher, or a
+    `SubagentStop` hook) and `internal/claude` (`hooks.go`).

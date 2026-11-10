@@ -107,7 +107,7 @@ as claude:<session-id>, pi:<session-id>, droid:<session-id> and
 cursor:<session-id>. It needs no login.
 
 With --live, lists the repo's live sessions in Entire instead (everyone's,
-with push on the repo; else your own); with --touching, only those that
+with write access to the repo; else your own); with --touching, only those that
 edited the paths given (relative to this folder), or with none given the
 files changed in the working tree (git status, the first 100).
 `

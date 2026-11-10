@@ -97,8 +97,8 @@ type LiveSession struct {
 }
 
 // Overlaps is session sessionID's overlaps (its whole family's): newest
-// first, at most what the server sends (50). It is empty without push on
-// the repo, and for a session that is closed or idle (no event within the
+// first, at most what the server sends (50). It is empty without write
+// access to the repo, and for a session that is closed or idle (no event within the
 // last hour). A session the caller may not see is a 404 ReadError.
 func (c *Client) Overlaps(ctx context.Context, sessionID string) ([]Overlap, error) {
 	if sessionID == "" {
@@ -114,7 +114,7 @@ func (c *Client) Overlaps(ctx context.Context, sessionID string) ([]Overlap, err
 }
 
 // LiveSessions is the repo's open live sessions (everyone's, for a caller
-// with push; else the caller's own); with touching, only those that edited
+// with write access; else the caller's own); with touching, only those that edited
 // one of those paths (relative to the checkout root, slash-separated, as
 // valid as a files.edited path; at most MaxTouching), each with the ones it
 // edited as Touching. The server refuses an invalid path with a 400
