@@ -233,7 +233,7 @@ func stopsStreaming(msg, notStreaming string) bool {
 // baseline records when streaming starts and the checkout's stream state
 // then, so the summary counts what this run delivered.
 func (s *Status) baseline(repo string) {
-	saved, _ := readSaved(repo) //nolint:errcheck // unreadable: every acked event counts as this run's
+	saved, _ := ReadSaved(repo) //nolint:errcheck // unreadable: every acked event counts as this run's
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.began, s.before = time.Now(), saved
@@ -262,7 +262,7 @@ func (s *Status) Summary(ids []string, repo string, closes bool) {
 	}
 	tallies := map[string]*tally{}
 	var roots []string
-	saved, _ := readSaved(repo) //nolint:errcheck // an unreadable state shows as unknown below
+	saved, _ := ReadSaved(repo) //nolint:errcheck // an unreadable state shows as unknown below
 	for _, id := range ids {
 		root, _, sub := strings.Cut(id, ":agent:")
 		t := tallies[root]

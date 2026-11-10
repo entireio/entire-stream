@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
@@ -67,7 +68,11 @@ func newRootCmd(in io.Reader, out, errout io.Writer) *cobra.Command {
 	root.SetHelpCommandGroupID(otherGroup)
 	// The commands that launch or attach to an agent keep testers on the
 	// latest release (temporary, see selfupdate).
-	selfUpdate := func(cmd *cobra.Command, _ []string) { agentrun.SelfUpdate(cmd.Context(), errout) }
+	selfUpdate := func(cmd *cobra.Command, args []string) {
+		if !asksHelp(args) { // -h runs nothing
+			agentrun.SelfUpdate(cmd.Context(), errout)
+		}
+	}
 	for _, cmd := range []*cobra.Command{
 		claude.Command(in, out, errout),
 		pi.Command(in, out, errout),
@@ -96,9 +101,10 @@ func newRootCmd(in io.Reader, out, errout io.Writer) *cobra.Command {
 		root.AddCommand(cmd)
 	}
 	agentHelpCmd := agentrun.Command("agent-help", "Help for agents, as text or --json", func(_ context.Context, args []string) error {
-		asJSON := len(args) > 0 && args[len(args)-1] == "--json"
-		if asJSON {
-			args = args[:len(args)-1]
+		asJSON := slices.Contains(args, "--json")
+		args = slices.DeleteFunc(slices.Clone(args), func(a string) bool { return a == "--json" })
+		if len(args) == 1 && (isHelp(args[0]) || args[0] == "help") {
+			args = nil // agent-help's own help is the whole help
 		}
 		help, err := fullHelp(args)
 		if err != nil {
@@ -109,6 +115,23 @@ func newRootCmd(in io.Reader, out, errout io.Writer) *cobra.Command {
 	agentHelpCmd.Hidden = true
 	root.AddCommand(agentHelpCmd)
 	return root
+}
+
+// isHelp is whether a is a help flag, as the flag package reads it.
+func isHelp(a string) bool { return a == "-h" || a == "-help" || a == "--help" || a == "--h" }
+
+// asksHelp is whether a command's arguments ask for its -h: a help flag
+// before "--" (what follows goes to the agent).
+func asksHelp(args []string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		if isHelp(a) {
+			return true
+		}
+	}
+	return false
 }
 
 // fullHelp is what agent-help prints: for no command, entire stream's

@@ -217,16 +217,18 @@ what, why, and where it goes, following
     one version of each agent and nothing checked them when it changed;
     they are gone. What they caught and is now passed on: a value of
     another option that looks like a session option (`-p --resume`, Pi's
-    `--name -c`) is taken for it; Claude's `-r<id>`, `-pc` and grouped
-    short options aren't read (so `-pc` continues a session Claude
-    picks while a new one is streamed; Droid refuses `-r<id>` and
-    `-w<path>`, Cursor `-w<path>` and an argument after `resume`);
-    Droid's `exec` and subcommands, and Cursor's `--print`, `--cloud`,
-    `--background`, `-v` and subcommands, run, and the stream finds no
-    session (or, for `--print`, a non-interactive one); `resume` is
-    Droid's and Cursor's subcommand only as their first argument. Where: `stream/claude`, `stream/pi`,
-    `stream/droid` and `stream/cursor` (`args.go`), if a case matters in
-    use.
+    `--name -c`, Claude's `--append-system-prompt -c`) is taken for it;
+    Claude's grouped short options (`-pc`) aren't read (claude refuses
+    them itself, since the `--session-id` added for a new session goes
+    with neither `-c` nor `-r`); Claude and Droid refuse `-r<id>`, Droid
+    and Cursor `-w<path>`, Cursor an argument right after `resume`, and Pi
+    its subcommands; Droid's `exec` and subcommands, and Cursor's
+    `--print`, `--cloud`, `--background`, `-v` and subcommands, run, and
+    the stream finds no session (or, for `--print`, a non-interactive
+    one); `resume` is Droid's and Cursor's subcommand only as their first
+    argument. Where: `stream/claude`, `stream/pi`, `stream/droid` and
+    `stream/cursor` (`args.go`), if a case matters in use; item 63 is the
+    redesign that would retire them.
 
 63. **Rethink how a run's session is known: stop inferring it from the
     agent's arguments.** A large redesign, its own PR (or several), not a

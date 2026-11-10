@@ -47,6 +47,7 @@ func TestChooseSession(t *testing.T) {
 		{args: []string{"--resume=" + givenID}, id: givenID},
 		{args: []string{continueOption, printArg, promptX}, id: latestID, want: []string{resumeOption, latestID, printArg, promptX}},
 		{args: []string{"-c"}, id: latestID, want: []string{resumeOption, latestID}},
+		{args: []string{"-c", printArg, promptX, continueOption}, id: latestID, want: []string{resumeOption, latestID, printArg, promptX}},
 		{args: []string{"--allowedTools", "Bash", "Read", "-c"}, id: latestID, want: []string{"--allowedTools", "Bash", "Read", resumeOption, latestID}},
 		{args: []string{forkOption, continueOption, sessionIDOption, givenID}, id: givenID},
 		// Other options are passed on as they are.
@@ -59,6 +60,8 @@ func TestChooseSession(t *testing.T) {
 		{args: []string{resumeOption, "my old chat"}, refused: "not a session ID"},
 		{args: []string{forkOption, resumeOption, givenID}, refused: forkOption},
 		{args: []string{resumeOption, givenID, "-c"}, refused: "not both"},
+		{args: []string{"-r" + givenID}, refused: "two arguments"},
+		{args: []string{printArg, promptX, "-rx"}, refused: "two arguments"},
 	} {
 		id, got, _, err := chooseSession(tt.args, func() (string, error) { return latestID, nil }, func() (string, error) { return newID, nil })
 		if tt.refused != "" {

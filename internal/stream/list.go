@@ -7,13 +7,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"io/fs"
-	"path/filepath"
 	"slices"
 	"strings"
 	"text/tabwriter"
 
-	"github.com/entireio/entire-stream/internal/livestream"
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
 	"github.com/entireio/entire-stream/internal/stream/claude"
 	"github.com/entireio/entire-stream/internal/stream/cursor"
@@ -55,10 +52,11 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 	}
 	var rows []agentrun.Listed
 	failed := 0
-	for _, a := range []struct {
+	agents := []struct {
 		name string
 		list func(repo string) ([]agentrun.Listed, error)
-	}{{"Claude", claude.List}, {"Pi", pi.List}, {"Droid", droid.List}, {"Cursor", cursor.List}} {
+	}{{"Claude", claude.List}, {"Pi", pi.List}, {"Droid", droid.List}, {"Cursor", cursor.List}}
+	for _, a := range agents {
 		listed, err := a.list(project.Repo)
 		if err != nil {
 			fmt.Fprintf(errout, "cannot list %s sessions: %v\n", a.name, err)
@@ -66,7 +64,7 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 		}
 		rows = append(rows, listed...)
 	}
-	if failed == 4 {
+	if failed == len(agents) {
 		return errors.New("cannot list the checkout's sessions")
 	}
 	if len(rows) == 0 {
@@ -76,19 +74,13 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 	slices.SortFunc(rows, func(a, b agentrun.Listed) int {
 		return cmp.Or(b.Modified.Compare(a.Modified), strings.Compare(a.Ref, b.Ref))
 	})
-	root, err := agentrun.OpenStreams(project.Repo)
-	streams := map[string]livestream.Saved{}
-	if errors.Is(err, fs.ErrNotExist) {
-		err = nil
-	}
-	if root != nil {
-		defer root.Close()
-		if streams, err = livestream.ReadSaved(root); err != nil {
-			err = fmt.Errorf("read the stream state %s: %w", filepath.Join(project.Repo, agentrun.StreamsDir), err)
-		}
-	}
+	streams, err := agentrun.ReadSaved(project.Repo)
 	if err != nil {
 		fmt.Fprintf(errout, "cannot tell which sessions are streamed: %v\n", err)
+	}
+	root, err := agentrun.OpenStreams(project.Repo) // for the runs streaming now
+	if err == nil {
+		defer root.Close()
 	}
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	for _, l := range rows {

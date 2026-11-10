@@ -25,7 +25,8 @@ type sessionChoice struct {
 	sessionID          string // --session-id's value ("" when absent)
 	resume             string // the last --resume's value ("" when absent or without a value)
 	hasResume, hasFork bool
-	continues          []int // where --continue / -c are
+	continues          []int  // where --continue / -c are
+	joinedResume       string // a -r<id>, refused
 }
 
 // scanClaudeArgs finds the options that choose claude's session, and only
@@ -34,7 +35,8 @@ type sessionChoice struct {
 // value, --resume=<id>). --resume takes the next argument as its ID unless
 // it starts with '-'. Claude's other options aren't read, so an argument
 // that is another option's value and looks like one of these (-p --resume)
-// is taken for it.
+// is taken for it. -r<id> (which claude reads as -r <id>) is noted, to be
+// refused; other grouped short options aren't read.
 func scanClaudeArgs(args []string) sessionChoice {
 	var c sessionChoice
 	for i := 0; i < len(args); i++ {
@@ -63,6 +65,10 @@ func scanClaudeArgs(args []string) sessionChoice {
 			c.hasFork = true
 		case "--continue", "-c":
 			c.continues = append(c.continues, i)
+		default:
+			if strings.HasPrefix(a, "-r") && !strings.HasPrefix(a, "--") && c.joinedResume == "" {
+				c.joinedResume = a
+			}
 		}
 	}
 	return c
@@ -77,14 +83,17 @@ var errPicker = errors.New("entire stream claude must know the session's ID befo
 //   - --session-id <uuid>: that session, the arguments unchanged;
 //   - --resume <id> (-r <id>, --resume=<id>): that session, unchanged, resumed;
 //   - --continue (-c): the newest session of the launch folder (latest),
-//     passed as --resume <id> instead;
+//     passed as --resume <id> instead (a repeated one is dropped);
 //   - none of them: a new session, newID, with --session-id <id> added first.
 //
-// It refuses the picker (--resume without an ID, or with a search term) and
-// --fork-session without --session-id: the session's ID would be unknown.
+// It refuses the picker (--resume without an ID, or with a search term),
+// --fork-session without --session-id (the session's ID would be unknown)
+// and -r<id>.
 func chooseSession(args []string, latest, newID func() (string, error)) (id string, claudeArgs []string, resumed bool, err error) {
 	c := scanClaudeArgs(args)
 	switch {
+	case c.joinedResume != "":
+		return "", nil, false, fmt.Errorf("pass -r and the session ID as two arguments, not %q", c.joinedResume)
 	case c.sessionID != "":
 		if !uuidPattern.MatchString(c.sessionID) {
 			return "", nil, false, fmt.Errorf("--session-id %q is not a UUID (claude needs one)", c.sessionID)
@@ -115,12 +124,15 @@ func chooseSession(args []string, latest, newID func() (string, error)) (id stri
 	return id, append([]string{sessionIDOption, id}, args...), false, nil
 }
 
-// replaceContinue replaces each --continue (or -c) at with --resume <id>.
+// replaceContinue replaces the first --continue (or -c) at with --resume
+// <id>, and drops the others.
 func replaceContinue(args []string, at []int, id string) []string {
 	out := make([]string, 0, len(args)+1)
 	for i, a := range args {
 		if slices.Contains(at, i) {
-			out = append(out, resumeOption, id)
+			if i == at[0] {
+				out = append(out, resumeOption, id)
+			}
 			continue
 		}
 		out = append(out, a)

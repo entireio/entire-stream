@@ -24,6 +24,9 @@ const (
 // listCmd is entire stream list.
 const listCmd = "list"
 
+// agentHelpCmd is entire stream agent-help.
+const agentHelpCmd = "agent-help"
+
 // entire stream itself (no command, -h, help) only lists the subcommands; each command's -h (and help <command>) describes
 // it, its only flag (--context, not on list or version) and its
 // environment; none mentions hooks or the removed flags.
@@ -96,14 +99,14 @@ func TestAgentHelpHasEveryCommandsHelp(t *testing.T) {
 		Name string `json:"name"`
 		Help string `json:"help"`
 	}
-	if err := json.Unmarshal([]byte(must("agent-help", "--json")), &decoded); err != nil {
+	if err := json.Unmarshal([]byte(must(agentHelpCmd, "--json")), &decoded); err != nil {
 		t.Fatal(err)
 	}
 	if decoded.Name != "stream" {
 		t.Errorf("agent-help --json name = %q", decoded.Name)
 	}
 	top := must("-h")
-	for name, text := range map[string]string{"agent-help": must("agent-help"), "agent-help --json": decoded.Help} {
+	for name, text := range map[string]string{agentHelpCmd: must(agentHelpCmd), "agent-help --json": decoded.Help} {
 		if !strings.HasPrefix(text, top) {
 			t.Errorf("%s does not start with entire stream -h:\n%s", name, text)
 		}
@@ -116,10 +119,26 @@ func TestAgentHelpHasEveryCommandsHelp(t *testing.T) {
 			t.Errorf("%s:\n%s", name, text)
 		}
 	}
-	if got, want := must("agent-help", claude.Name), must(claude.Name, "-h"); got != want {
+	if got, want := must(agentHelpCmd, claude.Name), must(claude.Name, "-h"); got != want {
 		t.Errorf("agent-help claude = %q, want claude -h %q", got, want)
 	}
-	if _, err := run("agent-help", "nope"); err == nil || !strings.Contains(err.Error(), "unknown command") {
+	// agent-help's own help is the whole help; --json goes anywhere.
+	full := must(agentHelpCmd)
+	for _, args := range [][]string{{agentHelpCmd, "-h"}, {agentHelpCmd, "--help"}, {agentHelpCmd, "help"}} {
+		if got := must(args...); got != full {
+			t.Errorf("%q is not agent-help's help:\n%s", args, got)
+		}
+	}
+	var claudeJSON struct {
+		Help string `json:"help"`
+	}
+	if err := json.Unmarshal([]byte(must(agentHelpCmd, "--json", claude.Name)), &claudeJSON); err != nil {
+		t.Fatal(err)
+	}
+	if want := must(claude.Name, "-h"); claudeJSON.Help != want {
+		t.Errorf("agent-help --json claude = %q, want claude -h", claudeJSON.Help)
+	}
+	if _, err := run(agentHelpCmd, "nope"); err == nil || !strings.Contains(err.Error(), "unknown command") {
 		t.Errorf("agent-help nope: err = %v", err)
 	}
 }
@@ -138,5 +157,19 @@ func TestSelfUpdateRunsBeforeTheAgentCommands(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("self-update before %q, want %q", got, want)
+	}
+}
+
+// A command's -h, before "--", runs nothing, so it starts no self-update;
+// after "--" it is the agent's.
+func TestAsksHelp(t *testing.T) {
+	t.Parallel()
+	for args, want := range map[string]bool{
+		"-h": true, "--help": true, "-help": true, "--context x -h": true,
+		"": false, "-- -h": false, "--context x": false, "-- --help": false,
+	} {
+		if got := asksHelp(strings.Fields(args)); got != want {
+			t.Errorf("asksHelp(%q) = %v, want %v", args, got, want)
+		}
 	}
 }

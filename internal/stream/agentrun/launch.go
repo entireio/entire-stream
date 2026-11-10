@@ -56,6 +56,13 @@ func Launch(ctx context.Context, c LaunchConfig) error {
 	end := make(chan struct{})
 	observed := make(chan error, 1)
 	go func() { observed <- c.Follow(ctx, end) }()
+	// abandon stops following and waits for it, for a return before the
+	// agent ran: the caller closes the client and writes the summary next.
+	abandon := func(err error) error {
+		cancel()
+		<-observed //nolint:errcheck // the start's error is the one to report
+		return err
+	}
 
 	signals := make(chan os.Signal, 4)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
@@ -70,11 +77,11 @@ func Launch(ctx context.Context, c LaunchConfig) error {
 	// TUI from now until it exits).
 	if c.Log != "" { // else a new Pi or Droid session's, opened once its ID is known
 		if err := c.Status.toLog(c.Log); err != nil {
-			return fmt.Errorf("the status log: %w", err)
+			return abandon(fmt.Errorf("the status log: %w", err))
 		}
 	}
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("start %s: %w", c.Program, err)
+		return abandon(fmt.Errorf("start %s: %w", c.Program, err))
 	}
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()

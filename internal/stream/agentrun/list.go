@@ -21,10 +21,10 @@ type Listed struct {
 	Size         int64
 }
 
-// readSaved reads the saved stream of each session in the checkout's
+// ReadSaved reads the saved stream of each session in the checkout's
 // stream state, read only and never through a symbolic link. No state is no
 // sessions.
-func readSaved(repo string) (map[string]livestream.Saved, error) {
+func ReadSaved(repo string) (map[string]livestream.Saved, error) {
 	root, err := OpenStreams(repo)
 	if errors.Is(err, fs.ErrNotExist) {
 		return map[string]livestream.Saved{}, nil
