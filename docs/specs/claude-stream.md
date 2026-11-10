@@ -398,7 +398,13 @@ Sending:
   time the client took the event.
 - `Open`'s context bounds only the opening; a stream runs until `Stop`, its
   end, or the client's failure. A client has at most one open stream per
-  session. `Done` is closed when the stream ends for any reason; `Flush` then
+  session: `Open` reserves it under the client's lock (a second `Open` of
+  it is refused, also while the first is still opening) and opens it
+  without that lock, so one session's opening (its state lock, its source
+  read again up to the saved ack, an open the source retries) holds up no
+  other session's `Open`, `Claim` or end, nor `Close`. `Close` during an
+  opening returns without it, and that `Open` fails as closed, starting no
+  stream. `Done` is closed when the stream ends for any reason; `Flush` then
   returns which: nil (session.close acked or `session_closed`), `ErrStopped`,
   `ErrUnauthorized`, a `*ServerError` refusal, or a source error (`Next` or
   `ResetTo` failing), which stops the stream. A source error matching
