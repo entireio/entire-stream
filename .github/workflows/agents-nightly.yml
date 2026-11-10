@@ -6,6 +6,16 @@ on:
   workflow_dispatch:
   schedule:
     - cron: "17 4 * * *"
+  # And when the code that predicts where sessions are, or these tests,
+  # change.
+  push:
+    paths:
+      - internal/agentcontract/**
+      - internal/claude/**
+      - internal/pi/**
+      - internal/droid/**
+      - internal/cursor/**
+      - .github/workflows/agents-nightly.yml
 
 permissions:
   contents: read
