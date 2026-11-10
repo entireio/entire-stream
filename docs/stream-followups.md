@@ -580,3 +580,21 @@ what, why, and where it goes, following
     traced. graceful-fs (in `write-file-atomic`) retries such a rename,
     Node's plain `fs.rename` doesn't. Where: `sessionsource` (`line`,
     `park`), with the Windows part in a `_windows.go` file.
+
+## Distribution
+
+62. **Remove the self-update after the testing phase.** What: delete
+    `internal/selfupdate` and its call in `streamcmd.Run`. A released
+    build's `claude`, `pi`, `droid`, `cursor` and `attach` start `entire
+    plugin upgrade stream` in the background, at most once an hour (stamp,
+    log and last-run version in `os.UserCacheDir()/entire-stream`; always
+    on for a release, with no switch to turn it off yet). Why:
+    it keeps testers current, but a plugin that upgrades itself is the
+    CLI's job, not this one's. Where: `internal/selfupdate`, `streamcmd`,
+    the archtest table. Before relying on it, check that `entire plugin
+    install`/`upgrade` works while entireio/entire-stream is internal: the
+    CLI lists tags with git's credentials but downloads release assets with
+    a plain HTTPS GET, so an upgrade from a non-public repo may fail (it
+    would show in `self-update.log`). On Windows this needs a CLI with
+    entireio/cli#3074: earlier ones can't replace a running
+    `bin\entire-stream.exe`, so the upgrade fails while any run is going.
