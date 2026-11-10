@@ -1,0 +1,9 @@
+do we have a 61 follow up? but, if the other trail gets merged, is there anything we have to follow up?
+
+---
+
+lets asume that tester gets always the latest cli version, and the goreleaser is done in other trail. what is left?
+
+---
+
+do it
