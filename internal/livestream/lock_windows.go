@@ -11,7 +11,8 @@ import (
 )
 
 // noFollow is not available here; os.Root still refuses links that leave
-// the directory, and openFile refuses an existing link.
+// the directory, openFile refuses an existing link, and checkOpened one put
+// at the name before the open.
 const noFollow = 0
 
 // LockFileEx, from kernel32 (the syscall package doesn't wrap it; this

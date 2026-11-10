@@ -274,7 +274,7 @@ func (s *source) ResetTo(seq int64) error {
 	}
 	s.closeFile()
 	s.next, s.closed, s.rewrite = 1, false, nil
-	if err := s.openFile(); err != nil {
+	if err := s.openWaiting(); err != nil {
 		return err
 	}
 	for s.next < seq {
@@ -295,6 +295,22 @@ func (s *source) close() {
 	defer s.mu.Unlock()
 	s.closeFile()
 	s.stopped = true
+}
+
+// openWaiting is openFile for ResetTo, which has to return with the
+// transcript read up to seq, not later: an open that fails (openError: an
+// agent's rename may have raced it) is tried again openRetry later, until
+// it has failed for s.wait, as Next's retryOpen does.
+func (s *source) openWaiting() error {
+	deadline := time.Now().Add(s.wait)
+	for {
+		err := s.openFile()
+		var oe *openError
+		if !errors.As(err, &oe) || !time.Now().Before(deadline) {
+			return err
+		}
+		time.Sleep(openRetry)
+	}
 }
 
 func (s *source) openFile() error {

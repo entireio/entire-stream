@@ -930,6 +930,36 @@ func TestTranscriptIsClosedBetweenReads(t *testing.T) {
 	}
 }
 
+// ResetTo, at a stream's open or resync, tries a transcript it can't open
+// for a moment again, as Next does, and reports it once the open has failed
+// for the wait.
+func TestResetToRetriesAFailedOpen(t *testing.T) {
+	path := writeTemp(t, readFixture(t, fixtures[0]))
+	fails := 0
+	tr := fileTranscript(path)
+	tr.Open = func() (*os.File, error) {
+		if fails > 0 {
+			fails--
+			return nil, errors.New("session.jsonl changed while opening")
+		}
+		return openShared(path)
+	}
+	s := newTestSource(t, tr)
+	fails = 3
+	if err := s.ResetTo(2); err != nil || fails != 0 {
+		t.Fatalf("ResetTo with 3 failed opens: %v (%d left), want it to retry and succeed", err, fails)
+	}
+	s.wait = 200 * time.Millisecond
+	fails = 1 << 30
+	start := time.Now()
+	if err := s.ResetTo(2); err == nil || !strings.Contains(err.Error(), "changed while opening") {
+		t.Fatalf("ResetTo when the open keeps failing: %v, want the open's error", err)
+	}
+	if d := time.Since(start); d < s.wait {
+		t.Errorf("ResetTo gave up after %v, before the %v wait", d, s.wait)
+	}
+}
+
 // A transcript rewritten in place while closed between reads, still the same
 // file to os.SameFile (as one deleted and recreated where the filesystem
 // reuses its inode is), with what was read changed and as much or more after

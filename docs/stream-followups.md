@@ -187,9 +187,10 @@ what, why, and where it goes, following
     fixtures, the `docs/superpowers` specs that are in it), then make the
     repository public, add `stream` to entireio/plugin-index, and change the
     README's Install section to `entire plugin install stream`, dropping the
-    `gh release download` steps. Windows archives are `.tar.gz` like the
-    others (the asset shape the CLI expects): check `entire plugin install`
-    unpacks one on Windows.
+    `gh release download` steps. Windows archives are `.zip` (holding
+    `entire-stream.exe`; the CLI tries `.zip` first on Windows), macOS and
+    Linux ones `.tar.gz`: check `entire plugin install` unpacks the Windows
+    `.zip` on Windows (that is the CLI's code, not verified here).
 
 21. **Pull request.** What: open a PR for this branch (the trail exists) once
     item 16's dependency is merged, since CI pins it. Where: entire-stream.

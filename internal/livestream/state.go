@@ -262,6 +262,10 @@ func openFile(dir *os.Root, name string, flag int) (*os.File, error) {
 	if err != nil {
 		return nil, err //nolint:wrapcheck // the callers say which file; ErrNotExist must stay recognizable
 	}
+	if err := checkOpened(dir, name, f); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
 	return f, nil
 }
 

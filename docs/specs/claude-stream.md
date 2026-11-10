@@ -249,7 +249,8 @@ it shares, so a held transcript would make an agent's atomic replace
 (Droid's and Cursor's rewrites, Node's `write-file-atomic`) fail. A reopen
 that fails (a rename landing between `localfs.OpenRead`'s inspection and its
 open, which it already tries 4 times) is tried again 50 ms later, without an
-error, until it has failed for 2 s. A replay waiting for a half-written
+error, until it has failed for 2 s; `ResetTo` (a stream's open, a resync)
+tries again the same way before it returns. A replay waiting for a half-written
 rewrite closes the file between tries too. Residual on Windows: a rename
 that lands while a read has the file open is still refused (follow-up 61).
 
@@ -462,7 +463,10 @@ a stream whose target lookup fails at open (the POSTs retry it).
   files and their locks are never used through a symbolic link: a link at
   the directory (e.g. committed to a cloned checkout) fails `NewClient`
   (`Client.Err`), one at a session's file or lock fails its `Claim` and
-  `Open`, so nothing is written outside the checkout.
+  `Open`, so nothing is written outside the checkout. Unix opens them with
+  `O_NOFOLLOW`; Windows has none, so after the open it checks that the
+  regular file at the name is the one opened (a link put there between the
+  check and the open is refused too).
 - A session's file is read when the client claims it (`Claim`, or its first
   `Open`), after taking its lock, and rewritten whole (0600, temporary file +
   atomic rename) when its stream starts and whenever its ack changes. It is
