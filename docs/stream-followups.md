@@ -602,3 +602,15 @@ what, why, and where it goes, following
     placed against the parent's folder. Where: `internal/claude`
     (`edits.go`), with the worktree list fixed when the stream starts or
     taken from the transcript.
+
+64. **A lean live-session listing.** What: ask entire-api for a listing
+    without each session's `open` (the stream's `session.open` body,
+    verbatim), at least when `touching` is given, or with a field
+    selection. Why: an `open` body can be up to 2 MiB and the list holds up
+    to 200 sessions, so one answer can run to hundreds of MiB, while
+    `entire stream list --live` shows none of it. The client reads at most
+    64 MiB of a listing (`livestream.maxListBytes`) and fails beyond that,
+    for everyone of the repo, until the large sessions close; it keeps no
+    `open` in `LiveSession.Raw`. Where: entire-api's list route
+    (`internal/httpapi/live_sessions.go`, `LiveSessionSummary.Open`), then
+    `livestream.LiveSessions` (a smaller bound once the server omits it).

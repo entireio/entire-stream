@@ -19,8 +19,11 @@ import (
 // failure is the caller's to retry.
 
 const (
-	// maxQueryBytes bounds a read's answer.
-	maxQueryBytes = 4 << 20
+	// maxOverlapsBytes bounds an overlaps answer (at most 50 items).
+	maxOverlapsBytes = 4 << 20
+	// maxListBytes bounds a live-session list: up to 200 sessions, each
+	// with its session.open body (up to 2 MiB on the server).
+	maxListBytes = 64 << 20
 	// queryTimeout bounds one read.
 	queryTimeout = 15 * time.Second
 	// MaxTouching caps the paths LiveSessions asks about.
@@ -76,15 +79,17 @@ type LiveOwner struct {
 }
 
 // LiveSession is one of the repo's open live sessions, as the list route
-// gives it. Raw is the server's item as sent.
+// gives it.
 type LiveSession struct {
 	SessionID   string     `json:"sessionId"`
 	Agent       string     `json:"agent"`
 	Owner       *LiveOwner `json:"owner"`
 	LastEventAt time.Time  `json:"lastEventAt"`
 	// Touching is which of the asked paths the session edited.
-	Touching []string        `json:"touching"`
-	Raw      json.RawMessage `json:"-"`
+	Touching []string `json:"touching"`
+	// Raw is the server's item as sent, less its "open" (the session.open
+	// body, which can be large): the other keys, sorted.
+	Raw json.RawMessage `json:"-"`
 }
 
 // Overlaps is session sessionID's overlaps (its whole family's): newest
@@ -98,7 +103,7 @@ func (c *Client) Overlaps(ctx context.Context, sessionID string) ([]Overlap, err
 	var answer struct {
 		Overlaps []Overlap `json:"overlaps"`
 	}
-	if err := c.get(ctx, "/stream/sessions/"+url.PathEscape(sessionID)+"/overlaps", nil, &answer); err != nil {
+	if err := c.get(ctx, "/stream/sessions/"+url.PathEscape(sessionID)+"/overlaps", nil, maxOverlapsBytes, &answer); err != nil {
 		return nil, fmt.Errorf("overlaps of session %s: %w", sessionID, err)
 	}
 	return answer.Overlaps, nil
@@ -121,23 +126,30 @@ func (c *Client) LiveSessions(ctx context.Context, touching []string) ([]LiveSes
 	var answer struct {
 		Sessions []json.RawMessage `json:"sessions"`
 	}
-	if err := c.get(ctx, "/stream/sessions", q, &answer); err != nil {
+	if err := c.get(ctx, "/stream/sessions", q, maxListBytes, &answer); err != nil {
 		return nil, fmt.Errorf("live sessions: %w", err)
 	}
 	out := make([]LiveSession, 0, len(answer.Sessions))
 	for _, raw := range answer.Sessions {
 		var s LiveSession
-		if err := json.Unmarshal(raw, &s); err != nil {
+		var fields map[string]json.RawMessage
+		if err := errors.Join(json.Unmarshal(raw, &s), json.Unmarshal(raw, &fields)); err != nil {
 			return nil, fmt.Errorf("live sessions: an unreadable item: %w", err)
 		}
-		s.Raw = raw
+		delete(fields, "open")
+		lean, err := json.Marshal(fields)
+		if err != nil {
+			return nil, fmt.Errorf("live sessions: %w", err)
+		}
+		s.Raw = lean
 		out = append(out, s)
 	}
 	return out, nil
 }
 
-// get reads path (under /api/v0/repos/<repo>) with query into v.
-func (c *Client) get(ctx context.Context, path string, query url.Values, v any) error {
+// get reads path (under /api/v0/repos/<repo>) with query into v; an answer
+// over limit bytes is an error.
+func (c *Client) get(ctx context.Context, path string, query url.Values, limit int, v any) error {
 	creds := c.cfg.Credentials
 	if creds == nil {
 		return errors.New("no credentials")
@@ -147,7 +159,7 @@ func (c *Client) get(ctx context.Context, path string, query url.Values, v any) 
 	}
 	refreshedToken, refreshedTarget := false, false
 	for {
-		status, code, data, err := c.read(ctx, path, query)
+		status, code, data, err := c.read(ctx, path, query, limit)
 		if err != nil {
 			return err
 		}
@@ -176,8 +188,9 @@ func (c *Client) get(ctx context.Context, path string, query url.Values, v any) 
 	}
 }
 
-// read sends one GET and returns its status, error code and body.
-func (c *Client) read(ctx context.Context, path string, query url.Values) (status int, code string, data []byte, err error) {
+// read sends one GET and returns its status, error code and body (at most
+// limit bytes).
+func (c *Client) read(ctx context.Context, path string, query url.Values, limit int) (status int, code string, data []byte, err error) {
 	creds := c.cfg.Credentials
 	token, err := creds.Token(ctx)
 	if err != nil {
@@ -204,12 +217,12 @@ func (c *Client) read(ctx context.Context, path string, query url.Values) (statu
 		return 0, "", nil, fmt.Errorf("send request: %w", err)
 	}
 	defer res.Body.Close()
-	data, err = io.ReadAll(io.LimitReader(res.Body, maxQueryBytes+1))
+	data, err = io.ReadAll(io.LimitReader(res.Body, int64(limit)+1))
 	if err != nil {
 		return 0, "", nil, fmt.Errorf("read answer (%d): %w", res.StatusCode, err)
 	}
-	if len(data) > maxQueryBytes {
-		return 0, "", nil, fmt.Errorf("an answer over %d bytes", maxQueryBytes)
+	if len(data) > limit {
+		return 0, "", nil, fmt.Errorf("an answer (%d) over %d bytes", res.StatusCode, limit)
 	}
 	return res.StatusCode, parseResponse(res.StatusCode, data).code, data, nil
 }

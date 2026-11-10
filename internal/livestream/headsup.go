@@ -1,6 +1,7 @@
 package livestream
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -59,8 +60,9 @@ func (c *Client) LoadHeadsUp(sessionID string) (HeadsUp, error) {
 }
 
 // SaveHeadsUp replaces session sessionID's heads-up, which this client must
-// have claimed; each list keeps its newest maxHeadsUpKeys. Without a state
-// directory it does nothing.
+// have claimed; each list keeps its newest maxHeadsUpKeys, and the oldest
+// keys of the longer list go while the file would be over maxHeadsUpBytes.
+// Without a state directory it does nothing.
 func (c *Client) SaveHeadsUp(sessionID string, h HeadsUp) error {
 	if c.stateErr != nil {
 		return c.stateErr
@@ -108,8 +110,7 @@ func (st *stateStore) saveHeadsUp(id string, h HeadsUp) error {
 	if st.dir == nil || lock == nil {
 		return nil
 	}
-	h.Seen, h.Given = newest(h.Seen), newest(h.Given)
-	data, err := json.Marshal(headsUpFile{SessionID: id, HeadsUp: h})
+	data, err := encodeHeadsUp(id, h)
 	if err != nil {
 		return fmt.Errorf("heads-up of session %s: %w", id, err)
 	}
@@ -117,6 +118,52 @@ func (st *stateStore) saveHeadsUp(id string, h HeadsUp) error {
 		return fmt.Errorf("heads-up of session %s: %w", id, err)
 	}
 	return nil
+}
+
+// encodeHeadsUp is session id's heads-up file content, without the newline
+// writeFile adds: each list's newest maxHeadsUpKeys, then the oldest keys of
+// the longer list dropped until the file fits in maxHeadsUpBytes, so the
+// next load never refuses what a save wrote.
+func encodeHeadsUp(id string, h HeadsUp) ([]byte, error) {
+	h.Seen, h.Given = newest(h.Seen), newest(h.Given)
+	for {
+		data, err := encodeJSON(headsUpFile{SessionID: id, HeadsUp: h})
+		if err != nil {
+			return nil, err
+		}
+		over := len(data) + 1 - maxHeadsUpBytes
+		if over <= 0 {
+			return data, nil
+		}
+		if len(h.Seen)+len(h.Given) == 0 {
+			return nil, fmt.Errorf("the heads-up file is over %d bytes with no keys", maxHeadsUpBytes)
+		}
+		// Drop at least the excess, counting each key's own encoding.
+		for over > 0 && len(h.Seen)+len(h.Given) > 0 {
+			list := &h.Seen
+			if len(h.Given) > len(h.Seen) {
+				list = &h.Given
+			}
+			k, err := encodeJSON((*list)[0])
+			if err != nil {
+				return nil, err
+			}
+			over -= len(k) + 1 // and its comma
+			*list = (*list)[1:]
+		}
+	}
+}
+
+// encodeJSON is v as compact JSON, with <, > and & as they are: an escape
+// would take six bytes for one.
+func encodeJSON(v any) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, fmt.Errorf("encode: %w", err)
+	}
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
 }
 
 // newest is the last maxHeadsUpKeys of keys.

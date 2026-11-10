@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // The server's 409 codes the client acts on, and the 413 one that gets its
@@ -538,7 +539,7 @@ func parseResponse(status int, data []byte) response {
 	}
 	r := response{status: status}
 	if json.Unmarshal(data, &v) != nil {
-		r.message = strings.TrimSpace(string(data[:min(len(data), 200)]))
+		r.message = strings.TrimSpace(cutText(string(data), maxMessageBytes))
 		return r
 	}
 	if v.Ack != nil {
@@ -549,5 +550,21 @@ func parseResponse(status int, data []byte) response {
 	if r.message == "" && v.Error != v.Code {
 		r.message = v.Error
 	}
+	r.message = cutText(r.message, maxMessageBytes)
 	return r
+}
+
+// maxMessageBytes bounds the server's message kept in a refusal.
+const maxMessageBytes = 200
+
+// cutText is s cut to at most n bytes, at a UTF-8 boundary.
+func cutText(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	i := n
+	for i > 0 && !utf8.RuneStart(s[i]) {
+		i--
+	}
+	return s[:i]
 }

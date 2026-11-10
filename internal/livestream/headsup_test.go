@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/entireio/entire-stream/internal/livestream"
@@ -163,6 +164,47 @@ func TestAnUnreadableHeadsUpIsReplaced(t *testing.T) {
 			}
 			if got, err := c.LoadHeadsUp("s1"); err != nil || !slices.Equal(got.Seen, want.Seen) {
 				t.Fatalf("after the save: %+v, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestHeadsUpSaveAlwaysLoads(t *testing.T) {
+	t.Parallel()
+	keys := func(n, size int) []livestream.OverlapKey {
+		out := make([]livestream.OverlapKey, n)
+		for i := range out {
+			out[i] = livestream.OverlapKey{Session: fmt.Sprintf("o%d", i), Path: strings.Repeat("&", size)}
+		}
+		return out
+	}
+	for name, tc := range map[string]struct {
+		seen, given []livestream.OverlapKey
+		keepAll     bool
+	}{
+		// 2 MiB as written, 12 MiB if & were escaped as &.
+		"fits unescaped": {seen: keys(1024, 1000), given: keys(1024, 1000), keepAll: true},
+		// 5 MiB even unescaped: the oldest keys go.
+		"too large": {seen: keys(1024, 4000), given: keys(1024, 1000)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := stateDir(t)
+			c := newStateClient(t, dir)
+			if err := c.Claim("s1"); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.SaveHeadsUp("s1", livestream.HeadsUp{Seen: tc.seen, Given: tc.given}); err != nil {
+				t.Fatal(err)
+			}
+			got, err := c.LoadHeadsUp("s1")
+			if err != nil {
+				t.Fatalf("the saved heads-up doesn't load: %v", err)
+			}
+			kept := slices.Equal(got.Seen, tc.seen) && slices.Equal(got.Given, tc.given)
+			if kept != tc.keepAll || len(got.Seen) == 0 || len(got.Given) == 0 ||
+				!slices.Equal(got.Seen, tc.seen[len(tc.seen)-len(got.Seen):]) || !slices.Equal(got.Given, tc.given[len(tc.given)-len(got.Given):]) {
+				t.Fatalf("kept %d seen and %d given (all: %v), want the newest of each", len(got.Seen), len(got.Given), kept)
 			}
 		})
 	}
