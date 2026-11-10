@@ -1,0 +1,1 @@
+first of all, fix all the low findings. Leave the high one for later because I want to talk to you about it deeper
