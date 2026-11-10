@@ -1,0 +1,19 @@
+<cross-session-message from="uds:/tmp/cc-socks/54052.sock" from-name="entire-stream-fc" from-mode="prompting">
+Review findings on PR #44 (agent contract tests): the user asks you to fix #1 and the other findings below on branch agent-contract-tests.
+
+1. The nightly is red from day one. Cursor's `subfolder` case fails on purpose until follow-up 61, so every scheduled run comments on the "Agent contract tests failing" issue, and every push touching internal/cursor/** shows red. A new Claude/Pi/Droid failure would look like the known one. Fix: in internal/cursor/contract_test.go, skip that one case with a pointer, e.g. `if c.Name == "subfolder" { t.Skip("follow-up 61: cursor-agent writes the transcript under the git root's projects folder") }`. Then update the PR body, docs/agent-contract-tests.md and follow-up 61: the fix for 61 removes the skip.
+
+2. RunTTY (internal/agentcontract/agentcontract.go ~469-487) kills only script(1)'s process group. script setsid's the child, so the agent is in another session and group. SIGKILL to -pid kills script, and the agent only gets SIGHUP from the closed pty. If cursor-agent ignores SIGHUP or exits slowly, it keeps writing into the temp data/config dirs during t.TempDir cleanup ("directory not empty" flakes, or a stray process locally). Fix: stop it gracefully first (SIGHUP/SIGTERM to the group, wait briefly for exit, then SIGKILL), and make sure the agent itself is gone before returning, e.g. find it by its session/pgid. Or at least document the assumption.
+
+3. internal/claude/contract_test.go:643. The "own session is in the same store" check is gated on `predicted.store.prefix == ""`, so the long (cut-and-hash) case never checks where the self-named session went, and that's the case most likely to break --continue. Compare `filepath.Dir(got[0])` with the store the first run actually wrote (`filepath.Dir(first)`), in both cases.
+
+4. Local runs spend real money. Env's fallback keeps a real ANTHROPIC_API_KEY (Pi) and FACTORY_API_KEY (Droid), and Claude inherits ANTHROPIC_API_KEY. With keys set, `mise run test:agents` makes ~16 real model calls in parallel. Either always use the dummy keys (the tests only need the session written; Cursor is the exception), or say so once in the "Running" section of docs/agent-contract-tests.md.
+
+5. The report job never closes the issue when the nightly goes green again. Add a step that closes the open "Agent contract tests failing" issue (with a comment linking the run) on success when github.event_name == 'schedule'.
+
+Nits: `cmd.Stdin = nil` in Run does nothing. The hand-written iterator for the chats list in the Cursor test can be `slices.Sorted(maps.Keys(...))`.
+
+Not a change, just confirm: the workflow triggers on push with paths only, not pull_request, so fork PRs don't run it. I assume that's intended.
+
+Run `mise run check` before committing, and report what changed and how you verified it.
+</cross-session-message>
