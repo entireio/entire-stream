@@ -580,3 +580,15 @@ what, why, and where it goes, following
     read; a new option taking a value would have its value read as an
     option. Where: `streamcmd` (a `contract_test.go`, build tag
     `agentcontract`).
+
+63. **The contract tests on Windows.** What: run the agent contract tests
+    on `windows-latest` for Claude, Pi and Droid once Windows ships
+    (follow-up 14): a Windows `Run` in `agentcontract` (it is unix-only:
+    process groups, `script`), the agents' Windows installers, and a matrix
+    entry in `agents-nightly.yml`; Cursor once it is known whether
+    cursor-agent runs natively there (its test needs a terminal: ConPTY,
+    not `script`). Why: the agent packages' Windows naming (drive letters,
+    `\` and `:` in folder names, Cursor's MD5 of the path, case-insensitive
+    names, 8.3 short names in resolved paths, the homes under
+    `%USERPROFILE%`) has never been checked against a real agent. Where:
+    `internal/agentcontract`, `.github/workflows/agents-nightly.yml`.
