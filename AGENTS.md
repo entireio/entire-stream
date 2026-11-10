@@ -55,7 +55,8 @@ stream state and the tests the spec lists are in scope.
 - Preserve the essential behaviour: passive observation (nothing prompts or
   controls the agent, nothing is written to its settings), session isolation,
   no lost or duplicated events, and honest delivery status.
-- The one exception to passive observation: `entire stream claude` passes
+- The one exception to passive observation: on Linux and macOS (where the
+  hook's socket can check its caller), `entire stream claude` passes
   Claude, for that run only and on its command line (`--settings`), a
   `UserPromptSubmit` and a `PostToolUse` hook whose note (another live
   session also edited a file this one edited) is added to the agent's
