@@ -360,3 +360,27 @@ func TestEditPathsAreSentInNFC(t *testing.T) {
 		t.Fatalf("editPath = %q, %v; want the NFC form", got, ok)
 	}
 }
+
+func TestEditedIsCalledPerFilesEditedProduced(t *testing.T) {
+	t.Parallel()
+	tr := editsTranscript(editsFixture, claudeEdits("/work/repo", "/work/repo/sub"))
+	var calls []string
+	// Through Options, as the Starter passes it.
+	s, err := newSource(tr, Options{Edited: func(id string) { calls = append(calls, id) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.close)
+	events := drain(t, s)
+	if n := len(edited(t, events)); len(calls) != n || n == 0 || calls[0] != tr.SessionID {
+		t.Fatalf("Edited called %v for %d files.edited events", calls, n)
+	}
+	// Skipping events (a resume) calls nothing.
+	calls = nil
+	if err := s.ResetTo(int64(len(events))); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 0 {
+		t.Fatalf("ResetTo called Edited %v", calls)
+	}
+}
