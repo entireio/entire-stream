@@ -28,14 +28,18 @@ attach).
 ## Commands
 
 ```text
-entire stream claude [--context NAME] [-- claude-args…]   start a new Claude session and stream it
-entire stream attach claude:<session-id> [--context NAME]  stream a session that is already open
+entire stream claude [--context NAME] [--no-heads-up] [-- claude-args…]   start a new Claude session and stream it
+entire stream attach claude:<session-id> [--context NAME] [--no-heads-up]  stream a session that is already open
 entire stream list                                         recent sessions of this checkout, as claude:<id>
+entire stream list --live [--touching [paths…]] [--json] [--context NAME]  the repo's live sessions in Entire
 entire stream agent-help [--json]
 ```
 
-The only flag is `--context NAME` (the `entire` login context), on `claude`
-and `attach`; `list` needs no credentials and has no flags.
+The flag is `--context NAME` (the `entire` login context), on `claude`
+and `attach`; `list` needs no credentials and has no flags. Since then,
+the overlap heads-up added `--no-heads-up` (on `claude` and `attach`) and
+`list --live` (with `--touching`, `--json` and `--context`, and
+credentials), still without hooks: see [the Claude stream spec](claude-stream.md#overlap-heads-up).
 `ENTIRE_CONTEXT=NAME` selects the context too (the dispatcher forwards
 `ENTIRE_*`, and the `entire` the plugin runs honours it); the CLI's global
 `entire --context NAME live …` does not reach plugins (the dispatcher only

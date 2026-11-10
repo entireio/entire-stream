@@ -6,7 +6,7 @@ code: the Claude, Pi, Factory AI Droid and Cursor live streams.
 - `cmd/entire-stream`: the `entire stream` external command (`entire stream
   claude`, `entire stream pi`, `entire stream droid`, `entire stream cursor`,
   `entire stream attach claude:<id>|pi:<id>|droid:<id>|cursor:<id>`, `entire
-  stream list`, `entire stream agent-help`). It installs no hooks.
+  stream list [--live]`, `entire stream agent-help`). It installs no hooks.
 - `tools/stream-replay`: developer tool, not shipped. It replays a
   transcript to entire-api and checks the server's snapshot (`--check`).
 - `tools/live-session-fake`: developer tool, not shipped. It plays scripted
@@ -35,7 +35,10 @@ stream state and the tests the spec lists are in scope.
   the module is classified (add a new one to its lists and here).
 - A new agent (Codex) is a new agent package next to `internal/claude`,
   `internal/pi`, `internal/droid` and `internal/cursor`, and a `streamcmd`
-  subcommand; `sessionsource` and `livestream` don't change. The earlier ACP
+  subcommand; `sessionsource` and `livestream` don't change (an agent fills
+  `sessionsource`'s generic hooks, `Transcript.Subagents` and
+  `Transcript.Edits`; `Edits` and `sessionsource/6` were the one change for
+  the overlap heads-up). The earlier ACP
   prototype streamed Codex; its code is in git history (up to `ef1e35c`) to
   copy from, never to restore as a dependency.
 
