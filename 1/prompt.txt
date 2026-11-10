@@ -1,0 +1,13 @@
+I'm concern about agents integration breaking our plugin. Can you tell me what do we expect about those agent integrations? So far, I reckon is, we expect specific flags we track so we get the sessions id and also, we expect specific folder/jsonl transcipt locations as we track file changes over them to stream up the new content. am I right, am I missing something?
+
+---
+
+okey, you got them all. I want to have a super light and simple integration test that, we test latest version of the agents to check that those patterns doesn't change. Suggestions? I want to run them on ci nightly
+
+---
+
+how do we test that the sessions folder pattern and sessions file pattern haven't changed between agent versions?
+
+---
+
+go for it, but in a new branch
