@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_011oAedG6DgnbHj4Tsc5Skrn",
+  "agent_id": "aa3403c4735af4657",
+  "subagent_type": "superpowers:code-reviewer",
+  "task_description": "Review stream Chunk 5",
+  "token_usage": {
+    "input_tokens": 24,
+    "cache_creation_tokens": 94015,
+    "cache_read_tokens": 1001222,
+    "output_tokens": 6988,
+    "api_call_count": 12
+  },
+  "started_at": "2026-11-10T18:30:31.39501+09:00",
+  "completed_at": "2026-11-10T18:36:25.848029+09:00"
+}
