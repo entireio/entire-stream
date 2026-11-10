@@ -33,11 +33,14 @@ const (
 	maxInlineSettings = 64 << 10
 )
 
-// claudeSubcommands are claude's subcommands (claude --help, 2.1.x): they
-// run no session, so they get no hooks.
+// claudeSubcommands are claude's subcommands and their aliases (claude
+// --help, 2.1.322; config and migrate-installer from earlier versions):
+// they run no session, so they get no hooks.
 var claudeSubcommands = []string{
-	"auth", "config", "doctor", installCmd, mcpCmd, "migrate-installer",
-	pluginCmd, "setup-token", updateCmd, "upgrade",
+	"agents", "attach", "auth", "auto-mode", "config", "doctor", "gateway",
+	"import", installCmd, "kill", "logs", mcpCmd, "migrate-installer",
+	pluginCmd, "plugins", "purge", "respawn", "rm", "setup-token", "stop",
+	"ultrareview", updateCmd, "upgrade",
 }
 
 // Subcommands of claude's, and of other agents'.

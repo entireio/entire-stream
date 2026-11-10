@@ -180,7 +180,7 @@ func TestHeadsUpLeavesSettingsItCantMerge(t *testing.T) {
 		}
 	}
 	// A claude subcommand runs no session: no hooks.
-	for _, args := range [][]string{{mcpCmd, "get", "x"}, {"--verbose", "doctor"}, {"update"}} {
+	for _, args := range [][]string{{mcpCmd, "get", "x"}, {"--verbose", "doctor"}, {"update"}, {"agents"}, {"attach", "x"}, {"plugins", listCmd}} {
 		if got, err := withHeadsUp(args, "/", testHooks(), ""); err == nil || !slices.Equal(got, args) {
 			t.Errorf("%q: %q, %v; want the arguments unchanged and why", args, got, err)
 		}
