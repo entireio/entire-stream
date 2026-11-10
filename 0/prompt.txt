@@ -1,0 +1,21 @@
+give me more context about the gap
+
+---
+
+what is the case we have to catch? --resume sessionid ?
+
+---
+
+why are we rewrinting the pass flags? that gap is a valid cursor flag usage ?
+
+---
+
+how we know which session is the last or the newest to then replace those flags?
+
+---
+
+are we reading those flags and adding the session we think the agent would use?
+
+---
+
+okey, I accept the gap for now but I want to have a big follow up to rethink this whole thing we are doing to infere the session id which is about to be opened. I don't like it at all
