@@ -21,6 +21,12 @@ const (
 	maxHeadsUpBytes = 4 << 20
 )
 
+// ErrHeadsUpUnreadable is a heads-up file whose content is not this
+// session's heads-up (corrupt, another session's, over the bound, or not a
+// regular file): the next save replaces it. Any other LoadHeadsUp error
+// (I/O, a session not claimed) says nothing of the file's content.
+var ErrHeadsUpUnreadable = errors.New("the heads-up file is unreadable")
+
 // errNotClaimed refuses a heads-up read or write for a session this client
 // doesn't hold the lock of.
 var errNotClaimed = errors.New("the session is not claimed by this client")
@@ -85,6 +91,9 @@ func (st *stateStore) loadHeadsUp(id string) (HeadsUp, error) {
 	if errors.Is(err, fs.ErrNotExist) {
 		return HeadsUp{}, nil
 	}
+	if errors.Is(err, errNotRegular) {
+		return HeadsUp{}, fmt.Errorf("heads-up of session %s: %s: %w", id, name, ErrHeadsUpUnreadable)
+	}
 	if err != nil {
 		return HeadsUp{}, fmt.Errorf("heads-up of session %s: %w", id, err)
 	}
@@ -95,7 +104,7 @@ func (st *stateStore) loadHeadsUp(id string) (HeadsUp, error) {
 	}
 	var h headsUpFile
 	if len(data) > maxHeadsUpBytes || json.Unmarshal(data, &h) != nil || h.SessionID != id {
-		return HeadsUp{}, fmt.Errorf("heads-up of session %s: %s is unreadable; it is replaced", id, name)
+		return HeadsUp{}, fmt.Errorf("heads-up of session %s: %s: %w", id, name, ErrHeadsUpUnreadable)
 	}
 	return h.HeadsUp, nil
 }

@@ -3,6 +3,7 @@ package streamcmd
 import (
 	"context"
 	"errors"
+	"fmt"
 	"runtime"
 	"slices"
 	"strings"
@@ -25,7 +26,8 @@ type fakeOverlaps struct {
 	// loadErr fails LoadHeadsUp (an unreadable file) with the state it
 	// would have read lost.
 	loadErr error
-	saves   int
+	saveErr error // fails SaveHeadsUp
+	saves   int   // successful saves
 }
 
 func (f *fakeOverlaps) Overlaps(context.Context, string) ([]livestream.Overlap, error) {
@@ -48,9 +50,18 @@ func (f *fakeOverlaps) LoadHeadsUp(string) (livestream.HeadsUp, error) {
 func (f *fakeOverlaps) SaveHeadsUp(_ string, h livestream.HeadsUp) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.saveErr != nil {
+		return f.saveErr
+	}
 	f.saves++
 	f.state = livestream.HeadsUp{Seen: slices.Clone(h.Seen), Given: slices.Clone(h.Given)}
 	return nil
+}
+
+func (f *fakeOverlaps) setSaveErr(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.saveErr = err
 }
 
 func (f *fakeOverlaps) set(answer []livestream.Overlap, err error) {
@@ -58,6 +69,9 @@ func (f *fakeOverlaps) set(answer []livestream.Overlap, err error) {
 	defer f.mu.Unlock()
 	f.answer, f.err = answer, err
 }
+
+// linux is the system whose notifier (notify-send) the desktop tests use.
+const linux = "linux"
 
 var testNow = time.Date(2026, 11, 9, 12, 0, 0, 0, time.UTC)
 
@@ -169,7 +183,7 @@ func TestHeadsUpReportsAFailureOnce(t *testing.T) {
 // nothing told and its first save replaces the file.
 func TestHeadsUpReplacesAnUnreadableFile(t *testing.T) {
 	t.Parallel()
-	src := &fakeOverlaps{loadErr: errors.New("heads-up of session s1: s1.json.heads-up.json is unreadable; it is replaced\u202e")}
+	src := &fakeOverlaps{loadErr: fmt.Errorf("heads-up of session s1: s1.json.heads-up.json\u202e: %w", livestream.ErrHeadsUpUnreadable)}
 	var lines []string
 	h := newTestHeadsUp(src, &lines)
 	src.loadErr = nil
@@ -177,7 +191,7 @@ func TestHeadsUpReplacesAnUnreadableFile(t *testing.T) {
 	h.poll(t.Context())
 	h.poll(t.Context())
 	want := []string{
-		"heads-up: heads-up of session s1: s1.json.heads-up.json is unreadable; it is replaced",
+		"heads-up: heads-up of session s1: s1.json.heads-up.json: the heads-up file is unreadable; it is replaced",
 		`heads-up: "bob"'s live session also edited "a.go" 0 min ago and is still running. (session o1)`,
 	}
 	if !slices.Equal(lines, want) {
@@ -185,6 +199,140 @@ func TestHeadsUpReplacesAnUnreadableFile(t *testing.T) {
 	}
 	if src.saves != 1 || !slices.Equal(src.state.Seen, []livestream.OverlapKey{{Session: "o1", Path: "a.go"}}) {
 		t.Fatalf("saves %d, state %+v: want the file replaced once", src.saves, src.state)
+	}
+}
+
+// Any other load failure says nothing of the file: it is reported, and the
+// file is left as it is for this run.
+func TestHeadsUpKeepsAFileItCouldNotRead(t *testing.T) {
+	t.Parallel()
+	src := &fakeOverlaps{loadErr: errors.New("heads-up of session s1: open s1.json.heads-up.json: input/output error")}
+	var lines []string
+	h := newTestHeadsUp(src, &lines)
+	src.loadErr = nil
+	src.set([]livestream.Overlap{overlap("o1", "o1", "bob", "a.go", 0, false)}, nil)
+	h.poll(t.Context())
+	_, keys := h.pending()
+	h.markGiven(keys)
+	if len(lines) != 2 || lines[0] != "heads-up: heads-up of session s1: open s1.json.heads-up.json: input/output error; heads-ups may repeat after a restart" {
+		t.Fatalf("status lines %q", lines)
+	}
+	if src.saves != 0 {
+		t.Fatalf("saved %d times over a file it could not read", src.saves)
+	}
+}
+
+// Each save failure is reported once until a save succeeds.
+func TestHeadsUpReportsASaveFailureOnce(t *testing.T) {
+	t.Parallel()
+	src := &fakeOverlaps{}
+	var lines []string
+	h := newTestHeadsUp(src, &lines)
+	var reported []string
+	for i, err := range []error{errors.New("disk full"), errors.New("disk full"), errors.New("read-only"), nil, errors.New("disk full")} {
+		src.setSaveErr(err)
+		src.set([]livestream.Overlap{overlap("o1", "o1", "bob", fmt.Sprintf("p%d.go", i), 0, false)}, nil)
+		before := len(lines)
+		h.poll(t.Context())
+		for _, l := range lines[before:] {
+			if !strings.Contains(l, "live session") {
+				reported = append(reported, l)
+			}
+		}
+	}
+	if want := []string{"heads-up: disk full", "heads-up: read-only", "heads-up: disk full"}; !slices.Equal(reported, want) {
+		t.Fatalf("save failures reported %q, want %q", reported, want)
+	}
+}
+
+// Saves happen outside the lock, so two may race: an older version never
+// overwrites a newer one.
+func TestHeadsUpNeverSavesAnOlderVersion(t *testing.T) {
+	t.Parallel()
+	src := &fakeOverlaps{}
+	var lines []string
+	h := newTestHeadsUp(src, &lines)
+	h.mu.Lock()
+	h.state.Seen = []livestream.OverlapKey{{Session: "o1", Path: "a.go"}}
+	older := h.snapshot()
+	h.state.Seen = append(h.state.Seen, livestream.OverlapKey{Session: "o2", Path: "b.go"})
+	newer := h.snapshot()
+	h.mu.Unlock()
+	h.save(newer)
+	h.save(older)
+	if src.saves != 1 || len(src.state.Seen) != 2 {
+		t.Fatalf("saves %d, state %+v; want only the newer version", src.saves, src.state)
+	}
+}
+
+// Each failure to ask is reported once until an answer comes, however the
+// failures alternate.
+func TestHeadsUpReportsEachFailureOnce(t *testing.T) {
+	t.Parallel()
+	src := &fakeOverlaps{}
+	var lines []string
+	h := newTestHeadsUp(src, &lines)
+	for _, err := range []error{errors.New("A"), errors.New("B"), errors.New("A"), errors.New("B"), nil, errors.New("A")} {
+		src.set(nil, err)
+		h.poll(t.Context())
+	}
+	want := []string{
+		"heads-up: cannot ask for overlaps (retrying): A",
+		"heads-up: cannot ask for overlaps (retrying): B",
+		"heads-up: cannot ask for overlaps (retrying): A",
+	}
+	if !slices.Equal(lines, want) {
+		t.Fatalf("status lines %q, want %q", lines, want)
+	}
+	// A refusal that isn't for good: still asking.
+	src.set(nil, &livestream.ReadError{StatusCode: 404, Code: "not_visible"})
+	h.poll(t.Context())
+	src.set(nil, &livestream.ReadError{StatusCode: 403})
+	h.poll(t.Context())
+	if h.off {
+		t.Fatal("stopped on a refusal that may mend")
+	}
+}
+
+// The login refused for good, or an entire-api without the route, stops
+// the questions for the run, reported once.
+func TestHeadsUpStopsOnAPermanentFailure(t *testing.T) {
+	t.Parallel()
+	for name, err := range map[string]error{
+		"login refused": fmt.Errorf("overlaps of session s1: %w", livestream.ErrUnauthorized),
+		"no route":      fmt.Errorf("overlaps of session s1: %w", &livestream.ReadError{StatusCode: 404, Message: "404 page not found\u202e"}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			src := &fakeOverlaps{}
+			src.set(nil, err)
+			var lines []string
+			h := newTestHeadsUp(src, &lines)
+			done := make(chan struct{})
+			go func() { defer close(done); h.run(t.Context(), make(chan struct{})) }()
+			select {
+			case <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatal("run goes on after a permanent failure")
+			}
+			h.poll(t.Context())
+			if len(lines) != 1 || lines[0] != "heads-up off: "+strip(err.Error()) || strings.ContainsRune(lines[0], '\u202e') {
+				t.Fatalf("status lines %q, want the stop once", lines)
+			}
+			if src.asked != 1 {
+				t.Fatalf("asked %d times, want once", src.asked)
+			}
+		})
+	}
+}
+
+// An overlap without a time says no age.
+func TestOverlapWithoutATime(t *testing.T) {
+	t.Parallel()
+	o := overlap("o1", "o1", "bob", "a.go", 0, false)
+	o.LastEditAt = time.Time{}
+	if got, want := overlapSentence(o, testNow), `"bob"'s live session also edited "a.go" and is still running.`; got != want {
+		t.Fatalf("sentence %q, want %q", got, want)
 	}
 }
 
@@ -237,7 +385,7 @@ func TestDesktopShowsAtMostOneAMinute(t *testing.T) {
 	t.Parallel()
 	now := testNow
 	var shown [][]string
-	d := &desktop{goos: "linux", now: func() time.Time { return now }, report: func(string) {},
+	d := &desktop{goos: linux, now: func() time.Time { return now }, report: func(string) {},
 		run: func(_ context.Context, name string, args ...string) error {
 			shown = append(shown, append([]string{name}, args...))
 			return nil
@@ -256,6 +404,27 @@ func TestDesktopShowsAtMostOneAMinute(t *testing.T) {
 	}
 }
 
+// A failing notifier is reported once, and still counts against one a
+// minute.
+func TestDesktopReportsAFailingNotifierOnce(t *testing.T) {
+	t.Parallel()
+	now := testNow
+	var runs int
+	var reports []string
+	d := &desktop{goos: linux, now: func() time.Time { return now }, report: func(l string) { reports = append(reports, l) },
+		run: func(context.Context, string, ...string) error {
+			runs++
+			return errors.New("exit status 1")
+		}}
+	d.show("first")
+	d.show("second") // within the minute of a failed one: waits
+	now = now.Add(notifyEvery)
+	d.flush()
+	if runs != 2 || len(reports) != 1 || !strings.Contains(reports[0], "cannot show a desktop notification (notify-send)") {
+		t.Fatalf("runs %d, reports %q; want two runs and one report", runs, reports)
+	}
+}
+
 func TestNotifierGetsTheTextAsArguments(t *testing.T) {
 	t.Parallel()
 	body := `"x" end tell; do shell script "rm -rf ~"`
@@ -268,7 +437,7 @@ func TestNotifierGetsTheTextAsArguments(t *testing.T) {
 			t.Fatalf("the text is in the script: %q", a)
 		}
 	}
-	if name, args, ok := notifyCommand("linux", notifyTitle, body+" <b>&"); !ok || name != "notify-send" || !slices.Equal(args[len(args)-3:], []string{"--", notifyTitle, body + " &lt;b&gt;&amp;"}) {
+	if name, args, ok := notifyCommand(linux, notifyTitle, body+" <b>&"); !ok || name != "notify-send" || !slices.Equal(args[len(args)-3:], []string{"--", notifyTitle, body + " &lt;b&gt;&amp;"}) {
 		t.Fatalf("linux: %s %q", name, args)
 	}
 	if _, _, ok := notifyCommand("windows", notifyTitle, body); ok {
@@ -319,7 +488,7 @@ func TestHeadsUpAsksAgainAfterAnEdit(t *testing.T) {
 // files.edited event) get one question, headsUpAfterEdit after the latest.
 func TestHeadsUpAsksOnceAfterTheLatestSignal(t *testing.T) {
 	before, beforeEdit := headsUpEvery, headsUpAfterEdit
-	headsUpEvery, headsUpAfterEdit = time.Hour, 200*time.Millisecond
+	headsUpEvery, headsUpAfterEdit = time.Hour, 500*time.Millisecond
 	t.Cleanup(func() { headsUpEvery, headsUpAfterEdit = before, beforeEdit })
 	src := &fakeOverlaps{}
 	var lines []string
@@ -332,7 +501,7 @@ func TestHeadsUpAsksOnceAfterTheLatestSignal(t *testing.T) {
 	asked := func() int { src.mu.Lock(); defer src.mu.Unlock(); return src.asked }
 	waitFor(t, "the first question", func() bool { return asked() == 1 })
 	edited <- struct{}{}
-	time.Sleep(headsUpAfterEdit / 2)
+	time.Sleep(100 * time.Millisecond)
 	latest := time.Now()
 	for range 3 { // a 250-path line: three files.edited events
 		edited <- struct{}{}
@@ -352,7 +521,7 @@ func TestHeadsUpAsksOnceAfterTheLatestSignal(t *testing.T) {
 func TestNewDesktopIsThisSystems(t *testing.T) {
 	t.Parallel()
 	d := newDesktop(func(string) {})
-	if want := runtime.GOOS == "darwin" || runtime.GOOS == "linux"; (d != nil) != want {
+	if want := runtime.GOOS == "darwin" || runtime.GOOS == linux; (d != nil) != want {
 		t.Fatalf("newDesktop on %s = %v", runtime.GOOS, d)
 	}
 }

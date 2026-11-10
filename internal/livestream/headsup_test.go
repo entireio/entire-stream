@@ -1,6 +1,7 @@
 package livestream_test
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -63,8 +64,8 @@ func TestHeadsUpSurvivesARestart(t *testing.T) {
 func TestHeadsUpNeedsTheSessionsLock(t *testing.T) {
 	t.Parallel()
 	c := newStateClient(t, stateDir(t))
-	if _, err := c.LoadHeadsUp("s1"); err == nil {
-		t.Fatal("read an unclaimed session's heads-up")
+	if _, err := c.LoadHeadsUp("s1"); err == nil || errors.Is(err, livestream.ErrHeadsUpUnreadable) {
+		t.Fatalf("LoadHeadsUp of an unclaimed session = %v, want a refusal that says nothing of the file", err)
 	}
 	if err := c.SaveHeadsUp("s1", livestream.HeadsUp{}); err == nil {
 		t.Fatal("wrote an unclaimed session's heads-up")
@@ -88,8 +89,8 @@ func TestHeadsUpRefusesALink(t *testing.T) {
 	if err := c.Claim("s1"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.LoadHeadsUp("s1"); err == nil {
-		t.Fatal("read the heads-up through a symbolic link")
+	if _, err := c.LoadHeadsUp("s1"); !errors.Is(err, livestream.ErrHeadsUpUnreadable) {
+		t.Fatalf("LoadHeadsUp through a symbolic link = %v, want ErrHeadsUpUnreadable", err)
 	}
 	// A save replaces the link itself, never its target.
 	if err := c.SaveHeadsUp("s1", livestream.HeadsUp{Seen: []livestream.OverlapKey{{Session: "o", Path: "p"}}}); err != nil {
@@ -155,8 +156,8 @@ func TestAnUnreadableHeadsUpIsReplaced(t *testing.T) {
 			if err := c.Claim("s1"); err != nil {
 				t.Fatal(err)
 			}
-			if h, err := c.LoadHeadsUp("s1"); err == nil {
-				t.Fatalf("LoadHeadsUp = %+v, want an error", h)
+			if h, err := c.LoadHeadsUp("s1"); !errors.Is(err, livestream.ErrHeadsUpUnreadable) {
+				t.Fatalf("LoadHeadsUp = %+v, %v; want ErrHeadsUpUnreadable", h, err)
 			}
 			want := livestream.HeadsUp{Seen: []livestream.OverlapKey{{Session: "o1", Path: "c.go"}}}
 			if err := c.SaveHeadsUp("s1", want); err != nil {

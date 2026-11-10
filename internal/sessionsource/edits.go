@@ -299,7 +299,7 @@ func validPath(rel string) bool {
 	if rel == "" || len(rel) > maxPathBytes || !utf8.ValidString(rel) {
 		return false
 	}
-	if strings.ContainsFunc(rel, misleadingRune) {
+	if strings.ContainsFunc(rel, MisleadingRune) {
 		return false
 	}
 	for seg := range strings.SplitSeq(rel, "/") {
@@ -310,12 +310,13 @@ func validPath(rel string) bool {
 	return true
 }
 
-// misleadingRune reports the characters entire-api refuses in a path, as
-// they hide or rearrange what a reader sees: control characters, format
+// MisleadingRune reports the characters entire-api refuses in a path, as
+// they hide or rearrange what a reader sees (streamcmd drops them from every
+// server value it shows): control characters, format
 // characters (bidi controls, zero-width ones, the soft hyphen, the byte
 // order mark, tag characters), line and paragraph separators, space
 // separators other than U+0020, and variation selectors.
-func misleadingRune(r rune) bool {
+func MisleadingRune(r rune) bool {
 	return unicode.IsControl(r) ||
 		unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) ||
 		(r != ' ' && unicode.Is(unicode.Zs, r)) ||

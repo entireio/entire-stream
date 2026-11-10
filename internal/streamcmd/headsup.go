@@ -7,16 +7,18 @@ package streamcmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/entireio/entire-stream/internal/livestream"
+	"github.com/entireio/entire-stream/internal/sessionsource"
 )
 
 // When a session's overlaps are asked for (variables for tests): every
@@ -55,25 +57,49 @@ type headsUp struct {
 	// the server doesn't know it. Nil: started.
 	started func() bool
 
-	mu      sync.Mutex
-	state   livestream.HeadsUp
-	seen    map[livestream.OverlapKey]bool
-	given   map[livestream.OverlapKey]bool
-	latest  []livestream.Overlap // the last answer, newest first
-	lastErr string               // the last failure reported
-	saveErr string               // the last save failure reported
+	mu     sync.Mutex
+	state  livestream.HeadsUp
+	seen   map[livestream.OverlapKey]bool
+	given  map[livestream.OverlapKey]bool
+	latest []livestream.Overlap // the last answer, newest first
+	failed map[string]bool      // failures reported since the last answer
+	off    bool                 // a failure that stops the questions for this run
+	noSave bool                 // the file couldn't be read: never written over this run
+	seq    uint64               // the state's version: one up per change
+
+	saveMu     sync.Mutex      // one save at a time
+	savedSeq   uint64          // the newest version saved (or tried)
+	saveFailed map[string]bool // save failures reported since the last save
+}
+
+// maxFailures bounds the failures remembered as reported; past it, they
+// are forgotten (and may be reported again).
+const maxFailures = 64
+
+// snapshot is a version of a heads-up's state to save.
+type snapshot struct {
+	seq   uint64
+	state livestream.HeadsUp
 }
 
 // newHeadsUp is session's heads-up, with what earlier runs told already.
 func newHeadsUp(src overlapSource, session string, report func(string), desktop *desktop) *headsUp {
 	h := &headsUp{src: src, session: session, report: report, desktop: desktop, now: time.Now,
-		seen: map[livestream.OverlapKey]bool{}, given: map[livestream.OverlapKey]bool{}}
-	// An unreadable file is reported and starts empty: the first save
-	// replaces it.
+		seen: map[livestream.OverlapKey]bool{}, given: map[livestream.OverlapKey]bool{},
+		failed: map[string]bool{}, saveFailed: map[string]bool{}}
+	// A file that isn't this session's heads-up is reported and starts
+	// empty: the first save replaces it. Any other failure (I/O, the
+	// session not claimed) says nothing of the file, which is then left
+	// as it is for this run.
 	state, err := src.LoadHeadsUp(session)
-	if err != nil {
-		report("heads-up: " + strip(err.Error()))
+	switch {
+	case errors.Is(err, livestream.ErrHeadsUpUnreadable):
+		report("heads-up: " + strip(err.Error()) + "; it is replaced")
 		state = livestream.HeadsUp{}
+	case err != nil:
+		report("heads-up: " + strip(err.Error()) + "; heads-ups may repeat after a restart")
+		state = livestream.HeadsUp{}
+		h.noSave = true
 	}
 	h.state = state
 	for _, k := range state.Seen {
@@ -96,7 +122,9 @@ func overlapKey(o livestream.Overlap) livestream.OverlapKey {
 }
 
 // run asks for the overlaps at once, then every headsUpEvery, and
-// headsUpAfterEdit after the latest signal on edited, until ctx ends.
+// headsUpAfterEdit after the latest signal on edited, until ctx ends or a
+// failure stops the questions (the login refused, or a server without the
+// route).
 // Signals coalesce: a line of many edits signals once per files.edited
 // event, and gets one question. A burst of signals can't postpone the
 // question past headsUpAfterEdit twice over from its first signal, nor past
@@ -118,7 +146,9 @@ func (h *headsUp) run(ctx context.Context, edited <-chan struct{}) {
 			wait := min(headsUpAfterEdit, time.Until(firstEdit.Add(2*headsUpAfterEdit)), time.Until(periodic))
 			timer.Reset(wait)
 		case <-timer.C:
-			h.poll(ctx)
+			if h.poll(ctx) {
+				return
+			}
 			firstEdit = time.Time{}
 			periodic = time.Now().Add(headsUpEvery)
 			timer.Reset(headsUpEvery)
@@ -128,37 +158,58 @@ func (h *headsUp) run(ctx context.Context, edited <-chan struct{}) {
 
 // poll asks for the overlaps once: each new one is reported and shown on
 // the desktop, and the answer replaces the last one. A failure is reported
-// once until it changes or a poll succeeds.
-func (h *headsUp) poll(ctx context.Context) {
+// once until a poll succeeds; stop is true after one that stops the
+// questions for this run.
+func (h *headsUp) poll(ctx context.Context) (stop bool) {
 	if h.started != nil && !h.started() {
-		return
+		return false
+	}
+	h.mu.Lock()
+	off := h.off
+	h.mu.Unlock()
+	if off {
+		return true
 	}
 	items, err := h.src.Overlaps(ctx, h.session)
-	lines := h.take(ctx, items, err)
-	// Not under h.mu: the notifier may take a while, and the hook must
-	// get its note within its time limit.
-	if h.desktop == nil {
-		return
+	lines, snap, stop := h.take(ctx, items, err)
+	// Not under h.mu: the file and the notifier may take a while, and the
+	// hook must get its note within its time limit.
+	h.save(snap)
+	if h.desktop != nil {
+		if len(lines) > 0 {
+			h.desktop.show(lines...)
+		} else {
+			h.desktop.flush()
+		}
 	}
-	if len(lines) > 0 {
-		h.desktop.show(lines...)
-	} else {
-		h.desktop.flush()
-	}
+	return stop
 }
 
-// take applies an answer and returns the lines of the new overlaps.
-func (h *headsUp) take(ctx context.Context, items []livestream.Overlap, err error) []string {
+// take applies an answer and returns the lines of the new overlaps, the
+// state to save (nil: none) and whether the questions stop.
+func (h *headsUp) take(ctx context.Context, items []livestream.Overlap, err error) ([]string, *snapshot, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if err != nil {
-		if msg := strip(err.Error()); ctx.Err() == nil && msg != h.lastErr {
-			h.lastErr = msg
+		if ctx.Err() != nil {
+			return nil, nil, false
+		}
+		msg := strip(err.Error())
+		if permanent(err) {
+			h.off = true
+			h.report("heads-up off: " + msg)
+			return nil, nil, true
+		}
+		if !h.failed[msg] {
+			if len(h.failed) >= maxFailures {
+				clear(h.failed)
+			}
+			h.failed[msg] = true
 			h.report("heads-up: cannot ask for overlaps (retrying): " + msg)
 		}
-		return nil
+		return nil, nil, false
 	}
-	h.lastErr = ""
+	clear(h.failed)
 	h.latest = items
 	var lines []string
 	for _, o := range items {
@@ -172,10 +223,21 @@ func (h *headsUp) take(ctx context.Context, items []livestream.Overlap, err erro
 		h.report(fmt.Sprintf("heads-up: %s (session %s)", line, clean(o.SessionID)))
 		lines = append(lines, line)
 	}
-	if len(lines) > 0 {
-		h.save()
+	if len(lines) == 0 {
+		return nil, nil, false
 	}
-	return lines
+	return lines, h.snapshot(), false
+}
+
+// permanent reports a failure that asking again won't mend: the login
+// refused for good, or a 404 without an error code (an entire-api without
+// the overlaps route; the route's own refusals are JSON).
+func permanent(err error) bool {
+	if errors.Is(err, livestream.ErrUnauthorized) {
+		return true
+	}
+	var re *livestream.ReadError
+	return errors.As(err, &re) && re.StatusCode == http.StatusNotFound && re.Code == ""
 }
 
 // pending is the note of the overlaps of the last answer not given to the
@@ -199,26 +261,55 @@ func (h *headsUp) pending() (string, []livestream.OverlapKey) {
 // markGiven records that the agent got keys.
 func (h *headsUp) markGiven(keys []livestream.OverlapKey) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
+	changed := false
 	for _, k := range keys {
 		if !h.given[k] {
 			h.given[k] = true
 			h.state.Given = append(h.state.Given, k)
+			changed = true
 		}
 	}
-	h.save()
+	var snap *snapshot
+	if changed {
+		snap = h.snapshot()
+	}
+	h.mu.Unlock()
+	h.save(snap)
 }
 
-// save writes the state; h.mu is held. A failure is reported once until it
-// changes or a save succeeds: a restart may then tell again.
-func (h *headsUp) save() {
-	err := h.src.SaveHeadsUp(h.session, h.state)
-	if err == nil {
-		h.saveErr = ""
+// snapshot is the state's next version, to save outside h.mu (held); nil
+// when the file is not to be written this run.
+func (h *headsUp) snapshot() *snapshot {
+	if h.noSave {
+		return nil
+	}
+	h.seq++
+	return &snapshot{seq: h.seq, state: livestream.HeadsUp{Seen: slices.Clone(h.state.Seen), Given: slices.Clone(h.state.Given)}}
+}
+
+// save writes snap unless a newer version was written already; h.mu is not
+// held. Each failure is reported once until a save succeeds: a restart may
+// then tell again.
+func (h *headsUp) save(snap *snapshot) {
+	if snap == nil {
 		return
 	}
-	if msg := strip(err.Error()); msg != h.saveErr {
-		h.saveErr = msg
+	h.saveMu.Lock()
+	defer h.saveMu.Unlock()
+	if snap.seq <= h.savedSeq {
+		return
+	}
+	h.savedSeq = snap.seq
+	err := h.src.SaveHeadsUp(h.session, snap.state)
+	if err == nil {
+		clear(h.saveFailed)
+		return
+	}
+	if msg := strip(err.Error()); !h.saveFailed[msg] {
+		if len(h.saveFailed) >= maxFailures {
+			clear(h.saveFailed)
+		}
+		h.saveFailed[msg] = true
 		h.report("heads-up: " + msg)
 	}
 }
@@ -253,6 +344,9 @@ func overlapSentence(o livestream.Overlap, now time.Time) string {
 	case o.Owner.Login == "":
 		who = "another live session"
 	}
+	if o.LastEditAt.IsZero() { // no time: no age
+		return fmt.Sprintf("%s also edited %s and is still running.", who, quoted(o.Path))
+	}
 	mins := max(0, int(now.Sub(o.LastEditAt).Minutes()))
 	return fmt.Sprintf("%s also edited %s %d min ago and is still running.", who, quoted(o.Path), mins)
 }
@@ -275,25 +369,13 @@ func clean(s string) string {
 
 // strip drops from s what could change how a line reads where it is shown
 // unquoted (the status log, the list, a notification) or hide part of it:
-// the characters entire-api refuses in a path (control characters, newlines
-// included; format characters such as bidi overrides and isolates,
-// zero-width ones, the soft hyphen and tag characters; line and paragraph
-// separators; space separators other than U+0020; variation selectors),
+// the characters entire-api refuses in a path (sessionsource.MisleadingRune)
 // and invalid UTF-8.
 func strip(s string) string {
 	return strings.Map(func(r rune) rune {
-		if misleading(r) || r == utf8.RuneError {
+		if sessionsource.MisleadingRune(r) || r == utf8.RuneError {
 			return -1
 		}
 		return r
 	}, strings.ToValidUTF8(s, ""))
-}
-
-// misleading is sessionsource's rule for the characters entire-api refuses
-// in a path (keep the two in step).
-func misleading(r rune) bool {
-	return unicode.IsControl(r) ||
-		unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) ||
-		(r != ' ' && unicode.Is(unicode.Zs, r)) ||
-		unicode.Is(unicode.Variation_Selector, r)
 }
