@@ -1,0 +1,1 @@
+I'm thinking what is left to get the very first release released. we do have goreleaser ready ( Windows stuff is in a open PR ), what do cli need from a plugin to be ready to be installed, in terms of releasing a plugin
