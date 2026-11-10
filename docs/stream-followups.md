@@ -222,8 +222,8 @@ what, why, and where it goes, following
     picks while a new one is streamed; Droid refuses `-r<id>` and
     `-w<path>`, Cursor `-w<path>` and an argument after `resume`);
     Droid's `exec` and subcommands, and Cursor's `--print`, `--cloud`,
-    `--background`, `-v` and subcommands, run, and the stream finds no session (or, for `--print`, a
-    non-interactive one); `resume` is Droid's and Cursor's subcommand only
+    `--background`, `-v` and subcommands, run, and the stream finds no
+    session (or, for `--print`, a non-interactive one); `resume` is Droid's and Cursor's subcommand only
     as their first argument. Where: `stream/claude`, `stream/pi`,
     `stream/droid` and `stream/cursor` (`args.go`), if a case matters in
     use.
