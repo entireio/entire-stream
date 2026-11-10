@@ -12,6 +12,7 @@ package cursor
 // terminal: with --print it ignores --new-session-id.
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -23,8 +24,12 @@ import (
 
 func TestContractTranscriptPlace(t *testing.T) {
 	version := agentcontract.Require(t, "cursor-agent")
-	if out, err := exec.CommandContext(t.Context(), "cursor-agent", "status").CombinedOutput(); err != nil || !strings.Contains(string(out), "Logged in") {
-		t.Skipf("cursor-agent is not logged in (set CURSOR_API_KEY): %v %s", err, out)
+	// cursor-agent status reports only a saved login (cursor-agent login),
+	// not CURSOR_API_KEY, which the agent itself uses.
+	if os.Getenv("CURSOR_API_KEY") == "" {
+		if out, err := exec.CommandContext(t.Context(), "cursor-agent", "status").CombinedOutput(); err != nil || !strings.Contains(string(out), "Logged in") {
+			t.Skipf("cursor-agent is not logged in (set CURSOR_API_KEY): %v %s", err, out)
+		}
 	}
 	for _, c := range agentcontract.Checkouts(t) {
 		t.Run(c.Name, func(t *testing.T) {
