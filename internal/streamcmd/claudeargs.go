@@ -70,6 +70,7 @@ type sessionChoice struct {
 	hasResume, hasFork bool
 	continues          []argAt // where --continue / -c are
 	settings           []argAt // where --settings is (--settings <v> or --settings=<v>)
+	first              string  // the first positional argument ("" when none): a subcommand, or the prompt
 }
 
 // argAt is an option's place: its argument and, for a short option in a
@@ -113,6 +114,9 @@ func scanClaudeArgs(args []string) sessionChoice {
 			break
 		}
 		if !isOption(a) {
+			if c.first == "" {
+				c.first = a
+			}
 			continue // a positional argument, or the next value of a variadic option
 		}
 		if long, ok := strings.CutPrefix(a, "--"); ok {

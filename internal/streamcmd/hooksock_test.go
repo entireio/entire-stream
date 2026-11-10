@@ -11,7 +11,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -139,14 +142,17 @@ func TestHookRefusesAnOpenSocketFolder(t *testing.T) {
 	if text, _ := h.pending(); text == "" {
 		t.Fatal("the note was given")
 	}
-	// And a new socket isn't opened there.
-	if _, err := listenHook(dir, "/other", "s2"); err == nil {
-		t.Fatal("listened in a folder others can open")
+	// This user's folder is made private again when a socket is opened in
+	// it.
+	again, err := listenHook(dir, "/other", "s2")
+	if err != nil {
+		t.Fatalf("listening in this user's open folder: %v", err)
 	}
-	// Nor through a link to a private folder.
-	if err := os.Chmod(dir, 0o700); err != nil {
-		t.Fatal(err)
+	again.close()
+	if info, err := os.Lstat(dir); err != nil || info.Mode().Perm() != 0o700 {
+		t.Fatalf("the folder: %v, %v", info, err)
 	}
+	// Never through a link to a private folder.
 	link := filepath.Join(filepath.Dir(dir), "link")
 	if err := os.Symlink(dir, link); err != nil {
 		t.Fatal(err)
@@ -259,20 +265,57 @@ func TestNoteStaysQueuedUntilAcknowledged(t *testing.T) {
 }
 
 // The socket folder is the user's runtime folder on Linux when there is
-// one, else the temporary folder.
+// one, else a folder of the user's in the temporary folder.
 func TestSocketDir(t *testing.T) {
-	t.Setenv("TMPDIR", "/tmp/es-tmp")
-	t.Setenv("XDG_RUNTIME_DIR", "/run/user/es")
-	want := "/tmp/es-tmp/entire-stream"
-	if runtime.GOOS == "linux" {
-		want = "/run/user/es/entire-stream"
+	runtimeDir := t.TempDir()
+	t.Setenv("TMPDIR", "/tmp/es-tmp") // never created
+	fallback := "/tmp/es-tmp/entire-stream-" + strconv.Itoa(os.Getuid())
+	for xdg, linux := range map[string]string{
+		runtimeDir:                           filepath.Join(runtimeDir, "entire-stream"),
+		filepath.Join(runtimeDir, "missing"): fallback,
+		"relative":                           fallback,
+		"":                                   fallback,
+	} {
+		t.Setenv("XDG_RUNTIME_DIR", xdg)
+		want := fallback
+		if runtime.GOOS == "linux" {
+			want = linux
+		}
+		if got := socketDir(); got != want {
+			t.Errorf("XDG_RUNTIME_DIR=%q: socketDir() = %s, want %s", xdg, got, want)
+		}
 	}
-	if got := socketDir(); got != want {
-		t.Fatalf("socketDir() = %s, want %s", got, want)
+}
+
+// failingWriter is a stdout that can't be written.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+// A note the subcommand couldn't print isn't acknowledged: the next hook
+// gives it.
+func TestHookAcknowledgesOnlyWhatItPrinted(t *testing.T) {
+	t.Parallel()
+	sock, _ := servedHeadsUp(t, overlap("o1", "o1", "bob", "a.go", time.Minute, false))
+	if err := runHeadsUp([]string{socketFlag, sock.path, eventFlag, hookUserPromptSubmit}, failingWriter{}); err != nil {
+		t.Fatal(err)
 	}
-	t.Setenv("XDG_RUNTIME_DIR", "relative")
-	if got := socketDir(); got != "/tmp/es-tmp/entire-stream" {
-		t.Fatalf("with a relative XDG_RUNTIME_DIR: %s", got)
+	if out := hookOutput(t, socketFlag, sock.path, eventFlag, hookUserPromptSubmit); !strings.Contains(out, `a.go`) {
+		t.Fatalf("the next hook printed %q", out)
+	}
+}
+
+// An owner's --settings that is a FIFO is refused without blocking the
+// launch.
+func TestHeadsUpRefusesAFIFOSettings(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := syscall.Mkfifo(filepath.Join(dir, "fifo"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{settingsOption, "fifo"}
+	if got, err := withHeadsUp(args, dir, testHooks(), filepath.Join(t.TempDir(), "m.json")); err == nil || !slices.Equal(got, args) {
+		t.Fatalf("%q, %v", got, err)
 	}
 }
 

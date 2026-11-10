@@ -11,13 +11,16 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 )
 
 const (
 	settingsOption = "--settings"
-	// editMatcher is the PostToolUse hook's matcher: Claude's edit tools.
-	editMatcher = "Write|Edit|MultiEdit|NotebookEdit"
+	// editMatcher is the PostToolUse hook's matcher (a regular
+	// expression): Claude's edit tools, and only them.
+	editMatcher = "^(Write|Edit|MultiEdit|NotebookEdit)$"
 	// hooksKey is the settings' and a matcher group's hooks.
 	hooksKey = "hooks"
 	// hookTimeout is the hooks' timeout in seconds, Claude's limit on the
@@ -28,6 +31,21 @@ const (
 	// maxInlineSettings bounds an inline --settings with the hooks: the
 	// command line has a size limit.
 	maxInlineSettings = 64 << 10
+)
+
+// claudeSubcommands are claude's subcommands (claude --help, 2.1.x): they
+// run no session, so they get no hooks.
+var claudeSubcommands = []string{
+	"auth", "config", "doctor", installCmd, mcpCmd, "migrate-installer",
+	pluginCmd, "setup-token", updateCmd, "upgrade",
+}
+
+// Subcommands of claude's, and of other agents'.
+const (
+	installCmd = "install"
+	mcpCmd     = "mcp"
+	pluginCmd  = "plugin"
+	updateCmd  = "update"
 )
 
 // headsUpHooks is the "hooks" settings of the heads-up: a UserPromptSubmit
@@ -56,9 +74,14 @@ func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''
 // settings are written 0600 to settingsFile, in the private socket folder,
 // and passed by that path (the caller removes it). A --settings given more
 // than once, one without a value, or one that can't be read, parsed or
-// written leaves the arguments as they are, with why.
+// written leaves the arguments as they are, with why, as does a claude
+// subcommand (claude mcp …), which runs no session.
 func withHeadsUp(args []string, dir string, hooks map[string][]any, settingsFile string) ([]string, error) {
-	at := scanClaudeArgs(args).settings
+	c := scanClaudeArgs(args)
+	if slices.Contains(claudeSubcommands, c.first) {
+		return args, fmt.Errorf("claude %s runs no session", c.first)
+	}
+	at := c.settings
 	switch len(at) {
 	case 0:
 		settings, err := json.Marshal(map[string]any{hooksKey: hooks})
@@ -165,15 +188,16 @@ func readSettingsFile(path, dir string) ([]byte, error) {
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(dir, path)
 	}
-	// Not a folder, nor a FIFO that would block the launch.
-	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("--settings %s is not a file that can be read", path)
-	}
-	f, err := os.Open(path) //nolint:gosec // the owner's own --settings file, read only
+	// Opened without blocking (a FIFO would block the launch), then
+	// refused unless it is a regular file.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0) //nolint:gosec // the owner's own --settings file, read only
 	if err != nil {
 		return nil, fmt.Errorf("read --settings: %w", err)
 	}
 	defer f.Close()
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("--settings %s is not a file that can be read", path)
+	}
 	data, err := io.ReadAll(io.LimitReader(f, maxSettingsFile+1))
 	if err != nil {
 		return nil, fmt.Errorf("read --settings: %w", err)

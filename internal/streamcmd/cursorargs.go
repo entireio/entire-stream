@@ -65,8 +65,8 @@ const (
 	cursorHelpOption       = "--help"
 	cursorHelpCommand      = "help"
 	cursorVersionOption    = "--version"
-	cursorMCPCommand       = "mcp"
-	cursorUpdateCommand    = "update"
+	cursorMCPCommand       = mcpCmd
+	cursorUpdateCommand    = updateCmd
 )
 
 // cursorSubcommands are cursor-agent's commands, hidden ones and aliases

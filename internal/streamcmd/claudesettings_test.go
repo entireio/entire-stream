@@ -179,6 +179,18 @@ func TestHeadsUpLeavesSettingsItCantMerge(t *testing.T) {
 			t.Errorf("%s: %q, %v; want the arguments unchanged and why", name, got, err)
 		}
 	}
+	// A claude subcommand runs no session: no hooks.
+	for _, args := range [][]string{{mcpCmd, "get", "x"}, {"--verbose", "doctor"}, {"update"}} {
+		if got, err := withHeadsUp(args, "/", testHooks(), ""); err == nil || !slices.Equal(got, args) {
+			t.Errorf("%q: %q, %v; want the arguments unchanged and why", args, got, err)
+		}
+	}
+	// A prompt is no subcommand, nor is an option's value.
+	for _, args := range [][]string{{"-p", "update the readme"}, {"--agent", mcpCmd}, {"--debug", "doctor"}} {
+		if got, err := withHeadsUp(args, "/", testHooks(), ""); err != nil || got[0] != settingsOption {
+			t.Errorf("%q: %q, %v; want the hooks", args, got, err)
+		}
+	}
 	// Another option's value that reads like --settings is no --settings.
 	got, err := withHeadsUp([]string{"--system-prompt", settingsOption}, "/", testHooks(), "")
 	if err != nil || got[0] != settingsOption {

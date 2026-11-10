@@ -614,3 +614,13 @@ what, why, and where it goes, following
     `open` in `LiveSession.Raw`. Where: entire-api's list route
     (`internal/httpapi/live_sessions.go`, `LiveSessionSummary.Open`), then
     `livestream.LiveSessions` (a smaller bound once the server omits it).
+
+65. **The heads-up socket's peer on BSD.** What: check that the other end
+    of the heads-up socket is this user's on FreeBSD, OpenBSD and NetBSD
+    too (`LOCAL_PEERCRED`/`getpeereid`, `SO_PEERCRED` on OpenBSD), as
+    Linux (`SO_PEERCRED`) and macOS (`LOCAL_PEERCRED`) are checked today.
+    Why: elsewhere the only check is the socket folder (this user's, mode
+    0700, not a link) and the socket's owner; that keeps other users out,
+    but a peer check would also hold if the folder's mode were changed
+    while a run serves it. Where: `internal/streamcmd` (`peer_other.go`,
+    one `peer_<os>.go` per system with `golang.org/x/sys/unix`).
