@@ -124,12 +124,17 @@ func runClaude(ctx context.Context, args []string, in io.Reader, out, errout io.
 	}
 	// The heads-up: only the root session is asked about (its family's
 	// overlaps), after the claim (its file is read under it).
+	// A claude subcommand (claude mcp …) runs no session: nothing to ask
+	// about. Signals that come while the heads-up ends are held (heldSignals):
+	// the socket and the merged settings are removed before the process can
+	// be stopped.
 	stopHeadsUp := func() {}
-	if !o.noHeadsUp {
+	if _, sub := claudeSubcommand(claudeArgs); !o.noHeadsUp && !sub {
+		release := holdSignals()
 		h, stop := startHeadsUp(ctx, s, id, status.line)
 		var unhook func()
 		claudeArgs, unhook = hookAgent(claudeArgs, dir, project.Repo, id, cfg, h, status.line)
-		stopHeadsUp = func() { unhook(); stop() }
+		stopHeadsUp = sync.OnceFunc(func() { unhook(); stop(); release() })
 	}
 	defer stopHeadsUp()
 	err = launch(ctx, launchConfig{

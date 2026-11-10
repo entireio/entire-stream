@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -104,6 +105,63 @@ func listenHook(dir, repo, id string) (*hookSocket, error) {
 		return nil, fmt.Errorf("restrict %s: %w", path, err)
 	}
 	return &hookSocket{path: path, ln: ln}, nil
+}
+
+// settingsSuffix ends the merged --settings file beside a session's socket.
+const settingsSuffix = ".settings.json"
+
+// settingsPath is the merged --settings file of the socket at sock.
+func settingsPath(sock string) string {
+	return strings.TrimSuffix(sock, ".sock") + settingsSuffix
+}
+
+// pruneStale removes, from socket folder dir (already checked private),
+// what runs that ended without cleaning up (killed, crashed) left: this
+// user's sockets that no one answers and the merged settings whose socket
+// no one answers. A socket a run serves is kept, and so are its settings
+// (its claude may read them again); so is keep, this run's own socket.
+func pruneStale(dir, keep string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		name := e.Name()
+		var sock string
+		switch {
+		case strings.HasSuffix(name, ".sock"):
+			sock = filepath.Join(dir, name)
+		case strings.HasSuffix(name, settingsSuffix):
+			sock = filepath.Join(dir, strings.TrimSuffix(name, settingsSuffix)+".sock")
+		default:
+			continue
+		}
+		path := filepath.Join(dir, name)
+		if sock == keep || answers(sock) {
+			continue
+		}
+		if info, err := os.Lstat(path); err == nil && ownedByMe(info) {
+			_ = os.Remove(path) // best effort: the next run tries again
+		}
+	}
+}
+
+// answers reports whether a run serves the socket at path: it is this
+// user's socket and takes a connection.
+func answers(path string) bool {
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode().Type() != fs.ModeSocket || !ownedByMe(info) {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), hookWait)
+	defer cancel()
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "unix", path)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close() // unread: its run's answer ends at once, nothing given
+	return true
 }
 
 // serve answers each connection, one at a time, with h's pending note

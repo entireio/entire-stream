@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -12,6 +13,8 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/entireio/entire-stream/internal/livestream"
 	"github.com/entireio/entire-stream/internal/sessionsource"
@@ -43,8 +46,11 @@ func runListLive(ctx context.Context, o listOptions, paths []string, out, errout
 			return err
 		}
 		if len(touching) == 0 {
-			_, err := fmt.Fprintln(out, "no files changed in the working tree; name the paths after --touching")
-			return writeErr(err)
+			fmt.Fprintln(errout, "no files changed in the working tree; name the paths after --touching")
+			if o.json {
+				return writeErr(writeLiveJSON(out, nil))
+			}
+			return nil
 		}
 	}
 	client := livestream.NewClient(livestream.Config{Credentials: newCredentials(o.streamOptions, project.Repo)})
@@ -54,19 +60,24 @@ func runListLive(ctx context.Context, o listOptions, paths []string, out, errout
 		return fmt.Errorf("list live sessions: %s", strip(err.Error()))
 	}
 	if o.json {
-		raw := make([]json.RawMessage, len(sessions))
-		for i, s := range sessions {
-			raw[i] = s.Raw
-		}
-		return writeErr(json.NewEncoder(out).Encode(map[string]any{"sessions": raw}))
+		return writeErr(writeLiveJSON(out, sessions))
 	}
 	if len(sessions) == 0 {
 		_, err := fmt.Fprintln(out, "no live sessions")
 		return writeErr(err)
 	}
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	header := []string{"SESSION", "AGENT", "OWNER", "LAST EVENT"}
+	if o.touching {
+		header = append(header, "TOUCHING")
+	}
+	fmt.Fprintln(w, strings.Join(header, "\t"))
 	for _, s := range sessions {
-		row := []string{column(s.SessionID), column(s.Agent), ownerName(s.Owner), ago(time.Since(s.LastEventAt))}
+		last := "-"
+		if !s.LastEventAt.IsZero() {
+			last = ago(time.Since(s.LastEventAt))
+		}
+		row := []string{column(s.SessionID), column(s.Agent), ownerName(s.Owner), last}
 		if o.touching {
 			cleaned := make([]string, len(s.Touching))
 			for i, p := range s.Touching {
@@ -77,6 +88,43 @@ func runListLive(ctx context.Context, o listOptions, paths []string, out, errout
 		fmt.Fprintln(w, strings.Join(row, "\t"))
 	}
 	return writeErr(w.Flush())
+}
+
+// writeLiveJSON prints sessions as the server sent them, {"sessions":[…]},
+// with every character that could change how a terminal shows it
+// (sessionsource.MisleadingRune: bidi overrides, zero-width ones, line
+// separators, controls JSON leaves raw) and invalid UTF-8 escaped as
+// \uXXXX: the same JSON, which shows as it is.
+func writeLiveJSON(out io.Writer, sessions []livestream.LiveSession) error {
+	raw := make([]json.RawMessage, len(sessions))
+	for i, s := range sessions {
+		raw[i] = s.Raw
+	}
+	data, err := json.Marshal(map[string]any{"sessions": raw})
+	if err != nil {
+		return err //nolint:wrapcheck // writeErr says what failed
+	}
+	var b bytes.Buffer
+	for len(data) > 0 {
+		r, n := utf8.DecodeRune(data)
+		switch {
+		case r == utf8.RuneError && n == 1:
+			b.WriteString(`\ufffd`)
+		case sessionsource.MisleadingRune(r):
+			// Only inside strings: JSON's own whitespace is ASCII.
+			if r1, r2 := utf16.EncodeRune(r); r1 != utf8.RuneError {
+				fmt.Fprintf(&b, `\u%04x\u%04x`, r1, r2)
+			} else {
+				fmt.Fprintf(&b, `\u%04x`, r)
+			}
+		default:
+			b.Write(data[:n])
+		}
+		data = data[n:]
+	}
+	b.WriteByte('\n')
+	_, err = out.Write(b.Bytes())
+	return err //nolint:wrapcheck // writeErr says what failed
 }
 
 // column is server value s as a table column: cleaned, and "-" when that
@@ -153,6 +201,13 @@ func touchingPaths(ctx context.Context, repo string, given []string, errout io.W
 		if !ok {
 			return nil, fmt.Errorf("%q is not a file in the checkout %s", p, repo)
 		}
+		abs := p
+		if !filepath.IsAbs(abs) {
+			abs = filepath.Join(wd, p)
+		}
+		if info, err := os.Stat(abs); err == nil && info.IsDir() {
+			fmt.Fprintf(errout, "%q is a folder: only the paths of files match, not what is in it\n", strip(p))
+		}
 		if rel, ok = sessionsource.EditedPath(rel); !ok {
 			return nil, fmt.Errorf("%q is not a path Entire keeps", strip(p))
 		}
@@ -182,11 +237,20 @@ func checkoutPath(repo, wd, p string) (string, bool) {
 	return "", false
 }
 
+// gitStatusWait bounds the git status of list --live --touching: a large
+// working tree takes a while (a variable for tests).
+var gitStatusWait = 30 * time.Second
+
 // changedPaths is the files changed in repo's working tree (git status:
 // modified, added, deleted, renamed to, untracked), relative to its root
-// and slash-separated, as git spells them.
+// and slash-separated, as git spells them. git status runs without its
+// optional locks: it never takes the index lock (another session's git
+// commit would fail on it) nor refreshes the index.
 func changedPaths(ctx context.Context, repo string) ([]string, error) {
-	data, err := gitCmd(ctx, repo, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	data, err := gitCmdWithin(ctx, gitStatusWait, repo, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	if errors.Is(err, context.DeadlineExceeded) {
+		return nil, fmt.Errorf("git status gave no answer within %v; name the paths after --touching", gitStatusWait)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("the working tree's changes: %w", err)
 	}

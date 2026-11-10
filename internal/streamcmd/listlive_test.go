@@ -9,11 +9,13 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // liveList is entire-api's list route: it answers sessions and records the
@@ -62,9 +64,16 @@ const liveSessions = `{"sessions":[{"sessionId":"s1","agent":"Claude\nCode","own
 
 func listLive(t *testing.T, args ...string) (string, error) {
 	t.Helper()
+	out, errout, err := listLiveApart(t, args...)
+	return out + errout, err
+}
+
+// listLiveApart is listLive, its stdout and stderr apart.
+func listLiveApart(t *testing.T, args ...string) (stdout, stderr string, err error) {
+	t.Helper()
 	var out, errout bytes.Buffer
-	err := Run(t.Context(), append([]string{listCmd}, args...), strings.NewReader(""), &out, &errout)
-	return out.String() + errout.String(), err
+	err = Run(t.Context(), append([]string{listCmd}, args...), strings.NewReader(""), &out, &errout)
+	return out.String(), errout.String(), err
 }
 
 // writeFiles writes each file (relative to dir) with its folders.
@@ -95,9 +104,13 @@ func TestListLiveTouching(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	// Every column is stripped: the login's U+202E and the agent's newline
-	// are dropped.
-	if f := strings.Fields(out); len(f) != 6 || f[0] != "s1" || f[1] != "ClaudeCode" || f[2] != "bob" || f[5] != editedPath || strings.ContainsRune(out, '\u202e') {
+	// A header, then the session, every column stripped: the login's
+	// U+202E and the agent's newline are dropped.
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	if len(lines) != 2 || strings.Join(strings.Fields(lines[0]), " ") != "SESSION AGENT OWNER LAST EVENT TOUCHING" {
+		t.Fatalf("list printed %q", out)
+	}
+	if f := strings.Fields(lines[1]); len(f) != 6 || f[0] != "s1" || f[1] != "ClaudeCode" || f[2] != "bob" || f[5] != editedPath || strings.ContainsRune(out, '\u202e') {
 		t.Fatalf("list printed %q", out)
 	}
 	if _, err := listLive(t, liveFlag, touchingFlag); err != nil {
@@ -155,6 +168,10 @@ func TestListLiveTouchingChangedFiles(t *testing.T) {
 	if out, err := listLive(t, liveFlag, touchingFlag); err != nil || !strings.Contains(out, "no files changed") || len(l.touching()) != 0 {
 		t.Fatalf("%v, asked %q\n%s", err, l.touching(), out)
 	}
+	// With --json, stdout stays JSON.
+	if out, errout, err := listLiveApart(t, liveFlag, touchingFlag, "--json"); err != nil || out != `{"sessions":[]}`+"\n" || !strings.Contains(errout, "no files changed") {
+		t.Fatalf("printed %q and %q, %v", out, errout, err)
+	}
 	var files []string
 	for i := range 105 {
 		files = append(files, fmt.Sprintf("f%03d.txt", i))
@@ -172,6 +189,59 @@ func TestListLiveTouchingChangedFiles(t *testing.T) {
 	}
 }
 
+// What the table shows of a session without a time, and of a folder asked
+// about.
+func TestListLiveNoTimeAndAFolder(t *testing.T) {
+	dir := checkout(t)
+	_, api := newLiveList(t, `{"sessions":[{"sessionId":"s1","agent":"Claude Code","owner":null,"touching":["src"]}]}`)
+	writeFiles(t, dir, editedPath)
+	liveEnv(t, dir, "", api, filepath.Join(t.TempDir(), "claude-home"))
+	out, errout, err := listLiveApart(t, liveFlag, touchingFlag, "src")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	if len(lines) != 2 || strings.Join(strings.Fields(lines[1]), " ") != "s1 Claude Code - - src" {
+		t.Fatalf("printed %q", out)
+	}
+	if !strings.Contains(errout, `"src" is a folder: only the paths of files match`) {
+		t.Fatalf("stderr %q", errout)
+	}
+}
+
+// git status runs without its optional locks (never the index lock), and
+// one that takes too long says what to do instead.
+func TestListLiveGitStatus(t *testing.T) {
+	dir := checkout(t)
+	_, api := newLiveList(t, `{"sessions":[]}`)
+	writeFiles(t, dir, editedPath)
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	argsFile := filepath.Join(t.TempDir(), "git-args")
+	fake := script(t, "git", `case " $* " in *" status "*)
+	printf '%s\n' "$*" > '`+argsFile+`'
+	[ -n "$SLOW_GIT" ] && exec sleep 5;;
+esac
+exec '`+realGit+`' "$@"
+`)
+	liveEnv(t, dir, fake, api, filepath.Join(t.TempDir(), "claude-home"))
+	if out, err := listLive(t, liveFlag, touchingFlag); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if data, err := os.ReadFile(argsFile); err != nil || !strings.Contains(string(data), "--no-optional-locks status") {
+		t.Fatalf("git ran with %q, %v", data, err)
+	}
+	before := gitStatusWait
+	gitStatusWait = 200 * time.Millisecond
+	t.Cleanup(func() { gitStatusWait = before })
+	t.Setenv("SLOW_GIT", "1")
+	if _, err := listLive(t, liveFlag, touchingFlag); err == nil || !strings.Contains(err.Error(), "name the paths after --touching") {
+		t.Fatalf("a slow git status: %v", err)
+	}
+}
+
 // --live --json prints the server's items as they came (but for "open");
 // --live alone asks about no paths.
 func TestListLiveJSON(t *testing.T) {
@@ -185,8 +255,12 @@ func TestListLiveJSON(t *testing.T) {
 	var got struct {
 		Sessions []map[string]any `json:"sessions"`
 	}
-	if err := json.Unmarshal([]byte(out), &got); err != nil || len(got.Sessions) != 1 || got.Sessions[0]["owner"] == nil || got.Sessions[0]["agent"] != "Claude\nCode" {
+	if err := json.Unmarshal([]byte(out), &got); err != nil || len(got.Sessions) != 1 || got.Sessions[0]["agent"] != "Claude\nCode" || got.Sessions[0]["open"] != nil {
 		t.Fatalf("printed %s (%v)", out, err)
+	}
+	// The same values, but a bidi override never reaches the terminal raw.
+	if owner, ok := got.Sessions[0]["owner"].(map[string]any); !ok || owner["login"] != "b\u202eob" || strings.ContainsRune(out, '\u202e') || !strings.Contains(out, `\u202e`) {
+		t.Fatalf("printed %s", out)
 	}
 	if asked := l.touching(); len(asked) != 1 || asked[0] != nil {
 		t.Fatalf("asked about %q", asked)

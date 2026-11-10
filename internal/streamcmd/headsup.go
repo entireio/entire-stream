@@ -11,10 +11,13 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/signal"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -387,6 +390,17 @@ func strip(s string) string {
 // or "" (a variable for tests, which never read the system's settings).
 var hooksOff = claude.HooksOff
 
+// holdSignals keeps SIGINT, SIGTERM and SIGHUP from ending the process
+// (their default) until release: launch handles them while the agent runs
+// and its session is flushed, and after that they are ignored while the
+// heads-up ends, which is bounded (the socket's last answer within
+// hookWait, a poll cancelled, a small file saved).
+func holdSignals() (release func()) {
+	held := make(chan os.Signal, 1) // never read: a held signal is dropped
+	signal.Notify(held, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	return func() { signal.Stop(held) }
+}
+
 // startHeadsUp starts session id's heads-up on s's client: asked for every
 // headsUpEvery and after each files.edited, once the session's stream has
 // started, and told in the status log (report) and on the desktop. The
@@ -426,7 +440,8 @@ func hookAgent(args []string, dir, repo, id string, cfg claude.Config, h *headsU
 		report("heads-up: " + strip(err.Error()) + notTold)
 		return args, func() {}
 	}
-	settingsFile := strings.TrimSuffix(sock.path, ".sock") + ".settings.json"
+	pruneStale(filepath.Dir(sock.path), sock.path)
+	settingsFile := settingsPath(sock.path)
 	hooked, err := withHeadsUp(args, dir, headsUpHooks(exe, sock.path), settingsFile)
 	if err != nil {
 		sock.close()

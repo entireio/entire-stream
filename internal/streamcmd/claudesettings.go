@@ -51,6 +51,13 @@ const (
 	updateCmd  = "update"
 )
 
+// claudeSubcommand is the claude subcommand args run (claude mcp …), which
+// runs no session; false when they run a session.
+func claudeSubcommand(args []string) (string, bool) {
+	first := scanClaudeArgs(args).first
+	return first, slices.Contains(claudeSubcommands, first)
+}
+
 // headsUpHooks is the "hooks" settings of the heads-up: a UserPromptSubmit
 // hook and a PostToolUse hook on the edit tools, each running exe's
 // heads-up subcommand on socket, every argument shell-quoted.
@@ -80,11 +87,10 @@ func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''
 // written leaves the arguments as they are, with why, as does a claude
 // subcommand (claude mcp …), which runs no session.
 func withHeadsUp(args []string, dir string, hooks map[string][]any, settingsFile string) ([]string, error) {
-	c := scanClaudeArgs(args)
-	if slices.Contains(claudeSubcommands, c.first) {
-		return args, fmt.Errorf("claude %s runs no session", c.first)
+	if sub, ok := claudeSubcommand(args); ok {
+		return args, fmt.Errorf("claude %s runs no session", sub)
 	}
-	at := c.settings
+	at := scanClaudeArgs(args).settings
 	switch len(at) {
 	case 0:
 		settings, err := json.Marshal(map[string]any{hooksKey: hooks})

@@ -356,3 +356,46 @@ func TestHookCommandRunsInAShell(t *testing.T) {
 		t.Fatalf("%s printed %q, %v", command, out, err)
 	}
 }
+
+// A run's leftovers (a socket no one serves, merged settings beside it or
+// alone) are removed by the next; a socket a run serves, and its
+// settings, are kept, and so is the caller's own.
+func TestStaleSocketsArePruned(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(shortTempDir(t), "entire-stream")
+	live, err := listenHook(dir, "/repo", "live")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer live.close()
+	own := socketPath(dir, "/repo", "own")
+	// A socket left by a killed run: its file stays, no one listens.
+	stale := socketPath(dir, "/repo", "stale")
+	var lc net.ListenConfig
+	ln, err := lc.Listen(t.Context(), "unix", stale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ul, ok := ln.(*net.UnixListener)
+	if !ok {
+		t.Fatalf("listener %T", ln)
+	}
+	ul.SetUnlinkOnClose(false)
+	_ = ul.Close()
+	orphan := filepath.Join(dir, "0123456789abcdef"+settingsSuffix)
+	other := filepath.Join(dir, "notes.txt")
+	for _, f := range []string{settingsPath(live.path), settingsPath(stale), settingsPath(own), orphan, other} {
+		if err := os.WriteFile(f, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pruneStale(dir, own)
+	for path, kept := range map[string]bool{
+		live.path: true, settingsPath(live.path): true, settingsPath(own): true, other: true,
+		stale: false, settingsPath(stale): false, orphan: false,
+	} {
+		if _, err := os.Lstat(path); (err == nil) != kept {
+			t.Errorf("%s: kept %v, want %v", filepath.Base(path), err == nil, kept)
+		}
+	}
+}

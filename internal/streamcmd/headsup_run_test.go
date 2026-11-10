@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -440,4 +441,38 @@ func TestHeadsUpEndToEnd(t *testing.T) {
 			t.Fatalf("asked about %q with %q", s, api.auth[i])
 		}
 	}
+}
+
+// A claude subcommand (claude mcp …) runs no session: no heads-up at all,
+// and nothing said of one.
+func TestClaudeSubcommandGetsNoHeadsUp(t *testing.T) {
+	setHeadsUpEvery(t, 50*time.Millisecond)
+	dir := checkout(t)
+	in, api := newIngest(t)
+	in.setOverlaps(`{"overlaps":[]}`)
+	r := writingClaude(t, dir, api, "sleep 0.3\n")
+	var term syncBuffer
+	_ = Run(t.Context(), append(r.args, "--", mcpCmd, listCmd), strings.NewReader(""), &term, &term) //nolint:errcheck // no session streams: only the heads-up is checked
+	if args := r.agentArgs(t); slices.Contains(args, settingsOption) || !slices.Contains(args, mcpCmd) {
+		t.Fatalf("claude got %q", args)
+	}
+	if asked := in.askedFor(); len(asked) != 0 {
+		t.Fatalf("overlaps asked for %q", asked)
+	}
+	if logs := statusLogs(t, dir); strings.Contains(logs, "heads-up") {
+		t.Fatalf("status log:\n%s", logs)
+	}
+	if left := leftInSocketDir(t); len(left) != 0 {
+		t.Fatalf("left: %q", left)
+	}
+}
+
+// Signals held while the heads-up ends don't end the process.
+func TestHeldSignalsDontEndTheProcess(t *testing.T) {
+	release := holdSignals()
+	defer release()
+	if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond) // a SIGHUP not held would have ended the test binary by now
 }
