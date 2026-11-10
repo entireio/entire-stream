@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01B23NXMnGauhwnivwP1gFjd",
+  "agent_id": "ae58369b24c8522a1",
+  "subagent_type": "superpowers:code-reviewer",
+  "task_description": "Adversarial review: stream branch",
+  "token_usage": {
+    "input_tokens": 58,
+    "cache_creation_tokens": 178889,
+    "cache_read_tokens": 3701941,
+    "output_tokens": 6161,
+    "api_call_count": 29
+  },
+  "started_at": "2026-11-10T20:45:17.447112+09:00",
+  "completed_at": "2026-11-10T20:53:27.488533+09:00"
+}
