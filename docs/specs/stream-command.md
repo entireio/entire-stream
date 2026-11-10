@@ -62,6 +62,22 @@ Removed from this command: `claude --no-launch`, `hooks install|uninstall`,
 `hook`, the first-use hook consent, `--install-hooks`, and the opt-in
 variable.
 
+The overlap heads-up brings back one hook and one listening socket, for a
+different purpose, and this spec approves it: not to find or follow sessions
+(that stays hook-free, as above) but to hand the agent a note about other
+live sessions editing its files. The hook is passed for the run only, with
+`claude --settings` (merged into an owner's own `--settings`); nothing is
+written to Claude's settings. It talks to the running stream over a socket
+because the hook is a short-lived subprocess that must get the note from the
+process that holds it and acknowledge it, so a note is given once (marked
+given only on the acknowledgement). The socket is private to the run: in a
+per-user folder of mode 0700 (checked: this user's, not a link), itself
+0600, with the peer's credentials checked on Linux (`SO_PEERCRED`) and macOS
+(`LOCAL_PEERCRED`) and the folder check alone elsewhere; at a run's start,
+only sockets no run answers (and their merged settings) are removed.
+`--no-heads-up` removes all of it: no hook, no socket, no questions. See
+[the Claude stream spec](claude-stream.md#overlap-heads-up).
+
 ### `entire stream claude`
 
 1. Resolve the checkout (git root of the current folder) and credentials, as today; fail
@@ -164,7 +180,9 @@ As built in Phase A (where it differs from the sketch above):
 Removed from `internal/claude`: `hook.go` (receiver, `HandleHook`, the opt-in
 variable), `hookstate.go`, `install.go`, the opt-in and refusal logic, and the
 multi-store bookkeeping for unknown sessions. `internal/streamcmd` gains
-`attach` and `list`, and loses `hooks`, consent and `--no-launch`.
+`attach` and `list`, and loses `hooks`, consent and `--no-launch`. (The
+heads-up's hook and socket, above, live in `internal/streamcmd`, not here:
+they don't find or follow sessions.)
 
 ## Migration
 

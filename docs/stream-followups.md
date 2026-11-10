@@ -569,7 +569,10 @@ what, why, and where it goes, following
     a broken link): `claude` then leaves `DirResolved` empty rather than
     fall back to the folder as given. So a working folder removed between
     a launch and a resume changes the relative-path events (sent at
-    launch, not on resume): rare, but a seq shift for that stream. Where: `sessionsource`
+    launch, not on resume), and so does one relinked to another folder
+    (placed against the new one): the sequence is a pure function of the
+    transcript only given the same folder layout. Rare, but a seq shift
+    for that stream. Where: `sessionsource`
     (`edits.relPath`), for instance by recording the link's spelling in the
     transcript-derived state (the agent's first absolute path) rather than
     the launch, or by the agent package passing a spelling taken from the
@@ -678,3 +681,15 @@ what, why, and where it goes, following
     (`entire stream claude` against a local entire-api), then
     `internal/streamcmd` (`claudesettings.go`: the hook's matcher, or a
     `SubagentStop` hook) and `internal/claude` (`hooks.go`).
+
+72. **Overlaps while the root session is idle.** What: when the root
+    session has had no event for over an hour (the live-session idle
+    window) but one of its subagents still streams, ask entire-api about
+    the most recent live child instead (or have the server count a family
+    open while any member is). Why: only the root is asked, and entire-api
+    answers `[]` for a root idle over an hour even while a subagent edits,
+    so its overlaps are reported only once the root has an event again:
+    nothing is lost, but the heads-up comes late, after a long subagent
+    run. Where: `internal/streamcmd` (`startHeadsUp`: the session asked,
+    from the starter's live streams), or entire-api's overlaps route
+    (the family's open check).

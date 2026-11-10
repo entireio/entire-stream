@@ -457,7 +457,16 @@ own beyond wiring and printing status:
   (`hookAgent`): the per-session socket in a private per-user folder and
   the hidden `heads-up` hook subcommand (`hooksock.go`, peer checks in
   `peer_<os>.go`), and the hooks passed with `--settings`, merged into an
-  owner's (`claudesettings.go`).
+  owner's (`claudesettings.go`). This hook and socket are the one approved
+  exception to hook-free observation ([`entire stream`](specs/stream-command.md#commands)):
+  they don't find or follow sessions, which stays hook-free, but hand the
+  agent a note. The hook is passed for the run only (nothing is written to
+  Claude's settings) and, being a short-lived subprocess, gets the note
+  from the running stream over the socket and acknowledges it, so a note is
+  given once. The socket is private: a per-user 0700 folder, a 0600
+  socket, the peer's credentials checked on Linux and macOS (the folder
+  check alone elsewhere), and only sockets no run answers pruned.
+  `--no-heads-up` removes it ([the heads-up](specs/claude-stream.md#overlap-heads-up)).
 - `entire stream version`: the build (`Version`: the release version
   goreleaser sets with `-X`, else the module version Go stamped, else `dev`,
   then the commit from `debug.ReadBuildInfo`).

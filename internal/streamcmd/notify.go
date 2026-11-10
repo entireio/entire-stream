@@ -45,18 +45,19 @@ func newDesktop(report func(string)) *desktop {
 
 // show queues lines and shows them now unless one was shown within
 // notifyEvery.
-func (d *desktop) show(lines ...string) {
+func (d *desktop) show(ctx context.Context, lines ...string) {
 	d.mu.Lock()
 	d.waiting = append(d.waiting, lines...)
 	d.mu.Unlock()
-	d.flush()
+	d.flush(ctx)
 }
 
 // flush shows the waiting lines, if notifyEvery has passed: the first, and
-// how many more.
-func (d *desktop) flush() {
+// how many more. Cancelling ctx stops the notifier (the run is ending: its
+// waiting lines are dropped, they are in the status log).
+func (d *desktop) flush(ctx context.Context) {
 	d.mu.Lock()
-	if len(d.waiting) == 0 || (!d.last.IsZero() && d.now().Sub(d.last) < notifyEvery) {
+	if ctx.Err() != nil || len(d.waiting) == 0 || (!d.last.IsZero() && d.now().Sub(d.last) < notifyEvery) {
 		d.mu.Unlock()
 		return
 	}
@@ -67,9 +68,10 @@ func (d *desktop) flush() {
 	d.waiting, d.last = nil, d.now()
 	d.mu.Unlock()
 	name, args, _ := notifyCommand(d.goos, notifyTitle, body)
-	ctx, cancel := context.WithTimeout(context.Background(), notifyTimeout)
+	runCtx, cancel := context.WithTimeout(ctx, notifyTimeout)
 	defer cancel()
-	if err := d.run(ctx, name, args...); err != nil {
+	// A notifier stopped because the run ends is no failure.
+	if err := d.run(runCtx, name, args...); err != nil && ctx.Err() == nil {
 		d.mu.Lock()
 		failed := d.failed
 		d.failed = true

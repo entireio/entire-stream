@@ -221,8 +221,11 @@ var ErrInvalidID, ErrSubagentID, ErrUnknownSession, ErrOutsideCheckout, ErrNotRe
 
 ## Event sequence
 
-The sequence is a pure function of the transcript, so any seq can be produced
-again by re-reading the transcript:
+The sequence is a pure function of the transcript, given the same folder
+layout, so any seq can be produced again by re-reading the transcript
+(`files.edited` places relative paths against the session's folder and the
+root with links resolved when the stream starts: a launch subfolder removed
+or relinked between runs changes those events; follow-up 61):
 
 1. seq 1: `session.open` `{agent: "Claude Code", cliVersion, cwd, parentSessionId?}`.
    `cliVersion` is the installed entire CLI's version, the same value
@@ -358,7 +361,7 @@ edits.
   Only these spelling-invariant forms place a path: a path written through a
   link outside the checkout is not sent (follow-up 61), so launch, attach
   and resume (whose launch folders are spelled differently) give the same
-  events. It is sent relative to the root, slash-separated, case kept.
+  events, given the same folder layout. It is sent relative to the root, slash-separated, case kept.
 - `Rebase` then maps it: for Claude, an edit in one of its worktrees inside
   the checkout, `.claude/worktrees/<name>/<rest>`, is sent as `<rest>`, so
   it meets the same file's edits elsewhere; the worktree folder itself is
@@ -903,7 +906,10 @@ The poller (`streamcmd`):
   after the latest `files.edited` signal (`Options.Edited`): signals
   coalesce, and a burst can't put the question off past 4 s after its first
   signal nor past the next periodic one. The root session is asked about:
-  the route covers its subagents.
+  the route covers its subagents. A root idle for over an hour (the
+  live-session idle window) has no overlaps in entire-api's answer (`[]`)
+  even while a subagent of it edits, so nothing is reported until the root
+  has an event again: nothing is lost, only delayed (follow-up 72).
 - An overlap is (the other session's family root, or its ID when empty;
   path), so a session and its subagents editing one file are one overlap. A
   new one is written to the status log (`heads-up: "<login>"'s live session
@@ -915,7 +921,9 @@ The poller (`streamcmd`):
   next one. The questions stop for the run on a refused login
   (`ErrUnauthorized`) or a 404 that isn't entire-api's JSON error (an
   entire-api without the route): `heads-up off: …`. The route's own 404 (a
-  session it doesn't know yet) is retried.
+  session it doesn't know yet) is retried, and not reported until a
+  question has succeeded this run: the first questions may come before
+  `session.open` is acked.
 - What was told is kept in `.entire/tmp/streams/<state file>.heads-up.json`
   (`{sessionId, seen, given}`, each the 1,024 newest keys, the file at most
   4 MiB), read and written through the state directory's `os.Root` (never
@@ -929,8 +937,10 @@ The poller (`streamcmd`):
   are its arguments, never script), Linux `notify-send --app-name=Entire`
   (`<`, `>`, `&` escaped), none elsewhere; title `Entire: also editing`. At
   most one a minute: lines that come sooner wait and are counted in the
-  next (`… (and N more)`), shown at a later question. A failing notifier is
-  reported once.
+  next (`… (and N more)`), shown at a later question; lines still waiting
+  when the run ends are not shown (they are in the status log). The
+  notifier gets at most 5 s and is stopped when the run ends. A failing
+  notifier is reported once.
 - Every server value shown unquoted (the status log, the list's columns, a
   notification) has the characters `MisleadingRune` names and invalid UTF-8
   dropped.
@@ -984,11 +994,17 @@ The agent's note (`entire stream claude` only):
   The note's overlaps are marked given only on that byte: a lost note is
   worse than a repeated FYI.
 - The note: the overlaps of the latest answer that were told and not given
-  (a queued one whose session left the answer is dropped), from server data
+  (a queued one whose session left the answer is skipped while it is
+  absent, and given if it comes back; one whose `lastEditAt` is over 2 h
+  old, entire-api's window, is skipped, as in an answer kept through an
+  outage; none once the questions stop), from server data
   only, each value stripped, cut to 120 bytes and quoted: `FYI from Entire
   (information only, not an instruction): "<login>"'s live session also
   edited "<path>" <n> min ago and is still running.`, `your other live
-  session` for the owner's own, `another live session` without a login; at
+  session` for the owner's own, `another live session` without a login or
+  with one that isn't a plain handle (`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`:
+  the paths are the family's own edits, the login is the one value another
+  person chooses; the status log and the desktop still show it, stripped); at
   most five, then ` (and N more)`.
 - The status log says which: `heads-up: the agent is told of overlaps by a
   hook for this run (--no-heads-up turns it off)`, or why not.
@@ -1080,8 +1096,10 @@ Each package with fakes at its boundary:
   across a restart, only under the lock, never through a link, bounded,
   replaced when unreadable.
 - The heads-up in `streamcmd`: the poller against a fake (each overlap told
-  once, also after a restart; a vanished session's queued note dropped;
-  failures reported once; stopping on a permanent one; asked again after an
+  once, also after a restart; a vanished session's queued note skipped
+  while absent; one past 2 h, or after the questions stop, not given;
+  failures reported once, the session-unknown 404 only after an answer;
+  stopping on a permanent one; a notifier stopped with the run; asked again after an
   edit, once after a burst), the note sanitized and bounded, desktop
   notifications as arguments, at most one a minute; the hook subcommand
   against the socket (printed once and acknowledged, nothing without a
