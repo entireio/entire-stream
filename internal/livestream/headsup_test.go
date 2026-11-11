@@ -27,10 +27,13 @@ func TestHeadsUpSurvivesARestart(t *testing.T) {
 	if err := c.Claim(id); err != nil {
 		t.Fatal(err)
 	}
-	if h, err := c.LoadHeadsUp(id); err != nil || len(h.Seen) != 0 {
+	if h, err := c.LoadHeadsUp(id); err != nil || len(h.Seen)+len(h.Given) != 0 {
 		t.Fatalf("a new session's heads-up: %+v, %v", h, err)
 	}
-	want := livestream.HeadsUp{Seen: []livestream.OverlapKey{{Session: "o1", Path: "a.go"}, {Session: "o2", Path: "b.go"}}}
+	want := livestream.HeadsUp{
+		Seen:  []livestream.OverlapKey{{Session: "o1", Path: "a.go"}, {Session: "o2", Path: "b.go"}},
+		Given: []livestream.OverlapKey{{Session: "o1", Path: "a.go"}},
+	}
 	if err := c.SaveHeadsUp(id, want); err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +46,7 @@ func TestHeadsUpSurvivesARestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := again.LoadHeadsUp(id)
-	if err != nil || !slices.Equal(got.Seen, want.Seen) {
+	if err != nil || !slices.Equal(got.Seen, want.Seen) || !slices.Equal(got.Given, want.Given) {
 		t.Fatalf("after a restart: %+v, %v; want %+v", got, err, want)
 	}
 	// It is no stream state: listing the saved streams skips it.
@@ -73,7 +76,7 @@ func TestHeadsUpRefusesALink(t *testing.T) {
 	t.Parallel()
 	dir := stateDir(t)
 	target := filepath.Join(t.TempDir(), "elsewhere.json")
-	if err := os.WriteFile(target, []byte(`{"sessionId":"s1","seen":[]}`), 0o600); err != nil {
+	if err := os.WriteFile(target, []byte(`{"sessionId":"s1","seen":[],"given":[]}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -93,7 +96,7 @@ func TestHeadsUpRefusesALink(t *testing.T) {
 	if err := c.SaveHeadsUp("s1", livestream.HeadsUp{Seen: []livestream.OverlapKey{{Session: "o", Path: "p"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if data, err := os.ReadFile(target); err != nil || string(data) != `{"sessionId":"s1","seen":[]}` {
+	if data, err := os.ReadFile(target); err != nil || string(data) != `{"sessionId":"s1","seen":[],"given":[]}` {
 		t.Fatalf("the link's target changed: %s, %v", data, err)
 	}
 	if _, err := c.LoadHeadsUp("s1"); err != nil {
@@ -125,12 +128,12 @@ func TestHeadsUpKeepsTheNewestKeys(t *testing.T) {
 	for i := range 1030 {
 		keys = append(keys, livestream.OverlapKey{Session: "o", Path: fmt.Sprintf("f%d.go", i)})
 	}
-	if err := c.SaveHeadsUp("s1", livestream.HeadsUp{Seen: keys}); err != nil {
+	if err := c.SaveHeadsUp("s1", livestream.HeadsUp{Seen: keys, Given: keys[:3]}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := c.LoadHeadsUp("s1")
-	if err != nil || !slices.Equal(got.Seen, keys[6:]) {
-		t.Fatalf("LoadHeadsUp kept %d seen (first %v), %v; want the newest 1024", len(got.Seen), got.Seen[:1], err)
+	if err != nil || !slices.Equal(got.Seen, keys[6:]) || !slices.Equal(got.Given, keys[:3]) {
+		t.Fatalf("LoadHeadsUp kept %d seen (first %v) and %v, %v; want the newest 1024", len(got.Seen), got.Seen[:1], got.Given, err)
 	}
 }
 
@@ -138,7 +141,7 @@ func TestAnUnreadableHeadsUpIsReplaced(t *testing.T) {
 	t.Parallel()
 	for name, content := range map[string]string{
 		"truncated":         `{"sessionId":`,
-		"another session's": `{"sessionId":"s2","seen":[{"session":"o","path":"p"}]}`,
+		"another session's": `{"sessionId":"s2","seen":[{"session":"o","path":"p"}],"given":[]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -177,13 +180,13 @@ func TestHeadsUpSaveAlwaysLoads(t *testing.T) {
 		return out
 	}
 	for name, tc := range map[string]struct {
-		seen    []livestream.OverlapKey
-		keepAll bool
+		seen, given []livestream.OverlapKey
+		keepAll     bool
 	}{
-		// 2 MiB as written, 12 MiB if & were escaped as &amp;.
-		"fits unescaped": {seen: keys(1024, 2000), keepAll: true},
+		// 2 MiB as written, 12 MiB if & were escaped as &.
+		"fits unescaped": {seen: keys(1024, 1000), given: keys(1024, 1000), keepAll: true},
 		// 5 MiB even unescaped: the oldest keys go.
-		"too large": {seen: keys(1024, 5000)},
+		"too large": {seen: keys(1024, 4000), given: keys(1024, 1000)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -192,17 +195,43 @@ func TestHeadsUpSaveAlwaysLoads(t *testing.T) {
 			if err := c.Claim("s1"); err != nil {
 				t.Fatal(err)
 			}
-			if err := c.SaveHeadsUp("s1", livestream.HeadsUp{Seen: tc.seen}); err != nil {
+			if err := c.SaveHeadsUp("s1", livestream.HeadsUp{Seen: tc.seen, Given: tc.given}); err != nil {
 				t.Fatal(err)
 			}
 			got, err := c.LoadHeadsUp("s1")
 			if err != nil {
 				t.Fatalf("the saved heads-up doesn't load: %v", err)
 			}
-			kept := slices.Equal(got.Seen, tc.seen)
-			if kept != tc.keepAll || len(got.Seen) == 0 || !slices.Equal(got.Seen, tc.seen[len(tc.seen)-len(got.Seen):]) {
-				t.Fatalf("kept %d seen (all: %v), want the newest", len(got.Seen), kept)
+			kept := slices.Equal(got.Seen, tc.seen) && slices.Equal(got.Given, tc.given)
+			if kept != tc.keepAll || len(got.Seen) == 0 || len(got.Given) == 0 ||
+				!slices.Equal(got.Seen, tc.seen[len(tc.seen)-len(got.Seen):]) || !slices.Equal(got.Given, tc.given[len(tc.given)-len(got.Given):]) {
+				t.Fatalf("kept %d seen and %d given (all: %v), want the newest of each", len(got.Seen), len(got.Given), kept)
 			}
 		})
+	}
+}
+
+// A heads-up without given keys is written without the field, and one
+// written with them loads them back: builds that give the agent notes and
+// builds that don't read each other's files.
+func TestHeadsUpGivenRoundTrip(t *testing.T) {
+	t.Parallel()
+	dir := stateDir(t)
+	c := newStateClient(t, dir)
+	if err := c.Claim("s1"); err != nil {
+		t.Fatal(err)
+	}
+	seen := []livestream.OverlapKey{{Session: "o", Path: "p"}}
+	if err := c.SaveHeadsUp("s1", livestream.HeadsUp{Seen: seen}); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "s1.heads-up.json")); err != nil || strings.Contains(string(data), "given") {
+		t.Fatalf("file %s, %v", data, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "s1.heads-up.json"), []byte(`{"sessionId":"s1","seen":[],"given":[{"session":"o","path":"p"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if h, err := c.LoadHeadsUp("s1"); err != nil || !slices.Equal(h.Given, seen) {
+		t.Fatalf("LoadHeadsUp = %+v, %v", h, err)
 	}
 }

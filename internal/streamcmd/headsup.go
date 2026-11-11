@@ -255,7 +255,7 @@ func (h *headsUp) snapshot() *snapshot {
 		return nil
 	}
 	h.seq++
-	return &snapshot{seq: h.seq, state: livestream.HeadsUp{Seen: slices.Clone(h.state.Seen)}}
+	return &snapshot{seq: h.seq, state: livestream.HeadsUp{Seen: slices.Clone(h.state.Seen), Given: slices.Clone(h.state.Given)}}
 }
 
 // save writes snap unless a newer version was written already; h.mu is not

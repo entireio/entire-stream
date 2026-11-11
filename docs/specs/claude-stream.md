@@ -135,7 +135,7 @@ func (s *Stream) Done() <-chan struct{}           // closed once session.close i
 // {StatusCode, Code, Message, JSONError}.
 func (c *Client) Overlaps(ctx context.Context, sessionID string) ([]Overlap, error)      // the session's family's overlaps
 func (c *Client) LiveSessions(ctx context.Context, touching []string) ([]LiveSession, error) // the repo's live sessions; at most MaxTouching (100) paths
-func (c *Client) LoadHeadsUp(sessionID string) (HeadsUp, error) // what was told ({Seen []OverlapKey}); the session must be claimed
+func (c *Client) LoadHeadsUp(sessionID string) (HeadsUp, error) // what was told ({Seen, Given []OverlapKey}); the session must be claimed
 func (c *Client) SaveHeadsUp(sessionID string, h HeadsUp) error
 
 // The source ends a stream: session.close is its last event, and the stream
@@ -918,10 +918,12 @@ The poller (`streamcmd`):
   question has succeeded this run: the first questions may come before
   `session.open` is acked.
 - What was told is kept in `.entire/tmp/streams/<state file>.heads-up.json`
-  (`{sessionId, seen}`, the 1,024 newest keys, the file at most
+  (`{sessionId, seen, given}`, each the 1,024 newest keys, the file at most
   4 MiB), read and written through the state directory's `os.Root` (never
   through a link), only while this run holds the session's lock, so a
-  restart, resume or attach doesn't tell it again. A file that isn't this
+  restart, resume or attach doesn't tell it again. `given` (the overlaps
+  given to the agent, by a build that gives it notes) is kept as loaded,
+  so switching builds doesn't give them again. A file that isn't this
   session's heads-up (corrupt, another session's, too large, not a regular
   file) is reported and replaced by the next save; one that can't be read
   for another reason (I/O) is left alone for the run (heads-ups may repeat

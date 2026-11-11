@@ -45,7 +45,7 @@ func (f *fakeOverlaps) LoadHeadsUp(string) (livestream.HeadsUp, error) {
 	if f.loadErr != nil {
 		return livestream.HeadsUp{}, f.loadErr
 	}
-	return livestream.HeadsUp{Seen: slices.Clone(f.state.Seen)}, nil
+	return livestream.HeadsUp{Seen: slices.Clone(f.state.Seen), Given: slices.Clone(f.state.Given)}, nil
 }
 
 func (f *fakeOverlaps) SaveHeadsUp(_ string, h livestream.HeadsUp) error {
@@ -55,7 +55,7 @@ func (f *fakeOverlaps) SaveHeadsUp(_ string, h livestream.HeadsUp) error {
 		return f.saveErr
 	}
 	f.saves++
-	f.state = livestream.HeadsUp{Seen: slices.Clone(h.Seen)}
+	f.state = livestream.HeadsUp{Seen: slices.Clone(h.Seen), Given: slices.Clone(h.Given)}
 	return nil
 }
 
@@ -566,4 +566,19 @@ func TestHeadsUpAsksOnceTheStreamStarted(t *testing.T) {
 	}
 	started.Store(true)
 	waitFor(t, "a question once the stream started", func() bool { return asked() == 1 })
+}
+
+// What a build that gives the agent its note recorded as given is kept
+// through this build's saves, so switching builds doesn't give it again.
+func TestHeadsUpKeepsWhatWasGiven(t *testing.T) {
+	t.Parallel()
+	given := []livestream.OverlapKey{{Session: "o0", Path: "z.go"}}
+	src := &fakeOverlaps{state: livestream.HeadsUp{Given: given}}
+	var lines []string
+	h := newTestHeadsUp(src, &lines)
+	src.set([]livestream.Overlap{overlap("o1", "o1", "bob", "a.go", time.Minute, false)}, nil)
+	h.poll(t.Context())
+	if src.saves != 1 || len(src.state.Seen) != 1 || !slices.Equal(src.state.Given, given) {
+		t.Fatalf("saves %d, state %+v; want given kept", src.saves, src.state)
+	}
 }
