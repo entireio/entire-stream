@@ -32,7 +32,7 @@ Each runs in folders chosen to exercise the naming rules
 | plain | the layout |
 | punctuation (`my.repo_v2 (x)`) | how dots, `_`, spaces and parentheses are encoded |
 | unicode (`répo-😀`) | non-ASCII and UTF-16 surrogate pairs |
-| subfolder | a launch folder inside the checkout; skipped for Cursor until follow-up 61 is fixed (it writes the transcript under the git root's folder) |
+| subfolder | a launch folder inside the checkout; skipped for Cursor until follow-up 62 is fixed (it writes the transcript under the git root's folder) |
 | long (over 200 characters) | Claude's cut-and-hash store names; skipped for Pi, Droid and Cursor, which don't shorten names and can't start there |
 | symlink | launched through a link: names come from the resolved path |
 
@@ -76,7 +76,7 @@ reach their APIs.
 
 ## Not covered
 
-- The flags the stream command parses to choose the session (follow-up 62).
+- The flags the stream command parses to choose the session (follow-up 63).
 - The content of the transcript lines, which `github.com/entireio/cli`'s
   adapters read; `stream-replay --check` covers it against a recorded
   transcript.

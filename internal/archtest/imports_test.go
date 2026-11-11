@@ -17,6 +17,7 @@ import (
 const (
 	module  = "github.com/entireio/entire-stream"
 	netHTTP = "net/http"
+	cobra   = "github.com/spf13/cobra"
 )
 
 // layer is one row of the architecture's import table.
@@ -68,22 +69,58 @@ var layers = []layer{
 		"github.com/entireio/cli/transcript",
 	}, forbidden: []string{netHTTP}},
 	{pkg: module + "/internal/entireapi"},
-	{pkg: module + "/internal/streamcmd", allowed: []string{
-		module + "/internal/claude",
-		module + "/internal/pi",
-		module + "/internal/droid",
-		module + "/internal/cursor",
+	{pkg: module + "/internal/selfupdate", stdlibOnly: true},
+	{pkg: module + "/internal/stream/agentrun", allowed: []string{
 		module + "/internal/sessionsource",
 		module + "/internal/livestream",
 		module + "/internal/entireapi",
+		module + "/internal/selfupdate",
 		module + "/internal/localfs",
+		cobra,
+	}},
+	// Each agent's command uses agentrun and its own agent package, never
+	// another agent's.
+	{pkg: module + "/internal/stream/claude", allowed: []string{
+		module + "/internal/stream/agentrun",
+		module + "/internal/claude",
+		cobra,
+	}},
+	{pkg: module + "/internal/stream/pi", allowed: []string{
+		module + "/internal/stream/agentrun",
+		module + "/internal/pi",
+		cobra,
+	}},
+	{pkg: module + "/internal/stream/droid", allowed: []string{
+		module + "/internal/stream/agentrun",
+		module + "/internal/droid",
+		cobra,
+	}},
+	{pkg: module + "/internal/stream/cursor", allowed: []string{
+		module + "/internal/stream/agentrun",
+		module + "/internal/cursor",
+		cobra,
+	}},
+	// The root command routes to the agents' commands.
+	{pkg: module + "/internal/stream", allowed: []string{
+		module + "/internal/stream/agentrun",
+		module + "/internal/stream/claude",
+		module + "/internal/stream/pi",
+		module + "/internal/stream/droid",
+		module + "/internal/stream/cursor",
+		module + "/internal/livestream",
+		cobra,
 	}},
 }
 
 // final lists the final implementation's packages: the live stream to
 // entire-api and its commands.
 var final = []string{
-	module + "/internal/streamcmd",
+	module + "/internal/stream",
+	module + "/internal/stream/agentrun",
+	module + "/internal/stream/claude",
+	module + "/internal/stream/pi",
+	module + "/internal/stream/droid",
+	module + "/internal/stream/cursor",
 	module + "/internal/claude",
 	module + "/internal/pi",
 	module + "/internal/droid",
@@ -92,6 +129,7 @@ var final = []string{
 	module + "/internal/sessionsource",
 	module + "/internal/livestream",
 	module + "/internal/entireapi",
+	module + "/internal/selfupdate",
 	module + "/cmd/entire-stream",
 	module + "/tools/stream-replay",
 	module + "/tools/live-session-fake",
@@ -103,6 +141,7 @@ var shared = []string{
 	module + "/internal/localfs",
 	module + "/internal/archtest",
 	module + "/internal/agentcontract",
+	module + "/internal/stream/streamtest",
 }
 
 // listed is the part of `go list -json` this test reads.

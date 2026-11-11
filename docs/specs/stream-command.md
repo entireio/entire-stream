@@ -31,7 +31,7 @@ attach).
 entire stream claude [--context NAME] [-- claude-args…]   start a new Claude session and stream it
 entire stream attach claude:<session-id> [--context NAME]  stream a session that is already open
 entire stream list                                         recent sessions of this checkout, as claude:<id>
-entire stream agent-help [--json]
+entire stream agent-help [command] [--json]
 ```
 
 The only flag is `--context NAME` (the `entire` login context), on `claude`
