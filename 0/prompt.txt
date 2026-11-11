@@ -1,0 +1,29 @@
+<cross-session-message from="uds:/tmp/cc-socks/54052.sock" from-name="entire-stream-fc" from-mode="prompting">
+Code review findings on branch agent-contract-tests (entire-stream repo, vs main): please verify each one against the code and fix the ones that hold up.
+
+These come from an automated review and haven't been checked by hand yet, so drop any that turn out to be wrong and say why. Run `mise run check` before committing. Report back what you fixed, how you verified it, and what you skipped.
+
+Priority (fix before merge):
+1. internal/agentcontract/agentcontract.go:322, Run: it uses exec.CommandContext with CombinedOutput but sets no WaitDelay and no process group, so on the 3m timeout only the direct child is killed. A grandchild (node helper or MCP subprocess) holding the stdout pipe can block CombinedOutput forever. RunTTY already sets WaitDelay and Setpgid; do the same in Run (Setpgid, kill the whole group, WaitDelay).
+2. internal/cursor/contract_test.go:701: the Cursor cases run one after another, up to 4 x 3m plus settle and stop time. Neither mise.toml (test:agents) nor .github/workflows/agents-nightly.yml passes -timeout, so go test can panic at its default 10m limit, which skips stopGroup and orphans cursor-agent. Pass -timeout (e.g. 18m) in both.
+3. agentcontract.go:375, RunTTY: it stops the agent only if pgrep found script's child (agent != 0). If done() or the deadline comes before a poll catches the child, only -script.Pid is killed, and the agent survives in its own session. Look the child up again before stopping, or keep polling until it is found.
+4. internal/cursor/contract_test.go:697: the login check runs `cursor-agent status` with the real env, but the agent runs with CURSOR_CONFIG_DIR/CURSOR_DATA_DIR pointed at empty temp dirs. So a `cursor-agent login`-only user passes the check, then every case fails after 3m. Either run status with the same env or require CURSOR_API_KEY, and update docs/agent-contract-tests.md to match.
+5. docs/stream-followups.md:672: the new follow-ups 62 and 63 reuse numbers that already exist (62 at ~line 211, 63 at ~line 233). Renumber them to the next free numbers and update every reference: the Cursor test's skip message and comment, and docs/agent-contract-tests.md.
+
+Also worth doing:
+6. agentcontract.go:162: the package is //go:build unix, but the contract tests only require the agentcontract tag, which .golangci.yaml now always sets, so lint/vet break on Windows. Add `&& unix` to the contract tests' build lines.
+7. docs/agent-contract-tests.md:47: it claims Claude runs with no login and nothing is spent, but unsetting env vars and setting CLAUDE_CONFIG_DIR doesn't cover a macOS keychain login or a managed apiKeyHelper. Block credential lookup or soften the claim.
+8. docs/stream-architecture.md:62-66: add internal/agentcontract to the layer table and the 'shared' text, matching archtest and AGENTS.md.
+9. agentcontract.go:340: NewUUID duplicates agentrun.NewSessionID (internal/stream/agentrun/launch.go:157), and realTempDir duplicates agentrun.Resolved's EvalSymlinks. Reuse them if the layering allows; otherwise leave it.
+10. .github/workflows/agents-nightly.yml:47: mise-action installs every tool in each of the 4 matrix jobs, but they only need Go. Limit it to Go (install_args: go).
+</cross-session-message>
+
+---
+
+<task-notification>
+<task-id>bp0nuqncw</task-id>
+<tool-use-id>toolu_01NgQzDaRgznE6wuFLBbcpkC</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor-wks-entire-entire-stream/df644d85-73c8-4852-8e25-07e39ef96b2d/tasks/bp0nuqncw.output</output-file>
+<status>completed</status>
+<summary>Background command "Run check once no other golangci-lint is running" completed (exit code 0)</summary>
+</task-notification>
