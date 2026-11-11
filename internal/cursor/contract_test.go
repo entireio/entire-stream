@@ -42,8 +42,8 @@ func TestContractTranscriptPlace(t *testing.T) {
 				t.Skip("cursor-agent doesn't shorten a long folder name: it writes no session there")
 			}
 			if c.Name == "subfolder" {
-				// The fix for follow-up 64 removes this skip.
-				t.Skip("follow-up 64: cursor-agent writes the transcript under the git root's projects folder, not the subfolder's Expect predicts")
+				// The fix for follow-up 66 removes this skip.
+				t.Skip("follow-up 66: cursor-agent writes the transcript under the git root's projects folder, not the subfolder's Expect predicts")
 			}
 			// Not in parallel: cursor-agents started together stall.
 			data, config := agentcontract.Home(t), agentcontract.Home(t)

@@ -10,6 +10,7 @@ package claude
 
 import (
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -25,6 +26,9 @@ func TestContractTranscriptPlace(t *testing.T) {
 	for _, c := range agentcontract.Checkouts(t) {
 		t.Run(c.Name, func(t *testing.T) {
 			t.Parallel()
+			if c.Long && runtime.GOOS == "windows" {
+				t.Skip("Windows starts no process in a folder over MAX_PATH (260 characters): \"The directory name is invalid\"")
+			}
 			home := agentcontract.Home(t)
 			cfg := Config{Repo: c.Repo, ClaudeHome: home}
 			// No login: claude writes the transcript, then fails "Not logged in".

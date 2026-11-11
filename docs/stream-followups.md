@@ -716,7 +716,7 @@ what, why, and where it goes, following
 
 ## Agent contract tests
 
-64. **A session launched in a subfolder: the transcript is under the git
+66. **A session launched in a subfolder: the transcript is under the git
     root's folder.** What: predict, and look for, a Cursor transcript in
     the projects folder named after the workspace Cursor picks (the git
     root of the folder it runs in), not after that folder. Why: the agent
@@ -732,14 +732,33 @@ what, why, and where it goes, following
     folder from the workspace root, the bucket from the cwd); the fix
     removes the contract test's skip of `subfolder`.
 
-65. **The contract tests on Windows.** What: run the agent contract tests
-    on `windows-latest` for Claude, Pi and Droid once Windows ships
-    (follow-up 14): a Windows `Run` in `agentcontract` (it is unix-only:
-    process groups, `script`), the agents' Windows installers, and a matrix
-    entry in `agents-nightly.yml`; Cursor once it is known whether
-    cursor-agent runs natively there (its test needs a terminal: ConPTY,
-    not `script`). Why: the agent packages' Windows naming (drive letters,
-    `\` and `:` in folder names, Cursor's MD5 of the path, case-insensitive
-    names, 8.3 short names in resolved paths, the homes under
-    `%USERPROFILE%`) has never been checked against a real agent. Where:
-    `internal/agentcontract`, `.github/workflows/agents-nightly.yml`.
+67. **Cursor's contract test on Windows.** What: run
+    `internal/cursor/contract_test.go` on `windows-latest`: a Windows
+    `RunTTY` in `agentcontract` that gives cursor-agent a pseudo-console
+    (ConPTY: `CreatePseudoConsole` in `golang.org/x/sys/windows`), and a
+    Cursor entry for Windows in `agents-nightly.yml` with Cursor's Windows
+    installer. Why: Claude, Pi and Droid's contract tests run on Windows,
+    but Cursor's needs a terminal, since with `--print` cursor-agent
+    ignores `--new-session-id`, and its `RunTTY` uses `script(1)`, which
+    Windows lacks. Cursor's Windows naming (its MD5 of the path, the drive
+    letter in the projects folder) is checked against a real cursor-agent
+    only by hand (follow-up 14). Where: `internal/agentcontract`
+    (`run_windows.go`), the Cursor test's `unix` build tag,
+    `.github/workflows/agents-nightly.yml`.
+
+68. **Windows: a Pi or Droid session started through a link.** What: find,
+    in `Locate`, `Latest` and `List`, a session whose recorded cwd is a
+    link (or junction) to a folder of the checkout: resolve the header's
+    cwd before checking it is inside the checkout and, for Pi, look in the
+    session folder named after it. Why: Windows doesn't resolve links in a
+    process's current folder, so pi 1.5.2 and droid 1.8.0 started directly
+    (not through `entire stream`, whose `LaunchDir` starts them in the
+    resolved folder) in `C:\...\linked`, a link to the checkout, write
+    `linked` as the header's cwd, and Pi without `--session` also names
+    its session folder after it (`--C--...-linked--`); Droid names its
+    folder after the resolved path. `entire stream attach`, `list` and a
+    `--continue` miss those sessions. On Unix the cwd is the resolved path,
+    and Claude resolves it on Windows too (its case passes). Found by the
+    contract tests' `symlink` case on `windows-latest`, which Pi and Droid
+    skip there until this is fixed. Where: `pi` and `droid` (`locate.go`,
+    `checkout.contains`), the tests' skips.

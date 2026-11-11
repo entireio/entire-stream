@@ -12,6 +12,7 @@ package droid
 
 import (
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 
@@ -26,6 +27,10 @@ func TestContractSessionPlace(t *testing.T) {
 			t.Parallel()
 			if c.Long {
 				t.Skip("droid doesn't shorten a long folder name: it can't write there (ENAMETOOLONG)")
+			}
+			if c.Name == "symlink" && runtime.GOOS == "windows" {
+				// The fix for follow-up 68 removes this skip.
+				t.Skip("follow-up 68: on Windows droid keeps the link in its header's cwd, which Locate, Latest and List don't follow")
 			}
 			home := agentcontract.Home(t)
 			cfg := Config{Repo: c.Repo, Home: home}

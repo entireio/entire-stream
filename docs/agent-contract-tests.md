@@ -32,9 +32,9 @@ Each runs in folders chosen to exercise the naming rules
 | plain | the layout |
 | punctuation (`my.repo_v2 (x)`) | how dots, `_`, spaces and parentheses are encoded |
 | unicode (`répo-😀`) | non-ASCII and UTF-16 surrogate pairs |
-| subfolder | a launch folder inside the checkout; skipped for Cursor until follow-up 64 is fixed (it writes the transcript under the git root's folder) |
-| long (over 200 characters) | Claude's cut-and-hash store names; skipped for Pi, Droid and Cursor, which don't shorten names and can't start there |
-| symlink | launched through a link: names come from the resolved path |
+| subfolder | a launch folder inside the checkout; skipped for Cursor until follow-up 66 is fixed (it writes the transcript under the git root's folder) |
+| long (over 200 characters) | Claude's cut-and-hash store names; skipped for Pi, Droid and Cursor, which don't shorten names and can't start there, and on Windows, which starts no process in a folder over 260 characters |
+| symlink | launched through a link: names come from the resolved path; skipped on Windows for Pi and Droid until follow-up 68 is fixed (they record the link there) |
 
 Claude and Pi also run once without the session flag the stream command
 adds, so the agent names the session itself: `Latest` must pick it.
@@ -60,6 +60,10 @@ runs in `script`, which starts it in its own session; `RunTTY` stops that
 process group (SIGTERM, then SIGKILL) and waits for it to be gone, so it
 writes nothing during the temporary folders' cleanup.
 
+`Run` (Claude, Pi, Droid) starts the agent in its own process group on
+Unix and in a job object on Windows, and kills what is left of it once it
+exits or at the run's timeout.
+
 ## Running
 
 Locally, against the agents on `PATH`:
@@ -69,7 +73,8 @@ mise run test:agents
 ```
 
 Nightly in CI (`.github/workflows/agents-nightly.yml`), one job per agent
-against its latest release, and on pushes that change the agent packages
+against its latest release, on Linux and, for Claude, Pi and Droid, on
+Windows, and on pushes that change the agent packages
 (not on pull requests from forks, which get no secrets). A scheduled
 failure opens (or comments on) an issue "Agent contract tests failing"; the
 next green scheduled run closes it. The Cursor job needs the
@@ -88,3 +93,6 @@ reach their APIs.
 - Whether an agent only appends to its file (Claude, Pi) or rewrites it
   (Droid, Cursor).
 - Claude's subagent transcripts.
+- Cursor on Windows: its test needs `script(1)`'s terminal (follow-up 67).
+- macOS: the nightly runs on Linux and Windows; `mise run test:agents`
+  covers a Mac.

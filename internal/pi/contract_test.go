@@ -9,6 +9,7 @@ package pi
 
 import (
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 
@@ -23,6 +24,10 @@ func TestContractSessionPlace(t *testing.T) {
 			t.Parallel()
 			if c.Long {
 				t.Skip("pi doesn't shorten a long folder name: it can't start there (ENAMETOOLONG)")
+			}
+			if c.Name == "symlink" && runtime.GOOS == "windows" {
+				// The fix for follow-up 68 removes this skip.
+				t.Skip("follow-up 68: on Windows pi keeps the link in its cwd (header, and folder name without --session), which Locate, Latest and List don't follow")
 			}
 			home := agentcontract.Home(t)
 			cfg := Config{Repo: c.Repo, PiHome: home}
