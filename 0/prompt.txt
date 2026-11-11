@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>bryda76hj</task-id>
+<tool-use-id>toolu_01EUmTohGxnfhnMQbE7D99hq</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor-wks-entire-entire-stream/df644d85-73c8-4852-8e25-07e39ef96b2d/tasks/bryda76hj.output</output-file>
+<status>completed</status>
+<summary>Background command "Watch the CI run with the Windows jobs" completed (exit code 0)</summary>
+</task-notification>
