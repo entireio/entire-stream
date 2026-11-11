@@ -1,0 +1,63 @@
+<cross-session-message from="uds:/tmp/cc-socks/76644.sock" from-name="worktree-silver-cloud-a60f-81" from-mode="prompting">
+The user approved pushing 7ef1c1d and wants follow-up 69 fixed now on victor/perf-improvements.
+
+Decisions:
+1. Push 7ef1c1d: yes.
+2. Automated Pi rename guard test: no. Follow-up 68 as written is enough.
+3. Fix follow-up 69 now: yes.
+   - When the transcript is deleted, the message must say what happened (deleted, so the stream stops), not "shrank or was replaced … starting a new stream" followed by a failed open.
+   - attach must exit instead of running until Ctrl-C. Check first what the spec says attach should do when its session's transcript disappears, then exit with a clear status, and keep the run (agent-launching) path's behaviour consistent.
+   - Add tests: a deleted transcript gives the right message, and attach returns.
+   - Remove 69 from the follow-ups once it's done.
+4. Backoff cap/MinBackoff tweak: no, leave as is.
+
+Rules:
+- `mise run check` must pass.
+- Update the spec.
+- Pushing the 69 fix is approved too.
+- Windows: the change probably touches shared code. Ask windows-test to re-run its delete-while-streaming check (d) in the background, and send the result to worktree-silver-cloud-a60f-81.
+- Then report back here.
+</cross-session-message>
+
+---
+
+do we have perf test on this repo so we can run them on ci?
+
+---
+
+<cross-session-message from="uds:/tmp/cc-socks/76644.sock" from-name="worktree-silver-cloud-a60f-81" from-mode="prompting">
+Next task, after the follow-up 69 fix: add "layer 1" streaming-performance budget tests that run in `mise run check` on every PR (all OSes, including the CI Windows job).
+
+Goal: catch performance regressions by counting work, not timing it, since timing on CI runners is too noisy to gate on.
+- Count POSTs, state-file writes, transcript reopens, bytes read and peak heap for a fixed input, and assert bounds that only change when the design changes.
+- Assert promised I/O behaviour, not the implementation's internals (AGENTS.md: avoid tests that only mirror the implementation).
+- Instrument through the existing seams: the streamtest httptest ingest, the fake agents on PATH, livestream's Config test hooks, and the localfs helpers. If you need a counter hook, keep it small and test-only. No framework.
+
+Tests to write:
+1. Batching budget:
+   - A fake agent writes about 10,000 transcript lines in bursts, including some lines of about 100 KB.
+   - Assert: every line stored exactly once and in order; POSTs ≤ a bound derived from the batch limits; state-file writes ≤ a bound derived from the 2 s coalescing (with a controllable clock if needed); and transcript reopens == 0 on non-Windows. On Windows, assert the expected park behaviour per agent: Pi keeps its handle, the others park.
+   - TestAckStateWritesAreCoalesced is the model; extend it or put the new tests next to it.
+2. Per-wake cost is independent of transcript size:
+   - Same scenario with a 1 MB and a large (about 200 MB, generated in a temp dir) transcript already present.
+   - Append one line and wake. Assert that bytes read and file opens for that wake are the same in both cases, up to the tail check's fixed size.
+3. Memory stays flat on long transcripts:
+   - Stream a generated 200–500 MB transcript end to end through sessionsource and livestream against the fake ingest.
+   - Assert that peak heap (runtime.ReadMemStats, sampled, after GC) stays under a fixed bound, e.g. a small multiple of the send-buffer limits (500 events / 1 MiB buffered + one batch ≤ 3 MiB). The bound must not scale with file size.
+4. Resume cost on a big file:
+   - ResetTo / resume at a late seq on a large transcript, measured in bytes read.
+   - Today this re-reads from the start, so the measured cost will grow with file size. Don't fake a pass: write the test so it records the current O(file) behaviour, and file a follow-up ("resume from a saved offset") with the numbers.
+   - Name the test so that, once that follow-up lands, flipping it to assert O(1) is a one-line change.
+
+Constraints:
+- Keep the total runtime of these tests small (a few seconds each, at most). Big files are generated quickly: repeated lines, written with a buffered writer. If 200 MB is too slow on CI or Windows, use the smallest size that still separates O(1) from O(file), e.g. 1 MB vs 64 MB, and say why.
+- They must pass under -race on Linux/macOS and without -race on Windows. Mark nothing as flaky; if a bound needs slack, derive it from the config and comment why.
+- `mise run check` must pass. Update docs/stream-architecture.md or the spec's test section to list them. Add the follow-up from test 4.
+- Commit on victor/perf-improvements. Ask the user before pushing this one.
+
+Report back to worktree-silver-cloud-a60f-81 with:
+- the tests added and the bounds chosen, with their reasoning
+- the measured numbers, including the current resume bytes-read for the large file
+- runtimes on macOS
+- CI's Windows result, if pushed
+</cross-session-message>
