@@ -22,25 +22,45 @@ permissions:
 
 jobs:
   contract:
-    name: ${{ matrix.agent }}
-    runs-on: ubuntu-latest
+    name: ${{ matrix.agent }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
       fail-fast: false # one agent's change must not hide another's
       matrix:
         include:
           - agent: claude
+            os: ubuntu-latest
             install: npm install -g @anthropic-ai/claude-code@latest
             command: claude
           - agent: pi
+            os: ubuntu-latest
             install: npm install -g @earendil-works/pi-coding-agent@latest
             command: pi
           - agent: droid
+            os: ubuntu-latest
             install: curl -fsSL https://app.factory.ai/cli | sh
             command: droid
           - agent: cursor
+            os: ubuntu-latest
             install: curl -fsSL https://cursor.com/install | bash
             command: cursor-agent
+          # Windows names folders after drive letters and backslashes, and
+          # Droid takes the cwd as entered. Cursor's test needs a terminal,
+          # script(1), which Windows lacks (docs/agent-contract-tests.md).
+          - agent: claude
+            os: windows-latest
+            install: npm install -g @anthropic-ai/claude-code@latest
+            command: claude
+          - agent: pi
+            os: windows-latest
+            install: npm install -g @earendil-works/pi-coding-agent@latest
+            command: pi
+          - agent: droid
+            os: windows-latest
+            # Into %USERPROFILE%\bin, added to the user's PATH, not this job's.
+            install: irm https://app.factory.ai/cli/windows | iex; "$env:USERPROFILE\bin" >> $env:GITHUB_PATH
+            command: droid
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: jdx/mise-action@f10502fc09dadecfefb962fff68ce77213930204 # v4
@@ -48,17 +68,24 @@ jobs:
           install_args: go # the tests need only Go
 
       - name: Install the latest ${{ matrix.agent }}
+        if: runner.os != 'Windows'
         run: |
           ${{ matrix.install }}
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Install the latest ${{ matrix.agent }} (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ${{ matrix.install }}
 
       - name: Version
+        shell: bash
         run: ${{ matrix.command }} --version
 
       # Claude, Pi and Droid write their sessions with no login (a dummy key
       # at most). Cursor checks its login first: without the secret its test
       # skips.
       - name: Contract test
+        shell: bash
         env:
           CURSOR_API_KEY: ${{ matrix.agent == 'cursor' && secrets.CURSOR_API_KEY || '' }}
         run: |
