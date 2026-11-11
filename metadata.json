@@ -1,0 +1,28 @@
+{
+  "cli_version": "0.11.6-nightly.202610180623.a334cb698.0.20261019104705-f36367e6fd2f",
+  "checkpoint_id": "01M75G2H40K6M1ATQXF1G4A6VY",
+  "strategy": "manual-commit",
+  "branch": "victor/perf-improvements",
+  "checkpoints_count": 2,
+  "files_touched": [
+    "internal/stream/agentrun/checkout.go",
+    "internal/stream/agentrun/lockheld_other.go",
+    "internal/stream/agentrun/lockheld_windows.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 16,
+    "cache_creation_tokens": 4314,
+    "cache_read_tokens": 1954633,
+    "output_tokens": 2624,
+    "api_call_count": 6
+  }
+}
