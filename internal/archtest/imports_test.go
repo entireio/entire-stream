@@ -140,6 +140,7 @@ var final = []string{
 var shared = []string{
 	module + "/internal/localfs",
 	module + "/internal/archtest",
+	module + "/internal/agentcontract",
 	module + "/internal/stream/streamtest",
 }
 
