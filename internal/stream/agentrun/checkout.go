@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
@@ -123,10 +122,7 @@ func lockDir(ctx context.Context, root *os.Root) (func() error, error) {
 				return nil
 			}, nil
 		}
-		// On Windows a lock being removed can refuse a create for a moment
-		// (access denied while its deletion is pending): wait for that too.
-		held := errors.Is(err, os.ErrExist) || runtime.GOOS == "windows" && errors.Is(err, os.ErrPermission)
-		if !held || !time.Now().Before(deadline) {
+		if !lockHeld(err) || !time.Now().Before(deadline) {
 			return nil, fmt.Errorf("acquire %s (another entire stream may be writing git's info/exclude; remove a stale lock only after it exits): %w", filepath.Join(root.Name(), excludeLock), err)
 		}
 		t := time.NewTimer(pause)
