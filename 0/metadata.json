@@ -1,0 +1,80 @@
+{
+  "cli_version": "0.11.6-nightly.202610180623.a334cb698.0.20261019104705-f36367e6fd2f",
+  "checkpoint_id": "01M757H8F2B19175SV7C2P85BQ",
+  "session_id": "29e5620d-10ed-41cf-8f45-4ac0d8e7f0c9",
+  "strategy": "manual-commit",
+  "created_at": "2026-11-11T11:57:46.41755Z",
+  "branch": "victor/stream-windows",
+  "checkpoints_count": 10,
+  "save_step_count": 3,
+  "files_touched": [
+    "internal/droid/folder_other.go",
+    "internal/droid/folder_windows.go",
+    "internal/droid/folder_windows_test.go",
+    "internal/droid/locate.go",
+    "internal/sessionsource/sessionsource.go",
+    "internal/sessionsource/source.go",
+    "internal/stream/agentrun/checkout.go",
+    "internal/stream/agentrun/checkout_test.go",
+    "internal/stream/agentrun/gitpath_other.go",
+    "internal/stream/agentrun/gitpath_windows.go",
+    "internal/stream/agentrun/gitpath_windows_test.go",
+    "internal/stream/agentrun/launch_windows.go",
+    "internal/stream/agentrun/launch_windows_test.go"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "425a37ec2c08",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 60,
+    "cache_creation_tokens": 45837,
+    "cache_read_tokens": 1287855,
+    "output_tokens": 11777,
+    "api_call_count": 21,
+    "subagent_tokens": {
+      "input_tokens": 30,
+      "cache_creation_tokens": 98925,
+      "cache_read_tokens": 1003284,
+      "output_tokens": 20480,
+      "api_call_count": 15
+    }
+  },
+  "skill_events_version": 1,
+  "skill_events": [
+    {
+      "id": "claude-skill-toolu_0123938gqez7nWSLp3uFqfwW",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "code-review"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "425a37ec2c08",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 50,
+        "end": 51,
+        "entry_ids": [
+          "a65bfeeb-b1d9-43a6-9e31-76c7bfb940dd"
+        ],
+        "tool_use_id": "toolu_0123938gqez7nWSLp3uFqfwW"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_0123938gqez7nWSLp3uFqfwW"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: code-review",
+        "default_collapsed": true
+      }
+    }
+  ],
+  "session_metrics": {
+    "turn_count": 10
+  }
+}

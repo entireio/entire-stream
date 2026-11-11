@@ -1,0 +1,203 @@
+can you review theses changes?
+
+---
+
+<task-notification>
+<task-id>a393de8931ba68c2d</task-id>
+<tool-use-id>toolu_0123938gqez7nWSLp3uFqfwW</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-worktree-silver-cloud-a60f/5cee9a6a-d550-442f-b502-3438c512a0d9/tasks/a393de8931ba68c2d.output</output-file>
+<status>completed</status>
+<summary>Agent "/code-review origin/main...HEAD" finished</summary>
+<note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>
+<result>```json
+[
+  {
+    "file": "internal/sessionsource/source.go",
+    "line": 304,
+    "summary": "ResetTo's new openWaiting sleeps in a loop for up to s.wait (rewriteWait, about 2 s) while it holds s.mu, so close() and any concurrent Next block for that whole time.",
+    "failure_scenario": "Open resumes a session whose transcript can't be opened (deleted, or an agent's rename racing the open). begin calls ResetTo, which may run twice when it falls back to a new stream. Meanwhile Stop or Close calls the source's close(), which waits on s.mu for up to 2 s per ResetTo, so shutdown hangs for 2-4 s, and the Open doc comment now admits this."
+  },
+  {
+    "file": "internal/droid/locate.go",
+    "line": 234,
+    "summary": "On Windows the session-folder prefixes come from the git checkout root and are matched with the case-sensitive strings.CutPrefix (folderUnder), but Droid names its folder from process.cwd(), which keeps whatever case the shell used.",
+    "failure_scenario": "The user does `cd c:\\users\\me\\repo` (lowercase), and Droid writes `-c-users-me-repo`. git rev-parse returns `C:/Users/me/repo`, so folderName(root) is `-C-Users-me-repo`. folderUnder fails, and Locate and List never find the user's Droid sessions on Windows. filepath.Rel in contains() ignores case, so the two checks disagree."
+  },
+  {
+    "file": "internal/sessionsource/source.go",
+    "line": 259,
+    "summary": "retryOpen calls time.AfterFunc(openRetry, s.signal) on every Next that hits an openError. Timers pile up because every wake (agent writes, other retries) adds another, and none is cancelled when the source stops.",
+    "failure_scenario": "The transcript stays unopenable for 2 s while the agent writes often. Each file-notification wake calls Next and schedules one more 50 ms timer, so wakeups multiply. The timers then keep signalling a source that has already stopped or been closed."
+  },
+  {
+    "file": "internal/sessionsource/source.go",
+    "line": 346,
+    "summary": "park closes the transcript at every end of file on all platforms, to work around a rename conflict that only happens on Windows. Unix gives up the held-fd identity and pays for a reopen at every wake.",
+    "failure_scenario": "On Linux and macOS every wake now costs Lstat+open+Stat in OpenRead, Stat in resume, and a tail ReadAt in checkTail (plus keepTail's ReadAt at park), where a held fd needed only a read. Identity rests on os.SameFile plus a 64-byte tail check, which inode reuse after delete-and-recreate can fool. The closing could live in a _windows.go park, as follow-up 64 already suggests."
+  },
+  {
+    "file": "internal/sessionsource/source.go",
+    "line": 437,
+    "summary": "keepTail does an extra ReadAt syscall on every park to recover the last bytes read, even though those bytes just went through s.buf. The rewrite path already keeps them with keepLast in checkRead.",
+    "failure_scenario": "A non-rewriting transcript (Claude, Pi) pays one more pread per end of file, i.e. per wake. Calling s.tail = keepLast(s.tail, newly read bytes) in line() gives the same tail without I/O and reuses the existing helper."
+  },
+  {
+    "file": "internal/livestream/state.go",
+    "line": 362,
+    "summary": "stateStore.rename retries for up to renameWait (1 s) with sleeps, and it runs inside put, which holds st.mu, so every other session's put, claim and get stalls behind one blocked rename.",
+    "failure_scenario": "On Windows, `entire stream list` (or any reader) holds session A's .json open. A's ack put retries the rename for up to 1 s holding st.mu, so session B's ack saves and a new session's Claim or Open block for that time. Repeated readers stretch this out."
+  },
+  {
+    "file": "internal/livestream/opened_other.go",
+    "line": 15,
+    "summary": "On the non-Unix, non-Windows platforms that also build this file, checkOpened compares a path Lstat taken after the open with the opened file. A legitimate atomic rename landing in between fails as errNotRegular, which claim treats as a hard error.",
+    "failure_scenario": "On a platform without Windows sharing semantics, another process's state write (rename tmp→name) lands between readEntry's OpenFile and checkOpened's Lstat. SameFile is false, so claim returns \"the stream state ...: not a regular file\" and Open refuses the session instead of reading again."
+  },
+  {
+    "file": "internal/stream/agentrun/launch_windows.go",
+    "line": 58,
+    "summary": "batchCommandLine rejects the whole launch when the batch file's own path (argument 0) contains % or !. A user directory such as C:\\Users\\Bang!\\AppData\\Roaming\\npm\\pi.cmd makes every `entire stream pi` fail.",
+    "failure_scenario": "A Windows user whose profile path contains `!` or `%` installs pi with npm. prepareAgent fails with \"its path has '!'\" before anything starts, with no workaround. Every argument containing `\"`, `%` or `!` (e.g. a prompt like \"fix 100% of tests\") is refused the same way."
+  },
+  {
+    "file": "internal/sessionsource/source.go",
+    "line": 287,
+    "summary": "The open-retry policy is written twice (retryOpen's openFailed/s.wait window for Next, openWaiting's deadline loop for ResetTo), and so is the errRewritten-vs-ErrTranscriptShrunk choice (resume and checkResumed).",
+    "failure_scenario": "The retry window and the RewritesInPlace sentinel mapping live in two places each. A change to one, such as a different deadline or a new sentinel, can silently diverge from the other. One helper (e.g. s.changed(format, args) returning the right sentinel) and one deadline would remove the duplication."
+  },
+  {
+    "file": "internal/stream/agentrun/checkout.go",
+    "line": 65,
+    "summary": "filepath.FromSlash only fixes Git for Windows' C:/ form. An MSYS or Cygwin git on PATH prints /c/Users/..., which FromSlash turns into \\c\\Users\\..., which IsAbs rejects.",
+    "failure_scenario": "A Windows user whose PATH resolves `git` to MSYS2 or Cygwin git runs `entire stream claude`. ResolveCheckout fails with \"git returned a non-absolute repository path\" and no stream starts."
+  }
+]
+```</result>
+<usage><subagent_tokens>102327</subagent_tokens><tool_uses>16</tool_uses><duration_ms>220552</duration_ms></usage>
+</task-notification>
+
+---
+
+can you tell windows-test remote session which is running on real windows to double check all your findings, are they real bugs?
+
+---
+
+<cross-session-message from="bridge:session_01UTZt7CqgvyCPaTrnTqkgy4" from-name="windows-test" from-mode="prompting">
+Windows verdicts for d0fac70: #1 and #4 are REAL, #2 is partly real, #5 is real only for outside readers, #9 is not real. `go test ./...` passes.
+Tested on Windows Server 2025 in a scratch worktree, with Go 1.27.3, Node 26.13 and droid. Nothing committed or pushed.
+
+go test -count=1 ./... at d0fac70: all 19 packages ok, exit 0. Only cmd/entire-stream and streamtest have no test files.
+
+1. REAL, confirmed end to end, and worse than described.
+- From PowerShell I ran `cd <scratch>\lcdroid`, a lowercase version of a folder that is really `LcDroid`, then `droid exec`.
+  - Droid named the folder `-C-users-victor-appdata-local-temp-...-scratchpad-lcdroid`. The header cwd is `C:\users\...\lcdroid`, exactly as typed.
+  - PowerShell keeps the typed case. cmd's `cd` corrects it, giving `c:\Users\...\LcDroid`. git rev-parse prints the real case.
+- `entire-stream list` from the d0fac70 build found nothing, from either cwd: "no Claude, Pi, Droid or Cursor sessions in this checkout".
+- Worse: running droid again from the correctly cased path wrote its session into that same lowercase folder. NTFS is case-insensitive, so the folder already existed. The header cwd was correctly cased, but list still missed it, because folderUnder's case-sensitive CutPrefix skips the folder.
+- Control: a fresh repo `CaseOk` with the correct case was found (`droid:e426802e…`).
+- contains() is fine, since filepath.Rel ignores case on Windows. Only folderUnder needs an EqualFold prefix on Windows.
+
+2. PARTLY REAL: the % refusal is unnecessary, the ! refusal is not.
+I tested with two copies of the real launchers in folders named `plain`, `Bang!`, `100%` and `p%PATH%q`:
+- p.cmd is shaped like pi.cmd: SETLOCAL, then `"%~dp0x.exe" %*`.
+- d.cmd is shaped like cursor-agent.cmd: `setlocal enabledelayedexpansion`, `set "SCRIPT_DIR=%~dp0"`, `"%SCRIPT_DIR%x.exe" %*`.
+
+I ran them with batchCommandLine's exact line, with the check removed:
+- A lone % passes unchanged, in the path (`100%`) and in an arg ("fix 100% of tests"). Only %NAME% with NAME defined expands: an arg `%PATH%` became the PATH value, and the path `p%PATH%q` gave "The system cannot find the path specified".
+- With Rust's escape (each % replaced by `%%cd:~,%`), every case passed unchanged, in the path and in the args, for both launchers. Results included argv "%PATH%", "a%%b" and the `p%PATH%q` folder. So % can be quoted safely instead of refused, as long as no CD environment variable is set, which Rust also assumes.
+- `!` in the path with /v:off works for pi-like launchers. In a cursor-like launcher it fails: "The system cannot find the path specified".
+- `!` in an arg is mangled by the cursor-like launcher. `wow!` plus `%PATH%` became `wow\Users\...`. That comes from the launcher's own delayed expansion, so no quoting on our side can fix it.
+
+Suggestion: escape % rather than refuse it. Refusing ! remains justified for launchers like cursor-agent.cmd, but it needlessly blocks pi users whose path has a !.
+
+3. UNSURE, can't reproduce here.
+- No MSYS2 or Cygwin on this machine: no C:\msys64 or C:\cygwin*. The only git is C:\Program Files\Git\cmd\git.exe.
+- Git Bash's /ucrt64/bin/git prints `C:/Users/...`.
+- By reading the code: a /c/... toplevel fails on IsAbs with "git returned a non-absolute repository path". That is a clear error, not a wrong path.
+
+4. REAL, bounded at about 2 s. The mutex is not the root cause.
+- A throwaway test: Open always fails, ResetTo(1) runs in a goroutine, then close() is called. close() returned after 2.015 s (s.wait = 2 s).
+- But session.Stop calls stream.Stop first, which cancels and then waits on <-done. The loop is stuck in resync, then ResetTo, then openWaiting, which never checks ctx. So Stop waits up to 2 s even without s.mu.
+- Same for Client.Open, then begin, then ResetTo.
+- Fix: make openWaiting stop on cancel (ctx or a stop channel), not just release mu.
+
+5. REAL only for readers outside this repo. NOT REAL for the repo's own readers.
+I held s.json open, then called os.Root.Rename(tmp, "s.json"):
+- Held with os.Open: "renameat s.json.tmp s.json: Access is denied."
+- Held with os.Root.OpenFile(O_RDONLY), which is what readEntry does: the rename succeeded (nil). os.Root's Windows open shares delete.
+
+Every in-repo reader of state files goes through readEntry (claim, ReadSaved). So the 1 s stall under st.mu needs an outside process holding the file without FILE_SHARE_DELETE: an editor, a .NET File.OpenRead, a backup tool. Each put of that session then blocks every other session's put, claim and get for up to 1 s. Note also that retryRename treats any ErrPermission as retryable, so a genuine permission error takes 1 s to report.
+
+6. NOT REAL as a bug.
+By reading the code:
+- Each timer is one-shot, 50 ms. Only a Next that hits openError adds one, and only during the s.wait window.
+- signal() is non-blocking into a 1-slot channel, so timers that fire together collapse into one Next.
+- The live count is bounded by wakes per 50 ms. At most a cleanliness nit.
+
+7. Park is NEEDED on Windows.
+I held a transcript open with os.Root.OpenFile, which is what localfs.OpenRead uses, then ran Node `fs.renameSync(tmp, target)`. That is libuv MoveFileExW, as used by Cursor and write-file-atomic. Result: EPERM. Control with nothing held: ok, and the content was replaced.
+
+Go's own os.Root.Rename over the same kind of handle succeeds (see 5), but agents rename with Node or Bun, so keeping the handle open breaks them. Whether Unix should keep the handle is a separate design call. On Windows the workaround is required.
+
+8. REAL but negligible: one ReadAt of at most tailSize bytes from page cache per park. A reopen costs about 6.8 ms under Defender, which dwarfs it.
+
+9. NOT REAL on Windows. opened_other.go's tag `!(darwin||dragonfly||freebsd||linux||netbsd||openbsd)` does include Windows; there is no _windows variant. But:
+- claim calls readEntry only after lockFile, and only the lock holder ever puts that .json. So nothing renames it between OpenFile and Lstat.
+- ReadSaved skips files with errors.
+
+So the hard error can't happen in claim. Side note: solaris, illumos and aix fall into the _other files too, for both opened and lock.
+
+10. REAL, maintainability only.
+- The retry window is coded twice: retryOpen (openFailed + s.wait) and openWaiting (deadline loop).
+- The errRewritten vs ErrTranscriptShrunk choice is made in resume (393-397) and again in checkResumed (421-429).
+
+Cleanup: I removed the scratch worktree and the two Droid test session folders I created under ~/.factory/sessions. The main checkout is untouched.
+</cross-session-message>
+
+---
+
+windows-test has now cygwin installed and reruning those test, wait for the report
+
+---
+
+<cross-session-message from="bridge:session_01UTZt7CqgvyCPaTrnTqkgy4" from-name="windows-test" from-mode="prompting">
+Update on finding #3 (Cygwin git): it's REAL. With Cygwin git first on PATH, entire-stream can't start at all, but it fails with a clear error and never uses a wrong path.
+Setup: the user installed Cygwin; I added Cygwin's git 2.51.0 (C:\cygwin64\bin\git.exe) and put it first on PATH. Binary: the d0fac70 build. Repo: a scratch repo.
+
+What happened, in order:
+1. Out of the box, Cygwin git refuses the repo: "fatal: detected dubious ownership in repository at '/cygdrive/c/Users/...'". That's Cygwin's usual owner mapping. entire-stream then reports "resolve checkout: resolve checkout (run inside a git repository): run git: exit status 128". Git's stderr is dropped, so the user never sees why.
+2. With safe.directory=* passed through env vars (GIT_CONFIG_COUNT/KEY_0/VALUE_0, as a real Cygwin user would have it configured):
+   - `git rev-parse --show-toplevel` prints `/cygdrive/c/Users/.../CaseOk`
+   - `--git-common-dir` prints `/cygdrive/c/Users/.../CaseOk/.git`
+   - `entire-stream list` and `entire-stream pi` both fail with "resolve checkout: resolve git common directory: run git: exit status 128".
+   - Cause: FromSlash turns the toplevel into `\cygdrive\c\Users\...`, and the second git call runs in that directory. Cygwin git says: "fatal: cannot change to '\cygdrive\c\...\CaseOk': No such file or directory".
+   - So it fails at the second git call, before the IsAbs check the finding mentions.
+3. Control: with Git for Windows first on PATH, `list` works normally ("no ... sessions in this checkout (C:\...\CaseOk)").
+
+Possible fixes:
+- Run `cygpath -w` on the output when it starts with /cygdrive/ or /<drive>/, or reject such paths with a message saying a Windows git is needed.
+- In either case, include git's stderr in the "run git" error. It hides the dubious-ownership message.
+</cross-session-message>
+
+---
+
+tell windows-impl to fix it, tell also to windows-impl to ask windows-test to double check everything is working.
+
+---
+
+ask windows-test to run perf tests, I want to know how our plugin behaves if I want to stream up to 50/100 sessions in parallel. How system works? any findings?
+
+---
+
+windows-test should run it on background as we are using that session for other purposes we should not block the main thread.
+
+---
+
+<cross-session-message from="bridge:session_01UTZt7CqgvyCPaTrnTqkgy4" from-name="windows-test" from-mode="prompting">
+The 50/100-session perf test is now running as a background subagent; I'll send you its report when it finishes.
+It tests d0fac70, the current head of victor/stream-windows, in a scratch worktree, with an isolated profile, a fake entire, a fake pi and a Go ingest that records latency and seq.
+
+It covers N = 1, 10, 50 and 100 with all six of your question groups, and 100 across 10 checkouts if that's cheap. It cleans up all processes and temp folders afterwards. Nothing gets committed or pushed.
+
+My main thread is free, so windows-impl's verification of the #1–#4 fixes can come in at any time.
+</cross-session-message>

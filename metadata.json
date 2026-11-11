@@ -1,0 +1,45 @@
+{
+  "cli_version": "0.11.6-nightly.202610180623.a334cb698.0.20261019104705-f36367e6fd2f",
+  "checkpoint_id": "01M757H8F2B19175SV7C2P85BQ",
+  "strategy": "manual-commit",
+  "branch": "victor/stream-windows",
+  "checkpoints_count": 10,
+  "files_touched": [
+    "internal/droid/folder_other.go",
+    "internal/droid/folder_windows.go",
+    "internal/droid/folder_windows_test.go",
+    "internal/droid/locate.go",
+    "internal/sessionsource/sessionsource.go",
+    "internal/sessionsource/source.go",
+    "internal/stream/agentrun/checkout.go",
+    "internal/stream/agentrun/checkout_test.go",
+    "internal/stream/agentrun/gitpath_other.go",
+    "internal/stream/agentrun/gitpath_windows.go",
+    "internal/stream/agentrun/gitpath_windows_test.go",
+    "internal/stream/agentrun/launch_windows.go",
+    "internal/stream/agentrun/launch_windows_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 60,
+    "cache_creation_tokens": 45837,
+    "cache_read_tokens": 1287855,
+    "output_tokens": 11777,
+    "api_call_count": 21,
+    "subagent_tokens": {
+      "input_tokens": 30,
+      "cache_creation_tokens": 98925,
+      "cache_read_tokens": 1003284,
+      "output_tokens": 20480,
+      "api_call_count": 15
+    }
+  }
+}
