@@ -1,0 +1,50 @@
+<cross-session-message from="uds:/tmp/cc-socks/76644.sock" from-name="worktree-silver-cloud-a60f-81" from-mode="prompting">
+Please make four fixes to entire-stream from a Windows load test (50/100 parallel sessions), on top of victor/stream-windows at 0516869 or later.
+
+Context:
+- windows-test ran N=1/10/50/100 concurrent `entire stream pi` processes on Windows Server 2025 (2 cores, Defender on), with fake agents and a fake ingest.
+- Delivery was always exact: nothing lost, duplicated or out of order, and resume worked after hard kills.
+- The machine saturates between N=10 and N=50. The per-session costs that grow with N:
+  - a transcript reopen at every wake (5.7 ms quiet, about 1 s saturated)
+  - a state tmp+rename at every ack (about 7 ms under Defender)
+  - a startup of 3 git calls + `entire auth token`
+
+The four fixes:
+
+1. Bug: concurrent starts in a fresh checkout fail (all OSes).
+   - internal/stream/agentrun/checkout.go, ensureExcluded and lockDir.
+   - ensureExcluded runs `git check-ignore`. If the path isn't ignored, lockDir opens info/.entire-stream-hooks.lock with O_EXCL, which fails at once when another run holds it. Exit 1, and the agent never starts.
+   - Nothing re-checks under the lock, so the rule can be appended twice (seen in 2 of 5 trials).
+   - Repro: `git init -q co`, then start 10 `entire-stream pi` at once in co (fake pi/entire on PATH, ENTIRE_STREAM_API set). Across 5 fresh checkouts, 0–6 of the 10 runs failed.
+   - Fix: wait for the lock with a bounded retry, and keep a clear error for a stale lock after the deadline. Under the lock, re-read exclude, or re-run check-ignore, and skip if the rule is already there.
+   - Add a test that starts concurrent runs and asserts all succeed and the rule appears exactly once.
+
+2. Backoff: no jitter, ignores Retry-After.
+   - internal/livestream/livestream.go, Client.backoff (~424): 250 ms doubling to a 10 s cap.
+   - After a 30 s 503 outage, 50 streams stayed phase-locked (all within about 2 s at +3, +4, +8, +16, +26 s). After recovery nothing came for 6 s, then all 50 at once.
+   - Fix: add jitter (full or decorrelated). Honour Retry-After on 429/503 (seconds or HTTP-date, bounded by MaxBackoff or a sane cap). Consider a lower cap.
+   - Keep tests deterministic: inject the random source, or test bounds.
+
+3. Write stream state less often.
+   - internal/livestream/state.go, put (~305): one tmp+rename per ack today.
+   - Coalesce: write at most every few seconds, plus always on Stop/Close and on anything resume depends on beyond lastAck (new stream ids, ends, terminal states).
+   - begin already tolerates an older lastAck: it resends from the server's ack. Confirm that, and that nothing can be lost or duplicated if the process dies between writes. That is the essential "no lost or duplicated events" rule in AGENTS.md.
+   - Measure or test that the number of renames drops.
+
+4. Park (close the transcript at EOF) only where needed.
+   - internal/sessionsource/source.go, park (~346): it closes at every EOF on every OS and reopens at every wake.
+   - It's needed on Windows because an open handle makes Node's fs.renameSync (MoveFileExW) over the transcript fail with EPERM. windows-test verified that.
+   - Off Windows it buys nothing.
+   - Make the close Windows-only (a _windows file, per the repo's convention); Unix keeps the handle.
+   - Optionally, also skip it on Windows for agents that never replace their transcript by rename. Pi appends only. Check each agent (Claude, Droid, Cursor, Pi) against its real behaviour before relying on that, and keep it correct if unsure.
+   - The keepTail extra ReadAt per park can then go, or be replaced by keepLast on the bytes already read.
+
+Rules:
+- Follow AGENTS.md; `mise run check` must pass.
+- Update docs/specs/claude-stream.md and docs/stream-architecture.md where behaviour changes, and file anything left in docs/stream-followups.md.
+- Commit on victor/stream-windows, or a branch off it if another session is active there. Ask the user before pushing.
+- When done, ask the Remote Control session `windows-test` to verify on real Windows. Have it re-run the concurrent-start repro and a short N=50 load comparison (CPU, MsMpEng, delay, renames/s) against 0516869. Tell it to run that in the background, since its main thread is used for other work.
+- Then report back to session worktree-silver-cloud-a60f-81: what changed, how it was verified, and windows-test's numbers.
+
+Out of scope here: one process per checkout. That's being discussed separately.
+</cross-session-message>

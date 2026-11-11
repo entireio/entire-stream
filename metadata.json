@@ -1,0 +1,45 @@
+{
+  "cli_version": "0.11.6-nightly.202610180623.a334cb698.0.20261019104705-f36367e6fd2f",
+  "checkpoint_id": "01M75BJCC9A6FVYXNV09BNZQN3",
+  "strategy": "manual-commit",
+  "branch": "victor/perf-improvements",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/specs/claude-stream.md",
+    "docs/stream-architecture.md",
+    "docs/stream-followups.md",
+    "internal/livestream/export_test.go",
+    "internal/livestream/fake_test.go",
+    "internal/livestream/livestream.go",
+    "internal/livestream/livestream_test.go",
+    "internal/livestream/retry_test.go",
+    "internal/livestream/state.go",
+    "internal/livestream/state_test.go",
+    "internal/livestream/stream.go",
+    "internal/pi/follow.go",
+    "internal/sessionsource/park_other.go",
+    "internal/sessionsource/park_windows.go",
+    "internal/sessionsource/park_windows_test.go",
+    "internal/sessionsource/sessionsource.go",
+    "internal/sessionsource/source.go",
+    "internal/sessionsource/source_test.go",
+    "internal/stream/agentrun/checkout.go",
+    "internal/stream/agentrun/checkout_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 128,
+    "cache_creation_tokens": 172498,
+    "cache_read_tokens": 9008043,
+    "output_tokens": 64612,
+    "api_call_count": 64
+  }
+}
