@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_013EgWwvKCrKBpRnJek7cBWN",
+  "agent_id": "a8a512caf98a855f8",
+  "subagent_type": "superpowers:code-reviewer",
+  "task_description": "Adversarial review: entire-api overlaps",
+  "token_usage": {
+    "input_tokens": 58,
+    "cache_creation_tokens": 110344,
+    "cache_read_tokens": 2788178,
+    "output_tokens": 686,
+    "api_call_count": 29
+  },
+  "started_at": "2026-11-11T14:30:40.731551+09:00",
+  "completed_at": "2026-11-11T14:36:43.754307+09:00"
+}

@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_018gGUHKgYiG96RKAVTAVXwJ",
+  "agent_id": "af5c3685f297a2ee2",
+  "subagent_type": "superpowers:code-reviewer",
+  "task_description": "Adversarial review: stream PR 46",
+  "token_usage": {
+    "input_tokens": 88,
+    "cache_creation_tokens": 148945,
+    "cache_read_tokens": 5125664,
+    "output_tokens": 3765,
+    "api_call_count": 44
+  },
+  "started_at": "2026-11-11T14:30:40.729158+09:00",
+  "completed_at": "2026-11-11T14:40:07.489205+09:00"
+}
