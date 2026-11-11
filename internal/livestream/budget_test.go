@@ -3,7 +3,12 @@ package livestream_test
 // Work budgets: what streaming a fixed input costs, counted (POSTs, state
 // file writes), not timed, so the bounds hold on any machine and change only
 // when the design does. A bound is derived from the client's limits, which
-// these tests restate (they are unexported):
+// these tests restate (they are unexported).
+//
+// How to read them: each logs its measured counts beside its bounds (go
+// test -v). A failure means a change does more work for the same input than
+// the design allows, never that a run was slow. A change of design that
+// moves a bound updates it in the same commit, saying why.
 
 import (
 	"testing"
@@ -21,6 +26,12 @@ const (
 // tool outputs): each is stored once, in order; the POSTs are those the
 // batch limits call for, and the state file is written per interval, not
 // per ack.
+//
+// It fails when an event is lost, stored twice or out of order (a resend or
+// ack bug); when there are more POSTs than the limits call for (batching
+// broken: a POST per event, a lower flush threshold, FlushDelay ignored);
+// or when the state file is written more than once per save interval (a
+// write per ack again, as before the coalescing).
 func TestBatchingBudget(t *testing.T) {
 	const (
 		bursts    = 20

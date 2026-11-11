@@ -5,6 +5,11 @@ package sessionsource
 // change only when the design does. The transcripts are generated (a line
 // adapter, lines that redact clean once): the cost measured is this
 // package's and livestream's, not the CLI's adapters'.
+//
+// How to read them: each logs its measured counts beside its bounds (go
+// test -v). A failure means a change does more work for the same input than
+// the design allows, never that a run was slow. A change of design that
+// moves a bound updates it in the same commit, saying why.
 
 import (
 	"bufio"
@@ -108,6 +113,12 @@ func readAll(t *testing.T, s *source) int {
 // fixed tail check per wake), its path opened at most once per wake, and
 // off Windows, or for an agent that never replaces it, read through one
 // handle all along.
+//
+// It fails when a wake reads more than what was appended (the transcript
+// reread from the start, a whole-file check), when the path is opened more
+// than once per wake (an extra open or stat by path), or when off Windows
+// the transcript is closed and reopened between reads again (park no
+// longer Windows-only).
 func TestTranscriptReadBudget(t *testing.T) {
 	t.Parallel() // it counts this source's reads and opens only
 	const (
@@ -183,6 +194,11 @@ func wakeCost(t *testing.T, size int64, neverReplaced bool) (read, opens int64) 
 
 // A wake costs the same however long the transcript already is: the line
 // appended, the fixed tail check, and at most one open of its path.
+//
+// It fails when anything done at a wake scales with the transcript: a
+// reread from line 1, a scan or digest of the whole file, a check reading
+// more than the fixed tail. The 1 MiB and 64 MiB numbers side by side show
+// it: equal is O(1) per wake, 64 times more is O(file).
 func TestWakeCostIndependentOfTranscriptSize(t *testing.T) {
 	t.Parallel() // it counts this source's reads and opens only
 	for _, neverReplaced := range []bool{false, true} {
@@ -309,6 +325,11 @@ const maxPeakHeap = 32 << 20
 // Streaming a long transcript end to end keeps the heap within a bound that
 // doesn't grow with the transcript: nothing holds what was sent.
 // Not parallel: the heap measured is the process's.
+//
+// It fails when something keeps what was already read or sent: the send
+// buffer no longer bounded (taking from the source past 500 events or
+// 1 MiB), acked events kept, the whole transcript read into memory, a cache
+// growing per line without its cap (the clean-line digests are capped).
 func TestMemoryFlatOnLongTranscript(t *testing.T) {
 	small := streamPeakHeap(t, smallSize)
 	large := streamPeakHeap(t, largeSize)
@@ -346,6 +367,11 @@ func resumeCost(t *testing.T, size int64) int64 {
 
 // Resuming a stream late in a transcript (ResetTo after its last event)
 // costs, in bytes read: today the whole transcript (resumeReadsFromTheStart).
+//
+// Today it fails only when a resume reads less than the whole transcript:
+// good news (follow-up 70 done, or a part of it), so flip
+// resumeReadsFromTheStart. After that it fails when a resume's cost grows
+// with the transcript again.
 func TestResumeCostOnALargeTranscript(t *testing.T) {
 	t.Parallel() // it counts this source's reads and opens only
 	small, large := resumeCost(t, smallSize), resumeCost(t, largeSize)
