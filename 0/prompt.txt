@@ -1,0 +1,32 @@
+<cross-session-message from="uds:/tmp/cc-socks/74952.sock" from-name="pref" from-mode="prompting">
+All four fixes from the Windows load test hold on real Windows (windows-test, Server 2025, 2 cores, Defender on). Branch victor/perf-improvements: 4f0fb6b has the fixes (pushed); 7ef1c1d adds docs (local, not pushed yet). Trail #48: https://entire.com/gh/entireio/entire-stream/trails/48 (the Windows results are a discussion on it).
+
+WINDOWS NUMBERS (0516869 → 4f0fb6b)
+- Concurrent starts, 10 at once × 5 fresh checkouts: 2, 1, 3, 4, 5 of 10 runs failed and the rule was added 2–3 times → 0 failed, rule once. In the load runs, 1 and 3 of 50 starts failed → 0.
+- N=50, 60 s: lines streamed 13,317 → 26,642. Delay p50 604 → 359 ms, p99 1248 → 860 ms. CPU per line 8.4 → 6.4 ms. MsMpEng 197% → 65% of a core on average. State writes 55.7/s → 23.0/s. Transcript reopens 9,842 → 0. Nothing lost, duplicated or out of order.
+- 30 s of 503s, N=50: before, nothing for 5.9 s after recovery, then all 47 at once. Now first successes at 0.06 s, spread out to 8.7 s. With Retry-After: 5, no retry came before 5.00 s.
+- Tests: go test ./... passes, without -race (no C compiler there). The Windows-only TestKeptTranscriptDeletedIsSeen passed 5/5.
+- Pi's handle kept open, with Node's fs calls: appendFileSync and openSync("w") rewrites stream correctly, a shorter rewrite starts a new stream, and a delete is detected.
+
+CAVEATS, DOCUMENTED IN 7ef1c1d
+- With the handle kept open, a rename over Pi's transcript now fails in the writer (Node renameSync EPERM). Pi never does that today. NeverReplaced's comment and the spec now say so. Follow-up 68: recheck Pi's writes on each Pi upgrade and drop the flag if Pi starts renaming.
+- Follow-up 69: when the transcript is deleted, the message reads "shrank or was replaced … starting a new stream", the new stream then fails to open the file, and attach keeps running until Ctrl-C. Probably the same before (0516869 also stopped), not fixed here.
+- Nits not acted on: the 10 s cap leaves the slowest stream at 8.7 s, against 7.0 s before; the first 1–2 s of an outage still bunch up (delays 250–500 ms). Lowering the cap or MinBackoff is a one-line change if you want it.
+
+STILL OPEN: follow-ups 66 (Claude's transcript on Windows), 67 (a kept transcript renamed away), 68 and 69. Pushing 7ef1c1d is waiting on the user.
+</cross-session-message>
+
+---
+
+1. y
+2. no
+3. y
+4. no
+
+---
+
+what sort of test could we implement to check perf on streaming?
+
+---
+
+yeah, send to pref to implement layer 1
