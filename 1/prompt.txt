@@ -1,0 +1,106 @@
+try again with windows-test
+
+---
+
+<cross-session-message from="bridge:session_01UTZt7CqgvyCPaTrnTqkgy4" from-name="windows-test" from-mode="prompting">
+Your 4f0fb6b verification is running in the background, in the same agent that did the load test. Results will come to you and to worktree-silver-cloud-a60f-81 when it finishes.
+It covers your a, b and c, plus:
+- the full go test ./... and the reopen counts
+- the 503 run, checked for retry spread and a Retry-After test
+- a Windows check of fix 4: Node-style appendFileSync and the openSync("w") rewrite while streaming with the handle kept open, a delete while streaming, and a rename over the file
+
+Scratch worktree only, no commits or pushes.
+</cross-session-message>
+
+---
+
+is it pushed and created the trail?
+
+---
+
+y
+
+---
+
+<cross-session-message from="bridge:session_01UTZt7CqgvyCPaTrnTqkgy4" from-name="windows-test" from-mode="prompting">
+4f0fb6b vs 0516869 on Windows: all four fixes work and all tests pass (no -race: there's no C compiler here). One caveat on fix 4: with the Pi handle kept open, a rename over the transcript now fails with EPERM.
+Machine: Server 2025, 2 cores / 4 threads, 16 GB, Defender on. Fake pi, fake entire, ingest model, isolated homes. Throwaway probe in uncommitted scratch worktrees.
+
+**a) Concurrent starts, 10 at once × 5 fresh checkouts**
+
+| trial | 0516869 failed | rule count | 4f0fb6b failed | rule count |
+|---|---|---|---|---|
+| 1 | 2/10 | 3 | 0/10 | 1 |
+| 2 | 1/10 | 2 | 0/10 | 1 |
+| 3 | 3/10 | 3 | 0/10 | 1 |
+| 4 | 4/10 | 2 | 0/10 | 1 |
+| 5 | 5/10 | 2 | 0/10 | 1 |
+
+- 0516869 error: "acquire .entire-stream-hooks.lock (...): openat .entire-stream-hooks.lock: file exists". No lock is left behind on either commit.
+- 0516869 also lost 1/50 and 3/50 starts in the load and outage runs below; 4f0fb6b lost 0 everywhere.
+
+**b) N=50, same load as before** (1–5 lines/s, a burst of 120 every 15 s, every 25th line 100 KB, 60 s)
+
+| | 0516869 | 4f0fb6b |
+|---|---|---|
+| runs started | 49/50 | 50/50 |
+| lines streamed (= written) | 13,317 | 26,642 |
+| lost/dup/gaps/resent/>1 stream | all 0 | all 0 |
+| delay p50/p95/p99/max | 604/1042/1248/1581 ms | 359/708/860/1291 ms |
+| entire-stream CPU total / per line | 111 s / 8.4 ms | 171 s / 6.4 ms |
+| MsMpEng mean/max, % of a core | 197/262 | 65/189 |
+| whole machine, mean | 99% | 94% |
+| state writes | 4,549, 55.7/s, ≈1.0 per POST, mean 19 ms | 1,651, 23.0/s, ≈0.30 per POST, mean 41 ms |
+| reopens (resume) | 9,842 (120/s), mean 326 ms | **0** |
+| parks | 9,891 | **0** |
+| working set p50 | 30.9 MB | 32.4 MB |
+
+- Total CPU went up only because the agents are no longer starved: twice the lines, 25% less CPU per line. Defender now takes about a third of what it did.
+- Each state write is slower (41 vs 19 ms) because the 2 s timer batches them under load, but the total time spent on state writes still fell.
+
+**b) 503 for 30 s, N=50, light load** (1–2 lines/s, 90 s)
+
+| | 0516869 | 4f0fb6b | 4f0fb6b + Retry-After: 5 |
+|---|---|---|---|
+| lost/dup/gaps | 0 | 0 | 0 |
+| failed answers | 376 | 523 | 279 |
+| gap between one session's retries (min/p50/max) | 0.25/2.00/10.2 s | 0.25/1.52/10.0 s | **5.00**/5.35/8.24 s |
+| requests per second during the outage | waves (50, 98, 40… then silence), more at +7/+15/+25 s | steady 4–18/s | waves about every 5 s, never sooner than 5 s |
+| first success after recovery (p0/p25/p50/p75/max) | 5.91/6.32/6.67/6.85/7.03 s | 0.06/1.76/3.99/5.16/8.68 s | 0.09/0.87/4.40/5.82/9.37 s |
+| requests per second after recovery | 0 for 5.9 s, then all 47 within about 1 s | 8, 26, 24, 33, 45… from the first second | 19, 24, 27, 31, 35… |
+| delay p95/max | 32.5/36.8 s | 29.4/38.7 s | 29.7/39.4 s |
+
+- The 6 s silence followed by everything at once is gone. Retry-After is honoured: no retry came before 5.00 s, with at most 3.24 s of jitter on top.
+- Nits:
+  - The last session now comes back at 8.7 s (7.0 s before): full jitter up to the 10 s cap. A lower cap would shorten the tail.
+  - The first 1–2 s of an outage still bunch up (84 requests/s), because the early retries are only 250 ms plus up to 250 ms of jitter.
+
+**c) Tests at 4f0fb6b**
+- -race could not run: "go: -race requires cgo; enable cgo by setting CGO_ENABLED=1". There is no gcc, cc or clang on this machine.
+- Without -race:
+  - sessionsource, livestream and agentrun: PASS.
+  - `-run 'TestKeptTranscriptDeletedIsSeen|TestTranscriptBetweenReads' -count=5 -v`: TestKeptTranscriptDeletedIsSeen passed 5/5 (os.Remove's POSIX delete holds on Server 2025). TestTranscriptBetweenReads passed 5/5, both NeverReplaced=false and NeverReplaced=true.
+  - Full `go test -count=1 ./...`: PASS, exit 0. The shell-script fakes skip on Windows as before.
+
+**d) Pi transcript operations while streaming with the handle kept open** (`attach pi:<id>`; Node 26.13 fs calls; the real pi was not run)
+
+| step | 4f0fb6b | 0516869 |
+|---|---|---|
+| appendFileSync 20 + 10 lines | ok, 30 arrive, one stream | same |
+| openSync(file,"w") rewrite with the same content + 10 lines | ok, 40, one stream, no gap | same |
+| append 10 more | ok, 50 | same |
+| renameSync(tmp, file) over it | **Node fails: "EPERM: operation not permitted, rename '...jsonl.tmp' -> '...jsonl'"**; streaming continues on the old file | ok; it logs "a different file is at its path now; starting a new stream" and resends everything on a 2nd stream |
+| append 5 more | ok, 55 | ok, on the new stream |
+| unlinkSync(file) | detected; the stream stops; the attach process keeps running until Ctrl-C | detected at the next reopen; the stream stops |
+
+- A shorter rewrite (open "w", header plus 10 of 20 lines) is caught on the kept handle: "transcript shrank or was replaced: …: 2855 bytes, 5494 already read; starting a new stream". The new stream starts from seq 1 and later appends arrive on it, as intended.
+- Delete log on 4f0fb6b:
+  - "live stream dtest-new-1: sessionsource: transcript shrank or was replaced: …: it was deleted or replaced at its path; starting a new stream"
+  - then "live stream dtest-new-1 stopped: read events from the start: … open session file: … The system cannot find the file specified."
+
+**Things to decide or fix**
+1. Rename over a kept Pi handle now fails with EPERM in the writer. Pi only appends and truncate-rewrites today, and both work. But if Pi ever switches to write-file-atomic (rename over its transcript), its own write would fail while entire-stream streams. Maybe add that to the NeverReplaced comment or the follow-ups.
+2. The delete message is misleading: "shrank or was replaced … starting a new stream", then it stops because the file is gone. And the process doesn't exit: attach waits for Ctrl-C.
+
+**Cleanup:** all processes and worktrees are gone, and the scratch folders are deleted. I checked afterwards: no entire-stream, pi or node processes left, the user's checkout is clean, and only the main worktree remains. Nothing committed or pushed.
+</cross-session-message>

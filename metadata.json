@@ -3,7 +3,7 @@
   "checkpoint_id": "01M75E14K8S9E6T32Z0ZBK2CXW",
   "strategy": "manual-commit",
   "branch": "victor/perf-improvements",
-  "checkpoints_count": 9,
+  "checkpoints_count": 14,
   "files_touched": [
     "docs/specs/claude-stream.md",
     "docs/stream-followups.md",
@@ -16,14 +16,21 @@
       "compact_transcript": "/0/transcript.jsonl",
       "content_hash": "/0/content_hash.txt",
       "prompt": "/0/prompt.txt"
+    },
+    {
+      "metadata": "/1/metadata.json",
+      "transcript": "/1/full.jsonl",
+      "compact_transcript": "/1/transcript.jsonl",
+      "content_hash": "/1/content_hash.txt",
+      "prompt": "/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 56,
-    "cache_creation_tokens": 25876,
-    "cache_read_tokens": 1785110,
-    "output_tokens": 14736,
-    "api_call_count": 19,
+    "input_tokens": 110,
+    "cache_creation_tokens": 46972,
+    "cache_read_tokens": 6033696,
+    "output_tokens": 25450,
+    "api_call_count": 39,
     "subagent_tokens": {
       "input_tokens": 0,
       "cache_creation_tokens": 0,
