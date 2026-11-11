@@ -175,6 +175,20 @@ opens the stream itself, so agent layers never see the protocol.
   `ErrTranscriptShrunk`, a new stream. Generic: Droid's header rewrites and
   Cursor's `turn_ended` rewrites need no agent code beyond the flag.
 
+Work budgets (`budget_test.go`, here and in `livestream`): what streaming
+costs, counted rather than timed, so they gate every CI run on every OS.
+`livestream` `TestBatchingBudget`: 10,000 events in 20 bursts (one in 25
+of 100 KB) stored once, in order, in at most the POSTs the batch limits
+call for and one state write per save interval. `sessionsource`
+`TestTranscriptReadBudget`: every byte read once, plus the 1 KiB tail check
+per wake, at most one open of the path per wake (none on Windows for a
+transcript kept open), one handle all along off Windows;
+`TestWakeCostIndependentOfTranscriptSize`: a wake reads and opens the same
+on 1 MiB and 64 MiB; `TestMemoryFlatOnLongTranscript`: the peak live heap
+streaming 64 MiB end to end is under 32 MiB, whatever the length;
+`TestResumeCostOnALargeTranscript`: a resume rereads the whole transcript
+today (follow-up 70).
+
 **Promises:** the records it emits fold, with the CLI's `Folder`, to exactly what
 `transcript.Convert` produces for the same transcript redacted as checkpoints
 redact it (`redact.JSONLBytes` of the whole file), except that a line over

@@ -166,6 +166,10 @@ type source struct {
 	sum     hash.Hash // digest of the kind and body of every event produced
 	rewrite *rewrite  // a rewrite to replay before reading on, or nil
 
+	// bytesRead counts the bytes read from the transcript (reads and the
+	// tail checks' preads), for the tests' work budgets.
+	bytesRead int64
+
 	maxLine int           // maxLine; tests lower it
 	wait    time.Duration // rewriteWait; tests change it
 	report  func(string)  // Options.Report, or nil
@@ -680,6 +684,7 @@ func (s *source) line() ([]byte, bool, error) {
 		}
 		s.compact()
 		n, err := s.f.Read(s.buf[len(s.buf):cap(s.buf)])
+		s.bytesRead += int64(n)
 		switch {
 		case n > 0 && s.t.RewritesInPlace:
 			if err := s.checkRead(n); err != nil {

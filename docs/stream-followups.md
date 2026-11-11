@@ -726,6 +726,20 @@ what, why, and where it goes, following
     place (`openSync(file, "w")`), both checked to stream whole. Where:
     `internal/pi` (`follow.go`), Pi's `dist/core/session-manager.js`.
 
+70. **Resume from a saved offset.** What: resume a stream (`ResetTo` at
+    `Open` or a resync) from a saved transcript offset and adapter state
+    instead of rereading the transcript from line 1. Why: a resume's cost
+    grows with the transcript: `TestResumeCostOnALargeTranscript` reads
+    1 MiB to resume after the last event of a 1 MiB transcript and 64 MiB
+    for a 64 MiB one (0.05 s without -race on an M-series Mac, about 0.3 s
+    with it; a real Claude transcript also pays its adapter and redaction
+    per line). Adapter keys are stable only when fed from line 1, so the
+    adapter's state would have to be saved, or proved not needed for the
+    events after the offset. Where: `sessionsource` (`ResetTo`, `source`),
+    the stream state (`livestream`'s entry, or a file of the source's own),
+    possibly the CLI's adapters. Then flip `resumeReadsFromTheStart` in
+    `budget_test.go`.
+
 ## Distribution
 
 61. **Remove the self-update after the testing phase.** What: delete

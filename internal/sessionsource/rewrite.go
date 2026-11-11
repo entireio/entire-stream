@@ -196,6 +196,7 @@ func (s *source) checkTail() error {
 		var b [tailSize]byte
 		got := b[:len(w.want)]
 		n, err := s.f.ReadAt(got, w.end-int64(len(got)))
+		s.bytesRead += int64(n)
 		if err != nil && !errors.Is(err, io.EOF) {
 			return fmt.Errorf("sessionsource: reading transcript of session %s: %w", s.t.SessionID, err)
 		}
