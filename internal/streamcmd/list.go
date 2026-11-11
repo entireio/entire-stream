@@ -58,7 +58,7 @@ func parseInterleaved(flags *flag.FlagSet, args []string) ([]string, error) {
 			return nil, err //nolint:wrapcheck // the caller says which flags
 		}
 		left := flags.Args()
-		if consumed := len(args) - len(left); consumed > 0 && args[consumed-1] == "--" {
+		if consumed := len(args) - len(left); consumed > 0 && args[consumed-1] == "--" && !takesValue(flags, args[:consumed-1]) {
 			return append(rest, left...), nil // after --: all arguments
 		}
 		i := slices.IndexFunc(left, func(a string) bool { return strings.HasPrefix(a, "-") && a != "-" })
@@ -68,6 +68,25 @@ func parseInterleaved(flags *flag.FlagSet, args []string) ([]string, error) {
 		rest = append(rest, left[:i]...)
 		args = left[i:]
 	}
+}
+
+// takesValue reports whether the last of args is a flag that takes the
+// next argument as its value (--context --: the -- is its value, not the
+// end of the flags).
+func takesValue(flags *flag.FlagSet, args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	last := args[len(args)-1]
+	if !strings.HasPrefix(last, "-") || strings.Contains(last, "=") {
+		return false
+	}
+	f := flags.Lookup(strings.TrimPrefix(strings.TrimPrefix(last, "-"), "-"))
+	if f == nil {
+		return false
+	}
+	b, isBool := f.Value.(interface{ IsBoolFlag() bool })
+	return !isBool || !b.IsBoolFlag()
 }
 
 // runList is `entire stream list`: the checkout's Claude, Pi, Droid and

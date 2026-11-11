@@ -702,3 +702,17 @@ func TestHeadsUpGivesOnlyTheNamedOverlaps(t *testing.T) {
 		}
 	}
 }
+
+// What was given is kept through saves that only add seen overlaps.
+func TestHeadsUpKeepsWhatWasGiven(t *testing.T) {
+	t.Parallel()
+	given := []livestream.OverlapKey{{Session: "o0", Path: "z.go"}}
+	src := &fakeOverlaps{state: livestream.HeadsUp{Given: given}}
+	var lines []string
+	h := newTestHeadsUp(src, &lines)
+	src.set([]livestream.Overlap{overlap("o1", "o1", "bob", "a.go", time.Minute, false)}, nil)
+	h.poll(t.Context())
+	if src.saves != 1 || len(src.state.Seen) != 1 || !slices.Equal(src.state.Given, given) {
+		t.Fatalf("saves %d, state %+v; want given kept", src.saves, src.state)
+	}
+}

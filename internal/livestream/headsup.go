@@ -43,8 +43,9 @@ type OverlapKey struct {
 type HeadsUp struct {
 	// Seen are the overlaps reported (status log, desktop), oldest first.
 	Seen []OverlapKey `json:"seen"`
-	// Given are the overlaps given to the agent, oldest first.
-	Given []OverlapKey `json:"given"`
+	// Given are the overlaps given to the agent, oldest first (omitted
+	// when empty; a build without the agent's note keeps them as loaded).
+	Given []OverlapKey `json:"given,omitempty"`
 }
 
 // headsUpFile is a heads-up file's content.

@@ -936,7 +936,9 @@ The poller (`streamcmd`):
   (`{sessionId, seen, given}`, each the 1,024 newest keys, the file at most
   4 MiB), read and written through the state directory's `os.Root` (never
   through a link), only while this run holds the session's lock, so a
-  restart, resume or attach doesn't tell it again. A file that isn't this
+  restart, resume or attach doesn't tell it again (`given`, omitted when
+  empty, is the overlaps given to the agent; a build without the agent's
+  note keeps it as loaded, so switching builds doesn't give them again). A file that isn't this
   session's heads-up (corrupt, another session's, too large, not a regular
   file) is reported and replaced by the next save; one that can't be read
   for another reason (I/O) is left alone for the run (heads-ups may repeat

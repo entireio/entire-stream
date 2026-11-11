@@ -625,8 +625,14 @@ func (s *statusWriter) dropProblem(msg string) {
 }
 
 // stopsStreaming tells the status lines that mean a stream, or all of
-// them, stopped (as opposed to retries and progress).
+// them, stopped (as opposed to retries and progress). The heads-up's lines
+// never do: they quote server data (a path may read "… stopped: …"), and
+// the heads-up stopping (a refused login for its questions) stops no
+// stream.
 func stopsStreaming(msg string) bool {
+	if strings.HasPrefix(msg, "heads-up") {
+		return false
+	}
 	for _, m := range []string{" stopped: ", "streaming stopped", livestream.ErrUnauthorized.Error(), "cannot start its stream", "were not all sent", "Gave up sending", pi.NotStreaming, droid.NotStreaming, cursor.NotStreaming} {
 		if strings.Contains(msg, m) {
 			return true

@@ -210,3 +210,28 @@ func TestHeadsUpSaveAlwaysLoads(t *testing.T) {
 		})
 	}
 }
+
+// A heads-up without given keys is written without the field, and one
+// written with them loads them back: builds that give the agent notes and
+// builds that don't read each other's files.
+func TestHeadsUpGivenRoundTrip(t *testing.T) {
+	t.Parallel()
+	dir := stateDir(t)
+	c := newStateClient(t, dir)
+	if err := c.Claim("s1"); err != nil {
+		t.Fatal(err)
+	}
+	seen := []livestream.OverlapKey{{Session: "o", Path: "p"}}
+	if err := c.SaveHeadsUp("s1", livestream.HeadsUp{Seen: seen}); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "s1.heads-up.json")); err != nil || strings.Contains(string(data), "given") {
+		t.Fatalf("file %s, %v", data, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "s1.heads-up.json"), []byte(`{"sessionId":"s1","seen":[],"given":[{"session":"o","path":"p"}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if h, err := c.LoadHeadsUp("s1"); err != nil || !slices.Equal(h.Given, seen) {
+		t.Fatalf("LoadHeadsUp = %+v, %v", h, err)
+	}
+}
