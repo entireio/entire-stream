@@ -468,9 +468,30 @@ func TestStopsStreamingKeepsPiRefusals(t *testing.T) {
 		"Not streaming Claude session abc: its transcript is not a regular file (symlinks are refused).": false,
 		"Not streaming more Claude subagents of session abc: the limit is 256.":                          false,
 		"retrying in 2s": false,
+		// The heads-up's lines: server data, and its own stop.
+		`heads-up: "bob"'s live session also edited "notes/why it stopped: a.md" 3 min ago and is still running. (session o1)`: false,
+		"heads-up off: overlaps of session s1: " + livestream.ErrUnauthorized.Error():                                          false,
+		"heads-up: cannot ask for overlaps (retrying): Gave up sending":                                                        false,
 	} {
 		if got := stopsStreaming(msg); got != want {
 			t.Errorf("stopsStreaming(%q) = %v, want %v", msg, got, want)
 		}
+	}
+}
+
+// The heads-up's lines stay in the log: the summary doesn't report them as
+// the stream failing, however their server data reads.
+func TestSummaryLeavesOutTheHeadsUp(t *testing.T) {
+	t.Parallel()
+	var term bytes.Buffer
+	s := &statusWriter{w: &term, agent: "Claude", program: claudeBinName}
+	if err := s.toLog(filepath.Join(t.TempDir(), "stream.log")); err != nil {
+		t.Fatal(err)
+	}
+	s.line(`heads-up: "bob"'s live session also edited "notes/why it stopped: a.md" 3 min ago and is still running. (session o1)`)
+	s.line("heads-up off: overlaps of session s1: " + livestream.ErrUnauthorized.Error())
+	s.summary(nil, filepath.Join(t.TempDir(), "none.json"), false)
+	if out := term.String(); strings.Contains(out, "heads-up") {
+		t.Fatalf("the summary reports the heads-up:\n%s", out)
 	}
 }
