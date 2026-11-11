@@ -277,7 +277,9 @@ each run of `/` as `-`; on Windows, Droid 1.5.0's Windows build: without
 trailing `\` or `/`, a leading drive's `:` dropped and each run of `\` or
 `/` as `-`, so `C:\Users\me\repo` is `-C-Users-me-repo`, from the cwd as
 entered, links, junctions and 8.3 short names unresolved, as
-`GetCurrentDirectory` reports it); that the Entire CLI names it with every
+`GetCurrentDirectory` reports it, and in the case it was typed in, so on
+Windows a folder matches the checkout's name ignoring case, as NTFS does:
+later runs typed otherwise write into it too); that the Entire CLI names it with every
 non-alphanumeric character as `-`, so both names are scanned (each
 followed by nothing or `-`: `/a/repo2`'s folder is not `/a/repo`'s) and a session
 counts only when its header's `cwd` is inside the checkout; that a Worker's

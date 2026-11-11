@@ -27,3 +27,8 @@ func droidCWD(dir string) string {
 	}
 	return dir
 }
+
+// cutFolderPrefix is strings.CutPrefix: folder names compare byte for byte.
+func cutFolderPrefix(name, prefix string) (string, bool) {
+	return strings.CutPrefix(name, prefix)
+}

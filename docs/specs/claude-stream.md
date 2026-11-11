@@ -255,7 +255,9 @@ and its open, which it already tries 4 times; a transcript not there yet or
 gone) is tried again 50 ms later, without an error, until it has failed for
 2 s, so a transcript that never appears fails after 2 s, not at once;
 `ResetTo` (a stream's open, a resync) tries again the same way before it
-returns. A replay waiting for a half-written
+returns, without the source's lock while it waits, and gives up at once
+when the session stops or its `Start`'s context ends (the client's `Stop`
+waits for the stream's loop, which may be in that wait). A replay waiting for a half-written
 rewrite closes the file between tries too. Residual on Windows: a rename
 that lands while a read has the file open is still refused (follow-up 64).
 
@@ -404,7 +406,9 @@ Sending:
 - `Open`'s context bounds the target lookup and is checked before the
   session is opened; it doesn't cut short the source's `ResetTo`, which
   takes no context (a transcript read again; an open retried for up to 2 s,
-  twice when a resume falls back to a new stream). A stream runs until `Stop`, its
+  twice when a resume falls back to a new stream). `sessionsource`'s `Start`
+  ends that open's wait itself when its context ends, and its `Stop` before
+  stopping the stream. A stream runs until `Stop`, its
   end, or the client's failure. A client has at most one open stream per
   session: `Open` reserves it under the client's lock (a second `Open` of
   it is refused, also while the first is still opening) and opens it
@@ -781,9 +785,17 @@ nothing is forwarded: Windows sends that console event to `claude` itself.
 An agent installed as a batch file (`pi.cmd`, `cursor-agent.cmd`, an npm
 `claude.cmd`) runs through `cmd.exe /d /e:on /v:off /s /c` with every
 argument quoted (trailing backslashes doubled), so `&`, `|`, `<`, `>`, `(`,
-`)` and `^` reach it unchanged; an argument with `"`, `%`, `!` or a control
-character is refused before anything starts, since `cmd.exe` would rewrite
-it or run part of it as a command even inside quotes.
+`)` and `^` reach it unchanged, and each `%` written as `%%cd:~,%` (as
+Rust's `std::process` does: `%cd:~,%` expands to nothing, so the `%` stays
+instead of starting a variable). A path or argument with `"` or a control
+character is refused before anything starts, since `cmd.exe` would end the
+quotes or the command there; so is one with `!`, which a launcher that
+enables delayed expansion itself (`cursor-agent.cmd`) rewrites whatever the
+quoting. The error says which character and why.
+A failed `git` call's error quotes git's stderr (its last 1 KiB). On
+Windows the checkout's paths are git's with `\`; a Cygwin or MSYS `git`
+first on `PATH` prints `/cygdrive/c/…` or `/c/…`, which is refused, naming
+Git for Windows.
 When `claude` exits the command closes `Follow`'s `end` (the settle, then
 `session.close` flushed within 5 s), closes the client and exits with
 `claude`'s exit code (128+N when a signal killed it). A SIGINT, SIGTERM or

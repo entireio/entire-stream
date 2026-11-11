@@ -38,38 +38,33 @@ func batchFile(bin string) bool {
 	return ext == ".cmd" || ext == ".bat"
 }
 
-// batchUnsafe lists what cmd.exe changes in an argument even inside double
-// quotes, where it leaves & | < > ( ) and ^ alone: " ends the quotes, %
-// expands a variable, ! does too in a launcher that enables delayed
-// expansion (cursor-agent.cmd), and a line break ends the command.
-const batchUnsafe = `"%!`
-
 // batchCommandLine is the cmd.exe command line (after the program, cmd.exe)
 // that runs batch file bin with args, each reaching the program it wraps
 // unchanged: every argument quoted, so cmd.exe reads none of & | < > ( ) ^
-// as its own, and its trailing backslashes doubled, so the program's
+// as its own, each % written as %%cd:~,% (cmd.exe expands %cd:~,% to
+// nothing, so the % before it stays, where a bare one would start a
+// variable), and its trailing backslashes doubled, so the program's
 // argument parsing doesn't read the closing quote as an escaped one. Like
 // Rust's std::process, it runs cmd.exe explicitly, without AutoRun
 // commands (/d), with delayed expansion off (/v:off) and taking the line
-// after /c as it is (/s). An argument (or bin) with a character of
-// batchUnsafe or a control character can't be passed safely, and is an
-// error: cmd.exe would rewrite it, or run part of it as a command.
+// after /c as it is (/s). What can't be passed safely is an error, before
+// anything runs (batchRefused).
 func batchCommandLine(bin string, args []string) (string, error) {
 	var b strings.Builder
 	b.WriteString(`cmd.exe /d /e:on /v:off /s /c "`)
 	for i, a := range append([]string{bin}, args...) {
-		if j := strings.IndexFunc(a, func(r rune) bool { return strings.ContainsRune(batchUnsafe, r) || (r < ' ' && r != '\t') || r == 0x7f }); j >= 0 {
+		if j, why := batchRefused(a); why != "" {
 			what := "argument " + strconv.Itoa(i)
 			if i == 0 {
 				what = "path"
 			}
-			return "", fmt.Errorf("%s is a batch file, which Windows runs through cmd.exe, and its %s has %q, which cmd.exe would rewrite or run as a command: leave %s and line breaks out of the arguments (type the prompt in the agent instead)", filepath.Base(bin), what, a[j:j+1], strings.Join(strings.Split(batchUnsafe, ""), " "))
+			return "", fmt.Errorf("%s is a batch file, which Windows runs through cmd.exe, and its %s has %q: %s; leave it out of the arguments (type the prompt in the agent instead)", filepath.Base(bin), what, a[j:j+1], why)
 		}
 		if i > 0 {
 			b.WriteByte(' ')
 		}
 		b.WriteByte('"')
-		b.WriteString(a)
+		b.WriteString(strings.ReplaceAll(a, "%", "%%cd:~,%"))
 		// Backslashes before the closing quote escape it in the wrapped
 		// program's parsing (CommandLineToArgvW and Node's): double them.
 		b.WriteString(a[len(strings.TrimRight(a, `\`)):])
@@ -77,4 +72,24 @@ func batchCommandLine(bin string, args []string) (string, error) {
 	}
 	b.WriteByte('"')
 	return b.String(), nil
+}
+
+// batchRefused is the index of the first character of a that cmd.exe would
+// change even quoted, and why, or "" when there is none: " ends the quotes;
+// a line break (or another control character) ends the command; and ! is
+// expanded as a variable by a launcher that enables delayed expansion itself
+// (cursor-agent.cmd), in its own path and in %*, which no quoting on this
+// command line prevents.
+func batchRefused(a string) (int, string) {
+	for j, r := range a {
+		switch {
+		case r == '"':
+			return j, "a double quote ends cmd.exe's quoting, and the rest would run as a command"
+		case r == '!':
+			return j, "a launcher that enables delayed expansion (cursor-agent.cmd does) rewrites it as a variable, and no quoting prevents that"
+		case (r < ' ' && r != '\t') || r == 0x7f:
+			return j, "cmd.exe ends the command at a line break or control character"
+		}
+	}
+	return 0, ""
 }

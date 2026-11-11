@@ -118,6 +118,11 @@ type source struct {
 	endMu sync.Mutex
 	ended bool
 
+	// quit is closed (abort) when the session stops or its Start is
+	// cancelled: ResetTo's wait for a transcript it can't open gives up.
+	quit     chan struct{}
+	quitOnce sync.Once
+
 	mu sync.Mutex
 	f  *os.File // the transcript, open while reading; nil between reads (park)
 	// held is the file read, while f is closed between reads (park); nil
@@ -182,6 +187,7 @@ func newSource(t Transcript, opts Options) (*source, error) {
 		t:        t,
 		openBody: body,
 		ready:    make(chan struct{}, 1),
+		quit:     make(chan struct{}),
 		now:      time.Now,
 		next:     1,
 		maxLine:  maxLine,
@@ -289,6 +295,21 @@ func (s *source) ResetTo(seq int64) error {
 	return nil
 }
 
+// abort makes a ResetTo waiting to open the transcript (openWaiting) give
+// up, and every later one not wait: the session is stopping. It takes
+// no lock, so it reaches a ResetTo that holds s.mu.
+func (s *source) abort() { s.quitOnce.Do(func() { close(s.quit) }) }
+
+// aborted reports whether abort ran.
+func (s *source) aborted() bool {
+	select {
+	case <-s.quit:
+		return true
+	default:
+		return false
+	}
+}
+
 // close releases the open transcript; the source produces nothing after it.
 func (s *source) close() {
 	s.mu.Lock()
@@ -300,7 +321,9 @@ func (s *source) close() {
 // openWaiting is openFile for ResetTo, which has to return with the
 // transcript read up to seq, not later: an open that fails (openError: an
 // agent's rename may have raced it) is tried again openRetry later, until
-// it has failed for s.wait, as Next's retryOpen does.
+// it has failed for s.wait, as Next's retryOpen does. It waits without s.mu
+// (held when called, and on return), so close isn't held up, and gives up
+// at once when the session stops (abort, close).
 func (s *source) openWaiting() error {
 	deadline := time.Now().Add(s.wait)
 	for {
@@ -309,7 +332,17 @@ func (s *source) openWaiting() error {
 		if !errors.As(err, &oe) || !time.Now().Before(deadline) {
 			return err
 		}
-		time.Sleep(openRetry)
+		if s.aborted() || s.stopped {
+			return fmt.Errorf("%w while waiting to open the transcript: %w", errStopped, err)
+		}
+		s.mu.Unlock()
+		retry := time.NewTimer(openRetry)
+		select {
+		case <-retry.C:
+		case <-s.quit:
+			retry.Stop()
+		}
+		s.mu.Lock()
 	}
 }
 
@@ -391,10 +424,8 @@ func (s *source) resume() error {
 	switch {
 	case err != nil:
 		err = fmt.Errorf("sessionsource: transcript of session %s: %w", s.t.SessionID, err)
-	case !os.SameFile(s.held, info) && s.t.RewritesInPlace:
-		err = fmt.Errorf("%w: a different file is at its path now", errRewritten)
 	case !os.SameFile(s.held, info):
-		err = fmt.Errorf("%w: a different file is at its path now", ErrTranscriptShrunk)
+		err = s.changedf("a different file is at its path now")
 	default:
 		s.f = f
 		if err = s.checkResumed(info); err == nil {
@@ -419,10 +450,7 @@ func (s *source) resume() error {
 // filesystem reuses its inode, passes os.SameFile.
 func (s *source) checkResumed(info os.FileInfo) error {
 	if info.Size() < s.off {
-		if s.t.RewritesInPlace {
-			return fmt.Errorf("%w: %d bytes, %d already read", errRewritten, info.Size(), s.off)
-		}
-		return fmt.Errorf("%w: %d bytes, %d already read", ErrTranscriptShrunk, info.Size(), s.off)
+		return s.changedf("%d bytes, %d already read", info.Size(), s.off)
 	}
 	if err := s.checkTail(); err != nil {
 		if errors.Is(err, errRewritten) && !s.t.RewritesInPlace {
@@ -431,6 +459,18 @@ func (s *source) checkResumed(info os.FileInfo) error {
 		return err
 	}
 	return nil
+}
+
+// changedf is the error for a reopened transcript that no longer holds what
+// was read, described by format and args: errRewritten for one the agent
+// rewrites in place (its events are replayed, rewrite.go), else
+// ErrTranscriptShrunk (a new stream).
+func (s *source) changedf(format string, args ...any) error {
+	kind := ErrTranscriptShrunk
+	if s.t.RewritesInPlace {
+		kind = errRewritten
+	}
+	return fmt.Errorf("%w: %s", kind, fmt.Sprintf(format, args...))
 }
 
 // keepTail keeps, in s.tail, the last bytes read (at most tailSize) for

@@ -30,3 +30,14 @@ func folderName(dir string) string {
 func droidCWD(dir string) string {
 	return dir
 }
+
+// cutFolderPrefix is strings.CutPrefix ignoring case, as NTFS does: Droid
+// names the folder after the cwd as typed (cd c:\users\me\repo gives
+// -c-users-me-repo), and later runs typed C:\Users\me\repo write into that
+// same folder, while git reports the checkout as C:/Users/me/repo.
+func cutFolderPrefix(name, prefix string) (string, bool) {
+	if len(name) < len(prefix) || !strings.EqualFold(name[:len(prefix)], prefix) {
+		return name, false
+	}
+	return name[len(prefix):], true
+}

@@ -31,8 +31,8 @@ func TestDumpArgsHelper(t *testing.T) {
 }
 
 // A batch file agent, forwarding %* like pi.cmd and with delayed expansion
-// like cursor-agent.cmd, gets each argument unchanged: cmd.exe neither
-// splits nor runs any part of it.
+// like cursor-agent.cmd, in a folder whose name has %, gets each argument
+// unchanged: cmd.exe neither splits, expands nor runs any part of it.
 func TestBatchAgentGetsItsArguments(t *testing.T) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -41,17 +41,21 @@ func TestBatchAgentGetsItsArguments(t *testing.T) {
 	dir := t.TempDir()
 	out := filepath.Join(dir, "args.json")
 	injected := filepath.Join(dir, "injected")
+	launchers := filepath.Join(dir, "p%PATH%q 100%")
+	if err := os.Mkdir(launchers, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	for _, launcher := range []struct{ name, setup string }{
 		{"pi.cmd", ""},
 		{"cursor-agent.cmd", "setlocal enabledelayedexpansion\r\n"},
 	} {
-		bat := filepath.Join(dir, launcher.name)
+		bat := filepath.Join(launchers, launcher.name)
 		body := "@echo off\r\n" + launcher.setup + `"` + exe + `" -test.run=TestDumpArgsHelper -- %*` + "\r\n"
 		if err := os.WriteFile(bat, []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		t.Setenv(dumpArgsEnv, out)
-		args := []string{"review the & echo x > " + injected, "a|b", "<in> (x) ^caret", `C:\dir\`, "", "two  spaces\ttab", "ünïcode"}
+		args := []string{"review the & echo x > " + injected, "a|b", "<in> (x) ^caret", `C:\dir\`, "", "two  spaces\ttab", "ünïcode", "fix 100% of tests", "%PATH%", "a%%b", "%cd:~,%", "50%%"}
 		cmd := exec.CommandContext(t.Context(), bat, args...)
 		if err := prepareAgent(cmd); err != nil {
 			t.Fatal(err)
@@ -87,15 +91,15 @@ func TestBatchFile(t *testing.T) {
 	}
 }
 
-// Every argument is quoted, so & | < > ( ) ^ stay inside quotes, and
-// trailing backslashes are doubled.
+// Every argument is quoted, so & | < > ( ) ^ stay inside quotes, each % is
+// written as %%cd:~,%, and trailing backslashes are doubled.
 func TestBatchCommandLineQuotesEveryArgument(t *testing.T) {
 	t.Parallel()
-	got, err := batchCommandLine(`C:\R&D\pi.cmd`, []string{"review the & echo x", "a|b", "", `C:\dir\`, `a\b`, "<x> (y) ^z\tw"})
+	got, err := batchCommandLine(`C:\R&D 100%\pi.cmd`, []string{"review the & echo x", "a|b", "", `C:\dir\`, `a\b`, "<x> (y) ^z\tw", "%PATH%"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `cmd.exe /d /e:on /v:off /s /c ""C:\R&D\pi.cmd" "review the & echo x" "a|b" "" "C:\dir\\" "a\b" "<x> (y) ^z` + "\t" + `w""`
+	want := `cmd.exe /d /e:on /v:off /s /c ""C:\R&D 100%%cd:~,%\pi.cmd" "review the & echo x" "a|b" "" "C:\dir\\" "a\b" "<x> (y) ^z` + "\t" + `w" "%%cd:~,%PATH%%cd:~,%""`
 	if got != want {
 		t.Fatalf("batchCommandLine =\n%s\nwant\n%s", got, want)
 	}
@@ -111,11 +115,10 @@ func TestBatchCommandLineRefusesWhatCmdRewrites(t *testing.T) {
 		what string
 	}{
 		{npmPi, []string{"ok", `review the "quote & echo INJECTED`}, `argument 2 has "\""`},
-		{npmPi, []string{"%USERNAME%"}, `argument 1 has "%"`},
-		{`C:\x\cursor-agent.cmd`, []string{"Fix it!"}, `argument 1 has "!"`},
+		{`C:\x\cursor-agent.cmd`, []string{"Fix it!"}, `argument 1 has "!": a launcher that enables delayed expansion`},
+		{`C:\wow!\cursor-agent.cmd`, nil, `path has "!"`},
 		{npmPi, []string{"two\nlines"}, `argument 1 has "\n"`},
 		{npmPi, []string{"cr\r"}, `argument 1 has "\r"`},
-		{`C:\100%\pi.cmd`, nil, `path has "%"`},
 	} {
 		_, err := batchCommandLine(tt.bin, tt.args)
 		if err == nil || !strings.Contains(err.Error(), tt.what) || !strings.Contains(err.Error(), "cmd.exe") {

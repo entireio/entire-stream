@@ -3,6 +3,7 @@ package droid
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -61,3 +62,20 @@ func TestLatestInAFolderEnteredByItsShortName(t *testing.T) {
 // linkedCWD is the cwd Droid reports when launched through link, a link to
 // repo: GetCurrentDirectory keeps the link.
 func linkedCWD(link, _ string) string { return link }
+
+// Droid launched from a cwd typed in other case (cd c:\users\...) names its
+// folder in that case, and later runs typed otherwise write into the same
+// folder (NTFS ignores case): its sessions are the checkout's.
+func TestListFindsAFolderNamedInOtherCase(t *testing.T) {
+	t.Parallel()
+	repo, home := realDir(t), t.TempDir()
+	typed := strings.ToLower(repo)
+	if typed == repo {
+		typed = strings.ToUpper(repo)
+	}
+	writeSession(t, home, "", typed, "lower", "", time.Now())
+	got, err := List(Config{Repo: repo, Home: home})
+	if err != nil || len(got) != 1 || got[0].ID != "lower" {
+		t.Fatalf("List = %+v, %v; want the session in %s", got, err, folderName(typed))
+	}
+}

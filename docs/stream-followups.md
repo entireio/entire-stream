@@ -680,6 +680,20 @@ what, why, and where it goes, following
     Node's plain `fs.rename` doesn't. Where: `sessionsource` (`line`,
     `park`), with the Windows part in a `_windows.go` file.
 
+65. **Windows: the state file's rename retry.** What: retry a stream
+    state file's rename without holding the store's lock, and report a
+    real permission error without the retry's 1 s. Why: on Windows a
+    rename over a state file another process has open (an editor, a backup
+    tool; this repository's readers share deletion and never block it) is
+    refused, so `stateStore.rename` retries for up to `renameWait` inside
+    `put`, holding `st.mu`, which every session's put and claim share.
+    `retryRename` retries every `ErrPermission`: the refusal is
+    `ERROR_ACCESS_DENIED`, the same code as a real permission error, so
+    narrowing it to sharing violations would not tell them apart.
+    Releasing `st.mu` needs the writes of one session kept in order (an
+    older entry renamed after a newer one would win). Where: `livestream`
+    (`state.go` `put`/`rename`, `lock_windows.go` `retryRename`).
+
 ## Distribution
 
 61. **Remove the self-update after the testing phase.** What: delete

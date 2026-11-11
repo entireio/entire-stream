@@ -90,7 +90,16 @@ func (s *Starter) Start(ctx context.Context, t Transcript) (Session, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The client doesn't cut ResetTo short when ctx ends; the source's wait
+	// for a transcript it can't open gives up then.
+	stop := context.AfterFunc(ctx, src.abort)
 	stream, err := s.client.Open(ctx, t.SessionID, src)
+	if !stop() && err == nil {
+		// ctx ended while the stream opened: the source no longer waits for
+		// its transcript, so the stream isn't started.
+		stream.Stop()
+		err = context.Cause(ctx)
+	}
 	if err != nil {
 		src.close()
 		return nil, fmt.Errorf("sessionsource: opening the stream of session %s: %w", t.SessionID, err)
@@ -114,7 +123,10 @@ func (s *session) Flush(ctx context.Context) error {
 	return nil
 }
 
+// Stop aborts the source first: the stream's Stop waits for its loop, which
+// may be waiting in ResetTo for the transcript to open.
 func (s *session) Stop() {
+	s.src.abort()
 	s.stream.Stop()
 	s.src.close()
 }

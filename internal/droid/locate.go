@@ -265,9 +265,10 @@ func scan(cfg Config, strict bool) ([]sessionFile, error) {
 // folder prefix is named after, or one inside it (or a sibling sharing its
 // prefix): prefix followed by nothing or a -. A folder only starting with
 // it (/a/repo2's for /a/repo) is not, so a short checkout path doesn't
-// match every folder; the header's cwd is checked anyway.
+// match every folder; the header's cwd is checked anyway. The prefix is
+// compared as the file system compares names (cutFolderPrefix).
 func folderUnder(name, prefix string) bool {
-	rest, ok := strings.CutPrefix(name, prefix)
+	rest, ok := cutFolderPrefix(name, prefix)
 	return ok && (rest == "" || rest[0] == '-' || strings.HasSuffix(prefix, "-"))
 }
 
