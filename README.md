@@ -28,8 +28,14 @@ entire stream attach droid:<session-id> [--context NAME]   the same, for a Droid
 entire stream attach cursor:<session-id> [--context NAME]  the same, for a Cursor session
 entire stream list                                         this checkout's sessions, as claude:<id>, pi:<id>, droid:<id> and cursor:<id>
 entire stream version                                      this build: release (or pseudo-) version and commit
-entire stream agent-help [--json]
+entire stream agent-help [command] [--json]
 ```
+
+`entire stream` on its own (or `-h`, `help`) does nothing but list these
+subcommands; `entire stream <command> -h` (or `entire stream help <command>`)
+is each one's own help, with its flags. `entire stream agent-help` (what
+`entire agent-help stream` shows) is the list followed by every command's
+help; `agent-help <command>` is that command's.
 
 Prerequisites:
 
@@ -102,10 +108,9 @@ the end names them.
 session whose ID starts with it (droid gets the full ID and runs in the
 folder it ran in); `--resume --last` and `resume --last` become that form
 with the newest session of this folder. The picker (`-r` or `resume` with
-no ID), `--fork`, `--cwd`, `-w`/`--worktree`, a session link, `exec` and
-the subcommands with no session (Droid 1.1.0's `daemon`, `search`,
-`update`, `mcp`, `plugin`, `doctor`, `help` and the others, hidden ones
-included) are refused. Droid rewrites its
+no ID), `--fork`, `--cwd`, `-w`/`--worktree` and a session link are
+refused; `resume` counts as the subcommand only as droid's first
+argument. Droid rewrites its
 header line in place (a generated title, a new cwd); the stream replays the
 file and carries on.
 
@@ -115,19 +120,23 @@ used, in lower case like a `--resume` ID, and refused when it is already a
 session's); `--resume <id>` (`--resume=<id>`) is the checkout's session of
 that ID, run in the folder it ran in (Cursor finds a chat by its folder;
 refused when that folder is gone);
-`--continue` and the `resume` subcommand become `--resume <the newest
-session of this folder>`, by Cursor's own rule. Refused before
-`cursor-agent` starts: `ls` and the picker (`--resume` without an ID, or
-`--resume -N`), `--print` (`-p`), `--output-format`,
-`--stream-partial-output`, `--workspace`, `--worktree` (`-w`),
-`--worktree-base`, `--data-dir`, `CURSOR_DATA_DIR`, `--cloud` (`-c`, not
-continue), `--background` (`-b`) and the subcommands that run no session
-(`login`, `persist`, `worker`, …). Cursor writes the transcript
+`--continue` and the `resume` subcommand (as the first argument) become
+`--resume <the newest session of this folder>`, by Cursor's own rule.
+Refused before `cursor-agent` starts: `ls` and the picker (`--resume`
+without an ID), and what puts the session's files elsewhere:
+`--workspace`, `--worktree` (`-w`), `--worktree-base`, `--data-dir` and
+`CURSOR_DATA_DIR`. Cursor writes the transcript
 (`~/.cursor/projects/<folder>/agent-transcripts/<id>/<id>.jsonl`) at the
 first step after the first prompt, and rewrites it in place at the start of
 each turn, which the stream replays without a new stream. It has no tool
 results (Cursor keeps those in its own database), and subagents aren't
 streamed yet.
+
+Of each agent's arguments, `entire stream` reads only the options that
+choose the session or put its files elsewhere (above), each as a whole
+argument before `--`; everything else is passed on as it is, unread. So an
+argument that is another option's value and looks like one of these (a
+prompt `--resume`, say: `-p --resume`) is taken for it.
 
 `entire stream attach claude:<id>`, `pi:<id>`, `droid:<id>` or `cursor:<id>`
 streams a session that is already running (or ran) in this checkout: its history, then what it writes,
