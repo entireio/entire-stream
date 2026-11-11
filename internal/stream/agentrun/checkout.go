@@ -48,9 +48,30 @@ func gitCmd(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	}
 	out, err := cmd.Output()
 	if err != nil {
-		return out, fmt.Errorf("run git: %w", err)
+		return out, fmt.Errorf("run git: %w%s", err, gitStderr(err))
 	}
 	return out, nil
+}
+
+// maxGitStderr bounds how much of git's stderr an error quotes.
+const maxGitStderr = 1024
+
+// gitStderr is what git printed to stderr before failing with err, as ": "
+// and its text (its last maxGitStderr bytes), or "" when it printed none:
+// "exit status 128" alone doesn't say what git refused.
+func gitStderr(err error) string {
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		return ""
+	}
+	msg := strings.TrimSpace(string(exit.Stderr))
+	if len(msg) > maxGitStderr {
+		msg = "…" + msg[len(msg)-maxGitStderr:]
+	}
+	if msg == "" {
+		return ""
+	}
+	return ": " + msg
 }
 
 // ResolveCheckout finds the checkout containing cwd and its git common
@@ -60,12 +81,18 @@ func ResolveCheckout(ctx context.Context, cwd string) (*Checkout, error) {
 	if err != nil {
 		return nil, fmt.Errorf("resolve checkout (run inside a git repository): %w", err)
 	}
-	root := strings.TrimSpace(string(repo))
+	root, err := gitPath(repo)
+	if err != nil {
+		return nil, err
+	}
 	common, err := gitCmd(ctx, root, "rev-parse", "--path-format=absolute", "--git-common-dir")
 	if err != nil {
 		return nil, fmt.Errorf("resolve git common directory: %w", err)
 	}
-	gitDir := strings.TrimSpace(string(common))
+	gitDir, err := gitPath(common)
+	if err != nil {
+		return nil, err
+	}
 	if !filepath.IsAbs(root) || !filepath.IsAbs(gitDir) {
 		return nil, errors.New("git returned a non-absolute repository path")
 	}

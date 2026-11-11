@@ -113,6 +113,13 @@ func (s *source) replay() (done bool, err error) {
 	if s.stopped {
 		return false, nil
 	}
+	// Not done, the file is reopened at the next try: closed meanwhile, the
+	// agent can finish its rewrite (park).
+	defer func() {
+		if !done {
+			s.closeFile()
+		}
+	}()
 	r := s.rewrite
 	s.closeFile()
 	s.next, s.closed = 1, false
@@ -195,33 +202,6 @@ func (s *source) checkTail() error {
 		if n < len(got) || !bytes.Equal(got, w.want) {
 			return fmt.Errorf("%w: the bytes before offset %d changed", errRewritten, w.end)
 		}
-	}
-	return nil
-}
-
-// checkRewritten is checkSame for a transcript rewritten in place: it
-// reports errRewritten when the transcript at its path is no longer the file
-// being read, or no longer has what was read in place (a shorter file
-// included).
-func (s *source) checkRewritten() error {
-	held, err := s.f.Stat()
-	if err != nil {
-		return fmt.Errorf("sessionsource: transcript of session %s: %w", s.t.SessionID, err)
-	}
-	if err := s.checkTail(); err != nil {
-		return err
-	}
-	cur, err := s.t.Open()
-	if err != nil {
-		return fmt.Errorf("sessionsource: reopening transcript of session %s: %w", s.t.SessionID, err)
-	}
-	defer func() { _ = cur.Close() }()
-	info, err := cur.Stat()
-	if err != nil {
-		return fmt.Errorf("sessionsource: transcript of session %s: %w", s.t.SessionID, err)
-	}
-	if !os.SameFile(held, info) {
-		return fmt.Errorf("%w: a different file is at its path now", errRewritten)
 	}
 	return nil
 }

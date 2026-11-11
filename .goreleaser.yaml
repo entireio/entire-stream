@@ -15,15 +15,18 @@ builds:
       - -s -w
       # `entire stream version`, and the first line of each run's status log.
       - -X github.com/entireio/entire-stream/internal/stream/agentrun.version={{.Version}}
-    # Windows is left out until its state locks and symlink refusal exist
-    # (docs/stream-followups.md, item 14).
-    goos: [darwin, linux]
+    goos: [darwin, linux, windows]
     goarch: [amd64, arm64]
 
 # Asset shape consumed by `entire plugin install`:
-#   entire-stream_<version>_<os>_<arch>.tar.gz + checksums.txt
+#   entire-stream_<version>_<os>_<arch>.tar.gz + checksums.txt, and .zip
+#   for Windows (the CLI tries .zip first there; the binary is
+#   entire-stream.exe).
 archives:
   - formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
 
 checksum:
   name_template: checksums.txt

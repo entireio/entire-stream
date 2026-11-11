@@ -3,6 +3,7 @@ package stream
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -39,6 +40,23 @@ func newAttachEnv(t *testing.T) *attachEnv {
 	streamtest.LiveEnv(t, repo, "", api, e.home)
 	t.Setenv(streamtest.PiHomeEnv, e.piHome)
 	return e
+}
+
+// waitAcked waits until session id's saved stream has its ack at n: the
+// attach read the server's ack of the events it stored. Stopped before that,
+// the attach counts one event fewer and the next one sends it again (the
+// server keeps it once).
+func (e *attachEnv) waitAcked(t *testing.T, id string, n int64) {
+	t.Helper()
+	streamtest.WaitFor(t, fmt.Sprintf("the ack of %d events", n), func() bool {
+		dir, err := os.OpenRoot(filepath.Join(e.repo, agentrun.StreamsDir))
+		if err != nil {
+			return false
+		}
+		defer dir.Close()
+		saved, err := livestream.ReadSaved(dir)
+		return err == nil && saved[id].LastAck == n
+	})
 }
 
 // transcript is session id's transcript, launched in dir.
@@ -83,6 +101,7 @@ func TestAttachStreamsHistoryThenLiveAndResumes(t *testing.T) {
 	streamtest.WaitFor(t, "the history", func() bool { return len(e.in.Stored(attachedID)) == 3 })
 	streamtest.AppendTo(t, path, streamtest.ClaudeLine(sub, attachedID, 3))
 	streamtest.WaitFor(t, "the live line", func() bool { return len(e.in.Stored(attachedID)) == 4 })
+	e.waitAcked(t, attachedID, 4)
 	stderr, err := stop()
 	if err != nil {
 		t.Fatalf("attach: %v\n%s", err, stderr)
@@ -105,6 +124,7 @@ func TestAttachStreamsHistoryThenLiveAndResumes(t *testing.T) {
 	streamtest.AppendTo(t, path, streamtest.ClaudeLine(sub, attachedID, 5))
 	streamtest.WaitFor(t, "the next live line", func() bool { return len(e.in.Stored(attachedID)) == 6 })
 	time.Sleep(300 * time.Millisecond) // a duplicate or a close would arrive by now
+	e.waitAcked(t, attachedID, 6)
 	stderr, err = stop()
 	if err != nil {
 		t.Fatalf("second attach: %v\n%s", err, stderr)

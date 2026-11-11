@@ -4,6 +4,7 @@ package agentrun
 
 import (
 	"errors"
+	"os"
 	"syscall"
 )
 
@@ -15,4 +16,9 @@ func processRunning(pid int) bool {
 	}
 	err := syscall.Kill(pid, 0)
 	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
+// forwardSignal sends sig to the agent p.
+func forwardSignal(p *os.Process, sig os.Signal) {
+	_ = p.Signal(sig) //nolint:errcheck // the agent may have exited already
 }

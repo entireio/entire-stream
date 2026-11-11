@@ -62,7 +62,8 @@ func writeState(t *testing.T, dir, id string, e savedStream) {
 	}
 }
 
-// windows is the GOOS where the state locks and file modes do not apply.
+// windows is the GOOS where file modes do not apply and symbolic links
+// need privileges.
 const windows = "windows"
 
 func stateDir(t *testing.T) string {
@@ -309,9 +310,6 @@ func TestASessionHasOneClient(t *testing.T) {
 		t.Errorf("saved s2 = %+v, want ack 3", got)
 	}
 
-	if runtime.GOOS == windows {
-		t.Skip("the state locks are not enforced on Windows")
-	}
 	lock := filepath.Join(dir, "s1.lock")
 	if _, err := second.Open(t.Context(), "s1", newFakeSource()); !errors.Is(err, livestream.ErrSessionLocked) || !strings.Contains(err.Error(), lock) {
 		t.Fatalf("Open of s1 on a second client: %v, want ErrSessionLocked naming %s", err, lock)

@@ -124,3 +124,6 @@ linters:
           - gosec
           - wrapcheck
           - forbidigo
+          # In the GOOS=windows pass Script skips (shell scripts don't run
+          # there), so unparam reads what comes after it as unreachable.
+          - unparam

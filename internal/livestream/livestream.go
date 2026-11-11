@@ -162,7 +162,7 @@ type Client struct {
 	stateErr error
 
 	mu       sync.Mutex
-	sessions map[string]*Stream // open streams by session ID
+	sessions map[string]*Stream // open streams by session ID; nil while Open opens one
 	closed   bool
 
 	reportMu sync.Mutex
@@ -248,7 +248,9 @@ func (c *Client) Close() {
 	c.closed = true
 	streams := make([]*Stream, 0, len(c.sessions))
 	for _, s := range c.sessions {
-		streams = append(streams, s)
+		if s != nil { // nil: still opening; Open sees closed and starts nothing
+			streams = append(streams, s)
+		}
 	}
 	c.mu.Unlock()
 	for _, s := range streams {
@@ -260,8 +262,12 @@ func (c *Client) Close() {
 }
 
 // Open starts (or resumes) the stream of sessionID, reading events from src.
-// ctx bounds only the opening: the stream runs until Stop, its end, or the
-// client's failure. A session has at most one open stream per client.
+// ctx bounds the target lookup and is checked before the session is opened;
+// it does not cut short src.ResetTo, which takes no context (a long source
+// read again, an open it retries: up to 2 s each for sessionsource, twice
+// when a resume falls back to a new stream). The stream runs until Stop,
+// its end, or the client's failure. A session has at most one open stream
+// per client.
 func (c *Client) Open(ctx context.Context, sessionID string, src Source) (*Stream, error) {
 	switch {
 	case sessionID == "":
@@ -287,26 +293,53 @@ func (c *Client) Open(ctx context.Context, sessionID string, src Source) (*Strea
 	if apiURL, repoID, err := c.cfg.Credentials.Target(ctx); err == nil {
 		target = targetOf(apiURL, repoID)
 	}
+	// The session is reserved under the client's lock (a nil entry: a
+	// second Open of it is refused) and opened without it: claiming its
+	// state lock and reading its source again up to the saved ack (a long
+	// transcript, an open the source retries) hold up only this session,
+	// not another's Open, Claim or end, nor Close.
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.closed {
+	_, open := c.sessions[sessionID]
+	switch {
+	case c.closed:
+		c.mu.Unlock()
 		return nil, fmt.Errorf("open live stream %s: %w", sessionID, errClientClosed)
-	}
-	if _, open := c.sessions[sessionID]; open {
+	case open:
+		c.mu.Unlock()
 		return nil, fmt.Errorf("open live stream %s: already open", sessionID)
 	}
-	if err := c.state.claim(sessionID, c.report); err != nil {
+	c.sessions[sessionID] = nil
+	c.mu.Unlock()
+
+	s, err := c.open(sessionID, target, src)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err == nil && c.closed {
+		// Close ran meanwhile, without this stream to stop: it doesn't start.
+		s.cancel()
+		err = errClientClosed
+	}
+	if err != nil {
+		delete(c.sessions, sessionID)
 		return nil, fmt.Errorf("open live stream %s: %w", sessionID, err)
+	}
+	c.sessions[sessionID] = s
+	go s.run()
+	return s, nil
+}
+
+// open is Open's work for a reserved session: its state lock, and where its
+// stream starts (begin).
+func (c *Client) open(sessionID, target string, src Source) (*Stream, error) {
+	if err := c.state.claim(sessionID, c.report); err != nil {
+		return nil, err
 	}
 	format := src.Format()
 	st, err := c.begin(sessionID, format, target, src)
 	if err != nil {
-		return nil, fmt.Errorf("open live stream %s: %w", sessionID, err)
+		return nil, err
 	}
-	s := newStream(c, sessionID, format, target, src, st)
-	c.sessions[sessionID] = s
-	go s.run()
-	return s, nil
+	return newStream(c, sessionID, format, target, src, st), nil
 }
 
 // targetOf is how a stream's target is saved: "<repo ID> <API URL>".

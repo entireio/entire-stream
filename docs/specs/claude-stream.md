@@ -239,6 +239,27 @@ end of what it has read, the transcript is shorter than that or a different file
 is at its path (truncated or replaced while streaming). It matches
 `livestream.ErrSourceChanged`, so the stream starts a new one. That is the
 default: a transcript is append-only (Claude, Pi).
+The transcript is open only while it is read: at its end `Next` checks the
+size (or the windows below), closes it, keeping the offset, the file's
+identity and the last 1 KiB read, and the next read reopens it there, a
+different file at its path being a replaced one, as above. The same file
+must also be no shorter than the offset and still hold that last 1 KiB at
+it (the windows below, when rewritten in place): closed, a file truncated
+and rewritten, or deleted and recreated on a filesystem that reuses its
+inode, is the same file to its identity. Nothing opens the path while it is read.
+Windows refuses to rename a file over one another process has open, whatever
+it shares, so a held transcript would make an agent's atomic replace
+(Droid's and Cursor's rewrites, Node's `write-file-atomic`) fail. An open or
+reopen that fails (a rename landing between `localfs.OpenRead`'s inspection
+and its open, which it already tries 4 times; a transcript not there yet or
+gone) is tried again 50 ms later, without an error, until it has failed for
+2 s, so a transcript that never appears fails after 2 s, not at once;
+`ResetTo` (a stream's open, a resync) tries again the same way before it
+returns, without the source's lock while it waits, and gives up at once
+when the session stops or its `Start`'s context ends (the client's `Stop`
+waits for the stream's loop, which may be in that wait). A replay waiting for a half-written
+rewrite closes the file between tries too. Residual on Windows: a rename
+that lands while a read has the file open is still refused (follow-up 64).
 
 Rewrite handling is opt-in per agent: an agent that rewrites its transcript
 in place sets `Transcript.RewritesInPlace` (Droid rewrites its header line,
@@ -247,8 +268,8 @@ replays a change to what was read before calling it a shrink. After each read, a
 end of file, `Next` checks that two windows of what it read are still at
 their offsets: the last 1 KiB read, and the last 1 KiB before the last line
 boundary consumed (which ends in a newline, so a shift within a partial line
-of repeating bytes doesn't hide); at the end of file it also checks that the
-same file is at its path. An append changes none of this. What is seen is a
+of repeating bytes doesn't hide); at the next read, reopening it, it also
+checks that the same file is at its path. An append changes none of this. What is seen is a
 rewrite that changes or moves the bytes of either window (a shorter file,
 any length change before them that another doesn't cancel out), or a
 rename. Then it rereads from line 1 with a fresh
@@ -382,9 +403,20 @@ Sending:
   for a 3 MiB POST goes alone (the server decides).
 - Event `ts` is RFC 3339 in UTC with milliseconds; a zero `TS` is sent as the
   time the client took the event.
-- `Open`'s context bounds only the opening; a stream runs until `Stop`, its
+- `Open`'s context bounds the target lookup and is checked before the
+  session is opened; it doesn't cut short the source's `ResetTo`, which
+  takes no context (a transcript read again; an open retried for up to 2 s,
+  twice when a resume falls back to a new stream). `sessionsource`'s `Start`
+  ends that open's wait itself when its context ends, and its `Stop` before
+  stopping the stream. A stream runs until `Stop`, its
   end, or the client's failure. A client has at most one open stream per
-  session. `Done` is closed when the stream ends for any reason; `Flush` then
+  session: `Open` reserves it under the client's lock (a second `Open` of
+  it is refused, also while the first is still opening) and opens it
+  without that lock, so one session's opening (its state lock, its source
+  read again up to the saved ack, an open the source retries) holds up no
+  other session's `Open`, `Claim` or end, nor `Close`. `Close` during an
+  opening returns without it, and that `Open` fails as closed, starting no
+  stream. `Done` is closed when the stream ends for any reason; `Flush` then
   returns which: nil (session.close acked or `session_closed`), `ErrStopped`,
   `ErrUnauthorized`, a `*ServerError` refusal, or a source error (`Next` or
   `ResetTo` failing), which stops the stream. A source error matching
@@ -449,7 +481,10 @@ a stream whose target lookup fails at open (the POSTs retry it).
   files and their locks are never used through a symbolic link: a link at
   the directory (e.g. committed to a cloned checkout) fails `NewClient`
   (`Client.Err`), one at a session's file or lock fails its `Claim` and
-  `Open`, so nothing is written outside the checkout.
+  `Open`, so nothing is written outside the checkout. Unix opens them with
+  `O_NOFOLLOW`; Windows has none, so after the open it checks that the
+  regular file at the name is the one opened (a link put there between the
+  check and the open is refused too).
 - A session's file is read when the client claims it (`Claim`, or its first
   `Open`), after taking its lock, and rewritten whole (0600, temporary file +
   atomic rename) when its stream starts and whenever its ack changes. It is
@@ -459,7 +494,7 @@ a stream whose target lookup fails at open (the POSTs retry it).
   acks): reported as a warning and treated as missing; the next write
   replaces it. A failed write is reported once and streaming goes on (a
   restart would start a new stream).
-- The client holds a session's lock (`flock`, released by `Client.Close` or
+- The client holds a session's lock (`flock`, or `LockFileEx` on Windows, released by `Client.Close` or
   the process's exit) from its claim until it closes. When another observer
   holds it, `Claim` and `Open` fail with a `*LockedError` (`errors.Is`
   `ErrSessionLocked`): the lock file and who holds it. A client that takes a
@@ -469,8 +504,11 @@ a stream whose target lookup fails at open (the POSTs retry it).
   a session `streaming now (pid N)` while that pid runs) (pid 0 when nothing readable is there yet: the
   holder is between taking the lock and writing it). So observers on one checkout stream different sessions side by side
   but never the same one (they would replace each other's streams). On
-  systems without `flock` in the standard library (Windows), the locks are
-  not enforced.
+  Windows the lock is `LockFileEx` on one byte far past the holder (Windows
+  locks are mandatory, and the holder must stay readable); on systems with
+  neither (none released), the locks are not enforced.
+- On Windows a state file's rename fails while another process reads it
+  without sharing deletion: the write retries it for up to a second.
 - An earlier build's single `streaming.json` is not read: a session it had
   open starts a new stream (the server replaces the old one's events). It
   and its `streaming.json.lock` are left in place: a run of that build may
@@ -741,7 +779,23 @@ with events not acked, and a log that couldn't be written; then
 Nothing the command prints is prefixed (`entire stream` is plainly what
 printed it); `list`'s warnings neither. While `claude` runs, Ctrl-C is left to it (the terminal delivers
 it to `claude`; the command ignores it); the first SIGTERM or SIGHUP is
-forwarded, and a second one kills a `claude` that ignored the first.
+forwarded, and a second one kills a `claude` that ignored the first. On
+Windows, where a closed console, a logoff or a shutdown reads as SIGTERM,
+nothing is forwarded: Windows sends that console event to `claude` itself.
+An agent installed as a batch file (`pi.cmd`, `cursor-agent.cmd`, an npm
+`claude.cmd`) runs through `cmd.exe /d /e:on /v:off /s /c` with every
+argument quoted (trailing backslashes doubled), so `&`, `|`, `<`, `>`, `(`,
+`)` and `^` reach it unchanged, and each `%` written as `%%cd:~,%` (as
+Rust's `std::process` does: `%cd:~,%` expands to nothing, so the `%` stays
+instead of starting a variable). A path or argument with `"` or a control
+character is refused before anything starts, since `cmd.exe` would end the
+quotes or the command there; so is one with `!`, which a launcher that
+enables delayed expansion itself (`cursor-agent.cmd`) rewrites whatever the
+quoting. The error says which character and why.
+A failed `git` call's error quotes git's stderr (its last 1 KiB). On
+Windows the checkout's paths are git's with `\`; a Cygwin or MSYS `git`
+first on `PATH` prints `/cygdrive/c/…` or `/c/…`, which is refused, naming
+Git for Windows.
 When `claude` exits the command closes `Follow`'s `end` (the settle, then
 `session.close` flushed within 5 s), closes the client and exits with
 `claude`'s exit code (128+N when a signal killed it). A SIGINT, SIGTERM or
@@ -797,10 +851,11 @@ no arguments; it needs no checkout or credentials. It is not
 
 Releases: a `v*` tag runs `.github/workflows/release.yml` (the unit tests,
 then goreleaser with `.goreleaser.yaml`), which publishes
-`entire-stream_<version>_<darwin|linux>_<amd64|arm64>.tar.gz` and
+`entire-stream_<version>_<darwin|linux>_<amd64|arm64>.tar.gz`,
+`entire-stream_<version>_windows_<amd64|arm64>.zip` (holding
+`entire-stream.exe`; the CLI tries `.zip` first on Windows) and
 `checksums.txt`, the asset shape `entire plugin install` expects, as the
-tag's GitHub release. No Windows build until its locks and symlink refusal
-exist ([follow-up 14](../stream-followups.md)). While the repository is
+tag's GitHub release. While the repository is
 private the CLI can't download them (no token), so the README's install
 downloads one with `gh` and installs the binary as a local
 plugin.

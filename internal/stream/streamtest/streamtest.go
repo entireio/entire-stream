@@ -68,9 +68,11 @@ func Checkout(t *testing.T) string {
 	return dir
 }
 
-// Script writes an executable shell script into a new directory.
+// Script writes an executable shell script into a new directory, or skips
+// the test where shell scripts don't run (skipShellScripts).
 func Script(t *testing.T, name, body string) string {
 	t.Helper()
+	skipShellScripts(t)
 	path := filepath.Join(t.TempDir(), name)
 	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body), 0o700); err != nil {
 		t.Fatal(err)
