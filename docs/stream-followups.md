@@ -134,12 +134,13 @@ what, why, and where it goes, following
     distinct error for an unknown context, like `ErrNotLoggedIn`), which
     `stream/agentrun` already refuses before launching.
 
-14. **Windows.** What: enforce the per-session state locks and refuse symlinks
-    on Windows, and run the suite there. Why: the locks are no-ops and
-    `O_NOFOLLOW` is Unix only (`os.Root` still blocks escapes), and nothing
-    was tested on Windows. Where: `livestream` (`lock_other.go`, state), and
-    `stream/agentrun` (`nofollow_other.go`), then add `windows` to the release's
-    `goos` (`.goreleaser.yaml`).
+14. **Windows: fake-agent tests.** What: run the `stream` packages' fake-agent tests
+    on Windows (fakes as `.cmd` files or Go helpers). Why: the state locks,
+    Droid's folder name, batch file agents and the unit suite work on
+    Windows (checked on Windows Server 2025 with real Claude, Pi, Cursor and
+    Droid), but the fake agents and `entire` are shell scripts, so those
+    tests skip there. Where: `stream/streamtest` (`Script`), and the
+    tools' `fakeEntire`.
 
 15. **Human check of the interactive TUI.** What: check permission prompts,
     Ctrl-C and `/resume` under `entire stream claude` behave exactly as
@@ -186,8 +187,10 @@ what, why, and where it goes, following
     fixtures, the `docs/superpowers` specs that are in it), then make the
     repository public, add `stream` to entireio/plugin-index, and change the
     README's Install section to `entire plugin install stream`, dropping the
-    `gh release download` steps. Windows archives wait for item 14 (`goos`
-    in `.goreleaser.yaml`).
+    `gh release download` steps. Windows archives are `.zip` (holding
+    `entire-stream.exe`; the CLI tries `.zip` first on Windows), macOS and
+    Linux ones `.tar.gz`: check `entire plugin install` unpacks the Windows
+    `.zip` on Windows (that is the CLI's code, not verified here).
 
 21. **Pull request.** What: open a PR for this branch (the trail exists) once
     item 16's dependency is merged, since CI pins it. Where: entire-stream.
@@ -495,8 +498,9 @@ what, why, and where it goes, following
 
 45. **Droid's folder naming for punctuated paths.** What: check which name
     Droid gives the session folder of a checkout path with `.`, `_` or other
-    punctuation. Why: `Expect` and `Latest` use Droid 0.243's rule (only
-    slashes become `-`), read from its binary; the CLI's rule turns every
+    punctuation. Why: `Expect` and `Latest` use Droid's rule (only
+    slashes become `-`, and on Windows `\` and a drive's `:` too), read from
+    its 0.243 and 1.5.0 binaries; the CLI's rule turns every
     non-alphanumeric character into `-`. `Locate` and `List` scan both, but
     a new session or `--last` in a folder named by the other rule would not
     be found. Where: `droid` (`folderName`).
@@ -646,6 +650,49 @@ what, why, and where it goes, following
     contradicts it. Where: `livestream` (expose the numbered and acked
     counts, or save `lastSeq` when events are numbered) and
     `stream/agentrun` (`Status.Summary`).
+
+64. **Windows: renames over a transcript while it is read.** What: make an
+    agent's rename over a transcript wait for the reader instead of failing,
+    if the agents need it: first check whether Droid and Cursor replace
+    their transcript by rename or rewrite it in place (truncate and write,
+    which never conflicts); if by rename, hold a read-handle oplock
+    (`FSCTL_REQUEST_OPLOCK`, READ|HANDLE caching, through
+    `syscall.DeviceIoControl`, still standard library only) and close the
+    file on its break, so the rename waits for the close. Why: Windows
+    refuses to rename a file over one another process has open, and
+    `sessionsource` has the transcript open while it reads it (it is closed
+    between reads). On Windows Server 2025 (e909a31), with a real Droid
+    transcript appended every 15 ms: a rename after every append was
+    refused 66 and 58 times of 300 (about 20%), a rename every 25th append
+    5 of 20; with no observer 0 of 20 and 0 of 50. The 31 of 300 measured
+    with 523dcf2 is not a lower rate: that run's stream died about 10 s in
+    (a rename racing its reopen, "changed while opening"; 198 of 303
+    records), so it held no handle for the rest of the run. e909a31 keeps
+    the stream alive through those races (`localfs.OpenRead` tries 4 times,
+    a failed reopen is retried), and opens the path no more often per wake
+    than 523dcf2, which also reopened it at each end of file to compare
+    identities. The stream itself
+    stayed whole (303 records folding byte for byte). Droid 1.5.0's Windows
+    build renames a temporary file over a session file at least when it
+    claims a session for an organization (`renameSync(tempPath,
+    sessionPath)`, an error returned, no retry); its header rewrites were not
+    traced. graceful-fs (in `write-file-atomic`) retries such a rename,
+    Node's plain `fs.rename` doesn't. Where: `sessionsource` (`line`,
+    `park`), with the Windows part in a `_windows.go` file.
+
+65. **Windows: the state file's rename retry.** What: retry a stream
+    state file's rename without holding the store's lock, and report a
+    real permission error without the retry's 1 s. Why: on Windows a
+    rename over a state file another process has open (an editor, a backup
+    tool; this repository's readers share deletion and never block it) is
+    refused, so `stateStore.rename` retries for up to `renameWait` inside
+    `put`, holding `st.mu`, which every session's put and claim share.
+    `retryRename` retries every `ErrPermission`: the refusal is
+    `ERROR_ACCESS_DENIED`, the same code as a real permission error, so
+    narrowing it to sharing violations would not tell them apart.
+    Releasing `st.mu` needs the writes of one session kept in order (an
+    older entry renamed after a newer one would win). Where: `livestream`
+    (`state.go` `put`/`rename`, `lock_windows.go` `retryRename`).
 
 ## Distribution
 

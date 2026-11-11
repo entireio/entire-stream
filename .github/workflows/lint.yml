@@ -50,3 +50,12 @@ jobs:
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
         with:
           version: ${{ steps.golangci.outputs.version }}
+
+      # golangci-lint checks only the files built for the OS it runs on; the
+      # _windows.go files are linted by a second run built for Windows.
+      - name: Run golangci-lint for Windows
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9
+        env:
+          GOOS: windows
+        with:
+          version: ${{ steps.golangci.outputs.version }}

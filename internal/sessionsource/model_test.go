@@ -50,7 +50,7 @@ func modelTranscript(path string) Transcript {
 		Agent:      "Test",
 		CWD:        "/work/repo",
 		NewAdapter: func() Adapter { return &lineAdapter{} },
-		Open:       func() (*os.File, error) { return os.Open(path) },
+		Open:       func() (*os.File, error) { return openShared(path) },
 	}
 }
 

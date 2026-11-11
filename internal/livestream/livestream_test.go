@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -459,5 +460,113 @@ func TestRedirectsAreNotFollowed(t *testing.T) {
 				t.Fatalf("the redirect target got %d requests", n)
 			}
 		})
+	}
+}
+
+// slowSource is a fakeSource whose first ResetTo (at Open) waits for
+// release, as a long transcript read again, or an open retried, would.
+type slowSource struct {
+	*fakeSource
+
+	entered, release chan struct{}
+	once, freed      sync.Once
+}
+
+// free lets the waiting ResetTo return; a test's cleanup frees it too, so a
+// regression fails the test instead of hanging it.
+func (s *slowSource) free() { s.freed.Do(func() { close(s.release) }) }
+
+func newSlowSource(events ...livestream.Event) *slowSource {
+	return &slowSource{fakeSource: newFakeSource(events...), entered: make(chan struct{}), release: make(chan struct{})}
+}
+
+func (s *slowSource) ResetTo(seq int64) error {
+	s.once.Do(func() {
+		close(s.entered)
+		<-s.release
+	})
+	return s.fakeSource.ResetTo(seq)
+}
+
+// openSlow opens id with src in the background, once its ResetTo is
+// reached; its result comes on the channel.
+func openSlow(t *testing.T, h *harness, id string, src *slowSource) <-chan error {
+	t.Helper()
+	t.Cleanup(src.free) // before the harness's Close, which runs later
+	done := make(chan error, 1)
+	go func() {
+		s, err := h.c.Open(t.Context(), id, src)
+		if err == nil {
+			t.Cleanup(s.Stop)
+		}
+		done <- err
+	}()
+	select {
+	case <-src.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Open never reached the source's ResetTo")
+	}
+	return done
+}
+
+// A session slow to open (its source read again at length) holds up only
+// its own Open: another session opens, a session is claimed, and a second
+// Open of the slow one is refused meanwhile; then it opens and streams.
+func TestASlowOpenHoldsUpNoOtherSession(t *testing.T) {
+	h := newHarness(t)
+	slow := newSlowSource(openEvent())
+	done := openSlow(t, h, "slow", slow)
+
+	other := make(chan error, 1)
+	go func() {
+		s, err := h.c.Open(t.Context(), "other", newFakeSource(openEvent()))
+		if err == nil {
+			t.Cleanup(s.Stop)
+		}
+		other <- err
+	}()
+	select {
+	case err := <-other:
+		if err != nil {
+			t.Fatalf("Open(other) while slow opens: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Open(other) waited for the slow session's Open")
+	}
+	if err := h.c.Claim("claimed"); err != nil {
+		t.Errorf("Claim while slow opens: %v", err)
+	}
+	if _, err := h.c.Open(t.Context(), "slow", newFakeSource()); err == nil || !strings.Contains(err.Error(), "already open") {
+		t.Errorf("second Open(slow) while it opens: %v, want already open", err)
+	}
+
+	slow.free()
+	if err := <-done; err != nil {
+		t.Fatalf("Open(slow): %v", err)
+	}
+	storedAtLeast(t, h.fs, "slow", 1)
+}
+
+// Close while a session is still opening returns without waiting for it,
+// and that Open then fails as closed and starts no stream.
+func TestCloseDuringAnOpenStartsNothing(t *testing.T) {
+	h := newHarness(t)
+	slow := newSlowSource(openEvent())
+	done := openSlow(t, h, "slow", slow)
+
+	closed := make(chan struct{})
+	go func() { h.c.Close(); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close waited for a session still opening")
+	}
+	slow.free()
+	if err := <-done; err == nil || !strings.Contains(err.Error(), "closed") {
+		t.Fatalf("Open(slow) after Close: %v, want the client closed", err)
+	}
+	time.Sleep(50 * time.Millisecond) // a stream started anyway would have posted by now
+	if got := h.fs.stored("slow"); len(got) != 0 {
+		t.Errorf("the session opening at Close was streamed: %d events", len(got))
 	}
 }

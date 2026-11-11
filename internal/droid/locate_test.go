@@ -69,11 +69,7 @@ func writeSession(t *testing.T, home, folder, cwd, id, calling string, mod time.
 
 func TestFolderNames(t *testing.T) {
 	t.Parallel()
-	for _, tt := range []struct{ dir, droid, cli string }{
-		{"/Users/me/repo", "-Users-me-repo", "-Users-me-repo"},
-		{"/Users/me/my.repo_x", "-Users-me-my.repo_x", "-Users-me-my-repo-x"},
-		{"//a//b/", "-a-b", "--a--b-"},
-	} {
+	for _, tt := range folderNameCases {
 		if got := folderName(tt.dir); got != tt.droid {
 			t.Errorf("folderName(%q) = %q, want %q", tt.dir, got, tt.droid)
 		}
@@ -216,8 +212,8 @@ func TestLatest(t *testing.T) {
 }
 
 // Expect notes the files of the launch folder's session folder, through a
-// link to the checkout as Droid names it, and refuses a folder outside the
-// checkout.
+// link to the checkout as Droid names it (resolved, except on Windows), and
+// refuses a folder outside the checkout.
 func TestExpect(t *testing.T) {
 	t.Parallel()
 	repo, home := realDir(t), t.TempDir()
@@ -226,11 +222,12 @@ func TestExpect(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := Config{Repo: link, Home: home}
+	cwd := linkedCWD(link, repo)
 	s, err := Expect(cfg, link)
-	if err != nil || s.ID != "" || s.File != "" || s.store.folder != folderName(repo) || len(s.before) != 0 {
+	if err != nil || s.ID != "" || s.File != "" || s.store.folder != folderName(cwd) || len(s.before) != 0 {
 		t.Fatalf("no folder yet: %+v, %v", s, err)
 	}
-	writeSession(t, home, "", repo, "before", "", time.Now())
+	writeSession(t, home, "", cwd, "before", "", time.Now())
 	if s, err := Expect(cfg, link); err != nil || !s.before["before.jsonl"] {
 		t.Fatalf("with a session: %+v, %v", s, err)
 	}

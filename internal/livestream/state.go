@@ -262,6 +262,10 @@ func openFile(dir *os.Root, name string, flag int) (*os.File, error) {
 	if err != nil {
 		return nil, err //nolint:wrapcheck // the callers say which file; ErrNotExist must stay recognizable
 	}
+	if err := checkOpened(dir, name, f); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
 	return f, nil
 }
 
@@ -342,11 +346,28 @@ func (st *stateStore) write(name string, e stateEntry) error {
 	}
 	// Rename replaces the name itself: a link planted there is replaced, not
 	// followed.
-	if err := st.dir.Rename(tmp, name); err != nil {
+	if err := st.rename(tmp, name); err != nil {
 		_ = st.dir.Remove(tmp) //nolint:errcheck // best effort; the write failed already
 		return fmt.Errorf("write the stream state: %w", err)
 	}
 	return nil
+}
+
+// renameWait bounds how long rename retries a rename another process's
+// open file blocks (retryRename).
+const renameWait = time.Second
+
+// rename renames tmp to name in st's directory, retrying for up to
+// renameWait while retryRename says another process holds name open.
+func (st *stateStore) rename(tmp, name string) error {
+	deadline := time.Now().Add(renameWait)
+	for pause := time.Millisecond; ; pause = min(2*pause, 50*time.Millisecond) {
+		err := st.dir.Rename(tmp, name)
+		if err == nil || !retryRename(err) || time.Now().After(deadline) {
+			return err //nolint:wrapcheck // write reports it
+		}
+		time.Sleep(pause)
+	}
 }
 
 // close releases the locks and the directory.

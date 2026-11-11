@@ -43,7 +43,9 @@ type LaunchConfig struct {
 
 // Launch runs the agent in this terminal and follows its session (c.follow).
 // Ctrl-C reaches the agent from the terminal and is left to it; the first
-// SIGTERM or SIGHUP is forwarded, and a second one kills the agent. When the
+// SIGTERM or SIGHUP is forwarded (on Windows, where a closed console, a
+// logoff or a shutdown reads as SIGTERM, the console sends it to the agent
+// itself), and a second one kills the agent. When the
 // agent exits, the session's last lines are read, it is closed and flushed
 // (c.follow's end), and the agent's exit code is returned. A SIGTERM or
 // SIGHUP during that wind-down stops the streams at once, leaving them
@@ -51,6 +53,10 @@ type LaunchConfig struct {
 // InterruptGrace: one sooner is the rest of the Ctrl-C presses that quit
 // the agent, and the session is closed as usual.
 func Launch(ctx context.Context, c LaunchConfig) error {
+	cmd := exec.CommandContext(context.WithoutCancel(ctx), c.Bin, c.Args...) //nolint:gosec // the user's agent and arguments
+	if err := prepareAgent(cmd); err != nil {
+		return fmt.Errorf("run %s: %w", c.Program, err)
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	end := make(chan struct{})
@@ -67,7 +73,6 @@ func Launch(ctx context.Context, c LaunchConfig) error {
 	signals := make(chan os.Signal, 4)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(signals)
-	cmd := exec.CommandContext(context.WithoutCancel(ctx), c.Bin, c.Args...) //nolint:gosec // the user's agent and arguments
 	cmd.Dir = c.Dir
 	if len(c.Env) > 0 {
 		cmd.Env = append(os.Environ(), c.Env...) // the last of a name wins
@@ -96,7 +101,7 @@ func Launch(ctx context.Context, c LaunchConfig) error {
 			case sig == os.Interrupt: // Ctrl-C reached the agent from the terminal
 			case !forwarded:
 				forwarded = true
-				_ = cmd.Process.Signal(sig) //nolint:errcheck // the agent may have exited already
+				forwardSignal(cmd.Process, sig)
 			default:
 				// The agent ignored the first one: whoever sent them wants it gone.
 				c.Status.Printf("%v again: killing %s", sig, c.Program)

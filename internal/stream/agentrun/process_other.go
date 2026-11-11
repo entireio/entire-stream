@@ -18,3 +18,9 @@ func processRunning(pid int) bool {
 	_ = p.Release()
 	return true
 }
+
+// forwardSignal does nothing here: Windows sends a process only os.Kill, and
+// the SIGTERM this process sees (its console closed, a logoff or a shutdown)
+// is a console event Windows sends to every process on the console, the
+// agent included.
+func forwardSignal(*os.Process, os.Signal) {}

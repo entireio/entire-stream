@@ -101,6 +101,8 @@ func TestStatusLogOpenedLateStaysInOrder(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "run.log")
 	s := NewStatus(io.Discard, "Codex", "codex", "")
+	// Windows can't remove the TempDir while the log or its directory is open.
+	t.Cleanup(func() { s.mu.Lock(); defer s.mu.Unlock(); s.closeLog() })
 	s.Line("Waiting for the new session's file")
 	time.Sleep(1100 * time.Millisecond) // the log's stamps are whole seconds
 	s.Line("Found the new session")
