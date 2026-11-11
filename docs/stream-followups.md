@@ -693,7 +693,7 @@ what, why, and where it goes, following
     `livestream` (`state.go` `put`/`save`/`rename`, `lock_windows.go`
     `retryRename`).
 
-66. **Windows: keep Claude's transcript open between reads.** What: check
+71. **Windows: keep Claude's transcript open between reads.** What: check
     whether Claude Code ever replaces its transcript (a rename over it, a
     delete and create; e.g. through `write-file-atomic`) and, if it never
     does, set `Transcript.NeverReplaced` in `internal/claude`, as Pi does.
@@ -706,7 +706,7 @@ what, why, and where it goes, following
     replace theirs. Where: `internal/claude` (`claude.go`, the
     `sessionsource.Transcript`), checked against a real Claude on Windows.
 
-67. **Windows: a transcript kept open and renamed away.** What: see a
+72. **Windows: a transcript kept open and renamed away.** What: see a
     transcript kept open between reads (`NeverReplaced`) that was renamed
     to another name, e.g. by comparing the handle's final path
     (`GetFinalPathNameByHandle`) with the transcript's. Why: its link count
@@ -716,7 +716,7 @@ what, why, and where it goes, following
     expected to. Where: `sessionsource` (`park_windows.go`; the path would
     have to come with the `Transcript`).
 
-68. **Windows: Pi's transcript held if Pi starts renaming over it.** What:
+73. **Windows: Pi's transcript held if Pi starts renaming over it.** What:
     recheck Pi's session writes on each Pi upgrade, and drop
     `NeverReplaced` in `internal/pi` if Pi ever replaces its session file
     by a rename (e.g. `write-file-atomic`). Why: on Windows Pi's transcript
