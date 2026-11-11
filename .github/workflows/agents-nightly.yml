@@ -44,6 +44,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: jdx/mise-action@f10502fc09dadecfefb962fff68ce77213930204 # v4
+        with:
+          install_args: go # the tests need only Go
 
       - name: Install the latest ${{ matrix.agent }}
         run: |
@@ -63,7 +65,7 @@ jobs:
           if [ "${{ matrix.agent }}" = cursor ] && [ -z "$CURSOR_API_KEY" ]; then
             echo "::warning::CURSOR_API_KEY is not set: the Cursor contract test skips"
           fi
-          go test -tags agentcontract -run TestContract -count=1 -v ./internal/${{ matrix.agent }}/
+          go test -tags agentcontract -run TestContract -count=1 -timeout 18m -v ./internal/${{ matrix.agent }}/
 
   # A nightly failure nobody sees is no check: keep one open issue while any
   # agent fails.

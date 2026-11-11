@@ -24,7 +24,7 @@ run = "gotestsum --format pkgname --format-icons text --format-hide-empty-pkg --
 
 [tasks."test:agents"]
 description = "Run the agent contract tests against the claude, pi, droid and cursor-agent on PATH (docs/agent-contract-tests.md)"
-run = "go test -tags agentcontract -run TestContract -count=1 ./internal/claude/ ./internal/pi/ ./internal/droid/ ./internal/cursor/"
+run = "go test -tags agentcontract -run TestContract -count=1 -timeout 18m ./internal/claude/ ./internal/pi/ ./internal/droid/ ./internal/cursor/"
 
 [tasks."test:ci"]
 description = "Run unit tests with race detection (what CI runs)"

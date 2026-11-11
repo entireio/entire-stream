@@ -1,4 +1,4 @@
-//go:build agentcontract
+//go:build agentcontract && unix
 
 package droid
 

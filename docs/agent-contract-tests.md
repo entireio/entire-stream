@@ -32,7 +32,7 @@ Each runs in folders chosen to exercise the naming rules
 | plain | the layout |
 | punctuation (`my.repo_v2 (x)`) | how dots, `_`, spaces and parentheses are encoded |
 | unicode (`répo-😀`) | non-ASCII and UTF-16 surrogate pairs |
-| subfolder | a launch folder inside the checkout; skipped for Cursor until follow-up 62 is fixed (it writes the transcript under the git root's folder) |
+| subfolder | a launch folder inside the checkout; skipped for Cursor until follow-up 64 is fixed (it writes the transcript under the git root's folder) |
 | long (over 200 characters) | Claude's cut-and-hash store names; skipped for Pi, Droid and Cursor, which don't shorten names and can't start there |
 | symlink | launched through a link: names come from the resolved path |
 
@@ -44,12 +44,16 @@ adds, so the agent names the session itself: `Latest` must pick it.
 | Claude | `claude -p --session-id <id>`, then `claude -p` | none: it writes the transcript, then fails "Not logged in" |
 | Pi | `pi -p --session <file>`, then `pi -p` | a dummy `ANTHROPIC_API_KEY` |
 | Droid | `droid exec` (the stream command refuses it, but it writes where an interactive droid does) | a dummy `FACTORY_API_KEY` |
-| Cursor | interactive, in a pseudo-terminal (`script`): `--print` ignores `--new-session-id` | a real login: `CURSOR_API_KEY`, or `cursor-agent login`; skipped without |
+| Cursor | interactive, in a pseudo-terminal (`script`): `--print` ignores `--new-session-id` | a real login: `CURSOR_API_KEY`, or a `cursor-agent login` the agent sees with the test's empty folders (macOS's keychain, not Linux's config folder); skipped without |
 
-Claude, Pi and Droid always run with no login or a dummy key, even when a
-real one is in the environment (Claude's `ANTHROPIC_API_KEY`, OAuth token
-and Bedrock/Vertex switches are removed): no model is called and nothing is
-spent. Cursor makes one real model call per case.
+Claude, Pi and Droid run with no login or a dummy key, even when a real
+one is in the environment: Claude's `ANTHROPIC_API_KEY`, OAuth token and
+Bedrock/Vertex switches are removed, and its separate config folder hides
+the login a `claude` made (the macOS keychain one included). Not covered:
+a key supplied by an organisation's managed settings (an `apiKeyHelper`),
+which Claude would still use, for one small call per run. Otherwise no
+model is called and nothing is spent. Cursor makes one real model call per
+case.
 
 Cursor's cases run one at a time: cursor-agents started together stall. It
 runs in `script`, which starts it in its own session; `RunTTY` stops that
@@ -76,7 +80,8 @@ reach their APIs.
 
 ## Not covered
 
-- The flags the stream command parses to choose the session (follow-up 63).
+- The options the stream command reads to choose the session, now read
+  without the agents' option tables (follow-ups 62 and 63).
 - The content of the transcript lines, which `github.com/entireio/cli`'s
   adapters read; `stream-replay --check` covers it against a recorded
   transcript.

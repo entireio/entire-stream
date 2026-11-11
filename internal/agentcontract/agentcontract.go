@@ -154,13 +154,27 @@ func Env(set ...string) []string {
 // Run runs an agent once in c.Cwd and waits for it to exit. The agent's
 // exit status is ignored: with a dummy API key the request fails, after
 // the session is written. Its output is logged.
+//
+// The agent runs in its own process group, which the run timeout kills
+// whole, and which is killed once the agent exits: a helper it started
+// (a node worker, an MCP server) neither outlives the test nor, holding
+// the output pipe, keeps Run waiting.
 func Run(t *testing.T, c Checkout, env []string, command string, args ...string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), runTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, command, args...)
 	cmd.Dir, cmd.Env = c.Cwd, withPWD(env, c.Cwd)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.WaitDelay = 5 * time.Second
 	out, err := cmd.CombinedOutput()
+	if cmd.Process != nil {
+		// What the agent left running, if anything.
+		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil && !exited(err) {
+			t.Errorf("stop %s's group %d: %v", command, cmd.Process.Pid, err)
+		}
+	}
 	t.Logf("%s %s (in %s): %v\n%s", command, strings.Join(args, " "), c.Cwd, err, tail(out))
 	if ctx.Err() != nil {
 		t.Fatalf("%s did not exit within %v", command, runTimeout)
@@ -210,6 +224,9 @@ func RunTTY(t *testing.T, c Checkout, env []string, done func() bool, command st
 	}
 	if ok {
 		time.Sleep(time.Second) // let it finish the write done saw begin
+	}
+	if agent == 0 { // done, or the deadline, came before a poll saw it
+		agent = child(t, cmd.Process.Pid)
 	}
 	if agent != 0 {
 		stopGroup(t, agent, command)

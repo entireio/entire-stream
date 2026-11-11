@@ -1,4 +1,4 @@
-//go:build agentcontract
+//go:build agentcontract && unix
 
 package cursor
 
@@ -26,10 +26,14 @@ import (
 func TestContractTranscriptPlace(t *testing.T) {
 	version := agentcontract.Require(t, "cursor-agent")
 	// cursor-agent status reports only a saved login (cursor-agent login),
-	// not CURSOR_API_KEY, which the agent itself uses.
+	// not CURSOR_API_KEY, which the agent itself uses. It is asked with the
+	// cases' empty folders: a login saved in the config folder (Linux) is
+	// not there for the agent, one in the keychain (macOS) is.
 	if os.Getenv("CURSOR_API_KEY") == "" {
-		if out, err := exec.CommandContext(t.Context(), "cursor-agent", "status").CombinedOutput(); err != nil || !strings.Contains(string(out), "Logged in") {
-			t.Skipf("cursor-agent is not logged in (set CURSOR_API_KEY): %v %s", err, out)
+		status := exec.CommandContext(t.Context(), "cursor-agent", "status")
+		status.Env = agentcontract.Env("CURSOR_DATA_DIR="+agentcontract.Home(t), "CURSOR_CONFIG_DIR="+agentcontract.Home(t))
+		if out, err := status.CombinedOutput(); err != nil || !strings.Contains(string(out), "Logged in") {
+			t.Skipf("cursor-agent is not logged in where the test runs it (set CURSOR_API_KEY): %v %s", err, out)
 		}
 	}
 	for _, c := range agentcontract.Checkouts(t) {
@@ -38,8 +42,8 @@ func TestContractTranscriptPlace(t *testing.T) {
 				t.Skip("cursor-agent doesn't shorten a long folder name: it writes no session there")
 			}
 			if c.Name == "subfolder" {
-				// The fix for follow-up 62 removes this skip.
-				t.Skip("follow-up 62: cursor-agent writes the transcript under the git root's projects folder, not the subfolder's Expect predicts")
+				// The fix for follow-up 64 removes this skip.
+				t.Skip("follow-up 64: cursor-agent writes the transcript under the git root's projects folder, not the subfolder's Expect predicts")
 			}
 			// Not in parallel: cursor-agents started together stall.
 			data, config := agentcontract.Home(t), agentcontract.Home(t)

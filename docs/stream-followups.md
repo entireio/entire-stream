@@ -669,7 +669,7 @@ what, why, and where it goes, following
 
 ## Agent contract tests
 
-62. **A session launched in a subfolder: the transcript is under the git
+64. **A session launched in a subfolder: the transcript is under the git
     root's folder.** What: predict, and look for, a Cursor transcript in
     the projects folder named after the workspace Cursor picks (the git
     root of the folder it runs in), not after that folder. Why: the agent
@@ -685,18 +685,7 @@ what, why, and where it goes, following
     folder from the workspace root, the bucket from the cwd); the fix
     removes the contract test's skip of `subfolder`.
 
-63. **The flags the stream command parses.** What: a contract test that
-    compares each agent's `--help` (options, which take a value,
-    subcommands) with what `scanClaudeArgs`, `scanPiArgs`,
-    `scanDroidArgs` and `scanCursorArgs` know of them and the subcommand
-    lists (`piSubcommands`, ...).
-    Why: the location tests (`docs/agent-contract-tests.md`) check where
-    sessions are written, not how the arguments that choose them are
-    read; a new option taking a value would have its value read as an
-    option. Where: `internal/stream/<agent>` (a `contract_test.go`, build
-    tag `agentcontract`).
-
-64. **The contract tests on Windows.** What: run the agent contract tests
+65. **The contract tests on Windows.** What: run the agent contract tests
     on `windows-latest` for Claude, Pi and Droid once Windows ships
     (follow-up 14): a Windows `Run` in `agentcontract` (it is unix-only:
     process groups, `script`), the agents' Windows installers, and a matrix
