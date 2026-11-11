@@ -93,12 +93,24 @@ linters:
       enable-all: true
     unparam:
       check-exported: true
+    wrapcheck:
+      # entire stream's own packages (the root command, agentrun and the
+      # agents' commands) return complete errors, some of which must stay
+      # unwrapped (an agent's exit code, a refused session).
+      ignore-package-globs:
+        - github.com/entireio/entire-stream/internal/stream/*
   exclusions:
     presets:
       - comments
       - std-error-handling
     rules:
       - path: _test\.go
+        linters:
+          - gosec
+          - wrapcheck
+          - forbidigo
+      # Test support: fakes and fixtures for the tests of internal/stream.
+      - path: internal/stream/streamtest/
         linters:
           - gosec
           - wrapcheck

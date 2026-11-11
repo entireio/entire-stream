@@ -58,7 +58,8 @@ The layers, what each one hides, and where future additions go are described in
 Dependencies point down only. No package imports a sibling or a package above it.
 
 ```text
-                 streamcmd            wiring only: flags, builds and connects the rest
+                 stream               wiring only: the root command, attach, list;
+                   |                  stream/claude (one per agent), on stream/agentrun
                 /     |     \     \
            claude     |      \    entireapi
               \       |       \
@@ -74,7 +75,9 @@ Dependencies point down only. No package imports a sibling or a package above it
 | `internal/claude` | Where Claude transcripts live (finding a session, listing the checkout's), which changes concern it, building the Claude adapter | HTTP, git, seq/ack, event shapes, Claude's settings | `sessionsource`, `trigger`, `cli/transcript` (`NewClaudeAdapter`), `localfs` (no `net/http`) |
 | `internal/trigger` | Native file notifications on folders, the debounce, the end settle | Sessions, transcripts, agents, HTTP | `localfs`, `fsnotify` |
 | `internal/entireapi` | Token and repo target from the `entire` CLI, caching | Everything else | stdlib (`os/exec`) |
-| `internal/streamcmd` | `entire stream` (`claude`, `attach`, `list`, `agent-help`), flags, git, wiring | Any internals | all of the above, `localfs` |
+| `internal/stream` | `entire stream`: a cobra root that only lists its subcommands; `attach` and `list`, which route a session to its agent's command; `version`, `agent-help` | Any agent's internals | `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra` |
+| `internal/stream/claude` (and `stream/pi`, `stream/droid`, `stream/cursor`) | One agent's command (`entire stream claude`): its flags and `-h`, the reading of claude's arguments, its run, `Attach` and `List` | Another agent | `stream/agentrun`, `internal/claude`, `spf13/cobra` |
+| `internal/stream/agentrun` | What the agent commands share: the checkout (git) and its state folder, the stream (`StartStreaming`), running the agent (`Launch`), `AttachSession`, the status and its logs | Any agent | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` |
 
 The agent package's only jobs are *where* the transcript is and *when* it
 changed. Code it took from the prototype's `internal/streamobserver` (safe
@@ -422,7 +425,7 @@ must match `[A-Za-z0-9._:-]{1,128}` (Claude's UUIDs and
 `Config.StateDir`, `<checkout>/.entire/tmp/streams/` in the command.
 `livestream` knows nothing about git: keeping the directory out of git is the
 caller's job (`.entire/tmp/` is ignored by the CLI's `.entire/.gitignore`; if a
-repo lacks that rule, `streamcmd` adds `/.entire/tmp/` to git's local
+repo lacks that rule, `stream/agentrun` adds `/.entire/tmp/` to git's local
 `info/exclude`). An empty `StateDir` keeps the state in memory only.
 
 A file per session (subagents included), `<name>.json`, with its lock
@@ -618,8 +621,16 @@ entire stream claude [--context NAME] [-- claude-args…]   start a Claude sessi
 entire stream attach claude:<session-id> [--context NAME]  stream a session that is already open
 entire stream list                                         recent sessions of this checkout, as claude:<id>
 entire stream version                                      this build's version
-entire stream agent-help [--json]
+entire stream agent-help [command] [--json]
 ```
+
+`entire stream` itself is a cobra root with no action: with no command (or
+`-h`, `help`) it lists the subcommands. Each subcommand parses its own
+arguments (cobra passes them through untouched) and prints its own `-h`,
+which `entire stream help <command>` shows too. `agent-help` is the list
+followed by every listed command's `-h`, so an agent learns how to call them
+(`--json` wraps it as the plugin's JSON help); `agent-help <command>` is that
+command's `-h`.
 
 The only flag is `--context NAME`, on `claude` and `attach` (`ENTIRE_CONTEXT`
 works too; the CLI's global `entire --context NAME stream …` does not reach
@@ -636,10 +647,10 @@ development, `ENTIRE_STREAM_API` and `ENTIRE_STREAM_REPO_ID` (above).
 1. Resolves the checkout (git's root of the current folder), the Claude
    home and `claude`. Claude runs in the current folder, except for a
    `--resume` (below).
-2. Chooses the session from the arguments after `--`, read the way claude's
-   parser reads them (values attached, `--resume=<id>`, `-r<id>`, or
-   separate; other options' values, which may look like options, skipped;
-   short options combined, `-pc`; nothing after `--`):
+2. Chooses the session from the arguments after `--`, reading only the
+   options below, each a whole argument (`--resume=<id>` too) before a
+   `--` of claude's; claude's other options are passed on unread, so a
+   value of one that looks like these (`-p --resume`) is taken for it:
    - none of the flags below: a new UUID, added as `--session-id <uuid>`
      before the user's arguments;
    - `--session-id <uuid>`: that session (it must be a UUID);
@@ -773,7 +784,7 @@ stream state read without its locks and never through a symbolic link.
 ### `entire stream version`
 
 Prints `entire-stream <version>`: the release's version, which goreleaser
-sets at release (`-X …/internal/streamcmd.version={{.Version}}`, e.g.
+sets at release (`-X …/internal/stream/agentrun.version={{.Version}}`, e.g.
 `0.1.0`), else the main module's version the Go toolchain stamped (`go
 install …@<version>`'s, or for `go build` in a checkout a pseudo-version,
 `+dirty` with uncommitted changes), else `dev`; then, when the build
@@ -823,7 +834,7 @@ Each package with fakes at its boundary:
   per tool call, and none with a nil `Subagents`.
 - `claude`: transcript files written line by line, with a recording
   `Starter`.
-- `streamcmd`: a fake `claude` script (recording its arguments, writing a
+- `stream/claude`: a fake `claude` script (recording its arguments, writing a
   transcript for its `--session-id` or `--resume`) and a fake ingest; no
   request carries a planted secret, and a failing scanner stops the stream
   before any records are sent, with the reason in the summary.
