@@ -32,6 +32,10 @@ code: the Claude, Pi, Factory AI Droid and Cursor live streams.
 - `internal/stream/streamtest`: test support for `internal/stream`'s
   packages (fake agents and `entire` on `PATH`, an `httptest` ingest, log
   checks); only tests import it.
+- `internal/agentcontract`: helpers for the agent contract tests (build tag
+  `agentcontract`, `mise run test:agents`, nightly in CI), which check that
+  the real agents still write their sessions where the agent packages look
+  ([docs](docs/agent-contract-tests.md)). No live stream behaviour.
 
 Follow [the spec](docs/specs/claude-stream.md),
 [the architecture](docs/stream-architecture.md) and

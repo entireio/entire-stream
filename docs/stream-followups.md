@@ -713,3 +713,52 @@ what, why, and where it goes, following
     would show in `self-update.log`). On Windows this needs a CLI with
     entireio/cli#3074: earlier ones can't replace a running
     `bin\entire-stream.exe`, so the upgrade fails while any run is going.
+
+## Agent contract tests
+
+66. **A session launched in a subfolder: the transcript is under the git
+    root's folder.** What: predict, and look for, a Cursor transcript in
+    the projects folder named after the workspace Cursor picks (the git
+    root of the folder it runs in), not after that folder. Why: the agent
+    contract test (`internal/cursor/contract_test.go`, `subfolder`) found
+    that cursor-agent 2026.11.05, launched in `<repo>/pkg/sub`, writes
+    `projects/<folderName(repo)>/agent-transcripts/<id>/<id>.jsonl`, while
+    its chat stays in the subfolder's bucket (`chats/<md5(pkg/sub)>`,
+    `meta.json` cwd `pkg/sub`). `Expect` uses `folderName(pkg/sub)`, so
+    `entire stream cursor` run from a subfolder waits for a transcript that
+    never appears; `Locate` and `List` derive the same folder from the
+    chat's cwd. The root, a symlinked checkout and other folder names
+    match. Where: `cursor` (`Expect`, `Locate`, `List`: the transcripts
+    folder from the workspace root, the bucket from the cwd); the fix
+    removes the contract test's skip of `subfolder`.
+
+67. **Cursor's contract test on Windows.** What: run
+    `internal/cursor/contract_test.go` on `windows-latest`: a Windows
+    `RunTTY` in `agentcontract` that gives cursor-agent a pseudo-console
+    (ConPTY: `CreatePseudoConsole` in `golang.org/x/sys/windows`), and a
+    Cursor entry for Windows in `agents-nightly.yml` with Cursor's Windows
+    installer. Why: Claude, Pi and Droid's contract tests run on Windows,
+    but Cursor's needs a terminal, since with `--print` cursor-agent
+    ignores `--new-session-id`, and its `RunTTY` uses `script(1)`, which
+    Windows lacks. Cursor's Windows naming (its MD5 of the path, the drive
+    letter in the projects folder) is checked against a real cursor-agent
+    only by hand (follow-up 14). Where: `internal/agentcontract`
+    (`run_windows.go`), the Cursor test's `unix` build tag,
+    `.github/workflows/agents-nightly.yml`.
+
+68. **Windows: a Pi or Droid session started through a link.** What: find,
+    in `Locate`, `Latest` and `List`, a session whose recorded cwd is a
+    link (or junction) to a folder of the checkout: resolve the header's
+    cwd before checking it is inside the checkout and, for Pi, look in the
+    session folder named after it. Why: Windows doesn't resolve links in a
+    process's current folder, so pi 1.5.2 and droid 1.8.0 started directly
+    (not through `entire stream`, whose `LaunchDir` starts them in the
+    resolved folder) in `C:\...\linked`, a link to the checkout, write
+    `linked` as the header's cwd, and Pi without `--session` also names
+    its session folder after it (`--C--...-linked--`); Droid names its
+    folder after the resolved path. `entire stream attach`, `list` and a
+    `--continue` miss those sessions. On Unix the cwd is the resolved path,
+    and Claude resolves it on Windows too (its case passes). Found by the
+    contract tests' `symlink` case on `windows-latest`, which Pi and Droid
+    skip there until this is fixed. Where: `pi` and `droid` (`locate.go`,
+    `checkout.contains`), the tests' skips.

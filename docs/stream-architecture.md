@@ -60,10 +60,11 @@ protocol    │ livestream                                             │ ─�
 | Transcript | `internal/sessionsource` | `livestream`, `cli/transcript` (`Record`), `cli/redact` (`JSONLBytes`) | which agent, hooks, file watching, HTTP |
 | Protocol | `internal/livestream` | stdlib | agents, transcripts, the CLI library, the `entire` binary |
 | Shared | `internal/localfs` | stdlib | everything: rooted file helpers only |
+| Shared | `internal/agentcontract` (build tag `agentcontract`) | stdlib, `x/sys/windows` (a job object, on Windows) | everything: the agent contract tests' helpers (checkouts, runs, snapshots), imported only by the agent packages' `contract_test.go` |
 
 `internal/archtest` checks each row. Every package of the module must be
 listed in it as final (the layers, `trigger` among them, `cmd/entire-stream`,
-`tools/stream-replay`, `tools/live-session-fake`) or shared (`localfs`, the test itself), so a new
+`tools/stream-replay`, `tools/live-session-fake`) or shared (`localfs`, `agentcontract`, `stream/streamtest`, the test itself), so a new
 one is placed on purpose.
 
 ### Protocol: `livestream`
