@@ -313,6 +313,9 @@ func TestParseInterleaved(t *testing.T) {
 		{[]string{"a", jsonFlag, "b", "--context=c", "d"}, []string{"a", "b", "d"}, "c", true},
 		{[]string{"a", "--", jsonFlag, "-"}, []string{"a", jsonFlag, "-"}, "", false},
 		{[]string{"-", "a"}, []string{"-", "a"}, "", false},
+		// -- as --context's value doesn't end the flags.
+		{[]string{"a", contextOption, "--", jsonFlag, "b"}, []string{"a", "b"}, "--", true},
+		{[]string{"a", jsonFlag, "--", contextOption}, []string{"a", contextOption}, "", true},
 	} {
 		var o listOptions
 		flags := listFlags(&o, io.Discard)
