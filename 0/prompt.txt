@@ -1,0 +1,52 @@
+<cross-session-message from="bridge:session_01UTZt7CqgvyCPaTrnTqkgy4" from-name="windows-test" from-mode="prompting">
+456f766 on Windows: all four checks PASS. Attach exits by itself about 2.4 s after a delete, for both Pi and Claude.
+Setup: Server 2025, Defender on, isolated homes, fake entire, a logging ingest, transcripts written with Node 26.13 fs calls, `es.exe attach <agent>:<id>`.
+Not run in the background: the agent I had used before was stopped. It's a short check, so I ran it directly.
+
+1. Pi (kept handle), unlinkSync while streaming: PASS.
+- attach exited by itself 2.37 s after the unlink, exit code 1.
+- Console:
+  - "stopped streaming pi:<id>: 11 events delivered in 6s"
+  - "streaming stopped: Pi session <id>: read events: sessionsource: the transcript was deleted or moved away, so its stream stops: session <id>: sessionsource: reopening transcript of session <id>: open session file: inspect file 2026-…_<id>.jsonl: statat …: The system cannot find the file specified."
+- Status log: the same "live stream <id> stopped: …deleted or moved away…", then "session <id>: open (the next run or attach resumes it), 11 events acked", then "streaming ended".
+- The ingest had all 11 events (open + 10 records) on one stream. As expected, no session.close is sent, so the stream is left open.
+
+2. Claude (parked, the resume path), unlinkSync: PASS.
+- Exited by itself 2.36 s after the unlink, exit code 1.
+- Same messages ("open transcript file: … The system cannot find the file specified."), 11 events on one stream.
+
+3. Rename over the transcript: PASS, as before.
+- Pi (held): Node renameSync failed with "EPERM: operation not permitted, rename '…jsonl.tmp' -> '…jsonl'". Streaming carried on: the 2 lines appended afterwards arrived on the same stream (seq 12–13). attach was still running 12 s later.
+- Claude (parked): renameSync ok. The log says "transcript shrank or was replaced: … a different file is at its path now; starting a new stream". A 2nd stream got session.open + the 3 new lines, then the 2 appended lines (seq 1–6). attach was still running.
+- Extra check, unlink then immediately recreate at the same path:
+  - Pi (kept handle): "a different file is at its path now; starting a new stream", and the new stream got all 5 lines. Not "gone", and attach kept running.
+  - Claude (parked): same.
+
+4. Tests:
+- `go test -count=1 -v -run 'TestDeletedTranscriptIsGone|TestAttachEndsWhenTheTranscriptIsDeleted' ./internal/sessionsource/ ./internal/stream/...`:
+  - TestDeletedTranscriptIsGone: PASS, both NeverReplaced=false and NeverReplaced=true (1.46 s).
+  - TestAttachEndsWhenTheTranscriptIsDeleted: SKIP on Windows, "attach_pi_test.go:41: fake agents and entire are shell scripts". Check 1 covers it by hand.
+- Full `go test -count=1 ./...`: PASS, 19 packages ok, exit 0.
+
+Side note for the harness: the Pi session path here is about 295 characters. PowerShell 5.1 can't create or delete it, but Go (entire-stream) and Node handle it fine.
+
+Cleanup: worktree removed, ingest stopped, test folders deleted, no processes left. The user's checkout is clean. Nothing committed or pushed.
+</cross-session-message>
+
+---
+
+<task-notification>
+<task-id>b2hhkufg3</task-id>
+<tool-use-id>toolu_014rKK4J3HmJHmdRLUBcuUXi</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-worktree-silver-cloud-a60f/644e067a-3bca-4969-b494-fbbe6a41f881/tasks/b2hhkufg3.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for the CI test run and report job results" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+when budget test will fail? how should read those tet?
+
+---
+
+can you add as test documentation/comment the typical change that would trigger it? it's easier to understard what we are trying to mesaure
