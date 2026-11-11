@@ -107,11 +107,6 @@ what, why, and where it goes, following
 
 ## Client robustness
 
-10. **`Retry-After` and jitter.** What: honour `Retry-After` on 429/503 and add
-    jitter to the backoff. Why: the backoff (250 ms doubling to 10 s) ignores
-    the server's hint, and many clients after an outage retry in lockstep.
-    Where: `livestream` (`Stream.retry`, `Client.backoff`).
-
 11. **A refused stream is resumed on every run.** What: remember a terminal
     refusal (`stream_superseded`, `session_too_large`, other 4xx) in the stream
     state, and decide per code whether a later run skips the session or starts
@@ -641,7 +636,8 @@ what, why, and where it goes, following
     summary of a session left open, the events read but not yet acked from
     the stream itself, not from the saved state. Why: `Status.Summary`
     (`stream/agentrun`) prints `LastAck` of `LastSeq` from the state file, which
-    `livestream` saves only on an ack, a reset, a new stream or close. When
+    `livestream` saves only on an ack (at most every 2 s), a reset, a new
+    stream, close or the stream's end. When
     the server refused every send (a local entire-api whose auth was down
     returned 503 throughout), four events waited and the summary read "0 of
     0 events acked", as if there were nothing to send. Nothing was lost:
@@ -691,8 +687,34 @@ what, why, and where it goes, following
     `ERROR_ACCESS_DENIED`, the same code as a real permission error, so
     narrowing it to sharing violations would not tell them apart.
     Releasing `st.mu` needs the writes of one session kept in order (an
-    older entry renamed after a newer one would win). Where: `livestream`
-    (`state.go` `put`/`rename`, `lock_windows.go` `retryRename`).
+    older entry renamed after a newer one would win). Acks alone are now
+    written at most every 2 s per session (`stateStore.put`), so the lock
+    is taken for a rename far less often than once per ack. Where:
+    `livestream` (`state.go` `put`/`save`/`rename`, `lock_windows.go`
+    `retryRename`).
+
+66. **Windows: keep Claude's transcript open between reads.** What: check
+    whether Claude Code ever replaces its transcript (a rename over it, a
+    delete and create; e.g. through `write-file-atomic`) and, if it never
+    does, set `Transcript.NeverReplaced` in `internal/claude`, as Pi does.
+    Why: on Windows a transcript that may be replaced is closed at each end
+    of file and reopened at the next wake, about 6 ms per wake with
+    Defender and up to 1 s with 50 sessions on 2 cores (windows-test, Pi,
+    before Pi kept it open). Claude's transcripts are append-only to the
+    stream, but whether its code ever replaces one was not traced, and a
+    held transcript would make such a rename fail. Droid and Cursor do
+    replace theirs. Where: `internal/claude` (`claude.go`, the
+    `sessionsource.Transcript`), checked against a real Claude on Windows.
+
+67. **Windows: a transcript kept open and renamed away.** What: see a
+    transcript kept open between reads (`NeverReplaced`) that was renamed
+    to another name, e.g. by comparing the handle's final path
+    (`GetFinalPathNameByHandle`) with the transcript's. Why: its link count
+    (`samePath`) shows a delete or a POSIX rename over it, but not a rename
+    of it elsewhere with a new file then created at its path: the source
+    would read on in the moved file. Pi never does that; nothing else is
+    expected to. Where: `sessionsource` (`park_windows.go`; the path would
+    have to come with the `Transcript`).
 
 ## Distribution
 

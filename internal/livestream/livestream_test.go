@@ -570,3 +570,23 @@ func TestCloseDuringAnOpenStartsNothing(t *testing.T) {
 		t.Errorf("the session opening at Close was streamed: %d events", len(got))
 	}
 }
+
+// A 503's Retry-After is honoured: the retry waits at least that long, even
+// when the backoff would retry sooner.
+func TestRetryAfterIsHonoured(t *testing.T) {
+	h := newHarness(t, func(c *livestream.Config) { c.MinBackoff, c.MaxBackoff = time.Millisecond, time.Millisecond })
+	h.fs.script("s1", fault{status: http.StatusServiceUnavailable, retryAfter: "1"})
+	events := session(2, true)
+	s := h.open("s1", newFakeSource(events...))
+	if err := waitDone(t, s); err != nil {
+		t.Fatal(err)
+	}
+	posts := h.fs.postsOfS1()
+	if len(posts) < 2 {
+		t.Fatalf("%d POSTs, want the refused one and its retry", len(posts))
+	}
+	if d := posts[1].at.Sub(posts[0].at); d < time.Second || d > 3*time.Second {
+		t.Errorf("retried %v after a 503 with Retry-After: 1, want 1 to 2 s", d)
+	}
+	checkStored(t, h.fs, "s1", events)
+}

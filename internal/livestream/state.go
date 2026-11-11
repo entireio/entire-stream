@@ -141,7 +141,22 @@ type stateStore struct {
 	entries map[string]stateEntry
 	locks   map[string]*os.File // the claimed sessions' locks
 	lastErr string              // the last write error reported, to report each one once
+
+	// A session's file is written at most once per saveEvery for an ack
+	// (put with now unset): the first at once, the latest of those that
+	// follow when the interval is over (due), and at the stream's end or the
+	// client's Close (flush).
+	saveEvery time.Duration
+	saved     map[string]time.Time   // when a session's file was last written
+	due       map[string]*time.Timer // a session's pending write
+	writes    int                    // files written, for tests
 }
+
+// saveEvery is how often, at most, a session's file is written for an ack
+// alone. A file left behind by a crash may hold an ack up to this old: the
+// next run resends the events after it, which the server drops as
+// duplicates (begin).
+const saveEvery = 2 * time.Second
 
 // maxStateBytes bounds a session's state file: its entry is small.
 const maxStateBytes = 64 << 10
@@ -151,7 +166,10 @@ const maxStateBytes = 64 << 10
 // their locks are never used through a symbolic link: a link planted in the
 // checkout is refused, so nothing is written outside it.
 func openState(dir, holder string) (*stateStore, error) {
-	st := &stateStore{entries: map[string]stateEntry{}, locks: map[string]*os.File{}, holder: holderRecord(holder)}
+	st := &stateStore{
+		entries: map[string]stateEntry{}, locks: map[string]*os.File{}, holder: holderRecord(holder),
+		saveEvery: saveEvery, saved: map[string]time.Time{}, due: map[string]*time.Timer{},
+	}
 	if dir == "" {
 		return st, nil
 	}
@@ -299,10 +317,14 @@ func (st *stateStore) get(id string) (stateEntry, bool) {
 }
 
 // put saves the stream of session id, which the client has claimed, and
-// writes its file. A write error is passed to warn once (until a different
-// one occurs); the entry stays in memory and the next put writes it again.
-// Losing the file only means a new stream on the next run.
-func (st *stateStore) put(id string, e stateEntry, warn func(format string, args ...any)) {
+// writes its file: at once when now is set (a new stream, a lower ack, the
+// session's close: anything a resume needs beyond an ack), else at most
+// once per saveEvery, the latest entry when the interval is over (an older
+// ack in the file only makes a resume resend what the server drops). A
+// write error is passed to warn once (until a different one occurs); the
+// entry stays in memory and a later write writes it again. Losing the file
+// only means a new stream on the next run.
+func (st *stateStore) put(id string, e stateEntry, now bool, warn func(format string, args ...any)) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	e.SessionID = id
@@ -310,7 +332,36 @@ func (st *stateStore) put(id string, e stateEntry, warn func(format string, args
 	if st.dir == nil || st.locks[id] == nil { // no directory, closed, or not claimed
 		return
 	}
-	if err := st.write(stateFileName(id)+".json", e); err != nil {
+	if !now {
+		if wait := st.saveEvery - time.Since(st.saved[id]); wait > 0 {
+			if st.due[id] == nil {
+				st.due[id] = time.AfterFunc(wait, func() { st.flush(id, warn) })
+			}
+			return
+		}
+	}
+	st.save(id, warn)
+}
+
+// flush writes session id's file now if a write of it is pending (put).
+func (st *stateStore) flush(id string, warn func(format string, args ...any)) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.due[id] != nil && st.dir != nil && st.locks[id] != nil {
+		st.save(id, warn)
+	}
+}
+
+// save writes session id's entry to its file, with st.mu held, and drops
+// its pending write.
+func (st *stateStore) save(id string, warn func(format string, args ...any)) {
+	if t := st.due[id]; t != nil {
+		t.Stop()
+		delete(st.due, id)
+	}
+	st.saved[id] = time.Now()
+	st.writes++
+	if err := st.write(stateFileName(id)+".json", st.entries[id]); err != nil {
 		if msg := err.Error(); msg != st.lastErr {
 			st.lastErr = msg
 			warn("live stream: cannot save the stream state, a restart will start new streams: %v", err)
@@ -370,10 +421,17 @@ func (st *stateStore) rename(tmp, name string) error {
 	}
 }
 
-// close releases the locks and the directory.
-func (st *stateStore) close() {
+// close writes the pending files, then releases the locks and the
+// directory. warn gets a write's error.
+func (st *stateStore) close(warn func(format string, args ...any)) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	for id := range st.due {
+		if st.dir != nil && st.locks[id] != nil {
+			st.save(id, warn)
+		}
+	}
+	clear(st.due)
 	for id, lock := range st.locks {
 		if lock != nil {
 			// The record goes first, so a lock file names a holder only while

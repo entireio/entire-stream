@@ -46,6 +46,13 @@ type Transcript struct {
 	// Without it the transcript is append-only, and a shrink or a
 	// replacement starts a new stream.
 	RewritesInPlace bool
+	// NeverReplaced is set for an agent that writes its transcript only in
+	// place (appends, or truncates and rewrites it: Pi), never replacing it
+	// with another file (a rename over it, a delete and create). On Windows
+	// its transcript then stays open between reads, as it does elsewhere;
+	// otherwise it is closed at each end of file, so that the agent's
+	// rename over it isn't refused, and reopened at the next read.
+	NeverReplaced bool
 }
 
 // Session is a started transcript stream, driven by the agent layer.

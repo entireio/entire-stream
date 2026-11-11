@@ -86,11 +86,13 @@ an error matching `ErrSourceChanged` starts a new stream) and `Credentials`
 
 - Numbering events (`seq`), the send buffer and its flush triggers, splitting
   into POSTs within the server's limits, one POST in flight per stream.
-- Every server response: acks, retries with backoff, token refresh on 401,
+- Every server response: acks, retries with jittered backoff (and a 429's or
+  503's `Retry-After`), token refresh on 401,
   re-routing on `wrong_cell`, resending from a lower ack by seeking the source,
   terminal refusals.
 - The thin stream state on disk (`.entire/tmp/streams/`, a file and a lock
-  per session, never used through a symbolic link), resuming after a restart, and
+  per session, never used through a symbolic link; an ack alone written at
+  most every 2 s, a resume resending what the server then drops), resuming after a restart, and
   deciding when a new stream is needed (also when the server holds an
   earlier run's `session.close` whose ack was lost).
 
@@ -156,6 +158,10 @@ opens the stream itself, so agent layers never see the protocol.
   are only stable from line 1, and resuming inside a line's events.
 - Deterministic size caps (including the 64 MiB line limit: a longer line is
   skipped unbuffered and reported), the format version.
+- Between reads, the transcript stays open (its path checked at the next
+  read), except on Windows, where it is closed at its end so an agent can
+  rename over it, unless the agent never replaces it
+  (`Transcript.NeverReplaced`, set by Pi): the close is in `park_windows.go`.
 - Rewrites, opt-in per agent (`Transcript.RewritesInPlace`, set by Droid and
   Cursor; without it a transcript is append-only and a shrink or
   replacement starts a new stream): a transcript rewritten so that the bytes at the last read

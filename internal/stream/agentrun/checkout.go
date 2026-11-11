@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -99,22 +100,54 @@ func ResolveCheckout(ctx context.Context, cwd string) (*Checkout, error) {
 	return &Checkout{Repo: root, gitDir: gitDir}, nil
 }
 
-// lockDir takes the lock file in root; the returned function
-// releases it.
-func lockDir(root *os.Root) (func() error, error) {
-	f, err := root.OpenFile(excludeLock, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return nil, fmt.Errorf("acquire %s (another entire stream may be writing git's info/exclude; remove a stale lock only after it exits): %w", excludeLock, err)
-	}
-	if err := f.Close(); err != nil {
-		return nil, fmt.Errorf("close lock file: %w", errors.Join(err, root.Remove(excludeLock)))
-	}
-	return func() error {
-		if err := root.Remove(excludeLock); err != nil {
-			return fmt.Errorf("remove lock file: %w", err)
+// lockWait bounds how long lockDir waits for another run to release the
+// lock: a run holds it only to read and rewrite info/exclude, so a lock
+// still there after this is stale (a run killed while holding it).
+var lockWait = 10 * time.Second
+
+// lockDir takes the lock file in root, waiting up to lockWait while another
+// run holds it (runs started together in a fresh checkout all add the rule
+// at once); the returned function releases it.
+func lockDir(ctx context.Context, root *os.Root) (func() error, error) {
+	deadline := time.Now().Add(lockWait)
+	for pause := 5 * time.Millisecond; ; pause = min(2*pause, 100*time.Millisecond) {
+		f, err := root.OpenFile(excludeLock, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			if err := f.Close(); err != nil {
+				return nil, fmt.Errorf("close lock file: %w", errors.Join(err, root.Remove(excludeLock)))
+			}
+			return func() error {
+				if err := root.Remove(excludeLock); err != nil {
+					return fmt.Errorf("remove lock file: %w", err)
+				}
+				return nil
+			}, nil
 		}
-		return nil
-	}, nil
+		// On Windows a lock being removed can refuse a create for a moment
+		// (access denied while its deletion is pending): wait for that too.
+		held := errors.Is(err, os.ErrExist) || runtime.GOOS == "windows" && errors.Is(err, os.ErrPermission)
+		if !held || !time.Now().Before(deadline) {
+			return nil, fmt.Errorf("acquire %s (another entire stream may be writing git's info/exclude; remove a stale lock only after it exits): %w", filepath.Join(root.Name(), excludeLock), err)
+		}
+		t := time.NewTimer(pause)
+		select {
+		case <-t.C:
+		case <-ctx.Done():
+			t.Stop()
+			return nil, fmt.Errorf("acquire %s: %w", excludeLock, ctx.Err())
+		}
+	}
+}
+
+// hasLine reports whether data has a line that is rule, ignoring the
+// spaces around it (a CRLF file's carriage return too).
+func hasLine(data []byte, rule string) bool {
+	for line := range strings.Lines(string(data)) {
+		if strings.TrimSpace(line) == rule {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Checkout) excluded(ctx context.Context, path string) (bool, error) {
@@ -131,7 +164,8 @@ func (c *Checkout) excluded(ctx context.Context, path string) (bool, error) {
 
 // ensureExcluded keeps path (relative to the checkout) out of git: unless
 // git already ignores it, it appends comment and rule to the repository's
-// local info/exclude.
+// local info/exclude, under a lock other runs wait for, and only if the
+// rule isn't there yet (a run started at the same time may have added it).
 func (c *Checkout) ensureExcluded(ctx context.Context, path, rule, comment string) (err error) {
 	ignored, err := c.excluded(ctx, path)
 	if err != nil || ignored {
@@ -150,7 +184,7 @@ func (c *Checkout) ensureExcluded(ctx context.Context, path, rule, comment strin
 		return fmt.Errorf("open git info directory: %w", err)
 	}
 	defer info.Close()
-	unlock, err := lockDir(info)
+	unlock, err := lockDir(ctx, info)
 	if err != nil {
 		return err
 	}
@@ -158,6 +192,10 @@ func (c *Checkout) ensureExcluded(ctx context.Context, path, rule, comment strin
 	before, err := localfs.Read(info, "exclude", maxExcludeBytes)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("read local git exclusions: %w", err)
+	}
+	if hasLine(before, rule) {
+		// Another run added it after this one's check-ignore.
+		return nil
 	}
 	after := append([]byte(nil), before...)
 	if len(after) > 0 && after[len(after)-1] != '\n' {
