@@ -716,6 +716,29 @@ what, why, and where it goes, following
     expected to. Where: `sessionsource` (`park_windows.go`; the path would
     have to come with the `Transcript`).
 
+68. **Windows: Pi's transcript held if Pi starts renaming over it.** What:
+    recheck Pi's session writes on each Pi upgrade, and drop
+    `NeverReplaced` in `internal/pi` if Pi ever replaces its session file
+    by a rename (e.g. `write-file-atomic`). Why: on Windows Pi's transcript
+    is kept open between reads, and a rename over a held file fails in the
+    writer (windows-test, 4f0fb6b: Node `renameSync` EPERM, the stream read
+    on in the old file); Pi 0.x appends (`appendFileSync`) and rewrites in
+    place (`openSync(file, "w")`), both checked to stream whole. Where:
+    `internal/pi` (`follow.go`), Pi's `dist/core/session-manager.js`.
+
+69. **A deleted transcript: its message, and a run that doesn't exit.**
+    What: say "deleted" when the transcript is gone, not "shrank or was
+    replaced … starting a new stream" followed by the new stream failing
+    to open it, and end the run (or keep waiting for the file, said so)
+    instead of an `attach` that keeps running until Ctrl-C with nothing
+    streaming. Why: windows-test (4f0fb6b) deleted a Pi transcript while it
+    streamed: "transcript shrank or was replaced: … it was deleted or
+    replaced at its path; starting a new stream", then "stopped: read
+    events from the start: … cannot find the file", and the process stayed.
+    Where: `sessionsource` (`changedf`, `samePath`, `resume`), `livestream`
+    (`restart`'s report), the agent commands' handling of a stream stopped
+    by its source.
+
 ## Distribution
 
 61. **Remove the self-update after the testing phase.** What: delete

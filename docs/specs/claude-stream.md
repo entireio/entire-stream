@@ -256,7 +256,10 @@ migration) keeps it open on Windows too, as reopening it at every wake is
 most of a session's cost there (about 6 ms per wake with Defender, up to
 1 s with 50 sessions on 2 cores); its handle shares deletion, so a delete
 (or a rename over it with POSIX semantics) is seen as a link count of 0,
-without opening the path. Nothing opens the path while it is read. An open or
+without opening the path. A rename over it is refused while it is held
+(checked on Windows Server 2025: Node's `renameSync` fails with EPERM and
+the stream reads on in the old file), so the flag is only for an agent that
+never renames over its transcript. Nothing opens the path while it is read. An open or
 reopen that fails (a rename landing between `localfs.OpenRead`'s inspection
 and its open, which it already tries 4 times; a transcript not there yet or
 gone) is tried again 50 ms later, without an error, until it has failed for

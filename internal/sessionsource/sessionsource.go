@@ -51,7 +51,9 @@ type Transcript struct {
 	// with another file (a rename over it, a delete and create). On Windows
 	// its transcript then stays open between reads, as it does elsewhere;
 	// otherwise it is closed at each end of file, so that the agent's
-	// rename over it isn't refused, and reopened at the next read.
+	// rename over it isn't refused, and reopened at the next read. Set
+	// wrongly, it breaks the agent: a rename over the held transcript fails
+	// on Windows (EPERM in Node) and the stream reads on in the old file.
 	NeverReplaced bool
 }
 
