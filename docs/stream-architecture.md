@@ -162,6 +162,9 @@ opens the stream itself, so agent layers never see the protocol.
   read), except on Windows, where it is closed at its end so an agent can
   rename over it, unless the agent never replaces it
   (`Transcript.NeverReplaced`, set by Pi): the close is in `park_windows.go`.
+- A transcript no longer at its path after the 2 s open retry is
+  `ErrTranscriptGone`: its stream stops (an `attach` of it ends), never a
+  new stream.
 - Rewrites, opt-in per agent (`Transcript.RewritesInPlace`, set by Droid and
   Cursor; without it a transcript is append-only and a shrink or
   replacement starts a new stream): a transcript rewritten so that the bytes at the last read

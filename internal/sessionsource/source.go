@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"io/fs"
 	"os"
 	"runtime/debug"
 	"sync"
@@ -80,6 +81,12 @@ func formatWith(info *debug.BuildInfo) string {
 // stream already has: it was truncated or replaced. It matches
 // livestream.ErrSourceChanged, so the stream starts again from seq 1.
 var ErrTranscriptShrunk = fmt.Errorf("sessionsource: transcript shrank or was replaced: %w", livestream.ErrSourceChanged)
+
+// ErrTranscriptGone reports that the transcript is no longer at its path
+// (deleted, or moved away) and no file came back there within the wait: the
+// stream stops, as nothing more can be read. It does not match
+// livestream.ErrSourceChanged: there is nothing to start a new stream from.
+var ErrTranscriptGone = errors.New("sessionsource: the transcript was deleted or moved away, so its stream stops")
 
 // errStopped reports a reset after the session stopped.
 var errStopped = errors.New("sessionsource: session stopped")
@@ -263,10 +270,19 @@ func (s *source) retryOpen(err error) error {
 		s.openFailed = time.Now()
 	}
 	if time.Since(s.openFailed) >= s.wait {
-		return err
+		return s.gone(err)
 	}
 	time.AfterFunc(openRetry, s.signal)
 	return nil
+}
+
+// gone is err, an open that failed for the whole wait, as ErrTranscriptGone
+// when the transcript is not at its path.
+func (s *source) gone(err error) error {
+	if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return fmt.Errorf("%w: session %s: %w", ErrTranscriptGone, s.t.SessionID, err)
 }
 
 // ResetTo implements livestream.Source: it rereads the transcript from line
@@ -332,8 +348,11 @@ func (s *source) openWaiting() error {
 	for {
 		err := s.openFile()
 		var oe *openError
-		if !errors.As(err, &oe) || !time.Now().Before(deadline) {
+		if !errors.As(err, &oe) {
 			return err
+		}
+		if !time.Now().Before(deadline) {
+			return s.gone(err)
 		}
 		if s.aborted() || s.stopped {
 			return fmt.Errorf("%w while waiting to open the transcript: %w", errStopped, err)

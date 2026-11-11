@@ -256,14 +256,21 @@ migration) keeps it open on Windows too, as reopening it at every wake is
 most of a session's cost there (about 6 ms per wake with Defender, up to
 1 s with 50 sessions on 2 cores); its handle shares deletion, so a delete
 (or a rename over it with POSIX semantics) is seen as a link count of 0,
-without opening the path. A rename over it is refused while it is held
+without opening the path (only then is the path opened, to tell a
+replaced transcript from a deleted one). A rename over it is refused while it is held
 (checked on Windows Server 2025: Node's `renameSync` fails with EPERM and
 the stream reads on in the old file), so the flag is only for an agent that
 never renames over its transcript. Nothing opens the path while it is read. An open or
 reopen that fails (a rename landing between `localfs.OpenRead`'s inspection
 and its open, which it already tries 4 times; a transcript not there yet or
 gone) is tried again 50 ms later, without an error, until it has failed for
-2 s, so a transcript that never appears fails after 2 s, not at once;
+2 s, so a transcript that never appears fails after 2 s, not at once.
+When it is still not at its path then (deleted, or moved away), the error
+is `sessionsource.ErrTranscriptGone` ("the transcript was deleted or moved
+away, so its stream stops"), which does not match `ErrSourceChanged`: the
+stream stops, rather than starting a new stream it couldn't read. A
+launched agent's run goes on (the agent is never stopped) and reports the
+stopped stream in its summary; `attach` ends (below).
 `ResetTo` (a stream's open, a resync) tries again the same way before it
 returns, without the source's lock while it waits, and gives up at once
 when the session stops or its `Start`'s context ends (the client's `Stop`
@@ -848,7 +855,12 @@ that sends the whole transcript.
    login refused after a token refresh) ends it too, nothing more being
    sent: the command fails with `streaming stopped: <why>`, said once, and,
    with no `--context` given, `(no --context was given: the default login's
-   token was sent)`. The next `attach`, or `entire stream claude -- --resume
+   token was sent)`. So does the attached session's own stream ending
+   (`LinkStarter` watches it): a refusal, its transcript deleted
+   (`ErrTranscriptGone`), any source error. Nothing more would be sent, so
+   the command fails with `streaming stopped: <agent> session <id>: <why>`,
+   said once (the summary leaves the stopped stream's line to it); a stream
+   that finished (the server has its close) ends it without an error. The next `attach`, or `entire stream claude -- --resume
    <id>`, resumes the same stream.
 
 ### `entire stream list`

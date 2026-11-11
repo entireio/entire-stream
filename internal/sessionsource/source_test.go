@@ -1031,3 +1031,27 @@ func TestReopenFailureIsRetried(t *testing.T) {
 		t.Fatalf("Next once the wait has passed: %v, want the open's error", err)
 	}
 }
+
+// A transcript deleted while streamed, kept open between reads or parked,
+// is ErrTranscriptGone once the open has failed for the wait: the stream
+// stops (nothing to read), not ErrTranscriptShrunk (a new stream it can't
+// start).
+func TestDeletedTranscriptIsGone(t *testing.T) {
+	for _, neverReplaced := range []bool{false, true} {
+		t.Run(fmt.Sprintf("NeverReplaced=%v", neverReplaced), func(t *testing.T) {
+			path := writeTemp(t, readFixture(t, fixtures[0]))
+			tr := fileTranscript(path)
+			tr.NeverReplaced = neverReplaced
+			s := newTestSource(t, tr)
+			s.wait = 0
+			drain(t, s)
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			_, _, err := s.Next()
+			if !errors.Is(err, ErrTranscriptGone) || errors.Is(err, livestream.ErrSourceChanged) {
+				t.Fatalf("Next after the transcript was deleted: %v, want ErrTranscriptGone (not a source change)", err)
+			}
+		})
+	}
+}

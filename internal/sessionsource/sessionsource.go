@@ -123,7 +123,12 @@ type session struct {
 }
 
 func (s *session) Changed() { s.src.Changed() }
-func (s *session) Ended()   { s.src.Ended() }
+
+// Done is closed once the session's stream ended: its session.close acked,
+// a refusal or source error (e.g. ErrTranscriptGone) stopped it, or Stop.
+// Flush then returns why (nil, the error, or livestream.ErrStopped).
+func (s *session) Done() <-chan struct{} { return s.stream.Done() }
+func (s *session) Ended()                { s.src.Ended() }
 
 func (s *session) Flush(ctx context.Context) error {
 	if err := s.stream.Flush(ctx); err != nil {
