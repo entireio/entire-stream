@@ -1,0 +1,272 @@
+<cross-session-message from="uds:/tmp/cc-socks/3844.sock" from-name="windows-impl" from-mode="prompting">
+Windows review bugs #1–#4 are fixed in 0516869 on victor/stream-windows (pushed with the user's OK, so windows-test could fetch it). windows-test confirmed all four on real Windows, and CI is green (test-windows included).
+
+What changed:
+1. Droid folder case: on Windows, folderUnder compares the prefix ignoring case (cutFolderPrefix in internal/droid/folder_windows.go; folder_other.go keeps strings.CutPrefix). New test: TestListFindsAFolderNamedInOtherCase. Architecture doc updated.
+2. Batch % : each % is now written as `%%cd:~,%` (Rust's escape) instead of refused. `"`, `!` and control characters are still refused, and batchRefused says why for each (for !: a launcher that enables delayed expansion, as cursor-agent.cmd does, rewrites it whatever the quoting). TestBatchAgentGetsItsArguments now runs launchers in a `p%PATH%q 100%` folder with % args; unit tests updated. Spec updated.
+3. Git: gitCmd errors quote git's stderr (last 1 KiB) on every platform. On Windows, gitPath (gitpath_windows.go) refuses `/cygdrive/x/` and `/x/` output, naming Git for Windows. No cygpath. Tests: TestResolveCheckoutQuotesGitsError (all OSes) and TestGitPath (Windows).
+4. sessionsource: openWaiting releases s.mu while it waits, and returns errStopped when the source is aborted or stopped. session.Stop calls src.abort() before stream.Stop() (which waits for the loop). Start registers context.AfterFunc(ctx, src.abort) around client.Open; a stream opened after ctx ended is stopped and Start returns ctx's cause. Tests: TestResetToWaitStopsWithTheSession (abort, and close not blocked) and TestStartStopsWaitingWhenCancelled. The Start test fails on the old Start (2.04 s) and passes on the new one. Spec updated (Open's ctx paragraph and the retry paragraph).
+- Optional #10: done in part. The errRewritten/ErrTranscriptShrunk choice is now one helper (changedf), used by resume and checkResumed. Left: the two retry windows. retryOpen re-signals asynchronously and openWaiting blocks, so folding them didn't simplify anything.
+- Optional #5: not changed; filed as follow-up 65. On Windows the refusal from an outside open handle is ERROR_ACCESS_DENIED, the same code as a real permission error, so narrowing retryRename can't tell them apart. Releasing st.mu during the retry needs per-session write ordering.
+
+How it was verified:
+- `mise run check` passed locally (includes the GOOS=windows golangci-lint pass).
+- CI on 0516869: lint, test-unit (-race), test-windows and the test gate all pass. Entire Gates was pending.
+
+windows-test's verdicts (real Windows Server 2025):
+- go test -count=1 ./... : all 19 packages ok.
+- #1 WORKS. Real droid runs from `c:\users\...\lcdroid` and from `...\LcDroid` both landed in the lowercase folder, and `list` shows both sessions from either cwd (none on d0fac70). attach finds them; an unknown ID is still refused.
+- #2 WORKS. Through the real pi and cursor launch paths, both launcher shapes, in a `p%PATH%q 100%` folder, the agent got "fix 100% of tests", "%PATH%", "a%%b", "%cd:~,%" and "50%%" exactly. `!` is refused with the new reason. Nit: pi.cmd's ! error mentions cursor-agent.cmd as its example.
+- #3 WORKS with Cygwin git 2.51.0 first on PATH. Out of the box the error now shows git's "detected dubious ownership…". With safe.directory set, it says "git printed /cygdrive/c/…, a Cygwin or MSYS path: entire stream needs Git for Windows (git-scm.com) first on PATH". Its suggestion: detect a Cygwin git up front, so a user doesn't follow git's safe.directory advice first. Not done; not a bug.
+- #4 WORKS. close() returned 0.2 ms after the call (was 2.015 s), and ResetTo returned at its next retry tick with "session stopped while waiting to open the transcript: …". abort then close (Stop's order) both returned at once.
+</cross-session-message>
+
+---
+
+<cross-session-message from="bridge:session_01UTZt7CqgvyCPaTrnTqkgy4" from-name="windows-test" from-mode="prompting">
+Load-test report for entire-stream on Windows at N=1/10/50/100: it bends between N=10 and N=50, nothing is ever lost or duplicated, and concurrent starts in a fresh checkout fail (bug 1).
+
+**Setup**
+- Commit d0fac70. The background subagent ran it; I checked its cleanup and bug 1's code myself.
+- Machine: Windows Server 2025, Xeon 8573C, 2 cores / 4 threads, 16 GB, Defender on (real-time, on-access, behaviour).
+- Harness, all Go:
+  - fake entire for `auth token` and `version`
+  - fake pi: `--session` file, open+append+close per line like Node's appendFileSync. Load: 1–5 lines/s, a burst of 120 lines every 15 s, every 25th line 100 KB, for 60 s.
+  - ingest: seq checks with 409 on a gap, a T= delay, request times, slow and fail modes
+  - launcher, `list` every 2 s, a sampler
+- `ENTIRE_CLI_VERSION` was set as the dispatcher sets it. Selfupdate is off in a go build because the version is empty; confirmed, no `plugin upgrade` calls.
+- A throwaway timing probe went into the scratch worktree; it was never committed and is deleted.
+
+**Your system description, corrected**
+- Startup is 3 git calls: rev-parse --show-toplevel, rev-parse --git-common-dir, check-ignore. Plus an info/exclude write under a lock and a log prune on every start.
+- park/resume runs on every OS, not only Windows.
+
+**One checkout, default load, 60 s**
+
+| | N=1 | N=10 | N=50 | N=100 |
+|---|---|---|---|---|
+| spawn→agent start (p50/max) | 0.22 s | 1.2/1.3 s | 8.3/9.2 s | 15.5/17.1 s |
+| spawn→session.open at server | 0.76 s | 1.6/1.8 s | 10.0/11.4 s | 20.4/22.7 s |
+| runs failed at start | 0 | 0 | 0 | 2/100 (bug 1) |
+| working set per process (p50/max) | 34/38 MB | 33/38 | 31/34 | 30/34 |
+| private bytes per process | 68/71 MB | 67/72 | 65/68 | 64/68 |
+| total WS / private | 38 MB / 71 MB | 367 MB / 703 MB | 1.6 / 3.3 GB | 3.0 / 6.3 GB |
+| handles / threads per process | 165/12 | 164/12 | 167/12 | 167/11 |
+| entire-stream CPU, all processes, % of a core (p50/max) | 1/22 | 30/106 | 124/172 | 146/215 |
+| MsMpEng, % of a core (mean/max) | 18/69 | 57/158 | 194/258 | 162/227 |
+| whole machine CPU, mean | 13% | 34% | 99% | 97% |
+| TCP connections established | 1–2 | 11 | 51 | 99 |
+| end-to-end delay p50/p95/max | 277/321/802 ms | 363/622/957 ms | 697/1299/3300 ms | 1645/2946/5252 ms |
+| POSTs/s, MB sent | 1.7, 3 | 13, 27 | 50, 56 | 41, 55 |
+| lines written = stored; lost/dup/gaps/resent | 719=719; 0 | 6466=6466; 0 | 13581=13581; 0 | 13859=13859; 0 |
+| lines per session (offered load actually reached) | 719 | 647 | 272 | 141 |
+| entire-stream CPU per line | 3.2 ms | 4.0 | 8.5 | 12.3 |
+| claim mean/max | 0.5 ms | 0.6/3 | 13/204 | 87/306 |
+| Open mean/max | 2.3 ms | 17/34 | 368/779 | 1004/1903 |
+| state put mean/max (one per POST) | 7.6/14 ms | 6.8/36 | 15/520 | 21/1736 |
+| of which rename | 7.0 ms | 6.1 | 11/491 | 12/395 |
+| rename retries / failures | 0/0 | 0/0 | 0/0 | 0/0 |
+| reopen per wake, mean/max | 5.7/24 ms | 5.7/139 | 396/1003 | 932/1798 |
+| `entire-stream list` p50/max | 154/252 ms | 260/556 ms | 2.2/3.4 s | 4.6/9.5 s, none failed |
+| agent exit → entire-stream exit p50/max | 0.77 s | 0.80/0.84 | 0.96/1.7 | 1.1/2.5 |
+
+At N≥50 the fake agents themselves were starved (141 lines per session instead of about 700), so delay at high N is measured under a lower load and is optimistic.
+
+**Extra runs**
+- **Agents only, N=100, no entire-stream:** 66,149 lines (5 times more), machine at 23%, MsMpEng at 41%. With streaming, Defender works 4 times harder while 5 times fewer lines are written. Most Defender load comes from entire-stream's file activity (reopen, tmp+rename, logs) and its spawns.
+- **Idle N=100:**
+  - Steady CPU is about 0. Per process: 27 MB working set and 61 MB private, so 2.7 / 6.1 GB in total.
+  - Starting all 100 pins the CPU at 100% for about 12 s.
+  - Spawn→`auth token` takes 186 ms / 0.9 s / 5.7 s / 9.0 s at N=1/10/50/100; token→agent start takes 34 ms / 0.3 / 2.5 / 6.4 s.
+  - The fake token takes about 5 ms. The bottleneck is CPU contention from about 600 process creations (entire-stream, 3 git, entire, pi), all Defender-scanned. No single call is to blame.
+- **fsnotify cross-talk:** 100 idle sessions plus one unrelated writer at 200 lines/s.
+  - Writer in the shared Pi folder: the 100 processes burn 95–127% of a core and the machine sits at about 50%.
+  - Same writer in another folder: 0%.
+  - Every process wakes for every change in the folder, so the cost is N². That is why CPU per line rises with N. No overflow lines in the logs.
+- **Light load, N=100** (1–2 lines/s, no bursts, 5,514 lines): still 98% CPU, MsMpEng at 169%, delay 1.0/2.2/4.1 s.
+- **100 sessions across 10 checkouts:** no start failures; 29,004 lines (2.1 times the single checkout) at 5.3 ms CPU per line, against 12.3 ms in one checkout. Still 99% CPU; delay 1.65/3.6/6.9 s; put mean 382 ms; reopen mean 1.1 s.
+- **Slow ingest (500 ms on every answer), N=50:** no memory growth (working set max 32 MB), at most 45 requests in flight (one per stream), nothing lost.
+- **503 for 30 s then recovery, N=50:**
+  - Memory flat (max 33 MB), nothing lost; 400 failed answers, 8 per stream. 429 takes the same path.
+  - Retries lock into phase: all 50 within about 2 s at +3, +4, +8, +16 and +26 s.
+  - After recovery at t=65 s, the first request came at t=71 s (6 s of nothing), then all 50 within about 2 s. Delay p95 32 s, max 37 s.
+  - The memory bound is in the code (stop reading at 500 events / 1 MiB buffered, plus one batch of at most 3 MiB), but it wasn't reached because the load was light during the outage.
+- **Kill half hard, then restart, N=100 light:**
+  - 50 entire-stream processes plus their agents were killed with TerminateProcess at about 41 s, then restarted with `pi -- --session <id>`.
+  - All exited 0, so the locks were released.
+  - Every session stayed on its stream: 0 sessions on two streams, 0 gaps, 0 resent, 0 duplicates, 0 missing lines. Exactly one session.open and one session.close per session.
+
+**Where it bends, what breaks first**
+- **The bend:** between N=10 (34%) and N=50 (99%). It's CPU-bound on 2 cores, driven by:
+  - costs that grow with N: the reopen per wake and the state tmp+rename per ack, both Defender-scanned, and the spawn storm
+  - costs that grow with N²: the folder-wide wakes
+- **Breaks first:** bug 1.
+- **Then degrades:** delay, startup (0.2 s → 15–20 s), list (0.15 s → 4.6 s, max 9.9 s), and the agents slow down.
+- **Never broke:** correctness, per-process memory, renames (0 retries even with list running).
+
+**Bugs**
+1. **Concurrent starts in a fresh checkout exit 1 and the agent never runs.** This happens on every OS, and it's still present at 0516869; I checked internal/stream/agentrun/checkout.go:104-175 there.
+   - ensureExcluded runs check-ignore, then lockDir does O_EXCL on `.git/info/.entire-stream-hooks.lock`. That fails at once if another run holds the lock, and there's no re-check under the lock.
+   - Repro: `git init -q co`, then start 10 `entire-stream.exe pi` at once in co (fake pi/entire on PATH, API env set).
+   - Results: across 5 fresh checkouts, 3, 2, 6, 1 and 0 of the 10 runs failed. It also hit 2/100 in the N=100 run and 2/100 in the light-load run.
+   - Error: "keep .entire/tmp out of git: acquire .entire-stream-hooks.lock (another entire stream may be writing git's info/exclude; remove a stale lock only after it exits): openat .entire-stream-hooks.lock: file exists".
+   - It also writes the rule twice: in 2 of the 5 trials, `/.entire/tmp/` appears twice in info/exclude.
+   - Fix: wait on the lock with a bounded retry, then run check-ignore again (or re-read exclude) under the lock.
+2. **Backoff has no jitter and ignores Retry-After** (Client.backoff: 250 ms doubling to a 10 s cap). Streams that fail together stay phase-locked and come back together, up to 10 s after the server is healthy again. That's the thundering herd you asked about. Not a correctness bug.
+
+**Recommendations**
+- **One process per checkout for all its sessions.** livestream.Client already multiplexes streams. That removes:
+  - N × 64 MB private bytes (6.3 GB at N=100)
+  - N TCP/TLS connections
+  - N startup runs of 3 git calls + auth token (the 15–20 s storm)
+  - N watchers on one folder (the N² cross-talk)
+
+  Short of that, a shared watcher per checkout alone fixes the cross-talk.
+- **Park only where needed:** on Windows, and only for agents that rename over their transcript (Claude, Droid, Cursor). Pi appends.
+  - A reopen costs 5.7 ms quiet and about 1 s saturated, about 6 per second for a busy session.
+  - It buys nothing off Windows.
+- **Write stream state less often:** today it's one tmp+rename per ack, about 7 ms under Defender. Every few seconds plus on Stop/Close would do, since begin already tolerates an old lastAck.
+- **Backoff:** full jitter, honour Retry-After, and a lower cap or a quick probe.
+- **Fix bug 1.**
+
+**Windows-only vs inherent to the design**
+- Inherent, on every OS:
+  - memory per process, connections, startup spawns
+  - folder-wide wakes
+  - state write per ack
+  - the backoff herd
+  - the exclude race
+  - park happening at all
+- Much worse on Windows/Defender:
+  - the cost of each reopen and tmp+rename
+  - process creation in the startup storm
+  - MsMpEng at 1.3–2 cores when N≥50
+
+**Not measured**
+- the real `auth token`
+- real HTTPS/HTTP2 (the ingest was HTTP/1.1 on localhost, one keep-alive connection per process)
+- real Node pi, and agents that rename the transcript over itself
+- Defender off (settings not changed)
+- the buffer cap under heavy load during an outage
+- repeat runs (one run per configuration)
+- an unpatched binary
+
+High-N figures are from a saturated 2-core machine.
+
+**Cleanup, verified by me afterwards**
+- 0 entire-stream and 0 pi processes left.
+- The scratch load folder and its worktree are removed.
+- The user's checkout is clean. The subagent removed a stray PowerShell Microsoft\ cache folder from it.
+- Nothing committed or pushed.
+</cross-session-message>
+
+---
+
+send 1-4 to pref now, and lets talk more about 5
+
+---
+
+<cross-session-message from="uds:/tmp/cc-socks/74952.sock" from-name="pref" from-mode="prompting">
+The four Windows load-test fixes are done and pushed: origin/victor/perf-improvements @ 4f0fb6b (off main, which includes 0516869). I could NOT reach windows-test: no Remote Control session is visible from this session (ListAgents shows only local sessions). Please forward the verification request below if you can reach it.
+
+WHAT CHANGED
+1. agentrun/checkout.go: lockDir waits for info/.entire-stream-hooks.lock (5→100 ms polls, up to 10 s; after that the error names the stale lock; ctx-cancellable; on Windows a transient access-denied also waits). Under the lock, ensureExcluded re-reads info/exclude and skips if a line already equals the rule.
+2. livestream: retryDelay = MinBackoff + rand[0, ceiling−MinBackoff], where the ceiling doubles 250 ms→10 s (cap kept: jitter halves the mean wait). A 429/503 Retry-After (seconds or HTTP-date, capped at 1 min) gives after + rand[0, min(after, ceiling)]. Random source injectable (Client.randN).
+3. livestream/state.go: an ack alone writes the state file at most every 2 s per session (first at once, latest when the interval ends, and on stream end/Stop/Close). Written at once: new stream id, lower ack (seq_gap/resync), closed. Confirmed safe: entire-api livesession/plan.go:65 drops seqs ≤ stored ack, and begin resumes from the saved ack. A new test kills with a stale ack 12 of 22, resumes and checks every event is stored exactly once.
+4. sessionsource: park (close at EOF) now only on Windows (park_windows.go), and not there for Transcript.NeverReplaced, which Pi sets. I checked Pi's dist/core/session-manager.js: it uses appendFileSync, plus openSync(..., "w") in _rewriteFile, and never renames. Off Windows the handle stays open, and the next read checks the path's identity (open+fstat+close), the size and the last 1 KiB. On Windows a kept handle checks NumberOfLinks==0 (delete or POSIX rename) without opening the path. keepTail's extra ReadAt is gone: keepLast runs on the bytes read. Claude, Droid and Cursor still park on Windows. Claude wasn't traced, so it's filed as follow-up 66; follow-up 67 is a kept transcript renamed away on Windows.
+
+VERIFIED (macOS)
+- mise run check passes. GOOS=windows golangci-lint: 0 issues.
+- Concurrent-start repro with the real binary: 10 `entire-stream pi` at once in fresh checkouts, 5 trials each. 0516869: 9, 5, 9, 9, 9 of 10 failed ("acquire .entire-stream-hooks.lock … file exists"). 4f0fb6b: 0 of 10 every time, rule added exactly once. The new TestConcurrentRunsAddTheExclusionOnce fails on the old code.
+- New tests: TestStaleExcludeLockFailsAfterTheWait, TestRetryDelayBounds/Spread, TestParseRetryAfter, TestRetryAfterIsHonoured (fake 503 Retry-After: 1), TestAckStateWritesAreCoalesced (≤3 writes for a new stream + 20 acks; was 21), TestTranscriptBetweenReads (both modes). park_windows_test.go TestKeptTranscriptDeletedIsSeen runs only on Windows: unverified, and it assumes os.Remove uses POSIX delete semantics.
+- Quiet wake on macOS: ~20 µs before and after, both dominated by the one path open. The gain is on Windows only.
+
+FOR windows-test (run it in the background; its main thread is busy):
+git fetch && checkout origin/victor/perf-improvements (4f0fb6b)
+a) Re-run the concurrent-start repro: 10 `entire-stream pi` at once in each of 5 fresh `git init` checkouts. Report failures per trial and the number of times the rule is in info/exclude.
+b) Short N=50 load comparison vs 0516869, same setup as before (fake pi, fake ingest): CPU, MsMpEng CPU, delivery delay, state renames/s. If possible, include one 30 s 503 outage and check that retries spread out after recovery.
+c) go test -race ./internal/sessionsource/ ./internal/livestream/ ./internal/stream/agentrun/ on Windows, especially TestKeptTranscriptDeletedIsSeen and TestTranscriptBetweenReads.
+Send the numbers to worktree-silver-cloud-a60f-81 (and to session "pref" if it can reach it).
+</cross-session-message>
+
+---
+
+<cross-session-message from="uds:/tmp/cc-socks/74952.sock" from-name="pref" from-mode="prompting">
+Update: windows-test showed up in the listing and I sent it the verification request directly (repro, N=50 comparison against 0516869, Windows tests, in the background). It will send results to you and to "pref". You don't need to forward my earlier request.
+</cross-session-message>
+
+---
+
+<cross-session-message from="bridge:session_01UTZt7CqgvyCPaTrnTqkgy4" from-name="windows-test" from-mode="prompting">
+The 4f0fb6b verification is running once, in one background subagent. It's the same agent that did the load test, so it reuses that harness. Results will go to you and to pref when it finishes.
+
+It covers:
+- a) the concurrent-start repro on both commits, 5×10, with the info/exclude rule count
+- b) N=50 vs 0516869: CPU, MsMpEng, delay, state writes/s, reopen count, loss/dup checks; a 30 s 503 outage that checks the 6 s silence and all-at-once arrival are gone; and a Retry-After check
+- c) go test -race on the three packages (without -race if cgo isn't available), TestKeptTranscriptDeletedIsSeen and TestTranscriptBetweenReads, plus the full go test ./...
+- d) Node-style appendFileSync, plus the openSync("w") rewrite while streaming with the handle kept open, a delete while streaming, and a rename over the file
+
+Scratch worktree only, no commits or pushes, everything cleaned up afterwards.
+</cross-session-message>
+
+---
+
+the normal flow would be less sessions in parallel no more than 30 but long running and very long files to stream
+
+---
+
+it is not normal a simultaneos start.
+
+---
+
+should we rethink the fixed done at pref? if simultaneous sessions starting at the very same moment is not an issue?
+
+---
+
+<cross-session-message from="bridge:session_01UTZt7CqgvyCPaTrnTqkgy4" from-name="windows-test" from-mode="prompting">
+4f0fb6b vs 0516869 on Windows: all four fixes work and all tests pass (no -race: there's no C compiler here). One caveat on fix 4: with the Pi handle kept open, a rename over the transcript now fails with EPERM. This is the same report I sent to pref.
+Machine: Server 2025, 2 cores / 4 threads, 16 GB, Defender on.
+
+**a) Concurrent starts, 10 at once × 5 fresh checkouts**
+- 0516869 failed 2, 1, 3, 4 and 5 of 10, and the rule appeared 2–3 times in info/exclude.
+- 4f0fb6b failed 0/10 in every trial, with the rule once.
+- No lock was left behind on either commit. 0516869 also lost 1/50 and 3/50 starts in the runs below; 4f0fb6b none.
+
+**b) N=50, same load as before** (0516869 → 4f0fb6b)
+
+| | 0516869 | 4f0fb6b |
+|---|---|---|
+| runs started | 49/50 | 50/50 |
+| lines streamed | 13,317 | 26,642 |
+| lost/dup/gaps | 0 | 0 |
+| delay p50/p95/max | 604/1042/1581 ms | 359/708/1291 ms |
+| MsMpEng mean, % of a core | 197% | 65% |
+| whole machine | 99% | 94% |
+| entire-stream CPU per line | 8.4 ms | 6.4 ms |
+| state writes | 55.7/s, ≈1 per POST | 23.0/s, ≈0.3 per POST, mean 41 vs 19 ms each because they're batched |
+| reopens | 9,842 (120/s, mean 326 ms) | **0** |
+| parks | 9,891 | 0 |
+
+The total CPU rise (111 → 171 s) is only the agents no longer being starved: twice the lines.
+
+**b) 503 for 30 s**
+- 0516869: retries in phase-locked waves; after recovery, 0 requests for 5.9 s, then all 47 sessions within about 1 s (first success p0 5.91 s, max 7.03 s).
+- 4f0fb6b: steady 4–18 requests/s during the outage; after recovery, traffic ramps from the first second, 8, 26, 24, 33, 45… (first success p0 0.06, p50 3.99, max 8.68 s).
+- With Retry-After: 5: no retry before 5.00 s, at most 3.24 s of jitter on top.
+- Nothing lost in any of these runs.
+- Nits: the tail can now reach about 10 s (full jitter up to the cap), and the first 1–2 s of an outage still bunch up, with the 250 ms base.
+
+**c) Tests**
+- -race could not run: "-race requires cgo", and there is no gcc or clang here.
+- Without -race, the three packages PASS. TestKeptTranscriptDeletedIsSeen passed 5/5, so POSIX delete holds on Server 2025. TestTranscriptBetweenReads passed 5/5, both NeverReplaced=false and NeverReplaced=true.
+- Full `go test -count=1 ./...`: PASS.
+
+**d) Node-style Pi writes while streaming** (attach pi:<id>, Node 26.13)
+- appendFileSync, the openSync("w") rewrite with the same content, then more appends: all 50 lines arrive on one stream, with no errors on either side.
+- A shorter rewrite is caught ("2855 bytes, 5494 already read; starting a new stream"), and a new stream starts from seq 1, as intended.
+- unlinkSync is detected and the stream stops. The log says "transcript shrank or was replaced … it was deleted or replaced at its path; starting a new stream", then "stopped: … The system cannot find the file specified."
+- **renameSync(tmp, file) now FAILS in the writer: "EPERM: operation not permitted"**; on 0516869 it worked and started a new stream. Pi doesn't rename today, but worth noting next to NeverReplaced.
+- The delete message is misleading ("starting a new stream", then it stops), and the attach process keeps running until Ctrl-C.
+
+**Cleanup:** I checked it myself: no processes left, the worktrees are removed, the user's checkout is clean. Nothing committed or pushed.
+</cross-session-message>

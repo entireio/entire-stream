@@ -1,0 +1,71 @@
+{
+  "cli_version": "0.11.6-nightly.202610180623.a334cb698.0.20261019104705-f36367e6fd2f",
+  "checkpoint_id": "01M75E14K8S9E6T32Z0ZBK2CXW",
+  "session_id": "29e5620d-10ed-41cf-8f45-4ac0d8e7f0c9",
+  "strategy": "manual-commit",
+  "created_at": "2026-11-11T13:51:20.636479Z",
+  "branch": "victor/perf-improvements",
+  "checkpoints_count": 9,
+  "files_touched": [
+    "docs/specs/claude-stream.md",
+    "docs/stream-followups.md",
+    "internal/sessionsource/sessionsource.go"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "ad954e854cb9",
+  "checkpoint_transcript_start": 216,
+  "transcript_lines_at_start": 216,
+  "compact_transcript_start": 33,
+  "token_usage": {
+    "input_tokens": 56,
+    "cache_creation_tokens": 25876,
+    "cache_read_tokens": 1785110,
+    "output_tokens": 14736,
+    "api_call_count": 19,
+    "subagent_tokens": {
+      "input_tokens": 0,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 0,
+      "output_tokens": 0,
+      "api_call_count": 0
+    }
+  },
+  "skill_events_version": 1,
+  "skill_events": [
+    {
+      "id": "claude-skill-toolu_0123938gqez7nWSLp3uFqfwW",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "code-review"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "425a37ec2c08",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 50,
+        "end": 51,
+        "entry_ids": [
+          "a65bfeeb-b1d9-43a6-9e31-76c7bfb940dd"
+        ],
+        "tool_use_id": "toolu_0123938gqez7nWSLp3uFqfwW"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_0123938gqez7nWSLp3uFqfwW"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: code-review",
+        "default_collapsed": true
+      }
+    }
+  ],
+  "session_metrics": {
+    "turn_count": 19
+  }
+}
