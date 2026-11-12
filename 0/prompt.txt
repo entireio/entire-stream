@@ -1,0 +1,13 @@
+I want you to validate the perf test this PR includes. are they useful? should we keep them?
+
+---
+
+how can we make those test resiliant againts machine speed?
+
+---
+
+do it
+
+---
+
+y
