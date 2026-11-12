@@ -1,0 +1,21 @@
+quick question, do we send upstream the cli and the stream plugin version?
+
+---
+
+where is User-Agent stored if sent?
+
+---
+
+can we send both versions on the same field? cli-vX/stream-vX ?
+
+---
+
+how would it look like?
+
+---
+
+can you check it end2end? i have entire-api and entiredb working locally.
+
+---
+
+can you create a branch push and create a trail?
