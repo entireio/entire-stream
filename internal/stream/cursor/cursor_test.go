@@ -39,6 +39,10 @@ func TestCursorNewSessionStreams(t *testing.T) {
 	if !slices.Equal(got, []string{streamtest.KindOpen, streamtest.KindRecords, streamtest.KindRecords, streamtest.KindRecords, streamtest.KindClose}) {
 		t.Fatalf("stored %v, want the session's three lines, opened and closed\n%s", got, term.String())
 	}
+	// session.open names this build, next to the installed CLI's version.
+	if first := string(in.Received()[0]); !strings.Contains(first, `"streamVersion":"`+agentrun.Version()+`"`) {
+		t.Errorf("session.open does not carry streamVersion %q: %s", agentrun.Version(), first)
+	}
 	if !strings.Contains(streamtest.StatusLogs(t, dir), "session "+args[1]+": closed") {
 		t.Errorf("summary does not report the closed session:\n%s", streamtest.StatusLogs(t, dir))
 	}
