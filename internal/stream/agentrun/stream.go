@@ -70,6 +70,7 @@ func StartStreaming(ctx context.Context, o Options, project *Checkout, id string
 		Credentials: creds,
 		StateDir:    filepath.Join(project.Repo, StreamsDir),
 		Holder:      command,
+		Version:     Version(),
 		Report:      status.Line,
 	})
 	if err := client.Err(); err != nil {
@@ -96,8 +97,9 @@ func StartStreaming(ctx context.Context, o Options, project *Checkout, id string
 	}
 	starter := &LinkStarter{
 		Starter: sessionsource.NewStarter(client, sessionsource.Options{
-			CLIVersion: cliVersion(ctx, creds, status.Line),
-			Report:     func(msg string) { status.Line(status.agent + " " + msg) },
+			CLIVersion:    cliVersion(ctx, creds, status.Line),
+			StreamVersion: Version(),
+			Report:        func(msg string) { status.Line(status.agent + " " + msg) },
 		}),
 		link: func(id string) {
 			_ = status.toSessionLog(project.Repo, id) //nolint:errcheck // a new Pi or Droid session's log, now that its ID is known; else the lines stay kept

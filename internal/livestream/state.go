@@ -125,6 +125,10 @@ type stateEntry struct {
 	// resumed (its acks are another server's). Empty in files written
 	// before it existed, which resume as they did.
 	Target string `json:"target,omitempty"`
+	// Version is the client build that started the stream (Config.Version),
+	// kept when it resumes. Empty in files written before it existed, or by
+	// a client without one.
+	Version string `json:"version,omitempty"`
 	// Closed is set once the server has the session's session.close.
 	Closed bool `json:"closed"`
 }

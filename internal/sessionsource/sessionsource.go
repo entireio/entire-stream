@@ -74,6 +74,9 @@ type Session interface {
 type Options struct {
 	// CLIVersion is session.open's cliVersion: the installed entire CLI's version.
 	CLIVersion string
+	// StreamVersion is session.open's streamVersion: the version of the
+	// entire-stream build streaming the session; empty leaves it out.
+	StreamVersion string
 	// Report gets one line per transcript line too long to stream (over 64
 	// MiB), the first time it is skipped; nil discards them. The line names
 	// the session but not the agent, for the caller to prefix.

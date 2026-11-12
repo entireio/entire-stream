@@ -181,6 +181,7 @@ var _ livestream.Source = (*source)(nil)
 type openFields struct {
 	Agent           string `json:"agent"`
 	CLIVersion      string `json:"cliVersion"`
+	StreamVersion   string `json:"streamVersion,omitempty"`
 	CWD             string `json:"cwd"`
 	ParentSessionID string `json:"parentSessionId,omitempty"`
 }
@@ -192,7 +193,7 @@ func newSource(t Transcript, opts Options) (*source, error) {
 	if t.Open == nil || t.NewAdapter == nil {
 		return nil, fmt.Errorf("sessionsource: transcript of session %s needs Open and NewAdapter", t.SessionID)
 	}
-	fields := openFields{Agent: t.Agent, CLIVersion: opts.CLIVersion, CWD: t.CWD, ParentSessionID: t.ParentSessionID}
+	fields := openFields{Agent: t.Agent, CLIVersion: opts.CLIVersion, StreamVersion: opts.StreamVersion, CWD: t.CWD, ParentSessionID: t.ParentSessionID}
 	body, err := json.Marshal(fields)
 	if err != nil {
 		return nil, fmt.Errorf("sessionsource: encoding session.open: %w", err)
