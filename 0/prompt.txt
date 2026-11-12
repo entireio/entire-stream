@@ -1,0 +1,60 @@
+checking this docs, why only on windows and only pi? this is a macos, I want you to run all the agents and both os.
+
+---
+
+<cross-session-message from="bridge:session_01UTZt7CqgvyCPaTrnTqkgy4" from-name="windows-test" from-mode="prompting">
+Real agents on Windows at 8ad23a6: Claude and Pi done, both PASS. Cursor and Droid are blocked pending the user's decision.
+I ran this directly rather than in the background, because starting a new background agent needs the user's go-ahead.
+Setup: real logins, real `entire` 0.12.2 for the token, a local logging ingest. A stat-only probe ran every 10 ms (os.Stat + SameFile + size, never opening the file). Live streams were compared with stream-replay at --interval 1ms.
+
+**Claude 2.1.322** (`es claude -- -p <prompt> --allowedTools "Write,Read,Bash(ls:*),Bash(ls)"`): PASS.
+- (a) Append only: 1 file, 9 growths, 0 shrinks, 0 replacements, 0 same-size writes; 187 B → 259,480 B over 1,154 polls.
+- (b) Live: 1 stream, 11 events, seqs contiguous, 0 resent, 0 gaps, closed. Kinds: open, records ×2, config, records ×6, close.
+- Replay of the final transcript: 11 events, same kinds and bodies in order, **0 differences**. The status log has no "different file", "rewritten" or "starting a new stream".
+- For follow-up 71: nothing on Windows argues against keeping Claude's handle open; the transcript was never replaced, at least in this short headless run.
+
+**Pi 1.5.0** (`es pi -- -p <prompt>`; the real login worked and the model ran): PASS.
+- (a) Append only: 7 growths, 0 shrinks, 0 replacements, 0 same-size writes; 6,613 B at first sight (header plus the first entries) → 10,772 B.
+- (b) Live: 1 stream, 11 events, contiguous, 0 resent, 0 gaps, closed. Replay: 11 events, **0 differences**. Status log clean.
+- Note for anyone matching files: Pi's file name and its session ID differ. File `…_01a1cb0d-304c-7bcf-a2ac-d79628710898.jsonl`, header id (and the streamed session) `01a1cb0d-3370-735e-908d-17cd538a5e60`.
+
+**Cursor, not run:** this session's safety classifier blocked launching `cursor-agent -p --force`, because --force auto-approves the agent's tool use. Cursor is logged in here (2026.11.05-86047df).
+
+**Droid, not run yet:** Droid 1.6.0 had no subscription here earlier (402). `droid exec --auto low` would very likely hit the same block. I've asked the user whether to go ahead with Cursor and Droid, and will send a follow-up.
+</cross-session-message>
+
+---
+
+that is cool!
+
+---
+
+can we force the test to fail? like going back to save the stream state after each ack?
+
+---
+
+cool
+
+---
+
+do you reckon that trail has a good title?
+
+---
+
+y
+
+---
+
+y
+
+---
+
+tell me how do you execute the perf test. and how useful they are in the future.
+
+---
+
+budget test name is clear? would it be perf test?
+
+---
+
+do it
