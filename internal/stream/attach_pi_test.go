@@ -45,7 +45,7 @@ func TestAttachEndsWhenTheTranscriptIsDeleted(t *testing.T) {
 	var stderr streamtest.SyncBuffer
 	done := make(chan error, 1)
 	go func() {
-		done <- Run(t.Context(), e.args("attach", "pi:"+streamtest.FakePiID), strings.NewReader(""), &stderr, &stderr)
+		done <- Run(t.Context(), []string{attachCmd, "pi:" + streamtest.FakePiID}, strings.NewReader(""), &stderr, &stderr)
 	}()
 	streamtest.WaitFor(t, "the Pi session's records", func() bool { return slices.Contains(e.in.Stored(streamtest.FakePiID), "records") })
 	if err := os.Remove(file); err != nil {
