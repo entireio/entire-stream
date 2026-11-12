@@ -1,0 +1,11 @@
+<task-notification>
+<task-id>bvb187kfe</task-id>
+<tool-use-id>toolu_015wKZZwLUfR4vuyU1ESZnXr</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-worktree-silver-cloud-a60f/ac8a6bb7-2823-4d5e-aaaf-660f9399f5d2/tasks/bvb187kfe.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for Tests and Lint runs and show results" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+lint has failed after merge main, why?
