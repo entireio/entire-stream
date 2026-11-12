@@ -176,8 +176,9 @@ opens the stream itself, so agent layers never see the protocol.
   `ErrTranscriptShrunk`, a new stream. Generic: Droid's header rewrites and
   Cursor's `turn_ended` rewrites need no agent code beyond the flag.
 
-Work budgets (`budget_test.go`, here and in `livestream`): what streaming
-costs, counted rather than timed, so they gate every CI run on every OS.
+Performance tests (`perf_test.go`, here and in `livestream`; `mise run
+test:perf` prints their counts): work budgets, what streaming costs,
+counted rather than timed, so they gate every CI run on every OS.
 `livestream` `TestBatchingBudget`: 10,000 events in 20 bursts (one in 25
 of 100 KB) stored once, in order, in at most the POSTs the batch limits
 call for and one state write per save interval. `sessionsource`

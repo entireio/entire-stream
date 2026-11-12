@@ -1,14 +1,14 @@
 package sessionsource
 
-// Work budgets: what reading a transcript costs, counted (bytes read, opens
-// of its path, heap), not timed, so the bounds hold on any machine and
-// change only when the design does. The transcripts are generated (a line
-// adapter, lines that redact clean once): the cost measured is this
-// package's and livestream's, not the CLI's adapters'.
+// Performance tests (work budgets): what reading a transcript costs, counted
+// (bytes read, opens of its path, heap), not timed, so the bounds hold on any
+// machine and change only when the design does. The transcripts are
+// generated (a line adapter, lines that redact clean once): the cost measured
+// is this package's and livestream's, not the CLI's adapters'.
 //
-// How to read them: each logs its measured counts beside its bounds (go
-// test -v). A failure means a change does more work for the same input than
-// the design allows, never that a run was slow. A change of design that
+// How to read them: each logs its measured counts beside its bounds (mise
+// run test:perf). A failure means a change does more work for the same input
+// than the design allows, never that a run was slow. A change of design that
 // moves a bound updates it in the same commit, saying why.
 
 import (

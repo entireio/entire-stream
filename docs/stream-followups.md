@@ -738,7 +738,7 @@ what, why, and where it goes, following
     events after the offset. Where: `sessionsource` (`ResetTo`, `source`),
     the stream state (`livestream`'s entry, or a file of the source's own),
     possibly the CLI's adapters. Then flip `resumeReadsFromTheStart` in
-    `budget_test.go`.
+    `internal/sessionsource/perf_test.go`.
 
 ## Distribution
 

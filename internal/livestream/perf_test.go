@@ -1,13 +1,13 @@
 package livestream_test
 
-// Work budgets: what streaming a fixed input costs, counted (POSTs, state
-// file writes), not timed, so the bounds hold on any machine and change only
-// when the design does. A bound is derived from the client's limits, which
-// these tests restate (they are unexported).
+// Performance tests (work budgets): what streaming a fixed input costs,
+// counted (POSTs, state file writes), not timed, so the bounds hold on any
+// machine and change only when the design does. A bound is derived from the
+// client's limits, which these tests restate (they are unexported).
 //
-// How to read them: each logs its measured counts beside its bounds (go
-// test -v). A failure means a change does more work for the same input than
-// the design allows, never that a run was slow. A change of design that
+// How to read them: each logs its measured counts beside its bounds (mise
+// run test:perf). A failure means a change does more work for the same input
+// than the design allows, never that a run was slow. A change of design that
 // moves a bound updates it in the same commit, saying why.
 
 import (
