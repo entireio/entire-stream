@@ -49,8 +49,8 @@ const (
 	DroidHomeEnv  = "FACTORY_HOME_OVERRIDE"
 )
 
-// RepoID is the repo the commands stream to in tests (ENTIRE_STREAM_REPO_ID).
-const RepoID = "01M5CMNQ3J4T730J7VG190KSD0"
+// repoID is the repo the commands stream to in tests (ENTIRE_STREAM_REPO_ID).
+const repoID = "01M5CMNQ3J4T730J7VG190KSD0"
 
 const claudeCmd = "claude"
 
@@ -80,8 +80,8 @@ func Script(t *testing.T, name, body string) string {
 	return path
 }
 
-// FakeEntire prints a token for `entire [--context X] auth token`.
-func FakeEntire(t *testing.T) string {
+// fakeEntire prints a token for `entire [--context X] auth token`.
+func fakeEntire(t *testing.T) string {
 	t.Helper()
 	return Script(t, "entire", `for a in "$@"; do [ "$a" = token ] && { echo tok-SECRET-123; exit 0; }; done; echo "unexpected $*" >&2; exit 2`+"\n")
 }
@@ -93,7 +93,7 @@ func FakeEntire(t *testing.T) string {
 // say. Tests using it don't run in parallel.
 func LiveEnv(t *testing.T, dir, fakeClaude, api, home string) {
 	t.Helper()
-	path := filepath.Dir(FakeEntire(t))
+	path := filepath.Dir(fakeEntire(t))
 	if fakeClaude != "" {
 		path = filepath.Dir(fakeClaude) + string(os.PathListSeparator) + path
 	}
@@ -102,7 +102,7 @@ func LiveEnv(t *testing.T, dir, fakeClaude, api, home string) {
 	t.Setenv(DroidHomeEnv, filepath.Join(home, "factory-home")) // never the developer's own
 	CursorEnv(t)                                                // never the developer's Cursor folders
 	t.Setenv(apiEnv, api)
-	t.Setenv(repoIDEnv, RepoID)
+	t.Setenv(repoIDEnv, repoID)
 	t.Chdir(dir)
 }
 

@@ -87,11 +87,11 @@ func (fs *fakeServer) postedEvents(from int) int {
 	return n
 }
 
-// sendPart streams events on a new stream of id and stops it once they are
-// acked, leaving the stream open.
-func sendPart(t *testing.T, h *harness, id string, events []livestream.Event) {
+// sendPart streams events on a new stream of session s1 and stops it once
+// they are acked, leaving the stream open.
+func sendPart(t *testing.T, h *harness, events []livestream.Event) {
 	t.Helper()
-	s := h.open(id, newFakeSource(events...))
+	s := h.open("s1", newFakeSource(events...))
 	if err := s.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestRestartResumesTheSameStream(t *testing.T) {
 	dir := stateDir(t)
 	h := newHarness(t, withState(dir))
 	all := session(6, true)
-	sendPart(t, h, "s1", all[:4])
+	sendPart(t, h, all[:4])
 	streamID := h.fs.streamID("s1")
 	target := testRepo + " " + h.fs.srv.URL + "/"
 	if got := readState(t, dir)["s1"]; got != (savedStream{SessionID: "s1", StreamID: streamID, LastSeq: 4, LastAck: 4, Format: "fake/1", Target: target}) {
@@ -149,7 +149,7 @@ func TestStateBehindTheServerIsCorrected(t *testing.T) {
 	dir := stateDir(t)
 	h := newHarness(t, withState(dir))
 	all := session(6, false)
-	sendPart(t, h, "s1", all)
+	sendPart(t, h, all)
 	h.c.Close()
 	e := readState(t, dir)["s1"]
 	e.LastSeq, e.LastAck = 3, 3
@@ -587,7 +587,7 @@ func TestStateForAnotherTargetStartsANewStream(t *testing.T) {
 	dir := stateDir(t)
 	first := newHarness(t, withState(dir))
 	part := session(6, true)[:4]
-	sendPart(t, first, "s1", part)
+	sendPart(t, first, part)
 	first.c.Close()
 
 	second := newHarness(t, withState(dir))
@@ -617,7 +617,7 @@ func TestStateKeepsTheVersionThatStartedTheStream(t *testing.T) {
 	dir := stateDir(t)
 	h := newHarness(t, withState(dir), func(c *livestream.Config) { c.Version = oldBuild })
 	all := session(6, true)
-	sendPart(t, h, "s1", all[:4])
+	sendPart(t, h, all[:4])
 	if got := readState(t, dir)["s1"].Version; got != oldBuild {
 		t.Fatalf("saved version %q, want the build that started the stream", got)
 	}
@@ -629,7 +629,7 @@ func TestStateKeepsTheVersionThatStartedTheStream(t *testing.T) {
 		t.Fatalf("saved %+v after the upgraded client resumed and closed it, want version 1.0.0 kept", got)
 	}
 
-	sendPart(t, h, "s1", all[:2]) // closed: a new stream
+	sendPart(t, h, all[:2]) // closed: a new stream
 	if got := readState(t, dir)["s1"].Version; got != newBuild {
 		t.Errorf("saved version %q for the new stream, want the upgraded build's", got)
 	}
@@ -640,7 +640,7 @@ func TestStateWithoutATargetResumes(t *testing.T) {
 	dir := stateDir(t)
 	h := newHarness(t, withState(dir))
 	all := session(6, true)
-	sendPart(t, h, "s1", all[:4])
+	sendPart(t, h, all[:4])
 	h.c.Close()
 	path := filepath.Join(dir, "s1.json")
 	data, err := os.ReadFile(path)
@@ -672,7 +672,7 @@ func TestTargetLookupFailingAtOpenIsRetried(t *testing.T) {
 	dir := stateDir(t)
 	h := newHarness(t, withState(dir))
 	all := session(6, true)
-	sendPart(t, h, "s1", all[:4])
+	sendPart(t, h, all[:4])
 	h.restart()
 	h.creds.targetFails = 1
 	src := newFakeSource(all...)
@@ -693,7 +693,7 @@ func TestSavedTargetFollowsAWrongCellRefresh(t *testing.T) {
 	h := newHarness(t, withState(dir))
 	h.creds.repoID, h.creds.freshRepoID = "moved-repo", testRepo
 	all := session(6, true)
-	sendPart(t, h, "s1", all[:4])
+	sendPart(t, h, all[:4])
 	if got := readState(t, dir)["s1"]; got.Target != testRepo+" "+h.fs.srv.URL+"/" {
 		t.Fatalf("saved target %q after the refresh, want the repo's new one", got.Target)
 	}
