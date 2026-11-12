@@ -52,7 +52,6 @@ type Session struct {
 // Listed is one of the checkout's sessions, as List found it.
 type Listed struct {
 	ID       string
-	File     string
 	Dir      string // the header's cwd
 	Modified time.Time
 	Size     int64

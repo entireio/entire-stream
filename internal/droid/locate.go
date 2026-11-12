@@ -202,7 +202,7 @@ func List(cfg Config) ([]Listed, error) {
 		if err != nil || h.worker() || !repo.contains(h.CWD) {
 			continue
 		}
-		listed = append(listed, Listed{ID: h.ID, File: filepath.Join(f.store.dir, f.name), Dir: h.CWD, Modified: f.info.ModTime(), Size: f.info.Size()})
+		listed = append(listed, Listed{ID: h.ID, Dir: h.CWD, Modified: f.info.ModTime(), Size: f.info.Size()})
 	}
 	return listed, nil
 }

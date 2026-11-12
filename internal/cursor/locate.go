@@ -281,7 +281,7 @@ func List(cfg Config) ([]Listed, error) {
 			if err != nil || !ok {
 				continue
 			}
-			listed = append(listed, Listed{ID: c.id, File: transcriptPath(cfg, folder, c.id), Dir: cwd, Modified: info.ModTime(), Size: info.Size()})
+			listed = append(listed, Listed{ID: c.id, Dir: cwd, Modified: info.ModTime(), Size: info.Size()})
 		}
 		return nil
 	})

@@ -27,10 +27,6 @@ import (
 // the command exits with it.
 type ExitCodeError = agentrun.ExitCodeError
 
-// SessionStreamedError is the error of a command refused the session it
-// would stream, because another run streams it.
-type SessionStreamedError = agentrun.SessionStreamedError
-
 // Run is the command's entry point, with injectable I/O for tests.
 func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer) error {
 	root := newRootCmd(in, out, errout)

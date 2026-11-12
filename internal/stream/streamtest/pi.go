@@ -15,7 +15,7 @@ const (
 
 // Pi entry lines the fake pi writes after its header.
 const (
-	PiUserLine      = `{"type":"message","id":"u1","parentId":null,"timestamp":"2026-10-23T10:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"hello"}],"timestamp":1761213601000}}`
+	piUserLine      = `{"type":"message","id":"u1","parentId":null,"timestamp":"2026-10-23T10:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"hello"}],"timestamp":1761213601000}}`
 	PiAssistantLine = `{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-10-23T10:00:02.000Z","message":{"role":"assistant","content":[{"type":"text","text":"hi"}],"usage":{"input":7,"output":2,"cacheRead":0,"cacheWrite":0,"totalTokens":9},"model":"m1","stopReason":"stop","timestamp":1761213602000}}`
 )
 
@@ -37,7 +37,7 @@ for a in "$@"; do
 done
 [ -n "$FILE" ] || { echo "no session file" >&2; exit 3; }
 HDR='{"type":"session","version":3,"id":"`+FakePiID+`","timestamp":"2026-10-23T10:00:00.000Z","cwd":"'"$(pwd -P)"'"}'
-USER='`+PiUserLine+`'
+USER='`+piUserLine+`'
 ASSISTANT='`+PiAssistantLine+`'
 `+body)
 	LiveEnv(t, dir, fake, api, filepath.Join(base, "claude-home"))
@@ -58,7 +58,7 @@ func WritePiSession(t *testing.T, home, cwd string) string {
 		t.Fatal(err)
 	}
 	header := `{"type":"session","version":3,"id":"` + FakePiID + `","timestamp":"2026-10-23T10:00:00.000Z","cwd":"` + cwd + `"}`
-	if err := os.WriteFile(file, []byte(header+"\n"+PiUserLine+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(file, []byte(header+"\n"+piUserLine+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return file
