@@ -1,0 +1,31 @@
+{
+  "cli_version": "0.11.6-nightly.202610180623.a334cb698.0.20261019104705-f36367e6fd2f",
+  "checkpoint_id": "01M77QHRM2D034GVPH49EWDQWQ",
+  "strategy": "manual-commit",
+  "branch": "victor/stream-version",
+  "checkpoints_count": 2,
+  "files_touched": [
+    "docs/specs/claude-stream.md",
+    "internal/livestream/livestream.go",
+    "internal/livestream/state.go",
+    "internal/livestream/state_test.go",
+    "internal/livestream/stream.go",
+    "internal/stream/agentrun/stream.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 66,
+    "cache_creation_tokens": 28193,
+    "cache_read_tokens": 3147669,
+    "output_tokens": 13942,
+    "api_call_count": 31
+  }
+}
