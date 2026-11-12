@@ -70,6 +70,7 @@ func StartStreaming(ctx context.Context, o Options, project *Checkout, id string
 		Credentials: creds,
 		StateDir:    filepath.Join(project.Repo, StreamsDir),
 		Holder:      command,
+		Version:     Version(),
 		Report:      status.Line,
 	})
 	if err := client.Err(); err != nil {

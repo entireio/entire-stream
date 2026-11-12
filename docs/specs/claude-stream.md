@@ -115,6 +115,7 @@ type Config struct {
 	Credentials Credentials
 	StateDir    string       // stream state directory, a file per session; "" keeps it in memory
 	Holder      string       // who this client is ("entire stream claude"), written in the locks it takes
+	Version     string       // this build ("0.1.0 (3efb0231a2b4)"), saved as the build that started a stream
 	Report      func(string) // status lines, serialized; nil discards them
 	HTTPClient  *http.Client // nil: a clone of http.DefaultTransport, one HTTP/2 connection for all streams, no redirects
 	FlushDelay, MinBackoff, MaxBackoff time.Duration // 0: 250 ms, 250 ms, 10 s
@@ -471,13 +472,18 @@ name over 150 bytes is cut to 100 and gets `~` and a hash of the ID, so
 the ID is read from the file, never from its name:
 
 ```json
-{"sessionId": "<sessionId>", "streamId": "01J…", "lastSeq": 120, "lastAck": 118, "format": "sessionsource/5 cli@v0.11.6", "target": "<repo ID> <API URL>", "closed": false}
+{"sessionId": "<sessionId>", "streamId": "01J…", "lastSeq": 120, "lastAck": 118, "format": "sessionsource/5 cli@v0.11.6", "target": "<repo ID> <API URL>", "version": "0.1.0 (3efb0231a2b4)", "closed": false}
 ```
 
 `closed` is set once the server has the session's `session.close` (acked, or
 `409 session_closed`). `target` is where the events went (the repo ID and
 API URL of the stream's last POST, so it follows a `wrong_cell` refresh): the
 acks are that server's, so a stream saved for another target is not resumed.
+`version` is the entire-stream build that started the stream, the
+`streamVersion` of the `session.open` the server has: a resume by another
+build keeps it (it sends no new `session.open` unless nothing was acked,
+and the server drops a resent seq without comparing it), and the next new
+stream saves its own. It is absent from files written before it existed.
 A file without it (written before it existed) resumes as before, and so does
 a stream whose target lookup fails at open (the POSTs retry it).
 
