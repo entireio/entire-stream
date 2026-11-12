@@ -64,10 +64,6 @@ func (e *attachEnv) transcript(dir, id string) string {
 	return filepath.Join(e.home, "projects", streamtest.ClaudeProjectDir(dir), id+".jsonl")
 }
 
-func (e *attachEnv) args(cmd string, more ...string) []string {
-	return append([]string{cmd}, more...)
-}
-
 // attach runs `entire stream attach ref` until stop is called (Ctrl-C), and
 // returns its result and stderr.
 func (e *attachEnv) attach(t *testing.T, ref string) (stop func() (string, error)) {
@@ -75,7 +71,7 @@ func (e *attachEnv) attach(t *testing.T, ref string) (stop func() (string, error
 	ctx, cancel := context.WithCancel(t.Context())
 	var stderr streamtest.SyncBuffer
 	done := make(chan error, 1)
-	go func() { done <- Run(ctx, e.args("attach", ref), strings.NewReader(""), &stderr, &stderr) }()
+	go func() { done <- Run(ctx, []string{attachCmd, ref}, strings.NewReader(""), &stderr, &stderr) }()
 	return func() (string, error) {
 		cancel()
 		select {
@@ -161,7 +157,7 @@ func TestAttachRefuses(t *testing.T) {
 		{"claude:" + elsewhereID, "ran in \"" + other + "\""},
 	} {
 		var stderr streamtest.SyncBuffer
-		err := Run(t.Context(), e.args("attach", tt.ref), strings.NewReader(""), &stderr, &stderr)
+		err := Run(t.Context(), []string{attachCmd, tt.ref}, strings.NewReader(""), &stderr, &stderr)
 		if err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("attach %s: err = %v, want %q", tt.ref, err, tt.want)
 		}
@@ -219,7 +215,7 @@ func TestAttachEndsWhenTheLoginIsRefused(t *testing.T) {
 	var stderr streamtest.SyncBuffer
 	done := make(chan error, 1)
 	go func() {
-		done <- Run(t.Context(), e.args("attach", "claude:"+attachedID), strings.NewReader(""), &stderr, &stderr)
+		done <- Run(t.Context(), []string{attachCmd, "claude:" + attachedID}, strings.NewReader(""), &stderr, &stderr)
 	}()
 	var err error
 	select {

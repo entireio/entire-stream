@@ -20,7 +20,7 @@ const (
 const (
 	DroidUserLine      = `{"type":"message","id":"m-u1","timestamp":"2026-10-27T10:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"hello"}]}}`
 	DroidAssistantLine = `{"type":"message","id":"m-a1","timestamp":"2026-10-27T10:00:02.000Z","message":{"role":"assistant","content":[{"type":"text","text":"hi"}],"usage":{"input_tokens":7,"output_tokens":2}}}`
-	DroidUser2Line     = `{"type":"message","id":"m-u2","timestamp":"2026-10-27T10:00:03.000Z","message":{"role":"user","content":[{"type":"text","text":"thanks"}]}}`
+	droidUser2Line     = `{"type":"message","id":"m-u2","timestamp":"2026-10-27T10:00:03.000Z","message":{"role":"user","content":[{"type":"text","text":"thanks"}]}}`
 )
 
 // DroidHeader is a session_start line of session id that ran in cwd, with
@@ -65,7 +65,7 @@ fi
 HDR='{"type":"session_start","id":"'"$ID"'","title":"t","version":2,"cwd":"'"$DIR"'"}'
 USER='`+DroidUserLine+`'
 ASSISTANT='`+DroidAssistantLine+`'
-USER2='`+DroidUser2Line+`'
+USER2='`+droidUser2Line+`'
 `+body)
 	LiveEnv(t, dir, fake, api, filepath.Join(base, "claude-home"))
 	t.Setenv(DroidHomeEnv, r.Home)

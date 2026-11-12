@@ -62,7 +62,7 @@ func TestAttachAndListCursor(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(e.repo, "sub", ".entire")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("state written in the session's folder: %v", err)
 	}
-	if err := Run(t.Context(), e.args("attach", "cursor:"+cursorNewID), strings.NewReader(""), io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "not in this checkout") {
+	if err := Run(t.Context(), []string{attachCmd, "cursor:" + cursorNewID}, strings.NewReader(""), io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "not in this checkout") {
 		t.Errorf("attach of another checkout's session: %v", err)
 	}
 }
