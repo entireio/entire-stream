@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01Rjia3vzCwGMGmBhceXUmdX",
+  "agent_id": "ad91c1cad1f87ebe9",
+  "subagent_type": "general-purpose",
+  "task_description": "Find dead code to delete",
+  "token_usage": {
+    "input_tokens": 86,
+    "cache_creation_tokens": 83662,
+    "cache_read_tokens": 3010920,
+    "output_tokens": 22046,
+    "api_call_count": 43
+  },
+  "started_at": "2026-11-12T13:42:41.131831+01:00",
+  "completed_at": "2026-11-12T13:47:06.660157+01:00"
+}
