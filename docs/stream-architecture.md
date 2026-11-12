@@ -178,15 +178,20 @@ opens the stream itself, so agent layers never see the protocol.
 
 Performance tests (`perf_test.go`, here and in `livestream`; `mise run
 test:perf` prints their counts): work budgets, what streaming costs,
-counted rather than timed, so they gate every CI run on every OS.
-`livestream` `TestBatchingBudget`: 10,000 events in 20 bursts (one in 25
-of 100 KB) stored once, in order, in at most the POSTs the batch limits
-call for and one state write per save interval. `sessionsource`
+counted rather than timed, so they gate every CI run on every OS. None
+depends on the machine's speed: the test drives every flush and read, the
+flush delay and save interval are an hour, and the heap is sampled at each
+POST rather than on a timer.
+`livestream` `TestBatchingBudget`: 10,000 events in 20 flushed bursts (one
+in 25 of 100 KB) stored once, in order, every POST but a flush's last a
+full one (500 events or 1 MiB), and two state writes (the new stream's,
+Stop's), the acks between coalesced. `sessionsource`
 `TestTranscriptReadBudget`: every byte read once, plus the 1 KiB tail check
 per wake, at most one open of the path per wake (none on Windows for a
 transcript kept open), one handle all along off Windows;
 `TestWakeCostIndependentOfTranscriptSize`: a wake reads and opens the same
-on 1 MiB and 64 MiB; `TestMemoryFlatOnLongTranscript`: the peak live heap
+on 1 MiB and 64 MiB, and allocates under 1 MiB (which sees a read the
+source doesn't count); `TestMemoryFlatOnLongTranscript`: the peak live heap
 streaming 64 MiB end to end is under 32 MiB, whatever the length;
 `TestResumeCostOnALargeTranscript`: a resume rereads the whole transcript
 today (follow-up 70).

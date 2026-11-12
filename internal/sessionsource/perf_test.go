@@ -1,8 +1,10 @@
 package sessionsource
 
 // Performance tests (work budgets): what reading a transcript costs, counted
-// (bytes read, opens of its path, heap), not timed, so the bounds hold on any
-// machine and change only when the design does. The transcripts are
+// (bytes read, opens of its path, bytes allocated, heap), not timed, so the
+// bounds hold on any machine and change only when the design does: every
+// read is driven by the test (Changed, then Next), and the heap is sampled
+// at each POST, not on a timer. The transcripts are
 // generated (a line adapter, lines that redact clean once): the cost measured
 // is this package's and livestream's, not the CLI's adapters'.
 //
@@ -147,6 +149,8 @@ func TestTranscriptReadBudget(t *testing.T) {
 					if s.f != nil {
 						t.Fatal("the transcript is open between reads, want it parked")
 					}
+				case s.f == nil:
+					t.Fatal("the transcript was closed between reads, want it kept open")
 				case handle == nil:
 					handle = s.f
 				case s.f != handle:
@@ -175,37 +179,48 @@ func TestTranscriptReadBudget(t *testing.T) {
 }
 
 // wakeCost is what reading one line appended to a transcript of size bytes
-// costs, once everything before it was read: bytes read and opens.
-func wakeCost(t *testing.T, size int64, neverReplaced bool) (read, opens int64) {
+// costs, once everything before it was read: bytes read, opens, and bytes
+// allocated by the process meanwhile (which sees a read the source doesn't
+// count, as of a second handle on the file).
+func wakeCost(t *testing.T, size int64, neverReplaced bool) (read, opens int64, alloc uint64) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "t.jsonl")
 	writeLines(t, path, int(size/1024), 1024)
 	var n atomic.Int64
 	s := newTestSource(t, countedTranscript(path, neverReplaced, &n))
 	readAll(t, s)
-	before, opensBefore := s.bytesRead, n.Load()
 	writeLines(t, path, 1, 1024)
+	before, opensBefore := s.bytesRead, n.Load()
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	allocBefore := m.TotalAlloc
 	s.Changed()
 	if got := readAll(t, s); got != 1 {
 		t.Fatalf("%d events after one line appended, want 1", got)
 	}
-	return s.bytesRead - before, n.Load() - opensBefore
+	runtime.ReadMemStats(&m)
+	return s.bytesRead - before, n.Load() - opensBefore, m.TotalAlloc - allocBefore
 }
+
+// maxWakeAlloc bounds what a wake allocates: the line, its event, the tail
+// check, and what else the process allocates meanwhile (nothing else runs:
+// the test is not parallel). Reading the 64 MiB transcript is 64 times more.
+const maxWakeAlloc = 1 << 20
 
 // A wake costs the same however long the transcript already is: the line
 // appended, the fixed tail check, and at most one open of its path.
 //
 // It fails when anything done at a wake scales with the transcript: a
 // reread from line 1, a scan or digest of the whole file, a check reading
-// more than the fixed tail. The 1 MiB and 64 MiB numbers side by side show
-// it: equal is O(1) per wake, 64 times more is O(file).
+// more than the fixed tail, even through a handle the source doesn't count
+// (the bytes allocated show it). The 1 MiB and 64 MiB numbers side by side
+// show it: equal is O(1) per wake, 64 times more is O(file).
+// Not parallel: the bytes allocated are the process's.
 func TestWakeCostIndependentOfTranscriptSize(t *testing.T) {
-	t.Parallel() // it counts this source's reads and opens only
 	for _, neverReplaced := range []bool{false, true} {
 		t.Run(fmt.Sprintf("NeverReplaced=%v", neverReplaced), func(t *testing.T) {
-			t.Parallel()
-			smallRead, smallOpens := wakeCost(t, smallSize, neverReplaced)
-			largeRead, largeOpens := wakeCost(t, largeSize, neverReplaced)
+			smallRead, smallOpens, _ := wakeCost(t, smallSize, neverReplaced)
+			largeRead, largeOpens, largeAlloc := wakeCost(t, largeSize, neverReplaced)
 			if smallRead != largeRead || smallOpens != largeOpens {
 				t.Errorf("a wake read %d bytes and opened %d times on %d bytes, %d and %d on %d: want the same",
 					smallRead, smallOpens, smallSize, largeRead, largeOpens, largeSize)
@@ -213,18 +228,25 @@ func TestWakeCostIndependentOfTranscriptSize(t *testing.T) {
 			if maxRead := int64(1024 + tailSize); largeRead > maxRead || largeOpens > 1 {
 				t.Errorf("a wake read %d bytes and opened %d times, want at most %d bytes (the line and the tail check) and one open", largeRead, largeOpens, maxRead)
 			}
-			t.Logf("a wake reads %d bytes and opens %d times, on %d or %d bytes", largeRead, largeOpens, smallSize, largeSize)
+			if largeAlloc > maxWakeAlloc {
+				t.Errorf("a wake allocated %d bytes on %d bytes, want at most %d: something reads the transcript", largeAlloc, largeSize, maxWakeAlloc)
+			}
+			t.Logf("a wake reads %d bytes, opens %d times and allocates %d bytes, on %d or %d bytes (bound %d allocated)",
+				largeRead, largeOpens, largeAlloc, smallSize, largeSize, maxWakeAlloc)
 		})
 	}
 }
 
 // budgetIngest is a minimal ingest: it acks each POST's last seq when its
-// seqs follow on, and counts the events.
+// seqs follow on, and counts the events. At each POST it samples the live
+// heap after a GC: the samples follow the stream's progress, whatever the
+// machine's speed.
 type budgetIngest struct {
 	mu     sync.Mutex
 	acked  int64
 	posts  int
 	gapped bool
+	peak   uint64 // the largest live heap sampled
 }
 
 func (in *budgetIngest) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -239,6 +261,10 @@ func (in *budgetIngest) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	in.mu.Lock()
 	defer in.mu.Unlock()
+	var m runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&m)
+	in.peak = max(in.peak, m.HeapAlloc)
 	in.posts++
 	for _, e := range req.Events {
 		switch {
@@ -262,7 +288,7 @@ func (budgetCredentials) RefreshTarget(context.Context) error              { ret
 
 // streamPeakHeap streams a transcript of size bytes end to end (source,
 // client, an httptest ingest) and returns the peak live heap seen, sampled
-// after a GC every few milliseconds.
+// after a GC at each POST.
 func streamPeakHeap(t *testing.T, size int64) uint64 {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "t.jsonl")
@@ -274,29 +300,6 @@ func streamPeakHeap(t *testing.T, size int64) uint64 {
 	client := livestream.NewClient(livestream.Config{Credentials: budgetCredentials{url: srv.URL}, FlushDelay: time.Millisecond})
 	t.Cleanup(client.Close)
 
-	var peak atomic.Uint64
-	stop := make(chan struct{})
-	sampled := make(chan struct{})
-	sample := func() {
-		var m runtime.MemStats
-		runtime.GC()
-		runtime.ReadMemStats(&m)
-		if m.HeapAlloc > peak.Load() {
-			peak.Store(m.HeapAlloc)
-		}
-	}
-	runtime.GC()
-	go func() {
-		defer close(sampled)
-		for {
-			select {
-			case <-stop:
-				return
-			case <-time.After(5 * time.Millisecond):
-				sample()
-			}
-		}
-	}()
 	var opens atomic.Int64
 	sess, err := NewStarter(client, Options{}).Start(t.Context(), countedTranscript(path, false, &opens))
 	if err != nil {
@@ -306,14 +309,12 @@ func streamPeakHeap(t *testing.T, size int64) uint64 {
 	if err := sess.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	close(stop)
-	<-sampled
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	if want := int64(lines + 2); in.acked != want || in.gapped {
 		t.Fatalf("the ingest has %d events (gaps: %v), want %d", in.acked, in.gapped, want)
 	}
-	return peak.Load()
+	return in.peak
 }
 
 // maxPeakHeap bounds the live heap while a transcript streams, whatever its
