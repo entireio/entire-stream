@@ -1,0 +1,25 @@
+check if ci breaks with this new changes as windows should be executed there
+
+---
+
+<task-notification>
+<task-id>bnxgqtltv</task-id>
+<tool-use-id>toolu_019DnhNefFVP1ruRmnWF2Vr3</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-worktree-silver-cloud-a60f/ac8a6bb7-2823-4d5e-aaaf-660f9399f5d2/tasks/bnxgqtltv.output</output-file>
+<status>completed</status>
+<summary>Background command "Watch PR checks until they finish" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bcq5ddds9</task-id>
+<tool-use-id>toolu_013ixLmrMY5T9SRS6x3SWx6a</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor--herdr-worktrees-entire-stream-worktree-silver-cloud-a60f/ac8a6bb7-2823-4d5e-aaaf-660f9399f5d2/tasks/bcq5ddds9.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for dispatched Tests run and show job results" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+it has conflicts with main, fix them,
