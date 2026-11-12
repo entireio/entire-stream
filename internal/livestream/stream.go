@@ -37,6 +37,7 @@ type Stream struct {
 	sessionID string
 	format    string // src.Format(), saved with the stream
 	target    string // where the events go (targetOf), saved with the stream; "" until known
+	version   string // the build that started the stream, saved with it
 	src       Source
 
 	ctx      context.Context // cancelled by Stop and by the client's failure
@@ -97,7 +98,7 @@ func newStream(c *Client, sessionID, format, target string, src Source, st strea
 	ctx, cancel := context.WithCancel(c.ctx)
 	s := &Stream{
 		c: c, sessionID: sessionID, streamID: st.streamID, format: format, target: target, src: src,
-		ctx: ctx, cancel: cancel,
+		version: st.version, ctx: ctx, cancel: cancel,
 		flushReq: make(chan *flushWaiter),
 		done:     make(chan struct{}),
 		lastSeq:  st.lastAck, lastAck: st.lastAck, sent: st.lastAck,
@@ -473,7 +474,7 @@ func (s *Stream) restart(cause error) error {
 	if err != nil {
 		return err
 	}
-	s.streamID = st.streamID
+	s.streamID, s.version = st.streamID, st.version
 	s.buf, s.bufBytes = nil, 0
 	s.lastSeq, s.lastAck, s.sent, s.closeSeq = 0, 0, 0, 0
 	s.fails, s.retryAt = 0, time.Time{}
@@ -487,7 +488,7 @@ func (s *Stream) restart(cause error) error {
 // the server has its session.close.
 func (s *Stream) save(closed bool) {
 	s.c.state.put(s.sessionID, stateEntry{
-		StreamID: s.streamID, LastSeq: s.lastSeq, LastAck: s.lastAck, Format: s.format, Target: s.target, Closed: closed,
+		StreamID: s.streamID, LastSeq: s.lastSeq, LastAck: s.lastAck, Format: s.format, Target: s.target, Version: s.version, Closed: closed,
 	}, s.c.report)
 }
 

@@ -74,7 +74,7 @@ func newTestSource(t *testing.T, tr Transcript) *source {
 // reads is redacted for real.
 func newUncachedSource(t *testing.T, tr Transcript) *source {
 	t.Helper()
-	s, err := newSource(tr, Options{CLIVersion: "0.1.0"})
+	s, err := newSource(tr, Options{CLIVersion: "0.1.0", StreamVersion: "1.2.0"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,7 +353,7 @@ func TestSessionOpenIsFirstAndStable(t *testing.T) {
 	tr := fileTranscript(fixtures[0])
 	first := drain(t, newTestSource(t, tr))[0]
 	again := drain(t, newTestSource(t, tr))[0]
-	const want = `{"agent":"Claude Code","cliVersion":"0.1.0","cwd":"/work/repo"}`
+	const want = `{"agent":"Claude Code","cliVersion":"0.1.0","streamVersion":"1.2.0","cwd":"/work/repo"}`
 	for _, e := range []livestream.Event{first, again} {
 		if e.Kind != kindOpen || string(e.Body) != want {
 			t.Fatalf("seq 1 is %s %s, want %s %s", e.Kind, e.Body, kindOpen, want)
@@ -363,7 +363,7 @@ func TestSessionOpenIsFirstAndStable(t *testing.T) {
 	tr.SessionID += ":agent:a1"
 	tr.ParentSessionID = "8b89dece-0f9b-4965-8436-fcec80f5ea06"
 	sub := drain(t, newTestSource(t, tr))[0]
-	const wantSub = `{"agent":"Claude Code","cliVersion":"0.1.0","cwd":"/work/repo","parentSessionId":"8b89dece-0f9b-4965-8436-fcec80f5ea06"}`
+	const wantSub = `{"agent":"Claude Code","cliVersion":"0.1.0","streamVersion":"1.2.0","cwd":"/work/repo","parentSessionId":"8b89dece-0f9b-4965-8436-fcec80f5ea06"}`
 	if string(sub.Body) != wantSub {
 		t.Fatalf("subagent session.open %s, want %s", sub.Body, wantSub)
 	}

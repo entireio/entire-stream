@@ -115,6 +115,7 @@ type Config struct {
 	Credentials Credentials
 	StateDir    string       // stream state directory, a file per session; "" keeps it in memory
 	Holder      string       // who this client is ("entire stream claude"), written in the locks it takes
+	Version     string       // this build ("0.1.0 (3efb0231a2b4)"), saved as the build that started a stream
 	Report      func(string) // status lines, serialized; nil discards them
 	HTTPClient  *http.Client // nil: a clone of http.DefaultTransport, one HTTP/2 connection for all streams, no redirects
 	FlushDelay, MinBackoff, MaxBackoff time.Duration // 0: 250 ms, 250 ms, 10 s
@@ -160,7 +161,7 @@ type Session interface {
 	Stop()                          // observer stopping; leave the stream open
 }
 
-type Options struct{ CLIVersion string } // session.open cliVersion: the installed entire CLI's version
+type Options struct{ CLIVersion, StreamVersion string } // session.open cliVersion (the installed entire CLI's) and streamVersion (this build's)
 
 func NewStarter(c *livestream.Client, opts Options) *Starter
 func (s *Starter) Start(ctx context.Context, t Transcript) (Session, error)
@@ -197,11 +198,15 @@ var ErrInvalidID, ErrSubagentID, ErrUnknownSession, ErrOutsideCheckout, ErrNotRe
 The sequence is a pure function of the transcript, so any seq can be produced
 again by re-reading the transcript:
 
-1. seq 1: `session.open` `{agent: "Claude Code", cliVersion, cwd, parentSessionId?}`.
+1. seq 1: `session.open` `{agent: "Claude Code", cliVersion, streamVersion, cwd, parentSessionId?}`.
    `cliVersion` is the installed entire CLI's version, the same value
    checkpoints record as `cli_version`: `ENTIRE_CLI_VERSION`, which the CLI's
    external-command dispatcher sets for plugins, else the first line of
    `entire version`, else `unknown` (reported). It is not the plugin's version.
+   `streamVersion` is the plugin's: this build's version as `entire stream
+   version` prints it (left out when empty, as from `stream-replay`). entire-api
+   reads only `agent` and `cliVersion` but stores the whole body and returns
+   it as the session's `open`, so `open.streamVersion` needs no server change.
    Only stable values: no model, no branch (they change or arrive late).
 2. Then one `records` event per complete transcript line whose adapter output is
    non-empty, in file order: `{records: [...]}`. Lines producing nothing take no seq.
@@ -467,13 +472,18 @@ name over 150 bytes is cut to 100 and gets `~` and a hash of the ID, so
 the ID is read from the file, never from its name:
 
 ```json
-{"sessionId": "<sessionId>", "streamId": "01J…", "lastSeq": 120, "lastAck": 118, "format": "sessionsource/5 cli@v0.11.6", "target": "<repo ID> <API URL>", "closed": false}
+{"sessionId": "<sessionId>", "streamId": "01J…", "lastSeq": 120, "lastAck": 118, "format": "sessionsource/5 cli@v0.11.6", "target": "<repo ID> <API URL>", "version": "0.1.0 (3efb0231a2b4)", "closed": false}
 ```
 
 `closed` is set once the server has the session's `session.close` (acked, or
 `409 session_closed`). `target` is where the events went (the repo ID and
 API URL of the stream's last POST, so it follows a `wrong_cell` refresh): the
 acks are that server's, so a stream saved for another target is not resumed.
+`version` is the entire-stream build that started the stream, the
+`streamVersion` of the `session.open` the server has: a resume by another
+build keeps it (it sends no new `session.open` unless nothing was acked,
+and the server drops a resent seq without comparing it), and the next new
+stream saves its own. It is absent from files written before it existed.
 A file without it (written before it existed) resumes as before, and so does
 a stream whose target lookup fails at open (the POSTs retry it).
 
@@ -847,7 +857,8 @@ commit's first 12 characters, with `-dirty` for uncommitted changes:
 `0.1.0 (3efb0231a2b4)`, `v0.0.0-20261104212218-3efb0231a2b4
 (3efb0231a2b4)`, or `dev` from `go run` and `go test`. No flags and
 no arguments; it needs no checkout or credentials. It is not
-`session.open`'s `cliVersion` (the installed CLI's).
+`session.open`'s `cliVersion` (the installed CLI's); it is `session.open`'s
+`streamVersion`.
 
 Releases: a `v*` tag runs `.github/workflows/release.yml` (the unit tests,
 then goreleaser with `.goreleaser.yaml`), which publishes

@@ -23,6 +23,7 @@ type savedStream struct {
 	LastAck   int64  `json:"lastAck"`
 	Format    string `json:"format"`
 	Target    string `json:"target"`
+	Version   string `json:"version"`
 	Closed    bool   `json:"closed"`
 }
 
@@ -605,6 +606,32 @@ func TestStateForAnotherTargetStartsANewStream(t *testing.T) {
 	}
 	if got := readState(t, dir)["s1"]; got.Target != testRepo+" "+second.fs.srv.URL+"/" || got.StreamID == first.fs.streamID("s1") {
 		t.Errorf("saved %+v, want a new stream for the second target", got)
+	}
+}
+
+// The state file names the build that started the stream, whose
+// session.open the server has: an upgraded client resuming the stream keeps
+// it (it sends no new session.open), and the next new stream saves its own.
+func TestStateKeepsTheVersionThatStartedTheStream(t *testing.T) {
+	const oldBuild, newBuild = "1.0.0 (aaaaaaaaaaaa)", "2.0.0 (bbbbbbbbbbbb)"
+	dir := stateDir(t)
+	h := newHarness(t, withState(dir), func(c *livestream.Config) { c.Version = oldBuild })
+	all := session(6, true)
+	sendPart(t, h, "s1", all[:4])
+	if got := readState(t, dir)["s1"].Version; got != oldBuild {
+		t.Fatalf("saved version %q, want the build that started the stream", got)
+	}
+
+	h.cfg.Version = newBuild
+	h.restart()
+	finish(t, h.open("s1", newFakeSource(all...)))
+	if got := readState(t, dir)["s1"]; !got.Closed || got.Version != oldBuild {
+		t.Fatalf("saved %+v after the upgraded client resumed and closed it, want version 1.0.0 kept", got)
+	}
+
+	sendPart(t, h, "s1", all[:2]) // closed: a new stream
+	if got := readState(t, dir)["s1"].Version; got != newBuild {
+		t.Errorf("saved version %q for the new stream, want the upgraded build's", got)
 	}
 }
 

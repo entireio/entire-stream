@@ -80,7 +80,12 @@ type Config struct {
 	// client takes, so a client refused that session (a *LockedError) can say
 	// who streams it. It must carry no secret or content.
 	Holder string
-	Report func(string) // user-visible status lines; nil discards them. Calls are serialized.
+	// Version is this client's build, e.g. entire-stream's "0.1.0
+	// (3efb0231a2b4)": a new stream's state file saves it as the build that
+	// started the stream (the one whose session.open the server has), and a
+	// resumed stream keeps what was saved. It must carry no secret or content.
+	Version string
+	Report  func(string) // user-visible status lines; nil discards them. Calls are serialized.
 
 	// HTTPClient sends the POSTs. Nil uses a client of its own whose
 	// transport carries every stream over one HTTP/2 connection and which
@@ -350,6 +355,7 @@ func targetOf(apiURL, repoID string) string { return repoID + " " + apiURL }
 type streamState struct {
 	streamID string
 	lastAck  int64
+	version  string // the build that started the stream (Config.Version then)
 }
 
 // begin decides how the stream of session id starts and positions src
@@ -368,7 +374,7 @@ func (c *Client) begin(id, format, target string, src Source) (streamState, erro
 	default:
 		err := src.ResetTo(e.LastAck + 1)
 		if err == nil {
-			return streamState{streamID: e.StreamID, lastAck: e.LastAck}, nil
+			return streamState{streamID: e.StreamID, lastAck: e.LastAck, version: e.Version}, nil
 		}
 		if !errors.Is(err, ErrSourceChanged) {
 			return streamState{}, fmt.Errorf("read events again from %d: %w", e.LastAck+1, err)
@@ -389,8 +395,8 @@ func (c *Client) startNew(id, format, target, prev string, src Source) (streamSt
 	if err := src.ResetTo(1); err != nil {
 		return streamState{}, fmt.Errorf("read events from the start: %w", err)
 	}
-	c.state.put(id, stateEntry{StreamID: streamID, Format: format, Target: target}, c.report)
-	return streamState{streamID: streamID}, nil
+	c.state.put(id, stateEntry{StreamID: streamID, Format: format, Target: target, Version: c.cfg.Version}, c.report)
+	return streamState{streamID: streamID, version: c.cfg.Version}, nil
 }
 
 // forget removes an ended stream from the open sessions.
