@@ -244,21 +244,38 @@ end of what it has read, the transcript is shorter than that or a different file
 is at its path (truncated or replaced while streaming). It matches
 `livestream.ErrSourceChanged`, so the stream starts a new one. That is the
 default: a transcript is append-only (Claude, Pi).
-The transcript is open only while it is read: at its end `Next` checks the
-size (or the windows below), closes it, keeping the offset, the file's
-identity and the last 1 KiB read, and the next read reopens it there, a
-different file at its path being a replaced one, as above. The same file
-must also be no shorter than the offset and still hold that last 1 KiB at
-it (the windows below, when rewritten in place): closed, a file truncated
-and rewritten, or deleted and recreated on a filesystem that reuses its
-inode, is the same file to its identity. Nothing opens the path while it is read.
-Windows refuses to rename a file over one another process has open, whatever
-it shares, so a held transcript would make an agent's atomic replace
-(Droid's and Cursor's rewrites, Node's `write-file-atomic`) fail. An open or
+Each read keeps the last 1 KiB read. At the end of the transcript `Next`
+checks the size (or the windows below). Off Windows it keeps the file open,
+and the next read first checks that the file at its path is still that file
+(opening the path and comparing identities: a different file is a replaced
+one, as above), no shorter than the offset and still holding that last
+1 KiB at it (a file truncated and rewritten in place keeps its identity).
+On Windows it closes the file at its end, keeping the offset, the file's
+identity and that 1 KiB, and the next read reopens it there, with the same
+checks: Windows refuses to rename a file over one another process has open,
+whatever it shares, so a held transcript would make an agent's atomic
+replace (Droid's and Cursor's rewrites, Node's `write-file-atomic`) fail.
+An agent that never replaces its transcript (`Transcript.NeverReplaced`:
+Pi, which appends and rewrites only in place, opening it `"w"` on a
+migration) keeps it open on Windows too, as reopening it at every wake is
+most of a session's cost there (about 6 ms per wake with Defender, up to
+1 s with 50 sessions on 2 cores); its handle shares deletion, so a delete
+(or a rename over it with POSIX semantics) is seen as a link count of 0,
+without opening the path (only then is the path opened, to tell a
+replaced transcript from a deleted one). A rename over it is refused while it is held
+(checked on Windows Server 2025: Node's `renameSync` fails with EPERM and
+the stream reads on in the old file), so the flag is only for an agent that
+never renames over its transcript. Nothing opens the path while it is read. An open or
 reopen that fails (a rename landing between `localfs.OpenRead`'s inspection
 and its open, which it already tries 4 times; a transcript not there yet or
 gone) is tried again 50 ms later, without an error, until it has failed for
-2 s, so a transcript that never appears fails after 2 s, not at once;
+2 s, so a transcript that never appears fails after 2 s, not at once.
+When it is still not at its path then (deleted, or moved away), the error
+is `sessionsource.ErrTranscriptGone` ("the transcript was deleted or moved
+away, so its stream stops"), which does not match `ErrSourceChanged`: the
+stream stops, rather than starting a new stream it couldn't read. A
+launched agent's run goes on (the agent is never stopped) and reports the
+stopped stream in its summary; `attach` ends (below).
 `ResetTo` (a stream's open, a resync) tries again the same way before it
 returns, without the source's lock while it waits, and gives up at once
 when the session stops or its `Start`'s context ends (the client's `Stop`
@@ -433,7 +450,7 @@ Responses:
 | Response | Action |
 | --- | --- |
 | `200 {ack}` | `lastAck = ack`, drop acked events, persist state; an ack below the POST's last seq (or above what was sent) is handled like `seq_gap`, retries included |
-| network error, 5xx, 429 | Retry with backoff (250 ms → 10 s), keep going; shown in status. `Token`/`Target` errors are retried the same way |
+| network error, 5xx, 429 | Retry with backoff (a random delay between 250 ms and a ceiling doubling from 250 ms to 10 s; a 429's or 503's `Retry-After`, seconds or HTTP date, makes it that plus a random part of up to as much again or the ceiling, at most 1 min + the ceiling), keep going; shown in status. `Token`/`Target` errors are retried the same way |
 | `401` | `RefreshToken`, retry once; a second 401 in a row stops the client and all its streams (`ErrUnauthorized`, login needed) |
 | `409 wrong_cell` | `RefreshTarget`, retry |
 | `409 seq_gap {ack}` (incl. `ack: 0`) | `lastSeq = ack`, drop buffer, `ResetTo(ack+1)`, resend |
@@ -444,7 +461,10 @@ Responses:
 
 The first `401`, `wrong_cell`, `seq_gap` or low ack in a row is retried at
 once; repeats back off like network errors, reported, so a confused server is
-never hammered. Only a `200` whose ack covers the POST's last seq ends a run
+never hammered. The random delays keep streams that failed together (an
+outage) from retrying in step: without them, 50 streams after a 30 s 503
+outage retried within 2 s of each other at every step, and all came back
+at once 6 s after the server did. Only a `200` whose ack covers the POST's last seq ends a run
 of failures.
 
 Response bodies, as checked against entire-api (`soph/live-session-snapshot-state`,
@@ -497,9 +517,17 @@ a stream whose target lookup fails at open (the POSTs retry it).
   check and the open is refused too).
 - A session's file is read when the client claims it (`Claim`, or its first
   `Open`), after taking its lock, and rewritten whole (0600, temporary file +
-  atomic rename) when its stream starts and whenever its ack changes. It is
+  atomic rename) at once when its stream starts, its ack goes down (a
+  `seq_gap`, a low ack) or the server has its `session.close`; for an ack
+  alone at most every 2 s (the first at once, then the latest when the 2 s
+  are over), and when its stream ends or stops (`Stop`, `Close`). A rename
+  costs about 7 ms on Windows with Defender, once per ack before. It is
   not fsynced: a kill leaves the old or the new file; after a power loss it
-  may read as corrupt, which only starts a new stream.
+  may read as corrupt, which only starts a new stream. A kill between two
+  writes leaves an ack up to 2 s old: the next run resumes after it and
+  resends what follows, which the server drops as duplicates (seqs at or
+  below its ack), so nothing is lost or stored twice; `entire stream list`
+  and the status summary may show an ack that old.
 - Unreadable or corrupt, or invalid (another session's ID, a bad stream ID or
   acks): reported as a warning and treated as missing; the next write
   replaces it. A failed write is reported once and streaming goes on (a
@@ -721,7 +749,11 @@ development, `ENTIRE_STREAM_API` and `ENTIRE_STREAM_REPO_ID` (above).
    make the stream state or status log land outside it). Keeps
    `.entire/tmp/` out of git: nothing when git already ignores
    `.entire/tmp/streams/session.json` (the CLI's `.entire/.gitignore` has `tmp/`),
-   else `/.entire/tmp/` is added to git's `info/exclude`.
+   else `/.entire/tmp/` is added to git's `info/exclude`, under the lock
+   `info/.entire-stream-hooks.lock`, and only when no line of it is that
+   rule yet: runs started together in a fresh checkout all find it missing,
+   so each waits for the lock (up to 10 s; a lock still there then is stale,
+   and the error names it) and the first adds the rule.
 4. Builds `entireapi.New("entire", --context, checkout, ENTIRE_STREAM_API/ENTIRE_STREAM_REPO_ID)`,
    then `livestream.NewClient` with `<checkout>/.entire/tmp/streams/` and
    `Holder` `entire stream claude` (`entire stream attach claude:<id>` for
@@ -833,7 +865,12 @@ that sends the whole transcript.
    login refused after a token refresh) ends it too, nothing more being
    sent: the command fails with `streaming stopped: <why>`, said once, and,
    with no `--context` given, `(no --context was given: the default login's
-   token was sent)`. The next `attach`, or `entire stream claude -- --resume
+   token was sent)`. So does the attached session's own stream ending
+   (`LinkStarter` watches it): a refusal, its transcript deleted
+   (`ErrTranscriptGone`), any source error. Nothing more would be sent, so
+   the command fails with `streaming stopped: <agent> session <id>: <why>`,
+   said once (the summary leaves the stopped stream's line to it); a stream
+   that finished (the server has its close) ends it without an error. The next `attach`, or `entire stream claude -- --resume
    <id>`, resumes the same stream.
 
 ### `entire stream list`

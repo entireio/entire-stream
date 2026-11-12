@@ -46,6 +46,15 @@ type Transcript struct {
 	// Without it the transcript is append-only, and a shrink or a
 	// replacement starts a new stream.
 	RewritesInPlace bool
+	// NeverReplaced is set for an agent that writes its transcript only in
+	// place (appends, or truncates and rewrites it: Pi), never replacing it
+	// with another file (a rename over it, a delete and create). On Windows
+	// its transcript then stays open between reads, as it does elsewhere;
+	// otherwise it is closed at each end of file, so that the agent's
+	// rename over it isn't refused, and reopened at the next read. Set
+	// wrongly, it breaks the agent: a rename over the held transcript fails
+	// on Windows (EPERM in Node) and the stream reads on in the old file.
+	NeverReplaced bool
 }
 
 // Session is a started transcript stream, driven by the agent layer.
@@ -117,7 +126,12 @@ type session struct {
 }
 
 func (s *session) Changed() { s.src.Changed() }
-func (s *session) Ended()   { s.src.Ended() }
+
+// Done is closed once the session's stream ended: its session.close acked,
+// a refusal or source error (e.g. ErrTranscriptGone) stopped it, or Stop.
+// Flush then returns why (nil, the error, or livestream.ErrStopped).
+func (s *session) Done() <-chan struct{} { return s.stream.Done() }
+func (s *session) Ended()                { s.src.Ended() }
 
 func (s *session) Flush(ctx context.Context) error {
 	if err := s.stream.Flush(ctx); err != nil {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"io/fs"
 	"os"
 	"runtime/debug"
 	"sync"
@@ -81,6 +82,12 @@ func formatWith(info *debug.BuildInfo) string {
 // livestream.ErrSourceChanged, so the stream starts again from seq 1.
 var ErrTranscriptShrunk = fmt.Errorf("sessionsource: transcript shrank or was replaced: %w", livestream.ErrSourceChanged)
 
+// ErrTranscriptGone reports that the transcript is no longer at its path
+// (deleted, or moved away) and no file came back there within the wait: the
+// stream stops, as nothing more can be read. It does not match
+// livestream.ErrSourceChanged: there is nothing to start a new stream from.
+var ErrTranscriptGone = errors.New("sessionsource: the transcript was deleted or moved away, so its stream stops")
+
 // errStopped reports a reset after the session stopped.
 var errStopped = errors.New("sessionsource: session stopped")
 
@@ -124,10 +131,13 @@ type source struct {
 	quitOnce sync.Once
 
 	mu sync.Mutex
-	f  *os.File // the transcript, open while reading; nil between reads (park)
+	f  *os.File // the transcript; nil before it is opened, and between reads where it is parked
 	// held is the file read, while f is closed between reads (park); nil
 	// before the transcript is opened.
-	held       os.FileInfo
+	held os.FileInfo
+	// idle is set when reading stopped at the end of f, kept open: the next
+	// read checks it is still the transcript first (wake).
+	idle       bool
 	openFailed time.Time // when Next first failed to open the transcript, if it still does
 	adapter    Adapter
 	off        int64  // bytes read from f
@@ -155,6 +165,10 @@ type source struct {
 	markEnd int64     // a line boundary: the offset of buf[0] after compact
 	sum     hash.Hash // digest of the kind and body of every event produced
 	rewrite *rewrite  // a rewrite to replay before reading on, or nil
+
+	// bytesRead counts the bytes read from the transcript (reads and the
+	// tail checks' preads), for the tests' work budgets.
+	bytesRead int64
 
 	maxLine int           // maxLine; tests lower it
 	wait    time.Duration // rewriteWait; tests change it
@@ -261,10 +275,19 @@ func (s *source) retryOpen(err error) error {
 		s.openFailed = time.Now()
 	}
 	if time.Since(s.openFailed) >= s.wait {
-		return err
+		return s.gone(err)
 	}
 	time.AfterFunc(openRetry, s.signal)
 	return nil
+}
+
+// gone is err, an open that failed for the whole wait, as ErrTranscriptGone
+// when the transcript is not at its path.
+func (s *source) gone(err error) error {
+	if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return fmt.Errorf("%w: session %s: %w", ErrTranscriptGone, s.t.SessionID, err)
 }
 
 // ResetTo implements livestream.Source: it rereads the transcript from line
@@ -330,8 +353,11 @@ func (s *source) openWaiting() error {
 	for {
 		err := s.openFile()
 		var oe *openError
-		if !errors.As(err, &oe) || !time.Now().Before(deadline) {
+		if !errors.As(err, &oe) {
 			return err
+		}
+		if !time.Now().Before(deadline) {
+			return s.gone(err)
 		}
 		if s.aborted() || s.stopped {
 			return fmt.Errorf("%w while waiting to open the transcript: %w", errStopped, err)
@@ -352,7 +378,7 @@ func (s *source) openFile() error {
 	if err != nil {
 		return &openError{fmt.Errorf("sessionsource: opening transcript of session %s: %w", s.t.SessionID, err)}
 	}
-	s.f, s.held, s.off, s.buf, s.start, s.adapter = f, nil, 0, s.buf[:0], 0, s.t.NewAdapter()
+	s.f, s.held, s.idle, s.off, s.buf, s.start, s.adapter = f, nil, false, 0, s.buf[:0], 0, s.t.NewAdapter()
 	s.lines, s.skipping = 0, false
 	s.spawns, s.pending, s.model = newSpawns(s.t.Subagents), nil, ""
 	s.tail, s.mark, s.markEnd = s.tail[:0], s.mark[:0], 0
@@ -364,21 +390,16 @@ func (s *source) closeFile() {
 		_ = s.f.Close()
 		s.f = nil
 	}
-	s.held = nil
+	s.held, s.idle = nil, false
 }
 
-// park closes the transcript once everything in it is read, keeping where
-// reading stopped: an agent replaces its transcript atomically (a rename
-// over it: Droid's header rewrite, Cursor's, Node's write-file-atomic), and
-// Windows refuses that while another process has the file open, whatever
-// it shares. So the file is open only while reading, and nothing else opens
-// its path meanwhile; resume reopens it, checking it is the same file.
-//
-// Before closing it, park reports ErrTranscriptShrunk when the file is
-// shorter than what was read of it; a transcript rewritten in place is
-// checked by checkTail instead (rewrite.go), errRewritten when what was
-// read is no longer in place.
-func (s *source) park() error {
+// atEnd is reached once everything in the transcript is read. It reports
+// ErrTranscriptShrunk when the file is shorter than what was read of it; a
+// transcript rewritten in place is checked by checkTail instead
+// (rewrite.go), errRewritten when what was read is no longer in place.
+// Then it parks the transcript where that is needed (parks), or keeps it
+// open for the next read, which checks it first (wake).
+func (s *source) atEnd() error {
 	if s.t.RewritesInPlace {
 		if err := s.checkTail(); err != nil {
 			return err
@@ -388,17 +409,48 @@ func (s *source) park() error {
 	if err != nil {
 		return fmt.Errorf("sessionsource: transcript of session %s: %w", s.t.SessionID, err)
 	}
+	if !s.t.RewritesInPlace && info.Size() < s.off {
+		return fmt.Errorf("%w: %d bytes, %d already read", ErrTranscriptShrunk, info.Size(), s.off)
+	}
+	if s.parks() {
+		s.park(info)
+		return nil
+	}
+	s.idle = true
+	return nil
+}
+
+// park closes the transcript, keeping where reading stopped (info is the
+// file read): an agent replaces its transcript atomically (a rename over
+// it: Droid's header rewrite, Cursor's, Node's write-file-atomic), and
+// Windows refuses that while another process has the file open, whatever
+// it shares. So there the file is open only while reading, and nothing
+// else opens its path meanwhile; resume reopens it, checking it is the
+// same file.
+func (s *source) park(info os.FileInfo) {
+	_ = s.f.Close()
+	s.f, s.held, s.idle = nil, info, false
+}
+
+// wake checks, before reading on, that the transcript kept open at its end
+// (atEnd) is still the one to read: the file at its path (samePath), still
+// holding what was read (checkResumed: a transcript rewritten in place
+// checks that at each read, checkRead). An error leaves it idle, to be
+// checked again at the next read.
+func (s *source) wake() error {
+	if err := s.samePath(); err != nil {
+		return err
+	}
 	if !s.t.RewritesInPlace {
-		if info.Size() < s.off {
-			return fmt.Errorf("%w: %d bytes, %d already read", ErrTranscriptShrunk, info.Size(), s.off)
+		info, err := s.f.Stat()
+		if err != nil {
+			return fmt.Errorf("sessionsource: transcript of session %s: %w", s.t.SessionID, err)
 		}
-		// Kept by each read when rewritten in place (checkRead).
-		if err := s.keepTail(); err != nil {
+		if err := s.checkResumed(info); err != nil {
 			return err
 		}
 	}
-	_ = s.f.Close()
-	s.f, s.held = nil, info
+	s.idle = false
 	return nil
 }
 
@@ -474,21 +526,6 @@ func (s *source) changedf(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", kind, fmt.Sprintf(format, args...))
 }
 
-// keepTail keeps, in s.tail, the last bytes read (at most tailSize) for
-// checkResumed: a transcript not rewritten in place keeps none while read.
-func (s *source) keepTail() error {
-	n := min(int64(tailSize), s.off)
-	if int64(cap(s.tail)) < n {
-		s.tail = make([]byte, 0, tailSize)
-	}
-	s.tail = s.tail[:n]
-	if _, err := s.f.ReadAt(s.tail, s.off-n); err != nil {
-		s.tail = s.tail[:0]
-		return fmt.Errorf("sessionsource: reading transcript of session %s: %w", s.t.SessionID, err)
-	}
-	return nil
-}
-
 // produce returns the event numbered s.next, if the transcript has it yet.
 // Without build, it only advances past the event: ResetTo skips encoding the
 // records events it discards. A line gives its records event, then a
@@ -508,12 +545,17 @@ func (s *source) produce(build bool) (livestream.Event, bool, error) {
 		s.next++
 		return e, true, nil
 	}
-	if s.f == nil {
+	switch {
+	case s.f == nil:
 		open := s.openFile
 		if s.held != nil {
 			open = s.resume
 		}
 		if err := open(); err != nil {
+			return livestream.Event{}, false, err
+		}
+	case s.idle:
+		if err := s.wake(); err != nil {
 			return livestream.Event{}, false, err
 		}
 	}
@@ -643,10 +685,15 @@ func (s *source) line() ([]byte, bool, error) {
 		}
 		s.compact()
 		n, err := s.f.Read(s.buf[len(s.buf):cap(s.buf)])
-		if n > 0 && s.t.RewritesInPlace {
+		s.bytesRead += int64(n)
+		switch {
+		case n > 0 && s.t.RewritesInPlace:
 			if err := s.checkRead(n); err != nil {
 				return nil, false, err
 			}
+		case n > 0:
+			// The last bytes read, for wake and resume (checkResumed).
+			s.tail = keepLast(s.tail, s.buf[len(s.buf):len(s.buf)+n])
 		}
 		s.buf = s.buf[:len(s.buf)+n]
 		s.off += int64(n)
@@ -656,7 +703,7 @@ func (s *source) line() ([]byte, bool, error) {
 		if err != nil && !errors.Is(err, io.EOF) {
 			return nil, false, fmt.Errorf("sessionsource: reading transcript of session %s: %w", s.t.SessionID, err)
 		}
-		return nil, false, s.park()
+		return nil, false, s.atEnd()
 	}
 }
 

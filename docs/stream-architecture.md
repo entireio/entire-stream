@@ -87,11 +87,13 @@ an error matching `ErrSourceChanged` starts a new stream) and `Credentials`
 
 - Numbering events (`seq`), the send buffer and its flush triggers, splitting
   into POSTs within the server's limits, one POST in flight per stream.
-- Every server response: acks, retries with backoff, token refresh on 401,
+- Every server response: acks, retries with jittered backoff (and a 429's or
+  503's `Retry-After`), token refresh on 401,
   re-routing on `wrong_cell`, resending from a lower ack by seeking the source,
   terminal refusals.
 - The thin stream state on disk (`.entire/tmp/streams/`, a file and a lock
-  per session, never used through a symbolic link), resuming after a restart, and
+  per session, never used through a symbolic link; an ack alone written at
+  most every 2 s, a resume resending what the server then drops), resuming after a restart, and
   deciding when a new stream is needed (also when the server holds an
   earlier run's `session.close` whose ack was lost).
 
@@ -157,6 +159,13 @@ opens the stream itself, so agent layers never see the protocol.
   are only stable from line 1, and resuming inside a line's events.
 - Deterministic size caps (including the 64 MiB line limit: a longer line is
   skipped unbuffered and reported), the format version.
+- Between reads, the transcript stays open (its path checked at the next
+  read), except on Windows, where it is closed at its end so an agent can
+  rename over it, unless the agent never replaces it
+  (`Transcript.NeverReplaced`, set by Pi): the close is in `park_windows.go`.
+- A transcript no longer at its path after the 2 s open retry is
+  `ErrTranscriptGone`: its stream stops (an `attach` of it ends), never a
+  new stream.
 - Rewrites, opt-in per agent (`Transcript.RewritesInPlace`, set by Droid and
   Cursor; without it a transcript is append-only and a shrink or
   replacement starts a new stream): a transcript rewritten so that the bytes at the last read
@@ -166,6 +175,26 @@ opens the stream itself, so agent layers never see the protocol.
   unseen by the server, other ones (or still fewer after 2 s) are
   `ErrTranscriptShrunk`, a new stream. Generic: Droid's header rewrites and
   Cursor's `turn_ended` rewrites need no agent code beyond the flag.
+
+Performance tests (`perf_test.go`, here and in `livestream`; `mise run
+test:perf` prints their counts): work budgets, what streaming costs,
+counted rather than timed, so they gate every CI run on every OS. None
+depends on the machine's speed: the test drives every flush and read, the
+flush delay and save interval are an hour, and the heap is sampled at each
+POST rather than on a timer.
+`livestream` `TestBatchingBudget`: 10,000 events in 20 flushed bursts (one
+in 25 of 100 KB) stored once, in order, every POST but a flush's last a
+full one (500 events or 1 MiB), and two state writes (the new stream's,
+Stop's), the acks between coalesced. `sessionsource`
+`TestTranscriptReadBudget`: every byte read once, plus the 1 KiB tail check
+per wake, at most one open of the path per wake (none on Windows for a
+transcript kept open), one handle all along off Windows;
+`TestWakeCostIndependentOfTranscriptSize`: a wake reads and opens the same
+on 1 MiB and 64 MiB, and allocates under 1 MiB (which sees a read the
+source doesn't count); `TestMemoryFlatOnLongTranscript`: the peak live heap
+streaming 64 MiB end to end is under 32 MiB, whatever the length;
+`TestResumeCostOnALargeTranscript`: a resume rereads the whole transcript
+today (follow-up 70).
 
 **Promises:** the records it emits fold, with the CLI's `Folder`, to exactly what
 `transcript.Convert` produces for the same transcript redacted as checkpoints

@@ -178,6 +178,20 @@ type LinkStarter struct {
 	link func(sessionID string)
 	mu   sync.Mutex
 	ids  []string
+
+	// watched is the session whose stream's end ends the command (attach),
+	// and ended gets that end once: why the stream stopped, or nil when
+	// it finished (watch).
+	watched string
+	ended   chan error
+}
+
+// watch makes the end of session id's stream (other than a Stop) a value
+// of the returned channel: nil when the stream finished, else why it
+// stopped. Call it before any Start.
+func (s *LinkStarter) watch(id string) <-chan error {
+	s.watched, s.ended = id, make(chan error, 1)
+	return s.ended
 }
 
 // Started returns the IDs of the sessions Started so far.
@@ -201,6 +215,25 @@ func (s *LinkStarter) Start(ctx context.Context, t sessionsource.Transcript) (se
 	s.mu.Unlock()
 	if first {
 		s.link(t.SessionID)
+	}
+	if t.SessionID == s.watched {
+		if d, ok := sess.(interface{ Done() <-chan struct{} }); ok {
+			go func() {
+				<-d.Done()
+				// The stream ended: Flush returns why at once, wrapped with
+				// the session (which the command's error names itself).
+				err := sess.Flush(context.WithoutCancel(ctx))
+				if u := errors.Unwrap(err); u != nil {
+					err = u
+				}
+				if !errors.Is(err, livestream.ErrStopped) {
+					select {
+					case s.ended <- err:
+					default:
+					}
+				}
+			}()
+		}
 	}
 	return sess, nil
 }

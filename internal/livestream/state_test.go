@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/entireio/entire-stream/internal/livestream"
 )
@@ -243,6 +244,7 @@ func TestNewStreamFromSeqOne(t *testing.T) {
 				t.Errorf("ResetTo calls %v, want the last to be 1", resets)
 			}
 			checkStored(t, h.fs, "s1", tt.want)
+			s.Stop() // writes the last ack's state, if still pending
 			wantSaved := savedStream{SessionID: "s1", StreamID: newID, LastSeq: int64(len(tt.want)), LastAck: int64(len(tt.want)), Format: src.Format(),
 				Target: testRepo + " " + h.fs.srv.URL + "/", Closed: tt.want[len(tt.want)-1].Kind == closeEvent().Kind}
 			if got := readState(t, dir)["s1"]; got != wantSaved {
@@ -273,9 +275,11 @@ func TestBadStateStartsANewStream(t *testing.T) {
 			}
 			h := newHarness(t, withState(dir))
 			src := newFakeSource(session(2, false)...)
-			if err := h.open("s1", src).Flush(t.Context()); err != nil {
+			s := h.open("s1", src)
+			if err := s.Flush(t.Context()); err != nil {
 				t.Fatal(err)
 			}
+			s.Stop() // writes the last ack's state, if still pending
 			if !h.reported(tt.report) {
 				t.Errorf("reports %q, want one with %q", h.reports, tt.report)
 			}
@@ -378,6 +382,7 @@ func TestStateFileNamesArePortable(t *testing.T) {
 func TestStateWritesAreAtomic(t *testing.T) {
 	dir := stateDir(t)
 	h := newHarness(t, withState(dir))
+	livestream.SetSaveEvery(h.c, 0) // a write per ack
 	src := newFakeSource(openEvent())
 	s := h.open("s1", src)
 
@@ -704,4 +709,58 @@ func TestSavedTargetFollowsAWrongCellRefresh(t *testing.T) {
 		t.Errorf("ResetTo calls %v, want [5]: resume on the new target, not a new stream", got)
 	}
 	checkStored(t, h.fs, "s1", all)
+}
+
+// Acks in quick succession write the state file once per interval, not once
+// each: the latest ack when the interval is over, and at once when the
+// stream stops. A process that dies between writes leaves an older ack: the
+// next run resends the events after it, which the server drops as
+// duplicates, so nothing is lost or stored twice.
+func TestAckStateWritesAreCoalesced(t *testing.T) {
+	dir := stateDir(t)
+	h := newHarness(t, withState(dir))
+	livestream.SetSaveEvery(h.c, 300*time.Millisecond)
+	all := session(40, true)
+	src := newFakeSource(all[0])
+	s := h.open("s1", src)
+	for _, e := range all[1:21] {
+		src.add(e)
+		if err := s.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 20 acks within the interval: the new stream's write, and perhaps one
+	// for an ack (the interval may have passed under -race).
+	if n := livestream.StateWrites(h.c); n > 3 {
+		t.Errorf("%d state writes for a new stream and 20 acks, want them coalesced", n)
+	}
+	eventually(t, "the latest ack written after the interval", func() bool { return readState(t, dir)["s1"].LastAck == 21 })
+
+	// The process dies with an older ack in the file than the server has.
+	src.add(all[21])
+	if err := s.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	stale := readState(t, dir)["s1"]
+	if stale.LastAck > 22 {
+		t.Fatalf("saved %+v, want an ack no later than 22", stale)
+	}
+	s.Stop()
+	if got := readState(t, dir)["s1"]; got.LastAck != 22 {
+		t.Errorf("saved %+v after Stop, want the last ack, 22", got)
+	}
+	h.c.Close()
+	stale.LastSeq, stale.LastAck = 12, 12 // as if killed before writing later acks
+	writeState(t, dir, "s1", stale)
+
+	h.restart()
+	src = newFakeSource(all...)
+	finish(t, h.open("s1", src))
+	if got := src.resetsSeen(); !slices.Equal(got, []int64{13}) {
+		t.Errorf("ResetTo calls %v, want [13]: resume after the saved ack", got)
+	}
+	checkStored(t, h.fs, "s1", all)
+	if got := readState(t, dir)["s1"]; !got.Closed || got.LastAck != int64(len(all)) {
+		t.Errorf("saved %+v after session.close, want closed at ack %d", got, len(all))
+	}
 }

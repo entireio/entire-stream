@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -906,27 +907,37 @@ func openShared(path string) (*os.File, error) {
 	return os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
 }
 
-// Between reads the transcript is closed, so the agent can rename a new one
-// over it (Windows refuses that while it is open): an append after that is
-// read on, and a different file at the path is a replaced transcript.
-func TestTranscriptIsClosedBetweenReads(t *testing.T) {
-	data := readFixture(t, fixtures[0])
-	whole := drain(t, newTestSource(t, fileTranscript(fixtures[0])))
-	before, _, _ := splitAtMiddleLine(data)
-	cut := len(before)
+// Between reads the transcript is closed where an agent's rename over it
+// needs that (parks: Windows, unless the agent never replaces it), and kept
+// open elsewhere: either way an append after that is read on, and a
+// different file at the path is a replaced transcript.
+func TestTranscriptBetweenReads(t *testing.T) {
+	for _, neverReplaced := range []bool{false, true} {
+		t.Run(fmt.Sprintf("NeverReplaced=%v", neverReplaced), func(t *testing.T) {
+			data := readFixture(t, fixtures[0])
+			whole := drain(t, newTestSource(t, fileTranscript(fixtures[0])))
+			before, _, _ := splitAtMiddleLine(data)
+			cut := len(before)
 
-	path := writeTemp(t, data[:cut])
-	s := newTestSource(t, fileTranscript(path))
-	got := drain(t, s)
-	if s.f != nil {
-		t.Fatal("the transcript is open after everything in it was read")
-	}
-	appendFile(t, path, data[cut:])
-	requireSameEvents(t, append(got, drain(t, s)...), whole)
+			path := writeTemp(t, data[:cut])
+			tr := fileTranscript(path)
+			tr.NeverReplaced = neverReplaced
+			s := newTestSource(t, tr)
+			got := drain(t, s)
+			if parked := s.f == nil; parked != s.parks() {
+				t.Fatalf("closed after everything in it was read: %v, want %v", parked, s.parks())
+			}
+			appendFile(t, path, data[cut:])
+			requireSameEvents(t, append(got, drain(t, s)...), whole)
 
-	replaceFile(t, path, data)
-	if _, _, err := s.Next(); !errors.Is(err, ErrTranscriptShrunk) || !strings.Contains(err.Error(), "different file") {
-		t.Fatalf("Next after the transcript was replaced: %v, want ErrTranscriptShrunk (a different file)", err)
+			if !s.parks() && runtime.GOOS == "windows" {
+				return // held open, it can't be renamed over here (park_windows_test.go)
+			}
+			replaceFile(t, path, data)
+			if _, _, err := s.Next(); !errors.Is(err, ErrTranscriptShrunk) {
+				t.Fatalf("Next after the transcript was replaced: %v, want ErrTranscriptShrunk", err)
+			}
+		})
 	}
 }
 
@@ -1018,5 +1029,29 @@ func TestReopenFailureIsRetried(t *testing.T) {
 	failing = true
 	if _, _, err := s.Next(); err == nil || !strings.Contains(err.Error(), "changed while opening") {
 		t.Fatalf("Next once the wait has passed: %v, want the open's error", err)
+	}
+}
+
+// A transcript deleted while streamed, kept open between reads or parked,
+// is ErrTranscriptGone once the open has failed for the wait: the stream
+// stops (nothing to read), not ErrTranscriptShrunk (a new stream it can't
+// start).
+func TestDeletedTranscriptIsGone(t *testing.T) {
+	for _, neverReplaced := range []bool{false, true} {
+		t.Run(fmt.Sprintf("NeverReplaced=%v", neverReplaced), func(t *testing.T) {
+			path := writeTemp(t, readFixture(t, fixtures[0]))
+			tr := fileTranscript(path)
+			tr.NeverReplaced = neverReplaced
+			s := newTestSource(t, tr)
+			s.wait = 0
+			drain(t, s)
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			_, _, err := s.Next()
+			if !errors.Is(err, ErrTranscriptGone) || errors.Is(err, livestream.ErrSourceChanged) {
+				t.Fatalf("Next after the transcript was deleted: %v, want ErrTranscriptGone (not a source change)", err)
+			}
+		})
 	}
 }

@@ -201,11 +201,6 @@ Sessions or content users lose in ordinary use, and what blocks a wider release.
    per-record and 32 MiB per-session limits. Where: the CLI's transcript
    library, or entire-api's ingest limits.
 
-- **10. `Retry-After` and jitter.** _(Client robustness)_ What: honour `Retry-After` on 429/503 and add
-    jitter to the backoff. Why: the backoff (250 ms doubling to 10 s) ignores
-    the server's hint, and many clients after an outage retry in lockstep.
-    Where: `livestream` (`Stream.retry`, `Client.backoff`).
-
 - **20. Distribution.** _(Dependencies, release and cleanup)_ What exists: a `v*` tag runs
     `.github/workflows/release.yml`, goreleaser (`.goreleaser.yaml`) publishes
     darwin and linux (amd64, arm64) archives and `checksums.txt` as a GitHub
@@ -490,7 +485,8 @@ Missing features, gaps for less common options, and robustness.
     summary of a session left open, the events read but not yet acked from
     the stream itself, not from the saved state. Why: `Status.Summary`
     (`stream/agentrun`) prints `LastAck` of `LastSeq` from the state file, which
-    `livestream` saves only on an ack, a reset, a new stream or close. When
+    `livestream` saves only on an ack (at most every 2 s), a reset, a new
+    stream, close or the stream's end. When
     the server refused every send (a local entire-api whose auth was down
     returned 503 throughout), four events waited and the summary read "0 of
     0 events acked", as if there were nothing to send. Nothing was lost:
@@ -566,8 +562,11 @@ Missing features, gaps for less common options, and robustness.
     `ERROR_ACCESS_DENIED`, the same code as a real permission error, so
     narrowing it to sharing violations would not tell them apart.
     Releasing `st.mu` needs the writes of one session kept in order (an
-    older entry renamed after a newer one would win). Where: `livestream`
-    (`state.go` `put`/`rename`, `lock_windows.go` `retryRename`).
+    older entry renamed after a newer one would win). Acks alone are now
+    written at most every 2 s per session (`stateStore.put`), so the lock
+    is taken for a rename far less often than once per ack. Where:
+    `livestream` (`state.go` `put`/`save`/`rename`, `lock_windows.go`
+    `retryRename`).
 
 - **67. Cursor's contract test on Windows.** _(Agent contract tests)_ What: run
     `internal/cursor/contract_test.go` on `windows-latest`: a Windows
@@ -582,6 +581,33 @@ Missing features, gaps for less common options, and robustness.
     only by hand (follow-up 14). Where: `internal/agentcontract`
     (`run_windows.go`), the Cursor test's `unix` build tag,
     `.github/workflows/agents-nightly.yml`.
+
+- **70. Resume from a saved offset.** _(Client robustness)_ What: resume a stream (`ResetTo` at
+    `Open` or a resync) from a saved transcript offset and adapter state
+    instead of rereading the transcript from line 1. Why: a resume's cost
+    grows with the transcript: `TestResumeCostOnALargeTranscript` reads
+    1 MiB to resume after the last event of a 1 MiB transcript and 64 MiB
+    for a 64 MiB one (0.05 s without -race on an M-series Mac, about 0.3 s
+    with it; a real Claude transcript also pays its adapter and redaction
+    per line). Adapter keys are stable only when fed from line 1, so the
+    adapter's state would have to be saved, or proved not needed for the
+    events after the offset. Where: `sessionsource` (`ResetTo`, `source`),
+    the stream state (`livestream`'s entry, or a file of the source's own),
+    possibly the CLI's adapters. Then flip `resumeReadsFromTheStart` in
+    `internal/sessionsource/perf_test.go`.
+
+- **71. Windows: keep Claude's transcript open between reads.** _(Client robustness)_ What: check
+    whether Claude Code ever replaces its transcript (a rename over it, a
+    delete and create; e.g. through `write-file-atomic`) and, if it never
+    does, set `Transcript.NeverReplaced` in `internal/claude`, as Pi does.
+    Why: on Windows a transcript that may be replaced is closed at each end
+    of file and reopened at the next wake, about 6 ms per wake with
+    Defender and up to 1 s with 50 sessions on 2 cores (windows-test, Pi,
+    before Pi kept it open). Claude's transcripts are append-only to the
+    stream, but whether its code ever replaces one was not traced, and a
+    held transcript would make such a rename fail. Droid and Cursor do
+    replace theirs. Where: `internal/claude` (`claude.go`, the
+    `sessionsource.Transcript`), checked against a real Claude on Windows.
 
 ## Low
 
@@ -716,3 +742,23 @@ Edge cases, checks and tidying.
     blocks reads `[REDACTED]done …` on the server and `[REDACTED] done …`
     in the check; the streamed blocks themselves match `Convert`. Where:
     `tools/stream-replay` (`check.go`), or entire-api's snapshot text.
+
+- **72. Windows: a transcript kept open and renamed away.** _(Rewrites)_ What: see a
+    transcript kept open between reads (`NeverReplaced`) that was renamed
+    to another name, e.g. by comparing the handle's final path
+    (`GetFinalPathNameByHandle`) with the transcript's. Why: its link count
+    (`samePath`) shows a delete or a POSIX rename over it, but not a rename
+    of it elsewhere with a new file then created at its path: the source
+    would read on in the moved file. Pi never does that; nothing else is
+    expected to. Where: `sessionsource` (`park_windows.go`; the path would
+    have to come with the `Transcript`).
+
+- **73. Windows: Pi's transcript held if Pi starts renaming over it.** _(Pi)_ What:
+    recheck Pi's session writes on each Pi upgrade, and drop
+    `NeverReplaced` in `internal/pi` if Pi ever replaces its session file
+    by a rename (e.g. `write-file-atomic`). Why: on Windows Pi's transcript
+    is kept open between reads, and a rename over a held file fails in the
+    writer (windows-test, 4f0fb6b: Node `renameSync` EPERM, the stream read
+    on in the old file); Pi 0.x appends (`appendFileSync`) and rewrites in
+    place (`openSync(file, "w")`), both checked to stream whole. Where:
+    `internal/pi` (`follow.go`), Pi's `dist/core/session-manager.js`.

@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net/http"
 	"sync"
 	"time"
@@ -94,8 +95,12 @@ type Config struct {
 	// FlushDelay is how long the first unsent event waits for others to
 	// batch with; zero means 250 ms.
 	FlushDelay time.Duration
-	// MinBackoff is the first retry delay after a network error, 5xx or
-	// 429; it doubles up to MaxBackoff. Zero means 250 ms and 10 s.
+	// MinBackoff is the shortest retry delay after a network error, 5xx or
+	// 429. The longest doubles with each failure in a row, from MinBackoff
+	// up to MaxBackoff, and each delay is drawn at random between the two,
+	// so streams that failed together don't retry together. A 429 or 503's
+	// Retry-After makes the delay at least that (up to a minute). Zero
+	// means 250 ms and 10 s.
 	MinBackoff time.Duration
 	// MaxBackoff caps the retry delay; see MinBackoff.
 	MaxBackoff time.Duration
@@ -112,6 +117,7 @@ const (
 	maxBatchBytes    = 3 << 20 // body bytes per POST
 	maxResponseBytes = 64 << 10
 	requestTimeout   = time.Minute
+	maxRetryAfter    = time.Minute // the longest Retry-After honoured
 )
 
 // ErrStopped is a stream's error after Stop.
@@ -171,6 +177,10 @@ type Client struct {
 	closed   bool
 
 	reportMu sync.Mutex
+
+	// randN returns a random duration in [0, n) for n > 0: the retry
+	// delays' jitter. Tests replace it.
+	randN func(n time.Duration) time.Duration
 }
 
 // noRedirect is the client's redirect policy: never follow one. The token
@@ -202,7 +212,7 @@ func NewClient(cfg Config) *Client {
 		hc = &http.Client{Transport: transport, CheckRedirect: noRedirect}
 	}
 	ctx, fail := context.WithCancelCause(context.Background())
-	c := &Client{cfg: cfg, http: hc, ctx: ctx, fail: fail, sessions: map[string]*Stream{}}
+	c := &Client{cfg: cfg, http: hc, ctx: ctx, fail: fail, sessions: map[string]*Stream{}, randN: rand.N[time.Duration]}
 	c.state, c.stateErr = openState(cfg.StateDir, cfg.Holder)
 	return c
 }
@@ -262,7 +272,7 @@ func (c *Client) Close() {
 		s.Stop()
 	}
 	if c.state != nil {
-		c.state.close()
+		c.state.close(c.report)
 	}
 }
 
@@ -395,7 +405,7 @@ func (c *Client) startNew(id, format, target, prev string, src Source) (streamSt
 	if err := src.ResetTo(1); err != nil {
 		return streamState{}, fmt.Errorf("read events from the start: %w", err)
 	}
-	c.state.put(id, stateEntry{StreamID: streamID, Format: format, Target: target, Version: c.cfg.Version}, c.report)
+	c.state.put(id, stateEntry{StreamID: streamID, Format: format, Target: target, Version: c.cfg.Version}, true, c.report)
 	return streamState{streamID: streamID, version: c.cfg.Version}, nil
 }
 
@@ -426,11 +436,34 @@ func (c *Client) unauthorized() {
 	c.fail(ErrUnauthorized)
 }
 
-// backoff is the delay before retry n (1-based).
+// backoff is the longest delay before retry n (1-based): MinBackoff
+// doubled n-1 times, up to MaxBackoff.
 func (c *Client) backoff(n int) time.Duration {
 	d := c.cfg.MinBackoff
 	for i := 1; i < n && d < c.cfg.MaxBackoff; i++ {
 		d *= 2
 	}
 	return min(d, c.cfg.MaxBackoff)
+}
+
+// retryDelay is the delay before retry n (1-based): drawn at random
+// between MinBackoff and backoff(n), so streams that failed together (a
+// server outage) spread their retries instead of retrying in step. after is
+// the server's Retry-After, or 0: the delay is then after plus a random
+// part of up to after again (or of the backoff, when shorter), so streams
+// told the same time don't all come back at it.
+func (c *Client) retryDelay(n int, after time.Duration) time.Duration {
+	if after > 0 {
+		after = min(after, maxRetryAfter)
+		return after + c.jitter(min(after, c.backoff(n)))
+	}
+	return c.cfg.MinBackoff + c.jitter(c.backoff(n)-c.cfg.MinBackoff)
+}
+
+// jitter is a random duration in [0, d], 0 when d is not positive.
+func (c *Client) jitter(d time.Duration) time.Duration {
+	if d <= 0 {
+		return 0
+	}
+	return c.randN(d + 1)
 }
