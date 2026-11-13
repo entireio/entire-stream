@@ -712,3 +712,17 @@ what, why, and where it goes, following
     run. Where: `internal/streamcmd` (`startHeadsUp`: the session asked,
     from the starter's live streams), or entire-api's overlaps route
     (the family's open check).
+
+74. **The hook's program under the self-update.** What: give Claude's
+    heads-up hooks a program path that stays valid for the whole run, or
+    have the hook subcommand check that the `entire stream` it reaches is
+    the same build. Why: the hooks run `os.Executable()`'s path, fixed when
+    claude starts; the self-update (follow-up 61) may replace the plugin's
+    binary while the run goes on, so the hooks then run a newer
+    `heads-up` (whose command line or socket protocol may differ) or, if
+    the path is removed or renamed, fail every time (the agent is no
+    longer told; people still are). Where: `internal/streamcmd`
+    (`hookAgent`: a copy or hard link of the binary in the private socket
+    folder for the run, removed with the socket; or a version in the
+    socket's answer), and `internal/selfupdate` (not replacing the binary
+    of a running `entire stream claude`).
