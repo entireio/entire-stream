@@ -405,6 +405,10 @@ edits.
   link outside the checkout is not sent (follow-up 74), so launch, attach
   and resume (whose launch folders are spelled differently) give the same
   events, given the same folder layout. It is sent relative to the root, slash-separated, case kept.
+  Paths are in the OS's form: on Windows, Claude writes a drive letter and
+  `\` or `/`; the drive and folders match the root's in any case (as
+  Windows does), and a path on the current drive (`\a.go`) or relative to
+  a drive's own folder (`C:a.go`) is not sent.
 - `Rebase` then maps it: for Claude, an edit in one of its worktrees inside
   the checkout, `.claude/worktrees/<name>/<rest>`, is sent as `<rest>`, so
   it meets the same file's edits elsewhere; the worktree folder itself is
@@ -1133,7 +1137,9 @@ Each package with fakes at its boundary:
   `tool_use`'s time, every `ResetTo(n)` equal to a straight read, launch
   and resume spellings (links, a subfolder) giving the same events, failed,
   restated and invalid edits not sent, paths in NFC, batches of 100, and
-  `Options.Edited` once per event produced (not in a replay).
+  `Options.Edited` once per event produced (not in a replay); the same
+  tests on Windows with the roots on `C:`, and Windows spellings (drive
+  letters, `\`, any case, other drives and shares) there.
 - `claude`: transcript files written line by line, with a recording
   `Starter`; a subagent's edits on its child stream, Claude worktrees
   re-rooted.
