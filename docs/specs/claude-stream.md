@@ -537,14 +537,17 @@ tell).
   `Open`), after taking its lock, and rewritten whole (0600, temporary file +
   atomic rename) at once when its stream starts, its ack goes down (a
   `seq_gap`, a low ack) or the server has its `session.close`; for an ack
-  alone at most every 2 s (the first at once, then the latest when the 2 s
-  are over), and when its stream ends or stops (`Stop`, `Close`). A rename
+  alone at most every 15 s (the first at once, then the latest when the 15 s
+  are over), or at once when the event bytes acked since the last write
+  reach 16 MiB (half the server's 32 MiB per session), and when its stream
+  ends or stops (`Stop`, `Close`). A rename
   costs about 7 ms on Windows with Defender, once per ack before. It is
   not fsynced: a kill leaves the old or the new file; after a power loss it
   may read as corrupt, which only starts a new stream. A kill between two
-  writes leaves an ack up to 2 s old: the next run resumes after it and
-  resends what follows, which the server drops as duplicates (seqs at or
-  below its ack), so nothing is lost or stored twice; `entire stream list`
+  writes leaves an ack up to 15 s old and at most 16 MiB of events behind:
+  the next run resumes after it and resends what follows, which the server
+  drops as duplicates (seqs at or below its ack) before counting the
+  session's size, so nothing is lost or stored twice; `entire stream list`
   and the status summary may show an ack that old.
 - Unreadable or corrupt, or invalid (another session's ID, a bad stream ID or
   acks): reported as a warning and treated as missing; the next write
@@ -902,8 +905,8 @@ size, then three facts from `.entire/tmp/streams/` and the transcript:
 | Column | Values | From |
 |---|---|---|
 | `STREAMER` | `running (pid N)` or `stopped` | whether a run holds the session's lock (`ReadHolder`) |
-| `SENT/ACKED` | `<lastSeq>/<lastAck>`, e.g. `256/256`; `-` for a run that has saved nothing yet | the state file (an ack up to 2 s old while a run streams) |
-| `TRANSCRIPT` | `all sent`, or `<size> out of date` (e.g. `1.2 MiB out of date`); `-` as above | the transcript's size past the state's `sourcePos`: what the server lacks (the agent went on after the stream stopped, or, while a run streams, what it hasn't had acked yet). A state without `sourcePos` (an earlier build) and nothing acked (`lastAck` 0) is the whole size out of date; with acks, it is `out of date`, the size not told, when the transcript was written more than 2 s after the state file |
+| `SENT/ACKED` | `<lastSeq>/<lastAck>`, e.g. `256/256`; `-` for a run that has saved nothing yet | the state file (an ack up to 15 s old while a run streams: an ack alone is saved every 15 s, or once 16 MiB of acked events wait) |
+| `TRANSCRIPT` | `all sent`, or `<size> out of date` (e.g. `1.2 MiB out of date`); `-` as above | the transcript's size past the state's `sourcePos`: what the server lacks (the agent went on after the stream stopped, or, while a run streams, what it hasn't had acked yet or acked within the last 15 s). A state without `sourcePos` (an earlier build) and nothing acked (`lastAck` 0) is the whole size out of date; with acks, it is `out of date`, the size not told, when the transcript was written more than 2 s after the state file |
 
 Together they tell whether the server is up to date (equal counts and
 `all sent`) and whether the session went on unstreamed (`stopped` and

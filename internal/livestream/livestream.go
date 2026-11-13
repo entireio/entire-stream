@@ -428,7 +428,7 @@ func (c *Client) startNew(id, format, target, prev string, src Source) (streamSt
 	if err := src.ResetTo(1); err != nil {
 		return streamState{}, fmt.Errorf("read events from the start: %w", err)
 	}
-	c.state.put(id, stateEntry{StreamID: streamID, Format: format, Target: target, Version: c.cfg.Version, SourcePos: new(int64)}, true, c.report)
+	c.state.put(id, stateEntry{StreamID: streamID, Format: format, Target: target, Version: c.cfg.Version, SourcePos: new(int64)}, true, 0, c.report)
 	return streamState{streamID: streamID, version: c.cfg.Version}, nil
 }
 

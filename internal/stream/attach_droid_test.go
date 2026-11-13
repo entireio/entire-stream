@@ -30,6 +30,7 @@ func TestAttachAndListDroid(t *testing.T) {
 	streamtest.WaitFor(t, "the Droid session's records", func() bool {
 		return streamtest.Count(e.in.Stored(streamtest.ResumedDroidID), streamtest.KindRecords) == 2
 	})
+	e.waitAcked(t, streamtest.ResumedDroidID, len(e.in.Stored(streamtest.ResumedDroidID)))
 	stderr, err := stop()
 	if err != nil {
 		t.Fatalf("attach: %v\n%s", err, stderr)

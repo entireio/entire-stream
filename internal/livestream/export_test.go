@@ -10,6 +10,14 @@ func SetSaveEvery(c *Client, d time.Duration) {
 	c.state.saveEvery = d
 }
 
+// SetSaveBytes changes how many acked event bytes make c write a session's
+// state file at once (saveBytes).
+func SetSaveBytes(c *Client, n int64) {
+	c.state.mu.Lock()
+	defer c.state.mu.Unlock()
+	c.state.saveBytes = n
+}
+
 // StateWrites is how many state files c has written.
 func StateWrites(c *Client) int {
 	c.state.mu.Lock()

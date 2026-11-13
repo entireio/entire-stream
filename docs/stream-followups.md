@@ -485,7 +485,7 @@ Missing features, gaps for less common options, and robustness.
     summary of a session left open, the events read but not yet acked from
     the stream itself, not from the saved state. Why: `Status.Summary`
     (`stream/agentrun`) prints `LastAck` of `LastSeq` from the state file, which
-    `livestream` saves only on an ack (at most every 2 s), a reset, a new
+    `livestream` saves only on an ack (at most every 15 s, or once 16 MiB wait), a reset, a new
     stream, close or the stream's end. When
     the server refused every send (a local entire-api whose auth was down
     returned 503 throughout), four events waited and the summary read "0 of
@@ -563,7 +563,7 @@ Missing features, gaps for less common options, and robustness.
     narrowing it to sharing violations would not tell them apart.
     Releasing `st.mu` needs the writes of one session kept in order (an
     older entry renamed after a newer one would win). Acks alone are now
-    written at most every 2 s per session (`stateStore.put`), so the lock
+    written at most every 15 s per session (`stateStore.put`), so the lock
     is taken for a rename far less often than once per ack. Where:
     `livestream` (`state.go` `put`/`save`/`rename`, `lock_windows.go`
     `retryRename`).

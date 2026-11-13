@@ -275,7 +275,7 @@ func (s *Stream) idled() {
 	s.idleSeq, s.idlePos = s.lastSeq, p
 	if s.lastAck == s.lastSeq && p != s.pos {
 		s.pos = p
-		s.save(false, false) // take stops at session.close: not closed here
+		s.save(false, false, 0) // take stops at session.close: not closed here
 	}
 }
 
@@ -413,7 +413,7 @@ func (s *Stream) send() error {
 		s.c.report("live stream %s: the server already closed this session", s.sessionID)
 		s.ackPos(ack)
 		s.lastAck = ack
-		s.save(true, true)
+		s.save(true, true, 0)
 		return errClosedByServer
 	case res.status == http.StatusTooManyRequests || res.status >= http.StatusInternalServerError:
 		s.retryAfter(&ServerError{StatusCode: res.status, Code: res.code, Message: res.message}, res.retryAfter)
@@ -469,16 +469,17 @@ func (s *Stream) acked(ack, last int64) error {
 	}
 	s.fails, s.retryAt, s.lastErr, s.reported = 0, time.Time{}, nil, ""
 	s.ackPos(ack)
-	n := 0
+	n, bytes := 0, 0
 	for n < len(s.buf) && s.buf[n].seq <= ack {
-		s.bufBytes -= len(s.buf[n].data)
+		bytes += len(s.buf[n].data)
 		n++
 	}
 	if ack != s.lastAck {
 		s.lastAck = ack
 		closed := s.closeSeq > 0 && ack >= s.closeSeq
-		s.save(closed, closed)
+		s.save(closed, closed, int64(bytes))
 	}
+	s.bufBytes -= bytes
 	clear(s.buf[:n])
 	s.buf = s.buf[n:]
 	if len(s.buf) == 0 {
@@ -514,7 +515,7 @@ func (s *Stream) resync(ack int64) error {
 	if s.closeSeq > ack {
 		s.closeSeq = 0
 	}
-	s.save(s.closeSeq > 0, true)
+	s.save(s.closeSeq > 0, true, 0)
 	if err := s.src.ResetTo(ack + 1); err != nil {
 		if errors.Is(err, ErrSourceChanged) && ack > 0 {
 			return s.restart(err)
@@ -523,7 +524,7 @@ func (s *Stream) resync(ack int64) error {
 	}
 	if p := position(s.src); p != s.pos { // after event ack, as rereading left it
 		s.pos = p
-		s.save(s.closeSeq > 0, false)
+		s.save(s.closeSeq > 0, false, 0)
 	}
 	return nil
 }
@@ -550,14 +551,15 @@ func (s *Stream) restart(cause error) error {
 
 // save saves the stream's state: its stream, last seq and ack, how far
 // into its input the acked events cover, and whether the server has its
-// session.close. The file is written at once when now is
-// set, else within saveEvery (stateStore.put).
-func (s *Stream) save(closed, now bool) {
+// session.close; acked is the event bytes the ack that calls it newly
+// covers. The file is written at once when now is set or the acked bytes
+// not yet written reach saveBytes, else within saveEvery (stateStore.put).
+func (s *Stream) save(closed, now bool, acked int64) {
 	pos := s.pos // a copy: the entry may be written later (put)
 	s.c.state.put(s.sessionID, stateEntry{
 		StreamID: s.streamID, LastSeq: s.lastSeq, LastAck: s.lastAck, Format: s.format, Target: s.target, Version: s.version, Closed: closed,
 		SourcePos: &pos,
-	}, now, s.c.report)
+	}, now, acked, s.c.report)
 }
 
 // post sends one batch and reads the server's answer.
