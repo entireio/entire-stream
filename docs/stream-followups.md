@@ -691,16 +691,15 @@ what, why, and where it goes, following
     reports that it does), and that the managed settings' paths and
     `allowManagedHooksOnly` are what `HooksOff` reads. Why: verified end
     to end are that `--settings` hooks run, that their `additionalContext`
-    reaches the agent, and that `PostToolUse` fires inside subagents (now
-    handled: the subcommand reads the hook's `agent_id`/`agent_type` and
-    leaves the note queued for the main agent). A wrong `HooksOff` makes
-    the status log say the agent is told when it isn't, or the reverse.
-    Also: a main agent set by the `agent` setting rather than `--agent`
-    has an `agent_id` the subcommand takes for a subagent's (its notes
-    then come only at its next prompt), and a subagent of the `--agent`
-    type is taken for the main agent. Where: the end-to-end run (`entire
-    stream claude` against a local entire-api), then `internal/claude`
-    (`hooks.go`; `settings.go`, `InSubagent`).
+    reaches the agent, that `PostToolUse` fires inside subagents, and
+    (2.1.322, a logging hook) that every hook input carries `session_id`
+    (a subagent's, its parent's) and that only a subagent's carries
+    `agent_id`, also under `claude --agent` (whose main agent has only an
+    `agent_type`): the subcommand keeps the note for the streamed
+    session's main agent by these. A wrong `HooksOff` makes the status log
+    say the agent is told when it isn't, or the reverse. Where: the
+    end-to-end run (`entire stream claude` against a local entire-api),
+    then `internal/claude` (`hooks.go`).
 
 73. **Overlaps while the root session is idle.** What: when the root
     session has had no event for over an hour (the live-session idle

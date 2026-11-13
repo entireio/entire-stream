@@ -32,9 +32,10 @@ func settingsAt(args []string) []int {
 // withHooks is WithHooks at args' --settings, writing a merged file to
 // merged.
 func withHooks(args []string, dir string, merged string) ([]string, error) {
-	return WithHooks(args, settingsAt(args), dir, testHooks(), func(data []byte) (string, error) {
+	out, _, err := WithHooks(args, settingsAt(args), dir, testHooks(), func(data []byte) (string, error) {
 		return merged, os.WriteFile(merged, data, 0o600)
 	})
+	return out, err
 }
 
 // hookCommands is the commands of settings' hooks for event, each as
@@ -172,7 +173,7 @@ func TestHeadsUpLeavesSettingsItCantMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := []string{SettingsOption, ownSettings}
-	got, err := WithHooks(args, settingsAt(args), dir, testHooks(), func([]byte) (string, error) { return "", os.ErrPermission })
+	got, _, err := WithHooks(args, settingsAt(args), dir, testHooks(), func([]byte) (string, error) { return "", os.ErrPermission })
 	if err == nil || !strings.Contains(err.Error(), "write the merged --settings") || !slices.Equal(got, args) {
 		t.Fatalf("%q, %v", got, err)
 	}
@@ -207,28 +208,48 @@ func TestWriteHookContext(t *testing.T) {
 	}
 }
 
-// A hook fired in a subagent has an agent_id; the main agent has none,
-// unless launched with --agent, whose name is then its agent_type.
-func TestInSubagent(t *testing.T) {
+// A hook's input names its conversation (session_id) and, inside a
+// subagent only, the subagent (agent_id): the main agent of claude --agent
+// has an agent_type but no agent_id (Claude Code 2.1.322).
+func TestParseHookInput(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
-		input, main string
-		sub, err    bool
+		input, session string
+		sub, err       bool
 	}{
-		{`{"session_id":"s","tool_name":"Write"}`, "", false, false},
-		{`{"agent_id":null,"agent_type":null}`, "", false, false},
-		{`{"agent_id":"a1","agent_type":"Explore"}`, "", true, false},
-		{`{"agent_id":"a1","agent_type":"Explore"}`, "reviewer", true, false},
-		{`{"agent_id":"m1","agent_type":"reviewer"}`, "reviewer", false, false},
-		{`{"agent_id":"","agent_type":"reviewer"}`, "", false, false},
+		{`{"session_id":"s1","tool_name":"Write"}`, "s1", false, false},
+		{`{"session_id":"s1","agent_type":"reviewer"}`, "s1", false, false},
+		{`{"session_id":"s1","agent_id":"a1","agent_type":"Explore"}`, "s1", true, false},
+		{`{"agent_id":null,"session_id":null}`, "", false, false},
+		{`{"agent_id":""}`, "", false, false},
 		{``, "", false, true},
 		{`null`, "", false, true},
 		{`[]`, "", false, true},
 		{`{"agent_id":7}`, "", false, true},
+		{`{"session_id":7}`, "", false, true},
 	} {
-		sub, err := InSubagent([]byte(c.input), c.main)
-		if sub != c.sub || (err != nil) != c.err {
-			t.Errorf("InSubagent(%s, %q) = %v, %v", c.input, c.main, sub, err)
+		in, err := ParseHookInput([]byte(c.input))
+		if in.SessionID != c.session || in.InSubagent() != c.sub || (err != nil) != c.err {
+			t.Errorf("ParseHookInput(%s) = %+v, %v", c.input, in, err)
 		}
+	}
+}
+
+// The owner's --settings that disable all hooks are merged into, and said.
+func TestWithHooksSaysTheOwnersSettingsDisableHooks(t *testing.T) {
+	t.Parallel()
+	for value, want := range map[string]bool{
+		`{"disableAllHooks":true}`:  true,
+		`{"disableAllHooks":"yes"}`: false,
+		`{"model":"haiku"}`:         false,
+	} {
+		args := []string{SettingsOption, value}
+		_, off, err := WithHooks(args, settingsAt(args), "/", testHooks(), nil)
+		if err != nil || off != want {
+			t.Errorf("%s: off %v, %v; want %v", value, off, err, want)
+		}
+	}
+	if _, off, _ := WithHooks(nil, nil, "/", testHooks(), nil); off { //nolint:errcheck // only the flag
+		t.Error("no --settings: off")
 	}
 }

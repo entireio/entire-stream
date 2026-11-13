@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 )
 
 // Bounds of what HooksOff reads.
@@ -99,14 +100,16 @@ func managedDocuments(dir string) []string {
 // is missing, not a regular file (a FIFO would block the open), too large
 // or malformed.
 func readSettings(path string, v any) bool {
-	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
-		return false
-	}
-	f, err := os.Open(path) //nolint:gosec // Claude's own settings files, read only
+	// Opened without blocking (a FIFO would block the start), then refused
+	// unless it is a regular file: no gap between the check and the open.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0) //nolint:gosec // Claude's own settings files, read only
 	if err != nil {
 		return false
 	}
 	defer func() { _ = f.Close() }()
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		return false
+	}
 	data, err := io.ReadAll(io.LimitReader(f, maxSettingsBytes+1))
 	if err != nil || len(data) > maxSettingsBytes {
 		return false

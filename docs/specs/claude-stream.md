@@ -220,7 +220,7 @@ func HeadsUpHooks(command func(event string) string) map[string][]any // UserPro
 func WithHooks(args []string, settingsAt []int, dir string, hooks map[string][]any, write func([]byte) (string, error)) ([]string, error)
 func Subcommand(first string) bool                          // claude mcp …: no session
 func WriteHookContext(w io.Writer, event, text string) error // a hook's additionalContext answer
-func InSubagent(input []byte, mainAgent string) (bool, error) // a hook's stdin: fired in a subagent?
+func ParseHookInput(input []byte) (HookInput, error)      // a hook's stdin: {SessionID, AgentID}; InSubagent()
 var ErrInvalidID, ErrSubagentID, ErrUnknownSession, ErrOutsideCheckout, ErrNotRegular error
 ```
 
@@ -960,10 +960,9 @@ The agent's note (`entire stream claude` only):
 - `claude` gets `--settings` with a `UserPromptSubmit` hook and a
   `PostToolUse` hook (matcher `^(Write|Edit|MultiEdit|NotebookEdit)$`),
   `"timeout": 5`, each running `'<this binary>' heads-up --socket
-  '<socket>' --event <event>` (shell-quoted; the binary is
-  `os.Executable`), the `PostToolUse` one with `--main-agent '<name>'`
-  when claude's arguments carry `--agent <name>` (the last one, either
-  form). Nothing is written to Claude's settings.
+  '<socket>' --session '<session ID>' --event <event>` (shell-quoted; the
+  binary is `os.Executable`, the session the streamed one). Nothing is
+  written to Claude's settings.
 - An owner's `--settings` (`<v>` or `=<v>`) gets the hooks appended to its
   own. Inline JSON stays inline, up to 64 KiB with the hooks. A file (read
   relative to claude's folder, a regular file of at most 1 MiB, opened
@@ -973,9 +972,12 @@ The agent's note (`entire stream claude` only):
   ends. `--settings` given twice, without a value, unreadable, not a JSON
   object, too large inline, or with `hooks` that aren't an object of
   arrays goes to claude unchanged and the agent gets no heads-up (reported;
-  people are still told). A claude subcommand (`claude mcp …`, `doctor`,
-  `update` and the others of 2.1.322) runs no session and gets no heads-up
-  at all.
+  people are still told). An owner's `--settings` with `disableAllHooks:
+  true` is merged into and reported, as `HooksOff`'s are. What reads as a
+  claude subcommand (`claude mcp …`, `doctor`, `update` and the others of
+  2.1.322) runs no session: no hook and no socket, said once in the status
+  log; the poller still runs (and asks nothing until a stream starts), so
+  a misread command line (`--add-dir ../a mcp`) still tells people.
 - Claude settings that keep it from running these hooks are only reported
   (`claude.HooksOff`, read only): the managed settings
   (`/Library/Application Support/ClaudeCode` on macOS, `/etc/claude-code` on
@@ -984,17 +986,19 @@ The agent's note (`entire stream claude` only):
   `disableAllHooks` or `allowManagedHooksOnly`, or the Claude home's
   `settings.json` with `disableAllHooks`. MDM profiles, server-managed and
   project settings aren't read (follow-up 63).
-- The socket: `<16 hex of sha256(checkout, session)>.sock`, 0600, in
+- The socket: `<16 hex of sha256(checkout, session)>-<8 hex, random per
+  run>.sock`, 0600 (the nonce: a claude left by a crashed run, its hooks
+  naming that run's socket, can't take a later run's notes), in
   `$XDG_RUNTIME_DIR/entire-stream` on Linux when that is an absolute path
   to an existing folder of this user's, else `$TMPDIR/entire-stream-<uid>`;
   the folder is created 0700, one of this user's with a wider mode is made
   0700, and it must be this user's, 0700 and not a link. A socket path over
   103 bytes, a folder refused or no executable path: the agent gets no hook
-  (reported; people are still told). A stale socket at the path is
-  replaced (the session's lock says no run serves it), and sockets and
-  merged settings that no run answers are removed at the next run's start.
-  The socket and the merged settings are removed at exit; SIGINT, SIGTERM
-  and SIGHUP are held until then.
+  (reported; people are still told). Sockets and merged settings that no
+  run answers are removed at the next run's start. The socket and the
+  merged settings are removed at exit; once they are set up, SIGINT,
+  SIGTERM and SIGHUP are held until then (during the setup, Ctrl-C stops
+  it as usual).
 - The hidden `heads-up` subcommand checks the folder (this user's, 0700, not
   a link) and the socket (this user's socket), and on Linux
   (`SO_PEERCRED`) and macOS (`LOCAL_PEERCRED`) that the peer is this user,
@@ -1005,18 +1009,20 @@ The agent's note (`entire stream claude` only):
   subcommand connects to nothing (follow-up 66). Within 200 ms it reads the note (at most 16 KiB), prints
   `{"hookSpecificOutput":{"hookEventName":"<event>","additionalContext":"<note>"}}`
   and then acknowledges with one byte; no note, no socket, an unknown event
-  or too slow prints nothing. For `PostToolUse` it first reads the hook's
+  or too slow prints nothing. For either event it first reads the hook's
   stdin (Claude's input JSON, at most 1 MiB, within the same 200 ms; a
   stdin that doesn't end in time is no answer) and connects only when the
-  hook fired in the main agent: `PostToolUse` fires inside subagents too,
-  whose `agent_id` is set (absent for the main agent, unless claude was
-  launched with `--agent`, which sets `agent_id` and `agent_type`, its
-  name, for the main agent too: an `agent_type` equal to `--main-agent`
-  is the main agent). In a subagent, or with an input it can't read or
-  parse, it prints nothing and takes nothing, so the note stays queued for
-  the main agent's next edit or prompt (a subagent's context ends with
-  it). `UserPromptSubmit`, which never fires in a subagent, doesn't read
-  its stdin. It always exits 0.
+  hook fired in the streamed session's main agent. Checked live with Claude
+  Code 2.1.322: every hook input carries `session_id` (a subagent's, its
+  parent's); a hook in a subagent carries `agent_id` (and its own
+  `agent_type`), the main agent's never does, also under `claude --agent
+  <name>` (whose main agent has only `agent_type: "<name>"`); and
+  `PostToolUse` fires inside subagents. So a `session_id` missing or other
+  than `--session` (a conversation switched to with `/clear` or `/resume`:
+  it gets no notes), an `agent_id` (a subagent, whose context ends with
+  it), or an input it can't read or parse prints nothing and takes
+  nothing: the note stays queued for the session's main agent. It always
+  exits 0.
   The note's overlaps are marked given only on that byte: a lost note is
   worse than a repeated FYI.
 - The note: the overlaps of the latest answer that were told and not given
@@ -1132,8 +1138,9 @@ Each package with fakes at its boundary:
   against the socket (printed once and acknowledged, nothing without a
   note, the 200 ms limit, refused folders and non-sockets, stale sockets
   pruned, the command run through a shell; a `PostToolUse` in a subagent,
-  with a stalled or unreadable stdin, or of another agent than `--agent`'s
-  printing nothing and leaving the note queued); `--settings` merging (none,
+  another conversation's, a stalled or unreadable stdin, or no `--session`
+  printing nothing and leaving the note queued, for both events; the main
+  agent of `--agent` getting it; each run's socket named anew); `--settings` merging (none,
   `<v>`, `=<v>`, file, inline, twice, unparseable, a FIFO); a fake `claude`
   that runs the `UserPromptSubmit` hook from its `--settings` as Claude does
   (`sh -c`) and gets the note once; the heads-up from an `httptest` overlaps

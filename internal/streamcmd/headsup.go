@@ -490,7 +490,7 @@ func hookAgent(args []string, dir, repo, id string, cfg claude.Config, h *headsU
 	}
 	pruneStale(filepath.Dir(sock.path), sock.path)
 	settingsFile := settingsPath(sock.path)
-	hooked, err := withHeadsUp(args, dir, headsUpHooks(exe, sock.path, scanClaudeArgs(args).agent), settingsFile)
+	hooked, off, err := withHeadsUp(args, dir, headsUpHooks(exe, sock.path, id), settingsFile)
 	if err != nil {
 		sock.close()
 		_ = os.Remove(settingsFile) // a write that failed half way
@@ -502,9 +502,12 @@ func hookAgent(args []string, dir, repo, id string, cfg claude.Config, h *headsU
 		defer close(done)
 		sock.serve(h)
 	}()
-	if why := hooksOff(cfg); why != "" {
+	switch why := hooksOff(cfg); {
+	case why != "":
 		report("heads-up: " + strip(why) + notTold)
-	} else {
+	case off:
+		report("heads-up: the --settings given disable all hooks" + notTold)
+	default:
 		report("heads-up: the agent is told of overlaps by a hook for this run (--no-heads-up turns it off)")
 	}
 	return hooked, sync.OnceFunc(func() {

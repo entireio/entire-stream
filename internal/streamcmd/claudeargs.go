@@ -27,7 +27,7 @@ const (
 // A variadic option's further values never start with '-', so they read as
 // positional arguments, which are skipped.
 var claudeLongOptions = map[string]argKind{
-	"add-dir": requiredArg, agentName: requiredArg, "agents": requiredArg,
+	"add-dir": requiredArg, "agent": requiredArg, "agents": requiredArg,
 	"allowedTools": requiredArg, "allowed-tools": requiredArg,
 	"append-system-prompt": requiredArg, "append-system-prompt-file": requiredArg,
 	"autocompact": requiredArg, "betas": requiredArg, "cloud": optionalArg,
@@ -55,7 +55,6 @@ var claudeShortOptions = map[byte]string{
 }
 
 const (
-	agentName       = "agent"
 	sessionIDOption = "--session-id"
 	resumeName      = "resume"
 	resumeOption    = "--" + resumeName
@@ -72,7 +71,6 @@ type sessionChoice struct {
 	continues          []argAt // where --continue / -c are
 	settings           []argAt // where --settings is (--settings <v> or --settings=<v>)
 	first              string  // the first positional argument ("" when none): a subcommand, or the prompt
-	agent              string  // the last --agent's value: the main agent's name ("" when absent)
 }
 
 // argAt is an option's place: its argument and, for a short option in a
@@ -100,8 +98,6 @@ func scanClaudeArgs(args []string) sessionChoice {
 			c.continues = append(c.continues, at)
 		case "settings":
 			c.settings = append(c.settings, at)
-		case agentName:
-			c.agent = value
 		}
 	}
 	// value takes the value of an option of kind that is not attached:

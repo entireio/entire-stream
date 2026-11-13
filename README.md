@@ -282,15 +282,15 @@ Limits:
   `attach` it. The same holds for `/new`, `/resume` and `/fork` inside Pi,
   and for whatever switches sessions inside a running Droid.
   The heads-up hook stays bound to the launched session: after `/clear` or
-  `/resume` inside Claude, the new conversation gets notes about the first
-  session's overlapping files.
+  `/resume` inside Claude, the new conversation gets no notes.
 - Overlaps count only edits through Claude's edit tools (not shell
   commands such as `rm`, `mv` or `sed -i`), only Claude sessions so far
   (Pi, Droid and Cursor sessions neither cause nor get them), and name no
   branch. An edit through a link or worktree outside the checkout isn't
   counted (Claude's own `.claude/worktrees/<name>/` are). If Claude's
-  managed settings or `disableAllHooks` turn its hooks off, the log says
-  the agent won't be told; you still are.
+  managed settings, or `disableAllHooks` in its settings or the
+  `--settings` you pass, turn its hooks off, the log says the agent won't
+  be told; you still are.
 - Pi subagents (separate `pi` processes started by extensions) and Cursor
   subagents aren't linked or followed, nor are Droid's Workers (its
   subagents), whose sessions `list` leaves out; Cursor IDE sessions aren't

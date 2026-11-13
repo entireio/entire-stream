@@ -6,6 +6,7 @@ package streamcmd
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -35,8 +36,8 @@ const (
 	maxSocketPath = 103
 	// maxNoteBytes bounds what the subcommand reads.
 	maxNoteBytes = 16 << 10
-	// mainAgentFlag names claude's --agent to the subcommand.
-	mainAgentFlag = "--main-agent"
+	// sessionFlag names the streamed session to the subcommand.
+	sessionFlag = "--session"
 )
 
 // socketDir is the folder of the sessions' sockets: entire-stream in
@@ -53,11 +54,12 @@ func socketDir() string {
 	return filepath.Join(os.TempDir(), "entire-stream-"+strconv.Itoa(os.Getuid()))
 }
 
-// socketPath is the socket of session id streamed from checkout repo: a
-// short hash of both, so the path stays under the socket path limit.
-func socketPath(dir, repo, id string) string {
+// socketPath is the socket of session id streamed from checkout repo by
+// the run named nonce: a short hash of both and the nonce, so the path
+// stays under the socket path limit.
+func socketPath(dir, repo, id, nonce string) string {
 	sum := sha256.Sum256([]byte(repo + "\x00" + id))
-	return filepath.Join(dir, hex.EncodeToString(sum[:8])+".sock")
+	return filepath.Join(dir, hex.EncodeToString(sum[:8])+"-"+nonce+".sock")
 }
 
 // hookSocket serves a session's notes.
@@ -68,9 +70,9 @@ type hookSocket struct {
 
 // listenHook opens session id's socket in dir (created 0700 if missing; it
 // must be a folder of this user's, not a link, and one that others can
-// open is made 0700). A stale socket at
-// the path, left by a run that crashed, is replaced: the caller holds the
-// session's lock, so no other run serves it.
+// open is made 0700), named with a random nonce per run: a claude left by
+// a run that crashed, its hooks still naming that run's socket, can't take
+// a later run's notes. A stale socket at the path is replaced.
 func listenHook(dir, repo, id string) (*hookSocket, error) {
 	if !peerChecked {
 		return nil, errNoPeerCred
@@ -86,7 +88,11 @@ func listenHook(dir, repo, id string) (*hookSocket, error) {
 	if err := ownPrivateDir(dir); err != nil {
 		return nil, err
 	}
-	path := socketPath(dir, repo, id)
+	var nonce [4]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return nil, fmt.Errorf("name the socket: %w", err)
+	}
+	path := socketPath(dir, repo, id, hex.EncodeToString(nonce[:]))
 	if len(path) > maxSocketPath {
 		return nil, fmt.Errorf("the socket path %s is over %d bytes (set TMPDIR to a shorter folder)", path, maxSocketPath)
 	}
@@ -209,33 +215,33 @@ func (s *hookSocket) close() {
 	_ = os.Remove(s.path) // gone already, or left for the next run to replace
 }
 
-// runHeadsUp is the hidden `entire stream heads-up --socket <path> --event
-// <name> [--main-agent <name>]` the Claude hooks run: it prints the note the
-// running `entire stream` gives as the hook's additionalContext, or nothing
-// (no note, no socket, not this user's, too slow). For PostToolUse it first
-// reads the hook's input (in) and prints nothing when the hook fired in a
-// subagent, or when it can't tell: the note stays queued for the main
-// agent's next step (a subagent's context ends with it). It always
-// succeeds, within hookWait in all: a hook never gets in the agent's way.
+// runHeadsUp is the hidden `entire stream heads-up --socket <path> --session
+// <id> --event <name>` the Claude hooks run: it prints the note the running
+// `entire stream` gives as the hook's additionalContext, or nothing (no
+// note, no socket, not this user's, too slow). It first reads the hook's
+// input (in) and prints nothing, without connecting, unless the hook fired
+// in the main agent of the streamed session: not in a subagent (whose
+// context ends with it), not in another conversation (after /clear or
+// /resume inside Claude), and not when it can't tell. The note then stays
+// queued for the session's main agent. It always succeeds, within
+// hookWait in all: a hook never gets in the agent's way.
 func runHeadsUp(args []string, in io.Reader, out io.Writer) error {
 	flags := flag.NewFlagSet("entire stream "+headsUpCmd, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	socket := flags.String("socket", "", "")
 	event := flags.String("event", "", "")
-	mainAgent := flags.String(strings.TrimPrefix(mainAgentFlag, "--"), "", "")
-	if flags.Parse(args) != nil || *socket == "" || (*event != claude.UserPromptSubmit && *event != claude.PostToolUse) {
+	session := flags.String(strings.TrimPrefix(sessionFlag, "--"), "", "")
+	if flags.Parse(args) != nil || *socket == "" || *session == "" || (*event != claude.UserPromptSubmit && *event != claude.PostToolUse) {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), hookWait)
 	defer cancel()
-	if *event == claude.PostToolUse {
-		input, err := readHookInput(ctx, in)
-		if err != nil {
-			return nil
-		}
-		if sub, err := claude.InSubagent(input, *mainAgent); err != nil || sub {
-			return nil
-		}
+	data, err := readHookInput(ctx, in)
+	if err != nil {
+		return nil
+	}
+	if input, err := claude.ParseHookInput(data); err != nil || input.SessionID != *session || input.InSubagent() {
+		return nil
 	}
 	note, err := dialNote(ctx, *socket)
 	if err != nil {

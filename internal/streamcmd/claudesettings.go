@@ -23,16 +23,13 @@ func claudeSubcommand(args []string) (string, bool) {
 }
 
 // headsUpHooks is the heads-up's hooks, each running exe's heads-up
-// subcommand on socket, every argument shell-quoted; the PostToolUse one
-// names mainAgent, claude's --agent (when given), so a subagent's edit can
-// be told from the main agent's.
-func headsUpHooks(exe, socket, mainAgent string) map[string][]any {
+// subcommand on socket for session (the streamed one: a hook of another
+// conversation, after /clear or /resume, gets nothing), every argument
+// shell-quoted.
+func headsUpHooks(exe, socket, session string) map[string][]any {
 	return claude.HeadsUpHooks(func(event string) string {
-		cmd := shellQuote(exe) + " " + headsUpCmd + " --socket " + shellQuote(socket) + " --event " + event
-		if event == claude.PostToolUse && mainAgent != "" {
-			cmd += " " + mainAgentFlag + " " + shellQuote(mainAgent)
-		}
-		return cmd
+		return shellQuote(exe) + " " + headsUpCmd + " --socket " + shellQuote(socket) +
+			" " + sessionFlag + " " + shellQuote(session) + " --event " + event
 	})
 }
 
@@ -43,11 +40,12 @@ func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''
 // withHeadsUp returns claude's arguments with hooks added for the run
 // (claude.WithHooks, at the --settings scanClaudeArgs finds); an owner's
 // --settings file is merged into settingsFile, written 0600 in the private
-// socket folder (the caller removes it). A claude subcommand (claude mcp
-// …), which runs no session, leaves the arguments as they are, with why.
-func withHeadsUp(args []string, dir string, hooks map[string][]any, settingsFile string) ([]string, error) {
+// socket folder (the caller removes it). The bool reports that the owner's
+// --settings disable all hooks. A claude subcommand (claude mcp …), which
+// runs no session, leaves the arguments as they are, with why.
+func withHeadsUp(args []string, dir string, hooks map[string][]any, settingsFile string) ([]string, bool, error) {
 	if sub, ok := claudeSubcommand(args); ok {
-		return args, fmt.Errorf("claude %s runs no session", sub)
+		return args, false, fmt.Errorf("claude %s runs no session", sub)
 	}
 	var at []int
 	for _, s := range scanClaudeArgs(args).settings {

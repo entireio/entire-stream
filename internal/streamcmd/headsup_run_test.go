@@ -32,7 +32,7 @@ func hookingClaude(out string) string {
 CMD=$(printf '%s' "$2" | sed -n 's/.*"UserPromptSubmit":\[{"hooks":\[{"command":"\([^"]*\)".*/\1/p')
 i=0
 while [ $i -lt 100 ]; do
-	sh -c "$CMD" > '` + out + `'
+	printf '{"session_id":"%s","hook_event_name":"UserPromptSubmit"}' "$ID" | sh -c "$CMD" > '` + out + `'
 	[ -s '` + out + `' ] && exit 0
 	sleep 0.1
 	i=$((i+1))
@@ -444,8 +444,9 @@ func TestHeadsUpEndToEnd(t *testing.T) {
 	}
 }
 
-// A claude subcommand (claude mcp …) runs no session: no heads-up at all,
-// and nothing said of one.
+// What looks like a claude subcommand (claude mcp …) runs no session: the
+// agent gets no hook, which is said once; the people heads-up still runs
+// (it asks nothing, the stream never starting).
 func TestClaudeSubcommandGetsNoHeadsUp(t *testing.T) {
 	setHeadsUpEvery(t, 50*time.Millisecond)
 	dir := checkout(t)
@@ -460,7 +461,8 @@ func TestClaudeSubcommandGetsNoHeadsUp(t *testing.T) {
 	if asked := in.askedFor(); len(asked) != 0 {
 		t.Fatalf("overlaps asked for %q", asked)
 	}
-	if logs := statusLogs(t, dir); strings.Contains(logs, "heads-up") {
+	const said = "heads-up: claude mcp runs no session; the agent won't be told of overlaps (people still are)"
+	if logs := statusLogs(t, dir); strings.Count(logs, said) != 1 || strings.Count(logs, "heads-up") != 1 {
 		t.Fatalf("status log:\n%s", logs)
 	}
 	if left := leftInSocketDir(t); len(left) != 0 {
@@ -478,23 +480,25 @@ func TestHeldSignalsDontEndTheProcess(t *testing.T) {
 	time.Sleep(100 * time.Millisecond) // a SIGHUP not held would have ended the test binary by now
 }
 
-// claude launched with --agent <name>: its PostToolUse hook names that
-// agent, so the main agent's edits (which carry an agent_id then) still
-// get the note.
-func TestAgentRunNamesTheMainAgent(t *testing.T) {
+// The hooks name the streamed session, so a hook of another conversation
+// in the same claude (after /clear or /resume) gets nothing.
+func TestHooksNameTheStreamedSession(t *testing.T) {
 	dir := checkout(t)
 	_, api := newIngest(t)
 	r := writingClaude(t, dir, api, `printf '%s\n' "$LINE" > "$TRANSCRIPT"`+"\n")
 	var term syncBuffer
-	if err := Run(t.Context(), append(r.args, "--", agentOption, "reviewer", "-p", "x"), strings.NewReader(""), &term, &term); err != nil {
+	if err := Run(t.Context(), append(r.args, "--", "-p", "x"), strings.NewReader(""), &term, &term); err != nil {
 		t.Fatalf("%v\n%s", err, term.String())
 	}
 	args := r.agentArgs(t)
 	if len(args) < 2 || args[0] != claude.SettingsOption {
 		t.Fatalf("claude got %q", args)
 	}
-	if got := hookCommands(t, args[1], claude.PostToolUse); len(got) != 1 || !strings.HasSuffix(got[0], " "+mainAgentFlag+" 'reviewer'") {
-		t.Fatalf("PostToolUse hooks %q", got)
+	id := args[slices.Index(args, sessionIDOption)+1]
+	for _, event := range []string{claude.UserPromptSubmit, claude.PostToolUse} {
+		if got := hookCommands(t, args[1], event); len(got) != 1 || !strings.Contains(got[0], " "+sessionFlag+" '"+id+"' ") {
+			t.Fatalf("%s hooks %q, want session %s", event, got, id)
+		}
 	}
 }
 
@@ -542,5 +546,22 @@ func TestNoPeerCredentialsFailClosed(t *testing.T) {
 	}
 	if left := leftInSocketDir(t); len(left) != 0 {
 		t.Fatalf("left: %q", left)
+	}
+}
+
+// An owner's --settings that disable all hooks are reported as Claude's
+// own settings are; the hooks are still merged in.
+func TestOwnersSettingsDisablingHooksAreReported(t *testing.T) {
+	dir := checkout(t)
+	_, api := newIngest(t)
+	r := writingClaude(t, dir, api, `printf '%s\n' "$LINE" > "$TRANSCRIPT"`+"\n")
+	var term syncBuffer
+	if err := Run(t.Context(), append(r.args, "--", claude.SettingsOption, `{"disableAllHooks":true}`), strings.NewReader(""), &term, &term); err != nil {
+		t.Fatalf("%v\n%s", err, term.String())
+	}
+	logs := statusLogs(t, dir)
+	if !strings.Contains(logs, "heads-up: the --settings given disable all hooks; the agent won't be told of overlaps (people still are)") ||
+		strings.Contains(logs, "told of overlaps by a hook") {
+		t.Fatalf("status log:\n%s", logs)
 	}
 }

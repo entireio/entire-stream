@@ -123,17 +123,23 @@ func runClaude(ctx context.Context, args []string, in io.Reader, out, errout io.
 		return err
 	}
 	// The heads-up: only the root session is asked about (its family's
-	// overlaps), after the claim (its file is read under it).
-	// A claude subcommand (claude mcp …) runs no session: nothing to ask
-	// about. Signals that come while the heads-up ends are held (heldSignals):
-	// the socket and the merged settings are removed before the process can
-	// be stopped.
+	// overlaps), after the claim (its file is read under it); nothing is
+	// asked before the session's stream starts. What looks like a claude
+	// subcommand (claude mcp …) runs no session: the agent gets no hook,
+	// which is said (people would still be told, should a session run).
+	// Signals that come once the hook is set up are held (holdSignals): the
+	// socket and the merged settings are removed before the process can be
+	// stopped. Before that, Ctrl-C stops the setup as it would.
 	stopHeadsUp := func() {}
-	if _, sub := claudeSubcommand(claudeArgs); !o.noHeadsUp && !sub {
-		release := holdSignals()
+	if !o.noHeadsUp {
 		h, stop := startHeadsUp(ctx, s, id, status.line)
-		var unhook func()
-		claudeArgs, unhook = hookAgent(claudeArgs, dir, project.Repo, id, cfg, h, status.line)
+		unhook := func() {}
+		if sub, ok := claudeSubcommand(claudeArgs); ok {
+			status.line("heads-up: claude " + strip(sub) + " runs no session; the agent won't be told of overlaps (people still are)")
+		} else {
+			claudeArgs, unhook = hookAgent(claudeArgs, dir, project.Repo, id, cfg, h, status.line)
+		}
+		release := holdSignals()
 		stopHeadsUp = sync.OnceFunc(func() { unhook(); stop(); release() })
 	}
 	defer stopHeadsUp()

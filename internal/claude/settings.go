@@ -74,43 +74,45 @@ func HeadsUpHooks(command func(event string) string) map[string][]any {
 // (read relative to dir, claude's working directory) is never copied onto
 // the command line, which anyone can read: the merged settings are given
 // to write, which keeps them private and returns their path, passed in
-// the value's place (the caller removes the file). A --settings given more
+// the value's place (the caller removes the file). The bool reports that
+// the owner's settings disable all hooks (disableAllHooks: true), which
+// keeps Claude from running these too. A --settings given more
 // than once, one without a value, or one that can't be read, parsed or
 // written leaves the arguments as they are, with why.
-func WithHooks(args []string, settingsAt []int, dir string, hooks map[string][]any, write func([]byte) (string, error)) ([]string, error) {
+func WithHooks(args []string, settingsAt []int, dir string, hooks map[string][]any, write func([]byte) (string, error)) ([]string, bool, error) {
 	switch len(settingsAt) {
 	case 0:
 		settings, err := json.Marshal(map[string]any{hooksKey: hooks})
 		if err != nil {
-			return args, fmt.Errorf("encode the hooks: %w", err)
+			return args, false, fmt.Errorf("encode the hooks: %w", err)
 		}
-		return append([]string{SettingsOption, string(settings)}, args...), nil
+		return append([]string{SettingsOption, string(settings)}, args...), false, nil
 	case 1:
 	default:
-		return args, errors.New("--settings is given more than once")
+		return args, false, errors.New("--settings is given more than once")
 	}
 	i := settingsAt[0]
 	value, attached := strings.CutPrefix(args[i], SettingsOption+"=")
 	if !attached {
 		if i+1 >= len(args) {
-			return args, errors.New("--settings has no value")
+			return args, false, errors.New("--settings has no value")
 		}
 		value = args[i+1]
 	}
 	inline := strings.HasPrefix(strings.TrimSpace(value), "{")
-	merged, err := mergeHooks(value, inline, dir, hooks)
+	merged, off, err := mergeHooks(value, inline, dir, hooks)
 	if err != nil {
-		return args, err
+		return args, false, err
 	}
 	switch {
 	case !inline:
 		path, err := write(merged)
 		if err != nil {
-			return args, fmt.Errorf("write the merged --settings: %w", err)
+			return args, false, fmt.Errorf("write the merged --settings: %w", err)
 		}
 		value = path
 	case len(merged) > maxInlineSettings:
-		return args, fmt.Errorf("--settings is over %d bytes with the hooks (pass it as a file)", maxInlineSettings)
+		return args, false, fmt.Errorf("--settings is over %d bytes with the hooks (pass it as a file)", maxInlineSettings)
 	default:
 		value = string(merged)
 	}
@@ -120,48 +122,52 @@ func WithHooks(args []string, settingsAt []int, dir string, hooks map[string][]a
 	} else {
 		out[i+1] = value
 	}
-	return out, nil
+	return out, off, nil
 }
 
 // mergeHooks is the settings value (inline JSON, or a file's path) with
-// hooks appended to its own, as JSON.
-func mergeHooks(value string, inline bool, dir string, hooks map[string][]any) ([]byte, error) {
+// hooks appended to its own, as JSON, and whether it disables all hooks.
+func mergeHooks(value string, inline bool, dir string, hooks map[string][]any) ([]byte, bool, error) {
 	data := []byte(value)
 	if !inline {
 		var err error
 		if data, err = readSettingsFile(value, dir); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
 	var settings map[string]json.RawMessage
 	if err := json.Unmarshal(data, &settings); err != nil || settings == nil {
-		return nil, errors.New("--settings is not a JSON object")
+		return nil, false, errors.New("--settings is not a JSON object")
+	}
+	var off bool
+	if raw, ok := settings["disableAllHooks"]; ok {
+		_ = json.Unmarshal(raw, &off) //nolint:errcheck // not a bool: Claude's to refuse, not off
 	}
 	own := map[string][]json.RawMessage{}
 	if raw, ok := settings[hooksKey]; ok && string(raw) != jsonNull {
 		if err := json.Unmarshal(raw, &own); err != nil {
-			return nil, errors.New("--settings has hooks that are not an object of arrays")
+			return nil, false, errors.New("--settings has hooks that are not an object of arrays")
 		}
 	}
 	for event, groups := range hooks {
 		for _, g := range groups {
 			b, err := json.Marshal(g)
 			if err != nil {
-				return nil, fmt.Errorf("encode the hooks: %w", err)
+				return nil, false, fmt.Errorf("encode the hooks: %w", err)
 			}
 			own[event] = append(own[event], b)
 		}
 	}
 	h, err := json.Marshal(own)
 	if err != nil {
-		return nil, fmt.Errorf("encode the hooks: %w", err)
+		return nil, false, fmt.Errorf("encode the hooks: %w", err)
 	}
 	settings[hooksKey] = h
 	out, err := json.Marshal(settings)
 	if err != nil {
-		return nil, fmt.Errorf("encode --settings: %w", err)
+		return nil, false, fmt.Errorf("encode --settings: %w", err)
 	}
-	return out, nil
+	return out, off, nil
 }
 
 // readSettingsFile reads the owner's --settings file at path (relative to
@@ -190,31 +196,41 @@ func readSettingsFile(path, dir string) ([]byte, error) {
 	return data, nil
 }
 
-// MaxHookInput bounds the hook input InSubagent is given: the JSON Claude
-// writes on a hook's stdin (a PostToolUse input holds the tool's input and
-// result, a Write's whole file among them).
+// MaxHookInput bounds the hook input ParseHookInput is given: the JSON
+// Claude writes on a hook's stdin (a PostToolUse input holds the tool's
+// input and result, a Write's whole file among them).
 const MaxHookInput = 1 << 20
 
-// InSubagent reports whether the hook whose input (its stdin JSON) is
-// input fired inside a subagent: agent_id is set there, and absent for the
-// main agent, unless claude was launched with --agent, which sets agent_id
-// and agent_type (its name) for the main agent too; mainAgent is that
-// name ("" without --agent). Input that isn't a JSON object is an error:
-// the caller can't tell. (UserPromptSubmit never fires in a subagent.)
-func InSubagent(input []byte, mainAgent string) (bool, error) {
+// HookInput is what the heads-up reads of a hook's input (Claude Code
+// 2.1.322, checked live): every hook carries its conversation's
+// session_id (a subagent's hook its parent's); a hook fired inside a
+// subagent carries agent_id, which the main agent's never does, also
+// under claude --agent (whose name is then only its agent_type).
+type HookInput struct {
+	SessionID string
+	AgentID   string
+}
+
+// InSubagent reports whether the hook fired inside a subagent.
+func (in HookInput) InSubagent() bool { return in.AgentID != "" }
+
+// ParseHookInput reads a hook's input, its stdin JSON. Input that isn't a
+// JSON object, or whose session_id or agent_id isn't a string, is an
+// error: the caller can't tell whose hook it is.
+func ParseHookInput(input []byte) (HookInput, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(input, &fields); err != nil || fields == nil {
-		return false, errors.New("the hook input is not a JSON object")
+		return HookInput{}, errors.New("the hook input is not a JSON object")
 	}
-	var id, typ string
-	for name, v := range map[string]*string{"agent_id": &id, "agent_type": &typ} {
+	var in HookInput
+	for name, v := range map[string]*string{"session_id": &in.SessionID, "agent_id": &in.AgentID} {
 		if raw, ok := fields[name]; ok && string(raw) != jsonNull {
 			if err := json.Unmarshal(raw, v); err != nil {
-				return false, fmt.Errorf("the hook input's %s is not a string", name)
+				return HookInput{}, fmt.Errorf("the hook input's %s is not a string", name)
 			}
 		}
 	}
-	return id != "" && (mainAgent == "" || typ != mainAgent), nil
+	return in, nil
 }
 
 // WriteHookContext writes the answer of a hook for event that adds text to
