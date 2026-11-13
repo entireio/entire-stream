@@ -1,0 +1,37 @@
+I want to know the freq we save files per session streamed and how it scales depending on concurrent streamed sessions
+
+---
+
+if we have a super busy session, what is the freq of disk saving?
+
+---
+
+2s is ok? what other tools that save on disk the connection state, which is their approach?
+
+---
+
+which of those tools have a high volume that can modify the state ( similar of what we have )
+
+---
+
+now that I'm thinking. what is the max send the server allows?
+
+---
+
+what if, we save on disk once we approach that limit in case process crash and session state file is not saved, you get what I mean? how hard is to implement it ?
+
+---
+
+I would say, replace the 2s mark with that. I will add a slower rate like 15s plus this check, but not close to 34MiB, I would do half of that. I want to reduce the amount of I/O without compromissing the upstream in case of unexpected error as the gratefulshuwdow will save the state to the file.
+
+---
+
+I dont need a config to change it. make it hardcoded
+
+---
+
+can you run the perf test to see if there is or not an improvement with this
+
+---
+
+can you create a branch and push this changes
