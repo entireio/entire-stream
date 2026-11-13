@@ -233,6 +233,14 @@ func ParseHookInput(input []byte) (HookInput, error) {
 	return in, nil
 }
 
+// HookInMainAgent reports whether the hook whose input is input fired in
+// the main agent of session: its session_id is session, and no agent_id
+// (a subagent's) is set. Input it can't read is no.
+func HookInMainAgent(input []byte, session string) bool {
+	in, err := ParseHookInput(input)
+	return err == nil && in.SessionID == session && !in.InSubagent()
+}
+
 // WriteHookContext writes the answer of a hook for event that adds text to
 // the agent's context (hookSpecificOutput.additionalContext), as Claude
 // reads it from the hook's stdout.

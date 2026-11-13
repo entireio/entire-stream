@@ -7,8 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -66,19 +64,6 @@ func newIngest(t *testing.T) (*ingest, *httptest.Server) {
 	}))
 	t.Cleanup(srv.Close)
 	return in, srv
-}
-
-// fakeEntire is an entire CLI that prints a token for `entire auth token`.
-func fakeEntire(t *testing.T) string {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "entire")
-	body := `#!/bin/sh
-for a in "$@"; do [ "$a" = token ] && { echo tok-123; exit 0; }; done; echo "unexpected $*" >&2; exit 2
-`
-	if err := os.WriteFile(path, []byte(body), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	return path
 }
 
 func args(t *testing.T, api string, more ...string) []string {

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -38,6 +39,7 @@ type Stream struct {
 	sessionID string
 	format    string // src.Format(), saved with the stream
 	target    string // where the events go (targetOf), saved with the stream; "" until known
+	version   string // the build that started the stream, saved with it
 	src       Source
 
 	ctx      context.Context // cancelled by Stop and by the client's failure
@@ -87,11 +89,12 @@ type wireEvent struct {
 
 // response is the part of the server's JSON answer the client reads.
 type response struct {
-	status  int
-	ack     int64
-	hasAck  bool
-	code    string
-	message string
+	status     int
+	ack        int64
+	hasAck     bool
+	code       string
+	message    string
+	retryAfter time.Duration // a 429's or 503's Retry-After; 0 without one
 	// jsonError: the body was entire-api's JSON error ({"error": …} or
 	// {"code": …}), not a router's or a proxy's page.
 	jsonError bool
@@ -101,7 +104,7 @@ func newStream(c *Client, sessionID, format, target string, src Source, st strea
 	ctx, cancel := context.WithCancel(c.ctx)
 	s := &Stream{
 		c: c, sessionID: sessionID, streamID: st.streamID, format: format, target: target, src: src,
-		ctx: ctx, cancel: cancel,
+		version: st.version, ctx: ctx, cancel: cancel,
 		flushReq: make(chan *flushWaiter),
 		done:     make(chan struct{}),
 		lastSeq:  st.lastAck, lastAck: st.lastAck, sent: st.lastAck,
@@ -151,6 +154,8 @@ func (s *Stream) run() {
 	default:
 		s.c.report("live stream %s stopped: %v", s.sessionID, err)
 	}
+	// The last ack's write may be pending (stateStore.put): it is written now.
+	s.c.state.flush(s.sessionID, s.c.report)
 	s.lastErr = err
 	for _, w := range s.waiters {
 		w.ch <- err
@@ -390,10 +395,10 @@ func (s *Stream) send() error {
 		}
 		s.c.report("live stream %s: the server already closed this session", s.sessionID)
 		s.lastAck = ack
-		s.save(true)
+		s.save(true, true)
 		return errClosedByServer
 	case res.status == http.StatusTooManyRequests || res.status >= http.StatusInternalServerError:
-		s.retry(&ServerError{StatusCode: res.status, Code: res.code, Message: res.message}, false)
+		s.retryAfter(&ServerError{StatusCode: res.status, Code: res.code, Message: res.message}, res.retryAfter)
 	default:
 		return &ServerError{StatusCode: res.status, Code: res.code, Message: res.message}
 	}
@@ -406,8 +411,21 @@ func (s *Stream) retry(err error, soon bool) {
 	s.fails++
 	delay := time.Duration(0)
 	if !soon || s.fails > 1 {
-		delay = s.c.backoff(s.fails)
+		delay = s.c.retryDelay(s.fails, 0)
 	}
+	s.schedule(err, delay)
+}
+
+// retryAfter schedules the next attempt after err with backoff, and no
+// sooner than after, the server's Retry-After (0: none).
+func (s *Stream) retryAfter(err error, after time.Duration) {
+	s.fails++
+	s.schedule(err, s.c.retryDelay(s.fails, after))
+}
+
+// schedule sets the next attempt delay from now after err, and reports err
+// unless it was the last one reported.
+func (s *Stream) schedule(err error, delay time.Duration) {
 	s.retryAt = time.Now().Add(delay)
 	s.lastErr = err
 	if msg := err.Error(); msg != s.reported {
@@ -434,7 +452,8 @@ func (s *Stream) acked(ack, last int64) error {
 	s.fails, s.retryAt, s.lastErr, s.reported = 0, time.Time{}, nil, ""
 	if ack != s.lastAck {
 		s.lastAck = ack
-		s.save(s.closeSeq > 0 && ack >= s.closeSeq)
+		closed := s.closeSeq > 0 && ack >= s.closeSeq
+		s.save(closed, closed)
 	}
 	n := 0
 	for n < len(s.buf) && s.buf[n].seq <= ack {
@@ -458,7 +477,7 @@ func (s *Stream) resync(ack int64) error {
 	if s.closeSeq > ack {
 		s.closeSeq = 0
 	}
-	s.save(s.closeSeq > 0)
+	s.save(s.closeSeq > 0, true)
 	if err := s.src.ResetTo(ack + 1); err != nil {
 		if errors.Is(err, ErrSourceChanged) && ack > 0 {
 			return s.restart(err)
@@ -477,7 +496,7 @@ func (s *Stream) restart(cause error) error {
 	if err != nil {
 		return err
 	}
-	s.streamID = st.streamID
+	s.streamID, s.version = st.streamID, st.version
 	s.buf, s.bufBytes = nil, 0
 	s.lastSeq, s.lastAck, s.sent, s.closeSeq = 0, 0, 0, 0
 	s.fails, s.retryAt = 0, time.Time{}
@@ -487,12 +506,13 @@ func (s *Stream) restart(cause error) error {
 	return nil
 }
 
-// save writes the stream's state: its stream, last seq and ack, and whether
-// the server has its session.close.
-func (s *Stream) save(closed bool) {
+// save saves the stream's state: its stream, last seq and ack, and whether
+// the server has its session.close. The file is written at once when now is
+// set, else within saveEvery (stateStore.put).
+func (s *Stream) save(closed, now bool) {
 	s.c.state.put(s.sessionID, stateEntry{
-		StreamID: s.streamID, LastSeq: s.lastSeq, LastAck: s.lastAck, Format: s.format, Target: s.target, Closed: closed,
-	}, s.c.report)
+		StreamID: s.streamID, LastSeq: s.lastSeq, LastAck: s.lastAck, Format: s.format, Target: s.target, Version: s.version, Closed: closed,
+	}, now, s.c.report)
 }
 
 // post sends one batch and reads the server's answer.
@@ -528,7 +548,31 @@ func (s *Stream) post(body []byte) (response, error) {
 	if err != nil {
 		return response{}, fmt.Errorf("read response (%d): %w", res.StatusCode, err)
 	}
-	return parseResponse(res.StatusCode, data), nil
+	r := parseResponse(res.StatusCode, data)
+	if r.status == http.StatusTooManyRequests || r.status == http.StatusServiceUnavailable {
+		r.retryAfter = parseRetryAfter(res.Header.Get("Retry-After"), time.Now())
+	}
+	return r, nil
+}
+
+// parseRetryAfter is the delay a Retry-After header asks for, in seconds or
+// as an HTTP date, up to maxRetryAfter; 0 when it is missing, unreadable
+// or already past.
+func parseRetryAfter(h string, now time.Time) time.Duration {
+	h = strings.TrimSpace(h)
+	if h == "" {
+		return 0
+	}
+	if secs, err := strconv.ParseInt(h, 10, 64); err == nil {
+		if secs <= 0 {
+			return 0
+		}
+		return time.Duration(min(secs, int64(maxRetryAfter/time.Second))) * time.Second
+	}
+	if t, err := http.ParseTime(h); err == nil {
+		return min(max(t.Sub(now), 0), maxRetryAfter)
+	}
+	return 0
 }
 
 // parseResponse reads the ack and error code of a response, leniently: an

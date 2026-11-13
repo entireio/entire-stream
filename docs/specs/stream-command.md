@@ -34,7 +34,7 @@ entire stream claude [--context NAME] [--no-heads-up] [-- claude-args…]   star
 entire stream attach claude:<session-id> [--context NAME] [--no-heads-up]  stream a session that is already open
 entire stream list                                         recent sessions of this checkout, as claude:<id>
 entire stream list --live [--touching [paths…]] [--json] [--context NAME]  the repo's live sessions in Entire
-entire stream agent-help [--json]
+entire stream agent-help [command] [--json]
 ```
 
 The flag is `--context NAME` (the `entire` login context), on `claude`
@@ -185,9 +185,10 @@ Removed from `internal/claude`: `hook.go` (receiver, `HandleHook`, the opt-in
 variable), `hookstate.go`, `install.go`, the opt-in and refusal logic, and the
 multi-store bookkeeping for unknown sessions. `internal/streamcmd` gains
 `attach` and `list`, and loses `hooks`, consent and `--no-launch`. (The
-heads-up's socket and hook subcommand, above, live in `internal/streamcmd`,
-and the hooks' settings in `internal/claude` (`settings.go`): they don't
-find or follow sessions.)
+heads-up's socket and hook subcommand, above, live in
+`internal/stream/agentrun` and `internal/stream/claude`, and the hooks'
+settings in `internal/claude` (`settings.go`): they don't find or follow
+sessions.)
 
 ## Migration
 
