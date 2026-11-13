@@ -1,0 +1,40 @@
+{
+  "cli_version": "0.13.4-nightly.202611121940.ce16562b9.0.20261113110511-558dda73aa56",
+  "checkpoint_id": "01M7ANJ42GVXR3DRJW03PFHV8J",
+  "strategy": "manual-commit",
+  "branch": "victor/state-save-interval",
+  "checkpoints_count": 9,
+  "files_touched": [
+    "README.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 86,
+    "cache_creation_tokens": 168892,
+    "cache_read_tokens": 5323162,
+    "output_tokens": 15611,
+    "api_call_count": 35
+  },
+  "redaction": {
+    "replacements": 19,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 19,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
