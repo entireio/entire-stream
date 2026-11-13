@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -24,19 +26,40 @@ const (
 	linkedRoot    = "/tmp/repo"
 )
 
+// osPath is p, a test path written with slashes, as this OS spells it:
+// an absolute one (/r/a.go) is on drive C: on Windows (C:\r\a.go), where
+// /r is not absolute, so every test places the same paths on every OS.
+func osPath(p string) string {
+	if filepath.Separator == '\\' && strings.HasPrefix(p, "/") {
+		return "C:" + filepath.FromSlash(p)
+	}
+	return p
+}
+
 // claudeEdits is Claude's edit tools, for checkout root and working
-// directory dir as the agent sees them.
+// directory dir as the agent sees them (osPath).
 func claudeEdits(root, dir string) *EditNaming {
 	return &EditNaming{
 		Tools: map[string][]string{
 			"Write": {filePathField}, "Edit": {filePathField}, "MultiEdit": {filePathField},
 			"NotebookEdit": {"notebook_path"},
 		},
-		Root: root, WorkDir: dir,
+		Root: osPath(root), WorkDir: osPath(dir),
 	}
 }
 
-func editsTranscript(path string, naming *EditNaming) Transcript {
+// editsTranscript is the transcript at path with naming. On Windows, its
+// absolute tool paths are put on drive C: (C:/work/repo/...), as osPath
+// puts the roots.
+func editsTranscript(t *testing.T, path string, naming *EditNaming) Transcript {
+	t.Helper()
+	if filepath.Separator == '\\' {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path = writeTemp(t, []byte(strings.ReplaceAll(string(data), `path":"/`, `path":"C:/`)))
+	}
 	tr := fileTranscript(path)
 	tr.Edits = naming
 	return tr
@@ -56,7 +79,7 @@ func edited(t *testing.T, events []livestream.Event) []string {
 
 func TestFilesEditedFollowsItsLine(t *testing.T) {
 	t.Parallel()
-	events := drain(t, newTestSource(t, editsTranscript(editsFixture, claudeEdits("/work/repo", "/work/repo/sub"))))
+	events := drain(t, newTestSource(t, editsTranscript(t, editsFixture, claudeEdits("/work/repo", "/work/repo/sub"))))
 	want := []string{
 		`{"paths":[{"path":"src/a.go","at":"2026-10-21T09:00:01.000Z"}]}`,
 		// The failed Edit of rel/b.go counts nothing; the next one does,
@@ -86,8 +109,8 @@ func TestFilesEditedFollowsItsLine(t *testing.T) {
 
 func TestEditsNilEmitsNoFilesEdited(t *testing.T) {
 	t.Parallel()
-	with := drain(t, newTestSource(t, editsTranscript(editsFixture, claudeEdits("/work/repo", "/work/repo/sub"))))
-	without := drain(t, newTestSource(t, editsTranscript(editsFixture, nil)))
+	with := drain(t, newTestSource(t, editsTranscript(t, editsFixture, claudeEdits("/work/repo", "/work/repo/sub"))))
+	without := drain(t, newTestSource(t, editsTranscript(t, editsFixture, nil)))
 	var rest []livestream.Event
 	for _, e := range with {
 		if e.Kind != kindEdited {
@@ -103,7 +126,7 @@ func TestEditsNilEmitsNoFilesEdited(t *testing.T) {
 func TestFilesEditedResetToEverySeqEqualsStraightRead(t *testing.T) {
 	t.Parallel()
 	for _, path := range []string{editsFixture, subagentFixture} {
-		tr := editsTranscript(path, claudeEdits("/work/repo", "/work/repo/sub"))
+		tr := editsTranscript(t, path, claudeEdits("/work/repo", "/work/repo/sub"))
 		tr.Subagents = testNaming(nil)
 		s := newTestSource(t, tr)
 		s.Ended()
@@ -125,7 +148,7 @@ func TestFilesEditedTimeIsTheToolUsesNotTheReadTime(t *testing.T) {
 	t.Parallel()
 	// An attach of an old session reads it long after: the edit's time is
 	// still its message's.
-	s := newTestSource(t, editsTranscript(editsFixture, claudeEdits("/work/repo", "/work/repo/sub")))
+	s := newTestSource(t, editsTranscript(t, editsFixture, claudeEdits("/work/repo", "/work/repo/sub")))
 	for _, b := range edited(t, drain(t, s)) {
 		if strings.Contains(b, readTime.Format(editedLayout)) || !strings.Contains(b, `"at":"2026-10-21T09:00:0`) {
 			t.Fatalf("body %s, want the tool_use message's time", b)
@@ -137,8 +160,8 @@ func TestEditPathsAgainstLinkedRootsAndDirs(t *testing.T) {
 	t.Parallel()
 	n := &EditNaming{
 		Tools: map[string][]string{"Write": {filePathField}},
-		Root:  linkedRoot, RootResolved: "/private/tmp/repo",
-		WorkDir: "/private/tmp/repo/sub",
+		Root:  osPath(linkedRoot), RootResolved: osPath("/private/tmp/repo"),
+		WorkDir: osPath("/private/tmp/repo/sub"),
 	}
 	e := newEdits(n)
 	for _, c := range []struct {
@@ -160,13 +183,13 @@ func TestEditPathsAgainstLinkedRootsAndDirs(t *testing.T) {
 		{"", "", false},
 		{"Src/Mixed.GO", "sub/Src/Mixed.GO", true}, // case kept as written
 	} {
-		got, ok := e.relPath(c.in)
+		got, ok := e.relPath(osPath(c.in))
 		if got != c.want || ok != c.ok {
 			t.Errorf("relPath(%q) = %q, %v; want %q, %v", c.in, got, ok, c.want, c.ok)
 		}
 	}
 	// A working directory outside the checkout resolves no relative path.
-	if _, ok := newEdits(&EditNaming{Tools: n.Tools, Root: linkedRoot, WorkDir: "/elsewhere"}).relPath("a.go"); ok {
+	if _, ok := newEdits(&EditNaming{Tools: n.Tools, Root: osPath(linkedRoot), WorkDir: osPath("/elsewhere")}).relPath("a.go"); ok {
 		t.Fatal("a relative path from outside the checkout was kept")
 	}
 }
@@ -202,8 +225,9 @@ func scriptedTranscript(t *testing.T, lines [][]transcript.Record) Transcript {
 
 func ts(s string) json.RawMessage { return json.RawMessage(`"2026-10-21T09:00:` + s + `.000Z"`) }
 
+// toolUse is a tool_use block of tool name editing path (osPath).
 func toolUse(id, name, path string) string {
-	return fmt.Sprintf(`{"type":"tool_use","id":%q,"name":%q,"input":{"file_path":%q}}`, id, name, path)
+	return fmt.Sprintf(`{"type":"tool_use","id":%q,"name":%q,"input":{"file_path":%q}}`, id, name, osPath(path))
 }
 
 func success() *transcript.ToolResult {
@@ -229,7 +253,7 @@ func TestFilesEditedEdgeCases(t *testing.T) {
 		{{Op: transcript.OpResult, ID: "m1", ToolUseID: "t3", Result: success()}},
 		// 8: a result inlined in its block counts at once; a message
 		// without a time notes nothing.
-		{{Op: transcript.OpMessage, ID: "m2", Role: transcript.TypeAssistant, TS: ts("08"), Content: content(`{"type":"tool_use","id":"t4","name":"Write","input":{"file_path":"/r/d.go"},"result":{"status":"success","output":""}}`)}},
+		{{Op: transcript.OpMessage, ID: "m2", Role: transcript.TypeAssistant, TS: ts("08"), Content: content(`{"type":"tool_use","id":"t4","name":"Write","input":{"file_path":` + strconv.Quote(osPath("/r/d.go")) + `},"result":{"status":"success","output":""}}`)}},
 		{{Op: transcript.OpMessage, ID: "m3", Role: transcript.TypeAssistant, Content: content(toolUse("t5", "Write", "/r/e.go"))}},
 		{{Op: transcript.OpResult, ID: "m3", ToolUseID: "t5", Result: success()}},
 		// 11: two results for one path in a line: one entry, its latest time.
@@ -293,7 +317,7 @@ func TestEditCallsAreBounded(t *testing.T) {
 	// success counts nothing, while the newest one's still counts.
 	e := newEdits(claudeEdits("/r", "/r"))
 	for i := range maxEditCalls + 1 {
-		e.note(fmt.Sprintf("t%d", i), "Write", json.RawMessage(fmt.Sprintf(`{"file_path":"/r/f%d.go"}`, i)), ts("01"))
+		e.note(fmt.Sprintf("t%d", i), "Write", json.RawMessage(fmt.Sprintf(`{"file_path":%q}`, osPath(fmt.Sprintf("/r/f%d.go", i)))), ts("01"))
 	}
 	result := func(id string) []editedPath {
 		return e.feed([]transcript.Record{{Op: transcript.OpResult, ID: "m1", ToolUseID: id, Result: success()}})
@@ -317,11 +341,11 @@ func TestLaunchAndResumeSpellingsGiveTheSameEvents(t *testing.T) {
 	t.Parallel()
 	const root, sub = "/work/repo", "/work/repo/sub"
 	launch := claudeEdits(root, root+"/lnk") // repo/lnk -> repo/sub
-	launch.RootResolved, launch.WorkDir = root, sub
+	launch.RootResolved, launch.WorkDir = osPath(root), osPath(sub)
 	resume := claudeEdits(root, sub)
-	resume.RootResolved, resume.WorkDir = root, sub
-	a := drain(t, newTestSource(t, editsTranscript(editsFixture, launch)))
-	b := drain(t, newTestSource(t, editsTranscript(editsFixture, resume)))
+	resume.RootResolved, resume.WorkDir = osPath(root), osPath(sub)
+	a := drain(t, newTestSource(t, editsTranscript(t, editsFixture, launch)))
+	b := drain(t, newTestSource(t, editsTranscript(t, editsFixture, resume)))
 	requireSameEvents(t, a, b)
 	// The fixture's relative edit (rel/b.go) is under sub/, not lnk/.
 	if got := edited(t, a); len(got) != 3 || !strings.Contains(got[1], `"sub/rel/b.go"`) {
@@ -352,7 +376,7 @@ func TestInvalidPathsAreNotSent(t *testing.T) {
 			t.Errorf("validPath(%q) = false", p)
 		}
 	}
-	input, err := json.Marshal(map[string]string{"file_path": "/r/evil\u202egp.go"})
+	input, err := json.Marshal(map[string]string{"file_path": osPath("/r/evil\u202egp.go")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -370,7 +394,7 @@ func TestInvalidPathsAreNotSent(t *testing.T) {
 // often come) meets the composed one.
 func TestEditPathsAreSentInNFC(t *testing.T) {
 	t.Parallel()
-	got, ok := newEdits(claudeEdits("/r", "/r")).editPath("/r/cafe\u0301/x.go")
+	got, ok := newEdits(claudeEdits("/r", "/r")).editPath(osPath("/r/cafe\u0301/x.go"))
 	if !ok || got != "caf\u00e9/x.go" {
 		t.Fatalf("editPath = %q, %v; want the NFC form", got, ok)
 	}
@@ -378,7 +402,7 @@ func TestEditPathsAreSentInNFC(t *testing.T) {
 
 func TestEditedIsCalledPerFilesEditedProduced(t *testing.T) {
 	t.Parallel()
-	tr := editsTranscript(editsFixture, claudeEdits("/work/repo", "/work/repo/sub"))
+	tr := editsTranscript(t, editsFixture, claudeEdits("/work/repo", "/work/repo/sub"))
 	var calls []string
 	// Through Options, as the Starter passes it.
 	s, err := newSource(tr, Options{Edited: func(id string) { calls = append(calls, id) }})
@@ -409,8 +433,8 @@ func TestOutsideLaunchLinkGivesTheSameEvents(t *testing.T) {
 	const root, sub, link = "/work/repo", "/work/repo/sub", "/home/me/link"
 	// Both resolve the working folder to sub; the launch's own spelling
 	// (link) is no input, as it would be the one difference.
-	launch := &EditNaming{Tools: claudeEdits("", "").Tools, Root: root, RootResolved: root, WorkDir: sub}
-	resume := &EditNaming{Tools: launch.Tools, Root: root, RootResolved: root, WorkDir: sub}
+	launch := &EditNaming{Tools: claudeEdits("", "").Tools, Root: osPath(root), RootResolved: osPath(root), WorkDir: osPath(sub)}
+	resume := &EditNaming{Tools: launch.Tools, Root: osPath(root), RootResolved: osPath(root), WorkDir: osPath(sub)}
 	content := func(id, path string) json.RawMessage {
 		return json.RawMessage("[" + toolUse(id, "Write", path) + "]")
 	}
@@ -483,11 +507,11 @@ func TestEditedIsNotCalledByARewriteReplay(t *testing.T) {
 // session was found. An absolute path under the root still counts.
 func TestUnresolvedDirPlacesNoRelativePath(t *testing.T) {
 	t.Parallel()
-	e := newEdits(&EditNaming{Tools: claudeEdits("", "").Tools, Root: "/r", RootResolved: "/r"})
+	e := newEdits(&EditNaming{Tools: claudeEdits("", "").Tools, Root: osPath("/r"), RootResolved: osPath("/r")})
 	if got, ok := e.relPath("a.go"); ok {
 		t.Fatalf("relPath(a.go) = %q, want nothing without WorkDir", got)
 	}
-	if got, ok := e.relPath("/r/sub/a.go"); !ok || got != "sub/a.go" {
+	if got, ok := e.relPath(osPath("/r/sub/a.go")); !ok || got != "sub/a.go" {
 		t.Fatalf("relPath(/r/sub/a.go) = %q, %v", got, ok)
 	}
 }
@@ -519,14 +543,14 @@ func TestRebaseMapsOrDropsEditPaths(t *testing.T) {
 		{"/r/nested/w1", "", false},
 		{"/r/nested/w1/cafe\u0301.go", "caf\u00e9.go", true},
 	} {
-		got, ok := e.editPath(c.in)
+		got, ok := e.editPath(osPath(c.in))
 		if got != c.want || ok != c.ok {
 			t.Errorf("editPath(%q) = %q, %v; want %q, %v", c.in, got, ok, c.want, c.ok)
 		}
 	}
 	// A rebased path is still checked: one entire-api would drop is not sent.
 	n.Rebase = func(string) (string, bool) { return "../x.go", true }
-	if got, ok := newEdits(n).editPath("/r/a.go"); ok {
+	if got, ok := newEdits(n).editPath(osPath("/r/a.go")); ok {
 		t.Fatalf("an invalid rebased path %q was kept", got)
 	}
 }

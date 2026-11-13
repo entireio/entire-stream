@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"os"
 	"path"
 	"path/filepath"
 	"strings"
@@ -261,13 +262,19 @@ func EditedPath(rel string) (string, bool) {
 
 // relPath is v, a path the agent named, relative to the root and
 // slash-separated: a relative v is joined to the working directory, and
-// the result must be inside the root (not the root itself).
+// the result must be inside the root (not the root itself). v is in the
+// OS's form: on Windows, a drive letter or UNC share and either separator
+// (the drive and folder names match the root's in any case, as Windows
+// does); the result is slash-separated all the same.
 func (p *edits) relPath(v string) (string, bool) {
 	if v == "" {
 		return "", false
 	}
 	if !filepath.IsAbs(v) {
-		if p.base == "" {
+		// Not relative to the working folder either: on Windows, a path
+		// rooted on the current drive (\a.go) or relative to a drive's
+		// own folder (C:a.go).
+		if p.base == "" || filepath.VolumeName(v) != "" || os.IsPathSeparator(v[0]) {
 			return "", false
 		}
 		rel := path.Join(p.base, filepath.ToSlash(v))
