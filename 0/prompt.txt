@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>b3haacgd7</task-id>
+<tool-use-id>toolu_01A61APXVrWmUUybQrgKtTrv</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor-wks-entire-entire-stream/1953a8cd-15dd-4aa3-a30a-34f89dd57fbd/tasks/b3haacgd7.output</output-file>
+<status>completed</status>
+<summary>Background command "gh run watch 43456965737 --exit-status &gt;/dev/null 2&gt;&amp;1; gh run view 43456965737 --json jobs -q '.jobs[]|.name+" "+.conclusion'" completed (exit code 0)</summary>
+</task-notification>
