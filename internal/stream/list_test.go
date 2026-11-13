@@ -167,10 +167,11 @@ func TestTranscriptStatus(t *testing.T) {
 		{"bytes past it", livestream.Saved{SourcePos: 4096, SourcePosKnown: true, Written: stopped}, 4096 + 3<<20, stopped, "3.0 MiB " + transcriptOutOfDate},
 		{"shorter than it (rewritten)", livestream.Saved{SourcePos: 4096, SourcePosKnown: true, Written: stopped}, 100, stopped, transcriptAllSent},
 		{"nothing acked", livestream.Saved{SourcePosKnown: true, Written: stopped}, 702, stopped.Add(-time.Hour), "702 B " + transcriptOutOfDate},
-		{"no position, nothing since", livestream.Saved{Written: stopped}, 4096, stopped.Add(-time.Minute), transcriptAllSent},
-		{"no position, written within the margin", livestream.Saved{Written: stopped}, 4096, stopped.Add(changedAfter), transcriptAllSent},
-		{"no position, written after", livestream.Saved{Written: stopped}, 4096, stopped.Add(changedAfter + time.Second), transcriptOutOfDate},
-		{"nothing known", livestream.Saved{}, 4096, stopped, transcriptAllSent},
+		{"no position, nothing acked", livestream.Saved{Written: stopped}, 702, stopped.Add(-time.Hour), "702 B " + transcriptOutOfDate},
+		{"no position, nothing since", livestream.Saved{LastAck: 3, Written: stopped}, 4096, stopped.Add(-time.Minute), transcriptAllSent},
+		{"no position, written within the margin", livestream.Saved{LastAck: 3, Written: stopped}, 4096, stopped.Add(changedAfter), transcriptAllSent},
+		{"no position, written after", livestream.Saved{LastAck: 3, Written: stopped}, 4096, stopped.Add(changedAfter + time.Second), transcriptOutOfDate},
+		{"no position nor time", livestream.Saved{LastAck: 3}, 4096, stopped, transcriptAllSent},
 	} {
 		if got := transcriptStatus(c.saved, c.size, c.modified); got != c.want {
 			t.Errorf("%s: transcriptStatus = %q, want %q", c.name, got, c.want)

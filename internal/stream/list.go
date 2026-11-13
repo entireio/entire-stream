@@ -129,11 +129,14 @@ const streamerStopped = "stopped"
 // written modified) the server lacks: "all sent", or "<size> out of date",
 // the bytes past the stream state's SourcePos (what its acked events
 // cover; 0, all of them, when none is acked). A state saved without it (an
-// earlier build) is "out of date",
-// the size not told, when the transcript was written more than
-// changedAfter after it. Nothing of the server is read: what it has kept
-// is not told.
+// earlier build, or the build that wrote it only on an ack) covers nothing
+// when none is acked, and otherwise is "out of date", the size not told,
+// when the transcript was written more than changedAfter after it. Nothing
+// of the server is read: what it has kept is not told.
 func transcriptStatus(s livestream.Saved, size int64, modified time.Time) string {
+	if !s.SourcePosKnown && s.LastAck == 0 {
+		s.SourcePos, s.SourcePosKnown = 0, true
+	}
 	if s.SourcePosKnown {
 		if size > s.SourcePos {
 			return byteSize(size-s.SourcePos) + " " + transcriptOutOfDate
