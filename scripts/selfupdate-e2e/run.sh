@@ -72,7 +72,7 @@ export PATH="$work/bin:$PATH"
 export ENTIRE_PLUGIN_DIR="$work/plugins"
 export ENTIRE_TEST_ALLOW_FILE_REMOTES=1
 export ENTIRE_NO_AUTO_UPDATE=1
-export FAKE_CLAUDE_SECONDS=8
+export FAKE_CLAUDE_SECONDS=20
 
 if [[ -e $state ]]; then mv "$state" "$work/state-backup"; fi
 
@@ -85,10 +85,23 @@ for _ in $(seq 50); do [[ -s $work/port ]] && break; sleep 0.1; done
 port=$(cat "$work/port")
 echo "http://127.0.0.1:$port/"
 
+# The runs stream to that host, not to Entire: a stand-in login (`entire
+# auth token` prints ENTIRE_TOKEN; nothing verifies it here), the API and a
+# repo ID, so a run starts its agent without a login and the upgrade can
+# land while it is running.
+b64url() { printf '%s' "$1" | base64 | tr '+/' '-_' | tr -d '=\n'; }
+ENTIRE_TOKEN="$(b64url '{"alg":"RS256","typ":"JWT"}').$(b64url '{"aud":["https://entire.io"],"sub":"selfupdate-e2e","exp":4102444800}').eA"
+export ENTIRE_TOKEN
+export ENTIRE_STREAM_API="http://127.0.0.1:$port"
+export ENTIRE_STREAM_REPO_ID=01ARZ3NDEKTSV4RRFFQ69G5FAV
+
 repo="$work/repo"
 git init -q "$repo"
 git -C "$repo" config user.email e2e@example.invalid
 git -C "$repo" config user.name selfupdate-e2e
+# Throwaway repos: no signing (it may prompt, or fail without its agent).
+git -C "$repo" config commit.gpgsign false
+git -C "$repo" config tag.gpgsign false
 cat >"$repo/entire-plugin.yml" <<EOF
 $(cat "$stream_src/entire-plugin.yml")
 download_url: "http://127.0.0.1:$port/{tag}/{asset}"
@@ -114,7 +127,7 @@ release() {
 # command ran: the self-update runs before it does anything.
 checkout="$work/checkout"
 git init -q "$checkout"
-git -C "$checkout" -c user.email=e2e@example.invalid -c user.name=e2e commit -q --allow-empty -m init
+git -C "$checkout" -c user.email=e2e@example.invalid -c user.name=e2e -c commit.gpgsign=false commit -q --allow-empty -m init
 run_stream() { (cd "$checkout" && entire stream claude 2>"$work/stderr" >/dev/null) || true; }
 installed_version() { entire stream version | awk '{print $2}'; }
 
@@ -162,7 +175,8 @@ running=no
 kill -0 "$run_pid" 2>/dev/null && running=yes
 wait "$run_pid" || true
 [[ -n $upgraded ]] || fail "not upgraded to 0.0.2 within 60s"
-pass "upgraded to 0.0.2 (the run that started it still running: $running)"
+[[ $running == yes ]] || fail "the run had ended before the upgrade landed; its stderr: $(cat "$work/stderr")"
+pass "upgraded to 0.0.2 while the run that started it was still running"
 echo "self-update.log: $(cat "$state/self-update.log")"
 
 step "6. the next run says it was updated, once"

@@ -37,10 +37,11 @@ function Fail($msg) {
     throw "FAIL: $msg"
 }
 # Native runs a native command and fails on a non-zero exit.
+# A simple function (no param block), so -o and the like reach the command.
 function Native {
-    param([string]$Exe, [Parameter(ValueFromRemainingArguments)][string[]]$Rest)
-    & $Exe @Rest
-    if ($LASTEXITCODE -ne 0) { throw "$Exe $($Rest -join ' ') exited $LASTEXITCODE" }
+    $exe, $rest = $args
+    & $exe @rest
+    if ($LASTEXITCODE -ne 0) { throw "$exe $($rest -join ' ') exited $LASTEXITCODE" }
 }
 function Quote($s) { '"' + $s + '"' }
 
@@ -77,7 +78,7 @@ try {
     $env:ENTIRE_PLUGIN_DIR = Join-Path $work 'plugins'
     $env:ENTIRE_TEST_ALLOW_FILE_REMOTES = '1'
     $env:ENTIRE_NO_AUTO_UPDATE = '1'
-    $env:FAKE_CLAUDE_SECONDS = '8'
+    $env:FAKE_CLAUDE_SECONDS = '20'
 
     Step 'start the mock release host'
     $releases = Join-Path $work 'releases'
@@ -90,10 +91,22 @@ try {
     $port = (Get-Content -Raw $portFile).Trim()
     Write-Host "http://127.0.0.1:$port/"
 
+    # The runs stream to that host, not to Entire: a stand-in login (`entire
+    # auth token` prints ENTIRE_TOKEN; nothing verifies it here), the API and
+    # a repo ID, so a run starts its agent without a login and the upgrade
+    # can land while it is running.
+    function B64Url($s) { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($s)).TrimEnd('=').Replace('+', '-').Replace('/', '_') }
+    $env:ENTIRE_TOKEN = (B64Url '{"alg":"RS256","typ":"JWT"}') + '.' + (B64Url '{"aud":["https://entire.io"],"sub":"selfupdate-e2e","exp":4102444800}') + '.eA'
+    $env:ENTIRE_STREAM_API = "http://127.0.0.1:$port"
+    $env:ENTIRE_STREAM_REPO_ID = '01ARZ3NDEKTSV4RRFFQ69G5FAV'
+
     $repo = Join-Path $work 'repo'
     Native git init -q $repo
     Native git -C $repo config user.email e2e@example.invalid
     Native git -C $repo config user.name selfupdate-e2e
+    # Throwaway repos: no signing (it may prompt, or fail without its agent).
+    Native git -C $repo config commit.gpgsign false
+    Native git -C $repo config tag.gpgsign false
     $meta = (Get-Content -Raw (Join-Path $streamSrc 'entire-plugin.yml')).TrimEnd() + "`ndownload_url: `"http://127.0.0.1:$port/{tag}/{asset}`"`n"
     [IO.File]::WriteAllText((Join-Path $repo 'entire-plugin.yml'), $meta)
     Native git -C $repo add entire-plugin.yml
@@ -120,7 +133,7 @@ try {
 
     $checkout = Join-Path $work 'checkout'
     Native git init -q $checkout
-    Native git -C $checkout -c user.email=e2e@example.invalid -c user.name=e2e commit -q --allow-empty -m init
+    Native git -C $checkout -c user.email=e2e@example.invalid -c user.name=e2e -c commit.gpgsign=false commit -q --allow-empty -m init
 
     Step '1. publish v0.0.1 and install it from the mock repo'
     Release '0.0.1'
@@ -167,7 +180,8 @@ try {
     $running = -not $run.HasExited
     $run.WaitForExit()
     if (-not $upgraded) { Fail 'not upgraded to 0.0.2 within 60s' }
-    Pass "upgraded to 0.0.2 (the run that started it still running: $running)"
+    if (-not $running) { Fail "the run had ended before the upgrade landed; its stderr: $(Stderr)" }
+    Pass 'upgraded to 0.0.2 while the run that started it was still running'
     Write-Host "self-update.log: $(Get-Content -Raw $log)"
 
     Step '6. the next run says it was updated, once'
