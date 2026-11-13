@@ -75,7 +75,7 @@ Dependencies point down only. No package imports a sibling or a package above it
 | `internal/claude` | Where Claude transcripts live (finding a session, listing the checkout's), which changes concern it, building the Claude adapter | HTTP, git, seq/ack, event shapes, Claude's settings | `sessionsource`, `trigger`, `cli/transcript` (`NewClaudeAdapter`), `localfs` (no `net/http`) |
 | `internal/trigger` | Native file notifications on folders, the debounce, the end settle | Sessions, transcripts, agents, HTTP | `localfs`, `fsnotify` |
 | `internal/entireapi` | Token and repo target from the `entire` CLI, caching | Everything else | stdlib (`os/exec`) |
-| `internal/stream` | `entire stream`: a cobra root that only lists its subcommands; `attach` and `list`, which route a session to its agent's command; `version`, `agent-help` | Any agent's internals | `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra` |
+| `internal/stream` | `entire stream`: a cobra root that only lists its subcommands; `attach` and `list`, which route a session to its agent's command; `version`, `agent-help` | Any agent's internals | `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) |
 | `internal/stream/claude` (and `stream/pi`, `stream/droid`, `stream/cursor`) | One agent's command (`entire stream claude`): its flags and `-h`, the reading of claude's arguments, its run, `Attach` and `List` | Another agent | `stream/agentrun`, `internal/claude`, `spf13/cobra` |
 | `internal/stream/agentrun` | What the agent commands share: the checkout (git) and its state folder, the stream (`StartStreaming`), running the agent (`Launch`), `AttachSession`, the status and its logs | Any agent | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` |
 
@@ -93,7 +93,12 @@ type Event struct {
 	Turn int             // 0 = none
 	TS   time.Time
 	Body json.RawMessage
+	Pos  int64 // not sent: how far into its input the source had read (0: not told)
 }
+
+// Positioner is a Source that tells how far into its input it has read,
+// past its last event (lines that produced none); sessionsource's does.
+type Positioner interface{ Position() int64 }
 
 // Source is a deterministic event sequence: event N is always the same
 // content for the same transcript. The client numbers events (seq) itself.
@@ -492,7 +497,7 @@ name over 150 bytes is cut to 100 and gets `~` and a hash of the ID, so
 the ID is read from the file, never from its name:
 
 ```json
-{"sessionId": "<sessionId>", "streamId": "01J…", "lastSeq": 120, "lastAck": 118, "format": "sessionsource/5 cli@v0.11.6", "target": "<repo ID> <API URL>", "version": "0.1.0 (3efb0231a2b4)", "closed": false}
+{"sessionId": "<sessionId>", "streamId": "01J…", "lastSeq": 120, "lastAck": 118, "format": "sessionsource/5 cli@v0.11.6", "target": "<repo ID> <API URL>", "version": "0.1.0 (3efb0231a2b4)", "closed": false, "sourcePos": 812345}
 ```
 
 `closed` is set once the server has the session's `session.close` (acked, or
@@ -506,6 +511,15 @@ and the server drops a resent seq without comparing it), and the next new
 stream saves its own. It is absent from files written before it existed.
 A file without it (written before it existed) resumes as before, and so does
 a stream whose target lookup fails at open (the POSTs retry it).
+`sourcePos` is how far into its transcript the acked events cover: the
+acked event's `Event.Pos` (sessionsource: the bytes up to the end of the
+line that produced it), or, the source having had nothing more after it,
+its `Position` (lines after it that produced no event count as sent). A
+resume carries it on (`Position` after `ResetTo`, as rereading leaves it),
+a new stream starts it at 0. It is only read by `entire stream list`
+(what the server lacks: the transcript's size past it), never to resume;
+absent (0) from files written before it existed and for sources that
+don't tell.
 
 - `NewClient` creates the directory (0700) if missing. The directory, the
   files and their locks are never used through a symbolic link: a link at
@@ -542,7 +556,7 @@ a stream whose target lookup fails at open (the POSTs retry it).
   lock writes in it, as JSON, its pid, `Config.Holder` and the time, and
   clears it when it releases the lock; the refused one reads that back, and
   `ReadHolder` reads it without taking the lock (`entire stream list` marks
-  a session `streaming now (pid N)` while that pid runs) (pid 0 when nothing readable is there yet: the
+  a session `streaming (pid N)` while that pid runs) (pid 0 when nothing readable is there yet: the
   holder is between taking the lock and writing it). So observers on one checkout stream different sessions side by side
   but never the same one (they would replace each other's streams). On
   Windows the lock is `LockFileEx` on one byte far past the holder (Windows
@@ -698,7 +712,7 @@ prototype's `internal/streamobserver` (`store.go`, `watch.go`,
 ```text
 entire stream claude [--context NAME] [-- claude-args…]   start a Claude session and stream it
 entire stream attach claude:<session-id> [--context NAME]  stream a session that is already open
-entire stream list                                         recent sessions of this checkout, as claude:<id>
+entire stream list                                         sessions streamed from this checkout, as claude:<id>
 entire stream version                                      this build's version
 entire stream agent-help [command] [--json]
 ```
@@ -878,11 +892,39 @@ that sends the whole transcript.
 
 ### `entire stream list`
 
-`claude.List`, printed one per line, newest first: `claude:<id>`, the folder
-it ran in relative to the checkout root (`.` for the root), the last write
-(local time), the transcript's size, and `stream open` or `stream closed`
-when `.entire/tmp/streams/` has the session. Empty: "no Claude
-sessions in this checkout". Read only: no credentials, no state written, the
+`claude.List` (and the other agents' `List`), a table under the header
+`SESSION LAST ACTIVITY SIZE STREAMER SENT/ACKED TRANSCRIPT`, one session per
+row, newest first: `claude:<id>`, its last activity (the transcript's last
+write, local time; a Claude subagent writes its own file), the transcript's
+size, then three facts from `.entire/tmp/streams/` and the transcript:
+
+| Column | Values | From |
+|---|---|---|
+| `STREAMER` | `running (pid N)` or `stopped` | whether a run holds the session's lock (`ReadHolder`) |
+| `SENT/ACKED` | `<lastSeq>/<lastAck>`, e.g. `256/256`; `-` for a run that has saved nothing yet | the state file (an ack up to 15 s old while a run streams: an ack alone is saved every 15 s, or once 16 MiB of acked events wait) |
+| `TRANSCRIPT` | `all sent`, or `<size> out of date` (e.g. `1.2 MiB out of date`); `-` as above | the transcript's size past the state's `sourcePos`: what the server lacks (the agent went on after the stream stopped, or, while a run streams, what it hasn't had acked yet or acked within the last 15 s). A state without `sourcePos` (an earlier build) is `out of date`, the size not told, when the transcript was written more than 2 s after the state file |
+
+Together they tell whether the server is up to date (equal counts and
+`all sent`) and whether the session went on unstreamed (`stopped` and
+`out of date`); the next run or attach catches up, an open stream
+resumed and a closed one as a new stream that sends the whole transcript.
+Whether the stream was closed is not shown, nor whether the agent itself
+still runs. For the fallback, the state file is written when its stream stops (after the end's settle,
+for a run that saw the agent exit), so the 2 s only absorbs clock
+granularity. Nothing of the server is read: what it has kept (its 1 h
+session-list cut and its retention, follow-ups 8 and 15) is not told. Only sessions
+streamed from the checkout (the stream state has them, or a run holds one)
+are listed; one never streamed from it is left out ("no sessions streamed
+from (<checkout>)" when none is); an unreadable stream state fails
+`list`. The folder a session ran in is not shown. It looks like the entire CLI's tables (`entire org list`): no
+borders, columns two spaces apart, no trailing spaces, so a row's first
+field is its reference. When the CLI would style (its
+`interactive.ShouldStyle`: a terminal, no `NO_COLOR`, a `TERM` that takes
+ANSI) every cell is the CLI's `palette.BrightWhite`, the header bold too
+(the terminal's background is not asked: one that doesn't answer would hold
+`list` for seconds; on a light background the white is faint); otherwise it
+is plain text. Empty: "no Claude, Pi, Droid or Cursor sessions in this
+checkout". Read only: no credentials, no state written, the
 stream state read without its locks and never through a symbolic link.
 
 ### `entire stream version`
