@@ -93,7 +93,7 @@ an error matching `ErrSourceChanged` starts a new stream) and `Credentials`
   terminal refusals.
 - The thin stream state on disk (`.entire/tmp/streams/`, a file and a lock
   per session, never used through a symbolic link; an ack alone written at
-  most every 2 s, a resume resending what the server then drops), resuming after a restart, and
+  most every 15 s or once 16 MiB of acked events wait, a resume resending what the server then drops), resuming after a restart, and
   deciding when a new stream is needed (also when the server holds an
   earlier run's `session.close` whose ack was lost).
 

@@ -711,6 +711,45 @@ func TestSavedTargetFollowsAWrongCellRefresh(t *testing.T) {
 	checkStored(t, h.fs, "s1", all)
 }
 
+// A busy session's acks write the state file before the interval is over
+// once the event bytes they acked since the last write reach saveBytes, so a
+// crash leaves at most that much to resend, however long the interval.
+func TestAckStateWritesFollowBytes(t *testing.T) {
+	const (
+		size  = 100 << 10
+		limit = 250 << 10 // three events' bodies reach it, two do not
+	)
+	dir := stateDir(t)
+	h := newHarness(t, withState(dir))
+	livestream.SetSaveEvery(h.c, time.Hour)
+	livestream.SetSaveBytes(h.c, limit)
+	all := []livestream.Event{openEvent()}
+	src := newFakeSource(all...)
+	s := h.open("s1", src)
+	for n := 2; n <= 10; n++ { // one ack per event
+		e := bigEvent(n, size)
+		all = append(all, e)
+		src.add(e)
+		if err := s.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		// Written after seqs 4, 7 and 10 (the open event is small).
+		want := int64(1 + (n-1)/3*3)
+		if want == 1 {
+			want = 0 // only the new stream's write so far
+		}
+		if got := readState(t, dir)["s1"].LastAck; got != want {
+			t.Fatalf("after seq %d the file holds ack %d, want %d", n, got, want)
+		}
+	}
+	// The new stream's write and one per three big events.
+	if n := livestream.StateWrites(h.c); n != 4 {
+		t.Errorf("%d state writes, want 4", n)
+	}
+	s.Stop()
+	checkStored(t, h.fs, "s1", all)
+}
+
 // Acks in quick succession write the state file once per interval, not once
 // each: the latest ack when the interval is over, and at once when the
 // stream stops. A process that dies between writes leaves an older ack: the

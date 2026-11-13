@@ -46,6 +46,7 @@ func TestBatchingBudget(t *testing.T) {
 	)
 	h := newHarness(t, withState(stateDir(t)), func(c *livestream.Config) { c.FlushDelay = time.Hour })
 	livestream.SetSaveEvery(h.c, time.Hour)
+	livestream.SetSaveBytes(h.c, 1<<40) // the interval alone (TestAckStateWritesFollowBytes)
 	all := []livestream.Event{openEvent()}
 	src := newFakeSource(all...)
 	s := h.open("s1", src)

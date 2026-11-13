@@ -391,7 +391,7 @@ func (s *Stream) send() error {
 		}
 		s.c.report("live stream %s: the server already closed this session", s.sessionID)
 		s.lastAck = ack
-		s.save(true, true)
+		s.save(true, true, 0)
 		return errClosedByServer
 	case res.status == http.StatusTooManyRequests || res.status >= http.StatusInternalServerError:
 		s.retryAfter(&ServerError{StatusCode: res.status, Code: res.code, Message: res.message}, res.retryAfter)
@@ -446,16 +446,17 @@ func (s *Stream) acked(ack, last int64) error {
 		s.c.report("live stream %s: delivering again", s.sessionID)
 	}
 	s.fails, s.retryAt, s.lastErr, s.reported = 0, time.Time{}, nil, ""
+	n, bytes := 0, 0
+	for n < len(s.buf) && s.buf[n].seq <= ack {
+		bytes += len(s.buf[n].data)
+		n++
+	}
 	if ack != s.lastAck {
 		s.lastAck = ack
 		closed := s.closeSeq > 0 && ack >= s.closeSeq
-		s.save(closed, closed)
+		s.save(closed, closed, int64(bytes))
 	}
-	n := 0
-	for n < len(s.buf) && s.buf[n].seq <= ack {
-		s.bufBytes -= len(s.buf[n].data)
-		n++
-	}
+	s.bufBytes -= bytes
 	clear(s.buf[:n])
 	s.buf = s.buf[n:]
 	if len(s.buf) == 0 {
@@ -473,7 +474,7 @@ func (s *Stream) resync(ack int64) error {
 	if s.closeSeq > ack {
 		s.closeSeq = 0
 	}
-	s.save(s.closeSeq > 0, true)
+	s.save(s.closeSeq > 0, true, 0)
 	if err := s.src.ResetTo(ack + 1); err != nil {
 		if errors.Is(err, ErrSourceChanged) && ack > 0 {
 			return s.restart(err)
@@ -503,12 +504,14 @@ func (s *Stream) restart(cause error) error {
 }
 
 // save saves the stream's state: its stream, last seq and ack, and whether
-// the server has its session.close. The file is written at once when now is
-// set, else within saveEvery (stateStore.put).
-func (s *Stream) save(closed, now bool) {
+// the server has its session.close; acked is the event bytes the ack that
+// calls it newly covers. The file is written at once when now is set or the
+// acked bytes not yet written reach saveBytes, else within saveEvery
+// (stateStore.put).
+func (s *Stream) save(closed, now bool, acked int64) {
 	s.c.state.put(s.sessionID, stateEntry{
 		StreamID: s.streamID, LastSeq: s.lastSeq, LastAck: s.lastAck, Format: s.format, Target: s.target, Version: s.version, Closed: closed,
-	}, now, s.c.report)
+	}, now, acked, s.c.report)
 }
 
 // post sends one batch and reads the server's answer.

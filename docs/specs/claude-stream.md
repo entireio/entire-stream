@@ -519,14 +519,17 @@ a stream whose target lookup fails at open (the POSTs retry it).
   `Open`), after taking its lock, and rewritten whole (0600, temporary file +
   atomic rename) at once when its stream starts, its ack goes down (a
   `seq_gap`, a low ack) or the server has its `session.close`; for an ack
-  alone at most every 2 s (the first at once, then the latest when the 2 s
-  are over), and when its stream ends or stops (`Stop`, `Close`). A rename
+  alone at most every 15 s (the first at once, then the latest when the 15 s
+  are over), or at once when the event bytes acked since the last write
+  reach 16 MiB (half the server's 32 MiB per session), and when its stream
+  ends or stops (`Stop`, `Close`). A rename
   costs about 7 ms on Windows with Defender, once per ack before. It is
   not fsynced: a kill leaves the old or the new file; after a power loss it
   may read as corrupt, which only starts a new stream. A kill between two
-  writes leaves an ack up to 2 s old: the next run resumes after it and
-  resends what follows, which the server drops as duplicates (seqs at or
-  below its ack), so nothing is lost or stored twice; `entire stream list`
+  writes leaves an ack up to 15 s old and at most 16 MiB of events behind:
+  the next run resumes after it and resends what follows, which the server
+  drops as duplicates (seqs at or below its ack) before counting the
+  session's size, so nothing is lost or stored twice; `entire stream list`
   and the status summary may show an ack that old.
 - Unreadable or corrupt, or invalid (another session's ID, a bad stream ID or
   acks): reported as a warning and treated as missing; the next write
