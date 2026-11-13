@@ -513,13 +513,17 @@ A file without it (written before it existed) resumes as before, and so does
 a stream whose target lookup fails at open (the POSTs retry it).
 `sourcePos` is how far into its transcript the acked events cover: the
 acked event's `Event.Pos` (sessionsource: the bytes up to the end of the
-line that produced it), or, the source having had nothing more after it,
-its `Position` (lines after it that produced no event count as sent). A
-resume carries it on (`Position` after `ResetTo`, as rereading leaves it),
-a new stream starts it at 0. It is only read by `entire stream list`
+line that produced it, for the line's last event; its earlier ones, a
+records event followed by its spawns or config, tell the line's start, so
+an ack that stops inside the line doesn't count it), or, the source having
+had nothing more after it, its `Position` (lines after it that produced no
+event count as sent; a line with events still pending doesn't). A resume
+carries it on (`Position` after `ResetTo`, as rereading leaves it), a new
+stream starts it at 0, written at once: nothing acked, so `list` tells the
+whole transcript as out of date. It is only read by `entire stream list`
 (what the server lacks: the transcript's size past it), never to resume;
-absent (0) from files written before it existed and for sources that
-don't tell.
+absent from files written before it existed (0 for sources that don't
+tell).
 
 - `NewClient` creates the directory (0700) if missing. The directory, the
   files and their locks are never used through a symbolic link: a link at
@@ -899,7 +903,7 @@ size, then three facts from `.entire/tmp/streams/` and the transcript:
 |---|---|---|
 | `STREAMER` | `running (pid N)` or `stopped` | whether a run holds the session's lock (`ReadHolder`) |
 | `SENT/ACKED` | `<lastSeq>/<lastAck>`, e.g. `256/256`; `-` for a run that has saved nothing yet | the state file (an ack up to 2 s old while a run streams) |
-| `TRANSCRIPT` | `all sent`, or `<size> out of date` (e.g. `1.2 MiB out of date`); `-` as above | the transcript's size past the state's `sourcePos`: what the server lacks (the agent went on after the stream stopped, or, while a run streams, what it hasn't had acked yet). A state without `sourcePos` (an earlier build) is `out of date`, the size not told, when the transcript was written more than 2 s after the state file |
+| `TRANSCRIPT` | `all sent`, or `<size> out of date` (e.g. `1.2 MiB out of date`); `-` as above | the transcript's size past the state's `sourcePos`: what the server lacks (the agent went on after the stream stopped, or, while a run streams, what it hasn't had acked yet). A state without `sourcePos` (an earlier build) and nothing acked (`lastAck` 0) is the whole size out of date; with acks, it is `out of date`, the size not told, when the transcript was written more than 2 s after the state file |
 
 Together they tell whether the server is up to date (equal counts and
 `all sent`) and whether the session went on unstreamed (`stopped` and
