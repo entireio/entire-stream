@@ -555,9 +555,10 @@ func (s *Stream) restart(cause error) error {
 // covers. The file is written at once when now is set or the acked bytes
 // not yet written reach saveBytes, else within saveEvery (stateStore.put).
 func (s *Stream) save(closed, now bool, acked int64) {
+	pos := s.pos // a copy: the entry may be written later (put)
 	s.c.state.put(s.sessionID, stateEntry{
 		StreamID: s.streamID, LastSeq: s.lastSeq, LastAck: s.lastAck, Format: s.format, Target: s.target, Version: s.version, Closed: closed,
-		SourcePos: s.pos,
+		SourcePos: &pos,
 	}, now, acked, s.c.report)
 }
 
