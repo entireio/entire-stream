@@ -1,0 +1,17 @@
+{
+  "tool_use_id": "a3b2cfd5d6c4f308d",
+  "agent_id": "a3b2cfd5d6c4f308d",
+  "subagent_type": "workflow-subagent",
+  "files": [
+    "internal/stream/repro1_test.go"
+  ],
+  "token_usage": {
+    "input_tokens": 22,
+    "cache_creation_tokens": 55832,
+    "cache_read_tokens": 468401,
+    "output_tokens": 5345,
+    "api_call_count": 11
+  },
+  "started_at": "2026-11-13T15:20:47.908725+01:00",
+  "completed_at": "2026-11-13T15:20:47.908965+01:00"
+}

@@ -1,0 +1,17 @@
+{
+  "tool_use_id": "ac0f17fc29e34e513",
+  "agent_id": "ac0f17fc29e34e513",
+  "subagent_type": "workflow-subagent",
+  "files": [
+    "internal/sessionsource/zz_repro_pos_test.go"
+  ],
+  "token_usage": {
+    "input_tokens": 28,
+    "cache_creation_tokens": 68259,
+    "cache_read_tokens": 677768,
+    "output_tokens": 11690,
+    "api_call_count": 14
+  },
+  "started_at": "2026-11-13T15:21:55.850202+01:00",
+  "completed_at": "2026-11-13T15:21:55.850445+01:00"
+}
