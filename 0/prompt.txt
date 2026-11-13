@@ -1,0 +1,13 @@
+I want to manually test stream plugin auto upgrades. Give me the steps that I have to follow to double check that feature is working
+
+---
+
+give a script to run on unix and another to run on windows ps1. So we can validate that auto-upgrade will work on both os. I want the script to install the plugin, this local entire version which includes all the fixes. So, I want, install a version of the plugin. run some commands, check that the auto-upgrade config file is saved, then we mock a new release and run another command and stream plugin ends up updated.
+
+---
+
+I want to test this on windows and unix
+
+---
+
+can you run it here and proof me that it is working? and use test-w that runs on real windows. test it as well
