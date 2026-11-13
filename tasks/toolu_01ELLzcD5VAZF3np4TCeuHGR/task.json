@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01ELLzcD5VAZF3np4TCeuHGR",
+  "agent_id": "ac26923b85dd046d6",
+  "subagent_type": "general-purpose",
+  "task_description": "Merge main into entire-api branch",
+  "token_usage": {
+    "input_tokens": 56,
+    "cache_creation_tokens": 224011,
+    "cache_read_tokens": 2033661,
+    "output_tokens": 4751,
+    "api_call_count": 28
+  },
+  "started_at": "2026-11-11T14:37:16.541953+09:00",
+  "completed_at": "2026-11-11T15:08:20.41519+09:00"
+}
