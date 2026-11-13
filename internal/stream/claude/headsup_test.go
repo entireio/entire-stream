@@ -240,7 +240,7 @@ func TestClaudeSubcommandGetsNoHeadsUp(t *testing.T) {
 	if asked := in.AskedFor(); len(asked) != 0 {
 		t.Fatalf("overlaps asked for %q", asked)
 	}
-	const said = "heads-up: claude mcp runs no session; the agent won't be told of overlaps (people still are)"
+	const said = "heads-up: claude mcp runs no session, so neither the agent nor people are told of overlaps"
 	if logs := streamtest.StatusLogs(t, dir); strings.Count(logs, said) != 1 || strings.Count(logs, "heads-up") != 1 {
 		t.Fatalf("status log:\n%s", logs)
 	}

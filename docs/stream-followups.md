@@ -744,7 +744,27 @@ Edge cases, checks and tidying.
     one); `resume` is Droid's and Cursor's subcommand only as their first
     argument. Where: `stream/claude`, `stream/pi`, `stream/droid` and
     `stream/cursor` (`args.go`), if a case matters in use; item 63 is the
-    redesign that would retire them.
+    redesign that would retire them. One exception: Claude's heads-up
+    hooks (`hookArgs`, `stream/claude/hooks.go`) keep two small tables of
+    claude's options, without a value and with one, to find `--settings`
+    and a subcommand, which is recognised only after options without a
+    value or the session options (`claude --verbose doctor`, not `claude
+    --debug mcp` nor `--add-dir config`). An option the tables lack makes
+    the run hooked, not a subcommand (harmless: a subcommand never runs
+    the hook); a new value-taking option whose value is `--settings` would
+    be read as the owner's `--settings` (the run then reports it and the
+    agent isn't told). Add claude's new options to the tables when its
+    `--help` changes.
+
+- **88. A Ctrl-C during the hook's setup leaves its files.** _(Overlap heads-up)_ What:
+    hold signals from before the socket is made, or remove what was made
+    when a signal comes during the setup. Why: signals are held only once
+    the hook is set up (`HoldSignals`); a Ctrl-C between the socket's
+    listen and that (a few milliseconds) ends the process with the socket
+    and an owner's merged settings copy (0600, in the private socket
+    folder) left behind until the next run's `pruneStale` removes them.
+    Where: `internal/stream/claude` (`hookAgent`, `claude.go`) and
+    `internal/stream/agentrun` (`HoldSignals`).
 
 - **23. Spawns in the replay tool.** _(Subagents)_ What: have `tools/stream-replay` set
     `Subagents` and `--check` compare the snapshot's `subagents` list with the

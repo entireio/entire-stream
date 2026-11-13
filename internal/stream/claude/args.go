@@ -10,8 +10,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-
-	agent "github.com/entireio/entire-stream/internal/claude"
 )
 
 const (
@@ -29,8 +27,6 @@ type sessionChoice struct {
 	hasResume, hasFork bool
 	continues          []int  // where --continue / -c are
 	joinedResume       string // a -r<id>, refused
-	settings           []int  // where --settings is (--settings <v> or --settings=<v>)
-	first              string // the first argument not an option nor a value read here ("" when none): a subcommand, or the prompt
 }
 
 // scanClaudeArgs finds the options that choose claude's session, and only
@@ -69,15 +65,7 @@ func scanClaudeArgs(args []string) sessionChoice {
 			c.hasFork = true
 		case "--continue", "-c":
 			c.continues = append(c.continues, i)
-		case agent.SettingsOption:
-			c.settings = append(c.settings, i)
-			if !attached && i+1 < len(args) {
-				i++
-			}
 		default:
-			if !strings.HasPrefix(a, "-") && c.first == "" {
-				c.first = a
-			}
 			if strings.HasPrefix(a, "-r") && !strings.HasPrefix(a, "--") && c.joinedResume == "" {
 				c.joinedResume = a
 			}

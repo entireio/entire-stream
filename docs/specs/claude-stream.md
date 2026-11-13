@@ -1090,13 +1090,24 @@ The agent's note (`entire stream claude` only):
   arrays goes to claude unchanged and the agent gets no heads-up (reported;
   people are still told). An owner's `--settings` with `disableAllHooks:
   true` is merged into and reported, as `HooksOff`'s are. `--settings`
-  and the subcommand are found as the session's options are, as whole
-  arguments, claude's other options unread (so another option's value
-  reads as an argument). What reads as a claude subcommand, the first
-  argument not an option (`claude mcp …`, `doctor`, `update` and the
-  others of 2.1.322), runs no session: no hook and no socket, said once in
-  the status log; the poller still runs (and asks nothing until a stream
-  starts), so a misread command line (`--model mcp`) still tells people.
+  and the subcommand are found by `hookArgs` (`stream/claude/hooks.go`),
+  as whole arguments, with two small tables of claude's options (2.1.x):
+  those without a value, and those whose value is the next argument
+  whatever it is, which is never read as `--settings`
+  (`--system-prompt --settings` gets the hooks' own `--settings`). A
+  claude subcommand (`claude mcp …`, `doctor`, `update` and the others of
+  2.1.322) is recognised only as the first argument that isn't an option
+  when every argument before it is an option without a value (`claude
+  --verbose doctor`) or `--session-id`, `--resume` or `--settings` with
+  its value (the options `entire stream` reads or adds). It runs no
+  session: no hook and no socket, said once in the status log (neither
+  the agent nor people are told: no session streams); the poller still
+  runs and asks nothing. After any other option (`claude --debug mcp`,
+  `-d mcp`, `--add-dir config`, `--plugin-dir plugins`, `-w update`,
+  `--name update`, `--model mcp`, or an option not in the tables) the word
+  is that option's value, or can't be told from one, so the run is
+  hooked: a hook given to a subcommand never runs, while one missing from
+  a session would lose the agent's heads-up (follow-up 62).
 - Claude settings that keep it from running these hooks are only reported
   (`claude.HooksOff`, read only): the managed settings
   (`/Library/Application Support/ClaudeCode` on macOS, `/etc/claude-code` on
@@ -1130,14 +1141,16 @@ The agent's note (`entire stream claude` only):
   and then acknowledges with one byte; no note, no socket, an unknown event
   or too slow prints nothing. For either event it first reads the hook's
   stdin (Claude's input JSON, at most 1 MiB, within the same 200 ms; a
-  stdin that doesn't end in time is no answer) and connects only when the
+  stdin that doesn't end in time is no answer; a longer one is refused and
+  its rest read and dropped within that time, so Claude's write of it
+  doesn't fail on a closed pipe) and connects only when the
   hook fired in the streamed session's main agent. Checked live with Claude
   Code 2.1.322: every hook input carries `session_id` (a subagent's, its
   parent's); a hook in a subagent carries `agent_id` (and its own
   `agent_type`), the main agent's never does, also under `claude --agent
   <name>` (whose main agent has only `agent_type: "<name>"`); and
   `PostToolUse` fires inside subagents. So a `session_id` missing or other
-  than `--session` (a conversation switched to with `/clear` or `/resume`:
+  than `--session` (compared in any case: a UUID; a conversation switched to with `/clear` or `/resume`:
   it gets no notes), an `agent_id` (a subagent, whose context ends with
   it), or an input it can't read or parse prints nothing and takes
   nothing: the note stays queued for the session's main agent. It always

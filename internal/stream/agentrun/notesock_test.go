@@ -142,6 +142,43 @@ func TestHookNeedsTheSession(t *testing.T) {
 	}
 }
 
+// A session ID is a UUID: the hook's session_id matches --session in any
+// case (claude may be given it in capitals).
+func TestHookMatchesTheSessionInAnyCase(t *testing.T) {
+	t.Parallel()
+	sock, _ := servedHeadsUp(t, overlap("o1", "o1", "bob", "a.go", time.Minute, false))
+	in := strings.NewReader(hookInput(strings.ToUpper(testSession)))
+	if out := hookOutputWith(t, in, socketFlag, sock.path, eventFlag, claude.PostToolUse); !strings.Contains(out, `\"a.go\"`) {
+		t.Fatalf("printed %q", out)
+	}
+}
+
+// An input over the bound is refused, and read to its end within the
+// hook's time, so the agent's write of it doesn't fail on a closed pipe.
+func TestHookReadsAnInputOverTheBoundToItsEnd(t *testing.T) {
+	t.Parallel()
+	sock, _ := servedHeadsUp(t, overlap("o1", "o1", "bob", "a.go", time.Minute, false))
+	r, w := io.Pipe()
+	wrote := make(chan error, 1)
+	go func() {
+		_, err := w.Write([]byte(`{"session_id":"s1","x":"` + strings.Repeat("x", 2*claude.MaxHookInput) + `"}`))
+		_ = w.Close()
+		wrote <- err
+	}()
+	if out := hookOutputWith(t, r, socketFlag, sock.path, eventFlag, claude.PostToolUse); out != "" {
+		t.Fatalf("printed %q", out)
+	}
+	select {
+	case err := <-wrote:
+		if err != nil {
+			t.Fatalf("the agent's write: %v", err)
+		}
+	case <-time.After(time.Second):
+		_ = r.Close()
+		t.Fatal("the rest of the input was left unread")
+	}
+}
+
 func TestHookPrintsTheNoteOnce(t *testing.T) {
 	t.Parallel()
 	sock, h := servedHeadsUp(t, overlap("o1", "o1", "bob", "a.go", time.Minute, false))

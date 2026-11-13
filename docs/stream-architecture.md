@@ -17,12 +17,13 @@ and where future additions go. The behaviour itself is specified in
   agent's transcript, so the protocol layer keeps only a thin state
   (`streamId`, `lastSeq`, `lastAck`) and its buffer is a cache.
 - **Passive observation, one approved exception.** Sessions are found and
-  followed without hooks and without any local receiver: nothing listens
-  for the agent, and nothing is written to its settings. The one approved
-  exception is the overlap heads-up's agent note: `entire stream claude`
-  passes Claude a hook for the run on its command line and serves the note
-  on a private unix socket, on Linux and macOS only (where the socket's
-  caller can be verified), off with `--no-heads-up`
+  followed without hooks and without any local receiver, and nothing is
+  written to the agent's settings. The one approved exception is the
+  overlap heads-up's agent note: `entire stream claude` passes Claude a
+  hook for the run on its command line and serves the note on a
+  per-session unix socket it listens on, private to this user
+  (`internal/stream/agentrun`'s `notesock.go`), on Linux and macOS only
+  (where the socket's caller can be verified), off with `--no-heads-up`
   ([approval](specs/stream-command.md#commands), the command layer below).
 - **No shared helpers across layers.** There is no common "utils" package. The
   one exception is `internal/localfs`, a few rooted, no-symlink file helpers

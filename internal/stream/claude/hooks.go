@@ -10,6 +10,8 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"slices"
+	"strings"
 	"sync"
 
 	agent "github.com/entireio/entire-stream/internal/claude"
@@ -41,11 +43,93 @@ var (
 	peerChecked = agentrun.PeerChecked
 )
 
+// claudeNoValueOptions are claude's options without a value (claude --help,
+// 2.1.x) that a subcommand may follow (claude --verbose doctor).
+var claudeNoValueOptions = []string{
+	"--verbose", "-p", "--print", "-c", "--continue", "--fork-session",
+	"--dangerously-skip-permissions", "--allow-dangerously-skip-permissions",
+	"--ide", "--strict-mcp-config", "--include-partial-messages",
+	"--replay-user-messages", "-h", "--help", "-v", "--version",
+}
+
+// claudeValueOptions are claude's options whose value is the next argument,
+// whatever it is (commander's <value> and <values...>; claude --help,
+// 2.1.x): that value is never read as --settings nor as a subcommand.
+var claudeValueOptions = []string{
+	"--add-dir", "--agent", "--agents", "--allowedTools", "--allowed-tools",
+	"--append-system-prompt", "--append-system-prompt-file", "--betas",
+	"--debug-file", "--disallowedTools", "--disallowed-tools", "--effort",
+	"--fallback-model", "--file", "--input-format", "--json-schema",
+	"--max-budget-usd", "--max-turns", "--mcp-config", "--model", "--name", "-n",
+	"--output-format", "--permission-mode", "--permission-prompt-tool",
+	"--plugin-dir", "--resume-session-at", "--setting-sources",
+	"--system-prompt", "--system-prompt-file", "--tools",
+}
+
+// hookArgs is what the hooks read of claude's arguments, before "--":
+// where --settings is (--settings <v> or --settings=<v>; not the value of
+// one of claudeValueOptions), and the subcommand they run (claude mcp …),
+// "" when they run a session.
+//
+// A subcommand is recognised only as the first argument that is no option,
+// when every argument before it is one of claudeNoValueOptions, or
+// --session-id, --resume or --settings with its value (the options entire
+// stream reads or adds). After any other option, one taking a value (claude --debug
+// mcp, -d mcp, --add-dir config, -w update, --model mcp: claude reads the
+// word as its value, and runs a session) or one not listed here, the
+// arguments are taken to run a session and are hooked: a hook given to a
+// subcommand is never run, while one missing from a session loses the
+// agent's heads-up.
+func hookArgs(args []string) (settings []int, sub string) {
+	plain := true // every argument so far is one a subcommand may follow
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			break
+		}
+		if !strings.HasPrefix(a, "-") || a == "-" {
+			if plain && agent.Subcommand(a) {
+				sub = a
+			}
+			plain = false // the subcommand, or the prompt
+			continue
+		}
+		name, attached := a, false
+		if strings.HasPrefix(a, "--") {
+			name, _, attached = strings.Cut(a, "=")
+		}
+		switch {
+		case name == agent.SettingsOption:
+			settings = append(settings, i)
+			if !attached {
+				i++
+			}
+		case name == sessionIDOption:
+			if !attached {
+				i++
+			}
+		case name == resumeOption || name == "-r":
+			if !attached && i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				i++
+			}
+		case slices.Contains(claudeNoValueOptions, a):
+		case slices.Contains(claudeValueOptions, name):
+			plain = false
+			if !attached {
+				i++
+			}
+		default:
+			plain = false
+		}
+	}
+	return settings, sub
+}
+
 // claudeSubcommand is the claude subcommand args run (claude mcp …), which
-// runs no session; false when they run a session.
+// runs no session (hookArgs); false when they run a session.
 func claudeSubcommand(args []string) (string, bool) {
-	first := scanClaudeArgs(args).first
-	return first, agent.Subcommand(first)
+	_, sub := hookArgs(args)
+	return sub, sub != ""
 }
 
 // headsUpHooks is the heads-up's hooks, each running exe's heads-up
@@ -58,17 +142,18 @@ func headsUpHooks(exe, socket, session string) map[string][]any {
 }
 
 // withHeadsUp returns claude's arguments with hooks added for the run
-// (agent.WithHooks, at the --settings scanClaudeArgs finds); an owner's
+// (agent.WithHooks, at the --settings hookArgs finds); an owner's
 // --settings file is merged into settingsFile, written 0600 in the private
 // socket folder (the caller removes it). The bool reports that the owner's
 // --settings disable all hooks. A claude subcommand (claude mcp …), which
 // runs no session, leaves the arguments as they are, with why.
 func withHeadsUp(args []string, dir string, hooks map[string][]any, settingsFile string) ([]string, bool, error) {
-	if sub, ok := claudeSubcommand(args); ok {
+	settings, sub := hookArgs(args)
+	if sub != "" {
 		return args, false, fmt.Errorf("claude %s runs no session", sub)
 	}
 	//nolint:wrapcheck // claude's errors say what is wrong with --settings, as reported
-	return agent.WithHooks(args, scanClaudeArgs(args).settings, dir, hooks, func(data []byte) (string, error) {
+	return agent.WithHooks(args, settings, dir, hooks, func(data []byte) (string, error) {
 		return settingsFile, agentrun.WritePrivate(settingsFile, data)
 	})
 }

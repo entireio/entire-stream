@@ -288,7 +288,9 @@ func shellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''
 
 // readHookInput reads the hook's input from in, at most limit bytes, until
 // in ends or ctx does: a stdin that stays open is no answer, and its read is
-// left behind (the subcommand exits).
+// left behind (the subcommand exits). An input over limit is refused, its
+// rest read and dropped until in ends or ctx does, so the agent's write of
+// it doesn't fail on a closed pipe.
 func readHookInput(ctx context.Context, in io.Reader, limit int) ([]byte, error) {
 	type result struct {
 		data []byte
@@ -297,6 +299,9 @@ func readHookInput(ctx context.Context, in io.Reader, limit int) ([]byte, error)
 	done := make(chan result, 1)
 	go func() {
 		data, err := io.ReadAll(io.LimitReader(in, int64(limit)+1))
+		if err == nil && len(data) > limit {
+			_, err = io.Copy(io.Discard, in)
+		}
 		done <- result{data, err}
 	}()
 	select {

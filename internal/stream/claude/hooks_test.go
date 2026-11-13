@@ -109,21 +109,51 @@ func TestHeadsUpMergedFileIsNew(t *testing.T) {
 // claude subcommand gets no hooks.
 func TestHeadsUpFindsTheSettingsAndSubcommands(t *testing.T) {
 	t.Parallel()
+	const doctor, config, model, update = "doctor", "config", "--model", "update"
 	// Given twice, either form: left as it is, with why.
 	args := []string{agent.SettingsOption, "{}", "-p", "x", agent.SettingsOption + "={}"}
 	if got, _, err := withHeadsUp(args, "/", testHooks(), ""); err == nil || !slices.Equal(got, args) {
 		t.Errorf("%q: %q, %v; want the arguments unchanged and why", args, got, err)
 	}
 	// A claude subcommand runs no session: no hooks.
-	for _, args := range [][]string{{claudeMCP, "get", "x"}, {"--verbose", "doctor"}, {"update"}, {"agents"}, {"attach", "x"}, {"plugins", "list"}} {
+	for _, args := range [][]string{{claudeMCP, "get", "x"}, {"--verbose", doctor}, {update}, {"agents"}, {"attach", "x"}, {"plugins", "list"}} {
 		if got, _, err := withHeadsUp(args, "/", testHooks(), ""); err == nil || !slices.Equal(got, args) {
 			t.Errorf("%q: %q, %v; want the arguments unchanged and why", args, got, err)
 		}
 	}
-	// A prompt is no subcommand, nor is the value of an option read here.
-	for _, args := range [][]string{{"-p", "update the readme"}, {sessionIDOption, "11111111-1111-4111-8111-111111111111", "x"}, {agent.SettingsOption, "{}", "x"}} {
+	// After the options entire stream reads or adds, with their values,
+	// and options without a value, a subcommand still runs no session.
+	for _, args := range [][]string{
+		{sessionIDOption, newID, claudeMCP, "list"},
+		{resumeOption, newID, "-p", doctor},
+		{agent.SettingsOption, "{}", "--verbose", update},
+	} {
+		if got, _, err := withHeadsUp(args, "/", testHooks(), ""); err == nil || !slices.Equal(got, args) {
+			t.Errorf("%q: %q, %v; want the arguments unchanged and why", args, got, err)
+		}
+	}
+	// A prompt is no subcommand, nor is an option's value (claude reads
+	// the word as the option's, and runs a session), nor anything after an
+	// option a subcommand isn't known to follow.
+	for _, args := range [][]string{
+		{"-p", "update the readme"}, {sessionIDOption, newID, "x"}, {agent.SettingsOption, "{}", "x"},
+		{"--agent", claudeMCP}, {"--debug", doctor}, {"--debug", claudeMCP}, {"-d", claudeMCP},
+		{"--add-dir", config}, {"--add-dir", "logs"}, {"--plugin-dir", "plugins"}, {"--name", update},
+		{"-w", update}, {"--worktree", config}, {"--mcp-config", config}, {model, claudeMCP},
+		{"--model=x", claudeMCP}, {"--some-new-option", "update"}, {"x", claudeMCP},
+	} {
 		if got, _, err := withHeadsUp(args, "/", testHooks(), ""); err != nil || !slices.Contains(got, agent.SettingsOption) {
 			t.Errorf("%q: %q, %v; want the hooks", args, got, err)
 		}
+	}
+	// Another option's value that reads like --settings is no --settings:
+	// the hooks' own come first.
+	got, _, err := withHeadsUp([]string{"--system-prompt", agent.SettingsOption}, "/", testHooks(), "")
+	if err != nil || got[0] != agent.SettingsOption || len(got) != 4 {
+		t.Fatalf("%q, %v", got, err)
+	}
+	// A --settings without a value is left as it is, with why.
+	if got, _, err := withHeadsUp([]string{agent.SettingsOption}, "/", testHooks(), ""); err == nil || len(got) != 1 {
+		t.Fatalf("%q, %v", got, err)
 	}
 }

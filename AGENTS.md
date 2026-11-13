@@ -77,8 +77,10 @@ stream state and the tests the spec lists are in scope.
   session also edited a file this one edited) is added to the agent's
   context as information only. It never prompts, blocks or controls the
   agent, nothing is written to Claude's settings (an owner's `--settings`
-  file is merged into a private copy for the run, removed at exit), and
-  `--no-heads-up` turns it off.
+  file is merged into a private copy for the run, removed at exit), the
+  note is served on a per-session unix socket private to this user
+  (`internal/stream/agentrun`'s `notesock.go`), and `--no-heads-up` turns
+  it off.
 - Test the uncertain behaviour and the real integration boundaries (fake
   `claude`, `pi`, `droid`, `cursor-agent` and `entire` on `PATH`, an `httptest` model of
   entire-api, and runs against a local entire-api checked with

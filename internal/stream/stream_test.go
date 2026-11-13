@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -173,5 +174,30 @@ func TestAsksHelp(t *testing.T) {
 		if got := asksHelp(strings.Fields(args)); got != want {
 			t.Errorf("asksHelp(%q) = %v, want %v", args, got, want)
 		}
+	}
+}
+
+// The hidden heads-up command, which Claude's hooks run, prints nothing
+// and succeeds whatever it is given (no socket, an unknown flag, -h, help
+// heads-up), and entire stream's help doesn't list it.
+func TestHeadsUpIsHiddenAndSilent(t *testing.T) {
+	t.Parallel()
+	const headsUp = "heads-up"
+	socket := filepath.Join(t.TempDir(), "missing.sock")
+	for name, args := range map[string][]string{
+		"missing socket": {headsUp, "--socket", socket, "--session", "s1", "--event", "UserPromptSubmit"},
+		"--bogus":        {headsUp, "--bogus"},
+		"-h":             {headsUp, "-h"},
+		"help heads-up":  {"help", headsUp},
+	} {
+		var out, errout bytes.Buffer
+		err := Run(t.Context(), args, strings.NewReader(`{"session_id":"s1","hook_event_name":"UserPromptSubmit"}`), &out, &errout)
+		if err != nil || out.Len() != 0 || errout.Len() != 0 {
+			t.Errorf("%s: %v, printed %q %q", name, err, out.String(), errout.String())
+		}
+	}
+	var out, errout bytes.Buffer
+	if err := Run(t.Context(), []string{"--help"}, strings.NewReader(""), &out, &errout); err != nil || strings.Contains(out.String()+errout.String(), headsUp) {
+		t.Errorf("--help: %v\n%s%s", err, out.String(), errout.String())
 	}
 }

@@ -133,8 +133,9 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 	// The heads-up: only the root session is asked about (its family's
 	// overlaps), after the claim (its file is read under it); nothing is
 	// asked before the session's stream starts. What looks like a claude
-	// subcommand (claude mcp …) runs no session: the agent gets no hook,
-	// which is said (people would still be told, should a session run).
+	// subcommand (claude mcp …, hookArgs) runs no session: the agent gets
+	// no hook, and no session streams for people to be told of, which is
+	// said.
 	// Signals that come once the hook is set up are held (HoldSignals): the
 	// socket and the merged settings are removed before the process can be
 	// stopped. Before that, Ctrl-C stops the setup as it would.
@@ -143,7 +144,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 		h, stop := agentrun.StartHeadsUp(ctx, s, id, status.Line)
 		unhook := func() {}
 		if sub, ok := claudeSubcommand(claudeArgs); ok {
-			status.Line("heads-up: claude " + agentrun.Strip(sub) + " runs no session; the agent won't be told of overlaps (people still are)")
+			status.Line("heads-up: claude " + agentrun.Strip(sub) + " runs no session, so neither the agent nor people are told of overlaps")
 		} else {
 			claudeArgs, unhook = hookAgent(claudeArgs, dir, project.Repo, id, cfg, h, status.Line)
 		}

@@ -72,7 +72,9 @@ live sessions editing its files. The hook is passed for the run only, with
 written to Claude's settings. It talks to the running stream over a socket
 because the hook is a short-lived subprocess that must get the note from the
 process that holds it and acknowledge it, so a note is given once (marked
-given only on the acknowledgement). The socket is private to the run: in a
+given only on the acknowledgement). The socket (`internal/stream/agentrun`'s
+`notesock.go`: `ListenNotes`, and the hidden `heads-up` subcommand's
+`NoteHook`) is private to the run: in a
 per-user folder of mode 0700 (checked: this user's, not a link), itself
 0600, with the peer's credentials checked at both ends; at a run's start,
 only sockets no run answers (and their merged settings) are removed. This
