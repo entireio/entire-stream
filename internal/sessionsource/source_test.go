@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -42,7 +43,7 @@ func fileTranscript(path string) Transcript {
 		Agent:      "Claude Code",
 		CWD:        "/work/repo",
 		NewAdapter: func() Adapter { return transcript.NewClaudeAdapter() },
-		Open:       func() (*os.File, error) { return os.Open(path) },
+		Open:       func() (*os.File, error) { return openShared(path) },
 	}
 }
 
@@ -74,7 +75,7 @@ func newTestSource(t *testing.T, tr Transcript) *source {
 // reads is redacted for real.
 func newUncachedSource(t *testing.T, tr Transcript) *source {
 	t.Helper()
-	s, err := newSource(tr, Options{CLIVersion: "0.1.0"})
+	s, err := newSource(tr, Options{CLIVersion: "0.1.0", StreamVersion: "1.2.0"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -353,7 +354,7 @@ func TestSessionOpenIsFirstAndStable(t *testing.T) {
 	tr := fileTranscript(fixtures[0])
 	first := drain(t, newTestSource(t, tr))[0]
 	again := drain(t, newTestSource(t, tr))[0]
-	const want = `{"agent":"Claude Code","cliVersion":"0.1.0","cwd":"/work/repo"}`
+	const want = `{"agent":"Claude Code","cliVersion":"0.1.0","streamVersion":"1.2.0","cwd":"/work/repo"}`
 	for _, e := range []livestream.Event{first, again} {
 		if e.Kind != kindOpen || string(e.Body) != want {
 			t.Fatalf("seq 1 is %s %s, want %s %s", e.Kind, e.Body, kindOpen, want)
@@ -363,7 +364,7 @@ func TestSessionOpenIsFirstAndStable(t *testing.T) {
 	tr.SessionID += ":agent:a1"
 	tr.ParentSessionID = "8b89dece-0f9b-4965-8436-fcec80f5ea06"
 	sub := drain(t, newTestSource(t, tr))[0]
-	const wantSub = `{"agent":"Claude Code","cliVersion":"0.1.0","cwd":"/work/repo","parentSessionId":"8b89dece-0f9b-4965-8436-fcec80f5ea06"}`
+	const wantSub = `{"agent":"Claude Code","cliVersion":"0.1.0","streamVersion":"1.2.0","cwd":"/work/repo","parentSessionId":"8b89dece-0f9b-4965-8436-fcec80f5ea06"}`
 	if string(sub.Body) != wantSub {
 		t.Fatalf("subagent session.open %s, want %s", sub.Body, wantSub)
 	}
@@ -895,5 +896,162 @@ func TestStartRejectsIncompleteTranscript(t *testing.T) {
 		if _, err := st.Start(t.Context(), tr); err == nil {
 			t.Errorf("%s: Start succeeded", name)
 		}
+	}
+}
+
+// openShared opens path for reading as the agent packages do, through
+// os.Root: on Windows that shares deletion, so the agent (here the test)
+// can still rename or replace the file while the source has it open, which
+// os.Open's handle forbids.
+func openShared(path string) (*os.File, error) {
+	return os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
+}
+
+// Between reads the transcript is closed where an agent's rename over it
+// needs that (parks: Windows, unless the agent never replaces it), and kept
+// open elsewhere: either way an append after that is read on, and a
+// different file at the path is a replaced transcript.
+func TestTranscriptBetweenReads(t *testing.T) {
+	for _, neverReplaced := range []bool{false, true} {
+		t.Run(fmt.Sprintf("NeverReplaced=%v", neverReplaced), func(t *testing.T) {
+			data := readFixture(t, fixtures[0])
+			whole := drain(t, newTestSource(t, fileTranscript(fixtures[0])))
+			before, _, _ := splitAtMiddleLine(data)
+			cut := len(before)
+
+			path := writeTemp(t, data[:cut])
+			tr := fileTranscript(path)
+			tr.NeverReplaced = neverReplaced
+			s := newTestSource(t, tr)
+			got := drain(t, s)
+			if parked := s.f == nil; parked != s.parks() {
+				t.Fatalf("closed after everything in it was read: %v, want %v", parked, s.parks())
+			}
+			appendFile(t, path, data[cut:])
+			requireSameEvents(t, append(got, drain(t, s)...), whole)
+
+			if !s.parks() && runtime.GOOS == "windows" {
+				return // held open, it can't be renamed over here (park_windows_test.go)
+			}
+			replaceFile(t, path, data)
+			if _, _, err := s.Next(); !errors.Is(err, ErrTranscriptShrunk) {
+				t.Fatalf("Next after the transcript was replaced: %v, want ErrTranscriptShrunk", err)
+			}
+		})
+	}
+}
+
+// ResetTo, at a stream's open or resync, tries a transcript it can't open
+// for a moment again, as Next does, and reports it once the open has failed
+// for the wait.
+func TestResetToRetriesAFailedOpen(t *testing.T) {
+	path := writeTemp(t, readFixture(t, fixtures[0]))
+	fails := 0
+	tr := fileTranscript(path)
+	tr.Open = func() (*os.File, error) {
+		if fails > 0 {
+			fails--
+			return nil, errors.New("session.jsonl changed while opening")
+		}
+		return openShared(path)
+	}
+	s := newTestSource(t, tr)
+	fails = 3
+	if err := s.ResetTo(2); err != nil || fails != 0 {
+		t.Fatalf("ResetTo with 3 failed opens: %v (%d left), want it to retry and succeed", err, fails)
+	}
+	s.wait = 200 * time.Millisecond
+	fails = 1 << 30
+	start := time.Now()
+	if err := s.ResetTo(2); err == nil || !strings.Contains(err.Error(), "changed while opening") {
+		t.Fatalf("ResetTo when the open keeps failing: %v, want the open's error", err)
+	}
+	if d := time.Since(start); d < s.wait {
+		t.Errorf("ResetTo gave up after %v, before the %v wait", d, s.wait)
+	}
+}
+
+// A transcript rewritten in place while closed between reads, still the same
+// file to os.SameFile (as one deleted and recreated where the filesystem
+// reuses its inode is), with what was read changed and as much or more after
+// it: reading on from the offset would stream another file's bytes, so Next
+// reports it shrunk.
+func TestRewrittenSameFileIsNotReadOn(t *testing.T) {
+	data := readFixture(t, fixtures[0])
+	before, _, _ := splitAtMiddleLine(data)
+	cut := len(before)
+	path := writeTemp(t, data[:cut])
+	s := newTestSource(t, fileTranscript(path))
+	drain(t, s)
+	other := bytes.Clone(data)
+	copy(other[cut-8:cut-1], "XXXXXXX")
+	if err := os.WriteFile(path, other, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Next(); !errors.Is(err, ErrTranscriptShrunk) || !strings.Contains(err.Error(), "changed") {
+		t.Fatalf("Next after the transcript was rewritten in place: %v, want ErrTranscriptShrunk (bytes changed)", err)
+	}
+}
+
+// A transcript that can't be reopened for a moment (an agent's rename racing
+// the open) is tried again soon, without an error, until it has failed for
+// the wait; then Next reports it.
+func TestReopenFailureIsRetried(t *testing.T) {
+	data := readFixture(t, fixtures[0])
+	before, _, _ := splitAtMiddleLine(data)
+	cut := len(before)
+	path := writeTemp(t, data[:cut])
+	failing := false
+	tr := fileTranscript(path)
+	tr.Open = func() (*os.File, error) {
+		if failing {
+			return nil, errors.New("session.jsonl changed while opening")
+		}
+		return openShared(path)
+	}
+	s := newTestSource(t, tr)
+	s.wait = time.Hour
+	got := drain(t, s)
+	failing = true
+	if e, ok, err := s.Next(); ok || err != nil {
+		t.Fatalf("Next while the transcript can't be opened: %v %v %v, want nothing yet", e.Kind, ok, err)
+	}
+	select {
+	case <-s.Ready():
+	case <-time.After(5 * time.Second):
+		t.Fatal("no Ready to try the open again")
+	}
+	failing = false
+	appendFile(t, path, data[cut:])
+	requireSameEvents(t, append(got, drain(t, s)...), drain(t, newTestSource(t, fileTranscript(fixtures[0]))))
+
+	s.wait = 0
+	failing = true
+	if _, _, err := s.Next(); err == nil || !strings.Contains(err.Error(), "changed while opening") {
+		t.Fatalf("Next once the wait has passed: %v, want the open's error", err)
+	}
+}
+
+// A transcript deleted while streamed, kept open between reads or parked,
+// is ErrTranscriptGone once the open has failed for the wait: the stream
+// stops (nothing to read), not ErrTranscriptShrunk (a new stream it can't
+// start).
+func TestDeletedTranscriptIsGone(t *testing.T) {
+	for _, neverReplaced := range []bool{false, true} {
+		t.Run(fmt.Sprintf("NeverReplaced=%v", neverReplaced), func(t *testing.T) {
+			path := writeTemp(t, readFixture(t, fixtures[0]))
+			tr := fileTranscript(path)
+			tr.NeverReplaced = neverReplaced
+			s := newTestSource(t, tr)
+			s.wait = 0
+			drain(t, s)
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			_, _, err := s.Next()
+			if !errors.Is(err, ErrTranscriptGone) || errors.Is(err, livestream.ErrSourceChanged) {
+				t.Fatalf("Next after the transcript was deleted: %v, want ErrTranscriptGone (not a source change)", err)
+			}
+		})
 	}
 }

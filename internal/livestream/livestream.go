@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net/http"
 	"sync"
 	"time"
@@ -80,7 +81,12 @@ type Config struct {
 	// client takes, so a client refused that session (a *LockedError) can say
 	// who streams it. It must carry no secret or content.
 	Holder string
-	Report func(string) // user-visible status lines; nil discards them. Calls are serialized.
+	// Version is this client's build, e.g. entire-stream's "0.1.0
+	// (3efb0231a2b4)": a new stream's state file saves it as the build that
+	// started the stream (the one whose session.open the server has), and a
+	// resumed stream keeps what was saved. It must carry no secret or content.
+	Version string
+	Report  func(string) // user-visible status lines; nil discards them. Calls are serialized.
 
 	// HTTPClient sends the POSTs. Nil uses a client of its own whose
 	// transport carries every stream over one HTTP/2 connection and which
@@ -89,8 +95,12 @@ type Config struct {
 	// FlushDelay is how long the first unsent event waits for others to
 	// batch with; zero means 250 ms.
 	FlushDelay time.Duration
-	// MinBackoff is the first retry delay after a network error, 5xx or
-	// 429; it doubles up to MaxBackoff. Zero means 250 ms and 10 s.
+	// MinBackoff is the shortest retry delay after a network error, 5xx or
+	// 429. The longest doubles with each failure in a row, from MinBackoff
+	// up to MaxBackoff, and each delay is drawn at random between the two,
+	// so streams that failed together don't retry together. A 429 or 503's
+	// Retry-After makes the delay at least that (up to a minute). Zero
+	// means 250 ms and 10 s.
 	MinBackoff time.Duration
 	// MaxBackoff caps the retry delay; see MinBackoff.
 	MaxBackoff time.Duration
@@ -107,6 +117,7 @@ const (
 	maxBatchBytes    = 3 << 20 // body bytes per POST
 	maxResponseBytes = 64 << 10
 	requestTimeout   = time.Minute
+	maxRetryAfter    = time.Minute // the longest Retry-After honoured
 )
 
 // ErrStopped is a stream's error after Stop.
@@ -162,10 +173,14 @@ type Client struct {
 	stateErr error
 
 	mu       sync.Mutex
-	sessions map[string]*Stream // open streams by session ID
+	sessions map[string]*Stream // open streams by session ID; nil while Open opens one
 	closed   bool
 
 	reportMu sync.Mutex
+
+	// randN returns a random duration in [0, n) for n > 0: the retry
+	// delays' jitter. Tests replace it.
+	randN func(n time.Duration) time.Duration
 }
 
 // noRedirect is the client's redirect policy: never follow one. The token
@@ -197,7 +212,7 @@ func NewClient(cfg Config) *Client {
 		hc = &http.Client{Transport: transport, CheckRedirect: noRedirect}
 	}
 	ctx, fail := context.WithCancelCause(context.Background())
-	c := &Client{cfg: cfg, http: hc, ctx: ctx, fail: fail, sessions: map[string]*Stream{}}
+	c := &Client{cfg: cfg, http: hc, ctx: ctx, fail: fail, sessions: map[string]*Stream{}, randN: rand.N[time.Duration]}
 	c.state, c.stateErr = openState(cfg.StateDir, cfg.Holder)
 	return c
 }
@@ -248,20 +263,26 @@ func (c *Client) Close() {
 	c.closed = true
 	streams := make([]*Stream, 0, len(c.sessions))
 	for _, s := range c.sessions {
-		streams = append(streams, s)
+		if s != nil { // nil: still opening; Open sees closed and starts nothing
+			streams = append(streams, s)
+		}
 	}
 	c.mu.Unlock()
 	for _, s := range streams {
 		s.Stop()
 	}
 	if c.state != nil {
-		c.state.close()
+		c.state.close(c.report)
 	}
 }
 
 // Open starts (or resumes) the stream of sessionID, reading events from src.
-// ctx bounds only the opening: the stream runs until Stop, its end, or the
-// client's failure. A session has at most one open stream per client.
+// ctx bounds the target lookup and is checked before the session is opened;
+// it does not cut short src.ResetTo, which takes no context (a long source
+// read again, an open it retries: up to 2 s each for sessionsource, twice
+// when a resume falls back to a new stream). The stream runs until Stop,
+// its end, or the client's failure. A session has at most one open stream
+// per client.
 func (c *Client) Open(ctx context.Context, sessionID string, src Source) (*Stream, error) {
 	switch {
 	case sessionID == "":
@@ -287,26 +308,53 @@ func (c *Client) Open(ctx context.Context, sessionID string, src Source) (*Strea
 	if apiURL, repoID, err := c.cfg.Credentials.Target(ctx); err == nil {
 		target = targetOf(apiURL, repoID)
 	}
+	// The session is reserved under the client's lock (a nil entry: a
+	// second Open of it is refused) and opened without it: claiming its
+	// state lock and reading its source again up to the saved ack (a long
+	// transcript, an open the source retries) hold up only this session,
+	// not another's Open, Claim or end, nor Close.
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.closed {
+	_, open := c.sessions[sessionID]
+	switch {
+	case c.closed:
+		c.mu.Unlock()
 		return nil, fmt.Errorf("open live stream %s: %w", sessionID, errClientClosed)
-	}
-	if _, open := c.sessions[sessionID]; open {
+	case open:
+		c.mu.Unlock()
 		return nil, fmt.Errorf("open live stream %s: already open", sessionID)
 	}
-	if err := c.state.claim(sessionID, c.report); err != nil {
+	c.sessions[sessionID] = nil
+	c.mu.Unlock()
+
+	s, err := c.open(sessionID, target, src)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err == nil && c.closed {
+		// Close ran meanwhile, without this stream to stop: it doesn't start.
+		s.cancel()
+		err = errClientClosed
+	}
+	if err != nil {
+		delete(c.sessions, sessionID)
 		return nil, fmt.Errorf("open live stream %s: %w", sessionID, err)
+	}
+	c.sessions[sessionID] = s
+	go s.run()
+	return s, nil
+}
+
+// open is Open's work for a reserved session: its state lock, and where its
+// stream starts (begin).
+func (c *Client) open(sessionID, target string, src Source) (*Stream, error) {
+	if err := c.state.claim(sessionID, c.report); err != nil {
+		return nil, err
 	}
 	format := src.Format()
 	st, err := c.begin(sessionID, format, target, src)
 	if err != nil {
-		return nil, fmt.Errorf("open live stream %s: %w", sessionID, err)
+		return nil, err
 	}
-	s := newStream(c, sessionID, format, target, src, st)
-	c.sessions[sessionID] = s
-	go s.run()
-	return s, nil
+	return newStream(c, sessionID, format, target, src, st), nil
 }
 
 // targetOf is how a stream's target is saved: "<repo ID> <API URL>".
@@ -317,6 +365,7 @@ func targetOf(apiURL, repoID string) string { return repoID + " " + apiURL }
 type streamState struct {
 	streamID string
 	lastAck  int64
+	version  string // the build that started the stream (Config.Version then)
 }
 
 // begin decides how the stream of session id starts and positions src
@@ -335,7 +384,7 @@ func (c *Client) begin(id, format, target string, src Source) (streamState, erro
 	default:
 		err := src.ResetTo(e.LastAck + 1)
 		if err == nil {
-			return streamState{streamID: e.StreamID, lastAck: e.LastAck}, nil
+			return streamState{streamID: e.StreamID, lastAck: e.LastAck, version: e.Version}, nil
 		}
 		if !errors.Is(err, ErrSourceChanged) {
 			return streamState{}, fmt.Errorf("read events again from %d: %w", e.LastAck+1, err)
@@ -356,8 +405,8 @@ func (c *Client) startNew(id, format, target, prev string, src Source) (streamSt
 	if err := src.ResetTo(1); err != nil {
 		return streamState{}, fmt.Errorf("read events from the start: %w", err)
 	}
-	c.state.put(id, stateEntry{StreamID: streamID, Format: format, Target: target}, c.report)
-	return streamState{streamID: streamID}, nil
+	c.state.put(id, stateEntry{StreamID: streamID, Format: format, Target: target, Version: c.cfg.Version}, true, c.report)
+	return streamState{streamID: streamID, version: c.cfg.Version}, nil
 }
 
 // forget removes an ended stream from the open sessions.
@@ -387,11 +436,34 @@ func (c *Client) unauthorized() {
 	c.fail(ErrUnauthorized)
 }
 
-// backoff is the delay before retry n (1-based).
+// backoff is the longest delay before retry n (1-based): MinBackoff
+// doubled n-1 times, up to MaxBackoff.
 func (c *Client) backoff(n int) time.Duration {
 	d := c.cfg.MinBackoff
 	for i := 1; i < n && d < c.cfg.MaxBackoff; i++ {
 		d *= 2
 	}
 	return min(d, c.cfg.MaxBackoff)
+}
+
+// retryDelay is the delay before retry n (1-based): drawn at random
+// between MinBackoff and backoff(n), so streams that failed together (a
+// server outage) spread their retries instead of retrying in step. after is
+// the server's Retry-After, or 0: the delay is then after plus a random
+// part of up to after again (or of the backoff, when shorter), so streams
+// told the same time don't all come back at it.
+func (c *Client) retryDelay(n int, after time.Duration) time.Duration {
+	if after > 0 {
+		after = min(after, maxRetryAfter)
+		return after + c.jitter(min(after, c.backoff(n)))
+	}
+	return c.cfg.MinBackoff + c.jitter(c.backoff(n)-c.cfg.MinBackoff)
+}
+
+// jitter is a random duration in [0, d], 0 when d is not positive.
+func (c *Client) jitter(d time.Duration) time.Duration {
+	if d <= 0 {
+		return 0
+	}
+	return c.randN(d + 1)
 }

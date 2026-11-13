@@ -32,7 +32,7 @@ entire stream claude [--context NAME] [--no-heads-up] [-- claude-args…]   star
 entire stream attach claude:<session-id> [--context NAME] [--no-heads-up]  stream a session that is already open
 entire stream list                                         recent sessions of this checkout, as claude:<id>
 entire stream list --live [--touching [paths…]] [--json] [--context NAME]  the repo's live sessions in Entire
-entire stream agent-help [--json]
+entire stream agent-help [command] [--json]
 ```
 
 The flag is `--context NAME` (the `entire` login context), on `claude`

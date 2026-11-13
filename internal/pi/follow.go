@@ -148,6 +148,9 @@ func (f *follower) start() {
 		CWD:        f.cfg.Repo,
 		NewAdapter: func() sessionsource.Adapter { return transcript.NewPiAdapter() },
 		Open:       func() (*os.File, error) { return st.openRead(name) },
+		// Pi appends to its session file, and rewrites it only in place
+		// (opened "w" on a migration): never a rename over it.
+		NeverReplaced: true,
 	})
 	if err != nil {
 		f.refuse(" " + h.ID + ": cannot start its stream: " + err.Error())

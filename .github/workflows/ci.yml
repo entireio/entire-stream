@@ -23,13 +23,38 @@ jobs:
       - name: Unit tests
         run: mise run test:ci
 
+  # The same tests on Windows: the locks, renames, .cmd launches and folder
+  # names there have code of their own (the _windows.go files). Tests whose
+  # fakes are shell scripts skip themselves (follow-up 14).
+  test-windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      # Transcripts and test data are read byte for byte: keep LF endings.
+      - name: Keep line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: jdx/mise-action@f10502fc09dadecfefb962fff68ce77213930204 # v4
+        with:
+          # Only Go: the linters and goreleaser run on Linux.
+          install_args: go
+      # Without -race: test-unit runs it on Linux, and on Windows it makes
+      # internal/sessionsource, whose tests reopen a transcript after each
+      # of thousands of appends, take ~4.5 minutes instead of under one.
+      - name: Unit tests
+        run: go test -count=1 ./...
+
   test:
     runs-on: ubuntu-latest
     permissions: {}
     needs:
       - test-unit
+      - test-windows
     if: ${{ always() }}
     steps:
       - name: Check dependencies
         run: |
           [ "${{ needs.test-unit.result }}" = "success" ]
+          [ "${{ needs.test-windows.result }}" = "success" ]

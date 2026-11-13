@@ -1,6 +1,6 @@
 // Command entire-stream is the Entire external command `entire stream`: it
 // streams Claude Code, Pi, Droid and Cursor sessions to entire-api's live
-// sessions (internal/streamcmd).
+// sessions (internal/stream).
 package main
 
 import (
@@ -9,15 +9,15 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/entireio/entire-stream/internal/streamcmd"
+	"github.com/entireio/entire-stream/internal/stream"
 )
 
 func main() {
-	if err := streamcmd.Run(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
+	if err := stream.Run(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr); err != nil {
 		if errors.Is(err, context.Canceled) {
 			return
 		}
-		var exit *streamcmd.ExitCodeError
+		var exit *stream.ExitCodeError
 		if errors.As(err, &exit) {
 			os.Exit(exit.Code) // the agent's own exit code; the agent printed its errors
 		}
