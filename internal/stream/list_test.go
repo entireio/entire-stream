@@ -126,7 +126,7 @@ func TestListBothAgents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	claudeState := saveStream(t, e.repo, attachedID, 9, 9, 0, true)
+	claudeState := saveStream(t, e.repo, attachedID, 9, 9, -1, true)
 	piState := saveStream(t, e.repo, streamtest.FakePiID, 5, 3, piInfo.Size(), false)
 	for file, age := range map[string]time.Duration{claudeFile: time.Hour, piFile: time.Minute, claudeState: 2 * time.Hour, piState: time.Minute} {
 		if err := os.Chtimes(file, now.Add(-age), now.Add(-age)); err != nil {
@@ -151,8 +151,8 @@ func TestListBothAgents(t *testing.T) {
 	}
 }
 
-// The server lacks the transcript's bytes past the saved source position;
-// a state saved without one (an earlier build) is out of date, the size
+// The server lacks the transcript's bytes past the saved source position
+// (all of them when it is 0: nothing acked); a state saved without one (an earlier build) is out of date, the size
 // not told, only when written more than changedAfter after it.
 func TestTranscriptStatus(t *testing.T) {
 	stopped := time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)
@@ -163,9 +163,10 @@ func TestTranscriptStatus(t *testing.T) {
 		modified time.Time
 		want     string
 	}{
-		{"acked to its end", livestream.Saved{SourcePos: 4096, Written: stopped}, 4096, stopped.Add(time.Hour), transcriptAllSent},
-		{"bytes past it", livestream.Saved{SourcePos: 4096, Written: stopped}, 4096 + 3<<20, stopped, "3.0 MiB " + transcriptOutOfDate},
-		{"shorter than it (rewritten)", livestream.Saved{SourcePos: 4096, Written: stopped}, 100, stopped, transcriptAllSent},
+		{"acked to its end", livestream.Saved{SourcePos: 4096, SourcePosKnown: true, Written: stopped}, 4096, stopped.Add(time.Hour), transcriptAllSent},
+		{"bytes past it", livestream.Saved{SourcePos: 4096, SourcePosKnown: true, Written: stopped}, 4096 + 3<<20, stopped, "3.0 MiB " + transcriptOutOfDate},
+		{"shorter than it (rewritten)", livestream.Saved{SourcePos: 4096, SourcePosKnown: true, Written: stopped}, 100, stopped, transcriptAllSent},
+		{"nothing acked", livestream.Saved{SourcePosKnown: true, Written: stopped}, 702, stopped.Add(-time.Hour), "702 B " + transcriptOutOfDate},
 		{"no position, nothing since", livestream.Saved{Written: stopped}, 4096, stopped.Add(-time.Minute), transcriptAllSent},
 		{"no position, written within the margin", livestream.Saved{Written: stopped}, 4096, stopped.Add(changedAfter), transcriptAllSent},
 		{"no position, written after", livestream.Saved{Written: stopped}, 4096, stopped.Add(changedAfter + time.Second), transcriptOutOfDate},
@@ -178,14 +179,19 @@ func TestTranscriptStatus(t *testing.T) {
 }
 
 // saveStream writes a stream state for session id in the checkout repo, as
-// a run that streamed it would have left it, and returns its path.
+// a run that streamed it would have left it, and returns its path. A pos
+// below 0 leaves sourcePos out, as an earlier build did.
 func saveStream(t *testing.T, repo, id string, seq, ack int, pos int64, closed bool) string {
 	t.Helper()
 	dir := filepath.Join(repo, agentrun.StreamsDir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	state := fmt.Sprintf(`{"sessionId":%q,"streamId":"01M6RDTW2WN493HWHRB3QPXHW4","lastSeq":%d,"lastAck":%d,"format":"sessionsource/5","sourcePos":%d,"closed":%t}`, id, seq, ack, pos, closed)
+	sourcePos := ""
+	if pos >= 0 {
+		sourcePos = fmt.Sprintf(`"sourcePos":%d,`, pos)
+	}
+	state := fmt.Sprintf(`{"sessionId":%q,"streamId":"01M6RDTW2WN493HWHRB3QPXHW4","lastSeq":%d,"lastAck":%d,"format":"sessionsource/5",%s"closed":%t}`, id, seq, ack, sourcePos, closed)
 	path := filepath.Join(dir, id+".json")
 	if err := os.WriteFile(path, []byte(state), 0o600); err != nil {
 		t.Fatal(err)

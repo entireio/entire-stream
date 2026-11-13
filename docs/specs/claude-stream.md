@@ -513,13 +513,17 @@ A file without it (written before it existed) resumes as before, and so does
 a stream whose target lookup fails at open (the POSTs retry it).
 `sourcePos` is how far into its transcript the acked events cover: the
 acked event's `Event.Pos` (sessionsource: the bytes up to the end of the
-line that produced it), or, the source having had nothing more after it,
-its `Position` (lines after it that produced no event count as sent). A
-resume carries it on (`Position` after `ResetTo`, as rereading leaves it),
-a new stream starts it at 0. It is only read by `entire stream list`
+line that produced it, for the line's last event; its earlier ones, a
+records event followed by its spawns or config, tell the line's start, so
+an ack that stops inside the line doesn't count it), or, the source having
+had nothing more after it, its `Position` (lines after it that produced no
+event count as sent; a line with events still pending doesn't). A resume
+carries it on (`Position` after `ResetTo`, as rereading leaves it), a new
+stream starts it at 0, written at once: nothing acked, so `list` tells the
+whole transcript as out of date. It is only read by `entire stream list`
 (what the server lacks: the transcript's size past it), never to resume;
-absent (0) from files written before it existed and for sources that
-don't tell.
+absent from files written before it existed (0 for sources that don't
+tell).
 
 - `NewClient` creates the directory (0700) if missing. The directory, the
   files and their locks are never used through a symbolic link: a link at

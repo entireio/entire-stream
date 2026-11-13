@@ -810,6 +810,32 @@ func TestStateSavesTheSourcePosition(t *testing.T) {
 	}
 }
 
+// A stream that has nothing acked saves its source position as 0, told:
+// the server has none of the input. A file written before the position was
+// saved doesn't tell it.
+func TestStateTellsANewStreamsSourcePosition(t *testing.T) {
+	dir := stateDir(t)
+	h := newHarness(t, withState(dir))
+	h.fs.script("s1", fault{status: 503})
+	src := &positionedSource{fakeSource: newFakeSource(session(2, false)...)}
+	src.pos.Store(250)
+	s := h.open("s1", src)
+	defer s.Stop()
+	saved, err := livestream.ReadSaved(openRoot(t, dir))
+	if got := saved["s1"]; err != nil || !got.SourcePosKnown || got.SourcePos != 0 || got.LastAck != 0 {
+		t.Fatalf("ReadSaved = %+v, %v; want SourcePos 0, known, nothing acked", got, err)
+	}
+
+	old := `{"sessionId":"s2","streamId":"01M6RDTW2WN493HWHRB3QPXHW4","lastSeq":3,"lastAck":3,"format":"f","closed":false}`
+	if err := os.WriteFile(filepath.Join(dir, "s2.json"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	saved, err = livestream.ReadSaved(openRoot(t, dir))
+	if got := saved["s2"]; err != nil || got.SourcePosKnown || got.LastAck != 3 {
+		t.Errorf("ReadSaved = %+v, %v; want an earlier build's state, its position not known", got, err)
+	}
+}
+
 // A session_closed covering this run's session.close (its ack lost) saves
 // the stream closed at the close's source position, as its ack would have.
 func TestSessionClosedSavesTheClosePosition(t *testing.T) {

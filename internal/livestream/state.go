@@ -135,9 +135,9 @@ type stateEntry struct {
 	// source had read when it produced event LastAck (Event.Pos), or, the
 	// source having nothing more since, everything it had read then
 	// (Positioner): what the server has covers the input up to it. 0 when
-	// not known (a source that doesn't tell, files written before it
-	// existed).
-	SourcePos int64 `json:"sourcePos,omitempty"`
+	// no acked event covers any (none acked yet) or the source doesn't
+	// tell; absent in files written before it existed.
+	SourcePos *int64 `json:"sourcePos,omitempty"`
 }
 
 // stateStore is a client's stream state directory: one file per session,
@@ -466,8 +466,9 @@ type Saved struct {
 	Closed   bool  // the server has the session's session.close
 	// SourcePos is how far into its input the acked events cover
 	// (stateEntry.SourcePos): for a transcript, the bytes the server has.
-	// 0 when not known.
-	SourcePos int64
+	// Told only when SourcePosKnown.
+	SourcePos      int64
+	SourcePosKnown bool
 	// Written is when the state file was last written: when the stream
 	// last moved (an ack, its close) or stopped. Zero if it can't be told.
 	Written time.Time
@@ -499,7 +500,10 @@ func ReadSaved(dir *os.Root) (map[string]Saved, error) {
 		if err != nil || e.SessionID == "" || stateFileName(e.SessionID)+".json" != name {
 			continue
 		}
-		s := Saved{StreamID: e.StreamID, LastSeq: e.LastSeq, LastAck: e.LastAck, Closed: e.Closed, SourcePos: e.SourcePos}
+		s := Saved{StreamID: e.StreamID, LastSeq: e.LastSeq, LastAck: e.LastAck, Closed: e.Closed}
+		if e.SourcePos != nil {
+			s.SourcePos, s.SourcePosKnown = *e.SourcePos, true
+		}
 		if info, err := dir.Lstat(name); err == nil {
 			s.Written = info.ModTime()
 		}
