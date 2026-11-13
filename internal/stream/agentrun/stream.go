@@ -39,9 +39,6 @@ const entireBin = "entire"
 type Streaming struct {
 	Client  *livestream.Client
 	Starter *LinkStarter
-	// edited is signalled (buffered, never blocking) when a session's
-	// files.edited event is produced.
-	edited chan struct{}
 }
 
 // StartStreaming prepares the state directory (kept out of git), checks
@@ -91,27 +88,18 @@ func StartStreaming(ctx context.Context, o Options, project *Checkout, id string
 	if apiURL != "" {
 		status.Printf("streaming %s sessions of %s to %s (repo %s); secrets redacted (built-in rules; the repo's redaction settings are not applied yet)", status.agent, project.Repo, apiURL, repoID)
 	}
-	edited := make(chan struct{}, 1)
 	starter := &LinkStarter{
 		Starter: sessionsource.NewStarter(client, sessionsource.Options{
 			CLIVersion:    cliVersion(ctx, creds, status.Line),
 			StreamVersion: Version(),
 			Report:        func(msg string) { status.Line(status.agent + " " + msg) },
-			// A signal waiting already covers this one: the heads-up asks
-			// once after the latest.
-			Edited: func(string) {
-				select {
-				case edited <- struct{}{}:
-				default:
-				}
-			},
 		}),
 		link: func(id string) {
 			_ = status.toSessionLog(project.Repo, id) //nolint:errcheck // a new Pi or Droid session's log, now that its ID is known; else the lines stay kept
 			status.Line(liveLink(id, apiURL, repoID))
 		},
 	}
-	return &Streaming{Client: client, Starter: starter, edited: edited}, nil
+	return &Streaming{Client: client, Starter: starter}, nil
 }
 
 // newCredentials is the token and target of checkout repo, for login

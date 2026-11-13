@@ -3,7 +3,6 @@ package agentrun
 import (
 	"bytes"
 	"fmt"
-	"github.com/entireio/entire-stream/internal/livestream"
 	"io"
 	"os"
 	"path/filepath"
@@ -193,30 +192,9 @@ func TestStopsStreamingKeepsRefusals(t *testing.T) {
 		{"Not streaming more Claude subagents of session abc: the limit is 256.", "", false},
 		{"retrying in 2s", piNotStreaming, false},
 		{"Claude session c1: cannot start its stream: state locked", "", true},
-		// The heads-up's lines: server data, and its own stop.
-		{`heads-up: "bob"'s live session also edited "notes/why it stopped: a.md" 3 min ago and is still running. (session o1)`, "", false},
-		{"heads-up off: overlaps of session s1: " + livestream.ErrUnauthorized.Error(), "", false},
-		{"heads-up: cannot ask for overlaps (retrying): Gave up sending", "", false},
 	} {
 		if got := stopsStreaming(tt.msg, tt.notStreaming); got != tt.want {
 			t.Errorf("stopsStreaming(%q, %q) = %v, want %v", tt.msg, tt.notStreaming, got, tt.want)
 		}
-	}
-}
-
-// The heads-up's lines stay in the log: the summary doesn't report them as
-// the stream failing, however their server data reads.
-func TestSummaryLeavesOutTheHeadsUp(t *testing.T) {
-	t.Parallel()
-	var term bytes.Buffer
-	s := NewStatus(&term, "Claude", "claude", "")
-	if err := s.toLog(filepath.Join(t.TempDir(), "stream.log")); err != nil {
-		t.Fatal(err)
-	}
-	s.Line(`heads-up: "bob"'s live session also edited "notes/why it stopped: a.md" 3 min ago and is still running. (session o1)`)
-	s.Line("heads-up off: overlaps of session s1: " + livestream.ErrUnauthorized.Error())
-	s.Summary(nil, filepath.Join(t.TempDir(), "none.json"), false)
-	if out := term.String(); strings.Contains(out, "heads-up") {
-		t.Fatalf("the summary reports the heads-up:\n%s", out)
 	}
 }

@@ -178,7 +178,6 @@ type source struct {
 	maxLine int           // maxLine; tests lower it
 	wait    time.Duration // rewriteWait; tests change it
 	report  func(string)  // Options.Report, or nil
-	edited  func(string)  // Options.Edited, or nil
 }
 
 var _ livestream.Source = (*source)(nil)
@@ -215,7 +214,6 @@ func newSource(t Transcript, opts Options) (*source, error) {
 		wait:     rewriteWait,
 		sum:      sha256.New(),
 		report:   opts.Report,
-		edited:   opts.Edited,
 		clean:    map[[sha256.Size]byte]struct{}{},
 		cleanMax: maxCleanLines,
 	}, nil
@@ -254,8 +252,7 @@ func (s *source) Ready() <-chan struct{} { return s.ready }
 func (s *source) Format() string { return streamFormat() }
 
 // Next implements livestream.Source. A transcript the agent rewrites in
-// place is read by nextReplaying instead (rewrite.go). A files.edited event
-// it returns is reported to Options.Edited.
+// place is read by nextReplaying instead (rewrite.go).
 func (s *source) Next() (livestream.Event, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -266,9 +263,6 @@ func (s *source) Next() (livestream.Event, bool, error) {
 		e, ok, err = s.nextReplaying()
 	} else {
 		e, ok, err = s.produce(true)
-	}
-	if ok && e.Kind == kindEdited && s.edited != nil {
-		s.edited(s.t.SessionID)
 	}
 	return e, ok, s.retryOpen(err)
 }

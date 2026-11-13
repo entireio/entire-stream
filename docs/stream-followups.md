@@ -609,7 +609,7 @@ Missing features, gaps for less common options, and robustness.
     replace theirs. Where: `internal/claude` (`claude.go`, the
     `sessionsource.Transcript`), checked against a real Claude on Windows.
 
-- **74. Edits spelled through a link outside the checkout.** _(Overlap heads-up)_ What: send a
+- **74. Edits spelled through a link outside the checkout.** _(Edited files)_ What: send a
     `files.edited` path that Claude wrote through a link outside the
     checkout (a session launched from `~/link/sub` where `~/link` points at
     the checkout, editing `~/link/sub/a.go`). Why: such a path isn't sent
@@ -631,13 +631,13 @@ Missing features, gaps for less common options, and robustness.
     the launch, or by the agent package passing a spelling taken from the
     transcript.
 
-- **75. Claude worktrees outside the checkout.** _(Overlap heads-up)_ What: send the edits made in
+- **75. Claude worktrees outside the checkout.** _(Edited files)_ What: send the edits made in
     a worktree of the repo that is not under the checkout (`git worktree
     add ../other`, or a Claude worktree of another checkout). Why: only
     Claude's own `.claude/worktrees/<name>/` inside the checkout is
     re-rooted (`claude.rebaseWorktree`); a path anywhere else outside the
     root is dropped, so two sessions editing one file through different
-    worktrees don't overlap. Mapping it needs the worktree list of the repo
+    worktrees don't meet. Mapping it needs the worktree list of the repo
     (`git worktree list`), which changes over time, and the events must
     stay a pure function of the transcript. Also: a subagent running with
     worktree isolation has the parent's working folder in its edit hook,
@@ -646,7 +646,7 @@ Missing features, gaps for less common options, and robustness.
     (`edits.go`), with the worktree list fixed when the stream starts or
     taken from the transcript.
 
-- **76. A lean live-session listing.** _(Overlap heads-up)_ What: ask entire-api for a listing
+- **76. A lean live-session listing.** _(Edited files)_ What: ask entire-api for a listing
     without each session's `open` (the stream's `session.open` body,
     verbatim), at least when `touching` is given, or with a field
     selection. Why: an `open` body can be up to 2 MiB and the list holds up
@@ -658,39 +658,38 @@ Missing features, gaps for less common options, and robustness.
     (`internal/httpapi/live_sessions.go`, `LiveSessionSummary.Open`), then
     `livestream.LiveSessions` (a smaller bound once the server omits it).
 
-- **77. Other agents' edits.** _(Overlap heads-up)_ What: `Transcript.Edits` for Pi, Droid and
+- **77. Other agents' edits.** _(Edited files)_ What: `Transcript.Edits` for Pi, Droid and
     Cursor (and Codex and OpenCode once they stream). Why: only Claude
-    sessions send `files.edited`, so other agents' sessions neither cause
-    nor get overlaps (their `attach` accepts `--no-heads-up` and asks
-    nothing). Where: each agent package (an `edits.go` like
+    sessions send `files.edited`, so `list --live --touching` never finds
+    another agent's session. Where: each agent package (an `edits.go` like
     `internal/claude`'s: its edit tools and path fields, its working
-    folder), and its command's `agentrun.StartHeadsUp`; nothing in
-    `sessionsource` or `livestream`.
+    folder); nothing in `sessionsource` or `livestream`.
 
-- **82. Overlaps while the root session is idle.** _(Overlap heads-up)_ What: when the root
-    session has had no event for over an hour (the live-session idle
-    window) but one of its subagents still streams, ask entire-api about
-    the most recent live child instead (or have the server count a family
-    open while any member is). Why: only the root is asked, and entire-api
-    answers `[]` for a root idle over an hour even while a subagent edits,
-    so its overlaps are reported only once the root has an event again:
-    nothing is lost, but the heads-up comes late, after a long subagent
-    run. Where: `internal/stream/agentrun` (`StartHeadsUp`: the session asked,
-    from the starter's live streams), or entire-api's overlaps route
-    (the family's open check).
-
-- **83. The agent's note.** _(Overlap heads-up)_ What: tell Claude itself of a new overlap, as
-    information only, at its next prompt or edit: a `UserPromptSubmit` and
-    a `PostToolUse` hook passed to `claude` for the run on its command line
-    (`--settings`, merged into an owner's own; nothing written to Claude's
-    settings), which get the note from the running `entire stream` over a
-    private socket and acknowledge it, so each is given once. Why: today
-    only the person hears of an overlap (the status log, the desktop), while
-    the agent that is about to edit the file again doesn't. It is the one
-    exception to passive observation and needs its own review. Where:
-    `internal/claude` (the hooks and the `--settings` merge, which of
-    Claude's settings turn hooks off) and `internal/stream/agentrun` (the socket,
-    a hidden hook subcommand, the poller's queue); the next change.
+- **82. Telling the person or the agent while streaming.** _(Edited files)_ What:
+    while `entire stream claude` or `attach` streams a session, tell its
+    person (the status log, a desktop notification) and perhaps the agent
+    (a note at its next prompt or edit) when another live session of the
+    repo edits a file this one edited, once per session and file. Why:
+    today the stream sends `files.edited` and `list --live --touching`
+    answers when asked, but nothing tells anyone on its own. It is left out
+    of this change to be designed together with collaboration and comments
+    (people commenting on and talking to each other's live sessions), so
+    one model decides who is told what, where and when, instead of a
+    heads-up channel that the collaboration design would replace. Telling
+    the agent is also the one exception to passive observation and needs
+    its own review. PR #47 (and this change's earlier revisions) is the
+    prototype to take from: a poller of entire-api's overlaps route (`GET
+    …/stream/sessions/{id}/overlaps`, every 10 s and soon after each
+    `files.edited`), what was told kept beside the stream state
+    (`<state>.heads-up.json`) so a restart doesn't repeat it, desktop
+    notifications (argv only, at most one a minute), `--no-heads-up`, and
+    for the agent `UserPromptSubmit`/`PostToolUse` hooks passed with
+    `--settings` for the run. Its open questions: a root session idle over
+    an hour has no overlaps in entire-api's answer while a subagent still
+    edits. Where: `internal/stream/agentrun` (the run's background work),
+    `livestream` (the overlaps read and what was told), `internal/claude`
+    (the agent's note), and entire-api; designed with collaboration and
+    comments.
 
 ## Low
 
@@ -846,30 +845,30 @@ Edge cases, checks and tidying.
     place (`openSync(file, "w")`), both checked to stream whole. Where:
     `internal/pi` (`follow.go`), Pi's `dist/core/session-manager.js`.
 
-- **78. Branches.** _(Overlap heads-up)_ What: name the other session's branch in the status log
-    and `list --live`. Why: transcript records carry no branch,
-    so two sessions on different branches overlap as if on one, and the
-    heads-up can't say whether the overlap matters. Where: `session.open`
-    (`sessionsource`, a format bump) or the server's own lookup, then
-    `internal/stream/agentrun` (`overlapSentence`, `listlive.go`).
+- **78. Branches.** _(Edited files)_ What: name each session's branch in
+    `list --live`. Why: transcript records carry no branch, so two sessions
+    on different branches touch a file as if on one, and the list can't
+    say whether that matters. Where: `session.open` (`sessionsource`, a
+    format bump) or the server's own lookup, then `internal/stream/agentrun`
+    (`listlive.go`).
 
-- **79. Shell-command edits.** _(Overlap heads-up)_ What: count files changed by `rm`, `mv`,
+- **79. Shell-command edits.** _(Edited files)_ What: count files changed by `rm`, `mv`,
     `sed -i` and editors run through Bash. Why: only Claude's edit tools
-    count, so a file rewritten by a shell command overlaps with nothing.
+    count, so a file rewritten by a shell command is not in `files.edited`.
     Where: an agent-side parser in the agent package (`internal/claude`),
     behind `EditNaming`, deterministic from the transcript (a format bump).
 
-- **80. Heads-up in the replay tool.** _(Overlap heads-up)_ What: have `tools/stream-replay` set
+- **80. `files.edited` in the replay tool.** _(Edited files)_ What: have `tools/stream-replay` set
     `Edits` (the root and working folder from flags) and `--check` compare
     the server's stored paths (`stream_session_paths`) with the
     transcript's edits. Why: replays send no `files.edited` today, so the
     contract check doesn't cover it; only unit tests and the local
     end-to-end run do. Where: `tools/stream-replay` (`main.go`, `check.go`).
 
-- **81. Case-insensitive filesystems.** _(Overlap heads-up)_ What: fold path case on macOS and
+- **81. Case-insensitive filesystems.** _(Edited files)_ What: fold path case on macOS and
     Windows checkouts, or let the server match paths without case. Why:
     `Src/A.go` and `src/a.go` are one file there but two paths here, so
-    two sessions spelling it differently don't overlap. Where:
+    two sessions spelling it differently don't meet. Where:
     `sessionsource` edits (`edits.editPath`, a format bump) and
     `agentrun.ListLive`'s `--touching` paths, or entire-api's path
     match.

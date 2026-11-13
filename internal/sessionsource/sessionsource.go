@@ -84,10 +84,6 @@ type Options struct {
 	// MiB), the first time it is skipped; nil discards them. The line names
 	// the session but not the agent, for the caller to prefix.
 	Report func(string)
-	// Edited is called with the session's ID each time Next produces a
-	// files.edited event (not while ResetTo skips events), so the caller
-	// can ask about overlaps soon; nil ignores it. It must not block.
-	Edited func(sessionID string)
 }
 
 // Starter starts sessions on a livestream client.

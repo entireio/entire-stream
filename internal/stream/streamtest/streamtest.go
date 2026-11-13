@@ -219,23 +219,6 @@ type Ingest struct {
 	kinds   map[string][]string // by session ID
 	streams map[string][]string // by session ID, each stream ID once
 	bodies  [][]byte            // every request body received, in order
-	// overlaps is every session's overlaps answer; "" answers 404.
-	overlaps string
-	asked    []string // the sessions whose overlaps were asked for
-}
-
-// SetOverlaps sets every session's overlaps answer.
-func (in *Ingest) SetOverlaps(body string) {
-	in.mu.Lock()
-	defer in.mu.Unlock()
-	in.overlaps = body
-}
-
-// AskedFor returns the sessions whose overlaps were asked for.
-func (in *Ingest) AskedFor() []string {
-	in.mu.Lock()
-	defer in.mu.Unlock()
-	return slices.Clone(in.asked)
 }
 
 func NewIngest(t *testing.T) (*Ingest, string) {
@@ -268,17 +251,6 @@ func NewIngest(t *testing.T) (*Ingest, string) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]int{"ack": len(in.kinds[id])}) //nolint:errcheck // the client retries
-	})
-	mux.HandleFunc("GET /api/v0/repos/{repo}/stream/sessions/{session}/overlaps", func(w http.ResponseWriter, r *http.Request) {
-		in.mu.Lock()
-		defer in.mu.Unlock()
-		in.asked = append(in.asked, r.PathValue("session"))
-		if in.overlaps == "" {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, in.overlaps) //nolint:errcheck // the client retries
 	})
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)

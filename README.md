@@ -14,17 +14,18 @@ converted with the CLI's transcript library (Pi's through a streaming
 adapter in `internal/pi` until the CLI has one), so the live view folds like
 the checkpoint. The session's model is sent as a `config` event when a reply
 names a new one. Each successful edit through Claude's edit tools is sent
-as a `files.edited` event, for the [overlap heads-up](#overlap-heads-up).
+as a `files.edited` event, which [`list --live --touching`](#live-sessions-touching-files)
+asks about.
 Nothing can prompt or control the agent, and nothing is written to its
 settings or files: no hooks. The command is `entire stream`, the
 `entire-stream` binary from `cmd/entire-stream`.
 
 ```text
-entire stream claude [--context NAME] [--no-heads-up] [-- claude-args…]  start a Claude session and stream it
+entire stream claude [--context NAME] [-- claude-args…]   start a Claude session and stream it
 entire stream pi [--context NAME] [-- pi-args…]           start a Pi session and stream it
 entire stream droid [--context NAME] [-- droid-args…]     start a Droid session and stream it
 entire stream cursor [--context NAME] [-- cursor-agent-args…]  start a Cursor session and stream it
-entire stream attach claude:<session-id> [--context NAME] [--no-heads-up]  stream a session that is already open
+entire stream attach claude:<session-id> [--context NAME]  stream a session that is already open
 entire stream attach pi:<session-id> [--context NAME]      the same, for a Pi session
 entire stream attach droid:<session-id> [--context NAME]   the same, for a Droid session
 entire stream attach cursor:<session-id> [--context NAME]  the same, for a Cursor session
@@ -151,9 +152,8 @@ until Ctrl-C. A bare ID, a Claude subagent's ID and another checkout's
 session are refused.
 
 The flags are `--context NAME` (the `entire` login context), on `claude`,
-`pi`, `droid`, `cursor`, `attach` and `list --live`, `--no-heads-up` on
-`claude` and `attach` ([below](#overlap-heads-up)), and `list`'s `--live`,
-`--touching` and `--json`; `ENTIRE_CONTEXT=NAME entire stream …` works too (the
+`pi`, `droid`, `cursor`, `attach` and `list --live`, and `list`'s `--live`,
+`--touching` and `--json` ([below](#live-sessions-touching-files)); `ENTIRE_CONTEXT=NAME entire stream …` works too (the
 dispatcher forwards `ENTIRE_*`), but the CLI's global form `entire --context
 NAME stream …` does not: the CLI rejects `live` as an unknown command.
 Everything else comes from the environment:
@@ -238,25 +238,21 @@ Files, in `.entire/tmp/` (kept out of git: `/.entire/tmp/` is added to
 `.git/info/exclude` unless the CLI's `.entire/.gitignore` ignores it already):
 `streams/`, a `<session>.json` and its `.lock` per session (its stream ID and
 acked events; one `entire stream claude`, `pi`, `droid`, `cursor` or `attach`
-per session at a time) and, for a Claude session, its
-`<session>.heads-up.json` (the overlaps already told), and `logs/`, each session's status log (and `<log>.1`, its
+per session at a time), and `logs/`, each session's status log (and `<log>.1`, its
 older part once it passes 1 MiB). A symbolic link at `.entire`, `.entire/tmp`
 or one of these files is refused.
 
-### Overlap heads-up
+### Live sessions touching files
 
-When another live session of the repo edits a file this Claude session
-edited (through Claude's `Write`, `Edit`, `MultiEdit` or `NotebookEdit`,
-within the last 2 h, both sessions still open), `entire stream claude` and
-`entire stream attach claude:<id>` tell you once per other session and
-file: a `heads-up:` line in the session's log and a desktop notification
-(macOS, Linux; at most one a minute, later ones counted in the next).
-Nothing needs to be committed or pushed: overlaps come from the live
-edits. Claude itself is not told (it is only observed; telling the agent
-comes in a later change). `--no-heads-up` turns it off for the run.
-Whoever has write access to the repo sees its live sessions and their
-overlaps (the session page in Entire shows them too); with read access you
-see only your own sessions and no overlaps.
+A Claude session's successful edits through Claude's `Write`, `Edit`,
+`MultiEdit` or `NotebookEdit` are streamed as `files.edited` events (the
+paths relative to the checkout root), so Entire knows which live sessions
+of the repo edit which files. Nothing needs to be committed or pushed.
+Whoever has write access to the repo sees its live sessions; with read
+access you see only your own. Nothing tells you or the agent on its own
+while a session streams: `entire stream claude` and `attach` only send the
+edits (telling the person or the agent automatically is to be designed
+with collaboration and comments, [follow-up 82](docs/stream-followups.md)).
 
 `entire stream list --live` lists the repo's live sessions in Entire
 (session, agent, owner, last event); with `--touching`, only those that
@@ -280,10 +276,9 @@ Limits:
   stream goes quiet. `entire stream list` shows the new ID at the top, to
   `attach` it. The same holds for `/new`, `/resume` and `/fork` inside Pi,
   and for whatever switches sessions inside a running Droid.
-- Overlaps count only edits through Claude's edit tools (not shell
+- `files.edited` counts only edits through Claude's edit tools (not shell
   commands such as `rm`, `mv` or `sed -i`), only Claude sessions so far
-  (Pi, Droid and Cursor sessions neither cause nor get them), and name no
-  branch. An edit through a link or worktree outside the checkout isn't
+  (Pi, Droid and Cursor sessions send none), and names no branch. An edit through a link or worktree outside the checkout isn't
   counted (Claude's own `.claude/worktrees/<name>/` are).
 - Pi subagents (separate `pi` processes started by extensions) and Cursor
   subagents aren't linked or followed, nor are Droid's Workers (its

@@ -12,15 +12,13 @@ import (
 	"time"
 )
 
-// The reads of entire-api's live sessions beside the ingest: a session's
-// overlaps and the repo's live sessions. They use the client's credentials,
+// The read of entire-api's live sessions beside the ingest: the repo's
+// live sessions. It uses the client's credentials,
 // HTTP client and redirect rule (never followed), refresh the token after a
-// 401 and the target after a 409 wrong_cell once, and stop nothing: a
+// 401 and the target after a 409 wrong_cell once, and stops nothing: a
 // failure is the caller's to retry.
 
 const (
-	// maxOverlapsBytes bounds an overlaps answer (at most 50 items).
-	maxOverlapsBytes = 4 << 20
 	// maxListBytes bounds a live-session list: up to 200 sessions, each
 	// with its session.open body (up to 2 MiB on the server).
 	maxListBytes = 64 << 20
@@ -35,10 +33,6 @@ type ReadError struct {
 	StatusCode int    // HTTP status
 	Code       string // the server's error code; may be empty
 	Message    string // the server's message, or the start of its body
-	// JSONError: the body was entire-api's JSON error. A 404 without one
-	// comes from a router or proxy that doesn't know the route (an older
-	// entire-api), not from the route itself.
-	JSONError bool
 }
 
 func (e *ReadError) Error() string {
@@ -53,26 +47,6 @@ func (e *ReadError) Error() string {
 		what += " (a redirect, not followed: the login goes only to the configured API URL)"
 	}
 	return what
-}
-
-// Owner is who streams a session, as entire-api names them.
-type Owner struct {
-	ID string `json:"id"` // the account ID
-	// Login is the account's login, an automation's label, or empty when
-	// the server could not name the account.
-	Login string `json:"login"`
-}
-
-// Overlap is another open session (outside the asking session's family)
-// that edited one of the paths the asking session's family edited.
-type Overlap struct {
-	Path       string    `json:"path"`
-	SessionID  string    `json:"sessionId"`
-	FamilyRoot string    `json:"familyRoot"`
-	Owner      Owner     `json:"owner"`
-	LastEditAt time.Time `json:"lastEditAt"`
-	// Own is set when the asking session's owner streams it too.
-	Own bool `json:"own"`
 }
 
 // LiveOwner is a live session's owner in the list: a person's login, or a
@@ -94,23 +68,6 @@ type LiveSession struct {
 	// Raw is the server's item as sent, less its "open" (the session.open
 	// body, which can be large): the other keys, sorted.
 	Raw json.RawMessage `json:"-"`
-}
-
-// Overlaps is session sessionID's overlaps (its whole family's): newest
-// first, at most what the server sends (50). It is empty without write
-// access to the repo, and for a session that is closed or idle (no event within the
-// last hour). A session the caller may not see is a 404 ReadError.
-func (c *Client) Overlaps(ctx context.Context, sessionID string) ([]Overlap, error) {
-	if sessionID == "" {
-		return nil, errors.New("overlaps: empty session id")
-	}
-	var answer struct {
-		Overlaps []Overlap `json:"overlaps"`
-	}
-	if err := c.get(ctx, "/stream/sessions/"+url.PathEscape(sessionID)+"/overlaps", nil, maxOverlapsBytes, &answer); err != nil {
-		return nil, fmt.Errorf("overlaps of session %s: %w", sessionID, err)
-	}
-	return answer.Overlaps, nil
 }
 
 // LiveSessions is the repo's open live sessions (everyone's, for a caller
@@ -187,7 +144,7 @@ func (c *Client) get(ctx context.Context, path string, query url.Values, limit i
 			}
 		default:
 			res := parseResponse(status, data)
-			return &ReadError{StatusCode: status, Code: res.code, Message: res.message, JSONError: res.jsonError}
+			return &ReadError{StatusCode: status, Code: res.code, Message: res.message}
 		}
 	}
 }

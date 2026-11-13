@@ -217,13 +217,8 @@ func (s *Status) dropProblem(msg string) {
 
 // stopsStreaming tells the status lines that mean a stream, or all of
 // them, stopped (as opposed to retries and progress); notStreaming is the
-// agent's (NewStatus). The heads-up's lines never do: they quote server
-// data (a path may read "… stopped: …"), and the heads-up stopping (a
-// refused login for its questions) stops no stream.
+// agent's (NewStatus).
 func stopsStreaming(msg, notStreaming string) bool {
-	if strings.HasPrefix(msg, "heads-up") {
-		return false
-	}
 	if notStreaming != "" && strings.Contains(msg, notStreaming) {
 		return true
 	}

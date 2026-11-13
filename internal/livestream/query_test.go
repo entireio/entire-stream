@@ -12,7 +12,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 	"unicode/utf8"
 
 	"github.com/entireio/entire-stream/internal/livestream"
@@ -37,8 +36,8 @@ func writeString(w io.Writer, s string) {
 	}
 }
 
-// apiModel models entire-api's live-session reads: the overlaps route and
-// the list route with its touching filter, behind a bearer token.
+// apiModel models entire-api's live-session read: the list route with its
+// touching filter, behind a bearer token.
 type apiModel struct {
 	mu     sync.Mutex
 	token  string            // accepted token
@@ -66,7 +65,7 @@ func (m *apiModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		body, ok := m.answer[r.URL.Path]
 		if !ok {
-			writeJSON(w, http.StatusNotFound, compactError{"no live session with that id"})
+			writeJSON(w, http.StatusNotFound, compactError{"no such route"})
 			return
 		}
 		writeJSON(w, http.StatusOK, json.RawMessage(body))
@@ -91,21 +90,6 @@ func newAPIModel(t *testing.T, answer map[string]string) (*apiModel, *fakeCreds,
 	c := livestream.NewClient(livestream.Config{Credentials: creds})
 	t.Cleanup(c.Close)
 	return m, creds, c
-}
-
-func TestOverlapsAreRead(t *testing.T) {
-	t.Parallel()
-	_, _, c := newAPIModel(t, map[string]string{
-		"/api/v0/repos/repo-1/stream/sessions/s:agent:a1/overlaps": `{"$schema":"https://api.example/schemas/LiveSessionOverlaps.json","overlaps":[{"path":"src/a.go","sessionId":"o1:agent:x","familyRoot":"o1","owner":{"id":"u2","login":"bob"},"lastEditAt":"2026-11-09T10:00:00.000Z","own":false,"extra":1}]}`,
-	})
-	got, err := c.Overlaps(t.Context(), "s:agent:a1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []livestream.Overlap{{Path: "src/a.go", SessionID: "o1:agent:x", FamilyRoot: "o1", Owner: livestream.Owner{ID: "u2", Login: "bob"}, LastEditAt: time.Date(2026, 11, 9, 10, 0, 0, 0, time.UTC)}}
-	if len(got) != 1 || got[0] != want[0] {
-		t.Fatalf("Overlaps = %+v, want %+v", got, want)
-	}
 }
 
 func TestLiveSessionsAskTouchingPaths(t *testing.T) {
@@ -162,69 +146,10 @@ func TestReadsNeverFollowARedirect(t *testing.T) {
 	t.Cleanup(srv.Close)
 	c := livestream.NewClient(livestream.Config{Credentials: &fakeCreds{token: goodToken, apiURL: srv.URL, repoID: testRepo}})
 	t.Cleanup(c.Close)
-	_, err := c.Overlaps(t.Context(), "s1")
+	_, err := c.LiveSessions(t.Context(), nil)
 	var se *livestream.ReadError
 	if !errors.As(err, &se) || se.StatusCode != http.StatusTemporaryRedirect || hit.Load() {
 		t.Fatalf("err = %v (redirect followed: %v), want the 307 as a refusal", err, hit.Load())
-	}
-}
-
-func TestOverlapsOfAnUnknownSessionAreAnError(t *testing.T) {
-	t.Parallel()
-	_, _, c := newAPIModel(t, nil)
-	_, err := c.Overlaps(t.Context(), "nope")
-	var se *livestream.ReadError
-	if !errors.As(err, &se) || se.StatusCode != http.StatusNotFound || se.Code != "" || se.Message != "no live session with that id" || !se.JSONError {
-		t.Fatalf("err = %+v, want the 404 with the server's JSON error", se)
-	}
-}
-
-// An entire-api without the overlaps route answers from its router (chi's
-// plain-text 404) or, behind the gateway, a problem+json page: neither is
-// its JSON error.
-func TestARouteMissingIsNotAJSONError(t *testing.T) {
-	t.Parallel()
-	for name, h := range map[string]http.HandlerFunc{
-		"router": http.NotFound,
-		"gateway": func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Type", "application/problem+json")
-			w.WriteHeader(http.StatusNotFound)
-			writeString(w, `{"title":"Not Found","status":404,"detail":"not found"}`)
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			srv := httptest.NewServer(h)
-			t.Cleanup(srv.Close)
-			c := livestream.NewClient(livestream.Config{Credentials: &fakeCreds{token: goodToken, apiURL: srv.URL, repoID: testRepo}})
-			t.Cleanup(c.Close)
-			_, err := c.Overlaps(t.Context(), "s1")
-			var se *livestream.ReadError
-			if !errors.As(err, &se) || se.StatusCode != http.StatusNotFound || se.JSONError {
-				t.Fatalf("err = %+v, want a 404 that is not a JSON error", se)
-			}
-		})
-	}
-}
-
-func TestOverlapsRefreshTheTokenOnce(t *testing.T) {
-	t.Parallel()
-	_, creds, c := newAPIModel(t, map[string]string{
-		"/api/v0/repos/repo-1/stream/sessions/s1/overlaps": `{"overlaps":[]}`,
-	})
-	creds.token, creds.afterRefresh = staleToken, goodToken
-	if got, err := c.Overlaps(t.Context(), "s1"); err != nil || len(got) != 0 {
-		t.Fatalf("Overlaps = %v, %v", got, err)
-	}
-	creds.token, creds.afterRefresh = badToken, badToken
-	if _, err := c.Overlaps(t.Context(), "s1"); !errors.Is(err, livestream.ErrUnauthorized) {
-		t.Fatalf("err = %v, want ErrUnauthorized", err)
-	}
-	if token, target := creds.refreshes(); token != 2 || target != 0 {
-		t.Fatalf("refreshed the token %d and the target %d times, want once per read", token, target)
-	}
-	if c.Fatal() != nil {
-		t.Fatal("a refused read stopped the client")
 	}
 }
 
@@ -269,8 +194,8 @@ func newListClient(t *testing.T, h http.Handler) *livestream.Client {
 
 func TestALargeListIsRead(t *testing.T) {
 	t.Parallel()
-	// Three sessions with a 2 MiB session.open each: over the 4 MiB an
-	// overlaps answer may take, well within a list's bound.
+	// Three sessions with a 2 MiB session.open each: well within a list's
+	// bound.
 	c := newListClient(t, bigList(3, 2<<20))
 	got, err := c.LiveSessions(t.Context(), nil)
 	if err != nil || len(got) != 3 {

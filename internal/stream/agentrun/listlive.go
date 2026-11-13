@@ -138,6 +138,34 @@ func column(s string) string {
 	return "-"
 }
 
+// maxShownValue cuts each server value the list shows, in bytes.
+const maxShownValue = 120
+
+// clean is s stripped and cut to maxShownValue bytes on a rune boundary.
+func clean(s string) string {
+	s = strip(s)
+	if len(s) <= maxShownValue {
+		return s
+	}
+	n := maxShownValue
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
+}
+
+// strip drops from s what could change how a line reads where it is shown
+// (the terminal) or hide part of it: the characters entire-api refuses in a
+// path (sessionsource.MisleadingRune) and invalid UTF-8.
+func strip(s string) string {
+	return strings.Map(func(r rune) rune {
+		if sessionsource.MisleadingRune(r) || r == utf8.RuneError {
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(s, ""))
+}
+
 // ownerName is a live session's owner as the list shows it: the login,
 // else the label.
 func ownerName(o *livestream.LiveOwner) string {

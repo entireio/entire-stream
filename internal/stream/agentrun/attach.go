@@ -19,9 +19,8 @@ import (
 // close); then it writes the summary, leaving the stream open. Status goes
 // to the session's log. A client that stopped for good, or the session's
 // stream stopping, is the error (said once: the summary leaves it to the
-// error), with a hint when no --context was given. With headsUp, the
-// session's overlaps are told to its person (the status log, the desktop).
-func AttachSession(ctx context.Context, o Options, project *Checkout, status *Status, id, dir string, headsUp bool,
+// error), with a hint when no --context was given.
+func AttachSession(ctx context.Context, o Options, project *Checkout, status *Status, id, dir string,
 	follow func(ctx context.Context, st *LinkStarter) error,
 ) error {
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
@@ -50,13 +49,8 @@ func AttachSession(ctx context.Context, o Options, project *Checkout, status *St
 			endc <- nil
 		}
 	}()
-	stopHeadsUp := func() {}
-	if headsUp {
-		stopHeadsUp = StartHeadsUp(followCtx, s, id, status.Line)
-	}
 	err = follow(followCtx, s.Starter)
 	cancel()
-	stopHeadsUp() // before the client closes: it saves through the client
 	end := <-endc
 	fatal := s.Client.Fatal()
 	s.Client.Close()

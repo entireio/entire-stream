@@ -17,7 +17,7 @@ import (
 
 // The agent commands' synopses, as their -h starts them.
 const (
-	claudeUsage = "entire stream claude [--context NAME] [--no-heads-up] [-- claude-args...]"
+	claudeUsage = "entire stream claude [--context NAME] [-- claude-args...]"
 	piUsage     = "entire stream pi [--context NAME] [-- pi-args...]"
 )
 
@@ -28,9 +28,8 @@ const listCmd = "list"
 const agentHelpCmd = "agent-help"
 
 // entire stream itself (no command, -h, help) only lists the subcommands; each command's -h (and help <command>) describes
-// it, its flags (--context, not on version; --no-heads-up on claude and
-// attach; list's --live ones) and its environment; none mentions hooks or
-// the removed flags.
+// it, its flags (--context, not on version; list's --live ones) and its
+// environment; none mentions hooks or the removed flags.
 func TestHelpDescribesTheCommands(t *testing.T) {
 	t.Parallel()
 	run := func(args ...string) string {
@@ -41,7 +40,7 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		return out.String() + errout.String() // -h writes to stderr
 	}
 	const contextFlag = "context"
-	streaming := []string{contextFlag, "no-heads-up"} // claude's and attach's flags
+	streaming := []string{contextFlag} // claude's and attach's flags
 	top := []string{"entire stream [command]", "Run an agent here and stream its session:\n  claude ", "Other commands:\n  attach "}
 	for _, c := range []string{claude.Name, pi.Name, droid.Name, cursor.Name, attachCmd, listCmd, versionCmd} {
 		top = append(top, "\n  "+c+" ")
@@ -55,9 +54,9 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		"(no command)": {run(), top, topFlags},
 		"-h":           {run("-h"), top, topFlags},
 		"help":         {run("help"), top, topFlags},
-		"help pi":      {run("help", "pi"), []string{piUsage, "Runs Pi in this terminal"}, []string{contextFlag}},
+		"help pi":      {run("help", "pi"), []string{piUsage, "Runs Pi in this terminal"}, streaming},
 		"claude -h":    {run("claude", "-h"), []string{claudeUsage, "-- --resume <session-id>", "-- --continue", "Log: .entire/tmp/logs/claude-"}, streaming},
-		"pi -h":        {run("pi", "-h"), []string{piUsage, "--continue", ".entire/tmp/logs/"}, []string{contextFlag}},
+		"pi -h":        {run("pi", "-h"), []string{piUsage, "--continue", ".entire/tmp/logs/"}, streaming},
 		"attach -h":    {run(attachCmd, "-h"), []string{attachUsage, "pi:<session-id>", "Ctrl-C", "entire stream list"}, streaming},
 		"list -h":      {run("list", "-h"), []string{listUsage, "claude:<session-id>", "pi:<session-id>", "--live"}, strings.Fields(contextFlag + " json live touching")},
 		"version -h":   {run("version", "-h"), []string{versionUsage, ".entire/tmp/logs/"}, nil},

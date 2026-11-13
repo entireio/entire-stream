@@ -400,30 +400,6 @@ func TestEditPathsAreSentInNFC(t *testing.T) {
 	}
 }
 
-func TestEditedIsCalledPerFilesEditedProduced(t *testing.T) {
-	t.Parallel()
-	tr := editsTranscript(t, editsFixture, claudeEdits("/work/repo", "/work/repo/sub"))
-	var calls []string
-	// Through Options, as the Starter passes it.
-	s, err := newSource(tr, Options{Edited: func(id string) { calls = append(calls, id) }})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(s.close)
-	events := drain(t, s)
-	if n := len(edited(t, events)); len(calls) != n || n == 0 || calls[0] != tr.SessionID {
-		t.Fatalf("Edited called %v for %d files.edited events", calls, n)
-	}
-	// Skipping events (a resume) calls nothing.
-	calls = nil
-	if err := s.ResetTo(int64(len(events))); err != nil {
-		t.Fatal(err)
-	}
-	if len(calls) != 0 {
-		t.Fatalf("ResetTo called Edited %v", calls)
-	}
-}
-
 // A session launched through a link outside the checkout: Claude may spell
 // its edits through the link at launch, but a resume or attach knows only
 // the transcript's cwd. Both namings give the same events, so a ResetTo
@@ -462,10 +438,9 @@ func TestOutsideLaunchLinkGivesTheSameEvents(t *testing.T) {
 	}
 }
 
-// For a transcript rewritten in place, Edited follows the files.edited
-// events Next returns; the replay of what was already produced calls
-// nothing.
-func TestEditedIsNotCalledByARewriteReplay(t *testing.T) {
+// For a transcript rewritten in place, the replay of what was already
+// produced returns no files.edited event again.
+func TestARewriteReplayRepeatsNoFilesEdited(t *testing.T) {
 	t.Parallel()
 	lines := [][]transcript.Record{
 		{{Op: transcript.OpMessage, ID: "m1", Role: transcript.TypeAssistant, TS: ts("01"), Content: json.RawMessage("[" + toolUse("t1", "Write", "/r/a.go") + "]")}},
@@ -479,15 +454,14 @@ func TestEditedIsNotCalledByARewriteReplay(t *testing.T) {
 	tr.Open = func() (*os.File, error) { return os.Open(path) }
 	tr.NewAdapter = func() Adapter { adapters++; return &scripted{lines: lines} }
 	tr.RewritesInPlace = true
-	calls := 0
-	s, err := newSource(tr, Options{Edited: func(string) { calls++ }})
+	s, err := newSource(tr, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.close)
 	got := drain(t, s)
-	if calls != 1 {
-		t.Fatalf("Edited called %d times for the first edit", calls)
+	if n := len(edited(t, got)); n != 1 {
+		t.Fatalf("%d files.edited events for the first edit", n)
 	}
 	// The first line rewritten (longer, the same records) and two lines
 	// appended: the four events already produced are replayed, then the
@@ -497,8 +471,8 @@ func TestEditedIsNotCalledByARewriteReplay(t *testing.T) {
 	if adapters < 2 {
 		t.Fatal("the rewrite was not replayed")
 	}
-	if n := len(edited(t, got)); n != 2 || calls != n {
-		t.Fatalf("Edited called %d times for %d files.edited events returned, want 2", calls, n)
+	if n := len(edited(t, got)); n != 2 {
+		t.Fatalf("%d files.edited events returned, want 2", n)
 	}
 }
 

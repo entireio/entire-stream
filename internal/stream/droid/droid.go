@@ -217,7 +217,7 @@ func Attach(ctx context.Context, o agentrun.Options, ref, id string, errout io.W
 	}
 
 	// id may be a prefix: name the session by its full ID from here on.
-	return agentrun.AttachSession(ctx, o, project, status, session.ID, session.Dir, false, func(ctx context.Context, st *agentrun.LinkStarter) error {
+	return agentrun.AttachSession(ctx, o, project, status, session.ID, session.Dir, func(ctx context.Context, st *agentrun.LinkStarter) error {
 		return agent.Follow(ctx, cfg, session, st, nil)
 	})
 }

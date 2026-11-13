@@ -79,12 +79,8 @@ for tests `HTTPClient`, `FlushDelay`, `MinBackoff`, `MaxBackoff`),
 when another observer streams it), `Client.Open(ctx, sessionID, Source)`,
 `ReadSaved(dir)` (every session's saved stream, read without the locks),
 `Client.Close()`, `Stream.Flush(ctx)` (once the stream ended, why),
-`Stream.Stop()`, `Stream.Done()`; the reads beside the ingest,
-`Client.Overlaps(ctx, sessionID)` and `Client.LiveSessions(ctx, touching)`
-(a refusal is a `*ReadError`), and the session's heads-up file,
-`Client.LoadHeadsUp(sessionID)` / `SaveHeadsUp(sessionID, HeadsUp)` (only
-under the session's lock; `ErrHeadsUpUnreadable` for a file that isn't
-its heads-up). It consumes a `Source` (`ResetTo`, `Next`, `Ready`, `Format`;
+`Stream.Stop()`, `Stream.Done()`; the read beside the ingest,
+`Client.LiveSessions(ctx, touching)` (a refusal is a `*ReadError`). It consumes a `Source` (`ResetTo`, `Next`, `Ready`, `Format`;
 an error matching `ErrSourceChanged` starts a new stream) and `Credentials`
 (`Token`, `Target`, `RefreshToken`, `RefreshTarget`).
 
@@ -96,12 +92,11 @@ an error matching `ErrSourceChanged` starts a new stream) and `Credentials`
   503's `Retry-After`), token refresh on 401,
   re-routing on `wrong_cell`, resending from a lower ack by seeking the source,
   terminal refusals.
-- The reads' HTTP: the same credentials, refresh on 401 and `wrong_cell`
+- The read's HTTP: the same credentials, refresh on 401 and `wrong_cell`
   (once each), no redirect, bounded answers.
 - The thin stream state on disk (`.entire/tmp/streams/`, a file and a lock
-  per session, and a Claude session's `.heads-up.json` beside them, never
-  used through a symbolic link; an ack alone written at most every 2 s, a
-  resume resending what the server then drops), resuming after a restart, and
+  per session, never used through a symbolic link; an ack alone written at
+  most every 2 s, a resume resending what the server then drops), resuming after a restart, and
   deciding when a new stream is needed (also when the server holds an
   earlier run's `session.close` whose ack was lost).
 
@@ -144,8 +139,7 @@ where the optional `Subagents` (`SubagentNaming`: `ChildSessionID(agentID)`,
 the optional `Edits` (`EditNaming`: `Tools`, tool name → path fields;
 `Root`/`RootResolved`; `WorkDir`, resolved; `Rebase`) the agent-specific
 part of `files.edited`, and `RewritesInPlace` is set by an agent that rewrites its transcript in
-place. `Options.Edited(sessionID)` is called when a `files.edited` is
-produced, and `EditedPath(rel)` spells a path as `files.edited` sends it
+place. `EditedPath(rel)` spells a path as `files.edited` sends it
 (NFC, and whether entire-api keeps it). It implements `livestream.Source` internally and
 opens the stream itself, so agent layers never see the protocol.
 
@@ -499,21 +493,15 @@ package next to them, added to the root's commands, `attach` and `list`.
   (`agentrun.ListLive`, `listlive.go`): `livestream.LiveSessions`, with the paths given or the
   working tree's changed files (`git --no-optional-locks status`), every
   server value stripped.
-- The overlap heads-up of a Claude session (`claude` and `attach`, off with
-  `--no-heads-up`): the poller (`agentrun`'s `headsup.go`: `StartHeadsUp` asks for the
-  root session's overlaps every 10 s and after `Options.Edited`, tells the
-  status log and the desktop once per overlap, keeps what was told through
-  `LoadHeadsUp`/`SaveHeadsUp`) and desktop notifications (`notify.go`: argv
-  only, at most one a minute). It only reads and tells the person: the
-  agent is not told (its note comes in a later change).
-  `--no-heads-up` turns it off ([the heads-up](specs/claude-stream.md#overlap-heads-up)).
+  Nothing runs in the background of `claude` or `attach` to tell the
+  person or the agent of other sessions' edits ([follow-up 82](stream-followups.md)).
 - `entire stream version`: the build (`Version`: the release version
   goreleaser sets with `-X`, else the module version Go stamped, else `dev`,
   then the commit from `debug.ReadBuildInfo`).
 
 Its flags are `--context NAME` (on `claude`, `pi`, `droid`, `cursor`,
-`attach` and `list --live`), `--no-heads-up` (on `claude` and `attach`) and
-`list`'s `--live`, `--touching` and `--json`; everything else comes from the environment: the checkout is the
+`attach` and `list --live`) and `list`'s `--live`, `--touching` and
+`--json`; everything else comes from the environment: the checkout is the
 git root of the current folder, `claude`, `pi`, `droid`, `cursor-agent` and
 `entire` are run from `PATH`, Claude's home is `$CLAUDE_CONFIG_DIR` (else
 `~/.claude`), Pi's is `$PI_CODING_AGENT_DIR` (else `~/.pi/agent`), Droid's
@@ -541,7 +529,7 @@ by `.github/workflows/release.yml` on a `v*` tag.
 | An agent driven over ACP | An agent package whose trigger is the ACP connection instead of file watching (a sibling of `FileWatch` in `trigger` if more than one agent needs it) | Nothing; it calls the same `Changed` / `Ended` |
 | The repo's redaction settings (custom rules, PII) | A CLI helper that loads a repo's redaction config, called by the agent commands (`internal/stream`) before streaming; `sessionsource` keeps calling `redact.JSONLBytes` | Format bump, or the config's fingerprint in the format |
 | Turn lifecycle (`turn.start`, `turn.end`) | Markers from the CLI adapter, turned into events in `sessionsource` | Format version bump; agent packages unchanged |
-| The heads-up for another agent (Pi, Droid, Cursor, Codex) | Its agent package sets `Transcript.Edits` | Nothing in `sessionsource` or `livestream` |
+| `files.edited` for another agent (Pi, Droid, Cursor, Codex) | Its agent package sets `Transcript.Edits` | Nothing in `sessionsource` or `livestream` |
 | `subagent.spawned` for another agent | Its agent package sets `Transcript.Subagents`; its CLI adapter sets `result.agent.id` | Nothing in `sessionsource` |
 | New event kinds in general | Produced in `sessionsource`, sent unchanged by `livestream` | `livestream` only if the kind needs special handling (it shouldn't) |
 | Heartbeat | `livestream` (outside the seq space) | Needs the server's empty-batch support first |

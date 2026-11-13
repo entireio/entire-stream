@@ -38,9 +38,11 @@ In:
 - `entire stream claude`: start the stream and run `claude` in the same
   terminal; `entire stream attach`, `entire stream list`.
 - Each successful edit as a `files.edited` event (`sessionsource/6`), and
-  the [overlap heads-up](#overlap-heads-up): other live sessions of the repo
-  that edited the same files, told to the person (telling Claude comes in
-  a later change); `entire stream list --live`.
+  `entire stream list --live [--touching [paths…]]`: the repo's live
+  sessions, or those that edited given files ([below](#live-sessions-touching-files)).
+  Telling the person or the agent automatically while a session streams is
+  not in this change: it is to be designed with collaboration and comments
+  ([follow-up 82](../stream-followups.md)).
 - Resume after network failures and process restarts without losing or
   duplicating anything.
 
@@ -81,7 +83,7 @@ Dependencies point down only. No package imports a sibling or a package above it
 | `internal/entireapi` | Token and repo target from the `entire` CLI, caching | Everything else | stdlib (`os/exec`) |
 | `internal/stream` | `entire stream`: a cobra root that only lists its subcommands; `attach` and `list`, which route a session to its agent's command; `version`, `agent-help` | Any agent's internals | `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra` |
 | `internal/stream/claude` (and `stream/pi`, `stream/droid`, `stream/cursor`) | One agent's command (`entire stream claude`): its flags and `-h`, the reading of claude's arguments, its run, `Attach` and `List` | Another agent | `stream/agentrun`, `internal/claude`, `spf13/cobra` |
-| `internal/stream/agentrun` | What the agent commands share: the checkout (git) and its state folder, the stream (`StartStreaming`), running the agent (`Launch`), `AttachSession`, the status and its logs, the heads-up's poller (`StartHeadsUp`) and `list --live` (`ListLive`) | Any agent | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` |
+| `internal/stream/agentrun` | What the agent commands share: the checkout (git) and its state folder, the stream (`StartStreaming`), running the agent (`Launch`), `AttachSession`, the status and its logs, and `list --live` (`ListLive`) | Any agent | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` |
 
 The agent package's only jobs are *where* the transcript is and *when* it
 changed. Code it took from the prototype's `internal/streamobserver` (safe
@@ -135,12 +137,9 @@ func (s *Stream) Flush(ctx context.Context) error // send all the source has now
 func (s *Stream) Stop()                           // stop sending; the stream stays open for a later resume
 func (s *Stream) Done() <-chan struct{}           // closed once session.close is acked, the stream failed, or Stop
 
-// The reads beside the ingest (the overlap heads-up); a refusal is a *ReadError
-// {StatusCode, Code, Message, JSONError}.
-func (c *Client) Overlaps(ctx context.Context, sessionID string) ([]Overlap, error)      // the session's family's overlaps
+// The read beside the ingest (list --live); a refusal is a *ReadError
+// {StatusCode, Code, Message}.
 func (c *Client) LiveSessions(ctx context.Context, touching []string) ([]LiveSession, error) // the repo's live sessions; at most MaxTouching (100) paths
-func (c *Client) LoadHeadsUp(sessionID string) (HeadsUp, error) // what was told ({Seen, Given []OverlapKey}); the session must be claimed
-func (c *Client) SaveHeadsUp(sessionID string, h HeadsUp) error
 
 // The source ends a stream: session.close is its last event, and the stream
 // is finished once the server acks it.
@@ -185,9 +184,8 @@ type Session interface {
 }
 
 type Options struct {
-	CLIVersion, StreamVersion string                 // session.open cliVersion (the installed entire CLI's) and streamVersion (this build's)
-	Report                    func(string)           // a skipped line's report; nil discards it
-	Edited                    func(sessionID string) // called when Next produces a files.edited; must not block
+	CLIVersion, StreamVersion string       // session.open cliVersion (the installed entire CLI's) and streamVersion (this build's)
+	Report                    func(string) // a skipped line's report; nil discards it
 }
 
 func NewStarter(c *livestream.Client, opts Options) *Starter
@@ -424,10 +422,6 @@ edits.
 - A path twice in one line is sent once, where it first appears, with its
   latest time.
 
-`Options.Edited(sessionID)` is called each time `Next` produces a
-`files.edited` (not while `ResetTo` skips events, nor in a rewrite's
-replay), so `entire stream` can ask for overlaps soon (below).
-
 `Source.Format()` is the event rules' version `sessionsource/6`
 (`sessionsource.Format`; 2 added `subagent.spawned`, so `sessionsource/1`
 streams restart once; 3 added the line limit, which skips lines the earlier
@@ -635,9 +629,6 @@ a stream whose target lookup fails at open (the POSTs retry it).
   neither (none released), the locks are not enforced.
 - On Windows a state file's rename fails while another process reads it
   without sharing deletion: the write retries it for up to a second.
-- A Claude session's heads-up, `<name>.heads-up.json`, sits beside its
-  file, under the same lock and the same no-link rules (see the
-  [overlap heads-up](#overlap-heads-up)); `ReadSaved` skips it.
 - An earlier build's single `streaming.json` is not read: a session it had
   open starts a new stream (the server replaces the old one's events). It
   and its `streaming.json.lock` are left in place: a run of that build may
@@ -789,8 +780,8 @@ prototype's `internal/streamobserver` (`store.go`, `watch.go`,
 ## `entire stream`
 
 ```text
-entire stream claude [--context NAME] [--no-heads-up] [-- claude-args…]   start a Claude session and stream it
-entire stream attach claude:<session-id> [--context NAME] [--no-heads-up]  stream a session that is already open
+entire stream claude [--context NAME] [-- claude-args…]   start a Claude session and stream it
+entire stream attach claude:<session-id> [--context NAME]  stream a session that is already open
 entire stream list                                         recent sessions of this checkout, as claude:<id>
 entire stream list --live [--touching [paths…]] [--json] [--context NAME]  the repo's live sessions in Entire
 entire stream version                                      this build's version
@@ -807,8 +798,7 @@ command's `-h`.
 
 `--context NAME` is on `claude`, `attach` and `list --live`
 (`ENTIRE_CONTEXT` works too; the CLI's global `entire --context NAME stream
-…` does not reach plugins), `--no-heads-up` on `claude` and `attach` (Pi,
-Droid and Cursor attaches accept and ignore it). `list` without `--live`
+…` does not reach plugins). `list` without `--live`
 needs no credentials; `--touching`, `--json` and `--context` without
 `--live` are refused. The rest comes from
 the environment: the checkout is the git root of the current folder;
@@ -981,86 +971,29 @@ it ran in relative to the checkout root (`.` for the root), the last write
 when `.entire/tmp/streams/` has the session. Empty: "no Claude
 sessions in this checkout". Read only: no credentials, no state written, the
 stream state read without its locks and never through a symbolic link.
-With `--live`, see the [overlap heads-up](#overlap-heads-up).
+With `--live`, see [below](#live-sessions-touching-files).
 
-### Overlap heads-up
+### Live sessions touching files
 
-While `entire stream claude` or `entire stream attach claude:<id>` streams a
-session, it asks entire-api for the root session's overlaps. The server
-works them out when asked, from the `files.edited` paths: for each path the
-session's family (it, its subagents, its parent) edited, the other open
-sessions of the repo, outside the family, that edited it within the last
-2 h (open: an event within the live-session idle window, 1 h). Nothing needs
-to be committed or pushed: overlaps come from the live edits. Whoever has
-write access to the repo sees its live sessions and their overlaps; with
-read access the overlaps are empty and the list holds only the caller's own
-sessions.
+From the `files.edited` paths, entire-api knows which open live sessions of
+the repo edited which files. Nothing needs to be committed or pushed.
+Whoever has write access to the repo sees its live sessions; with read
+access the list holds only the caller's own sessions.
 
-Reads (`livestream`, beside the ingest, with its credentials and HTTP
-client): `GET …/stream/sessions/{id}/overlaps` → `{"overlaps":[{path,
-sessionId, familyRoot, owner{id, login}, lastEditAt, own}]}` (at most 50,
-newest first; `own`: the caller owns it too; `login` may be empty) and
-`GET …/stream/sessions?touching=<path>…` → `{"sessions":[…]}` (items gain
-`touching`, the asked paths they edited). Redirects are never followed; a
-401 refreshes the token and a 409 `wrong_cell` the target once each; each
-read is bounded to 15 s and its answer to 4 MiB (overlaps) or 64 MiB (the
-list, whose items carry their `session.open` body; follow-up 76). Any other
-answer is a `*livestream.ReadError` (`JSONError` tells entire-api's JSON
-error from a router's or a proxy's page).
+The read (`livestream`, beside the ingest, with its credentials and HTTP
+client): `GET …/stream/sessions?touching=<path>…` → `{"sessions":[…]}`
+(items gain `touching`, the asked paths they edited). Redirects are never
+followed; a 401 refreshes the token and a 409 `wrong_cell` the target once
+each; the read is bounded to 15 s and its answer to 64 MiB (the items carry
+their `session.open` body; follow-up 76). Any other answer is a
+`*livestream.ReadError`, its message cut to 200 bytes at a rune boundary.
 
-The poller (`stream/agentrun`):
-
-- It asks once the session's stream has started (the server doesn't know
-  the session before `session.open`; until then it checks every 500 ms, so
-  the first question follows the start), then every 10 s, and 2 s
-  after the latest `files.edited` signal (`Options.Edited`): signals
-  coalesce, and a burst can't put the question off past 4 s after its first
-  signal nor past the next periodic one. The root session is asked about:
-  the route covers its subagents. A root idle for over an hour (the
-  live-session idle window) has no overlaps in entire-api's answer (`[]`)
-  even while a subagent of it edits, so nothing is reported until the root
-  has an event again: nothing is lost, only delayed (follow-up 82).
-- An overlap is (the other session's family root, or its ID when empty;
-  path), so a session and its subagents editing one file are one overlap. A
-  new one is written to the status log (`heads-up: "<login>"'s live session
-  also edited "<path>" 3 min ago and is still running. (session <id>)`) and
-  shown on the desktop. A later edit of the same pair is not told again.
-- A failure is reported once per distinct message (`heads-up: cannot ask
-  for overlaps (retrying): …`) until a question succeeds, and retried at the
-  next one. The questions stop for the run on a refused login
-  (`ErrUnauthorized`) or a 404 that isn't entire-api's JSON error (an
-  entire-api without the route): `heads-up off: …`. The route's own 404 (a
-  session it doesn't know yet) is retried, and not reported until a
-  question has succeeded this run: the first questions may come before
-  `session.open` is acked.
-- What was told is kept in `.entire/tmp/streams/<state file>.heads-up.json`
-  (`{sessionId, seen, given}`, each the 1,024 newest keys, the file at most
-  4 MiB), read and written through the state directory's `os.Root` (never
-  through a link), only while this run holds the session's lock, so a
-  restart, resume or attach doesn't tell it again. `given` (the overlaps
-  given to the agent, by a build that gives it notes) is kept as loaded,
-  so switching builds doesn't give them again. A file that isn't this
-  session's heads-up (corrupt, another session's, too large, not a regular
-  file) is reported and replaced by the next save; one that can't be read
-  for another reason (I/O) is left alone for the run (heads-ups may repeat
-  after a restart). A failed save is reported once.
-- Desktop: macOS `osascript` (an `on run argv` script; the title and text
-  are its arguments, never script), Linux `notify-send --app-name=Entire`
-  (`<`, `>`, `&` escaped), none elsewhere; title `Entire: also editing`. At
-  most one a minute: lines that come sooner wait and are counted in the
-  next (`… (and N more)`), shown at a later question; lines still waiting
-  when the run ends are not shown (they are in the status log). The
-  notifier gets at most 5 s and is stopped when the run ends. A failing
-  notifier is reported once.
-- Every server value shown unquoted (the status log, the list's columns, a
-  notification) has the characters `MisleadingRune` names and invalid UTF-8
-  dropped.
-
-The heads-up only reads and tells the person: Claude is not told, and
-nothing is passed to it or written to its settings (the agent's note, a
-hook passed for the run, comes in a later change). `--no-heads-up` turns
-it off (no questions, no notifications); the session page in Entire still
-shows overlaps.
+`entire stream claude` and `attach` run nothing in the background to tell
+the person or Claude of another session's edits: they only send
+`files.edited`. Telling either automatically while streaming (a heads-up in
+the status log or on the desktop, a note to the agent) is to be designed
+together with collaboration and comments (follow-up 82; PR #47 is the
+earlier prototype).
 
 `entire stream list --live [--touching [paths…]] [--json] [--context NAME]`
 lists the repo's live sessions from the list route: `SESSION`, `AGENT`,
@@ -1078,7 +1011,9 @@ path; ones the server wouldn't keep left out, which is said; the first 100,
 which is said). No changed files: said on stderr, and nothing asked (with
 `--json`, `{"sessions":[]}`). `--json` prints the server's items, less each
 one's `open`, as `{"sessions":[…]}`, with misleading characters escaped as
-`\uXXXX` and invalid UTF-8 as `\ufffd`. It writes nothing in the checkout.
+`\uXXXX` and invalid UTF-8 as `\ufffd`. Every server value the table
+shows has the characters `MisleadingRune` names and invalid UTF-8 dropped.
+It writes nothing in the checkout.
 
 ### `entire stream version`
 
@@ -1136,30 +1071,17 @@ Each package with fakes at its boundary:
   fixture gives `files.edited` after its line's other events, with the
   `tool_use`'s time, every `ResetTo(n)` equal to a straight read, launch
   and resume spellings (links, a subfolder) giving the same events, failed,
-  restated and invalid edits not sent, paths in NFC, batches of 100, and
-  `Options.Edited` once per event produced (not in a replay); the same
+  restated and invalid edits not sent, paths in NFC, batches of 100, none
+  repeated by a rewrite's replay; the same
   tests on Windows with the roots on `C:`, and Windows spellings (drive
   letters, `\`, any case, other drives and shares) there.
 - `claude`: transcript files written line by line, with a recording
   `Starter`; a subagent's edits on its child stream, Claude worktrees
   re-rooted.
-- `livestream`'s reads and heads-up file: an `httptest` model of the
-  overlaps and list routes (refresh once after 401 and `wrong_cell`, no
-  redirect, a 404 without JSON, bounds, cut messages); the heads-up file
-  across a restart, only under the lock, never through a link, bounded,
-  replaced when unreadable.
-- The heads-up in `stream/agentrun`: the poller against a fake (each overlap told
-  once, also after a restart; failures reported once, the session-unknown
-  404 only after an answer; stopping on a permanent one; a notifier stopped
-  with the run; asked again after an edit, once after a burst), the status
-  line sanitized and bounded, desktop notifications as arguments, at most
-  one a minute; a fake `claude` whose person hears of an overlap once (the
-  status log, the desktop) while its arguments stay its own; the heads-up
-  from an `httptest` overlaps route through the client and the poller to
-  the status log and the desktop (a family is one overlap, a restart tells
-  nothing again); `--no-heads-up`, `attach` telling the person, a claude
-  subcommand asking nothing; `list --live` with and without paths, NFC,
-  `git status`, `--json`.
+- `livestream`'s read: an `httptest` model of the list route (refresh
+  once after 401 and `wrong_cell`, no redirect, bounds, cut messages).
+- `list --live` in `stream/agentrun`: with and without paths, NFC, `git
+  status`, `--json`, every server value stripped.
 - `stream/claude`: a fake `claude` script (recording its arguments, writing a
   transcript for its `--session-id` or `--resume`) and a fake ingest; no
   request carries a planted secret, and a failing scanner stops the stream

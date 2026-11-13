@@ -32,17 +32,8 @@ func defaults(flags *flag.FlagSet) string {
 }
 
 // Options are the flags of the commands that stream (claude, attach).
-type Options struct {
-	Context   string
-	NoHeadsUp bool // --no-heads-up (claude and attach only)
-}
+type Options struct{ Context string }
 
 func (o *Options) Define(flags *flag.FlagSet) {
 	flags.StringVar(&o.Context, "context", "", "Entire login `NAME` (default: $ENTIRE_CONTEXT, then the active one)")
-}
-
-// DefineHeadsUp adds --no-heads-up, of the commands that stream Claude
-// sessions.
-func (o *Options) DefineHeadsUp(flags *flag.FlagSet) {
-	flags.BoolVar(&o.NoHeadsUp, "no-heads-up", false, "Claude sessions: don't tell (the log, the desktop) of other live sessions editing the same files")
 }

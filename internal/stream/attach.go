@@ -18,7 +18,7 @@ import (
 // attachCmd is entire stream attach's name.
 const attachCmd = "attach"
 
-const attachUsage = "entire stream attach claude:<id>|pi:<id>|droid:<id>|cursor:<id> [--context NAME] [--no-heads-up]"
+const attachUsage = "entire stream attach claude:<id>|pi:<id>|droid:<id>|cursor:<id> [--context NAME]"
 
 // attachAbout describes `entire stream attach` in its -h.
 const attachAbout = `Streams a session that is already open, claude:<session-id>,
@@ -33,7 +33,6 @@ problems. Get the reference from 'entire stream list'.
 func attachFlags(o *agentrun.Options, errout io.Writer) *flag.FlagSet {
 	flags := agentrun.NewFlagSet("entire stream attach", attachUsage, attachAbout, errout)
 	o.Define(flags)
-	o.DefineHeadsUp(flags)
 	return flags
 }
 

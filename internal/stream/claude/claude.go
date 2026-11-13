@@ -32,13 +32,11 @@ func Command(in io.Reader, out, errout io.Writer) *cobra.Command {
 	})
 }
 
-const claudeUsage = "entire stream claude [--context NAME] [--no-heads-up] [-- claude-args...]"
+const claudeUsage = "entire stream claude [--context NAME] [-- claude-args...]"
 
 // claudeAbout describes `entire stream claude` in its -h.
 const claudeAbout = `Runs Claude in this terminal and streams the session to Entire while it
-runs. Arguments after -- go to Claude. When another live session of the
-repo edits a file this one edited, you hear of it (the log, a desktop
-notification); --no-heads-up turns that off.
+runs. Arguments after -- go to Claude.
 
 Examples:
   entire stream claude
@@ -63,7 +61,6 @@ type claudeOptions struct {
 func claudeFlags(o *claudeOptions, errout io.Writer) *flag.FlagSet {
 	flags := agentrun.NewFlagSet("entire stream claude", claudeUsage, claudeAbout, errout)
 	o.Define(flags) // agentrun.Options'
-	o.DefineHeadsUp(flags)
 	return flags
 }
 
@@ -128,15 +125,6 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 	if err != nil {
 		return err
 	}
-	// The heads-up: only the root session is asked about (its family's
-	// overlaps), after the claim (its file is read under it). Nothing is
-	// asked before the session's stream starts: a claude subcommand (claude
-	// mcp …) starts none.
-	stopHeadsUp := func() {}
-	if !o.NoHeadsUp {
-		stopHeadsUp = agentrun.StartHeadsUp(ctx, s, id, status.Line)
-	}
-	defer stopHeadsUp()
 	err = agentrun.Launch(ctx, agentrun.LaunchConfig{
 		Bin: claudeBin, Args: claudeArgs, Dir: dir, In: in, Out: out, Errout: errout,
 		Program: claudeBinName,
@@ -148,7 +136,6 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 		},
 		Status: status, Log: logPath,
 	})
-	stopHeadsUp()    // before the client closes: it saves through the client
 	s.Client.Close() // its last reports go to stderr, before the summary
 	status.Summary(s.Starter.Started(), project.Repo, true)
 	return err
@@ -245,7 +232,7 @@ func Attach(ctx context.Context, o agentrun.Options, ref, id string, errout io.W
 		return fmt.Errorf("attach %s: %w", ref, err)
 	}
 
-	return agentrun.AttachSession(ctx, o, project, status, id, session.Dir, !o.NoHeadsUp, func(ctx context.Context, st *agentrun.LinkStarter) error {
+	return agentrun.AttachSession(ctx, o, project, status, id, session.Dir, func(ctx context.Context, st *agentrun.LinkStarter) error {
 		return agent.Follow(ctx, cfg, session, st, nil)
 	})
 }
