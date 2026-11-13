@@ -350,6 +350,38 @@ func TestLinesWithoutRecordsTakeNoSeq(t *testing.T) {
 	}
 }
 
+// Each records event tells the transcript bytes its line ends at, and
+// Position the bytes up to the last whole line read: lines that produce no
+// event count, a line not yet whole doesn't.
+func TestEventsTellTheirTranscriptPosition(t *testing.T) {
+	data := readFixture(t, fixtures[0])
+	var want []int64 // the end of each line that produces a records event
+	a := transcript.NewClaudeAdapter()
+	end := int64(0)
+	for line := range bytes.Lines(data) {
+		end += int64(len(line))
+		if len(a.Feed(line)) > 0 {
+			want = append(want, end)
+		}
+	}
+	silent := `{"type":"summary","summary":"s","leafUuid":"x"}` + "\n"
+	partial := `{"type":"assistant","timestamp":"2026-03-18T01:00:00.000Z"`
+	path := writeTemp(t, append(bytes.Clone(data), silent+partial...))
+	s := newTestSource(t, fileTranscript(path))
+	got := recordsEvents(drain(t, s))
+	if len(got) != len(want) {
+		t.Fatalf("%d records events, want %d", len(got), len(want))
+	}
+	for i, e := range got {
+		if e.Pos != want[i] {
+			t.Fatalf("records event %d: Pos %d, want %d (the end of its line)", i, e.Pos, want[i])
+		}
+	}
+	if p, whole := s.Position(), int64(len(data)+len(silent)); p != whole {
+		t.Errorf("Position %d after the last event, want %d: the silent line in, the partial one out", p, whole)
+	}
+}
+
 func TestSessionOpenIsFirstAndStable(t *testing.T) {
 	tr := fileTranscript(fixtures[0])
 	first := drain(t, newTestSource(t, tr))[0]

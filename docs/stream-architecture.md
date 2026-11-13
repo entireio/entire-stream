@@ -47,7 +47,7 @@ protocol    │ livestream                                             │ ─�
 
 | Layer | Package | Imports | Must not know |
 | --- | --- | --- | --- |
-| Command | `internal/stream` (binary `cmd/entire-stream`): the root command, `attach` and `list` | `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra` | any agent's internals |
+| Command | `internal/stream` (binary `cmd/entire-stream`): the root command, `attach` and `list` | `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) | any agent's internals |
 | Command | `internal/stream/claude`, `stream/pi`, `stream/droid`, `stream/cursor`: one agent's command, its `attach` and `list` | `stream/agentrun`, its own agent package, `spf13/cobra` | another agent |
 | Command | `internal/stream/agentrun`: what the agent commands share (checkout, state folder, launch, attach, status and logs; the temporary self-update) | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` | any agent |
 | Agent | `internal/claude` | `sessionsource`, `trigger`, `cli/transcript` (adapter constructor only), `localfs` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings |
@@ -471,8 +471,10 @@ package next to them, added to the root's commands, `attach` and `list`.
   refused), that agent's `Locate`, then its `Follow` with no end until
   Ctrl-C or SIGTERM, which leave the stream open.
 - `entire stream list`: `claude.List`, `pi.List`, `droid.List` and
-  `cursor.List` merged newest first, as `claude:<id>`, `pi:<id>`,
-  `droid:<id>` and `cursor:<id>`, printed with the stream state's marks (an
+  `cursor.List` merged newest first, keeping those the stream state has or
+  a run is streaming, as `claude:<id>`, `pi:<id>`,
+  `droid:<id>` and `cursor:<id>`, printed as a table with a header and the
+  stream state's marks, styled as the CLI's tables (an
   agent's failure is reported and the others' rows still print); read only,
   without credentials.
 - `entire stream version`: the build (`Version`: the release version

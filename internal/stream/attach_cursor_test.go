@@ -20,8 +20,9 @@ const (
 )
 
 // attach cursor:<id> streams the session until Ctrl-C, which leaves the
-// stream open; list shows it as a cursor: reference beside the Claude
-// sessions, newest first.
+// stream open; list then shows it as a cursor: reference, its streamer
+// stopped and all sent, and not the checkout's never-streamed Claude
+// session.
 func TestAttachAndListCursor(t *testing.T) {
 	e := newAttachEnv(t)
 	streamtest.CursorEnv(t)
@@ -36,15 +37,6 @@ func TestAttachAndListCursor(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var out, errout bytes.Buffer
-	if err := Run(t.Context(), []string{listCmd}, strings.NewReader(""), &out, &errout); err != nil {
-		t.Fatalf("list: %v\n%s", err, errout.String())
-	}
-	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
-	if len(lines) != 2 || strings.Fields(lines[0])[0] != "cursor:"+cursorID || strings.Fields(lines[0])[1] != "sub" || strings.Fields(lines[1])[0] != "claude:"+attachedID {
-		t.Fatalf("list printed\n%s\nwant cursor:%s in sub, then claude:%s\n%s", out.String(), cursorID, attachedID, errout.String())
-	}
-
 	stop := e.attach(t, "cursor:"+cursorID)
 	streamtest.WaitFor(t, "the Cursor session's records", func() bool { return len(e.in.Stored(cursorID)) == 3 })
 	streamtest.AppendTo(t, file, streamtest.CursorU2+"\n")
@@ -55,6 +47,15 @@ func TestAttachAndListCursor(t *testing.T) {
 	}
 	if got := e.in.Stored(cursorID); slices.Contains(got, streamtest.KindClose) {
 		t.Errorf("stored %v, want the stream left open", got)
+	}
+	// list shows the attached Cursor session (it ran in sub), not the
+	// never-streamed Claude one.
+	var out, errout bytes.Buffer
+	if err := Run(t.Context(), []string{listCmd}, strings.NewReader(""), &out, &errout); err != nil {
+		t.Fatalf("list: %v\n%s", err, errout.String())
+	}
+	if rows := listRows(t, out.String()); len(rows) != 1 || strings.Fields(rows[0])[0] != "cursor:"+cursorID || listCells(rows[0])[3] != streamerStopped || listCells(rows[0])[5] != transcriptAllSent {
+		t.Fatalf("list printed\n%s\nwant only cursor:%s, stopped, all sent\n%s", out.String(), cursorID, errout.String())
 	}
 	if log := streamtest.StatusLogs(t, e.repo); !strings.Contains(log, "attached to Cursor session "+cursorID) {
 		t.Errorf("attach does not say which session it attached:\n%s", log)
