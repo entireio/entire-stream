@@ -26,7 +26,7 @@ entire stream attach claude:<session-id> [--context NAME]  stream a session that
 entire stream attach pi:<session-id> [--context NAME]      the same, for a Pi session
 entire stream attach droid:<session-id> [--context NAME]   the same, for a Droid session
 entire stream attach cursor:<session-id> [--context NAME]  the same, for a Cursor session
-entire stream list                                         this checkout's sessions, as claude:<id>, pi:<id>, droid:<id> and cursor:<id>
+entire stream list                                         the sessions streamed from this checkout, as claude:<id>, pi:<id>, droid:<id> and cursor:<id>
 entire stream version                                      this build: release (or pseudo-) version and commit
 entire stream agent-help [command] [--json]
 ```
@@ -58,7 +58,7 @@ In the checkout (its root or any folder inside it; the agent runs there):
 entire stream claude                          # a new session; then use Claude as usual
 entire stream claude -- --resume <session>    # everything after -- goes to claude
 entire stream claude -- --continue            # the newest session of this folder
-entire stream list                            # claude:<id>, folder, last write, size, stream
+entire stream list                            # the streamed sessions: claude:<id>, last write, size, streamer, sent/acked, bytes out of date
 entire stream attach claude:<session>         # a Claude started without entire stream; Ctrl-C stops
 entire stream pi                              # a new Pi session
 entire stream pi -- --continue                # the newest Pi session of this folder
@@ -203,7 +203,11 @@ too. Every run of the session appends to it, each run's part its whole
 record: the build's version (`entire stream version`) and pid, then every
 line, the summary last (`session <id>: closed, N events acked`, or open).
 The 10 most recently written logs are kept, and those of sessions being
-streamed. `entire stream list` marks those `streaming now (pid N)`. The
+streamed. `entire stream list` shows their `STREAMER` as `running (pid N)`,
+the others' as `stopped`, with each session's events sent and acked
+(`SENT/ACKED`) and how much of its transcript the server lacks
+(`TRANSCRIPT`: `all sent`, or e.g. `1.2 MiB out of date` when it went on
+after the stream stopped; the next run or attach catches up). The
 terminal gets an error that stops the command, and, when streaming stops, a
 closing line per session with what this run delivered:
 
@@ -243,8 +247,8 @@ Limits:
   redaction scanner fails, the stream stops rather than send the line.
 - `/clear`, or `/resume` of another conversation inside a running Claude,
   switches to a new session ID that isn't followed; the first session's
-  stream goes quiet. `entire stream list` shows the new ID at the top, to
-  `attach` it. The same holds for `/new`, `/resume` and `/fork` inside Pi,
+  stream goes quiet. Its new ID is to `attach` by hand: `entire stream
+  list` shows only streamed sessions. The same holds for `/new`, `/resume` and `/fork` inside Pi,
   and for whatever switches sessions inside a running Droid.
 - Pi subagents (separate `pi` processes started by extensions) and Cursor
   subagents aren't linked or followed, nor are Droid's Workers (its

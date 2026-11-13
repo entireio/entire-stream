@@ -175,7 +175,10 @@ type source struct {
 	report  func(string)  // Options.Report, or nil
 }
 
-var _ livestream.Source = (*source)(nil)
+var (
+	_ livestream.Source     = (*source)(nil)
+	_ livestream.Positioner = (*source)(nil)
+)
 
 // openFields is session.open's body.
 type openFields struct {
@@ -245,6 +248,22 @@ func (s *source) Ready() <-chan struct{} { return s.ready }
 // Format implements livestream.Source: the event rules and the CLI library
 // version (see streamFormat).
 func (s *source) Format() string { return streamFormat() }
+
+// Position implements livestream.Positioner: the transcript's bytes read
+// to the end of the last whole line consumed, the events produced so far
+// covering them (a line that produced none included). A line not yet
+// whole is not counted.
+func (s *source) Position() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.consumed()
+}
+
+// consumed is Position, with s.mu held: the bytes read less those in the
+// buffer not consumed yet.
+func (s *source) consumed() int64 {
+	return s.off - int64(len(s.buf)-s.start)
+}
 
 // Next implements livestream.Source. A transcript the agent rewrites in
 // place is read by nextReplaying instead (rewrite.go).
@@ -543,7 +562,7 @@ func (s *source) produce(build bool) (livestream.Event, bool, error) {
 		e := s.pending[0]
 		s.pending = s.pending[1:]
 		s.next++
-		return e, true, nil
+		return e, true, nil // its Pos is its line's, set with it below
 	}
 	switch {
 	case s.f == nil:
@@ -585,9 +604,13 @@ func (s *source) produce(build bool) (livestream.Event, bool, error) {
 		if build || len(spawned) > 0 || config != nil {
 			ts = s.eventTime(records)
 		}
+		pos := s.consumed() // the end of this line: the events it produced cover it
 		s.pending = spawnEvents(spawned, ts)
 		if config != nil {
 			s.pending = append(s.pending, livestream.Event{Kind: kindConfig, TS: ts, Body: config})
+		}
+		for i := range s.pending {
+			s.pending[i].Pos = pos
 		}
 		if !build {
 			return livestream.Event{}, true, nil
@@ -596,14 +619,14 @@ func (s *source) produce(build bool) (livestream.Event, bool, error) {
 		if err != nil {
 			return livestream.Event{}, false, fmt.Errorf("sessionsource: session %s: %w", s.t.SessionID, err)
 		}
-		return livestream.Event{Kind: kindRecords, TS: ts, Body: body}, true, nil
+		return livestream.Event{Kind: kindRecords, TS: ts, Body: body, Pos: pos}, true, nil
 	}
 	if !ended {
 		return livestream.Event{}, false, nil
 	}
 	s.next++
 	s.closed = true
-	return livestream.Event{Kind: kindClose, TS: s.now(), Body: closeBody}, true, nil
+	return livestream.Event{Kind: kindClose, TS: s.now(), Body: closeBody, Pos: s.consumed()}, true, nil
 }
 
 // redact returns line with the secrets the CLI's checkpoint redaction finds

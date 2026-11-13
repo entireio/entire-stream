@@ -131,6 +131,13 @@ type stateEntry struct {
 	Version string `json:"version,omitempty"`
 	// Closed is set once the server has the session's session.close.
 	Closed bool `json:"closed"`
+	// SourcePos is how far into its input (a transcript's bytes) the
+	// source had read when it produced event LastAck (Event.Pos), or, the
+	// source having nothing more since, everything it had read then
+	// (Positioner): what the server has covers the input up to it. 0 when
+	// not known (a source that doesn't tell, files written before it
+	// existed).
+	SourcePos int64 `json:"sourcePos,omitempty"`
 }
 
 // stateStore is a client's stream state directory: one file per session,
@@ -457,6 +464,13 @@ type Saved struct {
 	LastSeq  int64 // the last event numbered
 	LastAck  int64 // the last event the server acknowledged
 	Closed   bool  // the server has the session's session.close
+	// SourcePos is how far into its input the acked events cover
+	// (stateEntry.SourcePos): for a transcript, the bytes the server has.
+	// 0 when not known.
+	SourcePos int64
+	// Written is when the state file was last written: when the stream
+	// last moved (an ack, its close) or stopped. Zero if it can't be told.
+	Written time.Time
 }
 
 // maxSavedFiles bounds how many state files ReadSaved reads.
@@ -485,7 +499,11 @@ func ReadSaved(dir *os.Root) (map[string]Saved, error) {
 		if err != nil || e.SessionID == "" || stateFileName(e.SessionID)+".json" != name {
 			continue
 		}
-		saved[e.SessionID] = Saved{StreamID: e.StreamID, LastSeq: e.LastSeq, LastAck: e.LastAck, Closed: e.Closed}
+		s := Saved{StreamID: e.StreamID, LastSeq: e.LastSeq, LastAck: e.LastAck, Closed: e.Closed, SourcePos: e.SourcePos}
+		if info, err := dir.Lstat(name); err == nil {
+			s.Written = info.ModTime()
+		}
+		saved[e.SessionID] = s
 	}
 	return saved, nil
 }

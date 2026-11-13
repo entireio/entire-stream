@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,6 +27,7 @@ type savedStream struct {
 	Target    string `json:"target"`
 	Version   string `json:"version"`
 	Closed    bool   `json:"closed"`
+	SourcePos int64  `json:"sourcePos"`
 }
 
 // readState reads every session's state file in dir, by session ID.
@@ -763,4 +765,76 @@ func TestAckStateWritesAreCoalesced(t *testing.T) {
 	if got := readState(t, dir)["s1"]; !got.Closed || got.LastAck != int64(len(all)) {
 		t.Errorf("saved %+v after session.close, want closed at ack %d", got, len(all))
 	}
+}
+
+// positionedSource is a fakeSource that tells its position (Positioner).
+type positionedSource struct {
+	*fakeSource
+
+	pos atomic.Int64
+}
+
+func (p *positionedSource) Position() int64 { return p.pos.Load() }
+
+// The state saves how far into its input the acked events cover: the last
+// acked event's Pos, or, the source having had nothing more after it, the
+// source's Position (input past the last event, which produced none); a
+// resume carries it on, and the acked session.close's Pos ends it.
+func TestStateSavesTheSourcePosition(t *testing.T) {
+	dir := stateDir(t)
+	h := newHarness(t, withState(dir))
+	all := session(4, true) // open, 4 records, close
+	for i := range all {
+		all[i].Pos = int64(100 * i)
+	}
+	src := &positionedSource{fakeSource: newFakeSource(all[:3]...)}
+	src.pos.Store(250) // read past the second record: a line with no event
+	s := h.open("s1", src)
+	if err := s.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s.Stop()
+	if got := readState(t, dir)["s1"]; got.LastAck != 3 || got.SourcePos != 250 {
+		t.Fatalf("saved %+v, want ack 3 at source position 250 (past its last event)", got)
+	}
+	if saved, err := livestream.ReadSaved(openRoot(t, dir)); err != nil || saved["s1"].SourcePos != 250 {
+		t.Errorf("ReadSaved = %+v, %v; want SourcePos 250", saved["s1"], err)
+	}
+
+	h.restart()
+	resumed := &positionedSource{fakeSource: newFakeSource(all...)}
+	resumed.pos.Store(250) // where rereading up to the saved ack leaves it
+	finish(t, h.open("s1", resumed))
+	if got := readState(t, dir)["s1"]; !got.Closed || got.SourcePos != 500 {
+		t.Errorf("saved %+v after the resumed stream's close, want closed at source position 500", got)
+	}
+}
+
+// A session_closed covering this run's session.close (its ack lost) saves
+// the stream closed at the close's source position, as its ack would have.
+func TestSessionClosedSavesTheClosePosition(t *testing.T) {
+	dir := stateDir(t)
+	h := newHarness(t, withState(dir))
+	h.fs.script("s1", fault{status: 409, body: `{"ack":4,"code":"session_closed"}`})
+	all := session(2, true) // open, 2 records, close
+	for i := range all {
+		all[i].Pos = int64(100 * i)
+	}
+	if err := waitDone(t, h.open("s1", newFakeSource(all...))); err != nil {
+		t.Fatalf("stream ended with %v, want finished", err)
+	}
+	if got := readState(t, dir)["s1"]; !got.Closed || got.SourcePos != 300 {
+		t.Errorf("saved %+v, want closed at source position 300 (the close's)", got)
+	}
+}
+
+// openRoot opens dir as an os.Root, closed with the test.
+func openRoot(t *testing.T, dir string) *os.Root {
+	t.Helper()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	return root
 }
