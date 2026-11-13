@@ -40,7 +40,7 @@ func TestAttachAndListCursor(t *testing.T) {
 	stop := e.attach(t, "cursor:"+cursorID)
 	streamtest.WaitFor(t, "the Cursor session's records", func() bool { return len(e.in.Stored(cursorID)) == 3 })
 	streamtest.AppendTo(t, file, streamtest.CursorU2+"\n")
-	streamtest.WaitFor(t, "the new line", func() bool { return len(e.in.Stored(cursorID)) == 4 })
+	e.waitAcked(t, cursorID, 4) // the new line
 	stderr, err := stop()
 	if err != nil {
 		t.Fatalf("attach: %v\n%s", err, stderr)

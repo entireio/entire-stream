@@ -43,8 +43,10 @@ func newAttachEnv(t *testing.T) *attachEnv {
 }
 
 // waitAcked waits until the ingest stored session id's nth event, then for
-// the attach to read the ack: stopped before that, the attach counts one
-// event fewer and the next one sends it again (the server keeps it once).
+// the attach to read the ack: stopped before that (Ctrl-C does not wait for
+// a POST in flight), the attach counts one event fewer, list shows the
+// transcript out of date, and the next one sends it again (the server keeps
+// it once).
 // The state file can't say when: it records an ack alone only every 15 s.
 func (e *attachEnv) waitAcked(t *testing.T, id string, n int) {
 	t.Helper()
