@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01YX4aFf6hsuTvZ4JUUxeBpG",
+  "agent_id": "a626938e9b5007bdb",
+  "subagent_type": "superpowers:code-reviewer",
+  "task_description": "Review the main-merge moves in 46/47",
+  "token_usage": {
+    "input_tokens": 94,
+    "cache_creation_tokens": 157955,
+    "cache_read_tokens": 6011162,
+    "output_tokens": 7249,
+    "api_call_count": 47
+  },
+  "started_at": "2026-11-13T15:15:47.237667+09:00",
+  "completed_at": "2026-11-13T15:21:08.844844+09:00"
+}
