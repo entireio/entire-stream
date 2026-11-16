@@ -15,6 +15,7 @@ on:
       - internal/pi/**
       - internal/droid/**
       - internal/cursor/**
+      - internal/codex/**
       - .github/workflows/agents-nightly.yml
 
 permissions:
@@ -45,6 +46,10 @@ jobs:
             os: ubuntu-latest
             install: curl -fsSL https://cursor.com/install | bash
             command: cursor-agent
+          - agent: codex
+            os: ubuntu-latest
+            install: npm install -g @openai/codex@latest
+            command: codex
           # Windows names folders after drive letters and backslashes, and
           # Droid takes the cwd as entered. Cursor's test needs a terminal,
           # script(1), which Windows lacks (docs/agent-contract-tests.md).
@@ -81,8 +86,8 @@ jobs:
         shell: bash
         run: ${{ matrix.command }} --version
 
-      # Claude, Pi and Droid write their sessions with no login (a dummy key
-      # at most). Cursor checks its login first: without the secret its test
+      # Claude, Pi, Droid and Codex write their sessions with no login (a
+      # dummy key at most). Cursor checks its login first: without the secret its test
       # skips.
       - name: Contract test
         shell: bash

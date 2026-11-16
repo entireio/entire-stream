@@ -90,6 +90,58 @@ func openRead(root *os.Root, name string) (f *os.File, replaced bool, err error)
 	return f, false, nil
 }
 
+// OpenAppend opens a regular file for appending (0600 when created), never
+// through a symbolic link; it refuses anything but a regular file. The
+// caller closes it.
+func OpenAppend(root *os.Root, name string) (*os.File, error) {
+	if err := leaf(name); err != nil {
+		return nil, err
+	}
+	if info, err := root.Lstat(name); err == nil && !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s: expected a regular file (no symlinks)", name)
+	}
+	f, err := root.OpenFile(name, os.O_WRONLY|os.O_APPEND|os.O_CREATE|appendFlags, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open file %s for appending: %w", name, err)
+	}
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		return nil, errors.Join(fmt.Errorf("%s: expected a regular file", name), f.Close())
+	}
+	return f, nil
+}
+
+// Truncate cuts a regular file of root to size bytes, never through a
+// symbolic link; it refuses anything but a regular file. It writes through
+// a handle of its own: an append-only one (OpenAppend's) can't truncate on
+// Windows.
+func Truncate(root *os.Root, name string, size int64) error {
+	if err := leaf(name); err != nil {
+		return err
+	}
+	info, err := root.Lstat(name)
+	if err != nil {
+		return fmt.Errorf("truncate %s: %w", name, err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%s: expected a regular file (no symlinks)", name)
+	}
+	f, err := root.OpenFile(name, os.O_WRONLY|appendFlags, 0)
+	if err != nil {
+		return fmt.Errorf("open file %s to truncate it: %w", name, err)
+	}
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		return errors.Join(fmt.Errorf("%s: expected a regular file", name), f.Close())
+	}
+	if err := f.Truncate(size); err != nil {
+		return errors.Join(fmt.Errorf("truncate %s: %w", name, err), f.Close())
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("close %s: %w", name, err)
+	}
+	return nil
+}
+
+// Read returns a regular file's content, refusing more than limit bytes.
 func Read(root *os.Root, name string, limit int64) ([]byte, error) {
 	f, err := OpenRead(root, name)
 	if err != nil {

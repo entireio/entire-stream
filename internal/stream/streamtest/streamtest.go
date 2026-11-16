@@ -47,6 +47,7 @@ const (
 	ClaudeHomeEnv = "CLAUDE_CONFIG_DIR"
 	PiHomeEnv     = "PI_CODING_AGENT_DIR"
 	DroidHomeEnv  = "FACTORY_HOME_OVERRIDE"
+	CodexHomeEnv  = "CODEX_HOME"
 )
 
 // repoID is the repo the commands stream to in tests (ENTIRE_STREAM_REPO_ID).
@@ -88,7 +89,7 @@ func fakeEntire(t *testing.T) string {
 
 // LiveEnv is the environment `entire stream` runs in: the current folder is
 // dir, a fake entire and fakeClaude (unless "") are first on PATH, Claude's
-// home is home (and Droid's is inside it), Cursor's environment is cleared,
+// home is home (and Droid's and Codex's are inside it), Cursor's environment is cleared,
 // and the stream goes to api, as ENTIRE_STREAM_API and ENTIRE_STREAM_REPO_ID
 // say. Tests using it don't run in parallel.
 func LiveEnv(t *testing.T, dir, fakeClaude, api, home string) {
@@ -100,6 +101,7 @@ func LiveEnv(t *testing.T, dir, fakeClaude, api, home string) {
 	t.Setenv("PATH", path+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv(ClaudeHomeEnv, home)
 	t.Setenv(DroidHomeEnv, filepath.Join(home, "factory-home")) // never the developer's own
+	t.Setenv(CodexHomeEnv, filepath.Join(home, "codex-home"))   // nor Codex's
 	CursorEnv(t)                                                // never the developer's Cursor folders
 	t.Setenv(apiEnv, api)
 	t.Setenv(repoIDEnv, repoID)
@@ -213,23 +215,26 @@ const (
 
 // Ingest is a minimal entire-api live-session ingest: it stores each
 // session's events in order, drops duplicates, acks them, and records the
-// streams they came on and every request body.
+// streams they came on and every request body. A new stream of a session
+// replaces its events, as the server's newer stream does.
 type Ingest struct {
-	mu      sync.Mutex
-	kinds   map[string][]string // by session ID
-	streams map[string][]string // by session ID, each stream ID once
-	bodies  [][]byte            // every request body received, in order
+	mu       sync.Mutex
+	kinds    map[string][]string          // by session ID, the current stream's
+	bodies   map[string][]json.RawMessage // by session ID, the current stream's
+	streams  map[string][]string          // by session ID, each stream ID once
+	requests [][]byte                     // every request body received, in order
 }
 
 func NewIngest(t *testing.T) (*Ingest, string) {
 	t.Helper()
-	in := &Ingest{kinds: map[string][]string{}, streams: map[string][]string{}}
+	in := &Ingest{kinds: map[string][]string{}, bodies: map[string][]json.RawMessage{}, streams: map[string][]string{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/v0/repos/{repo}/stream/sessions/{session}/streams/{stream}/events", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Events []struct {
-				Seq  int    `json:"seq"`
-				Kind string `json:"kind"`
+				Seq  int             `json:"seq"`
+				Kind string          `json:"kind"`
+				Body json.RawMessage `json:"body"`
 			} `json:"events"`
 		}
 		body, err := io.ReadAll(r.Body)
@@ -239,14 +244,16 @@ func NewIngest(t *testing.T) (*Ingest, string) {
 		}
 		in.mu.Lock()
 		defer in.mu.Unlock()
-		in.bodies = append(in.bodies, body)
+		in.requests = append(in.requests, body)
 		id, stream := r.PathValue("session"), r.PathValue("stream")
-		if !slices.Contains(in.streams[id], stream) {
+		if streams := in.streams[id]; len(streams) == 0 || streams[len(streams)-1] != stream {
 			in.streams[id] = append(in.streams[id], stream)
+			in.kinds[id], in.bodies[id] = nil, nil
 		}
 		for _, e := range req.Events {
 			if e.Seq == len(in.kinds[id])+1 {
 				in.kinds[id] = append(in.kinds[id], e.Kind)
+				in.bodies[id] = append(in.bodies[id], e.Body)
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -267,7 +274,19 @@ func (in *Ingest) Stored(id string) []string {
 func (in *Ingest) Received() [][]byte {
 	in.mu.Lock()
 	defer in.mu.Unlock()
-	return slices.Clone(in.bodies)
+	return slices.Clone(in.requests)
+}
+
+// Bodies returns session id's stored event bodies (its current stream's),
+// one per line.
+func (in *Ingest) Bodies(id string) []byte {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	var b [][]byte
+	for _, body := range in.bodies[id] {
+		b = append(b, body)
+	}
+	return bytes.Join(b, []byte("\n"))
 }
 
 // StreamIDs returns the streams session id's events came on.

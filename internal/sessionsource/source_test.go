@@ -856,6 +856,13 @@ func TestFormatIncludesTheCLILibrary(t *testing.T) {
 	if !strings.HasPrefix(got, Format+" cli@") || strings.HasSuffix(got, "@unknown") || got != s.Format() {
 		t.Fatalf("Format() = %q, want %q plus this binary's CLI library version, the same every call", got, Format)
 	}
+	// A FormatTag sets a transcript's format apart (Codex's two sources of
+	// one session), so a stream of the other source starts anew.
+	tagged := fileTranscript(fixtures[0])
+	tagged.FormatTag = "codex-rollout"
+	if got, want := newTestSource(t, tagged).Format(), s.Format()+"+codex-rollout"; got != want {
+		t.Fatalf("tagged Format() = %q, want %q", got, want)
+	}
 
 	dep := func(replace *debug.Module) *debug.BuildInfo {
 		return &debug.BuildInfo{Deps: []*debug.Module{

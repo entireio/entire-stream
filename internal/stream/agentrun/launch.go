@@ -16,11 +16,11 @@ import (
 )
 
 // ExitCodeError carries the exit code of the agent `entire stream claude`,
-// `entire stream pi`, `entire stream droid` or `entire stream cursor` ran, so
-// the command exits with it. It is never 0.
+// `entire stream pi`, `entire stream droid`, `entire stream cursor` or
+// `entire stream codex` ran, so the command exits with it. It is never 0.
 type ExitCodeError struct {
 	Code  int
-	Agent string // the program that exited, "claude", "pi", "droid" or "cursor-agent"
+	Agent string // the program that exited, "claude", "pi", "droid", "cursor-agent" or "codex"
 }
 
 func (e *ExitCodeError) Error() string {

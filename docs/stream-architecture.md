@@ -31,6 +31,7 @@ command     │ stream      `entire stream <agent>|attach|list`, agentrun  │
             ┌───────▼──────┐        │                ┌───────▼───────┐
 agent       │ claude, pi,  │        │                │ entireapi     │  credentials
             │ droid, cursor│        │                │ token, target │  & routing
+            │ codex        │        │                │               │
             └───┬──────┬───┘        │                └───────┬───────┘
                 │  ┌───▼───────┐    │                        │
 trigger         │  │ trigger   │    │                        │
@@ -54,6 +55,7 @@ protocol    │ livestream                                             │ ─�
 | Agent | `internal/pi` | like `claude` | HTTP, git, seq/ack, event shapes |
 | Agent | `internal/droid` | like `claude` | HTTP, git, seq/ack, event shapes |
 | Agent | `internal/cursor` | like `claude` | HTTP, git, seq/ack, event shapes, Cursor's database |
+| Agent | `internal/codex` | like `claude` (`cli/transcript`: `NewCodexRolloutAdapter`, `NewCodexItemRolloutDecider`) and `cli/redact` (`JSONLBytes`: a resumed session's log is written redacted) | HTTP, git, seq/ack, event shapes, Codex's settings |
 | Trigger | `internal/trigger` | `localfs`, `fsnotify` (no `net/http`) | sessions, transcripts, streams, agents, HTTP |
 | Credentials | `internal/entireapi` | stdlib (`os/exec`) | everything else |
 | Self-update | `internal/selfupdate` (temporary, testing phase) | stdlib (`os/exec`) | everything else: it only starts `entire plugin upgrade stream` |
@@ -171,7 +173,11 @@ opens the stream itself, so agent layers never see the protocol.
 - `ResetTo(n)`: rereading from line 1 with a fresh adapter, because adapter keys
   are only stable from line 1, and resuming inside a line's events.
 - Deterministic size caps (including the 64 MiB line limit: a longer line is
-  skipped unbuffered and reported), the format version.
+  skipped unbuffered and reported), the format version, and a transcript's
+  `FormatTag` (appended as `+<tag>`), which keeps two sources of one
+  session with different event sequences from resuming each other's
+  stream (Codex's rollout streams are tagged, so a stream an earlier build
+  recorded from Codex's app-server starts again once).
 - Between reads, the transcript stays open (its path checked at the next
   read), except on Windows, where it is closed at its end so an agent can
   rename over it, unless the agent never replaces it
@@ -402,6 +408,146 @@ replays from line 1 instead of starting a new stream, carrying on when the
 events it sent are unchanged. Lines have no IDs or times, so every key is line-based and events carry the
 read time; the transcript has tool calls but no tool results.
 
+### Agent: `codex`
+
+**Does:** finds a Codex session's saved rollout files, watches them, and
+says when they changed or ended, for `entire stream codex` (which runs
+plain `codex`) and `attach` alike. Codex's subagents are not streamed
+here.
+
+**Interface:** the same shape as `droid`'s. `Expect(cfg, dir)` (the new
+session codex is about to start in `dir`: Codex names its rollout, at the
+first prompt, so Expect notes the rollouts of today's and tomorrow's day
+folders and `Follow` finds the new one), `Resume(cfg, id)` (a saved
+session of the checkout, for `codex resume <id>`; its `Dir` the folder it
+ran in), `Latest(cfg, dir)` (what `codex resume --last` resumes in `dir`:
+the newest interactive session run there), `List(ctx, cfg)` (the
+checkout's sessions, newest first, as `Listed`, 200 at most), and
+`Follow(ctx, cfg, Session, Starter, end)` with `droid.Follow`'s stop and
+final-flush semantics. For `attach`: `LocateRollout(cfg, id)` (a
+`Rollout`: `ID`, `Path`, `CWD`) and `FollowRollout(ctx, cfg, Rollout,
+Starter)`, until ctx ends. `ValidID` tells a session ID. `Config` holds
+`Repo`, `CodexHome`, `Report`, `FinalFlush`, `Claim` (the stream client's:
+a session's stream state lock, taken before its log is touched) and
+`OtherCodex` (`internal/stream/codex`'s: another interactive codex's processes in a
+folder). Refusals wrap one exported
+error each (`ErrInvalidID`, `ErrUnknownSession`, `ErrOutsideCheckout`,
+`ErrCompressed`, `ErrArchived`, `ErrSubagent`); `NotStreaming` starts the
+reports of rollouts it refused or couldn't tell apart, and of another new
+session of the launch folder, which the command repeats in the summary.
+
+**Hides:**
+
+- Where Codex saves a session:
+  `<CodexHome>/sessions/<y>/<m>/<d>/rollout-<time>-<id>.jsonl` (day
+  folders in local time), first line `session_meta` (at most 1 MiB: its
+  `id`, `cwd`, `source`, `thread_source`), never read through a link.
+  `LocateRollout` finds a file by its name; compressed (`.jsonl.zst`),
+  archived, sub-agent and outside-checkout sessions are refused, and a
+  continuation's window ID names the session to attach instead. Every
+  open walks from Codex's home with `localfs.Child`, so no folder below it
+  is a link. `List` shows the sessions users started (a named source: not
+  sub-agents', internal or custom ones); `Latest` the interactive ones
+  (cli, vscode), as `codex resume --last` does; both skip sessions Codex
+  compressed (their `session_meta` isn't read), and the status names the
+  session `--last` chose.
+- Telling a new session apart: the first new first file (not a
+  continuation, not one noted by `Expect`) of the day folders from the
+  launch day's to today's whose `session_meta` names the launch folder
+  (as given or with links resolved, as Codex saves it), is a terminal
+  TUI's (originator `codex-tui`, `codex_cli_rs` or `codex-cli`, source
+  `cli` or `vscode`: 0.166's TUI runs its sessions on Codex's daemon,
+  which saves `vscode`), and whose ID, a UUIDv7, was made after launch
+  (less 5 s). When one is found, `OtherCodex` is asked: another
+  interactive codex in the folder refuses it, for the run (a check that
+  fails is reported, and the ID's time decides alone). A file whose `session_meta`
+  isn't written yet, or can't be read for now, is looked at again at its
+  next change and every second meanwhile; other new files are set aside
+  unread. Two found together are both refused, for the run. A day folder
+  Codex hasn't created is watched through its nearest existing ancestor
+  (trigger), and a new day's folder is watched from the second the day
+  changes. Once the session is known, a new first file of the folder run
+  in the same folder (`/new`, another `codex`) is judged once and
+  reported once, not streamed.
+- Deciding the format: the first file is fed, as it grows and only what
+  is new, to the CLI's `CodexItemRolloutDecider` (at most 64 MiB): the
+  stream starts once its first turn has a user item (waiting for the
+  first prompt meanwhile); a first turn that ends without one takes the
+  older `response_item` path and is refused, as is, once codex has exited
+  and the decider is flushed, a file still undecided.
+- Continuations: Codex 0.156 saves a resumed session's turns to
+  `rollout-…-<id>_<window id>.jsonl` (0.166 appends them to the first
+  file, so this is the rare case). A session of one file is read where
+  Codex saves it: nothing is copied. A session with a continuation is read
+  through a log of its files' complete lines in order,
+  `.entire/tmp/codex/<id>.redacted.jsonl` (0600, never through a link),
+  each line redacted alone with the CLI's built-in rules
+  (`redact.JSONLBytes`, as `sessionsource` redacts each line it reads; a
+  line over 64 MiB is logged empty, as `sessionsource` streams it): the
+  checkout never holds a second plaintext copy, and since redacting a
+  redacted line changes nothing, the stream's events from the log are
+  those from the files. A run writes the log again from the files when it
+  opens the chain, and removes the unredacted `<id>.rollout.jsonl` an
+  earlier build kept (and, for a session of one file, a log an earlier run
+  left), after claiming the session. When a continuation appears while the
+  first file is streamed, the stream is stopped (left open), the log
+  written, and the stream started again on the log: the client resumes it
+  after its last ack, as a rerun does, rereading the log from line 1 to
+  there (its first part is the first file redacted, so those events are
+  the same), so nothing is lost or sent twice and seq carries on; were the
+  events different, the client would start a new stream from seq 1.
+  Swapping the reader under one source instead would need the rewrite
+  replay (`RewritesInPlace`) for every Codex read, for a rare case.
+  Continuations are
+  found by name (so in time order; one whose `session_meta` isn't written
+  yet holds the later ones back; one naming another session, outside the
+  checkout or a sub-agent's is refused once), at a change of a
+  continuation's name or of a folder in the day folders watched for them
+  (the chain's, yesterday's and today's, where a resumed session saves its
+  next one), scanning from the last file's day, or yesterday's for an old
+  session, on. One that can't be read for now is read again every second
+  (macOS watches no file it can't open, so its change may never be
+  notified), holding the later ones back; one that isn't a rollout is refused in a
+  `NotStreaming` line. A file shorter than what was read of it (Codex
+  only appends) stops the follow. A copy to the log that fails partway
+  (or whose redaction fails: no line is written unredacted) is taken back
+  (truncated) and tried again at the next change; one that can't be taken
+  back stops the follow.
+- Which changes concern it: a `trigger.FileWatch` on the day folders
+  (with kqueue, macOS's backend, fsnotify holds a descriptor for each file
+  of a watched folder, so a day folder of many sessions costs as many
+  descriptors), matching, until the session is known, the new first
+  files, then its files, its continuations and, while codex runs, other
+  new first files; each reaction to its debounced Events reads the
+  session's files and calls `Changed` when they grew, other files of a
+  folder never read once the session is known. When codex exits, trigger's
+  settle; a turn still running then (`turns`: a file of the session whose last
+  mark is `task_started`, not `task_complete` or `turn_aborted`, which
+  Codex 0.167's daemon finishes after its TUI exits) is drained: each tick
+  streams and reads the session's own files, until no turn runs and they
+  haven't grown for 0.75 s, or they haven't grown for `Config.TurnIdle`
+  (5 minutes: the stream then stops, open); other sessions' writes don't
+  count, and a file that can't be read for now keeps the turn running.
+  Then `sessionsource.End`. Which CLI adapter to build
+  (`transcript.NewCodexRolloutAdapter`). A file removed or renamed (seen
+  when it can't be opened at the next reaction) stops the follow with
+  `sessionsource.ErrTranscriptGone`, as Pi's attach does; ctx stops it
+  quietly. Neither ends the session. The command's `Status` keeps Codex's
+  refusals in the summary when a stream starts (`KeepRefusals`): they
+  concern other files and sessions than the one streaming.
+- The stream format's tag, `codex-rollout`: a stream an earlier build
+  recorded from Codex's app-server (`codex-daemon`) has different events,
+  so it starts again from seq 1 rather than resume.
+
+**Promises:** only the session's files are read once it is known (before,
+only the `session_meta` of the day folders' new files); listing reads
+only `session_meta` lines. It never writes to Codex's files or settings,
+runs nothing (no `codex`), no git and has no HTTP. Secrets are redacted as
+for every agent: `sessionsource` redacts each line before the adapter
+reads it, and a resumed session's log under `.entire/tmp/` holds its lines
+redacted the same way. A session is ended only when `end` is
+closed.
+
 ### Credentials and routing: `entireapi`
 
 **Does:** gets a bearer token and the repo's ID and cell URL from the `entire`
@@ -481,16 +627,35 @@ package next to them, added to the root's commands, `attach` and `list`.
   on unread, with no table of them to keep in step with the agent. An
   argument that is another option's value and looks like one of these is
   taken for it.
-- `entire stream attach claude:<id>|pi:<id>|droid:<id>|cursor:<id>`: parses
-  the reference (a bare ID, another agent and a Claude subagent are
-  refused), that agent's `Locate`, then its `Follow` with no end until
-  Ctrl-C or SIGTERM, which leave the stream open.
-- `entire stream list`: `claude.List`, `pi.List`, `droid.List` and
-  `cursor.List` merged newest first, keeping those the stream state has or
-  a run is streaming, as `claude:<id>`, `pi:<id>`,
-  `droid:<id>` and `cursor:<id>`, printed as a table with a header and the
-  stream state's marks, styled as the CLI's tables (an
-  agent's failure is reported and the others' rows still print); read only,
+- `entire stream codex`: the same launch loop for plain `codex`, its
+  arguments unchanged. None given is a new session (`codex.Expect`, noted
+  again just before codex is launched; `Follow` finds its rollout),
+  `resume <id>` that session (`codex.Resume`; codex runs in the folder it
+  ran in), `resume --last` `codex.Latest`, passed to codex as `resume
+  <id>`. Other subcommands, the resume picker and resuming by name,
+  `resume --last` with `-i` images, `--remote`, `-C`/`--cd`,
+  `--worktree` and `--help`/`--version` are refused before anything
+  starts. As for Droid, a new session's ID is known only once its rollout
+  is found, so its stream claims the session when it opens; a resumed one
+  is claimed before codex starts. `$CODEX_HOME`, when set, is given to
+  codex absolute. `resume --last` prints the session it resolved to. A
+  `-c experimental_thread_store=…` override (no local rollouts) is
+  refused. For a new session `otherCodex` (`internal/stream/codex/proc_unix.go`: `ps`, and
+  each codex's folder from `/proc/<pid>/cwd` on Linux or `lsof` elsewhere;
+  this process's descendants are this run's) answers `Config.OtherCodex`.
+- `entire stream attach claude:<id>|pi:<id>|droid:<id>|cursor:<id>|codex:<id>`:
+  parses the reference (a bare ID, another agent and a Claude subagent are
+  refused), that agent's `Locate`, then its `Follow` with no end (for Codex,
+  `codex.LocateRollout` then `codex.FollowRollout`: the saved rollout, no
+  `codex` needed) until Ctrl-C or SIGTERM, which leave the stream open.
+- `entire stream list`: `claude.List`, `pi.List`, `droid.List`,
+  `cursor.List` and `codex.List` merged newest first, keeping those the
+  stream state has or a run is streaming, as `claude:<id>`, `pi:<id>`,
+  `droid:<id>`, `cursor:<id>` and `codex:<id>`, printed as a table with a
+  header and the stream state's marks, styled as the CLI's tables (an
+  agent's failure is reported and the others' rows still print; Codex's
+  come from its saved files, nothing of Codex runs, and their size, so what
+  the server lacks, shows as `-`); read only,
   without credentials. `list --live [--touching [paths…]] [--json]`
   (`agentrun.ListLive`, `listlive.go`): `livestream.LiveSessions`, with the paths given or the
   working tree's changed files (`git --no-optional-locks status`), every
@@ -502,15 +667,16 @@ package next to them, added to the root's commands, `attach` and `list`.
   then the commit from `debug.ReadBuildInfo`).
 
 Its flags are `--context NAME` (on `claude`, `pi`, `droid`, `cursor`,
-`attach` and `list --live`) and `list`'s `--live`, `--touching` and
-`--json`; everything else comes from the environment: the checkout is the
-git root of the current folder, `claude`, `pi`, `droid`, `cursor-agent` and
-`entire` are run from `PATH`, Claude's home is `$CLAUDE_CONFIG_DIR` (else
+`codex`, `attach` and `list --live`) and `list`'s `--live`, `--touching`
+and `--json`; everything else comes from the environment: the checkout is
+the git root of the current folder, `claude`, `pi`, `droid`,
+`cursor-agent`, `codex` and `entire` are run from `PATH`, Claude's home is `$CLAUDE_CONFIG_DIR` (else
 `~/.claude`), Pi's is `$PI_CODING_AGENT_DIR` (else `~/.pi/agent`), Droid's
 `.factory` is in `$FACTORY_HOME_OVERRIDE` (else `~`; given to `droid`
 absolute, as droid may run in another folder), Cursor's session list
 is in `$CURSOR_CONFIG_DIR` (else `$XDG_CONFIG_HOME/cursor`, else
-`~/.cursor`) and its transcripts in `~/.cursor`, and a local entire-api
+`~/.cursor`) and its transcripts in `~/.cursor`, Codex's home is
+`$CODEX_HOME` (else `~/.codex`), and a local entire-api
 target is `ENTIRE_STREAM_API` and `ENTIRE_STREAM_REPO_ID`.
 
 The streaming commands resolve the checkout (git), keep `.entire/tmp/` out
@@ -527,7 +693,8 @@ by `.github/workflows/release.yml` on a `v*` tag.
 | Addition | Where | What changes elsewhere |
 | --- | --- | --- |
 | A new agent that writes a JSONL transcript the CLI has an adapter for (Droid and Cursor were) | A new agent package next to `claude`: its paths, its triggers, its adapter constructor, and `Transcript.RewritesInPlace` if the agent rewrites its session file rather than only appending (Droid and Cursor do) | Its command, `internal/stream/<agent>` (on `agentrun`), added to the root's commands, `attach` and `list` |
-| A new agent whose transcript the CLI can't adapt yet (Codex, OpenCode) | First an adapter in the CLI's `transcript` package (as `NewPiAdapter` was for Pi), then an agent package | Nothing here beyond the agent package |
+| A new agent whose transcript the CLI can't adapt yet (OpenCode) | First an adapter in the CLI's `transcript` package (as `NewPiAdapter` was for Pi), then an agent package | Nothing here beyond the agent package |
+| A new agent whose content comes from a server instead of a file (as Codex's app-server would, for word-by-word text: follow-up 84) | An agent package that writes what it receives to a log of its own and hands the log over as the transcript | Nothing; the log is a transcript like any other |
 | An agent driven over ACP | An agent package whose trigger is the ACP connection instead of file watching (a sibling of `FileWatch` in `trigger` if more than one agent needs it) | Nothing; it calls the same `Changed` / `Ended` |
 | The repo's redaction settings (custom rules, PII) | A CLI helper that loads a repo's redaction config, called by the agent commands (`internal/stream`) before streaming; `sessionsource` keeps calling `redact.JSONLBytes` | Format bump, or the config's fingerprint in the format |
 | Turn lifecycle (`turn.start`, `turn.end`) | Markers from the CLI adapter, turned into events in `sessionsource` | Format version bump; agent packages unchanged |
