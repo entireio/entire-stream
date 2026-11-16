@@ -33,15 +33,6 @@ var sessionIDPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$`)
 // ValidID reports whether id can be a Droid session ID.
 func ValidID(id string) bool { return sessionIDPattern.MatchString(id) }
 
-var slashes = regexp.MustCompile(`/+`)
-
-// folderName is Droid's name for the session folder of working directory
-// dir (its links resolved): "-", then dir without leading and trailing
-// slashes and with each run of slashes as one -. Other characters stay.
-func folderName(dir string) string {
-	return "-" + slashes.ReplaceAllString(strings.Trim(dir, "/"), "-")
-}
-
 var nonAlnum = regexp.MustCompile(`[^a-zA-Z0-9]`)
 
 // cliFolderName is the Entire CLI's name for the same folder

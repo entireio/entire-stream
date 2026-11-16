@@ -13,7 +13,13 @@ code: the Claude, Pi, Factory AI Droid, Cursor and Codex live streams.
 - `tools/live-session-fake`: developer tool, not shipped. It plays scripted
   sessions (turn events, drops, subagents) to entire-api for the viewer,
   through `livestream`.
-- `internal/streamcmd` (command), `internal/claude` (agent: finds and follows
+- `internal/stream` (the command: the cobra root, `attach` and `list`, which
+  route a session to its agent's command), `internal/stream/claude`,
+  `internal/stream/pi`, `internal/stream/droid` and `internal/stream/cursor`
+  (one agent's command each: its flags, the reading of its arguments, its
+  run, attach and list), `internal/stream/agentrun` (what the agent commands
+  share: checkout, state folder, launch, attach, status and logs; it knows no
+  agent), `internal/claude` (agent: finds and follows
   one session's transcript), `internal/pi` (agent: finds and follows a Pi
   session file), `internal/droid` (agent: finds and follows a Droid session
   file), `internal/cursor` (agent: finds and follows a Cursor CLI session's
@@ -21,8 +27,17 @@ code: the Claude, Pi, Factory AI Droid, Cursor and Codex live streams.
   session's saved rollout files), `internal/sessionsource`
   (transcript), `internal/trigger` (when to look again: debounced file
   notifications and the end settle, for every agent package),
-  `internal/livestream` (protocol), `internal/entireapi` (credentials).
+  `internal/livestream` (protocol), `internal/entireapi` (credentials),
+  `internal/selfupdate` (temporary, for testers: a released build starts
+  `entire plugin upgrade stream` in the background, at most hourly).
 - `internal/localfs`: rooted file helpers, with no live stream behaviour.
+- `internal/stream/streamtest`: test support for `internal/stream`'s
+  packages (fake agents and `entire` on `PATH`, an `httptest` ingest, log
+  checks); only tests import it.
+- `internal/agentcontract`: helpers for the agent contract tests (build tag
+  `agentcontract`, `mise run test:agents`, nightly in CI), which check that
+  the real agents still write their sessions where the agent packages look
+  ([docs](docs/agent-contract-tests.md)). No live stream behaviour.
 
 Follow [the spec](docs/specs/claude-stream.md),
 [the architecture](docs/stream-architecture.md) and
@@ -37,8 +52,10 @@ stream state and the tests the spec lists are in scope.
   the module is classified (add a new one to its lists and here).
 - A new agent (OpenCode) is a new agent package next to `internal/claude`,
   `internal/pi`, `internal/droid`, `internal/cursor` and `internal/codex`,
-  and a `streamcmd` subcommand; `sessionsource` and `livestream` don't
-  change. The earlier ACP prototype is in git history (up to `ef1e35c`) to
+  and its command package, `internal/stream/<agent>`, next to the other
+  agents' commands (on `agentrun`, never importing another agent's), added
+  to the root's commands, `attach` and `list`; `sessionsource` and
+  `livestream` don't change. The earlier ACP prototype is in git history (up to `ef1e35c`) to
   copy from, never to restore as a dependency.
 
 ## Working rules

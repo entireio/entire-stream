@@ -25,7 +25,7 @@ and where future additions go. The behaviour itself is specified in
 
 ```text
             ┌────────────────────────────────────────────────────────────┐
-command     │ streamcmd   flags, `entire stream <agent>|attach|list`     │
+command     │ stream      `entire stream <agent>|attach|list`, agentrun  │
             └───────┬───────────────┬────────────────────────┬───────────┘
                     │               │                        │
             ┌───────▼──────┐        │                ┌───────▼───────┐
@@ -48,7 +48,9 @@ protocol    │ livestream                                             │ ─�
 
 | Layer | Package | Imports | Must not know |
 | --- | --- | --- | --- |
-| Command | `internal/streamcmd` (binary `cmd/entire-stream`) | everything below, `localfs` | any layer's internals |
+| Command | `internal/stream` (binary `cmd/entire-stream`): the root command, `attach` and `list` | `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) | any agent's internals |
+| Command | `internal/stream/claude`, `stream/pi`, `stream/droid`, `stream/cursor`: one agent's command, its `attach` and `list` | `stream/agentrun`, its own agent package, `spf13/cobra` | another agent |
+| Command | `internal/stream/agentrun`: what the agent commands share (checkout, state folder, launch, attach, status and logs; the temporary self-update) | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` | any agent |
 | Agent | `internal/claude` | `sessionsource`, `trigger`, `cli/transcript` (adapter constructor only), `localfs` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings |
 | Agent | `internal/pi` | like `claude` | HTTP, git, seq/ack, event shapes |
 | Agent | `internal/droid` | like `claude` | HTTP, git, seq/ack, event shapes |
@@ -56,13 +58,15 @@ protocol    │ livestream                                             │ ─�
 | Agent | `internal/codex` | like `claude` (`cli/transcript`: `NewCodexRolloutAdapter`, `NewCodexItemRolloutDecider`) and `cli/redact` (`JSONLBytes`: a resumed session's log is written redacted) | HTTP, git, seq/ack, event shapes, Codex's settings |
 | Trigger | `internal/trigger` | `localfs`, `fsnotify` (no `net/http`) | sessions, transcripts, streams, agents, HTTP |
 | Credentials | `internal/entireapi` | stdlib (`os/exec`) | everything else |
+| Self-update | `internal/selfupdate` (temporary, testing phase) | stdlib (`os/exec`) | everything else: it only starts `entire plugin upgrade stream` |
 | Transcript | `internal/sessionsource` | `livestream`, `cli/transcript` (`Record`), `cli/redact` (`JSONLBytes`) | which agent, hooks, file watching, HTTP |
 | Protocol | `internal/livestream` | stdlib | agents, transcripts, the CLI library, the `entire` binary |
 | Shared | `internal/localfs` | stdlib | everything: rooted file helpers only |
+| Shared | `internal/agentcontract` (build tag `agentcontract`) | stdlib, `x/sys/windows` (a job object, on Windows) | everything: the agent contract tests' helpers (checkouts, runs, snapshots), imported only by the agent packages' `contract_test.go` |
 
 `internal/archtest` checks each row. Every package of the module must be
 listed in it as final (the layers, `trigger` among them, `cmd/entire-stream`,
-`tools/stream-replay`, `tools/live-session-fake`) or shared (`localfs`, the test itself), so a new
+`tools/stream-replay`, `tools/live-session-fake`) or shared (`localfs`, `agentcontract`, `stream/streamtest`, the test itself), so a new
 one is placed on purpose.
 
 ### Protocol: `livestream`
@@ -85,11 +89,13 @@ an error matching `ErrSourceChanged` starts a new stream) and `Credentials`
 
 - Numbering events (`seq`), the send buffer and its flush triggers, splitting
   into POSTs within the server's limits, one POST in flight per stream.
-- Every server response: acks, retries with backoff, token refresh on 401,
+- Every server response: acks, retries with jittered backoff (and a 429's or
+  503's `Retry-After`), token refresh on 401,
   re-routing on `wrong_cell`, resending from a lower ack by seeking the source,
   terminal refusals.
 - The thin stream state on disk (`.entire/tmp/streams/`, a file and a lock
-  per session, never used through a symbolic link), resuming after a restart, and
+  per session, never used through a symbolic link; an ack alone written at
+  most every 15 s or once 16 MiB of acked events wait, a resume resending what the server then drops), resuming after a restart, and
   deciding when a new stream is needed (also when the server holds an
   earlier run's `session.close` whose ack was lost).
 
@@ -159,6 +165,13 @@ opens the stream itself, so agent layers never see the protocol.
   session with different event sequences from resuming each other's
   stream (Codex's rollout streams are tagged, so a stream an earlier build
   recorded from Codex's app-server starts again once).
+- Between reads, the transcript stays open (its path checked at the next
+  read), except on Windows, where it is closed at its end so an agent can
+  rename over it, unless the agent never replaces it
+  (`Transcript.NeverReplaced`, set by Pi): the close is in `park_windows.go`.
+- A transcript no longer at its path after the 2 s open retry is
+  `ErrTranscriptGone`: its stream stops (an `attach` of it ends), never a
+  new stream.
 - Rewrites, opt-in per agent (`Transcript.RewritesInPlace`, set by Droid and
   Cursor; without it a transcript is append-only and a shrink or
   replacement starts a new stream): a transcript rewritten so that the bytes at the last read
@@ -168,6 +181,26 @@ opens the stream itself, so agent layers never see the protocol.
   unseen by the server, other ones (or still fewer after 2 s) are
   `ErrTranscriptShrunk`, a new stream. Generic: Droid's header rewrites and
   Cursor's `turn_ended` rewrites need no agent code beyond the flag.
+
+Performance tests (`perf_test.go`, here and in `livestream`; `mise run
+test:perf` prints their counts): work budgets, what streaming costs,
+counted rather than timed, so they gate every CI run on every OS. None
+depends on the machine's speed: the test drives every flush and read, the
+flush delay and save interval are an hour, and the heap is sampled at each
+POST rather than on a timer.
+`livestream` `TestBatchingBudget`: 10,000 events in 20 flushed bursts (one
+in 25 of 100 KB) stored once, in order, every POST but a flush's last a
+full one (500 events or 1 MiB), and two state writes (the new stream's,
+Stop's), the acks between coalesced. `sessionsource`
+`TestTranscriptReadBudget`: every byte read once, plus the 1 KiB tail check
+per wake, at most one open of the path per wake (none on Windows for a
+transcript kept open), one handle all along off Windows;
+`TestWakeCostIndependentOfTranscriptSize`: a wake reads and opens the same
+on 1 MiB and 64 MiB, and allocates under 1 MiB (which sees a read the
+source doesn't count); `TestMemoryFlatOnLongTranscript`: the peak live heap
+streaming 64 MiB end to end is under 32 MiB, whatever the length;
+`TestResumeCostOnALargeTranscript`: a resume rereads the whole transcript
+today (follow-up 70).
 
 **Promises:** the records it emits fold, with the CLI's `Folder`, to exactly what
 `transcript.Convert` produces for the same transcript redacted as checkpoints
@@ -276,12 +309,18 @@ each: `ErrInvalidID`, `ErrUnknownSession`, `ErrAmbiguousID`,
 
 **Hides:** how Droid names a session folder under `<Home>/.factory/sessions`
 (`-`, then the cwd with links resolved, without leading and trailing `/`,
-each run of `/` as `-`); that the Entire CLI names it with every
+each run of `/` as `-`; on Windows, Droid 1.5.0's Windows build: without
+trailing `\` or `/`, a leading drive's `:` dropped and each run of `\` or
+`/` as `-`, so `C:\Users\me\repo` is `-C-Users-me-repo`, from the cwd as
+entered, links, junctions and 8.3 short names unresolved, as
+`GetCurrentDirectory` reports it, and in the case it was typed in, so on
+Windows a folder matches the checkout's name ignoring case, as NTFS does:
+later runs typed otherwise write into it too); that the Entire CLI names it with every
 non-alphanumeric character as `-`, so both names are scanned (each
 followed by nothing or `-`: `/a/repo2`'s folder is not `/a/repo`'s) and a session
 counts only when its header's `cwd` is inside the checkout; that a Worker's
 header has `callingSessionId`; that a new session is the first new file
-since the folder's files were noted (`streamcmd` notes them again just
+since the folder's files were noted (`stream/droid` notes them again just
 before it launches droid, after the stream started) whose complete header is not a Worker's and names the launch
 folder, that two at once are both refused, and that each other new file is
 reported once with why it isn't the session (and named at the end when
@@ -375,12 +414,12 @@ final-flush semantics. For `attach`: `LocateRollout(cfg, id)` (a
 Starter)`, until ctx ends. `ValidID` tells a session ID. `Config` holds
 `Repo`, `CodexHome`, `Report`, `FinalFlush`, `Claim` (the stream client's:
 a session's stream state lock, taken before its log is touched) and
-`OtherCodex` (`streamcmd`'s: another interactive codex's processes in a
+`OtherCodex` (`internal/stream/codex`'s: another interactive codex's processes in a
 folder). Refusals wrap one exported
 error each (`ErrInvalidID`, `ErrUnknownSession`, `ErrOutsideCheckout`,
 `ErrCompressed`, `ErrArchived`, `ErrSubagent`); `NotStreaming` starts the
 reports of rollouts it refused or couldn't tell apart, and of another new
-session of the launch folder, which `streamcmd` repeats in the summary.
+session of the launch folder, which the command repeats in the summary.
 
 **Hides:**
 
@@ -498,10 +537,19 @@ importing it); `ErrNotLoggedIn`, `ErrRepoNotOnboarded`, `ErrAPIURLRefused`
 **Hides:** running `entire auth token` and `entire repo view --json`, caching,
 and turning their failures into clear errors.
 
-### Command: `streamcmd`
+### Command: `stream`
 
 **Does:** parses flags, builds the layers and connects them. No logic of its
-own beyond wiring and printing status:
+own beyond wiring and printing status. Each agent's command is a package of
+its own, `internal/stream/<agent>` (`claude`, `pi`, `droid`, `cursor`): its
+cobra subcommand, flags and `-h`, the reading of the agent's arguments
+(`args.go`), its run, `Attach` and `List`. They share
+`internal/stream/agentrun` (the checkout, the state folder, `StartStreaming`,
+`Launch`, `AttachSession`, `Status` and the logs), which knows no agent. The
+root package, `internal/stream`, is the cobra root (it does nothing itself,
+so it lists the subcommands), `attach` and `list`, which route a session
+reference to its agent's package, and `version`. A new agent is a new
+package next to them, added to the root's commands, `attach` and `list`.
 
 - `entire stream claude`: chooses the session from claude's arguments (a new
   `--session-id`, a given `--session-id` or `--resume <id>`, `--continue`
@@ -510,13 +558,13 @@ own beyond wiring and printing status:
   `--resume <id>`, running `claude` in the folder the session ran in), then
   runs `claude` in the same terminal with its exit code while
   `claude.Follow` streams, and closes `Follow`'s `end` when it exits. Status goes to the
-  session's log in `.entire/tmp/logs/`, `claude-<session ID>.log` (`runLog`;
+  session's log in `.entire/tmp/logs/`, `claude-<session ID>.log` (`agentrun.RunLog`;
   every run of the session appends to it; the 10 most recently written and
   those of sessions being streamed, by their stream lock's record, are
   kept), never the terminal, and a summary ends it.
-  Each run's part is its whole record (`statusWriter`): the build's version
+  Each run's part is its whole record (`agentrun.Status`): the build's version
   and pid, then every line, the summary last. The terminal hears only of
-  problems, after the run (`summary`), with the log's path. `attach` writes
+  problems, after the run (`Status.Summary`), with the log's path. `attach` writes
   the session's log the same way. A new Pi or Droid session's log opens once
   its stream starts, its ID known (`toSessionLog`).
 - `entire stream pi`: the same launch loop for `pi`. It chooses the session
@@ -527,29 +575,33 @@ own beyond wiring and printing status:
   match (`pi.Locate`), `--continue` (`-c`) `pi.Latest` or else a new file;
   the picker (`--resume`), `--session-id`, `--fork`, `--no-session`,
   `--session-dir` and `PI_CODING_AGENT_SESSION_DIR` are refused, and
-  nothing after `--` is read as an option (Pi 1.1's parser). A resumed
+  nothing after `--` is read as an option. A resumed
   session runs in the folder it ran in, and `pi.CheckSessionDir` refuses a
   `sessionDir` setting where pi runs.
 - `entire stream droid`: the same launch loop for `droid`, with the
-  session chosen from droid's arguments (Commander's rules): none given is
+  session chosen from droid's arguments: none given is
   a new session (`droid.Expect`); `-r`/`--resume <id prefix>` and `resume
   <id prefix>` the checkout's one match (`droid.Locate`, its full ID given
   to droid, run in the folder it ran in); `--resume --last` and `resume
-  --last` `droid.Latest`, given to droid by ID. The picker, `--fork`,
-  `--cwd`, `-w`/`--worktree`, a session link, `exec` and the subcommands
-  with no session (Droid 1.1.0's, aliases and hidden ones included) are
-  refused.
-- `entire stream cursor`: the same launch loop for `cursor-agent`. Its
-  arguments are read as Commander 14 reads them (`--opt=value`, grouped
-  short options, optional values; `-c` is the deprecated `--cloud`): none
+  --last` `droid.Latest`, given to droid by ID (`resume` only as droid's
+  first argument). The picker, `--fork`, `--cwd`, `-w`/`--worktree` and a
+  session link are refused.
+- `entire stream cursor`: the same launch loop for `cursor-agent`: none
   given adds `--new-session-id <uuidv4>` (`cursor.Expect`; one given is
   kept, in lower case like a `--resume` ID), `--resume <id>` is
   `cursor.Locate` and runs in the folder the session ran in (refused when
   it is gone), `--continue` and the `resume` subcommand become
-  `--resume <cursor.Latest>`. `ls`, the picker (`--resume` with no ID or
-  `-N`), print mode, `--workspace`, `--worktree`, `--worktree-base`,
-  `--data-dir`, `CURSOR_DATA_DIR`, `--cloud`, `--background` and the
-  subcommands that run no session are refused.
+  `--resume <cursor.Latest>` (`resume` and `ls` only as the first
+  argument). `ls`, the picker (`--resume` with no ID), `--workspace`,
+  `--worktree`, `--worktree-base`, `--data-dir` and `CURSOR_DATA_DIR` are
+  refused.
+
+  Each agent's command reads only the options that choose the session or
+  put its files elsewhere, as whole arguments (a long one may carry its
+  value, `--resume=<id>`) before `--`; the agent's other options are passed
+  on unread, with no table of them to keep in step with the agent. An
+  argument that is another option's value and looks like one of these is
+  taken for it.
 - `entire stream codex`: the same launch loop for plain `codex`, its
   arguments unchanged. None given is a new session (`codex.Expect`, noted
   again just before codex is launched; `Follow` finds its rollout),
@@ -563,21 +615,22 @@ own beyond wiring and printing status:
   is claimed before codex starts. `$CODEX_HOME`, when set, is given to
   codex absolute. `resume --last` prints the session it resolved to. A
   `-c experimental_thread_store=…` override (no local rollouts) is
-  refused. For a new session `otherCodex` (`codexproc_unix.go`: `ps`, and
+  refused. For a new session `otherCodex` (`internal/stream/codex/proc_unix.go`: `ps`, and
   each codex's folder from `/proc/<pid>/cwd` on Linux or `lsof` elsewhere;
   this process's descendants are this run's) answers `Config.OtherCodex`.
 - `entire stream attach claude:<id>|pi:<id>|droid:<id>|cursor:<id>|codex:<id>`:
   parses the reference (a bare ID, another agent and a Claude subagent are
-  refused), that agent's `Locate` then its `Follow` with no end (for Codex,
-  `codex.LocateRollout` then `codex.FollowRollout`: the saved rollout,
-  no `codex` needed), until Ctrl-C or SIGTERM, which
-  leave the stream open.
+  refused), that agent's `Locate`, then its `Follow` with no end (for Codex,
+  `codex.LocateRollout` then `codex.FollowRollout`: the saved rollout, no
+  `codex` needed) until Ctrl-C or SIGTERM, which leave the stream open.
 - `entire stream list`: `claude.List`, `pi.List`, `droid.List`,
-  `cursor.List` and `codex.List` merged newest first, as `claude:<id>`,
-  `pi:<id>`, `droid:<id>`, `cursor:<id>` and `codex:<id>`, printed with the
-  stream state's marks (an agent's failure is reported and the others' rows
-  still print; Codex's come from its saved files, nothing of Codex runs);
-  read only, without credentials.
+  `cursor.List` and `codex.List` merged newest first, keeping those the
+  stream state has or a run is streaming, as `claude:<id>`, `pi:<id>`,
+  `droid:<id>`, `cursor:<id>` and `codex:<id>`, printed as a table with a
+  header and the stream state's marks, styled as the CLI's tables (an
+  agent's failure is reported and the others' rows still print; Codex's
+  come from its saved files, nothing of Codex runs, and their size, so what
+  the server lacks, shows as `-`); read only, without credentials.
 - `entire stream version`: the build (`Version`: the release version
   goreleaser sets with `-X`, else the module version Go stamped, else `dev`,
   then the commit from `debug.ReadBuildInfo`).
@@ -607,11 +660,11 @@ by `.github/workflows/release.yml` on a `v*` tag.
 
 | Addition | Where | What changes elsewhere |
 | --- | --- | --- |
-| A new agent that writes a JSONL transcript the CLI has an adapter for (Droid and Cursor were) | A new agent package next to `claude`: its paths, its triggers, its adapter constructor, and `Transcript.RewritesInPlace` if the agent rewrites its session file rather than only appending (Droid and Cursor do) | Nothing; `streamcmd` wires it |
+| A new agent that writes a JSONL transcript the CLI has an adapter for (Droid and Cursor were) | A new agent package next to `claude`: its paths, its triggers, its adapter constructor, and `Transcript.RewritesInPlace` if the agent rewrites its session file rather than only appending (Droid and Cursor do) | Its command, `internal/stream/<agent>` (on `agentrun`), added to the root's commands, `attach` and `list` |
 | A new agent whose transcript the CLI can't adapt yet (OpenCode) | First an adapter in the CLI's `transcript` package (as `NewPiAdapter` was for Pi), then an agent package | Nothing here beyond the agent package |
-| A new agent whose content comes from a server instead of a file (as Codex's app-server would, for word-by-word text: follow-up 61) | An agent package that writes what it receives to a log of its own and hands the log over as the transcript | Nothing; the log is a transcript like any other |
+| A new agent whose content comes from a server instead of a file (as Codex's app-server would, for word-by-word text: follow-up 84) | An agent package that writes what it receives to a log of its own and hands the log over as the transcript | Nothing; the log is a transcript like any other |
 | An agent driven over ACP | An agent package whose trigger is the ACP connection instead of file watching (a sibling of `FileWatch` in `trigger` if more than one agent needs it) | Nothing; it calls the same `Changed` / `Ended` |
-| The repo's redaction settings (custom rules, PII) | A CLI helper that loads a repo's redaction config, called by `streamcmd` before streaming; `sessionsource` keeps calling `redact.JSONLBytes` | Format bump, or the config's fingerprint in the format |
+| The repo's redaction settings (custom rules, PII) | A CLI helper that loads a repo's redaction config, called by the agent commands (`internal/stream`) before streaming; `sessionsource` keeps calling `redact.JSONLBytes` | Format bump, or the config's fingerprint in the format |
 | Turn lifecycle (`turn.start`, `turn.end`) | Markers from the CLI adapter, turned into events in `sessionsource` | Format version bump; agent packages unchanged |
 | `subagent.spawned` for another agent | Its agent package sets `Transcript.Subagents`; its CLI adapter sets `result.agent.id` | Nothing in `sessionsource` |
 | New event kinds in general | Produced in `sessionsource`, sent unchanged by `livestream` | `livestream` only if the kind needs special handling (it shouldn't) |

@@ -1,6 +1,6 @@
 name: Release
 
-# A v* tag builds entire-stream for darwin and linux (amd64, arm64) with
+# A v* tag builds entire-stream for darwin, linux and windows (amd64, arm64) with
 # goreleaser (.goreleaser.yaml) and publishes them, with checksums.txt, as
 # that tag's GitHub release.
 on:

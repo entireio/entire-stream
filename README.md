@@ -30,10 +30,16 @@ entire stream attach pi:<session-id> [--context NAME]      the same, for a Pi se
 entire stream attach droid:<session-id> [--context NAME]   the same, for a Droid session
 entire stream attach cursor:<session-id> [--context NAME]  the same, for a Cursor session
 entire stream attach codex:<session-id> [--context NAME]   the same, for a Codex session (from its saved file)
-entire stream list                                         this checkout's sessions, as claude:<id>, pi:<id>, droid:<id>, cursor:<id> and codex:<id>
+entire stream list                                         the sessions streamed from this checkout, as claude:<id>, pi:<id>, droid:<id>, cursor:<id> and codex:<id>
 entire stream version                                      this build: release (or pseudo-) version and commit
-entire stream agent-help [--json]
+entire stream agent-help [command] [--json]
 ```
+
+`entire stream` on its own (or `-h`, `help`) does nothing but list these
+subcommands; `entire stream <command> -h` (or `entire stream help <command>`)
+is each one's own help, with its flags. `entire stream agent-help` (what
+`entire agent-help stream` shows) is the list followed by every command's
+help; `agent-help <command>` is that command's.
 
 Prerequisites:
 
@@ -56,7 +62,7 @@ In the checkout (its root or any folder inside it; the agent runs there):
 entire stream claude                          # a new session; then use Claude as usual
 entire stream claude -- --resume <session>    # everything after -- goes to claude
 entire stream claude -- --continue            # the newest session of this folder
-entire stream list                            # claude:<id>, folder, last write, size, stream
+entire stream list                            # the streamed sessions: claude:<id>, last write, size, streamer, sent/acked, bytes out of date
 entire stream attach claude:<session>         # a Claude started without entire stream; Ctrl-C stops
 entire stream pi                              # a new Pi session
 entire stream pi -- --continue                # the newest Pi session of this folder
@@ -110,10 +116,9 @@ the end names them.
 session whose ID starts with it (droid gets the full ID and runs in the
 folder it ran in); `--resume --last` and `resume --last` become that form
 with the newest session of this folder. The picker (`-r` or `resume` with
-no ID), `--fork`, `--cwd`, `-w`/`--worktree`, a session link, `exec` and
-the subcommands with no session (Droid 1.1.0's `daemon`, `search`,
-`update`, `mcp`, `plugin`, `doctor`, `help` and the others, hidden ones
-included) are refused. Droid rewrites its
+no ID), `--fork`, `--cwd`, `-w`/`--worktree` and a session link are
+refused; `resume` counts as the subcommand only as droid's first
+argument. Droid rewrites its
 header line in place (a generated title, a new cwd); the stream replays the
 file and carries on.
 
@@ -123,14 +128,12 @@ used, in lower case like a `--resume` ID, and refused when it is already a
 session's); `--resume <id>` (`--resume=<id>`) is the checkout's session of
 that ID, run in the folder it ran in (Cursor finds a chat by its folder;
 refused when that folder is gone);
-`--continue` and the `resume` subcommand become `--resume <the newest
-session of this folder>`, by Cursor's own rule. Refused before
-`cursor-agent` starts: `ls` and the picker (`--resume` without an ID, or
-`--resume -N`), `--print` (`-p`), `--output-format`,
-`--stream-partial-output`, `--workspace`, `--worktree` (`-w`),
-`--worktree-base`, `--data-dir`, `CURSOR_DATA_DIR`, `--cloud` (`-c`, not
-continue), `--background` (`-b`) and the subcommands that run no session
-(`login`, `persist`, `worker`, …). Cursor writes the transcript
+`--continue` and the `resume` subcommand (as the first argument) become
+`--resume <the newest session of this folder>`, by Cursor's own rule.
+Refused before `cursor-agent` starts: `ls` and the picker (`--resume`
+without an ID), and what puts the session's files elsewhere:
+`--workspace`, `--worktree` (`-w`), `--worktree-base`, `--data-dir` and
+`CURSOR_DATA_DIR`. Cursor writes the transcript
 (`~/.cursor/projects/<folder>/agent-transcripts/<id>/<id>.jsonl`) at the
 first step after the first prompt, and rewrites it in place at the start of
 each turn, which the stream replays without a new stream. It has no tool
@@ -178,6 +181,12 @@ experimental_thread_store=…` (no local session files; one set in
 `config.toml` isn't seen, and its session is never found), `-C`/`--cd`,
 `--worktree`, `--help` and `--version`.
 
+Of each agent's arguments, `entire stream` reads only the options that
+choose the session or put its files elsewhere (above), each as a whole
+argument before `--`; everything else is passed on as it is, unread. So an
+argument that is another option's value and looks like one of these (a
+prompt `--resume`, say: `-p --resume`) is taken for it.
+
 `entire stream attach claude:<id>`, `pi:<id>`, `droid:<id>`, `cursor:<id>`
 or `codex:<id>` streams a session that is already running (or ran) in this
 checkout: its history, then what it writes, until Ctrl-C. A bare ID, a
@@ -216,7 +225,7 @@ Everything else comes from the environment:
   locale, proxies, `ENTIRE_*`, …): `CODEX_HOME`, `OPENAI_API_KEY`,
   `CODEX_*`, `EDITOR` and the like don't reach `entire stream codex`'s
   codex unless `ENTIRE_PLUGIN_ENV` forwards them (for
-  example `ENTIRE_PLUGIN_ENV='CODEX_*,OPENAI_API_KEY,EDITOR'`; follow-up 71).
+  example `ENTIRE_PLUGIN_ENV='CODEX_*,OPENAI_API_KEY,EDITOR'`; follow-up 93).
 - Claude's home is `$CLAUDE_CONFIG_DIR`, else `~/.claude`. Entire's
   dispatcher filters `CLAUDE_CONFIG_DIR` out of a plugin's environment unless
   `ENTIRE_PLUGIN_ENV=CLAUDE_CONFIG_DIR` forwards it; either way the launched
@@ -272,7 +281,11 @@ too. Every run of the session appends to it, each run's part its whole
 record: the build's version (`entire stream version`) and pid, then every
 line, the summary last (`session <id>: closed, N events acked`, or open).
 The 10 most recently written logs are kept, and those of sessions being
-streamed. `entire stream list` marks those `streaming now (pid N)`. The
+streamed. `entire stream list` shows their `STREAMER` as `running (pid N)`,
+the others' as `stopped`, with each session's events sent and acked
+(`SENT/ACKED`) and how much of its transcript the server lacks
+(`TRANSCRIPT`: `all sent`, or e.g. `1.2 MiB out of date` when it went on
+after the stream stopped; the next run or attach catches up). The
 terminal gets an error that stops the command, and, when streaming stops, a
 closing line per session with what this run delivered:
 
@@ -319,8 +332,8 @@ Limits:
   redaction scanner fails, the stream stops rather than send the line.
 - `/clear`, or `/resume` of another conversation inside a running Claude,
   switches to a new session ID that isn't followed; the first session's
-  stream goes quiet. `entire stream list` shows the new ID at the top, to
-  `attach` it. The same holds for `/new`, `/resume` and `/fork` inside Pi,
+  stream goes quiet. Its new ID is to `attach` by hand: `entire stream
+  list` shows only streamed sessions. The same holds for `/new`, `/resume` and `/fork` inside Pi,
   and for whatever switches sessions inside a running Droid.
 - Pi subagents (separate `pi` processes started by extensions) and Cursor
   subagents aren't linked or followed, nor are Droid's Workers (its
@@ -329,13 +342,13 @@ Limits:
 - Codex: `/new`, `/resume` and `/fork` inside a running Codex start
   another session, which is not followed (a new one in the folder is
   reported). Each step streams once Codex saves it, complete: no word by
-  word text or live command output (follow-up 61).
+  word text or live command output (follow-up 84).
 - After any agent exits, a Ctrl-C within 2 s is taken for the presses that
   quit it, and the session is closed as usual; a later Ctrl-C, SIGTERM or
   SIGHUP stops the streams at once, leaving them open for the next run.
 - A resumed Codex session's token usage starts again from zero, which the
   stored transcript reads as a counter going down: from then on its calls
-  show no usage, live as in the checkpoint (follow-up 70). `list` shows at
+  show no usage, live as in the checkpoint (follow-up 92). `list` shows at
   most 200 Codex sessions of the checkout,
   found among the 4,000 most recently changed saved sessions (it says so
   when it stops there), without their names.
@@ -385,8 +398,8 @@ plugin install stream` (the plugin index) and `entire plugin install
 https://github.com/entireio/entire-stream` don't work for it: the CLI
 downloads release assets without a GitHub token. Download one with `gh`
 (logged in with access to this repository) and install the binary as a local
-plugin. Builds exist for `darwin_arm64`, `darwin_amd64`, `linux_arm64` and
-`linux_amd64` (no Windows yet):
+plugin. Builds exist for `darwin_arm64`, `darwin_amd64`, `linux_arm64`,
+`linux_amd64`, `windows_amd64` and `windows_arm64`:
 
 ```sh
 dir=~/.local/share/entire-stream   # keep it: the plugin links to the binary here
@@ -396,6 +409,9 @@ gh release download -R entireio/entire-stream -p 'entire-stream_*_darwin_arm64.t
 entire plugin install "$dir/entire-stream"
 entire stream version              # entire-stream 0.1.0 (<commit>)
 ```
+
+On Windows the asset is `entire-stream_*_windows_amd64.zip`, holding
+`entire-stream.exe`.
 
 `gh release download` takes the newest release; add its tag (`v0.1.0`)
 after `download` for another one. To update, run the `gh release download …

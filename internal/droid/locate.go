@@ -202,7 +202,7 @@ func List(cfg Config) ([]Listed, error) {
 		if err != nil || h.worker() || !repo.contains(h.CWD) {
 			continue
 		}
-		listed = append(listed, Listed{ID: h.ID, File: filepath.Join(f.store.dir, f.name), Dir: h.CWD, Modified: f.info.ModTime(), Size: f.info.Size()})
+		listed = append(listed, Listed{ID: h.ID, Dir: h.CWD, Modified: f.info.ModTime(), Size: f.info.Size()})
 	}
 	return listed, nil
 }
@@ -265,9 +265,10 @@ func scan(cfg Config, strict bool) ([]sessionFile, error) {
 // folder prefix is named after, or one inside it (or a sibling sharing its
 // prefix): prefix followed by nothing or a -. A folder only starting with
 // it (/a/repo2's for /a/repo) is not, so a short checkout path doesn't
-// match every folder; the header's cwd is checked anyway.
+// match every folder; the header's cwd is checked anyway. The prefix is
+// compared as the file system compares names (cutFolderPrefix).
 func folderUnder(name, prefix string) bool {
-	rest, ok := strings.CutPrefix(name, prefix)
+	rest, ok := cutFolderPrefix(name, prefix)
 	return ok && (rest == "" || rest[0] == '-' || strings.HasSuffix(prefix, "-"))
 }
 
@@ -285,16 +286,6 @@ func sessionFolders(home string) ([]fs.DirEntry, error) {
 	}
 	defer sessions.Close()
 	return readDir(sessions, filepath.Join(home, factoryFolder, sessionsFolder), maxFolderFiles)
-}
-
-// droidCWD is the cwd Droid reports when launched in dir: process.cwd(),
-// which has its links resolved. It names Droid's session folder. dir is
-// returned as is when it can't be resolved.
-func droidCWD(dir string) string {
-	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
-		return resolved
-	}
-	return dir
 }
 
 // checkout is the directory tree Droid sessions must have run in: the

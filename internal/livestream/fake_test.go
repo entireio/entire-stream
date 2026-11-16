@@ -46,8 +46,9 @@ type fakeSession struct {
 
 // fault scripts the answer to one POST of a session.
 type fault struct {
-	status int    // answer this instead of handling the POST
-	body   string // with this body
+	status     int    // answer this instead of handling the POST
+	body       string // with this body
+	retryAfter string // and this Retry-After header, if set
 	// afterStore handles the POST first (storing its events), then mutates
 	// the session; the answer reports the mutated state.
 	afterStore func(*fakeSession)
@@ -222,6 +223,9 @@ func (fs *fakeServer) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	case f.status != 0:
 		w.Header().Set("Content-Type", "application/json")
+		if f.retryAfter != "" {
+			w.Header().Set("Retry-After", f.retryAfter)
+		}
 		w.WriteHeader(f.status)
 		if _, err := io.WriteString(w, f.body); err != nil {
 			return // the client went away; it retries
@@ -435,6 +439,7 @@ type fakeCreds struct {
 	afterRefresh   string // token after RefreshToken; "" keeps token
 	apiURL, repoID string
 	freshRepoID    string // repo ID after RefreshTarget; "" keeps repoID
+	targetFails    int    // the next Target calls that fail
 	tokenRefreshes int
 	targetRefresh  int
 }
@@ -448,6 +453,10 @@ func (c *fakeCreds) Token(context.Context) (string, error) {
 func (c *fakeCreds) Target(context.Context) (string, string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.targetFails > 0 {
+		c.targetFails--
+		return "", "", errors.New("repo view: temporarily unavailable")
+	}
 	return c.apiURL, c.repoID, nil
 }
 
