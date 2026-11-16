@@ -13,6 +13,7 @@ import (
 
 	"github.com/entireio/cli/transcript"
 
+	"github.com/entireio/entire-stream/internal/sessionsource"
 	"github.com/entireio/entire-stream/internal/trigger"
 )
 
@@ -75,7 +76,7 @@ func followRollout(t *testing.T, content string) *rolloutFollowing {
 	go func() { f.done <- FollowRollout(ctx, cfg, r, f.starter) }()
 	t.Cleanup(func() {
 		cancel()
-		if err := <-f.done; err != nil {
+		if err := <-f.done; err != nil && !errors.Is(err, sessionsource.ErrTranscriptGone) { // the tests that remove it check it
 			t.Errorf("FollowRollout = %v", err)
 		}
 	})
@@ -199,7 +200,8 @@ func TestFollowRolloutStopsOnCancel(t *testing.T) {
 }
 
 // A rollout removed or renamed (Codex compresses inactive ones) while
-// followed is reported once, and the follow stops, leaving the stream open.
+// followed is reported once, and the follow stops with ErrTranscriptGone
+// (attach then says why it ended, as for Pi), leaving the stream open.
 func TestFollowRolloutStopsWhenRemoved(t *testing.T) {
 	t.Parallel()
 	for name, gone := range map[string]func(string) error{
@@ -213,8 +215,8 @@ func TestFollowRolloutStopsWhenRemoved(t *testing.T) {
 			if err := gone(f.r.Path); err != nil {
 				t.Fatal(err)
 			}
-			if err := f.returned(t); err != nil {
-				t.Fatalf("FollowRollout = %v, want nil", err)
+			if err := f.returned(t); !errors.Is(err, sessionsource.ErrTranscriptGone) {
+				t.Fatalf("FollowRollout = %v, want ErrTranscriptGone", err)
 			}
 			if n := f.reports.count(reportRemoved); n != 1 {
 				t.Fatalf("reported it %d times, want once: %q", n, f.reports.all())

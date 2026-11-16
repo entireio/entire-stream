@@ -209,7 +209,8 @@ a session still undecided when codex exits is that one) and a
 `$CODEX_HOME/sessions` (or a folder below it) that is a symbolic link are
 refused, by `attach` and by `entire stream codex -- resume`. A file
 (continuations included) that can't be read for a moment is reported once
-and read again; one removed or renamed stops the follow, and so does one
+and read again; one removed or renamed stops the follow with an error
+saying so (the stream stays open), and so does one
 rewritten shorter than what was streamed (Codex only appends). `list`
 leaves out sub-agents' and Codex's internal sessions. `entire stream codex` and `attach codex:`
 continue each other's streams; a stream an earlier build recorded from

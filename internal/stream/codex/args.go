@@ -66,7 +66,7 @@ var codexRefusedOptions = map[string]string{
 
 // codexResumeRefused are refused with resume: they widen its picker.
 var codexResumeRefused = map[string]string{
-	"--all":                     "--all widens resume's picker; pass resume <session-id> (see 'entire stream list')",
+	"--all":                     "--all widens resume's picker; pass resume <session-id> (codex's /status shows a session's ID)",
 	"--include-non-interactive": "--include-non-interactive widens resume's picker; pass resume <session-id>",
 }
 
@@ -301,7 +301,7 @@ func chooseCodexResume(args []string, at int, dir string, r codexResolver) (agen
 	case last:
 		l, lerr := r.latest(dir)
 		if errors.Is(lerr, agent.ErrUnknownSession) {
-			return agent.Session{}, nil, errors.New("no Codex session in this folder to resume (see 'entire stream list')")
+			return agent.Session{}, nil, errors.New("no Codex session in this folder to resume")
 		}
 		if lerr != nil {
 			return agent.Session{}, nil, lerr
@@ -311,9 +311,9 @@ func chooseCodexResume(args []string, at int, dir string, r codexResolver) (agen
 		}
 		tail = append([]string{l.ID}, tail...)
 	case idAt < 0:
-		return agent.Session{}, nil, errors.New("codex resume needs a session ID here (its picker can't be followed): pass resume <session-id> or resume --last (see 'entire stream list')")
+		return agent.Session{}, nil, errors.New("codex resume needs a session ID here (its picker can't be followed): pass resume <session-id> (codex's /status shows a session's ID) or resume --last")
 	case !agent.ValidID(id):
-		return agent.Session{}, nil, fmt.Errorf("codex resume %q: not a session ID (a UUID); resuming by name isn't supported (see 'entire stream list')", id)
+		return agent.Session{}, nil, fmt.Errorf("codex resume %q: not a session ID (a UUID); resuming by name isn't supported (codex's /status shows a session's ID)", id)
 	default:
 		if s, err = r.resume(id); err != nil {
 			return agent.Session{}, nil, err

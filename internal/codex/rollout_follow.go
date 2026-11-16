@@ -715,6 +715,7 @@ func (f *rolloutFollower) gone(path string) bool {
 		what = "nothing was streamed"
 	}
 	f.cfg.report(fmt.Sprintf("Codex session %s: its saved file %s was removed or renamed (Codex compresses inactive sessions); %s.", f.r.ID, printable(path), what))
+	f.err = fmt.Errorf("%w: session %s: %s", sessionsource.ErrTranscriptGone, f.r.ID, printable(path))
 	return true
 }
 

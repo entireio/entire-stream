@@ -116,6 +116,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 		env = []string{codexHomeEnv + "=" + home}
 	}
 	status := agentrun.NewStatus(errout, agent.AgentName, codexBinName, agent.NotStreaming)
+	status.KeepRefusals() // they concern other files and sessions than the one streaming
 	cfg := agent.Config{Repo: project.Repo, CodexHome: home, Report: status.Line,
 		// Once codex exited, so its TUI is gone: why the run goes on.
 		Notice: func(s string) { fmt.Fprintln(errout, s) }}
@@ -196,6 +197,7 @@ func Attach(ctx context.Context, o agentrun.Options, ref, id string, errout io.W
 		return err
 	}
 	status := agentrun.NewStatus(errout, agent.AgentName, codexBinName, agent.NotStreaming)
+	status.KeepRefusals() // they concern other files and sessions than the one streaming
 	cfg := agent.Config{Repo: project.Repo, CodexHome: home, Report: status.Line}
 	if lower := strings.ToLower(id); agent.ValidID(lower) {
 		id = lower // Codex's IDs are lower case; accept them in any

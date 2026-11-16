@@ -515,8 +515,11 @@ session of the launch folder, which the command repeats in the summary.
   count, and a file that can't be read for now keeps the turn running.
   Then `sessionsource.End`. Which CLI adapter to build
   (`transcript.NewCodexRolloutAdapter`). A file removed or renamed (seen
-  when it can't be opened at the next reaction) stops the follow; so does
-  ctx. Neither ends the session.
+  when it can't be opened at the next reaction) stops the follow with
+  `sessionsource.ErrTranscriptGone`, as Pi's attach does; ctx stops it
+  quietly. Neither ends the session. The command's `Status` keeps Codex's
+  refusals in the summary when a stream starts (`KeepRefusals`): they
+  concern other files and sessions than the one streaming.
 - The stream format's tag, `codex-rollout`: a stream an earlier build
   recorded from Codex's app-server (`codex-daemon`) has different events,
   so it starts again from seq 1 rather than resume.

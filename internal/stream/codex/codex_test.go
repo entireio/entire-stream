@@ -19,6 +19,7 @@ import (
 	"github.com/entireio/cli/redact"
 	agent "github.com/entireio/entire-stream/internal/codex"
 	"github.com/entireio/entire-stream/internal/livestream"
+	"github.com/entireio/entire-stream/internal/sessionsource"
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
 	"github.com/entireio/entire-stream/internal/stream/streamtest"
 )
@@ -733,4 +734,50 @@ func (e *rolloutEnv) rollout(t *testing.T, id, content string) {
 func (e *rolloutEnv) rolloutFile(t *testing.T, name, content string) {
 	t.Helper()
 	writeRolloutFile(t, e.home, name, content)
+}
+
+// A resumed session's continuation that ran outside the checkout is left
+// out, and the terminal's summary says so even though the session's stream
+// started: Codex's refusals concern other files than the one streaming.
+func TestCodexLeftOutContinuationInSummary(t *testing.T) {
+	e := newCodexEnv(t, `add "$TURN"
+sleep 0.3
+exit 0
+`)
+	e.id = threadID
+	writeRolloutFile(t, e.home, "rollout-2030-01-02T03-04-05-"+threadID+".jsonl", metaPayload(threadID, e.repo, "")+rolloutTurn)
+	const window = "01a17007-99aa-7952-9f6d-f9d9cd82e9e0"
+	writeRolloutFile(t, e.home, "rollout-2030-01-03T09-00-00-"+threadID+"_"+window+".jsonl", metaPayload(window, "/elsewhere/outside", "")+rolloutTurn)
+	t.Setenv("TURN", e.turnFile(t, 2, "go on"))
+	var term streamtest.SyncBuffer
+	if err := run(t.Context(), []string{codexCmd, "--", codexResume, threadID}, strings.NewReader(""), &term, &term); err != nil {
+		t.Fatalf("run: %v\n%s", err, term.String())
+	}
+	if log := streamtest.StatusLogs(t, e.repo); !strings.Contains(log, "is left out") {
+		t.Fatalf("the log lacks the refusal:\n%s", log)
+	}
+	if !strings.Contains(term.String(), "is left out") {
+		t.Fatalf("the terminal's summary lacks the left-out continuation:\n%s", term.String())
+	}
+}
+
+// attach codex:<id> ends with ErrTranscriptGone (its error says why) when
+// the session's rollout is removed (Codex compresses inactive sessions), as
+// attach does for Pi.
+func TestCodexAttachEndsWhenTheRolloutIsGone(t *testing.T) {
+	e := newRolloutEnv(t)
+	e.rollout(t, threadID, metaPayload(threadID, e.repo, "")+rolloutTurn)
+	r := startAttach(t, threadID)
+	streamtest.WaitFor(t, "the records", func() bool { return slices.Contains(e.in.Stored(threadID), "records") })
+	if err := os.Remove(filepath.Join(e.home, "sessions", "2030", "01", "02", "rollout-2030-01-02T03-04-05-"+threadID+".jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-r.done:
+		if !errors.Is(err, sessionsource.ErrTranscriptGone) {
+			t.Fatalf("attach = %v, want ErrTranscriptGone\n%s", err, r.term.String())
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatalf("attach still runs\n%s", streamtest.StatusLogs(t, e.repo))
+	}
 }

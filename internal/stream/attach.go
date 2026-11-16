@@ -30,7 +30,7 @@ log, .entire/tmp/logs/<agent>-<session ID>.log; the terminal hears only of
 problems. Get the reference from 'entire stream list'. A Codex session
 (plain codex, codex exec, an IDE's or an app-server's) is followed through
 its saved session files in Codex's home ($CODEX_HOME, else ~/.codex): each
-step appears once it completes.
+step appears once it completes; codex's /status shows a session's ID.
 `
 
 // attachFlags defines `entire stream attach`'s flags on o.
