@@ -18,6 +18,7 @@ import (
 	"github.com/entireio/entire-stream/internal/livestream"
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
 	"github.com/entireio/entire-stream/internal/stream/claude"
+	"github.com/entireio/entire-stream/internal/stream/codex"
 	"github.com/entireio/entire-stream/internal/stream/cursor"
 	"github.com/entireio/entire-stream/internal/stream/droid"
 	"github.com/entireio/entire-stream/internal/stream/pi"
@@ -26,9 +27,11 @@ import (
 const listUsage = "entire stream list"
 
 // listAbout describes `entire stream list` in its -h.
-const listAbout = `Lists the Claude, Pi, Droid and Cursor sessions streamed from this checkout
-(at some time, or now), newest first, as claude:<session-id>,
-pi:<session-id>, droid:<session-id> and cursor:<session-id>.
+const listAbout = `Lists the Claude, Pi, Droid, Cursor and Codex sessions streamed from this
+checkout (at some time, or now), newest first, as claude:<session-id>,
+pi:<session-id>, droid:<session-id>, cursor:<session-id> and
+codex:<session-id>. Codex's come from its saved session files
+($CODEX_HOME, else ~/.codex); their size isn't shown.
 `
 
 // listFlags is `entire stream list`'s flag set: it has no flags (it needs
@@ -37,12 +40,12 @@ func listFlags(errout io.Writer) *flag.FlagSet {
 	return agentrun.NewFlagSet("entire stream list", listUsage, listAbout, errout)
 }
 
-// runList is `entire stream list`: the checkout's Claude, Pi, Droid and
-// Cursor sessions that were streamed from it (its stream state has them)
-// or are streaming now, newest first, as references attach accepts. A
-// session never streamed from the checkout is left out. It needs no
-// credentials and writes nothing. If an agent's sessions can't be listed,
-// it says so and lists the others'.
+// runList is `entire stream list`: the checkout's Claude, Pi, Droid, Cursor
+// and Codex sessions that were streamed from it (its stream state has
+// them) or are streaming now, newest first, as references attach accepts.
+// A session never streamed from the checkout is left out. It needs no
+// credentials, writes nothing and runs nothing of Codex. If an agent's
+// sessions can't be listed, it says so and lists the others'.
 func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 	flags := listFlags(errout)
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
@@ -62,7 +65,9 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 	agents := []struct {
 		name string
 		list func(repo string) ([]agentrun.Listed, error)
-	}{{"Claude", claude.List}, {"Pi", pi.List}, {"Droid", droid.List}, {"Cursor", cursor.List}}
+	}{{"Claude", claude.List}, {"Pi", pi.List}, {"Droid", droid.List}, {"Cursor", cursor.List}, {"Codex", func(repo string) ([]agentrun.Listed, error) {
+		return codex.List(ctx, repo, func(msg string) { fmt.Fprintln(errout, msg) })
+	}}}
 	for _, a := range agents {
 		listed, err := a.list(project.Repo)
 		if err != nil {
@@ -74,8 +79,11 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 	if failed == len(agents) {
 		return errors.New("cannot list the checkout's sessions")
 	}
+	if len(rows) == 0 && failed > 0 {
+		return nil // the failures are reported; "no sessions" would mislead
+	}
 	if len(rows) == 0 {
-		_, err := fmt.Fprintf(out, "no Claude, Pi, Droid or Cursor sessions in this checkout (%s)\n", project.Repo)
+		_, err := fmt.Fprintf(out, "no Claude, Pi, Droid, Cursor or Codex sessions in this checkout (%s)\n", project.Repo)
 		return writeErr(err)
 	}
 	slices.SortFunc(rows, func(a, b agentrun.Listed) int {
@@ -126,7 +134,8 @@ const changedAfter = 2 * time.Second
 const streamerStopped = "stopped"
 
 // transcriptStatus tells how much of the transcript (size bytes, last
-// written modified) the server lacks: "all sent", or "<size> out of date",
+// written modified) the server lacks: "-" when size is unknown, "all
+// sent", or "<size> out of date",
 // the bytes past the stream state's SourcePos (what its acked events
 // cover; 0, all of them, when none is acked). A state saved without it (an
 // earlier build, or the build that wrote it only on an ack) covers nothing
@@ -134,6 +143,9 @@ const streamerStopped = "stopped"
 // when the transcript was written more than changedAfter after it. Nothing
 // of the server is read: what it has kept is not told.
 func transcriptStatus(s livestream.Saved, size int64, modified time.Time) string {
+	if size < 0 {
+		return "-" // unknown (Codex's): what is left to send can't be told
+	}
 	if !s.SourcePosKnown && s.LastAck == 0 {
 		s.SourcePos, s.SourcePosKnown = 0, true
 	}
@@ -211,9 +223,11 @@ func writeErr(err error) error {
 	return nil
 }
 
-// byteSize is n bytes, readable.
+// byteSize is n bytes, readable; "-" when unknown (negative).
 func byteSize(n int64) string {
 	switch {
+	case n < 0:
+		return "-"
 	case n >= 1<<20:
 		return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20))
 	case n >= 1<<10:

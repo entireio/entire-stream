@@ -48,7 +48,7 @@ Deferred (tracked, not forgotten; the first four are in [the follow-ups](../stre
 | `turn.start` / `turn.end` | Postponed: the CLI library's turn markers are not settled | New event kinds from the records, format version bump; events keep `turn` 0 until then |
 | Heartbeat | Server has no seq-less liveness signal | Empty-batch heartbeat proposed by the server side; open sessions silent > 1 h drop out of the session list until then (still reachable by ID) |
 | Image externalization | Images stream inline as base64 (see the size caps); they count toward the server's 32 MiB per session | The CLI's image externalization in its adapters (follow-up 7) |
-| Other agents (Codex, Pi, ACP-driven) | One provider first | One new agent package next to `claude`; nothing else changes |
+| Other agents (ACP-driven, OpenCode) | One provider first; Pi, Droid, Cursor and Codex have since come back this way | One new agent package next to `claude`; nothing else changes (Codex's package hands over the session's saved rollout file, or, for a session Codex saved in more than one file, a redacted log of their lines in order, as the transcript) |
 
 ## Architecture
 
@@ -799,7 +799,7 @@ token: the target, each session's live link the first time it starts
 retries, refusals and the summary. They go only to the session's log,
 never to the terminal (so never into Claude's TUI); the terminal gets only
 the closing lines and the problems after the run (below). The log is the
-session's: `<checkout>/.entire/tmp/logs/<claude|pi|droid|cursor>-<session
+session's: `<checkout>/.entire/tmp/logs/<claude|pi|droid|cursor|codex>-<session
 ID>.log`, and every run of the session appends to it. Each run's lines
 start with `entire-stream <version> (pid <pid>): streaming started`, the
 version as `entire stream version` prints it, so the runs are told apart
@@ -807,8 +807,8 @@ and a log sent as feedback names its build, and end with `streaming
 ended`; between them, the lines written before `claude` started
 (kept until the log opens; a resumed session's stream may start then),
 every line while it runs, and the lines after it exited, the summary
-last, each line timestamped. A new Pi or Droid session has no ID until the
-agent writes its file: its lines are kept (the first 256) until its stream
+last, each line timestamped. A new Pi, Droid or Codex session has no ID until
+the agent writes its file: its lines are kept (the first 256) until its stream
 starts, which opens its log; one that never starts, or an ID that is not a
 plain file name (letters, digits, `.`, `_`, `-`, at most 128, not starting
 with `.`), has no log. The log is 0600, never
@@ -835,7 +835,9 @@ stream it started) and how long it streamed: `streamed claude:<id>: N events
 delivered in 5m12s; the stream is closed`, or `stopped streaming
 claude:<id>: N events delivered in 16s` (a stream left open); no session streamed prints none. Then the problems: the lines
 that mean streaming stopped (a stream stopped by the server, a login
-refused, a session that couldn't start, the watch failing), a session whose
+refused, a session that couldn't start, the watch failing), a session
+left unstreamed (Codex rollouts that couldn't be told apart, or another new
+Codex session in the launch folder), a session whose
 delivery is unknown, left open (the agent's exit should have closed it) or
 with events not acked, and a log that couldn't be written; then
 `details: <log>`. An error that stops the command is printed as it is.
@@ -1030,7 +1032,7 @@ redacts them (`stream-replay --check`):
 
 The CLI pin is also in [the follow-ups](../stream-followups.md).
 
-- `github.com/entireio/cli` is pinned by pseudo-version to its merge commit on `main` (`68c520d89`: after per-call usage and model on the Claude adapter's assistant records (#2858) came the Codex and Pi converters' per-call usage and model (#2859, #2862) and a Pi image codec (#2891); before them the adapter export, `result.agent.id` and by-id tool results). Pin the first nightly or release tag that contains it. `mise run lint:pins` fails if a pseudo-version pin is not on its repo's default branch.
+- `github.com/entireio/cli` is pinned to the nightly tag `v0.13.5-nightly.202611160626.76f1b5129`, its `main` at the merge of entireio/cli#2953 (`transcript.NewCodexRolloutAdapter` and `transcript.CodexItemRolloutDecider`, which `internal/codex` uses; it contains the Pi adapter (#2904), per-call usage and model on the Claude adapter's assistant records (#2858) and on the Codex and Pi converters' lines (#2859, #2862), the adapter export, `result.agent.id` and by-id tool results). Pin the first release tag that contains it (follow-up 16). `mise run lint:pins` fails if a pseudo-version pin is not on its repo's default branch.
 - The 32 MiB per-session server cap is a v0 guess; report real session sizes
   if they get close. Seen so far (phase 7): the end-to-end sessions'
   transcripts were 0.2-0.4 MiB, and the largest of 303 local Claude

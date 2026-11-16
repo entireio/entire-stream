@@ -46,6 +46,13 @@ type Transcript struct {
 	// Without it the transcript is append-only, and a shrink or a
 	// replacement starts a new stream.
 	RewritesInPlace bool
+	// FormatTag sets this transcript's stream format apart: non-empty, it is
+	// appended to the format as "+<tag>". An agent with two sources of one
+	// session whose event sequences differ tags each, so neither resumes the
+	// other's stream: switching sources starts a new stream from seq 1 (Codex
+	// tags its rollout's, so a stream an earlier build recorded from Codex's
+	// app-server starts again). Empty keeps the format.
+	FormatTag string
 	// NeverReplaced is set for an agent that writes its transcript only in
 	// place (appends, or truncates and rewrites it: Pi), never replacing it
 	// with another file (a rename over it, a delete and create). On Windows

@@ -100,13 +100,14 @@ func TestListEmpty(t *testing.T) {
 	t.Setenv(streamtest.ClaudeHomeEnv, filepath.Join(t.TempDir(), "none"))
 	t.Setenv(streamtest.PiHomeEnv, filepath.Join(t.TempDir(), "none"))
 	t.Setenv(streamtest.DroidHomeEnv, filepath.Join(t.TempDir(), "none"))
+	t.Setenv(streamtest.CodexHomeEnv, filepath.Join(t.TempDir(), "none"))
 	streamtest.CursorEnv(t)
 	t.Chdir(dir)
 	var out bytes.Buffer
 	if err := Run(t.Context(), []string{"list"}, strings.NewReader(""), &out, &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(out.String(), "no Claude, Pi, Droid or Cursor sessions in this checkout") {
+	if !strings.HasPrefix(out.String(), "no Claude, Pi, Droid, Cursor or Codex sessions in this checkout") {
 		t.Fatalf("list = %q", out.String())
 	}
 }
@@ -214,4 +215,68 @@ func listRows(t *testing.T, out string) []string {
 		t.Fatalf("list's header = %q, want SESSION LAST ACTIVITY SIZE STREAMER SENT/ACKED TRANSCRIPT\n%s", lines[0], out)
 	}
 	return lines[1:]
+}
+
+// A streamed Codex session is listed from its saved rollout, with no codex
+// on PATH (nothing of Codex runs): its size and what the server lacks
+// aren't known, so both show "-". One never streamed stays out.
+func TestListCodexSessions(t *testing.T) {
+	e := newAttachEnv(t)
+	const (
+		streamed = "01a17007-99aa-7952-9f6d-f9d9cd82e9d0"
+		never    = "01a17007-99aa-7952-9f6d-f9d9cd82e9d1"
+	)
+	for _, id := range []string{streamed, never} {
+		streamtest.WriteCodexRollout(t, filepath.Join(e.home, "codex-home"), id, e.repo)
+	}
+	saveStream(t, e.repo, streamed, 4, 4, 100, false)
+	var out, errout bytes.Buffer
+	if err := Run(t.Context(), []string{"list"}, strings.NewReader(""), &out, &errout); err != nil {
+		t.Fatalf("list: %v\n%s", err, errout.String())
+	}
+	rows := listRows(t, out.String())
+	if len(rows) != 1 {
+		t.Fatalf("list printed\n%s\nwant only codex:%s\n%s", out.String(), streamed, errout.String())
+	}
+	if c := listCells(rows[0]); len(c) != 6 || c[0] != "codex:"+streamed || c[2] != "-" || c[4] != "4/4" || c[5] != "-" {
+		t.Fatalf("row = %q, want codex:%s, its size -, 4/4 and its transcript -", rows[0], streamed)
+	}
+}
+
+// fileHome makes an agent's home a regular file: listing it fails.
+func fileHome(t *testing.T, env string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "home")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(env, path)
+}
+
+// One agent failing: reported, the others listed, and no "no sessions",
+// which would mislead.
+func TestListOneAgentFails(t *testing.T) {
+	newAttachEnv(t)
+	fileHome(t, streamtest.ClaudeHomeEnv)
+	var out, errout bytes.Buffer
+	if err := Run(t.Context(), []string{"list"}, strings.NewReader(""), &out, &errout); err != nil {
+		t.Fatalf("list: %v\n%s", err, errout.String())
+	}
+	if !strings.Contains(errout.String(), "cannot list Claude sessions") || strings.Contains(out.String(), "no Claude, Pi, Droid, Cursor or Codex sessions") {
+		t.Fatalf("out:\n%s\nerr:\n%s", out.String(), errout.String())
+	}
+}
+
+// Every agent failing is an error.
+func TestListEveryAgentFails(t *testing.T) {
+	newAttachEnv(t)
+	for _, env := range []string{streamtest.ClaudeHomeEnv, streamtest.PiHomeEnv, streamtest.DroidHomeEnv, streamtest.CodexHomeEnv} {
+		fileHome(t, env)
+	}
+	t.Setenv("CURSOR_DATA_DIR", t.TempDir()) // refused: listing Cursor fails
+	var errout bytes.Buffer
+	err := Run(t.Context(), []string{"list"}, strings.NewReader(""), &bytes.Buffer{}, &errout)
+	if err == nil || !strings.Contains(err.Error(), "cannot list the checkout's sessions") {
+		t.Fatalf("err = %v\n%s", err, errout.String())
+	}
 }

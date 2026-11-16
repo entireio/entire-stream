@@ -18,7 +18,7 @@ import (
 type Listed struct {
 	Ref, ID  string
 	Modified time.Time
-	Size     int64
+	Size     int64 // -1 when unknown (Codex's: its rollouts are read where Codex saves them)
 }
 
 // ReadSaved reads the saved stream of each session in the checkout's

@@ -1,8 +1,8 @@
 # Stream follow-ups
 
 What is left after [the Claude stream spec](specs/claude-stream.md)
-([plan](specs/claude-stream-plan.md)) and the Pi, Droid and Cursor
-commands, most critical first. Each item says what, why, and where it
+([plan](specs/claude-stream-plan.md)) and the Pi, Droid, Cursor and
+Codex commands, most critical first. Each item says what, why, and where it
 goes, following [the architecture](stream-architecture.md), and names its
 area. The numbers are fixed IDs (code and docs cite them): a new item takes
 the next free number, and a done one is deleted, not renumbered.
@@ -292,8 +292,6 @@ Sessions or content users lose in ordinary use, and what blocks a wider release.
 ## Medium
 
 Missing features, gaps for less common options, and robustness.
-
-- **9. Codex on the final path.** _(Other agents)_ Pi, Droid and Cursor are done (`internal/pi`, `entire stream pi`; `internal/droid`, `entire stream droid`; `internal/cursor`, `entire stream cursor`). What: an agent package for Codex, next to `internal/claude`: where its transcripts live, when they change (its hooks or file events), and which CLI adapter to build. Why: the ACP prototype streamed Codex; it is deleted, and nothing streams Codex now. Where: a new `internal/codex` and its command package, `internal/stream/codex` (on `agentrun`); nothing changes in `sessionsource` or `livestream`, except that the CLI has no records adapter for Codex yet: it needs one (its converter already writes per-call usage and model on checkpoint lines, and the adapter should carry them in `usage` as Claude's does, so live and stored agree). Copy what helps from git history: commit `ef1e35c` is the last with the prototype: its `internal/stream` (Codex attachment over its app-server, Codex event mapping; native Codex fixtures in the root `testdata/stream/`). Copy, don't restore it as a package.
 
 - **22. Subagents of subagents.** _(Subagents)_ What: link a subagent's own launches
     (`subagent.spawned` on the child's stream). Why: only root sessions get
@@ -620,19 +618,154 @@ Missing features, gaps for less common options, and robustness.
     session and drops the unstreamed ones; `attach.go`), and those
     refusals' wording in the agent packages and their commands' `args.go`.
 
+- **84. Word-by-word Codex streaming.** _(Codex)_ What: stream an agent message as
+    Codex generates it, and a command's output as it runs. Why: Codex
+    writes each item to its rollout once it completes (a live measurement
+    with 0.166.0: within 0.1–0.4 s of the TUI showing it), so the stream
+    shows completed messages, as for Claude, Pi, Droid and Cursor. Deltas
+    exist only in the app-server protocol (`item/agentMessage/delta`,
+    `item/commandExecution/outputDelta`), which needs codex to run on an
+    app-server the stream can join (`--remote`): that changes how codex
+    runs, and carried most of the earlier design's size and risk. That
+    design (`server.go`, `rpc.go`, `protocol.go`, `follow.go`,
+    `discover.go`, `adapter.go`, `log.go` and the `codextest` fake, PR #34
+    up to `b2f90b4`) is in git history to copy from. Where: `codex`, as a
+    second source, only if Codex offers a passive way to observe a running
+    session.
+
+- **85. An attached Codex session never ends by itself.** _(Codex)_ What: end an
+    attach when the Codex session is over. Why: the saved rollout records
+    when a turn ends but not when Codex quits, so an attach ends only on
+    Ctrl-C, which leaves the stream open (`entire stream codex` ends it
+    when codex exits). Open question: end an attach after some minutes with
+    nothing new, accepting that a user who returns later gets a new
+    stream. Where: `codex` (`FollowRollout`).
+
+- **86. Telling a new Codex session apart.** _(Codex)_ What: identify the session
+    `codex` creates without relying on its folder and timing. Why: Codex
+    takes no session ID for a new session and saves its rollout only at
+    the first prompt. A live run (0.166) showed the race: another `codex`
+    in the same folder that prompted first was streamed as ours, ours was
+    reported as another session, and when ours exited the other's stream
+    was closed while it still ran. Now `codex.Follow` takes the first new
+    first file of the day folders from the launch day's on whose
+    `session_meta` names the launch folder, is a terminal TUI's (originator
+    and source) and whose ID (a UUIDv7) was made after launch (5 s slack);
+    and when it appears, `internal/stream/codex`'s `otherCodex` (`ps`, then `lsof` or
+    `/proc/<pid>/cwd`) looks for another interactive `codex` in the folder,
+    not this run's descendant: if there is one, nothing is streamed and the
+    terminal says why. What is left: a `codex` the check doesn't see (its
+    folder unreadable, so the check fails and the log says so; a binary not
+    named `codex`; one that runs elsewhere but saves sessions with this
+    folder as cwd) whose session is made after ours was launched and
+    prompted first is still taken for ours; and an idle `codex` left open
+    in the folder makes every new session there refused. Where: `codex`
+    (`Expect`, `discover`), `internal/stream/codex` (`otherCodex`); better, a session
+    ID option or the TUI's PID in `session_meta` if Codex adds one.
+
+- **87. Codex subagents.** _(Codex)_ What: stream a Codex session's subagents as
+    linked child sessions. Why: out of scope for the first version: their
+    rollouts are skipped by discovery and `list`, and a spawn shows as a
+    tool call without a linked child. Where: `codex` (find the children's
+    rollouts by `session_meta`'s parent thread and follow them as `claude`
+    does its subagents), `Transcript.Subagents`, and the CLI's mapping
+    (`result.agent.id` is set for spawns already).
+
+- **88. Codex's resumed-session logs are never cleaned up.** _(Codex)_ What: remove
+    old logs from `.entire/tmp/codex/`. Why: a session saved in more than
+    one file (Codex 0.156's continuations; 0.166 appends to one file, which
+    is read in place) is streamed from `<id>.redacted.jsonl`, which grows
+    with the session and stays after it ends; it holds the session's lines
+    redacted, so it is only disk, and a run writes it again from the files,
+    so it is never needed between runs. An unredacted `<id>.rollout.jsonl`
+    an earlier build left is removed only when its session is streamed
+    again. Where: `codex` (or `agentrun`, as `RunLog` prunes the status
+    logs, keeping a session being streamed by its lock record): remove a
+    log, and any `<id>.rollout.jsonl`, whose session no run holds.
+
+- **89. Compressed (`.zst`) Codex sessions.** _(Codex)_ What: stream a session whose
+    rollout Codex compressed (`rollout-…-<id>.jsonl.zst`), and resume one
+    under `entire stream codex`. Why: Codex compresses inactive rollouts,
+    and `attach` and `entire stream codex -- resume` refuse them
+    (`codex.ErrCompressed`: resuming the session with plain `codex`
+    restores the `.jsonl`); `resume --last` and `list` skip compressed
+    sessions, so if the folder's newest session is compressed, `--last`
+    resumes the newest plain one (the status names it) where codex's own
+    `--last` might pick the compressed one: check against a live Codex. Streaming one needs the zstd reader on the whole file, and a
+    compressed file doesn't grow. Where: `codex` (`LocateRollout`,
+    `Latest`, and `Resume` waiting for Codex to restore the file).
+
+- **90. Check `entire stream codex` against a live Codex.** _(Codex)_ Done in part
+    (0.166.0, 2026-11-06): the TUI hands its sessions to Codex's managed
+    daemon (auto-updated to 0.167.0), whose rollouts say source `vscode`,
+    originator `codex-tui`, and `session_meta.cwd` the launch folder with
+    links resolved; a new session's stream MATCHed `--check` exactly;
+    `resume <id>` appended to the same file; `resume --last` picked the
+    same session codex did; `attach` MATCHed. Again on 0.167.0
+    (2026-11-16, after the port to `internal/stream/codex`): a new
+    session, `resume <id>` and `attach` MATCHed; `/quit` mid-turn left the
+    turn running in the daemon, which the stream then closed early on
+    (26 of 29 messages), so a turn running at exit is now drained
+    (`turnState`). Left: a session started
+    before midnight and first prompted after; `/new` (0.166 asks where the
+    new conversation should run first) creating a new first file; a session
+    resumed with a continuation file under `entire stream codex`; and the
+    other-codex check (`otherCodex`) against real TUIs and the daemon on
+    macOS and Linux. Where: `codex` (`Expect`, `discover`, `Latest`),
+    `internal/stream/codex` (`otherCodex`).
+
+- **91. Checkpoints and a resumed Codex session's continuation files.** _(Codex)_ What: check that the CLI's Codex checkpoints hold every turn of a
+    resumed session. Why: Codex 0.156 saves a resumed session's new turns
+    to `rollout-…-<id>_<window id>.jsonl`, not to `rollout-…-<id>.jsonl`;
+    the CLI finds a session's file by the glob `rollout-*-<id>.jsonl`
+    (`ResolveSessionFile`), which never matches a continuation, and
+    `transcript.Convert` reads one file. `--check` against the first file
+    was 6 messages short of the stream's 8, and the files' concatenation
+    matched. Where: entireio/cli `cmd/entire/cli/agent/codex/codex.go` and
+    `transcript.Convert`'s callers: read the session's files in order, as
+    the stream does.
+
+- **92. Usage after a Codex resume.** _(Codex)_ What: keep showing each call's usage
+    after a session is resumed. Why: a resumed session's totals start
+    again from zero; the CLI's `codexUsageTracker` halts usage on a
+    counter going down, and the adapter halts with it, so the resumed
+    calls show no usage, live and stored alike. Where: entireio/cli
+    `transcript/codex_usage.go` (reset the baseline at a continuation's
+    `session_meta`).
+
+- **93. The dispatcher's filtered environment and Codex.** _(Codex)_ What: decide
+    whether `entire stream codex` should see the variables plain `codex`
+    sees. Why: Entire's plugin dispatcher passes only an allowlist
+    (`pluginEnvAllowed`: `PATH`, `HOME`, `TERM*`, locale, proxies,
+    `ENTIRE_*`, `XDG_*`, … and what `ENTIRE_PLUGIN_ENV` names), so
+    `CODEX_HOME`, `OPENAI_API_KEY`, `CODEX_*`, `EDITOR` and tools'
+    variables don't reach codex, while a plain `codex` in the same shell
+    has them. The README says how to forward them. Where: entireio/cli
+    (`cmd/entire/cli/plugin_env.go`: an allowlist per plugin, or the whole
+    environment for an agent wrapper).
+
+- **94. Streams recorded from the app-server restart once.** _(Codex)_ What: nothing
+    to do unless it matters to someone. Why: a stream recorded by the
+    earlier, app-server-based `entire stream codex` (format tag
+    `codex-daemon`) is not resumed by the rollout path (`codex-rollout`),
+    whose events differ: its next run starts a new stream that sends the
+    whole transcript. Where: `codex` (`formatRollout`).
+
 ## Low
 
 Edge cases, checks and tidying.
 
-- **16. Pin a CLI release tag.** _(Dependencies, release and cleanup)_ What: `go.mod` pins a merge commit on the
-    CLI's `main` (`089a803f9283`, entireio/cli#2904, the Pi adapter; it
-    includes #2858, #2859 and #2862, per-call usage and model on the Claude,
-    Codex and Pi records). The releases v0.13.0 to v0.13.2 contain it: pin
-    the newest. Why: a commit on `main` can't disappear, but a tag names a
-    tested build. A pseudo-version pin must stay on its repo's default
-    branch: `mise run lint:pins` (run by `mise run lint` in CI) fails
-    otherwise. Where: `go.mod` (the format string includes the CLI version,
-    so streams restart once), checked with `stream-replay --check`.
+- **16. Pin a CLI release tag.** _(Dependencies, release and cleanup)_ What: `go.mod` pins the
+    nightly tag `v0.13.5-nightly.202611160626.76f1b5129`, the CLI's `main`
+    at the merge of entireio/cli#2953 (the Codex rollout adapter and
+    `CodexItemRolloutDecider`; it includes #2904, the Pi adapter, and #2858,
+    #2859 and #2862, per-call usage and model on the Claude, Codex and Pi
+    records). Pin the first release that contains it. Why: a nightly names
+    a build of `main`, a release a tested one. A pseudo-version pin must
+    stay on its repo's default branch: `mise run lint:pins` (run by `mise
+    run lint` in CI) fails otherwise. Where: `go.mod` (the format string
+    includes the CLI version, so streams restart once), checked with
+    `stream-replay --check`.
 
 - **62. Agent arguments read without the agents' option tables.** _(Command shape)_ What:
     watch for the cases the session options are misread in, now that each
