@@ -701,7 +701,12 @@ Missing features, gaps for less common options, and robustness.
     originator `codex-tui`, and `session_meta.cwd` the launch folder with
     links resolved; a new session's stream MATCHed `--check` exactly;
     `resume <id>` appended to the same file; `resume --last` picked the
-    same session codex did; `attach` MATCHed. Left: a session started
+    same session codex did; `attach` MATCHed. Again on 0.167.0
+    (2026-11-16, after the port to `internal/stream/codex`): a new
+    session, `resume <id>` and `attach` MATCHed; `/quit` mid-turn left the
+    turn running in the daemon, which the stream then closed early on
+    (26 of 29 messages), so a turn running at exit is now drained
+    (`turnState`). Left: a session started
     before midnight and first prompted after; `/new` (0.166 asks where the
     new conversation should run first) creating a new first file; a session
     resumed with a continuation file under `entire stream codex`; and the

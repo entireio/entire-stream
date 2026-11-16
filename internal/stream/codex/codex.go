@@ -116,7 +116,9 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 		env = []string{codexHomeEnv + "=" + home}
 	}
 	status := agentrun.NewStatus(errout, agent.AgentName, codexBinName, agent.NotStreaming)
-	cfg := agent.Config{Repo: project.Repo, CodexHome: home, Report: status.Line}
+	cfg := agent.Config{Repo: project.Repo, CodexHome: home, Report: status.Line,
+		// Once codex exited, so its TUI is gone: why the run goes on.
+		Notice: func(s string) { fmt.Fprintln(errout, s) }}
 	dir := agentrun.LaunchDir(project.Repo)
 	resolver := codexResolver{
 		expect: func(dir string) (agent.Session, error) { return agent.Expect(cfg, dir) },

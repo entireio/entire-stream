@@ -56,8 +56,11 @@ func (f *following) exit(t *testing.T) error {
 // session_meta fields, its turns rolloutTurns, in today's day folder.
 func newSessionAt(t *testing.T, cfg Config, id, cwd, extra string) {
 	t.Helper()
-	writeRollout(t, cfg, dayFolder(time.Now()), rolloutName(id), strings.Replace(metaLine(cwd, extra), rolloutID, id, 1)+rolloutTurns)
+	writeRollout(t, cfg, dayFolder(time.Now()), rolloutName(id), strings.Replace(metaLine(cwd, extra), rolloutID, id, 1)+rolloutTurns+turnEnded)
 }
+
+// turnEnded ends rolloutTurns' last turn: codex exits with no turn running.
+const turnEnded = `{"timestamp":"2030-01-02T03:05:04.000Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t2"}}` + "\n"
 
 // A new session: the rollouts there before launch, sub-agents', other
 // clients' and Codex's internal ones, another folder's (a subfolder of the
@@ -107,7 +110,7 @@ func TestFollowNewSession(t *testing.T) {
 	if n := f.starter.count(); n != 0 {
 		t.Fatalf("started %d streams before the session's file was written: %+v", n, f.starter.starts)
 	}
-	if err := os.WriteFile(half, []byte(meta+rolloutTurns), 0o600); err != nil {
+	if err := os.WriteFile(half, []byte(meta+rolloutTurns+turnEnded), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the stream to start", func() bool { return f.starter.count() == 1 })
@@ -279,7 +282,7 @@ func TestFollowNewSessionAcrossMidnight(t *testing.T) {
 func TestFollowEndWaitsForLateWrites(t *testing.T) {
 	t.Parallel()
 	cfg := rolloutConfig(t)
-	path := writeRollout(t, cfg, "2030/01/02", rolloutName(rolloutID), metaLine(cfg.Repo, "")+rolloutTurns)
+	path := writeRollout(t, cfg, "2030/01/02", rolloutName(rolloutID), metaLine(cfg.Repo, "")+rolloutTurns+turnEnded)
 	s, err := Resume(cfg, rolloutID)
 	if err != nil {
 		t.Fatal(err)
@@ -297,7 +300,7 @@ func TestFollowEndWaitsForLateWrites(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	late := `{"timestamp":"t","type":"event_msg","payload":{"type":"task_started","turn_id":"late"}}` + "\n"
+	late := `{"timestamp":"t","type":"event_msg","payload":{"type":"task_complete","turn_id":"t8"}}` + "\n"
 	go func() {
 		time.Sleep(500 * time.Millisecond)
 		appendTo(`{"timestamp":"t","type":"event_msg","payload":{"type":"task_started","turn_id":"t8"}}` + "\n")
@@ -382,7 +385,7 @@ func TestFollowSecondRunLeavesTheLogAlone(t *testing.T) {
 func TestFollowResumedSession(t *testing.T) {
 	t.Parallel()
 	cfg := rolloutConfig(t)
-	writeRollout(t, cfg, "2030/01/02", rolloutName(rolloutID), metaLine(cfg.Repo, "")+rolloutTurns)
+	writeRollout(t, cfg, "2030/01/02", rolloutName(rolloutID), metaLine(cfg.Repo, "")+rolloutTurns+turnEnded)
 	s, err := Resume(cfg, rolloutID)
 	if err != nil {
 		t.Fatal(err)

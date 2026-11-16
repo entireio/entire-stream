@@ -36,6 +36,13 @@ type Config struct {
 	// Report receives user-visible status lines (never transcript content).
 	// Nil discards them.
 	Report func(string)
+	// Notice receives the lines meant for the terminal once codex exited
+	// (its TUI is gone): why the stream still runs. Nil discards them.
+	Notice func(string)
+	// TurnIdle bounds, once codex exited while a turn ran, how long the
+	// stream waits for that turn's file to change before it stops, leaving
+	// the stream open. Zero means 10 minutes.
+	TurnIdle time.Duration
 	// FinalFlush bounds, once Follow's end is closed, sending what the ended
 	// session still has, session.close included. Zero means 5 s.
 	FinalFlush time.Duration
@@ -52,6 +59,12 @@ type Config struct {
 func (cfg Config) report(s string) {
 	if cfg.Report != nil {
 		cfg.Report(s)
+	}
+}
+
+func (cfg Config) notice(s string) {
+	if cfg.Notice != nil {
+		cfg.Notice(s)
 	}
 }
 

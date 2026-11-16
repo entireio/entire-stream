@@ -172,7 +172,12 @@ folder it ran in, and `resume --last` the newest interactive session of
 this folder (the status names it; sessions Codex compressed are skipped),
 passed to codex as `resume <its
 id>` so codex resumes the session followed. When codex exits, the files are read until they have
-been quiet for 0.75 s (at most 5 s), and the session is closed. Refused:
+been quiet for 0.75 s (at most 5 s), and the session is closed. A turn
+still running then (Codex 0.167 goes on with it in the background after
+`/quit`) is streamed to its end first; the terminal says so, and Ctrl-C
+stops streaming and leaves the stream open. One that writes nothing for 10
+minutes is left the same way (`entire stream attach codex:<id>` follows
+it). Refused:
 other subcommands (`exec`, `review`, `fork`, …, and the hidden
 `cloud-tasks`, `execpolicy`, `stdio-to-uds` and `responses-api-proxy`),
 the resume picker, resuming by name, `resume --last` with `-i` images,

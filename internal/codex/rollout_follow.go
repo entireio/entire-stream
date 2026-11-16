@@ -29,6 +29,11 @@ const (
 	// the session or a new rollout couldn't be read, reads it again (a
 	// notification may never come: macOS watches no file it can't open).
 	lookAgainEvery = time.Second
+	// defaultTurnIdle is Config.TurnIdle's default.
+	defaultTurnIdle = 10 * time.Minute
+	// drainQuiet is how long the files stay quiet after a turn that ran on
+	// once codex exited ended, before the session ends.
+	drainQuiet = 750 * time.Millisecond
 	// defaultFinalFlush is Config.FinalFlush's default.
 	defaultFinalFlush = 5 * time.Second
 	// maxDecide bounds the part of the first file read to decide whether it
@@ -71,7 +76,11 @@ const launchSlack = 5 * time.Second
 // FollowRollout streams it, and a later new session of the folder (codex's
 // /new, another codex) is reported, not streamed. When end is closed,
 // Follow waits until the files settle (trigger's Settle: quiet for 750 ms,
-// at most 5 s), ends the session and flushes it within Config.FinalFlush
+// at most 5 s) and, when a turn still runs then (Codex 0.167 goes on with
+// it in the background once its TUI exits), until that turn ends (its
+// task_complete or turn_aborted, then 750 ms quiet; Config.Notice says so),
+// or stops, leaving the stream open, once it wrote nothing for
+// Config.TurnIdle. It then ends the session and flushes it within Config.FinalFlush
 // (sessionsource.End), stops it and returns nil; a rollout still undecided then takes the old
 // response_item path and is refused. When ctx ends first, the stream is
 // only stopped: it stays open for a resume.
@@ -117,6 +126,9 @@ func FollowRollout(ctx context.Context, cfg Config, r Rollout, sessions Starter)
 func follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-chan struct{}) error {
 	if cfg.FinalFlush <= 0 {
 		cfg.FinalFlush = defaultFinalFlush
+	}
+	if cfg.TurnIdle <= 0 {
+		cfg.TurnIdle = defaultTurnIdle
 	}
 	watch, err := trigger.NewFileWatch(trigger.Options{})
 	if err != nil {
@@ -186,14 +198,23 @@ type rolloutFollower struct {
 	err      error           // why it can't be streamed for good, once done
 
 	sess sessionsource.Session // nil until started
+
+	// Once codex exited while a turn ran (Codex 0.167 keeps running it in
+	// the background), the follow drains: it goes on until the turn ends.
+	turn      turnState
+	draining  bool
+	lastWrite time.Time // the last Event while draining
 }
 
 // loop reacts to the watch's Events (trigger debounces them) until ctx
-// ends, the follow is over, or, once end is closed, the files settled.
+// ends, the follow is over, or, once end is closed, the files settled and
+// no turn runs: one still running then (Codex finishes it in the
+// background after its TUI exits) is drained first (drainTick).
 func (f *rolloutFollower) loop(end <-chan struct{}) error {
 	tick := time.NewTicker(lookAgainEvery)
 	defer tick.Stop()
 	f.today = dayFolder(time.Now())
+	settled := f.w.Settled()
 	for {
 		select {
 		case <-f.ctx.Done():
@@ -215,29 +236,81 @@ func (f *rolloutFollower) loop(end <-chan struct{}) error {
 					more = false
 				}
 			}
+			if f.draining {
+				f.lastWrite = time.Now()
+			}
 			if f.fire() {
 				return f.err
 			}
-		case <-f.w.Settled():
-			if !f.fire() {
-				f.finish()
+		case <-settled:
+			if f.fire() {
+				return f.err
 			}
+			if f.turnRunning() {
+				settled = nil
+				f.draining, f.lastWrite = true, time.Now()
+				msg := fmt.Sprintf("Codex session %s: codex exited while a turn was still running, and Codex goes on with it in the background; streaming until the turn ends (Ctrl-C stops streaming and leaves the stream open)", f.r.ID)
+				f.cfg.report(msg)
+				f.cfg.notice(msg)
+				continue
+			}
+			f.finish()
 			return f.err
 		case err := <-f.w.Errors():
 			return fmt.Errorf("codex: %w", err)
 		case now := <-tick.C:
-			newDay := dayFolder(now) != f.today
-			if !newDay && !f.unreadable() {
-				continue
+			if dayFolder(now) != f.today || f.unreadable() {
+				// A new day's folder is watched too, for a new session's
+				// rollout or a continuation; a file that couldn't be read
+				// is read again.
+				f.today, f.rescan = dayFolder(now), true
+				if f.fire() {
+					return f.err
+				}
 			}
-			// A new day's folder is watched too, for a new session's rollout
-			// or a continuation; a file that couldn't be read is read again.
-			f.today, f.rescan = dayFolder(now), true
-			if f.fire() {
+			if f.draining && f.drainTick(now) {
 				return f.err
 			}
 		}
 	}
+}
+
+// turnRunning reports whether the session's last turn is still running
+// (turnState). A session not streaming has none; one whose file can't be
+// read is reported once and has none, so the follow ends as before.
+func (f *rolloutFollower) turnRunning() bool {
+	if f.chain == nil || f.sess == nil || len(f.chain.files) == 0 {
+		return false
+	}
+	running, err := f.turn.update(f.chain.last(), f.chain.open)
+	if err != nil {
+		f.reportOnce(fmt.Sprintf("Codex session %s: can't tell whether a turn still runs (%v); ending the session", f.r.ID, err))
+		return false
+	}
+	return running
+}
+
+// drainTick is the drain's look at each tick: it reads what was written,
+// then ends the session once the turn ended and the files were quiet for
+// drainQuiet, or stops (leaving the stream open, for attach to go on) once
+// the running turn wrote nothing for cfg.TurnIdle. It reports whether the
+// follow is over.
+func (f *rolloutFollower) drainTick(now time.Time) (done bool) {
+	if f.fire() {
+		return true
+	}
+	quiet := now.Sub(f.lastWrite)
+	switch running := f.turnRunning(); {
+	case !running && quiet >= drainQuiet:
+		f.finish()
+		return true
+	case running && quiet >= f.cfg.TurnIdle:
+		msg := fmt.Sprintf("Codex session %s: its turn wrote nothing for %s after codex exited; stopped streaming and left the stream open (entire stream attach codex:%s follows it)", f.r.ID, f.cfg.TurnIdle, f.r.ID)
+		f.cfg.report(msg)
+		f.cfg.notice(msg)
+		return true
+	}
+	return false
 }
 
 // unreadable reports whether a file the follow waits for couldn't be read

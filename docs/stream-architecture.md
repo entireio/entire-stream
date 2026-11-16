@@ -506,7 +506,12 @@ session of the launch folder, which the command repeats in the summary.
   new first files; each reaction to its debounced Events reads the
   session's files and calls `Changed` when they grew, other files of a
   folder never read once the session is known. When codex exits, trigger's
-  settle, then `sessionsource.End`. Which CLI adapter to build
+  settle; a turn still running then (`turnState`: the last file's
+  `task_started` without a `task_complete` or `turn_aborted`, which Codex
+  0.167's daemon finishes after its TUI exits) is drained (each tick reads
+  the files, until the turn ended and they were quiet for 0.75 s, or it
+  wrote nothing for `Config.TurnIdle`, 10 minutes: then the stream stops,
+  open); then `sessionsource.End`. Which CLI adapter to build
   (`transcript.NewCodexRolloutAdapter`). A file removed or renamed (seen
   when it can't be opened at the next reaction) stops the follow; so does
   ctx. Neither ends the session.
