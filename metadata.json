@@ -1,0 +1,45 @@
+{
+  "cli_version": "0.12.3-nightly.202610280619.04e1a6b2e.0.20261028134751-6870b7b18e66",
+  "checkpoint_id": "01M7HAVW4M8BAQS4E4WN1RR25X",
+  "strategy": "manual-commit",
+  "branch": "peyton/stream-overlaps-people",
+  "checkpoints_count": 4,
+  "files_touched": null,
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 48,
+    "cache_creation_tokens": 91703,
+    "cache_read_tokens": 7602415,
+    "output_tokens": 11704,
+    "api_call_count": 22,
+    "subagent_tokens": {
+      "input_tokens": 62,
+      "cache_creation_tokens": 84640,
+      "cache_read_tokens": 4290085,
+      "output_tokens": 5610,
+      "api_call_count": 31
+    }
+  },
+  "redaction": {
+    "replacements": 64826,
+    "layers": {
+      "betterleaks": 167,
+      "connection_string": 4,
+      "credential_key": 0,
+      "credential_value": 286,
+      "credentialed_uri": 23,
+      "entropy": 64382,
+      "key_context": 0,
+      "provider_token": 3,
+      "shell_stdin": 0
+    }
+  }
+}
