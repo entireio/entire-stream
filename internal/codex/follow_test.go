@@ -425,9 +425,7 @@ func TestFollowNeedsASession(t *testing.T) {
 // judged again, and is reported once it can be read.
 func TestFollowPendingRetriesAReadError(t *testing.T) {
 	t.Parallel()
-	if os.Geteuid() == 0 {
-		t.Skip("root reads whatever the mode")
-	}
+	skipUnreadable(t)
 	cfg := rolloutConfig(t)
 	rep := &reports{}
 	cfg.Report = rep.report

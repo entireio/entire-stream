@@ -300,9 +300,7 @@ func TestFollowRolloutDecidesOnWhatIsNew(t *testing.T) {
 // the file can be read.
 func TestFollowRolloutRetriesAfterAReadError(t *testing.T) {
 	t.Parallel()
-	if os.Geteuid() == 0 {
-		t.Skip("root reads whatever the mode")
-	}
+	skipUnreadable(t)
 	f := followRollout(t, metaLine("", ""))
 	waitFor(t, "the waiting report", func() bool { return f.reports.count(reportWaiting) == 1 })
 	if err := os.Chmod(f.r.Path, 0); err != nil {
@@ -637,9 +635,7 @@ func TestRolloutChainCopyFailsPartway(t *testing.T) {
 // that isn't a rollout is refused, in a line the summary keeps.
 func TestFollowRolloutContinuationReadError(t *testing.T) {
 	t.Parallel()
-	if os.Geteuid() == 0 {
-		t.Skip("root reads whatever the mode")
-	}
+	skipUnreadable(t)
 	f := followRollout(t, metaLine("", "")+rolloutTurns)
 	waitFor(t, "the stream to start", func() bool { return f.starter.count() == 1 })
 	resumed := resumedTurn(f.cfg.Repo)

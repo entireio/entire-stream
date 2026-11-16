@@ -164,7 +164,8 @@ func (c *rolloutChain) combine() error {
 	if err != nil {
 		return fmt.Errorf("codex: open the session's log: %w", err)
 	}
-	if err := log.Truncate(0); err != nil {
+	// Not through log: on Windows an append-only handle may not truncate.
+	if err := localfs.Empty(dir, rolloutLogName(c.id)); err != nil {
 		_ = log.Close()
 		return fmt.Errorf("codex: empty the session's log: %w", err)
 	}

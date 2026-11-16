@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -244,14 +245,14 @@ func eachDayFolderPruned(sessions *os.Root, keep func(rel string, depth int) boo
 			return f(rel, entries), nil
 		}
 		for _, e := range entries {
-			if !e.IsDir() || !keep(filepath.Join(rel, e.Name()), depth+1) {
+			if !e.IsDir() || !keep(path.Join(rel, e.Name()), depth+1) {
 				continue
 			}
 			child, err := localfs.Child(dir, e.Name())
 			if err != nil {
 				continue // removed or replaced since listed
 			}
-			more, err := walk(child, filepath.Join(rel, e.Name()), depth+1)
+			more, err := walk(child, path.Join(rel, e.Name()), depth+1)
 			_ = child.Close()
 			if err != nil || !more {
 				return more, err

@@ -110,6 +110,37 @@ func OpenAppend(root *os.Root, name string) (*os.File, error) {
 	return f, nil
 }
 
+// Empty truncates a regular file of root to nothing, never through a
+// symbolic link; it refuses anything but a regular file. It writes through
+// a handle of its own, not an append-only one (OpenAppend's), which can't
+// truncate on Windows.
+func Empty(root *os.Root, name string) error {
+	if err := leaf(name); err != nil {
+		return err
+	}
+	info, err := root.Lstat(name)
+	if err != nil {
+		return fmt.Errorf("empty %s: %w", name, err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%s: expected a regular file (no symlinks)", name)
+	}
+	f, err := root.OpenFile(name, os.O_WRONLY|appendFlags, 0)
+	if err != nil {
+		return fmt.Errorf("open file %s to empty it: %w", name, err)
+	}
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		return errors.Join(fmt.Errorf("%s: expected a regular file", name), f.Close())
+	}
+	if err := f.Truncate(0); err != nil {
+		return errors.Join(fmt.Errorf("truncate %s: %w", name, err), f.Close())
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("close %s: %w", name, err)
+	}
+	return nil
+}
+
 // Read returns a regular file's content, refusing more than limit bytes.
 func Read(root *os.Root, name string, limit int64) ([]byte, error) {
 	f, err := OpenRead(root, name)

@@ -3,6 +3,8 @@ package codex
 import (
 	"context"
 	"fmt"
+	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -154,5 +156,18 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 			t.Fatalf("timed out waiting for %s", what)
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// skipUnreadable skips a test that makes a file unreadable with its mode
+// (chmod 0): root reads it whatever the mode, and on Windows the mode only
+// sets read-only.
+func skipUnreadable(t *testing.T) {
+	t.Helper()
+	switch {
+	case runtime.GOOS == "windows":
+		t.Skip("on Windows mode 0 leaves a file readable")
+	case os.Geteuid() == 0:
+		t.Skip("root reads whatever the mode")
 	}
 }

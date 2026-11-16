@@ -85,6 +85,11 @@ func runningCodex(t *testing.T, link, dir string) int {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) }) //nolint:errcheck // it may have exited
+	// Until the forked shell execs it, ps names the shell, not codex.
+	streamtest.WaitFor(t, "the other codex to start", func() bool {
+		out, err := exec.CommandContext(t.Context(), "ps", "-o", "args=", "-p", strconv.Itoa(pid)).Output()
+		return err == nil && strings.HasPrefix(strings.TrimSpace(string(out)), link)
+	})
 	return pid
 }
 
