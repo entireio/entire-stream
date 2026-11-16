@@ -70,12 +70,18 @@ type LiveSession struct {
 	Raw json.RawMessage `json:"-"`
 }
 
+// ErrTouchingUnsupported is a live-session list asked with touching that
+// came back with a session that touched none of the paths: the server
+// doesn't filter by them (entire-api before the touching filter ignores
+// it and lists every live session).
+var ErrTouchingUnsupported = errors.New("this Entire server can't tell which live sessions edited the paths yet (it lists sessions without what they edited)")
+
 // LiveSessions is the repo's open live sessions (everyone's, for a caller
 // with write access; else the caller's own); with touching, only those that edited
 // one of those paths (relative to the checkout root, slash-separated, as
 // valid as a files.edited path; at most MaxTouching), each with the ones it
 // edited as Touching. The server refuses an invalid path with a 400
-// ReadError.
+// ReadError; one that ignores touching is ErrTouchingUnsupported.
 func (c *Client) LiveSessions(ctx context.Context, touching []string) ([]LiveSession, error) {
 	if len(touching) > MaxTouching {
 		return nil, fmt.Errorf("live sessions: %d paths asked, at most %d", len(touching), MaxTouching)
@@ -103,6 +109,9 @@ func (c *Client) LiveSessions(ctx context.Context, touching []string) ([]LiveSes
 			return nil, fmt.Errorf("live sessions: %w", err)
 		}
 		s.Raw = lean
+		if len(touching) > 0 && len(s.Touching) == 0 {
+			return nil, fmt.Errorf("live sessions: %w", ErrTouchingUnsupported)
+		}
 		out = append(out, s)
 	}
 	return out, nil
