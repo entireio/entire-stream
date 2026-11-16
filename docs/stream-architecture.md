@@ -139,6 +139,8 @@ Agent, CWD, NewAdapter, Open, ParentSessionID, Subagents, Edits, RewritesInPlace
 where the optional `Subagents` (`SubagentNaming`: `ChildSessionID(agentID)`,
 `Describe(toolName, input)`) is the agent-specific part of `subagent.spawned`,
 the optional `Edits` (`EditNaming`: `Tools`, tool name → path fields;
+`ToolPaths`, tool name → a function reading the paths from its input, for
+paths not in top-level fields (Codex's `FileChange`);
 `Root`/`RootResolved`; `WorkDir`, resolved; `Rebase`) the agent-specific
 part of `files.edited`, and `RewritesInPlace` is set by an agent that rewrites its transcript in
 place. `EditedPath(rel)` spells a path as `files.edited` sends it
@@ -535,8 +537,15 @@ session of the launch folder, which the command repeats in the summary.
   quietly. Neither ends the session. The command's `Status` keeps Codex's
   refusals in the summary when a stream starts (`KeepRefusals`): they
   concern other files and sessions than the one streaming.
-- The stream format's tag, `codex-rollout`: a stream an earlier build
-  recorded from Codex's app-server (`codex-daemon`) has different events,
+- Edits (`edits.go`): `Transcript.Edits` names the CLI's `FileChange`
+  tool use (a file change item, Codex's `apply_patch`) with `ToolPaths`:
+  each change's `path` and `move_path`; the root as given and resolved,
+  and the working folder the rollout's `session_meta` cwd, resolved, so a
+  launch, a resume and an attach give the same events. Shell commands are
+  no edits.
+- The stream format's tag, `codex-rollout/2`: a stream an earlier build
+  recorded from Codex's app-server (`codex-daemon`), or from its rollouts
+  before file changes were sent (`codex-rollout`), has different events,
   so it starts again from seq 1 rather than resume.
 
 **Promises:** only the session's files are read once it is known (before,
@@ -698,7 +707,7 @@ by `.github/workflows/release.yml` on a `v*` tag.
 | An agent driven over ACP | An agent package whose trigger is the ACP connection instead of file watching (a sibling of `FileWatch` in `trigger` if more than one agent needs it) | Nothing; it calls the same `Changed` / `Ended` |
 | The repo's redaction settings (custom rules, PII) | A CLI helper that loads a repo's redaction config, called by the agent commands (`internal/stream`) before streaming; `sessionsource` keeps calling `redact.JSONLBytes` | Format bump, or the config's fingerprint in the format |
 | Turn lifecycle (`turn.start`, `turn.end`) | Markers from the CLI adapter, turned into events in `sessionsource` | Format version bump; agent packages unchanged |
-| `files.edited` for another agent (Pi, Droid, Cursor, Codex) | Its agent package sets `Transcript.Edits` | Nothing in `sessionsource` or `livestream` |
+| `files.edited` for another agent (Pi, Droid, Cursor) | Its agent package sets `Transcript.Edits` (`Tools`, or `ToolPaths` as Codex does) | Nothing in `sessionsource` or `livestream` |
 | `subagent.spawned` for another agent | Its agent package sets `Transcript.Subagents`; its CLI adapter sets `result.agent.id` | Nothing in `sessionsource` |
 | New event kinds in general | Produced in `sessionsource`, sent unchanged by `livestream` | `livestream` only if the kind needs special handling (it shouldn't) |
 | Heartbeat | `livestream` (outside the seq space) | Needs the server's empty-batch support first |

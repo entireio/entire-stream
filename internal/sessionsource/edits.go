@@ -31,6 +31,11 @@ type EditNaming struct {
 	// Tools maps an edit tool's name to the input fields holding the path
 	// it edits (Claude: "Write" → ["file_path"]).
 	Tools map[string][]string
+	// ToolPaths maps an edit tool whose input doesn't name its paths in
+	// top-level string fields to a function returning them, read from its
+	// input (Codex's FileChange: each change's path and move path). It must
+	// be a pure function of the input. A tool in both maps counts both.
+	ToolPaths map[string]func(input json.RawMessage) []string
 	// Root is the checkout root as the agent sees it; RootResolved is it
 	// with symbolic links resolved ("" or equal when it has none).
 	Root, RootResolved string
@@ -100,7 +105,7 @@ type edits struct {
 }
 
 func newEdits(naming *EditNaming) *edits {
-	if naming == nil || len(naming.Tools) == 0 {
+	if naming == nil || len(naming.Tools) == 0 && len(naming.ToolPaths) == 0 {
 		return nil
 	}
 	e := &edits{naming: naming, calls: map[string]*editCall{}}
@@ -184,27 +189,33 @@ func (p *edits) content(out []editedPath, r transcript.Record) []editedPath {
 }
 
 // note remembers edit tool call id, the first time it is seen, when it is
-// one of the edit tools, names a path in the root and its message has a
-// time.
+// one of the edit tools (Tools or ToolPaths), names a path in the root and
+// its message has a time.
 func (p *edits) note(id, tool string, input, ts json.RawMessage) {
-	fields, ok := p.naming.Tools[tool]
-	if !ok || p.calls[id] != nil {
+	fields, named := p.naming.Tools[tool]
+	paths, listed := p.naming.ToolPaths[tool]
+	if !named && !listed || p.calls[id] != nil {
 		return
 	}
 	at, ok := editTime(ts)
 	if !ok {
 		return
 	}
+	var vs []string
 	var in map[string]json.RawMessage
-	if json.Unmarshal(input, &in) != nil {
-		return
+	if named && json.Unmarshal(input, &in) == nil {
+		for _, f := range fields {
+			var v string
+			if json.Unmarshal(in[f], &v) == nil {
+				vs = append(vs, v)
+			}
+		}
+	}
+	if listed {
+		vs = append(vs, paths(input)...)
 	}
 	c := &editCall{at: at}
-	for _, f := range fields {
-		var v string
-		if json.Unmarshal(in[f], &v) != nil {
-			continue
-		}
+	for _, v := range vs {
 		if rel, ok := p.editPath(v); ok {
 			c.paths = append(c.paths, rel)
 		}

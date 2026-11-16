@@ -528,3 +528,48 @@ func TestRebaseMapsOrDropsEditPaths(t *testing.T) {
 		t.Fatalf("an invalid rebased path %q was kept", got)
 	}
 }
+
+// An edit tool in ToolPaths counts the paths its function reads from the
+// input, under the same rules as Tools' fields: a path outside the root is
+// dropped, a relative one is joined to the working folder, and only a
+// successful result counts.
+func TestToolPathsNameAnEditsPaths(t *testing.T) {
+	t.Parallel()
+	content := func(blocks ...string) json.RawMessage { return json.RawMessage("[" + strings.Join(blocks, ",") + "]") }
+	change := func(id string, paths ...string) string {
+		for i, p := range paths {
+			if strings.HasPrefix(p, "/") {
+				paths[i] = osPath(p)
+			}
+		}
+		in, err := json.Marshal(map[string][]string{"paths": paths})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprintf(`{"type":"tool_use","id":%q,"name":"Change","input":%s}`, id, in)
+	}
+	lines := [][]transcript.Record{
+		{{Op: transcript.OpMessage, ID: "m1", Role: transcript.TypeAssistant, TS: ts("01"), Content: content(change("c1", "/r/a.go", "/elsewhere/x.go", "rel.go"))}},
+		{{Op: transcript.OpResult, ID: "m1", ToolUseID: "c1", Result: success()}},
+		{{Op: transcript.OpMessage, ID: "m2", Role: transcript.TypeAssistant, TS: ts("03"), Content: content(change("c2", "/r/failed.go"))}},
+		{{Op: transcript.OpResult, ID: "m2", ToolUseID: "c2", Result: &transcript.ToolResult{Status: transcript.ToolStatusError}}},
+	}
+	tr := scriptedTranscript(t, lines)
+	tr.Edits = &EditNaming{
+		ToolPaths: map[string]func(json.RawMessage) []string{"Change": func(input json.RawMessage) []string {
+			var in struct {
+				Paths []string `json:"paths"`
+			}
+			if json.Unmarshal(input, &in) != nil {
+				return nil
+			}
+			return in.Paths
+		}},
+		Root: osPath("/r"), WorkDir: osPath("/r/sub"),
+	}
+	got := edited(t, drain(t, newTestSource(t, tr)))
+	want := []string{`{"paths":[{"path":"a.go","at":"2026-10-21T09:00:01.000Z"},{"path":"sub/rel.go","at":"2026-10-21T09:00:01.000Z"}]}`}
+	if !slices.Equal(got, want) {
+		t.Fatalf("files.edited bodies:\ngot  %q\nwant %q", got, want)
+	}
+}

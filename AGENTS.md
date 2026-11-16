@@ -57,7 +57,8 @@ stream state and the tests the spec lists are in scope.
   to the root's commands, `attach` and `list`; `sessionsource` and
   `livestream` don't change (an agent fills `sessionsource`'s generic hooks,
   `Transcript.Subagents` and `Transcript.Edits`; `Edits` and
-  `sessionsource/6` were the one change for `files.edited`). The earlier ACP
+  `sessionsource/6` were the one change for `files.edited`, and
+  `EditNaming.ToolPaths` the one for Codex's file changes). The earlier ACP
   prototype is in git history (up to `ef1e35c`) to
   copy from, never to restore as a dependency.
 
