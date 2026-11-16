@@ -47,7 +47,7 @@ protocol    │ livestream                                             │ ─�
 
 | Layer | Package | Imports | Must not know |
 | --- | --- | --- | --- |
-| Command | `internal/stream` (binary `cmd/entire-stream`): the root command, `attach` and `list` | `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra` | any agent's internals |
+| Command | `internal/stream` (binary `cmd/entire-stream`): the root command, `attach` and `list` | `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) | any agent's internals |
 | Command | `internal/stream/claude`, `stream/pi`, `stream/droid`, `stream/cursor`: one agent's command, its `attach` and `list` | `stream/agentrun`, its own agent package, `spf13/cobra` | another agent |
 | Command | `internal/stream/agentrun`: what the agent commands share (checkout, state folder, launch, attach, status and logs; the temporary self-update) | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` | any agent |
 | Agent | `internal/claude` | `sessionsource`, `trigger`, `cli/transcript` (adapter constructor only), `localfs` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings |
@@ -96,7 +96,7 @@ an error matching `ErrSourceChanged` starts a new stream) and `Credentials`
   (once each), no redirect, bounded answers.
 - The thin stream state on disk (`.entire/tmp/streams/`, a file and a lock
   per session, never used through a symbolic link; an ack alone written at
-  most every 2 s, a resume resending what the server then drops), resuming after a restart, and
+  most every 15 s or once 16 MiB of acked events wait, a resume resending what the server then drops), resuming after a restart, and
   deciding when a new stream is needed (also when the server holds an
   earlier run's `session.close` whose ack was lost).
 
@@ -486,15 +486,17 @@ package next to them, added to the root's commands, `attach` and `list`.
   refused), that agent's `Locate`, then its `Follow` with no end until
   Ctrl-C or SIGTERM, which leave the stream open.
 - `entire stream list`: `claude.List`, `pi.List`, `droid.List` and
-  `cursor.List` merged newest first, as `claude:<id>`, `pi:<id>`,
-  `droid:<id>` and `cursor:<id>`, printed with the stream state's marks (an
+  `cursor.List` merged newest first, keeping those the stream state has or
+  a run is streaming, as `claude:<id>`, `pi:<id>`,
+  `droid:<id>` and `cursor:<id>`, printed as a table with a header and the
+  stream state's marks, styled as the CLI's tables (an
   agent's failure is reported and the others' rows still print); read only,
   without credentials. `list --live [--touching [paths…]] [--json]`
   (`agentrun.ListLive`, `listlive.go`): `livestream.LiveSessions`, with the paths given or the
   working tree's changed files (`git --no-optional-locks status`), every
   server value stripped.
   Nothing runs in the background of `claude` or `attach` to tell the
-  person or the agent of other sessions' edits ([follow-up 82](stream-followups.md)).
+  person or the agent of other sessions' edits ([follow-up 83](stream-followups.md)).
 - `entire stream version`: the build (`Version`: the release version
   goreleaser sets with `-X`, else the module version Go stamped, else `dev`,
   then the commit from `debug.ReadBuildInfo`).

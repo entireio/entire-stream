@@ -55,6 +55,9 @@ type Stream struct {
 	buf         []pending // taken from src, not acked yet, in seq order
 	bufBytes    int
 	closeSeq    int64 // seq of session.close once taken, else 0
+	pos         int64 // the source's position after event lastAck (Event.Pos), saved as SourcePos
+	idleSeq     int64 // the last seq when the source last had nothing more, else 0
+	idlePos     int64 // the source's Position then
 	waiters     []*flushWaiter
 	fails       int       // failed attempts since the last 200
 	retryAt     time.Time // non-zero: send again at this time, regardless of FlushDelay
@@ -68,6 +71,7 @@ type pending struct {
 	seq  int64
 	data []byte
 	at   time.Time // when it was taken from the source
+	pos  int64     // its Event.Pos
 }
 
 // flushWaiter is one Flush call. target is the seq it waits for, -1 until
@@ -104,7 +108,7 @@ func newStream(c *Client, sessionID, format, target string, src Source, st strea
 		version: st.version, ctx: ctx, cancel: cancel,
 		flushReq: make(chan *flushWaiter),
 		done:     make(chan struct{}),
-		lastSeq:  st.lastAck, lastAck: st.lastAck, sent: st.lastAck,
+		lastSeq:  st.lastAck, lastAck: st.lastAck, sent: st.lastAck, pos: st.pos,
 	}
 	return s
 }
@@ -236,6 +240,7 @@ func (s *Stream) take() error {
 		}
 		if !ok {
 			s.setTargets(s.lastSeq)
+			s.idled()
 			return nil
 		}
 		seq := s.lastSeq + 1
@@ -248,7 +253,7 @@ func (s *Stream) take() error {
 		if err != nil {
 			return fmt.Errorf("encode event %d (%s): %w", seq, e.Kind, err)
 		}
-		s.buf = append(s.buf, pending{seq: seq, data: data, at: now})
+		s.buf = append(s.buf, pending{seq: seq, data: data, at: now, pos: e.Pos})
 		s.bufBytes += len(data)
 		s.lastSeq = seq
 		if e.Kind == kindClose {
@@ -257,6 +262,22 @@ func (s *Stream) take() error {
 		}
 	}
 	return nil
+}
+
+// idled notes, the source having nothing more, how far into its input the
+// events up to lastSeq cover (Positioner): once they are acked, input past
+// the last event (lines that produced none) counts as sent too. When they
+// are acked already, the state is saved with it (within saveEvery).
+func (s *Stream) idled() {
+	p := position(s.src)
+	if p == 0 {
+		return
+	}
+	s.idleSeq, s.idlePos = s.lastSeq, p
+	if s.lastAck == s.lastSeq && p != s.pos {
+		s.pos = p
+		s.save(false, false, 0) // take stops at session.close: not closed here
+	}
 }
 
 // setTargets gives the waiting Flush calls their target: everything the
@@ -391,8 +412,9 @@ func (s *Stream) send() error {
 			return s.restart(errors.New("the server closed this stream with an earlier run's session.close"))
 		}
 		s.c.report("live stream %s: the server already closed this session", s.sessionID)
+		s.ackPos(ack)
 		s.lastAck = ack
-		s.save(true, true)
+		s.save(true, true, 0)
 		return errClosedByServer
 	case res.status == http.StatusTooManyRequests || res.status >= http.StatusInternalServerError:
 		s.retryAfter(&ServerError{StatusCode: res.status, Code: res.code, Message: res.message}, res.retryAfter)
@@ -447,16 +469,18 @@ func (s *Stream) acked(ack, last int64) error {
 		s.c.report("live stream %s: delivering again", s.sessionID)
 	}
 	s.fails, s.retryAt, s.lastErr, s.reported = 0, time.Time{}, nil, ""
+	s.ackPos(ack)
+	n, bytes := 0, 0
+	for n < len(s.buf) && s.buf[n].seq <= ack {
+		bytes += len(s.buf[n].data)
+		n++
+	}
 	if ack != s.lastAck {
 		s.lastAck = ack
 		closed := s.closeSeq > 0 && ack >= s.closeSeq
-		s.save(closed, closed)
+		s.save(closed, closed, int64(bytes))
 	}
-	n := 0
-	for n < len(s.buf) && s.buf[n].seq <= ack {
-		s.bufBytes -= len(s.buf[n].data)
-		n++
-	}
+	s.bufBytes -= bytes
 	clear(s.buf[:n])
 	s.buf = s.buf[n:]
 	if len(s.buf) == 0 {
@@ -465,21 +489,43 @@ func (s *Stream) acked(ack, last int64) error {
 	return nil
 }
 
+// ackPos moves pos to where the events up to ack cover the source's input:
+// the last of them that tells its Pos, or the source's Position when it had
+// nothing more after event ack (idled).
+func (s *Stream) ackPos(ack int64) {
+	for _, p := range s.buf {
+		if p.seq > ack {
+			break
+		}
+		if p.pos != 0 {
+			s.pos = p.pos
+		}
+	}
+	if s.idleSeq > 0 && ack == s.idleSeq {
+		s.pos = s.idlePos
+	}
+}
+
 // resync drops the buffer and positions the source after ack, the server's
 // last stored seq; the buffer is a cache, so nothing is lost.
 func (s *Stream) resync(ack int64) error {
 	ack = max(ack, 0)
 	s.buf, s.bufBytes = nil, 0
 	s.lastSeq, s.lastAck, s.sent = ack, ack, ack
+	s.idleSeq, s.idlePos = 0, 0
 	if s.closeSeq > ack {
 		s.closeSeq = 0
 	}
-	s.save(s.closeSeq > 0, true)
+	s.save(s.closeSeq > 0, true, 0)
 	if err := s.src.ResetTo(ack + 1); err != nil {
 		if errors.Is(err, ErrSourceChanged) && ack > 0 {
 			return s.restart(err)
 		}
 		return fmt.Errorf("read events again from %d: %w", ack+1, err)
+	}
+	if p := position(s.src); p != s.pos { // after event ack, as rereading left it
+		s.pos = p
+		s.save(s.closeSeq > 0, false, 0)
 	}
 	return nil
 }
@@ -496,6 +542,7 @@ func (s *Stream) restart(cause error) error {
 	s.streamID, s.version = st.streamID, st.version
 	s.buf, s.bufBytes = nil, 0
 	s.lastSeq, s.lastAck, s.sent, s.closeSeq = 0, 0, 0, 0
+	s.pos, s.idleSeq, s.idlePos = 0, 0, 0
 	s.fails, s.retryAt = 0, time.Time{}
 	for _, w := range s.waiters {
 		w.target = -1 // what they wait for is numbered anew
@@ -503,13 +550,17 @@ func (s *Stream) restart(cause error) error {
 	return nil
 }
 
-// save saves the stream's state: its stream, last seq and ack, and whether
-// the server has its session.close. The file is written at once when now is
-// set, else within saveEvery (stateStore.put).
-func (s *Stream) save(closed, now bool) {
+// save saves the stream's state: its stream, last seq and ack, how far
+// into its input the acked events cover, and whether the server has its
+// session.close; acked is the event bytes the ack that calls it newly
+// covers. The file is written at once when now is set or the acked bytes
+// not yet written reach saveBytes, else within saveEvery (stateStore.put).
+func (s *Stream) save(closed, now bool, acked int64) {
+	pos := s.pos // a copy: the entry may be written later (put)
 	s.c.state.put(s.sessionID, stateEntry{
 		StreamID: s.streamID, LastSeq: s.lastSeq, LastAck: s.lastAck, Format: s.format, Target: s.target, Version: s.version, Closed: closed,
-	}, now, s.c.report)
+		SourcePos: &pos,
+	}, now, acked, s.c.report)
 }
 
 // post sends one batch and reads the server's answer.

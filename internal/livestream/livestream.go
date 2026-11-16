@@ -22,6 +22,28 @@ type Event struct {
 	Turn int    // 0 = no turn
 	TS   time.Time
 	Body json.RawMessage
+	// Pos is how far into its input (a transcript's bytes, for one) the
+	// source had read when it produced the event: the input the events up
+	// to this one cover. 0 when the source doesn't tell. It is not sent;
+	// the stream saves the acked event's as its state's SourcePos.
+	Pos int64
+}
+
+// Positioner is a Source that tells how far into its input it has read:
+// Position is the input every event it produced so far covers, read past
+// the last one (lines that produced no event). The stream asks it when the
+// source has nothing more, so that input left after the last event counts
+// as sent once that event is acked.
+type Positioner interface {
+	Position() int64
+}
+
+// position is src's Position, or 0 when it doesn't tell.
+func position(src Source) int64 {
+	if p, ok := src.(Positioner); ok {
+		return p.Position()
+	}
+	return 0
 }
 
 // Event kinds the client treats specially.
@@ -366,6 +388,7 @@ type streamState struct {
 	streamID string
 	lastAck  int64
 	version  string // the build that started the stream (Config.Version then)
+	pos      int64  // the source's position after event lastAck (Event.Pos)
 }
 
 // begin decides how the stream of session id starts and positions src
@@ -384,7 +407,7 @@ func (c *Client) begin(id, format, target string, src Source) (streamState, erro
 	default:
 		err := src.ResetTo(e.LastAck + 1)
 		if err == nil {
-			return streamState{streamID: e.StreamID, lastAck: e.LastAck, version: e.Version}, nil
+			return streamState{streamID: e.StreamID, lastAck: e.LastAck, version: e.Version, pos: position(src)}, nil
 		}
 		if !errors.Is(err, ErrSourceChanged) {
 			return streamState{}, fmt.Errorf("read events again from %d: %w", e.LastAck+1, err)
@@ -405,7 +428,7 @@ func (c *Client) startNew(id, format, target, prev string, src Source) (streamSt
 	if err := src.ResetTo(1); err != nil {
 		return streamState{}, fmt.Errorf("read events from the start: %w", err)
 	}
-	c.state.put(id, stateEntry{StreamID: streamID, Format: format, Target: target, Version: c.cfg.Version}, true, c.report)
+	c.state.put(id, stateEntry{StreamID: streamID, Format: format, Target: target, Version: c.cfg.Version, SourcePos: new(int64)}, true, 0, c.report)
 	return streamState{streamID: streamID, version: c.cfg.Version}, nil
 }
 

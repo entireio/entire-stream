@@ -97,15 +97,15 @@ Sessions or content users lose in ordinary use, and what blocks a wider release.
     the session Claude switches to. Why: `/clear`, or `/resume` of another
     conversation inside a running Claude, starts a new session ID that
     `entire stream claude` doesn't follow; the first session's stream goes
-    quiet (`entire stream list` shows the new ID at the top, to `attach` it by
-    hand). Where: `claude` (`Follow`: notice a new transcript in the store
+    quiet (the new ID is to `attach` by hand; `entire stream list` shows only
+    streamed sessions, item 74). Where: `claude` (`Follow`: notice a new transcript in the store
     whose first lines continue the followed one) and `stream/claude`; needs
     evidence of what Claude writes on a switch.
 
 - **29. `/new`, `/resume` and `/fork` inside a running Pi.** _(Pi)_ What: follow the
     file Pi switches to. Why: Pi then writes another session file, which
     isn't followed (as Claude's `/clear`, item 24); the first stream goes
-    quiet, and `entire stream list` shows the new one to `attach`. Where:
+    quiet, and the new one is to `attach` by hand (item 74). Where:
     `pi` (`Follow`: notice a new file in the folder) and `stream/pi`.
 
 - **43. Session switches inside a running Droid.** _(Droid)_ What: follow the file a
@@ -485,7 +485,7 @@ Missing features, gaps for less common options, and robustness.
     summary of a session left open, the events read but not yet acked from
     the stream itself, not from the saved state. Why: `Status.Summary`
     (`stream/agentrun`) prints `LastAck` of `LastSeq` from the state file, which
-    `livestream` saves only on an ack (at most every 2 s), a reset, a new
+    `livestream` saves only on an ack (at most every 15 s, or once 16 MiB wait), a reset, a new
     stream, close or the stream's end. When
     the server refused every send (a local entire-api whose auth was down
     returned 503 throughout), four events waited and the summary read "0 of
@@ -563,7 +563,7 @@ Missing features, gaps for less common options, and robustness.
     narrowing it to sharing violations would not tell them apart.
     Releasing `st.mu` needs the writes of one session kept in order (an
     older entry renamed after a newer one would win). Acks alone are now
-    written at most every 2 s per session (`stateStore.put`), so the lock
+    written at most every 15 s per session (`stateStore.put`), so the lock
     is taken for a rename far less often than once per ack. Where:
     `livestream` (`state.go` `put`/`save`/`rename`, `lock_windows.go`
     `retryRename`).
@@ -609,7 +609,18 @@ Missing features, gaps for less common options, and robustness.
     replace theirs. Where: `internal/claude` (`claude.go`, the
     `sessionsource.Transcript`), checked against a real Claude on Windows.
 
-- **74. Edits spelled through a link outside the checkout.** _(Edited files)_ What: send a
+- **74. Find a session never streamed, to attach it.** _(Command shape)_
+    What: a way to see the checkout's sessions that were never streamed
+    from it (a flag on `list`, or a picker in `attach`). Why: `entire
+    stream list` shows only the sessions streamed from the checkout, so the
+    one to `attach` for the first time (one started with plain `claude`,
+    or the new ID after `/clear`, items 24 and 29) isn't in it, while
+    `attach`'s -h and the agents' refusals still say "see 'entire stream
+    list'". Where: `internal/stream` (`list.go`, which already reads every
+    session and drops the unstreamed ones; `attach.go`), and those
+    refusals' wording in the agent packages and their commands' `args.go`.
+
+- **75. Edits spelled through a link outside the checkout.** _(Edited files)_ What: send a
     `files.edited` path that Claude wrote through a link outside the
     checkout (a session launched from `~/link/sub` where `~/link` points at
     the checkout, editing `~/link/sub/a.go`). Why: such a path isn't sent
@@ -631,7 +642,7 @@ Missing features, gaps for less common options, and robustness.
     the launch, or by the agent package passing a spelling taken from the
     transcript.
 
-- **75. Claude worktrees outside the checkout.** _(Edited files)_ What: send the edits made in
+- **76. Claude worktrees outside the checkout.** _(Edited files)_ What: send the edits made in
     a worktree of the repo that is not under the checkout (`git worktree
     add ../other`, or a Claude worktree of another checkout). Why: only
     Claude's own `.claude/worktrees/<name>/` inside the checkout is
@@ -646,7 +657,7 @@ Missing features, gaps for less common options, and robustness.
     (`edits.go`), with the worktree list fixed when the stream starts or
     taken from the transcript.
 
-- **76. A lean live-session listing.** _(Edited files)_ What: ask entire-api for a listing
+- **77. A lean live-session listing.** _(Edited files)_ What: ask entire-api for a listing
     without each session's `open` (the stream's `session.open` body,
     verbatim), at least when `touching` is given, or with a field
     selection. Why: an `open` body can be up to 2 MiB and the list holds up
@@ -658,14 +669,14 @@ Missing features, gaps for less common options, and robustness.
     (`internal/httpapi/live_sessions.go`, `LiveSessionSummary.Open`), then
     `livestream.LiveSessions` (a smaller bound once the server omits it).
 
-- **77. Other agents' edits.** _(Edited files)_ What: `Transcript.Edits` for Pi, Droid and
+- **78. Other agents' edits.** _(Edited files)_ What: `Transcript.Edits` for Pi, Droid and
     Cursor (and Codex and OpenCode once they stream). Why: only Claude
     sessions send `files.edited`, so `list --live --touching` never finds
     another agent's session. Where: each agent package (an `edits.go` like
     `internal/claude`'s: its edit tools and path fields, its working
     folder); nothing in `sessionsource` or `livestream`.
 
-- **82. Telling the person or the agent while streaming.** _(Edited files)_ What:
+- **83. Telling the person or the agent while streaming.** _(Edited files)_ What:
     while `entire stream claude` or `attach` streams a session, tell its
     person (the status log, a desktop notification) and perhaps the agent
     (a note at its next prompt or edit) when another live session of the
@@ -845,27 +856,27 @@ Edge cases, checks and tidying.
     place (`openSync(file, "w")`), both checked to stream whole. Where:
     `internal/pi` (`follow.go`), Pi's `dist/core/session-manager.js`.
 
-- **78. Branches.** _(Edited files)_ What: name each session's branch in
+- **79. Branches.** _(Edited files)_ What: name each session's branch in
     `list --live`. Why: transcript records carry no branch, so two sessions
     on different branches touch a file as if on one, and the list can't
     say whether that matters. Where: `session.open` (`sessionsource`, a
     format bump) or the server's own lookup, then `internal/stream/agentrun`
     (`listlive.go`).
 
-- **79. Shell-command edits.** _(Edited files)_ What: count files changed by `rm`, `mv`,
+- **80. Shell-command edits.** _(Edited files)_ What: count files changed by `rm`, `mv`,
     `sed -i` and editors run through Bash. Why: only Claude's edit tools
     count, so a file rewritten by a shell command is not in `files.edited`.
     Where: an agent-side parser in the agent package (`internal/claude`),
     behind `EditNaming`, deterministic from the transcript (a format bump).
 
-- **80. `files.edited` in the replay tool.** _(Edited files)_ What: have `tools/stream-replay` set
+- **81. `files.edited` in the replay tool.** _(Edited files)_ What: have `tools/stream-replay` set
     `Edits` (the root and working folder from flags) and `--check` compare
     the server's stored paths (`stream_session_paths`) with the
     transcript's edits. Why: replays send no `files.edited` today, so the
     contract check doesn't cover it; only unit tests and the local
     end-to-end run do. Where: `tools/stream-replay` (`main.go`, `check.go`).
 
-- **81. Case-insensitive filesystems.** _(Edited files)_ What: fold path case on macOS and
+- **82. Case-insensitive filesystems.** _(Edited files)_ What: fold path case on macOS and
     Windows checkouts, or let the server match paths without case. Why:
     `Src/A.go` and `src/a.go` are one file there but two paths here, so
     two sessions spelling it differently don't meet. Where:

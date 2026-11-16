@@ -110,6 +110,11 @@ var layers = []layer{
 		module + "/internal/stream/cursor",
 		module + "/internal/livestream",
 		cobra,
+		// list's table, styled as the entire CLI styles its own: when (the
+		// CLI's interactive.ShouldStyle), its palette, Lip Gloss to apply it.
+		"github.com/charmbracelet/lipgloss",
+		"github.com/entireio/cli/cmd/entire/cli/interactive",
+		"github.com/entireio/cli/cmd/entire/cli/palette",
 	}},
 }
 
