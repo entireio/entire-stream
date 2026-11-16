@@ -618,6 +618,88 @@ Missing features, gaps for less common options, and robustness.
     session and drops the unstreamed ones; `attach.go`), and those
     refusals' wording in the agent packages and their commands' `args.go`.
 
+- **75. Edits spelled through a link outside the checkout.** _(Edited files)_ What: send a
+    `files.edited` path that Claude wrote through a link outside the
+    checkout (a session launched from `~/link/sub` where `~/link` points at
+    the checkout, editing `~/link/sub/a.go`). Why: such a path isn't sent
+    today. Only the resolved working folder and the root (as given and
+    resolved) place a path, because the launch folder as given differs from
+    the transcript's cwd that a resume or attach knows: using it would give
+    a launch an event that a resume doesn't, shifting seqs. Relative paths
+    and paths under the root are sent either way, except that relative
+    paths are not sent when the working folder can't be resolved (removed,
+    a broken link): `claude` then leaves `DirResolved` empty rather than
+    fall back to the folder as given. So a working folder removed between
+    a launch and a resume changes the relative-path events (sent at
+    launch, not on resume), and so does one relinked to another folder
+    (placed against the new one): the sequence is a pure function of the
+    transcript only given the same folder layout. Rare, but a seq shift
+    for that stream. Where: `sessionsource`
+    (`edits.relPath`), for instance by recording the link's spelling in the
+    transcript-derived state (the agent's first absolute path) rather than
+    the launch, or by the agent package passing a spelling taken from the
+    transcript.
+
+- **76. Claude worktrees outside the checkout.** _(Edited files)_ What: send the edits made in
+    a worktree of the repo that is not under the checkout (`git worktree
+    add ../other`, or a Claude worktree of another checkout). Why: only
+    Claude's own `.claude/worktrees/<name>/` inside the checkout is
+    re-rooted (`claude.rebaseWorktree`); a path anywhere else outside the
+    root is dropped, so two sessions editing one file through different
+    worktrees don't meet. Mapping it needs the worktree list of the repo
+    (`git worktree list`), which changes over time, and the events must
+    stay a pure function of the transcript. Also: a subagent running with
+    worktree isolation has the parent's working folder in its edit hook,
+    so its relative paths (Claude's tools use absolute ones) would be
+    placed against the parent's folder. Where: `internal/claude`
+    (`edits.go`), with the worktree list fixed when the stream starts or
+    taken from the transcript.
+
+- **77. A lean live-session listing.** _(Edited files)_ What: ask entire-api for a listing
+    without each session's `open` (the stream's `session.open` body,
+    verbatim), at least when `touching` is given, or with a field
+    selection. Why: an `open` body can be up to 2 MiB and the list holds up
+    to 200 sessions, so one answer can run to hundreds of MiB, while
+    `entire stream list --live` shows none of it. The client reads at most
+    64 MiB of a listing (`livestream.maxListBytes`) and fails beyond that,
+    for everyone of the repo, until the large sessions close; it keeps no
+    `open` in `LiveSession.Raw`. Where: entire-api's list route
+    (`internal/httpapi/live_sessions.go`, `LiveSessionSummary.Open`), then
+    `livestream.LiveSessions` (a smaller bound once the server omits it).
+
+- **78. Other agents' edits.** _(Edited files)_ What: `Transcript.Edits` for Pi, Droid,
+    Cursor and Codex (and OpenCode once it streams). Why: only Claude
+    sessions send `files.edited`, so `list --live --touching` never finds
+    another agent's session. Where: each agent package (an `edits.go` like
+    `internal/claude`'s: its edit tools and path fields, its working
+    folder); nothing in `sessionsource` or `livestream`.
+
+- **83. Telling the person or the agent while streaming.** _(Edited files)_ What:
+    while `entire stream claude` or `attach` streams a session, tell its
+    person (the status log, a desktop notification) and perhaps the agent
+    (a note at its next prompt or edit) when another live session of the
+    repo edits a file this one edited, once per session and file. Why:
+    today the stream sends `files.edited` and `list --live --touching`
+    answers when asked, but nothing tells anyone on its own. It is left out
+    of this change to be designed together with collaboration and comments
+    (people commenting on and talking to each other's live sessions), so
+    one model decides who is told what, where and when, instead of a
+    heads-up channel that the collaboration design would replace. Telling
+    the agent is also the one exception to passive observation and needs
+    its own review. PR #47 (and this change's earlier revisions) is the
+    prototype to take from: a poller of entire-api's overlaps route (`GET
+    …/stream/sessions/{id}/overlaps`, every 10 s and soon after each
+    `files.edited`), what was told kept beside the stream state
+    (`<state>.heads-up.json`) so a restart doesn't repeat it, desktop
+    notifications (argv only, at most one a minute), `--no-heads-up`, and
+    for the agent `UserPromptSubmit`/`PostToolUse` hooks passed with
+    `--settings` for the run. Its open questions: a root session idle over
+    an hour has no overlaps in entire-api's answer while a subagent still
+    edits. Where: `internal/stream/agentrun` (the run's background work),
+    `livestream` (the overlaps read and what was told), `internal/claude`
+    (the agent's note), and entire-api; designed with collaboration and
+    comments.
+
 - **84. Word-by-word Codex streaming.** _(Codex)_ What: stream an agent message as
     Codex generates it, and a command's output as it runs. Why: Codex
     writes each item to its rollout once it completes (a live measurement
@@ -906,3 +988,31 @@ Edge cases, checks and tidying.
     on in the old file); Pi 0.x appends (`appendFileSync`) and rewrites in
     place (`openSync(file, "w")`), both checked to stream whole. Where:
     `internal/pi` (`follow.go`), Pi's `dist/core/session-manager.js`.
+
+- **79. Branches.** _(Edited files)_ What: name each session's branch in
+    `list --live`. Why: transcript records carry no branch, so two sessions
+    on different branches touch a file as if on one, and the list can't
+    say whether that matters. Where: `session.open` (`sessionsource`, a
+    format bump) or the server's own lookup, then `internal/stream/agentrun`
+    (`listlive.go`).
+
+- **80. Shell-command edits.** _(Edited files)_ What: count files changed by `rm`, `mv`,
+    `sed -i` and editors run through Bash. Why: only Claude's edit tools
+    count, so a file rewritten by a shell command is not in `files.edited`.
+    Where: an agent-side parser in the agent package (`internal/claude`),
+    behind `EditNaming`, deterministic from the transcript (a format bump).
+
+- **81. `files.edited` in the replay tool.** _(Edited files)_ What: have `tools/stream-replay` set
+    `Edits` (the root and working folder from flags) and `--check` compare
+    the server's stored paths (`stream_session_paths`) with the
+    transcript's edits. Why: replays send no `files.edited` today, so the
+    contract check doesn't cover it; only unit tests and the local
+    end-to-end run do. Where: `tools/stream-replay` (`main.go`, `check.go`).
+
+- **82. Case-insensitive filesystems.** _(Edited files)_ What: fold path case on macOS and
+    Windows checkouts, or let the server match paths without case. Why:
+    `Src/A.go` and `src/a.go` are one file there but two paths here, so
+    two sessions spelling it differently don't meet. Where:
+    `sessionsource` edits (`edits.editPath`, a format bump) and
+    `agentrun.ListLive`'s `--touching` paths, or entire-api's path
+    match.

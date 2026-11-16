@@ -7,7 +7,7 @@ code: the Claude, Pi, Factory AI Droid, Cursor and Codex live streams.
   claude`, `entire stream pi`, `entire stream droid`, `entire stream cursor`,
   `entire stream codex`, `entire stream attach
   claude:<id>|pi:<id>|droid:<id>|cursor:<id>|codex:<id>`, `entire stream
-  list`, `entire stream agent-help`). It installs no hooks.
+  list [--live]`, `entire stream agent-help`). It installs no hooks.
 - `tools/stream-replay`: developer tool, not shipped. It replays a
   transcript to entire-api and checks the server's snapshot (`--check`).
 - `tools/live-session-fake`: developer tool, not shipped. It plays scripted
@@ -55,7 +55,10 @@ stream state and the tests the spec lists are in scope.
   and its command package, `internal/stream/<agent>`, next to the other
   agents' commands (on `agentrun`, never importing another agent's), added
   to the root's commands, `attach` and `list`; `sessionsource` and
-  `livestream` don't change. The earlier ACP prototype is in git history (up to `ef1e35c`) to
+  `livestream` don't change (an agent fills `sessionsource`'s generic hooks,
+  `Transcript.Subagents` and `Transcript.Edits`; `Edits` and
+  `sessionsource/6` were the one change for `files.edited`). The earlier ACP
+  prototype is in git history (up to `ef1e35c`) to
   copy from, never to restore as a dependency.
 
 ## Working rules

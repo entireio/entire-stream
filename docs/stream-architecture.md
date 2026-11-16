@@ -59,7 +59,7 @@ protocol    │ livestream                                             │ ─�
 | Trigger | `internal/trigger` | `localfs`, `fsnotify` (no `net/http`) | sessions, transcripts, streams, agents, HTTP |
 | Credentials | `internal/entireapi` | stdlib (`os/exec`) | everything else |
 | Self-update | `internal/selfupdate` (temporary, testing phase) | stdlib (`os/exec`) | everything else: it only starts `entire plugin upgrade stream` |
-| Transcript | `internal/sessionsource` | `livestream`, `cli/transcript` (`Record`), `cli/redact` (`JSONLBytes`) | which agent, hooks, file watching, HTTP |
+| Transcript | `internal/sessionsource` | `livestream`, `cli/transcript` (`Record`), `cli/redact` (`JSONLBytes`), `x/text/unicode/norm` (edited paths in NFC) | which agent, hooks, file watching, HTTP |
 | Protocol | `internal/livestream` | stdlib | agents, transcripts, the CLI library, the `entire` binary |
 | Shared | `internal/localfs` | stdlib | everything: rooted file helpers only |
 | Shared | `internal/agentcontract` (build tag `agentcontract`) | stdlib, `x/sys/windows` (a job object, on Windows) | everything: the agent contract tests' helpers (checkouts, runs, snapshots), imported only by the agent packages' `contract_test.go` |
@@ -81,7 +81,8 @@ for tests `HTTPClient`, `FlushDelay`, `MinBackoff`, `MaxBackoff`),
 when another observer streams it), `Client.Open(ctx, sessionID, Source)`,
 `ReadSaved(dir)` (every session's saved stream, read without the locks),
 `Client.Close()`, `Stream.Flush(ctx)` (once the stream ended, why),
-`Stream.Stop()`, `Stream.Done()`. It consumes a `Source` (`ResetTo`, `Next`, `Ready`, `Format`;
+`Stream.Stop()`, `Stream.Done()`; the read beside the ingest,
+`Client.LiveSessions(ctx, touching)` (a refusal is a `*ReadError`). It consumes a `Source` (`ResetTo`, `Next`, `Ready`, `Format`;
 an error matching `ErrSourceChanged` starts a new stream) and `Credentials`
 (`Token`, `Target`, `RefreshToken`, `RefreshTarget`).
 
@@ -93,6 +94,8 @@ an error matching `ErrSourceChanged` starts a new stream) and `Credentials`
   503's `Retry-After`), token refresh on 401,
   re-routing on `wrong_cell`, resending from a lower ack by seeking the source,
   terminal refusals.
+- The read's HTTP: the same credentials, refresh on 401 and `wrong_cell`
+  (once each), no redirect, bounded answers.
 - The thin stream state on disk (`.entire/tmp/streams/`, a file and a lock
   per session, never used through a symbolic link; an ack alone written at
   most every 15 s or once 16 MiB of acked events wait, a resume resending what the server then drops), resuming after a restart, and
@@ -132,11 +135,14 @@ N is always the same content for the same transcript.
 `Session` (`Changed`, `Ended`, `Flush`, `Stop`), and `End(ctx, timeout,
 report, what, []Named)` (end sessions and flush them together, reporting
 what was not sent). `Transcript` is `{SessionID,
-Agent, CWD, NewAdapter, Open, ParentSessionID, Subagents, RewritesInPlace}`,
+Agent, CWD, NewAdapter, Open, ParentSessionID, Subagents, Edits, RewritesInPlace}`,
 where the optional `Subagents` (`SubagentNaming`: `ChildSessionID(agentID)`,
 `Describe(toolName, input)`) is the agent-specific part of `subagent.spawned`,
-and `RewritesInPlace` is set by an agent that rewrites its transcript in
-place. It implements `livestream.Source` internally and
+the optional `Edits` (`EditNaming`: `Tools`, tool name → path fields;
+`Root`/`RootResolved`; `WorkDir`, resolved; `Rebase`) the agent-specific
+part of `files.edited`, and `RewritesInPlace` is set by an agent that rewrites its transcript in
+place. `EditedPath(rel)` spells a path as `files.edited` sends it
+(NFC, and whether entire-api keeps it). It implements `livestream.Source` internally and
 opens the stream itself, so agent layers never see the protocol.
 
 **Hides:**
@@ -154,6 +160,13 @@ opens the stream itself, so agent layers never see the protocol.
   other events when its records' per-call usage (`usage.model`, which the
   CLI's adapters set) names a model other than the last one sent
   (`sessionsource/4`).
+- `files.edited` after a line's other events (`sessionsource/6`): edit
+  `tool_use` blocks noted by ID with their record's time (bounded), counted
+  once on a `success` result, paths placed only through spelling-invariant
+  folders (the root as given and resolved, the resolved working folder),
+  made relative to the checkout root, re-rooted by the agent, in NFC and
+  checked as entire-api's `ValidPath`; at most 100 per event. Generic, from
+  `Transcript.Edits`.
 - Finding launches generically (a tool result with `agent.id`, never a tool
   name or input field), remembering launching calls' descriptions (bounded),
   and sending each launch once.
@@ -238,7 +251,9 @@ transcript paths (no symbolic link below the Claude home), subagent
 discovery, which CLI adapter to build
 (`transcript.NewClaudeAdapter`), and how a root's subagents are named
 (`<parent>:agent:<agentId>`, the child stream's ID) and described (`Agent`
-input's `subagent_type` and `description`). It maps all of it onto `Start`,
+input's `subagent_type` and `description`), Claude's edit tools and its
+worktrees inside the checkout (`.claude/worktrees/<name>/`, re-rooted:
+`edits.go`). It maps all of it onto `Start`,
 `Changed`, `Ended` and `Stop`.
 
 **Promises:** only the one session it was given (and its subagents) is read;
@@ -640,14 +655,21 @@ package next to them, added to the root's commands, `attach` and `list`.
   header and the stream state's marks, styled as the CLI's tables (an
   agent's failure is reported and the others' rows still print; Codex's
   come from its saved files, nothing of Codex runs, and their size, so what
-  the server lacks, shows as `-`); read only, without credentials.
+  the server lacks, shows as `-`); read only,
+  without credentials. `list --live [--touching [paths…]] [--json]`
+  (`agentrun.ListLive`, `listlive.go`): `livestream.LiveSessions`, with the paths given or the
+  working tree's changed files (`git --no-optional-locks status`), every
+  server value stripped.
+  Nothing runs in the background of `claude` or `attach` to tell the
+  person or the agent of other sessions' edits ([follow-up 83](stream-followups.md)).
 - `entire stream version`: the build (`Version`: the release version
   goreleaser sets with `-X`, else the module version Go stamped, else `dev`,
   then the commit from `debug.ReadBuildInfo`).
 
-Its only flag is `--context NAME` (on `claude`, `pi`, `droid`, `cursor`,
-`codex` and `attach`); everything else comes from the environment: the
-checkout is the git root of the current folder, `claude`, `pi`, `droid`,
+Its flags are `--context NAME` (on `claude`, `pi`, `droid`, `cursor`,
+`codex`, `attach` and `list --live`) and `list`'s `--live`, `--touching`
+and `--json`; everything else comes from the environment: the checkout is
+the git root of the current folder, `claude`, `pi`, `droid`,
 `cursor-agent`, `codex` and `entire` are run from `PATH`, Claude's home is `$CLAUDE_CONFIG_DIR` (else
 `~/.claude`), Pi's is `$PI_CODING_AGENT_DIR` (else `~/.pi/agent`), Droid's
 `.factory` is in `$FACTORY_HOME_OVERRIDE` (else `~`; given to `droid`
@@ -676,6 +698,7 @@ by `.github/workflows/release.yml` on a `v*` tag.
 | An agent driven over ACP | An agent package whose trigger is the ACP connection instead of file watching (a sibling of `FileWatch` in `trigger` if more than one agent needs it) | Nothing; it calls the same `Changed` / `Ended` |
 | The repo's redaction settings (custom rules, PII) | A CLI helper that loads a repo's redaction config, called by the agent commands (`internal/stream`) before streaming; `sessionsource` keeps calling `redact.JSONLBytes` | Format bump, or the config's fingerprint in the format |
 | Turn lifecycle (`turn.start`, `turn.end`) | Markers from the CLI adapter, turned into events in `sessionsource` | Format version bump; agent packages unchanged |
+| `files.edited` for another agent (Pi, Droid, Cursor, Codex) | Its agent package sets `Transcript.Edits` | Nothing in `sessionsource` or `livestream` |
 | `subagent.spawned` for another agent | Its agent package sets `Transcript.Subagents`; its CLI adapter sets `result.agent.id` | Nothing in `sessionsource` |
 | New event kinds in general | Produced in `sessionsource`, sent unchanged by `livestream` | `livestream` only if the kind needs special handling (it shouldn't) |
 | Heartbeat | `livestream` (outside the seq space) | Needs the server's empty-batch support first |

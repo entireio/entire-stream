@@ -40,6 +40,9 @@ type Transcript struct {
 	// Subagents names the subagents this transcript's tool calls launch,
 	// for its subagent.spawned events; nil sends none.
 	Subagents *SubagentNaming
+	// Edits names the agent's edit tools and the directories their paths
+	// are resolved against, for its files.edited events; nil sends none.
+	Edits *EditNaming
 	// RewritesInPlace is set for an agent that rewrites its transcript in
 	// place (Factory Droid, Cursor): a change to what was read is replayed
 	// from line 1 and carries on when the events produced are the same.

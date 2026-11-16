@@ -13,11 +13,13 @@ entire.io shows them live. The content is the agent's own transcript,
 converted with the CLI's transcript library (Pi's through a streaming
 adapter in `internal/pi` until the CLI has one; Codex's from its saved
 session files, with the same mapping as the stored Codex transcript), so
-the live view folds
-like the checkpoint. The session's model is sent as a `config` event when a reply
-names a new one. Nothing can prompt or control the agent, and nothing is
-written to its settings or files: no hooks. The command is `entire stream`,
-the `entire-stream` binary from `cmd/entire-stream`.
+the live view folds like the checkpoint. The session's model is sent as a
+`config` event when a reply names a new one. Each successful edit through
+Claude's edit tools is sent as a `files.edited` event, which
+[`list --live --touching`](#live-sessions-touching-files) asks about.
+Nothing can prompt or control the agent, and nothing is written to its
+settings or files: no hooks. The command is `entire stream`, the
+`entire-stream` binary from `cmd/entire-stream`.
 
 ```text
 entire stream claude [--context NAME] [-- claude-args…]   start a Claude session and stream it
@@ -31,6 +33,7 @@ entire stream attach droid:<session-id> [--context NAME]   the same, for a Droid
 entire stream attach cursor:<session-id> [--context NAME]  the same, for a Cursor session
 entire stream attach codex:<session-id> [--context NAME]   the same, for a Codex session (from its saved file)
 entire stream list                                         the sessions streamed from this checkout, as claude:<id>, pi:<id>, droid:<id>, cursor:<id> and codex:<id>
+entire stream list --live [--touching [paths…]] [--json] [--context NAME]  the repo's live sessions in Entire
 entire stream version                                      this build: release (or pseudo-) version and commit
 entire stream agent-help [command] [--json]
 ```
@@ -45,7 +48,8 @@ Prerequisites:
 
 - `entire login` (or `entire login --context NAME`), and the checkout's repo
   onboarded to Entire: `entire repo view --json` shows its `repoId` and
-  `apiUrl`. Only a GitHub `origin` remote resolves. (`list` needs neither.)
+  `apiUrl`. Only a GitHub `origin` remote resolves. (`list` needs neither;
+  `list --live` needs both.)
 - The plugin: a release build ([install](#install)),
   or one built from this repository:
 
@@ -64,6 +68,9 @@ entire stream claude -- --resume <session>    # everything after -- goes to clau
 entire stream claude -- --continue            # the newest session of this folder
 entire stream list                            # the streamed sessions: claude:<id>, last write, size, streamer, sent/acked, bytes out of date
 entire stream attach claude:<session>         # a Claude started without entire stream; Ctrl-C stops
+entire stream list --live                     # the repo's live sessions, everyone's you may see
+entire stream list --live --touching          # those that edited a file changed in this working tree
+entire stream list --live --touching src/a.go # those that edited src/a.go
 entire stream pi                              # a new Pi session
 entire stream pi -- --continue                # the newest Pi session of this folder
 entire stream attach pi:<session>             # a Pi started without entire stream; Ctrl-C stops
@@ -216,8 +223,9 @@ leaves out sub-agents' and Codex's internal sessions. `entire stream codex` and 
 continue each other's streams; a stream an earlier build recorded from
 Codex's app-server starts again once (its format differs).
 
-The only flag is `--context NAME` (the `entire` login context), on `claude`,
-`pi`, `droid`, `cursor`, `codex` and `attach`; `ENTIRE_CONTEXT=NAME entire stream …` works too (the
+The flags are `--context NAME` (the `entire` login context), on `claude`,
+`pi`, `droid`, `cursor`, `codex`, `attach` and `list --live`, and `list`'s `--live`,
+`--touching` and `--json` ([below](#live-sessions-touching-files)); `ENTIRE_CONTEXT=NAME entire stream …` works too (the
 dispatcher forwards `ENTIRE_*`), but the CLI's global form `entire --context
 NAME stream …` does not: the CLI rejects `live` as an unknown command.
 Everything else comes from the environment:
@@ -328,6 +336,27 @@ unredacted `<session>.rollout.jsonl` copy earlier builds kept is removed
 the next time the session is streamed). A symbolic link at `.entire`, `.entire/tmp`
 or one of these files is refused.
 
+### Live sessions touching files
+
+A Claude session's successful edits through Claude's `Write`, `Edit`,
+`MultiEdit` or `NotebookEdit` are streamed as `files.edited` events (the
+paths relative to the checkout root), so Entire knows which live sessions
+of the repo edit which files. Nothing needs to be committed or pushed.
+Whoever has write access to the repo sees its live sessions; with read
+access you see only your own. Nothing tells you or the agent on its own
+while a session streams: `entire stream claude` and `attach` only send the
+edits (telling the person or the agent automatically is to be designed
+with collaboration and comments, [follow-up 83](docs/stream-followups.md)).
+
+`entire stream list --live` lists the repo's live sessions in Entire
+(session, agent, owner, last event); with `--touching`, only those that
+edited the paths given (relative to the current folder, at most 100; the
+flags may come before or after them, and a path starting with `-` goes
+after `--`) or, with none, a file changed in the working tree (`git
+status`, the first 100), with the paths each touched. `--json` prints the
+server's items (`{"sessions":[…]}`). It writes nothing; `list` without
+`--live` stays local and needs no login.
+
 Limits:
 
 - **Secrets are redacted with the built-in rules only**: each transcript line
@@ -341,6 +370,10 @@ Limits:
   stream goes quiet. Its new ID is to `attach` by hand: `entire stream
   list` shows only streamed sessions. The same holds for `/new`, `/resume` and `/fork` inside Pi,
   and for whatever switches sessions inside a running Droid.
+- `files.edited` counts only edits through Claude's edit tools (not shell
+  commands such as `rm`, `mv` or `sed -i`), only Claude sessions so far
+  (Pi, Droid and Cursor sessions send none), and names no branch. An edit through a link or worktree outside the checkout isn't
+  counted (Claude's own `.claude/worktrees/<name>/` are).
 - Pi subagents (separate `pi` processes started by extensions) and Cursor
   subagents aren't linked or followed, nor are Droid's Workers (its
   subagents), whose sessions `list` leaves out; Cursor IDE sessions aren't

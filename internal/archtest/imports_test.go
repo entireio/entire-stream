@@ -39,6 +39,7 @@ var layers = []layer{
 		module + "/internal/livestream",
 		"github.com/entireio/cli/redact",
 		"github.com/entireio/cli/transcript",
+		"golang.org/x/text/unicode/norm",
 	}, forbidden: []string{netHTTP}},
 	{pkg: module + "/internal/claude", allowed: []string{
 		module + "/internal/sessionsource",

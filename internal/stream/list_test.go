@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -215,6 +216,38 @@ func listRows(t *testing.T, out string) []string {
 		t.Fatalf("list's header = %q, want SESSION LAST ACTIVITY SIZE STREAMER SENT/ACKED TRANSCRIPT\n%s", lines[0], out)
 	}
 	return lines[1:]
+}
+
+// The list flags the parse tests name.
+const (
+	contextFlagArg = "--context"
+	jsonFlagArg    = "--json"
+)
+
+// The list flags come before or after the paths; -- ends them, unless
+// it is --context's value.
+func TestParseInterleaved(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		args, paths []string
+		context     string
+		json        bool
+	}{
+		{[]string{"--live", "--touching", "notes.txt", contextFlagArg, "ctx-a"}, []string{"notes.txt"}, "ctx-a", false},
+		{[]string{"a", jsonFlagArg, "b", "--context=c", "d"}, []string{"a", "b", "d"}, "c", true},
+		{[]string{"a", "--", jsonFlagArg, "-"}, []string{"a", jsonFlagArg, "-"}, "", false},
+		{[]string{"-", "a"}, []string{"-", "a"}, "", false},
+		// -- as --context's value doesn't end the flags.
+		{[]string{"a", contextFlagArg, "--", jsonFlagArg, "b"}, []string{"a", "b"}, "--", true},
+		{[]string{"a", jsonFlagArg, "--", contextFlagArg}, []string{"a", contextFlagArg}, "", true},
+	} {
+		var o listOptions
+		flags := listFlags(&o, io.Discard)
+		paths, err := parseInterleaved(flags, c.args)
+		if err != nil || !slices.Equal(paths, c.paths) || o.Context != c.context || o.JSON != c.json {
+			t.Errorf("%q: paths %q, context %q, json %v, %v", c.args, paths, o.Context, o.JSON, err)
+		}
+	}
 }
 
 // A streamed Codex session is listed from its saved rollout, with no codex

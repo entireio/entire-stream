@@ -30,7 +30,7 @@ const listCmd = "list"
 const agentHelpCmd = "agent-help"
 
 // entire stream itself (no command, -h, help) only lists the subcommands; each command's -h (and help <command>) describes
-// it, its only flag (--context, not on list or version) and its
+// it, its flags (--context, not on version; list's --live ones) and its
 // environment; none mentions hooks or the removed flags.
 func TestHelpDescribesTheCommands(t *testing.T) {
 	t.Parallel()
@@ -41,7 +41,8 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		}
 		return out.String() + errout.String() // -h writes to stderr
 	}
-	streaming := []string{"context"} // claude's and attach's flags
+	const contextFlag = "context"
+	streaming := []string{contextFlag} // claude's and attach's flags
 	top := []string{"entire stream [command]", "Run an agent here and stream its session:\n  claude ", "Other commands:\n  attach "}
 	for _, c := range []string{claude.Name, pi.Name, droid.Name, cursor.Name, codex.Name, attachCmd, listCmd, versionCmd} {
 		top = append(top, "\n  "+c+" ")
@@ -60,7 +61,7 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		"pi -h":        {run("pi", "-h"), []string{piUsage, "--continue", ".entire/tmp/logs/"}, streaming},
 		"codex -h":     {run("codex", "-h"), []string{codexUsage, "resume <session-id>", "resume --last", "saves in its home", ".entire/tmp/logs/"}, streaming},
 		"attach -h":    {run(attachCmd, "-h"), []string{attachUsage, "pi:<session-id>", "codex:<session-id>", "Ctrl-C", "entire stream list"}, streaming},
-		"list -h":      {run("list", "-h"), []string{listUsage, "claude:<session-id>", "pi:<session-id>", "codex:<session-id>"}, nil},
+		"list -h":      {run("list", "-h"), []string{listUsage, "claude:<session-id>", "pi:<session-id>", "codex:<session-id>", "--live"}, strings.Fields(contextFlag + " json live touching")},
 		"version -h":   {run("version", "-h"), []string{versionUsage, ".entire/tmp/logs/"}, nil},
 	}
 	flagLine := regexp.MustCompile(`(?m)^  -([a-z][a-z-]*)`)
