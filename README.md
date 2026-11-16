@@ -355,7 +355,9 @@ flags may come before or after them, and a path starting with `-` goes
 after `--`) or, with none, a file changed in the working tree (`git
 status`, the first 100), with the paths each touched. `--json` prints the
 server's items (`{"sessions":[…]}`). It writes nothing; `list` without
-`--live` stays local and needs no login.
+`--live` stays local and needs no login. An Entire server without the
+touching filter would list every live session: `--touching` then fails
+saying so, rather than show sessions that touched nothing.
 
 Limits:
 
