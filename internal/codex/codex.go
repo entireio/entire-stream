@@ -40,8 +40,8 @@ type Config struct {
 	// (its TUI is gone): why the stream still runs. Nil discards them.
 	Notice func(string)
 	// TurnIdle bounds, once codex exited while a turn ran, how long the
-	// stream waits for that turn's file to change before it stops, leaving
-	// the stream open. Zero means 10 minutes.
+	// stream waits for the session's files to grow before it stops, leaving
+	// the stream open. Zero means 5 minutes.
 	TurnIdle time.Duration
 	// FinalFlush bounds, once Follow's end is closed, sending what the ended
 	// session still has, session.close included. Zero means 5 s.

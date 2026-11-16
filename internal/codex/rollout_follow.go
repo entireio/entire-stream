@@ -30,7 +30,7 @@ const (
 	// notification may never come: macOS watches no file it can't open).
 	lookAgainEvery = time.Second
 	// defaultTurnIdle is Config.TurnIdle's default.
-	defaultTurnIdle = 10 * time.Minute
+	defaultTurnIdle = 5 * time.Minute
 	// drainQuiet is how long the files stay quiet after a turn that ran on
 	// once codex exited ended, before the session ends.
 	drainQuiet = 750 * time.Millisecond
@@ -79,8 +79,8 @@ const launchSlack = 5 * time.Second
 // at most 5 s) and, when a turn still runs then (Codex 0.167 goes on with
 // it in the background once its TUI exits), until that turn ends (its
 // task_complete or turn_aborted, then 750 ms quiet; Config.Notice says so),
-// or stops, leaving the stream open, once it wrote nothing for
-// Config.TurnIdle. It then ends the session and flushes it within Config.FinalFlush
+// or stops, leaving the stream open, once the session's files didn't grow
+// for Config.TurnIdle. It then ends the session and flushes it within Config.FinalFlush
 // (sessionsource.End), stops it and returns nil; a rollout still undecided then takes the old
 // response_item path and is refused. When ctx ends first, the stream is
 // only stopped: it stays open for a resume.
@@ -201,9 +201,10 @@ type rolloutFollower struct {
 
 	// Once codex exited while a turn ran (Codex 0.167 keeps running it in
 	// the background), the follow drains: it goes on until the turn ends.
-	turn      turnState
+	turns     turns
 	draining  bool
-	lastWrite time.Time // the last Event while draining
+	read      int64     // the session's bytes turns read
+	lastWrite time.Time // when turns last found them grown, while draining
 }
 
 // loop reacts to the watch's Events (trigger debounces them) until ctx
@@ -236,9 +237,6 @@ func (f *rolloutFollower) loop(end <-chan struct{}) error {
 					more = false
 				}
 			}
-			if f.draining {
-				f.lastWrite = time.Now()
-			}
 			if f.fire() {
 				return f.err
 			}
@@ -248,7 +246,7 @@ func (f *rolloutFollower) loop(end <-chan struct{}) error {
 			}
 			if f.turnRunning() {
 				settled = nil
-				f.draining, f.lastWrite = true, time.Now()
+				f.draining, f.lastWrite = true, time.Now() // read was set by turnRunning
 				msg := fmt.Sprintf("Codex session %s: codex exited while a turn was still running, and Codex goes on with it in the background; streaming until the turn ends (Ctrl-C stops streaming and leaves the stream open)", f.r.ID)
 				f.cfg.report(msg)
 				f.cfg.notice(msg)
@@ -275,32 +273,43 @@ func (f *rolloutFollower) loop(end <-chan struct{}) error {
 	}
 }
 
-// turnRunning reports whether the session's last turn is still running
-// (turnState). A session not streaming has none; one whose file can't be
-// read is reported once and has none, so the follow ends as before.
+// turnRunning reports whether a turn of the session is still running
+// (turns), and notes when the session's files last grew. A session not
+// streaming has none. A file that can't be read is reported once: at the
+// end's settle the session then has none (the follow ends as before),
+// while draining the turn runs on (TurnIdle bounds it).
 func (f *rolloutFollower) turnRunning() bool {
 	if f.chain == nil || f.sess == nil || len(f.chain.files) == 0 {
 		return false
 	}
-	running, err := f.turn.update(f.chain.last(), f.chain.open)
-	if err != nil {
+	running, read, err := f.turns.update(f.chain.files, f.chain.open)
+	if read != f.read {
+		f.read, f.lastWrite = read, time.Now()
+	}
+	switch {
+	case err != nil && f.draining:
+		f.reportOnce(fmt.Sprintf("Codex session %s: can't read its file for now (%v); reading it again shortly", f.r.ID, err))
+		return true
+	case err != nil:
 		f.reportOnce(fmt.Sprintf("Codex session %s: can't tell whether a turn still runs (%v); ending the session", f.r.ID, err))
 		return false
 	}
 	return running
 }
 
-// drainTick is the drain's look at each tick: it reads what was written,
-// then ends the session once the turn ended and the files were quiet for
-// drainQuiet, or stops (leaving the stream open, for attach to go on) once
-// the running turn wrote nothing for cfg.TurnIdle. It reports whether the
-// follow is over.
+// drainTick is the drain's look at each tick: it streams what was written,
+// then ends the session once no turn runs and the session's files haven't
+// grown for drainQuiet, or stops (leaving the stream open, for attach to go
+// on) once they haven't grown for cfg.TurnIdle while a turn runs. Only the
+// session's own files count: other sessions' writes keep nothing alive. It
+// reports whether the follow is over.
 func (f *rolloutFollower) drainTick(now time.Time) (done bool) {
 	if f.fire() {
 		return true
 	}
+	running := f.turnRunning()
 	quiet := now.Sub(f.lastWrite)
-	switch running := f.turnRunning(); {
+	switch {
 	case !running && quiet >= drainQuiet:
 		f.finish()
 		return true

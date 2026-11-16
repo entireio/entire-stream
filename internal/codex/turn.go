@@ -19,49 +19,53 @@ const eventMsg = "event_msg"
 // task_complete can run long (it carries the turn's last message).
 const turnPrefix = 4096
 
-// turnKind is the payload type of an event_msg line from its start (line,
-// up to turnPrefix bytes), its fields in any order, or "" for any other
-// line, or one whose types don't come within the prefix. A line of
-// another type quoting a mark is never one: only the line's own fields
-// are read.
+// turnKind is the turn mark (task_started, task_complete or turn_aborted)
+// an event_msg line names, from the line's start (up to turnPrefix bytes,
+// its fields in any order), or "" for any other line. A line whose own
+// type is out of reach (after a payload longer than the prefix) counts by
+// its payload's type: only Codex's events have payloads of those types. A
+// line of another type quoting a mark is never one: only the line's own
+// fields are read.
 func turnKind(line []byte) string {
 	d := json.NewDecoder(bytes.NewReader(line))
 	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
 		return ""
 	}
 	var typ, payload string
-	for d.More() && (typ == "" || payload == "") {
+read:
+	for (typ == "" || payload == "") && d.More() {
 		key, err := d.Token()
 		if err != nil {
-			return ""
+			break
 		}
 		switch key {
 		case "type":
-			if d.Decode(&typ) != nil || typ != eventMsg {
+			if d.Decode(&typ) != nil {
+				typ = ""
+				break read
+			}
+			if typ != eventMsg {
 				return ""
 			}
 		case "payload":
 			var whole bool
-			payload, whole = payloadType(d)
-			switch {
-			case payload == "":
-				return ""
-			case !whole && typ == eventMsg: // a long task_complete
-				return payload
-			case !whole: // the line's own type is out of reach
-				return ""
+			if payload, whole = payloadType(d); !whole {
+				break read // the line's later fields are out of reach
 			}
 		default:
 			var skip json.RawMessage
 			if d.Decode(&skip) != nil {
-				return ""
+				break read
 			}
 		}
 	}
-	if typ != eventMsg {
-		return ""
+	switch payload {
+	case "task_started", "task_complete", "turn_aborted":
+		if typ == eventMsg || typ == "" {
+			return payload
+		}
 	}
-	return payload
+	return ""
 }
 
 // payloadType reads the payload object's type, d at its start, then the
@@ -94,34 +98,59 @@ func payloadType(d *json.Decoder) (typ string, whole bool) {
 	return typ, true
 }
 
-// turnState tells whether the session's last turn is still running, from
-// the task_started, task_complete and turn_aborted lines of the session's
-// last file, read once each as the file grows. A Codex that writes none
-// (another format) is never running: the follow ends as it did before.
+// turns tells whether a turn of the session is still running, from the
+// task_started, task_complete and turn_aborted lines of each of its files
+// (a turn may still run in an earlier file when a continuation appears),
+// each line read once as the files grow. A Codex that writes none
+// (another format) never has one running: the follow ends as it did
+// before.
+type turns struct {
+	files map[chainFile]*turnState
+}
+
+// update reads what files (opened with open) gained since the last update
+// and returns whether a turn runs in any and how many bytes of them were
+// read in all: what grew shows as read growing. An error leaves what a
+// file had.
+func (ts *turns) update(files []chainFile, open func(chainFile) (*os.File, error)) (running bool, read int64, err error) {
+	if ts.files == nil {
+		ts.files = map[chainFile]*turnState{}
+	}
+	for _, cf := range files {
+		key := chainFile{day: cf.day, name: cf.name}
+		t := ts.files[key]
+		if t == nil {
+			t = &turnState{}
+			ts.files[key] = t
+		}
+		if uerr := t.update(cf, open); uerr != nil && err == nil {
+			err = uerr
+		}
+		running = running || t.running
+		read += t.off
+	}
+	return running, read, err
+}
+
+// turnState is one file's part of turns.
 type turnState struct {
-	file    chainFile // the file read: the session's last
-	off     int64     // bytes read, always up to a newline
-	running bool      // the last mark read was task_started
+	off     int64 // bytes read, always up to a newline
+	running bool  // the last mark read was task_started
 }
 
 // update reads file's complete lines (opened with open) from where the
-// last update stopped, from its start when file isn't the one read so far
-// (a continuation: Codex saves a resumed session's turns to a new file),
-// and returns whether a turn is running.
-func (t *turnState) update(file chainFile, open func(chainFile) (*os.File, error)) (bool, error) {
-	if file.day != t.file.day || file.name != t.file.name {
-		*t = turnState{file: file}
-	}
+// last update stopped; a file rewritten shorter is read from its start.
+func (t *turnState) update(file chainFile, open func(chainFile) (*os.File, error)) error {
 	f, err := open(file)
 	if err != nil {
-		return t.running, fmt.Errorf("codex: read the session's turns: %w", err)
+		return fmt.Errorf("codex: read the session's turns: %w", err)
 	}
 	defer f.Close()
 	if st, err := f.Stat(); err == nil && st.Size() < t.off { // rewritten: read it again
 		t.off, t.running = 0, false
 	}
 	if _, err := f.Seek(t.off, io.SeekStart); err != nil {
-		return t.running, fmt.Errorf("codex: read the session's turns: %w", err)
+		return fmt.Errorf("codex: read the session's turns: %w", err)
 	}
 	r := bufio.NewReaderSize(f, 64*1024)
 	var head []byte // the line's start, up to turnPrefix bytes
@@ -147,8 +176,8 @@ func (t *turnState) update(file chainFile, open func(chainFile) (*os.File, error
 			continue
 		}
 		if errors.Is(err, io.EOF) { // a partial line is read again when complete
-			return t.running, nil
+			return nil
 		}
-		return t.running, fmt.Errorf("codex: read the session's turns: %w", err)
+		return fmt.Errorf("codex: read the session's turns: %w", err)
 	}
 }

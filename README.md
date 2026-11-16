@@ -175,7 +175,7 @@ id>` so codex resumes the session followed. When codex exits, the files are read
 been quiet for 0.75 s (at most 5 s), and the session is closed. A turn
 still running then (Codex 0.167 goes on with it in the background after
 `/quit`) is streamed to its end first; the terminal says so, and Ctrl-C
-stops streaming and leaves the stream open. One that writes nothing for 10
+stops streaming and leaves the stream open. One whose session files don't grow for 5
 minutes is left the same way (`entire stream attach codex:<id>` follows
 it). Refused:
 other subcommands (`exec`, `review`, `fork`, …, and the hidden

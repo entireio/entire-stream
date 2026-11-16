@@ -2,9 +2,10 @@ package codex
 
 import (
 	"errors"
-	"io"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -34,10 +35,14 @@ func TestTurnState(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var ts turnState
+	var ts turns
+	var files []chainFile
 	check := func(what, name string, want bool) {
 		t.Helper()
-		got, err := ts.update(chainFile{day: "2030/01/02", name: name}, open)
+		if !slices.ContainsFunc(files, func(cf chainFile) bool { return cf.name == name }) {
+			files = append(files, chainFile{day: "2030/01/02", name: name})
+		}
+		got, _, err := ts.update(files, open)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -69,6 +74,12 @@ func TestTurnState(t *testing.T) {
 	appendTo(first, `{"payload":{"turn_id":"t4","type":"task_complete"},"ordinal":8,"timestamp":"t","type":"event_msg"}`+"\n")
 	check("fields in another order", first, false)
 
+	long = `{"payload":{"type":"task_started","note":"` + strings.Repeat("y", 5000) + `"},"type":"event_msg"}` + "\n"
+	appendTo(first, long)
+	check("its type after a long payload", first, true)
+	appendTo(first, turnLine("task_complete", "t5"))
+	check("ended again", first, false)
+
 	second := "rollout-a_2.jsonl"
 	appendTo(second, metaLine("", "")+turnLine("task_started", "t3"))
 	check("a continuation's turn", second, true)
@@ -76,6 +87,11 @@ func TestTurnState(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("the file rewritten shorter", second, false)
+	// A turn still running in the first file runs on when a continuation
+	// with an ended turn appears.
+	appendTo(first, turnLine("task_started", "t6"))
+	appendTo(second, turnLine("task_started", "t7")+turnLine("task_complete", "t7"))
+	check("a turn in the first file, one ended in the second", second, true)
 }
 
 // The notices a follow gives the terminal.
@@ -94,21 +110,6 @@ func (n *notices) count() int {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return len(n.lines)
-}
-
-// streamedText is what the follow's stream read: its transcript's file.
-func streamedText(t *testing.T, f *following) string {
-	t.Helper()
-	tr, _ := f.starter.first()
-	file, err := tr.Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	data, err := io.ReadAll(file)
-	if err := errors.Join(err, file.Close()); err != nil {
-		t.Fatal(err)
-	}
-	return string(data)
 }
 
 // Codex 0.167 goes on with a running turn in the background once its TUI
@@ -136,6 +137,8 @@ func TestFollowDrainsATurnRunningAtExit(t *testing.T) {
 	}
 	rest := `{"timestamp":"2030-01-02T03:05:10.000Z","type":"event_msg","payload":{"type":"item_completed","turn_id":"t2","item":{"type":"AgentMessage","id":"m4","content":[{"type":"Text","text":"Finished in the background."}]}}}` + "\n" +
 		turnLine("task_complete", "t2")
+	_, sess := f.starter.first()
+	before := sess.changes()
 	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -153,11 +156,11 @@ func TestFollowDrainsATurnRunningAtExit(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("Follow did not return once the turn ended")
 	}
-	if _, sess := f.starter.first(); sess.log() != callsEnded {
+	if sess.log() != callsEnded {
 		t.Fatalf("session calls = %q, want %q", sess.log(), callsEnded)
 	}
-	if got := streamedText(t, f); !strings.HasSuffix(got, rest) {
-		t.Fatalf("the turn's end wasn't streamed before the session ended:\n%s", got[max(0, len(got)-300):])
+	if sess.changes() <= before {
+		t.Fatal("the turn's end wasn't streamed before the session ended (no Changed after it was written)")
 	}
 	if f.reports.count("still running") != 1 || n.count() != 1 {
 		t.Fatalf("reports %q, %d notices", f.reports.all(), n.count())
@@ -187,5 +190,94 @@ func TestFollowStopsADrainThatGoesQuiet(t *testing.T) {
 	}
 	if f.reports.count("wrote nothing for 1.5s") != 1 || n.count() != 2 {
 		t.Fatalf("reports %q, %d notices", f.reports.all(), n.count())
+	}
+}
+
+// appendLine appends line to the file at path.
+func appendLine(t *testing.T, path, line string) {
+	t.Helper()
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Error(err)
+		return
+	}
+	_, err = file.WriteString(line)
+	if err := errors.Join(err, file.Close()); err != nil {
+		t.Error(err)
+	}
+}
+
+// Other sessions' writes during the drain (another codex at work, in any
+// folder) keep nothing alive: only the session's own files count.
+func TestFollowDrainIgnoresOtherSessions(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	cfg.TurnIdle = 1500 * time.Millisecond
+	day := dayFolder(time.Now())
+	writeRollout(t, cfg, day, rolloutName(rolloutID), metaLine(cfg.Repo, "")+rolloutTurns) // t2 runs
+	other := writeRollout(t, cfg, day, rolloutName(threadB), strings.Replace(metaLine(t.TempDir(), ""), rolloutID, threadB, 1))
+	s, err := Resume(cfg, rolloutID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := followSession(t, cfg, s)
+	waitFor(t, "the stream to start", func() bool { return f.starter.count() == 1 })
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			case <-time.After(300 * time.Millisecond):
+				appendLine(t, other, turnLine("task_started", fmt.Sprint("o", i)))
+			}
+		}
+	}()
+	if err := f.exit(t); err != nil {
+		t.Fatal(err)
+	}
+	if _, sess := f.starter.first(); sess.log() != callsStopped {
+		t.Fatalf("session calls = %q, want %q (stopped, left open)", sess.log(), callsStopped)
+	}
+}
+
+// A file that can't be read for a while during the drain doesn't end the
+// session: the turn runs on, and ends the session once it ends.
+func TestFollowDrainOutlastsAnUnreadableFile(t *testing.T) {
+	t.Parallel()
+	skipUnreadable(t)
+	cfg := rolloutConfig(t)
+	path := writeRollout(t, cfg, "2030/01/02", rolloutName(rolloutID), metaLine(cfg.Repo, "")+rolloutTurns) // t2 runs
+	s, err := Resume(cfg, rolloutID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := followSession(t, cfg, s)
+	waitFor(t, "the stream to start", func() bool { return f.starter.count() == 1 })
+	close(f.end)
+	waitFor(t, "the drain", func() bool { return f.reports.count("still running") == 1 })
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Second)
+	if _, sess := f.starter.first(); sess.log() != "" {
+		t.Fatalf("session calls = %q while its file couldn't be read, want none", sess.log())
+	}
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	appendLine(t, path, turnLine("task_complete", "t2"))
+	select {
+	case err := <-f.done:
+		f.done <- err // for the cleanup
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Follow did not return once the turn ended")
+	}
+	if _, sess := f.starter.first(); sess.log() != callsEnded {
+		t.Fatalf("session calls = %q, want %q", sess.log(), callsEnded)
 	}
 }
