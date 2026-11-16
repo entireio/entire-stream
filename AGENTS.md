@@ -15,8 +15,8 @@ code: the Claude, Pi, Factory AI Droid, Cursor and Codex live streams.
   through `livestream`.
 - `internal/stream` (the command: the cobra root, `attach` and `list`, which
   route a session to its agent's command), `internal/stream/claude`,
-  `internal/stream/pi`, `internal/stream/droid` and `internal/stream/cursor`
-  (one agent's command each: its flags, the reading of its arguments, its
+  `internal/stream/pi`, `internal/stream/droid`, `internal/stream/cursor`
+  and `internal/stream/codex` (one agent's command each: its flags, the reading of its arguments, its
   run, attach and list), `internal/stream/agentrun` (what the agent commands
   share: checkout, state folder, launch, attach, status and logs; it knows no
   agent), `internal/claude` (agent: finds and follows

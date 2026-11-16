@@ -86,8 +86,8 @@ jobs:
         shell: bash
         run: ${{ matrix.command }} --version
 
-      # Claude, Pi and Droid write their sessions with no login (a dummy key
-      # at most). Cursor checks its login first: without the secret its test
+      # Claude, Pi, Droid and Codex write their sessions with no login (a
+      # dummy key at most). Cursor checks its login first: without the secret its test
       # skips.
       - name: Contract test
         shell: bash
