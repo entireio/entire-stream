@@ -34,6 +34,7 @@ exit 0
 	// One this process started is this run's own: not another.
 	mine := exec.CommandContext(t.Context(), link, "30")
 	mine.Dir = e.repo
+	mine.Env = append(os.Environ(), sleepEnv+"=1")
 	if err := mine.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -56,15 +57,18 @@ exit 0
 	}
 }
 
-// codexLink is a program named codex that sleeps: a link to sleep.
+// codexLink is a program named codex that sleeps: a link to this test
+// binary, which sleeps when sleepEnv is set (TestMain). Not a link to
+// sleep(1): a multi-call coreutils (uutils, on newer Ubuntu) exits when
+// called by another name.
 func codexLink(t *testing.T) string {
 	t.Helper()
-	sleep, err := exec.LookPath("sleep")
+	self, err := os.Executable()
 	if err != nil {
-		t.Skip("no sleep")
+		t.Fatal(err)
 	}
 	link := filepath.Join(t.TempDir(), codexCmd)
-	if err := os.Symlink(sleep, link); err != nil {
+	if err := os.Symlink(self, link); err != nil {
 		t.Fatal(err)
 	}
 	return link
@@ -76,7 +80,7 @@ func codexLink(t *testing.T) string {
 func runningCodex(t *testing.T, link, dir string) int {
 	t.Helper()
 	// The shell exits at once, so the process isn't this test's descendant.
-	out, err := exec.CommandContext(t.Context(), "sh", "-c", `cd "$1" || exit 1; "$2" 30 </dev/null >/dev/null 2>&1 & echo $!`, "sh", dir, link).Output()
+	out, err := exec.CommandContext(t.Context(), "sh", "-c", `cd "$1" || exit 1; `+sleepEnv+`=1 "$2" 30 </dev/null >/dev/null 2>&1 & echo $!`, "sh", dir, link).Output()
 	if err != nil {
 		t.Fatal(err)
 	}

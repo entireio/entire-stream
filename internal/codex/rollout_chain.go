@@ -165,7 +165,7 @@ func (c *rolloutChain) combine() error {
 		return fmt.Errorf("codex: open the session's log: %w", err)
 	}
 	// Not through log: on Windows an append-only handle may not truncate.
-	if err := localfs.Empty(dir, rolloutLogName(c.id)); err != nil {
+	if err := localfs.Truncate(dir, rolloutLogName(c.id), 0); err != nil {
 		_ = log.Close()
 		return fmt.Errorf("codex: empty the session's log: %w", err)
 	}
@@ -277,7 +277,7 @@ func (c *rolloutChain) copyRange(f *os.File, off, end int64) error {
 		}
 		return nil
 	}
-	if terr := c.log.Truncate(info.Size()); terr != nil {
+	if terr := c.truncateLog(info.Size()); terr != nil {
 		c.err = fmt.Errorf("the session's log is torn (a copy failed: %w; taking it back failed: %w); rerun to write it again", err, terr)
 		return c.err
 	}
@@ -462,4 +462,15 @@ func openRolloutLog(repo, id string) (*os.File, error) {
 		return nil, fmt.Errorf("open the session's log: %w", err)
 	}
 	return f, nil
+}
+
+// truncateLog cuts the session's log back to size bytes, through a handle
+// of its own (localfs.Truncate): c.log, append-only, can't on Windows.
+func (c *rolloutChain) truncateLog(size int64) error {
+	dir, err := openLogDir(c.repo, false)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return localfs.Truncate(dir, rolloutLogName(c.id), size) //nolint:wrapcheck // it names the file
 }

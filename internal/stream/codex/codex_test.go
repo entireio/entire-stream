@@ -40,10 +40,17 @@ const (
 	codexSubOK   = "sub"
 )
 
+// sleepEnv makes this test binary a codex that sleeps (codexLink).
+const sleepEnv = "ENTIRE_STREAM_TEST_CODEX_SLEEP"
+
 // TestMain hides an installed codex: no test may run the real Codex. Whole PATH directories holding a codex are dropped (with
 // whatever else they hold); tests that need codex put a fake first on PATH.
 // The tools the tests run must still be found.
 func TestMain(m *testing.M) {
+	if os.Getenv(sleepEnv) != "" { // codexLink's codex
+		time.Sleep(30 * time.Second)
+		os.Exit(0)
+	}
 	var keep []string
 	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
 		if _, err := os.Stat(filepath.Join(dir, codexCmd)); err != nil {

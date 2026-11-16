@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -125,7 +126,7 @@ func TestRolloutChainLogIsRedacted(t *testing.T) {
 	if strings.Join(raw, "\n") != strings.Join(logged, "\n") || len(raw) == 0 {
 		t.Fatalf("the records differ\nfrom the files %q\nfrom the log   %q", raw, logged)
 	}
-	if info, err := os.Stat(logPathOf(cfg.Repo, rolloutLogName(rolloutID))); err != nil || info.Mode().Perm() != 0o600 {
+	if info, err := os.Stat(logPathOf(cfg.Repo, rolloutLogName(rolloutID))); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 { // Windows has no such modes
 		t.Fatalf("the log's mode: %v %v, want 0600", info, err)
 	}
 }

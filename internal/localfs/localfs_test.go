@@ -101,3 +101,41 @@ func TestOpenAppendRefusesLinksAndDirectories(t *testing.T) {
 		t.Fatal("a dangling link's target was created")
 	}
 }
+
+// Truncate cuts a file appended through OpenAppend's handle, which then
+// appends at the new end, and refuses links and folders.
+func TestTruncateBesideAnAppendHandle(t *testing.T) {
+	t.Parallel()
+	root, dir := openRoot(t)
+	f, err := OpenAppend(root, "log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString("kept|torn"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Truncate(root, "log", 5); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("next"); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "log")); err != nil || string(data) != "kept|next" {
+		t.Fatalf("log = %q, %v; want kept|next", data, err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "log"), filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"link", "sub", "missing", "..", "a/b"} {
+		if err := Truncate(root, name, 0); err == nil {
+			t.Errorf("Truncate(%q) succeeded", name)
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "log")); err != nil || string(data) != "kept|next" {
+		t.Fatalf("a refused Truncate changed the log: %q, %v", data, err)
+	}
+}
