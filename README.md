@@ -15,7 +15,7 @@ adapter in `internal/pi` until the CLI has one; Codex's from its saved
 session files, with the same mapping as the stored Codex transcript), so
 the live view folds like the checkpoint. The session's model is sent as a
 `config` event when a reply names a new one. Each successful edit through
-Claude's edit tools is sent as a `files.edited` event, which
+Claude's edit tools or Codex's file changes is sent as a `files.edited` event, which
 [`list --live --touching`](#live-sessions-touching-files) asks about.
 Nothing can prompt or control the agent, and nothing is written to its
 settings or files: no hooks. The command is `entire stream`, the
@@ -339,12 +339,14 @@ or one of these files is refused.
 ### Live sessions touching files
 
 A Claude session's successful edits through Claude's `Write`, `Edit`,
-`MultiEdit` or `NotebookEdit` are streamed as `files.edited` events (the
-paths relative to the checkout root), so Entire knows which live sessions
-of the repo edit which files. Nothing needs to be committed or pushed.
+`MultiEdit` or `NotebookEdit`, and a Codex session's successful file
+changes (`apply_patch`: each file added, updated or deleted, and both ends
+of a move), are streamed as `files.edited` events (the paths relative to
+the checkout root), so Entire knows which live sessions of the repo edit
+which files. Nothing needs to be committed or pushed.
 Whoever has write access to the repo sees its live sessions; with read
 access you see only your own. Nothing tells you or the agent on its own
-while a session streams: `entire stream claude` and `attach` only send the
+while a session streams: `entire stream claude`, `codex` and `attach` only send the
 edits (telling the person or the agent automatically is to be designed
 with collaboration and comments, [follow-up 83](docs/stream-followups.md)).
 
@@ -372,9 +374,10 @@ Limits:
   stream goes quiet. Its new ID is to `attach` by hand: `entire stream
   list` shows only streamed sessions. The same holds for `/new`, `/resume` and `/fork` inside Pi,
   and for whatever switches sessions inside a running Droid.
-- `files.edited` counts only edits through Claude's edit tools (not shell
-  commands such as `rm`, `mv` or `sed -i`), only Claude sessions so far
-  (Pi, Droid and Cursor sessions send none), and names no branch. An edit through a link or worktree outside the checkout isn't
+- `files.edited` counts only edits through Claude's edit tools and Codex's
+  file changes (not shell commands such as `rm`, `mv` or `sed -i`), only
+  Claude and Codex sessions so far (Pi, Droid and Cursor sessions send
+  none), and names no branch. An edit through a link or worktree outside the checkout isn't
   counted (Claude's own `.claude/worktrees/<name>/` are).
 - Pi subagents (separate `pi` processes started by extensions) and Cursor
   subagents aren't linked or followed, nor are Droid's Workers (its

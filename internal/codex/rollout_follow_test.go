@@ -126,7 +126,7 @@ func TestFollowRolloutWaitsForTheFirstPrompt(t *testing.T) {
 	f.append(t, lines[3])
 	waitFor(t, "the stream to start", func() bool { return f.starter.count() == 1 })
 	tr, _ := f.starter.first()
-	if tr.SessionID != rolloutID || tr.Agent != AgentName || tr.CWD != f.cfg.Repo || tr.FormatTag != "codex-rollout" || tr.NewAdapter == nil || tr.Open == nil {
+	if tr.SessionID != rolloutID || tr.Agent != AgentName || tr.CWD != f.cfg.Repo || tr.FormatTag != formatRollout || tr.Edits == nil || tr.NewAdapter == nil || tr.Open == nil {
 		t.Fatalf("transcript = %+v", tr)
 	}
 	if _, ok := tr.NewAdapter().(*transcript.CodexRolloutAdapter); !ok {

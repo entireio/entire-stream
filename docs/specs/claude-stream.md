@@ -172,9 +172,10 @@ type SubagentNaming struct {
 }
 
 // The agent-specific part of files.edited. sessionsource finds edits itself:
-// a tool_use block of one of Tools whose result has status success.
+// a tool_use block of one of Tools or ToolPaths whose result has status success.
 type EditNaming struct {
 	Tools              map[string][]string              // edit tool → the input fields naming its path
+	ToolPaths          map[string]func(input json.RawMessage) []string // edit tool → its paths, read from its input; pure
 	Root, RootResolved string                           // the checkout root as given and with links resolved
 	WorkDir            string                           // the agent's resolved working folder; "": relative paths count nothing
 	Rebase             func(rel string) (string, bool)  // re-roots (or drops) a root-relative path; pure

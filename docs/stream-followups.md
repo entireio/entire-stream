@@ -667,10 +667,11 @@ Missing features, gaps for less common options, and robustness.
     (`internal/httpapi/live_sessions.go`, `LiveSessionSummary.Open`), then
     `livestream.LiveSessions` (a smaller bound once the server omits it).
 
-- **78. Other agents' edits.** _(Edited files)_ What: `Transcript.Edits` for Pi, Droid,
-    Cursor and Codex (and OpenCode once it streams). Why: only Claude
-    sessions send `files.edited`, so `list --live --touching` never finds
-    another agent's session. Where: each agent package (an `edits.go` like
+- **78. Other agents' edits.** _(Edited files)_ What: `Transcript.Edits` for Pi, Droid
+    and Cursor (and OpenCode once it streams); Codex's is done
+    (`internal/codex/edits.go`, its file changes). Why: only Claude and
+    Codex sessions send `files.edited`, so `list --live --touching` never
+    finds another agent's session. Where: each agent package (an `edits.go` like
     `internal/claude`'s: its edit tools and path fields, its working
     folder); nothing in `sessionsource` or `livestream`.
 
@@ -829,9 +830,10 @@ Missing features, gaps for less common options, and robustness.
 - **94. Streams recorded from the app-server restart once.** _(Codex)_ What: nothing
     to do unless it matters to someone. Why: a stream recorded by the
     earlier, app-server-based `entire stream codex` (format tag
-    `codex-daemon`) is not resumed by the rollout path (`codex-rollout`),
+    `codex-daemon`) is not resumed by the rollout path (`codex-rollout/2`),
     whose events differ: its next run starts a new stream that sends the
-    whole transcript. Where: `codex` (`formatRollout`).
+    whole transcript. So does one recorded from the rollouts before file
+    changes were sent as `files.edited` (`codex-rollout`). Where: `codex` (`formatRollout`).
 
 ## Low
 
