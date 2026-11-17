@@ -131,6 +131,13 @@ type stateEntry struct {
 	Version string `json:"version,omitempty"`
 	// Closed is set once the server has the session's session.close.
 	Closed bool `json:"closed"`
+	// SourcePos is how far into its input (a transcript's bytes) the
+	// source had read when it produced event LastAck (Event.Pos), or, the
+	// source having nothing more since, everything it had read then
+	// (Positioner): what the server has covers the input up to it. 0 when
+	// no acked event covers any (none acked yet) or the source doesn't
+	// tell; absent in files written before it existed.
+	SourcePos *int64 `json:"sourcePos,omitempty"`
 }
 
 // stateStore is a client's stream state directory: one file per session,
@@ -149,18 +156,26 @@ type stateStore struct {
 	// A session's file is written at most once per saveEvery for an ack
 	// (put with now unset): the first at once, the latest of those that
 	// follow when the interval is over (due), and at the stream's end or the
-	// client's Close (flush).
+	// client's Close (flush). It is written at once when the acked event
+	// bytes not yet in it reach saveBytes.
 	saveEvery time.Duration
+	saveBytes int64
 	saved     map[string]time.Time   // when a session's file was last written
+	unsaved   map[string]int64       // event bytes acked since then
 	due       map[string]*time.Timer // a session's pending write
 	writes    int                    // files written, for tests
 }
 
 // saveEvery is how often, at most, a session's file is written for an ack
-// alone. A file left behind by a crash may hold an ack up to this old: the
-// next run resends the events after it, which the server drops as
-// duplicates (begin).
-const saveEvery = 2 * time.Second
+// alone, and saveBytes how many acked event bytes may wait for it. A file
+// left behind by a crash may hold an ack up to saveEvery old and saveBytes
+// behind: the next run resends the events after it, which the server drops
+// as duplicates (begin) without counting them toward its session limit.
+// Ending normally (Stop, Close, the stream's end) writes the last ack.
+const (
+	saveEvery = 15 * time.Second
+	saveBytes = 16 << 20 // half the server's 32 MiB per session
+)
 
 // maxStateBytes bounds a session's state file: its entry is small.
 const maxStateBytes = 64 << 10
@@ -172,7 +187,8 @@ const maxStateBytes = 64 << 10
 func openState(dir, holder string) (*stateStore, error) {
 	st := &stateStore{
 		entries: map[string]stateEntry{}, locks: map[string]*os.File{}, holder: holderRecord(holder),
-		saveEvery: saveEvery, saved: map[string]time.Time{}, due: map[string]*time.Timer{},
+		saveEvery: saveEvery, saveBytes: saveBytes,
+		saved: map[string]time.Time{}, unsaved: map[string]int64{}, due: map[string]*time.Timer{},
 	}
 	if dir == "" {
 		return st, nil
@@ -322,13 +338,15 @@ func (st *stateStore) get(id string) (stateEntry, bool) {
 
 // put saves the stream of session id, which the client has claimed, and
 // writes its file: at once when now is set (a new stream, a lower ack, the
-// session's close: anything a resume needs beyond an ack), else at most
-// once per saveEvery, the latest entry when the interval is over (an older
-// ack in the file only makes a resume resend what the server drops). A
+// session's close: anything a resume needs beyond an ack) or when the event
+// bytes acked since the last write (acked, this put's included) reach
+// saveBytes, else at most once per saveEvery, the latest entry when the
+// interval is over (an older ack in the file only makes a resume resend
+// what the server drops). A
 // write error is passed to warn once (until a different one occurs); the
 // entry stays in memory and a later write writes it again. Losing the file
 // only means a new stream on the next run.
-func (st *stateStore) put(id string, e stateEntry, now bool, warn func(format string, args ...any)) {
+func (st *stateStore) put(id string, e stateEntry, now bool, acked int64, warn func(format string, args ...any)) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	e.SessionID = id
@@ -336,7 +354,8 @@ func (st *stateStore) put(id string, e stateEntry, now bool, warn func(format st
 	if st.dir == nil || st.locks[id] == nil { // no directory, closed, or not claimed
 		return
 	}
-	if !now {
+	st.unsaved[id] += acked
+	if !now && st.unsaved[id] < st.saveBytes {
 		if wait := st.saveEvery - time.Since(st.saved[id]); wait > 0 {
 			if st.due[id] == nil {
 				st.due[id] = time.AfterFunc(wait, func() { st.flush(id, warn) })
@@ -364,6 +383,7 @@ func (st *stateStore) save(id string, warn func(format string, args ...any)) {
 		delete(st.due, id)
 	}
 	st.saved[id] = time.Now()
+	delete(st.unsaved, id)
 	st.writes++
 	if err := st.write(stateFileName(id)+".json", st.entries[id]); err != nil {
 		if msg := err.Error(); msg != st.lastErr {
@@ -462,6 +482,14 @@ type Saved struct {
 	LastSeq  int64 // the last event numbered
 	LastAck  int64 // the last event the server acknowledged
 	Closed   bool  // the server has the session's session.close
+	// SourcePos is how far into its input the acked events cover
+	// (stateEntry.SourcePos): for a transcript, the bytes the server has.
+	// Told only when SourcePosKnown.
+	SourcePos      int64
+	SourcePosKnown bool
+	// Written is when the state file was last written: when the stream
+	// last moved (an ack, its close) or stopped. Zero if it can't be told.
+	Written time.Time
 }
 
 // maxSavedFiles bounds how many state files ReadSaved reads.
@@ -493,7 +521,14 @@ func ReadSaved(dir *os.Root) (map[string]Saved, error) {
 		if err != nil || e.SessionID == "" || stateFileName(e.SessionID)+".json" != name {
 			continue
 		}
-		saved[e.SessionID] = Saved{StreamID: e.StreamID, LastSeq: e.LastSeq, LastAck: e.LastAck, Closed: e.Closed}
+		s := Saved{StreamID: e.StreamID, LastSeq: e.LastSeq, LastAck: e.LastAck, Closed: e.Closed}
+		if e.SourcePos != nil {
+			s.SourcePos, s.SourcePosKnown = *e.SourcePos, true
+		}
+		if info, err := dir.Lstat(name); err == nil {
+			s.Written = info.ModTime()
+		}
+		saved[e.SessionID] = s
 	}
 	return saved, nil
 }

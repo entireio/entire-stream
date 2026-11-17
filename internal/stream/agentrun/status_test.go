@@ -220,3 +220,23 @@ func TestSummaryLeavesOutTheHeadsUp(t *testing.T) {
 		t.Fatalf("the summary reports the heads-up:\n%s", out)
 	}
 }
+
+// With KeepRefusals (Codex), a stream's start or restart leaves the
+// agent's refusals in the summary: they concern other files and sessions
+// (a continuation left out, another session of the folder).
+func TestStatusKeepRefusals(t *testing.T) {
+	t.Parallel()
+	var term bytes.Buffer
+	s := NewStatus(&term, "Codex", "codex", "Not streaming Codex session")
+	s.KeepRefusals()
+	s.Line("Not streaming Codex session A: its file rollout-x_B.jsonl is left out: it ran in /elsewhere, outside the checkout")
+	s.Line("Streaming Codex session A")
+	s.Line("Not streaming Codex session B: another Codex session started in /r (codex's /new, or another codex); this run streams A.")
+	s.Line("Streaming Codex session A") // restarted on the combined log
+	s.Summary(nil, t.TempDir(), false)
+	for _, want := range []string{"is left out", "another Codex session started"} {
+		if !strings.Contains(term.String(), want) {
+			t.Errorf("the summary lacks %q:\n%s", want, term.String())
+		}
+	}
+}

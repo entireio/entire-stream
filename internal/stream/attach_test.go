@@ -42,21 +42,16 @@ func newAttachEnv(t *testing.T) *attachEnv {
 	return e
 }
 
-// waitAcked waits until session id's saved stream has its ack at n: the
-// attach read the server's ack of the events it stored. Stopped before that,
-// the attach counts one event fewer and the next one sends it again (the
-// server keeps it once).
-func (e *attachEnv) waitAcked(t *testing.T, id string, n int64) {
+// waitAcked waits until the ingest stored session id's nth event, then for
+// the attach to read the ack: stopped before that (Ctrl-C does not wait for
+// a POST in flight), the attach counts one event fewer, list shows the
+// transcript out of date, and the next one sends it again (the server keeps
+// it once).
+// The state file can't say when: it records an ack alone only every 15 s.
+func (e *attachEnv) waitAcked(t *testing.T, id string, n int) {
 	t.Helper()
-	streamtest.WaitFor(t, fmt.Sprintf("the ack of %d events", n), func() bool {
-		dir, err := os.OpenRoot(filepath.Join(e.repo, agentrun.StreamsDir))
-		if err != nil {
-			return false
-		}
-		defer dir.Close()
-		saved, err := livestream.ReadSaved(dir)
-		return err == nil && saved[id].LastAck == n
-	})
+	streamtest.WaitFor(t, fmt.Sprintf("%d events stored", n), func() bool { return len(e.in.Stored(id)) == n })
+	time.Sleep(300 * time.Millisecond)
 }
 
 // transcript is session id's transcript, launched in dir.
@@ -119,8 +114,7 @@ func TestAttachStreamsHistoryThenLiveAndResumes(t *testing.T) {
 	streamtest.WaitFor(t, "the line written meanwhile", func() bool { return len(e.in.Stored(attachedID)) == 5 })
 	streamtest.AppendTo(t, path, streamtest.ClaudeLine(sub, attachedID, 5))
 	streamtest.WaitFor(t, "the next live line", func() bool { return len(e.in.Stored(attachedID)) == 6 })
-	time.Sleep(300 * time.Millisecond) // a duplicate or a close would arrive by now
-	e.waitAcked(t, attachedID, 6)
+	e.waitAcked(t, attachedID, 6) // a duplicate or a close would arrive by now too
 	stderr, err = stop()
 	if err != nil {
 		t.Fatalf("second attach: %v\n%s", err, stderr)
@@ -150,7 +144,7 @@ func TestAttachRefuses(t *testing.T) {
 		{attachedID, "use claude:" + attachedID},
 		{"claude:" + attachedID + ":agent:a1", "attach claude:" + attachedID},
 		{attachedID + ":agent:a1", "attach claude:" + attachedID},
-		{"codex:" + attachedID, `unknown agent "codex"`},
+		{"opencode:" + attachedID, `unknown agent "opencode"`},
 		{"claude:", "missing the session ID"},
 		{"claude:../x", "not a valid Claude session ID"},
 		{"claude:66666666-6666-4666-8666-666666666666", "no such Claude session"},
@@ -170,8 +164,8 @@ func TestAttachRefuses(t *testing.T) {
 	}
 }
 
-// parseRef reads claude:, pi:, droid: and cursor: references and refuses the
-// others.
+// parseRef reads claude:, pi:, droid:, cursor: and codex: references and
+// refuses the others.
 func TestParseRef(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct{ ref, agent, id, err string }{
@@ -180,8 +174,10 @@ func TestParseRef(t *testing.T) {
 		{ref: "droid:0d1e", agent: "droid", id: "0d1e"},
 		{ref: "droid:x:agent:a1", agent: "droid", id: "x:agent:a1"}, // Locate refuses the ID
 		{ref: "cursor:11111111-1111-4111-8111-111111111111", agent: "cursor", id: "11111111-1111-4111-8111-111111111111"},
-		{ref: "codex:x", err: "claude:<session-id>, pi:<session-id>, droid:<session-id> or cursor:<session-id>"},
-		{ref: "x", err: "names no agent: use claude:x, pi:x, droid:x or cursor:x"},
+		{ref: "codex:01a17007-99aa-7952-9f6d-f9d9cd82e9d0", agent: "codex", id: "01a17007-99aa-7952-9f6d-f9d9cd82e9d0"},
+		{ref: "codex:x:agent:a1", agent: "codex", id: "x:agent:a1"}, // Locate refuses the ID
+		{ref: "opencode:x", err: "claude:<session-id>, pi:<session-id>, droid:<session-id>, cursor:<session-id> or codex:<session-id>"},
+		{ref: "x", err: "names no agent: use claude:x, pi:x, droid:x, cursor:x or codex:x"},
 		{ref: "x:agent:a1", err: "attach claude:x"},
 		{ref: "claude:x:agent:a1", err: "attach claude:x"},
 		{ref: "pi:", err: "missing the session ID"},

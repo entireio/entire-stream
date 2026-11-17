@@ -1,7 +1,7 @@
 // Package stream is entire stream, the Entire external command that
-// streams Claude Code, Pi, Factory AI Droid and Cursor sessions to
+// streams Claude Code, Pi, Factory AI Droid, Cursor and Codex sessions to
 // entire-api's live sessions. Each agent's command is its own package
-// (claude, pi, droid, cursor), on what they share (agentrun); this one is
+// (claude, pi, droid, cursor, codex), on what they share (agentrun); this one is
 // the root command, attach and list, which route a session to its agent's
 // package, and version.
 package stream
@@ -17,6 +17,7 @@ import (
 
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
 	"github.com/entireio/entire-stream/internal/stream/claude"
+	"github.com/entireio/entire-stream/internal/stream/codex"
 	"github.com/entireio/entire-stream/internal/stream/cursor"
 	"github.com/entireio/entire-stream/internal/stream/droid"
 	"github.com/entireio/entire-stream/internal/stream/pi"
@@ -47,7 +48,7 @@ func newRootCmd(in io.Reader, out, errout io.Writer) *cobra.Command {
 	root := &cobra.Command{
 		Use:         "stream",
 		Annotations: map[string]string{cobra.CommandDisplayNameAnnotation: "entire stream"},
-		Short:       "Stream Claude Code, Pi, Droid and Cursor sessions to Entire, live",
+		Short:       "Stream Claude Code, Pi, Droid, Cursor and Codex sessions to Entire, live",
 		// main prints the error; an agent's exit code is not a usage error.
 		SilenceErrors:     true,
 		SilenceUsage:      true,
@@ -74,6 +75,7 @@ func newRootCmd(in io.Reader, out, errout io.Writer) *cobra.Command {
 		pi.Command(in, out, errout),
 		droid.Command(in, out, errout),
 		cursor.Command(in, out, errout),
+		codex.Command(in, out, errout),
 	} {
 		cmd.GroupID = agentsGroup
 		cmd.PreRun = selfUpdate

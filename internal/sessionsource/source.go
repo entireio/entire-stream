@@ -151,10 +151,13 @@ type source struct {
 	spawns     *spawns            // nil without Transcript.Subagents
 	edits      *edits             // nil without Transcript.Edits
 	pending    []livestream.Event // events of the line last read not produced yet
-	model      string             // the model last sent in a config event
-	closed     bool               // session.close produced: nothing follows
-	stopped    bool               // the session stopped: nothing is read any more
-	lines      int64              // complete lines read, skipped ones included
+	// pendingStart is where the line of pending starts: while any is left,
+	// the events produced cover the input up to it, not the line.
+	pendingStart int64
+	model        string // the model last sent in a config event
+	closed       bool   // session.close produced: nothing follows
+	stopped      bool   // the session stopped: nothing is read any more
+	lines        int64  // complete lines read, skipped ones included
 	// skipping is set while the line being read is over maxLine: its bytes
 	// are dropped as they are read, until its newline.
 	skipping bool
@@ -181,7 +184,10 @@ type source struct {
 	edited  func(string)  // Options.Edited, or nil
 }
 
-var _ livestream.Source = (*source)(nil)
+var (
+	_ livestream.Source     = (*source)(nil)
+	_ livestream.Positioner = (*source)(nil)
+)
 
 // openFields is session.open's body.
 type openFields struct {
@@ -250,8 +256,32 @@ func (s *source) endState() bool {
 func (s *source) Ready() <-chan struct{} { return s.ready }
 
 // Format implements livestream.Source: the event rules and the CLI library
-// version (see streamFormat).
-func (s *source) Format() string { return streamFormat() }
+// version (see streamFormat), plus "+<tag>" for a Transcript.FormatTag.
+func (s *source) Format() string {
+	if s.t.FormatTag == "" {
+		return streamFormat()
+	}
+	return streamFormat() + "+" + s.t.FormatTag
+}
+
+// Position implements livestream.Positioner: the transcript's bytes read
+// to the end of the last whole line consumed, the events produced so far
+// covering them (a line that produced none included). A line not yet
+// whole is not counted, nor one with events still pending.
+func (s *source) Position() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.pending) > 0 {
+		return s.pendingStart
+	}
+	return s.consumed()
+}
+
+// consumed is Position, with s.mu held: the bytes read less those in the
+// buffer not consumed yet.
+func (s *source) consumed() int64 {
+	return s.off - int64(len(s.buf)-s.start)
+}
 
 // Next implements livestream.Source. A transcript the agent rewrites in
 // place is read by nextReplaying instead (rewrite.go). A files.edited event
@@ -555,7 +585,7 @@ func (s *source) produce(build bool) (livestream.Event, bool, error) {
 		e := s.pending[0]
 		s.pending = s.pending[1:]
 		s.next++
-		return e, true, nil
+		return e, true, nil // its Pos set with its line, below
 	}
 	switch {
 	case s.f == nil:
@@ -575,6 +605,7 @@ func (s *source) produce(build bool) (livestream.Event, bool, error) {
 	// called are then always read before session.close is produced.
 	ended := s.endState()
 	for {
+		start := s.consumed()
 		line, ok, err := s.line()
 		if err != nil {
 			return livestream.Event{}, false, err
@@ -603,6 +634,18 @@ func (s *source) produce(build bool) (livestream.Event, bool, error) {
 			s.pending = append(s.pending, livestream.Event{Kind: kindConfig, TS: ts, Body: config})
 		}
 		s.pending = append(s.pending, editedEvents(edited, ts)...)
+		// Only the line's last event covers the line (its end); the ones
+		// before it cover the lines before (its start), so that an ack
+		// that stops inside the line doesn't count it as sent.
+		pos := s.consumed()
+		for i := range s.pending {
+			s.pending[i].Pos = start
+		}
+		s.pendingStart = start
+		recordsPos := pos
+		if n := len(s.pending); n > 0 {
+			s.pending[n-1].Pos, recordsPos = pos, start
+		}
 		if !build {
 			return livestream.Event{}, true, nil
 		}
@@ -610,14 +653,14 @@ func (s *source) produce(build bool) (livestream.Event, bool, error) {
 		if err != nil {
 			return livestream.Event{}, false, fmt.Errorf("sessionsource: session %s: %w", s.t.SessionID, err)
 		}
-		return livestream.Event{Kind: kindRecords, TS: ts, Body: body}, true, nil
+		return livestream.Event{Kind: kindRecords, TS: ts, Body: body, Pos: recordsPos}, true, nil
 	}
 	if !ended {
 		return livestream.Event{}, false, nil
 	}
 	s.next++
 	s.closed = true
-	return livestream.Event{Kind: kindClose, TS: s.now(), Body: closeBody}, true, nil
+	return livestream.Event{Kind: kindClose, TS: s.now(), Body: closeBody, Pos: s.consumed()}, true, nil
 }
 
 // redact returns line with the secrets the CLI's checkpoint redaction finds

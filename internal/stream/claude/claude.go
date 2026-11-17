@@ -241,7 +241,7 @@ func List(repo string) ([]agentrun.Listed, error) {
 	}
 	rows := make([]agentrun.Listed, 0, len(sessions))
 	for _, l := range sessions {
-		rows = append(rows, agentrun.Listed{Ref: "claude:" + l.ID, ID: l.ID, Dir: l.Dir, Modified: l.Modified, Size: l.Size})
+		rows = append(rows, agentrun.Listed{Ref: "claude:" + l.ID, ID: l.ID, Modified: l.Modified, Size: l.Size})
 	}
 	return rows, nil
 }

@@ -69,6 +69,14 @@ var layers = []layer{
 		module + "/internal/localfs",
 		"github.com/entireio/cli/transcript",
 	}, forbidden: []string{netHTTP}},
+	{pkg: module + "/internal/codex", allowed: []string{
+		module + "/internal/sessionsource",
+		module + "/internal/trigger",
+		module + "/internal/localfs",
+		"github.com/entireio/cli/transcript",
+		// A resumed session's combined log holds its lines redacted.
+		"github.com/entireio/cli/redact",
+	}, forbidden: []string{netHTTP}},
 	{pkg: module + "/internal/entireapi"},
 	{pkg: module + "/internal/selfupdate", stdlibOnly: true},
 	{pkg: module + "/internal/stream/agentrun", allowed: []string{
@@ -102,6 +110,11 @@ var layers = []layer{
 		module + "/internal/cursor",
 		cobra,
 	}},
+	{pkg: module + "/internal/stream/codex", allowed: []string{
+		module + "/internal/stream/agentrun",
+		module + "/internal/codex",
+		cobra,
+	}},
 	// The root command routes to the agents' commands.
 	{pkg: module + "/internal/stream", allowed: []string{
 		module + "/internal/stream/agentrun",
@@ -109,8 +122,14 @@ var layers = []layer{
 		module + "/internal/stream/pi",
 		module + "/internal/stream/droid",
 		module + "/internal/stream/cursor",
+		module + "/internal/stream/codex",
 		module + "/internal/livestream",
 		cobra,
+		// list's table, styled as the entire CLI styles its own: when (the
+		// CLI's interactive.ShouldStyle), its palette, Lip Gloss to apply it.
+		"github.com/charmbracelet/lipgloss",
+		"github.com/entireio/cli/cmd/entire/cli/interactive",
+		"github.com/entireio/cli/cmd/entire/cli/palette",
 	}},
 }
 
@@ -123,11 +142,13 @@ var final = []string{
 	module + "/internal/stream/pi",
 	module + "/internal/stream/droid",
 	module + "/internal/stream/cursor",
+	module + "/internal/stream/codex",
 	module + "/internal/claude",
 	module + "/internal/pi",
 	module + "/internal/droid",
 	module + "/internal/trigger",
 	module + "/internal/cursor",
+	module + "/internal/codex",
 	module + "/internal/sessionsource",
 	module + "/internal/livestream",
 	module + "/internal/entireapi",

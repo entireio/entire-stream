@@ -350,6 +350,91 @@ func TestLinesWithoutRecordsTakeNoSeq(t *testing.T) {
 	}
 }
 
+// Each records event tells the transcript bytes its line ends at (its
+// start when another event of the line, a config, follows it), and
+// Position the bytes up to the last whole line read: lines that produce no
+// event count, a line not yet whole doesn't.
+func TestEventsTellTheirTranscriptPosition(t *testing.T) {
+	data := readFixture(t, fixtures[0])
+	var starts, ends []int64 // each line that produces a records event
+	a := transcript.NewClaudeAdapter()
+	end := int64(0)
+	for line := range bytes.Lines(data) {
+		start := end
+		end += int64(len(line))
+		if len(a.Feed(line)) > 0 {
+			starts, ends = append(starts, start), append(ends, end)
+		}
+	}
+	silent := `{"type":"summary","summary":"s","leafUuid":"x"}` + "\n"
+	partial := `{"type":"assistant","timestamp":"2026-03-18T01:00:00.000Z"`
+	path := writeTemp(t, append(bytes.Clone(data), silent+partial...))
+	s := newTestSource(t, fileTranscript(path))
+	events := drain(t, s)
+	i := 0
+	for n, e := range events {
+		if e.Kind != kindRecords {
+			continue
+		}
+		if i >= len(ends) {
+			t.Fatalf("more than %d records events", len(ends))
+		}
+		want := ends[i]
+		if n+1 < len(events) && events[n+1].Kind == kindConfig {
+			want = starts[i]
+			if events[n+1].Pos != ends[i] {
+				t.Fatalf("config after records event %d: Pos %d, want %d (the end of its line)", i, events[n+1].Pos, ends[i])
+			}
+		}
+		if e.Pos != want {
+			t.Fatalf("records event %d: Pos %d, want %d", i, e.Pos, want)
+		}
+		i++
+	}
+	if i != len(ends) {
+		t.Fatalf("%d records events, want %d", i, len(ends))
+	}
+	if p, whole := s.Position(), int64(len(data)+len(silent)); p != whole {
+		t.Errorf("Position %d after the last event, want %d: the silent line in, the partial one out", p, whole)
+	}
+}
+
+// A line that produces more than one event (records, then the subagent it
+// launched) is covered only by its last: the ones before it, and Position
+// while it is pending, tell the line's start, so an ack that stops inside
+// the line doesn't count it as sent.
+func TestOnlyALinesLastEventCoversIt(t *testing.T) {
+	s := newTestSource(t, subagentTranscript(subagentFixture, testNaming(nil)))
+	var prev livestream.Event
+	var prevPosition int64
+	spawns := 0
+	for {
+		e, ok, err := s.Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ok {
+			break
+		}
+		if e.Kind == kindSpawned {
+			spawns++
+			if prev.Kind != kindRecords || prev.Pos >= e.Pos {
+				t.Fatalf("spawn at Pos %d after %s at Pos %d, want its line's records event before it at the line's start", e.Pos, prev.Kind, prev.Pos)
+			}
+			if prevPosition != prev.Pos {
+				t.Errorf("Position %d with the spawn pending, want the line's start %d", prevPosition, prev.Pos)
+			}
+			if p := s.Position(); p != e.Pos {
+				t.Errorf("Position %d after the spawn, want its line's end %d", p, e.Pos)
+			}
+		}
+		prev, prevPosition = e, s.Position()
+	}
+	if spawns == 0 {
+		t.Fatal("no subagent.spawned event")
+	}
+}
+
 func TestSessionOpenIsFirstAndStable(t *testing.T) {
 	tr := fileTranscript(fixtures[0])
 	first := drain(t, newTestSource(t, tr))[0]
@@ -770,6 +855,13 @@ func TestFormatIncludesTheCLILibrary(t *testing.T) {
 	got := s.Format()
 	if !strings.HasPrefix(got, Format+" cli@") || strings.HasSuffix(got, "@unknown") || got != s.Format() {
 		t.Fatalf("Format() = %q, want %q plus this binary's CLI library version, the same every call", got, Format)
+	}
+	// A FormatTag sets a transcript's format apart (Codex's two sources of
+	// one session), so a stream of the other source starts anew.
+	tagged := fileTranscript(fixtures[0])
+	tagged.FormatTag = "codex-rollout"
+	if got, want := newTestSource(t, tagged).Format(), s.Format()+"+codex-rollout"; got != want {
+		t.Fatalf("tagged Format() = %q, want %q", got, want)
 	}
 
 	dep := func(replace *debug.Module) *debug.BuildInfo {

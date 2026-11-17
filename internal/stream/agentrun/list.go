@@ -16,9 +16,9 @@ import (
 // Listed is one row of `entire stream list`: a session as a reference
 // attach accepts.
 type Listed struct {
-	Ref, ID, Dir string
-	Modified     time.Time
-	Size         int64
+	Ref, ID  string
+	Modified time.Time
+	Size     int64 // -1 when unknown (Codex's: its rollouts are read where Codex saves them)
 }
 
 // ReadSaved reads the saved stream of each session in the checkout's

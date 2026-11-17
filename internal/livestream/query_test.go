@@ -130,6 +130,23 @@ func TestLiveSessionsAskTouchingPaths(t *testing.T) {
 	}
 }
 
+// A server without the touching filter (entire-api before it) lists every
+// live session, none with what it touched: that is refused, never shown as
+// sessions touching the paths. Without touching asked, the same answer is
+// read.
+func TestLiveSessionsRefuseAnUnfilteredAnswer(t *testing.T) {
+	t.Parallel()
+	_, _, c := newAPIModel(t, map[string]string{
+		listPath: `{"sessions":[{"sessionId":"s1","agent":"Claude Code","owner":{"login":"bob","identity":{}},"lastEventAt":"2026-11-09T10:00:00.000Z"}]}`,
+	})
+	if got, err := c.LiveSessions(t.Context(), []string{"notes.md"}); !errors.Is(err, livestream.ErrTouchingUnsupported) {
+		t.Fatalf("LiveSessions = %+v, %v; want ErrTouchingUnsupported", got, err)
+	}
+	if got, err := c.LiveSessions(t.Context(), nil); err != nil || len(got) != 1 {
+		t.Fatalf("LiveSessions without touching = %+v, %v", got, err)
+	}
+}
+
 func TestReadsRefreshOnceAfter401AndWrongCell(t *testing.T) {
 	t.Parallel()
 	answer := map[string]string{listPath: `{"sessions":[]}`}
