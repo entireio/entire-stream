@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01NQfrNrXkgxF8MtSem9w7Jf",
+  "agent_id": "a4f5008c9991699cb",
+  "subagent_type": "pr-review-toolkit:code-reviewer",
+  "task_description": "Adversarial review of PR 57",
+  "token_usage": {
+    "input_tokens": 70,
+    "cache_creation_tokens": 150825,
+    "cache_read_tokens": 4005141,
+    "output_tokens": 24684,
+    "api_call_count": 35
+  },
+  "started_at": "2026-11-18T10:36:35.601461+07:00",
+  "completed_at": "2026-11-18T10:42:06.920365+07:00"
+}
