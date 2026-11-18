@@ -699,8 +699,43 @@ Missing features, gaps for less common options, and robustness.
     edits. Where: `internal/stream/agentrun` (the run's background work),
     `livestream` (the overlaps read and what was told), `internal/claude`
     (the agent's note), and entire-api; designed with collaboration and
-    comments.
+    comments. The agent can already be asked to check before it edits:
+    `entire stream init-agents` puts a guide saying so in the repo's
+    `AGENTS.md` and `CLAUDE.md` (follow-ups 95 to 98).
 
+- **95. A per-edit check through hooks, opt-in.** _(Agent guide)_ What: an
+    `entire stream init-agents --hooks` that also adds a Claude Code
+    `PreToolUse` hook for `Write`/`Edit`/`MultiEdit`/`NotebookEdit` (as
+    brain's `init-agents` adds `hook pre-edit`), running the `--touching`
+    check on the file about to be edited and giving the agent the answer.
+    Why: the guide relies on the agent following it; a hook checks every
+    edit. It writes `.claude/settings.json`, so it stays opt-in and needs
+    its own review (a second exception to passive observation). Where:
+    `internal/agentguide`, a hidden `entire stream` subcommand the hook
+    runs.
+
+- **96. The agent's own session in `list --live`.** _(Agent guide)_ What:
+    have `list --live` mark or leave out the caller's own session when an
+    agent streamed by `entire stream` runs it. Why: the guide asks the agent
+    to leave out the user's session in its own agent, which it can't tell
+    apart from a second session of the same user and agent. Where: an
+    environment variable `entire stream <agent>` sets for the agent naming
+    its session (Claude's is known at launch; Codex's only once it saves
+    it, so a small file under `.entire/tmp` keyed by the agent's process
+    may be needed), read by `agentrun.ListLive`.
+
+- **97. Hooks for the other agents.** _(Agent guide)_ What: the per-edit
+    check of 95 for Codex, Droid, Cursor and Pi, through each one's own
+    hook or extension mechanism where it has one. Why: 95 covers Claude
+    Code only. Where: `internal/agentguide`, per agent.
+
+- **98. Plugins in the CLI's `entire agent-help`.** _(Agent guide)_ What:
+    list installed plugins, with a one-line "when to use", in the CLI's
+    top-level `entire agent-help`. Why: an agent reading it today doesn't
+    learn that `entire stream` exists unless the repo carries the guide
+    (`init-agents`); `entire agent-help stream` already passes through to
+    `entire stream agent-help`. Where: entireio/cli,
+    `cmd/entire/cli/agent_help_cmd.go`.
 - **84. Word-by-word Codex streaming.** _(Codex)_ What: stream an agent message as
     Codex generates it, and a command's output as it runs. Why: Codex
     writes each item to its rollout once it completes (a live measurement

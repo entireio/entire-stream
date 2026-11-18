@@ -35,14 +35,17 @@ entire stream attach codex:<session-id> [--context NAME]   the same, for a Codex
 entire stream list                                         the sessions streamed from this checkout, as claude:<id>, pi:<id>, droid:<id>, cursor:<id> and codex:<id>
 entire stream list --live [--touching [paths…]] [--json] [--context NAME]  the repo's live sessions in Entire
 entire stream version                                      this build: release (or pseudo-) version and commit
+entire stream agent-guide                                  the guide for coding agents: check live sessions before editing
+entire stream init-agents [--remove]                       put that guide in this repo's AGENTS.md and CLAUDE.md
 entire stream agent-help [command] [--json]
 ```
 
 `entire stream` on its own (or `-h`, `help`) does nothing but list these
 subcommands; `entire stream <command> -h` (or `entire stream help <command>`)
 is each one's own help, with its flags. `entire stream agent-help` (what
-`entire agent-help stream` shows) is the list followed by every command's
-help; `agent-help <command>` is that command's.
+`entire agent-help stream` shows) starts with the guide for coding agents
+("When to use", [below](#a-guide-for-coding-agents)), then the list followed
+by every command's help; `agent-help <command>` is that command's.
 
 Prerequisites:
 
@@ -349,6 +352,8 @@ access you see only your own. Nothing tells you or the agent on its own
 while a session streams: `entire stream claude`, `codex` and `attach` only send the
 edits (telling the person or the agent automatically is to be designed
 with collaboration and comments, [follow-up 83](docs/stream-followups.md)).
+An agent can be asked to check before it edits: see
+[a guide for coding agents](#a-guide-for-coding-agents).
 
 `entire stream list --live` lists the repo's live sessions in Entire
 (session, agent, owner, last event); with `--touching`, only those that
@@ -360,6 +365,34 @@ server's items (`{"sessions":[…]}`). It writes nothing; `list` without
 `--live` stays local and needs no login. An Entire server without the
 touching filter would list every live session: `--touching` then fails
 saying so, rather than show sessions that touched nothing.
+
+### A guide for coding agents
+
+`entire stream agent-guide` prints a short guide that tells a coding agent
+to check before it edits a file: run `entire stream list --live --touching
+<path>`, and if another live session edited it, tell the user who, in which
+agent and on which file, and ask before going ahead. It is information
+only; the user decides. `entire stream agent-help` starts with the same
+text.
+
+To have every agent in a repo follow it, run in the checkout:
+
+```sh
+entire stream init-agents            # writes .entire/stream-guide.md and a block pointing to it
+entire stream init-agents --remove   # takes them out
+```
+
+It writes the guide to `.entire/stream-guide.md` and adds a short block
+between `<!-- entire-stream:begin -->` and `<!-- entire-stream:end -->` to
+`AGENTS.md` and `CLAUDE.md` at the checkout's root (creating them when
+missing). Claude Code, Codex, Cursor, Droid and Pi read those files, so
+their agents get the guide at the start of each session. Nothing else in
+the files changes (Entire's other plugins' blocks, such as brain's
+`entire-agent` block, included), a second run changes nothing, and a
+`CLAUDE.md` that is a link to `AGENTS.md` (or a hardlink) gets the block
+once. Any other link, a `.entire` that is a link, or markers that don't pair
+are refused before anything is written. No agent's settings are touched and
+no hooks are installed; commit the files to share the guide.
 
 Limits:
 

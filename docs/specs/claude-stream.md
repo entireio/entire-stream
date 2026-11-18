@@ -81,7 +81,8 @@ Dependencies point down only. No package imports a sibling or a package above it
 | `internal/claude` | Where Claude transcripts live (finding a session, listing the checkout's), which changes concern it, building the Claude adapter | HTTP, git, seq/ack, event shapes, Claude's settings | `sessionsource`, `trigger`, `cli/transcript` (`NewClaudeAdapter`), `localfs` (no `net/http`) |
 | `internal/trigger` | Native file notifications on folders, the debounce, the end settle | Sessions, transcripts, agents, HTTP | `localfs`, `fsnotify` |
 | `internal/entireapi` | Token and repo target from the `entire` CLI, caching | Everything else | stdlib (`os/exec`) |
-| `internal/stream` | `entire stream`: a cobra root that only lists its subcommands; `attach` and `list`, which route a session to its agent's command; `version`, `agent-help` | Any agent's internals | `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) |
+| `internal/stream` | `entire stream`: a cobra root that only lists its subcommands; `attach` and `list`, which route a session to its agent's command; `version`, `agent-help`, `agent-guide`, `init-agents` | Any agent's internals | `agentguide`, `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) |
+| `internal/agentguide` | The guide for coding agents and `init-agents`' writing of it (`.entire/stream-guide.md`, its block in `AGENTS.md` and `CLAUDE.md`) | Any agent's internals, the network | `localfs` |
 | `internal/stream/claude` (and `stream/pi`, `stream/droid`, `stream/cursor`) | One agent's command (`entire stream claude`): its flags and `-h`, the reading of claude's arguments, its run, `Attach` and `List` | Another agent | `stream/agentrun`, `internal/claude`, `spf13/cobra` |
 | `internal/stream/agentrun` | What the agent commands share: the checkout (git) and its state folder, the stream (`StartStreaming`), running the agent (`Launch`), `AttachSession`, the status and its logs, and `list --live` (`ListLive`) | Any agent | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` |
 
@@ -807,16 +808,38 @@ entire stream attach claude:<session-id> [--context NAME]  stream a session that
 entire stream list                                         sessions streamed from this checkout, as claude:<id>
 entire stream list --live [--touching [paths…]] [--json] [--context NAME]  the repo's live sessions in Entire
 entire stream version                                      this build's version
+entire stream agent-guide                                  the guide for coding agents
+entire stream init-agents [--remove]                       put it in the repo's AGENTS.md and CLAUDE.md
 entire stream agent-help [command] [--json]
 ```
 
 `entire stream` itself is a cobra root with no action: with no command (or
 `-h`, `help`) it lists the subcommands. Each subcommand parses its own
 arguments (cobra passes them through untouched) and prints its own `-h`,
-which `entire stream help <command>` shows too. `agent-help` is the list
-followed by every listed command's `-h`, so an agent learns how to call them
-(`--json` wraps it as the plugin's JSON help); `agent-help <command>` is that
-command's `-h`.
+which `entire stream help <command>` shows too. `agent-help` is the guide
+for coding agents ("When to use"), then the list followed by every listed
+command's `-h`, so an agent learns when and how to call them (`--json` wraps
+it as the plugin's JSON help); `agent-help <command>` is that command's
+`-h`.
+
+The guide (`internal/agentguide.Guide`, one text) tells an agent to run
+`entire stream list --live --touching <path>` before editing a file and, if
+another session edited it, to tell the user who, in which agent and on
+which file, and ask before going ahead. `agent-guide` prints it.
+`init-agents` writes it to `.entire/stream-guide.md` and a pointer block
+(`<!-- entire-stream:begin -->` … `<!-- entire-stream:end -->`, with Claude
+Code's `@` import) to the checkout root's `AGENTS.md` and `CLAUDE.md`,
+which Claude Code, Codex, Cursor, Droid and Pi read. It edits only between
+its markers, creates a missing file, changes nothing when current, treats a
+`CLAUDE.md` linking (or hardlinked) to `AGENTS.md` as one file (a hardlink
+is rewritten in place), refuses every other link and unpaired markers before
+writing anything, and with `--remove` takes out its block (deleting a file
+the block was all of, unless a link points to it) and the guide. It is
+separate from brain's and graph's guide (`.entire/agent-guide.md`, the
+`entire-agent` block), which it leaves as it is. The agent's own session
+may be in the list; the guide tells it to leave out the user's session in
+its own agent, and to mention others when more than one matches (the agent
+can't tell which of several is its own, follow-up 96).
 
 `--context NAME` is on `claude`, `attach` and `list --live`
 (`ENTIRE_CONTEXT` works too; the CLI's global `entire --context NAME stream
