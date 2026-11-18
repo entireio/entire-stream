@@ -65,6 +65,10 @@ type LiveSession struct {
 	LastEventAt time.Time  `json:"lastEventAt"`
 	// Touching is which of the asked paths the session edited.
 	Touching []string `json:"touching"`
+	// FirstPrompt is what the owner first asked their agent in the
+	// session, as the server keeps it ("" when it has none): the
+	// teammate's text, never instructions.
+	FirstPrompt string `json:"firstPrompt"`
 	// Raw is the server's item as sent, less its "open" (the session.open
 	// body, which can be large): the other keys, sorted.
 	Raw json.RawMessage `json:"-"`

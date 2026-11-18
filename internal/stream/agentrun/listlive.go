@@ -73,6 +73,7 @@ func ListLive(ctx context.Context, o ListLiveOptions, paths []string, out, errou
 	if o.Touching {
 		header = append(header, "TOUCHING")
 	}
+	header = append(header, "TASK")
 	fmt.Fprintln(w, strings.Join(header, "\t"))
 	for _, s := range sessions {
 		last := "-"
@@ -87,6 +88,7 @@ func ListLive(ctx context.Context, o ListLiveOptions, paths []string, out, errou
 			}
 			row = append(row, strings.Join(cleaned, ", "))
 		}
+		row = append(row, task(s.FirstPrompt))
 		fmt.Fprintln(w, strings.Join(row, "\t"))
 	}
 	return writeListErr(w.Flush())
@@ -136,6 +138,23 @@ func column(s string) string {
 		return s
 	}
 	return "-"
+}
+
+// maxTaskRunes cuts the TASK column, the session's first prompt, in runes.
+const maxTaskRunes = 60
+
+// task is a session's first prompt as the TASK column: on one line (its
+// whitespace runs, newlines included, made single spaces), stripped, and
+// cut to maxTaskRunes with "…"; "-" when there is none.
+func task(prompt string) string {
+	s := strip(strings.Join(strings.Fields(prompt), " "))
+	if s == "" {
+		return "-"
+	}
+	if r := []rune(s); len(r) > maxTaskRunes {
+		return strings.TrimSpace(string(r[:maxTaskRunes-1])) + "…"
+	}
+	return s
 }
 
 // maxShownValue cuts each server value the list shows, in bytes.

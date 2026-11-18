@@ -747,6 +747,17 @@ Missing features, gaps for less common options, and robustness.
     Where: entireio/cli's plugin agent-help contract
     (`cmd/entire/cli/agent_help_cmd.go`), then `internal/stream/stream.go`'s
     `agentHelp`.
+- **100. What a teammate's session is about now, not only how it began.**
+    _(Agent guide)_ What: a latest prompt, or a short summary, per live
+    session in entire-api's list (and so in `list --live`'s TASK column and
+    `--json`). Why: the guide compares only `firstPrompt` with the agent's
+    own task, so a session that moved on to another issue, or began with
+    something vague ("hi", "continue"), is judged by its first message.
+    Where: entire-api's live-session list (the session row keeps
+    `firstPrompt` from ingest; a `lastPrompt` the same way, or a summary
+    computed server side), then `livestream.LiveSession`,
+    `agentrun.ListLive`'s TASK column and the guide
+    (`internal/agentguide`).
 - **84. Word-by-word Codex streaming.** _(Codex)_ What: stream an agent message as
     Codex generates it, and a command's output as it runs. Why: Codex
     writes each item to its rollout once it completes (a live measurement

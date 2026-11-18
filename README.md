@@ -356,7 +356,8 @@ An agent can be asked to check before it edits: see
 [a guide for coding agents](#a-guide-for-coding-agents).
 
 `entire stream list --live` lists the repo's live sessions in Entire
-(session, agent, owner, last event); with `--touching`, only those that
+(session, agent, owner, last event and TASK, the owner's first prompt on
+one line, cut to 60 characters); with `--touching`, only those that
 edited the paths given (relative to the current folder, at most 100; the
 flags may come before or after them, and a path starting with `-` goes
 after `--`) or, with none, a file changed in the working tree (`git
@@ -369,10 +370,14 @@ saying so, rather than show sessions that touched nothing.
 ### A guide for coding agents
 
 `entire stream agent-guide` prints a short guide that tells a coding agent
-to check before it edits a file: run `entire stream list --live --touching
-<path>`, and if another live session edited it, tell the user who, in which
-agent and on which file, and ask before going ahead. It is information
-only; the user decides. `entire stream agent-help` starts with the same
+to check teammates' live sessions twice. At the start of a task, `entire
+stream list --live --json`: if another session's first prompt looks like
+the same or a related issue, even in other files, tell the user who, in
+which agent and what they asked, and ask whether to coordinate. Before it
+edits a file, `entire stream list --live --touching <path>`: if another
+live session edited it, tell the user who, in which agent and on which
+file, and ask before going ahead. It is information only; the user
+decides. `entire stream agent-help` starts with the same
 text.
 
 To have every agent in a repo follow it, run in the checkout:
