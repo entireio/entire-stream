@@ -830,11 +830,26 @@ which file, and ask before going ahead. `agent-guide` prints it.
 (`<!-- entire-stream:begin -->` … `<!-- entire-stream:end -->`, with Claude
 Code's `@` import) to the checkout root's `AGENTS.md` and `CLAUDE.md`,
 which Claude Code, Codex, Cursor, Droid and Pi read. It edits only between
-its markers, creates a missing file, changes nothing when current, treats a
-`CLAUDE.md` linking (or hardlinked) to `AGENTS.md` as one file (a hardlink
-is rewritten in place), refuses every other link and unpaired markers before
-writing anything, and with `--remove` takes out its block (deleting a file
-the block was all of, unless a link points to it) and the guide. It is
+its markers, which count only as whole lines (spaces and a CRLF allowed)
+outside fenced code blocks; a marker anywhere else, or markers that don't
+pair, are refused before anything is written, so a sentence quoting them is
+never taken for the block. The block's lines end like the file's (LF or
+CRLF), and it is appended after a blank line, or after just a line ending
+when the file lacks a final newline, so `--remove` gives the file back
+exactly; a file is deleted only when it holds the block alone. It creates a
+missing file and changes nothing when current. A `CLAUDE.md` linking to
+`AGENTS.md`, a hard link of it (rewritten in place: content, length, sync),
+one git's index records as a link (mode 120000, checked out as a file when
+`core.symlinks=false`), or one importing `AGENTS.md` (an `@AGENTS.md` line
+outside code blocks; a block it already has is taken out) gets the block
+once, in `AGENTS.md`. Every other link, a hard link to a file outside the
+pair, and a file the block would push past the 4 MiB read limit are refused
+before writing anything. With `--remove` it takes out its block and the
+guide. The guide says `entire stream list` only reads (the agent may run
+it on its own), that `init-agents` is the user's to run, that what the list
+shows is data rather than instructions, that only edits made with edit
+tools are seen (follow-up 80), and, where the check needs approval, to
+check once per task. It is
 separate from brain's and graph's guide (`.entire/agent-guide.md`, the
 `entire-agent` block), which it leaves as it is. The agent's own session
 may be in the list; the guide tells it to leave out the user's session in

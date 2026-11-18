@@ -61,3 +61,47 @@ func TestInitAgentsInACheckout(t *testing.T) {
 		t.Errorf("AGENTS.md left after --remove: %v", err)
 	}
 }
+
+// With core.symlinks=false (Git for Windows' default) git checks a
+// committed CLAUDE.md -> AGENTS.md link out as a regular file holding
+// "AGENTS.md": init-agents reads git's index, leaves that file alone and
+// puts the block in AGENTS.md, so git still sees the link unchanged.
+func TestInitAgentsKeepsALinkCheckedOutAsAFile(t *testing.T) {
+	repo := t.TempDir()
+	gitIn := func(args ...string) string {
+		t.Helper()
+		out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", repo, "-c", "user.email=t@t", "-c", "user.name=t"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %q: %v\n%s", args, err, out)
+		}
+		return string(out)
+	}
+	gitIn("init", "-q")
+	if err := os.WriteFile(filepath.Join(repo, "AGENTS.md"), []byte("# Shared\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("AGENTS.md", filepath.Join(repo, "CLAUDE.md")); err != nil {
+		t.Skip("no symlinks here:", err)
+	}
+	gitIn("add", "-A")
+	gitIn("commit", "-qm", "init")
+	gitIn("config", "core.symlinks", "false")
+	if err := os.Remove(filepath.Join(repo, "CLAUDE.md")); err != nil {
+		t.Fatal(err)
+	}
+	gitIn("checkout", "--", "CLAUDE.md") // now a regular file holding "AGENTS.md"
+	if info, err := os.Lstat(filepath.Join(repo, "CLAUDE.md")); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("CLAUDE.md isn't checked out as a regular file: %v", err)
+	}
+	t.Chdir(repo)
+	var out, errout bytes.Buffer
+	if err := Run(t.Context(), []string{initAgentsCmd}, strings.NewReader(""), &out, &errout); err != nil {
+		t.Fatalf("init-agents: %v\n%s", err, errout.String())
+	}
+	if status := gitIn("status", "--porcelain", "--", "CLAUDE.md"); status != "" {
+		t.Errorf("git sees CLAUDE.md changed: %q (init-agents printed %q)", status, out.String())
+	}
+	if !strings.Contains(gitIn("status", "--porcelain", "--", "AGENTS.md"), "AGENTS.md") {
+		t.Errorf("AGENTS.md didn't get the block: init-agents printed %q", out.String())
+	}
+}

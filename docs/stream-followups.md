@@ -701,7 +701,7 @@ Missing features, gaps for less common options, and robustness.
     (the agent's note), and entire-api; designed with collaboration and
     comments. The agent can already be asked to check before it edits:
     `entire stream init-agents` puts a guide saying so in the repo's
-    `AGENTS.md` and `CLAUDE.md` (follow-ups 95 to 98).
+    `AGENTS.md` and `CLAUDE.md` (follow-ups 95 to 99).
 
 - **95. A per-edit check through hooks, opt-in.** _(Agent guide)_ What: an
     `entire stream init-agents --hooks` that also adds a Claude Code
@@ -736,6 +736,17 @@ Missing features, gaps for less common options, and robustness.
     (`init-agents`); `entire agent-help stream` already passes through to
     `entire stream agent-help`. Where: entireio/cli,
     `cmd/entire/cli/agent_help_cmd.go`.
+
+- **99. Per-command audience in plugin agent-help.** _(Agent guide)_ What:
+    let a plugin's `agent-help --json` say per command whether an agent may
+    run it on its own (`entire stream list`, read-only) or should only
+    suggest it (`init-agents`, the agent commands). Why: the format has one
+    `audience` per plugin, so `entire stream agent-help --json` says
+    `user-owned` for the whole plugin while its guide tells the agent to run
+    `list --live --touching` unprompted; the guide says so in words for now.
+    Where: entireio/cli's plugin agent-help contract
+    (`cmd/entire/cli/agent_help_cmd.go`), then `internal/stream/stream.go`'s
+    `agentHelp`.
 - **84. Word-by-word Codex streaming.** _(Codex)_ What: stream an agent message as
     Codex generates it, and a command's output as it runs. Why: Codex
     writes each item to its rollout once it completes (a live measurement
@@ -1034,10 +1045,16 @@ Edge cases, checks and tidying.
     (`listlive.go`).
 
 - **80. Shell-command edits.** _(Edited files)_ What: count files changed by `rm`, `mv`,
-    `sed -i` and editors run through Bash. Why: only Claude's edit tools
-    count, so a file rewritten by a shell command is not in `files.edited`.
-    Where: an agent-side parser in the agent package (`internal/claude`),
-    behind `EditNaming`, deterministic from the transcript (a format bump).
+    `sed -i` and editors run through a shell, by any agent. Why: only the
+    agents' edit tools count (Claude's `Write`/`Edit`, Codex's
+    `apply_patch`), so a file rewritten by a shell command is not in
+    `files.edited`, and `list --live --touching` (and so the agents' guide,
+    `init-agents`) finds nothing for it: seen in a live run where one agent
+    edited with `sed -i` and the other's check came back empty. Where: an
+    agent-side parser in each agent package (`internal/claude`,
+    `internal/codex`), behind `EditNaming`, deterministic from the
+    transcript (a format bump); or, coarser, the stream comparing `git
+    status` before and after each shell command.
 
 - **81. `files.edited` in the replay tool.** _(Edited files)_ What: have `tools/stream-replay` set
     `Edits` (the root and working folder from flags) and `--check` compare

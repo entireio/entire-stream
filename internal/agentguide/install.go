@@ -1,7 +1,6 @@
 package agentguide
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -12,30 +11,44 @@ import (
 	"github.com/entireio/entire-stream/internal/localfs"
 )
 
-// maxInstructionBytes bounds an instruction file init-agents reads.
+// maxInstructionBytes bounds an instruction file init-agents reads and
+// writes: it never writes a file it couldn't read back.
 const maxInstructionBytes = 4 << 20
 
-// Change is one file init-agents changed (or would have, for Install's and
-// Remove's reports): its path relative to the repository's root and what
-// happened to it.
+// Change is one file init-agents changed: its path relative to the
+// repository's root and what happened to it.
 type Change struct {
 	Path string
 	What string // "created", "updated", "removed the block from" or "deleted"
 }
 
-// target is one instruction file and what it should hold.
+// Options are what the caller knows about the checkout that the files
+// don't say.
+type Options struct {
+	// GitLinks are the instruction files git records as symbolic links
+	// (index mode 120000). With core.symlinks=false (Git for Windows'
+	// default) git checks such a link out as a regular file holding the
+	// link's target, so the file on disk doesn't say it is a link.
+	GitLinks map[string]bool
+}
+
+// target is one instruction file.
 type target struct {
 	name   string // AGENTS.md or CLAUDE.md
-	data   []byte // its content now (nil when missing)
+	data   string // its content now ("" when missing)
 	exists bool
 	mode   fs.FileMode
+	// alias names the instruction file this one is under another name (a
+	// link to it, a hard link of it, or a CLAUDE.md importing AGENTS.md):
+	// only that one carries the block.
+	alias string
+	// imports is set on a CLAUDE.md that imports AGENTS.md: it carries no
+	// block (one it has is taken out), but is written.
+	imports bool
 	// inPlace is set when the file is a hard link of the other instruction
 	// file: an atomic rename would break the link, so it is rewritten in
 	// place.
 	inPlace bool
-	// alias names the instruction file this one is a link to (CLAUDE.md
-	// linked to AGENTS.md): only that one is written.
-	alias string
 }
 
 // Install writes the guide to GuideFile and the managed block to the
@@ -44,23 +57,30 @@ type target struct {
 // and file, and nothing at all when they are already current. Every file is
 // checked before any is written, so a refusal leaves the repository as it
 // was.
-func Install(repo string) ([]Change, error) {
-	return apply(repo, true)
+func Install(repo string, opts Options) ([]Change, error) {
+	return apply(repo, opts, true)
 }
 
-// Remove takes the managed block out of AGENTS.md and CLAUDE.md (deleting
-// a file the block was all of) and deletes GuideFile.
-func Remove(repo string) ([]Change, error) {
-	return apply(repo, false)
+// Remove takes the managed block out of AGENTS.md and CLAUDE.md, giving
+// back what Install changed (deleting a file Install created), and deletes
+// GuideFile.
+func Remove(repo string, opts Options) ([]Change, error) {
+	return apply(repo, opts, false)
 }
 
-func apply(repo string, install bool) ([]Change, error) {
+type fileWrite struct {
+	t    *target
+	data string
+	del  bool
+}
+
+func apply(repo string, opts Options, install bool) ([]Change, error) {
 	root, err := os.OpenRoot(repo)
 	if err != nil {
 		return nil, fmt.Errorf("open repository %s: %w", repo, err)
 	}
 	defer root.Close()
-	targets, err := readTargets(root)
+	targets, err := readTargets(root, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -70,30 +90,9 @@ func apply(repo string, install bool) ([]Change, error) {
 	if err != nil {
 		return nil, err
 	}
-
-	type write struct {
-		t    *target
-		data []byte // nil deletes the file
-	}
-	var writes []write
-	for i := range targets {
-		t := &targets[i]
-		if t.alias != "" {
-			continue
-		}
-		next, err := withBlock(t.data, install)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", t.name, err)
-		}
-		switch {
-		case bytes.Equal(next, t.data) && (t.exists || !install):
-		case !install && len(bytes.TrimSpace(next)) == 0 && !aliased(targets, t.name):
-			// A file that held only the block goes, unless a link to it
-			// would be left dangling.
-			writes = append(writes, write{t, nil})
-		default:
-			writes = append(writes, write{t, next})
-		}
+	writes, err := plan(targets, install)
+	if err != nil {
+		return nil, err
 	}
 
 	var changes []Change
@@ -104,7 +103,7 @@ func apply(repo string, install bool) ([]Change, error) {
 		changes = append(changes, Change{GuideFile, map[bool]string{true: "updated", false: "created"}[guideExists]})
 	}
 	for _, w := range writes {
-		c, err := writeTarget(root, w.t, w.data, targets)
+		c, err := writeTarget(root, w, targets)
 		if err != nil {
 			return changes, err
 		}
@@ -119,11 +118,45 @@ func apply(repo string, install bool) ([]Change, error) {
 	return changes, nil
 }
 
-// readTargets reads AGENTS.md and CLAUDE.md. A symlink is followed only to
+// plan works out every file's new content before anything is written.
+func plan(targets []target, install bool) ([]fileWrite, error) {
+	var writes []fileWrite
+	for i := range targets {
+		t := &targets[i]
+		if t.alias != "" && !t.imports {
+			continue
+		}
+		var next string
+		del := false
+		var err error
+		if install && !t.imports {
+			next, err = withBlock(t.data, t.exists)
+		} else {
+			var alone bool
+			next, alone, err = withoutBlock(t.data)
+			// Remove deletes a file that was the block alone (one Install
+			// created), unless a link to it would be left dangling.
+			del = alone && !install && !aliased(targets, t.name)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", t.name, err)
+		}
+		if len(next) > maxInstructionBytes {
+			return nil, fmt.Errorf("%s would grow past %d bytes with the block; shorten it, then run again", t.name, maxInstructionBytes)
+		}
+		if next == t.data && (t.exists || !install || t.imports) && !del {
+			continue
+		}
+		writes = append(writes, fileWrite{t, next, del})
+	}
+	return writes, nil
+}
+
+// readTargets reads AGENTS.md and CLAUDE.md. A link is followed only to
 // the other instruction file (CLAUDE.md -> AGENTS.md, a common setup): any
 // other link, inside the repository or out of it, is refused, so nothing
 // is written through a link into .git or out of the checkout.
-func readTargets(root *os.Root) ([]target, error) {
+func readTargets(root *os.Root, opts Options) ([]target, error) {
 	targets := make([]target, len(instructionFiles))
 	infos := make([]fs.FileInfo, len(instructionFiles))
 	for i, name := range instructionFiles {
@@ -136,26 +169,32 @@ func readTargets(root *os.Root) ([]target, error) {
 		if err != nil {
 			return nil, fmt.Errorf("inspect %s: %w", name, err)
 		}
+		var dest string
 		switch {
 		case info.Mode()&fs.ModeSymlink != 0:
-			dest, err := root.Readlink(name)
-			if err != nil {
+			if dest, err = root.Readlink(name); err != nil {
 				return nil, fmt.Errorf("read link %s: %w", name, err)
 			}
-			other := otherInstructionFile(name)
-			if path.Clean(strings.ReplaceAll(dest, `\`, "/")) != other {
-				return nil, fmt.Errorf("%s is a link to %s: refusing to write through it (only a link to %s is followed)", name, dest, other)
-			}
-			t.alias = other
-			continue
 		case !info.Mode().IsRegular():
 			return nil, fmt.Errorf("%s is not a regular file", name)
 		}
-		data, err := localfs.Read(root, name, maxInstructionBytes)
-		if err != nil {
-			return nil, fmt.Errorf("read %s: %w", name, err)
+		if dest == "" {
+			data, err := localfs.Read(root, name, maxInstructionBytes)
+			if err != nil {
+				return nil, fmt.Errorf("read %s: %w", name, err)
+			}
+			if opts.GitLinks[name] { // a link git checked out as a file
+				dest = strings.TrimSpace(string(data))
+			} else {
+				t.data, t.exists, t.mode, infos[i] = string(data), true, info.Mode().Perm(), info
+				continue
+			}
 		}
-		t.data, t.exists, t.mode, infos[i] = data, true, info.Mode().Perm(), info
+		other := otherInstructionFile(name)
+		if path.Clean(strings.ReplaceAll(dest, `\`, "/")) != other {
+			return nil, fmt.Errorf("%s is a link to %s: refusing to write through it (only a link to %s is followed)", name, dest, other)
+		}
+		t.alias = other
 	}
 	// The other file must be real for a link to it to count.
 	for i := range targets {
@@ -165,19 +204,61 @@ func readTargets(root *os.Root) ([]target, error) {
 			}
 		}
 	}
-	// Hard links: one file under two names.
-	if infos[0] != nil && infos[1] != nil && os.SameFile(infos[0], infos[1]) {
-		targets[0].inPlace = true
-		targets[1].alias = targets[0].name
+	if err := checkHardLinks(targets, infos); err != nil {
+		return nil, err
+	}
+	// A CLAUDE.md that imports AGENTS.md reads its block from there.
+	if c := &targets[indexOf("CLAUDE.md")]; c.exists && c.alias == "" && importsAgents(c.data) {
+		c.alias, c.imports = "AGENTS.md", true
 	}
 	return targets, nil
 }
 
+// checkHardLinks treats AGENTS.md and CLAUDE.md as one file when they are
+// hard links of each other, and refuses a file hard-linked to anything
+// else: rewriting it would either break that link or change a file outside
+// the pair.
+func checkHardLinks(targets []target, infos []fs.FileInfo) error {
+	pair := infos[0] != nil && infos[1] != nil && os.SameFile(infos[0], infos[1])
+	for i, info := range infos {
+		if info == nil {
+			continue
+		}
+		want := uint64(1)
+		if pair {
+			want = 2
+		}
+		if n, ok := linkCount(info); ok && n > want {
+			return fmt.Errorf("%s has %d hard links (to files besides AGENTS.md and CLAUDE.md): refusing to rewrite it", targets[i].name, n)
+		}
+	}
+	if pair {
+		targets[0].inPlace = true
+		targets[1].alias = targets[0].name
+	}
+	return nil
+}
+
+// importsAgents reports whether a CLAUDE.md imports AGENTS.md: a line @AGENTS.md
+// of its own, outside code blocks.
+func importsAgents(s string) bool {
+	var f fence
+	for _, l := range splitLines(s) {
+		if f.update(l.text) {
+			continue
+		}
+		if t := strings.TrimSpace(l.text); t == "@AGENTS.md" || t == "@./AGENTS.md" {
+			return true
+		}
+	}
+	return false
+}
+
 // aliased reports whether another instruction file is name under another
-// name (a link to it, or a hardlink).
+// name (a link to it, or a hard link).
 func aliased(targets []target, name string) bool {
 	for _, t := range targets {
-		if t.alias == name {
+		if t.alias == name && !t.imports {
 			return true
 		}
 	}
@@ -200,75 +281,57 @@ func otherInstructionFile(name string) string {
 	return instructionFiles[0]
 }
 
-// withBlock returns data with the managed block current (install) or gone.
-// It refuses markers it can't pair, rather than guess where the block ends.
-func withBlock(data []byte, install bool) ([]byte, error) {
-	s := string(data)
-	begin, end := strings.Count(s, beginMarker), strings.Count(s, endMarker)
-	switch {
-	case begin == 0 && end == 0:
-		if !install {
-			return data, nil
-		}
-		if s != "" && !strings.HasSuffix(s, "\n") {
-			s += "\n"
-		}
-		if s != "" {
-			s += "\n"
-		}
-		return []byte(s + block), nil
-	case begin != 1 || end != 1:
-		return nil, fmt.Errorf("found %d %s and %d %s markers; fix them by hand (one of each), then run again", begin, beginMarker, end, endMarker)
-	}
-	i, j := strings.Index(s, beginMarker), strings.Index(s, endMarker)
-	if j < i {
-		return nil, fmt.Errorf("%s comes before %s; fix it by hand, then run again", endMarker, beginMarker)
-	}
-	before, after := s[:i], s[j+len(endMarker):]
-	after = strings.TrimPrefix(strings.TrimPrefix(after, "\r"), "\n")
-	if install {
-		return []byte(before + block + after), nil
-	}
-	// The blank line Install put before the block goes with it.
-	if strings.HasSuffix(before, "\n\n") {
-		before = before[:len(before)-1]
-	}
-	return []byte(before + after), nil
-}
-
-func writeTarget(root *os.Root, t *target, data []byte, targets []target) (Change, error) {
+func writeTarget(root *os.Root, w fileWrite, targets []target) (Change, error) {
+	t := w.t
 	names := t.name
 	for _, o := range targets {
-		if o.alias == t.name {
+		if o.alias == t.name && !o.imports {
 			names = fmt.Sprintf("%s (and %s, the same file)", names, o.name)
 		}
 	}
-	if data == nil {
+	switch {
+	case w.del:
 		if err := root.Remove(t.name); err != nil {
 			return Change{}, fmt.Errorf("delete %s: %w", t.name, err)
 		}
 		return Change{names + " (it held only the block)", "deleted"}, nil
-	}
-	if t.inPlace {
-		f, err := root.OpenFile(t.name, os.O_WRONLY|os.O_TRUNC, 0)
-		if err != nil {
-			return Change{}, fmt.Errorf("open %s: %w", t.name, err)
+	case t.inPlace:
+		if err := writeInPlace(root, t.name, w.data); err != nil {
+			return Change{}, err
 		}
-		_, err = f.Write(data)
-		if err := errors.Join(err, f.Close()); err != nil {
-			return Change{}, fmt.Errorf("write %s: %w", t.name, err)
+	default:
+		if err := localfs.WriteAtomic(root, t.name, []byte(w.data), t.mode); err != nil {
+			return Change{}, err //nolint:wrapcheck // localfs names the file
 		}
-	} else if err := localfs.WriteAtomic(root, t.name, data, t.mode); err != nil {
-		return Change{}, err //nolint:wrapcheck // localfs names the file
 	}
 	switch {
 	case !t.exists:
 		return Change{names, "created"}, nil
-	case bytes.Contains(data, []byte(beginMarker)):
+	case strings.Contains(w.data, beginMarker) || len(w.data) > len(t.data):
 		return Change{names, "updated"}, nil
 	default:
 		return Change{names, "removed the block from"}, nil
 	}
+}
+
+// writeInPlace rewrites a hard-linked file without replacing it: the whole
+// content first, then the length, then a sync.
+func writeInPlace(root *os.Root, name, data string) error {
+	f, err := root.OpenFile(name, os.O_WRONLY, 0)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", name, err)
+	}
+	_, err = f.WriteAt([]byte(data), 0)
+	if err == nil {
+		err = f.Truncate(int64(len(data)))
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if err := errors.Join(err, f.Close()); err != nil {
+		return fmt.Errorf("write %s: %w", name, err)
+	}
+	return nil
 }
 
 // readGuide reads GuideFile: its folder and the file must be real (no

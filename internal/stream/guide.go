@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
+	"strings"
 
 	"github.com/entireio/entire-stream/internal/agentguide"
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
@@ -74,11 +76,15 @@ func runInitAgents(ctx context.Context, args []string, out, errout io.Writer) er
 	if err != nil {
 		return err
 	}
+	links, err := gitLinks(ctx, checkout.Repo)
+	if err != nil {
+		return err
+	}
 	apply := agentguide.Install
 	if *remove {
 		apply = agentguide.Remove
 	}
-	changes, err := apply(checkout.Repo)
+	changes, err := apply(checkout.Repo, agentguide.Options{GitLinks: links})
 	for _, c := range changes {
 		fmt.Fprintf(out, "%s %s\n", c.What, c.Path)
 	}
@@ -89,4 +95,23 @@ func runInitAgents(ctx context.Context, args []string, out, errout io.Writer) er
 		fmt.Fprintln(out, "nothing to change: the guide is already", map[bool]string{false: "in place", true: "out"}[*remove])
 	}
 	return nil
+}
+
+// gitLinks are the instruction files git's index records as symbolic links
+// (mode 120000). A checkout with core.symlinks=false (Git for Windows'
+// default) holds such a link as a regular file with its target in it:
+// init-agents must not append the block to it.
+func gitLinks(ctx context.Context, repo string) (map[string]bool, error) {
+	out, err := exec.CommandContext(ctx, "git", "-C", repo, "ls-files", "-s", "--", "AGENTS.md", "CLAUDE.md").Output() //nolint:gosec // fixed executable and arguments; repo is git's own toplevel
+	if err != nil {
+		return nil, fmt.Errorf("%s: read git's index: %w", initAgentsCmd, err)
+	}
+	links := map[string]bool{}
+	for _, l := range strings.Split(string(out), "\n") {
+		meta, name, ok := strings.Cut(l, "\t") // "<mode> <object> <stage>\t<path>"
+		if ok && strings.HasPrefix(meta, "120000 ") {
+			links[name] = true
+		}
+	}
+	return links, nil
 }

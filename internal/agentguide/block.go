@@ -1,0 +1,150 @@
+package agentguide
+
+import (
+	"fmt"
+	"strings"
+)
+
+// line is one line of an instruction file: its text without the line
+// ending, and its byte offsets in the file (end past the line ending).
+type line struct {
+	text       string
+	start, end int
+}
+
+func splitLines(s string) []line {
+	var lines []line
+	for start := 0; start < len(s); {
+		end := strings.IndexByte(s[start:], '\n')
+		if end < 0 {
+			end = len(s)
+		} else {
+			end += start + 1
+		}
+		lines = append(lines, line{strings.TrimSuffix(strings.TrimSuffix(s[start:end], "\n"), "\r"), start, end})
+		start = end
+	}
+	return lines
+}
+
+// fence follows Markdown's fenced code blocks: a line of three or more `
+// or ~, indented at most three spaces, opens one, and a line of at least as
+// many of the same character closes it.
+type fence struct {
+	char  byte
+	width int
+}
+
+// update reports whether text is inside a code block (its opening and
+// closing lines included).
+func (f *fence) update(text string) bool {
+	t := strings.TrimLeft(text, " ")
+	if len(text)-len(t) > 3 || t == "" || (t[0] != '`' && t[0] != '~') {
+		return f.char != 0
+	}
+	n := len(t) - len(strings.TrimLeft(t, t[:1]))
+	switch {
+	case n < 3:
+		return f.char != 0
+	case f.char == 0:
+		f.char, f.width = t[0], n
+	case t[0] == f.char && n >= f.width && strings.TrimSpace(t[n:]) == "":
+		f.char = 0
+	}
+	return true
+}
+
+// span is where the managed block is in a file: from the start of its begin
+// line to the end of its end line (its line ending included).
+type span struct {
+	start, end int
+	found      bool
+}
+
+// findBlock finds the managed block. A marker counts only as a whole line
+// of its own (spaces around it and a CRLF allowed) outside code blocks; a
+// marker anywhere else (quoted in prose, inside a code block) or markers that
+// don't pair are refused, rather than guess and overwrite the user's text.
+func findBlock(s string) (span, error) {
+	var sp span
+	var f fence
+	begin := -1
+	for i, l := range splitLines(s) {
+		code := f.update(l.text)
+		has := strings.Contains(l.text, beginMarker) || strings.Contains(l.text, endMarker)
+		if !has {
+			continue
+		}
+		t := strings.TrimSpace(l.text)
+		switch {
+		case code:
+			return span{}, fmt.Errorf("line %d: an entire-stream marker inside a code block; move or remove it, then run again", i+1)
+		case t == beginMarker && begin < 0 && !sp.found:
+			begin, sp.start = i, l.start
+		case t == endMarker && begin >= 0:
+			sp.end, sp.found, begin = l.end, true, -1
+		case t == beginMarker || t == endMarker:
+			return span{}, fmt.Errorf("line %d: %s without its pair (or a second block); fix the markers by hand, then run again", i+1, t)
+		default:
+			return span{}, fmt.Errorf("line %d: an entire-stream marker inside other text; init-agents only edits a block whose markers are lines of their own, so move or remove it, then run again", i+1)
+		}
+	}
+	if begin >= 0 {
+		return span{}, fmt.Errorf("%s without %s; fix it by hand, then run again", beginMarker, endMarker)
+	}
+	return sp, nil
+}
+
+// eolOf is the file's line ending: CRLF when its first line ends so.
+func eolOf(s string) string {
+	if i := strings.IndexByte(s, '\n'); i > 0 && s[i-1] == '\r' {
+		return "\r\n"
+	}
+	return "\n"
+}
+
+// blockWith is the block with the line ending eol.
+func blockWith(eol string) string {
+	return strings.ReplaceAll(block, "\n", eol)
+}
+
+// withBlock returns s with the block current. A file without one gets it
+// at the end, after a blank line when s ends with a line ending and after
+// just one when it doesn't (a file without a final newline), so
+// withoutBlock can give s back exactly. An empty, existing file gets a blank
+// line first, so withoutBlock leaves it empty rather than deletes it.
+func withBlock(s string, exists bool) (string, error) {
+	sp, err := findBlock(s)
+	if err != nil {
+		return "", err
+	}
+	eol := eolOf(s)
+	b := blockWith(eol)
+	switch {
+	case sp.found:
+		return s[:sp.start] + b + s[sp.end:], nil
+	case s == "" && !exists:
+		return b, nil
+	default: // "a\n" gets "a\n\n<block>", "a" gets "a\n<block>", "" gets "\n<block>"
+		return s + eol + b, nil
+	}
+}
+
+// withoutBlock returns s without the block, and whether s was the block
+// alone (a file init-agents created). A block at the end takes with it the
+// line ending withBlock put before it.
+func withoutBlock(s string) (rest string, alone bool, err error) {
+	sp, err := findBlock(s)
+	if err != nil || !sp.found {
+		return s, false, err
+	}
+	before, after := s[:sp.start], s[sp.end:]
+	if before == "" && after == "" {
+		return "", true, nil
+	}
+	if after == "" {
+		eol := eolOf(s)
+		before = strings.TrimSuffix(before, eol)
+	}
+	return before + after, false, nil
+}

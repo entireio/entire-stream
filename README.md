@@ -383,16 +383,37 @@ entire stream init-agents --remove   # takes them out
 ```
 
 It writes the guide to `.entire/stream-guide.md` and adds a short block
-between `<!-- entire-stream:begin -->` and `<!-- entire-stream:end -->` to
-`AGENTS.md` and `CLAUDE.md` at the checkout's root (creating them when
-missing). Claude Code, Codex, Cursor, Droid and Pi read those files, so
-their agents get the guide at the start of each session. Nothing else in
-the files changes (Entire's other plugins' blocks, such as brain's
-`entire-agent` block, included), a second run changes nothing, and a
-`CLAUDE.md` that is a link to `AGENTS.md` (or a hardlink) gets the block
-once. Any other link, a `.entire` that is a link, or markers that don't pair
-are refused before anything is written. No agent's settings are touched and
-no hooks are installed; commit the files to share the guide.
+pointing to it to `AGENTS.md` and `CLAUDE.md` at the checkout's root
+(creating them when missing), with lines of the file's own ending (LF or
+CRLF). Claude Code, Codex, Cursor, Droid and Pi read those files, so their
+agents get the guide at the start of each session.
+
+- Only its own block changes: its begin and end markers (`entire-stream:begin`
+  and `entire-stream:end` HTML comments) count only as lines of their own
+  outside code blocks. Everything else in the files stays as it is,
+  Entire's other plugins' blocks (such as brain's `entire-agent` block)
+  included. A second run changes nothing.
+- A marker anywhere else (quoted in a sentence, inside a code block) or
+  markers that don't pair are refused, with nothing written.
+- A `CLAUDE.md` that is a link to `AGENTS.md`, a hard link of it, or a link
+  git checked out as a plain file (`core.symlinks=false`, Git for Windows'
+  default) gets the block once, in `AGENTS.md`. So does a `CLAUDE.md` that
+  imports `AGENTS.md` (an `@AGENTS.md` line).
+- Any other link, a hard link to a file outside the pair, a `.entire` or
+  guide file that is a link, or a file the block would push past 4 MiB is
+  refused before anything is written.
+- `--remove` gives the files back as they were before the block went in:
+  the line before it, a missing final newline and an empty file are kept,
+  and a file is deleted only when it holds the block alone (as when
+  `init-agents` created it).
+- No agent's settings are touched and no hooks are installed. Commit the
+  files to share the guide.
+
+The check only sees edits made with agents' edit tools: a file changed by a
+shell command (`sed -i`, `mv`, a formatter) isn't in `files.edited`
+([follow-up 80](docs/stream-followups.md)). `entire stream list` only reads,
+so the guide tells the agent to run it on its own; `init-agents` is the
+user's to run.
 
 Limits:
 

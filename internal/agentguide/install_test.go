@@ -39,42 +39,47 @@ func missing(t *testing.T, repo, name string) bool {
 	return errors.Is(err, fs.ErrNotExist)
 }
 
-func changed(changes []Change) []string {
+func changed(changes []Change) string {
 	var out []string
 	for _, c := range changes {
 		out = append(out, c.What+" "+c.Path)
 	}
-	return out
+	return strings.Join(out, "; ")
 }
 
 // Install creates the guide and the instruction files, then changes nothing
-// on a second run; Remove takes out exactly what Install added.
+// on a second run; Remove takes out exactly what Install added. The block's
+// import names the guide file, which holds the guide.
 func TestInstallCreatesThenChangesNothing(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
-	changes, err := Install(repo)
+	changes, err := Install(repo, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := strings.Join(changed(changes), "; "), "created .entire/stream-guide.md; created AGENTS.md; created CLAUDE.md"; got != want {
+	if got, want := changed(changes), "created .entire/stream-guide.md; created AGENTS.md; created CLAUDE.md"; got != want {
 		t.Errorf("changes = %q, want %q", got, want)
 	}
-	if read(t, repo, GuideFile) != Guide {
-		t.Error("the guide file isn't Guide")
-	}
-	for _, name := range instructionFiles {
-		if got := read(t, repo, name); got != block {
-			t.Errorf("%s = %q, want the block alone", name, got)
+	var imported string
+	for _, l := range strings.Split(read(t, repo, "CLAUDE.md"), "\n") {
+		if strings.HasPrefix(l, "@") {
+			imported = strings.TrimPrefix(l, "@")
 		}
 	}
-	if changes, err := Install(repo); err != nil || len(changes) != 0 {
+	if imported == "" || read(t, repo, filepath.FromSlash(imported)) != Guide {
+		t.Errorf("CLAUDE.md imports %q, which doesn't hold the guide", imported)
+	}
+	if read(t, repo, "AGENTS.md") != read(t, repo, "CLAUDE.md") {
+		t.Error("AGENTS.md and CLAUDE.md got different blocks")
+	}
+	if changes, err := Install(repo, Options{}); err != nil || len(changes) != 0 {
 		t.Errorf("second Install: %q, %v; want no changes", changed(changes), err)
 	}
-	changes, err = Remove(repo)
+	changes, err = Remove(repo, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := strings.Join(changed(changes), "; "), "deleted AGENTS.md (it held only the block); deleted CLAUDE.md (it held only the block); deleted .entire/stream-guide.md"; got != want {
+	if got, want := changed(changes), "deleted AGENTS.md (it held only the block); deleted CLAUDE.md (it held only the block); deleted .entire/stream-guide.md"; got != want {
 		t.Errorf("Remove changes = %q, want %q", got, want)
 	}
 	for _, name := range append([]string{GuideFile}, instructionFiles...) {
@@ -82,75 +87,118 @@ func TestInstallCreatesThenChangesNothing(t *testing.T) {
 			t.Errorf("%s is still there after Remove", name)
 		}
 	}
-	if changes, err := Remove(repo); err != nil || len(changes) != 0 {
+	if changes, err := Remove(repo, Options{}); err != nil || len(changes) != 0 {
 		t.Errorf("second Remove: %q, %v; want no changes", changed(changes), err)
 	}
 }
 
-// Everything outside the block stays byte for byte (brain's block, a file
-// without a final newline, CRLF lines); a stale block is replaced in place;
-// Remove gives back the files as they were.
-func TestInstallKeepsOtherContent(t *testing.T) {
+// Remove gives every file back exactly as it was: brain's block and CRLF
+// lines (the block gets CRLF too), a file without a final newline, an empty
+// file (kept, not deleted).
+func TestRemoveGivesTheFilesBack(t *testing.T) {
+	t.Parallel()
+	for name, before := range map[string]string{
+		"brain's block, CRLF": "# Project\r\n\r\nUse tabs.\r\n\r\n" + strings.ReplaceAll(brainBlock, "\n", "\r\n"),
+		"no final newline":    "# Notes\nno final newline",
+		"empty":               "",
+		"final newline":       "# Notes\n",
+	} {
+		repo := t.TempDir()
+		write(t, repo, "AGENTS.md", before)
+		if _, err := Install(repo, Options{}); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		got := read(t, repo, "AGENTS.md")
+		if !strings.HasPrefix(got, before) || strings.Count(got, beginMarker) != 1 {
+			t.Errorf("%s: installed AGENTS.md = %q", name, got)
+		}
+		if strings.Contains(before, "\r\n") && strings.Count(got, "\r\n") != strings.Count(got, "\n") {
+			t.Errorf("%s: the block's lines don't end like the file's: %q", name, got)
+		}
+		if _, err := Remove(repo, Options{}); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if missing(t, repo, "AGENTS.md") {
+			t.Errorf("%s: Remove deleted a file the user had", name)
+		} else if got := read(t, repo, "AGENTS.md"); got != before {
+			t.Errorf("%s: AGENTS.md after Remove = %q, want %q", name, got, before)
+		}
+	}
+}
+
+// A stale block (an older guide's wording) is replaced where it is, and
+// Remove takes out only its lines.
+func TestInstallReplacesAStaleBlockInPlace(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
-	agents := "# Project\r\n\r\nUse tabs.\r\n\r\n" + brainBlock
-	claude := "# Notes\nno final newline"
-	write(t, repo, "AGENTS.md", agents)
-	write(t, repo, "CLAUDE.md", claude)
-	write(t, repo, ".entire/agent-guide.md", "brain's guide\n")
-	if _, err := Install(repo); err != nil {
-		t.Fatal(err)
-	}
-	if got, want := read(t, repo, "AGENTS.md"), agents+"\n"+block; got != want {
-		t.Errorf("AGENTS.md = %q, want %q", got, want)
-	}
-	if got, want := read(t, repo, "CLAUDE.md"), claude+"\n\n"+block; got != want {
-		t.Errorf("CLAUDE.md = %q, want %q", got, want)
-	}
-	// A stale block (an older guide's wording) is replaced where it is.
-	stale := "top\n" + beginMarker + "\nold pointer\n" + endMarker + "\nbottom\n"
-	write(t, repo, "AGENTS.md", stale)
-	changes, err := Install(repo)
+	write(t, repo, "AGENTS.md", "top\n  "+beginMarker+"\nold pointer\n"+endMarker+"  \r\nbottom\n")
+	write(t, repo, "CLAUDE.md", block)
+	write(t, repo, GuideFile, Guide)
+	changes, err := Install(repo, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got, want := read(t, repo, "AGENTS.md"), "top\n"+block+"bottom\n"; got != want {
-		t.Errorf("updated AGENTS.md = %q, want %q", got, want)
+		t.Errorf("AGENTS.md = %q, want %q", got, want)
 	}
-	if got := strings.Join(changed(changes), "; "); got != "updated AGENTS.md" {
+	if got := changed(changes); got != "updated AGENTS.md" {
 		t.Errorf("changes = %q, want only AGENTS.md updated", got)
 	}
-	if _, err := Remove(repo); err != nil {
+	if _, err := Remove(repo, Options{}); err != nil {
 		t.Fatal(err)
 	}
 	if got := read(t, repo, "AGENTS.md"); got != "top\nbottom\n" {
 		t.Errorf("AGENTS.md after Remove = %q", got)
 	}
-	if got := read(t, repo, "CLAUDE.md"); got != claude+"\n" {
-		t.Errorf("CLAUDE.md after Remove = %q, want %q", got, claude+"\n")
+}
+
+// A marker that isn't a line of its own outside code blocks, or markers that
+// don't pair, are refused by Install and Remove alike, before anything is
+// written: quoted in prose, the user's text between them must survive.
+func TestMarkersOnlyAsLinesOfTheirOwn(t *testing.T) {
+	t.Parallel()
+	for name, agents := range map[string]string{
+		"quoted in prose": "It writes between `" + beginMarker + "` and\n`" + endMarker + "`.\nKeep this.\n",
+		"one line":        "x " + beginMarker + " y " + endMarker + "\n",
+		"in a code block": "```\n" + block + "```\n",
+		"in a ~~~ block":  "~~~md\n" + beginMarker + "\n~~~\n",
+		"begin only":      "x\n" + beginMarker + "\n",
+		"two blocks":      block + block,
+		"end before":      endMarker + "\n" + beginMarker + "\n",
+		"end only":        endMarker + "\n",
+	} {
+		for _, run := range []func(string, Options) ([]Change, error){Install, Remove} {
+			repo := t.TempDir()
+			write(t, repo, "AGENTS.md", agents)
+			write(t, repo, GuideFile, Guide)
+			if _, err := run(repo, Options{}); err == nil {
+				t.Errorf("%s: succeeded", name)
+			}
+			if read(t, repo, "AGENTS.md") != agents || !missing(t, repo, "CLAUDE.md") || read(t, repo, GuideFile) != Guide {
+				t.Errorf("%s: wrote something before refusing", name)
+			}
+		}
 	}
-	if got := read(t, repo, ".entire/agent-guide.md"); got != "brain's guide\n" {
-		t.Errorf("brain's guide = %q", got)
+	// A code block that only mentions the begin marker's name is fine.
+	repo := t.TempDir()
+	write(t, repo, "AGENTS.md", "```\nentire-stream:begin\n```\n")
+	if _, err := Install(repo, Options{}); err != nil {
+		t.Error(err)
 	}
 }
 
-// Markers that can't be paired are refused before anything is written.
-func TestInstallRefusesBrokenMarkers(t *testing.T) {
+// A file the block would push past the read limit is refused, so
+// init-agents never writes one it can't read back (and --remove).
+func TestInstallRefusesToGrowPastTheLimit(t *testing.T) {
 	t.Parallel()
-	for name, agents := range map[string]string{
-		"begin only": "x\n" + beginMarker + "\n",
-		"two blocks": block + block,
-		"end before": endMarker + "\n" + beginMarker + "\n",
-		"end only":   endMarker + "\n",
-	} {
-		repo := t.TempDir()
-		write(t, repo, "AGENTS.md", agents)
-		if _, err := Install(repo); err == nil {
-			t.Errorf("%s: Install succeeded", name)
-		}
-		if read(t, repo, "AGENTS.md") != agents || !missing(t, repo, "CLAUDE.md") || !missing(t, repo, GuideFile) {
-			t.Errorf("%s: Install wrote something before refusing", name)
-		}
+	repo := t.TempDir()
+	big := strings.Repeat("x", maxInstructionBytes-10) + "\n"
+	write(t, repo, "AGENTS.md", big)
+	if _, err := Install(repo, Options{}); err == nil || !strings.Contains(err.Error(), "would grow past") {
+		t.Errorf("Install: err = %v", err)
+	}
+	if read(t, repo, "AGENTS.md") != big || !missing(t, repo, "CLAUDE.md") {
+		t.Error("Install wrote before refusing")
 	}
 }
 
@@ -164,11 +212,11 @@ func TestInstallFollowsALinkToTheOtherFile(t *testing.T) {
 	if err := os.Symlink("AGENTS.md", filepath.Join(repo, "CLAUDE.md")); err != nil {
 		t.Skip("no symlinks here:", err)
 	}
-	changes, err := Install(repo)
+	changes, err := Install(repo, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := strings.Join(changed(changes), "; "), "created .entire/stream-guide.md; updated AGENTS.md (and CLAUDE.md, the same file)"; got != want {
+	if got, want := changed(changes), "created .entire/stream-guide.md; updated AGENTS.md (and CLAUDE.md, the same file)"; got != want {
 		t.Errorf("changes = %q, want %q", got, want)
 	}
 	if got := read(t, repo, "AGENTS.md"); strings.Count(got, beginMarker) != 1 {
@@ -178,7 +226,7 @@ func TestInstallFollowsALinkToTheOtherFile(t *testing.T) {
 		t.Errorf("CLAUDE.md is no longer a link: %v", err)
 	}
 	write(t, repo, "AGENTS.md", block) // the block alone, CLAUDE.md still linking to it
-	if _, err := Remove(repo); err != nil {
+	if _, err := Remove(repo, Options{}); err != nil {
 		t.Fatal(err)
 	}
 	if missing(t, repo, "AGENTS.md") {
@@ -186,16 +234,79 @@ func TestInstallFollowsALinkToTheOtherFile(t *testing.T) {
 	}
 }
 
-// AGENTS.md and CLAUDE.md as hard links of one file get one block, written in place so the
-// link holds.
-func TestInstallWritesAHardlinkInPlace(t *testing.T) {
+// A link git checked out as a regular file (core.symlinks=false: the file
+// holds the target's name) is a link too: no block appended to it, which
+// would turn it into a regular file for everyone once committed.
+func TestInstallKeepsALinkGitCheckedOutAsAFile(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
 	write(t, repo, "AGENTS.md", "# Shared\n")
-	if err := os.Link(filepath.Join(repo, "AGENTS.md"), filepath.Join(repo, "CLAUDE.md")); err != nil {
-		t.Skip("no hardlinks here:", err)
+	write(t, repo, "CLAUDE.md", "AGENTS.md")
+	links := Options{GitLinks: map[string]bool{"CLAUDE.md": true}}
+	if _, err := Install(repo, links); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := Install(repo); err != nil {
+	if got := read(t, repo, "CLAUDE.md"); got != "AGENTS.md" {
+		t.Errorf("CLAUDE.md = %q, want the link's target untouched", got)
+	}
+	if got := read(t, repo, "AGENTS.md"); strings.Count(got, beginMarker) != 1 {
+		t.Errorf("AGENTS.md = %q, want the block", got)
+	}
+	// A link git records to anything else is refused.
+	write(t, repo, "CLAUDE.md", "docs/claude.md")
+	if _, err := Install(repo, links); err == nil {
+		t.Error("Install wrote with CLAUDE.md a link elsewhere")
+	}
+}
+
+// A CLAUDE.md that imports AGENTS.md gets no block of its own (the import
+// brings AGENTS.md's), and loses one an earlier install put there.
+func TestInstallLeavesAClaudeMdImportingAgentsMd(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	claude := "# Claude\n\n@AGENTS.md\n"
+	write(t, repo, "CLAUDE.md", claude)
+	if _, err := Install(repo, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, repo, "CLAUDE.md"); got != claude {
+		t.Errorf("CLAUDE.md = %q, want it as it was", got)
+	}
+	if got := read(t, repo, "AGENTS.md"); got != block {
+		t.Errorf("AGENTS.md = %q, want the block", got)
+	}
+	write(t, repo, "CLAUDE.md", claude+"\n"+block)
+	if _, err := Install(repo, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, repo, "CLAUDE.md"); got != claude {
+		t.Errorf("CLAUDE.md = %q, want its own block taken out", got)
+	}
+	// An import inside a code block is not one.
+	repo = t.TempDir()
+	write(t, repo, "CLAUDE.md", "```\n@AGENTS.md\n```\n")
+	if _, err := Install(repo, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, repo, "CLAUDE.md"); strings.Count(got, beginMarker) != 1 {
+		t.Errorf("CLAUDE.md = %q, want the block", got)
+	}
+}
+
+// AGENTS.md and CLAUDE.md as hard links of one file get one block, written
+// in place so the link holds; a hard link to a file outside the pair is
+// refused rather than broken or changed.
+func TestInstallAndHardLinks(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("link counts aren't in Windows' FileInfo")
+	}
+	repo := t.TempDir()
+	write(t, repo, "AGENTS.md", "# Shared\n")
+	if err := os.Link(filepath.Join(repo, "AGENTS.md"), filepath.Join(repo, "CLAUDE.md")); err != nil {
+		t.Skip("no hard links here:", err)
+	}
+	if _, err := Install(repo, Options{}); err != nil {
 		t.Fatal(err)
 	}
 	agents, claude := read(t, repo, "AGENTS.md"), read(t, repo, "CLAUDE.md")
@@ -205,7 +316,20 @@ func TestInstallWritesAHardlinkInPlace(t *testing.T) {
 	a, errA := os.Stat(filepath.Join(repo, "AGENTS.md"))
 	c, errC := os.Stat(filepath.Join(repo, "CLAUDE.md"))
 	if errA != nil || errC != nil || !os.SameFile(a, c) {
-		t.Error("the hardlink broke")
+		t.Error("the hard link broke")
+	}
+
+	repo = t.TempDir()
+	outside := filepath.Join(t.TempDir(), "notes.md")
+	write(t, filepath.Dir(outside), "notes.md", "outside\n")
+	if err := os.Link(outside, filepath.Join(repo, "AGENTS.md")); err != nil {
+		t.Skip("no hard links across folders here:", err)
+	}
+	if _, err := Install(repo, Options{}); err == nil || !strings.Contains(err.Error(), "hard links") {
+		t.Errorf("Install: err = %v, want a refusal", err)
+	}
+	if read(t, filepath.Dir(outside), "notes.md") != "outside\n" {
+		t.Error("Install changed a file outside the repository")
 	}
 }
 
@@ -239,7 +363,7 @@ func TestInstallRefusesOtherLinks(t *testing.T) {
 		if err := setup(repo); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Install(repo); err == nil {
+		if _, err := Install(repo, Options{}); err == nil {
 			t.Errorf("%s: Install succeeded", name)
 		}
 		if read(t, filepath.Dir(outside), "outside.md") != "outside\n" {
@@ -248,13 +372,5 @@ func TestInstallRefusesOtherLinks(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(repo, ".git/config")); err == nil && read(t, repo, ".git/config") != "[core]\n" {
 			t.Fatalf("%s: wrote into .git", name)
 		}
-	}
-}
-
-// The block points every agent at the guide file, and Claude Code imports it.
-func TestBlockPointsAtTheGuide(t *testing.T) {
-	t.Parallel()
-	if !strings.Contains(block, "read "+GuideFile) || !strings.Contains(block, "\n@"+GuideFile+"\n") {
-		t.Errorf("block = %q", block)
 	}
 }
