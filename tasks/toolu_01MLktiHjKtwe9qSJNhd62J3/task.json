@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01MLktiHjKtwe9qSJNhd62J3",
+  "agent_id": "afd42b10f37990d2d",
+  "subagent_type": "fork",
+  "task_description": "Rebuild #47 on current main",
+  "token_usage": {
+    "input_tokens": 122,
+    "cache_creation_tokens": 1533625,
+    "cache_read_tokens": 16023292,
+    "output_tokens": 14166,
+    "api_call_count": 61
+  },
+  "started_at": "2026-11-17T10:21:36.630213+07:00",
+  "completed_at": "2026-11-17T11:49:10.766506+07:00"
+}

@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01139Zau8UE4Q1fYnVvP1ZWW",
+  "agent_id": "ad6cb066d1e198eeb",
+  "subagent_type": "general-purpose",
+  "task_description": "Run #5305 viewer locally for a demo",
+  "token_usage": {
+    "input_tokens": 148,
+    "cache_creation_tokens": 129833,
+    "cache_read_tokens": 7873429,
+    "output_tokens": 3741,
+    "api_call_count": 74
+  },
+  "started_at": "2026-11-05T10:49:46.190776-08:00",
+  "completed_at": "2026-11-18T10:10:11.98528+07:00"
+}

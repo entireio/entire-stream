@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_012h25xR1DZMkCSzEB1TEAxj",
+  "agent_id": "a52d73c7d153cce93",
+  "subagent_type": "fork",
+  "task_description": "Build cross-agent live-check instruction",
+  "token_usage": {
+    "input_tokens": 64,
+    "cache_creation_tokens": 71110,
+    "cache_read_tokens": 10085458,
+    "output_tokens": 12536,
+    "api_call_count": 32
+  },
+  "started_at": "2026-11-18T09:55:29.33071+07:00",
+  "completed_at": "2026-11-18T10:10:12.100417+07:00"
+}

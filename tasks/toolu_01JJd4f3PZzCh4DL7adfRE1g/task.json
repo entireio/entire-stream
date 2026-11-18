@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01JJd4f3PZzCh4DL7adfRE1g",
+  "agent_id": "a35e66244afaf1c47",
+  "subagent_type": "fork",
+  "task_description": "Build stream's own agent guide",
+  "token_usage": {
+    "input_tokens": 88,
+    "cache_creation_tokens": 394497,
+    "cache_read_tokens": 15103880,
+    "output_tokens": 37803,
+    "api_call_count": 44
+  },
+  "started_at": "2026-11-18T10:08:47.965279+07:00",
+  "completed_at": "2026-11-18T10:10:12.158991+07:00"
+}
