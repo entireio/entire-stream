@@ -727,7 +727,13 @@ Missing features, gaps for less common options, and robustness.
 - **97. Hooks for the other agents.** _(Agent guide)_ What: the per-edit
     check of 95 for Codex, Droid, Cursor and Pi, through each one's own
     hook or extension mechanism where it has one. Why: 95 covers Claude
-    Code only. Where: `internal/agentguide`, per agent.
+    Code only, and Pi needs it most: in live runs Pi (0.70.2, on
+    claude-haiku-4-5 and on claude-opus-4-5) had the guide's block in its
+    context from AGENTS.md (it quoted it when asked), and with the same
+    text passed through `--append-system-prompt`, yet edited a file another
+    live session had edited without running the check, every time.
+    Claude Code and Codex ran it. Where: `internal/agentguide`, per agent;
+    for Pi, an extension that runs the check before its edit tools.
 
 - **98. Plugins in the CLI's `entire agent-help`.** _(Agent guide)_ What:
     list installed plugins, with a one-line "when to use", in the CLI's

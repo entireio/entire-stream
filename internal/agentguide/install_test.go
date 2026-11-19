@@ -72,6 +72,13 @@ func TestInstallCreatesThenChangesNothing(t *testing.T) {
 	if read(t, repo, "AGENTS.md") != read(t, repo, "CLAUDE.md") {
 		t.Error("AGENTS.md and CLAUDE.md got different blocks")
 	}
+	// The block carries both checks itself: an agent that reads AGENTS.md
+	// but doesn't open the file it points to still gets them.
+	for _, check := range []string{"entire stream list --live --json", "entire stream list --live --touching"} {
+		if !strings.Contains(read(t, repo, "AGENTS.md"), check) || !strings.Contains(Guide, check) {
+			t.Errorf("the block or the guide doesn't say %q", check)
+		}
+	}
 	if changes, err := Install(repo, Options{}); err != nil || len(changes) != 0 {
 		t.Errorf("second Install: %q, %v; want no changes", changed(changes), err)
 	}
