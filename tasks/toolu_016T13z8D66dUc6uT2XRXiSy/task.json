@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_016T13z8D66dUc6uT2XRXiSy",
+  "agent_id": "a6f6371276ab9a4fc",
+  "subagent_type": "pr-review-toolkit:code-reviewer",
+  "task_description": "Adversarial review of CLI PR 3180",
+  "token_usage": {
+    "input_tokens": 60,
+    "cache_creation_tokens": 133176,
+    "cache_read_tokens": 3228954,
+    "output_tokens": 23810,
+    "api_call_count": 30
+  },
+  "started_at": "2026-11-18T13:07:33.865835+07:00",
+  "completed_at": "2026-11-18T13:12:47.730448+07:00"
+}

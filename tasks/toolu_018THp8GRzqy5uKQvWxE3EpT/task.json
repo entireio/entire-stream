@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_018THp8GRzqy5uKQvWxE3EpT",
+  "agent_id": "ad239d5edd3ea98b3",
+  "subagent_type": "fork",
+  "task_description": "Per-agent guide awareness checks",
+  "token_usage": {
+    "input_tokens": 204,
+    "cache_creation_tokens": 6342460,
+    "cache_read_tokens": 35244890,
+    "output_tokens": 45345,
+    "api_call_count": 92
+  },
+  "started_at": "2026-11-18T15:30:28.867204+07:00",
+  "completed_at": "2026-11-18T17:24:18.375273+07:00"
+}
