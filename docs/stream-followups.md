@@ -203,17 +203,27 @@ Sessions or content users lose in ordinary use, and what blocks a wider release.
 
 - **20. Distribution.** _(Dependencies, release and cleanup)_ What exists: a `v*` tag runs
     `.github/workflows/release.yml`, goreleaser (`.goreleaser.yaml`) publishes
-    darwin and linux (amd64, arm64) archives and `checksums.txt` as a GitHub
-    release, `entire-plugin.yml` names the plugin `stream`, and `entire stream
-    version` (and each run log's first line) names the build. Users install
-    with `gh release download` and `entire plugin install <path>` (README).
-    What is left: making the repository public, once it is ready, so
-    `entire plugin install stream` works. Why: the CLI downloads release
-    assets without a token, so while the repository is private the plugin
-    index and URL installs fail. Where: first audit the git history (secrets,
-    fixtures, the `docs/superpowers` specs that are in it), then make the
-    repository public, add `stream` to entireio/plugin-index, and change the
-    README's Install section to `entire plugin install stream`, dropping the
+    darwin, linux and windows (amd64, arm64) archives and `checksums.txt` as a
+    GitHub release, and `entire stream version` (and each run log's first
+    line) names the build. `entire-plugin.yml` names the plugin `stream`,
+    describes it, and sets `agent_help: true`, so a CLI with entireio/cli#3180
+    lists it under the plugins with agent guidance in `entire agent-help` and
+    points agents at `entire stream agent-help`
+    (`cmd/entire-stream/plugin_test.go` keeps the file to the CLI's rules).
+    The CLI reads that file from the repository's root at the release tag and
+    downloads `entire-stream_<version>_<os>_<arch>` archives, checked against
+    `checksums.txt`: what goreleaser already publishes, so no `download_url`
+    is needed. Users install with `gh release download` and `entire plugin
+    install <path>` (README), which records none of that: such an install is
+    listed by name only, with no description and no pointer. What is left:
+    listing `stream` in the plugin index, so `entire plugin install stream`
+    and `entire plugin upgrade stream` work. Why: the CLI downloads release
+    assets without a GitHub login, so while the repository is internal the
+    index and URL installs fail. Where: either make the repository public
+    (first audit the git history: secrets, fixtures, the `docs/superpowers`
+    specs that are in it) or have the CLI download release assets with a
+    login (entireio/cli, e.g. the `gh` token; it would help any internal
+    plugin); then add `stream` to entireio/plugin-index and drop the README's
     `gh release download` steps. Windows archives are `.zip` (holding
     `entire-stream.exe`; the CLI tries `.zip` first on Windows), macOS and
     Linux ones `.tar.gz`: check `entire plugin install` unpacks the Windows
@@ -285,7 +295,11 @@ Sessions or content users lose in ordinary use, and what blocks a wider release.
     on it, check that `entire plugin install`/`upgrade` works while entireio/entire-stream is internal: the
     CLI lists tags with git's credentials but downloads release assets with
     a plain HTTPS GET, so an upgrade from a non-public repo may fail (it
-    would show in `self-update.log`). On Windows this needs a CLI with
+    would show in `self-update.log`). And `entire plugin upgrade` only
+    upgrades plugins installed from the index or a repository: for the
+    README's `gh release download` install (a local plugin) it does nothing,
+    so until the index install exists (follow-up 20) testers update by
+    running the download again. On Windows this needs a CLI with
     entireio/cli#3074: earlier ones can't replace a running
     `bin\entire-stream.exe`, so the upgrade fails while any run is going.
 
