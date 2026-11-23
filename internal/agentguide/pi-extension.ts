@@ -72,7 +72,7 @@ export default function (pi: ExtensionAPI) {
 		if (ctx.hasUI && (await ctx.ui.select(`A teammate's live session edited ${clean(path)}. ${what}`, ["No, don't edit it now", yes])) === yes) return;
 		return {
 			block: true,
-			reason: `${what} ${ctx.hasUI ? "The user said not to edit it now." : "No user to ask: tell the user, and don't edit it until they answer."}`,
+			reason: `${what} ${ctx.hasUI ? "The user said not to edit it now. Don't retry or wait for it to free up: stop, tell the user who is working on it, and ask how to go on." : "No user to ask: tell the user, and don't edit it until they answer."}`,
 		};
 	});
 }
