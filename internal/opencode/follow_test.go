@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -87,6 +88,9 @@ var openCodeVersions = []string{"1.18.33", "2.2.6"}
 
 func newFakeOpenCode(t *testing.T, version string) *fakeOpenCode {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake opencode is a shell script")
+	}
 	base := t.TempDir()
 	folder := filepath.Join(base, "fake")
 	data := filepath.Join(base, "data", "opencode")
@@ -145,7 +149,12 @@ func (o *fakeOpenCode) exports(t *testing.T, file string) {
 
 func (o *fakeOpenCode) write(t *testing.T, name, content string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(o.folder, name), []byte(content), 0o600); err != nil {
+	// Atomically: opencode may read it meanwhile.
+	tmp := filepath.Join(o.folder, name+".tmp")
+	if err := os.WriteFile(tmp, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmp, filepath.Join(o.folder, name)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -187,11 +196,18 @@ func waitFor(t *testing.T, what string, ok func() bool) {
 	}
 }
 
-// follow runs Follow until end is closed (stop) or ctx ends.
+// follow runs Follow until end is closed (stop) or ctx ends. It returns
+// once Follow's first look is done (it waits for a session or started
+// one): a change the test makes while that look's opencode runs would be
+// taken for the run's own (follow-up 100).
 func follow(t *testing.T, o *fakeOpenCode, s Session, st *fakeStarter) (end chan struct{}, done chan error) {
 	t.Helper()
 	end, done = make(chan struct{}), make(chan error, 1)
 	go func() { done <- Follow(t.Context(), o.cfg, s, st, end) }()
+	waitFor(t, "Follow's first look", func() bool {
+		r := o.reports.String()
+		return strings.Contains(r, "Waiting for") || strings.Contains(r, "Streaming OpenCode session") || strings.Contains(r, NotStreaming)
+	})
 	return end, done
 }
 
