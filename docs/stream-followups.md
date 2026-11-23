@@ -667,11 +667,13 @@ Missing features, gaps for less common options, and robustness.
     (`internal/httpapi/live_sessions.go`, `LiveSessionSummary.Open`), then
     `livestream.LiveSessions` (a smaller bound once the server omits it).
 
-- **78. Other agents' edits.** _(Edited files)_ What: `Transcript.Edits` for Pi, Droid
+- **78. Other agents' edits.** _(Edited files)_ What: `Transcript.Edits` for Droid
     and Cursor (and OpenCode once it streams); Codex's is done
-    (`internal/codex/edits.go`, its file changes). Why: only Claude and
-    Codex sessions send `files.edited`, so `list --live --touching` never
-    finds another agent's session. Where: each agent package (an `edits.go` like
+    (`internal/codex/edits.go`, its file changes), and Pi's
+    (`internal/pi/edits.go`, its built-in `edit` and `write`; tools that
+    Pi extensions add aren't counted). Why: only Claude, Pi and Codex
+    sessions send `files.edited`, so `list --live --touching` never
+    finds a Droid or Cursor session. Where: each agent package (an `edits.go` like
     `internal/claude`'s: its edit tools and path fields, its working
     folder); nothing in `sessionsource` or `livestream`.
 
