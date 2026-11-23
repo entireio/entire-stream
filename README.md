@@ -372,13 +372,12 @@ saying so, rather than show sessions that touched nothing.
 `entire stream agent-guide` prints a short guide that tells a coding agent
 to check teammates' live sessions twice. At the start of a task, `entire
 stream list --live --json`: if another session's first prompt looks like
-the same or a related issue, even in other files, tell the user who, in
-which agent and what they asked, and ask whether to coordinate. Before it
-edits a file, `entire stream list --live --touching <path>`: if another
-live session edited it, tell the user who, in which agent and on which
-file, and ask before going ahead. It is information only; the user
-decides. `entire stream agent-help` starts with the same
-text.
+the same or a related issue, even in other files, stop and tell the user
+who, in which agent and what they asked. Before it edits a file, `entire
+stream list --live --touching <path>`: if another live session edited it,
+stop and tell the user who, in which agent and on which file. Either way
+the agent doesn't edit until the user answers; the user decides. `entire
+stream agent-help` starts with the same text.
 
 To have every agent in a repo follow it, run in the checkout:
 
