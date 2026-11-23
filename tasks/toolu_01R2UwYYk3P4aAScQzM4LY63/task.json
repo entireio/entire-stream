@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01R2UwYYk3P4aAScQzM4LY63",
+  "agent_id": "a92e85b502c29637d",
+  "subagent_type": "general-purpose",
+  "task_description": "Mark own session in list --live",
+  "token_usage": {
+    "input_tokens": 214,
+    "cache_creation_tokens": 384097,
+    "cache_read_tokens": 18466811,
+    "output_tokens": 62718,
+    "api_call_count": 106
+  },
+  "started_at": "2026-11-23T11:50:49.597385-08:00",
+  "completed_at": "2026-11-23T12:29:37.122336-08:00"
+}
