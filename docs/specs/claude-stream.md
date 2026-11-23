@@ -829,7 +829,7 @@ which file, and ask before going ahead. `agent-guide` prints it.
 `init-agents` writes it to `.entire/stream-guide.md` and a pointer block
 (`<!-- entire-stream:begin -->` … `<!-- entire-stream:end -->`, with Claude
 Code's `@` import) to the checkout root's `AGENTS.md` and `CLAUDE.md`,
-which Claude Code, Codex, Cursor, Droid and Pi read. It edits only between
+which Claude Code, Codex, OpenCode, Cursor, Droid and Pi read. It edits only between
 its markers, which count only as whole lines (spaces and a CRLF allowed)
 outside fenced code blocks; a marker anywhere else, or markers that don't
 pair, are refused before anything is written, so a sentence quoting them is

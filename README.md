@@ -389,7 +389,7 @@ entire stream init-agents --remove   # takes them out
 It writes the guide to `.entire/stream-guide.md` and adds a short block
 pointing to it to `AGENTS.md` and `CLAUDE.md` at the checkout's root
 (creating them when missing), with lines of the file's own ending (LF or
-CRLF). Claude Code, Codex, Cursor, Droid and Pi read those files, so their
+CRLF). Claude Code, Codex, OpenCode, Cursor, Droid and Pi read those files, so their
 agents get the guide at the start of each session.
 
 - Only its own block changes: its begin and end markers (`entire-stream:begin`

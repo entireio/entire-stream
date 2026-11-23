@@ -31,7 +31,7 @@ const initAgentsAbout = `Puts entire stream's guide for coding agents in this re
 to ` + agentguide.GuideFile + ` and adds a short block pointing to it to
 AGENTS.md and CLAUDE.md at the repository's root (creating them when
 missing), between <!-- entire-stream:begin --> and <!-- entire-stream:end -->.
-Claude Code, Codex, Cursor, Droid and Pi read those files, so their agents
+Claude Code, Codex, OpenCode, Cursor, Droid and Pi read those files, so their agents
 check teammates' live sessions before editing. Nothing else in the files
 changes (other tools' blocks included), and no agent's settings are
 touched. Running it again updates the block and the guide; --remove takes
