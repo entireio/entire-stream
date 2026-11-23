@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01FgTXaa1RuKheoaQJMohHQK",
+  "agent_id": "a55a89293080e45d3",
+  "subagent_type": "general-purpose",
+  "task_description": "OpenCode awareness checks",
+  "token_usage": {
+    "input_tokens": 112,
+    "cache_creation_tokens": 109193,
+    "cache_read_tokens": 5449499,
+    "output_tokens": 26898,
+    "api_call_count": 56
+  },
+  "started_at": "2026-11-23T11:06:43.974003-08:00",
+  "completed_at": "2026-11-23T11:30:21.287681-08:00"
+}
