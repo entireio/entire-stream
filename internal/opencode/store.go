@@ -62,13 +62,35 @@ func openLogDir(repo string) (*os.Root, error) {
 	return dir, nil
 }
 
-// logSize is the size of session id's log, 0 when there is none.
-func logSize(cfg Config, id string) int64 {
-	info, err := os.Lstat(logPath(cfg, id))
-	if err != nil || !info.Mode().IsRegular() {
-		return 0
+// readLogDir lists the folder of the session logs, read only, never
+// through a symbolic link; none when it (or a folder above it) is missing.
+func readLogDir(repo string) ([]fs.DirEntry, error) {
+	dir, err := os.OpenRoot(repo)
+	if err != nil {
+		return nil, fmt.Errorf("open the checkout: %w", err)
 	}
-	return info.Size()
+	for _, name := range logDir {
+		child, err := localfs.Child(dir, name)
+		_ = dir.Close()
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("the session logs' folder: %w", err)
+		}
+		dir = child
+	}
+	defer dir.Close()
+	f, err := dir.Open(".")
+	if err != nil {
+		return nil, fmt.Errorf("the session logs' folder: %w", err)
+	}
+	defer f.Close()
+	entries, err := f.ReadDir(-1)
+	if err != nil {
+		return nil, fmt.Errorf("the session logs' folder: %w", err)
+	}
+	return entries, nil
 }
 
 // sessionLog appends a session's message snapshots to its log.
@@ -95,7 +117,7 @@ func createLog(repo, id string) error {
 		return err
 	}
 	defer dir.Close()
-	f, err := localfs.OpenAppend(dir, logName(id), 0o600)
+	f, err := localfs.OpenAppend(dir, logName(id))
 	if err != nil {
 		return fmt.Errorf("the session log: %w", err)
 	}
@@ -118,7 +140,7 @@ func openLog(repo, id string) (*sessionLog, error) {
 		_ = dir.Close()
 		return nil, err
 	}
-	if l.f, err = localfs.OpenAppend(dir, l.name, 0o600); err != nil {
+	if l.f, err = localfs.OpenAppend(dir, l.name); err != nil {
 		_ = dir.Close()
 		return nil, fmt.Errorf("the session log: %w", err)
 	}

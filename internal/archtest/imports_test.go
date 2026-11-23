@@ -17,6 +17,7 @@ import (
 const (
 	module  = "github.com/entireio/entire-stream"
 	netHTTP = "net/http"
+	cobra   = "github.com/spf13/cobra"
 )
 
 // layer is one row of the architecture's import table.
@@ -38,6 +39,7 @@ var layers = []layer{
 		module + "/internal/livestream",
 		"github.com/entireio/cli/redact",
 		"github.com/entireio/cli/transcript",
+		"golang.org/x/text/unicode/norm",
 	}, forbidden: []string{netHTTP}},
 	{pkg: module + "/internal/claude", allowed: []string{
 		module + "/internal/sessionsource",
@@ -67,40 +69,105 @@ var layers = []layer{
 		module + "/internal/localfs",
 		"github.com/entireio/cli/transcript",
 	}, forbidden: []string{netHTTP}},
+	{pkg: module + "/internal/codex", allowed: []string{
+		module + "/internal/sessionsource",
+		module + "/internal/trigger",
+		module + "/internal/localfs",
+		"github.com/entireio/cli/transcript",
+		// A resumed session's combined log holds its lines redacted.
+		"github.com/entireio/cli/redact",
+	}, forbidden: []string{netHTTP}},
 	{pkg: module + "/internal/opencode", allowed: []string{
 		module + "/internal/sessionsource",
 		module + "/internal/trigger",
 		module + "/internal/localfs",
-		"github.com/entireio/cli/redact",
 		"github.com/entireio/cli/transcript",
+		// The session log holds each exported message redacted.
+		"github.com/entireio/cli/redact",
 	}, forbidden: []string{netHTTP}},
 	{pkg: module + "/internal/entireapi"},
-	{pkg: module + "/internal/streamcmd", allowed: []string{
-		module + "/internal/claude",
-		module + "/internal/pi",
-		module + "/internal/droid",
-		module + "/internal/cursor",
-		module + "/internal/opencode",
+	{pkg: module + "/internal/selfupdate", stdlibOnly: true},
+	{pkg: module + "/internal/stream/agentrun", allowed: []string{
 		module + "/internal/sessionsource",
 		module + "/internal/livestream",
 		module + "/internal/entireapi",
+		module + "/internal/selfupdate",
 		module + "/internal/localfs",
+		cobra,
+	}},
+	// Each agent's command uses agentrun and its own agent package, never
+	// another agent's.
+	{pkg: module + "/internal/stream/claude", allowed: []string{
+		module + "/internal/stream/agentrun",
+		module + "/internal/claude",
+		cobra,
+	}},
+	{pkg: module + "/internal/stream/pi", allowed: []string{
+		module + "/internal/stream/agentrun",
+		module + "/internal/pi",
+		cobra,
+	}},
+	{pkg: module + "/internal/stream/droid", allowed: []string{
+		module + "/internal/stream/agentrun",
+		module + "/internal/droid",
+		cobra,
+	}},
+	{pkg: module + "/internal/stream/cursor", allowed: []string{
+		module + "/internal/stream/agentrun",
+		module + "/internal/cursor",
+		cobra,
+	}},
+	{pkg: module + "/internal/stream/codex", allowed: []string{
+		module + "/internal/stream/agentrun",
+		module + "/internal/codex",
+		cobra,
+	}},
+	{pkg: module + "/internal/stream/opencode", allowed: []string{
+		module + "/internal/stream/agentrun",
+		module + "/internal/opencode",
+		cobra,
+	}},
+	// The root command routes to the agents' commands.
+	{pkg: module + "/internal/stream", allowed: []string{
+		module + "/internal/stream/agentrun",
+		module + "/internal/stream/claude",
+		module + "/internal/stream/pi",
+		module + "/internal/stream/droid",
+		module + "/internal/stream/cursor",
+		module + "/internal/stream/codex",
+		module + "/internal/stream/opencode",
+		module + "/internal/livestream",
+		cobra,
+		// list's table, styled as the entire CLI styles its own: when (the
+		// CLI's interactive.ShouldStyle), its palette, Lip Gloss to apply it.
+		"github.com/charmbracelet/lipgloss",
+		"github.com/entireio/cli/cmd/entire/cli/interactive",
+		"github.com/entireio/cli/cmd/entire/cli/palette",
 	}},
 }
 
 // final lists the final implementation's packages: the live stream to
 // entire-api and its commands.
 var final = []string{
-	module + "/internal/streamcmd",
+	module + "/internal/stream",
+	module + "/internal/stream/agentrun",
+	module + "/internal/stream/claude",
+	module + "/internal/stream/pi",
+	module + "/internal/stream/droid",
+	module + "/internal/stream/cursor",
+	module + "/internal/stream/codex",
+	module + "/internal/stream/opencode",
 	module + "/internal/claude",
 	module + "/internal/pi",
 	module + "/internal/droid",
 	module + "/internal/trigger",
 	module + "/internal/cursor",
+	module + "/internal/codex",
 	module + "/internal/opencode",
 	module + "/internal/sessionsource",
 	module + "/internal/livestream",
 	module + "/internal/entireapi",
+	module + "/internal/selfupdate",
 	module + "/cmd/entire-stream",
 	module + "/tools/stream-replay",
 	module + "/tools/live-session-fake",
@@ -111,6 +178,8 @@ var final = []string{
 var shared = []string{
 	module + "/internal/localfs",
 	module + "/internal/archtest",
+	module + "/internal/agentcontract",
+	module + "/internal/stream/streamtest",
 }
 
 // listed is the part of `go list -json` this test reads.

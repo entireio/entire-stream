@@ -69,7 +69,7 @@ type expectation struct {
 // the rules. It prints what it compared and returns errMismatch on a
 // difference.
 func checkSnapshot(ctx context.Context, o options, creds *entireapi.Resolver, out io.Writer) error {
-	src, err := readTranscript(o.transcript)
+	src, err := readTranscripts(o.transcripts)
 	if err != nil {
 		return err
 	}
@@ -105,6 +105,20 @@ func checkSnapshot(ctx context.Context, o options, creds *entireapi.Resolver, ou
 	}
 	fmt.Fprintln(out, "MATCH")
 	return nil
+}
+
+// readTranscripts is each path's complete lines, in order: what a stream
+// of them sends.
+func readTranscripts(paths []string) ([]byte, error) {
+	var all []byte
+	for _, p := range paths {
+		src, err := readTranscript(p)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, src...)
+	}
+	return all, nil
 }
 
 // readTranscript reads path up to its last complete line: what a stream

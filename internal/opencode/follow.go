@@ -295,6 +295,7 @@ func (f *follower) start() bool {
 		CWD:        repo,
 		NewAdapter: func() sessionsource.Adapter { return newAdapter() },
 		Open:       func() (*os.File, error) { return openLogRead(repo, id) },
+		Edits:      editNaming(repo, f.s.Dir),
 	}
 	started, err := f.starter.Start(f.ctx, tr)
 	if err != nil {

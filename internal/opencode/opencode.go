@@ -64,14 +64,12 @@ type Session struct {
 	found bool // from Expect, Locate or Latest
 }
 
-// Listed is one of the checkout's sessions, as List found it.
+// Listed is one of the checkout's sessions, as List found it: its session
+// log here.
 type Listed struct {
 	ID       string
-	Dir      string    // the folder it ran in
-	Modified time.Time // OpenCode's last update of it
-	// Size is the size of the session's log in this checkout (what was
-	// streamed of it), 0 when there is none.
-	Size int64
+	Modified time.Time // the log's last write
+	Size     int64     // the log's size
 }
 
 // sessionIDPattern is what an OpenCode session ID is: "ses_" and letters

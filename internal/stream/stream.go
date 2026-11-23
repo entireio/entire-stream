@@ -1,0 +1,187 @@
+// Package stream is entire stream, the Entire external command that
+// streams Claude Code, Pi, Factory AI Droid, Cursor, Codex and OpenCode
+// sessions to entire-api's live sessions. Each agent's command is its own
+// package (claude, pi, droid, cursor, codex, opencode), on what they share
+// (agentrun); this one is the root command, attach and list, which route a
+// session to its agent's package, and version.
+package stream
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+
+	"github.com/entireio/entire-stream/internal/stream/agentrun"
+	"github.com/entireio/entire-stream/internal/stream/claude"
+	"github.com/entireio/entire-stream/internal/stream/codex"
+	"github.com/entireio/entire-stream/internal/stream/cursor"
+	"github.com/entireio/entire-stream/internal/stream/droid"
+	"github.com/entireio/entire-stream/internal/stream/opencode"
+	"github.com/entireio/entire-stream/internal/stream/pi"
+	"github.com/spf13/cobra"
+)
+
+// ExitCodeError carries the exit code of the agent an agent command ran, so
+// the command exits with it.
+type ExitCodeError = agentrun.ExitCodeError
+
+// Run is the command's entry point, with injectable I/O for tests.
+func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer) error {
+	root := newRootCmd(in, out, errout)
+	root.SetArgs(args)
+	return root.ExecuteContext(ctx) //nolint:wrapcheck // the subcommand's own error, as main reports it
+}
+
+// The groups of entire stream's commands in its help.
+const (
+	agentsGroup = "agents"
+	otherGroup  = "other"
+)
+
+// newRootCmd is entire stream: it does nothing itself, so cobra lists its
+// subcommands. Each subcommand parses its own arguments (flags, -h and
+// what follows --), so cobra passes them through untouched.
+func newRootCmd(in io.Reader, out, errout io.Writer) *cobra.Command {
+	root := &cobra.Command{
+		Use:         "stream",
+		Annotations: map[string]string{cobra.CommandDisplayNameAnnotation: "entire stream"},
+		Short:       "Stream Claude Code, Pi, Droid, Cursor, Codex and OpenCode sessions to Entire, live",
+		// main prints the error; an agent's exit code is not a usage error.
+		SilenceErrors:     true,
+		SilenceUsage:      true,
+		CompletionOptions: cobra.CompletionOptions{DisableDefaultCmd: true},
+	}
+	root.SetIn(in)
+	root.SetOut(out)
+	root.SetErr(errout)
+	// The agents' commands, then the rest (help included).
+	root.AddGroup(
+		&cobra.Group{ID: agentsGroup, Title: "Run an agent here and stream its session:"},
+		&cobra.Group{ID: otherGroup, Title: "Other commands:"},
+	)
+	root.SetHelpCommandGroupID(otherGroup)
+	// The commands that launch or attach to an agent keep testers on the
+	// latest release (temporary, see selfupdate).
+	selfUpdate := func(cmd *cobra.Command, args []string) {
+		if !asksHelp(args) { // -h runs nothing
+			agentrun.SelfUpdate(cmd.Context(), errout)
+		}
+	}
+	for _, cmd := range []*cobra.Command{
+		claude.Command(in, out, errout),
+		pi.Command(in, out, errout),
+		droid.Command(in, out, errout),
+		cursor.Command(in, out, errout),
+		codex.Command(in, out, errout),
+		opencode.Command(in, out, errout),
+	} {
+		cmd.GroupID = agentsGroup
+		cmd.PreRun = selfUpdate
+		root.AddCommand(cmd)
+	}
+	for _, cmd := range []*cobra.Command{
+		agentrun.Command(attachCmd, "Stream a session that is already open, until Ctrl-C", func(ctx context.Context, args []string) error {
+			return runAttach(ctx, args, errout)
+		}),
+		agentrun.Command("list", "List this checkout's sessions", func(ctx context.Context, args []string) error {
+			return runList(ctx, args, out, errout)
+		}),
+		agentrun.Command(versionCmd, "Print this build's version", func(_ context.Context, args []string) error {
+			return runVersion(args, out, errout)
+		}),
+	} {
+		cmd.GroupID = otherGroup
+		if cmd.Name() == attachCmd {
+			cmd.PreRun = selfUpdate
+		}
+		root.AddCommand(cmd)
+	}
+	agentHelpCmd := agentrun.Command("agent-help", "Help for agents, as text or --json", func(_ context.Context, args []string) error {
+		asJSON := slices.Contains(args, "--json")
+		args = slices.DeleteFunc(slices.Clone(args), func(a string) bool { return a == "--json" })
+		if len(args) == 1 && (isHelp(args[0]) || args[0] == "help") {
+			args = nil // agent-help's own help is the whole help
+		}
+		help, err := fullHelp(args)
+		if err != nil {
+			return err
+		}
+		return agentHelp(asJSON, help, out)
+	})
+	agentHelpCmd.Hidden = true
+	root.AddCommand(agentHelpCmd)
+	return root
+}
+
+// isHelp is whether a is a help flag, as the flag package reads it.
+func isHelp(a string) bool { return a == "-h" || a == "-help" || a == "--help" || a == "--h" }
+
+// asksHelp is whether a command's arguments ask for its -h: a help flag
+// before "--" (what follows goes to the agent).
+func asksHelp(args []string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		if isHelp(a) {
+			return true
+		}
+	}
+	return false
+}
+
+// fullHelp is what agent-help prints: for no command, entire stream's
+// list of commands followed by each listed command's own help (its usage,
+// flags and examples), so an agent learns how to call them; for a command,
+// that command's help.
+func fullHelp(args []string) (string, error) {
+	var help bytes.Buffer
+	root := newRootCmd(strings.NewReader(""), &help, &help) // the help, written to help
+	if len(args) > 0 {
+		cmd, rest, err := root.Find(args)
+		if err != nil || cmd == root || len(rest) > 0 || cmd.Hidden {
+			return "", fmt.Errorf("agent-help: unknown command %q: see entire stream agent-help", strings.Join(args, " "))
+		}
+		cmd.HelpFunc()(cmd, nil)
+		return help.String(), nil
+	}
+	root.InitDefaultHelpCmd() // as entire stream -h shows them
+	root.InitDefaultHelpFlag()
+	if err := root.Help(); err != nil {
+		return "", fmt.Errorf("write help: %w", err)
+	}
+	for _, group := range []string{agentsGroup, otherGroup} { // as the list
+		for _, cmd := range root.Commands() {
+			if cmd.GroupID != group || !cmd.IsAvailableCommand() || cmd.Name() == "help" {
+				continue
+			}
+			fmt.Fprintf(&help, "\n## entire stream %s\n\n", cmd.Name())
+			cmd.HelpFunc()(cmd, nil)
+		}
+	}
+	return help.String(), nil
+}
+
+// agentHelp is entire stream agent-help: help as text, or asJSON as the
+// plugin's JSON help.
+func agentHelp(asJSON bool, help string, out io.Writer) error {
+	if asJSON {
+		v := struct {
+			Name     string `json:"name"`
+			Audience string `json:"audience"`
+			Help     string `json:"help"`
+		}{"stream", "user-owned", help}
+		if err := json.NewEncoder(out).Encode(v); err != nil {
+			return fmt.Errorf("write agent help: %w", err)
+		}
+		return nil
+	}
+	if _, err := io.WriteString(out, help); err != nil {
+		return fmt.Errorf("write help: %w", err)
+	}
+	return nil
+}

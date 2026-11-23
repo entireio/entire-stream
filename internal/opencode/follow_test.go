@@ -233,7 +233,7 @@ func TestFollowFindsTheNewSession(t *testing.T) {
 			if got := st.started(); got[0] != testID {
 				t.Fatalf("started %v, want %s", got, testID)
 			}
-			waitFor(t, "its first export", func() bool { return logSize(o.cfg, testID) > 0 })
+			waitFor(t, "its first export", func() bool { return testLogSize(o.cfg) > 0 })
 
 			o.exports(t, "v1_3.json") // the last changes, written as opencode exits
 			close(end)
@@ -305,11 +305,11 @@ func TestFollowRetriesAFailedExport(t *testing.T) {
 			if !strings.Contains(o.reports.String(), "database is locked") {
 				t.Errorf("the report does not say why:\n%s", o.reports.String())
 			}
-			if n := logSize(o.cfg, testID); n != 0 {
+			if n := testLogSize(o.cfg); n != 0 {
 				t.Fatalf("the failed export wrote %d bytes", n)
 			}
 			o.touch(t)
-			waitFor(t, "the retry", func() bool { return logSize(o.cfg, testID) > 0 })
+			waitFor(t, "the retry", func() bool { return testLogSize(o.cfg) > 0 })
 			close(end)
 			finished(t, done)
 			if got, want := fold(t, readLog(t, o.cfg.Repo, testID)), wantFold(t, fixture(t, "v1_2.json")); !bytes.Equal(got, want) {
@@ -348,7 +348,7 @@ func TestFollowIgnoresItsOwnRuns(t *testing.T) {
 			done := make(chan error, 1)
 			var runs int
 			go func() { done <- Follow(ctx, o.cfg, s, st, nil) }()
-			waitFor(t, "the first export", func() bool { return logSize(o.cfg, testID) > 0 })
+			waitFor(t, "the first export", func() bool { return testLogSize(o.cfg) > 0 })
 			size := func() int64 {
 				info, err := os.Stat(filepath.Join(o.cfg.DataDir, "opencode.db-wal"))
 				if err != nil {
@@ -389,11 +389,11 @@ func TestFollowExportsAChangeMadeWhileOpenCodeRan(t *testing.T) {
 			}
 			st := &fakeStarter{}
 			end, done := follow(t, o, s, st)
-			waitFor(t, "the first export", func() bool { return logSize(o.cfg, testID) > 0 })
-			first := logSize(o.cfg, testID)
+			waitFor(t, "the first export", func() bool { return testLogSize(o.cfg) > 0 })
+			first := testLogSize(o.cfg)
 			time.Sleep(minGap + poll) // past the confirming export
 			o.exports(t, "v1_2.json") // no touch: the database looks as the last run left it
-			waitFor(t, "the change exported while active", func() bool { return logSize(o.cfg, testID) > first })
+			waitFor(t, "the change exported while active", func() bool { return testLogSize(o.cfg) > first })
 			close(end)
 			finished(t, done)
 			if got, want := fold(t, readLog(t, o.cfg.Repo, testID)), wantFold(t, fixture(t, "v1_2.json")); !bytes.Equal(got, want) {
@@ -442,4 +442,13 @@ func TestFollowConfirmsAQuietExport(t *testing.T) {
 			finished(t, done)
 		})
 	}
+}
+
+// testLogSize is the size of testID's log, 0 when there is none.
+func testLogSize(cfg Config) int64 {
+	info, err := os.Lstat(logPath(cfg, testID))
+	if err != nil || !info.Mode().IsRegular() {
+		return 0
+	}
+	return info.Size()
 }

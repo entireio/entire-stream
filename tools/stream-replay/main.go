@@ -1,9 +1,9 @@
-// Command stream-replay streams a Claude (or, with --agent pi, droid,
-// cursor or opencode, a Pi, Factory AI Droid, Cursor or OpenCode) transcript file to entire-api's
-// live-session ingest as if the agent were writing it: it copies the
-// transcript into a working file line by line at a steady pace and streams
-// that file through sessionsource and livestream, with the token and repo
-// target from the entire CLI (entireapi). It is a developer tool for
+// Command stream-replay streams a Claude (or, with --agent pi, droid, cursor,
+// codex or opencode, a Pi, Factory AI Droid, Cursor, Codex or OpenCode)
+// transcript file to entire-api's live-session ingest as if the agent were
+// writing it: it copies the transcript into a working file line by line at
+// a steady pace and streams that file through sessionsource and livestream,
+// with the token and repo target from the entire CLI (entireapi). It is a developer tool for
 // checking the stream against a real server (plan phase 4) and has no
 // agent, hooks or file watching.
 //
@@ -66,15 +66,27 @@ var agents = map[string]agent{
 	"pi":     {name: "Pi", label: "pi", adapter: func() sessionsource.Adapter { return transcript.NewPiAdapter() }},
 	"droid":  {name: "Factory AI Droid", label: "factoryai-droid", adapter: func() sessionsource.Adapter { return transcript.NewDroidAdapter() }},
 	"cursor": {name: "Cursor", label: "cursor", adapter: func() sessionsource.Adapter { return transcript.NewCursorAdapter() }},
+	// A Codex session's saved rollout (sessions/<y>/<m>/<d>/rollout-…-<id>.jsonl),
+	// read as `entire stream codex` and `attach codex:` read it.
+	codexAgent: {name: "Codex", label: codexAgent, adapter: func() sessionsource.Adapter { return transcript.NewCodexRolloutAdapter() }},
 	// An OpenCode transcript is entire stream's session log
 	// (.entire/tmp/opencode/<id>.redacted.jsonl), not an export.
 	"opencode": {name: opencode.AgentName, label: "opencode", adapter: opencode.NewAdapter, export: opencode.LogExport},
 }
 
+// codexAgent is --agent codex, also the CLI's label for Codex lines.
+const codexAgent = "codex"
+
+// agentHelp is --agent's help.
+const agentHelp = "the transcript's `AGENT`: claude, pi, droid, cursor, codex or opencode. For codex the transcript is a " +
+	"session's saved rollout, as entire stream codex and attach codex: stream it; for opencode, entire stream's session log " +
+	"(.entire/tmp/opencode/<id>.redacted.jsonl)"
+
 // options are the command's flags.
 type options struct {
 	agent        agent
-	transcript   string
+	transcript   string   // the first --transcript
+	transcripts  fileList // every --transcript, in order
 	work         string
 	session      string
 	state        string
@@ -109,8 +121,9 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	var o options
 	fs := flag.NewFlagSet("stream-replay", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	agentName := fs.String("agent", "claude", "the transcript's `AGENT`: claude, pi, droid, cursor or opencode (entire stream's session log)")
-	fs.StringVar(&o.transcript, "transcript", "", "transcript `FILE` to replay (required)")
+	agentName := fs.String("agent", "claude", agentHelp)
+	fs.Var(&o.transcripts, "transcript", "transcript `FILE` to replay (required); for --agent codex, repeat it for a resumed "+
+		"session's continuation files in order (rollout-…-<id>.jsonl, then each rollout-…-<id>_<window>.jsonl): their lines are read as one transcript, as attach codex: streams them")
 	fs.StringVar(&o.work, "work", "", "working transcript `FILE` the replay appends to (default: a new temporary directory); required with --resume")
 	fs.StringVar(&o.session, "session", "", "session `ID` to stream as (default: replay-<time>)")
 	fs.StringVar(&o.state, "state", "", "stream state `DIR` (default: streams next to the working file)")
@@ -128,7 +141,7 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	fs.StringVar(&o.outageProxy, "outage-proxy", "", "run only an outage proxy listening on `ADDR`, forwarding to --api's host")
 	fs.Usage = func() {
 		fmt.Fprintf(stderr, "Usage: stream-replay --transcript FILE [flags]\n\n"+
-			"Replays a Claude, Pi, Droid or Cursor transcript into a working file line by line and streams it\n"+
+			"Replays a Claude, Pi, Droid, Cursor or Codex transcript into a working file line by line and streams it\n"+
 			"to entire-api's live-session ingest, imitating a live session.\n\nFlags:\n")
 		fs.VisitAll(func(f *flag.Flag) {
 			if hiddenFlags[f.Name] {
@@ -145,15 +158,20 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	if err := fs.Parse(args); err != nil {
 		return o, err //nolint:wrapcheck // flag already printed the error; ErrHelp must stay recognizable
 	}
+	if len(o.transcripts) > 0 {
+		o.transcript = o.transcripts[0]
+	}
 	var known bool
 	if o.agent, known = agents[*agentName]; !known {
-		return o, fmt.Errorf("--agent %q: want claude, pi, droid, cursor or opencode", *agentName)
+		return o, fmt.Errorf("--agent %q: want claude, pi, droid, cursor, codex or opencode", *agentName)
 	}
 	switch {
 	case fs.NArg() > 0:
 		return o, fmt.Errorf("unexpected arguments: %v", fs.Args())
 	case o.outageProxy != "":
 		return o, nil
+	case len(o.transcripts) > 1 && *agentName != codexAgent:
+		return o, errors.New("--transcript is given once, except for --agent codex (a session's continuation files)")
 	case o.transcript == "":
 		return o, errors.New("--transcript is required (see -h)")
 	case o.check && o.session == "":
@@ -184,11 +202,34 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	return replay(ctx, o, stdout)
 }
 
+// fileList is a repeatable flag's files.
+type fileList []string
+
+func (l *fileList) String() string { return strings.Join(*l, ",") }
+
+func (l *fileList) Set(v string) error {
+	*l = append(*l, v)
+	return nil
+}
+
+// source is the transcript to replay: the one file as it is, or several
+// files' complete lines, in order.
+func (o options) source() ([]byte, error) {
+	if len(o.transcripts) == 1 {
+		src, err := os.ReadFile(o.transcript)
+		if err != nil {
+			return nil, fmt.Errorf("read the transcript: %w", err)
+		}
+		return src, nil
+	}
+	return readTranscripts(o.transcripts)
+}
+
 // replay streams o.transcript through a working file.
 func replay(ctx context.Context, o options, out io.Writer) error {
-	src, err := os.ReadFile(o.transcript)
+	src, err := o.source()
 	if err != nil {
-		return fmt.Errorf("read the transcript: %w", err)
+		return err
 	}
 	lines := splitLines(src)
 	if o.session == "" {

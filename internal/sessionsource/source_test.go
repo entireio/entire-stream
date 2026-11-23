@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -42,7 +43,7 @@ func fileTranscript(path string) Transcript {
 		Agent:      "Claude Code",
 		CWD:        "/work/repo",
 		NewAdapter: func() Adapter { return transcript.NewClaudeAdapter() },
-		Open:       func() (*os.File, error) { return os.Open(path) },
+		Open:       func() (*os.File, error) { return openShared(path) },
 	}
 }
 
@@ -74,7 +75,7 @@ func newTestSource(t *testing.T, tr Transcript) *source {
 // reads is redacted for real.
 func newUncachedSource(t *testing.T, tr Transcript) *source {
 	t.Helper()
-	s, err := newSource(tr, Options{CLIVersion: "0.1.0"})
+	s, err := newSource(tr, Options{CLIVersion: "0.1.0", StreamVersion: "1.2.0"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,11 +350,96 @@ func TestLinesWithoutRecordsTakeNoSeq(t *testing.T) {
 	}
 }
 
+// Each records event tells the transcript bytes its line ends at (its
+// start when another event of the line, a config, follows it), and
+// Position the bytes up to the last whole line read: lines that produce no
+// event count, a line not yet whole doesn't.
+func TestEventsTellTheirTranscriptPosition(t *testing.T) {
+	data := readFixture(t, fixtures[0])
+	var starts, ends []int64 // each line that produces a records event
+	a := transcript.NewClaudeAdapter()
+	end := int64(0)
+	for line := range bytes.Lines(data) {
+		start := end
+		end += int64(len(line))
+		if len(a.Feed(line)) > 0 {
+			starts, ends = append(starts, start), append(ends, end)
+		}
+	}
+	silent := `{"type":"summary","summary":"s","leafUuid":"x"}` + "\n"
+	partial := `{"type":"assistant","timestamp":"2026-03-18T01:00:00.000Z"`
+	path := writeTemp(t, append(bytes.Clone(data), silent+partial...))
+	s := newTestSource(t, fileTranscript(path))
+	events := drain(t, s)
+	i := 0
+	for n, e := range events {
+		if e.Kind != kindRecords {
+			continue
+		}
+		if i >= len(ends) {
+			t.Fatalf("more than %d records events", len(ends))
+		}
+		want := ends[i]
+		if n+1 < len(events) && events[n+1].Kind == kindConfig {
+			want = starts[i]
+			if events[n+1].Pos != ends[i] {
+				t.Fatalf("config after records event %d: Pos %d, want %d (the end of its line)", i, events[n+1].Pos, ends[i])
+			}
+		}
+		if e.Pos != want {
+			t.Fatalf("records event %d: Pos %d, want %d", i, e.Pos, want)
+		}
+		i++
+	}
+	if i != len(ends) {
+		t.Fatalf("%d records events, want %d", i, len(ends))
+	}
+	if p, whole := s.Position(), int64(len(data)+len(silent)); p != whole {
+		t.Errorf("Position %d after the last event, want %d: the silent line in, the partial one out", p, whole)
+	}
+}
+
+// A line that produces more than one event (records, then the subagent it
+// launched) is covered only by its last: the ones before it, and Position
+// while it is pending, tell the line's start, so an ack that stops inside
+// the line doesn't count it as sent.
+func TestOnlyALinesLastEventCoversIt(t *testing.T) {
+	s := newTestSource(t, subagentTranscript(subagentFixture, testNaming(nil)))
+	var prev livestream.Event
+	var prevPosition int64
+	spawns := 0
+	for {
+		e, ok, err := s.Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ok {
+			break
+		}
+		if e.Kind == kindSpawned {
+			spawns++
+			if prev.Kind != kindRecords || prev.Pos >= e.Pos {
+				t.Fatalf("spawn at Pos %d after %s at Pos %d, want its line's records event before it at the line's start", e.Pos, prev.Kind, prev.Pos)
+			}
+			if prevPosition != prev.Pos {
+				t.Errorf("Position %d with the spawn pending, want the line's start %d", prevPosition, prev.Pos)
+			}
+			if p := s.Position(); p != e.Pos {
+				t.Errorf("Position %d after the spawn, want its line's end %d", p, e.Pos)
+			}
+		}
+		prev, prevPosition = e, s.Position()
+	}
+	if spawns == 0 {
+		t.Fatal("no subagent.spawned event")
+	}
+}
+
 func TestSessionOpenIsFirstAndStable(t *testing.T) {
 	tr := fileTranscript(fixtures[0])
 	first := drain(t, newTestSource(t, tr))[0]
 	again := drain(t, newTestSource(t, tr))[0]
-	const want = `{"agent":"Claude Code","cliVersion":"0.1.0","cwd":"/work/repo"}`
+	const want = `{"agent":"Claude Code","cliVersion":"0.1.0","streamVersion":"1.2.0","cwd":"/work/repo"}`
 	for _, e := range []livestream.Event{first, again} {
 		if e.Kind != kindOpen || string(e.Body) != want {
 			t.Fatalf("seq 1 is %s %s, want %s %s", e.Kind, e.Body, kindOpen, want)
@@ -363,7 +449,7 @@ func TestSessionOpenIsFirstAndStable(t *testing.T) {
 	tr.SessionID += ":agent:a1"
 	tr.ParentSessionID = "8b89dece-0f9b-4965-8436-fcec80f5ea06"
 	sub := drain(t, newTestSource(t, tr))[0]
-	const wantSub = `{"agent":"Claude Code","cliVersion":"0.1.0","cwd":"/work/repo","parentSessionId":"8b89dece-0f9b-4965-8436-fcec80f5ea06"}`
+	const wantSub = `{"agent":"Claude Code","cliVersion":"0.1.0","streamVersion":"1.2.0","cwd":"/work/repo","parentSessionId":"8b89dece-0f9b-4965-8436-fcec80f5ea06"}`
 	if string(sub.Body) != wantSub {
 		t.Fatalf("subagent session.open %s, want %s", sub.Body, wantSub)
 	}
@@ -770,6 +856,13 @@ func TestFormatIncludesTheCLILibrary(t *testing.T) {
 	if !strings.HasPrefix(got, Format+" cli@") || strings.HasSuffix(got, "@unknown") || got != s.Format() {
 		t.Fatalf("Format() = %q, want %q plus this binary's CLI library version, the same every call", got, Format)
 	}
+	// A FormatTag sets a transcript's format apart (Codex's two sources of
+	// one session), so a stream of the other source starts anew.
+	tagged := fileTranscript(fixtures[0])
+	tagged.FormatTag = "codex-rollout"
+	if got, want := newTestSource(t, tagged).Format(), s.Format()+"+codex-rollout"; got != want {
+		t.Fatalf("tagged Format() = %q, want %q", got, want)
+	}
 
 	dep := func(replace *debug.Module) *debug.BuildInfo {
 		return &debug.BuildInfo{Deps: []*debug.Module{
@@ -895,5 +988,162 @@ func TestStartRejectsIncompleteTranscript(t *testing.T) {
 		if _, err := st.Start(t.Context(), tr); err == nil {
 			t.Errorf("%s: Start succeeded", name)
 		}
+	}
+}
+
+// openShared opens path for reading as the agent packages do, through
+// os.Root: on Windows that shares deletion, so the agent (here the test)
+// can still rename or replace the file while the source has it open, which
+// os.Open's handle forbids.
+func openShared(path string) (*os.File, error) {
+	return os.OpenInRoot(filepath.Dir(path), filepath.Base(path))
+}
+
+// Between reads the transcript is closed where an agent's rename over it
+// needs that (parks: Windows, unless the agent never replaces it), and kept
+// open elsewhere: either way an append after that is read on, and a
+// different file at the path is a replaced transcript.
+func TestTranscriptBetweenReads(t *testing.T) {
+	for _, neverReplaced := range []bool{false, true} {
+		t.Run(fmt.Sprintf("NeverReplaced=%v", neverReplaced), func(t *testing.T) {
+			data := readFixture(t, fixtures[0])
+			whole := drain(t, newTestSource(t, fileTranscript(fixtures[0])))
+			before, _, _ := splitAtMiddleLine(data)
+			cut := len(before)
+
+			path := writeTemp(t, data[:cut])
+			tr := fileTranscript(path)
+			tr.NeverReplaced = neverReplaced
+			s := newTestSource(t, tr)
+			got := drain(t, s)
+			if parked := s.f == nil; parked != s.parks() {
+				t.Fatalf("closed after everything in it was read: %v, want %v", parked, s.parks())
+			}
+			appendFile(t, path, data[cut:])
+			requireSameEvents(t, append(got, drain(t, s)...), whole)
+
+			if !s.parks() && runtime.GOOS == "windows" {
+				return // held open, it can't be renamed over here (park_windows_test.go)
+			}
+			replaceFile(t, path, data)
+			if _, _, err := s.Next(); !errors.Is(err, ErrTranscriptShrunk) {
+				t.Fatalf("Next after the transcript was replaced: %v, want ErrTranscriptShrunk", err)
+			}
+		})
+	}
+}
+
+// ResetTo, at a stream's open or resync, tries a transcript it can't open
+// for a moment again, as Next does, and reports it once the open has failed
+// for the wait.
+func TestResetToRetriesAFailedOpen(t *testing.T) {
+	path := writeTemp(t, readFixture(t, fixtures[0]))
+	fails := 0
+	tr := fileTranscript(path)
+	tr.Open = func() (*os.File, error) {
+		if fails > 0 {
+			fails--
+			return nil, errors.New("session.jsonl changed while opening")
+		}
+		return openShared(path)
+	}
+	s := newTestSource(t, tr)
+	fails = 3
+	if err := s.ResetTo(2); err != nil || fails != 0 {
+		t.Fatalf("ResetTo with 3 failed opens: %v (%d left), want it to retry and succeed", err, fails)
+	}
+	s.wait = 200 * time.Millisecond
+	fails = 1 << 30
+	start := time.Now()
+	if err := s.ResetTo(2); err == nil || !strings.Contains(err.Error(), "changed while opening") {
+		t.Fatalf("ResetTo when the open keeps failing: %v, want the open's error", err)
+	}
+	if d := time.Since(start); d < s.wait {
+		t.Errorf("ResetTo gave up after %v, before the %v wait", d, s.wait)
+	}
+}
+
+// A transcript rewritten in place while closed between reads, still the same
+// file to os.SameFile (as one deleted and recreated where the filesystem
+// reuses its inode is), with what was read changed and as much or more after
+// it: reading on from the offset would stream another file's bytes, so Next
+// reports it shrunk.
+func TestRewrittenSameFileIsNotReadOn(t *testing.T) {
+	data := readFixture(t, fixtures[0])
+	before, _, _ := splitAtMiddleLine(data)
+	cut := len(before)
+	path := writeTemp(t, data[:cut])
+	s := newTestSource(t, fileTranscript(path))
+	drain(t, s)
+	other := bytes.Clone(data)
+	copy(other[cut-8:cut-1], "XXXXXXX")
+	if err := os.WriteFile(path, other, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Next(); !errors.Is(err, ErrTranscriptShrunk) || !strings.Contains(err.Error(), "changed") {
+		t.Fatalf("Next after the transcript was rewritten in place: %v, want ErrTranscriptShrunk (bytes changed)", err)
+	}
+}
+
+// A transcript that can't be reopened for a moment (an agent's rename racing
+// the open) is tried again soon, without an error, until it has failed for
+// the wait; then Next reports it.
+func TestReopenFailureIsRetried(t *testing.T) {
+	data := readFixture(t, fixtures[0])
+	before, _, _ := splitAtMiddleLine(data)
+	cut := len(before)
+	path := writeTemp(t, data[:cut])
+	failing := false
+	tr := fileTranscript(path)
+	tr.Open = func() (*os.File, error) {
+		if failing {
+			return nil, errors.New("session.jsonl changed while opening")
+		}
+		return openShared(path)
+	}
+	s := newTestSource(t, tr)
+	s.wait = time.Hour
+	got := drain(t, s)
+	failing = true
+	if e, ok, err := s.Next(); ok || err != nil {
+		t.Fatalf("Next while the transcript can't be opened: %v %v %v, want nothing yet", e.Kind, ok, err)
+	}
+	select {
+	case <-s.Ready():
+	case <-time.After(5 * time.Second):
+		t.Fatal("no Ready to try the open again")
+	}
+	failing = false
+	appendFile(t, path, data[cut:])
+	requireSameEvents(t, append(got, drain(t, s)...), drain(t, newTestSource(t, fileTranscript(fixtures[0]))))
+
+	s.wait = 0
+	failing = true
+	if _, _, err := s.Next(); err == nil || !strings.Contains(err.Error(), "changed while opening") {
+		t.Fatalf("Next once the wait has passed: %v, want the open's error", err)
+	}
+}
+
+// A transcript deleted while streamed, kept open between reads or parked,
+// is ErrTranscriptGone once the open has failed for the wait: the stream
+// stops (nothing to read), not ErrTranscriptShrunk (a new stream it can't
+// start).
+func TestDeletedTranscriptIsGone(t *testing.T) {
+	for _, neverReplaced := range []bool{false, true} {
+		t.Run(fmt.Sprintf("NeverReplaced=%v", neverReplaced), func(t *testing.T) {
+			path := writeTemp(t, readFixture(t, fixtures[0]))
+			tr := fileTranscript(path)
+			tr.NeverReplaced = neverReplaced
+			s := newTestSource(t, tr)
+			s.wait = 0
+			drain(t, s)
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			_, _, err := s.Next()
+			if !errors.Is(err, ErrTranscriptGone) || errors.Is(err, livestream.ErrSourceChanged) {
+				t.Fatalf("Next after the transcript was deleted: %v, want ErrTranscriptGone (not a source change)", err)
+			}
+		})
 	}
 }

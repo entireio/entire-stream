@@ -10,7 +10,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/entireio/entire-stream/internal/livestream"
 )
@@ -22,7 +24,10 @@ type savedStream struct {
 	LastSeq   int64  `json:"lastSeq"`
 	LastAck   int64  `json:"lastAck"`
 	Format    string `json:"format"`
+	Target    string `json:"target"`
+	Version   string `json:"version"`
 	Closed    bool   `json:"closed"`
+	SourcePos int64  `json:"sourcePos"`
 }
 
 // readState reads every session's state file in dir, by session ID.
@@ -61,7 +66,8 @@ func writeState(t *testing.T, dir, id string, e savedStream) {
 	}
 }
 
-// windows is the GOOS where the state locks and file modes do not apply.
+// windows is the GOOS where file modes do not apply and symbolic links
+// need privileges.
 const windows = "windows"
 
 func stateDir(t *testing.T) string {
@@ -84,11 +90,11 @@ func (fs *fakeServer) postedEvents(from int) int {
 	return n
 }
 
-// sendPart streams events on a new stream of id and stops it once they are
-// acked, leaving the stream open.
-func sendPart(t *testing.T, h *harness, id string, events []livestream.Event) {
+// sendPart streams events on a new stream of session s1 and stops it once
+// they are acked, leaving the stream open.
+func sendPart(t *testing.T, h *harness, events []livestream.Event) {
 	t.Helper()
-	s := h.open(id, newFakeSource(events...))
+	s := h.open("s1", newFakeSource(events...))
 	if err := s.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -107,9 +113,10 @@ func TestRestartResumesTheSameStream(t *testing.T) {
 	dir := stateDir(t)
 	h := newHarness(t, withState(dir))
 	all := session(6, true)
-	sendPart(t, h, "s1", all[:4])
+	sendPart(t, h, all[:4])
 	streamID := h.fs.streamID("s1")
-	if got := readState(t, dir)["s1"]; got != (savedStream{SessionID: "s1", StreamID: streamID, LastSeq: 4, LastAck: 4, Format: "fake/1"}) {
+	target := testRepo + " " + h.fs.srv.URL + "/"
+	if got := readState(t, dir)["s1"]; got != (savedStream{SessionID: "s1", StreamID: streamID, LastSeq: 4, LastAck: 4, Format: "fake/1", Target: target}) {
 		t.Fatalf("saved %+v, want stream %s acked to 4", got, streamID)
 	}
 	if runtime.GOOS != windows {
@@ -145,7 +152,7 @@ func TestStateBehindTheServerIsCorrected(t *testing.T) {
 	dir := stateDir(t)
 	h := newHarness(t, withState(dir))
 	all := session(6, false)
-	sendPart(t, h, "s1", all)
+	sendPart(t, h, all)
 	h.c.Close()
 	e := readState(t, dir)["s1"]
 	e.LastSeq, e.LastAck = 3, 3
@@ -239,8 +246,9 @@ func TestNewStreamFromSeqOne(t *testing.T) {
 				t.Errorf("ResetTo calls %v, want the last to be 1", resets)
 			}
 			checkStored(t, h.fs, "s1", tt.want)
+			s.Stop() // writes the last ack's state, if still pending
 			wantSaved := savedStream{SessionID: "s1", StreamID: newID, LastSeq: int64(len(tt.want)), LastAck: int64(len(tt.want)), Format: src.Format(),
-				Closed: tt.want[len(tt.want)-1].Kind == closeEvent().Kind}
+				Target: testRepo + " " + h.fs.srv.URL + "/", Closed: tt.want[len(tt.want)-1].Kind == closeEvent().Kind}
 			if got := readState(t, dir)["s1"]; got != wantSaved {
 				t.Errorf("saved %+v, want %+v", got, wantSaved)
 			}
@@ -269,9 +277,11 @@ func TestBadStateStartsANewStream(t *testing.T) {
 			}
 			h := newHarness(t, withState(dir))
 			src := newFakeSource(session(2, false)...)
-			if err := h.open("s1", src).Flush(t.Context()); err != nil {
+			s := h.open("s1", src)
+			if err := s.Flush(t.Context()); err != nil {
 				t.Fatal(err)
 			}
+			s.Stop() // writes the last ack's state, if still pending
 			if !h.reported(tt.report) {
 				t.Errorf("reports %q, want one with %q", h.reports, tt.report)
 			}
@@ -307,9 +317,6 @@ func TestASessionHasOneClient(t *testing.T) {
 		t.Errorf("saved s2 = %+v, want ack 3", got)
 	}
 
-	if runtime.GOOS == windows {
-		t.Skip("the state locks are not enforced on Windows")
-	}
 	lock := filepath.Join(dir, "s1.lock")
 	if _, err := second.Open(t.Context(), "s1", newFakeSource()); !errors.Is(err, livestream.ErrSessionLocked) || !strings.Contains(err.Error(), lock) {
 		t.Fatalf("Open of s1 on a second client: %v, want ErrSessionLocked naming %s", err, lock)
@@ -377,6 +384,7 @@ func TestStateFileNamesArePortable(t *testing.T) {
 func TestStateWritesAreAtomic(t *testing.T) {
 	dir := stateDir(t)
 	h := newHarness(t, withState(dir))
+	livestream.SetSaveEvery(h.c, 0) // a write per ack
 	src := newFakeSource(openEvent())
 	s := h.open("s1", src)
 
@@ -575,4 +583,323 @@ func symlink(t *testing.T, target, link string) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// A stream saved for another API (or repo) is not resumed: its acks are
+// another server's, so the session starts a new stream from seq 1 there and
+// that server gets every event. Resuming would send nothing when every
+// event was acked by the first server, leaving the second without the
+// session at all.
+func TestStateForAnotherTargetStartsANewStream(t *testing.T) {
+	dir := stateDir(t)
+	first := newHarness(t, withState(dir))
+	part := session(6, true)[:4]
+	sendPart(t, first, part)
+	first.c.Close()
+
+	second := newHarness(t, withState(dir))
+	src := newFakeSource(part...)
+	s := second.open("s1", src)
+	if err := s.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s.Stop()
+	if got := src.resetsSeen(); !slices.Equal(got, []int64{1}) {
+		t.Errorf("ResetTo calls %v, want [1]: a new stream from the start", got)
+	}
+	checkStored(t, second.fs, "s1", part)
+	if !second.reported("went to another API or repo") {
+		t.Errorf("reports %v: no word of the new target", second.reports)
+	}
+	if got := readState(t, dir)["s1"]; got.Target != testRepo+" "+second.fs.srv.URL+"/" || got.StreamID == first.fs.streamID("s1") {
+		t.Errorf("saved %+v, want a new stream for the second target", got)
+	}
+}
+
+// The state file names the build that started the stream, whose
+// session.open the server has: an upgraded client resuming the stream keeps
+// it (it sends no new session.open), and the next new stream saves its own.
+func TestStateKeepsTheVersionThatStartedTheStream(t *testing.T) {
+	const oldBuild, newBuild = "1.0.0 (aaaaaaaaaaaa)", "2.0.0 (bbbbbbbbbbbb)"
+	dir := stateDir(t)
+	h := newHarness(t, withState(dir), func(c *livestream.Config) { c.Version = oldBuild })
+	all := session(6, true)
+	sendPart(t, h, all[:4])
+	if got := readState(t, dir)["s1"].Version; got != oldBuild {
+		t.Fatalf("saved version %q, want the build that started the stream", got)
+	}
+
+	h.cfg.Version = newBuild
+	h.restart()
+	finish(t, h.open("s1", newFakeSource(all...)))
+	if got := readState(t, dir)["s1"]; !got.Closed || got.Version != oldBuild {
+		t.Fatalf("saved %+v after the upgraded client resumed and closed it, want version 1.0.0 kept", got)
+	}
+
+	sendPart(t, h, all[:2]) // closed: a new stream
+	if got := readState(t, dir)["s1"].Version; got != newBuild {
+		t.Errorf("saved version %q for the new stream, want the upgraded build's", got)
+	}
+}
+
+// A state file written before the target was saved resumes as it did.
+func TestStateWithoutATargetResumes(t *testing.T) {
+	dir := stateDir(t)
+	h := newHarness(t, withState(dir))
+	all := session(6, true)
+	sendPart(t, h, all[:4])
+	h.c.Close()
+	path := filepath.Join(dir, "s1.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var e map[string]any
+	if err := json.Unmarshal(data, &e); err != nil {
+		t.Fatal(err)
+	}
+	delete(e, "target")
+	if data, err = json.Marshal(e); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.c = livestream.NewClient(h.cfg)
+	src := newFakeSource(all...)
+	finish(t, h.open("s1", src))
+	if got := src.resetsSeen(); !slices.Equal(got, []int64{5}) {
+		t.Errorf("ResetTo calls %v, want [5]: resume after the saved ack", got)
+	}
+}
+
+// A target lookup that fails at Open is not fatal: the stream resumes as
+// before, the POSTs retry the lookup, and the target they find is saved.
+func TestTargetLookupFailingAtOpenIsRetried(t *testing.T) {
+	dir := stateDir(t)
+	h := newHarness(t, withState(dir))
+	all := session(6, true)
+	sendPart(t, h, all[:4])
+	h.restart()
+	h.creds.targetFails = 1
+	src := newFakeSource(all...)
+	finish(t, h.open("s1", src))
+	if got := src.resetsSeen(); !slices.Equal(got, []int64{5}) {
+		t.Errorf("ResetTo calls %v, want [5]: resume after the saved ack", got)
+	}
+	checkStored(t, h.fs, "s1", all)
+	if got := readState(t, dir)["s1"]; got.Target != testRepo+" "+h.fs.srv.URL+"/" {
+		t.Errorf("saved target %q, want the one the POSTs found", got.Target)
+	}
+}
+
+// A wrong_cell refresh moves the stream to the repo's new target, and the
+// saved stream follows it: a restart resumes there instead of starting over.
+func TestSavedTargetFollowsAWrongCellRefresh(t *testing.T) {
+	dir := stateDir(t)
+	h := newHarness(t, withState(dir))
+	h.creds.repoID, h.creds.freshRepoID = "moved-repo", testRepo
+	all := session(6, true)
+	sendPart(t, h, all[:4])
+	if got := readState(t, dir)["s1"]; got.Target != testRepo+" "+h.fs.srv.URL+"/" {
+		t.Fatalf("saved target %q after the refresh, want the repo's new one", got.Target)
+	}
+	h.restart()
+	src := newFakeSource(all...)
+	finish(t, h.open("s1", src))
+	if got := src.resetsSeen(); !slices.Equal(got, []int64{5}) {
+		t.Errorf("ResetTo calls %v, want [5]: resume on the new target, not a new stream", got)
+	}
+	checkStored(t, h.fs, "s1", all)
+}
+
+// A busy session's acks write the state file before the interval is over
+// once the event bytes they acked since the last write reach saveBytes, so a
+// crash leaves at most that much to resend, however long the interval.
+func TestAckStateWritesFollowBytes(t *testing.T) {
+	const (
+		size  = 100 << 10
+		limit = 250 << 10 // three events' bodies reach it, two do not
+	)
+	dir := stateDir(t)
+	h := newHarness(t, withState(dir))
+	livestream.SetSaveEvery(h.c, time.Hour)
+	livestream.SetSaveBytes(h.c, limit)
+	all := []livestream.Event{openEvent()}
+	src := newFakeSource(all...)
+	s := h.open("s1", src)
+	for n := 2; n <= 10; n++ { // one ack per event
+		e := bigEvent(n, size)
+		all = append(all, e)
+		src.add(e)
+		if err := s.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		// Written after seqs 4, 7 and 10 (the open event is small).
+		want := int64(1 + (n-1)/3*3)
+		if want == 1 {
+			want = 0 // only the new stream's write so far
+		}
+		if got := readState(t, dir)["s1"].LastAck; got != want {
+			t.Fatalf("after seq %d the file holds ack %d, want %d", n, got, want)
+		}
+	}
+	// The new stream's write and one per three big events.
+	if n := livestream.StateWrites(h.c); n != 4 {
+		t.Errorf("%d state writes, want 4", n)
+	}
+	s.Stop()
+	checkStored(t, h.fs, "s1", all)
+}
+
+// Acks in quick succession write the state file once per interval, not once
+// each: the latest ack when the interval is over, and at once when the
+// stream stops. A process that dies between writes leaves an older ack: the
+// next run resends the events after it, which the server drops as
+// duplicates, so nothing is lost or stored twice.
+func TestAckStateWritesAreCoalesced(t *testing.T) {
+	dir := stateDir(t)
+	h := newHarness(t, withState(dir))
+	livestream.SetSaveEvery(h.c, 300*time.Millisecond)
+	all := session(40, true)
+	src := newFakeSource(all[0])
+	s := h.open("s1", src)
+	for _, e := range all[1:21] {
+		src.add(e)
+		if err := s.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 20 acks within the interval: the new stream's write, and perhaps one
+	// for an ack (the interval may have passed under -race).
+	if n := livestream.StateWrites(h.c); n > 3 {
+		t.Errorf("%d state writes for a new stream and 20 acks, want them coalesced", n)
+	}
+	eventually(t, "the latest ack written after the interval", func() bool { return readState(t, dir)["s1"].LastAck == 21 })
+
+	// The process dies with an older ack in the file than the server has.
+	src.add(all[21])
+	if err := s.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	stale := readState(t, dir)["s1"]
+	if stale.LastAck > 22 {
+		t.Fatalf("saved %+v, want an ack no later than 22", stale)
+	}
+	s.Stop()
+	if got := readState(t, dir)["s1"]; got.LastAck != 22 {
+		t.Errorf("saved %+v after Stop, want the last ack, 22", got)
+	}
+	h.c.Close()
+	stale.LastSeq, stale.LastAck = 12, 12 // as if killed before writing later acks
+	writeState(t, dir, "s1", stale)
+
+	h.restart()
+	src = newFakeSource(all...)
+	finish(t, h.open("s1", src))
+	if got := src.resetsSeen(); !slices.Equal(got, []int64{13}) {
+		t.Errorf("ResetTo calls %v, want [13]: resume after the saved ack", got)
+	}
+	checkStored(t, h.fs, "s1", all)
+	if got := readState(t, dir)["s1"]; !got.Closed || got.LastAck != int64(len(all)) {
+		t.Errorf("saved %+v after session.close, want closed at ack %d", got, len(all))
+	}
+}
+
+// positionedSource is a fakeSource that tells its position (Positioner).
+type positionedSource struct {
+	*fakeSource
+
+	pos atomic.Int64
+}
+
+func (p *positionedSource) Position() int64 { return p.pos.Load() }
+
+// The state saves how far into its input the acked events cover: the last
+// acked event's Pos, or, the source having had nothing more after it, the
+// source's Position (input past the last event, which produced none); a
+// resume carries it on, and the acked session.close's Pos ends it.
+func TestStateSavesTheSourcePosition(t *testing.T) {
+	dir := stateDir(t)
+	h := newHarness(t, withState(dir))
+	all := session(4, true) // open, 4 records, close
+	for i := range all {
+		all[i].Pos = int64(100 * i)
+	}
+	src := &positionedSource{fakeSource: newFakeSource(all[:3]...)}
+	src.pos.Store(250) // read past the second record: a line with no event
+	s := h.open("s1", src)
+	if err := s.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s.Stop()
+	if got := readState(t, dir)["s1"]; got.LastAck != 3 || got.SourcePos != 250 {
+		t.Fatalf("saved %+v, want ack 3 at source position 250 (past its last event)", got)
+	}
+	if saved, err := livestream.ReadSaved(openRoot(t, dir)); err != nil || saved["s1"].SourcePos != 250 {
+		t.Errorf("ReadSaved = %+v, %v; want SourcePos 250", saved["s1"], err)
+	}
+
+	h.restart()
+	resumed := &positionedSource{fakeSource: newFakeSource(all...)}
+	resumed.pos.Store(250) // where rereading up to the saved ack leaves it
+	finish(t, h.open("s1", resumed))
+	if got := readState(t, dir)["s1"]; !got.Closed || got.SourcePos != 500 {
+		t.Errorf("saved %+v after the resumed stream's close, want closed at source position 500", got)
+	}
+}
+
+// A stream that has nothing acked saves its source position as 0, told:
+// the server has none of the input. A file written before the position was
+// saved doesn't tell it.
+func TestStateTellsANewStreamsSourcePosition(t *testing.T) {
+	dir := stateDir(t)
+	h := newHarness(t, withState(dir))
+	h.fs.script("s1", fault{status: 503})
+	src := &positionedSource{fakeSource: newFakeSource(session(2, false)...)}
+	src.pos.Store(250)
+	s := h.open("s1", src)
+	defer s.Stop()
+	saved, err := livestream.ReadSaved(openRoot(t, dir))
+	if got := saved["s1"]; err != nil || !got.SourcePosKnown || got.SourcePos != 0 || got.LastAck != 0 {
+		t.Fatalf("ReadSaved = %+v, %v; want SourcePos 0, known, nothing acked", got, err)
+	}
+
+	old := `{"sessionId":"s2","streamId":"01M6RDTW2WN493HWHRB3QPXHW4","lastSeq":3,"lastAck":3,"format":"f","closed":false}`
+	if err := os.WriteFile(filepath.Join(dir, "s2.json"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	saved, err = livestream.ReadSaved(openRoot(t, dir))
+	if got := saved["s2"]; err != nil || got.SourcePosKnown || got.LastAck != 3 {
+		t.Errorf("ReadSaved = %+v, %v; want an earlier build's state, its position not known", got, err)
+	}
+}
+
+// A session_closed covering this run's session.close (its ack lost) saves
+// the stream closed at the close's source position, as its ack would have.
+func TestSessionClosedSavesTheClosePosition(t *testing.T) {
+	dir := stateDir(t)
+	h := newHarness(t, withState(dir))
+	h.fs.script("s1", fault{status: 409, body: `{"ack":4,"code":"session_closed"}`})
+	all := session(2, true) // open, 2 records, close
+	for i := range all {
+		all[i].Pos = int64(100 * i)
+	}
+	if err := waitDone(t, h.open("s1", newFakeSource(all...))); err != nil {
+		t.Fatalf("stream ended with %v, want finished", err)
+	}
+	if got := readState(t, dir)["s1"]; !got.Closed || got.SourcePos != 300 {
+		t.Errorf("saved %+v, want closed at source position 300 (the close's)", got)
+	}
+}
+
+// openRoot opens dir as an os.Root, closed with the test.
+func openRoot(t *testing.T, dir string) *os.Root {
+	t.Helper()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	return root
 }

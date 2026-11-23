@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 )
 
 // Why Expect, Locate or Latest refused a session. Each error wraps one of
@@ -101,23 +100,27 @@ func Latest(ctx context.Context, cfg Config, dir string) (Session, error) {
 	return Session{ID: best.ID, Dir: best.Directory, found: true}, nil
 }
 
-// List returns the checkout's sessions, newest first: the top-level
-// sessions OpenCode lists in this repository that ran in the checkout root
-// or a folder inside it, at most 500.
-func List(ctx context.Context, cfg Config) ([]Listed, error) {
-	if err := checkConfig(cfg); err != nil {
-		return nil, err
-	}
-	all, err := sessions(ctx, cfg)
+// List returns the checkout's sessions that have a session log here
+// (were streamed from it), newest first by the log's last write, at most
+// 500: the log is what the stream reads, so its size is what the stream
+// state's position counts. Nothing of OpenCode runs, and no log is opened.
+// No log folder is no sessions.
+func List(repo string) ([]Listed, error) {
+	entries, err := readLogDir(repo)
 	if err != nil {
-		return nil, fmt.Errorf("opencode: %w", err)
+		return nil, fmt.Errorf("opencode: the session logs: %w", err)
 	}
-	repo := newCheckout(cfg.Repo)
 	var listed []Listed
-	for _, s := range all {
-		if repo.contains(s.Directory) {
-			listed = append(listed, Listed{ID: s.ID, Dir: s.Directory, Modified: time.UnixMilli(s.Updated), Size: logSize(cfg, s.ID)})
+	for _, e := range entries {
+		id, ok := strings.CutSuffix(e.Name(), logName(""))
+		if !ok || !ValidID(id) || !e.Type().IsRegular() {
+			continue
 		}
+		info, err := e.Info()
+		if err != nil {
+			continue // removed meanwhile
+		}
+		listed = append(listed, Listed{ID: id, Modified: info.ModTime(), Size: info.Size()})
 	}
 	slices.SortFunc(listed, func(a, b Listed) int {
 		return cmp.Or(b.Modified.Compare(a.Modified), strings.Compare(a.ID, b.ID))
