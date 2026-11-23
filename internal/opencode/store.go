@@ -241,6 +241,7 @@ func (l *sessionLog) update(exported []byte) (changed, drops int, err error) {
 	type written struct {
 		id     string
 		digest [sha256.Size]byte
+		end    int // where its line ends in buf
 	}
 	var news []written
 	for _, line := range lines {
@@ -260,9 +261,9 @@ func (l *sessionLog) update(exported []byte) (changed, drops int, err error) {
 		}
 		buf.Write(red)
 		buf.WriteByte('\n')
-		news = append(news, written{id, digest})
+		news = append(news, written{id, digest, buf.Len()})
 	}
-	var gone []string
+	var gone []written // drops: no digest
 	for _, id := range l.order {
 		if _, ok := l.written[id]; ok && !present[id] {
 			line, err := json.Marshal(map[string]string{dropKey: id})
@@ -271,25 +272,32 @@ func (l *sessionLog) update(exported []byte) (changed, drops int, err error) {
 			}
 			buf.Write(line)
 			buf.WriteByte('\n')
-			gone = append(gone, id)
+			gone = append(gone, written{id: id, end: buf.Len()})
 		}
 	}
 	if len(news) == 0 && len(gone) == 0 {
 		return 0, 0, nil
 	}
-	if n, err := l.f.Write(buf.Bytes()); err != nil {
-		// A write cut short leaves a partial line: the next one starts
+	n, err := l.f.Write(buf.Bytes())
+	// The lines written whole are noted, those of a write cut short too,
+	// so the next write doesn't repeat them.
+	for _, w := range news {
+		if w.end <= n {
+			l.note(w.id, w.digest)
+		}
+	}
+	for _, w := range gone {
+		if w.end <= n {
+			delete(l.written, w.id)
+		}
+	}
+	if err != nil {
+		// A write cut short may leave a partial line: the next one starts
 		// on a line of its own.
-		l.newline = n > 0
+		l.newline = n > 0 && buf.Bytes()[n-1] != '\n'
 		return 0, 0, fmt.Errorf("write the session log: %w", err)
 	}
 	l.newline = false
-	for _, w := range news {
-		l.note(w.id, w.digest)
-	}
-	for _, id := range gone {
-		delete(l.written, id)
-	}
 	return len(news), len(gone), nil
 }
 

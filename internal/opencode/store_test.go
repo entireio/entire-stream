@@ -211,6 +211,46 @@ func TestLogRecoversFromAWriteCutShort(t *testing.T) {
 	}
 }
 
+// The lines a write cut short wrote whole are not written again: the next
+// write adds only what is missing.
+func TestLogWritesNoLineTwiceAfterAWriteCutShort(t *testing.T) {
+	t.Parallel()
+	whole := t.TempDir()
+	update(t, whole, testID, fixture(t, "v1_3.json"))
+	want := readLog(t, whole, testID)
+	first := bytes.IndexByte(want, '\n') + 1
+	if first <= 0 || first == len(want) {
+		t.Fatalf("the fixture's log has %d bytes, its first line %d: want two lines or more", len(want), first)
+	}
+	for _, cut := range []int{first, first + 5} { // after a line, within the next
+		repo := t.TempDir()
+		l, err := openLog(repo, testID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		file := l.f
+		l.f = shortWriter{WriteCloser: file, n: cut}
+		if _, _, err := l.update(fixture(t, "v1_3.json")); err == nil {
+			t.Fatal("the write cut short returned no error")
+		}
+		l.f = file
+		if _, _, err := l.update(fixture(t, "v1_3.json")); err != nil {
+			t.Fatal(err)
+		}
+		l.close()
+		got := readLog(t, repo, testID)
+		if cut == first && !bytes.Equal(got, want) {
+			t.Errorf("cut after the first line: the log is\n%s\nwant\n%s", got, want)
+		}
+		if n, m := bytes.Count(got, want[:first]), 1; n != m {
+			t.Errorf("cut at %d: the first line is in the log %d times, want %d", cut, n, m)
+		}
+		if g, w := fold(t, got), wantFold(t, fixture(t, "v1_3.json")); !bytes.Equal(g, w) {
+			t.Errorf("cut at %d: the log folds to\n%s\nwant\n%s", cut, g, w)
+		}
+	}
+}
+
 // OpenCode 2 exports (flat typed messages, an idle marker, a compaction)
 // are written in the 1.x shape the adapter reads, and fold as Convert does.
 func TestLogReadsOpenCode2Exports(t *testing.T) {
