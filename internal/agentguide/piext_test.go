@@ -1,0 +1,211 @@
+package agentguide
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// piHarness loads the extension (argv[2]) the way Pi calls it: a fake
+// ExtensionAPI whose exec spawns the command as Pi's does (no shell; a
+// spawn failure is status 1), and one tool_call per step (argv[3], JSON),
+// with a UI whose select picks the Yes option or, when the step says no,
+// the first (what Enter alone picks). It prints what happened.
+const piHarness = `import { spawn } from "node:child_process";
+const { default: ext } = await import(process.argv[2]);
+const steps = JSON.parse(process.argv[3]);
+const on = {};
+const pi = {
+  on: (name, h) => { on[name] = h; },
+  exec: (cmd, args, opts) => new Promise((resolve) => {
+    let stdout = "", stderr = "", killed = false;
+    const p = spawn(cmd, args, { cwd: opts.cwd, shell: false, stdio: ["ignore", "pipe", "pipe"] });
+    const t = setTimeout(() => { killed = true; p.kill(); }, opts.timeout);
+    p.stdout.on("data", (d) => (stdout += d));
+    p.stderr.on("data", (d) => (stderr += d));
+    p.on("error", () => { clearTimeout(t); resolve({ stdout, stderr, code: 1, killed }); });
+    p.on("close", (code) => { clearTimeout(t); resolve({ stdout, stderr, code: code ?? 0, killed }); });
+  }),
+};
+ext(pi);
+const out = [];
+for (const s of steps) {
+  const step = { notes: [], asked: [] };
+  const ctx = {
+    cwd: s.cwd, hasUI: s.hasUI, signal: undefined,
+    sessionManager: { getSessionId: () => "self" },
+    ui: {
+      notify: (m) => step.notes.push(m),
+      select: async (title, options) => { step.asked.push(title + "\n" + options.join("\n")); return s.yes ? options.find((o) => o.startsWith("Yes")) : options[0]; },
+    },
+  };
+  step.result = (await on.tool_call({ type: "tool_call", toolCallId: "t", toolName: s.tool, input: { path: s.path } }, ctx)) ?? null;
+  out.push(step);
+}
+console.log(JSON.stringify(out));
+`
+
+type piStep struct {
+	Tool  string `json:"tool"`
+	Path  string `json:"path"`
+	Cwd   string `json:"cwd"`
+	HasUI bool   `json:"hasUI"`
+	Yes   bool   `json:"yes"`
+}
+
+type piOutcome struct {
+	Notes  []string `json:"notes"`
+	Asked  []string `json:"asked"`
+	Result *struct {
+		Block  bool   `json:"block"`
+		Reason string `json:"reason"`
+	} `json:"result"`
+}
+
+// runPiExtension runs steps through PiExtension in node, with a fake
+// entire on PATH that prints answer (on its standard error when code isn't
+// 0) and exits with code (none on PATH
+// when answer is "missing"); it returns what each step did and the
+// arguments entire got.
+func runPiExtension(t *testing.T, answer string, code int, steps ...piStep) ([]piOutcome, string) {
+	t.Helper()
+	skipOnWindows(t, "the fake entire is a shell script")
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	if v, err := exec.CommandContext(t.Context(), node, "-p", "process.versions.node.split('.')[0]").Output(); err != nil {
+		t.Skip("node: ", err)
+	} else if major, err := strconv.Atoi(strings.TrimSpace(string(v))); err != nil || major < 23 {
+		t.Skip("node runs TypeScript (type stripping) from version 23.6")
+	}
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	write(t, dir, "ext.ts", PiExtension)
+	write(t, dir, "harness.mjs", piHarness)
+	write(t, dir, "answer", answer)
+	if answer != "missing" {
+		write(t, bin, "entire", "#!/bin/sh\nprintf '%s\\n' \"$@\" > \""+filepath.Join(dir, "args")+"\"\n/bin/cat \""+filepath.Join(dir, "answer")+"\""+map[bool]string{true: " >&2"}[code != 0]+"\nexit "+strconv.Itoa(code)+"\n")
+		if err := os.Chmod(filepath.Join(bin, "entire"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range steps {
+		if steps[i].Cwd == "" {
+			steps[i].Cwd = dir
+		}
+	}
+	js, err := json.Marshal(steps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), node, filepath.Join(dir, "harness.mjs"), filepath.Join(dir, "ext.ts"), string(js))
+	cmd.Env = append(os.Environ(), "PATH="+bin)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("node: %v\n%s%s", err, out, stderr.String())
+	}
+	var got []piOutcome
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatalf("harness printed %q: %v", out, err)
+	}
+	args, err := os.ReadFile(filepath.Join(dir, "args"))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return got, string(args)
+}
+
+const (
+	editTool = "edit"
+	bobsFile = "src/a.go"
+)
+
+const bobLive = `{"sessions":[{"sessionId":"s1","agent":"Claude Code","owner":{"login":"bob\u202e"},"touching":["src/a.go"]},{"sessionId":"self","agent":"Pi","owner":{"login":"me"},"touching":["src/a.go"]}]}`
+
+// A teammate's session on the file: the user is asked, naming who, the
+// agent and the file (the user's own session left out, a bidi override
+// dropped), and the edit is blocked on no or when there is no one to ask.
+func TestPiExtensionAsksWhenATeammateIsOnTheFile(t *testing.T) {
+	t.Parallel()
+	got, args := runPiExtension(t, bobLive, 0,
+		piStep{Tool: editTool, Path: "@src/a.go", HasUI: true, Yes: false},
+		piStep{Tool: "write", Path: bobsFile, HasUI: true, Yes: true},
+		piStep{Tool: editTool, Path: bobsFile, HasUI: false},
+	)
+	if len(got) != 3 {
+		t.Fatalf("got %d outcomes", len(got))
+	}
+	if len(got[0].Asked) != 1 || got[0].Result == nil || !got[0].Result.Block {
+		t.Fatalf("no: asked %q, result %+v; want asked once and blocked", got[0].Asked, got[0].Result)
+	}
+	for _, want := range []string{"bob in Claude Code", "src/a.go"} {
+		if !strings.Contains(got[0].Asked[0], want) || !strings.Contains(got[0].Result.Reason, want) {
+			t.Errorf("the question %q or the reason %q doesn't name %q", got[0].Asked[0], got[0].Result.Reason, want)
+		}
+	}
+	if !strings.Contains(got[0].Asked[0], "\nNo") {
+		t.Errorf("the question %q doesn't offer No first", got[0].Asked[0])
+	}
+	if strings.Contains(got[0].Asked[0], "me in Pi") || strings.ContainsRune(got[0].Asked[0], '\u202e') {
+		t.Errorf("the question %q names the user's own session or keeps the override", got[0].Asked[0])
+	}
+	if len(got[1].Asked) != 1 || got[1].Result != nil {
+		t.Errorf("yes: asked %q, result %+v; want asked and let through", got[1].Asked, got[1].Result)
+	}
+	if len(got[2].Asked) != 0 || got[2].Result == nil || !got[2].Result.Block {
+		t.Errorf("no UI: asked %q, result %+v; want blocked without asking", got[2].Asked, got[2].Result)
+	}
+	if !strings.HasPrefix(args, "stream\nlist\n--live\n--json\n--touching\n--\n/") || !strings.HasSuffix(args, "/src/a.go\n") {
+		t.Errorf("entire got %q; want list --live --json --touching -- <absolute path>", args)
+	}
+}
+
+// No one else on the file, or a tool that doesn't change files: the edit
+// goes ahead with no question.
+func TestPiExtensionLetsEditsThrough(t *testing.T) {
+	t.Parallel()
+	got, _ := runPiExtension(t, `{"sessions":[{"sessionId":"self","agent":"Pi","touching":["a"]}]}`, 0,
+		piStep{Tool: editTool, Path: "a", HasUI: true},
+		piStep{Tool: "write", Path: "a", HasUI: false},
+	)
+	for i, o := range got {
+		if o.Result != nil || len(o.Asked) != 0 || len(o.Notes) != 0 {
+			t.Errorf("step %d: %+v; want let through quietly", i, o)
+		}
+	}
+	got, args := runPiExtension(t, bobLive, 0, piStep{Tool: "read", Path: bobsFile, HasUI: true})
+	if got[0].Result != nil || args != "" {
+		t.Errorf("read: %+v, entire got %q; want not checked", got[0], args)
+	}
+}
+
+// When the check can't run, the edit goes ahead and the user gets one note
+// per session, saying why.
+func TestPiExtensionNotesOnceWhenTheCheckFails(t *testing.T) {
+	t.Parallel()
+	steps := []piStep{{Tool: editTool, Path: "a", HasUI: true}, {Tool: editTool, Path: "b", HasUI: true}}
+	for name, c := range map[string]struct {
+		answer string
+		code   int
+		why    string
+	}{
+		"not installed": {"missing", 0, "status 1"},
+		"not logged in": {"Error: not logged in\n", 1, "not logged in"},
+		"not JSON":      {"no live sessions\n", 0, "JSON"},
+	} {
+		got, _ := runPiExtension(t, c.answer, c.code, steps...)
+		if got[0].Result != nil || got[1].Result != nil {
+			t.Errorf("%s: blocked an edit: %+v", name, got)
+		}
+		if len(got[0].Notes) != 1 || !strings.Contains(got[0].Notes[0], c.why) || len(got[1].Notes) != 0 {
+			t.Errorf("%s: notes %q then %q; want one saying %q", name, got[0].Notes, got[1].Notes, c.why)
+		}
+	}
+}

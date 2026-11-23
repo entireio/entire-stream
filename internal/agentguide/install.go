@@ -30,6 +30,10 @@ type Options struct {
 	// default) git checks such a link out as a regular file holding the
 	// link's target, so the file on disk doesn't say it is a link.
 	GitLinks map[string]bool
+	// Pi is set when the user asked for the Pi extension too
+	// (init-agents --pi): Install also writes PiExtensionFile. Remove
+	// deletes init-agents' PiExtensionFile either way.
+	Pi bool
 }
 
 // target is one instruction file.
@@ -63,9 +67,24 @@ func Install(repo string, opts Options) ([]Change, error) {
 
 // Remove takes the managed block out of AGENTS.md and CLAUDE.md, giving
 // back what Install changed (deleting a file Install created), and deletes
-// GuideFile.
+// GuideFile and init-agents' own PiExtensionFile (with its folders, when
+// that leaves them empty), with or without opts.Pi: after Remove nothing of
+// init-agents' runs in any agent. A file there that isn't init-agents' is
+// left alone.
 func Remove(repo string, opts Options) ([]Change, error) {
 	return apply(repo, opts, false)
+}
+
+// deleted is Change.What for a file init-agents deleted.
+const deleted = "deleted"
+
+// made is Change.What for a file init-agents wrote: "updated" when it
+// existed, else "created".
+func made(existed bool) string {
+	if existed {
+		return "updated"
+	}
+	return "created"
 }
 
 type fileWrite struct {
@@ -94,13 +113,17 @@ func apply(repo string, opts Options, install bool) ([]Change, error) {
 	if err != nil {
 		return nil, err
 	}
+	pi, err := readPi(root, !install || !opts.Pi)
+	if err != nil {
+		return nil, err
+	}
 
 	var changes []Change
 	if install && (!guideExists || guide != Guide) {
 		if err := writeGuide(root, guideDir, guideName); err != nil {
 			return changes, err
 		}
-		changes = append(changes, Change{GuideFile, map[bool]string{true: "updated", false: "created"}[guideExists]})
+		changes = append(changes, Change{GuideFile, made(guideExists)})
 	}
 	for _, w := range writes {
 		c, err := writeTarget(root, w, targets)
@@ -113,7 +136,19 @@ func apply(repo string, opts Options, install bool) ([]Change, error) {
 		if err := removeGuide(root, guideDir, guideName); err != nil {
 			return changes, err
 		}
-		changes = append(changes, Change{GuideFile, "deleted"})
+		changes = append(changes, Change{GuideFile, deleted})
+	}
+	switch {
+	case install && opts.Pi && pi != piCurrent:
+		if err := writePi(root); err != nil {
+			return changes, err
+		}
+		changes = append(changes, Change{PiExtensionFile, made(pi == piOurs)})
+	case !install && pi != piNone:
+		if err := removePi(root); err != nil {
+			return changes, err
+		}
+		changes = append(changes, Change{PiExtensionFile, deleted})
 	}
 	return changes, nil
 }
@@ -294,7 +329,7 @@ func writeTarget(root *os.Root, w fileWrite, targets []target) (Change, error) {
 		if err := root.Remove(t.name); err != nil {
 			return Change{}, fmt.Errorf("delete %s: %w", t.name, err)
 		}
-		return Change{names + " (it held only the block)", "deleted"}, nil
+		return Change{names + " (it held only the block)", deleted}, nil
 	case t.inPlace:
 		if err := writeInPlace(root, t.name, w.data); err != nil {
 			return Change{}, err
@@ -305,10 +340,8 @@ func writeTarget(root *os.Root, w fileWrite, targets []target) (Change, error) {
 		}
 	}
 	switch {
-	case !t.exists:
-		return Change{names, "created"}, nil
-	case strings.Contains(w.data, beginMarker) || len(w.data) > len(t.data):
-		return Change{names, "updated"}, nil
+	case !t.exists || strings.Contains(w.data, beginMarker) || len(w.data) > len(t.data):
+		return Change{names, made(t.exists)}, nil
 	default:
 		return Change{names, "removed the block from"}, nil
 	}

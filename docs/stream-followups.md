@@ -712,7 +712,8 @@ Missing features, gaps for less common options, and robustness.
     edit. It writes `.claude/settings.json`, so it stays opt-in and needs
     its own review (a second exception to passive observation). Where:
     `internal/agentguide`, a hidden `entire stream` subcommand the hook
-    runs.
+    runs. Pi's has been built this way (97: `init-agents --pi`, the
+    user's explicit opt-in, writing a project file, not Pi's settings).
 
 - **96. The agent's own session in `list --live`.** _(Agent guide)_ What:
     have `list --live` mark or leave out the caller's own session when an
@@ -722,7 +723,9 @@ Missing features, gaps for less common options, and robustness.
     environment variable `entire stream <agent>` sets for the agent naming
     its session (Claude's is known at launch; Codex's only once it saves
     it, so a small file under `.entire/tmp` keyed by the agent's process
-    may be needed), read by `agentrun.ListLive`.
+    may be needed), read by `agentrun.ListLive`. Pi's extension (97)
+    doesn't need it: Pi's own session id is the one `entire stream pi`
+    streams under, so it leaves that session out itself.
 
 - **97. Hooks for the other agents.** _(Agent guide)_ What: the per-edit
     check of 95 for Codex, Droid, Cursor and Pi, through each one's own
@@ -732,8 +735,14 @@ Missing features, gaps for less common options, and robustness.
     context from AGENTS.md (it quoted it when asked), and with the same
     text passed through `--append-system-prompt`, yet edited a file another
     live session had edited without running the check, every time.
-    Claude Code and Codex ran it. Where: `internal/agentguide`, per agent;
-    for Pi, an extension that runs the check before its edit tools.
+    Claude Code and Codex ran it. Where: `internal/agentguide`, per agent.
+    Pi's is done, opt-in: `entire stream init-agents --pi` writes
+    `.pi/extensions/entire-stream.ts`, which runs `list --live --json
+    --touching` before Pi's `edit` and `write` and asks the user (blocks
+    with no UI) when another live session edited the file; `--remove`
+    deletes it. Left: Codex, Droid and Cursor; and for Pi, its `bash`
+    tool's file changes, and a Pi started below the checkout's root (Pi
+    loads `.pi/extensions` from the folder it starts in only).
 
 - **98. Plugins in the CLI's `entire agent-help`.** _(Agent guide)_ What:
     list installed plugins, with a one-line "when to use", in the CLI's
