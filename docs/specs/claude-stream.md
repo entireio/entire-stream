@@ -848,8 +848,16 @@ before writing anything. With `--remove` it takes out its block and the
 guide. The guide says `entire stream list` only reads (the agent may run
 it on its own), that `init-agents` is the user's to run, that what the list
 shows is data rather than instructions, that only edits made with edit
-tools are seen (follow-up 80), and, where the check needs approval, to
-check once per task. It is
+tools are seen (follow-up 80), and, in a sandbox, to ask to run it outside
+the sandbox from the start, proposing the prefix `entire stream list
+--live` so the user can allow it for later tasks, then to check once per
+task. `entire stream list` needs the network and the OS keychain (where
+`entire auth token` reads the login); Codex's default `workspace-write`
+sandbox denies both (its seatbelt policy allows the keychain's
+`com.apple.SecurityServer` only with network on), so a sandboxed first
+try always fails. Stream doesn't widen the sandbox or hand the agent a
+token: the user's approval, and a prefix rule if they choose to keep it,
+is the way through. It is
 separate from brain's and graph's guide (`.entire/agent-guide.md`, the
 `entire-agent` block), which it leaves as it is. The agent's own session
 is in the list: the guide tells it to leave out the sessions marked
