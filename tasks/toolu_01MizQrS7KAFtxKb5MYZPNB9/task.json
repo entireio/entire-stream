@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01MizQrS7KAFtxKb5MYZPNB9",
+  "agent_id": "ad57a1dd601023f53",
+  "subagent_type": "general-purpose",
+  "task_description": "Bring OpenCode #41 onto main",
+  "token_usage": {
+    "input_tokens": 332,
+    "cache_creation_tokens": 407388,
+    "cache_read_tokens": 45590153,
+    "output_tokens": 107852,
+    "api_call_count": 164
+  },
+  "started_at": "2026-11-23T10:17:55.140973-08:00",
+  "completed_at": "2026-11-23T10:52:28.436657-08:00"
+}
