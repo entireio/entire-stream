@@ -52,8 +52,13 @@ func (e *ReadError) Error() string {
 // LiveOwner is a live session's owner in the list: a person's login, or a
 // label for an automation.
 type LiveOwner struct {
-	Login *string `json:"login"`
-	Label string  `json:"label"`
+	Login    *string `json:"login"`
+	Label    string  `json:"label"`
+	Identity struct {
+		// AccountID is the owner's account, as the token's "sub" names it;
+		// "" for an automation or when the server doesn't say.
+		AccountID string `json:"account_id"`
+	} `json:"identity"`
 }
 
 // LiveSession is one of the repo's open live sessions, as the list route

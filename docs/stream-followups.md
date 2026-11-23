@@ -714,15 +714,19 @@ Missing features, gaps for less common options, and robustness.
     `internal/agentguide`, a hidden `entire stream` subcommand the hook
     runs.
 
-- **96. The agent's own session in `list --live`.** _(Agent guide)_ What:
-    have `list --live` mark or leave out the caller's own session when an
-    agent streamed by `entire stream` runs it. Why: the guide asks the agent
-    to leave out the user's session in its own agent, which it can't tell
-    apart from a second session of the same user and agent. Where: an
-    environment variable `entire stream <agent>` sets for the agent naming
-    its session (Claude's is known at launch; Codex's only once it saves
-    it, so a small file under `.entire/tmp` keyed by the agent's process
-    may be needed), read by `agentrun.ListLive`.
+- **96. The agent's own session when it wasn't launched by `entire
+    stream`.** _(Agent guide)_ What: mark the caller's own session "self" in
+    `list --live` when the agent's session is streamed by `entire stream
+    attach` (or by a build before this one). Why: `entire stream <agent>`
+    gives the agent `ENTIRE_STREAM_SELF` (its run ID, which the lock of each
+    session it streams names, and its checkout), so `list --live` marks
+    that run's sessions "self"; an attached agent has no such variable, and
+    the guide falls back to "you" (the token's account owns the session)
+    and the agent's own judgement (the user's session, in its agent, with
+    its task as first prompt). Where: `agentrun.ListLive`, from something
+    the agent itself exposes to its shell commands (Pi's extension in #61
+    leaves out its session by Pi's session ID; Claude Code, Codex and
+    OpenCode would each need one).
 
 - **97. Hooks for the other agents.** _(Agent guide)_ What: the per-edit
     check of 95 for Codex, Droid, Cursor and Pi, through each one's own

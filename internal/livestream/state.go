@@ -49,14 +49,29 @@ type Holder struct {
 	PID     int       `json:"pid"`
 	Command string    `json:"holder,omitempty"` // its Config.Holder, e.g. "entire stream claude"
 	Since   time.Time `json:"since"`
+	// Run is the holder process's RunID: what it gave the agent it runs,
+	// so the agent's own commands can tell its sessions. Empty in a lock
+	// taken by an earlier build.
+	Run string `json:"run,omitempty"`
 }
+
+// RunID is this process's run ID, random and the same for every client of
+// the process: each lock this process takes names it (Holder.Run). It is
+// "" when no random bytes could be read (the locks then name none).
+var RunID = sync.OnceValue(func() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(b[:])
+})
 
 // maxHolderBytes bounds what is read of a lock file.
 const maxHolderBytes = 4 << 10
 
 // holderRecord is this process's Holder, command its Config.Holder.
 func holderRecord(command string) []byte {
-	b, err := json.Marshal(Holder{PID: os.Getpid(), Command: command, Since: time.Now().UTC().Truncate(time.Second)})
+	b, err := json.Marshal(Holder{PID: os.Getpid(), Command: command, Since: time.Now().UTC().Truncate(time.Second), Run: RunID()})
 	if err != nil {
 		return nil // never: plain fields; the lock then says nothing of its holder
 	}
