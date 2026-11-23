@@ -33,11 +33,21 @@ var errTooLarge = errors.New("output too large")
 // its standard output, at most limit bytes. Its stderr is kept only for the
 // error, as one short line. Nothing it prints is ever shown: it is session
 // content.
+//
+// Its stdout is a file of its own (outputFile), never a pipe: opencode (a
+// Bun binary) exits once its write was handed over, so to a pipe its
+// output stops at the pipe's buffer (64 KiB) when the reader is a moment
+// late, and still exits 0.
 func run(ctx context.Context, cfg Config, dir string, limit int64, args []string) ([]byte, error) {
 	name := args[0]
 	if name == sessionCmd && len(args) > 1 {
 		name += " " + args[1]
 	}
+	stdout, remove, err := outputFile()
+	if err != nil {
+		return nil, fmt.Errorf("opencode %s: %w", name, err)
+	}
+	defer remove()
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, cfg.Bin, args...) //nolint:gosec // the user's opencode, our arguments
@@ -46,22 +56,9 @@ func run(ctx context.Context, cfg Config, dir string, limit int64, args []string
 	cmd.WaitDelay = time.Second
 	var stderr bytes.Buffer
 	cmd.Stderr = &limitedWriter{w: &stderr, n: maxStderr}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, fmt.Errorf("opencode %s: %w", name, err)
-	}
-	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("opencode %s: %w", name, err)
-	}
-	out, readErr := io.ReadAll(io.LimitReader(stdout, limit+1))
-	if int64(len(out)) > limit {
-		cancel() // stop it: the rest is not read
-		readErr = fmt.Errorf("%w (over %d MiB)", errTooLarge, limit>>20)
-	}
-	err = cmd.Wait()
+	cmd.Stdout = stdout
+	err = cmd.Run()
 	switch {
-	case readErr != nil:
-		return nil, fmt.Errorf("opencode %s: %w", name, readErr)
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return nil, fmt.Errorf("opencode %s: timed out after %s", name, commandTimeout)
 	case err != nil:
@@ -70,7 +67,27 @@ func run(ctx context.Context, cfg Config, dir string, limit int64, args []string
 		}
 		return nil, fmt.Errorf("opencode %s: %w", name, err)
 	}
+	out, err := io.ReadAll(io.NewSectionReader(stdout, 0, limit+1))
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("opencode %s: read its output: %w", name, err)
+	case int64(len(out)) > limit:
+		return nil, fmt.Errorf("opencode %s: %w (over %d MiB)", name, errTooLarge, limit>>20)
+	}
 	return out, nil
+}
+
+// outputFile is a new, empty file for an opencode run's output, readable
+// by this user only, and its removal (with closing it). It is removed from
+// its folder at once where an open file can be (not Windows): what opencode
+// prints, session content, is not left on disk even if this process dies.
+func outputFile() (*os.File, func(), error) {
+	f, err := os.CreateTemp("", "entire-stream-opencode-*")
+	if err != nil {
+		return nil, nil, fmt.Errorf("create a file for its output: %w", err)
+	}
+	_ = os.Remove(f.Name()) // fails on Windows: removed once closed
+	return f, func() { _ = f.Close(); _ = os.Remove(f.Name()) }, nil
 }
 
 // withoutGitOverrides is env without git's repository overrides, which

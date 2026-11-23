@@ -182,6 +182,9 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 		if ok {
 			counts, transcript = fmt.Sprintf("%d/%d", saved.LastSeq, saved.LastAck), transcriptStatus(saved, l.Size, l.Modified)
 		}
+		if l.Lacks != "" {
+			transcript = l.Lacks
+		}
 		cells = append(cells, []string{l.Ref, l.Modified.Local().Format("2006-01-02 15:04:05"), byteSize(l.Size), streamer, counts, transcript})
 	}
 	if len(cells) == 0 {

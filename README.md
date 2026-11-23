@@ -340,7 +340,8 @@ streamed. `entire stream list` shows their `STREAMER` as `running (pid N)`,
 the others' as `stopped`, with each session's events sent and acked
 (`SENT/ACKED`) and how much of its transcript the server lacks
 (`TRANSCRIPT`: `all sent`, or e.g. `1.2 MiB out of date` when it went on
-after the stream stopped; the next run or attach catches up). The
+after the stream stopped; the next run or attach catches up; for OpenCode,
+`last export failed` while `opencode export` fails). The
 terminal gets an error that stops the command, and, when streaming stops, a
 closing line per session with what this run delivered:
 

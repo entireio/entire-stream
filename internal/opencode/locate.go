@@ -110,6 +110,12 @@ func List(repo string) ([]Listed, error) {
 	if err != nil {
 		return nil, fmt.Errorf("opencode: the session logs: %w", err)
 	}
+	failed := map[string]bool{}
+	for _, e := range entries {
+		if id, ok := strings.CutSuffix(e.Name(), failedName("")); ok && e.Type().IsRegular() {
+			failed[id] = true
+		}
+	}
 	var listed []Listed
 	for _, e := range entries {
 		id, ok := strings.CutSuffix(e.Name(), logName(""))
@@ -120,7 +126,7 @@ func List(repo string) ([]Listed, error) {
 		if err != nil {
 			continue // removed meanwhile
 		}
-		listed = append(listed, Listed{ID: id, Modified: info.ModTime(), Size: info.Size()})
+		listed = append(listed, Listed{ID: id, Modified: info.ModTime(), Size: info.Size(), ExportFailed: failed[id]})
 	}
 	slices.SortFunc(listed, func(a, b Listed) int {
 		return cmp.Or(b.Modified.Compare(a.Modified), strings.Compare(a.ID, b.ID))

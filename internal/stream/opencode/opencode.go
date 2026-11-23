@@ -237,9 +237,14 @@ func Attach(ctx context.Context, o agentrun.Options, ref, id string, errout io.W
 	})
 }
 
+// ExportFailed is the TRANSCRIPT of a session whose last export failed:
+// its log, all sent or not, lacks the session's last changes.
+const ExportFailed = "last export failed"
+
 // List is the checkout's OpenCode sessions that have a session log here
 // (were streamed from it), as rows: the log is what the stream reads, so
-// its size and time are the row's. Nothing of OpenCode runs.
+// its size and time are the row's; while its exports fail (or when the
+// last one did), its TRANSCRIPT is ExportFailed. Nothing of OpenCode runs.
 func List(repo string) ([]agentrun.Listed, error) {
 	sessions, err := agent.List(repo)
 	if err != nil {
@@ -247,7 +252,11 @@ func List(repo string) ([]agentrun.Listed, error) {
 	}
 	rows := make([]agentrun.Listed, 0, len(sessions))
 	for _, l := range sessions {
-		rows = append(rows, agentrun.Listed{Ref: Name + ":" + l.ID, ID: l.ID, Modified: l.Modified, Size: l.Size})
+		row := agentrun.Listed{Ref: Name + ":" + l.ID, ID: l.ID, Modified: l.Modified, Size: l.Size}
+		if l.ExportFailed {
+			row.Lacks = ExportFailed
+		}
+		rows = append(rows, row)
 	}
 	return rows, nil
 }

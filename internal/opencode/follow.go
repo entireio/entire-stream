@@ -64,7 +64,8 @@ const NotStreaming = "Not streaming OpenCode session"
 // database changed under it is confirmed by one more, and for 10 s after an
 // export that changed something the session is exported every 2 s whatever
 // the database shows.
-// An export that fails is reported and tried again on the next change.
+// An export that fails is reported and tried again on the next change;
+// until one doesn't, the session's log is marked (List's ExportFailed).
 //
 // For a new session (Expect), each change first runs `opencode session
 // list`: the one new session that ran in s.Dir is it; two at once are both
@@ -236,9 +237,15 @@ func (f *follower) look(force bool) {
 			f.again, f.confirming = true, true
 		}
 	}
+	if f.ctx.Err() != nil && err != nil {
+		return // stopped: not a failure of the export
+	}
 	f.failed = err != nil
-	if err != nil && f.ctx.Err() == nil {
+	if err != nil {
 		f.reportOnce("Cannot export OpenCode session " + f.s.ID + " (tried again on its next change): " + err.Error())
+	}
+	if markErr := f.log.markFailed(f.failed); markErr != nil {
+		f.reportOnce("OpenCode session " + f.s.ID + ": " + markErr.Error())
 	}
 }
 

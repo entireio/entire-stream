@@ -591,7 +591,11 @@ session counts only when its `directory` is the checkout or inside it) and
 --max-count 1000` and `session export --standalone <id>` (`--standalone`: a
 private server for the one command, never the shared background service),
 each within 30 s, its output bounded (256 MiB for an export) and never
-shown, its stderr kept only for the error's first line; when to export (a
+shown, its stderr kept only for the error's first line, its stdout a
+temporary file of the user's (0600, unlinked as soon as it is created, so
+never left behind) and never a pipe: `opencode` (a Bun binary) exits once
+its write is handed over, so to a pipe a reader a moment late gets the
+first 64 KiB (the pipe's buffer) and exit status 0; when to export (a
 `trigger.FileWatch` on `opencode.db` and `opencode.db-wal`, and their sizes
 and times compared every 2 s; at most one run a second; a change that
 `opencode`'s own run made, which touches the database, is told apart by the
@@ -599,7 +603,10 @@ files' state when it exited; an export that changed something is followed
 by one more, and for 10 s the session is exported every 2 s whatever the
 database shows, since a write made while `opencode` ran looks like the run's
 own; an export that changed nothing while the database changed under it is
-confirmed by one more); the session log, `.entire/tmp/opencode/<id>.redacted.jsonl`
+confirmed by one more; one that fails, or prints what isn't an export, is
+reported, tried again on the next change, and marked, until one doesn't, by
+an empty `.entire/tmp/opencode/<id>.export-failed`, which `list` shows as
+`last export failed`); the session log, `.entire/tmp/opencode/<id>.redacted.jsonl`
 (created without following links; 0600): each export's messages, split by
 `transcript.OpenCodeSnapshotLines` (either version's export, as OpenCode 1
 messages) and redacted (`redact.JSONLBytes`) before they are written, are
@@ -624,7 +631,8 @@ noted once it runs and counted once it completed, from the next export.
 Shell commands are no edits.
 
 **Promises:** only the given session is exported (before it is known, only
-the session list is read). Nothing unredacted is written to disk. It never
+the session list is read). Nothing unredacted is written to disk but
+`opencode`'s own output, to the unlinked temporary file it reads. It never
 writes to OpenCode's files or settings, runs no git and has no HTTP. A
 session is ended only when `end` is closed, after a last export.
 
@@ -750,7 +758,9 @@ package next to them, added to the root's commands, `attach` and `list`.
   agent's failure is reported and the others' rows still print; Codex's
   come from its saved files, nothing of Codex runs, and their size, so what
   the server lacks, shows as `-`; OpenCode's come from their session logs,
-  nothing of OpenCode runs, so a change not yet exported isn't seen); read only,
+  nothing of OpenCode runs, so a change not yet exported isn't seen, and a
+session whose last export failed shows `last export failed` as its
+`TRANSCRIPT`); read only,
   without credentials. `list --live [--touching [paths…]] [--json]`
   (`agentrun.ListLive`, `listlive.go`): `livestream.LiveSessions`, with the paths given or the
   working tree's changed files (`git --no-optional-locks status`), every

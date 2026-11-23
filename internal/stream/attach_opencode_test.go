@@ -67,6 +67,94 @@ func TestAttachAndListOpenCode(t *testing.T) {
 	}
 }
 
+// longExport is an OpenCode 1 export of session id, longer than a pipe's
+// buffer (64 KiB): a user message of 100 KiB and the assistant's answer.
+func longExport(id string) []byte {
+	text := strings.Repeat("the quick brown fox jumps over the lazy dog ", 100<<10/44)
+	return []byte(`{"info":{"id":"` + id + `","title":"t"},"messages":[
+ {"info":{"id":"msg_u1","sessionID":"` + id + `","role":"user","time":{"created":1700000000000}},"parts":[{"id":"prt_u1","type":"text","text":"` + text + `"}]},
+ {"info":{"id":"msg_a1","sessionID":"` + id + `","role":"assistant","time":{"created":1700000001000}},"parts":[{"id":"prt_a1","type":"text","text":"ok"}]}
+]}`)
+}
+
+// An export longer than a pipe's buffer is read whole: opencode, to a
+// pipe, may print its first 64 KiB only and exit 0 (the fake always does).
+func TestAttachOpenCodeLongExport(t *testing.T) {
+	e := newAttachEnv(t)
+	o := streamtest.NewFakeOpenCode(t, streamtest.OpenCode1Version, "")
+	t.Setenv("PATH", filepath.Dir(o.Bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	id := streamtest.OpenCode1ID
+	o.List(t, id+"@"+e.repo+"@1700000000000")
+	export := longExport(id)
+	o.ExportData(t, id, export)
+	stop := e.attach(t, opencode.Name+":"+id)
+	streamtest.WaitFor(t, "the session's messages", func() bool {
+		return streamtest.Count(e.in.Stored(id), streamtest.KindRecords) == 2
+	})
+	stderr, err := stop()
+	if err != nil {
+		t.Fatalf("attach: %v\n%s", err, stderr)
+	}
+	want, err := transcript.Convert(export, transcript.Options{Agent: opencode.Name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := foldStored(t, e.in, id); !bytes.Equal(got, want) {
+		t.Fatalf("streamed records fold to %d bytes, want %d (Convert of the export)", len(got), len(want))
+	}
+	if log := streamtest.StatusLogs(t, e.repo); strings.Contains(log, "Cannot export") {
+		t.Fatalf("status log:\n%s", log)
+	}
+}
+
+// While the session's exports fail, list says so (its log, sent or not,
+// lacks the session's last changes); once one doesn't, it no longer does.
+func TestListSaysOpenCodeExportFailed(t *testing.T) {
+	e := newAttachEnv(t)
+	o := streamtest.NewFakeOpenCode(t, streamtest.OpenCode1Version, "")
+	t.Setenv("PATH", filepath.Dir(o.Bin)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	id := streamtest.OpenCode1ID
+	o.List(t, id+"@"+e.repo+"@1700000000000")
+	o.ExportAs(t, id, "v1_3.json")
+	transcriptOf := func() string {
+		t.Helper()
+		var out, errout bytes.Buffer
+		if err := Run(t.Context(), []string{listCmd}, strings.NewReader(""), &out, &errout); err != nil {
+			t.Fatalf("list: %v\n%s", err, errout.String())
+		}
+		rows := listRows(t, out.String())
+		if len(rows) != 1 {
+			t.Fatalf("list printed\n%s\nwant opencode:%s", out.String(), id)
+		}
+		return listCells(rows[0])[5]
+	}
+
+	stop := e.attach(t, opencode.Name+":"+id)
+	streamtest.WaitFor(t, "the session's messages", func() bool {
+		return streamtest.Count(e.in.Stored(id), streamtest.KindRecords) == 5
+	})
+	e.waitAcked(t, id, len(e.in.Stored(id)))
+	if got := transcriptOf(); got == opencode.ExportFailed {
+		t.Fatalf("TRANSCRIPT = %q before any export failed", got)
+	}
+	full, err := os.ReadFile(streamtest.OpenCodeFixture(t, "v1_3.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.ExportData(t, id, full[:len(full)/2]) // cut short: not JSON
+	o.TouchDB(t)
+	streamtest.WaitFor(t, "list to say the export failed", func() bool { return transcriptOf() == opencode.ExportFailed })
+	o.ExportData(t, id, full)
+	o.TouchDB(t)
+	streamtest.WaitFor(t, "list to stop saying the export failed", func() bool { return transcriptOf() != opencode.ExportFailed })
+	if stderr, err := stop(); err != nil {
+		t.Fatalf("attach: %v\n%s", err, stderr)
+	}
+	if got := transcriptOf(); got != transcriptAllSent {
+		t.Fatalf("TRANSCRIPT once stopped = %q, want %q", got, transcriptAllSent)
+	}
+}
+
 // foldStored folds every record the ingest stored of session id, as an
 // OpenCode transcript.
 func foldStored(t *testing.T, in *streamtest.Ingest, id string) []byte {

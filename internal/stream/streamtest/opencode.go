@@ -57,8 +57,9 @@ type FakeOpenCode struct {
 //	touch_db                OpenCode's database changed
 //	wait_log ID N           wait until the stream logged N lines of ID
 //
-// OpenCode's data folder is moved into a test folder (XDG_DATA_HOME), never
-// the developer's own.
+// To a pipe it prints the list and an export as the real opencode may: their
+// first 64 KiB only (the pipe's buffer), exiting 0. OpenCode's data folder
+// is moved into a test folder (XDG_DATA_HOME), never the developer's own.
 func NewFakeOpenCode(t *testing.T, version, body string) FakeOpenCode {
 	t.Helper()
 	base := t.TempDir()
@@ -72,12 +73,13 @@ func NewFakeOpenCode(t *testing.T, version, body string) FakeOpenCode {
 V='`+version+`'
 FIX='`+filepath.Dir(OpenCodeFixture(t, "v1_1.json"))+`'
 DB="$XDG_DATA_HOME/opencode"
+out() { if [ -p /dev/stdout ]; then head -c 65536 "$1"; else cat "$1"; fi; }
 case "$V:$*" in
 *:--version) echo "$V"; exit 0;;
-1.*:"session list --format json") cat "$F/list.json" 2>/dev/null; exit 0;;
-1.*:"export "*) exec cat "$F/export-$2.json";;
-2.*:"session list --standalone --format json --max-count "*) cat "$F/list.json" 2>/dev/null || echo '[]'; exit 0;;
-2.*:"session export --standalone "*) exec cat "$F/export-$4.json";;
+1.*:"session list --format json") out "$F/list.json" 2>/dev/null; exit 0;;
+1.*:"export "*) out "$F/export-$2.json"; exit;;
+2.*:"session list --standalone --format json --max-count "*) out "$F/list.json" 2>/dev/null || echo '[]'; exit 0;;
+2.*:"session export --standalone "*) out "$F/export-$4.json"; exit;;
 1.*:"session "*|1.*:"export"|2.*:"session "*) echo "Error: unexpected $*" >&2; exit 2;;
 esac
 printf '%s\n' "$@" > '`+o.ArgsFile+`'
@@ -138,6 +140,23 @@ func (o FakeOpenCode) ExportAs(t *testing.T, id, fixture string) {
 func (o FakeOpenCode) ExportData(t *testing.T, id string, data []byte) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(o.folder, "export-"+id+".json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TouchDB changes OpenCode's database, as OpenCode writing a message does.
+func (o FakeOpenCode) TouchDB(t *testing.T) {
+	t.Helper()
+	db := filepath.Join(os.Getenv(xdgDataHomeEnv), "opencode")
+	if err := os.MkdirAll(db, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(filepath.Join(db, "opencode.db-wal"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString("x"); err != nil {
 		t.Fatal(err)
 	}
 }

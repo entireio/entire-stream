@@ -27,6 +27,11 @@ var logDir = []string{".entire", "tmp", "opencode"}
 // again from line 1 and gets the same events.
 func logName(id string) string { return id + ".redacted.jsonl" }
 
+// failedName marks, next to session id's log, that the session's last
+// export failed: the log lacks its last changes (List says so). It is
+// there from the export that failed to the next that didn't, empty.
+func failedName(id string) string { return id + ".export-failed" }
+
 // logPath is session id's log, for messages.
 func logPath(cfg Config, id string) string {
 	return filepath.Join(append(append([]string{cfg.Repo}, logDir...), logName(id))...)
@@ -107,6 +112,8 @@ type sessionLog struct {
 	// newline: the log ends in a partial line (a write cut short), to end
 	// before the next one.
 	newline bool
+	failed  string // failedName of the session
+	marked  bool   // failed is there
 }
 
 // createLog creates session id's log if it is missing (empty), so the
@@ -135,7 +142,9 @@ func openLog(repo, id string) (*sessionLog, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &sessionLog{dir: dir, name: logName(id), written: map[string][sha256.Size]byte{}, ordered: map[string]bool{}}
+	l := &sessionLog{dir: dir, name: logName(id), written: map[string][sha256.Size]byte{}, ordered: map[string]bool{}, failed: failedName(id)}
+	_, err = dir.Lstat(l.failed)
+	l.marked = err == nil // an earlier run's last export failed
 	if err := l.load(); err != nil {
 		_ = dir.Close()
 		return nil, err
@@ -296,6 +305,30 @@ func openLogRead(repo, id string) (*os.File, error) {
 		return nil, fmt.Errorf("the session log: %w", err)
 	}
 	return f, nil
+}
+
+// markFailed marks, or unmarks, that the session's last export failed;
+// nothing is done when it is so already.
+func (l *sessionLog) markFailed(failed bool) error {
+	if failed == l.marked {
+		return nil
+	}
+	if !failed {
+		if err := l.dir.Remove(l.failed); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("unmark its failed export: %w", err)
+		}
+		l.marked = false
+		return nil
+	}
+	f, err := localfs.OpenAppend(l.dir, l.failed)
+	if err != nil {
+		return fmt.Errorf("mark its failed export: %w", err)
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("mark its failed export: %w", err)
+	}
+	l.marked = true
+	return nil
 }
 
 func (l *sessionLog) close() {

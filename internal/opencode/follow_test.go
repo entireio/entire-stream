@@ -301,7 +301,8 @@ func TestFollowRefusesTwoNewSessions(t *testing.T) {
 }
 
 // An export that fails is reported and run again on the next change of the
-// database; nothing is written for it.
+// database; nothing is written for it, and List marks the session until an
+// export works.
 func TestFollowRetriesAFailedExport(t *testing.T) {
 	t.Parallel()
 	for _, version := range openCodeVersions {
@@ -324,8 +325,15 @@ func TestFollowRetriesAFailedExport(t *testing.T) {
 			if n := testLogSize(o.cfg); n != 0 {
 				t.Fatalf("the failed export wrote %d bytes", n)
 			}
+			if l, err := List(o.cfg.Repo); err != nil || len(l) != 1 || !l[0].ExportFailed {
+				t.Fatalf("List while the export fails = %+v, %v; want it marked failed", l, err)
+			}
 			o.touch(t)
 			waitFor(t, "the retry", func() bool { return testLogSize(o.cfg) > 0 })
+			waitFor(t, "the mark's removal", func() bool {
+				l, err := List(o.cfg.Repo)
+				return err == nil && len(l) == 1 && !l[0].ExportFailed
+			})
 			close(end)
 			finished(t, done)
 			if got, want := fold(t, readLog(t, o.cfg.Repo, testID)), wantFold(t, fixture(t, "v1_2.json")); !bytes.Equal(got, want) {

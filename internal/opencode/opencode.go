@@ -70,6 +70,9 @@ type Listed struct {
 	ID       string
 	Modified time.Time // the log's last write
 	Size     int64     // the log's size
+	// ExportFailed: the session's last export failed, so its log lacks the
+	// session's last changes (while a run streams it, or when one stopped).
+	ExportFailed bool
 }
 
 // sessionIDPattern is what an OpenCode session ID is: "ses_" and letters
