@@ -829,7 +829,7 @@ which file, and ask before going ahead. `agent-guide` prints it.
 `init-agents` writes it to `.entire/stream-guide.md` and a pointer block
 (`<!-- entire-stream:begin -->` … `<!-- entire-stream:end -->`, with Claude
 Code's `@` import) to the checkout root's `AGENTS.md` and `CLAUDE.md`,
-which Claude Code, Codex, Cursor, Droid and Pi read. It edits only between
+which Claude Code, Codex, OpenCode, Cursor, Droid and Pi read. It edits only between
 its markers, which count only as whole lines (spaces and a CRLF allowed)
 outside fenced code blocks; a marker anywhere else, or markers that don't
 pair, are refused before anything is written, so a sentence quoting them is
@@ -852,9 +852,11 @@ tools are seen (follow-up 80), and, where the check needs approval, to
 check once per task. It is
 separate from brain's and graph's guide (`.entire/agent-guide.md`, the
 `entire-agent` block), which it leaves as it is. The agent's own session
-may be in the list; the guide tells it to leave out the user's session in
-its own agent, and to mention others when more than one matches (the agent
-can't tell which of several is its own, follow-up 96).
+is in the list: the guide tells it to leave out the sessions marked
+`self`, and to treat those marked `you` (and not `self`) as the same
+user's other sessions, mentioning them only if related; with none marked
+`self` (an attached session, follow-up 96), to leave out the user's session
+in its own agent with its task as first prompt.
 
 `init-agents --pi` also writes `agentguide.PiExtension` (embedded
 TypeScript) to `.pi/extensions/entire-stream.ts`, where Pi loads a
@@ -1131,6 +1133,31 @@ one's `open`, as `{"sessions":[…]}`, with misleading characters escaped as
 shows has the characters `MisleadingRune` names and invalid UTF-8 dropped.
 It writes nothing in the checkout.
 
+Two marks tell the caller's own sessions, in `--json` as `"self": true` and
+`"you": true` (only when true; keys of those names the server sent are
+dropped) and in the table as `(this session)` before the TASK and `(you)`
+after the OWNER:
+
+- `self`: the agent's own session. `Launch` sets `ENTIRE_STREAM_SELF` in
+  the agent's environment to `<run ID>:<checkout>`: `livestream.RunID`, a
+  random ID per `entire stream` process that each lock it takes names
+  (`Holder.Run`, in `<session>.lock`), and the checkout streamed. The
+  agent's shell commands inherit it (the CLI forwards `ENTIRE_*` to
+  plugins), and `list --live` marks the listed sessions whose lock, read
+  without taking it, names that run. The value is trusted only that far: a
+  run ID that isn't 32 lowercase hex characters, or a checkout that isn't
+  absolute and one of the current repository's worktrees (`git worktree
+  list` from the current checkout), marks nothing and reads nothing, so the
+  agent may move to another worktree of the repository; with no checkout,
+  the current one's state is read. `attach` launches nothing, so an
+  attached agent has none (follow-up 96). A Codex, Pi or Droid session is
+  claimed once its file is found, before its first event reaches the
+  server, so it is marked whenever it is listed.
+- `you`: the owner's `identity.account_id` is the token's account, the JWT
+  `sub` of `entire auth token`'s token (read without checking the
+  signature: it marks, it grants nothing; a token that isn't a JWT marks
+  nothing).
+
 ### `entire stream version`
 
 Prints `entire-stream <version>`: the release's version, which goreleaser
@@ -1197,7 +1224,13 @@ Each package with fakes at its boundary:
 - `livestream`'s read: an `httptest` model of the list route (refresh
   once after 401 and `wrong_cell`, no redirect, bounds, cut messages).
 - `list --live` in `stream/agentrun`: with and without paths, NFC, `git
-  status`, `--json`, every server value stripped.
+  status`, `--json`, every server value stripped; `self` and `you` in the
+  table and `--json`, with `--touching` too, and `ENTIRE_STREAM_SELF`
+  values that must mark nothing (another run, not a run ID, a relative
+  path, a checkout of another repository with a lock of the same run) or
+  must (no checkout, a worktree of the repository). Each agent command
+  (fake `claude`, `pi`, `droid`, `cursor-agent`, `codex`) gives its agent
+  `ENTIRE_STREAM_SELF`, and `list --live` with it marks that session alone.
 - `stream/claude`: a fake `claude` script (recording its arguments, writing a
   transcript for its `--session-id` or `--resume`) and a fake ingest; no
   request carries a planted secret, and a failing scanner stops the stream
