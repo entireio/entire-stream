@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_013TPFPsVUJZBrKkwdUxV2kv",
+  "agent_id": "af3a9f2a173d8dfc0",
+  "subagent_type": "fork",
+  "task_description": "Trail 3: stream ready for index",
+  "token_usage": {
+    "input_tokens": 100,
+    "cache_creation_tokens": 890062,
+    "cache_read_tokens": 20512704,
+    "output_tokens": 23292,
+    "api_call_count": 47
+  },
+  "started_at": "2026-11-19T10:55:33.08194+07:00",
+  "completed_at": "2026-11-19T11:05:32.206884+07:00"
+}
