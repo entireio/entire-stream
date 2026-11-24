@@ -31,7 +31,8 @@ Before you edit files, run:
     entire stream list --live --touching <path> [<path>...]
 
 It lists the live sessions that edited those files. With no path it checks
-the files changed in this working tree, and with none changed it prints
+the files changed in this working tree (the first 100), and with none
+changed it prints
 nothing on its standard output (only a note on standard error). If it lists
 another session, stop: tell the user who is working on the file (OWNER), in
 which agent (AGENT) and on which file (TOUCHING), and don't edit until the

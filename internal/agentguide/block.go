@@ -1,6 +1,7 @@
 package agentguide
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -59,6 +60,9 @@ func (f *fence) update(text string) bool {
 type span struct {
 	start, end int
 	found      bool
+	// openAtEnd: the file ends inside a code block (a fence never closed),
+	// so a block added at the end would be code, not instructions.
+	openAtEnd bool
 }
 
 // findBlock finds the managed block. A marker counts only as a whole line
@@ -92,6 +96,7 @@ func findBlock(s string) (span, error) {
 	if begin >= 0 {
 		return span{}, fmt.Errorf("%s without %s; fix it by hand, then run again", beginMarker, endMarker)
 	}
+	sp.openAtEnd = f.char != 0
 	return sp, nil
 }
 
@@ -125,6 +130,8 @@ func withBlock(s string, exists bool) (string, error) {
 		return s[:sp.start] + b + s[sp.end:], nil
 	case s == "" && !exists:
 		return b, nil
+	case sp.openAtEnd:
+		return "", errors.New("ends inside a code block (a ``` or ~~~ fence never closed), so the guide added at the end would be code; close the fence, then run again")
 	default: // "a\n" gets "a\n\n<block>", "a" gets "a\n<block>", "" gets "\n<block>"
 		return s + eol + b, nil
 	}

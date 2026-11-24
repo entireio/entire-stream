@@ -121,6 +121,42 @@ func TestListLiveMarksSelfAndYou(t *testing.T) {
 	}
 }
 
+// A session a local run holds but another account owns is not "self": the
+// server gives an ID to whoever opens it first, so a teammate may hold the
+// ID a local run resumes, and the guide tells agents to leave self out.
+// Without a known account, the local run's claim alone marks it.
+func TestListLiveSelfNeedsTheCallersAccount(t *testing.T) {
+	dir := streamtest.Checkout(t)
+	repo, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, api := newLiveList(t, ownSessions)
+	streamtest.LiveEnv(t, dir, "", api, filepath.Join(t.TempDir(), "claude-home"))
+	claim(t, repo, "s-other") // bob's on the server
+	t.Setenv(agentrun.SelfEnv, livestream.RunID()+":"+repo)
+	jwtEntire(t, "01ACCOUNTANN")
+	out, err := listLive(t, liveFlag, jsonFlag)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if self, _ := marked(t, out); self != nil {
+		t.Fatalf("bob's session marked self: %q\n%s", self, out)
+	}
+	out, err = listLive(t, liveFlag)
+	if err != nil || strings.Contains(out, "(this session)") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	streamtest.LiveEnv(t, dir, "", api, filepath.Join(t.TempDir(), "claude-home")) // a token that isn't a JWT
+	out, err = listLive(t, liveFlag, jsonFlag)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if self, _ := marked(t, out); !slices.Equal(self, []string{"s-other"}) {
+		t.Fatalf("no account: self %q\n%s", self, out)
+	}
+}
+
 // ENTIRE_STREAM_SELF is trusted only as far as it holds: another run, a
 // value that is no run ID, or a checkout that is not one of the repository's
 // worktrees marks nothing and fails nothing; a worktree of the repository

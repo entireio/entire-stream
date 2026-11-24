@@ -1169,7 +1169,11 @@ after the OWNER:
   the current one's state is read. `attach` launches nothing, so an
   attached agent has none (follow-up 96). A Codex, Pi or Droid session is
   claimed once its file is found, before its first event reaches the
-  server, so it is marked whenever it is listed.
+  server, so it is marked whenever it is listed. When the token's account is
+  known, a session is marked `self` only if that account also owns it: the
+  server gives a session ID to whoever opens it first, so a teammate could
+  hold the ID a local run resumes, and the guide tells agents to leave
+  `self` out.
 - `you`: the owner's `identity.account_id` is the token's account, the JWT
   `sub` of `entire auth token`'s token (read without checking the
   signature: it marks, it grants nothing; a token that isn't a JWT marks
