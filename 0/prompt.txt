@@ -1,0 +1,9 @@
+is it clear? "To resume a stopped session and stream it (not one still open in its agent): entire stream <SESSION>" it feels confusing. less working? more direct?
+
+---
+
+or, start streaming by ..
+
+---
+
+do it
