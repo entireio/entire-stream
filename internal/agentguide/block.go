@@ -33,21 +33,34 @@ func splitLines(s string) []line {
 // or ~, indented at most three spaces (or right after a list item's marker),
 // opens one, unless a backtick fence's info string holds a backtick (inline
 // code, as CommonMark has it), and a line of at least as many of the same
-// character closes it.
+// character closes it. A fence opened in a list item also ends with the
+// item: at a non-blank line indented less than the item's content (code
+// takes no lazy continuation), which is then read afresh.
 type fence struct {
 	char  byte
 	width int
+	item  int // the content column of the list item the fence opened in, else 0
 }
 
 // update reports whether text is inside a code block (its opening and
 // closing lines included).
 func (f *fence) update(text string) bool {
 	t := strings.TrimLeft(text, " ")
-	if len(text)-len(t) > 3 {
+	lead := len(text) - len(t)
+	if f.char != 0 && f.item > 0 && t != "" && lead < f.item {
+		f.char, f.item = 0, 0 // the list item, and its fence, ended
+	}
+	if f.char != 0 && f.item > 0 {
+		lead -= f.item // a closing fence is placed against the item's content
+	}
+	if lead > 3 {
 		return f.char != 0
 	}
+	item := 0
 	if f.char == 0 {
-		t = listMarker.ReplaceAllString(t, "")
+		if m := listMarker.FindString(t); m != "" {
+			t, item = t[len(m):], len(text)-len(t)+len(m)
+		}
 	}
 	if t == "" || (t[0] != '`' && t[0] != '~') {
 		return f.char != 0
@@ -59,9 +72,9 @@ func (f *fence) update(text string) bool {
 	case f.char == 0 && t[0] == '`' && strings.Contains(t[n:], "`"):
 		return false // inline code, not a fence
 	case f.char == 0:
-		f.char, f.width = t[0], n
+		f.char, f.width, f.item = t[0], n, item
 	case t[0] == f.char && n >= f.width && strings.TrimSpace(t[n:]) == "":
-		f.char = 0
+		f.char, f.item = 0, 0
 	}
 	return true
 }
