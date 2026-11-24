@@ -16,6 +16,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/entireio/entire-stream/internal/stream"
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
@@ -114,10 +115,11 @@ func TestListLiveTouching(t *testing.T) {
 	// A header, then the session, every column stripped: the login's
 	// U+202E and the agent's newline are dropped.
 	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
-	if len(lines) != 2 || strings.Join(strings.Fields(lines[0]), " ") != "SESSION AGENT OWNER LAST EVENT TOUCHING" {
+	if len(lines) != 2 || strings.Join(strings.Fields(lines[0]), " ") != "SESSION AGENT OWNER LAST EVENT TOUCHING TASK" {
 		t.Fatalf("list printed %q", out)
 	}
-	if f := strings.Fields(lines[1]); len(f) != 6 || f[0] != "s1" || f[1] != "ClaudeCode" || f[2] != "bob" || f[5] != editedPath || strings.ContainsRune(out, '\u202e') {
+	// No first prompt: the TASK column says "-".
+	if f := strings.Fields(lines[1]); len(f) != 7 || f[0] != "s1" || f[1] != "ClaudeCode" || f[2] != "bob" || f[5] != editedPath || f[6] != "-" || strings.ContainsRune(out, '\u202e') {
 		t.Fatalf("list printed %q", out)
 	}
 	if _, err := listLive(t, liveFlag, touchingFlag); err != nil {
@@ -139,6 +141,33 @@ func TestListLiveTouching(t *testing.T) {
 	}
 	if got := len(l.touching()); got != 2 {
 		t.Fatalf("a refused list asked the server (%d questions)", got)
+	}
+}
+
+// The TASK column is each session's first prompt, as people see it: on
+// one line, without what could change how it reads, and cut to a width
+// that keeps the table readable.
+func TestListLiveTask(t *testing.T) {
+	long := strings.Repeat("pagination ", 20)
+	_, api := newLiveList(t, `{"sessions":[`+
+		`{"sessionId":"s1","agent":"Codex","owner":{"login":"ann"},"lastEventAt":"2026-11-09T10:00:00.000Z","firstPrompt":"Add pagination\n\tto the\u202e items API"},`+
+		`{"sessionId":"s2","agent":"Codex","owner":{"login":"bob"},"lastEventAt":"2026-11-09T10:00:00.000Z","firstPrompt":"`+long+`"}]}`)
+	streamtest.LiveEnv(t, streamtest.Checkout(t), "", api, filepath.Join(t.TempDir(), "claude-home"))
+	out, err := listLive(t, liveFlag)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	if len(lines) != 3 || !strings.HasSuffix(strings.TrimSpace(lines[0]), "TASK") {
+		t.Fatalf("list printed %q", out)
+	}
+	if !strings.HasSuffix(lines[1], "Add pagination to the items API") || strings.ContainsRune(out, '\u202e') {
+		t.Fatalf("first prompt shown as %q", lines[1])
+	}
+	_, rest, ok := strings.Cut(lines[2], "pagination")
+	cut := "pagination" + rest
+	if !ok || !strings.HasSuffix(cut, "…") || utf8.RuneCountInString(cut) > 60 {
+		t.Fatalf("a long first prompt shown as %q (%d runes)", cut, utf8.RuneCountInString(cut))
 	}
 }
 
@@ -204,7 +233,7 @@ func TestListLiveNoTimeAndAFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
-	if len(lines) != 2 || strings.Join(strings.Fields(lines[1]), " ") != "s1 Claude Code - - src" {
+	if len(lines) != 2 || strings.Join(strings.Fields(lines[1]), " ") != "s1 Claude Code - - src -" {
 		t.Fatalf("printed %q", out)
 	}
 	if !strings.Contains(errout, `"src" is a folder: only the paths of files match`) {

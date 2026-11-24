@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/entireio/entire-stream/internal/agentguide"
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
 	"github.com/entireio/entire-stream/internal/stream/claude"
 	"github.com/entireio/entire-stream/internal/stream/codex"
@@ -91,6 +92,12 @@ func newRootCmd(in io.Reader, out, errout io.Writer) *cobra.Command {
 		agentrun.Command(versionCmd, "Print this build's version", func(_ context.Context, args []string) error {
 			return runVersion(args, out, errout)
 		}),
+		agentrun.Command(agentGuideCmd, "Print the guide for coding agents: check live sessions before editing", func(_ context.Context, args []string) error {
+			return runAgentGuide(args, out, errout)
+		}),
+		agentrun.Command(initAgentsCmd, "Put that guide in this repository's AGENTS.md and CLAUDE.md", func(ctx context.Context, args []string) error {
+			return runInitAgents(ctx, args, out, errout)
+		}),
 	} {
 		cmd.GroupID = otherGroup
 		if cmd.Name() == attachCmd {
@@ -132,10 +139,11 @@ func asksHelp(args []string) bool {
 	return false
 }
 
-// fullHelp is what agent-help prints: for no command, entire stream's
-// list of commands followed by each listed command's own help (its usage,
-// flags and examples), so an agent learns how to call them; for a command,
-// that command's help.
+// fullHelp is what agent-help prints: for no command, the agents' guide
+// (when to use entire stream), then entire stream's list of commands
+// followed by each listed command's own help (its usage, flags and
+// examples), so an agent learns how to call them; for a command, that
+// command's help.
 func fullHelp(args []string) (string, error) {
 	var help bytes.Buffer
 	root := newRootCmd(strings.NewReader(""), &help, &help) // the help, written to help
@@ -147,6 +155,7 @@ func fullHelp(args []string) (string, error) {
 		cmd.HelpFunc()(cmd, nil)
 		return help.String(), nil
 	}
+	fmt.Fprintf(&help, "When to use:\n\n%s\n", agentguide.Guide)
 	root.InitDefaultHelpCmd() // as entire stream -h shows them
 	root.InitDefaultHelpFlag()
 	if err := root.Help(); err != nil {

@@ -11,6 +11,7 @@ package entireapi
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -140,6 +141,47 @@ func (r *Resolver) Target(ctx context.Context) (apiURL, repoID string, err error
 	}
 	return t.apiURL, t.repoID, nil
 }
+
+// maxAccountID bounds the account ID AccountID accepts.
+const maxAccountID = 128
+
+// AccountID is the account the token is for: its "sub" claim, which
+// entire-api keeps as a live session's owner (the owner's
+// identity.account_id in the list). The token is a JWT, read without
+// checking its signature: the ID only marks which listed sessions are the
+// caller's own, it grants nothing. ok is false when the token isn't a JWT
+// with a plain "sub"; err is Token's.
+func (r *Resolver) AccountID(ctx context.Context) (id string, ok bool, err error) {
+	token, err := r.Token(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return "", false, nil
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(parts[1], "="))
+	if err != nil {
+		return "", false, nil //nolint:nilerr // not a JWT: no account to tell
+	}
+	var claims struct {
+		Sub string `json:"sub"`
+	}
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		return "", false, nil //nolint:nilerr // not a JWT's claims: no account to tell
+	}
+	if claims.Sub == "" || len(claims.Sub) > maxAccountID || strings.ContainsFunc(claims.Sub, func(r rune) bool { return r <= ' ' || r > '~' }) {
+		return "", false, nil
+	}
+	// An automation's token says "automation:<id>"; the server renders the
+	// owner's account_id without the prefix.
+	id = strings.TrimPrefix(claims.Sub, automationSubjectPrefix)
+	return id, id != "", nil
+}
+
+// automationSubjectPrefix starts an automation principal's JWT sub
+// (entire-api's internal/auth); owners in the live list carry the ID after it.
+const automationSubjectPrefix = "automation:"
 
 // RefreshToken drops the cached token; the next Token runs entire again.
 func (r *Resolver) RefreshToken(_ context.Context) error { //nolint:unparam // the error is livestream.Credentials' signature

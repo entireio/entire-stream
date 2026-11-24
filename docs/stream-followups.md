@@ -699,8 +699,84 @@ Missing features, gaps for less common options, and robustness.
     edits. Where: `internal/stream/agentrun` (the run's background work),
     `livestream` (the overlaps read and what was told), `internal/claude`
     (the agent's note), and entire-api; designed with collaboration and
-    comments.
+    comments. The agent can already be asked to check before it edits:
+    `entire stream init-agents` puts a guide saying so in the repo's
+    `AGENTS.md` and `CLAUDE.md` (follow-ups 95 to 99).
 
+- **95. A per-edit check through hooks, opt-in.** _(Agent guide)_ What: an
+    `entire stream init-agents --hooks` that also adds a Claude Code
+    `PreToolUse` hook for `Write`/`Edit`/`MultiEdit`/`NotebookEdit` (as
+    brain's `init-agents` adds `hook pre-edit`), running the `--touching`
+    check on the file about to be edited and giving the agent the answer.
+    Why: the guide relies on the agent following it; a hook checks every
+    edit. It writes `.claude/settings.json`, so it stays opt-in and needs
+    its own review (a second exception to passive observation). Where:
+    `internal/agentguide`, a hidden `entire stream` subcommand the hook
+    runs.
+
+- **96. The agent's own session when it wasn't launched by `entire
+    stream`.** _(Agent guide)_ What: mark the caller's own session "self" in
+    `list --live` when the agent's session is streamed by `entire stream
+    attach` (or by a build before this one). Why: `entire stream <agent>`
+    gives the agent `ENTIRE_STREAM_SELF` (its run ID, which the lock of each
+    session it streams names, and its checkout), so `list --live` marks
+    that run's sessions "self"; an attached agent has no such variable, and
+    the guide falls back to "you" (the token's account owns the session)
+    and the agent's own judgement (the user's session, in its agent, with
+    its task as first prompt). Where: `agentrun.ListLive`, from something
+    the agent itself exposes to its shell commands (Pi's extension in #61
+    leaves out its session by Pi's session ID; Claude Code, Codex and
+    OpenCode would each need one).
+
+- **97. Hooks for the other agents.** _(Agent guide)_ What: the per-edit
+    check of 95 for Codex, Droid, Cursor and Pi, through each one's own
+    hook or extension mechanism where it has one. Why: 95 covers Claude
+    Code only, and Pi needs it most: in live runs Pi (0.70.2, on
+    claude-haiku-4-5 and on claude-opus-4-5) had the guide's block in its
+    context from AGENTS.md (it quoted it when asked), and with the same
+    text passed through `--append-system-prompt`, yet edited a file another
+    live session had edited without running the check, every time.
+    Claude Code and Codex ran it. Where: `internal/agentguide`, per agent;
+    for Pi, an extension that runs the check before its edit tools.
+
+- **98. Plugins in the CLI's `entire agent-help`.** _(Agent guide)_ What:
+    list installed plugins, with a one-line "when to use", in the CLI's
+    top-level `entire agent-help`. Why: an agent reading it today doesn't
+    learn that `entire stream` exists unless the repo carries the guide
+    (`init-agents`); `entire agent-help stream` already passes through to
+    `entire stream agent-help`. Where: entireio/cli,
+    `cmd/entire/cli/agent_help_cmd.go`.
+
+- **99. Per-command audience in plugin agent-help.** _(Agent guide)_ What:
+    let a plugin's `agent-help --json` say per command whether an agent may
+    run it on its own (`entire stream list`, read-only) or should only
+    suggest it (`init-agents`, the agent commands). Why: the format has one
+    `audience` per plugin, so `entire stream agent-help --json` says
+    `user-owned` for the whole plugin while its guide tells the agent to run
+    `list --live --touching` unprompted; the guide says so in words for now.
+    Where: entireio/cli's plugin agent-help contract
+    (`cmd/entire/cli/agent_help_cmd.go`), then `internal/stream/stream.go`'s
+    `agentHelp`.
+- **100. What a teammate's session is about now, not only how it began.**
+    _(Agent guide)_ What: a latest prompt, or a short summary, per live
+    session in entire-api's list (and so in `list --live`'s TASK column and
+    `--json`). Why: the guide compares only `firstPrompt` with the agent's
+    own task, so a session that moved on to another issue, or began with
+    something vague ("hi", "continue"), is judged by its first message.
+    Where: entire-api's live-session list (the session row keeps
+    `firstPrompt` from ingest; a `lastPrompt` the same way, or a summary
+    computed server side), then `livestream.LiveSession`,
+    `agentrun.ListLive`'s TASK column and the guide
+    (`internal/agentguide`).
+- **111. Instruction files `init-agents` reads differently from a
+    renderer.** _(Agent guide)_ What: treat a lone CR as a line ending
+    (CommonMark does; `splitLines`, `eolOf` and goldmark take only LF), and
+    refuse a file ending inside a raw HTML block (`<pre>`, `<script>`,
+    `<style>`, `<textarea>`, `<?`, `<![CDATA[`). Why: a classic-Mac file
+    ending in an open fence, or one ending in such a block, takes the
+    appended guide in as code or raw HTML; agents read the raw text, so it
+    still reaches them, and both are rare. (111: #41 holds 101-110.) Where:
+    `internal/agentguide` (`block.go`).
 - **84. Word-by-word Codex streaming.** _(Codex)_ What: stream an agent message as
     Codex generates it, and a command's output as it runs. Why: Codex
     writes each item to its rollout once it completes (a live measurement
@@ -999,10 +1075,16 @@ Edge cases, checks and tidying.
     (`listlive.go`).
 
 - **80. Shell-command edits.** _(Edited files)_ What: count files changed by `rm`, `mv`,
-    `sed -i` and editors run through Bash. Why: only Claude's edit tools
-    count, so a file rewritten by a shell command is not in `files.edited`.
-    Where: an agent-side parser in the agent package (`internal/claude`),
-    behind `EditNaming`, deterministic from the transcript (a format bump).
+    `sed -i` and editors run through a shell, by any agent. Why: only the
+    agents' edit tools count (Claude's `Write`/`Edit`, Codex's
+    `apply_patch`), so a file rewritten by a shell command is not in
+    `files.edited`, and `list --live --touching` (and so the agents' guide,
+    `init-agents`) finds nothing for it: seen in a live run where one agent
+    edited with `sed -i` and the other's check came back empty. Where: an
+    agent-side parser in each agent package (`internal/claude`,
+    `internal/codex`), behind `EditNaming`, deterministic from the
+    transcript (a format bump); or, coarser, the stream comparing `git
+    status` before and after each shell command.
 
 - **81. `files.edited` in the replay tool.** _(Edited files)_ What: have `tools/stream-replay` set
     `Edits` (the root and working folder from flags) and `--check` compare

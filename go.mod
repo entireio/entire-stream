@@ -7,6 +7,7 @@ require (
 	github.com/entireio/cli v0.13.5-nightly.202611160626.76f1b5129
 	github.com/fsnotify/fsnotify v1.10.1
 	github.com/spf13/cobra v1.10.2
+	github.com/yuin/goldmark v1.8.2
 	golang.org/x/sys v0.50.0
 	golang.org/x/text v0.43.0
 )
