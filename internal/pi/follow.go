@@ -151,6 +151,8 @@ func (f *follower) start() {
 		// Pi appends to its session file, and rewrites it only in place
 		// (opened "w" on a migration): never a rename over it.
 		NeverReplaced: true,
+		FormatTag:     formatEdits,
+		Edits:         editNaming(f.cfg.Repo, h.CWD),
 	})
 	if err != nil {
 		f.refuse(" " + h.ID + ": cannot start its stream: " + err.Error())

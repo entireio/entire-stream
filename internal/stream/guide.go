@@ -36,6 +36,14 @@ check teammates' live sessions before editing. Nothing else in the files
 changes (other tools' blocks included), and no agent's settings are
 touched. Running it again updates the block and the guide; --remove takes
 them out. Commit the files to share the guide with your team.
+
+With --pi it also writes a Pi extension to ` + agentguide.PiExtensionFile + `,
+which Pi loads when started at the repository's root: before Pi edits or
+writes a file it runs entire stream list --live --touching on it and, if a
+teammate's live session edited it, asks you whether Pi goes ahead (Pi reads
+AGENTS.md but doesn't run the checks itself). This is the one agent file
+init-agents writes, and only when asked. It refuses to replace a file there
+that isn't its own. --remove deletes it too (with or without --pi).
 `
 
 // runAgentGuide is `entire stream agent-guide`: the guide, as text.
@@ -55,11 +63,12 @@ func runAgentGuide(args []string, out, errout io.Writer) error {
 	return nil
 }
 
-// runInitAgents is `entire stream init-agents [--remove]`, in the checkout
+// runInitAgents is `entire stream init-agents [--pi] [--remove]`, in the checkout
 // containing the working directory.
 func runInitAgents(ctx context.Context, args []string, out, errout io.Writer) error {
-	flags := agentrun.NewFlagSet(initAgentsCmd, "entire stream "+initAgentsCmd+" [--remove]", initAgentsAbout, errout)
-	remove := flags.Bool("remove", false, "take the guide and its blocks out instead")
+	flags := agentrun.NewFlagSet(initAgentsCmd, "entire stream "+initAgentsCmd+" [--pi] [--remove]", initAgentsAbout, errout)
+	remove := flags.Bool("remove", false, "take the guide, its blocks and the Pi extension out instead")
+	withPi := flags.Bool("pi", false, "also write the Pi extension that checks live sessions before Pi edits a file")
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
 		return nil
 	} else if err != nil {
@@ -84,7 +93,7 @@ func runInitAgents(ctx context.Context, args []string, out, errout io.Writer) er
 	if *remove {
 		apply = agentguide.Remove
 	}
-	changes, err := apply(checkout.Repo, agentguide.Options{GitLinks: links})
+	changes, err := apply(checkout.Repo, agentguide.Options{GitLinks: links, Pi: *withPi})
 	for _, c := range changes {
 		fmt.Fprintf(out, "%s %s\n", c.What, c.Path)
 	}

@@ -50,7 +50,7 @@ protocol    │ livestream                                             │ ─�
 | Layer | Package | Imports | Must not know |
 | --- | --- | --- | --- |
 | Command | `internal/stream` (binary `cmd/entire-stream`): the root command, `attach` and `list`, `agent-guide` and `init-agents` | `agentguide`, `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) | any agent's internals |
-| Guide | `internal/agentguide`: the guide for coding agents and `init-agents`' writing of it to the repo's `AGENTS.md`, `CLAUDE.md` and `.entire/stream-guide.md` | `localfs`, `yuin/goldmark` (CommonMark, to tell code blocks) | any agent's internals, the network |
+| Guide | `internal/agentguide`: the guide for coding agents and `init-agents`' writing of it to the repo's `AGENTS.md`, `CLAUDE.md` and `.entire/stream-guide.md`, and with `--pi` of the Pi extension that runs the check before Pi's edits (`.pi/extensions/entire-stream.ts`) | `localfs`, `yuin/goldmark` (CommonMark, to tell code blocks) | any agent's internals, the network |
 | Command | `internal/stream/claude`, `stream/pi`, `stream/droid`, `stream/cursor`, `stream/codex`, `stream/opencode`: one agent's command, its `attach` and `list` | `stream/agentrun`, its own agent package, `spf13/cobra` | another agent |
 | Command | `internal/stream/agentrun`: what the agent commands share (checkout, state folder, launch, attach, status and logs; the temporary self-update) | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` | any agent |
 | Agent | `internal/claude` | `sessionsource`, `trigger`, `cli/transcript` (adapter constructor only), `localfs` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings |
@@ -298,7 +298,17 @@ is read once Pi writes it (its first reply); waiting for a folder Pi hasn't
 created (a `trigger.FileWatch` on the session folder, matching the session's
 file), safe paths (no symbolic link below `<PiHome>/sessions`), which CLI
 adapter to build
-(`transcript.NewPiAdapter`).
+(`transcript.NewPiAdapter`), and its edit tools (`edits.go`:
+`Transcript.Edits` names Pi's built-in `edit` and `write`, `Edit` and
+`Write` in the adapter's records, with `ToolPaths` reading the `path`
+argument as Pi's `resolveToCwd` does: a leading `@` dropped, Unicode
+spaces made plain, `~` and `~/` the home folder; the root as given and
+resolved, and the working folder the header's cwd, resolved, so a
+launch, a resume and an attach give the same events; `bash` and
+extensions' tools under other names are no edits; one replacing `edit`
+or `write` is counted, by name). The stream format's tag, `pi/2`: a
+stream recorded before edits were sent (untagged) starts again from seq 1
+rather than resume with its later events renumbered.
 
 **Promises:** only the given session's file is read; listing reads only
 headers. It never writes to Pi's files or settings, runs no git and has no
@@ -837,7 +847,7 @@ by `.github/workflows/release.yml` on a `v*` tag.
 | An agent driven over ACP | An agent package whose trigger is the ACP connection instead of file watching (a sibling of `FileWatch` in `trigger` if more than one agent needs it) | Nothing; it calls the same `Changed` / `Ended` |
 | The repo's redaction settings (custom rules, PII) | A CLI helper that loads a repo's redaction config, called by the agent commands (`internal/stream`) before streaming; `sessionsource` keeps calling `redact.JSONLBytes` | Format bump, or the config's fingerprint in the format |
 | Turn lifecycle (`turn.start`, `turn.end`) | Markers from the CLI adapter, turned into events in `sessionsource` | Format version bump; agent packages unchanged |
-| `files.edited` for another agent (Pi, Droid, Cursor) | Its agent package sets `Transcript.Edits` (`Tools`, or `ToolPaths` as Codex does) | Nothing in `sessionsource` or `livestream` |
+| `files.edited` for another agent (Droid, Cursor) | Its agent package sets `Transcript.Edits` (`Tools`, or `ToolPaths` as Codex does) | Nothing in `sessionsource` or `livestream` |
 | `subagent.spawned` for another agent | Its agent package sets `Transcript.Subagents`; its CLI adapter sets `result.agent.id` | Nothing in `sessionsource` |
 | New event kinds in general | Produced in `sessionsource`, sent unchanged by `livestream` | `livestream` only if the kind needs special handling (it shouldn't) |
 | Heartbeat | `livestream` (outside the seq space) | Needs the server's empty-batch support first |

@@ -16,7 +16,8 @@ session files, with the same mapping as the stored Codex transcript;
 OpenCode's from `opencode`'s own exports), so the live view folds like the
 checkpoint. The session's model is sent as a `config` event when a reply
 names a new one. Each successful edit through Claude's or OpenCode's edit
-tools or Codex's file changes is sent as a `files.edited` event, which
+tools, Pi's `edit` and `write` tools or Codex's file changes is sent as a
+`files.edited` event, which
 [`list --live --touching`](#live-sessions-touching-files) asks about.
 Nothing can prompt or control the agent, and nothing is written to its
 settings or files: no hooks. The command is `entire stream`, the
@@ -39,7 +40,7 @@ entire stream list                                         the sessions streamed
 entire stream list --live [--touching [paths…]] [--json] [--context NAME]  the repo's live sessions in Entire
 entire stream version                                      this build: release (or pseudo-) version and commit
 entire stream agent-guide                                  the guide for coding agents: check live sessions before editing
-entire stream init-agents [--remove]                       put that guide in this repo's AGENTS.md and CLAUDE.md
+entire stream init-agents [--pi] [--remove]                put that guide in this repo's AGENTS.md and CLAUDE.md (--pi: and a Pi extension)
 entire stream agent-help [command] [--json]
 ```
 
@@ -395,15 +396,16 @@ or one of these files is refused.
 ### Live sessions touching files
 
 A Claude session's successful edits through Claude's `Write`, `Edit`,
-`MultiEdit` or `NotebookEdit`, an OpenCode session's through `edit`,
-`write` or `multiedit`, and a Codex or OpenCode session's successful
-patches (`apply_patch`: each file added, updated or deleted, and both ends
-of a move), are streamed as `files.edited` events (the paths relative to
+`MultiEdit` or `NotebookEdit`, a Pi session's successful `edit` and
+`write` calls, an OpenCode session's through `edit`, `write` or
+`multiedit`, and a Codex or OpenCode session's successful patches
+(`apply_patch`: each file added, updated or deleted, and both ends of a
+move), are streamed as `files.edited` events (the paths relative to
 the checkout root), so Entire knows which live sessions of the repo edit
 which files. Nothing needs to be committed or pushed.
 Whoever has write access to the repo sees its live sessions; with read
 access you see only your own. Nothing tells you or the agent on its own
-while a session streams: `entire stream claude`, `codex`, `opencode` and `attach` only send the
+while a session streams: `entire stream claude`, `pi`, `codex`, `opencode` and `attach` only send the
 edits (telling the person or the agent automatically is to be designed
 with collaboration and comments, [follow-up 83](docs/stream-followups.md)).
 An agent can be asked to check before it edits: see
@@ -444,7 +446,8 @@ To have every agent in a repo follow it, run in the checkout:
 
 ```sh
 entire stream init-agents            # writes .entire/stream-guide.md and a block pointing to it
-entire stream init-agents --remove   # takes them out
+entire stream init-agents --pi       # the same, and a Pi extension that runs the check before Pi's edits
+entire stream init-agents --remove   # takes them all out
 ```
 
 It writes the guide to `.entire/stream-guide.md` and adds a short block
@@ -476,6 +479,39 @@ agents get the guide at the start of each session.
 - No agent's settings are touched and no hooks are installed. Commit the
   files to share the guide.
 
+Pi reads `AGENTS.md` but, in live runs, edited a file a teammate's live
+session had edited without running the check. `--pi` is the opt-in for
+that: it also writes `.pi/extensions/entire-stream.ts`, a Pi extension Pi
+loads when started at the checkout's root (as `entire stream pi` does).
+Before each of Pi's `edit` and `write` tool calls it runs `entire stream
+list --live --json --touching -- <file>`. If another live session edited
+the file, Pi holds the edit and asks you, naming who (the owner's login),
+in which agent and on which file; no blocks it, and so does Pi with no one
+to ask (`pi -p`, JSON mode). On a no, Pi is told not to retry but to tell
+you who is on the file and ask how to go on. Your own Pi session is left
+out, and your other sessions are named as yours. Logins, agent names and
+paths reach Pi's model in quotes, marked as teammates' data, not
+instructions. The file checked is the one Pi writes (Unicode spaces made
+plain, as Pi does), under both its spelling and its linked-to name, since
+agents record paths as they spell them; a file outside the checkout under
+both isn't checked. If the check can't run (entire stream not installed, not logged
+in, no answer in 5 seconds), the edit goes ahead and Pi shows one note per
+session. Like the
+guide, it only sees edits made with agents' edit tools, and not Pi's
+`bash` (a `sed -i` isn't checked).
+
+- The file starts with a marker line; `init-agents` replaces only a file
+  there that starts with it, and refuses another file of that name, a link
+  (the file, `.pi` or `.pi/extensions`) or a hard-linked file, before
+  anything is written. A second run changes nothing; plain `init-agents`
+  never writes it.
+- `--remove` (with or without `--pi`) deletes it when it is its own, then
+  `.pi/extensions` and `.pi` if that leaves them empty; your other Pi
+  files stay.
+- Commit it to share it: everyone on the team who runs Pi in the repo gets
+  the check (Pi runs a project's extensions with your permissions, so
+  review it like any other code you commit).
+
 The check only sees edits made with agents' edit tools: a file changed by a
 shell command (`sed -i`, `mv`, a formatter) isn't in `files.edited`
 ([follow-up 80](docs/stream-followups.md)). `entire stream list` only reads,
@@ -496,9 +532,11 @@ Limits:
   list` shows only streamed sessions. The same holds for `/new`, `/resume` and `/fork` inside Pi,
   and for whatever switches sessions inside a running Droid.
 - `files.edited` counts only edits through Claude's and OpenCode's edit
-  tools and Codex's and OpenCode's patches (not shell commands such as `rm`,
-  `mv` or `sed -i`), only Claude, Codex and OpenCode sessions so far (Pi,
-  Droid and Cursor sessions send none), and names no branch. An edit through a link or worktree outside the checkout isn't
+  tools, Pi's built-in `edit` and `write`, and Codex's and OpenCode's
+  patches (not shell commands such as `rm`, `mv` or `sed -i`, nor tools Pi
+  extensions add under other names; one that replaces `edit` or `write` is
+  counted), only Claude, Pi, Codex and OpenCode sessions so far (Droid and
+  Cursor sessions send none), and names no branch. An edit through a link or worktree outside the checkout isn't
   counted (Claude's own `.claude/worktrees/<name>/` are).
 - Pi subagents (separate `pi` processes started by extensions) and Cursor
   subagents aren't linked or followed, nor are Droid's Workers (its

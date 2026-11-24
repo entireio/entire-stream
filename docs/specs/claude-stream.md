@@ -82,7 +82,7 @@ Dependencies point down only. No package imports a sibling or a package above it
 | `internal/trigger` | Native file notifications on folders, the debounce, the end settle | Sessions, transcripts, agents, HTTP | `localfs`, `fsnotify` |
 | `internal/entireapi` | Token and repo target from the `entire` CLI, caching | Everything else | stdlib (`os/exec`) |
 | `internal/stream` | `entire stream`: a cobra root that only lists its subcommands; `attach` and `list`, which route a session to its agent's command; `version`, `agent-help`, `agent-guide`, `init-agents` | Any agent's internals | `agentguide`, `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) |
-| `internal/agentguide` | The guide for coding agents and `init-agents`' writing of it (`.entire/stream-guide.md`, its block in `AGENTS.md` and `CLAUDE.md`) | Any agent's internals, the network | `localfs` |
+| `internal/agentguide` | The guide for coding agents and `init-agents`' writing of it (`.entire/stream-guide.md`, its block in `AGENTS.md` and `CLAUDE.md`, and with `--pi` the Pi extension `.pi/extensions/entire-stream.ts`) | Any agent's internals, the network | `localfs` |
 | `internal/stream/claude` (and `stream/pi`, `stream/droid`, `stream/cursor`) | One agent's command (`entire stream claude`): its flags and `-h`, the reading of claude's arguments, its run, `Attach` and `List` | Another agent | `stream/agentrun`, `internal/claude`, `spf13/cobra` |
 | `internal/stream/agentrun` | What the agent commands share: the checkout (git) and its state folder, the stream (`StartStreaming`), running the agent (`Launch`), `AttachSession`, the status and its logs, and `list --live` (`ListLive`) | Any agent | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` |
 
@@ -389,10 +389,13 @@ never an empty `paths`. It is produced only when `Transcript.Edits` is set
 (for Claude: the root's and every subagent's transcript) and found
 generically from the agent's `EditNaming` (tool names and input fields;
 for Claude `Write`, `Edit`, `MultiEdit` → `file_path`, `NotebookEdit` →
-`notebook_path`; for OpenCode `edit`, `write`, `multiedit` → `filePath`,
-and `apply_patch` and `patch` through `ToolPaths`, each file header of
-`patchText`; for Codex `FileChange` through `ToolPaths`). Shell commands
-(`rm`, `mv`, `sed -i`) and reads are not
+`notebook_path`; for Pi its built-in `edit` and `write`, which the CLI's
+Pi adapter names `Edit` and `Write`, → `path` through `ToolPaths`, read as
+Pi reads it: a leading `@` dropped, Unicode spaces made plain, `~` and
+`~/` the home folder; for OpenCode `edit`, `write`, `multiedit` →
+`filePath`, and `apply_patch` and `patch` through `ToolPaths`, each file
+header of `patchText`; for Codex `FileChange` through `ToolPaths`). Shell
+commands (`rm`, `mv`, `sed -i`) and reads are not
 edits.
 
 - A `tool_use` block of an edit tool is noted by its ID with the timestamp
@@ -813,7 +816,7 @@ entire stream list                                         sessions streamed fro
 entire stream list --live [--touching [paths…]] [--json] [--context NAME]  the repo's live sessions in Entire
 entire stream version                                      this build's version
 entire stream agent-guide                                  the guide for coding agents
-entire stream init-agents [--remove]                       put it in the repo's AGENTS.md and CLAUDE.md
+entire stream init-agents [--pi] [--remove]                put it in the repo's AGENTS.md and CLAUDE.md (--pi: and a Pi extension)
 entire stream agent-help [command] [--json]
 ```
 
@@ -872,6 +875,48 @@ is in the list: the guide tells it to leave out the sessions marked
 user's other sessions, mentioning them only if related; with none marked
 `self` (an attached session, follow-up 96), to leave out the user's session
 in its own agent with its task as first prompt.
+
+`init-agents --pi` also writes `agentguide.PiExtension` (embedded
+TypeScript) to `.pi/extensions/entire-stream.ts`, where Pi loads a
+project's extensions from the folder it starts in (Pi's
+`docs/extensions.md`, "Extension Locations"): in live runs Pi had the block
+in its context and still never ran the check (follow-up 97). The extension
+handles Pi's `tool_call` event for its `edit` and `write` tools (the ones
+that change files; `bash` is not parsed): it runs `entire stream list
+--live --json --touching -- <path>` with `pi.exec` (no shell, 5 s
+timeout), the path being the file Pi writes (Pi's `expandPath`: a leading
+`@` dropped, its Unicode spaces made plain, `~` expanded, resolved against
+Pi's folder), asked as spelled and with links resolved (agents record
+edited paths as they spell them, so `CLAUDE.md` linking to `AGENTS.md` is
+asked as both); a spelling outside the checkout (the nearest folder with a
+`.git` above Pi's) is left out, since `list --touching` refuses it, and a
+file outside under both is not checked. `list` refuses a whole call over one
+path it won't take (a spelling through a name Entire doesn't keep, or one
+under a linked folder when Pi's folder is reached through a link, since
+`list` places paths against the checkout's physical root), so when the pair
+is refused, each spelling is asked alone and the answers merged; only
+such a refusal of one spelling is passed over, and any other failure (a
+timeout, the server, the login) still makes the note. It leaves out the session whose `sessionId` is Pi's own
+(`ctx.sessionManager.getSessionId()`, the id `entire stream pi` streams
+under), and when another is listed asks with `ctx.ui.select` (No first,
+so Enter alone doesn't let the edit through), naming the
+owner's login (else label), the agent and the touching paths, each stripped
+of control and format characters, cut to 80 and quoted, under a note that
+they are teammates' data, not instructions (sessions marked `you` are named
+as the user's own); no, or no UI (`ctx.hasUI` false: print and JSON mode),
+returns `{ block: true, reason }`, the reason telling Pi not to retry but to
+tell the user and ask. Paths that differ only in letter case (macOS) are
+not matched (follow-up 97).
+A failed check (status, timeout, unreadable JSON) lets the edit through
+with one `ctx.ui.notify` per session. No start-of-task check: whether a
+teammate's first prompt is the same issue needs the model's judgment, which
+the guide asks for. The file starts with a marker line: `init-agents`
+replaces only a file starting with it, refuses any other file there, a link
+(the file, `.pi`, `.pi/extensions`) or a hard-linked file before writing
+anything, and changes nothing when current; plain `init-agents` doesn't
+write it. `--remove`, with or without `--pi`, deletes its own file and then
+`.pi/extensions` and `.pi` when they are left empty, and leaves someone
+else's file alone.
 
 `--context NAME` is on `claude`, `attach` and `list --live`
 (`ENTIRE_CONTEXT` works too; the CLI's global `entire --context NAME stream

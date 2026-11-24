@@ -97,7 +97,7 @@ func newRootCmd(in io.Reader, out, errout io.Writer) *cobra.Command {
 		agentrun.Command(agentGuideCmd, "Print the guide for coding agents: check live sessions before editing", func(_ context.Context, args []string) error {
 			return runAgentGuide(args, out, errout)
 		}),
-		agentrun.Command(initAgentsCmd, "Put that guide in this repository's AGENTS.md and CLAUDE.md", func(ctx context.Context, args []string) error {
+		agentrun.Command(initAgentsCmd, "Put that guide in this repository's AGENTS.md and CLAUDE.md (--pi: and a Pi extension)", func(ctx context.Context, args []string) error {
 			return runInitAgents(ctx, args, out, errout)
 		}),
 	} {
