@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_012CLC6gDwVDNAG9xm1vKyQB",
+  "agent_id": "aea12fa4cc16152f6",
+  "task_description": "Live recheck of fixed behaviour",
+  "token_usage": {
+    "input_tokens": 88,
+    "cache_creation_tokens": 93682,
+    "cache_read_tokens": 4053180,
+    "output_tokens": 15820,
+    "api_call_count": 44
+  },
+  "started_at": "2026-11-23T21:15:06.125505-08:00",
+  "completed_at": "2026-11-23T21:32:18.919148-08:00"
+}
