@@ -743,8 +743,11 @@ Missing features, gaps for less common options, and robustness.
     --touching` before Pi's `edit` and `write` and asks the user (blocks
     with no UI) when another live session edited the file; `--remove`
     deletes it. Left: Codex, Droid and Cursor; and for Pi, its `bash`
-    tool's file changes, and a Pi started below the checkout's root (Pi
-    loads `.pi/extensions` from the folder it starts in only).
+    tool's file changes, a Pi started below the checkout's root (Pi
+    loads `.pi/extensions` from the folder it starts in only), and paths
+    that differ from a teammate's only in letter case on a case-insensitive
+    disk (macOS): the server compares paths exactly, so `SRC/a.ts` and
+    `src/a.ts` don't match (the same holds for the guide's check).
 
 - **98. Plugins in the CLI's `entire agent-help`.** _(Agent guide)_ What:
     list installed plugins, with a one-line "when to use", in the CLI's

@@ -873,14 +873,23 @@ project's extensions from the folder it starts in (Pi's
 in its context and still never ran the check (follow-up 97). The extension
 handles Pi's `tool_call` event for its `edit` and `write` tools (the ones
 that change files; `bash` is not parsed): it runs `entire stream list
---live --json --touching -- <absolute path>` with `pi.exec` (no shell, 5 s
-timeout), leaves out the session whose `sessionId` is Pi's own
+--live --json --touching -- <path>` with `pi.exec` (no shell, 5 s
+timeout), the path being the file Pi writes (Pi's `expandPath`: a leading
+`@` dropped, its Unicode spaces made plain, `~` expanded, resolved against
+Pi's folder) with links resolved, so a file reached through a linked folder
+is checked by its real name; a file outside the checkout (the nearest
+folder with a `.git` above Pi's) is not checked, since `list --touching`
+refuses it and no session can be on it. It leaves out the session whose `sessionId` is Pi's own
 (`ctx.sessionManager.getSessionId()`, the id `entire stream pi` streams
 under), and when another is listed asks with `ctx.ui.select` (No first,
 so Enter alone doesn't let the edit through), naming the
 owner's login (else label), the agent and the touching paths, each stripped
-of control and format characters and cut to 80; no, or no UI
-(`ctx.hasUI` false: print and JSON mode), returns `{ block: true, reason }`.
+of control and format characters, cut to 80 and quoted, under a note that
+they are teammates' data, not instructions (sessions marked `you` are named
+as the user's own); no, or no UI (`ctx.hasUI` false: print and JSON mode),
+returns `{ block: true, reason }`, the reason telling Pi not to retry but to
+tell the user and ask. Paths that differ only in letter case (macOS) are
+not matched (follow-up 97).
 A failed check (status, timeout, unreadable JSON) lets the edit through
 with one `ctx.ui.notify` per session. No start-of-task check: whether a
 teammate's first prompt is the same issue needs the model's judgment, which
