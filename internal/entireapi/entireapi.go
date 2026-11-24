@@ -173,8 +173,15 @@ func (r *Resolver) AccountID(ctx context.Context) (id string, ok bool, err error
 	if claims.Sub == "" || len(claims.Sub) > maxAccountID || strings.ContainsFunc(claims.Sub, func(r rune) bool { return r <= ' ' || r > '~' }) {
 		return "", false, nil
 	}
-	return claims.Sub, true, nil
+	// An automation's token says "automation:<id>"; the server renders the
+	// owner's account_id without the prefix.
+	id = strings.TrimPrefix(claims.Sub, automationSubjectPrefix)
+	return id, id != "", nil
 }
+
+// automationSubjectPrefix starts an automation principal's JWT sub
+// (entire-api's internal/auth); owners in the live list carry the ID after it.
+const automationSubjectPrefix = "automation:"
 
 // RefreshToken drops the cached token; the next Token runs entire again.
 func (r *Resolver) RefreshToken(_ context.Context) error { //nolint:unparam // the error is livestream.Credentials' signature

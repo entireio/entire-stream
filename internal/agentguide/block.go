@@ -3,6 +3,7 @@ package agentguide
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -29,8 +30,10 @@ func splitLines(s string) []line {
 }
 
 // fence follows Markdown's fenced code blocks: a line of three or more `
-// or ~, indented at most three spaces, opens one, and a line of at least as
-// many of the same character closes it.
+// or ~, indented at most three spaces (or right after a list item's marker),
+// opens one, unless a backtick fence's info string holds a backtick (inline
+// code, as CommonMark has it), and a line of at least as many of the same
+// character closes it.
 type fence struct {
 	char  byte
 	width int
@@ -40,13 +43,21 @@ type fence struct {
 // closing lines included).
 func (f *fence) update(text string) bool {
 	t := strings.TrimLeft(text, " ")
-	if len(text)-len(t) > 3 || t == "" || (t[0] != '`' && t[0] != '~') {
+	if len(text)-len(t) > 3 {
+		return f.char != 0
+	}
+	if f.char == 0 {
+		t = listMarker.ReplaceAllString(t, "")
+	}
+	if t == "" || (t[0] != '`' && t[0] != '~') {
 		return f.char != 0
 	}
 	n := len(t) - len(strings.TrimLeft(t, t[:1]))
 	switch {
 	case n < 3:
 		return f.char != 0
+	case f.char == 0 && t[0] == '`' && strings.Contains(t[n:], "`"):
+		return false // inline code, not a fence
 	case f.char == 0:
 		f.char, f.width = t[0], n
 	case t[0] == f.char && n >= f.width && strings.TrimSpace(t[n:]) == "":
@@ -54,6 +65,10 @@ func (f *fence) update(text string) bool {
 	}
 	return true
 }
+
+// listMarker is a list item's marker at the start of a line (-, *, + or a
+// number with . or ), then spaces), which a fence may follow.
+var listMarker = regexp.MustCompile(`^(?:[-*+]|[0-9]{1,9}[.)]) +`)
 
 // span is where the managed block is in a file: from the start of its begin
 // line to the end of its end line (its line ending included).

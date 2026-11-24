@@ -499,6 +499,17 @@ func TestAccountIDIsTheTokensSub(t *testing.T) {
 			t.Errorf("token %q: AccountID = %q, %v, %v", token, id, ok, err)
 		}
 	}
+	// An automation's sub carries a prefix the live list's owners don't.
+	f = newFakeEntire(t)
+	f.set("token.out", jwt(`{"sub":"automation:aut_01J0000000000000000000079"}`)+"\n")
+	if id, ok, err := entireapi.New(f.bin, "", t.TempDir()).AccountID(t.Context()); err != nil || !ok || id != "aut_01J0000000000000000000079" {
+		t.Errorf("automation: AccountID = %q, %v, %v", id, ok, err)
+	}
+	f = newFakeEntire(t)
+	f.set("token.out", jwt(`{"sub":"automation:"}`)+"\n")
+	if id, ok, err := entireapi.New(f.bin, "", t.TempDir()).AccountID(t.Context()); err != nil || ok || id != "" {
+		t.Errorf("a bare prefix: AccountID = %q, %v, %v", id, ok, err)
+	}
 	f = newFakeEntire(t)
 	f.set("token.err", "not logged in\n")
 	f.set("token.code", "1")
