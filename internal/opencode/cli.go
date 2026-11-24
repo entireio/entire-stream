@@ -104,7 +104,7 @@ func outputFile(repo string) (*os.File, func(), error) {
 		_ = dir.Close()
 		return nil, nil, fmt.Errorf("create a file for its output: %w", err)
 	}
-	_ = dir.Remove(name) //nolint:errcheck // fails on Windows: removed once closed
+	_ = dir.Remove(name) //nolint:errcheck // may fail on Windows: then removed once closed
 	return f, func() {
 		_ = f.Close()
 		_ = dir.Remove(name) //nolint:errcheck // gone already, but on Windows

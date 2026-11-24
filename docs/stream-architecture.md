@@ -611,9 +611,10 @@ file of its own in the checkout's `.entire/tmp/opencode/`
 0600 on Unix and macOS; on Windows Go ignores the mode, so the file has the
 checkout's access rules, which may let other local users read it, where
 `%TEMP%` was the user's own: follow-up 103;
-on Unix and macOS unlinked as soon as it is created, so never left behind
-even if the process dies; on Windows, where an open file can't be removed,
-removed when the run ends, and one a killed or crashed process left is
+unlinked as soon as it is created, so never left behind even if the
+process dies (Unix and macOS; Windows too where the file system allows it,
+as on CI's runners, since Go opens files with delete sharing); where it
+can't be, removed when the run ends, and one a killed or crashed process left is
 removed by the next process's first run there once it is older than two
 command timeouts, so never one another process's run still uses; `run`
 and `attach` put `/.entire/tmp/` in git's local exclude, `agentrun`'s
@@ -659,8 +660,9 @@ Shell commands are no edits.
 **Promises:** only the given session is exported (before it is known, only
 the session list is read). Nothing unredacted is written to disk but
 `opencode`'s own output, to the output file it reads, in the checkout's
-`.entire/tmp/opencode/` (unlinked at once except on Windows, where a run
-killed meanwhile leaves it until the next run in the checkout). It never
+`.entire/tmp/opencode/` (unlinked at once; on a Windows file system that
+refuses that, a run killed meanwhile leaves it until the next run in the
+checkout). It never
 writes to OpenCode's files or settings, runs no git and has no HTTP. A
 session is ended only when `end` is closed, after a last export.
 

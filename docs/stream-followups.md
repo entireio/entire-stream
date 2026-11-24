@@ -1105,7 +1105,8 @@ Edge cases, checks and tidying.
 - **103. OpenCode's output files on Windows.** _(OpenCode)_ What: keep an
     `opencode` run's output off the disk on Windows too (a file opened with
     delete-on-close, `FILE_FLAG_DELETE_ON_CLOSE`, or one marked for deletion
-    while open). Why: on Windows an open file can't be unlinked, so the
+    while open). Why: where a Windows file system refuses to unlink an open
+    file (CI's runners allow it: Go opens files with delete sharing), the
     unredacted export sits in `.entire/tmp/opencode/opencode-output-*`
     while the run lasts (at most 30 s), and one a killed process left stays
     until the next run in that checkout removes it (once it is older than

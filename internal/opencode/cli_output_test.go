@@ -32,7 +32,8 @@ func outputs(t *testing.T, repo string) []string {
 // An opencode run's output, unredacted session content, goes to a file of
 // this user's only, in the checkout's folder of the session logs, never
 // the system's temporary folder: removed from its folder at once where an
-// open file can be (not Windows), and in any case when the run ends.
+// open file can be (Unix; Windows too when the file system allows it), and
+// in any case when the run ends.
 func TestOutputFileStaysInTheCheckout(t *testing.T) {
 	repo := t.TempDir()
 	tmp := t.TempDir()
@@ -51,8 +52,11 @@ func TestOutputFileStaysInTheCheckout(t *testing.T) {
 	}
 	got := outputs(t, repo)
 	if runtime.GOOS == goosWindows {
-		if len(got) != 1 {
-			t.Errorf("the output files while it runs: %v, want one", got)
+		// Removing an open file works on Windows when it was opened with
+		// delete sharing, as Go's os package opens files (seen on CI's
+		// runners); where it doesn't, the file stays until the run ends.
+		if len(got) > 1 {
+			t.Errorf("the output files while it runs: %v, want at most one", got)
 		}
 	} else {
 		if len(got) != 0 {
