@@ -924,6 +924,16 @@ Missing features, gaps for less common options, and robustness.
     whole transcript. So does one recorded from the rollouts before file
     changes were sent as `files.edited` (`codex-rollout`). Where: `codex` (`formatRollout`).
 
+- **112. Resuming a session still open in its agent.** _(Commands)_ What:
+    have `entire stream <agent>:<id>` (and `entire stream <agent> --
+    <resume>`) refuse when an agent process still has that session open.
+    Why: `list`'s `stopped` means only that no stream holds the session;
+    an agent started without entire stream (or one left running after an
+    attach stopped) may still write it, and resuming launches a second
+    agent on the same transcript. The list's hint says so for now. Where:
+    each agent's command package (a process check like Codex's
+    `otherCodex`), before launch.
+
 ## Low
 
 Edge cases, checks and tidying.

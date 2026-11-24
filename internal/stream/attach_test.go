@@ -164,37 +164,6 @@ func TestAttachRefuses(t *testing.T) {
 	}
 }
 
-// parseRef reads claude:, pi:, droid:, cursor: and codex: references and
-// refuses the others.
-func TestParseRef(t *testing.T) {
-	t.Parallel()
-	for _, tt := range []struct{ ref, agent, id, err string }{
-		{ref: "claude:x", agent: "claude", id: "x"},
-		{ref: "pi:0199ab", agent: "pi", id: "0199ab"},
-		{ref: "droid:0d1e", agent: "droid", id: "0d1e"},
-		{ref: "droid:x:agent:a1", agent: "droid", id: "x:agent:a1"}, // Locate refuses the ID
-		{ref: "cursor:11111111-1111-4111-8111-111111111111", agent: "cursor", id: "11111111-1111-4111-8111-111111111111"},
-		{ref: "codex:01a17007-99aa-7952-9f6d-f9d9cd82e9d0", agent: "codex", id: "01a17007-99aa-7952-9f6d-f9d9cd82e9d0"},
-		{ref: "codex:x:agent:a1", agent: "codex", id: "x:agent:a1"}, // Locate refuses the ID
-		{ref: "opencode:x", err: "claude:<session-id>, pi:<session-id>, droid:<session-id>, cursor:<session-id> or codex:<session-id>"},
-		{ref: "x", err: "names no agent: use claude:x, pi:x, droid:x, cursor:x or codex:x"},
-		{ref: "x:agent:a1", err: "attach claude:x"},
-		{ref: "claude:x:agent:a1", err: "attach claude:x"},
-		{ref: "pi:", err: "missing the session ID"},
-	} {
-		agent, id, err := parseRef(tt.ref)
-		if tt.err != "" {
-			if err == nil || !strings.Contains(err.Error(), tt.err) {
-				t.Errorf("parseRef(%q) err = %v, want %q", tt.ref, err, tt.err)
-			}
-			continue
-		}
-		if err != nil || agent != tt.agent || id != tt.id {
-			t.Errorf("parseRef(%q) = %q, %q, %v, want %q, %q", tt.ref, agent, id, err, tt.agent, tt.id)
-		}
-	}
-}
-
 // An attach whose login the server refuses (401, also after a token
 // refresh) sends nothing more, so it ends by itself instead of waiting for
 // Ctrl-C: with the refusal as its error, said once, and a hint that no

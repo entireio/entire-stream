@@ -808,6 +808,7 @@ prototype's `internal/streamobserver` (`store.go`, `watch.go`,
 ```text
 entire stream claude [--context NAME] [-- claude-args…]   start a Claude session and stream it
 entire stream attach claude:<session-id> [--context NAME]  stream a session that is already open
+entire stream claude:<session-id> [--context NAME] [-- claude-args…]  resume a listed session and stream it
 entire stream list                                         sessions streamed from this checkout, as claude:<id>
 entire stream list --live [--touching [paths…]] [--json] [--context NAME]  the repo's live sessions in Entire
 entire stream version                                      this build's version
@@ -1083,6 +1084,20 @@ that sends the whole transcript.
    that finished (the server has its close) ends it without an error. The next `attach`, or `entire stream claude -- --resume
    <id>`, resumes the same stream.
 
+### `entire stream <agent>:<session-id>`
+
+A shortcut, nothing more: before cobra reads them, `Run` rewrites
+`<agent>:<id> [flags] [-- agent-args…]` as `<agent> [flags] -- <resume>
+[agent-args…]`, the agent's own resume spelling from its package's
+`ResumeArgs`: `--resume <id>` for claude, droid and cursor, `--session
+<id>` for pi, `resume <id>` for codex. The agent's command then runs as
+it does for that spelling (the session's folder, its checks, the lock
+refused before the agent starts, an open stream resumed, a closed one a new
+stream). The reference is read as `attach` reads it (`parseRef`): a bare
+ID, an unknown agent and a Claude subagent are refused. An argument without
+`:`, or one starting with `-`, is left as it is. The agent-args must not
+choose another session: the agent's last choice would win.
+
 ### `entire stream list`
 
 `claude.List` (and the other agents' `List`), a table under the header
@@ -1101,6 +1116,11 @@ Together they tell whether the server is up to date (equal counts and
 `all sent`) and whether the session went on unstreamed (`stopped` and
 `out of date`); the next run or attach catches up, an open stream
 resumed and a closed one as a new stream that sends the whole transcript.
+When a listed session is `stopped`, stderr gets, after a blank line, `To
+resume a stopped session and stream it (not one still open in its agent):
+entire stream <SESSION>` (below): the table stays the only output. A
+session `running` can't be resumed (its run holds it), and whether the
+agent still has a `stopped` one open is not known (follow-up 112).
 Whether the stream was closed is not shown, nor whether the agent itself
 still runs. For the fallback, the state file is written when its stream stops (after the end's settle,
 for a run that saw the agent exit), so the 2 s only absorbs clock

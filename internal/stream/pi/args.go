@@ -170,3 +170,7 @@ func replaceSessions(args []string, at []int, file string) []string {
 	}
 	return out
 }
+
+// ResumeArgs are the arguments, after --, of the agent command that resumes
+// session id (--session <id>): what entire stream <agent>:<id> runs.
+func ResumeArgs(id string) []string { return []string{piSessionOption, id} }

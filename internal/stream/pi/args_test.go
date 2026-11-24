@@ -98,3 +98,14 @@ func TestChoosePiSession(t *testing.T) {
 		t.Errorf("byID failing: err = %v, want %v", err, errNone)
 	}
 }
+
+// The arguments entire stream pi:<id> gives (ResumeArgs) resume that
+// session, with the user's arguments after them.
+func TestResumeArgsChooseTheSession(t *testing.T) {
+	t.Parallel()
+	args := append(ResumeArgs(piIDPrefix), printArg, promptX)
+	file, got, err := choosePiSession(args, fakePiResolver(""))
+	if want := []string{piSessionOption, piIDFile, printArg, promptX}; err != nil || file != piIDFile || !slices.Equal(got, want) {
+		t.Fatalf("%q: %q %q %v, want %s, %q", args, file, got, err, piIDFile, want)
+	}
+}

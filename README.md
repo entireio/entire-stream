@@ -33,6 +33,7 @@ entire stream attach pi:<session-id> [--context NAME]      the same, for a Pi se
 entire stream attach droid:<session-id> [--context NAME]   the same, for a Droid session
 entire stream attach cursor:<session-id> [--context NAME]  the same, for a Cursor session
 entire stream attach codex:<session-id> [--context NAME]   the same, for a Codex session (from its saved file)
+entire stream claude:<session-id> [--context NAME] [-- claude-args…]  resume a session 'list' shows and stream it (pi:, droid:, cursor:, codex: too)
 entire stream list                                         the sessions streamed from this checkout, as claude:<id>, pi:<id>, droid:<id>, cursor:<id> and codex:<id>
 entire stream list --live [--touching [paths…]] [--json] [--context NAME]  the repo's live sessions in Entire
 entire stream version                                      this build: release (or pseudo-) version and commit
@@ -72,6 +73,8 @@ entire stream claude -- --resume <session>    # everything after -- goes to clau
 entire stream claude -- --continue            # the newest session of this folder
 entire stream list                            # the streamed sessions: claude:<id>, last write, size, streamer, sent/acked, bytes out of date
 entire stream attach claude:<session>         # a Claude started without entire stream; Ctrl-C stops
+entire stream claude:<session>                # = entire stream claude -- --resume <session>
+entire stream codex:<session>                 # = entire stream codex -- resume <session>
 entire stream list --live                     # the repo's live sessions, everyone's you may see
 entire stream list --live --touching          # those that edited a file changed in this working tree
 entire stream list --live --touching src/a.go # those that edited src/a.go

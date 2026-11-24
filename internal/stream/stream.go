@@ -31,10 +31,23 @@ type ExitCodeError = agentrun.ExitCodeError
 
 // Run is the command's entry point, with injectable I/O for tests.
 func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer) error {
+	args, err := expandRef(args)
+	if err != nil {
+		return err
+	}
 	root := newRootCmd(in, out, errout)
 	root.SetArgs(args)
 	return root.ExecuteContext(ctx) //nolint:wrapcheck // the subcommand's own error, as main reports it
 }
+
+// rootAbout is entire stream's help text, before its commands.
+const rootAbout = `Stream Claude Code, Pi, Droid, Cursor and Codex sessions to Entire, live.
+
+entire stream <agent>:<session-id> [flags] [-- agent-args…] resumes a session
+'entire stream list' shows and streams it, as the agent's command does:
+  claude:<id>  is  entire stream claude -- --resume <id>  (droid:, cursor: the same)
+  pi:<id>      is  entire stream pi -- --session <id>
+  codex:<id>   is  entire stream codex -- resume <id>`
 
 // The groups of entire stream's commands in its help.
 const (
@@ -50,6 +63,7 @@ func newRootCmd(in io.Reader, out, errout io.Writer) *cobra.Command {
 		Use:         "stream",
 		Annotations: map[string]string{cobra.CommandDisplayNameAnnotation: "entire stream"},
 		Short:       "Stream Claude Code, Pi, Droid, Cursor and Codex sessions to Entire, live",
+		Long:        rootAbout,
 		// main prints the error; an agent's exit code is not a usage error.
 		SilenceErrors:     true,
 		SilenceUsage:      true,

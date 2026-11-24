@@ -7,6 +7,7 @@ code: the Claude, Pi, Factory AI Droid, Cursor and Codex live streams.
   claude`, `entire stream pi`, `entire stream droid`, `entire stream cursor`,
   `entire stream codex`, `entire stream attach
   claude:<id>|pi:<id>|droid:<id>|cursor:<id>|codex:<id>`, `entire stream
+  <agent>:<id>` (a shortcut for the agent's resume), `entire stream
   list [--live]`, `entire stream agent-help`, `entire stream agent-guide`,
   `entire stream init-agents [--pi]`). It installs no hooks; the one agent
   extension, Pi's, is written only on `init-agents --pi`.

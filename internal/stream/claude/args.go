@@ -139,3 +139,7 @@ func replaceContinue(args []string, at []int, id string) []string {
 	}
 	return out
 }
+
+// ResumeArgs are the arguments, after --, of the agent command that resumes
+// session id (--resume <id>): what entire stream <agent>:<id> runs.
+func ResumeArgs(id string) []string { return []string{resumeOption, id} }

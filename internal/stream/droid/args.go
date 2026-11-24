@@ -168,3 +168,7 @@ func chooseDroidSession(args []string, r droidResolver) ([]string, error) {
 	}
 	return nil, fmt.Errorf("%w: it opens Droid's session picker; pass --resume <id> or --resume --last (see 'entire stream list')", errDroidPicker)
 }
+
+// ResumeArgs are the arguments, after --, of the agent command that resumes
+// session id (--resume <id>): what entire stream <agent>:<id> runs.
+func ResumeArgs(id string) []string { return []string{droidResumeOption, id} }

@@ -110,3 +110,16 @@ func TestChooseCursorSessionRefuses(t *testing.T) {
 		}
 	}
 }
+
+// The arguments entire stream cursor:<id> gives (ResumeArgs) resume that
+// session, with the user's arguments after them.
+func TestResumeArgsChooseTheSession(t *testing.T) {
+	t.Parallel()
+	args := append(ResumeArgs(cursorID), cursorGoOn)
+	var asked string
+	r := cursorResolver{resume: func(id string) error { asked = id; return nil }}
+	got, err := chooseCursorSession(args, r, nil)
+	if err != nil || asked != cursorID || !slices.Equal(got, args) {
+		t.Fatalf("%q: %q (resumed %q) %v, want %s, the arguments unchanged", args, got, asked, err, cursorID)
+	}
+}

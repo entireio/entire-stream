@@ -668,6 +668,9 @@ package next to them, added to the root's commands, `attach` and `list`.
   refused), that agent's `Locate`, then its `Follow` with no end (for Codex,
   `codex.LocateRollout` then `codex.FollowRollout`: the saved rollout, no
   `codex` needed) until Ctrl-C or SIGTERM, which leave the stream open.
+- `entire stream <agent>:<id> [flags] [-- args…]` (`ref.go`): rewritten,
+  before cobra, as `entire stream <agent> [flags] -- <agent>.ResumeArgs(id)
+  [args…]`; the agent's command does the rest.
 - `entire stream list`: `claude.List`, `pi.List`, `droid.List`,
   `cursor.List` and `codex.List` merged newest first, keeping those the
   stream state has or a run is streaming, as `claude:<id>`, `pi:<id>`,
@@ -676,7 +679,8 @@ package next to them, added to the root's commands, `attach` and `list`.
   agent's failure is reported and the others' rows still print; Codex's
   come from its saved files, nothing of Codex runs, and their size, so what
   the server lacks, shows as `-`); read only,
-  without credentials. `list --live [--touching [paths…]] [--json]`
+  without credentials; when a listed session is stopped, a hint on stderr to
+  resume one (`entire stream <SESSION>`). `list --live [--touching [paths…]] [--json]`
   (`agentrun.ListLive`, `listlive.go`): `livestream.LiveSessions`, with the paths given or the
   working tree's changed files (`git --no-optional-locks status`), every
   server value stripped.

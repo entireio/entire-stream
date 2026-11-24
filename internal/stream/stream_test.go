@@ -45,7 +45,7 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 	const contextFlag = "context"
 	const logs = ".entire/tmp/logs/"
 	streaming := []string{contextFlag} // claude's and attach's flags
-	top := []string{"entire stream [command]", "Run an agent here and stream its session:\n  claude ", "Other commands:\n  agent-guide "}
+	top := []string{"entire stream <agent>:<session-id>", "entire stream claude -- --resume <id>", "entire stream pi -- --session <id>", "entire stream codex -- resume <id>", "entire stream [command]", "Run an agent here and stream its session:\n  claude ", "Other commands:\n  agent-guide "}
 	for _, c := range []string{claude.Name, pi.Name, droid.Name, cursor.Name, codex.Name, attachCmd, listCmd, versionCmd, agentGuideCmd, initAgentsCmd} {
 		top = append(top, "\n  "+c+" ")
 	}
