@@ -203,9 +203,14 @@ func TestInstallRefusesAnOpenCodeBlockAtTheEnd(t *testing.T) {
 		"tildes":    "~~~~\nx\n~~~\n",
 		// The list item ends at "make" (not indented), so the fence at
 		// column 0 opens a new block that runs to the end.
-		"list item ended":  "- ```sh\nmake\n```\n",
-		"numbered, ended":  "1. ```sh\nmake\n```\n",
-		"item ended later": "- ```sh\n  make\n```\n",
+		"list item ended":    "- ```sh\nmake\n```\n",
+		"numbered, ended":    "1. ```sh\nmake\n```\n",
+		"item ended later":   "- ```sh\n  make\n```\n",
+		"nested item ended":  "- a\n  - ```\n    x\n  ```\n```\n",
+		"continuation fence": "- item\n  ```\n  code\n```\n",
+		"lazy line":          "- para\n  ```\nlazy\n```\n",
+		"no interrupt":       "text\n2. ```\n   ```\n",
+		"after a comment":    "<!--\n```\n-->\n```\n",
 	} {
 		repo := t.TempDir()
 		write(t, repo, "AGENTS.md", agents)
@@ -224,6 +229,8 @@ func TestInstallRefusesAnOpenCodeBlockAtTheEnd(t *testing.T) {
 		"- ```sh\n  make\n  ```\n",
 		"1. ```sh\n   make\n   ```\n",
 		"Run ```js``` here.\n```js```\n",
+		"- a\n  - ```\n    x\n    ```\n- b\n",
+		"- ```\n  unclosed in an item\n\nback at the top\n",
 	} {
 		repo := t.TempDir()
 		write(t, repo, "AGENTS.md", closed)

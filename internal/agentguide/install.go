@@ -282,12 +282,16 @@ func checkHardLinks(targets []target, infos []fs.FileInfo) error {
 // importsAgents reports whether a CLAUDE.md imports AGENTS.md: a line @AGENTS.md
 // of its own, outside code blocks.
 func importsAgents(s string) bool {
-	var f fence
-	for _, l := range splitLines(s) {
-		if f.update(l.text) {
+	lines := splitLines(s)
+	var code []bool // parsed only when an import line turns up
+	for i, l := range lines {
+		if t := strings.TrimSpace(l.text); t != "@AGENTS.md" && t != "@./AGENTS.md" {
 			continue
 		}
-		if t := strings.TrimSpace(l.text); t == "@AGENTS.md" || t == "@./AGENTS.md" {
+		if code == nil {
+			code = codeLines(s, lines)
+		}
+		if !code[i] {
 			return true
 		}
 	}

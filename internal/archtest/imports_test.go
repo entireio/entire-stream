@@ -117,6 +117,9 @@ var layers = []layer{
 	// The root command routes to the agents' commands.
 	{pkg: module + "/internal/agentguide", allowed: []string{
 		module + "/internal/localfs",
+		"github.com/yuin/goldmark",
+		"github.com/yuin/goldmark/ast",
+		"github.com/yuin/goldmark/text",
 	}},
 	{pkg: module + "/internal/stream", allowed: []string{
 		module + "/internal/agentguide",
