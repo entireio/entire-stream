@@ -135,7 +135,11 @@ func readTranscript(path string) ([]byte, error) {
 // feeds them, and checks the fold against transcript.Convert.
 func expect(src []byte, a agent) (expectation, error) {
 	opts := transcript.Options{Agent: a.label}
-	converted, err := transcript.Convert(src, opts)
+	exported := src
+	if a.export != nil {
+		exported = a.export(src)
+	}
+	converted, err := transcript.Convert(exported, opts)
 	if err != nil {
 		return expectation{}, fmt.Errorf("convert the transcript: %w", err)
 	}
