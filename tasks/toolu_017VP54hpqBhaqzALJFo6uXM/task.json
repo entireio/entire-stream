@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_017VP54hpqBhaqzALJFo6uXM",
+  "agent_id": "a4d89f84b37c9a545",
+  "subagent_type": "general-purpose",
+  "task_description": "CLI: don't kill plugin on terminal Ctrl-C",
+  "token_usage": {
+    "input_tokens": 62,
+    "cache_creation_tokens": 245050,
+    "cache_read_tokens": 2977291,
+    "output_tokens": 19276,
+    "api_call_count": 28
+  },
+  "started_at": "2026-11-24T12:32:39.988104-08:00",
+  "completed_at": "2026-11-24T12:39:19.418694-08:00"
+}
