@@ -40,6 +40,49 @@ func plantLog(t *testing.T, dir, id string) {
 	}
 }
 
+// plantLogCased commits, in checkout dir, a session log of session id under
+// a path differing from .entire/tmp/opencode only in letter case, as a case-
+// insensitive file system (macOS, Windows) checks it out: git's index says
+// .Entire/TMP/opencode, the file is opened as .entire/tmp/opencode.
+func plantLogCased(t *testing.T, dir, id string) {
+	t.Helper()
+	logs := filepath.Join(dir, ".entire", "tmp", "opencode")
+	if err := os.MkdirAll(logs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(logs, id+".redacted.jsonl")
+	if err := os.WriteFile(file, []byte(plantedLine), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git := func(args ...string) string {
+		cmd := exec.CommandContext(t.Context(), "git", args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %s %v", args, out, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	blob := git("hash-object", "-w", file)
+	git("update-index", "--add", "--cacheinfo", "100644,"+blob+",.Entire/TMP/opencode/"+id+".redacted.jsonl")
+	git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "planted")
+}
+
+// A log committed under a case variant of the folder is refused too: git
+// matches the folder by case, a case-insensitive file system doesn't.
+func TestOpenCodeRefusesATrackedSessionLogInAnotherCase(t *testing.T) {
+	dir := streamtest.Checkout(t)
+	plantLogCased(t, dir, streamtest.OpenCode1ID)
+	repo, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tracked, err := agentrun.Tracked(t.Context(), repo, ".entire/tmp/opencode")
+	if err != nil || len(tracked) != 1 || !strings.EqualFold(tracked[0], ".entire/tmp/opencode/"+streamtest.OpenCode1ID+".redacted.jsonl") {
+		t.Fatalf("Tracked = %q, %v; want the case-variant log", tracked, err)
+	}
+}
+
 // A session log that git tracks, as one committed to a cloned repository,
 // is not the user's: entire stream opencode refuses to stream from it,
 // whichever session it names, before opencode runs, and says how to stream

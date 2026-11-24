@@ -229,7 +229,10 @@ func (c *Checkout) ensureExcluded(ctx context.Context, path, rule, comment strin
 // of the state folder (StateDir) git tracks a file in was committed by
 // someone: its files aren't this user's own.
 func Tracked(ctx context.Context, repo, rel string) ([]string, error) {
-	out, err := gitCmd(ctx, repo, "ls-files", "-z", "--full-name", "--", rel)
+	// :(icase): git matches pathspecs by case even where the file system
+	// doesn't (macOS, Windows), so a file committed as .Entire/TMP/... would
+	// be missed here yet opened as .entire/tmp/...
+	out, err := gitCmd(ctx, repo, "ls-files", "-z", "--full-name", "--", ":(icase)"+rel)
 	if err != nil {
 		return nil, fmt.Errorf("list the files git tracks in %s: %w", rel, err)
 	}

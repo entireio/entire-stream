@@ -463,9 +463,13 @@ func TestFollowTimingConfirmsOnce(t *testing.T) {
 	finished(t, m.done)
 }
 
-// A notification that arrives while an export runs, of a change that
-// export missed, is not lost: once the export ends, the change is exported.
-func TestFollowTimingNotificationDuringAnExport(t *testing.T) {
+// A change made while an export runs, which that export missed, is not
+// lost: once the export ends, it is exported. The database changed under
+// the export, so the confirming export finds it; the notification that
+// comes with it arms the same export, a second route to it, which this
+// test does not tell apart (a notification with no database change exports
+// nothing, by design).
+func TestFollowTimingChangeDuringAnExport(t *testing.T) {
 	t.Parallel()
 	o := newFakeOpenCode(t, "1.18.33")
 	o.instrument(t)

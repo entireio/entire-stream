@@ -674,7 +674,9 @@ through two small interfaces (`clock`, `watcher`; the real ones are
 `time` and `trigger.FileWatch`), so tests step its timing by hand. Its log is trusted as the session's own: the
 command (`internal/stream/opencode`, which runs git through
 `agentrun.Tracked`) refuses `run`, `attach` and `list` when git tracks a
-file in `LogFolder` (`.entire/tmp/opencode`), before `opencode` runs, since
+file in `LogFolder` (`.entire/tmp/opencode`, matched in any letter case with
+git's `:(icase)`, since a case-insensitive file system opens a variant as
+the same folder), before `opencode` runs, since
 a committed log could plant content as a resumed session's; untracked
 files there come from the user's own processes (a clone, checkout or pull
 writes only tracked files). The other agents trust nothing of the

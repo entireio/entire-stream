@@ -285,7 +285,9 @@ log, which `internal/opencode` writes from exports and only appends to).
 OpenCode's log is the one transcript kept in the checkout that is streamed
 as it is found (Codex's is written again from its rollout files), so
 `entire stream opencode`, `attach opencode:` and `list` refuse OpenCode's
-sessions while git tracks a file in `.entire/tmp/opencode/`: a log
+sessions while git tracks a file in `.entire/tmp/opencode/` (in any letter
+case: git matches by case, while macOS and Windows open `.Entire/TMP/…` as
+the same folder): a log
 committed to a repository would otherwise stream, for whoever clones it
 and resumes or attaches a session of that ID, as their session. Untracked
 files there are the user's own (a clone, checkout or pull writes only
