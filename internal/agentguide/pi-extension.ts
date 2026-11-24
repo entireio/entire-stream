@@ -87,20 +87,32 @@ export default function (pi: ExtensionAPI) {
 			noted = true;
 			ctx.ui.notify(`entire stream: couldn't check teammates' live sessions (${clean(why)}); editing without the check`, "warning");
 		};
-		let sessions: Live[];
-		try {
-			const r = await pi.exec("entire", ["stream", "list", "--live", "--json", "--touching", "--", ...asked], {
-				cwd: ctx.cwd,
-				timeout: 5000,
-				signal: ctx.signal,
-			});
-			if (r.killed) return note("no answer in 5 seconds");
-			if (r.code !== 0) return note(r.stderr.trim().split("\n").pop() || `entire stream list failed, status ${r.code}`);
-			sessions = JSON.parse(r.stdout).sessions ?? [];
-			if (!Array.isArray(sessions)) throw new Error("unexpected answer");
-		} catch (err) {
-			return note(err instanceof Error ? err.message : String(err));
+		// list refuses a whole call over one spelling it won't take (say a
+		// link through a name Entire doesn't keep): then each is asked alone.
+		const ask = async (paths: string[]): Promise<Live[] | string> => {
+			try {
+				const r = await pi.exec("entire", ["stream", "list", "--live", "--json", "--touching", "--", ...paths], {
+					cwd: ctx.cwd,
+					timeout: 5000,
+					signal: ctx.signal,
+				});
+				if (r.killed) return "no answer in 5 seconds";
+				if (r.code !== 0) return r.stderr.trim().split("\n").pop() || `entire stream list failed, status ${r.code}`;
+				const found = JSON.parse(r.stdout).sessions ?? [];
+				return Array.isArray(found) ? found : "unexpected answer";
+			} catch (err) {
+				return err instanceof Error ? err.message : String(err);
+			}
+		};
+		let answer = await ask(asked);
+		if (typeof answer === "string" && asked.length > 1) {
+			const each = await Promise.all(asked.map((p) => ask([p])));
+			const ok = each.filter((e): e is Live[] => typeof e !== "string");
+			if (ok.length > 0) answer = ok.flat();
 		}
+		if (typeof answer === "string") return note(answer);
+		const seen = new Set<unknown>();
+		const sessions = answer.filter((s) => s && !seen.has(s.sessionId) && seen.add(s.sessionId));
 		const self = ctx.sessionManager.getSessionId();
 		const others = sessions.filter((s) => s && s.sessionId !== self);
 		if (others.length === 0) return;

@@ -91,7 +91,11 @@ func runPiExtension(t *testing.T, answer string, code int, steps ...piStep) ([]p
 	write(t, dir, "answer", answer)
 	write(t, dir, ".git/HEAD", "ref: refs/heads/main\n") // the checkout Pi runs in
 	if answer != "missing" {
-		write(t, bin, "entire", "#!/bin/sh\nprintf '%s\\n' \"$@\" > \""+filepath.Join(dir, "args")+"\"\n/bin/cat \""+filepath.Join(dir, "answer")+"\""+map[bool]string{true: " >&2"}[code != 0]+"\nexit "+strconv.Itoa(code)+"\n")
+		script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"" + filepath.Join(dir, "args") + "\"\n/bin/cat \"" + filepath.Join(dir, "answer") + "\"" + map[bool]string{true: " >&2"}[code != 0] + "\nexit " + strconv.Itoa(code) + "\n"
+		if code == refusesPairs { // like list refusing one of several paths: the whole call fails
+			script = "#!/bin/sh\nif [ $# -gt 7 ]; then echo 'is not a path Entire keeps' >&2; exit 1; fi\n/bin/cat \"" + filepath.Join(dir, "answer") + "\"\n"
+		}
+		write(t, bin, "entire", script)
 		if err := os.Chmod(filepath.Join(bin, "entire"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -123,6 +127,12 @@ func runPiExtension(t *testing.T, answer string, code int, steps ...piStep) ([]p
 	}
 	return got, string(args)
 }
+
+// refusesPairs, as runPiExtension's code, makes the fake entire fail any
+// call about more than one path and answer one about a single path.
+const refusesPairs = -1
+
+const claudeMD = "CLAUDE.md"
 
 const (
 	editTool  = "edit"
@@ -265,14 +275,14 @@ func TestPiExtensionAsksAboutBothSpellingsOfALink(t *testing.T) {
 	repo := t.TempDir()
 	write(t, repo, ".git/HEAD", "ref: refs/heads/main\n")
 	write(t, repo, "AGENTS.md", "# Agents\n")
-	if err := os.Symlink("AGENTS.md", filepath.Join(repo, "CLAUDE.md")); err != nil {
+	if err := os.Symlink("AGENTS.md", filepath.Join(repo, claudeMD)); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(t.TempDir(), filepath.Join(repo, "docs")); err != nil {
 		t.Fatal(err)
 	}
 	for path, want := range map[string][]string{
-		"CLAUDE.md":  {"/CLAUDE.md", "/AGENTS.md"},
+		claudeMD:     {"/CLAUDE.md", "/AGENTS.md"},
 		"docs/x.md":  {"/docs/x.md"},
 		"..notes.md": {"/..notes.md"},
 	} {
@@ -292,5 +302,22 @@ func TestPiExtensionAsksAboutBothSpellingsOfALink(t *testing.T) {
 				t.Errorf("%s: entire asked about %q, beyond %q", path, a, want)
 			}
 		}
+	}
+}
+
+// When list refuses a call over one of the two spellings of a link, each is
+// asked alone, so the other still finds a teammate.
+func TestPiExtensionAsksEachSpellingWhenThePairIsRefused(t *testing.T) {
+	t.Parallel()
+	skipOnWindows(t, "symbolic links")
+	repo := t.TempDir()
+	write(t, repo, ".git/HEAD", "ref: refs/heads/main\n")
+	write(t, repo, "AGENTS.md", "# Agents\n")
+	if err := os.Symlink("AGENTS.md", filepath.Join(repo, claudeMD)); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := runPiExtension(t, bobLive, refusesPairs, piStep{Tool: editTool, Path: claudeMD, HasUI: false, Cwd: repo})
+	if got[0].Result == nil || !got[0].Result.Block || len(got[0].Notes) != 0 {
+		t.Errorf("%+v; want blocked from a single-path answer, with no note", got[0])
 	}
 }
