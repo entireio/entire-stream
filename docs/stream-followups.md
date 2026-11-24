@@ -1101,3 +1101,13 @@ Edge cases, checks and tidying.
     it fires no hooks for an export today, but a passive observer should
     load none. Not done because yargs is strict and older 1.x versions may
     lack `--pure`. Where: `opencode` (`exportArgs`, with a fallback).
+
+- **103. OpenCode's output files on Windows.** _(OpenCode)_ What: keep an
+    `opencode` run's output off the disk on Windows too (a file opened with
+    delete-on-close, `FILE_FLAG_DELETE_ON_CLOSE`, or one marked for deletion
+    while open). Why: on Windows an open file can't be unlinked, so the
+    unredacted export sits in `.entire/tmp/opencode/opencode-output-*`
+    while the run lasts (at most 30 s), and one a killed process left stays
+    until the next run in that checkout removes it (once it is older than
+    two command timeouts). Unix and macOS unlink it at once. Where:
+    `opencode` (`outputFile`, a `_windows.go` file of its own).

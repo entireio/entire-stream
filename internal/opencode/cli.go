@@ -3,6 +3,7 @@ package opencode
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 )
@@ -43,7 +45,7 @@ func run(ctx context.Context, cfg Config, dir string, limit int64, args []string
 	if name == sessionCmd && len(args) > 1 {
 		name += " " + args[1]
 	}
-	stdout, remove, err := outputFile()
+	stdout, remove, err := outputFile(cfg.Repo)
 	if err != nil {
 		return nil, fmt.Errorf("opencode %s: %w", name, err)
 	}
@@ -77,17 +79,68 @@ func run(ctx context.Context, cfg Config, dir string, limit int64, args []string
 	return out, nil
 }
 
-// outputFile is a new, empty file for an opencode run's output, readable
-// by this user only, and its removal (with closing it). It is removed from
-// its folder at once where an open file can be (not Windows): what opencode
-// prints, session content, is not left on disk even if this process dies.
-func outputFile() (*os.File, func(), error) {
-	f, err := os.CreateTemp("", "entire-stream-opencode-*")
+// outputPrefix starts the name of an opencode run's output file, in the
+// folder of the session logs; nothing else there is named so.
+const outputPrefix = "opencode-output-"
+
+// outputFile is a new, empty file for an opencode run's output, in the
+// checkout's folder of the session logs (.entire/tmp/opencode, 0600), and
+// its removal (with closing it). Where an open file can be removed (not
+// Windows) it is removed from its folder at once: what opencode prints,
+// unredacted session content, is not left on disk even if this process
+// dies. On Windows it is there until the run ends; one a crash left is
+// removed by the first run of a later process (removeStaleOutputs).
+func outputFile(repo string) (*os.File, func(), error) {
+	dir, err := openLogDir(repo)
 	if err != nil {
 		return nil, nil, fmt.Errorf("create a file for its output: %w", err)
 	}
-	_ = os.Remove(f.Name()) // fails on Windows: removed once closed
-	return f, func() { _ = f.Close(); _ = os.Remove(f.Name()) }, nil
+	sweepOnce.Do(func() { removeStaleOutputs(dir, time.Now().Add(-staleOutput)) })
+	var random [8]byte
+	_, _ = rand.Read(random[:]) // never fails
+	name := fmt.Sprintf("%s%d-%x", outputPrefix, os.Getpid(), random)
+	f, err := dir.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		_ = dir.Close()
+		return nil, nil, fmt.Errorf("create a file for its output: %w", err)
+	}
+	_ = dir.Remove(name) //nolint:errcheck // fails on Windows: removed once closed
+	return f, func() {
+		_ = f.Close()
+		_ = dir.Remove(name) //nolint:errcheck // gone already, but on Windows
+		_ = dir.Close()
+	}, nil
+}
+
+// staleOutput is how old an output file must be for a new process to
+// remove it: older than any run of another process can still be using
+// (commandTimeout, then the second Wait gives it), so only those a
+// process that died left.
+const staleOutput = 2 * commandTimeout
+
+var sweepOnce sync.Once
+
+// removeStaleOutputs removes the output files in dir last changed before
+// before: those an earlier process left (on Windows, when it died before
+// removing them). Nothing else in dir is touched.
+func removeStaleOutputs(dir *os.Root, before time.Time) {
+	f, err := dir.Open(".")
+	if err != nil {
+		return
+	}
+	entries, err := f.ReadDir(-1)
+	_ = f.Close()
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !strings.HasPrefix(e.Name(), outputPrefix) || !e.Type().IsRegular() {
+			continue
+		}
+		if info, err := e.Info(); err == nil && info.ModTime().Before(before) {
+			_ = dir.Remove(e.Name()) //nolint:errcheck // one removed meanwhile, or in use, stays
+		}
+	}
 }
 
 // withoutGitOverrides is env without git's repository overrides, which

@@ -600,8 +600,14 @@ session counts only when its `directory` is the checkout or inside it) and
 private server for the one command, never the shared background service),
 each within 30 s, its output bounded (256 MiB for an export) and never
 shown, its stderr kept only for the error's first line, its stdout a
-temporary file of the user's (0600, unlinked as soon as it is created, so
-never left behind) and never a pipe: `opencode` (a Bun binary) exits once
+file of its own in the checkout's `.entire/tmp/opencode/`
+(`opencode-output-<pid>-<random>`, 0600, created without following links;
+on Unix and macOS unlinked as soon as it is created, so never left behind
+even if the process dies; on Windows, where an open file can't be removed,
+removed when the run ends, and one a killed or crashed process left is
+removed by the next process's first run there once it is older than two
+command timeouts, so never one another process's run still uses) and
+never a pipe: `opencode` (a Bun binary) exits once
 its write is handed over, so to a pipe a reader a moment late gets the
 first 64 KiB (the pipe's buffer) and exit status 0; when to export (a
 `trigger.FileWatch` on `Config.Database` and its `-wal`, in its folder,
@@ -641,7 +647,9 @@ Shell commands are no edits.
 
 **Promises:** only the given session is exported (before it is known, only
 the session list is read). Nothing unredacted is written to disk but
-`opencode`'s own output, to the unlinked temporary file it reads. It never
+`opencode`'s own output, to the output file it reads, in the checkout's
+`.entire/tmp/opencode/` (unlinked at once except on Windows, where a run
+killed meanwhile leaves it until the next run in the checkout). It never
 writes to OpenCode's files or settings, runs no git and has no HTTP. A
 session is ended only when `end` is closed, after a last export.
 
