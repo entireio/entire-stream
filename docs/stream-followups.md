@@ -1222,3 +1222,16 @@ Edge cases, checks and tidying.
     but `session list` (30 s, for a new session or `--continue`) and the
     exports still may run first, before the user's own `opencode` did.
     Where: `opencode` (`run`, `sessions`), `stream/opencode` (`Run`).
+
+- **112. Stream state git tracks.** _(Stream state)_ What: leave out, or
+    refuse, the files of `.entire/tmp/streams/` (and the rest of
+    `.entire/tmp/`) that git tracks, as `entire stream opencode` refuses
+    tracked OpenCode session logs. Why: the state folder is kept out of git
+    by `ExcludeState`, but a file committed there anyway is checked out
+    for whoever clones the repository: a planted state can make `list`
+    show a session as streamed from the checkout, or a run try to resume a
+    stream ID that isn't the user's (entire-api refuses another user's
+    stream, so no content goes astray, but the run starts a new stream
+    after a refusal). OpenCode's logs are the one state whose content is
+    streamed, so they are refused first. Where: `agentrun` (`ReadSaved`,
+    `StartStreaming`, with `Tracked`).

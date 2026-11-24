@@ -223,3 +223,21 @@ func (c *Checkout) ensureExcluded(ctx context.Context, path, rule, comment strin
 	}
 	return nil
 }
+
+// Tracked lists the files git tracks (its index has) in folder rel of
+// checkout repo, relative to the checkout root, slash-separated. A folder
+// of the state folder (StateDir) git tracks a file in was committed by
+// someone: its files aren't this user's own.
+func Tracked(ctx context.Context, repo, rel string) ([]string, error) {
+	out, err := gitCmd(ctx, repo, "ls-files", "-z", "--full-name", "--", rel)
+	if err != nil {
+		return nil, fmt.Errorf("list the files git tracks in %s: %w", rel, err)
+	}
+	var files []string
+	for name := range strings.SplitSeq(string(out), "\x00") {
+		if name != "" {
+			files = append(files, name)
+		}
+	}
+	return files, nil
+}

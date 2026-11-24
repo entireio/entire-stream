@@ -136,7 +136,9 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 		list func(repo string) ([]agentrun.Listed, error)
 	}{{"Claude", claude.List}, {"Pi", pi.List}, {"Droid", droid.List}, {"Cursor", cursor.List}, {"Codex", func(repo string) ([]agentrun.Listed, error) {
 		return codex.List(ctx, repo, func(msg string) { fmt.Fprintln(errout, msg) })
-	}}, {"OpenCode", opencode.List}}
+	}}, {"OpenCode", func(repo string) ([]agentrun.Listed, error) {
+		return opencode.List(ctx, repo)
+	}}}
 	for _, a := range agents {
 		listed, err := a.list(project.Repo)
 		if err != nil {

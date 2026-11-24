@@ -669,7 +669,15 @@ noted once it runs and counted once it completed, from the next export.
 Shell commands are no edits.
 
 **Promises:** only the given session is exported (before it is known, only
-the session list is read). Nothing unredacted is written to disk but
+the session list is read). Its log is trusted as the session's own: the
+command (`internal/stream/opencode`, which runs git through
+`agentrun.Tracked`) refuses `run`, `attach` and `list` when git tracks a
+file in `LogFolder` (`.entire/tmp/opencode`), before `opencode` runs, since
+a committed log could plant content as a resumed session's; untracked
+files there come from the user's own processes (a clone, checkout or pull
+writes only tracked files). The other agents trust nothing of the
+checkout: Claude, Pi, Droid and Cursor read the agent's own store, and
+Codex's log is written again from the rollout files whenever it is used. Nothing unredacted is written to disk but
 `opencode`'s own output, to the output file it reads, in the checkout's
 `.entire/tmp/opencode/` (unlinked at once; on a Windows file system that
 refuses that, a run killed meanwhile leaves it until the next run in the

@@ -225,7 +225,13 @@ messages that changed, redacted, to
 message that grows is sent again whole and replaces the earlier one, and a
 message reverted away is dropped. A failed export is reported and run again
 on the next change; when `opencode` exits, a last export runs before the
-stream closes. Subagents (child sessions) aren't streamed yet.
+stream closes. Subagents (child sessions) aren't streamed yet. The log is
+trusted as the session's own (a resumed or attached session's is streamed
+again from its first line), so when git tracks a file in
+`.entire/tmp/opencode/` (one committed to the repository, which may plant
+a session's log for whoever clones it), `entire stream opencode`, `attach
+opencode:` and `list` refuse OpenCode's sessions there until the tracked
+files are removed (`git rm -r .entire/tmp/opencode` removes those only).
 
 Of each agent's arguments, `entire stream` reads only the options that
 choose the session or put its files elsewhere (above), each as a whole

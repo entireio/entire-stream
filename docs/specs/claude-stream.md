@@ -282,6 +282,14 @@ is at its path (truncated or replaced while streaming). It matches
 `livestream.ErrSourceChanged`, so the stream starts a new one. That is the
 default: a transcript is append-only (Claude, Pi, and OpenCode's session
 log, which `internal/opencode` writes from exports and only appends to).
+OpenCode's log is the one transcript kept in the checkout that is streamed
+as it is found (Codex's is written again from its rollout files), so
+`entire stream opencode`, `attach opencode:` and `list` refuse OpenCode's
+sessions while git tracks a file in `.entire/tmp/opencode/`: a log
+committed to a repository would otherwise stream, for whoever clones it
+and resumes or attaches a session of that ID, as their session. Untracked
+files there are the user's own (a clone, checkout or pull writes only
+tracked files).
 Each read keeps the last 1 KiB read. At the end of the transcript `Next`
 checks the size (or the windows below). Off Windows it keeps the file open,
 and the next read first checks that the file at its path is still that file

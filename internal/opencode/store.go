@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/entireio/cli/redact"
 	"github.com/entireio/cli/transcript"
@@ -18,8 +19,15 @@ import (
 	"github.com/entireio/entire-stream/internal/localfs"
 )
 
-// logDir is the folder of the session logs, in the checkout.
-var logDir = []string{".entire", "tmp", "opencode"}
+// LogFolder is the folder of the session logs, relative to the checkout
+// root, slash-separated. Its logs are trusted as the sessions' own (a run
+// that restarts streams one again from line 1), so the command refuses to
+// stream when git tracks a file in it: one committed to the repository is
+// not the user's session.
+const LogFolder = ".entire/tmp/opencode"
+
+// logDir is LogFolder's names.
+var logDir = strings.Split(LogFolder, "/")
 
 // logName is session id's log: the redacted snapshots of its messages, one
 // per line, each written when it changed, and a drop line for each message

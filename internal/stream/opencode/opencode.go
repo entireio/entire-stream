@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	agent "github.com/entireio/entire-stream/internal/opencode"
@@ -147,6 +148,9 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 	if err := project.ExcludeState(ctx); err != nil {
 		return err
 	}
+	if err := refuseTrackedLogs(ctx, project.Repo); err != nil {
+		return err
+	}
 	status := agentrun.NewStatus(errout, agent.AgentName, openCodeBinName, agent.NotStreaming)
 	cfg, err := openCodeConfig(ctx, project.Repo, bin, status.Line, errout)
 	if err != nil {
@@ -245,6 +249,9 @@ func Attach(ctx context.Context, o agentrun.Options, ref, id string, errout io.W
 	if err := project.ExcludeState(ctx); err != nil {
 		return err
 	}
+	if err := refuseTrackedLogs(ctx, project.Repo); err != nil {
+		return fmt.Errorf("attach %s: %w", ref, err)
+	}
 	status := agentrun.NewStatus(errout, agent.AgentName, openCodeBinName, agent.NotStreaming)
 	cfg, err := openCodeConfig(ctx, project.Repo, bin, status.Line, errout)
 	if err != nil {
@@ -268,7 +275,12 @@ const ExportFailed = "last export failed"
 // (were streamed from it), as rows: the log is what the stream reads, so
 // its size and time are the row's; while its exports fail (or when the
 // last one did), its TRANSCRIPT is ExportFailed. Nothing of OpenCode runs.
-func List(repo string) ([]agentrun.Listed, error) {
+// When git tracks a file of the logs' folder, none is listed
+// (refuseTrackedLogs).
+func List(ctx context.Context, repo string) ([]agentrun.Listed, error) {
+	if err := refuseTrackedLogs(ctx, repo); err != nil {
+		return nil, err
+	}
 	sessions, err := agent.List(repo)
 	if err != nil {
 		return nil, err //nolint:wrapcheck // its errors name OpenCode
@@ -293,4 +305,32 @@ func openCodeCommands(v agent.Version) string {
 		return "OpenCode 2's commands (session export --standalone), else OpenCode 1's"
 	}
 	return "OpenCode 2's commands (session export --standalone)"
+}
+
+// maxTrackedNamed bounds the tracked files an error names.
+const maxTrackedNamed = 3
+
+// refuseTrackedLogs refuses the checkout's OpenCode session logs when git
+// tracks a file in their folder (agent.LogFolder). A log is trusted as the
+// session's own: a run streams it from line 1, so a resumed or attached
+// session's log, if one is there, is streamed as the session. The folder is
+// entire stream's own and kept out of git (ExcludeState); a file git tracks
+// there was committed by someone, possibly to plant a session's log in a
+// repository others clone, so nothing of the folder is used until it is
+// removed. Files git doesn't track there were written by the user's own
+// processes: cloning, checking out or pulling only writes tracked files.
+func refuseTrackedLogs(ctx context.Context, repo string) error {
+	tracked, err := agentrun.Tracked(ctx, repo, agent.LogFolder)
+	if err != nil {
+		return fmt.Errorf("check OpenCode's session logs: %w", err)
+	}
+	if len(tracked) == 0 {
+		return nil
+	}
+	named := slices.Clone(tracked[:min(len(tracked), maxTrackedNamed)])
+	if len(tracked) > len(named) {
+		named = append(named, fmt.Sprintf("and %d more", len(tracked)-len(named)))
+	}
+	return fmt.Errorf("not streaming OpenCode sessions here: git tracks %s (%s), entire stream's own session logs, so they were committed by someone and aren't this user's sessions; remove them (git rm -r %s: the files git tracks only) to stream OpenCode here",
+		agent.LogFolder, strings.Join(named, ", "), agent.LogFolder)
 }
