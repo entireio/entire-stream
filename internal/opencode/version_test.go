@@ -63,6 +63,7 @@ func TestUnreadableVersionTriesBoth(t *testing.T) {
 	if err := os.WriteFile(o.cfg.Bin, script, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	settleExecutable(t, o.cfg.Bin)
 	warmUp(t, o.cfg)
 	o.cfg.Version = DetectVersion(t.Context(), o.cfg.Bin)
 	if !o.cfg.Version.Guessed || o.cfg.Version.V1 {

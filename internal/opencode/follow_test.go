@@ -3,12 +3,15 @@ package opencode
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -86,6 +89,26 @@ type fakeOpenCode struct {
 // openCodeVersions are the versions each fake-opencode test runs against.
 var openCodeVersions = []string{"1.18.33", "2.2.6"}
 
+// settleExecutable runs the script just written at bin until it starts.
+// On Linux a parallel test's fork can still hold bin open for writing
+// (inherited before exec closes it), and exec then fails with "text file
+// busy" (ETXTBSY) for a moment; every later run of bin would race the same
+// way, so the first one waits it out here.
+func settleExecutable(t *testing.T, bin string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		err := exec.CommandContext(t.Context(), bin, "--version").Run()
+		if !errors.Is(err, syscall.ETXTBSY) {
+			return // started (its exit status doesn't matter here)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s stayed busy: %v", bin, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func newFakeOpenCode(t *testing.T, version string) *fakeOpenCode {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -119,6 +142,7 @@ esac
 	if err := os.WriteFile(bin, []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	settleExecutable(t, bin)
 	repo, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -393,6 +417,7 @@ func TestFollowConfirmsAQuietExport(t *testing.T) {
 			if err := os.WriteFile(o.cfg.Bin, script, 0o700); err != nil {
 				t.Fatal(err)
 			}
+			settleExecutable(t, o.cfg.Bin)
 			o.write(t, "swap", string(fixture(t, "v1_2.json")))
 			s, err := Locate(t.Context(), o.cfg, testID)
 			if err != nil {

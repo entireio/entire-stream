@@ -185,6 +185,7 @@ func (o *fakeOpenCode) instrument(t *testing.T) {
 	if err := os.WriteFile(o.cfg.Bin, script, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	settleExecutable(t, o.cfg.Bin)
 }
 
 // runs is how many exports opencode ran.
