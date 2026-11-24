@@ -63,7 +63,7 @@ var agents = map[string]agent{
 	"droid":  {name: "Factory AI Droid", label: "factoryai-droid", adapter: func() sessionsource.Adapter { return transcript.NewDroidAdapter() }},
 	"cursor": {name: "Cursor", label: "cursor", adapter: func() sessionsource.Adapter { return transcript.NewCursorAdapter() }},
 	// A Codex session's saved rollout (sessions/<y>/<m>/<d>/rollout-…-<id>.jsonl),
-	// read as `entire stream codex` and `attach codex:` read it.
+	// read as `entire stream codex` reads it.
 	codexAgent: {name: "Codex", label: codexAgent, adapter: func() sessionsource.Adapter { return transcript.NewCodexRolloutAdapter() }},
 }
 
@@ -72,7 +72,7 @@ const codexAgent = "codex"
 
 // agentHelp is --agent's help.
 const agentHelp = "the transcript's `AGENT`: claude, pi, droid, cursor or codex. For codex the transcript is a " +
-	"session's saved rollout, as entire stream codex and attach codex: stream it"
+	"session's saved rollout, as entire stream codex streams it"
 
 // options are the command's flags.
 type options struct {
@@ -115,7 +115,7 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	fs.SetOutput(stderr)
 	agentName := fs.String("agent", "claude", agentHelp)
 	fs.Var(&o.transcripts, "transcript", "transcript `FILE` to replay (required); for --agent codex, repeat it for a resumed "+
-		"session's continuation files in order (rollout-…-<id>.jsonl, then each rollout-…-<id>_<window>.jsonl): their lines are read as one transcript, as attach codex: streams them")
+		"session's continuation files in order (rollout-…-<id>.jsonl, then each rollout-…-<id>_<window>.jsonl): their lines are read as one transcript, as entire stream codex streams them")
 	fs.StringVar(&o.work, "work", "", "working transcript `FILE` the replay appends to (default: a new temporary directory); required with --resume")
 	fs.StringVar(&o.session, "session", "", "session `ID` to stream as (default: replay-<time>)")
 	fs.StringVar(&o.state, "state", "", "stream state `DIR` (default: streams next to the working file)")

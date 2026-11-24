@@ -5,22 +5,21 @@ code: the Claude, Pi, Factory AI Droid, Cursor and Codex live streams.
 
 - `cmd/entire-stream`: the `entire stream` external command (`entire stream
   claude`, `entire stream pi`, `entire stream droid`, `entire stream cursor`,
-  `entire stream codex`, `entire stream attach
-  claude:<id>|pi:<id>|droid:<id>|cursor:<id>|codex:<id>`, `entire stream
-  list [--live]`, `entire stream agent-help`, `entire stream agent-guide`,
-  `entire stream init-agents [--pi]`). It installs no hooks; the one agent
+  `entire stream codex`, `entire stream list [--live]`, `entire stream
+  agent-help`, `entire stream agent-guide`, `entire stream init-agents
+  [--pi]`). It installs no hooks; the one agent
   extension, Pi's, is written only on `init-agents --pi`.
 - `tools/stream-replay`: developer tool, not shipped. It replays a
   transcript to entire-api and checks the server's snapshot (`--check`).
 - `tools/live-session-fake`: developer tool, not shipped. It plays scripted
   sessions (turn events, drops, subagents) to entire-api for the viewer,
   through `livestream`.
-- `internal/stream` (the command: the cobra root, `attach` and `list`, which
-  route a session to its agent's command), `internal/stream/claude`,
+- `internal/stream` (the command: the cobra root and `list`, which gathers
+  every agent's sessions), `internal/stream/claude`,
   `internal/stream/pi`, `internal/stream/droid`, `internal/stream/cursor`
   and `internal/stream/codex` (one agent's command each: its flags, the reading of its arguments, its
-  run, attach and list), `internal/stream/agentrun` (what the agent commands
-  share: checkout, state folder, launch, attach, status and logs; it knows no
+  run and list), `internal/stream/agentrun` (what the agent commands
+  share: checkout, state folder, launch, status and logs; it knows no
   agent), `internal/claude` (agent: finds and follows
   one session's transcript), `internal/pi` (agent: finds and follows a Pi
   session file), `internal/droid` (agent: finds and follows a Droid session
@@ -62,7 +61,7 @@ stream state and the tests the spec lists are in scope.
   `internal/pi`, `internal/droid`, `internal/cursor` and `internal/codex`,
   and its command package, `internal/stream/<agent>`, next to the other
   agents' commands (on `agentrun`, never importing another agent's), added
-  to the root's commands, `attach` and `list`; `sessionsource` and
+  to the root's commands and `list`; `sessionsource` and
   `livestream` don't change (an agent fills `sessionsource`'s generic hooks,
   `Transcript.Subagents` and `Transcript.Edits`; `Edits` and
   `sessionsource/6` were the one change for `files.edited`, and

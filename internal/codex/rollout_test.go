@@ -125,7 +125,7 @@ func TestLocateRolloutRefuses(t *testing.T) {
 			writeRollout(t, cfg, "2030/01/02", rolloutName(rolloutID), metaLine(cfg.Repo, ""))
 			writeRollout(t, cfg, "2030/01/03", "rollout-2030-01-03T09-00-00-"+rolloutID+"_01a17007-0000-7000-8000-0000000000a2.jsonl", metaLine(cfg.Repo, ""))
 			return "01a17007-0000-7000-8000-0000000000a2"
-		}, ErrUnknownSession, []string{"resumed part of session " + rolloutID, "attach codex:" + rolloutID}},
+		}, ErrUnknownSession, []string{"resumed part of session " + rolloutID, "; use " + rolloutID}},
 		{"symlinked rollout", func(t *testing.T, cfg Config) string {
 			target := filepath.Join(t.TempDir(), "elsewhere.jsonl")
 			if err := os.WriteFile(target, []byte(metaLine(cfg.Repo, "")), 0o600); err != nil {

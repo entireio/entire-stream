@@ -54,7 +54,7 @@ const (
 // codexRefusedOptions are refused anywhere: each makes the session one
 // whose saved files the stream can't find, or starts none.
 var codexRefusedOptions = map[string]string{
-	codexRemoteOption:   "--remote runs the session on another Codex app-server, whose saved files the stream can't follow; attach it where it runs instead",
+	codexRemoteOption:   "--remote runs the session on another Codex app-server, whose saved files the stream can't follow; stream it where it runs instead",
 	"-C":                codexCdRefusal,
 	"--cd":              codexCdRefusal,
 	codexWorktreeOption: "--worktree runs the session in a new worktree, outside this checkout's stream",

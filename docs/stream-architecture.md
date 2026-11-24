@@ -25,7 +25,7 @@ and where future additions go. The behaviour itself is specified in
 
 ```text
             ┌────────────────────────────────────────────────────────────┐
-command     │ stream      `entire stream <agent>|attach|list`, agentrun  │
+command     │ stream      `entire stream <agent>|list`, agentrun         │
             └───────┬───────────────┬────────────────────────┬───────────┘
                     │               │                        │
             ┌───────▼──────┐        │                ┌───────▼───────┐
@@ -48,10 +48,10 @@ protocol    │ livestream                                             │ ─�
 
 | Layer | Package | Imports | Must not know |
 | --- | --- | --- | --- |
-| Command | `internal/stream` (binary `cmd/entire-stream`): the root command, `attach` and `list`, `agent-guide` and `init-agents` | `agentguide`, `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) | any agent's internals |
+| Command | `internal/stream` (binary `cmd/entire-stream`): the root command and `list`, `agent-guide` and `init-agents` | `agentguide`, `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) | any agent's internals |
 | Guide | `internal/agentguide`: the guide for coding agents and `init-agents`' writing of it to the repo's `AGENTS.md`, `CLAUDE.md` and `.entire/stream-guide.md`, and with `--pi` of the Pi extension that runs the check before Pi's edits (`.pi/extensions/entire-stream.ts`) | `localfs`, `yuin/goldmark` (CommonMark, to tell code blocks) | any agent's internals, the network |
-| Command | `internal/stream/claude`, `stream/pi`, `stream/droid`, `stream/cursor`: one agent's command, its `attach` and `list` | `stream/agentrun`, its own agent package, `spf13/cobra` | another agent |
-| Command | `internal/stream/agentrun`: what the agent commands share (checkout, state folder, launch, attach, status and logs; the temporary self-update) | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` | any agent |
+| Command | `internal/stream/claude`, `stream/pi`, `stream/droid`, `stream/cursor`: one agent's command and its `list` | `stream/agentrun`, its own agent package, `spf13/cobra` | another agent |
+| Command | `internal/stream/agentrun`: what the agent commands share (checkout, state folder, launch, status and logs; the temporary self-update) | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` | any agent |
 | Agent | `internal/claude` | `sessionsource`, `trigger`, `cli/transcript` (adapter constructor only), `localfs` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings |
 | Agent | `internal/pi` | like `claude` | HTTP, git, seq/ack, event shapes |
 | Agent | `internal/droid` | like `claude` | HTTP, git, seq/ack, event shapes |
@@ -186,8 +186,7 @@ opens the stream itself, so agent layers never see the protocol.
   rename over it, unless the agent never replaces it
   (`Transcript.NeverReplaced`, set by Pi): the close is in `park_windows.go`.
 - A transcript no longer at its path after the 2 s open retry is
-  `ErrTranscriptGone`: its stream stops (an `attach` of it ends), never a
-  new stream.
+  `ErrTranscriptGone`: its stream stops, never a new stream.
 - Rewrites, opt-in per agent (`Transcript.RewritesInPlace`, set by Droid and
   Cursor; without it a transcript is append-only and a shrink or
   replacement starts a new stream): a transcript rewritten so that the bytes at the last read
@@ -302,7 +301,7 @@ adapter to build
 argument as Pi's `resolveToCwd` does: a leading `@` dropped, Unicode
 spaces made plain, `~` and `~/` the home folder; the root as given and
 resolved, and the working folder the header's cwd, resolved, so a
-launch, a resume and an attach give the same events; `bash` and
+launch and a resume give the same events; `bash` and
 extensions' tools under other names are no edits; one replacing `edit`
 or `write` is counted, by name). The stream format's tag, `pi/2`: a
 stream recorded before edits were sent (untagged) starts again from seq 1
@@ -425,7 +424,7 @@ read time; the transcript has tool calls but no tool results.
 
 **Does:** finds a Codex session's saved rollout files, watches them, and
 says when they changed or ended, for `entire stream codex` (which runs
-plain `codex`) and `attach` alike. Codex's subagents are not streamed
+plain `codex`). Codex's subagents are not streamed
 here.
 
 **Interface:** the same shape as `droid`'s. `Expect(cfg, dir)` (the new
@@ -437,9 +436,9 @@ ran in), `Latest(cfg, dir)` (what `codex resume --last` resumes in `dir`:
 the newest interactive session run there), `List(ctx, cfg)` (the
 checkout's sessions, newest first, as `Listed`, 200 at most), and
 `Follow(ctx, cfg, Session, Starter, end)` with `droid.Follow`'s stop and
-final-flush semantics. For `attach`: `LocateRollout(cfg, id)` (a
-`Rollout`: `ID`, `Path`, `CWD`) and `FollowRollout(ctx, cfg, Rollout,
-Starter)`, until ctx ends. `ValidID` tells a session ID. `Config` holds
+final-flush semantics. `LocateRollout(cfg, id)` (a `Rollout`: `ID`,
+`Path`, `CWD`) finds a saved session by its ID, for `Resume`. `ValidID`
+tells a session ID. `Config` holds
 `Repo`, `CodexHome`, `Report`, `FinalFlush`, `Claim` (the stream client's:
 a session's stream state lock, taken before its log is touched) and
 `OtherCodex` (`internal/stream/codex`'s: another interactive codex's processes in a
@@ -457,7 +456,7 @@ session of the launch folder, which the command repeats in the summary.
   `id`, `cwd`, `source`, `thread_source`), never read through a link.
   `LocateRollout` finds a file by its name; compressed (`.jsonl.zst`),
   archived, sub-agent and outside-checkout sessions are refused, and a
-  continuation's window ID names the session to attach instead. Every
+  continuation's window ID names the session to resume instead. Every
   open walks from Codex's home with `localfs.Child`, so no folder below it
   is a link. `List` shows the sessions users started (a named source: not
   sub-agents', internal or custom ones); `Latest` the interactive ones
@@ -544,7 +543,7 @@ session of the launch folder, which the command repeats in the summary.
   Then `sessionsource.End`. Which CLI adapter to build
   (`transcript.NewCodexRolloutAdapter`). A file removed or renamed (seen
   when it can't be opened at the next reaction) stops the follow with
-  `sessionsource.ErrTranscriptGone`, as Pi's attach does; ctx stops it
+  `sessionsource.ErrTranscriptGone`, as Pi's follow does; ctx stops it
   quietly. Neither ends the session. The command's `Status` keeps Codex's
   refusals in the summary when a stream starts (`KeepRefusals`): they
   concern other files and sessions than the one streaming.
@@ -552,7 +551,7 @@ session of the launch folder, which the command repeats in the summary.
   tool use (a file change item, Codex's `apply_patch`) with `ToolPaths`:
   each change's `path` and `move_path`; the root as given and resolved,
   and the working folder the rollout's `session_meta` cwd, resolved, so a
-  launch, a resume and an attach give the same events. Shell commands are
+  launch and a resume give the same events. Shell commands are
   no edits.
 - The stream format's tag, `codex-rollout/2`: a stream an earlier build
   recorded from Codex's app-server (`codex-daemon`), or from its rollouts
@@ -588,13 +587,15 @@ and turning their failures into clear errors.
 own beyond wiring and printing status. Each agent's command is a package of
 its own, `internal/stream/<agent>` (`claude`, `pi`, `droid`, `cursor`): its
 cobra subcommand, flags and `-h`, the reading of the agent's arguments
-(`args.go`), its run, `Attach` and `List`. They share
+(`args.go`), its run and `List`. They share
 `internal/stream/agentrun` (the checkout, the state folder, `StartStreaming`,
-`Launch`, `AttachSession`, `Status` and the logs), which knows no agent. The
+`Launch`, `Status` and the logs), which knows no agent. The
 root package, `internal/stream`, is the cobra root (it does nothing itself,
-so it lists the subcommands), `attach` and `list`, which route a session
-reference to its agent's package, and `version`. A new agent is a new
-package next to them, added to the root's commands, `attach` and `list`.
+so it lists the subcommands), `list`, which gathers every agent's
+sessions, and `version`. A new agent is a new package next to them, added
+to the root's commands and `list`. There is no `attach`: `entire stream`
+streams only a session whose agent it launches, on the terminal it
+passes down (one day to carry messages to the agent, follow-up 112).
 
 - `entire stream claude`: chooses the session from claude's arguments (a new
   `--session-id`, a given `--session-id` or `--resume <id>`, `--continue`
@@ -609,9 +610,8 @@ package next to them, added to the root's commands, `attach` and `list`.
   kept), never the terminal, and a summary ends it.
   Each run's part is its whole record (`agentrun.Status`): the build's version
   and pid, then every line, the summary last. The terminal hears only of
-  problems, after the run (`Status.Summary`), with the log's path. `attach` writes
-  the session's log the same way. A new Pi or Droid session's log opens once
-  its stream starts, its ID known (`toSessionLog`).
+  problems, after the run (`Status.Summary`), with the log's path. A new Pi or
+  Droid session's log opens once its stream starts, its ID known (`toSessionLog`).
 - `entire stream pi`: the same launch loop for `pi`. It chooses the session
   file from pi's arguments and always runs `pi --session <absolute file>`,
   so Pi never resolves or forks one itself: none given is a new file
@@ -663,11 +663,6 @@ package next to them, added to the root's commands, `attach` and `list`.
   refused. For a new session `otherCodex` (`internal/stream/codex/proc_unix.go`: `ps`, and
   each codex's folder from `/proc/<pid>/cwd` on Linux or `lsof` elsewhere;
   this process's descendants are this run's) answers `Config.OtherCodex`.
-- `entire stream attach claude:<id>|pi:<id>|droid:<id>|cursor:<id>|codex:<id>`:
-  parses the reference (a bare ID, another agent and a Claude subagent are
-  refused), that agent's `Locate`, then its `Follow` with no end (for Codex,
-  `codex.LocateRollout` then `codex.FollowRollout`: the saved rollout, no
-  `codex` needed) until Ctrl-C or SIGTERM, which leave the stream open.
 - `entire stream list`: `claude.List`, `pi.List`, `droid.List`,
   `cursor.List` and `codex.List` merged newest first, keeping those the
   stream state has or a run is streaming, as `claude:<id>`, `pi:<id>`,
@@ -680,14 +675,14 @@ package next to them, added to the root's commands, `attach` and `list`.
   (`agentrun.ListLive`, `listlive.go`): `livestream.LiveSessions`, with the paths given or the
   working tree's changed files (`git --no-optional-locks status`), every
   server value stripped.
-  Nothing runs in the background of `claude` or `attach` to tell the
+  Nothing runs in the background of `claude` to tell the
   person or the agent of other sessions' edits ([follow-up 83](stream-followups.md)).
 - `entire stream version`: the build (`Version`: the release version
   goreleaser sets with `-X`, else the module version Go stamped, else `dev`,
   then the commit from `debug.ReadBuildInfo`).
 
 Its flags are `--context NAME` (on `claude`, `pi`, `droid`, `cursor`,
-`codex`, `attach` and `list --live`) and `list`'s `--live`, `--touching`
+`codex` and `list --live`) and `list`'s `--live`, `--touching`
 and `--json`; everything else comes from the environment: the checkout is
 the git root of the current folder, `claude`, `pi`, `droid`,
 `cursor-agent`, `codex` and `entire` are run from `PATH`, Claude's home is `$CLAUDE_CONFIG_DIR` (else
@@ -712,7 +707,7 @@ by `.github/workflows/release.yml` on a `v*` tag.
 
 | Addition | Where | What changes elsewhere |
 | --- | --- | --- |
-| A new agent that writes a JSONL transcript the CLI has an adapter for (Droid and Cursor were) | A new agent package next to `claude`: its paths, its triggers, its adapter constructor, and `Transcript.RewritesInPlace` if the agent rewrites its session file rather than only appending (Droid and Cursor do) | Its command, `internal/stream/<agent>` (on `agentrun`), added to the root's commands, `attach` and `list` |
+| A new agent that writes a JSONL transcript the CLI has an adapter for (Droid and Cursor were) | A new agent package next to `claude`: its paths, its triggers, its adapter constructor, and `Transcript.RewritesInPlace` if the agent rewrites its session file rather than only appending (Droid and Cursor do) | Its command, `internal/stream/<agent>` (on `agentrun`), added to the root's commands and `list` |
 | A new agent whose transcript the CLI can't adapt yet (OpenCode) | First an adapter in the CLI's `transcript` package (as `NewPiAdapter` was for Pi), then an agent package | Nothing here beyond the agent package |
 | A new agent whose content comes from a server instead of a file (as Codex's app-server would, for word-by-word text: follow-up 84) | An agent package that writes what it receives to a log of its own and hands the log over as the transcript | Nothing; the log is a transcript like any other |
 | An agent driven over ACP | An agent package whose trigger is the ACP connection instead of file watching (a sibling of `FileWatch` in `trigger` if more than one agent needs it) | Nothing; it calls the same `Changed` / `Ended` |

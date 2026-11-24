@@ -202,10 +202,6 @@ func WaitFor(t *testing.T, what string, ok func() bool) {
 	}
 }
 
-func Records(n int) []string {
-	return append([]string{KindOpen}, slices.Repeat([]string{"records"}, n)...)
-}
-
 // Event kinds the ingest stores.
 const (
 	KindOpen   = "session.open"
@@ -275,18 +271,6 @@ func (in *Ingest) Received() [][]byte {
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	return slices.Clone(in.requests)
-}
-
-// Bodies returns session id's stored event bodies (its current stream's),
-// one per line.
-func (in *Ingest) Bodies(id string) []byte {
-	in.mu.Lock()
-	defer in.mu.Unlock()
-	var b [][]byte
-	for _, body := range in.bodies[id] {
-		b = append(b, body)
-	}
-	return bytes.Join(b, []byte("\n"))
 }
 
 // StreamIDs returns the streams session id's events came on.

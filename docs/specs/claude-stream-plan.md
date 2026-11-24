@@ -1,5 +1,10 @@
 # Claude stream: implementation plan
 
+> Note: `entire stream attach` has since been removed: `entire stream`
+> streams only sessions whose agent it launches, so the terminal it passes
+> down can later carry messages to the agent. Its mentions below are
+> history.
+
 Status: **complete** (phases 0-8; one commit per phase on the feature branch,
 phase 8 pending its commit).
 Left: Victor's review, the phase 5 and phase 7 items that are unticked below

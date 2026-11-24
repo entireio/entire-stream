@@ -13,8 +13,8 @@ import (
 	"github.com/entireio/entire-stream/internal/localfs"
 )
 
-// Listed is one row of `entire stream list`: a session as a reference
-// attach accepts.
+// Listed is one row of `entire stream list`: a session as an
+// <agent>:<id> reference.
 type Listed struct {
 	Ref, ID  string
 	Modified time.Time

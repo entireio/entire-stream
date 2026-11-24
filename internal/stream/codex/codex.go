@@ -1,4 +1,4 @@
-// Package codex is entire stream codex, and attach and list for Codex
+// Package codex is entire stream codex, and list for Codex
 // sessions (codex:<id>): which session codex's arguments choose (args.go),
 // whether another interactive codex runs in the launch folder (proc_*.go),
 // and following the session's saved rollout files with internal/codex.
@@ -179,37 +179,8 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 		Status: status, Log: logPath,
 	})
 	s.Client.Close() // its last reports go to stderr, before the summary
-	status.Summary(s.Starter.Started(), project.Repo, true)
+	status.Summary(s.Starter.Started(), project.Repo)
 	return err
-}
-
-// Attach is entire stream attach codex:<id> (ref): any Codex session of the
-// checkout (codex, codex exec, an IDE's or an app-server's), followed
-// through its saved rollout file in Codex's home until Ctrl-C. It needs no
-// codex.
-func Attach(ctx context.Context, o agentrun.Options, ref, id string, errout io.Writer) error {
-	project, err := agentrun.ResolveCheckout(ctx, ".")
-	if err != nil {
-		return fmt.Errorf("resolve checkout: %w", err)
-	}
-	home, err := codexHome(os.Getenv(codexHomeEnv))
-	if err != nil {
-		return err
-	}
-	status := agentrun.NewStatus(errout, agent.AgentName, codexBinName, agent.NotStreaming)
-	status.KeepRefusals() // they concern other files and sessions than the one streaming
-	cfg := agent.Config{Repo: project.Repo, CodexHome: home, Report: status.Line}
-	if lower := strings.ToLower(id); agent.ValidID(lower) {
-		id = lower // Codex's IDs are lower case; accept them in any
-	}
-	rollout, err := agent.LocateRollout(cfg, id)
-	if err != nil {
-		return fmt.Errorf("attach %s: %w", ref, err)
-	}
-
-	return agentrun.AttachSession(ctx, o, project, status, id, printable(rollout.CWD), func(ctx context.Context, st *agentrun.LinkStarter) error {
-		return agent.FollowRollout(ctx, cfg, rollout, st)
-	})
 }
 
 // List is the checkout's Codex sessions, from their saved files in Codex's

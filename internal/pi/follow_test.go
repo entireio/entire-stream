@@ -268,7 +268,7 @@ func TestFollowWaitsForTheFolderAndFile(t *testing.T) {
 	}
 }
 
-// An existing file (attach, --continue) starts at once, without a write,
+// An existing file (--session, --continue) starts at once, without a write,
 // and its stream reads the file.
 func TestFollowStartsAnExistingSessionAtOnce(t *testing.T) {
 	t.Parallel()
