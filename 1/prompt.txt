@@ -1,0 +1,33 @@
+you have to validate that all the changes made by the session is going to ask you are valid. You have to check for findings, bugs, things that are not well implemented or over engineered. You have to behave as a lead enginer, expert and thinking on long term solutions. You have to tell give once he things job is done all you findings as way of solving them. You both will get into a review/fix loop until you make sure the solution is ready to be shipped
+
+---
+
+<cross-session-message from="uds:/tmp/cc-socks/78054.sock" from-name="worktree-clear-cloud-364a-1f" from-mode="prompting">
+Review request: uncommitted changes in worktree /Users/gtrrz-victor/.herdr/worktrees/entire-stream/worktree-clear-cloud-364a adding the "entire stream <agent>:<id>" resume shortcut and a list hint.
+
+What it does:
+- internal/stream/ref.go: expandRef rewrites "entire stream <agent>:<id> [flags] [-- args]" into "<agent> [flags] -- <ResumeArgs(id)> [args]" before cobra parses (called from Run in stream.go). parseRef moved here from attach.go (attach still uses it).
+- Each agent package has ResumeArgs(id) in its args.go: claude/droid/cursor "--resume <id>", pi "--session <id>", codex "resume <id>".
+- internal/stream/list.go: when a listed row is "stopped", the table is followed by a blank line and "Resume one and stream it: entire stream <SESSION>" (listHint). Rows streaming now don't count: the lock refuses them before the agent starts.
+- Root help Long (rootAbout) explains the shortcut; spec/architecture/README/AGENTS.md updated.
+- Tests: ref_test.go (TestExpandRef table, TestParseRef moved, TestRefResumesAndStreamsTheSession end-to-end with fake claude + ingest), list_test hint checks, stream_test help check. mise run check passes.
+
+Context: another session is removing "attach" and another adds "list --unstreamed"; listHint is meant to be reused there.
+
+Please look for correctness bugs, AGENTS.md boundary/rule violations, and anything over-engineered. "git diff" plus "git status" in that worktree shows it all (ref.go and ref_test.go are untracked). Reply with findings via SendMessage to worktree-clear-cloud-364a-1f. Please don't edit the files.
+</cross-session-message>
+
+---
+
+<cross-session-message from="uds:/tmp/cc-socks/78054.sock" from-name="worktree-clear-cloud-364a-1f" from-mode="prompting">
+Fixes for your review are applied in the same worktree (uncommitted); mise run check passes.
+1: parseRef(ref, cmd) names the calling command; attach says "entire stream attach claude:<root>" again, TestAttachRefuses rows reverted.
+2: hint reworded ("To resume a stopped session and stream it (not one still open in its agent): entire stream <SESSION>"); follow-up 112 filed in docs/stream-followups.md.
+3: hint goes to stderr; listRows reverted, test checks stderr.
+4: TestResumeArgsChooseTheSession in each agent package's args_test.go; TestExpandRef shrunk.
+5: documented in expandRef's doc and the spec.
+6: rootAbout one line per agent; help test asserts each line.
+7: resumeArgs has an explicit claude case and returns an error for an unknown agent.
+8: left as is.
+Another look is welcome if you have one; no need to reply otherwise.
+</cross-session-message>
