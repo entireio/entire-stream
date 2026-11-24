@@ -582,8 +582,14 @@ final-flush semantics. `Config` holds `Repo`, `Bin` (opencode), `Version`,
 both versions), `Database` (`FindDatabase(ctx, cfg)`: the file `opencode
 db path`, OpenCode 2's `opencode debug paths db`, prints, asked only of a
 version read as 1.2.4 or later or as 2.x, since an older one would take
-`db path` for the TUI and a project; else `$OPENCODE_DB`, relative to
-`DataDir`; else `DataDir`'s `opencode.db`; `:memory:` is refused),
+`db path` for the TUI and a project, and of OpenCode 1 only once
+`DataDir`'s `opencode.db` exists: OpenCode 1.2.x runs a one-time migration
+of its old JSON sessions before any command when that file is missing,
+creating it first, so a run cut short by the 5 s limit would leave the
+file and the migration undone for good; the answer must be one absolute
+path without control characters (it is printed); else `$OPENCODE_DB`,
+relative to `DataDir`; else `DataDir`'s `opencode.db`, each fallback
+reported, with why and the file watched; `:memory:` is refused),
 `Report` and `FinalFlush`. OpenCode names the file by `OPENCODE_DB` and by
 the release channel built into the binary (`opencode-<channel>.db` outside
 the release channels), so only `opencode` can say which it is; the command
@@ -601,13 +607,18 @@ private server for the one command, never the shared background service),
 each within 30 s, its output bounded (256 MiB for an export) and never
 shown, its stderr kept only for the error's first line, its stdout a
 file of its own in the checkout's `.entire/tmp/opencode/`
-(`opencode-output-<pid>-<random>`, 0600, created without following links;
+(`opencode-output-<pid>-<random>`, created without following links,
+0600 on Unix and macOS; on Windows Go ignores the mode, so the file has the
+checkout's access rules, which may let other local users read it, where
+`%TEMP%` was the user's own: follow-up 103;
 on Unix and macOS unlinked as soon as it is created, so never left behind
 even if the process dies; on Windows, where an open file can't be removed,
 removed when the run ends, and one a killed or crashed process left is
 removed by the next process's first run there once it is older than two
-command timeouts, so never one another process's run still uses) and
-never a pipe: `opencode` (a Bun binary) exits once
+command timeouts, so never one another process's run still uses; `run`
+and `attach` put `/.entire/tmp/` in git's local exclude, `agentrun`'s
+`Checkout.ExcludeState`, before `opencode`'s first command, so a run
+killed then leaves no file git would show) and never a pipe: `opencode` (a Bun binary) exits once
 its write is handed over, so to a pipe a reader a moment late gets the
 first 64 KiB (the pipe's buffer) and exit status 0; when to export (a
 `trigger.FileWatch` on `Config.Database` and its `-wal`, in its folder,

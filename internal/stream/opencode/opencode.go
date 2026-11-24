@@ -142,6 +142,11 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 	if err != nil {
 		return fmt.Errorf("resolve checkout: %w", err)
 	}
+	// opencode's output files go to .entire/tmp/opencode from its first
+	// command on, before StartStreaming.
+	if err := project.ExcludeState(ctx); err != nil {
+		return err
+	}
 	status := agentrun.NewStatus(errout, agent.AgentName, openCodeBinName, agent.NotStreaming)
 	cfg, err := openCodeConfig(ctx, project.Repo, bin, status.Line, errout)
 	if err != nil {
@@ -234,6 +239,11 @@ func Attach(ctx context.Context, o agentrun.Options, ref, id string, errout io.W
 	project, err := agentrun.ResolveCheckout(ctx, ".")
 	if err != nil {
 		return fmt.Errorf("resolve checkout: %w", err)
+	}
+	// opencode's output files go to .entire/tmp/opencode from its first
+	// command on, before StartStreaming.
+	if err := project.ExcludeState(ctx); err != nil {
+		return err
 	}
 	status := agentrun.NewStatus(errout, agent.AgentName, openCodeBinName, agent.NotStreaming)
 	cfg, err := openCodeConfig(ctx, project.Repo, bin, status.Line, errout)

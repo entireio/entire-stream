@@ -167,6 +167,17 @@ func (c *Checkout) excluded(ctx context.Context, path string) (bool, error) {
 	return false, nil
 }
 
+// ExcludeState keeps the checkout's .entire/tmp/ (StateDir) out of git:
+// ExcludeRule goes into git's local info/exclude unless git ignores the
+// folder already. StartStreaming does it; an agent command that writes
+// there before (OpenCode's output files) calls it first.
+func (c *Checkout) ExcludeState(ctx context.Context) error {
+	if err := c.ensureExcluded(ctx, StreamsDir+"/session.json", ExcludeRule, "# Live stream state (entire-stream)"); err != nil {
+		return fmt.Errorf("keep %s out of git: %w", StateDir, err)
+	}
+	return nil
+}
+
 // ensureExcluded keeps path (relative to the checkout) out of git: unless
 // git already ignores it, it appends comment and rule to the repository's
 // local info/exclude, under a lock other runs wait for, and only if the

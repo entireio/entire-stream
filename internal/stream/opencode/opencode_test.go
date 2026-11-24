@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -190,6 +191,35 @@ func TestOpenCodeWarnsOfAMissingDatabase(t *testing.T) {
 	want := "warning: OpenCode's database " + filepath.Join(os.Getenv("XDG_DATA_HOME"), "opencode", "opencode.db") + " isn't there yet"
 	if got := term.String(); strings.Count(got, want) != 1 {
 		t.Fatalf("the terminal shows\n%s\nwant one %q", got, want)
+	}
+}
+
+// opencode's output files go to the checkout's .entire/tmp/opencode, so
+// git ignores that folder before opencode's first command, in run and in
+// attach (one there is refused, after asking opencode), not only once the
+// stream starts.
+func TestOpenCodeKeepsItsOutputOutOfGit(t *testing.T) {
+	for _, attach := range []bool{false, true} {
+		t.Run("attach="+strconv.FormatBool(attach), func(t *testing.T) {
+			dir := streamtest.Checkout(t)
+			_, api := streamtest.NewIngest(t)
+			o := streamtest.NewFakeOpenCode(t, streamtest.OpenCode2Version, "")
+			liveEnv(t, dir, o, api)
+			if attach {
+				_ = Attach(t.Context(), agentrun.Options{}, "opencode:ses_unknown", "ses_unknown", io.Discard) //nolint:errcheck // refused, as wanted
+			} else if err := Run(t.Context(), nil, strings.NewReader(""), io.Discard, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			got := o.Ignored(t)
+			if len(got) == 0 {
+				t.Fatal("opencode never ran")
+			}
+			for i, g := range got {
+				if g != "ignored" {
+					t.Fatalf("opencode's run %d of %d: .entire/tmp/opencode %s by git (all: %q)", i+1, len(got), g, got)
+				}
+			}
+		})
 	}
 }
 

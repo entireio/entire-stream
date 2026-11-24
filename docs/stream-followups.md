@@ -1109,5 +1109,21 @@ Edge cases, checks and tidying.
     unredacted export sits in `.entire/tmp/opencode/opencode-output-*`
     while the run lasts (at most 30 s), and one a killed process left stays
     until the next run in that checkout removes it (once it is older than
-    two command timeouts). Unix and macOS unlink it at once. Where:
-    `opencode` (`outputFile`, a `_windows.go` file of its own).
+    two command timeouts). Unix and macOS unlink it at once. And who can
+    read it: Go ignores 0600 and 0700 on Windows, so the file takes the
+    checkout's access rules, which may let other local users read it,
+    where `%TEMP%` was the user's own (an ACL of the user's only, or the
+    user's own temporary folder for this file alone, would fix both).
+    Where: `opencode` (`outputFile`, a `_windows.go` file of its own).
+
+- **104. OpenCode 1.2.x's one-time migration cut short.** _(OpenCode)_
+    What: run nothing of OpenCode 1 under a time limit while
+    `<data>/opencode.db` is missing, or wait for its migration. Why:
+    OpenCode 1.2.x (gone by 1.19) migrates its old JSON sessions into the
+    database before any command when that file is missing, creating the
+    file as it starts; a run killed by a time limit rolls the migration
+    back but leaves the file, so OpenCode never migrates again and the old
+    sessions are lost to it. `FindDatabase` no longer asks `db path` then,
+    but `session list` (30 s, for a new session or `--continue`) and the
+    exports still may run first, before the user's own `opencode` did.
+    Where: `opencode` (`run`, `sessions`), `stream/opencode` (`Run`).

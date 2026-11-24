@@ -1,6 +1,8 @@
 package streamtest
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -45,9 +47,10 @@ func OpenCodeFixture(t *testing.T, name string) string {
 type FakeOpenCode struct {
 	FakeRun // its arguments as the TUI (AgentArgs)
 
-	Bin    string // the fake, to put first on PATH
-	RanIn  string // the folder it ran in as the TUI (pwd -P), once it ran
-	folder string // its session list and exports
+	Bin     string // the fake, to put first on PATH
+	RanIn   string // the folder it ran in as the TUI (pwd -P), once it ran
+	folder  string // its session list and exports
+	ignored string // per run but --version: whether git ignored .entire/tmp/opencode
 }
 
 // NewFakeOpenCode is a fake opencode of version: it answers --version and
@@ -69,7 +72,7 @@ type FakeOpenCode struct {
 func NewFakeOpenCode(t *testing.T, version, body string) FakeOpenCode {
 	t.Helper()
 	base := t.TempDir()
-	o := FakeOpenCode{folder: filepath.Join(base, "fake"), RanIn: filepath.Join(base, "pwd")}
+	o := FakeOpenCode{folder: filepath.Join(base, "fake"), RanIn: filepath.Join(base, "pwd"), ignored: filepath.Join(base, "ignored")}
 	o.Command, o.ArgsFile = "opencode", filepath.Join(base, "args")
 	if err := os.MkdirAll(o.folder, 0o700); err != nil {
 		t.Fatal(err)
@@ -81,6 +84,9 @@ V='`+version+`'
 FIX='`+filepath.Dir(OpenCodeFixture(t, "v1_1.json"))+`'
 DB="$XDG_DATA_HOME/opencode"
 out() { if [ -p /dev/stdout ]; then head -c 65536 "$1"; else cat "$1"; fi; }
+if [ "$*" != --version ]; then
+	if git check-ignore -q .entire/tmp/opencode/probe 2>/dev/null; then echo ignored; else echo "not ignored"; fi >> '`+o.ignored+`'
+fi
 db_file() { case "${OPENCODE_DB:-}" in "") echo "$DB/opencode.db";; /*|:memory:) echo "$OPENCODE_DB";; *) echo "$DB/$OPENCODE_DB";; esac; }
 case "$V:$*" in
 *:--version) echo "$V"; exit 0;;
@@ -120,6 +126,21 @@ wait_log() {
 		t.Fatalf("the fake opencode: %q %v", out, err)
 	}
 	return o
+}
+
+// Ignored is, for each run of the fake but --version, in order, whether
+// git ignored the checkout's .entire/tmp/opencode then ("ignored" or "not
+// ignored"): opencode's output files go there.
+func (o FakeOpenCode) Ignored(t *testing.T) []string {
+	t.Helper()
+	data, err := os.ReadFile(o.ignored)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimSpace(string(data)), "\n")
 }
 
 // List writes OpenCode's session list: id@dir@updated entries.
