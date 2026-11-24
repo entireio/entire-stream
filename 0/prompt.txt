@@ -1,0 +1,6 @@
+Analyze Entire trail finding 01M86KA51H7H25MQ0DJPMJS6B2 (low, scripts/selfupdate-e2e/run.sh:56): The EXIT trap is installed before the user's real state dir is backed up. If the go builds that run before the `mv "$state" ...` step fail under `set -e`, cleanup runs `rm -rf "$state"` and deletes the user's real entire-stream state, because no backup exists yet. Move the backup before the trap/builds, or track whether the backup happened and only remove `$state` if it did. run.ps1 doesn't have this problem.
+Read it with `entire trail finding show 01M86K8VV9QTQT95G9A8GQ4BZX 01M86KA51H7H25MQ0DJPMJS6B2` first. Check it against the code and tell me whether it holds, what it affects and how you would fix it. Do not change any code yet.
+
+---
+
+fix it
