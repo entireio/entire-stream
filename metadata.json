@@ -1,0 +1,62 @@
+{
+  "cli_version": "0.13.4-nightly.202611121940.ce16562b9.0.20261113144603-770da7f021ff",
+  "checkpoint_id": "01M86QBEAATZSKN6VHW31X14WN",
+  "strategy": "manual-commit",
+  "branch": "worktree/clear-cloud-364a",
+  "checkpoints_count": 11,
+  "files_touched": [
+    "AGENTS.md",
+    "README.md",
+    "docs/specs/claude-stream.md",
+    "docs/stream-architecture.md",
+    "docs/stream-followups.md",
+    "internal/stream/attach.go",
+    "internal/stream/attach_test.go",
+    "internal/stream/claude/args.go",
+    "internal/stream/claude/args_test.go",
+    "internal/stream/codex/args.go",
+    "internal/stream/codex/args_test.go",
+    "internal/stream/cursor/args.go",
+    "internal/stream/cursor/args_test.go",
+    "internal/stream/droid/args.go",
+    "internal/stream/droid/args_test.go",
+    "internal/stream/list.go",
+    "internal/stream/list_test.go",
+    "internal/stream/pi/args.go",
+    "internal/stream/pi/args_test.go",
+    "internal/stream/ref.go",
+    "internal/stream/ref_test.go",
+    "internal/stream/stream.go",
+    "internal/stream/stream_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 96,
+    "cache_creation_tokens": 131864,
+    "cache_read_tokens": 4487118,
+    "output_tokens": 35646,
+    "api_call_count": 45
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
