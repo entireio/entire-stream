@@ -88,7 +88,10 @@ export default function (pi: ExtensionAPI) {
 			ctx.ui.notify(`entire stream: couldn't check teammates' live sessions (${clean(why)}); editing without the check`, "warning");
 		};
 		// list refuses a whole call over one spelling it won't take (say a
-		// link through a name Entire doesn't keep): then each is asked alone.
+		// link through a name Entire doesn't keep): then each is asked alone,
+		// and only such a refusal of one spelling is passed over; any other
+		// failure (a timeout, the server, the login) still makes the note.
+		const refused = (why: string) => / is not a (file in the checkout|path Entire keeps)/.test(why);
 		const ask = async (paths: string[]): Promise<Live[] | string> => {
 			try {
 				const r = await pi.exec("entire", ["stream", "list", "--live", "--json", "--touching", "--", ...paths], {
@@ -105,10 +108,11 @@ export default function (pi: ExtensionAPI) {
 			}
 		};
 		let answer = await ask(asked);
-		if (typeof answer === "string" && asked.length > 1) {
+		if (typeof answer === "string" && refused(answer) && asked.length > 1) {
 			const each = await Promise.all(asked.map((p) => ask([p])));
+			const failed = each.find((e): e is string => typeof e === "string" && !refused(e));
 			const ok = each.filter((e): e is Live[] => typeof e !== "string");
-			if (ok.length > 0) answer = ok.flat();
+			answer = failed ?? (ok.length > 0 ? ok.flat() : answer);
 		}
 		if (typeof answer === "string") return note(answer);
 		const seen = new Set<unknown>();

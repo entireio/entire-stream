@@ -92,8 +92,11 @@ func runPiExtension(t *testing.T, answer string, code int, steps ...piStep) ([]p
 	write(t, dir, ".git/HEAD", "ref: refs/heads/main\n") // the checkout Pi runs in
 	if answer != "missing" {
 		script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"" + filepath.Join(dir, "args") + "\"\n/bin/cat \"" + filepath.Join(dir, "answer") + "\"" + map[bool]string{true: " >&2"}[code != 0] + "\nexit " + strconv.Itoa(code) + "\n"
-		if code == refusesPairs { // like list refusing one of several paths: the whole call fails
-			script = "#!/bin/sh\nif [ $# -gt 7 ]; then echo 'is not a path Entire keeps' >&2; exit 1; fi\n/bin/cat \"" + filepath.Join(dir, "answer") + "\"\n"
+		switch code {
+		case refusesPairs: // like list refusing one of several paths: the whole call fails
+			script = "#!/bin/sh\nif [ $# -gt 7 ]; then echo '\"x\" is not a path Entire keeps' >&2; exit 1; fi\n/bin/cat \"" + filepath.Join(dir, "answer") + "\"\n"
+		case refusesPairsFailsAgents: // and, alone, fails AGENTS.md otherwise
+			script = "#!/bin/sh\nif [ $# -gt 7 ]; then echo '\"x\" is not a path Entire keeps' >&2; exit 1; fi\ncase \"$7\" in *AGENTS.md) echo 'server error 503' >&2; exit 1;; esac\n/bin/cat \"" + filepath.Join(dir, "answer") + "\"\n"
 		}
 		write(t, bin, "entire", script)
 		if err := os.Chmod(filepath.Join(bin, "entire"), 0o755); err != nil {
@@ -131,6 +134,10 @@ func runPiExtension(t *testing.T, answer string, code int, steps ...piStep) ([]p
 // refusesPairs, as runPiExtension's code, makes the fake entire fail any
 // call about more than one path and answer one about a single path.
 const refusesPairs = -1
+
+// refusesPairsFailsAgents is refusesPairs, and a call about AGENTS.md alone
+// fails for another reason (the server).
+const refusesPairsFailsAgents = -2
 
 const claudeMD = "CLAUDE.md"
 
@@ -319,5 +326,22 @@ func TestPiExtensionAsksEachSpellingWhenThePairIsRefused(t *testing.T) {
 	got, _ := runPiExtension(t, bobLive, refusesPairs, piStep{Tool: editTool, Path: claudeMD, HasUI: false, Cwd: repo})
 	if got[0].Result == nil || !got[0].Result.Block || len(got[0].Notes) != 0 {
 		t.Errorf("%+v; want blocked from a single-path answer, with no note", got[0])
+	}
+}
+
+// Asked alone, a spelling that fails for any reason but list refusing the
+// path still makes the note: the check didn't run for it.
+func TestPiExtensionNotesWhenASpellingFailsAlone(t *testing.T) {
+	t.Parallel()
+	skipOnWindows(t, "symbolic links")
+	repo := t.TempDir()
+	write(t, repo, ".git/HEAD", "ref: refs/heads/main\n")
+	write(t, repo, "AGENTS.md", "# Agents\n")
+	if err := os.Symlink("AGENTS.md", filepath.Join(repo, claudeMD)); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := runPiExtension(t, `{"sessions":[]}`, refusesPairsFailsAgents, piStep{Tool: editTool, Path: claudeMD, HasUI: true, Cwd: repo})
+	if got[0].Result != nil || len(got[0].Notes) != 1 || !strings.Contains(got[0].Notes[0], "server error 503") {
+		t.Errorf("%+v; want the edit through with a note naming the failure", got[0])
 	}
 }

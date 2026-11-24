@@ -887,7 +887,9 @@ file outside under both is not checked. `list` refuses a whole call over one
 path it won't take (a spelling through a name Entire doesn't keep, or one
 under a linked folder when Pi's folder is reached through a link, since
 `list` places paths against the checkout's physical root), so when the pair
-fails, each spelling is asked alone and the answers merged. It leaves out the session whose `sessionId` is Pi's own
+is refused, each spelling is asked alone and the answers merged; only
+such a refusal of one spelling is passed over, and any other failure (a
+timeout, the server, the login) still makes the note. It leaves out the session whose `sessionId` is Pi's own
 (`ctx.sessionManager.getSessionId()`, the id `entire stream pi` streams
 under), and when another is listed asks with `ctx.ui.select` (No first,
 so Enter alone doesn't let the edit through), naming the
