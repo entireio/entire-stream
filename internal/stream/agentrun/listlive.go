@@ -50,19 +50,24 @@ func ListLive(ctx context.Context, o ListLiveOptions, paths []string, out, errou
 		if len(touching) == 0 {
 			fmt.Fprintln(errout, "no files changed in the working tree; name the paths after --touching")
 			if o.JSON {
-				return writeListErr(writeLiveJSON(out, nil))
+				return writeListErr(writeLiveJSON(out, nil, marks{}))
 			}
 			return nil
 		}
 	}
-	client := livestream.NewClient(livestream.Config{Credentials: newCredentials(o.Options, project.Repo)})
+	creds := newCredentials(o.Options, project.Repo)
+	client := livestream.NewClient(livestream.Config{Credentials: creds})
 	defer client.Close()
 	sessions, err := client.LiveSessions(ctx, touching)
 	if err != nil {
 		return fmt.Errorf("list live sessions: %s", strip(err.Error()))
 	}
+	m := marks{self: selfSessions(ctx, project, sessions, os.Getenv(SelfEnv))}
+	if id, ok, err := creds.AccountID(ctx); err == nil && ok {
+		m.account = id
+	}
 	if o.JSON {
-		return writeListErr(writeLiveJSON(out, sessions))
+		return writeListErr(writeLiveJSON(out, sessions, m))
 	}
 	if len(sessions) == 0 {
 		_, err := fmt.Fprintln(out, "no live sessions")
@@ -73,13 +78,18 @@ func ListLive(ctx context.Context, o ListLiveOptions, paths []string, out, errou
 	if o.Touching {
 		header = append(header, "TOUCHING")
 	}
+	header = append(header, "TASK")
 	fmt.Fprintln(w, strings.Join(header, "\t"))
 	for _, s := range sessions {
 		last := "-"
 		if !s.LastEventAt.IsZero() {
 			last = ago(time.Since(s.LastEventAt))
 		}
-		row := []string{column(s.SessionID), column(s.Agent), ownerName(s.Owner), last}
+		owner := ownerName(s.Owner)
+		if m.you(s) {
+			owner += " (you)"
+		}
+		row := []string{column(s.SessionID), column(s.Agent), owner, last}
 		if o.Touching {
 			cleaned := make([]string, len(s.Touching))
 			for i, p := range s.Touching {
@@ -87,20 +97,66 @@ func ListLive(ctx context.Context, o ListLiveOptions, paths []string, out, errou
 			}
 			row = append(row, strings.Join(cleaned, ", "))
 		}
+		t := task(s.FirstPrompt)
+		if m.isSelf(s) {
+			t = "(this session) " + t
+		}
+		row = append(row, t)
 		fmt.Fprintln(w, strings.Join(row, "\t"))
 	}
 	return writeListErr(w.Flush())
 }
 
+// marks is what list --live adds to the server's sessions: which are the
+// caller's own session (self, by ID) and the caller's account, whose
+// sessions are "you".
+type marks struct {
+	self    map[string]bool
+	account string
+}
+
+// isSelf reports whether s is the caller's own session: its ID is one a run
+// in this checkout streams, and, when the caller's account is known, the
+// caller owns it. The owner check matters because the server gives a session
+// ID to whoever opens it first: a teammate who opened a session under the ID
+// a local run resumes would otherwise be marked self, and the guide tells
+// agents to leave self out.
+func (m marks) isSelf(s livestream.LiveSession) bool {
+	return m.self[s.SessionID] && (m.account == "" || m.you(s))
+}
+
+// you reports whether s is owned by the caller's account.
+func (m marks) you(s livestream.LiveSession) bool {
+	return m.account != "" && s.Owner != nil && s.Owner.Identity.AccountID == m.account
+}
+
 // writeLiveJSON prints sessions as the server sent them, {"sessions":[…]},
-// with every character that could change how a terminal shows it
+// each with "self": true when it is the caller's own session and "you":
+// true when the caller's account owns it (keys of those names the server
+// sent are dropped), with every character that could change how a terminal shows it
 // (sessionsource.MisleadingRune: bidi overrides, zero-width ones, line
 // separators, controls JSON leaves raw) and invalid UTF-8 escaped as
 // \uXXXX: the same JSON, which shows as it is.
-func writeLiveJSON(out io.Writer, sessions []livestream.LiveSession) error {
+func writeLiveJSON(out io.Writer, sessions []livestream.LiveSession, m marks) error {
 	raw := make([]json.RawMessage, len(sessions))
 	for i, s := range sessions {
-		raw[i] = s.Raw
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(s.Raw, &fields); err != nil {
+			return err //nolint:wrapcheck // writeErr says what failed
+		}
+		delete(fields, "self")
+		delete(fields, "you")
+		if m.isSelf(s) {
+			fields["self"] = json.RawMessage("true")
+		}
+		if m.you(s) {
+			fields["you"] = json.RawMessage("true")
+		}
+		b, err := json.Marshal(fields)
+		if err != nil {
+			return err //nolint:wrapcheck // as above
+		}
+		raw[i] = b
 	}
 	data, err := json.Marshal(map[string]any{"sessions": raw})
 	if err != nil {
@@ -136,6 +192,23 @@ func column(s string) string {
 		return s
 	}
 	return "-"
+}
+
+// maxTaskRunes cuts the TASK column, the session's first prompt, in runes.
+const maxTaskRunes = 60
+
+// task is a session's first prompt as the TASK column: on one line (its
+// whitespace runs, newlines included, made single spaces), stripped, and
+// cut to maxTaskRunes with "…"; "-" when there is none.
+func task(prompt string) string {
+	s := strip(strings.Join(strings.Fields(prompt), " "))
+	if s == "" {
+		return "-"
+	}
+	if r := []rune(s); len(r) > maxTaskRunes {
+		return strings.TrimSpace(string(r[:maxTaskRunes-1])) + "…"
+	}
+	return s
 }
 
 // maxShownValue cuts each server value the list shows, in bytes.

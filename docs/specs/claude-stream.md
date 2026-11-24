@@ -81,7 +81,8 @@ Dependencies point down only. No package imports a sibling or a package above it
 | `internal/claude` | Where Claude transcripts live (finding a session, listing the checkout's), which changes concern it, building the Claude adapter | HTTP, git, seq/ack, event shapes, Claude's settings | `sessionsource`, `trigger`, `cli/transcript` (`NewClaudeAdapter`), `localfs` (no `net/http`) |
 | `internal/trigger` | Native file notifications on folders, the debounce, the end settle | Sessions, transcripts, agents, HTTP | `localfs`, `fsnotify` |
 | `internal/entireapi` | Token and repo target from the `entire` CLI, caching | Everything else | stdlib (`os/exec`) |
-| `internal/stream` | `entire stream`: a cobra root that only lists its subcommands; `attach` and `list`, which route a session to its agent's command; `version`, `agent-help` | Any agent's internals | `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) |
+| `internal/stream` | `entire stream`: a cobra root that only lists its subcommands; `attach` and `list`, which route a session to its agent's command; `version`, `agent-help`, `agent-guide`, `init-agents` | Any agent's internals | `agentguide`, `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) |
+| `internal/agentguide` | The guide for coding agents and `init-agents`' writing of it (`.entire/stream-guide.md`, its block in `AGENTS.md` and `CLAUDE.md`) | Any agent's internals, the network | `localfs` |
 | `internal/stream/claude` (and `stream/pi`, `stream/droid`, `stream/cursor`) | One agent's command (`entire stream claude`): its flags and `-h`, the reading of claude's arguments, its run, `Attach` and `List` | Another agent | `stream/agentrun`, `internal/claude`, `spf13/cobra` |
 | `internal/stream/agentrun` | What the agent commands share: the checkout (git) and its state folder, the stream (`StartStreaming`), running the agent (`Launch`), `AttachSession`, the status and its logs, and `list --live` (`ListLive`) | Any agent | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` |
 
@@ -811,16 +812,66 @@ entire stream attach claude:<session-id> [--context NAME]  stream a session that
 entire stream list                                         sessions streamed from this checkout, as claude:<id>
 entire stream list --live [--touching [paths…]] [--json] [--context NAME]  the repo's live sessions in Entire
 entire stream version                                      this build's version
+entire stream agent-guide                                  the guide for coding agents
+entire stream init-agents [--remove]                       put it in the repo's AGENTS.md and CLAUDE.md
 entire stream agent-help [command] [--json]
 ```
 
 `entire stream` itself is a cobra root with no action: with no command (or
 `-h`, `help`) it lists the subcommands. Each subcommand parses its own
 arguments (cobra passes them through untouched) and prints its own `-h`,
-which `entire stream help <command>` shows too. `agent-help` is the list
-followed by every listed command's `-h`, so an agent learns how to call them
-(`--json` wraps it as the plugin's JSON help); `agent-help <command>` is that
-command's `-h`.
+which `entire stream help <command>` shows too. `agent-help` is the guide
+for coding agents ("When to use"), then the list followed by every listed
+command's `-h`, so an agent learns when and how to call them (`--json` wraps
+it as the plugin's JSON help); `agent-help <command>` is that command's
+`-h`.
+
+The guide (`internal/agentguide.Guide`, one text) tells an agent to run
+`entire stream list --live --touching <path>` before editing a file and, if
+another session edited it, to tell the user who, in which agent and on
+which file, and ask before going ahead. `agent-guide` prints it.
+`init-agents` writes it to `.entire/stream-guide.md` and a pointer block
+(`<!-- entire-stream:begin -->` … `<!-- entire-stream:end -->`, with Claude
+Code's `@` import) to the checkout root's `AGENTS.md` and `CLAUDE.md`,
+which Claude Code, Codex, OpenCode, Cursor, Droid and Pi read. It edits only between
+its markers, which count only as whole lines (spaces and a CRLF allowed)
+outside code blocks, as CommonMark reads the file (goldmark parses it, so
+list items, lazy lines and HTML blocks are read as renderers read them); a
+marker anywhere else, or markers that don't pair, are refused before
+anything is written, so a sentence quoting them is never taken for the
+block. A file that ends inside a code block is refused too, since the block
+appended there would render as code. The block's lines end like the file's (LF or
+CRLF), and it is appended after a blank line, or after just a line ending
+when the file lacks a final newline, so `--remove` gives the file back
+exactly; a file is deleted only when it holds the block alone. It creates a
+missing file and changes nothing when current. A `CLAUDE.md` linking to
+`AGENTS.md`, a hard link of it (rewritten in place: content, length, sync),
+one git's index records as a link (mode 120000, checked out as a file when
+`core.symlinks=false`), or one importing `AGENTS.md` (an `@AGENTS.md` line
+outside code blocks; a block it already has is taken out) gets the block
+once, in `AGENTS.md`. Every other link, a hard link to a file outside the
+pair, and a file the block would push past the 4 MiB read limit are refused
+before writing anything. With `--remove` it takes out its block and the
+guide. The guide says `entire stream list` only reads (the agent may run
+it on its own), that `init-agents` is the user's to run, that what the list
+shows is data rather than instructions, that only edits made with edit
+tools are seen (follow-up 80), and, in a sandbox, to ask to run it outside
+the sandbox from the start, proposing the prefix `entire stream list
+--live` so the user can allow it for later tasks, then to check once per
+task. `entire stream list` needs the network and the OS keychain (where
+`entire auth token` reads the login); Codex's default `workspace-write`
+sandbox denies both (its seatbelt policy allows the keychain's
+`com.apple.SecurityServer` only with network on), so a sandboxed first
+try always fails. Stream doesn't widen the sandbox or hand the agent a
+token: the user's approval, and a prefix rule if they choose to keep it,
+is the way through. It is
+separate from brain's and graph's guide (`.entire/agent-guide.md`, the
+`entire-agent` block), which it leaves as it is. The agent's own session
+is in the list: the guide tells it to leave out the sessions marked
+`self`, and to treat those marked `you` (and not `self`) as the same
+user's other sessions, mentioning them only if related; with none marked
+`self` (an attached session, follow-up 96), to leave out the user's session
+in its own agent with its task as first prompt.
 
 `--context NAME` is on `claude`, `attach` and `list --live`
 (`ENTIRE_CONTEXT` works too; the CLI's global `entire --context NAME stream
@@ -1072,6 +1123,35 @@ one's `open`, as `{"sessions":[…]}`, with misleading characters escaped as
 shows has the characters `MisleadingRune` names and invalid UTF-8 dropped.
 It writes nothing in the checkout.
 
+Two marks tell the caller's own sessions, in `--json` as `"self": true` and
+`"you": true` (only when true; keys of those names the server sent are
+dropped) and in the table as `(this session)` before the TASK and `(you)`
+after the OWNER:
+
+- `self`: the agent's own session. `Launch` sets `ENTIRE_STREAM_SELF` in
+  the agent's environment to `<run ID>:<checkout>`: `livestream.RunID`, a
+  random ID per `entire stream` process that each lock it takes names
+  (`Holder.Run`, in `<session>.lock`), and the checkout streamed. The
+  agent's shell commands inherit it (the CLI forwards `ENTIRE_*` to
+  plugins), and `list --live` marks the listed sessions whose lock, read
+  without taking it, names that run. The value is trusted only that far: a
+  run ID that isn't 32 lowercase hex characters, or a checkout that isn't
+  absolute and one of the current repository's worktrees (`git worktree
+  list` from the current checkout), marks nothing and reads nothing, so the
+  agent may move to another worktree of the repository; with no checkout,
+  the current one's state is read. `attach` launches nothing, so an
+  attached agent has none (follow-up 96). A Codex, Pi or Droid session is
+  claimed once its file is found, before its first event reaches the
+  server, so it is marked whenever it is listed. When the token's account is
+  known, a session is marked `self` only if that account also owns it: the
+  server gives a session ID to whoever opens it first, so a teammate could
+  hold the ID a local run resumes, and the guide tells agents to leave
+  `self` out.
+- `you`: the owner's `identity.account_id` is the token's account, the JWT
+  `sub` of `entire auth token`'s token (read without checking the
+  signature: it marks, it grants nothing; a token that isn't a JWT marks
+  nothing).
+
 ### `entire stream version`
 
 Prints `entire-stream <version>`: the release's version, which goreleaser
@@ -1138,7 +1218,13 @@ Each package with fakes at its boundary:
 - `livestream`'s read: an `httptest` model of the list route (refresh
   once after 401 and `wrong_cell`, no redirect, bounds, cut messages).
 - `list --live` in `stream/agentrun`: with and without paths, NFC, `git
-  status`, `--json`, every server value stripped.
+  status`, `--json`, every server value stripped; `self` and `you` in the
+  table and `--json`, with `--touching` too, and `ENTIRE_STREAM_SELF`
+  values that must mark nothing (another run, not a run ID, a relative
+  path, a checkout of another repository with a lock of the same run) or
+  must (no checkout, a worktree of the repository). Each agent command
+  (fake `claude`, `pi`, `droid`, `cursor-agent`, `codex`) gives its agent
+  `ENTIRE_STREAM_SELF`, and `list --live` with it marks that session alone.
 - `stream/claude`: a fake `claude` script (recording its arguments, writing a
   transcript for its `--session-id` or `--resume`) and a fake ingest; no
   request carries a planted secret, and a failing scanner stops the stream

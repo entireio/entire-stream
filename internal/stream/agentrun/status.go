@@ -41,6 +41,7 @@ type Status struct {
 	first        time.Time                   // when the first of them was written
 	serious      []string                    // lines that mean streaming stopped
 	keepRefusals bool                        // KeepRefusals: a start leaves notStreaming lines
+	repo         string                      // the checkout streamed (baseline), whose state names this run's sessions
 }
 
 // NewStatus is the status of a run of agent (its name in status lines, e.g.
@@ -247,7 +248,7 @@ func (s *Status) baseline(repo string) {
 	saved, _ := ReadSaved(repo) //nolint:errcheck // unreadable: every acked event counts as this run's
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.began, s.before = time.Now(), saved
+	s.began, s.before, s.repo = time.Now(), saved, repo
 }
 
 // Summary writes to the log, once streaming stopped, each streamed

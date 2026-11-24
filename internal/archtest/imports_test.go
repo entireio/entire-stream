@@ -128,7 +128,14 @@ var layers = []layer{
 		cobra,
 	}},
 	// The root command routes to the agents' commands.
+	{pkg: module + "/internal/agentguide", allowed: []string{
+		module + "/internal/localfs",
+		"github.com/yuin/goldmark/ast",
+		"github.com/yuin/goldmark/parser",
+		"github.com/yuin/goldmark/text",
+	}},
 	{pkg: module + "/internal/stream", allowed: []string{
+		module + "/internal/agentguide",
 		module + "/internal/stream/agentrun",
 		module + "/internal/stream/claude",
 		module + "/internal/stream/pi",
@@ -150,6 +157,7 @@ var layers = []layer{
 // entire-api and its commands.
 var final = []string{
 	module + "/internal/stream",
+	module + "/internal/agentguide",
 	module + "/internal/stream/agentrun",
 	module + "/internal/stream/claude",
 	module + "/internal/stream/pi",

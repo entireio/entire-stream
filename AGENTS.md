@@ -8,8 +8,8 @@ streams.
   claude`, `entire stream pi`, `entire stream droid`, `entire stream cursor`,
   `entire stream codex`, `entire stream opencode`, `entire stream attach
   claude:<id>|pi:<id>|droid:<id>|cursor:<id>|codex:<id>|opencode:<id>`,
-  `entire stream list [--live]`, `entire stream agent-help`). It installs no
-  hooks.
+  `entire stream list [--live]`, `entire stream agent-help`, `entire stream
+  agent-guide`, `entire stream init-agents`). It installs no hooks.
 - `tools/stream-replay`: developer tool, not shipped. It replays a
   transcript to entire-api and checks the server's snapshot (`--check`).
 - `tools/live-session-fake`: developer tool, not shipped. It plays scripted
@@ -35,6 +35,11 @@ streams.
   `internal/livestream` (protocol), `internal/entireapi` (credentials),
   `internal/selfupdate` (temporary, for testers: a released build starts
   `entire plugin upgrade stream` in the background, at most hourly).
+- `internal/agentguide`: the guide for coding agents (check live sessions
+  before editing) and `init-agents`' writing of it: `.entire/stream-guide.md`
+  and its own block in the repo's `AGENTS.md` and `CLAUDE.md`, on the
+  user's command only. It is entire stream's own, apart from brain's and
+  graph's guide.
 - `internal/localfs`: rooted file helpers, with no live stream behaviour.
 - `internal/stream/streamtest`: test support for `internal/stream`'s
   packages (fake agents and `entire` on `PATH`, an `httptest` ingest, log
@@ -75,7 +80,10 @@ stream state and the tests the spec lists are in scope.
   registries, or abstractions for hypothetical requirements. Add dependencies
   only when they simplify required work.
 - Preserve the essential behaviour: passive observation (nothing prompts or
-  controls the agent, nothing is written to its settings), session isolation,
+  controls the agent, nothing is written to its settings; the one exception
+  is `entire stream init-agents`, which, run by the user, writes the agents'
+  guide to the repo's instruction files, `AGENTS.md` and `CLAUDE.md`, never
+  to an agent's settings), session isolation,
   no lost or duplicated events, and honest delivery status.
 - Test the uncertain behaviour and the real integration boundaries (fake
   `claude`, `pi`, `droid`, `cursor-agent`, `codex`, `opencode` and `entire`

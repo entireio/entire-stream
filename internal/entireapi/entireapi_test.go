@@ -2,6 +2,7 @@ package entireapi_test
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"io"
 	"net/http"
@@ -468,5 +469,51 @@ func TestCLIVersionRefusesUnexpectedOutput(t *testing.T) {
 		if v, err := entireapi.New(f.bin, "", t.TempDir()).CLIVersion(t.Context()); err == nil {
 			t.Errorf("output %q: CLIVersion = %q, want an error", out, v)
 		}
+	}
+}
+
+// AccountID is the token's "sub", read from the token Token caches (no
+// second `entire auth token`); a token that isn't a JWT with a plain sub
+// names no account, and Token's error is AccountID's.
+func TestAccountIDIsTheTokensSub(t *testing.T) {
+	t.Parallel()
+	jwt := func(claims string) string {
+		return "eyJhbGciOiJFUzI1NiJ9." + base64.RawURLEncoding.EncodeToString([]byte(claims)) + ".c2ln"
+	}
+	f := newFakeEntire(t)
+	f.set("token.out", jwt(`{"sub":"01KSPWEZWS89N7M7Y97XMXP6JV","handle":"ann"}`)+"\n")
+	r := entireapi.New(f.bin, "", t.TempDir())
+	if _, err := r.Token(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if id, ok, err := r.AccountID(t.Context()); err != nil || !ok || id != "01KSPWEZWS89N7M7Y97XMXP6JV" {
+		t.Fatalf("AccountID = %q, %v, %v", id, ok, err)
+	}
+	if n := f.countCalls("auth token"); n != 1 {
+		t.Fatalf("auth token ran %d times", n)
+	}
+	for _, token := range []string{testToken, "opaque", jwt(`{"sub":""}`), jwt(`{"sub":1}`), jwt(`{"sub":"a b"}`), jwt(`{"sub":"` + strings.Repeat("a", 129) + `"}`), "a.!!.c"} {
+		f := newFakeEntire(t)
+		f.set("token.out", token+"\n")
+		if id, ok, err := entireapi.New(f.bin, "", t.TempDir()).AccountID(t.Context()); err != nil || ok || id != "" {
+			t.Errorf("token %q: AccountID = %q, %v, %v", token, id, ok, err)
+		}
+	}
+	// An automation's sub carries a prefix the live list's owners don't.
+	f = newFakeEntire(t)
+	f.set("token.out", jwt(`{"sub":"automation:aut_01J0000000000000000000079"}`)+"\n")
+	if id, ok, err := entireapi.New(f.bin, "", t.TempDir()).AccountID(t.Context()); err != nil || !ok || id != "aut_01J0000000000000000000079" {
+		t.Errorf("automation: AccountID = %q, %v, %v", id, ok, err)
+	}
+	f = newFakeEntire(t)
+	f.set("token.out", jwt(`{"sub":"automation:"}`)+"\n")
+	if id, ok, err := entireapi.New(f.bin, "", t.TempDir()).AccountID(t.Context()); err != nil || ok || id != "" {
+		t.Errorf("a bare prefix: AccountID = %q, %v, %v", id, ok, err)
+	}
+	f = newFakeEntire(t)
+	f.set("token.err", "not logged in\n")
+	f.set("token.code", "1")
+	if _, _, err := entireapi.New(f.bin, "", t.TempDir()).AccountID(t.Context()); !errors.Is(err, entireapi.ErrNotLoggedIn) {
+		t.Fatalf("AccountID without a login: %v", err)
 	}
 }
