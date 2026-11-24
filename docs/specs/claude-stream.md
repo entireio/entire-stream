@@ -388,7 +388,10 @@ never an empty `paths`. It is produced only when `Transcript.Edits` is set
 (for Claude: the root's and every subagent's transcript) and found
 generically from the agent's `EditNaming` (tool names and input fields;
 for Claude `Write`, `Edit`, `MultiEdit` → `file_path`, `NotebookEdit` →
-`notebook_path`). Shell commands (`rm`, `mv`, `sed -i`) and reads are not
+`notebook_path`; for Pi its built-in `edit` and `write`, which the CLI's
+Pi adapter names `Edit` and `Write`, → `path` through `ToolPaths`, read as
+Pi reads it: a leading `@` dropped, Unicode spaces made plain, `~` and
+`~/` the home folder; for Codex its file changes). Shell commands (`rm`, `mv`, `sed -i`) and reads are not
 edits.
 
 - A `tool_use` block of an edit tool is noted by its ID with the timestamp
