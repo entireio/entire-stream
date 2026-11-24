@@ -168,7 +168,7 @@ func (l *sessionLog) load() error {
 	defer f.Close()
 	r := bufio.NewReader(f)
 	for {
-		line, err := readLine(r)
+		line, err := readLine(r, maxLogLine)
 		if len(line) > 0 {
 			l.newline = line[len(line)-1] != '\n'
 			l.remember(bytes.TrimSuffix(line, []byte("\n")))
@@ -182,17 +182,23 @@ func (l *sessionLog) load() error {
 	}
 }
 
-// readLine reads one line, its newline included; one longer than
-// maxLogLine is read but returned empty (it can't be a message's snapshot
-// this package wrote).
-func readLine(r *bufio.Reader) ([]byte, error) {
+// readLine reads one line, its newline included; one longer than limit
+// (maxLogLine) is read whole but returned as its last byte only, the
+// newline or the last of a partial line, so the caller still knows how it
+// ended (it can't be a message's snapshot this package wrote).
+func readLine(r *bufio.Reader, limit int) ([]byte, error) {
 	var line []byte
+	dropped := false // past limit: the rest of the line is discarded too
 	for {
 		chunk, err := r.ReadSlice('\n')
-		if len(line)+len(chunk) <= maxLogLine {
+		switch {
+		case !dropped && len(line)+len(chunk) <= limit:
 			line = append(line, chunk...)
-		} else {
-			line = []byte{}
+		default:
+			dropped = true
+			if len(chunk) > 0 {
+				line = append(line[:0], chunk[len(chunk)-1])
+			}
 		}
 		if !errors.Is(err, bufio.ErrBufferFull) {
 			return line, err //nolint:wrapcheck // the caller wraps it

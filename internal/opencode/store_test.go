@@ -1,6 +1,7 @@
 package opencode
 
 import (
+	"bufio"
 	"bytes"
 	"errors"
 	"io"
@@ -338,5 +339,21 @@ func TestLogRefusesLinks(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(elsewhere, "x")); err == nil {
 		t.Fatal("written through the link")
+	}
+}
+
+// A line longer than the limit is read whole but returned as its newline
+// only, none of its tail, and the next line is read as it is; one cut
+// short at the end is returned as its last byte, so the log is known to
+// end in a partial line.
+func TestReadLineDropsALongLine(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("x", 10000) // several of bufio's 4 KiB chunks
+	r := bufio.NewReaderSize(strings.NewReader(long+"\n"+`{"info":{"id":"msg_a"}}`+"\n"+long), 16)
+	for _, want := range []string{"\n", `{"info":{"id":"msg_a"}}` + "\n", "x"} {
+		got, err := readLine(r, 100)
+		if err != nil && !errors.Is(err, io.EOF) || string(got) != want {
+			t.Fatalf("readLine = %d bytes %.40q, %v; want %q", len(got), got, err, want)
+		}
 	}
 }
