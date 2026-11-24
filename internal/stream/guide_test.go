@@ -60,6 +60,17 @@ func TestInitAgentsInACheckout(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(repo, "AGENTS.md")); !os.IsNotExist(err) {
 		t.Errorf("AGENTS.md left after --remove: %v", err)
 	}
+	// --pi adds the Pi extension at the checkout's root; --remove alone
+	// takes it out with the rest.
+	if got := run(initAgentsCmd, "--pi"); !strings.Contains(got, "created "+agentguide.PiExtensionFile) {
+		t.Errorf("init-agents --pi printed %q", got)
+	}
+	if got := run(initAgentsCmd, "--remove"); !strings.Contains(got, "deleted "+agentguide.PiExtensionFile) {
+		t.Errorf("init-agents --remove printed %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(repo, ".pi")); !os.IsNotExist(err) {
+		t.Errorf(".pi left after --remove: %v", err)
+	}
 }
 
 // With core.symlinks=false (Git for Windows' default) git checks a
