@@ -254,6 +254,9 @@ func importsAgents(s string) bool {
 			continue
 		}
 		if code == nil {
+			if tooDeep(lines) {
+				return false // findBlock refuses the file
+			}
 			code = codeLines(s, lines)
 		}
 		if !code[i] {
