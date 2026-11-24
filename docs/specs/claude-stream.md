@@ -831,9 +831,12 @@ which file, and ask before going ahead. `agent-guide` prints it.
 Code's `@` import) to the checkout root's `AGENTS.md` and `CLAUDE.md`,
 which Claude Code, Codex, OpenCode, Cursor, Droid and Pi read. It edits only between
 its markers, which count only as whole lines (spaces and a CRLF allowed)
-outside fenced code blocks; a marker anywhere else, or markers that don't
-pair, are refused before anything is written, so a sentence quoting them is
-never taken for the block. The block's lines end like the file's (LF or
+outside code blocks, as CommonMark reads the file (goldmark parses it, so
+list items, lazy lines and HTML blocks are read as renderers read them); a
+marker anywhere else, or markers that don't pair, are refused before
+anything is written, so a sentence quoting them is never taken for the
+block. A file that ends inside a code block is refused too, since the block
+appended there would render as code. The block's lines end like the file's (LF or
 CRLF), and it is appended after a blank line, or after just a line ending
 when the file lacks a final newline, so `--remove` gives the file back
 exactly; a file is deleted only when it holds the block alone. It creates a

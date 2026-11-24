@@ -3,8 +3,12 @@ package agentguide
 import (
 	"errors"
 	"fmt"
-	"regexp"
+	"sort"
 	"strings"
+
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/text"
 )
 
 // line is one line of an instruction file: its text without the line
@@ -29,68 +33,35 @@ func splitLines(s string) []line {
 	return lines
 }
 
-// fence follows Markdown's fenced code blocks: a line of three or more `
-// or ~, indented at most three spaces (or right after a list item's marker),
-// opens one, unless a backtick fence's info string holds a backtick (inline
-// code, as CommonMark has it), and a line of at least as many of the same
-// character closes it. A fence opened in a list item also ends with the
-// item: at a non-blank line indented less than the item's content (code
-// takes no lazy continuation), which is then read afresh.
-type fence struct {
-	char  byte
-	width int
-	item  int // the content column of the list item the fence opened in, else 0
-}
-
-// update reports whether text is inside a code block (its opening and
-// closing lines included).
-func (f *fence) update(text string) bool {
-	t := strings.TrimLeft(text, " ")
-	lead := len(text) - len(t)
-	if f.char != 0 && f.item > 0 && t != "" && lead < f.item {
-		f.char, f.item = 0, 0 // the list item, and its fence, ended
-	}
-	if f.char != 0 && f.item > 0 {
-		lead -= f.item // a closing fence is placed against the item's content
-	}
-	if lead > 3 {
-		return f.char != 0
-	}
-	item := 0
-	if f.char == 0 {
-		if m := listMarker.FindString(t); m != "" {
-			t, item = t[len(m):], len(text)-len(t)+len(m)
+// codeLines reports, for each of lines (s's), whether CommonMark puts it
+// in a code block (fenced or indented), as goldmark, a CommonMark parser,
+// reads s. A fence's own opening and closing lines are not marked: a
+// marker can't be one of them (it would be the fence's info string, which
+// findBlock refuses as a marker inside other text).
+func codeLines(s string, lines []line) []bool {
+	in := make([]bool, len(lines))
+	doc := goldmark.New().Parser().Parse(text.NewReader([]byte(s)))
+	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) { //nolint:errcheck // the walker returns none
+		if !entering || (n.Kind() != ast.KindFencedCodeBlock && n.Kind() != ast.KindCodeBlock) {
+			return ast.WalkContinue, nil
 		}
-	}
-	if t == "" || (t[0] != '`' && t[0] != '~') {
-		return f.char != 0
-	}
-	n := len(t) - len(strings.TrimLeft(t, t[:1]))
-	switch {
-	case n < 3:
-		return f.char != 0
-	case f.char == 0 && t[0] == '`' && strings.Contains(t[n:], "`"):
-		return false // inline code, not a fence
-	case f.char == 0:
-		f.char, f.width, f.item = t[0], n, item
-	case t[0] == f.char && n >= f.width && strings.TrimSpace(t[n:]) == "":
-		f.char, f.item = 0, 0
-	}
-	return true
+		segs := n.Lines()
+		for k := range segs.Len() {
+			start := segs.At(k).Start
+			if i := sort.Search(len(lines), func(i int) bool { return lines[i].end > start }); i < len(lines) {
+				in[i] = true
+			}
+		}
+		return ast.WalkSkipChildren, nil
+	})
+	return in
 }
-
-// listMarker is a list item's marker at the start of a line (-, *, + or a
-// number with . or ), then spaces), which a fence may follow.
-var listMarker = regexp.MustCompile(`^(?:[-*+]|[0-9]{1,9}[.)]) +`)
 
 // span is where the managed block is in a file: from the start of its begin
 // line to the end of its end line (its line ending included).
 type span struct {
 	start, end int
 	found      bool
-	// openAtEnd: the file ends inside a code block (a fence never closed),
-	// so a block added at the end would be code, not instructions.
-	openAtEnd bool
 }
 
 // findBlock finds the managed block. A marker counts only as a whole line
@@ -99,17 +70,20 @@ type span struct {
 // don't pair are refused, rather than guess and overwrite the user's text.
 func findBlock(s string) (span, error) {
 	var sp span
-	var f fence
 	begin := -1
-	for i, l := range splitLines(s) {
-		code := f.update(l.text)
+	lines := splitLines(s)
+	var code []bool // parsed only when a marker turns up
+	for i, l := range lines {
 		has := strings.Contains(l.text, beginMarker) || strings.Contains(l.text, endMarker)
 		if !has {
 			continue
 		}
 		t := strings.TrimSpace(l.text)
+		if code == nil {
+			code = codeLines(s, lines)
+		}
 		switch {
-		case code:
+		case code[i]:
 			return span{}, fmt.Errorf("line %d: an entire-stream marker inside a code block; move or remove it, then run again", i+1)
 		case t == beginMarker && begin < 0 && !sp.found:
 			begin, sp.start = i, l.start
@@ -124,7 +98,6 @@ func findBlock(s string) (span, error) {
 	if begin >= 0 {
 		return span{}, fmt.Errorf("%s without %s; fix it by hand, then run again", beginMarker, endMarker)
 	}
-	sp.openAtEnd = f.char != 0
 	return sp, nil
 }
 
@@ -158,10 +131,14 @@ func withBlock(s string, exists bool) (string, error) {
 		return s[:sp.start] + b + s[sp.end:], nil
 	case s == "" && !exists:
 		return b, nil
-	case sp.openAtEnd:
-		return "", errors.New("ends inside a code block (a ``` or ~~~ fence never closed), so the guide added at the end would be code; close the fence, then run again")
 	default: // "a\n" gets "a\n\n<block>", "a" gets "a\n<block>", "" gets "\n<block>"
-		return s + eol + b, nil
+		next := s + eol + b
+		if _, err := findBlock(next); err != nil {
+			// The file ends inside a code block (a fence never closed, as
+			// CommonMark reads it): the block added there would be code.
+			return "", errors.New("ends inside a code block (a ``` or ~~~ fence never closed), so the guide added at the end would be code; close the fence, then run again")
+		}
+		return next, nil
 	}
 }
 
