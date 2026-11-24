@@ -1116,9 +1116,9 @@ Together they tell whether the server is up to date (equal counts and
 `all sent`) and whether the session went on unstreamed (`stopped` and
 `out of date`); the next run or attach catches up, an open stream
 resumed and a closed one as a new stream that sends the whole transcript.
-When a listed session is `stopped`, stderr gets, after a blank line, `To
-resume a stopped session and stream it (not one still open in its agent):
-entire stream <SESSION>` (below): the table stays the only output. A
+When a listed session is `stopped`, stderr gets, after a blank line, `Start
+streaming one: entire stream <SESSION> (quit it in its agent first)`
+(below): the table stays the only output. A
 session `running` can't be resumed (its run holds it), and whether the
 agent still has a `stopped` one open is not known (follow-up 112).
 Whether the stream was closed is not shown, nor whether the agent itself
