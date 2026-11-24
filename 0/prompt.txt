@@ -1,0 +1,62 @@
+lets delete the attach command, as we only want to stream sessions if we own the tty we pass down to the agent process ( so in future we can use that as down stream messages )
+
+---
+
+<task-notification>
+<task-id>a6a5bacbb4c2e6acb</task-id>
+<tool-use-id>repl_f12004d4-e745-466a-a5b1-4930e683e9a4</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor-wks-entire-entire-stream/1e07f1c6-fca7-4386-a516-4a16e2595c47/tasks/a6a5bacbb4c2e6acb.output</output-file>
+<status>completed</status>
+<summary>Agent "Remove attach from docs" finished</summary>
+<note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>
+<result>I've updated the five docs plus the two historical specs, so attach is no longer described as an existing command. No `.go` files were touched, nothing is committed, and `git diff --check` is clean.
+
+**Remaining hits** from the `rg -n -i attach` over the five files:
+- `docs/stream-followups.md:9`: the note explaining why follow-ups 25, 74, 85 and 96 were dropped.
+- `docs/stream-followups.md:839`: past test results in follow-up 90 (on Codex 0.166). I left them as history and marked them "`attach` (since removed)".
+- `docs/stream-followups.md:841`: the same item's 0.167.0 results, already covered by that marker.
+- `docs/stream-followups.md:1083`: the new follow-up 112, whose "why" is that attach was removed.
+- `docs/stream-architecture.md:595`: a deliberate sentence, "There is no `attach`", giving the reason and pointing to follow-up 112.
+
+**Changes per file**
+- **`AGENTS.md`**: removed `entire stream attach …` from the command list. `internal/stream` is now "the cobra root and `list`, which gathers every agent's sessions" (`list` doesn't route a session reference, so "routes" no longer fit). Attach is gone from the agent command packages and from `agentrun`. The new-agent checklist now says "added to the root's commands and `list`".
+- **`README.md`**:
+  - Removed the 5 attach usage lines and the 5 attach examples.
+  - Replaced the attach paragraph with: a session started without `entire stream` isn't streamed; quit it and resume it under `entire stream &lt;agent&gt;`. The Codex refusal and file-handling details now apply to `entire stream codex -- resume`.
+  - The Codex 5-minute note now says "the next `entire stream codex -- resume &lt;id&gt;` catches up". The `/clear` limit has the same "quit and resume" wording.
+  - Removed attach from the flags, `PATH`, log, stream-lock, resume and `files.edited` text, and from the replay `--expect-open` text. "next run or attach" is now "next run". I dropped the "attached session never gets `session.close`" limit.
+- **`docs/stream-architecture.md`**:
+  - Removed attach from the layer diagram, the table rows, the root, `agentrun` and the agent-command text, the command list, flags and checklist row.
+  - Removed `AttachSession` and `Attach`, and the Codex "For `attach`" interface text. `LocateRollout` is now described as serving `Resume`, and the "a launch, a resume and an attach" phrases now say "a launch and a resume".
+- **`docs/specs/claude-stream.md`**:
+  - Removed the whole `### entire stream attach claude:&lt;session-id&gt;` section and the usage line.
+  - The Scope now says a session `entire stream` doesn't launch isn't streamed, and cites follow-up 112.
+  - `Locate` is now documented for `--resume &lt;id&gt;`. Holder, `--context`, the refusal wording, "next run catches up", the background note and the `self`-mark text no longer mention attach, and the two references to follow-up 96 are gone.
+- **`docs/stream-followups.md`**: the file's rule is that a closed item is deleted, not renumbered. So I deleted 25, 74, 85 and 96 (96 was the agent's own session when it was attached), and recorded that next to that rule: "25, 74, 85 and 96 were dropped: attach was removed (stream only sessions whose TTY entire stream owns)".
+  - Reworded follow-ups 24, 29, 43, 28, 34, 61 (attach replaced by codex in its list), 68 (the Windows-link item), 60, 38, 75, 83, 89 and 52 to drop attach.
+  - Added follow-up 112, "Downstream messages through the agent's TTY" (what, why, where: `stream/agentrun` `Launch`).
+- **`docs/specs/claude-stream-plan.md`** and **`docs/specs/stream-command.md`**: added a short note under the title saying attach has since been removed, why, and that its mentions below are history.
+
+One thing for code follow-up: `codex.FollowRollout` (`/Users/gtrrz-victor/wks/entire/entire-stream/internal/codex/rollout_follow.go:118`) has no caller outside its tests now that attach is gone, so it may be dead code. The architecture doc no longer mentions it.</result>
+<usage><subagent_tokens>98624</subagent_tokens><tool_uses>203</tool_uses><duration_ms>139590</duration_ms></usage>
+</task-notification>
+
+---
+
+is there anything else left behind after this refactor?
+
+---
+
+clean that
+
+---
+
+keep list as it is
+
+---
+
+is it ready?
+
+---
+
+create a new branch and then push and create a new trail
