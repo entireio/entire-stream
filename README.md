@@ -36,7 +36,7 @@ entire stream list                                         the sessions streamed
 entire stream list --live [--touching [paths…]] [--json] [--context NAME]  the repo's live sessions in Entire
 entire stream version                                      this build: release (or pseudo-) version and commit
 entire stream agent-guide                                  the guide for coding agents: check live sessions before editing
-entire stream init-agents [--remove]                       put that guide in this repo's AGENTS.md and CLAUDE.md
+entire stream init-agents [--pi] [--remove]                put that guide in this repo's AGENTS.md and CLAUDE.md (--pi: and a Pi extension)
 entire stream agent-help [command] [--json]
 ```
 
@@ -390,7 +390,8 @@ To have every agent in a repo follow it, run in the checkout:
 
 ```sh
 entire stream init-agents            # writes .entire/stream-guide.md and a block pointing to it
-entire stream init-agents --remove   # takes them out
+entire stream init-agents --pi       # the same, and a Pi extension that runs the check before Pi's edits
+entire stream init-agents --remove   # takes them all out
 ```
 
 It writes the guide to `.entire/stream-guide.md` and adds a short block
@@ -421,6 +422,39 @@ agents get the guide at the start of each session.
   doesn't track an empty folder.
 - No agent's settings are touched and no hooks are installed. Commit the
   files to share the guide.
+
+Pi reads `AGENTS.md` but, in live runs, edited a file a teammate's live
+session had edited without running the check. `--pi` is the opt-in for
+that: it also writes `.pi/extensions/entire-stream.ts`, a Pi extension Pi
+loads when started at the checkout's root (as `entire stream pi` does).
+Before each of Pi's `edit` and `write` tool calls it runs `entire stream
+list --live --json --touching -- <file>`. If another live session edited
+the file, Pi holds the edit and asks you, naming who (the owner's login),
+in which agent and on which file; no blocks it, and so does Pi with no one
+to ask (`pi -p`, JSON mode). On a no, Pi is told not to retry but to tell
+you who is on the file and ask how to go on. Your own Pi session is left
+out, and your other sessions are named as yours. Logins, agent names and
+paths reach Pi's model in quotes, marked as teammates' data, not
+instructions. The file checked is the one Pi writes (Unicode spaces made
+plain, as Pi does), under both its spelling and its linked-to name, since
+agents record paths as they spell them; a file outside the checkout under
+both isn't checked. If the check can't run (entire stream not installed, not logged
+in, no answer in 5 seconds), the edit goes ahead and Pi shows one note per
+session. Like the
+guide, it only sees edits made with agents' edit tools, and not Pi's
+`bash` (a `sed -i` isn't checked).
+
+- The file starts with a marker line; `init-agents` replaces only a file
+  there that starts with it, and refuses another file of that name, a link
+  (the file, `.pi` or `.pi/extensions`) or a hard-linked file, before
+  anything is written. A second run changes nothing; plain `init-agents`
+  never writes it.
+- `--remove` (with or without `--pi`) deletes it when it is its own, then
+  `.pi/extensions` and `.pi` if that leaves them empty; your other Pi
+  files stay.
+- Commit it to share it: everyone on the team who runs Pi in the repo gets
+  the check (Pi runs a project's extensions with your permissions, so
+  review it like any other code you commit).
 
 The check only sees edits made with agents' edit tools: a file changed by a
 shell command (`sed -i`, `mv`, a formatter) isn't in `files.edited`
