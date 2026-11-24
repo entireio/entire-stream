@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01Skpwb1HQSTNPrcdEfBgC14",
+  "agent_id": "ab4b91336069bc8e4",
+  "task_description": "Adversarial review: cli#3180",
+  "token_usage": {
+    "input_tokens": 62,
+    "cache_creation_tokens": 213862,
+    "cache_read_tokens": 3062700,
+    "output_tokens": 17109,
+    "api_call_count": 30
+  },
+  "started_at": "2026-11-23T17:07:04.379086-08:00",
+  "completed_at": "2026-11-23T17:15:55.440899-08:00"
+}

@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01D5eEGM47YcH5vZLETDRiVh",
+  "agent_id": "a9e111941352358d4",
+  "task_description": "Adversarial review: PR #59",
+  "token_usage": {
+    "input_tokens": 112,
+    "cache_creation_tokens": 259907,
+    "cache_read_tokens": 5985436,
+    "output_tokens": 21229,
+    "api_call_count": 53
+  },
+  "started_at": "2026-11-23T17:07:04.333843-08:00",
+  "completed_at": "2026-11-23T17:23:59.432028-08:00"
+}
