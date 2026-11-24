@@ -22,15 +22,6 @@ jobs:
       - uses: jdx/mise-action@f10502fc09dadecfefb962fff68ce77213930204 # v4
       - name: Unit tests
         run: mise run test:ci
-      # The self-update end to end (scripts/selfupdate-e2e): install a mock
-      # release with the CLI's main, upgrade it to the next one.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: entireio/cli
-          ref: main
-          path: entire-cli
-      - name: Self-update end to end
-        run: scripts/selfupdate-e2e/run.sh entire-cli
 
   # The same tests on Windows: the locks, renames, .cmd launches and folder
   # names there have code of their own (the _windows.go files). Tests whose
@@ -54,15 +45,6 @@ jobs:
       # of thousands of appends, take ~4.5 minutes instead of under one.
       - name: Unit tests
         run: go test -count=1 ./...
-      # The self-update end to end (scripts/selfupdate-e2e), on Windows: the
-      # upgrade replaces entire-stream.exe while it runs.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: entireio/cli
-          ref: main
-          path: entire-cli
-      - name: Self-update end to end
-        run: .\scripts\selfupdate-e2e\run.ps1 -CliSrc entire-cli
 
   test:
     runs-on: ubuntu-latest

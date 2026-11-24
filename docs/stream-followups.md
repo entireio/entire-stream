@@ -281,7 +281,9 @@ Sessions or content users lose in ordinary use, and what blocks a wider release.
     on for a release, with no switch to turn it off yet). Why:
     it keeps testers current, but a plugin that upgrades itself is the
     CLI's job, not this one's. Where: `internal/selfupdate`,
-    `stream/agentrun`, `internal/stream`, the archtest table. Before relying
+    `stream/agentrun`, `internal/stream`, the archtest table, and its end
+    to end test (`scripts/selfupdate-e2e`,
+    `.github/workflows/selfupdate-e2e.yml`). Before relying
     on it, check that `entire plugin install`/`upgrade` works while entireio/entire-stream is internal: the
     CLI lists tags with git's credentials but downloads release assets with
     a plain HTTPS GET, so an upgrade from a non-public repo may fail (it
