@@ -161,9 +161,9 @@ func followWith(ctx context.Context, cfg Config, s Session, sessions Starter, en
 	// tells the loop when it came (hurried) and cuts the runs.
 	returned := make(chan struct{})
 	defer close(returned)
-	var hurried chan time.Time // the loop's, nil once taken
 	if cfg.Hurry != nil {
-		hurried = make(chan time.Time, 1)
+		hurried := make(chan time.Time, 1)
+		f.hurry = hurried
 		go func(hurry <-chan struct{}, hurried chan<- time.Time) {
 			select {
 			case <-hurry:
@@ -207,9 +207,8 @@ func followWith(ctx context.Context, cfg Config, s Session, sessions Starter, en
 				return f.finalLook()
 			}
 			w.Settle()
-		case at := <-hurried:
-			hurried = nil
-			f.hurriedAt = at
+		case at := <-f.hurry:
+			f.hurry, f.hurriedAt = nil, at
 			if f.ending {
 				return f.finalLook()
 			}
@@ -265,6 +264,9 @@ type follower struct {
 	activeUntil time.Time
 	failed      bool      // the last export failed
 	hurriedAt   time.Time // when Config.Hurry closed; zero until then
+	// hurry gives hurriedAt once Config.Hurry closed; nil once taken (or
+	// with no Config.Hurry).
+	hurry <-chan time.Time
 
 	sess sessionsource.Session
 	log  *sessionLog
@@ -425,8 +427,18 @@ func (f *follower) start() bool {
 	return true
 }
 
-// hurried says Config.Hurry closed.
-func (f *follower) hurried() bool { return !f.hurriedAt.IsZero() }
+// hurried says Config.Hurry closed, taking its time if it came while the
+// loop wasn't looking (during the last export after the settle).
+func (f *follower) hurried() bool {
+	if f.hurriedAt.IsZero() {
+		select {
+		case at := <-f.hurry:
+			f.hurry, f.hurriedAt = nil, at
+		default:
+		}
+	}
+	return !f.hurriedAt.IsZero()
+}
 
 // finalLook exports the session a last time, then ends and flushes it.
 func (f *follower) finalLook() error {

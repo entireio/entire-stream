@@ -135,3 +135,38 @@ func TestFollowTimingHurryDuringAHeldExport(t *testing.T) {
 		t.Error("the cut export left no mark")
 	}
 }
+
+// A hurry while the last export after the settle runs (the loop no longer
+// looks; a Ctrl-C pressed again a second or two after opencode quit lands
+// there): the export is cut hurryRuns after it, and the flush still has
+// only what is left of hurryClose.
+func TestFollowTimingHurryDuringTheSettledExport(t *testing.T) {
+	t.Parallel()
+	o := newFakeOpenCode(t, "1.18.33")
+	o.instrument(t)
+	o.exports(t, "v1_1.json")
+	hurry := make(chan struct{})
+	o.cfg.Hurry, o.cfg.FinalFlush = hurry, time.Minute // the hurry bounds the flush
+	m := startManual(t, o, nil)
+	m.firstLook(t)
+	o.waitRuns(t, 1)
+	close(m.end)
+	m.awaitSettle(t)
+	o.write(t, "hold", "")
+	close(m.w.settled)
+	waitFor(t, "the last export to hold", o.held)
+	close(hurry)
+	for d := m.clk.Armed(t); d != hurryRuns; d = m.clk.Armed(t) { //nolint:revive // takes the timers asked before the cut's
+	}
+	m.clk.Advance(hurryRuns)
+	finished(t, m.done)
+	if got := m.session().log(); got != endedFlushedStopped {
+		t.Errorf("session calls %q, want ended, flushed, stopped", got)
+	}
+	if got, want := m.session().flushTime(), hurryClose-hurryRuns; got > want || got < want-time.Second {
+		t.Errorf("the final flush was given %v, want about %v (what is left of %v)", got, want, hurryClose)
+	}
+	if !marked(o) {
+		t.Error("the cut export left no mark")
+	}
+}

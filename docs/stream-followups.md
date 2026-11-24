@@ -1244,5 +1244,10 @@ Edge cases, checks and tidying.
     CLI's kill 5 s after that press, an agent whose wind-down takes longer
     must hurry (`LaunchConfig.Hurry`): OpenCode 1.19's exports take 1 to
     3 s, so a hurried OpenCode session may close without its last export.
-    Where: the CLI (`cmd/entire/cli/plugin.go`, `configurePluginCancel`);
-    then `agentrun` (`Launch`) and `opencode` (`followWith`).
+    A hurry is for good: should the agent go on after a Ctrl-C (one it
+    ignored), every later export is cut and the session closes without its
+    last changes; while the CLI kills the plugin 5 s later, that never
+    happens. Once the CLI waits (entireio/cli#3211), the hurry should go,
+    or come only from a CLI that still kills. Where: the CLI
+    (`cmd/entire/cli/plugin.go`, `configurePluginCancel`); then `agentrun`
+    (`Launch`) and `opencode` (`followWith`).

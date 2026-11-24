@@ -648,8 +648,8 @@ reported, tried again on the next change, and marked, until one doesn't, by
 an empty `.entire/tmp/opencode/<id>.export-failed`, which `list` shows as
 `last export failed`; `Config.Hurry` (a Ctrl-C reached the plugin: the
 `entire` CLI, which the terminal sent it to as well, kills the plugin 5 s
-later) cuts `opencode`'s runs 3 s after it, killing their process group,
-even the run Follow waits in, and once the end is closed skips the settle
+later) cuts `opencode`'s runs 3 s after it, even the run Follow waits in
+(on Unix killing its process group; on Windows the process alone), and once the end is closed skips the settle
 and bounds the final flush by what is left of 4.5 s from the hurry; a cut
 export is marked and reported as failed); the session log, `.entire/tmp/opencode/<id>.redacted.jsonl`
 (created without following links; 0600): each export's messages, split by
