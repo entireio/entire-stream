@@ -48,16 +48,25 @@ mtime() { if [[ $goos == darwin ]]; then stat -f %m "$1"; else stat -c %Y "$1"; 
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
 
 server_pid=
+# state_ours: $state has been moved aside (or there was none), so cleanup
+# may remove what the test left there and put the user's back. Until then,
+# an exit (a failed mv, Ctrl-C) must not touch it.
+state_ours=
 cleanup() {
 	if [[ -n $server_pid ]]; then
 		kill "$server_pid" 2>/dev/null || true
 		wait "$server_pid" 2>/dev/null || true
 	fi
-	rm -rf "$state"
-	[[ -d $work/state-backup ]] && mv "$work/state-backup" "$state"
+	if [[ -n $state_ours ]]; then
+		rm -rf "$state"
+		if [[ -d $work/state-backup ]]; then mv "$work/state-backup" "$state"; fi
+	fi
 	if [[ ${KEEP:-} == 1 ]]; then echo "work directory kept: $work"; else rm -rf "$work"; fi
 }
 trap cleanup EXIT
+
+if [[ -e $state ]]; then mv "$state" "$work/state-backup"; fi
+state_ours=1
 
 step "build the entire CLI ($cli_src) and the helpers into $work/bin"
 mkdir -p "$work/bin"
@@ -73,8 +82,6 @@ export ENTIRE_PLUGIN_DIR="$work/plugins"
 export ENTIRE_TEST_ALLOW_FILE_REMOTES=1
 export ENTIRE_NO_AUTO_UPDATE=1
 export FAKE_CLAUDE_SECONDS=20
-
-if [[ -e $state ]]; then mv "$state" "$work/state-backup"; fi
 
 step "start the mock release host"
 mkdir -p "$work/releases"
