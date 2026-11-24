@@ -15,18 +15,11 @@
     }
   ],
   "token_usage": {
-    "input_tokens": 8,
-    "cache_creation_tokens": 4278,
-    "cache_read_tokens": 1634415,
-    "output_tokens": 4024,
-    "api_call_count": 4,
-    "subagent_tokens": {
-      "input_tokens": 66,
-      "cache_creation_tokens": 45919,
-      "cache_read_tokens": 4348172,
-      "output_tokens": 19165,
-      "api_call_count": 32
-    }
+    "input_tokens": 6,
+    "cache_creation_tokens": 2435,
+    "cache_read_tokens": 1237809,
+    "output_tokens": 1122,
+    "api_call_count": 3
   },
   "redaction": {
     "replacements": 64931,
