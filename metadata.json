@@ -3,7 +3,7 @@
   "checkpoint_id": "01M86Q46NBSG4JB6BBHB4Y9X9W",
   "strategy": "manual-commit",
   "branch": "victor/stream-list-unstreamed",
-  "checkpoints_count": 8,
+  "checkpoints_count": 9,
   "files_touched": [
     "README.md",
     "docs/specs/claude-stream.md",
@@ -34,14 +34,21 @@
       "compact_transcript": "/1/transcript.jsonl",
       "content_hash": "/1/content_hash.txt",
       "prompt": "/1/prompt.txt"
+    },
+    {
+      "metadata": "/2/metadata.json",
+      "transcript": "/2/full.jsonl",
+      "compact_transcript": "/2/transcript.jsonl",
+      "content_hash": "/2/content_hash.txt",
+      "prompt": "/2/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 49734,
-    "cache_creation_tokens": 82494,
-    "cache_read_tokens": 2459956,
-    "output_tokens": 18596,
-    "api_call_count": 38
+    "input_tokens": 49736,
+    "cache_creation_tokens": 99639,
+    "cache_read_tokens": 2476004,
+    "output_tokens": 18749,
+    "api_call_count": 39
   },
   "redaction": {
     "replacements": 0,
