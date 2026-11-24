@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -395,9 +394,7 @@ func TestInstallLeavesAClaudeMdImportingAgentsMd(t *testing.T) {
 // refused rather than broken or changed.
 func TestInstallAndHardLinks(t *testing.T) {
 	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("link counts aren't in Windows' FileInfo")
-	}
+	skipOnWindows(t, "link counts aren't in Windows' FileInfo")
 	repo := t.TempDir()
 	write(t, repo, "AGENTS.md", "# Shared\n")
 	if err := os.Link(filepath.Join(repo, "AGENTS.md"), filepath.Join(repo, "CLAUDE.md")); err != nil {
@@ -434,9 +431,7 @@ func TestInstallAndHardLinks(t *testing.T) {
 // into .git, a linked .entire folder or guide file.
 func TestInstallRefusesOtherLinks(t *testing.T) {
 	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("symlinks need privileges on Windows")
-	}
+	skipOnWindows(t, "symlinks need privileges on Windows")
 	outside := filepath.Join(t.TempDir(), "outside.md")
 	write(t, filepath.Dir(outside), "outside.md", "outside\n")
 	cases := map[string]func(repo string) error{

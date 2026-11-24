@@ -66,7 +66,7 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		"list -h":        {run("list", "-h"), []string{listUsage, "claude:<session-id>", "pi:<session-id>", "codex:<session-id>", liveArg}, strings.Fields(contextFlag + " json live touching")},
 		"version -h":     {run("version", "-h"), []string{versionUsage, logs}, nil},
 		"agent-guide -h": {run(agentGuideCmd, "-h"), []string{"entire stream agent-guide", "Writes nothing"}, nil},
-		"init-agents -h": {run(initAgentsCmd, "-h"), []string{"entire stream init-agents [--remove]", "AGENTS.md and CLAUDE.md", "no agent's settings"}, []string{"remove"}},
+		"init-agents -h": {run(initAgentsCmd, "-h"), []string{"entire stream init-agents [--pi] [--remove]", "AGENTS.md and CLAUDE.md", "no agent's settings", agentguide.PiExtensionFile}, []string{"pi", "remove"}},
 	}
 	flagLine := regexp.MustCompile(`(?m)^  -([a-z][a-z-]*)`)
 	for name, h := range helps {
