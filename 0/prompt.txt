@@ -1,0 +1,5 @@
+review this branch
+
+---
+
+you have to validate that all the changes made sion is going to ask you are valid. You have to check for findings, bugs, things that are not well implemented or over engineered. You have to behave as a lead enginer, expert and thinking on long term solutions. You have to tell give once he things job is done all you findings as way of solving them. You both will get into a review/fix loop until you make sure the solution is ready to be shipped
