@@ -212,18 +212,28 @@ func TestInstallRefusesAnOpenCodeBlockAtTheEnd(t *testing.T) {
 			t.Errorf("%s: wrote something before refusing", name)
 		}
 	}
-	// Closed, the same file takes the block, and Remove gives it back.
-	repo := t.TempDir()
-	closed := "# Notes\n\n```sh\nmake test\n```\n"
-	write(t, repo, "AGENTS.md", closed)
-	if _, err := Install(repo, Options{}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Remove(repo, Options{}); err != nil {
-		t.Fatal(err)
-	}
-	if read(t, repo, "AGENTS.md") != closed {
-		t.Error("Remove didn't give AGENTS.md back")
+	// Closed (also in a list item, or no fence at all: inline code), the
+	// file takes the block, and Remove gives it back.
+	for _, closed := range []string{
+		"# Notes\n\n```sh\nmake test\n```\n",
+		"- ```sh\n  make\n  ```\n",
+		"1. ```sh\n   make\n   ```\n",
+		"Run ```js``` here.\n```js```\n",
+	} {
+		repo := t.TempDir()
+		write(t, repo, "AGENTS.md", closed)
+		if _, err := Install(repo, Options{}); err != nil {
+			t.Fatalf("%q: %v", closed, err)
+		}
+		if _, err := Install(repo, Options{}); err != nil {
+			t.Fatalf("%q, again: %v", closed, err)
+		}
+		if _, err := Remove(repo, Options{}); err != nil {
+			t.Fatalf("%q: %v", closed, err)
+		}
+		if read(t, repo, "AGENTS.md") != closed {
+			t.Errorf("%q: Remove didn't give AGENTS.md back", closed)
+		}
 	}
 }
 
