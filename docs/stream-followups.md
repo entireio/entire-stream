@@ -97,15 +97,14 @@ Sessions or content users lose in ordinary use, and what blocks a wider release.
     the session Claude switches to. Why: `/clear`, or `/resume` of another
     conversation inside a running Claude, starts a new session ID that
     `entire stream claude` doesn't follow; the first session's stream goes
-    quiet (the new ID is to `attach` by hand; `entire stream list` shows only
-    streamed sessions, item 74). Where: `claude` (`Follow`: notice a new transcript in the store
+    quiet (the new ID is to `attach` by hand; `entire stream list --unstreamed` shows it). Where: `claude` (`Follow`: notice a new transcript in the store
     whose first lines continue the followed one) and `stream/claude`; needs
     evidence of what Claude writes on a switch.
 
 - **29. `/new`, `/resume` and `/fork` inside a running Pi.** _(Pi)_ What: follow the
     file Pi switches to. Why: Pi then writes another session file, which
     isn't followed (as Claude's `/clear`, item 24); the first stream goes
-    quiet, and the new one is to `attach` by hand (item 74). Where:
+    quiet, and the new one is to `attach` by hand, from `entire stream list --unstreamed`). Where:
     `pi` (`Follow`: notice a new file in the folder) and `stream/pi`.
 
 - **43. Session switches inside a running Droid.** _(Droid)_ What: follow the file a
@@ -606,17 +605,6 @@ Missing features, gaps for less common options, and robustness.
     held transcript would make such a rename fail. Droid and Cursor do
     replace theirs. Where: `internal/claude` (`claude.go`, the
     `sessionsource.Transcript`), checked against a real Claude on Windows.
-
-- **74. Find a session never streamed, to attach it.** _(Command shape)_
-    What: a way to see the checkout's sessions that were never streamed
-    from it (a flag on `list`, or a picker in `attach`). Why: `entire
-    stream list` shows only the sessions streamed from the checkout, so the
-    one to `attach` for the first time (one started with plain `claude`,
-    or the new ID after `/clear`, items 24 and 29) isn't in it, while
-    `attach`'s -h and the agents' refusals still say "see 'entire stream
-    list'". Where: `internal/stream` (`list.go`, which already reads every
-    session and drops the unstreamed ones; `attach.go`), and those
-    refusals' wording in the agent packages and their commands' `args.go`.
 
 - **75. Edits spelled through a link outside the checkout.** _(Edited files)_ What: send a
     `files.edited` path that Claude wrote through a link outside the

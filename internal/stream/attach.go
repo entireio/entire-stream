@@ -27,7 +27,8 @@ pi:<session-id>, droid:<session-id>, cursor:<session-id> or
 codex:<session-id>, history first, then live, until Ctrl-C. Ctrl-C leaves
 the stream open: the next attach resumes it. Status goes to the session's
 log, .entire/tmp/logs/<agent>-<session ID>.log; the terminal hears only of
-problems. Get the reference from 'entire stream list'. A Codex session
+problems. Get the reference from 'entire stream list', or for a session never
+streamed from 'entire stream list --unstreamed'. A Codex session
 (plain codex, codex exec, an IDE's or an app-server's) is followed through
 its saved session files in Codex's home ($CODEX_HOME, else ~/.codex): each
 step appears once it completes; codex's /status shows a session's ID.
@@ -55,7 +56,7 @@ func parseAttachFlags(args []string, errout io.Writer) (o agentrun.Options, ref 
 	}
 	switch {
 	case ref == "":
-		return o, "", errors.New("missing the session to attach: entire stream attach claude:<session-id>, pi:<session-id>, droid:<session-id>, cursor:<session-id> or codex:<session-id> ('entire stream list' shows them)")
+		return o, "", errors.New("missing the session to attach: entire stream attach claude:<session-id>, pi:<session-id>, droid:<session-id>, cursor:<session-id> or codex:<session-id> ('entire stream list' shows them, and 'entire stream list --unstreamed' those never streamed)")
 	case len(rest) > 0:
 		return o, "", fmt.Errorf("unexpected arguments %q: attach takes one session", rest)
 	}

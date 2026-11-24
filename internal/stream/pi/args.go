@@ -105,9 +105,9 @@ func choosePiSession(args []string, r piResolver) (file string, piArgs []string,
 	// Pi would use --session and ignore the other.
 	switch {
 	case c.resume:
-		return "", nil, fmt.Errorf("%w: --resume opens Pi's session picker; pass --session <id or file> (see 'entire stream list')", errPiPicker)
+		return "", nil, fmt.Errorf("%w: --resume opens Pi's session picker; pass --session <id or file> (see 'entire stream list', and 'entire stream list --unstreamed' for those never streamed)", errPiPicker)
 	case c.sessionID:
-		return "", nil, errors.New("--session-id names a session pi creates or finds itself; pass --session <id or file> (see 'entire stream list') or no session option")
+		return "", nil, errors.New("--session-id names a session pi creates or finds itself; pass --session <id or file> (see 'entire stream list', and 'entire stream list --unstreamed' for those never streamed) or no session option")
 	case c.fork:
 		return "", nil, errors.New("--fork copies a session into a new file pi names itself; not supported by entire stream pi")
 	case c.noSession:
