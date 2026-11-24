@@ -1,0 +1,33 @@
+stream list is great, but I am missing a --all flag that also displays all the sessions on this folder that could be also streamed.
+
+---
+
+what other flags do we have
+
+---
+
+in this context, all can be missleading. If i see all, I would also expect to have the live which is what we are not doing and also what we dont want to do.. name flag alternatives?
+
+---
+
+attach is being deleted, so that is not an option
+
+---
+
+yeah, do unstreamed and that will only display those that have been never streamed
+
+---
+
+I don't understand "   list only the checkout's sessions never streamed from it" what a user will understand by checkput's sessions?
+
+---
+
+you have to validate that all the changes made by the session is going to ask you are valid. You have to check for findings, bugs, things that are not well implemented or over engineered. You have to behave as a lead enginer, expert and thinking on long term solutions. You have to tell give once he things job is done all you findings as way of solving them. You both will get into a review/fix loop until you make sure the solution is ready to be shipped
+
+---
+
+One minor gap: attach help and resume errors still recommend plain entire stream list. Mention --unstreamed so users can discover sessions never streamed
+
+---
+
+great, create a branch, commit push and create a trail
