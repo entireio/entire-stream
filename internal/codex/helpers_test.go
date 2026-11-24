@@ -147,10 +147,15 @@ func (f *fakeStarter) last() (sessionsource.Transcript, *fakeSession) {
 	return f.starts[len(f.starts)-1], f.sessions[len(f.sessions)-1]
 }
 
-// waitFor polls cond until it holds, failing after 5 s.
+// waitLimit bounds waitFor: what it waits for comes at once on an idle
+// machine, so the limit only says when to give up; under -race on a loaded
+// machine (a full check beside other builds) 5 s was seen to run out.
+const waitLimit = 30 * time.Second
+
+// waitFor polls cond until it holds, failing after waitLimit.
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(waitLimit)
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
