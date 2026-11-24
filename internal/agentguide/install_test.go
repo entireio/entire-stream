@@ -194,6 +194,40 @@ func TestMarkersOnlyAsLinesOfTheirOwn(t *testing.T) {
 	}
 }
 
+// A file that ends inside a code block (a fence never closed) is refused:
+// the block added at its end would be code, not instructions, and a second
+// run or --remove would then find its markers inside a code block.
+func TestInstallRefusesAnOpenCodeBlockAtTheEnd(t *testing.T) {
+	t.Parallel()
+	for name, agents := range map[string]string{
+		"backticks": "# Notes\n\n```sh\nmake test\n",
+		"tildes":    "~~~~\nx\n~~~\n",
+	} {
+		repo := t.TempDir()
+		write(t, repo, "AGENTS.md", agents)
+		_, err := Install(repo, Options{})
+		if err == nil || !strings.Contains(err.Error(), "close the fence") {
+			t.Errorf("%s: err = %v, want a refusal", name, err)
+		}
+		if read(t, repo, "AGENTS.md") != agents || !missing(t, repo, "CLAUDE.md") || !missing(t, repo, GuideFile) {
+			t.Errorf("%s: wrote something before refusing", name)
+		}
+	}
+	// Closed, the same file takes the block, and Remove gives it back.
+	repo := t.TempDir()
+	closed := "# Notes\n\n```sh\nmake test\n```\n"
+	write(t, repo, "AGENTS.md", closed)
+	if _, err := Install(repo, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Remove(repo, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	if read(t, repo, "AGENTS.md") != closed {
+		t.Error("Remove didn't give AGENTS.md back")
+	}
+}
+
 // A file the block would push past the read limit is refused, so
 // init-agents never writes one it can't read back (and --remove).
 func TestInstallRefusesToGrowPastTheLimit(t *testing.T) {
@@ -263,6 +297,12 @@ func TestInstallKeepsALinkGitCheckedOutAsAFile(t *testing.T) {
 	write(t, repo, "CLAUDE.md", "docs/claude.md")
 	if _, err := Install(repo, links); err == nil {
 		t.Error("Install wrote with CLAUDE.md a link elsewhere")
+	}
+	// A link git records that the user has replaced with a file of their
+	// own (not committed yet) is refused with that said, not its text.
+	write(t, repo, "CLAUDE.md", "# Claude\n\nOur own notes.\n")
+	if _, err := Install(repo, links); err == nil || !strings.Contains(err.Error(), "changed file") || strings.Contains(err.Error(), "Our own notes") {
+		t.Errorf("err = %v, want the changed link named, without its text", err)
 	}
 }
 

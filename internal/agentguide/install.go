@@ -192,7 +192,12 @@ func readTargets(root *os.Root, opts Options) ([]target, error) {
 		}
 		other := otherInstructionFile(name)
 		if path.Clean(strings.ReplaceAll(dest, `\`, "/")) != other {
-			return nil, fmt.Errorf("%s is a link to %s: refusing to write through it (only a link to %s is followed)", name, dest, other)
+			if opts.GitLinks[name] && (len(dest) > 200 || strings.ContainsAny(dest, "\n\r")) {
+				// git records a link, but the file holds other text: the
+				// user replaced the link with a file and hasn't committed it.
+				return nil, fmt.Errorf("%s is a link in git's index but a changed file here; commit or undo the change, then run again", name)
+			}
+			return nil, fmt.Errorf("%s is a link to %q: refusing to write through it (only a link to %s is followed)", name, dest, other)
 		}
 		t.alias = other
 	}

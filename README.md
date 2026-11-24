@@ -416,7 +416,9 @@ agents get the guide at the start of each session.
 - `--remove` gives the files back as they were before the block went in:
   the line before it, a missing final newline and an empty file are kept,
   and a file is deleted only when it holds the block alone (as when
-  `init-agents` created it).
+  `init-agents` created it). The `.entire` folder is left, even when
+  `init-agents` created it: Entire's other tools keep files there, and git
+  doesn't track an empty folder.
 - No agent's settings are touched and no hooks are installed. Commit the
   files to share the guide.
 

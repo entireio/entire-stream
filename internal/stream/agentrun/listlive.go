@@ -98,7 +98,7 @@ func ListLive(ctx context.Context, o ListLiveOptions, paths []string, out, errou
 			row = append(row, strings.Join(cleaned, ", "))
 		}
 		t := task(s.FirstPrompt)
-		if m.self[s.SessionID] {
+		if m.isSelf(s) {
 			t = "(this session) " + t
 		}
 		row = append(row, t)
@@ -113,6 +113,16 @@ func ListLive(ctx context.Context, o ListLiveOptions, paths []string, out, errou
 type marks struct {
 	self    map[string]bool
 	account string
+}
+
+// isSelf reports whether s is the caller's own session: its ID is one a run
+// in this checkout streams, and, when the caller's account is known, the
+// caller owns it. The owner check matters because the server gives a session
+// ID to whoever opens it first: a teammate who opened a session under the ID
+// a local run resumes would otherwise be marked self, and the guide tells
+// agents to leave self out.
+func (m marks) isSelf(s livestream.LiveSession) bool {
+	return m.self[s.SessionID] && (m.account == "" || m.you(s))
 }
 
 // you reports whether s is owned by the caller's account.
@@ -136,7 +146,7 @@ func writeLiveJSON(out io.Writer, sessions []livestream.LiveSession, m marks) er
 		}
 		delete(fields, "self")
 		delete(fields, "you")
-		if m.self[s.SessionID] {
+		if m.isSelf(s) {
 			fields["self"] = json.RawMessage("true")
 		}
 		if m.you(s) {
