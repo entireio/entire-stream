@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01XicpNGBaEN1QmvCFkS8gWx",
+  "agent_id": "ab1ef85030138d81b",
+  "subagent_type": "general-purpose",
+  "task_description": "Adversarial review of #41 Ctrl-C fix",
+  "token_usage": {
+    "input_tokens": 52,
+    "cache_creation_tokens": 114682,
+    "cache_read_tokens": 2665684,
+    "output_tokens": 21110,
+    "api_call_count": 24
+  },
+  "started_at": "2026-11-24T12:55:55.875242-08:00",
+  "completed_at": "2026-11-24T13:09:05.787297-08:00"
+}
