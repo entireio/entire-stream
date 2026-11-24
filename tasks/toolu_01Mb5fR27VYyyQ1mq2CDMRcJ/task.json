@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01Mb5fR27VYyyQ1mq2CDMRcJ",
+  "agent_id": "a7b6a83b6d444094b",
+  "task_description": "E2E phase 3: OpenCode teammate",
+  "token_usage": {
+    "input_tokens": 80,
+    "cache_creation_tokens": 88252,
+    "cache_read_tokens": 3456924,
+    "output_tokens": 18748,
+    "api_call_count": 39
+  },
+  "started_at": "2026-11-23T15:05:43.298216-08:00",
+  "completed_at": "2026-11-23T15:18:56.579942-08:00"
+}
