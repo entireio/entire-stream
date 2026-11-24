@@ -138,6 +138,61 @@ export_as `+v.id+` `+v.grown+`
 	}
 }
 
+// OpenCode's database moved (OPENCODE_DB, absolute or relative to its data
+// folder, as a release channel's own file is named too): the stream
+// watches the file opencode says it uses, so the session streams while
+// opencode runs (wait_log waits for a live export), not only at its exit.
+func TestOpenCodeStreamsLiveFromAMovedDatabase(t *testing.T) {
+	for _, v := range openCodeVersions {
+		for _, db := range []string{"opencode-dev.db", "abs"} {
+			t.Run(v.version+" "+db, func(t *testing.T) {
+				dir := streamtest.Checkout(t)
+				in, api := streamtest.NewIngest(t)
+				o := streamtest.NewFakeOpenCode(t, v.version, `list "`+v.id+`@$P@5"
+export_as `+v.id+` `+v.first+`
+touch_db
+wait_log `+v.id+` 2
+export_as `+v.id+` `+v.grown+`
+`)
+				liveEnv(t, dir, o, api)
+				if db == "abs" {
+					db = filepath.Join(t.TempDir(), "elsewhere", "sessions.db")
+				}
+				t.Setenv("OPENCODE_DB", db)
+				o.TouchDB(t) // OpenCode ran before
+				var term streamtest.SyncBuffer
+				if err := Run(t.Context(), []string{"--", openCodePromptOption, "hi"}, strings.NewReader(""), &term, &term); err != nil {
+					t.Fatalf("err = %v\n%s", err, term.String())
+				}
+				if got, want := streamedFold(t, in, v.id), convertedFixture(t, v.grown); !bytes.Equal(got, want) {
+					t.Fatalf("streamed records fold to\n%s\nwant\n%s", got, want)
+				}
+				if strings.Contains(term.String(), "isn't there") {
+					t.Errorf("warned of a missing database:\n%s", term.String())
+				}
+			})
+		}
+	}
+}
+
+// When the database opencode names isn't there (OpenCode never ran, or
+// keeps its sessions elsewhere), the command says so before OpenCode
+// starts: live updates may not come.
+func TestOpenCodeWarnsOfAMissingDatabase(t *testing.T) {
+	dir := streamtest.Checkout(t)
+	_, api := streamtest.NewIngest(t)
+	o := streamtest.NewFakeOpenCode(t, streamtest.OpenCode2Version, "")
+	liveEnv(t, dir, o, api)
+	var term streamtest.SyncBuffer
+	if err := Run(t.Context(), nil, strings.NewReader(""), &term, &term); err != nil {
+		t.Fatalf("err = %v\n%s", err, term.String())
+	}
+	want := "warning: OpenCode's database " + filepath.Join(os.Getenv("XDG_DATA_HOME"), "opencode", "opencode.db") + " isn't there yet"
+	if got := term.String(); strings.Count(got, want) != 1 {
+		t.Fatalf("the terminal shows\n%s\nwant one %q", got, want)
+	}
+}
+
 // editsExport is an OpenCode 1 export of session id that ran in dir, its
 // assistant's tool calls in state status: an edit and a write by absolute
 // path, an apply_patch adding a file by a path relative to dir and moving

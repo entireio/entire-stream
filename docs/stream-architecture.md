@@ -579,7 +579,15 @@ and `Size`, the log's; nothing of OpenCode runs), and
 `Follow(ctx, cfg, Session, Starter, end)` with `pi.Follow`'s stop and
 final-flush semantics. `Config` holds `Repo`, `Bin` (opencode), `Version`,
 `DataDir` (`$XDG_DATA_HOME/opencode`, else `~/.local/share/opencode`, for
-both versions), `Report` and `FinalFlush`. Refusals wrap `ErrInvalidID`,
+both versions), `Database` (`FindDatabase(ctx, cfg)`: the file `opencode
+db path`, OpenCode 2's `opencode debug paths db`, prints, asked only of a
+version read as 1.2.4 or later or as 2.x, since an older one would take
+`db path` for the TUI and a project; else `$OPENCODE_DB`, relative to
+`DataDir`; else `DataDir`'s `opencode.db`; `:memory:` is refused),
+`Report` and `FinalFlush`. OpenCode names the file by `OPENCODE_DB` and by
+the release channel built into the binary (`opencode-<channel>.db` outside
+the release channels), so only `opencode` can say which it is; the command
+warns, before `opencode` starts, when the file isn't there. Refusals wrap `ErrInvalidID`,
 `ErrUnknownSession` or `ErrOutsideCheckout`.
 
 **Hides:** that OpenCode keeps sessions in SQLite (`opencode.db`, rewriting
@@ -596,7 +604,8 @@ temporary file of the user's (0600, unlinked as soon as it is created, so
 never left behind) and never a pipe: `opencode` (a Bun binary) exits once
 its write is handed over, so to a pipe a reader a moment late gets the
 first 64 KiB (the pipe's buffer) and exit status 0; when to export (a
-`trigger.FileWatch` on `opencode.db` and `opencode.db-wal`, and their sizes
+`trigger.FileWatch` on `Config.Database` and its `-wal`, in its folder,
+and their sizes
 and times compared every 2 s; at most one run a second; a change that
 `opencode`'s own run made, which touches the database, is told apart by the
 files' state when it exited; an export that changed something is followed
@@ -782,7 +791,8 @@ absolute, as droid may run in another folder), Cursor's session list
 is in `$CURSOR_CONFIG_DIR` (else `$XDG_CONFIG_HOME/cursor`, else
 `~/.cursor`) and its transcripts in `~/.cursor`, Codex's home is
 `$CODEX_HOME` (else `~/.codex`), OpenCode's data folder is
-`$XDG_DATA_HOME/opencode` (else `~/.local/share/opencode`), and a local entire-api
+`$XDG_DATA_HOME/opencode` (else `~/.local/share/opencode`) and its
+database the file `opencode` names (else `$OPENCODE_DB`), and a local entire-api
 target is `ENTIRE_STREAM_API` and `ENTIRE_STREAM_REPO_ID`.
 
 The streaming commands resolve the checkout (git), keep `.entire/tmp/` out

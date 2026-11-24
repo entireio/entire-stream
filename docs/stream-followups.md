@@ -883,7 +883,9 @@ Missing features, gaps for less common options, and robustness.
     `mise run test:agents` and the nightly workflow, checking against the
     real `opencode` (1.x and 2.x) that `session list` and `export` (and
     OpenCode 2's `--standalone` forms) still answer as the package reads
-    them, in a checkout, a subfolder and through a link. Why: the other
+    them, in a checkout, a subfolder and through a link, and that `db path`
+    (`debug paths db` on OpenCode 2) prints the database file the session
+    is written to, with and without `OPENCODE_DB`. Why: the other
     agents have one; OpenCode's commands and export shape are read from
     their output only, and a release that changes them would stop the stream
     silently. Where: `internal/opencode`, `mise.toml` (`test:agents`) and

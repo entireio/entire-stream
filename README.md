@@ -211,7 +211,9 @@ starts: a project path, its subcommands (`run`, `serve`, `session`, `mini`,
 …), `--help`, `--version`, `--fork` alone, OpenCode 2's `--server`, and
 grouped short options with `-c` or `-s`. OpenCode keeps sessions in its
 database (`$XDG_DATA_HOME/opencode/opencode.db`, else
-`~/.local/share/opencode`), so on each change of it (at most once a second)
+`~/.local/share/opencode`; the file `opencode db path`, OpenCode 2's
+`opencode debug paths db`, names, which `OPENCODE_DB` or a non-release
+build's channel changes), so on each change of it (at most once a second)
 the stream runs `opencode export <id>` (OpenCode 2: `opencode session export
 --standalone <id>`, which uses no background service), and appends the
 messages that changed, redacted, to
@@ -293,6 +295,12 @@ Everything else comes from the environment:
   `~/.local/share/opencode`, for both versions; the stream and the
   `opencode` it launches see the same value. If the dispatcher filters
   `XDG_DATA_HOME` out, forward it with `ENTIRE_PLUGIN_ENV=XDG_DATA_HOME`.
+  Its database is the file `opencode` names (`opencode db path` on
+  OpenCode 1.2.4 and later, `opencode debug paths db` on OpenCode 2), else
+  `$OPENCODE_DB` (a relative one in the data folder), else `opencode.db`
+  there; `OPENCODE_DB=:memory:` is refused. When that file isn't there at
+  start, a warning says live updates may only come when `opencode` exits.
+  Forward `OPENCODE_DB` the same way if you set it.
   Provider API keys in the environment are filtered out too (forward one
   with `ENTIRE_PLUGIN_ENV`, or keep it in OpenCode's own login).
 - Local development: `ENTIRE_STREAM_API=URL` (an entire-api base URL) and

@@ -5,7 +5,8 @@
 // shapes or HTTP, and it never writes to OpenCode's files or settings.
 //
 // OpenCode keeps its sessions in a SQLite database
-// ($XDG_DATA_HOME/opencode/opencode.db, else ~/.local/share/opencode),
+// ($XDG_DATA_HOME/opencode/opencode.db, else ~/.local/share/opencode, unless
+// OPENCODE_DB or the build's release channel names another: FindDatabase),
 // rewriting a message's rows while it grows, so there is no transcript file
 // to follow. This package asks opencode itself: `opencode session list
 // --format json` for the sessions (one project's: every checkout of the
@@ -40,6 +41,9 @@ type Config struct {
 	// DataDir is OpenCode's data folder, which holds its database
 	// ($XDG_DATA_HOME/opencode, else ~/.local/share/opencode), absolute.
 	DataDir string
+	// Database is OpenCode's database file, absolute (FindDatabase); ""
+	// is DataDir's opencode.db.
+	Database string
 	// Report receives user-visible status lines (never session content).
 	// Nil discards them.
 	Report func(string)
@@ -83,8 +87,17 @@ var sessionIDPattern = regexp.MustCompile(`^ses_[0-9A-Za-z]{1,100}$`)
 func ValidID(id string) bool { return sessionIDPattern.MatchString(id) }
 
 func checkConfig(cfg Config) error {
-	if !filepath.IsAbs(cfg.Repo) || !filepath.IsAbs(cfg.Bin) || !filepath.IsAbs(cfg.DataDir) {
-		return errors.New("opencode: the checkout, opencode and OpenCode's data folder must be absolute paths")
+	if !filepath.IsAbs(cfg.Repo) || !filepath.IsAbs(cfg.Bin) || !filepath.IsAbs(cfg.DataDir) || !filepath.IsAbs(cfg.database()) {
+		return errors.New("opencode: the checkout, opencode, OpenCode's data folder and its database must be absolute paths")
 	}
 	return nil
+}
+
+// database is OpenCode's database file: Database, else DataDir's
+// opencode.db.
+func (cfg Config) database() string {
+	if cfg.Database != "" {
+		return cfg.Database
+	}
+	return filepath.Join(cfg.DataDir, defaultDB)
 }

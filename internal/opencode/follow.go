@@ -39,9 +39,13 @@ const (
 	maxReported = 256
 )
 
-// dbFiles are the database files whose changes mean a session may have
-// changed. The shared-memory index (-shm) changes on reads too.
-var dbFiles = []string{"opencode.db", "opencode.db-wal"}
+// dbFiles are the names of the database files whose changes mean a
+// session may have changed: the database and its write-ahead log. The
+// shared-memory index (-shm) changes on reads too.
+func dbFiles(db string) []string {
+	name := filepath.Base(db)
+	return []string{name, name + "-wal"}
+}
 
 // NotStreaming starts every Report line that means Follow refused the
 // session or could not tell which new session is it, or that its last
@@ -87,11 +91,12 @@ func Follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-
 		return fmt.Errorf("opencode: %w", err)
 	}
 	defer func() { _ = watch.Close() }()
-	folder := &trigger.Folder{Home: filepath.Dir(cfg.DataDir), Path: []string{filepath.Base(cfg.DataDir)}}
-	if err := watch.Watch(folder, func(n string) bool { return slices.Contains(dbFiles, n) }); err != nil {
+	db := cfg.database()
+	names := dbFiles(db)
+	if err := watch.Watch(&trigger.Folder{Home: filepath.Dir(db)}, func(n string) bool { return slices.Contains(names, n) }); err != nil {
 		return fmt.Errorf("opencode: watch OpenCode's database: %w", err)
 	}
-	f := &follower{ctx: ctx, cfg: cfg, starter: sessions, s: s, reported: map[string]bool{}}
+	f := &follower{ctx: ctx, cfg: cfg, starter: sessions, s: s, reported: map[string]bool{}, db: db}
 	defer f.stop()
 	f.look(true)
 	if f.sess == nil && !f.refused {
@@ -158,6 +163,7 @@ type follower struct {
 	ambiguous bool // two new sessions appeared at once: none is streamed
 	ending    bool // end was closed
 
+	db    string    // OpenCode's database file (Config.Database)
 	print string    // the database files as the last opencode run left them
 	last  time.Time // when the last opencode run ended
 	again bool      // the last export changed something: export once more
@@ -194,8 +200,8 @@ func (f *follower) refuse(msg string) {
 // read): a change of OpenCode's shows in it.
 func (f *follower) fingerprint() string {
 	var b strings.Builder
-	for _, name := range dbFiles {
-		info, err := os.Lstat(filepath.Join(f.cfg.DataDir, name))
+	for _, name := range dbFiles(f.db) {
+		info, err := os.Lstat(filepath.Join(filepath.Dir(f.db), name))
 		if err != nil {
 			b.WriteString("-;")
 			continue

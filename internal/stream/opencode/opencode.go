@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -90,10 +91,12 @@ func findOpenCode() (string, error) {
 }
 
 // openCodeConfig is the agent.Config of checkout repo, with bin as
-// opencode: its version (`opencode --version`, which picks its commands)
-// and OpenCode's data folder, as OpenCode finds it (both versions keep it
-// there).
-func openCodeConfig(ctx context.Context, repo, bin string, report func(string)) (agent.Config, error) {
+// opencode: its version (`opencode --version`, which picks its commands),
+// OpenCode's data folder, as OpenCode finds it (both versions keep it
+// there), and its database file in it (agent.FindDatabase). When that file
+// isn't there, it warns on errout: either OpenCode never ran, or it keeps
+// its sessions elsewhere and nothing streams until it exits.
+func openCodeConfig(ctx context.Context, repo, bin string, report func(string), errout io.Writer) (agent.Config, error) {
 	data := os.Getenv(xdgDataHomeEnv)
 	if strings.TrimSpace(data) == "" {
 		home, err := os.UserHomeDir()
@@ -106,7 +109,17 @@ func openCodeConfig(ctx context.Context, repo, bin string, report func(string)) 
 	if err != nil {
 		return agent.Config{}, fmt.Errorf("resolve OpenCode's data folder: %w", err)
 	}
-	return agent.Config{Repo: repo, Bin: bin, Version: agent.DetectVersion(ctx, bin), DataDir: data, Report: report}, nil
+	cfg := agent.Config{Repo: repo, Bin: bin, Version: agent.DetectVersion(ctx, bin), DataDir: data, Report: report}
+	if cfg.Database, err = agent.FindDatabase(ctx, cfg); err != nil {
+		return agent.Config{}, err //nolint:wrapcheck // it names OpenCode
+	}
+	if _, err := os.Stat(cfg.Database); errors.Is(err, fs.ErrNotExist) {
+		// Said before OpenCode takes the terminal, and logged.
+		msg := "warning: OpenCode's database " + cfg.Database + " isn't there yet. If OpenCode keeps its sessions in another file, its changes stream only when it exits."
+		fmt.Fprintln(errout, msg)
+		report(msg)
+	}
+	return cfg, nil
 }
 
 // Run is `entire stream opencode`: it runs opencode in this terminal and
@@ -130,7 +143,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 		return fmt.Errorf("resolve checkout: %w", err)
 	}
 	status := agentrun.NewStatus(errout, agent.AgentName, openCodeBinName, agent.NotStreaming)
-	cfg, err := openCodeConfig(ctx, project.Repo, bin, status.Line)
+	cfg, err := openCodeConfig(ctx, project.Repo, bin, status.Line, errout)
 	if err != nil {
 		return err
 	}
@@ -223,7 +236,7 @@ func Attach(ctx context.Context, o agentrun.Options, ref, id string, errout io.W
 		return fmt.Errorf("resolve checkout: %w", err)
 	}
 	status := agentrun.NewStatus(errout, agent.AgentName, openCodeBinName, agent.NotStreaming)
-	cfg, err := openCodeConfig(ctx, project.Repo, bin, status.Line)
+	cfg, err := openCodeConfig(ctx, project.Repo, bin, status.Line, errout)
 	if err != nil {
 		return err
 	}

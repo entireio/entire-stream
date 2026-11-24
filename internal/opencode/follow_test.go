@@ -162,7 +162,7 @@ func (o *fakeOpenCode) write(t *testing.T, name, content string) {
 // touch changes the database, as OpenCode writing a message does.
 func (o *fakeOpenCode) touch(t *testing.T) {
 	t.Helper()
-	f, err := os.OpenFile(filepath.Join(o.cfg.DataDir, "opencode.db-wal"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(o.cfg.database()+"-wal", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,6 +269,31 @@ func TestFollowFindsTheNewSession(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The database watched is the one Config names (OPENCODE_DB's, or a
+// release channel's), in a folder of its own: a change to it alone finds
+// and streams the session.
+func TestFollowWatchesTheDatabaseNamed(t *testing.T) {
+	t.Parallel()
+	o := newFakeOpenCode(t, "2.2.6")
+	o.cfg.Database = filepath.Join(t.TempDir(), "elsewhere", "opencode-dev.db")
+	if err := os.MkdirAll(filepath.Dir(o.cfg.Database), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Expect(t.Context(), o.cfg, o.cfg.Repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := &fakeStarter{}
+	end, done := follow(t, o, s, st)
+	o.exports(t, "v1_1.json")
+	o.sessions(t, testID, o.cfg.Repo)
+	o.touch(t)
+	waitFor(t, "the new session's stream", func() bool { return len(st.started()) == 1 })
+	waitFor(t, "its first export", func() bool { return testLogSize(o.cfg) > 0 })
+	close(end)
+	finished(t, done)
 }
 
 // Two new sessions in the launch folder at once: neither is streamed, and

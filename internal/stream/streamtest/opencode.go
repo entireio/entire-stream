@@ -26,6 +26,10 @@ const (
 // xdgDataHomeEnv holds OpenCode's data folder (opencode/ inside it).
 const xdgDataHomeEnv = "XDG_DATA_HOME"
 
+// openCodeDBEnv moves OpenCode's database file (relative: in its data
+// folder).
+const openCodeDBEnv = "OPENCODE_DB"
+
 // OpenCodeFixture is the path of an OpenCode export fixture of the
 // internal/opencode package's testdata.
 func OpenCodeFixture(t *testing.T, name string) string {
@@ -46,7 +50,8 @@ type FakeOpenCode struct {
 	folder string // its session list and exports
 }
 
-// NewFakeOpenCode is a fake opencode of version: it answers --version,
+// NewFakeOpenCode is a fake opencode of version: it answers --version and
+// prints its database file (honouring OPENCODE_DB),
 // takes that version's list and export commands only (OpenCode 2's with
 // --standalone), printing the list (List) and the exports (ExportAs) of its
 // folder, and otherwise, as the TUI, records its arguments and where it
@@ -55,6 +60,7 @@ type FakeOpenCode struct {
 //	list ID@DIR@UPDATED...  OpenCode's sessions are these
 //	export_as ID FIXTURE    exporting ID prints the fixture
 //	touch_db                OpenCode's database changed
+//	                        (OPENCODE_DB's, as opencode db path prints it)
 //	wait_log ID N           wait until the stream logged N lines of ID
 //
 // To a pipe it prints the list and an export as the real opencode may: their
@@ -69,13 +75,16 @@ func NewFakeOpenCode(t *testing.T, version, body string) FakeOpenCode {
 		t.Fatal(err)
 	}
 	t.Setenv(xdgDataHomeEnv, filepath.Join(base, "data-home"))
+	t.Setenv(openCodeDBEnv, "") // OpenCode's own database file, unless a test moves it
 	o.Bin = Script(t, "opencode", `F='`+o.folder+`'
 V='`+version+`'
 FIX='`+filepath.Dir(OpenCodeFixture(t, "v1_1.json"))+`'
 DB="$XDG_DATA_HOME/opencode"
 out() { if [ -p /dev/stdout ]; then head -c 65536 "$1"; else cat "$1"; fi; }
+db_file() { case "${OPENCODE_DB:-}" in "") echo "$DB/opencode.db";; /*|:memory:) echo "$OPENCODE_DB";; *) echo "$DB/$OPENCODE_DB";; esac; }
 case "$V:$*" in
 *:--version) echo "$V"; exit 0;;
+1.*:"db path"|2.*:"debug paths db") db_file; exit 0;;
 1.*:"session list --format json") out "$F/list.json" 2>/dev/null; exit 0;;
 1.*:"export "*) out "$F/export-$2.json"; exit;;
 2.*:"session list --standalone --format json --max-count "*) out "$F/list.json" 2>/dev/null || echo '[]'; exit 0;;
@@ -97,7 +106,7 @@ list() {
 	mv "$F/list.json.tmp" "$F/list.json"
 }
 export_as() { cp "$FIX/$2" "$F/export-$1.json.tmp"; mv "$F/export-$1.json.tmp" "$F/export-$1.json"; }
-touch_db() { mkdir -p "$DB"; printf x >> "$DB/opencode.db-wal"; }
+touch_db() { f=$(db_file); mkdir -p "$(dirname "$f")"; : >> "$f"; printf x >> "$f-wal"; }
 wait_log() {
 	n=0
 	while [ "$(cat "$ROOT/.entire/tmp/opencode/$1.redacted.jsonl" 2>/dev/null | wc -l)" -lt "$2" ]; do
@@ -144,14 +153,26 @@ func (o FakeOpenCode) ExportData(t *testing.T, id string, data []byte) {
 	}
 }
 
-// TouchDB changes OpenCode's database, as OpenCode writing a message does.
+// TouchDB changes OpenCode's database (OPENCODE_DB's, as the fake prints
+// it), as OpenCode writing a message does.
 func (o FakeOpenCode) TouchDB(t *testing.T) {
 	t.Helper()
-	db := filepath.Join(os.Getenv(xdgDataHomeEnv), "opencode")
-	if err := os.MkdirAll(db, 0o700); err != nil {
+	db := filepath.Join(os.Getenv(xdgDataHomeEnv), "opencode", "opencode.db")
+	switch v := os.Getenv(openCodeDBEnv); {
+	case filepath.IsAbs(v):
+		db = v
+	case v != "":
+		db = filepath.Join(filepath.Dir(db), v)
+	}
+	if err := os.MkdirAll(filepath.Dir(db), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	f, err := os.OpenFile(filepath.Join(db, "opencode.db-wal"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	main, err := os.OpenFile(db, os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = main.Close()
+	f, err := os.OpenFile(db+"-wal", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
