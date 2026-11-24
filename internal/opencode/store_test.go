@@ -211,6 +211,34 @@ func TestLogRecoversFromAWriteCutShort(t *testing.T) {
 	}
 }
 
+// A second write that fails before writing anything leaves the partial line
+// the first one left: the next write still starts on a line of its own, so
+// the message cut short is written whole, in its final state.
+func TestLogRecoversFromTwoFailedWrites(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	update(t, repo, testID, fixture(t, "v1_1.json"))
+	l, err := openLog(repo, testID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.close()
+	file := l.f
+	for _, n := range []int{20, 0} { // a partial line, then nothing
+		l.f = shortWriter{WriteCloser: file, n: n}
+		if _, _, err := l.update(fixture(t, "v1_2.json")); err == nil {
+			t.Fatalf("the write cut at %d returned no error", n)
+		}
+	}
+	l.f = file
+	if _, _, err := l.update(fixture(t, "v1_3.json")); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := fold(t, readLog(t, repo, testID)), wantFold(t, fixture(t, "v1_3.json")); !bytes.Equal(got, want) {
+		t.Fatalf("the log folds to\n%s\nwant\n%s", got, want)
+	}
+}
+
 // The lines a write cut short wrote whole are not written again: the next
 // write adds only what is missing.
 func TestLogWritesNoLineTwiceAfterAWriteCutShort(t *testing.T) {

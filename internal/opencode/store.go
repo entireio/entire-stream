@@ -293,8 +293,11 @@ func (l *sessionLog) update(exported []byte) (changed, drops int, err error) {
 	}
 	if err != nil {
 		// A write cut short may leave a partial line: the next one starts
-		// on a line of its own.
-		l.newline = n > 0 && buf.Bytes()[n-1] != '\n'
+		// on a line of its own. One that wrote nothing leaves the log as
+		// it was, a partial line it ended in included.
+		if n > 0 {
+			l.newline = buf.Bytes()[n-1] != '\n'
+		}
 		return 0, 0, fmt.Errorf("write the session log: %w", err)
 	}
 	l.newline = false
