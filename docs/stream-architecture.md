@@ -302,7 +302,8 @@ argument as Pi's `resolveToCwd` does: a leading `@` dropped, Unicode
 spaces made plain, `~` and `~/` the home folder; the root as given and
 resolved, and the working folder the header's cwd, resolved, so a
 launch, a resume and an attach give the same events; `bash` and
-extensions' tools are no edits). The stream format's tag, `pi/2`: a
+extensions' tools under other names are no edits; one replacing `edit`
+or `write` is counted, by name). The stream format's tag, `pi/2`: a
 stream recorded before edits were sent (untagged) starts again from seq 1
 rather than resume with its later events renumbered.
 

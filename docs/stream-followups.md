@@ -671,7 +671,8 @@ Missing features, gaps for less common options, and robustness.
     and Cursor (and OpenCode once it streams); Codex's is done
     (`internal/codex/edits.go`, its file changes), and Pi's
     (`internal/pi/edits.go`, its built-in `edit` and `write`; tools that
-    Pi extensions add aren't counted). Why: only Claude, Pi and Codex
+    Pi extensions add under other names aren't counted; one replacing `edit`
+    or `write` is). Why: only Claude, Pi and Codex
     sessions send `files.edited`, so `list --live --touching` never
     finds a Droid or Cursor session. Where: each agent package (an `edits.go` like
     `internal/claude`'s: its edit tools and path fields, its working

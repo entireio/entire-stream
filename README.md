@@ -378,7 +378,8 @@ Limits:
   and for whatever switches sessions inside a running Droid.
 - `files.edited` counts only edits through Claude's edit tools, Pi's
   built-in `edit` and `write` and Codex's file changes (not shell commands
-  such as `rm`, `mv` or `sed -i`, nor tools added by Pi extensions), only
+  such as `rm`, `mv` or `sed -i`, nor tools Pi extensions add under other
+  names; one that replaces `edit` or `write` is counted), only
   Claude, Pi and Codex sessions so far (Droid and Cursor sessions send
   none), and names no branch. An edit through a link or worktree outside the checkout isn't
   counted (Claude's own `.claude/worktrees/<name>/` are).

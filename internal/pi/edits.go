@@ -18,7 +18,10 @@ const formatEdits = "pi/2"
 // editTools are Pi's built-in file edit tools, as the CLI's Pi adapter
 // names them in tool_use blocks (Pi's edit and write, title-cased). Each
 // names the file it edits in its "path" argument. Pi's bash tool (rm, mv,
-// sed -i) and tools added by extensions are not edits here.
+// sed -i) and tools extensions add under other names are not edits here.
+// The adapter goes by name only, so an extension that replaces edit or
+// write (Pi's ssh.ts example, editing on a remote machine) is counted, its
+// paths taken as the checkout's: the session file can't tell them apart.
 var editTools = []string{"Edit", "Write"}
 
 // unicodeSpaces are the characters Pi's expandPath turns into a plain
