@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/entireio/entire-stream/internal/agentguide"
 	"github.com/entireio/entire-stream/internal/stream/claude"
 	"github.com/entireio/entire-stream/internal/stream/codex"
 	"github.com/entireio/entire-stream/internal/stream/cursor"
@@ -42,9 +43,10 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		return out.String() + errout.String() // -h writes to stderr
 	}
 	const contextFlag = "context"
+	const logs = ".entire/tmp/logs/"
 	streaming := []string{contextFlag} // claude's and attach's flags
-	top := []string{"entire stream [command]", "Run an agent here and stream its session:\n  claude ", "Other commands:\n  attach "}
-	for _, c := range []string{claude.Name, pi.Name, droid.Name, cursor.Name, codex.Name, attachCmd, listCmd, versionCmd} {
+	top := []string{"entire stream [command]", "Run an agent here and stream its session:\n  claude ", "Other commands:\n  agent-guide "}
+	for _, c := range []string{claude.Name, pi.Name, droid.Name, cursor.Name, codex.Name, attachCmd, listCmd, versionCmd, agentGuideCmd, initAgentsCmd} {
 		top = append(top, "\n  "+c+" ")
 	}
 	topFlags := []string{"h"} // cobra's -h, --help
@@ -53,16 +55,18 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		want  []string
 		flags []string // the flags it lists
 	}{
-		"(no command)": {run(), top, topFlags},
-		"-h":           {run("-h"), top, topFlags},
-		"help":         {run("help"), top, topFlags},
-		"help pi":      {run("help", "pi"), []string{piUsage, "Runs Pi in this terminal"}, streaming},
-		"claude -h":    {run("claude", "-h"), []string{claudeUsage, "-- --resume <session-id>", "-- --continue", "Log: .entire/tmp/logs/claude-"}, streaming},
-		"pi -h":        {run("pi", "-h"), []string{piUsage, "--continue", ".entire/tmp/logs/"}, streaming},
-		"codex -h":     {run("codex", "-h"), []string{codexUsage, "resume <session-id>", "resume --last", "saves in its home", ".entire/tmp/logs/"}, streaming},
-		"attach -h":    {run(attachCmd, "-h"), []string{attachUsage, "pi:<session-id>", "codex:<session-id>", "Ctrl-C", "entire stream list"}, streaming},
-		"list -h":      {run("list", "-h"), []string{listUsage, "claude:<session-id>", "pi:<session-id>", "codex:<session-id>", "--live"}, strings.Fields(contextFlag + " json live touching")},
-		"version -h":   {run("version", "-h"), []string{versionUsage, ".entire/tmp/logs/"}, nil},
+		"(no command)":   {run(), top, topFlags},
+		"-h":             {run("-h"), top, topFlags},
+		"help":           {run("help"), top, topFlags},
+		"help pi":        {run("help", "pi"), []string{piUsage, "Runs Pi in this terminal"}, streaming},
+		"claude -h":      {run("claude", "-h"), []string{claudeUsage, "-- --resume <session-id>", "-- --continue", "Log: .entire/tmp/logs/claude-"}, streaming},
+		"pi -h":          {run("pi", "-h"), []string{piUsage, "--continue", logs}, streaming},
+		"codex -h":       {run("codex", "-h"), []string{codexUsage, "resume <session-id>", "resume --last", "saves in its home", logs}, streaming},
+		"attach -h":      {run(attachCmd, "-h"), []string{attachUsage, "pi:<session-id>", "codex:<session-id>", "Ctrl-C", "entire stream list"}, streaming},
+		"list -h":        {run("list", "-h"), []string{listUsage, "claude:<session-id>", "pi:<session-id>", "codex:<session-id>", liveArg}, strings.Fields(contextFlag + " json live touching")},
+		"version -h":     {run("version", "-h"), []string{versionUsage, logs}, nil},
+		"agent-guide -h": {run(agentGuideCmd, "-h"), []string{"entire stream agent-guide", "Writes nothing"}, nil},
+		"init-agents -h": {run(initAgentsCmd, "-h"), []string{"entire stream init-agents [--remove]", "AGENTS.md and CLAUDE.md", "no agent's settings"}, []string{"remove"}},
 	}
 	flagLine := regexp.MustCompile(`(?m)^  -([a-z][a-z-]*)`)
 	for name, h := range helps {
@@ -109,12 +113,13 @@ func TestAgentHelpHasEveryCommandsHelp(t *testing.T) {
 	if decoded.Name != "stream" {
 		t.Errorf("agent-help --json name = %q", decoded.Name)
 	}
-	top := must("-h")
+	// The agents' guide comes first: when to use entire stream.
+	top := "When to use:\n\n" + agentguide.Guide + "\n" + must("-h")
 	for name, text := range map[string]string{agentHelpCmd: must(agentHelpCmd), "agent-help --json": decoded.Help} {
 		if !strings.HasPrefix(text, top) {
-			t.Errorf("%s does not start with entire stream -h:\n%s", name, text)
+			t.Errorf("%s does not start with the guide and entire stream -h:\n%s", name, text)
 		}
-		for _, cmd := range []string{claude.Name, pi.Name, droid.Name, cursor.Name, codex.Name, attachCmd, listCmd, versionCmd} {
+		for _, cmd := range []string{claude.Name, pi.Name, droid.Name, cursor.Name, codex.Name, attachCmd, listCmd, versionCmd, agentGuideCmd, initAgentsCmd} {
 			if own := must(cmd, "-h"); !strings.Contains(text, "## entire stream "+cmd+"\n\n"+own) {
 				t.Errorf("%s lacks %s's help:\n%s", name, cmd, text)
 			}

@@ -36,14 +36,17 @@ entire stream attach codex:<session-id> [--context NAME]   the same, for a Codex
 entire stream list                                         the sessions streamed from this checkout, as claude:<id>, pi:<id>, droid:<id>, cursor:<id> and codex:<id>
 entire stream list --live [--touching [paths…]] [--json] [--context NAME]  the repo's live sessions in Entire
 entire stream version                                      this build: release (or pseudo-) version and commit
+entire stream agent-guide                                  the guide for coding agents: check live sessions before editing
+entire stream init-agents [--remove]                       put that guide in this repo's AGENTS.md and CLAUDE.md
 entire stream agent-help [command] [--json]
 ```
 
 `entire stream` on its own (or `-h`, `help`) does nothing but list these
 subcommands; `entire stream <command> -h` (or `entire stream help <command>`)
 is each one's own help, with its flags. `entire stream agent-help` (what
-`entire agent-help stream` shows) is the list followed by every command's
-help; `agent-help <command>` is that command's.
+`entire agent-help stream` shows) starts with the guide for coding agents
+("When to use", [below](#a-guide-for-coding-agents)), then the list followed
+by every command's help; `agent-help <command>` is that command's.
 
 Prerequisites:
 
@@ -351,17 +354,81 @@ access you see only your own. Nothing tells you or the agent on its own
 while a session streams: `entire stream claude`, `pi`, `codex` and `attach` only send the
 edits (telling the person or the agent automatically is to be designed
 with collaboration and comments, [follow-up 83](docs/stream-followups.md)).
+An agent can be asked to check before it edits: see
+[a guide for coding agents](#a-guide-for-coding-agents).
 
 `entire stream list --live` lists the repo's live sessions in Entire
-(session, agent, owner, last event); with `--touching`, only those that
+(session, agent, owner, last event and TASK, the owner's first prompt on
+one line, cut to 60 characters); with `--touching`, only those that
 edited the paths given (relative to the current folder, at most 100; the
 flags may come before or after them, and a path starting with `-` goes
 after `--`) or, with none, a file changed in the working tree (`git
 status`, the first 100), with the paths each touched. `--json` prints the
 server's items (`{"sessions":[…]}`). It writes nothing; `list` without
-`--live` stays local and needs no login. An Entire server without the
+`--live` stays local and needs no login. Run by an agent that `entire
+stream <agent>` started, it marks the agent's own session: `(this
+session)` before its TASK, `"self": true` in `--json` (the command gives
+the agent `ENTIRE_STREAM_SELF`, naming its run and checkout). Sessions of
+the logged-in account show `(you)` after the OWNER, `"you": true` in
+`--json`. An Entire server without the
 touching filter would list every live session: `--touching` then fails
 saying so, rather than show sessions that touched nothing.
+
+### A guide for coding agents
+
+`entire stream agent-guide` prints a short guide that tells a coding agent
+to check teammates' live sessions twice. At the start of a task, `entire
+stream list --live --json`: if another session's first prompt looks like
+the same or a related issue, even in other files, stop and tell the user
+who, in which agent and what they asked. Before it edits a file, `entire
+stream list --live --touching <path>`: if another live session edited it,
+stop and tell the user who, in which agent and on which file. Either way
+the agent doesn't edit until the user answers; the user decides. It leaves
+out its own session (marked `self`), and treats the user's other sessions
+(marked `you`) as it treats a teammate's. `entire
+stream agent-help` starts with the same text.
+
+To have every agent in a repo follow it, run in the checkout:
+
+```sh
+entire stream init-agents            # writes .entire/stream-guide.md and a block pointing to it
+entire stream init-agents --remove   # takes them out
+```
+
+It writes the guide to `.entire/stream-guide.md` and adds a short block
+pointing to it to `AGENTS.md` and `CLAUDE.md` at the checkout's root
+(creating them when missing), with lines of the file's own ending (LF or
+CRLF). Claude Code, Codex, OpenCode, Cursor, Droid and Pi read those files, so their
+agents get the guide at the start of each session.
+
+- Only its own block changes: its begin and end markers (`entire-stream:begin`
+  and `entire-stream:end` HTML comments) count only as lines of their own
+  outside code blocks. Everything else in the files stays as it is,
+  Entire's other plugins' blocks (such as brain's `entire-agent` block)
+  included. A second run changes nothing.
+- A marker anywhere else (quoted in a sentence, inside a code block) or
+  markers that don't pair are refused, with nothing written.
+- A `CLAUDE.md` that is a link to `AGENTS.md`, a hard link of it, or a link
+  git checked out as a plain file (`core.symlinks=false`, Git for Windows'
+  default) gets the block once, in `AGENTS.md`. So does a `CLAUDE.md` that
+  imports `AGENTS.md` (an `@AGENTS.md` line).
+- Any other link, a hard link to a file outside the pair, a `.entire` or
+  guide file that is a link, or a file the block would push past 4 MiB is
+  refused before anything is written.
+- `--remove` gives the files back as they were before the block went in:
+  the line before it, a missing final newline and an empty file are kept,
+  and a file is deleted only when it holds the block alone (as when
+  `init-agents` created it). The `.entire` folder is left, even when
+  `init-agents` created it: Entire's other tools keep files there, and git
+  doesn't track an empty folder.
+- No agent's settings are touched and no hooks are installed. Commit the
+  files to share the guide.
+
+The check only sees edits made with agents' edit tools: a file changed by a
+shell command (`sed -i`, `mv`, a formatter) isn't in `files.edited`
+([follow-up 80](docs/stream-followups.md)). `entire stream list` only reads,
+so the guide tells the agent to run it on its own; `init-agents` is the
+user's to run.
 
 Limits:
 
