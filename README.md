@@ -475,8 +475,9 @@ after `download` for another one. To update, run the `gh release download …
 | tar …` line again: the installed plugin is a link to `$dir/entire-stream`,
 so the next run uses the new build without reinstalling. `entire plugin
 upgrade stream` (and the background self-update, follow-up 61) only updates
-plugins installed from the index or a repository, so it does nothing for
-this install.
+plugins installed from the index or a repository: for this install it
+fails ("has no install manifest"), and the background self-update logs that
+to `self-update.log` at most hourly.
 
 Either way, after installing, run `entire stream init-agents` in a checkout
 to have the coding agents there check teammates' live sessions before they

@@ -42,7 +42,7 @@ func TestPluginMetadata(t *testing.T) {
 		t.Errorf("name %q isn't one the CLI lists", meta.Name)
 	}
 	if !meta.AgentHelp {
-		t.Error("agent_help isn't true: `entire agent-help` won't point agents at `entire stream agent-help`")
+		t.Error("agent_help isn't true: `entire agent-help` won't point agents at `entire agent-help stream`")
 	}
 	if err := checkDescription(meta.Description); err != nil {
 		t.Error(err)
@@ -63,9 +63,11 @@ func TestPluginMetadataChecks(t *testing.T) {
 		"no\u00a0break",
 		"zero\u200bwidth",
 		"variation\ufe0fselector",
+		"hangul\u3164filler",
+		"halfwidth\uffa0filler",
 	} {
 		if checkDescription(d) == nil {
-			t.Errorf("description %q passed; the CLI drops it", d)
+			t.Errorf("description %q passed; the CLI drops or cuts it", d)
 		}
 	}
 	if err := checkDescription("Check a teammate's live session (files, tasks) — 100% read-only"); err != nil {
@@ -80,17 +82,19 @@ func decodePluginMetadata(data []byte) (pluginMetadata, error) {
 }
 
 // checkDescription applies the CLI's rule for the line `entire agent-help`
-// shows: one line of at most 100 characters, only letters, numbers,
-// punctuation, symbols and plain spaces.
+// shows: one line, only letters, numbers, punctuation, symbols and plain
+// spaces, and not the Hangul fillers (letters that show blank), or the CLI
+// drops it; and at most 100 characters, or the CLI cuts it to 99 and "…".
 func checkDescription(d string) error {
 	if strings.TrimSpace(d) == "" {
 		return errors.New("description is empty")
 	}
 	if n := len([]rune(d)); n > 100 {
-		return fmt.Errorf("description is %d characters, more than the CLI's 100", n)
+		return fmt.Errorf("description is %d characters; the CLI cuts it past 100", n)
 	}
 	for _, r := range d {
-		if r != ' ' && !unicode.In(r, unicode.L, unicode.N, unicode.P, unicode.S) {
+		hangulFiller := r == '\u115f' || r == '\u1160' || r == '\u3164' || r == '\uffa0'
+		if hangulFiller || (r != ' ' && !unicode.In(r, unicode.L, unicode.N, unicode.P, unicode.S)) {
 			return fmt.Errorf("description has %U, for which the CLI drops it", r)
 		}
 	}

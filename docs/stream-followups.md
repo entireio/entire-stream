@@ -208,7 +208,8 @@ Sessions or content users lose in ordinary use, and what blocks a wider release.
     line) names the build. `entire-plugin.yml` names the plugin `stream`,
     describes it, and sets `agent_help: true`, so a CLI with entireio/cli#3180
     lists it under the plugins with agent guidance in `entire agent-help` and
-    points agents at `entire stream agent-help`
+    points agents at `entire agent-help stream` (which runs `entire stream
+    agent-help`)
     (`cmd/entire-stream/plugin_test.go` keeps the file to the CLI's rules).
     The CLI reads that file from the repository's root at the release tag and
     downloads `entire-stream_<version>_<os>_<arch>` archives, checked against
@@ -223,7 +224,10 @@ Sessions or content users lose in ordinary use, and what blocks a wider release.
     (first audit the git history: secrets, fixtures, the `docs/superpowers`
     specs that are in it) or have the CLI download release assets with a
     login (entireio/cli, e.g. the `gh` token; it would help any internal
-    plugin); then add `stream` to entireio/plugin-index and drop the README's
+    plugin); then add `stream` to entireio/plugin-index, with the same
+    description as `entire-plugin.yml` (`entire plugin info` and `search`
+    show the index entry's; only `entire agent-help` shows the file's), and
+    drop the README's
     `gh release download` steps. Windows archives are `.zip` (holding
     `entire-stream.exe`; the CLI tries `.zip` first on Windows), macOS and
     Linux ones `.tar.gz`: check `entire plugin install` unpacks the Windows
@@ -297,7 +301,8 @@ Sessions or content users lose in ordinary use, and what blocks a wider release.
     a plain HTTPS GET, so an upgrade from a non-public repo may fail (it
     would show in `self-update.log`). And `entire plugin upgrade` only
     upgrades plugins installed from the index or a repository: for the
-    README's `gh release download` install (a local plugin) it does nothing,
+    README's `gh release download` install (a local plugin) it fails ("has
+    no install manifest", logged to `self-update.log` at most hourly),
     so until the index install exists (follow-up 20) testers update by
     running the download again. On Windows this needs a CLI with
     entireio/cli#3074: earlier ones can't replace a running
