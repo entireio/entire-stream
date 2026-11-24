@@ -11,7 +11,7 @@
 import type { ExtensionAPI } from "@mariozechner/pi-coding-agent";
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 type Live = { sessionId?: unknown; agent?: unknown; you?: unknown; owner?: { login?: unknown; label?: unknown } | null; touching?: unknown };
 
@@ -36,9 +36,10 @@ function absolute(path: string, cwd: string): string {
 	return isAbsolute(p) ? p : resolve(cwd, p);
 }
 
-// real is p with links resolved, so a file reached through a linked folder
-// is checked under the name a teammate's agent wrote it by. A file that
-// doesn't exist yet is resolved through its nearest existing folder.
+// real is p with links resolved. Agents record the paths they edit as they
+// spelled them, so the check asks about both spellings: a file reached
+// through a link is found under either name. A file that doesn't exist yet
+// is resolved through its nearest existing folder.
 function real(p: string): string {
 	try {
 		return realpathSync(p);
@@ -49,17 +50,23 @@ function real(p: string): string {
 }
 
 // checkoutOf is the checkout holding cwd (the nearest folder with a .git),
-// links resolved, or "" when there is none.
-function checkoutOf(cwd: string): string {
+// as spelled and with links resolved, or none.
+function checkoutOf(cwd: string): string[] {
 	for (let dir = resolve(cwd); ; dir = dirname(dir)) {
-		if (existsSync(join(dir, ".git"))) return real(dir);
-		if (dirname(dir) === dir) return "";
+		if (existsSync(join(dir, ".git"))) return [dir, real(dir)];
+		if (dirname(dir) === dir) return [];
 	}
+}
+
+// inside reports whether p is a file below root.
+function inside(p: string, root: string): boolean {
+	const rel = relative(root, p);
+	return rel !== "" && rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel);
 }
 
 export default function (pi: ExtensionAPI) {
 	let noted = false;
-	const checkouts = new Map<string, string>();
+	const checkouts = new Map<string, string[]>();
 	pi.on("session_start", () => {
 		noted = false;
 	});
@@ -70,10 +77,11 @@ export default function (pi: ExtensionAPI) {
 		// Outside the checkout no teammate's session can be on the file, and
 		// entire stream would refuse the path: no check, and no note.
 		if (!checkouts.has(ctx.cwd)) checkouts.set(ctx.cwd, checkoutOf(ctx.cwd));
-		const root = checkouts.get(ctx.cwd) ?? "";
-		const file = real(absolute(path, ctx.cwd));
-		const rel = root === "" ? "" : relative(root, file);
-		if (root !== "" && (rel === "" || rel.startsWith("..") || isAbsolute(rel))) return;
+		const roots = checkouts.get(ctx.cwd) ?? [];
+		const written = absolute(path, ctx.cwd);
+		const files = [...new Set([written, real(written)])];
+		const asked = roots.length === 0 ? files : files.filter((f) => roots.some((r) => inside(f, r)));
+		if (asked.length === 0) return;
 		const note = (why: string) => {
 			if (noted) return;
 			noted = true;
@@ -81,7 +89,7 @@ export default function (pi: ExtensionAPI) {
 		};
 		let sessions: Live[];
 		try {
-			const r = await pi.exec("entire", ["stream", "list", "--live", "--json", "--touching", "--", file], {
+			const r = await pi.exec("entire", ["stream", "list", "--live", "--json", "--touching", "--", ...asked], {
 				cwd: ctx.cwd,
 				timeout: 5000,
 				signal: ctx.signal,

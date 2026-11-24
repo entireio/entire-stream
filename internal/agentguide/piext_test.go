@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -251,5 +252,45 @@ func TestPiExtensionChecksTheFileAsPiWritesIt(t *testing.T) {
 	_, args = runPiExtension(t, `{"sessions":[]}`, 0, piStep{Tool: writeTool, Path: "src/new\u00a0file.go", HasUI: true})
 	if !strings.HasSuffix(args, "/src/new file.go\n") {
 		t.Errorf("entire got %q; want the non-breaking space made plain, as Pi writes it", args)
+	}
+}
+
+// Agents record edited paths as they spell them, so through a link the
+// check asks about both spellings: CLAUDE.md linking to AGENTS.md is asked
+// as both, and a folder linking outside the checkout as written (inside), not
+// skipped. A file whose name starts with ".." is still in the checkout.
+func TestPiExtensionAsksAboutBothSpellingsOfALink(t *testing.T) {
+	t.Parallel()
+	skipOnWindows(t, "symbolic links")
+	repo := t.TempDir()
+	write(t, repo, ".git/HEAD", "ref: refs/heads/main\n")
+	write(t, repo, "AGENTS.md", "# Agents\n")
+	if err := os.Symlink("AGENTS.md", filepath.Join(repo, "CLAUDE.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(repo, "docs")); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string][]string{
+		"CLAUDE.md":  {"/CLAUDE.md", "/AGENTS.md"},
+		"docs/x.md":  {"/docs/x.md"},
+		"..notes.md": {"/..notes.md"},
+	} {
+		_, args := runPiExtension(t, `{"sessions":[]}`, 0, piStep{Tool: editTool, Path: path, HasUI: true, Cwd: repo})
+		parts := strings.SplitN(args, "--\n", 2)
+		asked := strings.Split(strings.TrimSuffix(parts[len(parts)-1], "\n"), "\n")
+		endsIn := func(p string, ends []string) bool {
+			return slices.ContainsFunc(ends, func(e string) bool { return strings.HasSuffix(p, e) })
+		}
+		for _, w := range want {
+			if !slices.ContainsFunc(asked, func(a string) bool { return strings.HasSuffix(a, w) }) {
+				t.Errorf("%s: entire asked about %q, missing one ending %q", path, asked, w)
+			}
+		}
+		for _, a := range asked {
+			if !endsIn(a, want) { // e.g. the link's outside target
+				t.Errorf("%s: entire asked about %q, beyond %q", path, a, want)
+			}
+		}
 	}
 }

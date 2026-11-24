@@ -435,9 +435,10 @@ to ask (`pi -p`, JSON mode). On a no, Pi is told not to retry but to tell
 you who is on the file and ask how to go on. Your own Pi session is left
 out, and your other sessions are named as yours. Logins, agent names and
 paths reach Pi's model in quotes, marked as teammates' data, not
-instructions. The file checked is the one Pi writes (links resolved,
-Unicode spaces made plain, as Pi does); a file outside the checkout isn't
-checked. If the check can't run (entire stream not installed, not logged
+instructions. The file checked is the one Pi writes (Unicode spaces made
+plain, as Pi does), under both its spelling and its linked-to name, since
+agents record paths as they spell them; a file outside the checkout under
+both isn't checked. If the check can't run (entire stream not installed, not logged
 in, no answer in 5 seconds), the edit goes ahead and Pi shows one note per
 session. Like the
 guide, it only sees edits made with agents' edit tools, and not Pi's

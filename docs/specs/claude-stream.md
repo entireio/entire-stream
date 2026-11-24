@@ -876,10 +876,11 @@ that change files; `bash` is not parsed): it runs `entire stream list
 --live --json --touching -- <path>` with `pi.exec` (no shell, 5 s
 timeout), the path being the file Pi writes (Pi's `expandPath`: a leading
 `@` dropped, its Unicode spaces made plain, `~` expanded, resolved against
-Pi's folder) with links resolved, so a file reached through a linked folder
-is checked by its real name; a file outside the checkout (the nearest
-folder with a `.git` above Pi's) is not checked, since `list --touching`
-refuses it and no session can be on it. It leaves out the session whose `sessionId` is Pi's own
+Pi's folder), asked as spelled and with links resolved (agents record
+edited paths as they spell them, so `CLAUDE.md` linking to `AGENTS.md` is
+asked as both); a spelling outside the checkout (the nearest folder with a
+`.git` above Pi's) is left out, since `list --touching` refuses it, and a
+file outside under both is not checked. It leaves out the session whose `sessionId` is Pi's own
 (`ctx.sessionManager.getSessionId()`, the id `entire stream pi` streams
 under), and when another is listed asks with `ctx.ui.select` (No first,
 so Enter alone doesn't let the edit through), naming the
