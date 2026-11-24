@@ -715,7 +715,8 @@ Missing features, gaps for less common options, and robustness.
     edit. It writes `.claude/settings.json`, so it stays opt-in and needs
     its own review (a second exception to passive observation). Where:
     `internal/agentguide`, a hidden `entire stream` subcommand the hook
-    runs.
+    runs. Pi's has been built this way (97: `init-agents --pi`, the
+    user's explicit opt-in, writing a project file, not Pi's settings).
 
 - **96. The agent's own session when it wasn't launched by `entire
     stream`.** _(Agent guide)_ What: mark the caller's own session "self" in
@@ -727,7 +728,7 @@ Missing features, gaps for less common options, and robustness.
     the guide falls back to "you" (the token's account owns the session)
     and the agent's own judgement (the user's session, in its agent, with
     its task as first prompt). Where: `agentrun.ListLive`, from something
-    the agent itself exposes to its shell commands (Pi's extension in #61
+    the agent itself exposes to its shell commands (Pi's extension, `init-agents --pi`,
     leaves out its session by Pi's session ID; Claude Code, Codex and
     OpenCode would each need one).
 
@@ -739,8 +740,17 @@ Missing features, gaps for less common options, and robustness.
     context from AGENTS.md (it quoted it when asked), and with the same
     text passed through `--append-system-prompt`, yet edited a file another
     live session had edited without running the check, every time.
-    Claude Code and Codex ran it. Where: `internal/agentguide`, per agent;
-    for Pi, an extension that runs the check before its edit tools.
+    Claude Code and Codex ran it. Where: `internal/agentguide`, per agent.
+    Pi's is done, opt-in: `entire stream init-agents --pi` writes
+    `.pi/extensions/entire-stream.ts`, which runs `list --live --json
+    --touching` before Pi's `edit` and `write` and asks the user (blocks
+    with no UI) when another live session edited the file; `--remove`
+    deletes it. Left: Codex, Droid and Cursor; and for Pi, its `bash`
+    tool's file changes, a Pi started below the checkout's root (Pi
+    loads `.pi/extensions` from the folder it starts in only), and paths
+    that differ from a teammate's only in letter case on a case-insensitive
+    disk (macOS): the server compares paths exactly, so `SRC/a.ts` and
+    `src/a.ts` don't match (the same holds for the guide's check).
 
 - **98. Plugins in the CLI's `entire agent-help`.** _(Agent guide)_ What:
     list installed plugins, with a one-line "when to use", in the CLI's
