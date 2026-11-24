@@ -77,6 +77,53 @@ const NotStreaming = "Not streaming OpenCode session"
 // nil end never closes. It returns an error only when the file watch
 // fails.
 func Follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-chan struct{}) error {
+	return followWith(ctx, cfg, s, sessions, end, realClock{}, watchDatabase)
+}
+
+// clock is the time Follow keeps: realClock, or a test's, run by hand.
+type clock interface {
+	Now() time.Time
+	After(d time.Duration) <-chan time.Time
+	// Ticker ticks every d until stop is called.
+	Ticker(d time.Duration) (ticks <-chan time.Time, stop func())
+}
+
+type realClock struct{}
+
+func (realClock) Now() time.Time                         { return time.Now() }
+func (realClock) After(d time.Duration) <-chan time.Time { return time.After(d) }
+func (realClock) Ticker(d time.Duration) (<-chan time.Time, func()) {
+	t := time.NewTicker(d)
+	return t.C, t.Stop
+}
+
+// watcher is what Follow needs of trigger.FileWatch.
+type watcher interface {
+	Events() <-chan trigger.Event
+	Errors() <-chan error
+	Settle()
+	Settled() <-chan struct{}
+	Close() error
+}
+
+// watchDatabase watches database file db and its write-ahead log, in their
+// folder.
+func watchDatabase(db string) (watcher, error) {
+	watch, err := trigger.NewFileWatch(trigger.Options{})
+	if err != nil {
+		return nil, fmt.Errorf("opencode: %w", err)
+	}
+	names := dbFiles(db)
+	if err := watch.Watch(&trigger.Folder{Home: filepath.Dir(db)}, func(n string) bool { return slices.Contains(names, n) }); err != nil {
+		_ = watch.Close()
+		return nil, fmt.Errorf("opencode: watch OpenCode's database: %w", err)
+	}
+	return watch, nil
+}
+
+// followWith is Follow, keeping time with clk and watching the database
+// with watch.
+func followWith(ctx context.Context, cfg Config, s Session, sessions Starter, end <-chan struct{}, clk clock, watch func(db string) (watcher, error)) error {
 	if !s.found {
 		return errors.New("opencode: Follow needs a session from Expect, Locate or Latest")
 	}
@@ -86,17 +133,13 @@ func Follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-
 	if cfg.FinalFlush <= 0 {
 		cfg.FinalFlush = defaultFinalFlush
 	}
-	watch, err := trigger.NewFileWatch(trigger.Options{})
-	if err != nil {
-		return fmt.Errorf("opencode: %w", err)
-	}
-	defer func() { _ = watch.Close() }()
 	db := cfg.database()
-	names := dbFiles(db)
-	if err := watch.Watch(&trigger.Folder{Home: filepath.Dir(db)}, func(n string) bool { return slices.Contains(names, n) }); err != nil {
-		return fmt.Errorf("opencode: watch OpenCode's database: %w", err)
+	w, err := watch(db)
+	if err != nil {
+		return err
 	}
-	f := &follower{ctx: ctx, cfg: cfg, starter: sessions, s: s, reported: map[string]bool{}, db: db}
+	defer func() { _ = w.Close() }()
+	f := &follower{ctx: ctx, cfg: cfg, clock: clk, starter: sessions, s: s, reported: map[string]bool{}, db: db}
 	defer f.stop()
 	f.look(true)
 	if f.sess == nil && !f.refused {
@@ -106,12 +149,12 @@ func Follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-
 			f.cfg.Report("Waiting for OpenCode session " + s.ID)
 		}
 	}
-	ticker := time.NewTicker(poll)
-	defer ticker.Stop()
+	ticks, stopTicks := clk.Ticker(poll)
+	defer stopTicks()
 	var due <-chan time.Time
 	arm := func() {
 		if due == nil && !f.ending {
-			due = time.After(max(0, time.Until(f.last.Add(minGap))))
+			due = clk.After(max(0, f.last.Add(minGap).Sub(clk.Now())))
 		}
 	}
 	for {
@@ -123,17 +166,17 @@ func Follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-
 			return nil
 		case <-end:
 			end, f.ending, due = nil, true, nil
-			watch.Settle()
-		case ev := <-watch.Events():
+			w.Settle()
+		case ev := <-w.Events():
 			if ev.Folder == nil {
 				f.cfg.Report("File notifications overflowed; checking OpenCode's database again.")
 			}
 			if !f.ending {
 				arm()
 			}
-		case <-ticker.C:
+		case <-ticks:
 			if !f.ending {
-				if time.Now().Before(f.activeUntil) {
+				if clk.Now().Before(f.activeUntil) {
 					f.again = true
 				}
 				arm()
@@ -143,11 +186,11 @@ func Follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-
 			if !f.ending {
 				f.look(f.again)
 			}
-		case <-watch.Settled():
+		case <-w.Settled():
 			f.look(true)
 			f.finish()
 			return nil
-		case err := <-watch.Errors():
+		case err := <-w.Errors():
 			return fmt.Errorf("opencode: %w", err)
 		}
 	}
@@ -156,6 +199,7 @@ func Follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-
 type follower struct {
 	ctx       context.Context
 	cfg       Config
+	clock     clock
 	starter   Starter
 	s         Session // ID is set once a new session is found
 	reported  map[string]bool
@@ -220,7 +264,7 @@ func (f *follower) look(force bool) {
 	}
 	confirming := f.confirming
 	f.again, f.confirming = false, false
-	defer func() { f.print, f.last = f.fingerprint(), time.Now() }()
+	defer func() { f.print, f.last = f.fingerprint(), f.clock.Now() }()
 	if f.s.ID == "" && !f.discover() {
 		return
 	}
@@ -234,7 +278,7 @@ func (f *follower) look(force bool) {
 		changed, drops, err = f.log.update(exported)
 		switch {
 		case changed+drops > 0:
-			f.again, f.activeUntil = true, time.Now().Add(active)
+			f.again, f.activeUntil = true, f.clock.Now().Add(active)
 			f.sess.Changed()
 		case !confirming && f.fingerprint() != before:
 			// The database changed while opencode ran: its own touch, or

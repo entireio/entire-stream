@@ -2,6 +2,7 @@ package opencode
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -430,5 +431,87 @@ func TestOpenCodeExitCode(t *testing.T) {
 	var exit *agentrun.ExitCodeError
 	if !errors.As(err, &exit) || exit.Code != 4 || exit.Agent != openCodeBinName {
 		t.Fatalf("err = %v, want opencode's exit code 4", err)
+	}
+}
+
+// A session attached, then stopped (Ctrl-C), whose log the stop left cut
+// short (a partial last line, as a process killed mid-write leaves), is
+// resumed by the next run on the same stream: what the server had is not
+// sent again, nothing is lost, the partial line is no event, and the
+// records fold to the session's last export.
+func TestOpenCodeResumesAStoppedStream(t *testing.T) {
+	for _, v := range openCodeVersions {
+		t.Run(v.version, func(t *testing.T) {
+			dir := streamtest.Checkout(t)
+			repo, err := filepath.EvalSymlinks(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			in, api := streamtest.NewIngest(t)
+			o := streamtest.NewFakeOpenCode(t, v.version, "touch_db\n")
+			o.List(t, v.id+"@"+repo+"@5")
+			o.ExportAs(t, v.id, v.first)
+			liveEnv(t, dir, o, api)
+
+			ctx, cancel := context.WithCancel(t.Context())
+			var term streamtest.SyncBuffer
+			done := make(chan error, 1)
+			go func() { done <- Attach(ctx, agentrun.Options{}, Name+":"+v.id, v.id, &term) }()
+			streamtest.WaitFor(t, "the attached session's records", func() bool {
+				return slices.Contains(in.Stored(v.id), streamtest.KindRecords)
+			})
+			cancel()
+			if err := <-done; err != nil {
+				t.Fatalf("attach: %v\n%s", err, term.String())
+			}
+			first := in.Stored(v.id)
+			if slices.Contains(first, streamtest.KindClose) {
+				t.Fatalf("a stopped attach closed the session: %v", first)
+			}
+			log := filepath.Join(dir, ".entire", "tmp", "opencode", v.id+".redacted.jsonl")
+			f, err := os.OpenFile(log, os.O_APPEND|os.O_WRONLY, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.WriteString(`{"info":{"id":"msg_cut`); err != nil {
+				t.Fatal(err)
+			}
+			_ = f.Close()
+
+			o.ExportAs(t, v.id, v.grown)
+			term = streamtest.SyncBuffer{}
+			if err := Run(t.Context(), []string{"--", "-s", v.id}, strings.NewReader(""), &term, &term); err != nil {
+				t.Fatalf("err = %v\n%s", err, term.String())
+			}
+			got := in.Stored(v.id)
+			if streams := in.StreamIDs(v.id); len(streams) != 1 {
+				t.Fatalf("%d streams, want the stopped one resumed\n%s", len(streams), streamtest.StatusLogs(t, dir))
+			}
+			if !slices.Equal(got[:len(first)], first) || got[len(got)-1] != streamtest.KindClose {
+				t.Fatalf("stored %v after %v, want it continued and closed", got, first)
+			}
+			seqs := map[int]int{}
+			for _, body := range in.Received() {
+				var req struct {
+					Events []struct {
+						Seq int `json:"seq"`
+					} `json:"events"`
+				}
+				if err := json.Unmarshal(body, &req); err != nil {
+					t.Fatal(err)
+				}
+				for _, e := range req.Events {
+					seqs[e.Seq]++
+				}
+			}
+			for seq, n := range seqs {
+				if n > 1 {
+					t.Errorf("event %d was sent %d times", seq, n)
+				}
+			}
+			if got, want := streamedFold(t, in, v.id), convertedFixture(t, v.grown); !bytes.Equal(got, want) {
+				t.Fatalf("streamed records fold to\n%s\nwant (Convert of the last export)\n%s", got, want)
+			}
+		})
 	}
 }

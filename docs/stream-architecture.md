@@ -669,7 +669,9 @@ noted once it runs and counted once it completed, from the next export.
 Shell commands are no edits.
 
 **Promises:** only the given session is exported (before it is known, only
-the session list is read). Its log is trusted as the session's own: the
+the session list is read). `Follow` keeps time and watches the database
+through two small interfaces (`clock`, `watcher`; the real ones are
+`time` and `trigger.FileWatch`), so tests step its timing by hand. Its log is trusted as the session's own: the
 command (`internal/stream/opencode`, which runs git through
 `agentrun.Tracked`) refuses `run`, `attach` and `list` when git tracks a
 file in `LogFolder` (`.entire/tmp/opencode`), before `opencode` runs, since

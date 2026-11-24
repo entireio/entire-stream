@@ -1268,6 +1268,27 @@ Each package with fakes at its boundary:
 - `claude`: transcript files written line by line, with a recording
   `Starter`; a subagent's edits on its child stream, Claude worktrees
   re-rooted.
+- `opencode`: a fake `opencode` script (list, export, a failing, held or
+  database-touching export) with a recording `Starter`; `Follow`'s timing
+  on a clock and a database watch the test steps by hand (`followWith`;
+  nothing slept): the 2 s poll (a change no notification told of is found;
+  after the active 10 s an unchanged database exports nothing), the 1 s gap
+  (a notification right after a run waits for the rest of it; two in one
+  gap are one export), one export more after a change and one confirming
+  export for a quiet one with no loop, a change made while `opencode` ran
+  exported while active, a notification during an export not lost, a
+  failed export marked and reported once and unmarked by the next that
+  works, a stream that can't start retried on the next change, the end
+  during an export (nothing more until the database settled, then a last
+  export, then ended and flushed), Ctrl-C during an export (stopped, not
+  ended, no failure marked), a log left with a partial line resumed
+  without a line twice, overflowed and failed watches, and no goroutine
+  left once `Follow` returns (end or Ctrl-C).
+- `stream/opencode`: a fake `opencode` on `PATH` and an `httptest` ingest:
+  a stopped attach resumed by the next run on the same stream (its log
+  left with a partial line) sends no event twice and folds to the last
+  export; a session log git tracks (a planted one) stops `run`, `attach`
+  and `list` before `opencode` runs, and nothing of it is sent.
 - `livestream`'s read: an `httptest` model of the list route (refresh
   once after 401 and `wrong_cell`, no redirect, bounds, cut messages).
 - `list --live` in `stream/agentrun`: with and without paths, NFC, `git
