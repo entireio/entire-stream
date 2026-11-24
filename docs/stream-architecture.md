@@ -610,7 +610,7 @@ file of its own in the checkout's `.entire/tmp/opencode/`
 (`opencode-output-<pid>-<random>`, created without following links,
 0600 on Unix and macOS; on Windows Go ignores the mode, so the file has the
 checkout's access rules, which may let other local users read it, where
-`%TEMP%` was the user's own: follow-up 103;
+`%TEMP%` was the user's own: follow-up 109;
 unlinked as soon as it is created, so never left behind even if the
 process dies (Unix and macOS; Windows too where the file system allows it,
 as on CI's runners, since Go opens files with delete sharing); where it

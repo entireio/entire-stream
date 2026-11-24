@@ -836,7 +836,7 @@ Missing features, gaps for less common options, and robustness.
     whole transcript. So does one recorded from the rollouts before file
     changes were sent as `files.edited` (`codex-rollout`). Where: `codex` (`formatRollout`).
 
-- **95. Verify a streaming reply against real OpenCode.** _(OpenCode)_ What:
+- **101. Verify a streaming reply against real OpenCode.** _(OpenCode)_ What:
     run `entire stream opencode` (1.18 and 2.2) with a working model and
     check a long reply streams as it grows (replacements, no duplicates),
     and export time and CPU on a long session (one export a second at most,
@@ -849,7 +849,7 @@ Missing features, gaps for less common options, and robustness.
     worked then, so every reply was an error message. Where: a manual run;
     fixes in `opencode`.
 
-- **96. OpenCode session logs pile up and grow.** _(OpenCode)_ What: prune
+- **102. OpenCode session logs pile up and grow.** _(OpenCode)_ What: prune
     old `.entire/tmp/opencode/` logs (as the status logs are, keeping those
     of sessions being streamed and those whose stream is open), and bound a
     log's growth. Why: a message is written again whole each time it changes
@@ -858,7 +858,7 @@ Missing features, gaps for less common options, and robustness.
     resume from, and `list` shows OpenCode's streamed sessions from it.
     Where: `opencode` (store) and `stream/agentrun` (`pruneLogs`).
 
-- **97. An OpenCode session log lost while its stream is open.**
+- **103. An OpenCode session log lost while its stream is open.**
     _(OpenCode)_ What: start a new stream when the log is gone but the
     stream state is not. Why: a new log, rebuilt from the latest export,
     gives fewer and different events than the stream sent (the superseded
@@ -869,7 +869,7 @@ Missing features, gaps for less common options, and robustness.
     open stream state means a new stream), with `livestream` exposing the
     saved state per session.
 
-- **98. OpenCode subagents.** _(OpenCode)_ What: stream the `task` tool's
+- **104. OpenCode subagents.** _(OpenCode)_ What: stream the `task` tool's
     child sessions (OpenCode 2's `subagent`) as linked child sessions, with
     `subagent.spawned`. Why: they are separate sessions (`parentID`), left
     out of `session list` (roots only), so only the parent is streamed, and
@@ -878,7 +878,7 @@ Missing features, gaps for less common options, and robustness.
     own log, with `Transcript.Subagents`) and the CLI's OpenCode adapter
     (`result.agent.id`, which it sets).
 
-- **99. An agent contract test for OpenCode.** _(OpenCode)_ What:
+- **105. An agent contract test for OpenCode.** _(OpenCode)_ What:
     `internal/opencode/contract_test.go` (build tag `agentcontract`), run by
     `mise run test:agents` and the nightly workflow, checking against the
     real `opencode` (1.x and 2.x) that `session list` and `export` (and
@@ -1075,7 +1075,7 @@ Edge cases, checks and tidying.
     `agentrun.ListLive`'s `--touching` paths, or entire-api's path
     match.
 
-- **100. A change made while a confirming OpenCode export ran.**
+- **106. A change made while a confirming OpenCode export ran.**
     _(OpenCode)_ What: a cheaper and exact change signal. Why: a change of
     the session made while `opencode` ran is taken for the run's own (the
     database's state when it exited is the baseline). An export that changed
@@ -1086,7 +1086,7 @@ Edge cases, checks and tidying.
     the export at the end. Where: `opencode` (`follower.look`): OpenCode's
     own `time.updated` of the session, via `session list`.
 
-- **101. OpenCode's other modes.** _(OpenCode)_ What: stream `opencode run`,
+- **107. OpenCode's other modes.** _(OpenCode)_ What: stream `opencode run`,
     `mini`, `--server` (OpenCode 2), a project path, and `-s <new id>`
     (OpenCode 2 creates a session of a given ID, which would let a new
     session be known before launch, as Cursor's `--new-session-id`). Why:
@@ -1095,14 +1095,14 @@ Edge cases, checks and tidying.
     in another folder. Where: `stream/opencode` (`chooseOpenCodeSession`)
     and `opencode` (`Expect` with a given ID).
 
-- **102. `--pure` for the OpenCode exports.** _(OpenCode)_ What: run
+- **108. `--pure` for the OpenCode exports.** _(OpenCode)_ What: run
     OpenCode 1's `export` with `--pure` (no external plugins). Why: an
     export loads the project's plugins, the CLI's Entire plugin among them;
     it fires no hooks for an export today, but a passive observer should
     load none. Not done because yargs is strict and older 1.x versions may
     lack `--pure`. Where: `opencode` (`exportArgs`, with a fallback).
 
-- **103. OpenCode's output files on Windows.** _(OpenCode)_ What: keep an
+- **109. OpenCode's output files on Windows.** _(OpenCode)_ What: keep an
     `opencode` run's output off the disk on Windows too (a file opened with
     delete-on-close, `FILE_FLAG_DELETE_ON_CLOSE`, or one marked for deletion
     while open). Why: where a Windows file system refuses to unlink an open
@@ -1117,7 +1117,7 @@ Edge cases, checks and tidying.
     user's own temporary folder for this file alone, would fix both).
     Where: `opencode` (`outputFile`, a `_windows.go` file of its own).
 
-- **104. OpenCode 1.2.x's one-time migration cut short.** _(OpenCode)_
+- **110. OpenCode 1.2.x's one-time migration cut short.** _(OpenCode)_
     What: run nothing of OpenCode 1 under a time limit while
     `<data>/opencode.db` is missing, or wait for its migration. Why:
     OpenCode 1.2.x (gone by 1.19) migrates its old JSON sessions into the
