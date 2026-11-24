@@ -202,6 +202,11 @@ func TestInstallRefusesAnOpenCodeBlockAtTheEnd(t *testing.T) {
 	for name, agents := range map[string]string{
 		"backticks": "# Notes\n\n```sh\nmake test\n",
 		"tildes":    "~~~~\nx\n~~~\n",
+		// The list item ends at "make" (not indented), so the fence at
+		// column 0 opens a new block that runs to the end.
+		"list item ended":  "- ```sh\nmake\n```\n",
+		"numbered, ended":  "1. ```sh\nmake\n```\n",
+		"item ended later": "- ```sh\n  make\n```\n",
 	} {
 		repo := t.TempDir()
 		write(t, repo, "AGENTS.md", agents)
