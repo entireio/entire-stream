@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // brainBlock is brain's pointer block, as entire brain init-agents writes it:
@@ -245,6 +246,33 @@ func TestInstallRefusesAnOpenCodeBlockAtTheEnd(t *testing.T) {
 		}
 		if read(t, repo, "AGENTS.md") != closed {
 			t.Errorf("%q: Remove didn't give AGENTS.md back", closed)
+		}
+	}
+}
+
+// A file nesting quotes or lists past maxNesting is refused before it is
+// parsed (CommonMark's container parsing slows with the depth), and quickly;
+// inline syntax isn't parsed at all, so a line of "[a](" costs nothing.
+func TestInstallRefusesDeepNestingQuickly(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		agents  string
+		refused bool
+	}{
+		"quotes":      {strings.Repeat(">", 1<<18) + "\n", true},
+		"lists":       {strings.Repeat("- ", 1<<15) + "x\n", true},
+		"just enough": {strings.Repeat("> ", maxNesting) + "x\n", false},
+		"links":       {strings.Repeat("[a](", 1<<16) + "\n", false},
+	} {
+		repo := t.TempDir()
+		write(t, repo, "AGENTS.md", c.agents)
+		start := time.Now()
+		_, err := Install(repo, Options{})
+		if took := time.Since(start); took > 2*time.Second {
+			t.Errorf("%s: took %v", name, took)
+		}
+		if refused := err != nil && strings.Contains(err.Error(), "nests more than"); refused != c.refused {
+			t.Errorf("%s: err = %v, want refused %v", name, err, c.refused)
 		}
 	}
 }

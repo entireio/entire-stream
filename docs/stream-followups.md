@@ -778,6 +778,15 @@ Missing features, gaps for less common options, and robustness.
     computed server side), then `livestream.LiveSession`,
     `agentrun.ListLive`'s TASK column and the guide
     (`internal/agentguide`).
+- **111. Instruction files `init-agents` reads differently from a
+    renderer.** _(Agent guide)_ What: treat a lone CR as a line ending
+    (CommonMark does; `splitLines`, `eolOf` and goldmark take only LF), and
+    refuse a file ending inside a raw HTML block (`<pre>`, `<script>`,
+    `<style>`, `<textarea>`, `<?`, `<![CDATA[`). Why: a classic-Mac file
+    ending in an open fence, or one ending in such a block, takes the
+    appended guide in as code or raw HTML; agents read the raw text, so it
+    still reaches them, and both are rare. (111: #41 holds 101-110.) Where:
+    `internal/agentguide` (`block.go`).
 - **84. Word-by-word Codex streaming.** _(Codex)_ What: stream an agent message as
     Codex generates it, and a command's output as it runs. Why: Codex
     writes each item to its rollout once it completes (a live measurement

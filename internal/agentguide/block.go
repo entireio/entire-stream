@@ -3,11 +3,12 @@ package agentguide
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 
-	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/text"
 )
 
@@ -33,6 +34,47 @@ func splitLines(s string) []line {
 	return lines
 }
 
+// blockParser reads CommonMark's blocks only: code blocks are decided at
+// block level, and the inline parsers (links, emphasis) cost quadratic time
+// on hostile input (a 256 KiB line of "[a](" took 23 s), which an
+// instruction file from a cloned repo could hold.
+var blockParser = parser.NewParser(parser.WithBlockParsers(parser.DefaultBlockParsers()...))
+
+// maxNesting is how many block quotes and list items a line may open
+// before findBlock refuses the file: CommonMark's container parsing slows
+// with the depth (a line of 256 Ki ">" took 18 s), and no instruction file
+// a person writes nests near this deep.
+const maxNesting = 100
+
+// tooDeep reports whether a line of s opens more than maxNesting block
+// quotes or list items.
+func tooDeep(lines []line) bool {
+	for _, l := range lines {
+		t, depth := l.text, 0
+		for depth <= maxNesting {
+			t = strings.TrimLeft(t, " \t")
+			if strings.HasPrefix(t, ">") {
+				t = t[1:]
+			} else if m := listMarker.FindString(t); m != "" {
+				t = t[len(m):]
+			} else {
+				break
+			}
+			depth++
+		}
+		if depth > maxNesting {
+			return true
+		}
+	}
+	return false
+}
+
+var errTooDeep = fmt.Errorf("a line nests more than %d block quotes or list items; init-agents won't parse it, so remove the nesting, then run again", maxNesting)
+
+// listMarker is a list item's marker (-, *, + or a number with . or ),
+// then a space or the line's end).
+var listMarker = regexp.MustCompile(`^(?:[-*+]|[0-9]{1,9}[.)])(?:[ \t]|$)`)
+
 // codeLines reports, for each of lines (s's), whether CommonMark puts it
 // in a code block (fenced or indented), as goldmark, a CommonMark parser,
 // reads s. A fence's own opening and closing lines are not marked: a
@@ -40,7 +82,7 @@ func splitLines(s string) []line {
 // findBlock refuses as a marker inside other text).
 func codeLines(s string, lines []line) []bool {
 	in := make([]bool, len(lines))
-	doc := goldmark.New().Parser().Parse(text.NewReader([]byte(s)))
+	doc := blockParser.Parse(text.NewReader([]byte(s)))
 	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) { //nolint:errcheck // the walker returns none
 		if !entering || (n.Kind() != ast.KindFencedCodeBlock && n.Kind() != ast.KindCodeBlock) {
 			return ast.WalkContinue, nil
@@ -80,6 +122,9 @@ func findBlock(s string) (span, error) {
 		}
 		t := strings.TrimSpace(l.text)
 		if code == nil {
+			if tooDeep(lines) {
+				return span{}, errTooDeep
+			}
 			code = codeLines(s, lines)
 		}
 		switch {
@@ -133,7 +178,9 @@ func withBlock(s string, exists bool) (string, error) {
 		return b, nil
 	default: // "a\n" gets "a\n\n<block>", "a" gets "a\n<block>", "" gets "\n<block>"
 		next := s + eol + b
-		if _, err := findBlock(next); err != nil {
+		if _, err := findBlock(next); errors.Is(err, errTooDeep) {
+			return "", err
+		} else if err != nil {
 			// The file ends inside a code block (a fence never closed, as
 			// CommonMark reads it): the block added there would be code.
 			return "", errors.New("ends inside a code block (a ``` or ~~~ fence never closed), so the guide added at the end would be code; close the fence, then run again")
