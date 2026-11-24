@@ -21,17 +21,20 @@ import (
 	"github.com/entireio/entire-stream/internal/stream/codex"
 	"github.com/entireio/entire-stream/internal/stream/cursor"
 	"github.com/entireio/entire-stream/internal/stream/droid"
+	"github.com/entireio/entire-stream/internal/stream/opencode"
 	"github.com/entireio/entire-stream/internal/stream/pi"
 )
 
 const listUsage = "entire stream list [--live [--touching [paths...]] [--json] [--context NAME]]"
 
 // listAbout describes `entire stream list` in its -h.
-const listAbout = `Lists the Claude, Pi, Droid, Cursor and Codex sessions streamed from this
-checkout (at some time, or now), newest first, as claude:<session-id>,
-pi:<session-id>, droid:<session-id>, cursor:<session-id> and
-codex:<session-id>. Codex's come from its saved session files
-($CODEX_HOME, else ~/.codex); their size isn't shown. It needs no login.
+const listAbout = `Lists the Claude, Pi, Droid, Cursor, Codex and OpenCode sessions streamed
+from this checkout (at some time, or now), newest first, as
+claude:<session-id>, pi:<session-id>, droid:<session-id>,
+cursor:<session-id>, codex:<session-id> and opencode:<session-id>. Codex's
+come from its saved session files ($CODEX_HOME, else ~/.codex); their size
+isn't shown. OpenCode's come from their session logs here
+(.entire/tmp/opencode/); opencode isn't run. It needs no login.
 
 With --live, lists the repo's live sessions in Entire instead (everyone's,
 with write access to the repo; else your own); with --touching, only those that
@@ -98,12 +101,12 @@ func takesValue(flags *flag.FlagSet, args []string) bool {
 	return !isBool || !b.IsBoolFlag()
 }
 
-// runList is `entire stream list`: the checkout's Claude, Pi, Droid, Cursor
-// and Codex sessions that were streamed from it (its stream state has
-// them) or are streaming now, newest first, as references attach accepts.
-// A session never streamed from the checkout is left out. It needs no
-// credentials, writes nothing and runs nothing of Codex. With --live, it
-// is agentrun.ListLive. If an agent's sessions can't be listed, it says so
+// runList is `entire stream list`: the checkout's Claude, Pi, Droid,
+// Cursor, Codex and OpenCode sessions that were streamed from it (its
+// stream state has them) or are streaming now, newest first, as references
+// attach accepts. A session never streamed from the checkout is left out.
+// It needs no credentials, writes nothing and runs nothing of Codex or
+// OpenCode. With --live, it is agentrun.ListLive. If an agent's sessions can't be listed, it says so
 // and lists the others'.
 func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 	var o listOptions
@@ -133,6 +136,8 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 		list func(repo string) ([]agentrun.Listed, error)
 	}{{"Claude", claude.List}, {"Pi", pi.List}, {"Droid", droid.List}, {"Cursor", cursor.List}, {"Codex", func(repo string) ([]agentrun.Listed, error) {
 		return codex.List(ctx, repo, func(msg string) { fmt.Fprintln(errout, msg) })
+	}}, {"OpenCode", func(repo string) ([]agentrun.Listed, error) {
+		return opencode.List(ctx, repo)
 	}}}
 	for _, a := range agents {
 		listed, err := a.list(project.Repo)
@@ -149,7 +154,7 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 		return nil // the failures are reported; "no sessions" would mislead
 	}
 	if len(rows) == 0 {
-		_, err := fmt.Fprintf(out, "no Claude, Pi, Droid, Cursor or Codex sessions in this checkout (%s)\n", project.Repo)
+		_, err := fmt.Fprintf(out, "no Claude, Pi, Droid, Cursor, Codex or OpenCode sessions in this checkout (%s)\n", project.Repo)
 		return writeErr(err)
 	}
 	slices.SortFunc(rows, func(a, b agentrun.Listed) int {
@@ -178,6 +183,9 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 		counts, transcript := "-", "-" // a run that has saved nothing yet
 		if ok {
 			counts, transcript = fmt.Sprintf("%d/%d", saved.LastSeq, saved.LastAck), transcriptStatus(saved, l.Size, l.Modified)
+		}
+		if l.Lacks != "" {
+			transcript = l.Lacks
 		}
 		cells = append(cells, []string{l.Ref, l.Modified.Local().Format("2006-01-02 15:04:05"), byteSize(l.Size), streamer, counts, transcript})
 	}

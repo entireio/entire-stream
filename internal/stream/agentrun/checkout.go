@@ -167,6 +167,17 @@ func (c *Checkout) excluded(ctx context.Context, path string) (bool, error) {
 	return false, nil
 }
 
+// ExcludeState keeps the checkout's .entire/tmp/ (StateDir) out of git:
+// ExcludeRule goes into git's local info/exclude unless git ignores the
+// folder already. StartStreaming does it; an agent command that writes
+// there before (OpenCode's output files) calls it first.
+func (c *Checkout) ExcludeState(ctx context.Context) error {
+	if err := c.ensureExcluded(ctx, StreamsDir+"/session.json", ExcludeRule, "# Live stream state (entire-stream)"); err != nil {
+		return fmt.Errorf("keep %s out of git: %w", StateDir, err)
+	}
+	return nil
+}
+
 // ensureExcluded keeps path (relative to the checkout) out of git: unless
 // git already ignores it, it appends comment and rule to the repository's
 // local info/exclude, under a lock other runs wait for, and only if the
@@ -211,4 +222,25 @@ func (c *Checkout) ensureExcluded(ctx context.Context, path, rule, comment strin
 		return fmt.Errorf("write local git exclusions: %w", err)
 	}
 	return nil
+}
+
+// Tracked lists the files git tracks (its index has) in folder rel of
+// checkout repo, relative to the checkout root, slash-separated. A folder
+// of the state folder (StateDir) git tracks a file in was committed by
+// someone: its files aren't this user's own.
+func Tracked(ctx context.Context, repo, rel string) ([]string, error) {
+	// :(icase): git matches pathspecs by case even where the file system
+	// doesn't (macOS, Windows), so a file committed as .Entire/TMP/... would
+	// be missed here yet opened as .entire/tmp/...
+	out, err := gitCmd(ctx, repo, "ls-files", "-z", "--full-name", "--", ":(icase)"+rel)
+	if err != nil {
+		return nil, fmt.Errorf("list the files git tracks in %s: %w", rel, err)
+	}
+	var files []string
+	for name := range strings.SplitSeq(string(out), "\x00") {
+		if name != "" {
+			files = append(files, name)
+		}
+	}
+	return files, nil
 }

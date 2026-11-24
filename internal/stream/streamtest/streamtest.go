@@ -1,7 +1,7 @@
 // Package streamtest is test support for internal/stream and its packages:
 // a checkout, a fake entire, fake agents on PATH (WritingClaude, WritingPi,
-// WritingDroid, WritingCursor) and their session files, an httptest model of
-// entire-api's ingest, and checks of the status logs. Only tests import it.
+// WritingDroid, WritingCursor, NewFakeOpenCode) and their session files, an
+// httptest model of entire-api's ingest, and checks of the status logs. Only tests import it.
 package streamtest
 
 import (
@@ -89,7 +89,7 @@ func fakeEntire(t *testing.T) string {
 
 // LiveEnv is the environment `entire stream` runs in: the current folder is
 // dir, a fake entire and fakeClaude (unless "") are first on PATH, Claude's
-// home is home (and Droid's and Codex's are inside it), Cursor's environment is cleared,
+// home is home (and Droid's, Codex's and OpenCode's data folder are inside it), Cursor's environment is cleared,
 // and the stream goes to api, as ENTIRE_STREAM_API and ENTIRE_STREAM_REPO_ID
 // say. Tests using it don't run in parallel.
 func LiveEnv(t *testing.T, dir, fakeClaude, api, home string) {
@@ -102,6 +102,7 @@ func LiveEnv(t *testing.T, dir, fakeClaude, api, home string) {
 	t.Setenv(ClaudeHomeEnv, home)
 	t.Setenv(DroidHomeEnv, filepath.Join(home, "factory-home")) // never the developer's own
 	t.Setenv(CodexHomeEnv, filepath.Join(home, "codex-home"))   // nor Codex's
+	t.Setenv(xdgDataHomeEnv, filepath.Join(home, "data-home"))  // nor OpenCode's
 	CursorEnv(t)                                                // never the developer's Cursor folders
 	t.Setenv(apiEnv, api)
 	t.Setenv(repoIDEnv, repoID)
@@ -287,6 +288,14 @@ func (in *Ingest) Bodies(id string) []byte {
 		b = append(b, body)
 	}
 	return bytes.Join(b, []byte("\n"))
+}
+
+// Events returns session id's stored event bodies (its current stream's),
+// each with its kind at the same index of Stored.
+func (in *Ingest) Events(id string) []json.RawMessage {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	return slices.Clone(in.bodies[id])
 }
 
 // StreamIDs returns the streams session id's events came on.
