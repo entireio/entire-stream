@@ -40,6 +40,8 @@ type Status struct {
 	early        []string                    // timestamped lines from before the log opened
 	first        time.Time                   // when the first of them was written
 	serious      []string                    // lines that mean streaming stopped
+	keepRefusals bool                        // KeepRefusals: a start leaves notStreaming lines
+	repo         string                      // the checkout streamed (baseline), whose state names this run's sessions
 }
 
 // NewStatus is the status of a run of agent (its name in status lines, e.g.
@@ -188,10 +190,20 @@ func (s *Status) writeLog(text string) {
 	}
 }
 
+// KeepRefusals keeps the agent's refusals (its notStreaming lines) in the
+// summary when a stream starts: for an agent whose refusals concern other
+// files or sessions than the one streaming (Codex: a continuation left
+// out, another session of the folder), which a start doesn't make untrue.
+func (s *Status) KeepRefusals() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.keepRefusals = true
+}
+
 // dropStale drops the kept lines that msg, a stream's start ("Streaming
 // <agent> session <id>", after a retry), makes untrue: that session's own
 // start failures and, for an agent that follows one session (Pi, Droid,
-// Cursor: notStreaming), every refusal of its file.
+// Cursor: notStreaming, without KeepRefusals), every refusal of its file.
 func (s *Status) dropStale(msg string) {
 	rest, ok := strings.CutPrefix(msg, "Streaming ")
 	if !ok {
@@ -203,7 +215,7 @@ func (s *Status) dropStale(msg string) {
 	}
 	s.serious = slices.DeleteFunc(s.serious, func(l string) bool {
 		return strings.Contains(l, "session "+id+": cannot start its stream") ||
-			(s.notStreaming != "" && agent == s.agent && strings.HasPrefix(l, s.notStreaming))
+			(s.notStreaming != "" && !s.keepRefusals && agent == s.agent && strings.HasPrefix(l, s.notStreaming))
 	})
 }
 
@@ -236,7 +248,7 @@ func (s *Status) baseline(repo string) {
 	saved, _ := ReadSaved(repo) //nolint:errcheck // unreadable: every acked event counts as this run's
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.began, s.before = time.Now(), saved
+	s.began, s.before, s.repo = time.Now(), saved, repo
 }
 
 // Summary writes to the log, once streaming stopped, each streamed

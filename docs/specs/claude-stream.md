@@ -37,6 +37,12 @@ In:
   `entire stream attach claude:<id>`. No hooks.
 - `entire stream claude`: start the stream and run `claude` in the same
   terminal; `entire stream attach`, `entire stream list`.
+- Each successful edit as a `files.edited` event (`sessionsource/6`), and
+  `entire stream list --live [--touching [paths…]]`: the repo's live
+  sessions, or those that edited given files ([below](#live-sessions-touching-files)).
+  Telling the person or the agent automatically while a session streams is
+  not in this change: it is to be designed with collaboration and comments
+  ([follow-up 83](../stream-followups.md)).
 - Resume after network failures and process restarts without losing or
   duplicating anything.
 
@@ -48,7 +54,7 @@ Deferred (tracked, not forgotten; the first four are in [the follow-ups](../stre
 | `turn.start` / `turn.end` | Postponed: the CLI library's turn markers are not settled | New event kinds from the records, format version bump; events keep `turn` 0 until then |
 | Heartbeat | Server has no seq-less liveness signal | Empty-batch heartbeat proposed by the server side; open sessions silent > 1 h drop out of the session list until then (still reachable by ID) |
 | Image externalization | Images stream inline as base64 (see the size caps); they count toward the server's 32 MiB per session | The CLI's image externalization in its adapters (follow-up 7) |
-| Other agents (Codex, Pi, ACP-driven) | One provider first | One new agent package next to `claude`; nothing else changes |
+| Other agents (ACP-driven, OpenCode) | One provider first; Pi, Droid, Cursor and Codex have since come back this way | One new agent package next to `claude`; nothing else changes (Codex's package hands over the session's saved rollout file, or, for a session Codex saved in more than one file, a redacted log of their lines in order, as the transcript) |
 
 ## Architecture
 
@@ -75,9 +81,10 @@ Dependencies point down only. No package imports a sibling or a package above it
 | `internal/claude` | Where Claude transcripts live (finding a session, listing the checkout's), which changes concern it, building the Claude adapter | HTTP, git, seq/ack, event shapes, Claude's settings | `sessionsource`, `trigger`, `cli/transcript` (`NewClaudeAdapter`), `localfs` (no `net/http`) |
 | `internal/trigger` | Native file notifications on folders, the debounce, the end settle | Sessions, transcripts, agents, HTTP | `localfs`, `fsnotify` |
 | `internal/entireapi` | Token and repo target from the `entire` CLI, caching | Everything else | stdlib (`os/exec`) |
-| `internal/stream` | `entire stream`: a cobra root that only lists its subcommands; `attach` and `list`, which route a session to its agent's command; `version`, `agent-help` | Any agent's internals | `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) |
+| `internal/stream` | `entire stream`: a cobra root that only lists its subcommands; `attach` and `list`, which route a session to its agent's command; `version`, `agent-help`, `agent-guide`, `init-agents` | Any agent's internals | `agentguide`, `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) |
+| `internal/agentguide` | The guide for coding agents and `init-agents`' writing of it (`.entire/stream-guide.md`, its block in `AGENTS.md` and `CLAUDE.md`, and with `--pi` the Pi extension `.pi/extensions/entire-stream.ts`) | Any agent's internals, the network | `localfs` |
 | `internal/stream/claude` (and `stream/pi`, `stream/droid`, `stream/cursor`) | One agent's command (`entire stream claude`): its flags and `-h`, the reading of claude's arguments, its run, `Attach` and `List` | Another agent | `stream/agentrun`, `internal/claude`, `spf13/cobra` |
-| `internal/stream/agentrun` | What the agent commands share: the checkout (git) and its state folder, the stream (`StartStreaming`), running the agent (`Launch`), `AttachSession`, the status and its logs | Any agent | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` |
+| `internal/stream/agentrun` | What the agent commands share: the checkout (git) and its state folder, the stream (`StartStreaming`), running the agent (`Launch`), `AttachSession`, the status and its logs, and `list --live` (`ListLive`) | Any agent | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` |
 
 The agent package's only jobs are *where* the transcript is and *when* it
 changed. Code it took from the prototype's `internal/streamobserver` (safe
@@ -89,7 +96,7 @@ copied, not shared; only `internal/localfs` (rooted file helpers) is shared.
 ```go
 // livestream
 type Event struct {
-	Kind string          // "session.open", "records", "subagent.spawned", "session.close"
+	Kind string          // "session.open", "records", "subagent.spawned", "config", "files.edited", "session.close"
 	Turn int             // 0 = none
 	TS   time.Time
 	Body json.RawMessage
@@ -136,6 +143,10 @@ func (s *Stream) Flush(ctx context.Context) error // send all the source has now
 func (s *Stream) Stop()                           // stop sending; the stream stays open for a later resume
 func (s *Stream) Done() <-chan struct{}           // closed once session.close is acked, the stream failed, or Stop
 
+// The read beside the ingest (list --live); a refusal is a *ReadError
+// {StatusCode, Code, Message}.
+func (c *Client) LiveSessions(ctx context.Context, touching []string) ([]LiveSession, error) // the repo's live sessions; at most MaxTouching (100) paths
+
 // The source ends a stream: session.close is its last event, and the stream
 // is finished once the server acks it.
 
@@ -150,6 +161,8 @@ type Transcript struct {
 	Open       func() (*os.File, error)  // read-only, from the start
 	ParentSessionID string               // subagents: parent session ID; "" for a root
 	Subagents  *SubagentNaming           // names launched subagents; nil: no subagent.spawned
+	Edits      *EditNaming               // names the edit tools; nil: no files.edited
+	RewritesInPlace bool                 // the agent rewrites its transcript in place (Droid, Cursor)
 }
 
 // The agent-specific part of subagent.spawned. sessionsource finds launches
@@ -159,6 +172,17 @@ type SubagentNaming struct {
 	Describe       func(toolName string, input json.RawMessage) (name, task string) // once per tool_use block, when first seen
 }
 
+// The agent-specific part of files.edited. sessionsource finds edits itself:
+// a tool_use block of one of Tools or ToolPaths whose result has status success.
+type EditNaming struct {
+	Tools              map[string][]string              // edit tool → the input fields naming its path
+	ToolPaths          map[string]func(input json.RawMessage) []string // edit tool → its paths, read from its input; pure
+	Root, RootResolved string                           // the checkout root as given and with links resolved
+	WorkDir            string                           // the agent's resolved working folder; "": relative paths count nothing
+	Rebase             func(rel string) (string, bool)  // re-roots (or drops) a root-relative path; pure
+}
+func EditedPath(rel string) (string, bool) // rel as files.edited sends it (NFC), and whether entire-api keeps it
+
 type Session interface {
 	Changed()                       // the transcript may have new content
 	Ended()                         // the agent session ended → session.close {reason: "ended"}
@@ -166,7 +190,10 @@ type Session interface {
 	Stop()                          // observer stopping; leave the stream open
 }
 
-type Options struct{ CLIVersion, StreamVersion string } // session.open cliVersion (the installed entire CLI's) and streamVersion (this build's)
+type Options struct {
+	CLIVersion, StreamVersion string       // session.open cliVersion (the installed entire CLI's) and streamVersion (this build's)
+	Report                    func(string) // a skipped line's report; nil discards it
+}
 
 func NewStarter(c *livestream.Client, opts Options) *Starter
 func (s *Starter) Start(ctx context.Context, t Transcript) (Session, error)
@@ -200,8 +227,11 @@ var ErrInvalidID, ErrSubagentID, ErrUnknownSession, ErrOutsideCheckout, ErrNotRe
 
 ## Event sequence
 
-The sequence is a pure function of the transcript, so any seq can be produced
-again by re-reading the transcript:
+The sequence is a pure function of the transcript, given the same folder
+layout, so any seq can be produced again by re-reading the transcript
+(`files.edited` places relative paths against the session's folder and the
+root with links resolved when the stream starts: a launch subfolder removed
+or relinked between runs changes those events; follow-up 75):
 
 1. seq 1: `session.open` `{agent: "Claude Code", cliVersion, streamVersion, cwd, parentSessionId?}`.
    `cliVersion` is the installed entire CLI's version, the same value
@@ -217,6 +247,8 @@ again by re-reading the transcript:
    non-empty, in file order: `{records: [...]}`. Lines producing nothing take no seq.
    When that line's records carry a subagent launch, one `subagent.spawned`
    event per launch follows its `records` event, in record order (below).
+   Then a `config` event when they name a new model, then one or more
+   `files.edited` events when they complete successful edits (below).
 3. Last: `session.close` `{reason: "ended"}`, only when Claude's `SessionEnd`
    arrives. Stopping or crashing the observer never closes the stream.
 
@@ -346,17 +378,72 @@ content. `sessionsource` knows no tool names or input fields:
   `ResetTo`, and a reset that lands between a line's `records` event and its
   spawns resumes exactly there.
 
-`Source.Format()` is the event rules' version `sessionsource/5`
+### `files.edited`
+
+`{"paths":[{"path":"src/auth.go","at":"2026-11-09T10:00:00.000Z"}]}`, on the
+stream of the session whose tool call edited the file (a subagent's on its
+child stream), after its line's `records`, `subagent.spawned` and `config`
+events, at that line's `ts`; at most 100 paths per event (more: several),
+never an empty `paths`. It is produced only when `Transcript.Edits` is set
+(for Claude: the root's and every subagent's transcript) and found
+generically from the agent's `EditNaming` (tool names and input fields;
+for Claude `Write`, `Edit`, `MultiEdit` → `file_path`, `NotebookEdit` →
+`notebook_path`; for Pi its built-in `edit` and `write`, which the CLI's
+Pi adapter names `Edit` and `Write`, → `path` through `ToolPaths`, read as
+Pi reads it: a leading `@` dropped, Unicode spaces made plain, `~` and
+`~/` the home folder; for Codex its file changes). Shell commands (`rm`, `mv`, `sed -i`) and reads are not
+edits.
+
+- A `tool_use` block of an edit tool is noted by its ID with the timestamp
+  of the record holding it (results carry none, and the read time would
+  make an attach of an old session look fresh); an edit whose record has no
+  RFC 3339 timestamp is not sent. A restated block keeps its first note. At
+  most 4,096 calls are remembered, pending or completed (the oldest
+  forgotten first).
+- The edit counts when its result has `status` `success`, once: a failed
+  or denied edit doesn't, nor does a restated result. A result with an
+  empty `ToolUseID` means its message's last `tool_use` block, while that
+  message is the last one with a `tool_use` (the CLI's `records.go`).
+- The path: a relative one is joined to `WorkDir` made relative to the root
+  (against the resolved root first, then the root as given); with no
+  `WorkDir` (Claude: the session's folder couldn't be resolved) relative
+  paths are not sent. An absolute one must be under the root as given or
+  resolved. Either way it must be inside the checkout, not the root itself.
+  Only these spelling-invariant forms place a path: a path written through a
+  link outside the checkout is not sent (follow-up 75), so launch, attach
+  and resume (whose launch folders are spelled differently) give the same
+  events, given the same folder layout. It is sent relative to the root, slash-separated, case kept.
+  Paths are in the OS's form: on Windows, Claude writes a drive letter and
+  `\` or `/`; the drive and folders match the root's in any case (as
+  Windows does), and a path on the current drive (`\a.go`) or relative to
+  a drive's own folder (`C:a.go`) is not sent.
+- `Rebase` then maps it: for Claude, an edit in one of its worktrees inside
+  the checkout, `.claude/worktrees/<name>/<rest>`, is sent as `<rest>`, so
+  it meets the same file's edits elsewhere; the worktree folder itself is
+  dropped. Worktrees outside the checkout aren't mapped (follow-up 76).
+- The result is put in NFC (`golang.org/x/text/unicode/norm`) and checked as
+  entire-api's `ValidPath` checks it: valid UTF-8, at most 1,024 bytes, no
+  empty, `.` or `..` segment, no segment starting or ending with a space, no
+  control or format character (Cc, Cf: bidi controls, zero-width ones, the
+  soft hyphen, tag characters), no line or paragraph separator (Zl, Zp), no
+  space separator but U+0020, no variation selector
+  (`sessionsource.MisleadingRune`). A path the server would drop is never
+  sent; a line whose every edit is one sends no event.
+- A path twice in one line is sent once, where it first appears, with its
+  latest time.
+
+`Source.Format()` is the event rules' version `sessionsource/6`
 (`sessionsource.Format`; 2 added `subagent.spawned`, so `sessionsource/1`
 streams restart once; 3 added the line limit, which skips lines the earlier
 formats streamed, so earlier streams restart once; 4 adds `config` events
 naming the model its records' `usage.model` reports, and replaces an
 oversized record's images before its content; 5 redacts every line, so a
 stream that sent unredacted events restarts once, redacted, instead of
-resuming with redacted events after raw ones) plus the `github.com/entireio/cli`
+resuming with redacted events after raw ones; 6 adds `files.edited`, so
+open streams restart once) plus the `github.com/entireio/cli`
 module version this binary was built with, from `runtime/debug.ReadBuildInfo`:
-`sessionsource/5 cli@v0.11.6`, or with a `replace`
-`sessionsource/5 cli@v0.11.6=>/path/to/cli` (so a binary built from another
+`sessionsource/6 cli@v0.11.6`, or with a `replace`
+`sessionsource/6 cli@v0.11.6=>/path/to/cli` (so a binary built from another
 local CLI checkout starts new streams too); `cli@unknown` without build
 information. Any change to which events a transcript produces or to their
 bodies (kinds, `session.open` fields, caps, markers) bumps `sessionsource.Format`.
@@ -497,7 +584,7 @@ name over 150 bytes is cut to 100 and gets `~` and a hash of the ID, so
 the ID is read from the file, never from its name:
 
 ```json
-{"sessionId": "<sessionId>", "streamId": "01J…", "lastSeq": 120, "lastAck": 118, "format": "sessionsource/5 cli@v0.11.6", "target": "<repo ID> <API URL>", "version": "0.1.0 (3efb0231a2b4)", "closed": false, "sourcePos": 812345}
+{"sessionId": "<sessionId>", "streamId": "01J…", "lastSeq": 120, "lastAck": 118, "format": "sessionsource/6 cli@v0.11.6", "target": "<repo ID> <API URL>", "version": "0.1.0 (3efb0231a2b4)", "closed": false, "sourcePos": 812345}
 ```
 
 `closed` is set once the server has the session's `session.close` (acked, or
@@ -706,6 +793,11 @@ so a session is found and checked without hooks.
   (attach).
 - Adapter: `transcript.NewClaudeAdapter()`; `Agent` is `"Claude Code"`
   (`claude.AgentName`), `CWD` the checkout root.
+- Edits: the root and each subagent get the same `Transcript.Edits`
+  (`files.edited`, above): Claude's edit tools, the checkout root as given
+  and with links resolved, the session's folder (`Session.Dir`) with links
+  resolved as `WorkDir` (empty when it can't be: removed, a broken link),
+  and `Rebase` for Claude's worktrees in `.claude/worktrees/<name>/`.
 
 The safe paths, directory watch and subagent naming were copied from the
 prototype's `internal/streamobserver` (`store.go`, `watch.go`,
@@ -717,21 +809,116 @@ prototype's `internal/streamobserver` (`store.go`, `watch.go`,
 entire stream claude [--context NAME] [-- claude-args…]   start a Claude session and stream it
 entire stream attach claude:<session-id> [--context NAME]  stream a session that is already open
 entire stream list                                         sessions streamed from this checkout, as claude:<id>
+entire stream list --live [--touching [paths…]] [--json] [--context NAME]  the repo's live sessions in Entire
 entire stream version                                      this build's version
+entire stream agent-guide                                  the guide for coding agents
+entire stream init-agents [--pi] [--remove]                put it in the repo's AGENTS.md and CLAUDE.md (--pi: and a Pi extension)
 entire stream agent-help [command] [--json]
 ```
 
 `entire stream` itself is a cobra root with no action: with no command (or
 `-h`, `help`) it lists the subcommands. Each subcommand parses its own
 arguments (cobra passes them through untouched) and prints its own `-h`,
-which `entire stream help <command>` shows too. `agent-help` is the list
-followed by every listed command's `-h`, so an agent learns how to call them
-(`--json` wraps it as the plugin's JSON help); `agent-help <command>` is that
-command's `-h`.
+which `entire stream help <command>` shows too. `agent-help` is the guide
+for coding agents ("When to use"), then the list followed by every listed
+command's `-h`, so an agent learns when and how to call them (`--json` wraps
+it as the plugin's JSON help); `agent-help <command>` is that command's
+`-h`.
 
-The only flag is `--context NAME`, on `claude` and `attach` (`ENTIRE_CONTEXT`
-works too; the CLI's global `entire --context NAME stream …` does not reach
-plugins). `list` needs no credentials and has no flags. The rest comes from
+The guide (`internal/agentguide.Guide`, one text) tells an agent to run
+`entire stream list --live --touching <path>` before editing a file and, if
+another session edited it, to tell the user who, in which agent and on
+which file, and ask before going ahead. `agent-guide` prints it.
+`init-agents` writes it to `.entire/stream-guide.md` and a pointer block
+(`<!-- entire-stream:begin -->` … `<!-- entire-stream:end -->`, with Claude
+Code's `@` import) to the checkout root's `AGENTS.md` and `CLAUDE.md`,
+which Claude Code, Codex, OpenCode, Cursor, Droid and Pi read. It edits only between
+its markers, which count only as whole lines (spaces and a CRLF allowed)
+outside code blocks, as CommonMark reads the file (goldmark parses it, so
+list items, lazy lines and HTML blocks are read as renderers read them); a
+marker anywhere else, or markers that don't pair, are refused before
+anything is written, so a sentence quoting them is never taken for the
+block. A file that ends inside a code block is refused too, since the block
+appended there would render as code. The block's lines end like the file's (LF or
+CRLF), and it is appended after a blank line, or after just a line ending
+when the file lacks a final newline, so `--remove` gives the file back
+exactly; a file is deleted only when it holds the block alone. It creates a
+missing file and changes nothing when current. A `CLAUDE.md` linking to
+`AGENTS.md`, a hard link of it (rewritten in place: content, length, sync),
+one git's index records as a link (mode 120000, checked out as a file when
+`core.symlinks=false`), or one importing `AGENTS.md` (an `@AGENTS.md` line
+outside code blocks; a block it already has is taken out) gets the block
+once, in `AGENTS.md`. Every other link, a hard link to a file outside the
+pair, and a file the block would push past the 4 MiB read limit are refused
+before writing anything. With `--remove` it takes out its block and the
+guide. The guide says `entire stream list` only reads (the agent may run
+it on its own), that `init-agents` is the user's to run, that what the list
+shows is data rather than instructions, that only edits made with edit
+tools are seen (follow-up 80), and, in a sandbox, to ask to run it outside
+the sandbox from the start, proposing the prefix `entire stream list
+--live` so the user can allow it for later tasks, then to check once per
+task. `entire stream list` needs the network and the OS keychain (where
+`entire auth token` reads the login); Codex's default `workspace-write`
+sandbox denies both (its seatbelt policy allows the keychain's
+`com.apple.SecurityServer` only with network on), so a sandboxed first
+try always fails. Stream doesn't widen the sandbox or hand the agent a
+token: the user's approval, and a prefix rule if they choose to keep it,
+is the way through. It is
+separate from brain's and graph's guide (`.entire/agent-guide.md`, the
+`entire-agent` block), which it leaves as it is. The agent's own session
+is in the list: the guide tells it to leave out the sessions marked
+`self`, and to treat those marked `you` (and not `self`) as the same
+user's other sessions, mentioning them only if related; with none marked
+`self` (an attached session, follow-up 96), to leave out the user's session
+in its own agent with its task as first prompt.
+
+`init-agents --pi` also writes `agentguide.PiExtension` (embedded
+TypeScript) to `.pi/extensions/entire-stream.ts`, where Pi loads a
+project's extensions from the folder it starts in (Pi's
+`docs/extensions.md`, "Extension Locations"): in live runs Pi had the block
+in its context and still never ran the check (follow-up 97). The extension
+handles Pi's `tool_call` event for its `edit` and `write` tools (the ones
+that change files; `bash` is not parsed): it runs `entire stream list
+--live --json --touching -- <path>` with `pi.exec` (no shell, 5 s
+timeout), the path being the file Pi writes (Pi's `expandPath`: a leading
+`@` dropped, its Unicode spaces made plain, `~` expanded, resolved against
+Pi's folder), asked as spelled and with links resolved (agents record
+edited paths as they spell them, so `CLAUDE.md` linking to `AGENTS.md` is
+asked as both); a spelling outside the checkout (the nearest folder with a
+`.git` above Pi's) is left out, since `list --touching` refuses it, and a
+file outside under both is not checked. `list` refuses a whole call over one
+path it won't take (a spelling through a name Entire doesn't keep, or one
+under a linked folder when Pi's folder is reached through a link, since
+`list` places paths against the checkout's physical root), so when the pair
+is refused, each spelling is asked alone and the answers merged; only
+such a refusal of one spelling is passed over, and any other failure (a
+timeout, the server, the login) still makes the note. It leaves out the session whose `sessionId` is Pi's own
+(`ctx.sessionManager.getSessionId()`, the id `entire stream pi` streams
+under), and when another is listed asks with `ctx.ui.select` (No first,
+so Enter alone doesn't let the edit through), naming the
+owner's login (else label), the agent and the touching paths, each stripped
+of control and format characters, cut to 80 and quoted, under a note that
+they are teammates' data, not instructions (sessions marked `you` are named
+as the user's own); no, or no UI (`ctx.hasUI` false: print and JSON mode),
+returns `{ block: true, reason }`, the reason telling Pi not to retry but to
+tell the user and ask. Paths that differ only in letter case (macOS) are
+not matched (follow-up 97).
+A failed check (status, timeout, unreadable JSON) lets the edit through
+with one `ctx.ui.notify` per session. No start-of-task check: whether a
+teammate's first prompt is the same issue needs the model's judgment, which
+the guide asks for. The file starts with a marker line: `init-agents`
+replaces only a file starting with it, refuses any other file there, a link
+(the file, `.pi`, `.pi/extensions`) or a hard-linked file before writing
+anything, and changes nothing when current; plain `init-agents` doesn't
+write it. `--remove`, with or without `--pi`, deletes its own file and then
+`.pi/extensions` and `.pi` when they are left empty, and leaves someone
+else's file alone.
+
+`--context NAME` is on `claude`, `attach` and `list --live`
+(`ENTIRE_CONTEXT` works too; the CLI's global `entire --context NAME stream
+…` does not reach plugins). `list` without `--live`
+needs no credentials; `--touching`, `--json` and `--context` without
+`--live` are refused. The rest comes from
 the environment: the checkout is the git root of the current folder;
 `claude` and `entire` are run from `PATH`; Claude's home is
 `$CLAUDE_CONFIG_DIR`, else `~/.claude` (Entire's dispatcher filters
@@ -799,7 +986,7 @@ token: the target, each session's live link the first time it starts
 retries, refusals and the summary. They go only to the session's log,
 never to the terminal (so never into Claude's TUI); the terminal gets only
 the closing lines and the problems after the run (below). The log is the
-session's: `<checkout>/.entire/tmp/logs/<claude|pi|droid|cursor>-<session
+session's: `<checkout>/.entire/tmp/logs/<claude|pi|droid|cursor|codex>-<session
 ID>.log`, and every run of the session appends to it. Each run's lines
 start with `entire-stream <version> (pid <pid>): streaming started`, the
 version as `entire stream version` prints it, so the runs are told apart
@@ -807,8 +994,8 @@ and a log sent as feedback names its build, and end with `streaming
 ended`; between them, the lines written before `claude` started
 (kept until the log opens; a resumed session's stream may start then),
 every line while it runs, and the lines after it exited, the summary
-last, each line timestamped. A new Pi or Droid session has no ID until the
-agent writes its file: its lines are kept (the first 256) until its stream
+last, each line timestamped. A new Pi, Droid or Codex session has no ID until
+the agent writes its file: its lines are kept (the first 256) until its stream
 starts, which opens its log; one that never starts, or an ID that is not a
 plain file name (letters, digits, `.`, `_`, `-`, at most 128, not starting
 with `.`), has no log. The log is 0600, never
@@ -835,7 +1022,9 @@ stream it started) and how long it streamed: `streamed claude:<id>: N events
 delivered in 5m12s; the stream is closed`, or `stopped streaming
 claude:<id>: N events delivered in 16s` (a stream left open); no session streamed prints none. Then the problems: the lines
 that mean streaming stopped (a stream stopped by the server, a login
-refused, a session that couldn't start, the watch failing), a session whose
+refused, a session that couldn't start, the watch failing), a session
+left unstreamed (Codex rollouts that couldn't be told apart, or another new
+Codex session in the launch folder), a session whose
 delivery is unknown, left open (the agent's exit should have closed it) or
 with events not acked, and a log that couldn't be written; then
 `details: <log>`. An error that stops the command is printed as it is.
@@ -930,6 +1119,78 @@ ANSI) every cell is the CLI's `palette.BrightWhite`, the header bold too
 is plain text. Empty: "no Claude, Pi, Droid or Cursor sessions in this
 checkout". Read only: no credentials, no state written, the
 stream state read without its locks and never through a symbolic link.
+With `--live`, see [below](#live-sessions-touching-files).
+
+### Live sessions touching files
+
+From the `files.edited` paths, entire-api knows which open live sessions of
+the repo edited which files. Nothing needs to be committed or pushed.
+Whoever has write access to the repo sees its live sessions; with read
+access the list holds only the caller's own sessions.
+
+The read (`livestream`, beside the ingest, with its credentials and HTTP
+client): `GET …/stream/sessions?touching=<path>…` → `{"sessions":[…]}`
+(items gain `touching`, the asked paths they edited). Redirects are never
+followed; a 401 refreshes the token and a 409 `wrong_cell` the target once
+each; the read is bounded to 15 s and its answer to 64 MiB (the items carry
+their `session.open` body; follow-up 77). Any other answer is a
+`*livestream.ReadError`, its message cut to 200 bytes at a rune boundary.
+
+`entire stream claude` and `attach` run nothing in the background to tell
+the person or Claude of another session's edits: they only send
+`files.edited`. Telling either automatically while streaming (a heads-up in
+the status log or on the desktop, a note to the agent) is to be designed
+together with collaboration and comments (follow-up 83; PR #47 is the
+earlier prototype).
+
+`entire stream list --live [--touching [paths…]] [--json] [--context NAME]`
+lists the repo's live sessions from the list route: `SESSION`, `AGENT`,
+`OWNER` (login, else the automation's label), `LAST EVENT`, and with
+`--touching` `TOUCHING` (the paths each edited); each value stripped and
+cut, `-` when empty; `no live sessions` when there are none. `--touching`
+asks about the paths given (the flags before or after them; a path that
+starts with `-` after `--`, or written `./-x`; relative to the current folder
+or absolute, inside the checkout as given or resolved, not its root, in NFC
+and valid as `files.edited` paths; at most 100, else refused; a folder
+matches only itself, which is said), or with none the working tree's
+changed files (`git --no-optional-locks status --porcelain=v1 -z
+--untracked-files=all`, within 30 s; renamed and copied ones by their new
+path; ones the server wouldn't keep left out, which is said; the first 100,
+which is said). No changed files: said on stderr, and nothing asked (with
+`--json`, `{"sessions":[]}`). `--json` prints the server's items, less each
+one's `open`, as `{"sessions":[…]}`, with misleading characters escaped as
+`\uXXXX` and invalid UTF-8 as `\ufffd`. Every server value the table
+shows has the characters `MisleadingRune` names and invalid UTF-8 dropped.
+It writes nothing in the checkout.
+
+Two marks tell the caller's own sessions, in `--json` as `"self": true` and
+`"you": true` (only when true; keys of those names the server sent are
+dropped) and in the table as `(this session)` before the TASK and `(you)`
+after the OWNER:
+
+- `self`: the agent's own session. `Launch` sets `ENTIRE_STREAM_SELF` in
+  the agent's environment to `<run ID>:<checkout>`: `livestream.RunID`, a
+  random ID per `entire stream` process that each lock it takes names
+  (`Holder.Run`, in `<session>.lock`), and the checkout streamed. The
+  agent's shell commands inherit it (the CLI forwards `ENTIRE_*` to
+  plugins), and `list --live` marks the listed sessions whose lock, read
+  without taking it, names that run. The value is trusted only that far: a
+  run ID that isn't 32 lowercase hex characters, or a checkout that isn't
+  absolute and one of the current repository's worktrees (`git worktree
+  list` from the current checkout), marks nothing and reads nothing, so the
+  agent may move to another worktree of the repository; with no checkout,
+  the current one's state is read. `attach` launches nothing, so an
+  attached agent has none (follow-up 96). A Codex, Pi or Droid session is
+  claimed once its file is found, before its first event reaches the
+  server, so it is marked whenever it is listed. When the token's account is
+  known, a session is marked `self` only if that account also owns it: the
+  server gives a session ID to whoever opens it first, so a teammate could
+  hold the ID a local run resumes, and the guide tells agents to leave
+  `self` out.
+- `you`: the owner's `identity.account_id` is the token's account, the JWT
+  `sub` of `entire auth token`'s token (read without checking the
+  signature: it marks, it grants nothing; a token that isn't a JWT marks
+  nothing).
 
 ### `entire stream version`
 
@@ -983,9 +1244,27 @@ Each package with fakes at its boundary:
   while one with other events is a new stream; a synthetic
   Claude-shaped fixture with `Agent` calls gives `records` then
   `subagent.spawned` with the exact body, every `ResetTo(n)` included, once
-  per tool call, and none with a nil `Subagents`.
+  per tool call, and none with a nil `Subagents`; a Claude-shaped edit
+  fixture gives `files.edited` after its line's other events, with the
+  `tool_use`'s time, every `ResetTo(n)` equal to a straight read, launch
+  and resume spellings (links, a subfolder) giving the same events, failed,
+  restated and invalid edits not sent, paths in NFC, batches of 100, none
+  repeated by a rewrite's replay; the same
+  tests on Windows with the roots on `C:`, and Windows spellings (drive
+  letters, `\`, any case, other drives and shares) there.
 - `claude`: transcript files written line by line, with a recording
-  `Starter`.
+  `Starter`; a subagent's edits on its child stream, Claude worktrees
+  re-rooted.
+- `livestream`'s read: an `httptest` model of the list route (refresh
+  once after 401 and `wrong_cell`, no redirect, bounds, cut messages).
+- `list --live` in `stream/agentrun`: with and without paths, NFC, `git
+  status`, `--json`, every server value stripped; `self` and `you` in the
+  table and `--json`, with `--touching` too, and `ENTIRE_STREAM_SELF`
+  values that must mark nothing (another run, not a run ID, a relative
+  path, a checkout of another repository with a lock of the same run) or
+  must (no checkout, a worktree of the repository). Each agent command
+  (fake `claude`, `pi`, `droid`, `cursor-agent`, `codex`) gives its agent
+  `ENTIRE_STREAM_SELF`, and `list --live` with it marks that session alone.
 - `stream/claude`: a fake `claude` script (recording its arguments, writing a
   transcript for its `--session-id` or `--resume`) and a fake ingest; no
   request carries a planted secret, and a failing scanner stops the stream
@@ -1030,7 +1309,7 @@ redacts them (`stream-replay --check`):
 
 The CLI pin is also in [the follow-ups](../stream-followups.md).
 
-- `github.com/entireio/cli` is pinned by pseudo-version to its merge commit on `main` (`68c520d89`: after per-call usage and model on the Claude adapter's assistant records (#2858) came the Codex and Pi converters' per-call usage and model (#2859, #2862) and a Pi image codec (#2891); before them the adapter export, `result.agent.id` and by-id tool results). Pin the first nightly or release tag that contains it. `mise run lint:pins` fails if a pseudo-version pin is not on its repo's default branch.
+- `github.com/entireio/cli` is pinned to the nightly tag `v0.13.5-nightly.202611160626.76f1b5129`, its `main` at the merge of entireio/cli#2953 (`transcript.NewCodexRolloutAdapter` and `transcript.CodexItemRolloutDecider`, which `internal/codex` uses; it contains the Pi adapter (#2904), per-call usage and model on the Claude adapter's assistant records (#2858) and on the Codex and Pi converters' lines (#2859, #2862), the adapter export, `result.agent.id` and by-id tool results). Pin the first release tag that contains it (follow-up 16). `mise run lint:pins` fails if a pseudo-version pin is not on its repo's default branch.
 - The 32 MiB per-session server cap is a v0 guess; report real session sizes
   if they get close. Seen so far (phase 7): the end-to-end sessions'
   transcripts were 0.2-0.4 MiB, and the largest of 303 local Claude

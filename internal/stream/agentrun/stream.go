@@ -58,14 +58,7 @@ func StartStreaming(ctx context.Context, o Options, project *Checkout, id string
 	if err := project.ensureExcluded(ctx, StreamsDir+"/session.json", ExcludeRule, "# Live stream state (entire-stream)"); err != nil {
 		return nil, fmt.Errorf("keep %s out of git: %w", StateDir, err)
 	}
-	var opts []entireapi.Option
-	if api := os.Getenv(APIEnv); api != "" {
-		opts = append(opts, entireapi.WithAPIURL(api))
-	}
-	if repoID := os.Getenv(repoIDEnv); repoID != "" {
-		opts = append(opts, entireapi.WithRepoID(repoID))
-	}
-	creds := entireapi.New(entireBin, o.Context, project.Repo, opts...)
+	creds := newCredentials(o, project.Repo)
 	client := livestream.NewClient(livestream.Config{
 		Credentials: creds,
 		StateDir:    filepath.Join(project.Repo, StreamsDir),
@@ -107,6 +100,19 @@ func StartStreaming(ctx context.Context, o Options, project *Checkout, id string
 		},
 	}
 	return &Streaming{Client: client, Starter: starter}, nil
+}
+
+// newCredentials is the token and target of checkout repo, for login
+// o.Context, with the local-development overrides of the environment.
+func newCredentials(o Options, repo string) *entireapi.Resolver {
+	var opts []entireapi.Option
+	if api := os.Getenv(APIEnv); api != "" {
+		opts = append(opts, entireapi.WithAPIURL(api))
+	}
+	if repoID := os.Getenv(repoIDEnv); repoID != "" {
+		opts = append(opts, entireapi.WithRepoID(repoID))
+	}
+	return entireapi.New(entireBin, o.Context, repo, opts...)
 }
 
 // SessionStreamedError is the command's error when the session it would

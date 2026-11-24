@@ -40,12 +40,22 @@ type Transcript struct {
 	// Subagents names the subagents this transcript's tool calls launch,
 	// for its subagent.spawned events; nil sends none.
 	Subagents *SubagentNaming
+	// Edits names the agent's edit tools and the directories their paths
+	// are resolved against, for its files.edited events; nil sends none.
+	Edits *EditNaming
 	// RewritesInPlace is set for an agent that rewrites its transcript in
 	// place (Factory Droid, Cursor): a change to what was read is replayed
 	// from line 1 and carries on when the events produced are the same.
 	// Without it the transcript is append-only, and a shrink or a
 	// replacement starts a new stream.
 	RewritesInPlace bool
+	// FormatTag sets this transcript's stream format apart: non-empty, it is
+	// appended to the format as "+<tag>". An agent with two sources of one
+	// session whose event sequences differ tags each, so neither resumes the
+	// other's stream: switching sources starts a new stream from seq 1 (Codex
+	// tags its rollout's, so a stream an earlier build recorded from Codex's
+	// app-server starts again). Empty keeps the format.
+	FormatTag string
 	// NeverReplaced is set for an agent that writes its transcript only in
 	// place (appends, or truncates and rewrites it: Pi), never replacing it
 	// with another file (a rename over it, a delete and create). On Windows

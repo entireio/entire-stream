@@ -16,11 +16,11 @@ import (
 )
 
 // ExitCodeError carries the exit code of the agent `entire stream claude`,
-// `entire stream pi`, `entire stream droid` or `entire stream cursor` ran, so
-// the command exits with it. It is never 0.
+// `entire stream pi`, `entire stream droid`, `entire stream cursor` or
+// `entire stream codex` ran, so the command exits with it. It is never 0.
 type ExitCodeError struct {
 	Code  int
-	Agent string // the program that exited, "claude", "pi", "droid" or "cursor-agent"
+	Agent string // the program that exited, "claude", "pi", "droid", "cursor-agent" or "codex"
 }
 
 func (e *ExitCodeError) Error() string {
@@ -74,9 +74,10 @@ func Launch(ctx context.Context, c LaunchConfig) error {
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(signals)
 	cmd.Dir = c.Dir
-	if len(c.Env) > 0 {
-		cmd.Env = append(os.Environ(), c.Env...) // the last of a name wins
-	}
+	// The agent's own commands (list --live) tell its sessions by this run's
+	// ID; an ENTIRE_STREAM_SELF the agent was given is replaced, the last of
+	// a name winning.
+	cmd.Env = append(append(os.Environ(), c.Env...), SelfEnv+"="+selfValue(c.Status.checkout()))
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = c.In, c.Out, c.Errout
 	// Status goes to the session's log, never to the terminal (the agent's
 	// TUI from now until it exits).

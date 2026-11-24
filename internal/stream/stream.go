@@ -1,7 +1,7 @@
 // Package stream is entire stream, the Entire external command that
-// streams Claude Code, Pi, Factory AI Droid and Cursor sessions to
+// streams Claude Code, Pi, Factory AI Droid, Cursor and Codex sessions to
 // entire-api's live sessions. Each agent's command is its own package
-// (claude, pi, droid, cursor), on what they share (agentrun); this one is
+// (claude, pi, droid, cursor, codex), on what they share (agentrun); this one is
 // the root command, attach and list, which route a session to its agent's
 // package, and version.
 package stream
@@ -15,8 +15,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/entireio/entire-stream/internal/agentguide"
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
 	"github.com/entireio/entire-stream/internal/stream/claude"
+	"github.com/entireio/entire-stream/internal/stream/codex"
 	"github.com/entireio/entire-stream/internal/stream/cursor"
 	"github.com/entireio/entire-stream/internal/stream/droid"
 	"github.com/entireio/entire-stream/internal/stream/pi"
@@ -47,7 +49,7 @@ func newRootCmd(in io.Reader, out, errout io.Writer) *cobra.Command {
 	root := &cobra.Command{
 		Use:         "stream",
 		Annotations: map[string]string{cobra.CommandDisplayNameAnnotation: "entire stream"},
-		Short:       "Stream Claude Code, Pi, Droid and Cursor sessions to Entire, live",
+		Short:       "Stream Claude Code, Pi, Droid, Cursor and Codex sessions to Entire, live",
 		// main prints the error; an agent's exit code is not a usage error.
 		SilenceErrors:     true,
 		SilenceUsage:      true,
@@ -74,6 +76,7 @@ func newRootCmd(in io.Reader, out, errout io.Writer) *cobra.Command {
 		pi.Command(in, out, errout),
 		droid.Command(in, out, errout),
 		cursor.Command(in, out, errout),
+		codex.Command(in, out, errout),
 	} {
 		cmd.GroupID = agentsGroup
 		cmd.PreRun = selfUpdate
@@ -88,6 +91,12 @@ func newRootCmd(in io.Reader, out, errout io.Writer) *cobra.Command {
 		}),
 		agentrun.Command(versionCmd, "Print this build's version", func(_ context.Context, args []string) error {
 			return runVersion(args, out, errout)
+		}),
+		agentrun.Command(agentGuideCmd, "Print the guide for coding agents: check live sessions before editing", func(_ context.Context, args []string) error {
+			return runAgentGuide(args, out, errout)
+		}),
+		agentrun.Command(initAgentsCmd, "Put that guide in this repository's AGENTS.md and CLAUDE.md (--pi: and a Pi extension)", func(ctx context.Context, args []string) error {
+			return runInitAgents(ctx, args, out, errout)
 		}),
 	} {
 		cmd.GroupID = otherGroup
@@ -130,10 +139,11 @@ func asksHelp(args []string) bool {
 	return false
 }
 
-// fullHelp is what agent-help prints: for no command, entire stream's
-// list of commands followed by each listed command's own help (its usage,
-// flags and examples), so an agent learns how to call them; for a command,
-// that command's help.
+// fullHelp is what agent-help prints: for no command, the agents' guide
+// (when to use entire stream), then entire stream's list of commands
+// followed by each listed command's own help (its usage, flags and
+// examples), so an agent learns how to call them; for a command, that
+// command's help.
 func fullHelp(args []string) (string, error) {
 	var help bytes.Buffer
 	root := newRootCmd(strings.NewReader(""), &help, &help) // the help, written to help
@@ -145,6 +155,7 @@ func fullHelp(args []string) (string, error) {
 		cmd.HelpFunc()(cmd, nil)
 		return help.String(), nil
 	}
+	fmt.Fprintf(&help, "When to use:\n\n%s\n", agentguide.Guide)
 	root.InitDefaultHelpCmd() // as entire stream -h shows them
 	root.InitDefaultHelpFlag()
 	if err := root.Help(); err != nil {

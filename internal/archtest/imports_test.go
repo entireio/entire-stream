@@ -39,6 +39,7 @@ var layers = []layer{
 		module + "/internal/livestream",
 		"github.com/entireio/cli/redact",
 		"github.com/entireio/cli/transcript",
+		"golang.org/x/text/unicode/norm",
 	}, forbidden: []string{netHTTP}},
 	{pkg: module + "/internal/claude", allowed: []string{
 		module + "/internal/sessionsource",
@@ -67,6 +68,14 @@ var layers = []layer{
 		module + "/internal/trigger",
 		module + "/internal/localfs",
 		"github.com/entireio/cli/transcript",
+	}, forbidden: []string{netHTTP}},
+	{pkg: module + "/internal/codex", allowed: []string{
+		module + "/internal/sessionsource",
+		module + "/internal/trigger",
+		module + "/internal/localfs",
+		"github.com/entireio/cli/transcript",
+		// A resumed session's combined log holds its lines redacted.
+		"github.com/entireio/cli/redact",
 	}, forbidden: []string{netHTTP}},
 	{pkg: module + "/internal/entireapi"},
 	{pkg: module + "/internal/selfupdate", stdlibOnly: true},
@@ -100,13 +109,26 @@ var layers = []layer{
 		module + "/internal/cursor",
 		cobra,
 	}},
+	{pkg: module + "/internal/stream/codex", allowed: []string{
+		module + "/internal/stream/agentrun",
+		module + "/internal/codex",
+		cobra,
+	}},
 	// The root command routes to the agents' commands.
+	{pkg: module + "/internal/agentguide", allowed: []string{
+		module + "/internal/localfs",
+		"github.com/yuin/goldmark/ast",
+		"github.com/yuin/goldmark/parser",
+		"github.com/yuin/goldmark/text",
+	}},
 	{pkg: module + "/internal/stream", allowed: []string{
+		module + "/internal/agentguide",
 		module + "/internal/stream/agentrun",
 		module + "/internal/stream/claude",
 		module + "/internal/stream/pi",
 		module + "/internal/stream/droid",
 		module + "/internal/stream/cursor",
+		module + "/internal/stream/codex",
 		module + "/internal/livestream",
 		cobra,
 		// list's table, styled as the entire CLI styles its own: when (the
@@ -121,16 +143,19 @@ var layers = []layer{
 // entire-api and its commands.
 var final = []string{
 	module + "/internal/stream",
+	module + "/internal/agentguide",
 	module + "/internal/stream/agentrun",
 	module + "/internal/stream/claude",
 	module + "/internal/stream/pi",
 	module + "/internal/stream/droid",
 	module + "/internal/stream/cursor",
+	module + "/internal/stream/codex",
 	module + "/internal/claude",
 	module + "/internal/pi",
 	module + "/internal/droid",
 	module + "/internal/trigger",
 	module + "/internal/cursor",
+	module + "/internal/codex",
 	module + "/internal/sessionsource",
 	module + "/internal/livestream",
 	module + "/internal/entireapi",

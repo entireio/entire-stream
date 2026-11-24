@@ -74,14 +74,16 @@ func newSpawns(naming *SubagentNaming) *spawns {
 	return &spawns{naming: naming, calls: make(map[string]*toolCall)}
 }
 
-// toolUseBlock is the part of a compact tool_use block spawns reads.
+// toolUseBlock is the part of a compact tool_use block spawns and edits
+// read.
 type toolUseBlock struct {
 	Type   string          `json:"type"`
 	ID     string          `json:"id"`
 	Name   string          `json:"name"`
 	Input  json.RawMessage `json:"input"`
 	Result *struct {
-		Agent *transcript.ToolResultAgent `json:"agent"`
+		Agent  *transcript.ToolResultAgent `json:"agent"`
+		Status string                      `json:"status"`
 	} `json:"result"`
 }
 

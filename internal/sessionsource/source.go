@@ -35,7 +35,11 @@ import (
 // sessionsource/5 redacts each line before the adapter reads it (see
 // source.redact): a stream that sent unredacted events restarts redacted
 // rather than resuming with redacted events after raw ones.
-const Format = "sessionsource/5"
+//
+// sessionsource/6 adds files.edited events after a line's records,
+// subagent.spawned and config events, naming the files its tool results
+// completed successful edits of (Transcript.Edits).
+const Format = "sessionsource/6"
 
 // maxCleanLines bounds the clean lines a source remembers (source.redact):
 // about 8 MiB of digests and map entries.
@@ -46,8 +50,8 @@ const maxCleanLines = 1 << 17
 const cliModule = "github.com/entireio/cli"
 
 // streamFormat is what the source's Format returns: Format plus the CLI
-// library this binary was built with, e.g. "sessionsource/5 cli@v0.11.6", or
-// with a replace "sessionsource/5 cli@v0.11.6=>../cli" (a different local
+// library this binary was built with, e.g. "sessionsource/6 cli@v0.11.6", or
+// with a replace "sessionsource/6 cli@v0.11.6=>../cli" (a different local
 // checkout of the library then starts new streams too). It is "cli@unknown"
 // without build information.
 var streamFormat = sync.OnceValue(func() string {
@@ -145,6 +149,7 @@ type source struct {
 	start      int
 	next       int64              // seq of the next event produced
 	spawns     *spawns            // nil without Transcript.Subagents
+	edits      *edits             // nil without Transcript.Edits
 	pending    []livestream.Event // events of the line last read not produced yet
 	// pendingStart is where the line of pending starts: while any is left,
 	// the events produced cover the input up to it, not the line.
@@ -249,8 +254,13 @@ func (s *source) endState() bool {
 func (s *source) Ready() <-chan struct{} { return s.ready }
 
 // Format implements livestream.Source: the event rules and the CLI library
-// version (see streamFormat).
-func (s *source) Format() string { return streamFormat() }
+// version (see streamFormat), plus "+<tag>" for a Transcript.FormatTag.
+func (s *source) Format() string {
+	if s.t.FormatTag == "" {
+		return streamFormat()
+	}
+	return streamFormat() + "+" + s.t.FormatTag
+}
 
 // Position implements livestream.Positioner: the transcript's bytes read
 // to the end of the last whole line consumed, the events produced so far
@@ -405,7 +415,7 @@ func (s *source) openFile() error {
 	}
 	s.f, s.held, s.idle, s.off, s.buf, s.start, s.adapter = f, nil, false, 0, s.buf[:0], 0, s.t.NewAdapter()
 	s.lines, s.skipping = 0, false
-	s.spawns, s.pending, s.model = newSpawns(s.t.Subagents), nil, ""
+	s.spawns, s.edits, s.pending, s.model = newSpawns(s.t.Subagents), newEdits(s.t.Edits), nil, ""
 	s.tail, s.mark, s.markEnd = s.tail[:0], s.mark[:0], 0
 	return nil
 }
@@ -555,7 +565,8 @@ func (s *source) changedf(format string, args ...any) error {
 // Without build, it only advances past the event: ResetTo skips encoding the
 // records events it discards. A line gives its records event, then a
 // subagent.spawned event per launch in its records, then a config event when
-// its records report a new model (pending until produced).
+// its records report a new model, then files.edited events for its
+// successful edits (pending until produced).
 func (s *source) produce(build bool) (livestream.Event, bool, error) {
 	if s.closed || s.stopped {
 		return livestream.Event{}, false, nil
@@ -606,15 +617,17 @@ func (s *source) produce(build bool) (livestream.Event, bool, error) {
 		}
 		config := s.modelConfig(records)
 		spawned := s.spawns.feed(records)
+		edited := s.edits.feed(records)
 		s.next++
 		var ts time.Time
-		if build || len(spawned) > 0 || config != nil {
+		if build || len(spawned) > 0 || config != nil || len(edited) > 0 {
 			ts = s.eventTime(records)
 		}
 		s.pending = spawnEvents(spawned, ts)
 		if config != nil {
 			s.pending = append(s.pending, livestream.Event{Kind: kindConfig, TS: ts, Body: config})
 		}
+		s.pending = append(s.pending, editedEvents(edited, ts)...)
 		// Only the line's last event covers the line (its end); the ones
 		// before it cover the lines before (its start), so that an ack
 		// that stops inside the line doesn't count it as sent.

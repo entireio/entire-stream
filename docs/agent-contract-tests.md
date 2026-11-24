@@ -44,9 +44,10 @@ adds, so the agent names the session itself: `Latest` must pick it.
 | Claude | `claude -p --session-id <id>`, then `claude -p` | none: it writes the transcript, then fails "Not logged in" |
 | Pi | `pi -p --session <file>`, then `pi -p` | a dummy `ANTHROPIC_API_KEY` |
 | Droid | `droid exec` (the stream command refuses it, but it writes where an interactive droid does) | a dummy `FACTORY_API_KEY` |
+| Codex | `codex exec` (the stream command refuses it, but it saves its rollout where an interactive codex does); only where the rollout is saved and the `cwd` its first line names are checked, not the terminal TUI's `originator`/`source`, which `Expect` checks | none: it saves the rollout, then the request fails 401 |
 | Cursor | interactive, in a pseudo-terminal (`script`): `--print` ignores `--new-session-id` | a real login: `CURSOR_API_KEY`, or a `cursor-agent login` the agent sees with the test's empty folders (macOS's keychain, not Linux's config folder); skipped without |
 
-Claude, Pi and Droid run with no login or a dummy key, even when a real
+Claude, Pi, Droid and Codex run with no login or a dummy key, even when a real
 one is in the environment: Claude's `ANTHROPIC_API_KEY`, OAuth token and
 Bedrock/Vertex switches are removed, and its separate config folder hides
 the login a `claude` made (the macOS keychain one included). Not covered:
@@ -60,7 +61,7 @@ runs in `script`, which starts it in its own session; `RunTTY` stops that
 process group (SIGTERM, then SIGKILL) and waits for it to be gone, so it
 writes nothing during the temporary folders' cleanup.
 
-`Run` (Claude, Pi, Droid) starts the agent in its own process group on
+`Run` (Claude, Pi, Droid, Codex) starts the agent in its own process group on
 Unix and in a job object on Windows, and kills what is left of it once it
 exits or at the run's timeout.
 
@@ -94,5 +95,7 @@ reach their APIs.
   (Droid, Cursor).
 - Claude's subagent transcripts.
 - Cursor on Windows: its test needs `script(1)`'s terminal (follow-up 67).
+- Codex on Windows, and its terminal TUI's sessions (`Expect`'s rule):
+  the test runs `codex exec`, on Linux.
 - macOS: the nightly runs on Linux and Windows; `mise run test:agents`
   covers a Mac.
