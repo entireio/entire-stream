@@ -15,7 +15,7 @@ import (
 func ownGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	// Out of the terminal's reach, what it started is ended with it when
-	// it is cut short (timed out, stopped or hurried).
+	// it is cut short (timed out or stopped).
 	cmd.Cancel = func() error {
 		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 		if errors.Is(err, syscall.ESRCH) {

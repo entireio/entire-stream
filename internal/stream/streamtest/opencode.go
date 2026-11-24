@@ -65,8 +65,6 @@ type FakeOpenCode struct {
 //	touch_db                OpenCode's database changed
 //	                        (OPENCODE_DB's, as opencode db path prints it)
 //	wait_log ID N           wait until the stream logged N lines of ID
-//	hold_exports            from now on an export hangs (30 s) before it
-//	                        prints, as a long one may
 //
 // To a pipe it prints the list and an export as the real opencode may: their
 // first 64 KiB only (the pipe's buffer), exiting 0. OpenCode's data folder
@@ -86,7 +84,6 @@ V='`+version+`'
 FIX='`+filepath.Dir(OpenCodeFixture(t, "v1_1.json"))+`'
 DB="$XDG_DATA_HOME/opencode"
 out() { if [ -p /dev/stdout ]; then head -c 65536 "$1"; else cat "$1"; fi; }
-held() { if [ -f "$F/hold" ]; then sleep 30; fi; }
 if [ "$*" != --version ]; then
 	if git check-ignore -q .entire/tmp/opencode/probe 2>/dev/null; then echo ignored; else echo "not ignored"; fi >> '`+o.ignored+`'
 fi
@@ -95,9 +92,9 @@ case "$V:$*" in
 *:--version) echo "$V"; exit 0;;
 1.*:"db path"|2.*:"debug paths db") db_file; exit 0;;
 1.*:"session list --format json") out "$F/list.json" 2>/dev/null; exit 0;;
-1.*:"export "*) held; out "$F/export-$2.json"; exit;;
+1.*:"export "*) out "$F/export-$2.json"; exit;;
 2.*:"session list --standalone --format json --max-count "*) out "$F/list.json" 2>/dev/null || echo '[]'; exit 0;;
-2.*:"session export --standalone "*) held; out "$F/export-$4.json"; exit;;
+2.*:"session export --standalone "*) out "$F/export-$4.json"; exit;;
 1.*:"session "*|1.*:"export"|2.*:"session "*) echo "Error: unexpected $*" >&2; exit 2;;
 esac
 printf '%s\n' "$@" > '`+o.ArgsFile+`'
@@ -115,7 +112,6 @@ list() {
 	mv "$F/list.json.tmp" "$F/list.json"
 }
 export_as() { cp "$FIX/$2" "$F/export-$1.json.tmp"; mv "$F/export-$1.json.tmp" "$F/export-$1.json"; }
-hold_exports() { : > "$F/hold"; }
 touch_db() { f=$(db_file); mkdir -p "$(dirname "$f")"; : >> "$f"; printf x >> "$f-wal"; }
 wait_log() {
 	n=0

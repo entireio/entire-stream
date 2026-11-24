@@ -1236,18 +1236,14 @@ Edge cases, checks and tidying.
     streamed, so they are refused first. Where: `agentrun` (`ReadSaved`,
     `StartStreaming`, with `Tracked`).
 
-- **113. The `entire` CLI kills the plugin 5 s after a Ctrl-C.** _(Stream)_
-    What: the CLI waits for a plugin a terminal's Ctrl-C reached already
-    (a second Ctrl-C still forces it), and the stream then lets an agent's
-    wind-down take its time. Why: the stream leaves Ctrl-C to the agent,
-    and one within 2 s of its exit still closes the session; with the
-    CLI's kill 5 s after that press, an agent whose wind-down takes longer
-    must hurry (`LaunchConfig.Hurry`): OpenCode 1.19's exports take 1 to
-    3 s, so a hurried OpenCode session may close without its last export.
-    A hurry is for good: should the agent go on after a Ctrl-C (one it
-    ignored), every later export is cut and the session closes without its
-    last changes; while the CLI kills the plugin 5 s later, that never
-    happens. Once the CLI waits (entireio/cli#3211), the hurry should go,
-    or come only from a CLI that still kills. Where: the CLI
-    (`cmd/entire/cli/plugin.go`, `configurePluginCancel`); then `agentrun`
-    (`Launch`) and `opencode` (`followWith`).
+- **113. An `entire` CLI that kills the plugin 5 s after a Ctrl-C.**
+    _(Stream)_ What: require, or tell of, an `entire` CLI with
+    entireio/cli#3211, which waits for a plugin the terminal's Ctrl-C
+    reached (a second Ctrl-C still forces it). Why: the stream leaves
+    Ctrl-C to the agent, and one within 2 s of its exit still closes the
+    session; an older CLI kills the plugin 5 s after any Ctrl-C it gets
+    (the terminal sends it one too), and OpenCode's wind-down (the settle,
+    a last export of 1 to 3 s on 1.19, the flush) can take longer, so a
+    double Ctrl-C at quit can leave an OpenCode session open on the server,
+    shown live until it expires. Seen live on OpenCode 1.19.6. Where:
+    `agentrun` (`Launch`), or the plugin's minimum CLI version.

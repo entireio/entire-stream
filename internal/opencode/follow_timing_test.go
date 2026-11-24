@@ -674,10 +674,9 @@ func TestFollowTimingResumesAPartialLog(t *testing.T) {
 }
 
 // Follow leaves nothing running once it returns, whether opencode exited
-// (end), hurried or not, or the run was stopped (ctx), with the real
-// database watch.
+// (end) or the run was stopped (ctx), with the real database watch.
 func TestFollowLeavesNoGoroutines(t *testing.T) { //nolint:paralleltest // counts the process's goroutines
-	for _, stop := range []string{"end", "ctx", "hurry"} {
+	for _, stop := range []string{"end", "ctx"} {
 		t.Run(stop, func(t *testing.T) {
 			o := newFakeOpenCode(t, "2.2.6")
 			o.sessions(t, testID, o.cfg.Repo)
@@ -689,18 +688,12 @@ func TestFollowLeavesNoGoroutines(t *testing.T) { //nolint:paralleltest // count
 			baseline := runtime.NumGoroutine()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			end, done, hurry := make(chan struct{}), make(chan error, 1), make(chan struct{})
-			cfg := o.cfg
-			cfg.Hurry = hurry
-			go func() { done <- Follow(ctx, cfg, s, &fakeStarter{}, end) }()
+			end, done := make(chan struct{}), make(chan error, 1)
+			go func() { done <- Follow(ctx, o.cfg, s, &fakeStarter{}, end) }()
 			waitFor(t, "the first export", func() bool { return testLogSize(o.cfg) > 0 })
-			switch stop {
-			case "end":
+			if stop == "end" {
 				close(end)
-			case "hurry": // its cut's timer pending as Follow returns
-				close(end)
-				close(hurry)
-			default:
+			} else {
 				cancel()
 			}
 			finished(t, done)

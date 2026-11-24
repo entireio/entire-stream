@@ -1067,15 +1067,7 @@ When `claude` exits the command closes `Follow`'s `end` (the settle, then
 `session.close` flushed within 5 s), closes the client and exits with
 `claude`'s exit code (128+N when a signal killed it). A SIGINT, SIGTERM or
 SIGHUP during that wind-down stops the streams at once, without closing
-them: the next run resumes them; but a Ctrl-C within 2 s of the agent's
-exit is one more press of those that quit it, and the session is still
-closed. The terminal sends a Ctrl-C to the `entire` CLI too, which kills
-the plugin 5 s later, so a Ctrl-C this process gets, while the agent runs
-(before its TUI took the terminal) or within those 2 s, hurries an agent
-whose wind-down can take longer (`LaunchConfig.Hurry`; OpenCode, whose
-exports take seconds: its commands are cut 3 s after the press, the
-settle isn't waited for, and the session is closed by 4.5 s, its last
-export said to have failed when it was cut). Unacked events are
+them: the next run resumes them. Unacked events are
 resent on the next run; a resume of a closed session starts a new stream
 that sends the whole transcript.
 
@@ -1296,20 +1288,12 @@ Each package with fakes at its boundary:
   left once `Follow` returns (end or Ctrl-C); every `opencode` command
   (`--version`, list, export) in a process group of its own, so a Ctrl-C
   pressed again just after `opencode` quit can't kill the last export
-  (Unix; on Windows the group has Ctrl-C turned off); a hurry after the
-  end: the settle not waited for and the last export run at once, ended and
-  flushed within what is left of 4.5 s; a last export cut 3 s after the
-  hurry (marked failed, said in the report, still ended and flushed with
-  the 1.5 s left), and the hurry's time taken when it came, not when an
-  export Follow waited in returned.
+  (Unix; on Windows the group has Ctrl-C turned off).
 - `stream/opencode`: a fake `opencode` on `PATH` and an `httptest` ingest:
   a stopped attach resumed by the next run on the same stream (its log
   left with a partial line) sends no event twice and folds to the last
   export; a session log git tracks (a planted one) stops `run`, `attach`
-  and `list` before `opencode` runs, and nothing of it is sent; a Ctrl-C
-  just after `opencode` quit, or while it runs, while its last export
-  hangs: the command returns within the `entire` CLI's 5 s (3 s, both
-  versions), the session closed and the cut said in its status log.
+  and `list` before `opencode` runs, and nothing of it is sent.
 - `livestream`'s read: an `httptest` model of the list route (refresh
   once after 401 and `wrong_cell`, no redirect, bounds, cut messages).
 - `list --live` in `stream/agentrun`: with and without paths, NFC, `git
