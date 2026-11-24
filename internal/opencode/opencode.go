@@ -50,6 +50,12 @@ type Config struct {
 	// FinalFlush bounds, once Follow's end is closed, sending what the ended
 	// session still has, session.close included. Zero means 5 s.
 	FinalFlush time.Duration
+	// Hurry, when closed, says this process is ended soon (a Ctrl-C reached
+	// it, and the entire CLI kills it 5 s after one): opencode's runs are cut
+	// hurryRuns after it, and once end is closed the database's settle is
+	// not waited for and the final flush is bounded by what is left of
+	// hurryClose. Nil never closes.
+	Hurry <-chan struct{}
 }
 
 // Session is an OpenCode session found by Locate or Latest, or expected by

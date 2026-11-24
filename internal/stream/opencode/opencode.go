@@ -217,6 +217,8 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 		}
 	}
 	label := cmp.Or(chosen.ID, "(new)")
+	hurry := make(chan struct{})
+	cfg.Hurry = hurry
 	err = agentrun.Launch(ctx, agentrun.LaunchConfig{
 		Bin: bin, Args: openCodeArgs, Dir: dir, In: in, Out: out, Errout: errout,
 		Program: openCodeBinName,
@@ -226,6 +228,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 			}
 			return nil
 		},
+		Hurry:  func() { close(hurry) }, // called once
 		Status: status, Log: logPath,
 	})
 	s.Client.Close() // its last reports go to stderr, before the summary

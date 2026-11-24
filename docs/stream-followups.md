@@ -1235,3 +1235,14 @@ Edge cases, checks and tidying.
     after a refusal). OpenCode's logs are the one state whose content is
     streamed, so they are refused first. Where: `agentrun` (`ReadSaved`,
     `StartStreaming`, with `Tracked`).
+
+- **113. The `entire` CLI kills the plugin 5 s after a Ctrl-C.** _(Stream)_
+    What: the CLI waits for a plugin a terminal's Ctrl-C reached already
+    (a second Ctrl-C still forces it), and the stream then lets an agent's
+    wind-down take its time. Why: the stream leaves Ctrl-C to the agent,
+    and one within 2 s of its exit still closes the session; with the
+    CLI's kill 5 s after that press, an agent whose wind-down takes longer
+    must hurry (`LaunchConfig.Hurry`): OpenCode 1.19's exports take 1 to
+    3 s, so a hurried OpenCode session may close without its last export.
+    Where: the CLI (`cmd/entire/cli/plugin.go`, `configurePluginCancel`);
+    then `agentrun` (`Launch`) and `opencode` (`followWith`).

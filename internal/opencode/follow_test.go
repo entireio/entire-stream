@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -19,10 +20,15 @@ import (
 )
 
 // fakeSession records what the agent package asks of one started session.
+// endedFlushedStopped is the calls of a session ended and flushed, then
+// stopped.
+const endedFlushedStopped = "ended,flush,stop"
+
 type fakeSession struct {
 	mu      sync.Mutex
 	changed int
-	calls   []string // "ended", "flush", "stop", in order
+	calls   []string      // "ended", "flush", "stop", in order
+	flushBy time.Duration // how long Flush was given (its context's deadline)
 }
 
 func (s *fakeSession) Changed() { s.mu.Lock(); s.changed++; s.mu.Unlock() }
@@ -30,8 +36,19 @@ func (s *fakeSession) Ended()   { s.record("ended") }
 func (s *fakeSession) Stop()    { s.record("stop") }
 
 func (s *fakeSession) Flush(ctx context.Context) error {
+	if deadline, ok := ctx.Deadline(); ok {
+		s.mu.Lock()
+		s.flushBy = time.Until(deadline)
+		s.mu.Unlock()
+	}
 	s.record("flush")
 	return ctx.Err()
+}
+
+func (s *fakeSession) flushTime() time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.flushBy
 }
 
 func (s *fakeSession) record(call string) {
@@ -84,6 +101,7 @@ type fakeOpenCode struct {
 	cfg     Config
 	folder  string
 	reports *syncLines
+	busy    atomic.Bool // Follow is in a look (followWith's busy)
 }
 
 // openCodeVersions are the versions each fake-opencode test runs against.

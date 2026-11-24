@@ -55,6 +55,9 @@ func run(ctx context.Context, cfg Config, dir string, limit int64, args []string
 	cmd := exec.CommandContext(ctx, cfg.Bin, args...) //nolint:gosec // the user's opencode, our arguments
 	cmd.Dir = dir
 	cmd.Env = withoutGitOverrides(os.Environ())
+	// A Ctrl-C at the terminal after opencode quit is left to the stream
+	// (agentrun.Launch): it must not kill the session's last export.
+	ownGroup(cmd)
 	cmd.WaitDelay = time.Second
 	var stderr bytes.Buffer
 	cmd.Stderr = &limitedWriter{w: &stderr, n: maxStderr}

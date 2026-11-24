@@ -615,7 +615,9 @@ session counts only when its `directory` is the checkout or inside it) and
 `export <id>`, or OpenCode 2's `session list --standalone --format json
 --max-count 1000` and `session export --standalone <id>` (`--standalone`: a
 private server for the one command, never the shared background service),
-each within 30 s, its output bounded (256 MiB for an export) and never
+each in a process group of its own (a Ctrl-C at the terminal, pressed again
+as `opencode` quits, must not kill the session's last export), within 30 s,
+its output bounded (256 MiB for an export) and never
 shown, its stderr kept only for the error's first line, its stdout a
 file of its own in the checkout's `.entire/tmp/opencode/`
 (`opencode-output-<pid>-<random>`, created without following links,
@@ -644,7 +646,12 @@ own; an export that changed nothing while the database changed under it is
 confirmed by one more; one that fails, or prints what isn't an export, is
 reported, tried again on the next change, and marked, until one doesn't, by
 an empty `.entire/tmp/opencode/<id>.export-failed`, which `list` shows as
-`last export failed`); the session log, `.entire/tmp/opencode/<id>.redacted.jsonl`
+`last export failed`; `Config.Hurry` (a Ctrl-C reached the plugin: the
+`entire` CLI, which the terminal sent it to as well, kills the plugin 5 s
+later) cuts `opencode`'s runs 3 s after it, killing their process group,
+even the run Follow waits in, and once the end is closed skips the settle
+and bounds the final flush by what is left of 4.5 s from the hurry; a cut
+export is marked and reported as failed); the session log, `.entire/tmp/opencode/<id>.redacted.jsonl`
 (created without following links; 0600): each export's messages, split by
 `transcript.OpenCodeSnapshotLines` (either version's export, as OpenCode 1
 messages) and redacted (`redact.JSONLBytes`) before they are written, are

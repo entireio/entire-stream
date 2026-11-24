@@ -197,9 +197,15 @@ func (o *fakeOpenCode) runs() int {
 	return int(info.Size())
 }
 
+func (o *fakeOpenCode) setBusy(busy bool) { o.busy.Store(busy) }
+func (o *fakeOpenCode) isBusy() bool      { return o.busy.Load() }
+
+// waitRuns waits for opencode's nth export and for Follow to be done with
+// it: opencode records a run as it exits, before Follow took the run's end
+// time, so a clock stepped sooner would move that time.
 func (o *fakeOpenCode) waitRuns(t *testing.T, n int) {
 	t.Helper()
-	waitFor(t, "export "+strconv.Itoa(n), func() bool { return o.runs() >= n })
+	waitFor(t, "export "+strconv.Itoa(n), func() bool { return o.runs() >= n && !o.isBusy() })
 	if got := o.runs(); got != n {
 		t.Fatalf("opencode exported %d times, want %d", got, n)
 	}
@@ -212,8 +218,9 @@ func (o *fakeOpenCode) remove(t *testing.T, name string) {
 	}
 }
 
-func (o *fakeOpenCode) exists(name string) bool {
-	_, err := os.Stat(filepath.Join(o.folder, name))
+// held says an export holds (the hold file was there when it ran).
+func (o *fakeOpenCode) held() bool {
+	_, err := os.Stat(filepath.Join(o.folder, "held"))
 	return err == nil
 }
 
@@ -256,7 +263,7 @@ func startManualOf(t *testing.T, o *fakeOpenCode, s Session, st Starter) *manual
 	}
 	m.clk.done = m.done
 	go func() {
-		m.done <- followWith(ctx, o.cfg, s, st, m.end, m.clk, func(string) (watcher, error) { return m.w, nil })
+		m.done <- followWith(ctx, o.cfg, s, st, m.end, m.clk, func(string) (watcher, error) { return m.w, nil }, o.setBusy)
 	}()
 	t.Cleanup(cancel)
 	return m
@@ -476,7 +483,7 @@ func TestFollowTimingChangeDuringAnExport(t *testing.T) {
 	o.write(t, "hold", "")
 	o.exports(t, "v1_1.json")
 	m := startManual(t, o, func() { update(t, o.cfg.Repo, testID, fixture(t, "v1_1.json")) })
-	waitFor(t, "the export to hold", func() bool { return o.exists("held") })
+	waitFor(t, "the export to hold", func() bool { return o.held() })
 	// The session changes after the export printed it.
 	o.exports(t, "v1_2.json")
 	o.touch(t)
@@ -550,7 +557,7 @@ func TestFollowTimingEndDuringAnExport(t *testing.T) {
 	o.write(t, "hold", "")
 	o.exports(t, "v1_1.json")
 	m := startManual(t, o, nil)
-	waitFor(t, "the export to hold", func() bool { return o.exists("held") })
+	waitFor(t, "the export to hold", func() bool { return o.held() })
 	close(m.end)
 	o.exports(t, "v1_3.json") // the last changes, written as opencode exits
 	o.touch(t)
@@ -576,7 +583,7 @@ func TestFollowTimingEndDuringAnExport(t *testing.T) {
 		t.Fatalf("opencode exported %d times, want 2 (the last export once settled)", got)
 	}
 	m.folds(t, "v1_3.json")
-	if got := m.session().log(); got != "ended,flush,stop" {
+	if got := m.session().log(); got != endedFlushedStopped {
 		t.Errorf("session calls %q, want ended, flushed, stopped", got)
 	}
 	if got := m.session().changes(); got != 2 {
@@ -597,7 +604,7 @@ func TestFollowTimingCancelDuringAnExport(t *testing.T) {
 	o.write(t, "hold", "")
 	o.exports(t, "v1_1.json")
 	m := startManual(t, o, nil)
-	waitFor(t, "the export to hold", func() bool { return o.exists("held") })
+	waitFor(t, "the export to hold", func() bool { return o.held() })
 	m.cancel()
 	select {
 	case err := <-m.done:
@@ -667,9 +674,10 @@ func TestFollowTimingResumesAPartialLog(t *testing.T) {
 }
 
 // Follow leaves nothing running once it returns, whether opencode exited
-// (end) or the run was stopped (ctx), with the real database watch.
+// (end), hurried or not, or the run was stopped (ctx), with the real
+// database watch.
 func TestFollowLeavesNoGoroutines(t *testing.T) { //nolint:paralleltest // counts the process's goroutines
-	for _, stop := range []string{"end", "ctx"} {
+	for _, stop := range []string{"end", "ctx", "hurry"} {
 		t.Run(stop, func(t *testing.T) {
 			o := newFakeOpenCode(t, "2.2.6")
 			o.sessions(t, testID, o.cfg.Repo)
@@ -681,12 +689,18 @@ func TestFollowLeavesNoGoroutines(t *testing.T) { //nolint:paralleltest // count
 			baseline := runtime.NumGoroutine()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			end, done := make(chan struct{}), make(chan error, 1)
-			go func() { done <- Follow(ctx, o.cfg, s, &fakeStarter{}, end) }()
+			end, done, hurry := make(chan struct{}), make(chan error, 1), make(chan struct{})
+			cfg := o.cfg
+			cfg.Hurry = hurry
+			go func() { done <- Follow(ctx, cfg, s, &fakeStarter{}, end) }()
 			waitFor(t, "the first export", func() bool { return testLogSize(o.cfg) > 0 })
-			if stop == "end" {
+			switch stop {
+			case "end":
 				close(end)
-			} else {
+			case "hurry": // its cut's timer pending as Follow returns
+				close(end)
+				close(hurry)
+			default:
 				cancel()
 			}
 			finished(t, done)
@@ -736,7 +750,7 @@ func TestFollowTimingStartFailsThenWorks(t *testing.T) {
 	<-m.w.settle
 	close(m.w.settled)
 	finished(t, m.done)
-	if got := m.session().log(); got != "ended,flush,stop" {
+	if got := m.session().log(); got != endedFlushedStopped {
 		t.Errorf("session calls %q", got)
 	}
 }

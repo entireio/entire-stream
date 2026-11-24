@@ -43,6 +43,7 @@ func DetectVersion(ctx context.Context, bin string) Version {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "--version")
 	cmd.Env = withoutGitOverrides(os.Environ())
+	ownGroup(cmd)
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	if err != nil {

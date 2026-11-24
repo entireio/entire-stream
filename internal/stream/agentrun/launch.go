@@ -37,8 +37,16 @@ type LaunchConfig struct {
 	Out, Errout io.Writer
 	Program     string                                               // the program run, for messages: "claude", "pi"
 	Follow      func(ctx context.Context, end <-chan struct{}) error // follows its session until ctx ends or end closes
-	Status      *Status
-	Log         string // the session's status log; "" until its ID is known
+	// Hurry, when not nil, is called once, on the first Ctrl-C (SIGINT)
+	// this process gets while the agent runs or within InterruptGrace after
+	// it exited (either way the session is still closed): the terminal sent
+	// it to the entire CLI that ran this plugin too, which kills the plugin
+	// 5 s later, so Follow must be done by then. While an agent's TUI runs,
+	// a Ctrl-C is a key it reads, no signal; one reaches this process
+	// before the TUI takes the terminal or after it gave it back.
+	Hurry  func()
+	Status *Status
+	Log    string // the session's status log; "" until its ID is known
 }
 
 // Launch runs the agent in this terminal and follows its session (c.follow).
@@ -70,6 +78,13 @@ func Launch(ctx context.Context, c LaunchConfig) error {
 		return err
 	}
 
+	hurried := false
+	hurry := func() {
+		if c.Hurry != nil && !hurried {
+			hurried = true
+			c.Hurry()
+		}
+	}
 	signals := make(chan os.Signal, 4)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(signals)
@@ -100,6 +115,7 @@ func Launch(ctx context.Context, c LaunchConfig) error {
 		case sig := <-signals:
 			switch {
 			case sig == os.Interrupt: // Ctrl-C reached the agent from the terminal
+				hurry()
 			case !forwarded:
 				forwarded = true
 				forwardSignal(cmd.Process, sig)
@@ -124,7 +140,8 @@ func Launch(ctx context.Context, c LaunchConfig) error {
 			observed = nil
 		case sig := <-signals:
 			if sig == os.Interrupt && time.Since(exitedAt) < InterruptGrace {
-				continue // the Ctrl-C that quit the agent, pressed twice
+				hurry() // the Ctrl-C that quit the agent, pressed twice
+				continue
 			}
 			// The agent has exited: stop streaming now rather than after the
 			// settle and the final flush. c.follow only stops the streams.

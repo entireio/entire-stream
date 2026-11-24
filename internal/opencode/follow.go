@@ -37,7 +37,18 @@ const (
 	active = 10 * time.Second
 	// maxReported bounds the status lines remembered as said.
 	maxReported = 256
+	// hurryRuns is how long after Config.Hurry opencode's runs may go on;
+	// hurryClose is when, after it, the session must be closed: within the
+	// 5 s the entire CLI waits after a Ctrl-C before it kills this process
+	// (cmd/entire/cli/plugin.go's pluginCancelGrace).
+	hurryRuns  = 3 * time.Second
+	hurryClose = 4500 * time.Millisecond
+	// minFlush is the least final flush a hurried end allows itself.
+	minFlush = 500 * time.Millisecond
 )
+
+// errCut is a run of opencode cut short by Config.Hurry.
+var errCut = errors.New("cut short: the stream had to close (Ctrl-C)")
 
 // dbFiles are the names of the database files whose changes mean a
 // session may have changed: the database and its write-ahead log. The
@@ -77,7 +88,7 @@ const NotStreaming = "Not streaming OpenCode session"
 // nil end never closes. It returns an error only when the file watch
 // fails.
 func Follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-chan struct{}) error {
-	return followWith(ctx, cfg, s, sessions, end, realClock{}, watchDatabase)
+	return followWith(ctx, cfg, s, sessions, end, realClock{}, watchDatabase, nil)
 }
 
 // clock is the time Follow keeps: realClock, or a test's, run by hand.
@@ -122,8 +133,10 @@ func watchDatabase(db string) (watcher, error) {
 }
 
 // followWith is Follow, keeping time with clk and watching the database
-// with watch.
-func followWith(ctx context.Context, cfg Config, s Session, sessions Starter, end <-chan struct{}, clk clock, watch func(db string) (watcher, error)) error {
+// with watch. busy, when not nil, is told when a look that runs opencode
+// starts and once it is done (its time and fingerprint taken): a test steps
+// clk only between looks.
+func followWith(ctx context.Context, cfg Config, s Session, sessions Starter, end <-chan struct{}, clk clock, watch func(db string) (watcher, error), busy func(bool)) error {
 	if !s.found {
 		return errors.New("opencode: Follow needs a session from Expect, Locate or Latest")
 	}
@@ -139,8 +152,32 @@ func followWith(ctx context.Context, cfg Config, s Session, sessions Starter, en
 		return err
 	}
 	defer func() { _ = w.Close() }()
-	f := &follower{ctx: ctx, cfg: cfg, clock: clk, starter: sessions, s: s, reported: map[string]bool{}, db: db}
+	runs, cut := context.WithCancel(ctx)
+	defer cut()
+	f := &follower{ctx: ctx, runs: runs, cfg: cfg, clock: clk, starter: sessions, s: s, reported: map[string]bool{}, db: db, busy: busy}
 	defer f.stop()
+	// A hurry cuts opencode's runs hurryRuns later, even one running then:
+	// the loop waits for a run, so the hurry is this goroutine's, which
+	// tells the loop when it came (hurried) and cuts the runs.
+	returned := make(chan struct{})
+	defer close(returned)
+	var hurried chan time.Time // the loop's, nil once taken
+	if cfg.Hurry != nil {
+		hurried = make(chan time.Time, 1)
+		go func(hurry <-chan struct{}, hurried chan<- time.Time) {
+			select {
+			case <-hurry:
+				hurried <- clk.Now()
+			case <-returned:
+				return
+			}
+			select {
+			case <-clk.After(hurryRuns):
+				cut()
+			case <-returned:
+			}
+		}(cfg.Hurry, hurried)
+	}
 	f.look(true)
 	if f.sess == nil && !f.refused {
 		if s.ID == "" {
@@ -166,7 +203,16 @@ func followWith(ctx context.Context, cfg Config, s Session, sessions Starter, en
 			return nil
 		case <-end:
 			end, f.ending, due = nil, true, nil
+			if f.hurried() {
+				return f.finalLook()
+			}
 			w.Settle()
+		case at := <-hurried:
+			hurried = nil
+			f.hurriedAt = at
+			if f.ending {
+				return f.finalLook()
+			}
 		case ev := <-w.Events():
 			if ev.Folder == nil {
 				f.cfg.Report("File notifications overflowed; checking OpenCode's database again.")
@@ -187,9 +233,7 @@ func followWith(ctx context.Context, cfg Config, s Session, sessions Starter, en
 				f.look(f.again)
 			}
 		case <-w.Settled():
-			f.look(true)
-			f.finish()
-			return nil
+			return f.finalLook()
 		case err := <-w.Errors():
 			return fmt.Errorf("opencode: %w", err)
 		}
@@ -198,14 +242,16 @@ func followWith(ctx context.Context, cfg Config, s Session, sessions Starter, en
 
 type follower struct {
 	ctx       context.Context
+	runs      context.Context // ctx, cut short by a hurry: opencode's runs
 	cfg       Config
 	clock     clock
 	starter   Starter
 	s         Session // ID is set once a new session is found
 	reported  map[string]bool
-	refused   bool // the session was refused (see the reports)
-	ambiguous bool // two new sessions appeared at once: none is streamed
-	ending    bool // end was closed
+	refused   bool       // the session was refused (see the reports)
+	ambiguous bool       // two new sessions appeared at once: none is streamed
+	ending    bool       // end was closed
+	busy      func(bool) // followWith's; nil but in tests
 
 	db    string    // OpenCode's database file (Config.Database)
 	print string    // the database files as the last opencode run left them
@@ -217,7 +263,8 @@ type follower struct {
 	// activeUntil is when the session stops being exported every poll
 	// (active after an export that changed something).
 	activeUntil time.Time
-	failed      bool // the last export failed
+	failed      bool      // the last export failed
+	hurriedAt   time.Time // when Config.Hurry closed; zero until then
 
 	sess sessionsource.Session
 	log  *sessionLog
@@ -262,6 +309,10 @@ func (f *follower) look(force bool) {
 	if f.ambiguous || !force && f.fingerprint() == f.print {
 		return
 	}
+	if f.busy != nil {
+		f.busy(true)
+		defer f.busy(false) // after the time and fingerprint below
+	}
 	confirming := f.confirming
 	f.again, f.confirming = false, false
 	defer func() { f.print, f.last = f.fingerprint(), f.clock.Now() }()
@@ -272,7 +323,7 @@ func (f *follower) look(force bool) {
 		return
 	}
 	before := f.fingerprint()
-	exported, err := export(f.ctx, f.cfg, f.s.ID)
+	exported, err := export(f.runs, f.cfg, f.s.ID)
 	if err == nil {
 		var changed, drops int
 		changed, drops, err = f.log.update(exported)
@@ -290,6 +341,9 @@ func (f *follower) look(force bool) {
 	if f.ctx.Err() != nil && err != nil {
 		return // stopped: not a failure of the export
 	}
+	if f.runs.Err() != nil && err != nil {
+		err = errCut
+	}
 	f.failed = err != nil
 	if err != nil {
 		f.reportOnce("Cannot export OpenCode session " + f.s.ID + " (tried again on its next change): " + err.Error())
@@ -303,7 +357,7 @@ func (f *follower) look(force bool) {
 // known before that ran in s.Dir. Others new elsewhere are reported once;
 // two in s.Dir are refused for good.
 func (f *follower) discover() bool {
-	all, err := sessions(f.ctx, f.cfg)
+	all, err := sessions(f.runs, f.cfg)
 	if err != nil {
 		if f.ctx.Err() == nil {
 			f.reportOnce("Cannot list OpenCode's sessions (tried again on the next change): " + err.Error())
@@ -371,6 +425,16 @@ func (f *follower) start() bool {
 	return true
 }
 
+// hurried says Config.Hurry closed.
+func (f *follower) hurried() bool { return !f.hurriedAt.IsZero() }
+
+// finalLook exports the session a last time, then ends and flushes it.
+func (f *follower) finalLook() error {
+	f.look(true)
+	f.finish()
+	return nil
+}
+
 // finish ends and flushes the session, or says why there is none.
 func (f *follower) finish() {
 	switch {
@@ -388,7 +452,12 @@ func (f *follower) finish() {
 	if f.failed {
 		f.cfg.Report(NotStreaming + " " + f.s.ID + "'s last changes: its last export failed (see above).")
 	}
-	sessionsource.End(f.ctx, f.cfg.FinalFlush, f.cfg.Report, name, []sessionsource.Named{{Name: name, Session: f.sess}})
+	flush := f.cfg.FinalFlush
+	if f.hurried() {
+		left := f.hurriedAt.Add(hurryClose).Sub(f.clock.Now())
+		flush = min(flush, max(left, minFlush))
+	}
+	sessionsource.End(f.ctx, flush, f.cfg.Report, name, []sessionsource.Named{{Name: name, Session: f.sess}})
 	f.cfg.Report(name + " ended")
 }
 
