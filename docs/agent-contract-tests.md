@@ -24,6 +24,22 @@ For each agent (`internal/<agent>/contract_test.go`, build tag
 4. `Locate`, `Latest` (the session `--continue` resumes) and `List` must
    find it, as having run in the launch folder.
 
+OpenCode keeps its sessions in a database, not a file per session, so its
+test (`internal/opencode/contract_test.go`, OpenCode 1 or 2, whichever
+`opencode` is on `PATH`) checks instead, as the stream command runs it:
+
+1. `DetectVersion` reads the version, and `FindDatabase` names a database
+   file inside the test's data home.
+2. `Expect` notes the sessions there are, and `Follow` runs (with a fake
+   stream) while `opencode run` runs once with a one-line prompt.
+3. `opencode session list` (the package's, per version) has exactly one
+   session, run in the launch folder, and it is the one `Follow` streamed.
+4. `FindDatabase` names the same file after the run (OpenCode 1 is asked
+   `db path` only then, once its database exists), and the file is there.
+5. `Locate`, `Latest` and `List` (the checkout's session logs) find it; its
+   export reads as the CLI's OpenCode transcript, and so does its session
+   log (what is streamed), each with the prompt as the user's message.
+
 Each runs in folders chosen to exercise the naming rules
 (`agentcontract.Checkouts`):
 
@@ -36,6 +52,10 @@ Each runs in folders chosen to exercise the naming rules
 | long (over 200 characters) | Claude's cut-and-hash store names; skipped for Pi, Droid and Cursor, which don't shorten names and can't start there, and on Windows, which starts no process in a folder over 260 characters |
 | symlink | launched through a link: names come from the resolved path; skipped on Windows for Pi and Droid until follow-up 68 is fixed (they record the link there) |
 
+Every case runs for OpenCode, and one more in a plain checkout with
+`OPENCODE_DB=contract.db` (a name relative to the data folder), which
+`FindDatabase` must name.
+
 Claude and Pi also run once without the session flag the stream command
 adds, so the agent names the session itself: `Latest` must pick it.
 
@@ -46,6 +66,7 @@ adds, so the agent names the session itself: `Latest` must pick it.
 | Droid | `droid exec` (the stream command refuses it, but it writes where an interactive droid does) | a dummy `FACTORY_API_KEY` |
 | Codex | `codex exec` (the stream command refuses it, but it saves its rollout where an interactive codex does); only where the rollout is saved and the `cwd` its first line names are checked, not the terminal TUI's `originator`/`source`, which `Expect` checks | none: it saves the rollout, then the request fails 401 |
 | Cursor | interactive, in a pseudo-terminal (`script`): `--print` ignores `--new-session-id` | a real login: `CURSOR_API_KEY`, or a `cursor-agent login` the agent sees with the test's empty folders (macOS's keychain, not Linux's config folder); skipped without |
+| OpenCode | `opencode run` (OpenCode 2: `run --standalone`, so no background service is started or used; the stream command doesn't stream `run`, follow-up 107, but it writes the session to the same database) | none: its configuration (in the test's `XDG_CONFIG_HOME`) enables only a provider of the test's own, an `httptest` server that refuses every request 401, after the session is written |
 
 Claude, Pi, Droid and Codex run with no login or a dummy key, even when a real
 one is in the environment: Claude's `ANTHROPIC_API_KEY`, OAuth token and
@@ -54,14 +75,24 @@ the login a `claude` made (the macOS keychain one included). Not covered:
 a key supplied by an organisation's managed settings (an `apiKeyHelper`),
 which Claude would still use, for one small call per run. Otherwise no
 model is called and nothing is spent. Cursor makes one real model call per
-case.
+case. OpenCode runs with `HOME` and every XDG folder (data, config, state,
+cache, runtime) in the test's temporary home, so neither the developer's
+sessions, configuration and logins nor a running OpenCode 2 service are
+seen; without its `OPENCODE_` variables (`OPENCODE_DB`,
+`OPENCODE_CONFIG`...) but those turning off updates, the models list's
+download, default plugins, LSP downloads and reading Claude Code's
+settings; and without API keys, tokens or cloud credentials. Its only
+model is the test's server.
+
+OpenCode's cases run one at a time: the package runs `opencode` with the
+test process's environment, which each case sets.
 
 Cursor's cases run one at a time: cursor-agents started together stall. It
 runs in `script`, which starts it in its own session; `RunTTY` stops that
 process group (SIGTERM, then SIGKILL) and waits for it to be gone, so it
 writes nothing during the temporary folders' cleanup.
 
-`Run` (Claude, Pi, Droid, Codex) starts the agent in its own process group on
+`Run` (Claude, Pi, Droid, Codex, OpenCode) starts the agent in its own process group on
 Unix and in a job object on Windows, and kills what is left of it once it
 exits or at the run's timeout.
 
@@ -74,7 +105,8 @@ mise run test:agents
 ```
 
 Nightly in CI (`.github/workflows/agents-nightly.yml`), one job per agent
-against its latest release, on Linux and, for Claude, Pi and Droid, on
+against its latest release (OpenCode: one job for the latest 1.x, from
+npm, and one for the latest 2.x, from GitHub's releases), on Linux and, for Claude, Pi and Droid, on
 Windows, and on pushes that change the agent packages
 (not on pull requests from forks, which get no secrets). A scheduled
 failure opens (or comments on) an issue "Agent contract tests failing"; the
@@ -99,3 +131,10 @@ reach their APIs.
   the test runs `codex exec`, on Linux.
 - macOS: the nightly runs on Linux and Windows; `mise run test:agents`
   covers a Mac.
+- OpenCode's terminal UI, which the stream command runs: the test runs
+  `opencode run`, which writes to the same database. OpenCode on Windows,
+  a build of another release channel (`opencode-<channel>.db`), an
+  absolute `OPENCODE_DB`, OpenCode 1 before 1.2.4 (no `db path`),
+  OpenCode 2's `--server`, and subagent sessions (follow-up 104). With
+  `OPENCODE_DB` set, OpenCode 1 creates no `opencode.db`, so
+  `FindDatabase` never asks it and names the file from the variable alone.
