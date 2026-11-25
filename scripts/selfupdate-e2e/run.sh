@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 # End-to-end check of entire-stream's self-update (internal/selfupdate) on
-# macOS and Linux, with a local build of the entire CLI and a mock release
-# host: nothing is published and nothing outside a temporary directory is
+# macOS and Linux, with an entire CLI binary (a release, or a local build)
+# and a mock release host: nothing is published and nothing outside a temporary directory is
 # touched, except entire-stream's self-update state in the user cache
 # directory, which is backed up and restored.
 #
-#   scripts/selfupdate-e2e/run.sh [path/to/entire-cli-checkout]
+#   scripts/selfupdate-e2e/run.sh [path/to/entire]
 #
-# The CLI checkout defaults to $ENTIRE_CLI_SRC, then ../cli/cli. Set KEEP=1
-# to keep the work directory. Steps:
-#   1. build the CLI; publish mock release v0.0.1 (a file:// git repo whose
+# The CLI binary defaults to $ENTIRE_BIN, then the `entire` on PATH; it must
+# be v0.13.3 or later. Set KEEP=1 to keep the work directory. Steps:
+#   1. publish mock release v0.0.1 (a file:// git repo whose
 #      entire-plugin.yml points download_url at a loopback HTTP server);
 #   2. install it with `entire plugin install`;
 #   3. commands that must not self-update (version, list, -h) don't;
@@ -22,8 +22,8 @@
 set -euo pipefail
 
 stream_src=$(cd "$(dirname "$0")/../.." && pwd)
-cli_src=${1:-${ENTIRE_CLI_SRC:-$stream_src/../cli/cli}}
-cli_src=$(cd "$cli_src" && pwd)
+entire_bin=${1:-${ENTIRE_BIN:-$(command -v entire || true)}}
+[[ -x $entire_bin ]] || { echo "no entire CLI binary: pass its path or set ENTIRE_BIN" >&2; exit 1; }
 work=$(mktemp -d "${TMPDIR:-/tmp}/selfupdate-e2e.XXXXXX")
 goos=$(go env GOOS)
 goarch=$(go env GOARCH)
@@ -68,11 +68,13 @@ trap cleanup EXIT
 if [[ -e $state ]]; then mv "$state" "$work/state-backup"; fi
 state_ours=1
 
-step "build the entire CLI ($cli_src) and the helpers into $work/bin"
+step "copy the entire CLI ($entire_bin) and build the helpers into $work/bin"
 mkdir -p "$work/bin"
-(cd "$cli_src" && go build -o "$work/bin/entire" ./cmd/entire)
-(cd "$stream_src" && go build -o "$work/bin/claude" ./scripts/selfupdate-e2e/testdata/helper.go)
+cp "$entire_bin" "$work/bin/entire"
+"$work/bin/entire" version
+# One binary, two names: it acts on the name it is run as.
 (cd "$stream_src" && go build -o "$work/serve" ./scripts/selfupdate-e2e/testdata/helper.go)
+cp "$work/serve" "$work/bin/claude"
 
 # Our CLI first on PATH (the self-update finds `entire` there), plugins in
 # the work directory, file:// plugin remotes allowed (the upgrade inherits
@@ -81,7 +83,8 @@ export PATH="$work/bin:$PATH"
 export ENTIRE_PLUGIN_DIR="$work/plugins"
 export ENTIRE_TEST_ALLOW_FILE_REMOTES=1
 export ENTIRE_NO_AUTO_UPDATE=1
-export FAKE_CLAUDE_SECONDS=20
+# The fake claude returns at once; only step 5 needs a run that lasts.
+export ENTIRE_TEST_FAKE_CLAUDE_SECONDS=0
 
 step "start the mock release host"
 mkdir -p "$work/releases"
@@ -171,7 +174,7 @@ pass "still 0.0.1, stamp unchanged"
 
 step "5. an hour later a run upgrades the plugin, while it is running"
 touch -t 202001010000 "$state/self-update.stamp"
-(cd "$checkout" && entire stream claude 2>"$work/stderr" >/dev/null) &
+(cd "$checkout" && ENTIRE_TEST_FAKE_CLAUDE_SECONDS=10 entire stream claude 2>"$work/stderr" >/dev/null) &
 run_pid=$!
 upgraded=
 for _ in $(seq 60); do
@@ -181,7 +184,7 @@ done
 running=no
 kill -0 "$run_pid" 2>/dev/null && running=yes
 wait "$run_pid" || true
-[[ -n $upgraded ]] || fail "not upgraded to 0.0.2 within 60s"
+[[ -n $upgraded ]] || fail "not upgraded to 0.0.2 while the run lasted"
 [[ $running == yes ]] || fail "the run had ended before the upgrade landed; its stderr: $(cat "$work/stderr")"
 pass "upgraded to 0.0.2 while the run that started it was still running"
 echo "self-update.log: $(cat "$state/self-update.log")"

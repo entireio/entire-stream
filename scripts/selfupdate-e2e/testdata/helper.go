@@ -4,7 +4,8 @@
 // Built as "serve", it is the mock release host: it serves a directory on
 // 127.0.0.1 (the CLI accepts plain HTTP only on loopback) and writes the
 // port it got to a file. Built as "claude", it is a fake Claude Code that
-// sleeps FAKE_CLAUDE_SECONDS (default 15), so `entire stream claude` keeps
+// sleeps ENTIRE_TEST_FAKE_CLAUDE_SECONDS (default 15; the entire CLI passes
+// only ENTIRE_ and a few other variables to a plugin, hence the name), so `entire stream claude` keeps
 // entire-stream running while its background upgrade replaces it.
 package main
 
@@ -22,7 +23,7 @@ import (
 func main() {
 	name := strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe")
 	if name == "claude" {
-		secs, err := strconv.Atoi(os.Getenv("FAKE_CLAUDE_SECONDS"))
+		secs, err := strconv.Atoi(os.Getenv("ENTIRE_TEST_FAKE_CLAUDE_SECONDS"))
 		if err != nil {
 			secs = 15
 		}

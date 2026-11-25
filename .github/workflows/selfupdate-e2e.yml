@@ -1,10 +1,9 @@
 name: Self-update end to end
-# scripts/selfupdate-e2e against the entire CLI's main, on Linux and Windows:
-# install a mock release of entire-stream, upgrade it to the next one while
-# a run is going. Nightly rather than on every pull request: it builds
-# another repo's main, which can break it with no change here, and most
-# changes don't touch the self-update. Remove with internal/selfupdate
-# (follow-up 61).
+# scripts/selfupdate-e2e against the entire CLI's latest release, on Linux
+# and Windows: install a mock release of entire-stream, upgrade it to the next
+# one while a run is going. Nightly rather than on every pull request: a new
+# CLI release can break it with no change here, and most changes don't touch
+# the self-update. Remove with internal/selfupdate (follow-up 61).
 on:
   workflow_dispatch:
   schedule:
@@ -46,19 +45,46 @@ jobs:
       - uses: jdx/mise-action@f10502fc09dadecfefb962fff68ce77213930204 # v4
         with:
           install_args: go # the scripts need only Go
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The first entire-stream build is most of the run without it.
+      - name: Go cache paths
+        id: go
+        shell: bash
+        run: |
+          echo "cache=$(go env GOCACHE)" >>"$GITHUB_OUTPUT"
+          echo "modcache=$(go env GOMODCACHE)" >>"$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          repository: entireio/cli
-          ref: main
-          path: entire-cli
+          path: |
+            ${{ steps.go.outputs.cache }}
+            ${{ steps.go.outputs.modcache }}
+          key: selfupdate-e2e-go-${{ runner.os }}-${{ hashFiles('go.sum', 'mise.toml') }}
+          restore-keys: selfupdate-e2e-go-${{ runner.os }}-
+      # The entire CLI's latest stable release, checked against its checksums.
+      - name: Download the entire CLI
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case $RUNNER_OS in
+          Linux) asset=entire_linux_amd64.tar.gz ;;
+          Windows) asset=entire_windows_amd64.zip ;;
+          esac
+          mkdir -p "$RUNNER_TEMP/entire-cli"
+          cd "$RUNNER_TEMP/entire-cli"
+          gh release download --repo entireio/cli --pattern "$asset" --pattern checksums.txt
+          sha256sum --check --ignore-missing checksums.txt
+          case $asset in
+          *.zip) unzip -q "$asset" ;;
+          *) tar -xzf "$asset" ;;
+          esac
       - name: Self-update end to end
         if: runner.os != 'Windows'
-        run: scripts/selfupdate-e2e/run.sh entire-cli
+        run: scripts/selfupdate-e2e/run.sh "$RUNNER_TEMP/entire-cli/entire"
       # On Windows the upgrade replaces entire-stream.exe while it runs.
       - name: Self-update end to end (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: .\scripts\selfupdate-e2e\run.ps1 -CliSrc entire-cli
+        run: .\scripts\selfupdate-e2e\run.ps1 -EntireBin "$env:RUNNER_TEMP\entire-cli\entire.exe"
 
   # A nightly failure nobody sees is no check: keep one open issue while it
   # fails.
@@ -80,7 +106,7 @@ jobs:
           if [ -n "$n" ]; then
             gh issue comment "$n" --body "Still failing: $RUN"
           else
-            gh issue create --title "$title" --body "scripts/selfupdate-e2e fails against the entire CLI's main: the plugin install or self-upgrade broke, here or in the CLI. Run: $RUN"
+            gh issue create --title "$title" --body "scripts/selfupdate-e2e fails against the entire CLI's latest release: the plugin install or self-upgrade broke, here or in the CLI. Run: $RUN"
           fi
 
   # ...and close it once it passes again.

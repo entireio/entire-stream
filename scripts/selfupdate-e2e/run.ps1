@@ -1,24 +1,26 @@
 # End-to-end check of entire-stream's self-update (internal/selfupdate) on
-# Windows, with a local build of the entire CLI and a mock release host:
+# Windows, with an entire CLI binary (a release, or a local build) and a
+# mock release host:
 # nothing is published and nothing outside a temporary directory is touched,
 # except entire-stream's self-update state in %LOCALAPPDATA%\entire-stream,
 # which is backed up and restored. The same steps as run.sh.
 #
-#   powershell -ExecutionPolicy Bypass -File scripts\selfupdate-e2e\run.ps1 [-CliSrc path\to\entire-cli-checkout] [-Keep]
+#   powershell -ExecutionPolicy Bypass -File scripts\selfupdate-e2e\run.ps1 [-EntireBin path\to\entire.exe] [-Keep]
 #
-# The CLI checkout defaults to $env:ENTIRE_CLI_SRC, then ..\cli\cli. It must
-# include entireio/cli#3074 (replacing a running plugin .exe), which step 5
-# exercises: the upgrade runs while the entire-stream that started it does.
+# The CLI binary defaults to $env:ENTIRE_BIN, then the entire.exe on PATH. It
+# must be v0.13.3 or later (entireio/cli#3074, replacing a running plugin
+# .exe), which step 5 exercises: the upgrade runs while the entire-stream
+# that started it does.
 param(
-    [string]$CliSrc = $env:ENTIRE_CLI_SRC,
+    [string]$EntireBin = $env:ENTIRE_BIN,
     [switch]$Keep
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 $streamSrc = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-if (-not $CliSrc) { $CliSrc = Join-Path $streamSrc '..\cli\cli' }
-$CliSrc = (Resolve-Path $CliSrc).Path
+if (-not $EntireBin) { $EntireBin = (Get-Command entire -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source }
+$EntireBin = (Resolve-Path $EntireBin).Path
 $work = Join-Path ([IO.Path]::GetTempPath()) ("selfupdate-e2e." + [IO.Path]::GetRandomFileName())
 New-Item -ItemType Directory -Path $work | Out-Null
 $goarch = (& go env GOARCH).Trim()
@@ -62,14 +64,14 @@ $backup = Join-Path $work 'state-backup'
 try {
     if (Test-Path $state) { Move-Item $state $backup }
 
-    Step "build the entire CLI ($CliSrc) and the helpers into $work\bin"
-    Push-Location $CliSrc
-    try { Native go build -o $entire ./cmd/entire } finally { Pop-Location }
+    Step "copy the entire CLI ($EntireBin) and build the helpers into $work\bin"
+    New-Item -ItemType Directory -Path (Join-Path $work 'bin') | Out-Null
+    Copy-Item $EntireBin $entire
+    Native $entire version
+    # One binary, two names: it acts on the name it is run as.
     Push-Location $streamSrc
-    try {
-        Native go build -o (Join-Path $work 'bin\claude.exe') ./scripts/selfupdate-e2e/testdata/helper.go
-        Native go build -o (Join-Path $work 'serve.exe') ./scripts/selfupdate-e2e/testdata/helper.go
-    } finally { Pop-Location }
+    try { Native go build -o (Join-Path $work 'serve.exe') ./scripts/selfupdate-e2e/testdata/helper.go } finally { Pop-Location }
+    Copy-Item (Join-Path $work 'serve.exe') (Join-Path $work 'bin\claude.exe')
 
     # Our CLI first on PATH (the self-update finds `entire` there), plugins
     # in the work directory, file:// plugin remotes allowed (the upgrade
@@ -78,7 +80,8 @@ try {
     $env:ENTIRE_PLUGIN_DIR = Join-Path $work 'plugins'
     $env:ENTIRE_TEST_ALLOW_FILE_REMOTES = '1'
     $env:ENTIRE_NO_AUTO_UPDATE = '1'
-    $env:FAKE_CLAUDE_SECONDS = '20'
+    # The fake claude returns at once; only step 5 needs a run that lasts.
+    $env:ENTIRE_TEST_FAKE_CLAUDE_SECONDS = '0'
 
     Step 'start the mock release host'
     $releases = Join-Path $work 'releases'
@@ -171,7 +174,9 @@ try {
 
     Step '5. an hour later a run upgrades the plugin, while it is running'
     (Get-Item $stamp).LastWriteTime = Get-Date '2020-01-01'
+    $env:ENTIRE_TEST_FAKE_CLAUDE_SECONDS = '10'
     $run = RunStream -NoWait
+    $env:ENTIRE_TEST_FAKE_CLAUDE_SECONDS = '0'
     $upgraded = $false
     for ($i = 0; $i -lt 60; $i++) {
         if ((InstalledVersion) -eq '0.0.2') { $upgraded = $true; break }
@@ -179,7 +184,7 @@ try {
     }
     $running = -not $run.HasExited
     $run.WaitForExit()
-    if (-not $upgraded) { Fail 'not upgraded to 0.0.2 within 60s' }
+    if (-not $upgraded) { Fail 'not upgraded to 0.0.2 while the run lasted' }
     if (-not $running) { Fail "the run had ended before the upgrade landed; its stderr: $(Stderr)" }
     Pass 'upgraded to 0.0.2 while the run that started it was still running'
     Write-Host "self-update.log: $(Get-Content -Raw $log)"
