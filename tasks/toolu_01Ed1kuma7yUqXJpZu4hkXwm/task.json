@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01Ed1kuma7yUqXJpZu4hkXwm",
+  "agent_id": "aa328e82262dd5613",
+  "subagent_type": "general-purpose",
+  "task_description": "Spike: pre-edit hooks Claude/Codex/OpenCode",
+  "token_usage": {
+    "input_tokens": 216,
+    "cache_creation_tokens": 195651,
+    "cache_read_tokens": 15186425,
+    "output_tokens": 68182,
+    "api_call_count": 107
+  },
+  "started_at": "2026-11-24T18:55:45.174304-08:00",
+  "completed_at": "2026-11-24T19:33:29.167046-08:00"
+}

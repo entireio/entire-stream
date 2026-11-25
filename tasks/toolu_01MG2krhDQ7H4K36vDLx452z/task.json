@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01MG2krhDQ7H4K36vDLx452z",
+  "agent_id": "a0c7bfe364d9810c5",
+  "subagent_type": "general-purpose",
+  "task_description": "Agent-help discovery matrix, 4 agents",
+  "token_usage": {
+    "input_tokens": 326,
+    "cache_creation_tokens": 191453,
+    "cache_read_tokens": 23202901,
+    "output_tokens": 64691,
+    "api_call_count": 159
+  },
+  "started_at": "2026-11-24T17:38:04.264024-08:00",
+  "completed_at": "2026-11-24T18:20:17.843006-08:00"
+}

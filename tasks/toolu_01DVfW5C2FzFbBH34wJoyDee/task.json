@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01DVfW5C2FzFbBH34wJoyDee",
+  "agent_id": "a71ebfc86206b66fb",
+  "subagent_type": "general-purpose",
+  "task_description": "OpenCode agent contract test",
+  "token_usage": {
+    "input_tokens": 134,
+    "cache_creation_tokens": 178360,
+    "cache_read_tokens": 9911546,
+    "output_tokens": 47941,
+    "api_call_count": 66
+  },
+  "started_at": "2026-11-24T14:38:17.969211-08:00",
+  "completed_at": "2026-11-24T15:00:53.46145-08:00"
+}

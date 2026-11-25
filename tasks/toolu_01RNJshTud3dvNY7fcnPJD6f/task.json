@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01RNJshTud3dvNY7fcnPJD6f",
+  "agent_id": "a96b8ef4123bb1044",
+  "subagent_type": "general-purpose",
+  "task_description": "Route 1 matrix: init-agents, plain",
+  "token_usage": {
+    "input_tokens": 154,
+    "cache_creation_tokens": 115442,
+    "cache_read_tokens": 7870293,
+    "output_tokens": 30182,
+    "api_call_count": 76
+  },
+  "started_at": "2026-11-24T18:55:16.779918-08:00",
+  "completed_at": "2026-11-24T19:13:47.183331-08:00"
+}
