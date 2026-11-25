@@ -64,7 +64,7 @@ func Locate(ctx context.Context, cfg Config, id string) (Session, error) {
 	}
 	i := slices.IndexFunc(all, func(s listedSession) bool { return s.ID == id })
 	if i < 0 {
-		return Session{}, fmt.Errorf("opencode: %w %s in this repository (see 'entire stream list')", ErrUnknownSession, id)
+		return Session{}, fmt.Errorf("opencode: %w %s in this repository (see 'entire stream list', and 'entire stream list --unstreamed' for those never streamed)", ErrUnknownSession, id)
 	}
 	if !newCheckout(cfg.Repo).contains(all[i].Directory) {
 		return Session{}, fmt.Errorf("opencode: %w: session %s ran in %s, outside %q", ErrOutsideCheckout, id, all[i].Directory, cfg.Repo)

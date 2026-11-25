@@ -84,3 +84,16 @@ func TestChooseDroidSession(t *testing.T) {
 		}
 	}
 }
+
+// The arguments entire stream droid:<id> gives (ResumeArgs) resume that
+// session, with the user's arguments after them.
+func TestResumeArgsChooseTheSession(t *testing.T) {
+	t.Parallel()
+	args := append(ResumeArgs(droidFull), droidPrompt)
+	session := ""
+	r := droidResolver{byID: func(id string) (string, error) { session = id; return id, nil }}
+	got, err := chooseDroidSession(args, r)
+	if err != nil || session != droidFull || !slices.Equal(got, args) {
+		t.Fatalf("%q: %q (session %q) %v, want %s, the arguments unchanged", args, got, session, err, droidFull)
+	}
+}

@@ -821,7 +821,8 @@ prototype's `internal/streamobserver` (`store.go`, `watch.go`,
 
 ```text
 entire stream claude [--context NAME] [-- claude-args…]   start a Claude session and stream it
-entire stream list                                         sessions streamed from this checkout, as claude:<id>
+entire stream claude:<session-id> [--context NAME] [-- claude-args…]  start streaming a listed session
+entire stream list [--unstreamed]                          sessions streamed from this checkout, as claude:<id> (--unstreamed: those never streamed instead)
 entire stream list --live [--touching [paths…]] [--json] [--context NAME]  the repo's live sessions in Entire
 entire stream version                                      this build's version
 entire stream agent-guide                                  the guide for coding agents
@@ -1069,6 +1070,21 @@ them: the next run resumes them. Unacked events are
 resent on the next run; a resume of a closed session starts a new stream
 that sends the whole transcript.
 
+### `entire stream <agent>:<session-id>`
+
+A shortcut, nothing more: before cobra reads them, `Run` rewrites
+`<agent>:<id> [flags] [-- agent-args…]` as `<agent> [flags] -- <resume>
+[agent-args…]`, the agent's own resume spelling from its package's
+`ResumeArgs`: `--resume <id>` for claude, droid and cursor, `--session
+<id>` for pi and opencode, `resume <id>` for codex. The agent's command
+then runs as it does for that spelling (the session's folder, its checks,
+the lock refused before the agent starts, an open stream resumed, a closed
+one a new stream). The reference (`parseRef`) must name a known agent and
+an ID: a bare ID, an unknown agent and a Claude subagent are refused. An
+argument without `:`, or one starting with `-`, is left as it is. The
+agent-args must not choose another session: the agent's last choice would
+win.
+
 ### `entire stream list`
 
 `claude.List` (and the other agents' `List`), a table under the header
@@ -1087,6 +1103,12 @@ Together they tell whether the server is up to date (equal counts and
 `all sent`) and whether the session went on unstreamed (`stopped` and
 `out of date`); the next run catches up, an open stream
 resumed and a closed one as a new stream that sends the whole transcript.
+When a listed session is `stopped`, or with `--unstreamed` any is listed,
+stderr gets, after a blank line, `Start
+streaming one: entire stream <SESSION> (quit it in its agent first)`
+(below): the table stays the only output. A
+session `running` can't be resumed (its run holds it), and whether the
+agent still has a `stopped` one open is not known (follow-up 115).
 Whether the stream was closed is not shown, nor whether the agent itself
 still runs. For the fallback, the state file is written when its stream stops (after the end's settle,
 for a run that saw the agent exit), so the 2 s only absorbs clock
@@ -1094,8 +1116,13 @@ granularity. Nothing of the server is read: what it has kept (its 1 h
 session-list cut and its retention, follow-ups 8 and 15) is not told. Only sessions
 streamed from the checkout (the stream state has them, or a run holds one)
 are listed; one never streamed from it is left out ("no sessions streamed
-from (<checkout>)" when none is); an unreadable stream state fails
-`list`. The folder a session ran in is not shown. It looks like the entire CLI's tables (`entire org list`): no
+from (<checkout>)" when none is). `--unstreamed` (not with `--live`) lists
+only those instead, under `SESSION LAST ACTIVITY SIZE` (they have no
+streamer, counts or unsent transcript to show; "no unstreamed sessions in
+(<checkout>)" when none is), to find a session to resume and stream. Never
+streamed is this checkout's stream state: a session streamed from another
+checkout, or whose state was removed, is listed. An unreadable stream state
+fails `list`. The folder a session ran in is not shown. It looks like the entire CLI's tables (`entire org list`): no
 borders, columns two spaces apart, no trailing spaces, so a row's first
 field is its reference. When the CLI would style (its
 `interactive.ShouldStyle`: a terminal, no `NO_COLOR`, a `TERM` that takes

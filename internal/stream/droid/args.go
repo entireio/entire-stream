@@ -134,7 +134,7 @@ func chooseDroidSession(args []string, r droidResolver) ([]string, error) {
 		return nil, errors.New("pass either a session ID or --last, not both")
 	case id != "":
 		if strings.Contains(id, "/") || strings.Contains(id, ":") {
-			return nil, fmt.Errorf("%q looks like a session link; pass the session's ID (see 'entire stream list')", id)
+			return nil, fmt.Errorf("%q looks like a session link; pass the session's ID (see 'entire stream list', and 'entire stream list --unstreamed' for those never streamed)", id)
 		}
 		full, err := r.byID(id)
 		if err != nil {
@@ -166,5 +166,9 @@ func chooseDroidSession(args []string, r droidResolver) ([]string, error) {
 		}
 		return out, nil
 	}
-	return nil, fmt.Errorf("%w: it opens Droid's session picker; pass --resume <id> or --resume --last (see 'entire stream list')", errDroidPicker)
+	return nil, fmt.Errorf("%w: it opens Droid's session picker; pass --resume <id> or --resume --last (see 'entire stream list', and 'entire stream list --unstreamed' for those never streamed)", errDroidPicker)
 }
+
+// ResumeArgs are the arguments, after --, of the agent command that resumes
+// session id (--resume <id>): what entire stream <agent>:<id> runs.
+func ResumeArgs(id string) []string { return []string{droidResumeOption, id} }

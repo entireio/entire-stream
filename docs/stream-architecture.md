@@ -799,6 +799,9 @@ passes down (one day to carry messages to the agent, follow-up 114).
   `--completions`, and grouped short options with `-c` or `-s` are refused.
   As for Droid, a new session's ID is known only once OpenCode lists it,
   so its stream claims the session when it opens.
+- `entire stream <agent>:<id> [flags] [-- args…]` (`ref.go`): rewritten,
+  before cobra, as `entire stream <agent> [flags] -- <agent>.ResumeArgs(id)
+  [args…]`; the agent's command does the rest.
 - `entire stream list`: `claude.List`, `pi.List`, `droid.List`,
   `cursor.List`, `codex.List` and `opencode.List` merged newest first,
   keeping those the stream state has or a run is streaming, as
@@ -811,7 +814,8 @@ passes down (one day to carry messages to the agent, follow-up 114).
   nothing of OpenCode runs, so a change not yet exported isn't seen, and a
 session whose last export failed shows `last export failed` as its
 `TRANSCRIPT`); read only,
-  without credentials. `list --live [--touching [paths…]] [--json]`
+  without credentials; when a listed session is stopped, a hint on stderr to
+  start streaming one (`entire stream <SESSION>`). `list --live [--touching [paths…]] [--json]`
   (`agentrun.ListLive`, `listlive.go`): `livestream.LiveSessions`, with the paths given or the
   working tree's changed files (`git --no-optional-locks status`), every
   server value stripped.

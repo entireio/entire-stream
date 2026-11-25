@@ -100,16 +100,15 @@ Sessions or content users lose in ordinary use, and what blocks a wider release.
     conversation inside a running Claude, starts a new session ID that
     `entire stream claude` doesn't follow; the first session's stream goes
     quiet (the new session streams only once it is quit and resumed under
-    `entire stream claude`; `entire stream list` shows only streamed
-    sessions). Where: `claude` (`Follow`: notice a new transcript in the store
+    `entire stream claude`; `entire stream list --unstreamed` shows it). Where: `claude` (`Follow`: notice a new transcript in the store
     whose first lines continue the followed one) and `stream/claude`; needs
     evidence of what Claude writes on a switch.
 
 - **29. `/new`, `/resume` and `/fork` inside a running Pi.** _(Pi)_ What: follow the
     file Pi switches to. Why: Pi then writes another session file, which
     isn't followed (as Claude's `/clear`, item 24); the first stream goes
-    quiet, and the new one streams only once it is quit and resumed under
-    `entire stream pi`. Where:
+    quiet, and the new one (found with `entire stream list --unstreamed`)
+    streams only once it is quit and resumed under `entire stream pi`. Where:
     `pi` (`Follow`: notice a new file in the folder) and `stream/pi`.
 
 - **43. Session switches inside a running Droid.** _(Droid)_ What: follow the file a
@@ -966,6 +965,16 @@ Missing features, gaps for less common options, and robustness.
     the same commands untested. Where: `internal/opencode/contract_test.go`
     (the UI in a pseudo-terminal, as Cursor's `RunTTY`) and
     `.github/workflows/agents-nightly.yml`.
+
+- **115. Resuming a session still open in its agent.** _(Commands)_ What:
+    have `entire stream <agent>:<id>` (and `entire stream <agent> --
+    <resume>`) refuse when an agent process still has that session open.
+    Why: `list`'s `stopped` means only that no stream holds the session;
+    an agent started without entire stream (or one left running after an
+    earlier stream stopped) may still write it, and resuming launches a second
+    agent on the same transcript. The list's hint says so for now. Where:
+    each agent's command package (a process check like Codex's
+    `otherCodex`), before launch.
 
 ## Low
 

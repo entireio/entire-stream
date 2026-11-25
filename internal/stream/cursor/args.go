@@ -141,10 +141,10 @@ var errCursorPicker = errors.New("entire stream cursor must know the session bef
 func chooseCursorSession(args []string, r cursorResolver, newID func() (string, error)) ([]string, error) {
 	p := scanCursorArgs(args)
 	if p.lsCmd {
-		return nil, fmt.Errorf("%w: cursor-agent ls opens Cursor's session picker; pass --resume <id> (see 'entire stream list')", errCursorPicker)
+		return nil, fmt.Errorf("%w: cursor-agent ls opens Cursor's session picker; pass --resume <id> (see 'entire stream list', and 'entire stream list --unstreamed' for those never streamed)", errCursorPicker)
 	}
 	if p.resumeArg != "" {
-		return nil, fmt.Errorf("cursor-agent resume takes no session ID or prompt (got %q): it resumes the newest session; pass --resume <id> for another (see 'entire stream list')", p.resumeArg)
+		return nil, fmt.Errorf("cursor-agent resume takes no session ID or prompt (got %q): it resumes the newest session; pass --resume <id> for another (see 'entire stream list', and 'entire stream list --unstreamed' for those never streamed)", p.resumeArg)
 	}
 	if p.elsewhere != "" {
 		return nil, fmt.Errorf("%s moves the session out of this folder or Cursor's default folders; not supported by entire stream cursor", p.elsewhere)
@@ -159,7 +159,7 @@ func chooseCursorSession(args []string, r cursorResolver, newID func() (string, 
 	case resumed && continues:
 		return nil, errors.New("pass either --resume or --continue (or resume) to cursor-agent, not both")
 	case resumed && (!resume.hasValue || resume.value == ""):
-		return nil, fmt.Errorf("%w: --resume without an ID opens Cursor's session picker; pass --resume <id> (see 'entire stream list')", errCursorPicker)
+		return nil, fmt.Errorf("%w: --resume without an ID opens Cursor's session picker; pass --resume <id> (see 'entire stream list', and 'entire stream list --unstreamed' for those never streamed)", errCursorPicker)
 	case resumed:
 		args, id := lowerID(args, resume)
 		if err := r.resume(id); err != nil {
@@ -214,3 +214,7 @@ func lowerID(args []string, o cursorOpt) ([]string, string) {
 	}
 	return args, id
 }
+
+// ResumeArgs are the arguments, after --, of the agent command that resumes
+// session id (--resume <id>): what entire stream <agent>:<id> runs.
+func ResumeArgs(id string) []string { return []string{cursorResumeOption, id} }

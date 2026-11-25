@@ -56,3 +56,18 @@ func TestChooseOpenCodeSession(t *testing.T) {
 		t.Error("a refused session was taken")
 	}
 }
+
+// The arguments entire stream opencode:<id> gives (ResumeArgs) resume that
+// session, with the user's arguments after them, in either version.
+func TestResumeArgsChooseTheSession(t *testing.T) {
+	t.Parallel()
+	const id = "ses_a"
+	args := append(ResumeArgs(id), openCodePromptOption, "go on")
+	for _, spec := range []openCodeArgs{openCode1Args, openCode2Args} {
+		resumed := ""
+		got, fresh, err := chooseOpenCodeSession(args, spec, openCodeResolver{resume: func(id string) error { resumed = id; return nil }})
+		if err != nil || fresh || resumed != id || !slices.Equal(got, args) {
+			t.Fatalf("%q: %q fresh %v resumed %q %v, want %s, the arguments unchanged", args, got, fresh, resumed, err, id)
+		}
+	}
+}

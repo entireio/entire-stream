@@ -173,3 +173,14 @@ func TestClaudeRefusesAnUnknownSession(t *testing.T) {
 		})
 	}
 }
+
+// The arguments entire stream claude:<id> gives (ResumeArgs) resume that
+// session, with the user's arguments after them.
+func TestResumeArgsChooseTheSession(t *testing.T) {
+	t.Parallel()
+	args := append(ResumeArgs(givenID), printArg, promptX)
+	id, got, resumed, err := chooseSession(args, nil, nil)
+	if err != nil || id != givenID || !resumed || !slices.Equal(got, args) {
+		t.Fatalf("%q: %q %q %v %v, want %s resumed, the arguments unchanged", args, id, got, resumed, err, givenID)
+	}
+}
