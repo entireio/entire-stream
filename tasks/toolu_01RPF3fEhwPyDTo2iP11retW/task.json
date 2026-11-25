@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01RPF3fEhwPyDTo2iP11retW",
+  "agent_id": "a75d0990221104a73",
+  "task_description": "Build cli#3180 turn-start",
+  "token_usage": {
+    "input_tokens": 354,
+    "cache_creation_tokens": 1105605,
+    "cache_read_tokens": 37439942,
+    "output_tokens": 123664,
+    "api_call_count": 165
+  },
+  "started_at": "2026-11-25T13:12:35.019958-08:00",
+  "completed_at": "2026-11-25T13:38:01.657384-08:00"
+}
