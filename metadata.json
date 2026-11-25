@@ -1,0 +1,56 @@
+{
+  "cli_version": "0.13.5-nightly.202611250617.c5f58fc0a.0.20261125122348-4155beb01a72",
+  "checkpoint_id": "01M89FAV3S6D0P7ZHDWHKSF6K2",
+  "strategy": "manual-commit",
+  "branch": "victor/stream-remove-attach",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "AGENTS.md",
+    "README.md",
+    "docs/specs/claude-stream.md",
+    "docs/stream-architecture.md",
+    "docs/stream-followups.md",
+    "internal/opencode/edits.go",
+    "internal/opencode/follow.go",
+    "internal/stream/list.go",
+    "internal/stream/list_opencode_test.go",
+    "internal/stream/list_test.go",
+    "internal/stream/opencode/opencode.go",
+    "internal/stream/opencode/opencode_test.go",
+    "internal/stream/opencode/planted_test.go",
+    "internal/stream/stream.go",
+    "internal/stream/stream_test.go",
+    "internal/stream/streamtest/streamtest.go",
+    "tools/stream-replay/main.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 48,
+    "cache_creation_tokens": 268116,
+    "cache_read_tokens": 5339243,
+    "output_tokens": 22350,
+    "api_call_count": 24
+  },
+  "redaction": {
+    "replacements": 20,
+    "layers": {
+      "betterleaks": 4,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 16,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
