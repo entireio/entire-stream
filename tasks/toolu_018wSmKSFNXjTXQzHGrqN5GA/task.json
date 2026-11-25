@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_018wSmKSFNXjTXQzHGrqN5GA",
+  "agent_id": "a1ec1f5cabd3bc0de",
+  "subagent_type": "pr-review-toolkit:code-reviewer",
+  "task_description": "Review Codex worktree fix",
+  "token_usage": {
+    "input_tokens": 44,
+    "cache_creation_tokens": 105410,
+    "cache_read_tokens": 2064482,
+    "output_tokens": 21288,
+    "api_call_count": 21
+  },
+  "started_at": "2026-11-25T12:38:03.69266-08:00",
+  "completed_at": "2026-11-25T12:40:11.651406-08:00"
+}

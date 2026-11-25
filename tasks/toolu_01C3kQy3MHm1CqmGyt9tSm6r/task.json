@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01C3kQy3MHm1CqmGyt9tSm6r",
+  "agent_id": "a9f2abe68182b4b6c",
+  "subagent_type": "pr-review-toolkit:code-reviewer",
+  "task_description": "Fresh review of worktree fix",
+  "token_usage": {
+    "input_tokens": 34,
+    "cache_creation_tokens": 93251,
+    "cache_read_tokens": 1580745,
+    "output_tokens": 17580,
+    "api_call_count": 17
+  },
+  "started_at": "2026-11-25T12:50:42.625504-08:00",
+  "completed_at": "2026-11-25T12:54:26.311185-08:00"
+}

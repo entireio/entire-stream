@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01EjKq2kqfhUAfjZkoE2za6r",
+  "agent_id": "a78f7a124288bfbb4",
+  "task_description": "Fix Codex hooks in worktrees",
+  "token_usage": {
+    "input_tokens": 156,
+    "cache_creation_tokens": 214182,
+    "cache_read_tokens": 11980905,
+    "output_tokens": 90195,
+    "api_call_count": 75
+  },
+  "started_at": "2026-11-25T12:28:18.701074-08:00",
+  "completed_at": "2026-11-25T12:37:32.58862-08:00"
+}

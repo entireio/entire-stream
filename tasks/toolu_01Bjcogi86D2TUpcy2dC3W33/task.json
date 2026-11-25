@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01Bjcogi86D2TUpcy2dC3W33",
+  "agent_id": "a7114845fe6207ac2",
+  "task_description": "Live test: Codex in worktree",
+  "token_usage": {
+    "input_tokens": 90,
+    "cache_creation_tokens": 174898,
+    "cache_read_tokens": 3723227,
+    "output_tokens": 12173,
+    "api_call_count": 41
+  },
+  "started_at": "2026-11-25T12:38:03.689281-08:00",
+  "completed_at": "2026-11-25T12:40:50.110775-08:00"
+}
