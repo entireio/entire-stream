@@ -25,7 +25,7 @@ import (
 	"github.com/entireio/entire-stream/internal/stream/pi"
 )
 
-const listUsage = "entire stream list [--live [--touching [paths...]] [--json] [--context NAME]]"
+const listUsage = "entire stream list [--unstreamed | --live [--touching [paths...]] [--json] [--context NAME]]"
 
 // listAbout describes `entire stream list` in its -h.
 const listAbout = `Lists the Claude, Pi, Droid, Cursor, Codex and OpenCode sessions streamed
@@ -35,6 +35,9 @@ cursor:<session-id>, codex:<session-id> and opencode:<session-id>. Codex's
 come from its saved session files ($CODEX_HOME, else ~/.codex); their size
 isn't shown. OpenCode's come from their session logs here
 (.entire/tmp/opencode/); opencode isn't run. It needs no login.
+
+With --unstreamed, lists instead the agent sessions run in this repo that
+were never streamed from it, the ones you can still resume and stream.
 
 With --live, lists the repo's live sessions in Entire instead (everyone's,
 with write access to the repo; else your own); with --touching, only those that
@@ -47,7 +50,8 @@ files changed in the working tree (git status, the first 100).
 type listOptions struct {
 	agentrun.ListLiveOptions // --context, --touching, --json
 
-	live bool
+	live       bool
+	unstreamed bool // only the sessions never streamed from the checkout
 }
 
 // listFlags is `entire stream list`'s flag set.
@@ -55,6 +59,7 @@ func listFlags(o *listOptions, errout io.Writer) *flag.FlagSet {
 	flags := agentrun.NewFlagSet("entire stream list", listUsage, listAbout, errout)
 	o.Define(flags)
 	flags.BoolVar(&o.JSON, "json", false, "with --live: print the server's sessions as JSON")
+	flags.BoolVar(&o.unstreamed, "unstreamed", false, "list only the agent sessions run in this repo that were never streamed")
 	flags.BoolVar(&o.live, "live", false, "list the repo's live sessions in Entire (everyone's you may see), not this checkout's")
 	flags.BoolVar(&o.Touching, "touching", false, "with --live: only those that edited the paths given, or else the files changed in the working tree")
 	return flags
@@ -105,7 +110,8 @@ func takesValue(flags *flag.FlagSet, args []string) bool {
 // Cursor, Codex and OpenCode sessions that were streamed from it (its
 // stream state has them) or are streaming now, newest first, as
 // <agent>:<id> references. A session never streamed from the checkout is
-// left out. It needs no credentials, writes nothing and runs nothing of
+// left out; with --unstreamed only those are listed, by SESSION, LAST
+// ACTIVITY and SIZE (the stream's columns would say nothing). It needs no credentials, writes nothing and runs nothing of
 // Codex or OpenCode. With --live, it is agentrun.ListLive. If an agent's sessions can't be listed, it says so
 // and lists the others'.
 func runList(ctx context.Context, args []string, out, errout io.Writer) error {
@@ -118,6 +124,8 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 		return fmt.Errorf("parse stream list flags: %w", err)
 	}
 	switch {
+	case o.live && o.unstreamed:
+		return errors.New("--unstreamed lists this checkout's sessions; --live the repo's live sessions in Entire: use one")
 	case o.live:
 		return agentrun.ListLive(ctx, o.ListLiveOptions, paths, out, errout)
 	case o.Touching || o.JSON || o.Context != "":
@@ -177,8 +185,13 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 				streamer = fmt.Sprintf("running (pid %d)", h.PID)
 			}
 		}
-		if !ok && streamer == streamerStopped {
-			continue // never streamed from this checkout
+		never := !ok && streamer == streamerStopped
+		if never != o.unstreamed {
+			continue // never streamed from this checkout, or (--unstreamed) streamed
+		}
+		if never {
+			cells = append(cells, []string{l.Ref, l.Modified.Local().Format("2006-01-02 15:04:05"), byteSize(l.Size)})
+			continue
 		}
 		counts, transcript := "-", "-" // a run that has saved nothing yet
 		if ok {
@@ -189,11 +202,19 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 		}
 		cells = append(cells, []string{l.Ref, l.Modified.Local().Format("2006-01-02 15:04:05"), byteSize(l.Size), streamer, counts, transcript})
 	}
+	header := listHeader
+	if o.unstreamed {
+		header = unstreamedHeader
+	}
 	if len(cells) == 0 {
-		_, err := fmt.Fprintf(out, "no sessions streamed from (%s)\n", project.Repo)
+		what := "no sessions streamed from"
+		if o.unstreamed {
+			what = "no unstreamed sessions in"
+		}
+		_, err := fmt.Fprintf(out, "%s (%s)\n", what, project.Repo)
 		return writeErr(err)
 	}
-	_, err = io.WriteString(out, renderList(out, cells))
+	_, err = io.WriteString(out, renderList(out, header, cells))
 	return writeErr(err)
 }
 
@@ -244,7 +265,11 @@ const (
 // listHeader is the table's header row.
 var listHeader = []string{"SESSION", "LAST ACTIVITY", "SIZE", "STREAMER", "SENT/ACKED", "TRANSCRIPT"}
 
-// renderList lays the rows out under listHeader the way the entire CLI
+// unstreamedHeader is --unstreamed's: the sessions never streamed have no
+// streamer, counts or unsent transcript to show.
+var unstreamedHeader = listHeader[:3]
+
+// renderList lays the rows out under header the way the entire CLI
 // prints its tables (`entire org list`): no borders, columns two spaces
 // apart, padded on the plain text so colour codes don't shift them, no
 // trailing spaces. When the CLI would style (a terminal, no NO_COLOR, a
@@ -253,15 +278,15 @@ var listHeader = []string{"SESSION", "LAST ACTIVITY", "SIZE", "STREAMER", "SENT/
 // background is not asked (a terminal that doesn't answer would hold list
 // for seconds), so on a light background the white is faint. Otherwise it
 // is plain.
-func renderList(out io.Writer, rows [][]string) string {
+func renderList(out io.Writer, header []string, rows [][]string) string {
 	styled := interactive.ShouldStyle(out)
-	var cell, header lipgloss.Style
+	var cell, bold lipgloss.Style
 	if styled {
 		cell = lipgloss.NewRenderer(out).NewStyle().Foreground(lipgloss.Color(palette.BrightWhite))
-		header = cell.Bold(true)
+		bold = cell.Bold(true)
 	}
-	widths := make([]int, len(listHeader))
-	for _, r := range append([][]string{listHeader}, rows...) {
+	widths := make([]int, len(header))
+	for _, r := range append([][]string{header}, rows...) {
 		for i, c := range r {
 			widths[i] = max(widths[i], lipgloss.Width(c))
 		}
@@ -283,7 +308,7 @@ func renderList(out io.Writer, rows [][]string) string {
 		}
 		b.WriteByte('\n')
 	}
-	write(listHeader, header)
+	write(header, bold)
 	for _, r := range rows {
 		write(r, cell)
 	}
