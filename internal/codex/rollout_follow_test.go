@@ -201,7 +201,7 @@ func TestFollowRolloutStopsOnCancel(t *testing.T) {
 
 // A rollout removed or renamed (Codex compresses inactive ones) while
 // followed is reported once, and the follow stops with ErrTranscriptGone
-// (attach then says why it ended, as for Pi), leaving the stream open.
+// (the run then says why it ended, as for Pi), leaving the stream open.
 func TestFollowRolloutStopsWhenRemoved(t *testing.T) {
 	t.Parallel()
 	for name, gone := range map[string]func(string) error{
@@ -453,10 +453,10 @@ func TestFollowRolloutFollowsAContinuation(t *testing.T) {
 	foldMatchesConvert(t, f.streamed(t), "u1", "u2", "u3")
 }
 
-// Continuations there at attach are taken in name (time) order, a
+// Continuations there at the start are taken in name (time) order, a
 // half-written one waits for its session_meta, and one naming another
 // session is refused and left out.
-func TestFollowRolloutChainAtAttach(t *testing.T) {
+func TestFollowRolloutChainAtStart(t *testing.T) {
 	t.Parallel()
 	cfg := rolloutConfig(t)
 	rep := &reports{}

@@ -2,8 +2,8 @@
 // streams Claude Code, Pi, Factory AI Droid, Cursor, Codex and OpenCode
 // sessions to entire-api's live sessions. Each agent's command is its own
 // package (claude, pi, droid, cursor, codex, opencode), on what they share
-// (agentrun); this one is the root command, attach and list, which route a
-// session to its agent's package, and version.
+// (agentrun); this one is the root command, list, which gathers every
+// agent's sessions, and version.
 package stream
 
 import (
@@ -65,7 +65,7 @@ func newRootCmd(in io.Reader, out, errout io.Writer) *cobra.Command {
 		&cobra.Group{ID: otherGroup, Title: "Other commands:"},
 	)
 	root.SetHelpCommandGroupID(otherGroup)
-	// The commands that launch or attach to an agent keep testers on the
+	// The commands that launch an agent keep testers on the
 	// latest release (temporary, see selfupdate).
 	selfUpdate := func(cmd *cobra.Command, args []string) {
 		if !asksHelp(args) { // -h runs nothing
@@ -85,9 +85,6 @@ func newRootCmd(in io.Reader, out, errout io.Writer) *cobra.Command {
 		root.AddCommand(cmd)
 	}
 	for _, cmd := range []*cobra.Command{
-		agentrun.Command(attachCmd, "Stream a session that is already open, until Ctrl-C", func(ctx context.Context, args []string) error {
-			return runAttach(ctx, args, errout)
-		}),
 		agentrun.Command("list", "List this checkout's sessions", func(ctx context.Context, args []string) error {
 			return runList(ctx, args, out, errout)
 		}),
@@ -102,9 +99,6 @@ func newRootCmd(in io.Reader, out, errout io.Writer) *cobra.Command {
 		}),
 	} {
 		cmd.GroupID = otherGroup
-		if cmd.Name() == attachCmd {
-			cmd.PreRun = selfUpdate
-		}
 		root.AddCommand(cmd)
 	}
 	agentHelpCmd := agentrun.Command("agent-help", "Help for agents, as text or --json", func(_ context.Context, args []string) error {

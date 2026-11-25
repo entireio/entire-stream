@@ -103,10 +103,10 @@ func takesValue(flags *flag.FlagSet, args []string) bool {
 
 // runList is `entire stream list`: the checkout's Claude, Pi, Droid,
 // Cursor, Codex and OpenCode sessions that were streamed from it (its
-// stream state has them) or are streaming now, newest first, as references
-// attach accepts. A session never streamed from the checkout is left out.
-// It needs no credentials, writes nothing and runs nothing of Codex or
-// OpenCode. With --live, it is agentrun.ListLive. If an agent's sessions can't be listed, it says so
+// stream state has them) or are streaming now, newest first, as
+// <agent>:<id> references. A session never streamed from the checkout is
+// left out. It needs no credentials, writes nothing and runs nothing of
+// Codex or OpenCode. With --live, it is agentrun.ListLive. If an agent's sessions can't be listed, it says so
 // and lists the others'.
 func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 	var o listOptions

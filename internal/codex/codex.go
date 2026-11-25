@@ -3,7 +3,7 @@
 // watch, and hands their lines, in order, with the CLI's Codex
 // rollout adapter, to sessionsource. A session `entire stream codex`
 // launches is found as the first new rollout of the launch folder, or is
-// the one it resumes; an attached one is located by its ID. Codex writes
+// the one it resumes, located by its ID. Codex writes
 // each item to its rollout once it completes, so each step streams once it
 // completes. It only observes: it never runs Codex and never writes to
 // Codex's files or settings. It knows nothing about the stream protocol,

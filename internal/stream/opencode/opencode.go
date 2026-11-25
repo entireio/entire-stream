@@ -1,4 +1,4 @@
-// Package opencode is entire stream opencode, and attach and list for
+// Package opencode is entire stream opencode, and list for
 // OpenCode sessions (opencode:<id>): which session opencode's arguments
 // choose (args.go), and following it with internal/opencode.
 package opencode
@@ -229,42 +229,8 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 		Status: status, Log: logPath,
 	})
 	s.Client.Close() // its last reports go to stderr, before the summary
-	status.Summary(s.Starter.Started(), project.Repo, true)
+	status.Summary(s.Starter.Started(), project.Repo)
 	return err
-}
-
-// Attach is entire stream attach opencode:<id> (ref): it streams OpenCode
-// session id until Ctrl-C, exporting it with opencode as it changes.
-func Attach(ctx context.Context, o agentrun.Options, ref, id string, errout io.Writer) error {
-	bin, err := findOpenCode()
-	if err != nil {
-		return err
-	}
-	project, err := agentrun.ResolveCheckout(ctx, ".")
-	if err != nil {
-		return fmt.Errorf("resolve checkout: %w", err)
-	}
-	// opencode's output files go to .entire/tmp/opencode from its first
-	// command on, before StartStreaming.
-	if err := project.ExcludeState(ctx); err != nil {
-		return err
-	}
-	if err := refuseTrackedLogs(ctx, project.Repo); err != nil {
-		return fmt.Errorf("attach %s: %w", ref, err)
-	}
-	status := agentrun.NewStatus(errout, agent.AgentName, openCodeBinName, agent.NotStreaming)
-	cfg, err := openCodeConfig(ctx, project.Repo, bin, status.Line, errout)
-	if err != nil {
-		return err
-	}
-	session, err := agent.Locate(ctx, cfg, id)
-	if err != nil {
-		return fmt.Errorf("attach %s: %w", ref, err)
-	}
-
-	return agentrun.AttachSession(ctx, o, project, status, session.ID, session.Dir, func(ctx context.Context, st *agentrun.LinkStarter) error {
-		return agent.Follow(ctx, cfg, session, st, nil)
-	})
 }
 
 // ExportFailed is the TRANSCRIPT of a session whose last export failed:
@@ -312,7 +278,7 @@ const maxTrackedNamed = 3
 
 // refuseTrackedLogs refuses the checkout's OpenCode session logs when git
 // tracks a file in their folder (agent.LogFolder). A log is trusted as the
-// session's own: a run streams it from line 1, so a resumed or attached
+// session's own: a run streams it from line 1, so a resumed
 // session's log, if one is there, is streamed as the session. The folder is
 // entire stream's own and kept out of git (ExcludeState); a file git tracks
 // there was committed by someone, possibly to plant a session's log in a

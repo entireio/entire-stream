@@ -62,7 +62,7 @@ func patchPaths(input json.RawMessage) []string {
 // editNaming is the edit hook of a session that ran in dir, in checkout
 // repo: the root as given and with links resolved, and the working folder
 // (which a patch's relative paths are joined to) resolved, as OpenCode
-// records it, so a launch and an attach give the same events. The working
+// records it, so a launch and a resume give the same events. The working
 // folder is left empty when it can't be resolved (removed, a broken link):
 // sessionsource then places no relative path rather than depend on how it
 // is spelled.

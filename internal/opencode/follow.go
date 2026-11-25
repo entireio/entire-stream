@@ -339,7 +339,7 @@ func (f *follower) discover() bool {
 	slices.Sort(found)
 	f.ambiguous = true
 	f.refuse(": " + strings.Join(found, " and ") + " appeared together in " + f.s.Dir +
-		"; another opencode runs in this folder, so neither is streamed. Stream one with 'entire stream attach opencode:<id>'.")
+		"; another opencode runs in this folder, so neither is streamed. To stream one, quit it and run 'entire stream opencode -- --session <id>'.")
 	return false
 }
 

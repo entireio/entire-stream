@@ -63,8 +63,8 @@ func TestCheckMatchesARedactedReplay(t *testing.T) {
 	}
 }
 
-// A Codex session's saved rollouts (item-path ones, as `attach codex:`
-// streams them), the first file and a resumed session's continuation, with
+// A Codex session's saved rollouts (item-path ones, as `entire stream
+// codex` streams them), the first file and a resumed session's continuation, with
 // secrets: replayed with --agent codex and --transcript given for each, in
 // order, they stream as one transcript and --check matches; no request
 // carries the secrets; the first file alone misses the resumed turn.

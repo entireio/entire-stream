@@ -74,8 +74,8 @@ const launchSlack = 5 * time.Second
 // session_meta names s.Dir as its cwd and isn't a sub-agent's or headless
 // (exec, mcp); until Codex writes it, at the first prompt, it waits,
 // reporting so once. Two such files found together are both refused
-// (another codex runs in the folder). The session then streams as
-// FollowRollout streams it, and a later new session of the folder (codex's
+// (another codex runs in the folder). The session then streams (follow),
+// and a later new session of the folder (codex's
 // /new, another codex) is reported, not streamed. When end is closed,
 // Follow waits until the files settle (trigger's Settle: quiet for 750 ms,
 // at most 5 s) and, when a turn still runs then (Codex 0.167 goes on with
@@ -96,8 +96,9 @@ func Follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-
 	return follow(ctx, cfg, s, sessions, end)
 }
 
-// FollowRollout streams the saved rollout r, from LocateRollout, started
-// on sessions, until ctx ends (attach). The stream starts once the
+// follow streams session s's saved rollout (s.rollout, from LocateRollout,
+// or the folder's first new one), started on sessions, until ctx ends or,
+// after end, the session settles. The stream starts once the
 // rollout is known to take the CLI's item path
 // (transcript.CodexItemRolloutDecider, fed each new part of the first file
 // once): until its first prompt is saved it waits, reporting so once. A
@@ -111,20 +112,10 @@ func Follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-
 // when a continuation appears. A rollout removed or renamed
 // while followed is reported once and the follow stops (nil). Each step
 // shows once Codex saves it, complete. Stopping never ends the session: the
-// stream stays open for a resume. FollowRollout returns an error when the
+// stream stays open for a resume. follow returns an error when the
 // session can't be streamed for good (a rollout that doesn't take the item
 // path, one whose first turn passes 64 MiB undecided, a stream that can't
 // start) and when the file watch fails.
-func FollowRollout(ctx context.Context, cfg Config, r Rollout, sessions Starter) error {
-	if err := checkConfig(cfg); err != nil {
-		return err
-	}
-	if !filepath.IsAbs(r.Path) || r.ID == "" {
-		return errors.New("codex: FollowRollout needs a rollout from LocateRollout")
-	}
-	return follow(ctx, cfg, Session{ID: r.ID, Dir: r.CWD, rollout: r}, sessions, nil)
-}
-
 func follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-chan struct{}) error {
 	if cfg.FinalFlush <= 0 {
 		cfg.FinalFlush = defaultFinalFlush
@@ -301,8 +292,8 @@ func (f *rolloutFollower) turnRunning() bool {
 
 // drainTick is the drain's look at each tick: it streams what was written,
 // then ends the session once no turn runs and the session's files haven't
-// grown for drainQuiet, or stops (leaving the stream open, for attach to go
-// on) once they haven't grown for cfg.TurnIdle while a turn runs. Only the
+// grown for drainQuiet, or stops (leaving the stream open, for a resume to
+// go on) once they haven't grown for cfg.TurnIdle while a turn runs. Only the
 // session's own files count: other sessions' writes keep nothing alive. It
 // reports whether the follow is over.
 func (f *rolloutFollower) drainTick(now time.Time) (done bool) {
@@ -316,7 +307,7 @@ func (f *rolloutFollower) drainTick(now time.Time) (done bool) {
 		f.finish()
 		return true
 	case running && quiet >= f.cfg.TurnIdle:
-		msg := fmt.Sprintf("Codex session %s: its turn wrote nothing for %s after codex exited; stopped streaming and left the stream open (entire stream attach codex:%s follows it)", f.r.ID, f.cfg.TurnIdle, f.r.ID)
+		msg := fmt.Sprintf("Codex session %s: its turn wrote nothing for %s after codex exited; stopped streaming and left the stream open ('entire stream codex -- resume %s' resumes it)", f.r.ID, f.cfg.TurnIdle, f.r.ID)
 		f.cfg.report(msg)
 		f.cfg.notice(msg)
 		return true
@@ -635,7 +626,7 @@ func (f *rolloutFollower) discover() (done bool) {
 	}
 	slices.Sort(ids)
 	f.reportOnce(NotStreaming + ": " + strings.Join(ids, " and ") + " started together in " + printable(f.s.Dir) +
-		"; another codex runs in this folder, so neither is streamed. Stream one with 'entire stream attach codex:<id>'.")
+		"; another codex runs in this folder, so neither is streamed. To stream one, quit it and run 'entire stream codex -- resume <id>'.")
 	return false
 }
 
@@ -671,7 +662,7 @@ func (f *rolloutFollower) otherCodex(found []Rollout) bool {
 	for _, p := range pids {
 		ps = append(ps, strconv.Itoa(p))
 	}
-	f.reportOnce(fmt.Sprintf("%s: %s appeared in %s while another codex runs there (process %s), so it can't be told from that codex's sessions; nothing is streamed. Stream it with 'entire stream attach codex:<id>'.",
+	f.reportOnce(fmt.Sprintf("%s: %s appeared in %s while another codex runs there (process %s), so it can't be told from that codex's sessions; nothing is streamed. To stream it, quit it and run 'entire stream codex -- resume <id>'.",
 		NotStreaming, strings.Join(ids, " and "), printable(f.s.Dir), strings.Join(ps, ", ")))
 	return true
 }
@@ -705,7 +696,7 @@ func (f *rolloutFollower) checkPending() {
 			continue
 		}
 		f.others = append(f.others, id)
-		f.cfg.report(fmt.Sprintf("%s %s: another Codex session started in %s (codex's /new, or another codex); this run streams %s. Stream it with 'entire stream attach codex:%s'.", NotStreaming, id, printable(f.s.Dir), f.r.ID, id))
+		f.cfg.report(fmt.Sprintf("%s %s: another Codex session started in %s (codex's /new, or another codex); this run streams %s. To stream it, quit it and run 'entire stream codex -- resume %s'.", NotStreaming, id, printable(f.s.Dir), f.r.ID, id))
 	}
 }
 

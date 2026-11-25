@@ -5,7 +5,9 @@ What is left after [the Claude stream spec](specs/claude-stream.md)
 and OpenCode commands, most critical first. Each item says what, why, and where it
 goes, following [the architecture](stream-architecture.md), and names its
 area. The numbers are fixed IDs (code and docs cite them): a new item takes
-the next free number, and a done one is deleted, not renumbered.
+the next free number, and a done one is deleted, not renumbered. 25, 74, 85
+and 96 were dropped: attach was removed (stream only sessions whose TTY
+entire stream owns).
 
 ## Critical
 
@@ -97,21 +99,24 @@ Sessions or content users lose in ordinary use, and what blocks a wider release.
     the session Claude switches to. Why: `/clear`, or `/resume` of another
     conversation inside a running Claude, starts a new session ID that
     `entire stream claude` doesn't follow; the first session's stream goes
-    quiet (the new ID is to `attach` by hand; `entire stream list` shows only
-    streamed sessions, item 74). Where: `claude` (`Follow`: notice a new transcript in the store
+    quiet (the new session streams only once it is quit and resumed under
+    `entire stream claude`; `entire stream list` shows only streamed
+    sessions). Where: `claude` (`Follow`: notice a new transcript in the store
     whose first lines continue the followed one) and `stream/claude`; needs
     evidence of what Claude writes on a switch.
 
 - **29. `/new`, `/resume` and `/fork` inside a running Pi.** _(Pi)_ What: follow the
     file Pi switches to. Why: Pi then writes another session file, which
     isn't followed (as Claude's `/clear`, item 24); the first stream goes
-    quiet, and the new one is to `attach` by hand (item 74). Where:
+    quiet, and the new one streams only once it is quit and resumed under
+    `entire stream pi`. Where:
     `pi` (`Follow`: notice a new file in the folder) and `stream/pi`.
 
 - **43. Session switches inside a running Droid.** _(Droid)_ What: follow the file a
     running Droid switches to (its new-session or resume commands). Why: as
-    for Claude's `/clear` (item 24), the first stream goes quiet; `list`
-    shows the new session to `attach`. Where: `droid` (`Follow`) and
+    for Claude's `/clear` (item 24), the first stream goes quiet, and the new
+    session streams only once it is quit and resumed under `entire stream
+    droid`. Where: `droid` (`Follow`) and
     `stream/droid`; needs evidence of what Droid writes.
 
 - **63. Rethink how a run's session is known: stop inferring it from the
@@ -184,13 +189,6 @@ Sessions or content users lose in ordinary use, and what blocks a wider release.
     (`args.go`), the agent packages (`Locate`, `Latest`, `Expect`) and
     possibly `agentrun` (a shared "find the process's session file"
     helper, if one works for several agents).
-
-- **25. Attached sessions are never closed.** _(Command shape)_ What: an end signal for a
-    session `entire stream attach` follows. Why: a session someone else
-    started has none, so its stream stays open until the next run or the
-    server's retention, and drops out of the session list after 1 h of
-    silence (still reachable by ID). Where: `claude` (e.g. Claude's process
-    gone and the transcript quiet) or the server's heartbeat (item 8).
 
 - **3. Live and stored must not differ for oversized content.** _(Protocol and content)_ What: today
    `sessionsource` cuts strings over 256 KiB and replaces records over 1 MiB
@@ -288,8 +286,8 @@ Sessions or content users lose in ordinary use, and what blocks a wider release.
 - **61. Remove the self-update after the testing phase.** _(Distribution)_ What: delete
     `internal/selfupdate` and its call, `agentrun.SelfUpdate`, which
     `internal/stream` runs before `claude`, `pi`, `droid`, `cursor` and
-    `attach`. A released
-    build's `claude`, `pi`, `droid`, `cursor` and `attach` start `entire
+    `codex`. A released
+    build's `claude`, `pi`, `droid`, `cursor` and `codex` start `entire
     plugin upgrade stream` in the background, at most once an hour (stamp,
     log and last-run version in `os.UserCacheDir()/entire-stream`; always
     on for a release, with no switch to turn it off yet). Why:
@@ -321,8 +319,7 @@ Missing features, gaps for less common options, and robustness.
 - **28. Pi subagents.** _(Pi)_ What: stream the sessions of Pi's subagents as linked
     child sessions. Why: Pi has none built in; subagent extensions start
     separate `pi` processes, whose sessions `entire stream pi` doesn't
-    follow (`list` shows them to `attach` if they are in the checkout's
-    folders). Where: `pi` (find and follow the child's file, as `claude`
+    follow. Where: `pi` (find and follow the child's file, as `claude`
     does its subagents) and the CLI's Pi adapter (mark launches with
     `result.agent.id`); needs evidence of what the extensions write.
 
@@ -400,8 +397,7 @@ Missing features, gaps for less common options, and robustness.
 - **34. Pi migrates old session files while `follow` reads them.** _(Pi)_ What: don't
     stream a half-migrated file. Why: Pi rewrites a session file older than
     version 3 when it opens it, while `Follow` may already be reading it, so
-    such a session can stream mixed content; start a new session, or attach
-    after Pi migrated it (or set `Transcript.RewritesInPlace` for Pi, which
+    such a session can stream mixed content; start a new session (or set `Transcript.RewritesInPlace` for Pi, which
     replays such a rewrite and starts a new stream when its events differ).
     Where: `pi` (`Follow`; detect the header version).
 
@@ -485,7 +481,7 @@ Missing features, gaps for less common options, and robustness.
     resolved folder) in `C:\...\linked`, a link to the checkout, write
     `linked` as the header's cwd, and Pi without `--session` also names
     its session folder after it (`--C--...-linked--`); Droid names its
-    folder after the resolved path. `entire stream attach`, `list` and a
+    folder after the resolved path. A resume by ID, `list` and a
     `--continue` miss those sessions. On Unix the cwd is the resolved path,
     and Claude resolves it on Windows too (its case passes). Found by the
     contract tests' `symlink` case on `windows-latest`, which Pi and Droid
@@ -507,7 +503,7 @@ Missing features, gaps for less common options, and robustness.
     the server refused every send (a local entire-api whose auth was down
     returned 503 throughout), four events waited and the summary read "0 of
     0 events acked", as if there were nothing to send. Nothing was lost:
-    `attach` resumed the same stream and all four were acked. The line
+    the next run resumed the same stream and all four were acked. The line
     before it ("Gave up sending the last events …") says so; the count
     contradicts it. Where: `livestream` (expose the numbered and acked
     counts, or save `lastSeq` when events are numbered) and
@@ -515,7 +511,7 @@ Missing features, gaps for less common options, and robustness.
 
 - **38. Stream state files are never pruned.** _(Local state)_ What: remove the state of
     closed sessions after a while (e.g. closed and untouched for 30 days),
-    at the start of `entire stream claude`, `pi` or `attach`. Delete a session's
+    at the start of an `entire stream <agent>` run. Delete a session's
     `.json` only while holding its lock, and never delete the `.lock`. Why:
     `.entire/tmp/streams/` keeps a `<session>.json` (a few hundred bytes)
     and an empty `<session>.lock` for every session and subagent ever
@@ -626,24 +622,13 @@ Missing features, gaps for less common options, and robustness.
     replace theirs. Where: `internal/claude` (`claude.go`, the
     `sessionsource.Transcript`), checked against a real Claude on Windows.
 
-- **74. Find a session never streamed, to attach it.** _(Command shape)_
-    What: a way to see the checkout's sessions that were never streamed
-    from it (a flag on `list`, or a picker in `attach`). Why: `entire
-    stream list` shows only the sessions streamed from the checkout, so the
-    one to `attach` for the first time (one started with plain `claude`,
-    or the new ID after `/clear`, items 24 and 29) isn't in it, while
-    `attach`'s -h and the agents' refusals still say "see 'entire stream
-    list'". Where: `internal/stream` (`list.go`, which already reads every
-    session and drops the unstreamed ones; `attach.go`), and those
-    refusals' wording in the agent packages and their commands' `args.go`.
-
 - **75. Edits spelled through a link outside the checkout.** _(Edited files)_ What: send a
     `files.edited` path that Claude wrote through a link outside the
     checkout (a session launched from `~/link/sub` where `~/link` points at
     the checkout, editing `~/link/sub/a.go`). Why: such a path isn't sent
     today. Only the resolved working folder and the root (as given and
     resolved) place a path, because the launch folder as given differs from
-    the transcript's cwd that a resume or attach knows: using it would give
+    the transcript's cwd that a resume knows: using it would give
     a launch an event that a resume doesn't, shifting seqs. Relative paths
     and paths under the root are sent either way, except that relative
     paths are not sent when the working folder can't be resolved (removed,
@@ -698,7 +683,7 @@ Missing features, gaps for less common options, and robustness.
     folder); nothing in `sessionsource` or `livestream`.
 
 - **83. Telling the person or the agent while streaming.** _(Edited files)_ What:
-    while `entire stream claude` or `attach` streams a session, tell its
+    while `entire stream claude` streams a session, tell its
     person (the status log, a desktop notification) and perhaps the agent
     (a note at its next prompt or edit) when another live session of the
     repo edits a file this one edited, once per session and file. Why:
@@ -736,20 +721,6 @@ Missing features, gaps for less common options, and robustness.
     `internal/agentguide`, a hidden `entire stream` subcommand the hook
     runs. Pi's has been built this way (97: `init-agents --pi`, the
     user's explicit opt-in, writing a project file, not Pi's settings).
-
-- **96. The agent's own session when it wasn't launched by `entire
-    stream`.** _(Agent guide)_ What: mark the caller's own session "self" in
-    `list --live` when the agent's session is streamed by `entire stream
-    attach` (or by a build before this one). Why: `entire stream <agent>`
-    gives the agent `ENTIRE_STREAM_SELF` (its run ID, which the lock of each
-    session it streams names, and its checkout), so `list --live` marks
-    that run's sessions "self"; an attached agent has no such variable, and
-    the guide falls back to "you" (the token's account owns the session)
-    and the agent's own judgement (the user's session, in its agent, with
-    its task as first prompt). Where: `agentrun.ListLive`, from something
-    the agent itself exposes to its shell commands (Pi's extension, `init-agents --pi`,
-    leaves out its session by Pi's session ID; Claude Code, Codex and
-    OpenCode would each need one).
 
 - **97. Hooks for the other agents.** _(Agent guide)_ What: the per-edit
     check of 95 for Codex, Droid, Cursor and Pi, through each one's own
@@ -824,14 +795,6 @@ Missing features, gaps for less common options, and robustness.
     second source, only if Codex offers a passive way to observe a running
     session.
 
-- **85. An attached Codex session never ends by itself.** _(Codex)_ What: end an
-    attach when the Codex session is over. Why: the saved rollout records
-    when a turn ends but not when Codex quits, so an attach ends only on
-    Ctrl-C, which leaves the stream open (`entire stream codex` ends it
-    when codex exits). Open question: end an attach after some minutes with
-    nothing new, accepting that a user who returns later gets a new
-    stream. Where: `codex` (`FollowRollout`).
-
 - **86. Telling a new Codex session apart.** _(Codex)_ What: identify the session
     `codex` creates without relying on its folder and timing. Why: Codex
     takes no session ID for a new session and saves its rollout only at
@@ -877,7 +840,7 @@ Missing features, gaps for less common options, and robustness.
 - **89. Compressed (`.zst`) Codex sessions.** _(Codex)_ What: stream a session whose
     rollout Codex compressed (`rollout-…-<id>.jsonl.zst`), and resume one
     under `entire stream codex`. Why: Codex compresses inactive rollouts,
-    and `attach` and `entire stream codex -- resume` refuse them
+    and `entire stream codex -- resume` refuses them
     (`codex.ErrCompressed`: resuming the session with plain `codex`
     restores the `.jsonl`); `resume --last` and `list` skip compressed
     sessions, so if the folder's newest session is compressed, `--last`
@@ -892,7 +855,7 @@ Missing features, gaps for less common options, and robustness.
     originator `codex-tui`, and `session_meta.cwd` the launch folder with
     links resolved; a new session's stream MATCHed `--check` exactly;
     `resume <id>` appended to the same file; `resume --last` picked the
-    same session codex did; `attach` MATCHed. Again on 0.167.0
+    same session codex did; `attach` (since removed) MATCHed. Again on 0.167.0
     (2026-11-16, after the port to `internal/stream/codex`): a new
     session, `resume <id>` and `attach` MATCHed; `/quit` mid-turn left the
     turn running in the daemon, which the stream then closed early on
@@ -1107,13 +1070,13 @@ Edge cases, checks and tidying.
     (hold back a trailing `turn_ended` line instead of replaying).
 
 - **52. Cursor IDE sessions and chats without a meta.json.** _(Cursor)_ What: list and
-    attach sessions that have a transcript but no chat in the CLI's
+    resume sessions that have a transcript but no chat in the CLI's
     session list (the Cursor IDE's agent writes to the same projects
     folder), and chats whose `meta.json` is missing outside the checkout
     root's bucket. Why: the session's folder comes from its chat's
     `meta.json`, since the transcript has no header; without it the
     folder can't be told from the lossy projects folder name, so `list`
-    leaves them out and `attach` refuses them (Cursor rebuilds a missing
+    leaves them out and a resume refuses them (Cursor rebuilds a missing
     `meta.json` from `store.db`, which this package doesn't read). Where:
     `cursor` (`List`, `Locate`), with the IDE's own session store.
 
@@ -1270,3 +1233,12 @@ Edge cases, checks and tidying.
     double Ctrl-C at quit can leave an OpenCode session open on the server,
     shown live until it expires. Seen live on OpenCode 1.19.6. Where:
     `agentrun` (`Launch`), or the plugin's minimum CLI version.
+
+- **114. Downstream messages through the agent's TTY.** _(Command shape)_ What:
+    deliver messages from entire-api to a streamed session through the
+    terminal `entire stream` passes down to the agent. Why: the reason
+    attach was removed: `entire stream` streams only sessions whose TTY it
+    owns, so that TTY can later carry messages to the agent (a teammate's
+    comment, a note that another live session edited the same file, item
+    83). Where: `stream/agentrun` (`Launch`), with a server channel
+    to design in entire-api.

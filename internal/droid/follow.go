@@ -248,7 +248,7 @@ func (f *follower) discover() bool {
 	f.ambiguous = true
 	slices.Sort(found)
 	f.refuse(": " + printable(strings.Join(found, " and ")) + " appeared together in " + st.dir +
-		"; another droid runs in this folder, so neither is streamed. Stream one with 'entire stream attach droid:<id>'.")
+		"; another droid runs in this folder, so neither is streamed. To stream one, quit it and run 'entire stream droid -- --resume <id>'.")
 	return false
 }
 

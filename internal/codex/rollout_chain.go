@@ -446,7 +446,7 @@ func logPathOf(repo, name string) string {
 	return filepath.Join(append(append([]string{repo}, logDir...), name)...)
 }
 
-// openRolloutLog opens session id's attach log read-only
+// openRolloutLog opens session id's rollout log read-only
 // (Transcript.Open), never through a link.
 func openRolloutLog(repo, id string) (*os.File, error) {
 	if err := checkID(id); err != nil {
