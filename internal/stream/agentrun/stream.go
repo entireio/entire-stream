@@ -55,8 +55,8 @@ func StartStreaming(ctx context.Context, o Options, project *Checkout, id string
 	if err := ensureStateDir(project.Repo); err != nil {
 		return nil, err
 	}
-	if err := project.ensureExcluded(ctx, StreamsDir+"/session.json", ExcludeRule, "# Live stream state (entire-stream)"); err != nil {
-		return nil, fmt.Errorf("keep %s out of git: %w", StateDir, err)
+	if err := project.ExcludeState(ctx); err != nil {
+		return nil, err
 	}
 	creds := newCredentials(o, project.Repo)
 	client := livestream.NewClient(livestream.Config{

@@ -77,6 +77,14 @@ var layers = []layer{
 		// A resumed session's combined log holds its lines redacted.
 		"github.com/entireio/cli/redact",
 	}, forbidden: []string{netHTTP}},
+	{pkg: module + "/internal/opencode", allowed: []string{
+		module + "/internal/sessionsource",
+		module + "/internal/trigger",
+		module + "/internal/localfs",
+		"github.com/entireio/cli/transcript",
+		// The session log holds each exported message redacted.
+		"github.com/entireio/cli/redact",
+	}, forbidden: []string{netHTTP}},
 	{pkg: module + "/internal/entireapi"},
 	{pkg: module + "/internal/selfupdate", stdlibOnly: true},
 	{pkg: module + "/internal/stream/agentrun", allowed: []string{
@@ -114,6 +122,11 @@ var layers = []layer{
 		module + "/internal/codex",
 		cobra,
 	}},
+	{pkg: module + "/internal/stream/opencode", allowed: []string{
+		module + "/internal/stream/agentrun",
+		module + "/internal/opencode",
+		cobra,
+	}},
 	// The root command routes to the agents' commands.
 	{pkg: module + "/internal/agentguide", allowed: []string{
 		module + "/internal/localfs",
@@ -129,6 +142,7 @@ var layers = []layer{
 		module + "/internal/stream/droid",
 		module + "/internal/stream/cursor",
 		module + "/internal/stream/codex",
+		module + "/internal/stream/opencode",
 		module + "/internal/livestream",
 		cobra,
 		// list's table, styled as the entire CLI styles its own: when (the
@@ -150,12 +164,14 @@ var final = []string{
 	module + "/internal/stream/droid",
 	module + "/internal/stream/cursor",
 	module + "/internal/stream/codex",
+	module + "/internal/stream/opencode",
 	module + "/internal/claude",
 	module + "/internal/pi",
 	module + "/internal/droid",
 	module + "/internal/trigger",
 	module + "/internal/cursor",
 	module + "/internal/codex",
+	module + "/internal/opencode",
 	module + "/internal/sessionsource",
 	module + "/internal/livestream",
 	module + "/internal/entireapi",

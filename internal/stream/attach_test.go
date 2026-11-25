@@ -16,6 +16,7 @@ import (
 
 	"github.com/entireio/entire-stream/internal/livestream"
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
+	"github.com/entireio/entire-stream/internal/stream/opencode"
 	"github.com/entireio/entire-stream/internal/stream/streamtest"
 )
 
@@ -144,7 +145,7 @@ func TestAttachRefuses(t *testing.T) {
 		{attachedID, "use claude:" + attachedID},
 		{"claude:" + attachedID + ":agent:a1", "attach claude:" + attachedID},
 		{attachedID + ":agent:a1", "attach claude:" + attachedID},
-		{"opencode:" + attachedID, `unknown agent "opencode"`},
+		{"gemini:" + attachedID, `unknown agent "gemini"`},
 		{"claude:", "missing the session ID"},
 		{"claude:../x", "not a valid Claude session ID"},
 		{"claude:66666666-6666-4666-8666-666666666666", "no such Claude session"},
@@ -164,8 +165,8 @@ func TestAttachRefuses(t *testing.T) {
 	}
 }
 
-// parseRef reads claude:, pi:, droid:, cursor: and codex: references and
-// refuses the others.
+// parseRef reads claude:, pi:, droid:, cursor:, codex: and opencode:
+// references and refuses the others.
 func TestParseRef(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct{ ref, agent, id, err string }{
@@ -176,8 +177,9 @@ func TestParseRef(t *testing.T) {
 		{ref: "cursor:11111111-1111-4111-8111-111111111111", agent: "cursor", id: "11111111-1111-4111-8111-111111111111"},
 		{ref: "codex:01a17007-99aa-7952-9f6d-f9d9cd82e9d0", agent: "codex", id: "01a17007-99aa-7952-9f6d-f9d9cd82e9d0"},
 		{ref: "codex:x:agent:a1", agent: "codex", id: "x:agent:a1"}, // Locate refuses the ID
-		{ref: "opencode:x", err: "claude:<session-id>, pi:<session-id>, droid:<session-id>, cursor:<session-id> or codex:<session-id>"},
-		{ref: "x", err: "names no agent: use claude:x, pi:x, droid:x, cursor:x or codex:x"},
+		{ref: "opencode:ses_abc", agent: opencode.Name, id: "ses_abc"},
+		{ref: "gemini:x", err: "claude:<session-id>, pi:<session-id>, droid:<session-id>, cursor:<session-id>, codex:<session-id> or opencode:<session-id>"},
+		{ref: "x", err: "names no agent: use claude:x, pi:x, droid:x, cursor:x, codex:x or opencode:x"},
 		{ref: "x:agent:a1", err: "attach claude:x"},
 		{ref: "claude:x:agent:a1", err: "attach claude:x"},
 		{ref: "pi:", err: "missing the session ID"},

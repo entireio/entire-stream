@@ -1,0 +1,328 @@
+//go:build agentcontract
+
+package opencode
+
+// Contract test against the real opencode on PATH, OpenCode 1 or 2
+// (mise run test:agents): where it keeps its database, and whether the
+// session `opencode run` creates is the one the stream command takes for
+// the new session (Expect, then Follow), and what Locate, Latest (what
+// --continue resumes), List, `session list` and the export say of it.
+//
+// It needs no login and calls no model: OpenCode runs in a temporary home
+// (HOME and the XDG folders), with every provider but one disabled, a
+// provider of the test's own whose server answers every request 401, and
+// with the API key variables removed. OpenCode 2 runs --standalone, so it
+// never starts or uses a background service.
+
+import (
+	"bytes"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/entireio/cli/transcript"
+
+	"github.com/entireio/entire-stream/internal/agentcontract"
+)
+
+// contractPrompt is the one-line prompt; the session's user message.
+const contractPrompt = "reply with just OK"
+
+// followTimeout bounds Follow's end: the database settling, a last export
+// and the session's end.
+const followTimeout = time.Minute
+
+func TestContractSession(t *testing.T) {
+	// OpenCode's own commands (sessions, export, FindDatabase) run with this
+	// process's environment, so each case sets it: no case runs in
+	// parallel.
+	isolate(t, agentcontract.Home(t), "")
+	version := agentcontract.Require(t, "opencode")
+	bin, err := exec.LookPath("opencode")
+	if err == nil {
+		bin, err = filepath.Abs(bin)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := noModel(t)
+	r := contractRun{version: version, bin: bin, modelServer: server.URL}
+	for _, c := range agentcontract.Checkouts(t) {
+		t.Run(c.Name, func(t *testing.T) { r.check(t, c, "") })
+	}
+	// OPENCODE_DB moves the database: a name relative to the data folder.
+	t.Run("OPENCODE_DB", func(t *testing.T) { r.check(t, agentcontract.Checkouts(t)[0], "contract.db") })
+	if n := server.requests.Load(); n > 0 {
+		t.Logf("the test's model server refused %d requests", n)
+	}
+}
+
+// contractRun is the opencode on PATH and the test's model server.
+type contractRun struct {
+	version, bin, modelServer string
+}
+
+// check runs opencode once in checkout c, in a temporary home (with
+// OPENCODE_DB set to db, unless ""), and checks what the package finds of
+// the session it creates.
+func (r contractRun) check(t *testing.T, c agentcontract.Checkout, db string) {
+	version, bin := r.version, r.bin
+	home := agentcontract.Home(t)
+	dataHome := isolate(t, home, r.modelServer)
+	if db != "" {
+		t.Setenv(dbEnv, db)
+	}
+	reports := &reportLog{}
+	ctx := t.Context()
+	var err error
+
+	// As the stream command (openCodeConfig): the version picks the
+	// commands, the data folder is XDG_DATA_HOME's, then the database is
+	// found.
+	cfg := Config{Repo: c.Repo, Bin: bin, Version: DetectVersion(ctx, bin), DataDir: filepath.Join(dataHome, "opencode"), Report: reports.add, FinalFlush: time.Second}
+	if cfg.Version.Guessed {
+		t.Fatalf("%s: DetectVersion could not read the version", version)
+	}
+	if cfg.Database, err = FindDatabase(ctx, cfg); err != nil {
+		t.Fatalf("%s: FindDatabase: %v", version, err)
+	}
+	inside(t, version, "FindDatabase (before the run)", cfg.Database, dataHome)
+	if want := filepath.Join(cfg.DataDir, db); db != "" && cfg.Database != want {
+		t.Fatalf("%s: with %s=%s, FindDatabase = %s, want %s", version, dbEnv, db, cfg.Database, want)
+	}
+	t.Logf("%s (V1 %v): database %s", version, cfg.Version.V1, cfg.Database)
+
+	s, err := Expect(ctx, cfg, c.Dir)
+	if err != nil {
+		t.Fatalf("%s: Expect(%s): %v", version, c.Dir, err)
+	}
+	st := &fakeStarter{}
+	end, done := make(chan struct{}), make(chan error, 1)
+	go func() { done <- Follow(ctx, cfg, s, st, end) }()
+
+	args := []string{"run", contractPrompt}
+	if !cfg.Version.V1 {
+		args = []string{"run", "--standalone", contractPrompt}
+	}
+	agentcontract.Run(t, c, os.Environ(), "opencode", args...)
+	close(end)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("%s: Follow: %v\nreports:\n%s", version, err, reports)
+		}
+	case <-time.After(followTimeout):
+		t.Fatalf("%s: Follow did not end within %v\nreports:\n%s", version, followTimeout, reports)
+	}
+
+	// What opencode lists: one session, which ran in the launch
+	// folder.
+	all, err := sessions(ctx, cfg)
+	if err != nil {
+		t.Fatalf("%s: session list: %v", version, err)
+	}
+	if len(all) != 1 {
+		t.Fatalf("%s: opencode lists %v, want one session", version, all)
+	}
+	id := all[0].ID
+	if all[0].Directory != c.Dir {
+		t.Errorf("%s: session %s ran in %s, want the launch folder %s", version, id, all[0].Directory, c.Dir)
+	}
+	// The new session Follow took: it.
+	if got := st.started(); !slices.Equal(got, []string{id}) {
+		t.Errorf("%s: Follow (after Expect in %s) streamed %v, want [%s]\nreports:\n%s", version, c.Dir, got, id, reports)
+	}
+
+	// Once OpenCode 1's database is there, it is asked too: the same
+	// file.
+	switch after, err := FindDatabase(ctx, cfg); {
+	case err != nil:
+		t.Errorf("%s: FindDatabase (after the run): %v", version, err)
+	case after != cfg.Database:
+		t.Errorf("%s: FindDatabase = %s after the run, %s before", version, after, cfg.Database)
+	case !agentcontract.Exists(after):
+		t.Errorf("%s: no database at %s, which FindDatabase names; the data folder has %v", version, after, keys(agentcontract.Snapshot(t, cfg.DataDir)))
+	}
+
+	if l, err := Locate(ctx, cfg, id); err != nil {
+		t.Errorf("%s: Locate(%s): %v", version, id, err)
+	} else if l.Dir != c.Dir {
+		t.Errorf("%s: Locate(%s) ran in %s, want %s", version, id, l.Dir, c.Dir)
+	}
+	if l, err := Latest(ctx, cfg, c.Dir); err != nil {
+		t.Errorf("%s: Latest(%s): %v", version, c.Dir, err)
+	} else if l.ID != id || l.Dir != c.Dir {
+		t.Errorf("%s: Latest(%s) = %s in %s, want %s", version, c.Dir, l.ID, l.Dir, id)
+	}
+	listed, err := List(c.Repo)
+	if err != nil {
+		t.Fatalf("%s: List: %v", version, err)
+	}
+	if !slices.ContainsFunc(listed, func(l Listed) bool { return l.ID == id && !l.ExportFailed }) {
+		t.Errorf("%s: List doesn't have %s, exported: %v", version, id, listed)
+	}
+
+	// The export reads as the CLI's OpenCode transcript, and the
+	// session's log (what is streamed) has the prompt as the user's.
+	out, err := export(ctx, cfg, id)
+	if err != nil {
+		t.Fatalf("%s: export %s: %v", version, id, err)
+	}
+	if n := userMessages(t, out); n != 1 {
+		t.Errorf("%s: export %s has %d user messages with the prompt, want 1", version, id, n)
+	}
+	f, err := openLogRead(c.Repo, id)
+	if err != nil {
+		t.Fatalf("%s: %v", version, err)
+	}
+	log, err := io.ReadAll(f)
+	_ = f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := userMessages(t, LogExport(log)); n != 1 {
+		t.Errorf("%s: session log of %s has %d user messages with the prompt, want 1\nreports:\n%s", version, id, n, reports)
+	}
+	t.Logf("session %s in %s; Follow reported:\n%s", id, c.Dir, reports)
+}
+
+// isolate sets this process's environment (for the test) to OpenCode in a
+// temporary home: HOME, XDG_DATA_HOME, XDG_CONFIG_HOME, XDG_STATE_HOME,
+// XDG_CACHE_HOME and XDG_RUNTIME_DIR in home; no OPENCODE_ variable but
+// those switching off updates, downloads and other agents' settings; no
+// API key, token or cloud credentials. With a model server, OpenCode's
+// configuration enables only a provider of its own, served there. It
+// returns XDG_DATA_HOME.
+func isolate(t *testing.T, home, modelServer string) string {
+	t.Helper()
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		upper := strings.ToUpper(name)
+		if strings.HasPrefix(upper, "OPENCODE_") || strings.Contains(upper, "API_KEY") || strings.Contains(upper, "TOKEN") ||
+			strings.Contains(upper, "SECRET") || strings.Contains(upper, "CREDENTIALS") ||
+			strings.HasPrefix(upper, "AWS_") || strings.HasPrefix(upper, "AZURE_") || strings.HasPrefix(upper, "GOOGLE_") || strings.HasPrefix(upper, "VERTEX") {
+			t.Setenv(name, "") // restored after the test
+			if err := os.Unsetenv(name); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	dir := func(name string) string {
+		d := filepath.Join(home, name)
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	data, config := dir("data"), dir("config")
+	for name, value := range map[string]string{
+		"HOME": dir("home"), "XDG_DATA_HOME": data, "XDG_CONFIG_HOME": config,
+		"XDG_STATE_HOME": dir("state"), "XDG_CACHE_HOME": dir("cache"), "XDG_RUNTIME_DIR": dir("run"),
+		"OPENCODE_DISABLE_AUTOUPDATE": "1", "OPENCODE_DISABLE_MODELS_FETCH": "1", "OPENCODE_DISABLE_LSP_DOWNLOAD": "1",
+		"OPENCODE_DISABLE_DEFAULT_PLUGINS": "1", "OPENCODE_DISABLE_CLAUDE_CODE": "1",
+	} {
+		t.Setenv(name, value)
+	}
+	if modelServer != "" {
+		conf := `{"autoupdate": false, "share": "disabled", "enabled_providers": ["contract"], "model": "contract/none", "small_model": "contract/none",
+  "provider": {"contract": {"npm": "@ai-sdk/openai-compatible", "name": "contract test",
+    "options": {"baseURL": "` + modelServer + `/v1", "apiKey": "none"}, "models": {"none": {"name": "none"}}}}}`
+		if err := os.WriteFile(filepath.Join(dir(filepath.Join("config", "opencode")), "opencode.json"), []byte(conf), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return data
+}
+
+// modelServer is the test's model provider: every request is refused 401
+// (which OpenCode doesn't retry), after the session is written.
+type modelServer struct {
+	*httptest.Server
+
+	requests atomic.Int64
+}
+
+func noModel(t *testing.T) *modelServer {
+	t.Helper()
+	m := &modelServer{}
+	m.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		m.requests.Add(1)
+		_, _ = io.Copy(io.Discard, r.Body) //nolint:errcheck // a request refused either way
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":{"message":"contract test: no model","type":"invalid_request_error","code":"invalid_api_key"}}`)) //nolint:errcheck // a client gone is no matter
+	}))
+	t.Cleanup(m.Close)
+	return m
+}
+
+// inside fails the test unless path is inside folder.
+func inside(t *testing.T, version, what, path, folder string) {
+	t.Helper()
+	if rel, err := filepath.Rel(folder, path); err != nil || !filepath.IsLocal(rel) {
+		t.Fatalf("%s: %s = %s, want a file inside the test's data home %s", version, what, path, folder)
+	}
+}
+
+// userMessages counts the user messages of an export (either version's)
+// holding the prompt, as the CLI's OpenCode adapter reads them.
+func userMessages(t *testing.T, export []byte) int {
+	t.Helper()
+	lines, err := transcript.OpenCodeSnapshotLines(export)
+	if err != nil {
+		t.Fatalf("the export doesn't read as OpenCode's: %v", err)
+	}
+	a := newAdapter()
+	role, content := map[string]string{}, map[string][]byte{}
+	for _, line := range lines {
+		for _, r := range a.Feed(append(line, '\n')) {
+			if r.Role != "" {
+				role[r.ID] = r.Role
+			}
+			content[r.ID] = append(content[r.ID], r.Content...)
+		}
+	}
+	n := 0
+	for id, r := range role {
+		if r == "user" && bytes.Contains(content[id], []byte(contractPrompt)) {
+			n++
+		}
+	}
+	return n
+}
+
+func keys(m map[string]bool) []string {
+	var k []string
+	for f := range m {
+		k = append(k, f)
+	}
+	slices.Sort(k)
+	return k
+}
+
+// reportLog keeps Config.Report's lines, for failure messages.
+type reportLog struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (r *reportLog) add(line string) {
+	r.mu.Lock()
+	r.lines = append(r.lines, line)
+	r.mu.Unlock()
+}
+
+func (r *reportLog) String() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return strings.Join(r.lines, "\n")
+}

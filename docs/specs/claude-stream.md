@@ -54,7 +54,7 @@ Deferred (tracked, not forgotten; the first four are in [the follow-ups](../stre
 | `turn.start` / `turn.end` | Postponed: the CLI library's turn markers are not settled | New event kinds from the records, format version bump; events keep `turn` 0 until then |
 | Heartbeat | Server has no seq-less liveness signal | Empty-batch heartbeat proposed by the server side; open sessions silent > 1 h drop out of the session list until then (still reachable by ID) |
 | Image externalization | Images stream inline as base64 (see the size caps); they count toward the server's 32 MiB per session | The CLI's image externalization in its adapters (follow-up 7) |
-| Other agents (ACP-driven, OpenCode) | One provider first; Pi, Droid, Cursor and Codex have since come back this way | One new agent package next to `claude`; nothing else changes (Codex's package hands over the session's saved rollout file, or, for a session Codex saved in more than one file, a redacted log of their lines in order, as the transcript) |
+| Other agents (ACP-driven) | One provider first; Pi, Droid, Cursor, Codex and OpenCode have since come back this way | One new agent package next to `claude`; nothing else changes (Codex's package hands over the session's saved rollout file, or, for a session Codex saved in more than one file, a redacted log of their lines in order, as the transcript; OpenCode's a redacted log of its exports' messages, with a drop line for each message the session no longer has) |
 
 ## Architecture
 
@@ -280,7 +280,18 @@ line 1). If the transcript ends before event `n`, `ResetTo` returns
 end of what it has read, the transcript is shorter than that or a different file
 is at its path (truncated or replaced while streaming). It matches
 `livestream.ErrSourceChanged`, so the stream starts a new one. That is the
-default: a transcript is append-only (Claude, Pi).
+default: a transcript is append-only (Claude, Pi, and OpenCode's session
+log, which `internal/opencode` writes from exports and only appends to).
+OpenCode's log is the one transcript kept in the checkout that is streamed
+as it is found (Codex's is written again from its rollout files), so
+`entire stream opencode`, `attach opencode:` and `list` refuse OpenCode's
+sessions while git tracks a file in `.entire/tmp/opencode/` (in any letter
+case: git matches by case, while macOS and Windows open `.Entire/TMP/…` as
+the same folder): a log
+committed to a repository would otherwise stream, for whoever clones it
+and resumes or attaches a session of that ID, as their session. Untracked
+files there are the user's own (a clone, checkout or pull writes only
+tracked files).
 Each read keeps the last 1 KiB read. At the end of the transcript `Next`
 checks the size (or the windows below). Off Windows it keeps the file open,
 and the next read first checks that the file at its path is still that file
@@ -391,7 +402,10 @@ for Claude `Write`, `Edit`, `MultiEdit` → `file_path`, `NotebookEdit` →
 `notebook_path`; for Pi its built-in `edit` and `write`, which the CLI's
 Pi adapter names `Edit` and `Write`, → `path` through `ToolPaths`, read as
 Pi reads it: a leading `@` dropped, Unicode spaces made plain, `~` and
-`~/` the home folder; for Codex its file changes). Shell commands (`rm`, `mv`, `sed -i`) and reads are not
+`~/` the home folder; for OpenCode `edit`, `write`, `multiedit` →
+`filePath`, and `apply_patch` and `patch` through `ToolPaths`, each file
+header of `patchText`; for Codex `FileChange` through `ToolPaths`). Shell
+commands (`rm`, `mv`, `sed -i`) and reads are not
 edits.
 
 - A `tool_use` block of an edit tool is noted by its ID with the timestamp
@@ -986,7 +1000,7 @@ token: the target, each session's live link the first time it starts
 retries, refusals and the summary. They go only to the session's log,
 never to the terminal (so never into Claude's TUI); the terminal gets only
 the closing lines and the problems after the run (below). The log is the
-session's: `<checkout>/.entire/tmp/logs/<claude|pi|droid|cursor|codex>-<session
+session's: `<checkout>/.entire/tmp/logs/<claude|pi|droid|cursor|codex|opencode>-<session
 ID>.log`, and every run of the session appends to it. Each run's lines
 start with `entire-stream <version> (pid <pid>): streaming started`, the
 version as `entire stream version` prints it, so the runs are told apart
@@ -994,8 +1008,9 @@ and a log sent as feedback names its build, and end with `streaming
 ended`; between them, the lines written before `claude` started
 (kept until the log opens; a resumed session's stream may start then),
 every line while it runs, and the lines after it exited, the summary
-last, each line timestamped. A new Pi, Droid or Codex session has no ID until
-the agent writes its file: its lines are kept (the first 256) until its stream
+last, each line timestamped. A new Pi, Droid, Codex or OpenCode session has
+no ID until the agent writes its file (OpenCode: until it lists the
+session): its lines are kept (the first 256) until its stream
 starts, which opens its log; one that never starts, or an ID that is not a
 plain file name (letters, digits, `.`, `_`, `-`, at most 128, not starting
 with `.`), has no log. The log is 0600, never
@@ -1095,7 +1110,7 @@ size, then three facts from `.entire/tmp/streams/` and the transcript:
 |---|---|---|
 | `STREAMER` | `running (pid N)` or `stopped` | whether a run holds the session's lock (`ReadHolder`) |
 | `SENT/ACKED` | `<lastSeq>/<lastAck>`, e.g. `256/256`; `-` for a run that has saved nothing yet | the state file (an ack up to 15 s old while a run streams: an ack alone is saved every 15 s, or once 16 MiB of acked events wait) |
-| `TRANSCRIPT` | `all sent`, or `<size> out of date` (e.g. `1.2 MiB out of date`); `-` as above | the transcript's size past the state's `sourcePos`: what the server lacks (the agent went on after the stream stopped, or, while a run streams, what it hasn't had acked yet or acked within the last 15 s). A state without `sourcePos` (an earlier build) and nothing acked (`lastAck` 0) is the whole size out of date; with acks, it is `out of date`, the size not told, when the transcript was written more than 2 s after the state file |
+| `TRANSCRIPT` | `all sent`, or `<size> out of date` (e.g. `1.2 MiB out of date`); `-` as above; for an OpenCode session whose last export failed (`.entire/tmp/opencode/<id>.export-failed`, there until an export works), `last export failed`, since its log lacks the session's last changes | the transcript's size past the state's `sourcePos`: what the server lacks (the agent went on after the stream stopped, or, while a run streams, what it hasn't had acked yet or acked within the last 15 s). A state without `sourcePos` (an earlier build) and nothing acked (`lastAck` 0) is the whole size out of date; with acks, it is `out of date`, the size not told, when the transcript was written more than 2 s after the state file |
 
 Together they tell whether the server is up to date (equal counts and
 `all sent`) and whether the session went on unstreamed (`stopped` and
@@ -1213,10 +1228,14 @@ then goreleaser with `.goreleaser.yaml`), which publishes
 `entire-stream_<version>_windows_<amd64|arm64>.zip` (holding
 `entire-stream.exe`; the CLI tries `.zip` first on Windows) and
 `checksums.txt`, the asset shape `entire plugin install` expects, as the
-tag's GitHub release. While the repository is
-private the CLI can't download them (no token), so the README's install
-downloads one with `gh` and installs the binary as a local
-plugin.
+tag's GitHub release. `entire-plugin.yml` at the repository's root
+(name `stream`, a one-line description, `agent_help: true`) is what the CLI
+reads at the tag for an index or repository install;
+`cmd/entire-stream/plugin_test.go` keeps it to the CLI's rules. While the
+repository is internal the CLI can't download the assets (no login), so the
+README's install downloads one with `gh` and installs the binary as a local
+plugin, which records no description and isn't upgraded by `entire plugin
+upgrade` (follow-ups 20 and 61).
 
 ## Testing
 
@@ -1255,6 +1274,30 @@ Each package with fakes at its boundary:
 - `claude`: transcript files written line by line, with a recording
   `Starter`; a subagent's edits on its child stream, Claude worktrees
   re-rooted.
+- `opencode`: a fake `opencode` script (list, export, a failing, held or
+  database-touching export) with a recording `Starter`; `Follow`'s timing
+  on a clock and a database watch the test steps by hand (`followWith`;
+  nothing slept): the 2 s poll (a change no notification told of is found;
+  after the active 10 s an unchanged database exports nothing), the 1 s gap
+  (a notification right after a run waits for the rest of it; two in one
+  gap are one export), one export more after a change and one confirming
+  export for a quiet one with no loop, a change made while `opencode` ran
+  exported while active, a notification during an export not lost, a
+  failed export marked and reported once and unmarked by the next that
+  works, a stream that can't start retried on the next change, the end
+  during an export (nothing more until the database settled, then a last
+  export, then ended and flushed), Ctrl-C during an export (stopped, not
+  ended, no failure marked), a log left with a partial line resumed
+  without a line twice, overflowed and failed watches, and no goroutine
+  left once `Follow` returns (end or Ctrl-C); every `opencode` command
+  (`--version`, list, export) in a process group of its own, so a Ctrl-C
+  pressed again just after `opencode` quit can't kill the last export
+  (Unix; on Windows the group has Ctrl-C turned off).
+- `stream/opencode`: a fake `opencode` on `PATH` and an `httptest` ingest:
+  a stopped attach resumed by the next run on the same stream (its log
+  left with a partial line) sends no event twice and folds to the last
+  export; a session log git tracks (a planted one) stops `run`, `attach`
+  and `list` before `opencode` runs, and nothing of it is sent.
 - `livestream`'s read: an `httptest` model of the list route (refresh
   once after 401 and `wrong_cell`, no redirect, bounds, cut messages).
 - `list --live` in `stream/agentrun`: with and without paths, NFC, `git
