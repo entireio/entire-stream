@@ -73,11 +73,13 @@ func TestListPrintsStreamedSessions(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	var hint string // list's stderr
 	list := func(flags ...string) string {
 		var out, errout bytes.Buffer
 		if err := Run(t.Context(), append([]string{listed}, flags...), strings.NewReader(""), &out, &errout); err != nil {
 			t.Fatalf("list: %v\n%s", err, errout.String())
 		}
+		hint = errout.String()
 		return out.String()
 	}
 	if out := list(); !strings.HasPrefix(out, "no sessions streamed from ("+e.repo+")") {
@@ -87,6 +89,9 @@ func TestListPrintsStreamedSessions(t *testing.T) {
 	// first, by session, last write and size only; the one elsewhere isn't.
 	if got, want := unstreamedRefs(t, list("--unstreamed")), []string{"claude:" + oldID, "claude:" + streamedID}; !slices.Equal(got, want) {
 		t.Errorf("list --unstreamed before any stream = %q, want %q", got, want)
+	}
+	if hint != "\n"+listHint+"\n" {
+		t.Errorf("list --unstreamed hints %q, want %q on stderr", hint, listHint)
 	}
 	if _, err := os.Stat(filepath.Join(e.repo, ".entire")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("list wrote .entire: %v", err)
@@ -102,6 +107,9 @@ func TestListPrintsStreamedSessions(t *testing.T) {
 	if rows := listRows(t, list()); len(rows) != 1 || listCells(rows[0])[3] != fmt.Sprintf("running (pid %d)", os.Getpid()) {
 		t.Errorf("list while streaming:\n%s\nwant the streamed session, its streamer running", strings.Join(rows, "\n"))
 	}
+	if hint != "" {
+		t.Errorf("list hints at resuming a session streaming now: %q", hint)
+	}
 	held.Close()
 	info, err := os.Stat(e.transcript(sub, streamedID))
 	if err != nil {
@@ -115,6 +123,9 @@ func TestListPrintsStreamedSessions(t *testing.T) {
 	rows := listRows(t, out)
 	if len(rows) != 1 {
 		t.Fatalf("list after the stream stopped:\n%s\nwant only the streamed session", out)
+	}
+	if hint != "\n"+listHint+"\n" {
+		t.Errorf("list of a stopped session hints %q, want %q on stderr", hint, listHint)
 	}
 	c := listCells(rows[0])
 	if len(c) != 6 || c[0] != "claude:"+streamedID || !strings.HasSuffix(c[2], " B") || c[3] != streamerStopped || c[4] != "2/2" || c[5] != transcriptAllSent {

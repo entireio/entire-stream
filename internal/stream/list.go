@@ -214,9 +214,20 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 		_, err := fmt.Fprintf(out, "%s (%s)\n", what, project.Repo)
 		return writeErr(err)
 	}
-	_, err = io.WriteString(out, renderList(out, header, cells))
-	return writeErr(err)
+	if _, err = io.WriteString(out, renderList(out, header, cells)); err != nil {
+		return writeErr(err)
+	}
+	// A session streaming now can't be started again: its run holds it.
+	if o.unstreamed || slices.ContainsFunc(cells, func(c []string) bool { return c[3] == streamerStopped }) {
+		fmt.Fprintln(errout, "\n"+listHint)
+	}
+	return nil
 }
+
+// listHint, after the list (on stderr, so the table stays the only output),
+// is how to resume a listed session and stream it. list doesn't know whether
+// the agent still has the session open (follow-up 115), so it says so.
+const listHint = "Start streaming one: entire stream <SESSION> (quit it in its agent first)"
 
 // changedAfter is, for a stream saved without its source position, how
 // much later than its state a transcript must be written to count as

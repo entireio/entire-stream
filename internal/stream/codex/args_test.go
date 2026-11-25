@@ -189,3 +189,16 @@ func TestChooseCodexSessionResumeError(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// The arguments entire stream codex:<id> gives (ResumeArgs) resume that
+// session, with the user's arguments after them.
+func TestResumeArgsChooseTheSession(t *testing.T) {
+	t.Parallel()
+	sub := t.TempDir()
+	r, _ := fakeCodexResolver(sub, false)
+	args := append(ResumeArgs(codexID), "go on")
+	s, got, err := chooseCodexSession(args, t.TempDir(), r)
+	if err != nil || s.ID != codexID || !slices.Equal(got, args) {
+		t.Fatalf("%q: %q %q %v, want %s, the arguments unchanged", args, s.ID, got, err, codexID)
+	}
+}

@@ -321,3 +321,7 @@ func chooseCodexResume(args []string, at int, dir string, r codexResolver) (agen
 	}
 	return s, append(slices.Clone(args[:at+1]), tail...), nil
 }
+
+// ResumeArgs are the arguments, after --, of the agent command that resumes
+// session id (resume <id>): what entire stream <agent>:<id> runs.
+func ResumeArgs(id string) []string { return []string{codexResumeCmd, id} }

@@ -208,3 +208,7 @@ func (spec openCodeArgs) operand(a string) error {
 	}
 	return fmt.Errorf("%q: a project path runs opencode in another folder; cd there and run entire stream opencode without it", a)
 }
+
+// ResumeArgs are the arguments, after --, of the agent command that resumes
+// session id (--session <id>): what entire stream opencode:<id> runs.
+func ResumeArgs(id string) []string { return []string{openCodeSessionOption, id} }

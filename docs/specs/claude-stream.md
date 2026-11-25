@@ -821,6 +821,7 @@ prototype's `internal/streamobserver` (`store.go`, `watch.go`,
 
 ```text
 entire stream claude [--context NAME] [-- claude-args…]   start a Claude session and stream it
+entire stream claude:<session-id> [--context NAME] [-- claude-args…]  start streaming a listed session
 entire stream list [--unstreamed]                          sessions streamed from this checkout, as claude:<id> (--unstreamed: those never streamed instead)
 entire stream list --live [--touching [paths…]] [--json] [--context NAME]  the repo's live sessions in Entire
 entire stream version                                      this build's version
@@ -1069,6 +1070,21 @@ them: the next run resumes them. Unacked events are
 resent on the next run; a resume of a closed session starts a new stream
 that sends the whole transcript.
 
+### `entire stream <agent>:<session-id>`
+
+A shortcut, nothing more: before cobra reads them, `Run` rewrites
+`<agent>:<id> [flags] [-- agent-args…]` as `<agent> [flags] -- <resume>
+[agent-args…]`, the agent's own resume spelling from its package's
+`ResumeArgs`: `--resume <id>` for claude, droid and cursor, `--session
+<id>` for pi and opencode, `resume <id>` for codex. The agent's command
+then runs as it does for that spelling (the session's folder, its checks,
+the lock refused before the agent starts, an open stream resumed, a closed
+one a new stream). The reference (`parseRef`) must name a known agent and
+an ID: a bare ID, an unknown agent and a Claude subagent are refused. An
+argument without `:`, or one starting with `-`, is left as it is. The
+agent-args must not choose another session: the agent's last choice would
+win.
+
 ### `entire stream list`
 
 `claude.List` (and the other agents' `List`), a table under the header
@@ -1087,6 +1103,12 @@ Together they tell whether the server is up to date (equal counts and
 `all sent`) and whether the session went on unstreamed (`stopped` and
 `out of date`); the next run catches up, an open stream
 resumed and a closed one as a new stream that sends the whole transcript.
+When a listed session is `stopped`, or with `--unstreamed` any is listed,
+stderr gets, after a blank line, `Start
+streaming one: entire stream <SESSION> (quit it in its agent first)`
+(below): the table stays the only output. A
+session `running` can't be resumed (its run holds it), and whether the
+agent still has a `stopped` one open is not known (follow-up 115).
 Whether the stream was closed is not shown, nor whether the agent itself
 still runs. For the fallback, the state file is written when its stream stops (after the end's settle,
 for a run that saw the agent exit), so the 2 s only absorbs clock

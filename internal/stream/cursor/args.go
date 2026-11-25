@@ -214,3 +214,7 @@ func lowerID(args []string, o cursorOpt) ([]string, string) {
 	}
 	return args, id
 }
+
+// ResumeArgs are the arguments, after --, of the agent command that resumes
+// session id (--resume <id>): what entire stream <agent>:<id> runs.
+func ResumeArgs(id string) []string { return []string{cursorResumeOption, id} }
