@@ -62,7 +62,7 @@ func toolPaths(home string) func(json.RawMessage) []string {
 
 // editNaming is the edit hook of a session whose header names cwd, in
 // checkout repo: the root as given and with links resolved, and the working
-// folder resolved. cwd is the header's, so a launch, a resume and an attach
+// folder resolved. cwd is the header's, so a launch and a resume
 // give the same events. The working folder is left empty when it can't be
 // resolved (removed, a broken link): sessionsource then places no relative
 // path rather than depend on how it is spelled.

@@ -137,7 +137,7 @@ func TestFilesEditedResetToEverySeqEqualsStraightRead(t *testing.T) {
 			}
 			requireSameEvents(t, drain(t, s), straight[n-1:])
 		}
-		// A new source (a restart, an attach) produces the same events.
+		// A new source (a restart, a resume) produces the same events.
 		again := newTestSource(t, tr)
 		again.Ended()
 		requireSameEvents(t, drain(t, again), straight)
@@ -146,7 +146,7 @@ func TestFilesEditedResetToEverySeqEqualsStraightRead(t *testing.T) {
 
 func TestFilesEditedTimeIsTheToolUsesNotTheReadTime(t *testing.T) {
 	t.Parallel()
-	// An attach of an old session reads it long after: the edit's time is
+	// A resume of an old session reads it long after: the edit's time is
 	// still its message's.
 	s := newTestSource(t, editsTranscript(t, editsFixture, claudeEdits("/work/repo", "/work/repo/sub")))
 	for _, b := range edited(t, drain(t, s)) {
@@ -401,7 +401,7 @@ func TestEditPathsAreSentInNFC(t *testing.T) {
 }
 
 // A session launched through a link outside the checkout: Claude may spell
-// its edits through the link at launch, but a resume or attach knows only
+// its edits through the link at launch, but a resume knows only
 // the transcript's cwd. Both namings give the same events, so a ResetTo
 // after a restart neither loses nor repeats one.
 func TestOutsideLaunchLinkGivesTheSameEvents(t *testing.T) {

@@ -1,4 +1,4 @@
-// Package pi is entire stream pi, and attach and list for Pi sessions
+// Package pi is entire stream pi, and list for Pi sessions
 // (pi:<id>): which session pi's arguments choose (args.go), the checks of
 // Pi's session folder settings, and following it with internal/pi.
 package pi
@@ -222,32 +222,8 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 		Status: status, Log: logPath,
 	})
 	s.Client.Close() // its last reports go to stderr, before the summary
-	status.Summary(s.Starter.Started(), project.Repo, true)
+	status.Summary(s.Starter.Started(), project.Repo)
 	return err
-}
-
-// Attach is entire stream attach pi:<id> (ref): it streams Pi session id
-// (or the one it is a prefix of) until Ctrl-C.
-func Attach(ctx context.Context, o agentrun.Options, ref, id string, errout io.Writer) error {
-	project, err := agentrun.ResolveCheckout(ctx, ".")
-	if err != nil {
-		return fmt.Errorf("resolve checkout: %w", err)
-	}
-	home, err := piHome(os.Getenv(piHomeEnv))
-	if err != nil {
-		return err
-	}
-	status := agentrun.NewStatus(errout, agent.AgentName, piBinName, agent.NotStreaming)
-	cfg := agent.Config{Repo: project.Repo, PiHome: home, Report: status.Line}
-	session, err := agent.Locate(cfg, id)
-	if err != nil {
-		return fmt.Errorf("attach %s: %w", ref, err)
-	}
-
-	// id may be a prefix: name the session by its full ID from here on.
-	return agentrun.AttachSession(ctx, o, project, status, session.ID, session.Dir, func(ctx context.Context, st *agentrun.LinkStarter) error {
-		return agent.Follow(ctx, cfg, session, st, nil)
-	})
 }
 
 // List is the checkout's Pi sessions, as rows.

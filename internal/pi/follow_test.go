@@ -100,10 +100,15 @@ func (f *fakeStarter) count() int {
 	return len(f.starts)
 }
 
-// waitFor polls cond until it holds or a deadline passes.
+// waitLimit bounds waitFor: what it waits for comes at once on an idle
+// machine, so the limit only says when to give up; under -race on a loaded
+// machine (a full check beside other builds) 5 s was seen to run out.
+const waitLimit = 30 * time.Second
+
+// waitFor polls cond until it holds, failing after waitLimit.
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(waitLimit)
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
@@ -268,7 +273,7 @@ func TestFollowWaitsForTheFolderAndFile(t *testing.T) {
 	}
 }
 
-// An existing file (attach, --continue) starts at once, without a write,
+// An existing file (--session, --continue) starts at once, without a write,
 // and its stream reads the file.
 func TestFollowStartsAnExistingSessionAtOnce(t *testing.T) {
 	t.Parallel()

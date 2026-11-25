@@ -1,0 +1,6 @@
+{"info":{"id":"ses_test2","location":{"directory":"/repo"}},"messages":[
+ {"id":"msg_u1","type":"user","text":"Count the files.","files":[],"time":{"created":1700000000000}},
+ {"id":"msg_a1","type":"assistant","agent":"build","model":{"id":"mock-model","providerID":"mock"},"time":{"created":1700000001000},
+  "content":[{"type":"text","text":"Count"},
+   {"type":"tool","id":"call_1","name":"shell","state":{"status":"running","input":{"command":"ls | wc -l"}},"time":{"created":1700000001100}}]}
+]}

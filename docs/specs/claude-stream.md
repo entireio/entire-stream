@@ -33,10 +33,11 @@ In:
 
 - Claude Code sessions in the current checkout, and their subagent
   transcripts, followed by native file notifications: one launched through
-  `entire stream claude` (its ID known before it starts) or one named with
-  `entire stream attach claude:<id>`. No hooks.
+  `entire stream claude` (a new one, its ID known before it starts, or one
+  it resumes). No hooks; a session `entire stream` doesn't launch isn't
+  streamed (its terminal is to carry messages to the agent, follow-up 114).
 - `entire stream claude`: start the stream and run `claude` in the same
-  terminal; `entire stream attach`, `entire stream list`.
+  terminal; `entire stream list`.
 - Each successful edit as a `files.edited` event (`sessionsource/6`), and
   `entire stream list --live [--touching [paths…]]`: the repo's live
   sessions, or those that edited given files ([below](#live-sessions-touching-files)).
@@ -54,7 +55,7 @@ Deferred (tracked, not forgotten; the first four are in [the follow-ups](../stre
 | `turn.start` / `turn.end` | Postponed: the CLI library's turn markers are not settled | New event kinds from the records, format version bump; events keep `turn` 0 until then |
 | Heartbeat | Server has no seq-less liveness signal | Empty-batch heartbeat proposed by the server side; open sessions silent > 1 h drop out of the session list until then (still reachable by ID) |
 | Image externalization | Images stream inline as base64 (see the size caps); they count toward the server's 32 MiB per session | The CLI's image externalization in its adapters (follow-up 7) |
-| Other agents (ACP-driven, OpenCode) | One provider first; Pi, Droid, Cursor and Codex have since come back this way | One new agent package next to `claude`; nothing else changes (Codex's package hands over the session's saved rollout file, or, for a session Codex saved in more than one file, a redacted log of their lines in order, as the transcript) |
+| Other agents (ACP-driven) | One provider first; Pi, Droid, Cursor, Codex and OpenCode have since come back this way | One new agent package next to `claude`; nothing else changes (Codex's package hands over the session's saved rollout file, or, for a session Codex saved in more than one file, a redacted log of their lines in order, as the transcript; OpenCode's a redacted log of its exports' messages, with a drop line for each message the session no longer has) |
 
 ## Architecture
 
@@ -64,7 +65,7 @@ The layers, what each one hides, and where future additions go are described in
 Dependencies point down only. No package imports a sibling or a package above it.
 
 ```text
-                 stream               wiring only: the root command, attach, list;
+                 stream               wiring only: the root command, list;
                    |                  stream/claude (one per agent), on stream/agentrun
                 /     |     \     \
            claude     |      \    entireapi
@@ -81,10 +82,10 @@ Dependencies point down only. No package imports a sibling or a package above it
 | `internal/claude` | Where Claude transcripts live (finding a session, listing the checkout's), which changes concern it, building the Claude adapter | HTTP, git, seq/ack, event shapes, Claude's settings | `sessionsource`, `trigger`, `cli/transcript` (`NewClaudeAdapter`), `localfs` (no `net/http`) |
 | `internal/trigger` | Native file notifications on folders, the debounce, the end settle | Sessions, transcripts, agents, HTTP | `localfs`, `fsnotify` |
 | `internal/entireapi` | Token and repo target from the `entire` CLI, caching | Everything else | stdlib (`os/exec`) |
-| `internal/stream` | `entire stream`: a cobra root that only lists its subcommands; `attach` and `list`, which route a session to its agent's command; `version`, `agent-help`, `agent-guide`, `init-agents` | Any agent's internals | `agentguide`, `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) |
+| `internal/stream` | `entire stream`: a cobra root that only lists its subcommands; `list`, which gathers every agent's sessions; `version`, `agent-help`, `agent-guide`, `init-agents` | Any agent's internals | `agentguide`, `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) |
 | `internal/agentguide` | The guide for coding agents and `init-agents`' writing of it (`.entire/stream-guide.md`, its block in `AGENTS.md` and `CLAUDE.md`, and with `--pi` the Pi extension `.pi/extensions/entire-stream.ts`) | Any agent's internals, the network | `localfs` |
-| `internal/stream/claude` (and `stream/pi`, `stream/droid`, `stream/cursor`) | One agent's command (`entire stream claude`): its flags and `-h`, the reading of claude's arguments, its run, `Attach` and `List` | Another agent | `stream/agentrun`, `internal/claude`, `spf13/cobra` |
-| `internal/stream/agentrun` | What the agent commands share: the checkout (git) and its state folder, the stream (`StartStreaming`), running the agent (`Launch`), `AttachSession`, the status and its logs, and `list --live` (`ListLive`) | Any agent | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` |
+| `internal/stream/claude` (and `stream/pi`, `stream/droid`, `stream/cursor`) | One agent's command (`entire stream claude`): its flags and `-h`, the reading of claude's arguments, its run and `List` | Another agent | `stream/agentrun`, `internal/claude`, `spf13/cobra` |
+| `internal/stream/agentrun` | What the agent commands share: the checkout (git) and its state folder, the stream (`StartStreaming`), running the agent (`Launch`), the status and its logs, and `list --live` (`ListLive`) | Any agent | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` |
 
 The agent package's only jobs are *where* the transcript is and *when* it
 changed. Code it took from the prototype's `internal/streamobserver` (safe
@@ -217,7 +218,7 @@ type Listed struct {
 	Modified time.Time
 	Size     int64
 }
-func Locate(cfg Config, id string) (Session, error)          // attach: by ID in any store, checked against the checkout
+func Locate(cfg Config, id string) (Session, error)          // --resume <id>: by ID in any store, checked against the checkout
 func Expect(cfg Config, dir, id string) (Session, error)     // launch in dir: the transcript may not exist yet
 func List(cfg Config) ([]Listed, error)                      // the checkout's sessions, newest first
 func Latest(cfg Config, dir string) (Listed, error)          // the newest session of dir's store (--continue)
@@ -280,7 +281,18 @@ line 1). If the transcript ends before event `n`, `ResetTo` returns
 end of what it has read, the transcript is shorter than that or a different file
 is at its path (truncated or replaced while streaming). It matches
 `livestream.ErrSourceChanged`, so the stream starts a new one. That is the
-default: a transcript is append-only (Claude, Pi).
+default: a transcript is append-only (Claude, Pi, and OpenCode's session
+log, which `internal/opencode` writes from exports and only appends to).
+OpenCode's log is the one transcript kept in the checkout that is streamed
+as it is found (Codex's is written again from its rollout files), so
+`entire stream opencode` and `list` refuse OpenCode's
+sessions while git tracks a file in `.entire/tmp/opencode/` (in any letter
+case: git matches by case, while macOS and Windows open `.Entire/TMP/…` as
+the same folder): a log
+committed to a repository would otherwise stream, for whoever clones it
+and resumes a session of that ID, as their session. Untracked
+files there are the user's own (a clone, checkout or pull writes only
+tracked files).
 Each read keeps the last 1 KiB read. At the end of the transcript `Next`
 checks the size (or the windows below). Off Windows it keeps the file open,
 and the next read first checks that the file at its path is still that file
@@ -312,7 +324,7 @@ is `sessionsource.ErrTranscriptGone` ("the transcript was deleted or moved
 away, so its stream stops"), which does not match `ErrSourceChanged`: the
 stream stops, rather than starting a new stream it couldn't read. A
 launched agent's run goes on (the agent is never stopped) and reports the
-stopped stream in its summary; `attach` ends (below).
+stopped stream in its summary.
 `ResetTo` (a stream's open, a resync) tries again the same way before it
 returns, without the source's lock while it waits, and gives up at once
 when the session stops or its `Start`'s context ends (the client's `Stop`
@@ -391,12 +403,15 @@ for Claude `Write`, `Edit`, `MultiEdit` → `file_path`, `NotebookEdit` →
 `notebook_path`; for Pi its built-in `edit` and `write`, which the CLI's
 Pi adapter names `Edit` and `Write`, → `path` through `ToolPaths`, read as
 Pi reads it: a leading `@` dropped, Unicode spaces made plain, `~` and
-`~/` the home folder; for Codex its file changes). Shell commands (`rm`, `mv`, `sed -i`) and reads are not
+`~/` the home folder; for OpenCode `edit`, `write`, `multiedit` →
+`filePath`, and `apply_patch` and `patch` through `ToolPaths`, each file
+header of `patchText`; for Codex `FileChange` through `ToolPaths`). Shell
+commands (`rm`, `mv`, `sed -i`) and reads are not
 edits.
 
 - A `tool_use` block of an edit tool is noted by its ID with the timestamp
   of the record holding it (results carry none, and the read time would
-  make an attach of an old session look fresh); an edit whose record has no
+  make a resume of an old session look fresh); an edit whose record has no
   RFC 3339 timestamp is not sent. A restated block keeps its first note. At
   most 4,096 calls are remembered, pending or completed (the oldest
   forgotten first).
@@ -410,8 +425,8 @@ edits.
   paths are not sent. An absolute one must be under the root as given or
   resolved. Either way it must be inside the checkout, not the root itself.
   Only these spelling-invariant forms place a path: a path written through a
-  link outside the checkout is not sent (follow-up 75), so launch, attach
-  and resume (whose launch folders are spelled differently) give the same
+  link outside the checkout is not sent (follow-up 75), so launch and
+  resume (whose launch folders are spelled differently) give the same
   events, given the same folder layout. It is sent relative to the root, slash-separated, case kept.
   Paths are in the OS's form: on Windows, Claude writes a drive letter and
   `\` or `/`; the drive and folders match the root's in any case (as
@@ -710,8 +725,8 @@ Details:
   to what `repo view --json` reports alike, with no opt-out; `Target` fails
   before any request otherwise, with `ErrAPIURLRefused` (`API URL refused:
   "http://host:8082" uses plain http: only https, or http to localhost,
-  127.0.0.1 or ::1, is allowed`), and `entire stream claude` and `attach`
-  fail with it before `claude` starts or anything is read. `Target` is the
+  127.0.0.1 or ::1, is allowed`), and `entire stream claude`
+  fails with it before `claude` starts or anything is read. `Target` is the
   only source of the URL the token is sent to.
 - Errors: `ErrNotLoggedIn` when `auth token` fails with "Not logged in" on
   stderr (it names the login command, with `--context` when one was given);
@@ -749,7 +764,7 @@ so a session is found and checked without hooks.
   the store with the prefix that holds `<id>.jsonl`; when none does yet,
   `Follow` watches `projects/` and the stores with the prefix until one
   gets it.
-- `Locate(cfg, id)` (attach): `<id>.jsonl` in any project store (at most
+- `Locate(cfg, id)` (`--resume <id>`): `<id>.jsonl` in any project store (at most
   16 384 stores), its `cwd` read from the first lines (at most 100 lines,
   16 MiB); several stores with it: the newest written one inside the checkout.
   A copy whose `cwd` can't be read is skipped; when it is the only one, its
@@ -757,7 +772,7 @@ so a session is found and checked without hooks.
   Refusals wrap one exported error each: `ErrInvalidID`, `ErrSubagentID`
   (naming the root to use), `ErrUnknownSession`, `ErrOutsideCheckout` (saying
   where it ran), `ErrNotRegular` (a symlinked transcript or store) and
-  `ErrUnreadable`. `attach` refuses on all of them; `claude -- --resume <id>`
+  `ErrUnreadable`. `claude -- --resume <id>`
   launches in the current folder on `ErrUnknownSession` and `ErrUnreadable`
   (claude still resumes such a session) and refuses on the others.
 - `List(cfg)`: the stores whose name starts with the checkout's encoded path
@@ -789,8 +804,7 @@ so a session is found and checked without hooks.
   and its subagents (`Ended`: `session.close`; a subagent's own end isn't
   seen, so they end with the root), flushes them concurrently within
   `Config.FinalFlush` (default 5 s) and stops them. Cancelling `ctx` only
-  stops every stream: it stays open for a resume. A nil `end` never closes
-  (attach).
+  stops every stream: it stays open for a resume. A nil `end` never closes.
 - Adapter: `transcript.NewClaudeAdapter()`; `Agent` is `"Claude Code"`
   (`claude.AgentName`), `CWD` the checkout root.
 - Edits: the root and each subagent get the same `Transcript.Edits`
@@ -807,7 +821,6 @@ prototype's `internal/streamobserver` (`store.go`, `watch.go`,
 
 ```text
 entire stream claude [--context NAME] [-- claude-args…]   start a Claude session and stream it
-entire stream attach claude:<session-id> [--context NAME]  stream a session that is already open
 entire stream claude:<session-id> [--context NAME] [-- claude-args…]  resume a listed session and stream it
 entire stream list                                         sessions streamed from this checkout, as claude:<id>
 entire stream list --live [--touching [paths…]] [--json] [--context NAME]  the repo's live sessions in Entire
@@ -870,7 +883,7 @@ separate from brain's and graph's guide (`.entire/agent-guide.md`, the
 is in the list: the guide tells it to leave out the sessions marked
 `self`, and to treat those marked `you` (and not `self`) as the same
 user's other sessions, mentioning them only if related; with none marked
-`self` (an attached session, follow-up 96), to leave out the user's session
+`self` (a session an earlier build streams), to leave out the user's session
 in its own agent with its task as first prompt.
 
 `init-agents --pi` also writes `agentguide.PiExtension` (embedded
@@ -915,7 +928,7 @@ write it. `--remove`, with or without `--pi`, deletes its own file and then
 `.pi/extensions` and `.pi` when they are left empty, and leaves someone
 else's file alone.
 
-`--context NAME` is on `claude`, `attach` and `list --live`
+`--context NAME` is on `claude` and `list --live`
 (`ENTIRE_CONTEXT` works too; the CLI's global `entire --context NAME stream
 …` does not reach plugins). `list` without `--live`
 needs no credentials; `--touching`, `--json` and `--context` without
@@ -951,7 +964,7 @@ development, `ENTIRE_STREAM_API` and `ENTIRE_STREAM_REPO_ID` (above).
    folder it ran in (reported when that isn't the current folder), whose
    store holds its transcript (Claude 2.1.308 resumes a session from any
    folder but appends to that transcript). One outside the checkout is
-   refused, as `attach` refuses it. A refusal runs nothing and writes
+   refused. A refusal runs nothing and writes
    nothing.
 3. Creates `.entire/tmp/` (0700) and refuses to go on when `.entire` or
    `.entire/tmp` is a symbolic link (a cloned checkout could commit one to
@@ -965,8 +978,7 @@ development, `ENTIRE_STREAM_API` and `ENTIRE_STREAM_REPO_ID` (above).
    and the error names it) and the first adds the rule.
 4. Builds `entireapi.New("entire", --context, checkout, ENTIRE_STREAM_API/ENTIRE_STREAM_REPO_ID)`,
    then `livestream.NewClient` with `<checkout>/.entire/tmp/streams/` and
-   `Holder` `entire stream claude` (`entire stream attach claude:<id>` for
-   attach), then `Client.Claim` of the session. When another run streams it
+   `Holder` `entire stream claude`, then `Client.Claim` of the session. When another run streams it
    (`ErrSessionLocked`) the command fails, before the credentials are
    checked and before `claude` starts, with a `*SessionStreamedError`: one
    line, `session <id> is already being streamed by pid 4321: stop that one
@@ -987,7 +999,7 @@ token: the target, each session's live link the first time it starts
 retries, refusals and the summary. They go only to the session's log,
 never to the terminal (so never into Claude's TUI); the terminal gets only
 the closing lines and the problems after the run (below). The log is the
-session's: `<checkout>/.entire/tmp/logs/<claude|pi|droid|cursor|codex>-<session
+session's: `<checkout>/.entire/tmp/logs/<claude|pi|droid|cursor|codex|opencode>-<session
 ID>.log`, and every run of the session appends to it. Each run's lines
 start with `entire-stream <version> (pid <pid>): streaming started`, the
 version as `entire stream version` prints it, so the runs are told apart
@@ -995,8 +1007,9 @@ and a log sent as feedback names its build, and end with `streaming
 ended`; between them, the lines written before `claude` started
 (kept until the log opens; a resumed session's stream may start then),
 every line while it runs, and the lines after it exited, the summary
-last, each line timestamped. A new Pi, Droid or Codex session has no ID until
-the agent writes its file: its lines are kept (the first 256) until its stream
+last, each line timestamped. A new Pi, Droid, Codex or OpenCode session has
+no ID until the agent writes its file (OpenCode: until it lists the
+session): its lines are kept (the first 256) until its stream
 starts, which opens its log; one that never starts, or an ID that is not a
 plain file name (letters, digits, `.`, `_`, `-`, at most 128, not starting
 with `.`), has no log. The log is 0600, never
@@ -1057,46 +1070,20 @@ them: the next run resumes them. Unacked events are
 resent on the next run; a resume of a closed session starts a new stream
 that sends the whole transcript.
 
-### `entire stream attach claude:<session-id>`
-
-1. The reference is `<agent>:<id>`; only `claude:` exists. A bare ID is
-   refused ("use claude:<id>"), so is another agent, and so is a subagent
-   (`…:agent:…`), with the root to attach. The reference may come before or
-   after the flags.
-2. `claude.Locate`: the session must have run in the checkout; a refusal
-   says what was found and touches nothing.
-3. Steps 3 to 5 above, then `claude.Follow` with no end: history from line 1
-   (or resumed from the stream state), then live writes, with its subagents.
-   Status goes to the session's log, `claude-<id>.log`, as for `entire
-   stream claude`; attach prints its closing line when it stops, then any
-   problem (a stream left open is not one: only events not acked are).
-4. Ctrl-C (SIGINT) or SIGTERM stops it: the streams are stopped, never
-   closed (there is no end signal for a session someone else started), and
-   the summary says so. A client that stopped for good (`Client.Failed`: the
-   login refused after a token refresh) ends it too, nothing more being
-   sent: the command fails with `streaming stopped: <why>`, said once, and,
-   with no `--context` given, `(no --context was given: the default login's
-   token was sent)`. So does the attached session's own stream ending
-   (`LinkStarter` watches it): a refusal, its transcript deleted
-   (`ErrTranscriptGone`), any source error. Nothing more would be sent, so
-   the command fails with `streaming stopped: <agent> session <id>: <why>`,
-   said once (the summary leaves the stopped stream's line to it); a stream
-   that finished (the server has its close) ends it without an error. The next `attach`, or `entire stream claude -- --resume
-   <id>`, resumes the same stream.
-
 ### `entire stream <agent>:<session-id>`
 
 A shortcut, nothing more: before cobra reads them, `Run` rewrites
 `<agent>:<id> [flags] [-- agent-args…]` as `<agent> [flags] -- <resume>
 [agent-args…]`, the agent's own resume spelling from its package's
 `ResumeArgs`: `--resume <id>` for claude, droid and cursor, `--session
-<id>` for pi, `resume <id>` for codex. The agent's command then runs as
-it does for that spelling (the session's folder, its checks, the lock
-refused before the agent starts, an open stream resumed, a closed one a new
-stream). The reference is read as `attach` reads it (`parseRef`): a bare
-ID, an unknown agent and a Claude subagent are refused. An argument without
-`:`, or one starting with `-`, is left as it is. The agent-args must not
-choose another session: the agent's last choice would win.
+<id>` for pi and opencode, `resume <id>` for codex. The agent's command
+then runs as it does for that spelling (the session's folder, its checks,
+the lock refused before the agent starts, an open stream resumed, a closed
+one a new stream). The reference (`parseRef`) must name a known agent and
+an ID: a bare ID, an unknown agent and a Claude subagent are refused. An
+argument without `:`, or one starting with `-`, is left as it is. The
+agent-args must not choose another session: the agent's last choice would
+win.
 
 ### `entire stream list`
 
@@ -1110,17 +1097,17 @@ size, then three facts from `.entire/tmp/streams/` and the transcript:
 |---|---|---|
 | `STREAMER` | `running (pid N)` or `stopped` | whether a run holds the session's lock (`ReadHolder`) |
 | `SENT/ACKED` | `<lastSeq>/<lastAck>`, e.g. `256/256`; `-` for a run that has saved nothing yet | the state file (an ack up to 15 s old while a run streams: an ack alone is saved every 15 s, or once 16 MiB of acked events wait) |
-| `TRANSCRIPT` | `all sent`, or `<size> out of date` (e.g. `1.2 MiB out of date`); `-` as above | the transcript's size past the state's `sourcePos`: what the server lacks (the agent went on after the stream stopped, or, while a run streams, what it hasn't had acked yet or acked within the last 15 s). A state without `sourcePos` (an earlier build) and nothing acked (`lastAck` 0) is the whole size out of date; with acks, it is `out of date`, the size not told, when the transcript was written more than 2 s after the state file |
+| `TRANSCRIPT` | `all sent`, or `<size> out of date` (e.g. `1.2 MiB out of date`); `-` as above; for an OpenCode session whose last export failed (`.entire/tmp/opencode/<id>.export-failed`, there until an export works), `last export failed`, since its log lacks the session's last changes | the transcript's size past the state's `sourcePos`: what the server lacks (the agent went on after the stream stopped, or, while a run streams, what it hasn't had acked yet or acked within the last 15 s). A state without `sourcePos` (an earlier build) and nothing acked (`lastAck` 0) is the whole size out of date; with acks, it is `out of date`, the size not told, when the transcript was written more than 2 s after the state file |
 
 Together they tell whether the server is up to date (equal counts and
 `all sent`) and whether the session went on unstreamed (`stopped` and
-`out of date`); the next run or attach catches up, an open stream
+`out of date`); the next run catches up, an open stream
 resumed and a closed one as a new stream that sends the whole transcript.
 When a listed session is `stopped`, stderr gets, after a blank line, `Start
 streaming one: entire stream <SESSION> (quit it in its agent first)`
 (below): the table stays the only output. A
 session `running` can't be resumed (its run holds it), and whether the
-agent still has a `stopped` one open is not known (follow-up 112).
+agent still has a `stopped` one open is not known (follow-up 115).
 Whether the stream was closed is not shown, nor whether the agent itself
 still runs. For the fallback, the state file is written when its stream stops (after the end's settle,
 for a run that saw the agent exit), so the 2 s only absorbs clock
@@ -1156,7 +1143,7 @@ each; the read is bounded to 15 s and its answer to 64 MiB (the items carry
 their `session.open` body; follow-up 77). Any other answer is a
 `*livestream.ReadError`, its message cut to 200 bytes at a rune boundary.
 
-`entire stream claude` and `attach` run nothing in the background to tell
+`entire stream claude` runs nothing in the background to tell
 the person or Claude of another session's edits: they only send
 `files.edited`. Telling either automatically while streaming (a heads-up in
 the status log or on the desktop, a note to the agent) is to be designed
@@ -1199,8 +1186,7 @@ after the OWNER:
   absolute and one of the current repository's worktrees (`git worktree
   list` from the current checkout), marks nothing and reads nothing, so the
   agent may move to another worktree of the repository; with no checkout,
-  the current one's state is read. `attach` launches nothing, so an
-  attached agent has none (follow-up 96). A Codex, Pi or Droid session is
+  the current one's state is read. A Codex, Pi or Droid session is
   claimed once its file is found, before its first event reaches the
   server, so it is marked whenever it is listed. When the token's account is
   known, a session is marked `self` only if that account also owns it: the
@@ -1233,10 +1219,14 @@ then goreleaser with `.goreleaser.yaml`), which publishes
 `entire-stream_<version>_windows_<amd64|arm64>.zip` (holding
 `entire-stream.exe`; the CLI tries `.zip` first on Windows) and
 `checksums.txt`, the asset shape `entire plugin install` expects, as the
-tag's GitHub release. While the repository is
-private the CLI can't download them (no token), so the README's install
-downloads one with `gh` and installs the binary as a local
-plugin.
+tag's GitHub release. `entire-plugin.yml` at the repository's root
+(name `stream`, a one-line description, `agent_help: true`) is what the CLI
+reads at the tag for an index or repository install;
+`cmd/entire-stream/plugin_test.go` keeps it to the CLI's rules. While the
+repository is internal the CLI can't download the assets (no login), so the
+README's install downloads one with `gh` and installs the binary as a local
+plugin, which records no description and isn't upgraded by `entire plugin
+upgrade` (follow-ups 20 and 61).
 
 ## Testing
 
@@ -1275,6 +1265,30 @@ Each package with fakes at its boundary:
 - `claude`: transcript files written line by line, with a recording
   `Starter`; a subagent's edits on its child stream, Claude worktrees
   re-rooted.
+- `opencode`: a fake `opencode` script (list, export, a failing, held or
+  database-touching export) with a recording `Starter`; `Follow`'s timing
+  on a clock and a database watch the test steps by hand (`followWith`;
+  nothing slept): the 2 s poll (a change no notification told of is found;
+  after the active 10 s an unchanged database exports nothing), the 1 s gap
+  (a notification right after a run waits for the rest of it; two in one
+  gap are one export), one export more after a change and one confirming
+  export for a quiet one with no loop, a change made while `opencode` ran
+  exported while active, a notification during an export not lost, a
+  failed export marked and reported once and unmarked by the next that
+  works, a stream that can't start retried on the next change, the end
+  during an export (nothing more until the database settled, then a last
+  export, then ended and flushed), Ctrl-C during an export (stopped, not
+  ended, no failure marked), a log left with a partial line resumed
+  without a line twice, overflowed and failed watches, and no goroutine
+  left once `Follow` returns (end or Ctrl-C); every `opencode` command
+  (`--version`, list, export) in a process group of its own, so a Ctrl-C
+  pressed again just after `opencode` quit can't kill the last export
+  (Unix; on Windows the group has Ctrl-C turned off).
+- `stream/opencode`: a fake `opencode` on `PATH` and an `httptest` ingest:
+  a stream a run left open resumed by the next run on the same stream (its log
+  left with a partial line) sends no event twice and folds to the last
+  export; a session log git tracks (a planted one) stops `run`
+  and `list` before `opencode` runs, and nothing of it is sent.
 - `livestream`'s read: an `httptest` model of the list route (refresh
   once after 401 and `wrong_cell`, no redirect, bounds, cut messages).
 - `list --live` in `stream/agentrun`: with and without paths, NFC, `git

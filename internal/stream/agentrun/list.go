@@ -13,12 +13,16 @@ import (
 	"github.com/entireio/entire-stream/internal/localfs"
 )
 
-// Listed is one row of `entire stream list`: a session as a reference
-// attach accepts.
+// Listed is one row of `entire stream list`: a session as an
+// <agent>:<id> reference.
 type Listed struct {
 	Ref, ID  string
 	Modified time.Time
 	Size     int64 // -1 when unknown (Codex's: its rollouts are read where Codex saves them)
+	// Lacks, when set, is the TRANSCRIPT column in place of what the stream
+	// state tells: why the transcript lacks the session's last changes
+	// (OpenCode's "last export failed").
+	Lacks string
 }
 
 // ReadSaved reads the saved stream of each session in the checkout's

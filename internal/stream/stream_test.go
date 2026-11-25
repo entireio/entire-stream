@@ -14,14 +14,16 @@ import (
 	"github.com/entireio/entire-stream/internal/stream/codex"
 	"github.com/entireio/entire-stream/internal/stream/cursor"
 	"github.com/entireio/entire-stream/internal/stream/droid"
+	"github.com/entireio/entire-stream/internal/stream/opencode"
 	"github.com/entireio/entire-stream/internal/stream/pi"
 )
 
 // The agent commands' synopses, as their -h starts them.
 const (
-	claudeUsage = "entire stream claude [--context NAME] [-- claude-args...]"
-	piUsage     = "entire stream pi [--context NAME] [-- pi-args...]"
-	codexUsage  = "entire stream codex [--context NAME] [-- codex-args...]"
+	claudeUsage   = "entire stream claude [--context NAME] [-- claude-args...]"
+	piUsage       = "entire stream pi [--context NAME] [-- pi-args...]"
+	codexUsage    = "entire stream codex [--context NAME] [-- codex-args...]"
+	openCodeUsage = "entire stream opencode [--context NAME] [-- opencode-args...]"
 )
 
 // listCmd is entire stream list.
@@ -44,9 +46,9 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 	}
 	const contextFlag = "context"
 	const logs = ".entire/tmp/logs/"
-	streaming := []string{contextFlag} // claude's and attach's flags
+	streaming := []string{contextFlag} // the agent commands' flags
 	top := []string{"entire stream <agent>:<session-id>", "entire stream claude -- --resume <id>", "entire stream pi -- --session <id>", "entire stream codex -- resume <id>", "entire stream [command]", "Run an agent here and stream its session:\n  claude ", "Other commands:\n  agent-guide "}
-	for _, c := range []string{claude.Name, pi.Name, droid.Name, cursor.Name, codex.Name, attachCmd, listCmd, versionCmd, agentGuideCmd, initAgentsCmd} {
+	for _, c := range []string{claude.Name, pi.Name, droid.Name, cursor.Name, codex.Name, opencode.Name, listCmd, versionCmd, agentGuideCmd, initAgentsCmd} {
 		top = append(top, "\n  "+c+" ")
 	}
 	topFlags := []string{"h"} // cobra's -h, --help
@@ -62,8 +64,8 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		"claude -h":      {run("claude", "-h"), []string{claudeUsage, "-- --resume <session-id>", "-- --continue", "Log: .entire/tmp/logs/claude-"}, streaming},
 		"pi -h":          {run("pi", "-h"), []string{piUsage, "--continue", logs}, streaming},
 		"codex -h":       {run("codex", "-h"), []string{codexUsage, "resume <session-id>", "resume --last", "saves in its home", logs}, streaming},
-		"attach -h":      {run(attachCmd, "-h"), []string{attachUsage, "pi:<session-id>", "codex:<session-id>", "Ctrl-C", "entire stream list"}, streaming},
-		"list -h":        {run("list", "-h"), []string{listUsage, "claude:<session-id>", "pi:<session-id>", "codex:<session-id>", liveArg}, strings.Fields(contextFlag + " json live touching")},
+		"opencode -h":    {run("opencode", "-h"), []string{openCodeUsage, "-- --session <session-id>", "-- --continue", ".entire/tmp/opencode/", "Log: .entire/tmp/logs/opencode-"}, streaming},
+		"list -h":        {run("list", "-h"), []string{listUsage, "claude:<session-id>", "pi:<session-id>", "codex:<session-id>", "opencode:<session-id>", liveArg}, strings.Fields(contextFlag + " json live touching")},
 		"version -h":     {run("version", "-h"), []string{versionUsage, logs}, nil},
 		"agent-guide -h": {run(agentGuideCmd, "-h"), []string{"entire stream agent-guide", "Writes nothing"}, nil},
 		"init-agents -h": {run(initAgentsCmd, "-h"), []string{"entire stream init-agents [--pi] [--remove]", "AGENTS.md and CLAUDE.md", "no agent's settings", agentguide.PiExtensionFile}, []string{"pi", "remove"}},
@@ -119,7 +121,7 @@ func TestAgentHelpHasEveryCommandsHelp(t *testing.T) {
 		if !strings.HasPrefix(text, top) {
 			t.Errorf("%s does not start with the guide and entire stream -h:\n%s", name, text)
 		}
-		for _, cmd := range []string{claude.Name, pi.Name, droid.Name, cursor.Name, codex.Name, attachCmd, listCmd, versionCmd, agentGuideCmd, initAgentsCmd} {
+		for _, cmd := range []string{claude.Name, pi.Name, droid.Name, cursor.Name, codex.Name, listCmd, versionCmd, agentGuideCmd, initAgentsCmd} {
 			if own := must(cmd, "-h"); !strings.Contains(text, "## entire stream "+cmd+"\n\n"+own) {
 				t.Errorf("%s lacks %s's help:\n%s", name, cmd, text)
 			}
@@ -152,12 +154,12 @@ func TestAgentHelpHasEveryCommandsHelp(t *testing.T) {
 	}
 }
 
-// The commands that launch or attach to an agent, and only those, start
+// The commands that launch an agent, and only those, start
 // the self-update (temporary, see selfupdate), as on the old command.
 func TestSelfUpdateRunsBeforeTheAgentCommands(t *testing.T) {
 	t.Parallel()
 	root := newRootCmd(strings.NewReader(""), io.Discard, io.Discard)
-	want := []string{attachCmd, claude.Name, codex.Name, cursor.Name, droid.Name, pi.Name}
+	want := []string{claude.Name, codex.Name, cursor.Name, droid.Name, opencode.Name, pi.Name}
 	var got []string
 	for _, cmd := range root.Commands() {
 		if cmd.PreRun != nil {

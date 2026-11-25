@@ -105,7 +105,7 @@ func TestSessionLogAppendsEachRun(t *testing.T) {
 			t.Fatal(err)
 		}
 		s.Line(run)
-		s.Summary(nil, t.TempDir(), false)
+		s.Summary(nil, t.TempDir())
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {

@@ -351,7 +351,7 @@ func TestSummaryKeepsPiRefusalsOnly(t *testing.T) {
 	if err := agent.Follow(t.Context(), cfg, s, noStarter{}, end); err != nil {
 		t.Fatal(err)
 	}
-	status.Summary(nil, filepath.Join(t.TempDir(), "none.json"), false)
+	status.Summary(nil, filepath.Join(t.TempDir(), "none.json"))
 	out := term.String()
 	if !strings.Contains(out, "header names session 0199-bbbb, not 0199-aaaa") {
 		t.Errorf("summary lacks the Pi refusal:\n%s", out)

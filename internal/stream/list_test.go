@@ -18,16 +18,44 @@ import (
 	"github.com/entireio/entire-stream/internal/stream/streamtest"
 )
 
+const streamedID = "44444444-4444-4444-8444-444444444444"
+
+// listEnv is a checkout with a Claude home, a Pi home and a fake ingest;
+// the environment is streamtest.LiveEnv's, in the checkout.
+type listEnv struct {
+	repo, home, piHome, api string
+	in                      *streamtest.Ingest
+}
+
+func newListEnv(t *testing.T) *listEnv {
+	t.Helper()
+	dir := streamtest.Checkout(t)
+	repo, err := filepath.EvalSymlinks(dir) // the checkout as git resolves it
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, api := streamtest.NewIngest(t)
+	e := &listEnv{repo: repo, home: filepath.Join(t.TempDir(), "claude-home"), piHome: filepath.Join(t.TempDir(), "pi-home"), api: api, in: in}
+	streamtest.LiveEnv(t, repo, "", api, e.home)
+	t.Setenv(streamtest.PiHomeEnv, e.piHome)
+	return e
+}
+
+// transcript is session id's transcript, launched in dir.
+func (e *listEnv) transcript(dir, id string) string {
+	return filepath.Join(e.home, "projects", streamtest.ClaudeProjectDir(dir), id+".jsonl")
+}
+
 // list prints only the sessions streamed from the checkout: none before
-// one is attached, then a header and the attached session, newest first, as
-// a claude:<id> reference attach accepts, with its last write, size, its
+// one is streamed, then a header and the streamed session, newest first, as
+// a claude:<id> reference, with its last write, size, its
 // streamer (running, then stopped), its events sent and acked, and whether
 // its transcript has unsent changes (not its folder), while the checkout's
 // never-streamed session stays out. It writes nothing and needs no login. Written to a
 // buffer, not a terminal, it is plain columns: no escapes, no trailing
 // spaces.
 func TestListPrintsStreamedSessions(t *testing.T) {
-	e := newAttachEnv(t)
+	e := newListEnv(t)
 	sub := filepath.Join(e.repo, "sub")
 	const (
 		oldID  = "77777777-7777-4777-8777-777777777777"
@@ -38,7 +66,7 @@ func TestListPrintsStreamedSessions(t *testing.T) {
 	for _, s := range []struct {
 		dir, id string
 		age     time.Duration
-	}{{e.repo, oldID, 0}, {sub, attachedID, time.Minute}, {"/elsewhere", farID, 0}} {
+	}{{e.repo, oldID, 0}, {sub, streamedID, time.Minute}, {"/elsewhere", farID, 0}} {
 		path := e.transcript(s.dir, s.id)
 		streamtest.AppendTo(t, path, streamtest.ClaudeLine(s.dir, s.id, 1))
 		if err := os.Chtimes(path, now.Add(-s.age), now.Add(-s.age)); err != nil {
@@ -61,34 +89,39 @@ func TestListPrintsStreamedSessions(t *testing.T) {
 		t.Errorf("list wrote .entire: %v", err)
 	}
 
-	// Attached, its streamer shows as running; then, stopped, with its two
-	// events (open, records) acked and nothing written since. The newer,
-	// never-streamed oldID stays out.
-	stop := e.attach(t, "claude:"+attachedID)
-	streamtest.WaitFor(t, "the attached session", func() bool { return len(e.in.Stored(attachedID)) == 2 })
+	// Claimed by a run, its streamer shows as running; then, stopped, with
+	// its two events (open, records) acked to its whole transcript. The
+	// newer, never-streamed oldID stays out.
+	held := livestream.NewClient(livestream.Config{StateDir: filepath.Join(e.repo, agentrun.StreamsDir)})
+	if err := held.Claim(streamedID); err != nil {
+		t.Fatal(err)
+	}
 	if rows := listRows(t, list()); len(rows) != 1 || listCells(rows[0])[3] != fmt.Sprintf("running (pid %d)", os.Getpid()) {
-		t.Errorf("list while attached:\n%s\nwant the attached session, its streamer running", strings.Join(rows, "\n"))
+		t.Errorf("list while streaming:\n%s\nwant the streamed session, its streamer running", strings.Join(rows, "\n"))
 	}
 	if hint != "" {
 		t.Errorf("list hints at resuming a session streaming now: %q", hint)
 	}
-	if stderr, err := stop(); err != nil {
-		t.Fatalf("attach: %v\n%s", err, stderr)
+	held.Close()
+	info, err := os.Stat(e.transcript(sub, streamedID))
+	if err != nil {
+		t.Fatal(err)
 	}
+	saveStream(t, e.repo, streamedID, 2, 2, info.Size(), false)
 	out := list()
 	if strings.Contains(out, "\x1b") || strings.Contains(out, " \n") {
 		t.Errorf("list to a buffer has escapes or trailing spaces:\n%q", out)
 	}
 	rows := listRows(t, out)
 	if len(rows) != 1 {
-		t.Fatalf("list after attach:\n%s\nwant only the attached session", out)
+		t.Fatalf("list after the stream stopped:\n%s\nwant only the streamed session", out)
 	}
 	if hint != "\n"+listHint+"\n" {
 		t.Errorf("list of a stopped session hints %q, want %q on stderr", hint, listHint)
 	}
 	c := listCells(rows[0])
-	if len(c) != 6 || c[0] != "claude:"+attachedID || !strings.HasSuffix(c[2], " B") || c[3] != streamerStopped || c[4] != "2/2" || c[5] != transcriptAllSent {
-		t.Fatalf("row = %q, want claude:%s, its last write, its size, stopped, 2/2, %s", rows[0], attachedID, transcriptAllSent)
+	if len(c) != 6 || c[0] != "claude:"+streamedID || !strings.HasSuffix(c[2], " B") || c[3] != streamerStopped || c[4] != "2/2" || c[5] != transcriptAllSent {
+		t.Fatalf("row = %q, want claude:%s, its last write, its size, stopped, 2/2, %s", rows[0], streamedID, transcriptAllSent)
 	}
 	if want := now.Add(-time.Minute).Local().Format("2006-01-02 15:04:05"); c[1] != want {
 		t.Errorf("row's last write %q, want %q", c[1], want)
@@ -96,8 +129,8 @@ func TestListPrintsStreamedSessions(t *testing.T) {
 
 	// Claude goes on after the stream stopped: the bytes it wrote since
 	// are what the server lacks.
-	more := streamtest.ClaudeLine(sub, attachedID, 2)
-	streamtest.AppendTo(t, e.transcript(sub, attachedID), more)
+	more := streamtest.ClaudeLine(sub, streamedID, 2)
+	streamtest.AppendTo(t, e.transcript(sub, streamedID), more)
 	if c := listCells(listRows(t, list())[0]); c[5] != byteSize(int64(len(more)))+" "+transcriptOutOfDate {
 		t.Errorf("TRANSCRIPT after Claude went on = %q, want the %d bytes written since out of date", c[5], len(more))
 	}
@@ -116,7 +149,7 @@ func TestListEmpty(t *testing.T) {
 	if err := Run(t.Context(), []string{"list"}, strings.NewReader(""), &out, &out); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(out.String(), "no Claude, Pi, Droid, Cursor or Codex sessions in this checkout") {
+	if !strings.HasPrefix(out.String(), "no Claude, Pi, Droid, Cursor, Codex or OpenCode sessions in this checkout") {
 		t.Fatalf("list = %q", out.String())
 	}
 }
@@ -127,16 +160,16 @@ func TestListEmpty(t *testing.T) {
 // saved by an earlier build without a source position, its transcript
 // written after it, though its stream was closed (out of date, no size).
 func TestListBothAgents(t *testing.T) {
-	e := newAttachEnv(t)
+	e := newListEnv(t)
 	now := time.Now()
-	claudeFile := e.transcript(e.repo, attachedID)
-	streamtest.AppendTo(t, claudeFile, streamtest.ClaudeLine(e.repo, attachedID, 1))
+	claudeFile := e.transcript(e.repo, streamedID)
+	streamtest.AppendTo(t, claudeFile, streamtest.ClaudeLine(e.repo, streamedID, 1))
 	piFile := streamtest.WritePiSession(t, e.piHome, e.repo)
 	piInfo, err := os.Stat(piFile)
 	if err != nil {
 		t.Fatal(err)
 	}
-	claudeState := saveStream(t, e.repo, attachedID, 9, 9, -1, true)
+	claudeState := saveStream(t, e.repo, streamedID, 9, 9, -1, true)
 	piState := saveStream(t, e.repo, streamtest.FakePiID, 5, 3, piInfo.Size(), false)
 	for file, age := range map[string]time.Duration{claudeFile: time.Hour, piFile: time.Minute, claudeState: 2 * time.Hour, piState: time.Minute} {
 		if err := os.Chtimes(file, now.Add(-age), now.Add(-age)); err != nil {
@@ -149,11 +182,11 @@ func TestListBothAgents(t *testing.T) {
 	}
 	rows := listRows(t, out.String())
 	if len(rows) != 2 {
-		t.Fatalf("list printed\n%s\nwant pi:%s, then claude:%s\n%s", out.String(), streamtest.FakePiID, attachedID, errout.String())
+		t.Fatalf("list printed\n%s\nwant pi:%s, then claude:%s\n%s", out.String(), streamtest.FakePiID, streamedID, errout.String())
 	}
 	for i, want := range [][]string{
 		{"pi:" + streamtest.FakePiID, streamerStopped, "5/3", transcriptAllSent},
-		{"claude:" + attachedID, streamerStopped, "9/9", transcriptOutOfDate},
+		{"claude:" + streamedID, streamerStopped, "9/9", transcriptOutOfDate},
 	} {
 		if c := listCells(rows[i]); len(c) != 6 || c[0] != want[0] || c[3] != want[1] || c[4] != want[2] || c[5] != want[3] {
 			t.Errorf("row %d = %q, want %s, %s, %s, %s", i, rows[i], want[0], want[1], want[2], want[3])
@@ -262,7 +295,7 @@ func TestParseInterleaved(t *testing.T) {
 // on PATH (nothing of Codex runs): its size and what the server lacks
 // aren't known, so both show "-". One never streamed stays out.
 func TestListCodexSessions(t *testing.T) {
-	e := newAttachEnv(t)
+	e := newListEnv(t)
 	const (
 		streamed = "01a17007-99aa-7952-9f6d-f9d9cd82e9d0"
 		never    = "01a17007-99aa-7952-9f6d-f9d9cd82e9d1"
@@ -297,24 +330,31 @@ func fileHome(t *testing.T, env string) {
 // One agent failing: reported, the others listed, and no "no sessions",
 // which would mislead.
 func TestListOneAgentFails(t *testing.T) {
-	newAttachEnv(t)
+	newListEnv(t)
 	fileHome(t, streamtest.ClaudeHomeEnv)
 	var out, errout bytes.Buffer
 	if err := Run(t.Context(), []string{"list"}, strings.NewReader(""), &out, &errout); err != nil {
 		t.Fatalf("list: %v\n%s", err, errout.String())
 	}
-	if !strings.Contains(errout.String(), "cannot list Claude sessions") || strings.Contains(out.String(), "no Claude, Pi, Droid, Cursor or Codex sessions") {
+	if !strings.Contains(errout.String(), "cannot list Claude sessions") || strings.Contains(out.String(), "no Claude, Pi, Droid, Cursor, Codex or OpenCode sessions") {
 		t.Fatalf("out:\n%s\nerr:\n%s", out.String(), errout.String())
 	}
 }
 
 // Every agent failing is an error.
 func TestListEveryAgentFails(t *testing.T) {
-	newAttachEnv(t)
+	e := newListEnv(t)
 	for _, env := range []string{streamtest.ClaudeHomeEnv, streamtest.PiHomeEnv, streamtest.DroidHomeEnv, streamtest.CodexHomeEnv} {
 		fileHome(t, env)
 	}
 	t.Setenv("CURSOR_DATA_DIR", t.TempDir()) // refused: listing Cursor fails
+	// OpenCode's session logs' folder a file: listing OpenCode fails.
+	if err := os.MkdirAll(filepath.Join(e.repo, ".entire", "tmp"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.repo, ".entire", "tmp", "opencode"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	var errout bytes.Buffer
 	err := Run(t.Context(), []string{"list"}, strings.NewReader(""), &bytes.Buffer{}, &errout)
 	if err == nil || !strings.Contains(err.Error(), "cannot list the checkout's sessions") {

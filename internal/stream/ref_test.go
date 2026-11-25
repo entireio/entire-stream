@@ -11,6 +11,7 @@ import (
 	"github.com/entireio/entire-stream/internal/stream/codex"
 	"github.com/entireio/entire-stream/internal/stream/cursor"
 	"github.com/entireio/entire-stream/internal/stream/droid"
+	"github.com/entireio/entire-stream/internal/stream/opencode"
 	"github.com/entireio/entire-stream/internal/stream/pi"
 	"github.com/entireio/entire-stream/internal/stream/streamtest"
 )
@@ -21,7 +22,7 @@ const (
 	subagentID = "x:agent:a1"
 )
 
-// parseRef reads claude:, pi:, droid:, cursor: and codex: references and
+// parseRef reads claude:, pi:, droid:, cursor:, codex: and opencode: references and
 // refuses the others.
 func TestParseRef(t *testing.T) {
 	t.Parallel()
@@ -33,13 +34,14 @@ func TestParseRef(t *testing.T) {
 		{ref: "cursor:11111111-1111-4111-8111-111111111111", agent: cursor.Name, id: "11111111-1111-4111-8111-111111111111"},
 		{ref: "codex:01a17007-99aa-7952-9f6d-f9d9cd82e9d0", agent: codex.Name, id: "01a17007-99aa-7952-9f6d-f9d9cd82e9d0"},
 		{ref: "codex:x:agent:a1", agent: codex.Name, id: subagentID}, // Locate refuses the ID
-		{ref: "opencode:x", err: "claude:<session-id>, pi:<session-id>, droid:<session-id>, cursor:<session-id> or codex:<session-id>"},
-		{ref: "x", err: "names no agent: use claude:x, pi:x, droid:x, cursor:x or codex:x"},
-		{ref: "x:agent:a1", err: "entire stream attach claude:x"},
-		{ref: "claude:x:agent:a1", err: "entire stream attach claude:x"},
+		{ref: "opencode:ses_a", agent: opencode.Name, id: "ses_a"},
+		{ref: "gemini:x", err: "claude:<session-id>, pi:<session-id>, droid:<session-id>, cursor:<session-id>, codex:<session-id> or opencode:<session-id>"},
+		{ref: "x", err: "names no agent: use claude:x, pi:x, droid:x, cursor:x, codex:x or opencode:x"},
+		{ref: "x:agent:a1", err: "entire stream claude:x"},
+		{ref: "claude:x:agent:a1", err: "entire stream claude:x"},
 		{ref: "pi:", err: "missing the session ID"},
 	} {
-		agent, id, err := parseRef(tt.ref, "entire stream attach")
+		agent, id, err := parseRef(tt.ref)
 		if tt.err != "" {
 			if err == nil || !strings.Contains(err.Error(), tt.err) {
 				t.Errorf("parseRef(%q) err = %v, want %q", tt.ref, err, tt.err)
@@ -70,7 +72,7 @@ func TestExpandRef(t *testing.T) {
 		{args: []string{claude.Name, "--", resumeArg, id}, want: []string{claude.Name, "--", resumeArg, id}},
 		{args: []string{contextFlagArg, "localhost:8180"}, want: []string{contextFlagArg, "localhost:8180"}},
 		{args: nil, want: nil},
-		{args: []string{"opencode:" + id}, err: "unknown agent"},
+		{args: []string{"gemini:" + id}, err: "unknown agent"},
 		{args: []string{"claude:" + id + ":agent:a1"}, err: "entire stream claude:" + id},
 	} {
 		got, err := expandRef(tt.args)

@@ -1,5 +1,5 @@
 // Package selfupdate keeps a released entire-stream current: at most once an
-// hour, a run that launches or attaches to an agent starts `entire plugin
+// hour, a run that launches an agent starts `entire plugin
 // upgrade stream` in the background, detached from the run, and the first
 // run of a new version says it was updated.
 //

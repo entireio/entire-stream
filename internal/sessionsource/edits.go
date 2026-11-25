@@ -43,7 +43,7 @@ type EditNaming struct {
 	// path is joined to; empty means relative paths count nothing.
 	//
 	// It is resolved because the folder as given differs between a launch
-	// (maybe through a link) and a resume or attach (the transcript's
+	// (maybe through a link) and a resume (the transcript's
 	// cwd): the same transcript then gives the same events, whichever way
 	// it was found.
 	WorkDir string

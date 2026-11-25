@@ -31,7 +31,7 @@ func defaults(flags *flag.FlagSet) string {
 	return b.String()
 }
 
-// Options are the flags of the commands that stream (claude, attach).
+// Options are the flags of the commands that stream (the agent commands).
 type Options struct{ Context string }
 
 func (o *Options) Define(flags *flag.FlagSet) {
