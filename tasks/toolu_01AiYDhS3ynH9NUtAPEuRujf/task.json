@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01AiYDhS3ynH9NUtAPEuRujf",
+  "agent_id": "a0898c68c443a8a4f",
+  "subagent_type": "general-purpose",
+  "task_description": "Adversarial review: edit checks",
+  "token_usage": {
+    "input_tokens": 42,
+    "cache_creation_tokens": 142997,
+    "cache_read_tokens": 2481537,
+    "output_tokens": 28441,
+    "api_call_count": 21
+  },
+  "started_at": "2026-11-24T22:16:53.800618-08:00",
+  "completed_at": "2026-11-24T22:23:32.145885-08:00"
+}

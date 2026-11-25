@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_011rbi1KDVC2j2trwvvQymf9",
+  "agent_id": "a6a0de72b0033f53e",
+  "subagent_type": "general-purpose",
+  "task_description": "Build per-edit checks (Claude/Codex/OpenCode)",
+  "token_usage": {
+    "input_tokens": 336,
+    "cache_creation_tokens": 1130699,
+    "cache_read_tokens": 42971433,
+    "output_tokens": 150781,
+    "api_call_count": 165
+  },
+  "started_at": "2026-11-24T19:36:37.954429-08:00",
+  "completed_at": "2026-11-24T22:16:16.104491-08:00"
+}
