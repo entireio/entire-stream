@@ -461,7 +461,9 @@ func TestOpenCodeResumesAStoppedStream(t *testing.T) {
 			if err := os.WriteFile(quit, nil, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			<-done // the run reports the stream left open
+			if err := <-done; err != nil { // the summary reports the stream left open
+				t.Logf("the stopped run: %v", err)
+			}
 			first := in.Stored(v.id)
 			if slices.Contains(first, streamtest.KindClose) {
 				t.Fatalf("a stopped run closed the session: %v", first)
