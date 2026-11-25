@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01RaZgZaz3NeNDLpBRjyk4Zh",
+  "agent_id": "a0cde69619d7044e6",
+  "subagent_type": "Explore",
+  "task_description": "Map CLI turn-start context",
+  "token_usage": {
+    "input_tokens": 82,
+    "cache_creation_tokens": 158055,
+    "cache_read_tokens": 4388107,
+    "output_tokens": 17609,
+    "api_call_count": 41
+  },
+  "started_at": "2026-11-25T12:57:18.917251-08:00",
+  "completed_at": "2026-11-25T13:00:37.787303-08:00"
+}

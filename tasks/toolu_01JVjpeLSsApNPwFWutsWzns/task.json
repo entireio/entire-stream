@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01JVjpeLSsApNPwFWutsWzns",
+  "agent_id": "a117117e55eb36cc5",
+  "subagent_type": "pr-review-toolkit:code-reviewer",
+  "task_description": "Review simplified claim rules",
+  "token_usage": {
+    "input_tokens": 40,
+    "cache_creation_tokens": 102178,
+    "cache_read_tokens": 1925968,
+    "output_tokens": 22951,
+    "api_call_count": 20
+  },
+  "started_at": "2026-11-25T13:08:37.780432-08:00",
+  "completed_at": "2026-11-25T13:12:59.968782-08:00"
+}
