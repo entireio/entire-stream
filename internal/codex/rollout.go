@@ -18,7 +18,7 @@ import (
 )
 
 // Rollout is a Codex session's saved rollout file, found by LocateRollout:
-// what FollowRollout streams.
+// what Follow streams.
 type Rollout struct {
 	ID   string
 	Path string // the rollout file, in a day folder of <CodexHome>/sessions
@@ -83,7 +83,7 @@ func LocateRollout(cfg Config, id string) (Rollout, error) {
 			return Rollout{}, fmt.Errorf("codex: session %s: %w", id, ErrArchived)
 		}
 		if of := windowOf(cfg.CodexHome, id); of != "" {
-			return Rollout{}, fmt.Errorf("codex: %w %s: it is a resumed part of session %s; attach codex:%s", ErrUnknownSession, id, of, of)
+			return Rollout{}, fmt.Errorf("codex: %w %s: it is a resumed part of session %s; use %s", ErrUnknownSession, id, of, of)
 		}
 		return Rollout{}, fmt.Errorf("codex: %w %s in %s: not saved yet (Codex saves a session at its first prompt), or another CODEX_HOME", ErrUnknownSession, id, filepath.Join(cfg.CodexHome, rolloutsFolder))
 	}

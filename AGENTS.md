@@ -1,13 +1,13 @@
 # Live stream implementation guidance
 
 This repository streams live agent sessions to entire-api. It is production
-code: the Claude, Pi, Factory AI Droid, Cursor and Codex live streams.
+code: the Claude, Pi, Factory AI Droid, Cursor, Codex and OpenCode live
+streams.
 
 - `cmd/entire-stream`: the `entire stream` external command (`entire stream
   claude`, `entire stream pi`, `entire stream droid`, `entire stream cursor`,
-  `entire stream codex`, `entire stream attach
-  claude:<id>|pi:<id>|droid:<id>|cursor:<id>|codex:<id>`, `entire stream
-  list [--live]`, `entire stream agent-help`, `entire stream agent-guide`,
+  `entire stream codex`, `entire stream opencode`, `entire stream list
+  [--live]`, `entire stream agent-help`, `entire stream agent-guide`,
   `entire stream init-agents [--pi]`). It installs no hooks; the one agent
   extension, Pi's, is written only on `init-agents --pi`.
 - `tools/stream-replay`: developer tool, not shipped. It replays a
@@ -15,18 +15,21 @@ code: the Claude, Pi, Factory AI Droid, Cursor and Codex live streams.
 - `tools/live-session-fake`: developer tool, not shipped. It plays scripted
   sessions (turn events, drops, subagents) to entire-api for the viewer,
   through `livestream`.
-- `internal/stream` (the command: the cobra root, `attach` and `list`, which
-  route a session to its agent's command), `internal/stream/claude`,
-  `internal/stream/pi`, `internal/stream/droid`, `internal/stream/cursor`
-  and `internal/stream/codex` (one agent's command each: its flags, the reading of its arguments, its
-  run, attach and list), `internal/stream/agentrun` (what the agent commands
-  share: checkout, state folder, launch, attach, status and logs; it knows no
+- `internal/stream` (the command: the cobra root and `list`, which gathers
+  every agent's sessions), `internal/stream/claude`,
+  `internal/stream/pi`, `internal/stream/droid`, `internal/stream/cursor`,
+  `internal/stream/codex` and `internal/stream/opencode` (one agent's
+  command each: its flags, the reading of its arguments, its run and
+  list), `internal/stream/agentrun` (what the agent commands
+  share: checkout, state folder, launch, status and logs; it knows no
   agent), `internal/claude` (agent: finds and follows
   one session's transcript), `internal/pi` (agent: finds and follows a Pi
   session file), `internal/droid` (agent: finds and follows a Droid session
   file), `internal/cursor` (agent: finds and follows a Cursor CLI session's
   transcript), `internal/codex` (agent: finds and follows a Codex
-  session's saved rollout files), `internal/sessionsource`
+  session's saved rollout files), `internal/opencode` (agent: finds an
+  OpenCode session and follows it through `opencode`'s exports into a
+  redacted session log), `internal/sessionsource`
   (transcript), `internal/trigger` (when to look again: debounced file
   notifications and the end settle, for every agent package),
   `internal/livestream` (protocol), `internal/entireapi` (credentials),
@@ -58,15 +61,17 @@ stream state and the tests the spec lists are in scope.
   architecture's table allows, and agent-specific code stays in its agent
   package. `internal/archtest` enforces the table and that every package of
   the module is classified (add a new one to its lists and here).
-- A new agent (OpenCode) is a new agent package next to `internal/claude`,
-  `internal/pi`, `internal/droid`, `internal/cursor` and `internal/codex`,
-  and its command package, `internal/stream/<agent>`, next to the other
+- A new agent is a new agent package next to `internal/claude`,
+  `internal/pi`, `internal/droid`, `internal/cursor`, `internal/codex` and
+  `internal/opencode`, and its command package, `internal/stream/<agent>`,
+  next to the other
   agents' commands (on `agentrun`, never importing another agent's), added
-  to the root's commands, `attach` and `list`; `sessionsource` and
+  to the root's commands and `list`; `sessionsource` and
   `livestream` don't change (an agent fills `sessionsource`'s generic hooks,
   `Transcript.Subagents` and `Transcript.Edits`; `Edits` and
   `sessionsource/6` were the one change for `files.edited`, and
-  `EditNaming.ToolPaths` the one for Codex's file changes). The earlier ACP
+  `EditNaming.ToolPaths` the one for Codex's file changes; OpenCode's
+  `files.edited` needed none). The earlier ACP
   prototype is in git history (up to `ef1e35c`) to
   copy from, never to restore as a dependency.
 
@@ -84,9 +89,10 @@ stream state and the tests the spec lists are in scope.
   before Pi edits a file a teammate's live session edited), session isolation,
   no lost or duplicated events, and honest delivery status.
 - Test the uncertain behaviour and the real integration boundaries (fake
-  `claude`, `pi`, `droid`, `cursor-agent`, `codex` and `entire` on `PATH`,
-  an `httptest` model of entire-api, and runs against a local entire-api
-  checked with `stream-replay --check`). Tests never run the real Codex.
+  `claude`, `pi`, `droid`, `cursor-agent`, `codex`, `opencode` and `entire`
+  on `PATH`, an `httptest` model of entire-api, and runs against a local
+  entire-api checked with `stream-replay --check`). Tests never run the
+  real Codex or OpenCode.
   Avoid tests that only mirror the implementation.
 - Keep the spec in step with what is built, and file what is left as a
   follow-up with what, why and where.

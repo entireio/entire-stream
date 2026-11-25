@@ -1,5 +1,10 @@
 # `entire stream`: hook-free command shape
 
+> Note: `entire stream attach` has since been removed: `entire stream`
+> streams only sessions whose agent it launches, so the terminal it passes
+> down can later carry messages to the agent. Its mentions below are
+> history.
+
 Status: phases A, B, D and E implemented, Phase C done except run 2 (the
 interactive TUI, a human check). This replaces how the Claude agent package
 finds and follows sessions (hooks, an opt-in variable, the loopback receiver). The

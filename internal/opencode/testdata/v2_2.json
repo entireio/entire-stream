@@ -1,0 +1,12 @@
+{"info":{"id":"ses_test2","location":{"directory":"/repo"}},"messages":[
+ {"id":"msg_u1","type":"user","text":"Count the files.","files":[],"time":{"created":1700000000000}},
+ {"id":"msg_a1","type":"assistant","agent":"build","model":{"id":"mock-model","providerID":"mock"},"time":{"created":1700000001000,"completed":1700000002000},
+  "tokens":{"input":50,"output":12,"reasoning":0,"cache":{"read":0,"write":0}},
+  "content":[{"type":"text","text":"Counting them now."},
+   {"type":"tool","id":"call_1","name":"shell","state":{"status":"completed","input":{"command":"ls | wc -l"},"content":[{"type":"text","text":"3"}]},"time":{"created":1700000001100,"ran":1700000001200,"completed":1700000001300}}]},
+ {"id":"msg_i1","type":"idle","outcome":"succeeded","time":{"created":1700000002100}},
+ {"id":"msg_u2","type":"user","text":"Write it down.","files":[],"time":{"created":1700000003000}},
+ {"id":"msg_c1","type":"compaction","reason":"auto","summary":"The user counted files.","time":{"created":1700000003500},"tokens":{"input":30,"output":8}},
+ {"id":"msg_a2","type":"assistant","agent":"build","time":{"created":1700000004000},
+  "content":[{"type":"tool","id":"call_2","name":"write","state":{"status":"running","input":{"path":"count.txt","content":"3"}}}]}
+]}

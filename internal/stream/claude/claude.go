@@ -1,4 +1,4 @@
-// Package claude is entire stream claude, and attach and list for Claude
+// Package claude is entire stream claude, and list for Claude
 // sessions (claude:<id>): which session claude's arguments choose (args.go),
 // where it ran, and following it with internal/claude.
 package claude
@@ -137,7 +137,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 		Status: status, Log: logPath,
 	})
 	s.Client.Close() // its last reports go to stderr, before the summary
-	status.Summary(s.Starter.Started(), project.Repo, true)
+	status.Summary(s.Starter.Started(), project.Repo)
 	return err
 }
 
@@ -216,23 +216,4 @@ func List(repo string) ([]agentrun.Listed, error) {
 		rows = append(rows, agentrun.Listed{Ref: "claude:" + l.ID, ID: l.ID, Modified: l.Modified, Size: l.Size})
 	}
 	return rows, nil
-}
-
-// Attach is entire stream attach claude:<id> (ref): it streams Claude
-// session id, found wherever it ran in the checkout, until Ctrl-C.
-func Attach(ctx context.Context, o agentrun.Options, ref, id string, errout io.Writer) error {
-	project, home, err := checkoutAndHome(ctx)
-	if err != nil {
-		return err
-	}
-	status := agentrun.NewStatus(errout, "Claude", claudeBinName, "")
-	cfg := agent.Config{Repo: project.Repo, ClaudeHome: home, Report: status.Line}
-	session, err := agent.Locate(cfg, id)
-	if err != nil {
-		return fmt.Errorf("attach %s: %w", ref, err)
-	}
-
-	return agentrun.AttachSession(ctx, o, project, status, id, session.Dir, func(ctx context.Context, st *agentrun.LinkStarter) error {
-		return agent.Follow(ctx, cfg, session, st, nil)
-	})
 }

@@ -52,7 +52,7 @@ func TestStatusLogRotatesAndKeepsStops(t *testing.T) {
 			t.Fatalf("%s: %v %v", p, info, err)
 		}
 	}
-	s.Summary(nil, t.TempDir(), false)
+	s.Summary(nil, t.TempDir())
 	if !strings.Contains(term.String(), "live stream s1 stopped: refused") {
 		t.Fatalf("summary = %q", term.String())
 	}
@@ -74,7 +74,7 @@ func TestStatusLogRecordsTheWholeRun(t *testing.T) {
 	}
 	s.Line("while claude runs")
 	s.Line("after claude exited")
-	s.Summary(nil, t.TempDir(), false)
+	s.Summary(nil, t.TempDir())
 	s.Line("after the summary")
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -135,7 +135,7 @@ func TestSummaryPrintsProblemsOnly(t *testing.T) {
 	}
 	s.Line("Streaming Claude session c1")
 	s.Line("live stream c1 stopped: session_too_large")
-	s.Summary(nil, t.TempDir(), false)
+	s.Summary(nil, t.TempDir())
 	want := "live stream c1 stopped: session_too_large\n" + "details: " + path + "\n"
 	if term.String() != want {
 		t.Errorf("terminal = %q, want %q", term.String(), want)
@@ -168,7 +168,7 @@ func TestSummaryDropsFailuresAStartRetried(t *testing.T) {
 		for _, l := range append(lines, "Streaming "+a.agent+" session s1") {
 			s.Line(l)
 		}
-		s.Summary(nil, filepath.Join(t.TempDir(), "none.json"), false)
+		s.Summary(nil, filepath.Join(t.TempDir(), "none.json"))
 		out := term.String()
 		if strings.Contains(out, "s1: cannot start") || strings.Contains(out, "Not streaming") || !strings.Contains(out, "s2: cannot start") {
 			t.Errorf("%s: summary keeps a retried start's failures, or drops another session's:\n%s", a.agent, out)
@@ -211,7 +211,7 @@ func TestStatusKeepRefusals(t *testing.T) {
 	s.Line("Streaming Codex session A")
 	s.Line("Not streaming Codex session B: another Codex session started in /r (codex's /new, or another codex); this run streams A.")
 	s.Line("Streaming Codex session A") // restarted on the combined log
-	s.Summary(nil, t.TempDir(), false)
+	s.Summary(nil, t.TempDir())
 	for _, want := range []string{"is left out", "another Codex session started"} {
 		if !strings.Contains(term.String(), want) {
 			t.Errorf("the summary lacks %q:\n%s", want, term.String())

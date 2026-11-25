@@ -16,6 +16,7 @@ on:
       - internal/droid/**
       - internal/cursor/**
       - internal/codex/**
+      - internal/opencode/**
       - .github/workflows/agents-nightly.yml
 
 permissions:
@@ -23,7 +24,7 @@ permissions:
 
 jobs:
   contract:
-    name: ${{ matrix.agent }} (${{ matrix.os }})
+    name: ${{ matrix.label || matrix.agent }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
@@ -50,6 +51,23 @@ jobs:
             os: ubuntu-latest
             install: npm install -g @openai/codex@latest
             command: codex
+          # OpenCode 1 and 2 take different commands (internal/opencode's
+          # Version): each major's latest release. OpenCode 2 isn't on npm.
+          - agent: opencode
+            label: opencode 1.x
+            os: ubuntu-latest
+            install: npm install -g opencode-ai@1
+            command: opencode
+          - agent: opencode
+            label: opencode 2.x
+            os: ubuntu-latest
+            install: |
+              tag=$(gh release list -R anomalyco/opencode --limit 100 --exclude-drafts --exclude-pre-releases --json tagName --jq '[.[].tagName | select(test("^v2\\."))][0]')
+              echo "OpenCode $tag"
+              gh release download "$tag" -R anomalyco/opencode -p opencode-linux-x64.tar.gz -D "$RUNNER_TEMP"
+              mkdir -p "$HOME/.local/bin"
+              tar -xzf "$RUNNER_TEMP/opencode-linux-x64.tar.gz" -C "$HOME/.local/bin" opencode
+            command: opencode
           # Windows names folders after drive letters and backslashes, and
           # Droid takes the cwd as entered. Cursor's test needs a terminal,
           # script(1), which Windows lacks (docs/agent-contract-tests.md).
@@ -72,8 +90,11 @@ jobs:
         with:
           install_args: go # the tests need only Go
 
-      - name: Install the latest ${{ matrix.agent }}
+      - name: Install the latest ${{ matrix.label || matrix.agent }}
         if: runner.os != 'Windows'
+        env:
+          # gh, for OpenCode 2's release; no other agent's installer gets it.
+          GH_TOKEN: ${{ matrix.agent == 'opencode' && github.token || '' }}
         run: |
           ${{ matrix.install }}
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
@@ -86,9 +107,10 @@ jobs:
         shell: bash
         run: ${{ matrix.command }} --version
 
-      # Claude, Pi, Droid and Codex write their sessions with no login (a
-      # dummy key at most). Cursor checks its login first: without the secret its test
-      # skips.
+      # Claude, Pi, Droid, Codex and OpenCode write their sessions with no
+      # login (a dummy key at most; OpenCode's test serves its own model,
+      # which refuses). Cursor checks its login first: without the secret
+      # its test skips.
       - name: Contract test
         shell: bash
         env:

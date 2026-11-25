@@ -19,14 +19,12 @@ import (
 	"github.com/entireio/cli/redact"
 	agent "github.com/entireio/entire-stream/internal/codex"
 	"github.com/entireio/entire-stream/internal/livestream"
-	"github.com/entireio/entire-stream/internal/sessionsource"
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
 	"github.com/entireio/entire-stream/internal/stream/streamtest"
 )
 
 const (
-	codexCmd  = "codex"
-	attachCmd = "attach"
+	codexCmd = "codex"
 	// Secrets the CLI's built-in redaction rules find, split so this file
 	// holds none.
 	fakeAWSKey   = "AKIA" + "Q3XZ7MTW5RVKJ2PN"
@@ -74,14 +72,11 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// run is entire stream's codex or attach codex:<id>, as the root command
-// routes them: args as entire stream gets them.
+// run is entire stream's codex, as the root command routes it: args as entire stream gets them.
 func run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer) error {
 	switch args[0] {
 	case codexCmd:
 		return Run(ctx, args[1:], in, out, errout)
-	case attachCmd:
-		return Attach(ctx, agentrun.Options{}, args[1], strings.TrimPrefix(args[1], Name+":"), errout)
 	}
 	panic("run: " + args[0])
 }
@@ -396,172 +391,9 @@ func TestCodexExitCode(t *testing.T) {
 	}
 }
 
-// attachRun runs `entire stream attach codex:<id>` in the background until
-// stop; done gets its result.
-type attachRun struct {
-	term   streamtest.SyncBuffer
-	cancel context.CancelFunc
-	done   chan error
-}
-
-func startAttach(t *testing.T, id string) *attachRun {
-	t.Helper()
-	ctx, cancel := context.WithCancel(t.Context())
-	r := &attachRun{cancel: cancel, done: make(chan error, 1)}
-	go func() {
-		r.done <- run(ctx, []string{attachCmd, "codex:" + id}, strings.NewReader(""), &r.term, &r.term)
-	}()
-	t.Cleanup(cancel)
-	return r
-}
-
-// stop is Ctrl-C: the attach returns without error.
-func (r *attachRun) stop(t *testing.T) {
-	t.Helper()
-	r.cancel()
-	select {
-	case err := <-r.done:
-		if err != nil {
-			t.Fatalf("attach: %v\n%s", err, r.term.String())
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatalf("attach did not stop\n%s", r.term.String())
-	}
-}
-
-// attach codex:<id> follows a plain session's saved rollout until Ctrl-C,
-// with no codex on PATH, leaving the stream open. It
-// takes the ID in any case (Codex's are lower case) and streams the session
-// under its own; a folder that isn't printable shows quoted.
-func TestCodexAttach(t *testing.T) {
-	e := newRolloutEnv(t)
-	cwd := filepath.Join(e.repo, "a\tb")
-	if err := os.Mkdir(cwd, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	e.rollout(t, threadID, metaPayload(threadID, cwd, "")+rolloutTurn)
-	r := startAttach(t, strings.ToUpper(threadID))
-	streamtest.WaitFor(t, "the records", func() bool { return slices.Contains(e.in.Stored(threadID), "records") })
-	r.stop(t)
-	if got := e.in.Stored(threadID); slices.Contains(got, streamtest.KindClose) {
-		t.Fatalf("attach closed the stream: %v", got)
-	}
-	log := streamtest.StatusLogs(t, e.repo)
-	if !strings.Contains(log, "attached to Codex session "+threadID) {
-		t.Errorf("attach does not say which session it attached:\n%s", log)
-	}
-	if !strings.Contains(log, strconv.Quote(cwd)) || strings.Contains(log, "a\tb") {
-		t.Errorf("the folder is not quoted:\n%q", log)
-	}
-}
-
-// An attached rollout's secrets are redacted:
-// no request carries them.
-func TestCodexAttachRedactsTheRollout(t *testing.T) {
-	e := newRolloutEnv(t)
-	secret := strings.Replace(rolloutTurn, `"text":"hi"`, `"text":"deploy with `+fakeAWSKey+` to `+fakeDBURL+`"`, 1)
-	e.rollout(t, threadID, metaPayload(threadID, e.repo, "")+secret)
-	r := startAttach(t, threadID)
-	streamtest.WaitFor(t, "the records", func() bool { return slices.Contains(e.in.Stored(threadID), "records") })
-	r.stop(t)
-	assertRedacted(t, e.in)
-}
-
-// A session attached as one file streams from Codex's file itself; when
-// Codex saves a resumed turn to a continuation, the stream carries on
-// from the session's redacted log on the same stream: every event once,
-// in order, the events a stream of the whole chain from its start has. No
-// secret reaches a request or the checkout.
-func TestCodexAttachSwitchesToTheLog(t *testing.T) {
-	e := newRolloutEnv(t)
-	e.rollout(t, threadID, metaPayload(threadID, e.repo, "")+strings.Replace(rolloutTurn, keyText, `"text":"deploy with `+fakeAWSKey+`"`, 1))
-	r := startAttach(t, threadID)
-	streamtest.WaitFor(t, "the first file streamed", func() bool { return bytes.Contains(e.in.Bodies(threadID), []byte("Hello.")) })
-	const window = "01a17007-99aa-7952-9f6d-f9d9cd82e9e0"
-	resumed := metaPayload(window, e.repo, "") + `{"timestamp":"2030-01-03T09:00:00.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t2"}}
-{"timestamp":"2030-01-03T09:00:01.000Z","type":"event_msg","payload":{"type":"item_completed","turn_id":"t2","item":{"type":"UserMessage","id":"u2","content":[{"type":"text","text":"psql ` + fakeDBURL + `"}]}}}
-{"timestamp":"2030-01-03T09:00:02.000Z","type":"event_msg","payload":{"type":"item_completed","turn_id":"t2","item":{"type":"AgentMessage","id":"m2","content":[{"type":"Text","text":"Again."}]}}}
-{"timestamp":"2030-01-03T09:00:03.000Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t2"}}
-`
-	e.rolloutFile(t, "rollout-2030-01-03T09-00-00-"+threadID+"_"+window+".jsonl", resumed)
-	streamtest.WaitFor(t, "the continuation streamed", func() bool { return bytes.Contains(e.in.Bodies(threadID), []byte("Again.")) })
-	r.stop(t)
-	switched, kinds := e.in.Bodies(threadID), e.in.Stored(threadID)
-	if ids := e.in.StreamIDs(threadID); len(ids) != 1 {
-		t.Fatalf("the switch to the log started a new stream: streams %q", ids)
-	}
-	if !strings.Contains(streamtest.StatusLogs(t, e.repo), "following its continuation") {
-		t.Errorf("the status log doesn't say the continuation is followed")
-	}
-	assertRedacted(t, e.in)
-	err := filepath.WalkDir(filepath.Join(e.repo, ".entire"), func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		data, err := os.ReadFile(path)
-		for _, secret := range []string{fakeAWSKey, fakeDBSecret} {
-			if bytes.Contains(data, []byte(secret)) {
-				t.Errorf("%s holds the secret %q", path, secret)
-			}
-		}
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// The same chain streamed from its start, on a new stream: the same
-	// events.
-	if err := os.RemoveAll(filepath.Join(e.repo, filepath.FromSlash(agentrun.StreamsDir))); err != nil {
-		t.Fatal(err)
-	}
-	r = startAttach(t, threadID)
-	streamtest.WaitFor(t, "a new stream of the whole chain", func() bool {
-		return len(e.in.StreamIDs(threadID)) == 2 && len(e.in.Stored(threadID)) >= len(kinds)
-	})
-	r.stop(t)
-	if got := e.in.Stored(threadID); !slices.Equal(got, kinds) {
-		t.Fatalf("event kinds: switched %q, from the start %q", kinds, got)
-	}
-	if got := e.in.Bodies(threadID); !bytes.Equal(got, switched) {
-		t.Fatalf("events differ\nswitched        %s\nfrom the start  %s", switched, got)
-	}
-}
-
-func TestCodexAttachRefusals(t *testing.T) {
-	e := newRolloutEnv(t)
-	const (
-		zst      = "01a17007-0000-7000-8000-0000000000c1"
-		subagent = "01a17007-0000-7000-8000-0000000000c2"
-		outside  = "01a17007-0000-7000-8000-0000000000c3"
-		unknown  = "01a17007-0000-7000-8000-0000000000c4"
-	)
-	e.rolloutFile(t, "rollout-2030-01-02T03-04-05-"+zst+".jsonl.zst", "zstd")
-	e.rollout(t, subagent, metaPayload(subagent, e.repo, `"source":{"subagent":{"thread_spawn":{"parent_thread_id":"`+threadID+`","depth":1}}}`)+rolloutTurn)
-	e.rollout(t, outside, metaPayload(outside, t.TempDir(), "")+rolloutTurn)
-	for _, c := range []struct {
-		id   string
-		want error
-		says string
-	}{
-		{unknown, agent.ErrUnknownSession, "not saved yet"},
-		{zst, agent.ErrCompressed, "resume it in Codex to follow it"},
-		{subagent, agent.ErrSubagent, ""},
-		{outside, agent.ErrOutsideCheckout, ""},
-	} {
-		err := run(t.Context(), []string{attachCmd, "codex:" + c.id}, strings.NewReader(""), &streamtest.SyncBuffer{}, &streamtest.SyncBuffer{})
-		if !errors.Is(err, c.want) || !strings.Contains(err.Error(), c.says) {
-			t.Errorf("%s: err = %v, want %v saying %q", c.id, err, c.want, c.says)
-		}
-	}
-	if len(e.in.IDs()) != 0 {
-		t.Fatal("something was streamed")
-	}
-}
-
 // The stream state is per session: Codex streams beside another observer's
 // session; a resumed Codex session another observer streams is refused
-// before codex starts (as is attaching it), and a new one whose session
+// before codex starts, and a new one whose session
 // turns out to be held fails to start its stream, which the status says.
 func TestCodexBesideAnotherObserver(t *testing.T) {
 	e := newCodexEnv(t, `[ -f "$FILE" ] || start
@@ -593,10 +425,6 @@ exit 0
 	}
 	if got := e.codexArgs(t); got != nil {
 		t.Errorf("codex ran with %q", got)
-	}
-	err = run(t.Context(), []string{attachCmd, "codex:" + e.id}, strings.NewReader(""), &streamtest.SyncBuffer{}, &streamtest.SyncBuffer{})
-	if !errors.Is(err, livestream.ErrSessionLocked) {
-		t.Fatalf("attaching a held session: err = %v, want the lock error", err)
 	}
 
 	// A new session: its rollout is found, then its stream can't start,
@@ -703,39 +531,6 @@ func writeRolloutFile(t *testing.T, home, name, content string) {
 	}
 }
 
-// rolloutEnv is a checkout, a fake ingest and a Codex home ($CODEX_HOME),
-// with no codex on PATH.
-type rolloutEnv struct {
-	repo, home string
-	in         *streamtest.Ingest
-}
-
-func newRolloutEnv(t *testing.T) *rolloutEnv {
-	t.Helper()
-	dir := streamtest.Checkout(t)
-	repo, err := filepath.EvalSymlinks(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	in, api := streamtest.NewIngest(t)
-	base := t.TempDir()
-	streamtest.LiveEnv(t, repo, "", api, filepath.Join(base, "claude-home"))
-	t.Setenv(streamtest.PiHomeEnv, filepath.Join(base, "pi-home"))
-	e := &rolloutEnv{repo: repo, home: filepath.Join(base, "codex-home"), in: in}
-	t.Setenv(codexHomeEnv, e.home)
-	return e
-}
-
-func (e *rolloutEnv) rollout(t *testing.T, id, content string) {
-	t.Helper()
-	writeRollout(t, e.home, id, content)
-}
-
-func (e *rolloutEnv) rolloutFile(t *testing.T, name, content string) {
-	t.Helper()
-	writeRolloutFile(t, e.home, name, content)
-}
-
 // A resumed session's continuation that ran outside the checkout is left
 // out, and the terminal's summary says so even though the session's stream
 // started: Codex's refusals concern other files than the one streaming.
@@ -758,26 +553,5 @@ exit 0
 	}
 	if !strings.Contains(term.String(), "is left out") {
 		t.Fatalf("the terminal's summary lacks the left-out continuation:\n%s", term.String())
-	}
-}
-
-// attach codex:<id> ends with ErrTranscriptGone (its error says why) when
-// the session's rollout is removed (Codex compresses inactive sessions), as
-// attach does for Pi.
-func TestCodexAttachEndsWhenTheRolloutIsGone(t *testing.T) {
-	e := newRolloutEnv(t)
-	e.rollout(t, threadID, metaPayload(threadID, e.repo, "")+rolloutTurn)
-	r := startAttach(t, threadID)
-	streamtest.WaitFor(t, "the records", func() bool { return slices.Contains(e.in.Stored(threadID), "records") })
-	if err := os.Remove(filepath.Join(e.home, "sessions", "2030", "01", "02", "rollout-2030-01-02T03-04-05-"+threadID+".jsonl")); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case err := <-r.done:
-		if !errors.Is(err, sessionsource.ErrTranscriptGone) {
-			t.Fatalf("attach = %v, want ErrTranscriptGone\n%s", err, r.term.String())
-		}
-	case <-time.After(20 * time.Second):
-		t.Fatalf("attach still runs\n%s", streamtest.StatusLogs(t, e.repo))
 	}
 }

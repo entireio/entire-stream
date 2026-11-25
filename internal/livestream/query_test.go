@@ -149,7 +149,7 @@ func TestReadsRefreshOnceAfter401AndWrongCell(t *testing.T) {
 	if _, err := c.LiveSessions(t.Context(), nil); !errors.Is(err, livestream.ErrUnauthorized) {
 		t.Fatalf("err = %v, want ErrUnauthorized", err)
 	}
-	if c.Fatal() != nil {
+	if livestream.Fatal(c) != nil {
 		t.Fatal("a refused read stopped the client")
 	}
 }

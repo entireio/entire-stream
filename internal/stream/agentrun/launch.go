@@ -20,7 +20,7 @@ import (
 // `entire stream codex` ran, so the command exits with it. It is never 0.
 type ExitCodeError struct {
 	Code  int
-	Agent string // the program that exited, "claude", "pi", "droid", "cursor-agent" or "codex"
+	Agent string // the program that exited, "claude", "pi", "droid", "cursor-agent", "codex" or "opencode"
 }
 
 func (e *ExitCodeError) Error() string {

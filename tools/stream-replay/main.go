@@ -1,9 +1,9 @@
-// Command stream-replay streams a Claude (or, with --agent pi, droid, cursor
-// or codex, a Pi, Factory AI Droid, Cursor or Codex) transcript file to
-// entire-api's live-session ingest as if the agent were writing it: it copies the
-// transcript into a working file line by line at a steady pace and streams
-// that file through sessionsource and livestream, with the token and repo
-// target from the entire CLI (entireapi). It is a developer tool for
+// Command stream-replay streams a Claude (or, with --agent pi, droid, cursor,
+// codex or opencode, a Pi, Factory AI Droid, Cursor, Codex or OpenCode)
+// transcript file to entire-api's live-session ingest as if the agent were
+// writing it: it copies the transcript into a working file line by line at
+// a steady pace and streams that file through sessionsource and livestream,
+// with the token and repo target from the entire CLI (entireapi). It is a developer tool for
 // checking the stream against a real server (plan phase 4) and has no
 // agent, hooks or file watching.
 //
@@ -46,6 +46,7 @@ import (
 
 	"github.com/entireio/entire-stream/internal/entireapi"
 	"github.com/entireio/entire-stream/internal/livestream"
+	"github.com/entireio/entire-stream/internal/opencode"
 	"github.com/entireio/entire-stream/internal/sessionsource"
 )
 
@@ -55,6 +56,9 @@ type agent struct {
 	name    string
 	label   string
 	adapter func() sessionsource.Adapter
+	// export, if set, turns the transcript into what transcript.Convert
+	// reads (an OpenCode session log into the export it holds).
+	export func([]byte) []byte
 }
 
 var agents = map[string]agent{
@@ -63,16 +67,20 @@ var agents = map[string]agent{
 	"droid":  {name: "Factory AI Droid", label: "factoryai-droid", adapter: func() sessionsource.Adapter { return transcript.NewDroidAdapter() }},
 	"cursor": {name: "Cursor", label: "cursor", adapter: func() sessionsource.Adapter { return transcript.NewCursorAdapter() }},
 	// A Codex session's saved rollout (sessions/<y>/<m>/<d>/rollout-…-<id>.jsonl),
-	// read as `entire stream codex` and `attach codex:` read it.
+	// read as `entire stream codex` reads it.
 	codexAgent: {name: "Codex", label: codexAgent, adapter: func() sessionsource.Adapter { return transcript.NewCodexRolloutAdapter() }},
+	// An OpenCode transcript is entire stream's session log
+	// (.entire/tmp/opencode/<id>.redacted.jsonl), not an export.
+	"opencode": {name: opencode.AgentName, label: "opencode", adapter: opencode.NewAdapter, export: opencode.LogExport},
 }
 
 // codexAgent is --agent codex, also the CLI's label for Codex lines.
 const codexAgent = "codex"
 
 // agentHelp is --agent's help.
-const agentHelp = "the transcript's `AGENT`: claude, pi, droid, cursor or codex. For codex the transcript is a " +
-	"session's saved rollout, as entire stream codex and attach codex: stream it"
+const agentHelp = "the transcript's `AGENT`: claude, pi, droid, cursor, codex or opencode. For codex the transcript is a " +
+	"session's saved rollout, as entire stream codex streams it; for opencode, entire stream's session log " +
+	"(.entire/tmp/opencode/<id>.redacted.jsonl)"
 
 // options are the command's flags.
 type options struct {
@@ -115,7 +123,7 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	fs.SetOutput(stderr)
 	agentName := fs.String("agent", "claude", agentHelp)
 	fs.Var(&o.transcripts, "transcript", "transcript `FILE` to replay (required); for --agent codex, repeat it for a resumed "+
-		"session's continuation files in order (rollout-…-<id>.jsonl, then each rollout-…-<id>_<window>.jsonl): their lines are read as one transcript, as attach codex: streams them")
+		"session's continuation files in order (rollout-…-<id>.jsonl, then each rollout-…-<id>_<window>.jsonl): their lines are read as one transcript, as entire stream codex streams them")
 	fs.StringVar(&o.work, "work", "", "working transcript `FILE` the replay appends to (default: a new temporary directory); required with --resume")
 	fs.StringVar(&o.session, "session", "", "session `ID` to stream as (default: replay-<time>)")
 	fs.StringVar(&o.state, "state", "", "stream state `DIR` (default: streams next to the working file)")
@@ -155,7 +163,7 @@ func parseFlags(args []string, stderr io.Writer) (options, error) {
 	}
 	var known bool
 	if o.agent, known = agents[*agentName]; !known {
-		return o, fmt.Errorf("--agent %q: want claude, pi, droid, cursor or codex", *agentName)
+		return o, fmt.Errorf("--agent %q: want claude, pi, droid, cursor, codex or opencode", *agentName)
 	}
 	switch {
 	case fs.NArg() > 0:
