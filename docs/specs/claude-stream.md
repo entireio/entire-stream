@@ -1228,10 +1228,14 @@ then goreleaser with `.goreleaser.yaml`), which publishes
 `entire-stream_<version>_windows_<amd64|arm64>.zip` (holding
 `entire-stream.exe`; the CLI tries `.zip` first on Windows) and
 `checksums.txt`, the asset shape `entire plugin install` expects, as the
-tag's GitHub release. While the repository is
-private the CLI can't download them (no token), so the README's install
-downloads one with `gh` and installs the binary as a local
-plugin.
+tag's GitHub release. `entire-plugin.yml` at the repository's root
+(name `stream`, a one-line description, `agent_help: true`) is what the CLI
+reads at the tag for an index or repository install;
+`cmd/entire-stream/plugin_test.go` keeps it to the CLI's rules. While the
+repository is internal the CLI can't download the assets (no login), so the
+README's install downloads one with `gh` and installs the binary as a local
+plugin, which records no description and isn't upgraded by `entire plugin
+upgrade` (follow-ups 20 and 61).
 
 ## Testing
 

@@ -602,13 +602,26 @@ Details: [the spec](docs/specs/claude-stream.md),
 
 ## Install
 
-Releases are built on a `v*` tag. The repository is private, so `entire
-plugin install stream` (the plugin index) and `entire plugin install
-https://github.com/entireio/entire-stream` don't work for it: the CLI
-downloads release assets without a GitHub token. Download one with `gh`
-(logged in with access to this repository) and install the binary as a local
-plugin. Builds exist for `darwin_arm64`, `darwin_amd64`, `linux_arm64`,
-`linux_amd64`, `windows_amd64` and `windows_arm64`:
+**From the plugin index** (once entire-stream is public and listed there;
+follow-up 20):
+
+```sh
+entire plugin install stream
+entire stream version
+```
+
+`entire plugin upgrade stream` updates it. The CLI reads the plugin's name,
+description and `agent_help` from `entire-plugin.yml` at the release's tag,
+and downloads that tag's archive for your platform, checked against its
+`checksums.txt`.
+
+**Until then**, the repository is internal, so `entire plugin install
+stream` and `entire plugin install https://github.com/entireio/entire-stream`
+don't work for it: the CLI downloads release assets without a GitHub login.
+Download a release with `gh` (logged in with access to this repository) and
+install the binary as a local plugin. Builds exist for `darwin_arm64`,
+`darwin_amd64`, `linux_arm64`, `linux_amd64`, `windows_amd64` and
+`windows_arm64`:
 
 ```sh
 dir=~/.local/share/entire-stream   # keep it: the plugin links to the binary here
@@ -625,9 +638,17 @@ On Windows the asset is `entire-stream_*_windows_amd64.zip`, holding
 `gh release download` takes the newest release; add its tag (`v0.1.0`)
 after `download` for another one. To update, run the `gh release download …
 | tar …` line again: the installed plugin is a link to `$dir/entire-stream`,
-so the next run uses the new build without reinstalling. Each run's part of a
-session's log in `.entire/tmp/logs/` starts with the version that wrote it; include it with
-feedback. `entire plugin remove stream` uninstalls it.
+so the next run uses the new build without reinstalling. `entire plugin
+upgrade stream` (and the background self-update, follow-up 61) only updates
+plugins installed from the index or a repository: for this install it
+fails ("has no install manifest"), and the background self-update logs that
+to `self-update.log` at most hourly.
+
+Either way, after installing, run `entire stream init-agents` in a checkout
+to have the coding agents there check teammates' live sessions before they
+edit (see the agent guide in `entire stream agent-help`). Each run's part of
+a session's log in `.entire/tmp/logs/` starts with the version that wrote
+it; include it with feedback. `entire plugin remove stream` uninstalls it.
 
 Releasing: push a `v*` tag (`git tag v0.1.0 && git push origin v0.1.0`);
 `.github/workflows/release.yml` runs the unit tests and goreleaser

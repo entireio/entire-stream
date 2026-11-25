@@ -1,2 +1,3 @@
 name: stream
-description: Stream Claude Code, Pi, Droid and Cursor sessions to Entire, live and read-only
+description: Before editing a file, check whether a teammate's live session is editing it
+agent_help: true
