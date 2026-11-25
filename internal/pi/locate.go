@@ -155,7 +155,7 @@ func Locate(cfg Config, id string) (Session, error) {
 		matches = prefixed
 	}
 	if len(matches) == 0 {
-		return Session{}, fmt.Errorf("pi: %w %s in the session folders of %s (see 'entire stream list')", ErrUnknownSession, id, cfg.Repo)
+		return Session{}, fmt.Errorf("pi: %w %s in the session folders of %s (see 'entire stream list', and 'entire stream list --unstreamed' for those never streamed)", ErrUnknownSession, id, cfg.Repo)
 	}
 	var ids []string
 	for _, m := range matches {
@@ -169,7 +169,7 @@ func Locate(cfg Config, id string) (Session, error) {
 		if len(ids) > 5 {
 			shown += ", …"
 		}
-		return Session{}, fmt.Errorf("pi: %w: %s matches %s; use a longer prefix (see 'entire stream list')", ErrAmbiguousID, id, shown)
+		return Session{}, fmt.Errorf("pi: %w: %s matches %s; use a longer prefix (see 'entire stream list', and 'entire stream list --unstreamed' for those never streamed)", ErrAmbiguousID, id, shown)
 	}
 	m := slices.MaxFunc(matches, func(a, b found) int { return a.file.info.ModTime().Compare(b.file.info.ModTime()) })
 	return Session{

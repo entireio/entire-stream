@@ -100,16 +100,15 @@ Sessions or content users lose in ordinary use, and what blocks a wider release.
     conversation inside a running Claude, starts a new session ID that
     `entire stream claude` doesn't follow; the first session's stream goes
     quiet (the new session streams only once it is quit and resumed under
-    `entire stream claude`; `entire stream list` shows only streamed
-    sessions). Where: `claude` (`Follow`: notice a new transcript in the store
+    `entire stream claude`; `entire stream list --unstreamed` shows it). Where: `claude` (`Follow`: notice a new transcript in the store
     whose first lines continue the followed one) and `stream/claude`; needs
     evidence of what Claude writes on a switch.
 
 - **29. `/new`, `/resume` and `/fork` inside a running Pi.** _(Pi)_ What: follow the
     file Pi switches to. Why: Pi then writes another session file, which
     isn't followed (as Claude's `/clear`, item 24); the first stream goes
-    quiet, and the new one streams only once it is quit and resumed under
-    `entire stream pi`. Where:
+    quiet, and the new one (found with `entire stream list --unstreamed`)
+    streams only once it is quit and resumed under `entire stream pi`. Where:
     `pi` (`Follow`: notice a new file in the folder) and `stream/pi`.
 
 - **43. Session switches inside a running Droid.** _(Droid)_ What: follow the file a

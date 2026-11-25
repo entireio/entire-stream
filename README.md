@@ -30,8 +30,8 @@ entire stream droid [--context NAME] [-- droid-args…]     start a Droid sessio
 entire stream cursor [--context NAME] [-- cursor-agent-args…]  start a Cursor session and stream it
 entire stream codex [--context NAME] [-- codex-args…]     start a Codex session and stream it
 entire stream opencode [--context NAME] [-- opencode-args…]  start an OpenCode session and stream it
-entire stream claude:<session-id> [--context NAME] [-- claude-args…]  resume a session 'list' shows and stream it (pi:, droid:, cursor:, codex:, opencode: too)
-entire stream list                                         the sessions streamed from this checkout, as claude:<id>, pi:<id>, droid:<id>, cursor:<id>, codex:<id> and opencode:<id>
+entire stream claude:<session-id> [--context NAME] [-- claude-args…]  start streaming a session 'list' shows (pi:, droid:, cursor:, codex:, opencode: too)
+entire stream list [--unstreamed]                          the sessions streamed from this checkout, as claude:<id>, pi:<id>, droid:<id>, cursor:<id>, codex:<id> and opencode:<id> (--unstreamed: those never streamed instead)
 entire stream list --live [--touching [paths…]] [--json] [--context NAME]  the repo's live sessions in Entire
 entire stream version                                      this build: release (or pseudo-) version and commit
 entire stream agent-guide                                  the guide for coding agents: check live sessions before editing
@@ -69,7 +69,8 @@ entire stream claude                          # a new session; then use Claude a
 entire stream claude -- --resume <session>    # everything after -- goes to claude
 entire stream claude -- --continue            # the newest session of this folder
 entire stream list                            # the streamed sessions: claude:<id>, last write, size, streamer, sent/acked, bytes out of date
-entire stream claude:<session>                # = entire stream claude -- --resume <session>
+entire stream list --unstreamed               # the checkout's sessions never streamed: claude:<id>, last write, size
+entire stream claude:<session>                # start streaming one: = entire stream claude -- --resume <session>
 entire stream codex:<session>                 # = entire stream codex -- resume <session>
 entire stream list --live                     # the repo's live sessions, everyone's you may see
 entire stream list --live --touching          # those that edited a file changed in this working tree

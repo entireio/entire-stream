@@ -151,7 +151,7 @@ func Locate(cfg Config, id string) (Session, error) {
 		if outside != "" {
 			return Session{}, fmt.Errorf("cursor: %w: session %s ran in %s, outside %q", ErrOutsideCheckout, id, outside, cfg.Repo)
 		}
-		return Session{}, fmt.Errorf("cursor: %w %s in %s (see 'entire stream list')", ErrUnknownSession, id, filepath.Join(cfg.ConfigDir, chatsFolder))
+		return Session{}, fmt.Errorf("cursor: %w %s in %s (see 'entire stream list', and 'entire stream list --unstreamed' for those never streamed)", ErrUnknownSession, id, filepath.Join(cfg.ConfigDir, chatsFolder))
 	}
 	c := slices.MaxFunc(found, func(a, b chat) int { return a.meta.Updated.Compare(b.meta.Updated) })
 	dir := filepath.Clean(c.cwd(repo))

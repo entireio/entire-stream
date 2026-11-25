@@ -176,7 +176,7 @@ func chooseOpenCodeSession(args []string, spec openCodeArgs, r openCodeResolver)
 	case len(sessions) == 1 && continues:
 		return nil, false, errors.New("pass either --session or --continue to opencode, not both")
 	case len(sessions) == 1 && (sessions[0].value == "" || strings.HasPrefix(sessions[0].value, "-")):
-		return nil, false, errors.New("--session needs a session ID (see 'entire stream list')")
+		return nil, false, errors.New("--session needs a session ID (see 'entire stream list', and 'entire stream list --unstreamed' for those never streamed)")
 	case len(sessions) == 1:
 		if err := r.resume(sessions[0].value); err != nil {
 			return nil, false, err

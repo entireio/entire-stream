@@ -74,9 +74,9 @@ func TestListPrintsStreamedSessions(t *testing.T) {
 		}
 	}
 	var hint string // list's stderr
-	list := func() string {
+	list := func(flags ...string) string {
 		var out, errout bytes.Buffer
-		if err := Run(t.Context(), []string{listed}, strings.NewReader(""), &out, &errout); err != nil {
+		if err := Run(t.Context(), append([]string{listed}, flags...), strings.NewReader(""), &out, &errout); err != nil {
 			t.Fatalf("list: %v\n%s", err, errout.String())
 		}
 		hint = errout.String()
@@ -84,6 +84,14 @@ func TestListPrintsStreamedSessions(t *testing.T) {
 	}
 	if out := list(); !strings.HasPrefix(out, "no sessions streamed from ("+e.repo+")") {
 		t.Fatalf("list before any stream = %q, want no sessions streamed", out)
+	}
+	// With --unstreamed, the checkout's never-streamed sessions, newest
+	// first, by session, last write and size only; the one elsewhere isn't.
+	if got, want := unstreamedRefs(t, list("--unstreamed")), []string{"claude:" + oldID, "claude:" + streamedID}; !slices.Equal(got, want) {
+		t.Errorf("list --unstreamed before any stream = %q, want %q", got, want)
+	}
+	if hint != "\n"+listHint+"\n" {
+		t.Errorf("list --unstreamed hints %q, want %q on stderr", hint, listHint)
 	}
 	if _, err := os.Stat(filepath.Join(e.repo, ".entire")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("list wrote .entire: %v", err)
@@ -125,6 +133,14 @@ func TestListPrintsStreamedSessions(t *testing.T) {
 	}
 	if want := now.Add(-time.Minute).Local().Format("2006-01-02 15:04:05"); c[1] != want {
 		t.Errorf("row's last write %q, want %q", c[1], want)
+	}
+	// Streamed, it leaves --unstreamed.
+	if got, want := unstreamedRefs(t, list("--unstreamed")), []string{"claude:" + oldID}; !slices.Equal(got, want) {
+		t.Errorf("list --unstreamed after the stream = %q, want %q", got, want)
+	}
+	var errout bytes.Buffer
+	if err := Run(t.Context(), []string{listed, "--unstreamed", "--live"}, strings.NewReader(""), io.Discard, &errout); err == nil || !strings.Contains(err.Error(), "--unstreamed") {
+		t.Errorf("list --unstreamed --live = %v, want refused", err)
 	}
 
 	// Claude goes on after the stream stopped: the bytes it wrote since
@@ -257,6 +273,24 @@ func listRows(t *testing.T, out string) []string {
 		t.Fatalf("list's header = %q, want SESSION LAST ACTIVITY SIZE STREAMER SENT/ACKED TRANSCRIPT\n%s", lines[0], out)
 	}
 	return lines[1:]
+}
+
+// unstreamedRefs is list --unstreamed's sessions, its header (SESSION,
+// LAST ACTIVITY, SIZE) checked, and each row's three cells.
+func unstreamedRefs(t *testing.T, out string) (refs []string) {
+	t.Helper()
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	if got := strings.Fields(lines[0]); !slices.Equal(got, []string{"SESSION", "LAST", "ACTIVITY", "SIZE"}) {
+		t.Fatalf("list --unstreamed's header = %q, want SESSION LAST ACTIVITY SIZE\n%s", lines[0], out)
+	}
+	for _, r := range lines[1:] {
+		c := listCells(r)
+		if len(c) != 3 || !strings.HasSuffix(c[2], " B") {
+			t.Errorf("list --unstreamed row %q, want a session, its last write and its size", r)
+		}
+		refs = append(refs, c[0])
+	}
+	return refs
 }
 
 // The list flags the parse tests name.

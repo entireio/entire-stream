@@ -104,10 +104,10 @@ func chooseSession(args []string, latest, newID func() (string, error)) (id stri
 	case c.hasResume && len(c.continues) > 0:
 		return "", nil, false, errors.New("pass either --resume <id> or --continue to claude, not both")
 	case c.hasResume && c.resume == "":
-		return "", nil, false, fmt.Errorf("%w: --resume without an ID opens claude's session picker; pass --resume <session-id> (see 'entire stream list')", errPicker)
+		return "", nil, false, fmt.Errorf("%w: --resume without an ID opens claude's session picker; pass --resume <session-id> (see 'entire stream list', and 'entire stream list --unstreamed' for those never streamed)", errPicker)
 	case c.hasResume:
 		if !uuidPattern.MatchString(c.resume) {
-			return "", nil, false, fmt.Errorf("%w: --resume %q is not a session ID (claude would open its picker to search for it); pass --resume <session-id> (see 'entire stream list')", errPicker, c.resume)
+			return "", nil, false, fmt.Errorf("%w: --resume %q is not a session ID (claude would open its picker to search for it); pass --resume <session-id> (see 'entire stream list', and 'entire stream list --unstreamed' for those never streamed)", errPicker, c.resume)
 		}
 		return c.resume, args, true, nil
 	case len(c.continues) > 0:
