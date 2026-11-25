@@ -985,17 +985,21 @@ Missing features, gaps for less common options, and robustness.
     own log, with `Transcript.Subagents`) and the CLI's OpenCode adapter
     (`result.agent.id`, which it sets).
 
-- **105. An agent contract test for OpenCode.** _(OpenCode)_ What:
-    `internal/opencode/contract_test.go` (build tag `agentcontract`), run by
-    `mise run test:agents` and the nightly workflow, checking against the
-    real `opencode` (1.x and 2.x) that `session list` and `export` (and
-    OpenCode 2's `--standalone` forms) still answer as the package reads
-    them, in a checkout, a subfolder and through a link, and that `db path`
-    (`debug paths db` on OpenCode 2) prints the database file the session
-    is written to, with and without `OPENCODE_DB`. Why: the other
-    agents have one; OpenCode's commands and export shape are read from
-    their output only, and a release that changes them would stop the stream
-    silently. Where: `internal/opencode`, `mise.toml` (`test:agents`) and
+- **105. What OpenCode's contract test leaves out.** _(OpenCode)_ Done:
+    `internal/opencode/contract_test.go` (`mise run test:agents`, and a
+    nightly job each for the latest OpenCode 1.x and 2.x) runs the real
+    `opencode run` in each checkout case (a subfolder and a link
+    included) and checks the version read, `db path` / `debug paths db`,
+    `session list`, the export's shape, and that `Expect` and `Follow` take
+    the new session, with and without a relative `OPENCODE_DB`
+    ([docs](agent-contract-tests.md)). What is left: the terminal UI's
+    session (the test runs `opencode run`, which writes to the same
+    database), an absolute `OPENCODE_DB`, a build of another release
+    channel (`opencode-<channel>.db`, which only such a build can show),
+    and OpenCode on Windows and macOS in the nightly. Why: the stream
+    command runs the terminal UI, and a Windows user's paths go through
+    the same commands untested. Where: `internal/opencode/contract_test.go`
+    (the UI in a pseudo-terminal, as Cursor's `RunTTY`) and
     `.github/workflows/agents-nightly.yml`.
 
 ## Low
