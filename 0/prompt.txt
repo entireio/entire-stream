@@ -1,0 +1,5 @@
+check this branch, it is adding a self-upgrade testing. It takes waaay to long to run. how can we make it faster? I see we are building entire-cli binary? can we just install the latest stable version ?
+
+---
+
+push and check it
