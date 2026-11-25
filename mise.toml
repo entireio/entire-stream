@@ -23,8 +23,8 @@ description = "Run unit tests"
 run = "gotestsum --format pkgname --format-icons text --format-hide-empty-pkg --hide-summary skipped -- ./..."
 
 [tasks."test:agents"]
-description = "Run the agent contract tests against the claude, pi, droid, cursor-agent and codex on PATH (docs/agent-contract-tests.md)"
-run = "go test -tags agentcontract -run TestContract -count=1 -timeout 18m ./internal/claude/ ./internal/pi/ ./internal/droid/ ./internal/cursor/ ./internal/codex/"
+description = "Run the agent contract tests against the claude, pi, droid, cursor-agent, codex and opencode on PATH (docs/agent-contract-tests.md)"
+run = "go test -tags agentcontract -run TestContract -count=1 -timeout 18m ./internal/claude/ ./internal/pi/ ./internal/droid/ ./internal/cursor/ ./internal/codex/ ./internal/opencode/"
 
 [tasks."test:perf"]
 description = "Run the performance tests (work budgets: counted, not timed) and print what each measured"
