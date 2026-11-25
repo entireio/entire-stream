@@ -42,6 +42,7 @@ function Fail($msg) {
 # A simple function (no param block), so -o and the like reach the command.
 function Native {
     $exe, $rest = $args
+    $rest = @($rest) # one argument would be a string, splatted wrongly
     & $exe @rest
     if ($LASTEXITCODE -ne 0) { throw "$exe $($rest -join ' ') exited $LASTEXITCODE" }
 }
