@@ -9,9 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/entireio/cli/transcript"
 
@@ -196,31 +196,24 @@ func TestOpenCodeWarnsOfAMissingDatabase(t *testing.T) {
 }
 
 // opencode's output files go to the checkout's .entire/tmp/opencode, so
-// git ignores that folder before opencode's first command, in run and in
-// attach (one there is refused, after asking opencode), not only once the
-// stream starts.
+// git ignores that folder before opencode's first command, not only once
+// the stream starts.
 func TestOpenCodeKeepsItsOutputOutOfGit(t *testing.T) {
-	for _, attach := range []bool{false, true} {
-		t.Run("attach="+strconv.FormatBool(attach), func(t *testing.T) {
-			dir := streamtest.Checkout(t)
-			_, api := streamtest.NewIngest(t)
-			o := streamtest.NewFakeOpenCode(t, streamtest.OpenCode2Version, "")
-			liveEnv(t, dir, o, api)
-			if attach {
-				_ = Attach(t.Context(), agentrun.Options{}, "opencode:ses_unknown", "ses_unknown", io.Discard) //nolint:errcheck // refused, as wanted
-			} else if err := Run(t.Context(), nil, strings.NewReader(""), io.Discard, io.Discard); err != nil {
-				t.Fatal(err)
-			}
-			got := o.Ignored(t)
-			if len(got) == 0 {
-				t.Fatal("opencode never ran")
-			}
-			for i, g := range got {
-				if g != "ignored" {
-					t.Fatalf("opencode's run %d of %d: .entire/tmp/opencode %s by git (all: %q)", i+1, len(got), g, got)
-				}
-			}
-		})
+	dir := streamtest.Checkout(t)
+	_, api := streamtest.NewIngest(t)
+	o := streamtest.NewFakeOpenCode(t, streamtest.OpenCode2Version, "")
+	liveEnv(t, dir, o, api)
+	if err := Run(t.Context(), nil, strings.NewReader(""), io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	got := o.Ignored(t)
+	if len(got) == 0 {
+		t.Fatal("opencode never ran")
+	}
+	for i, g := range got {
+		if g != "ignored" {
+			t.Fatalf("opencode's run %d of %d: .entire/tmp/opencode %s by git (all: %q)", i+1, len(got), g, got)
+		}
 	}
 }
 
@@ -434,8 +427,8 @@ func TestOpenCodeExitCode(t *testing.T) {
 	}
 }
 
-// A session attached, then stopped (Ctrl-C), whose log the stop left cut
-// short (a partial last line, as a process killed mid-write leaves), is
+// A session's run whose streaming stopped while opencode still ran (the
+// stream left open), its log then cut short (a partial last line, as a process killed mid-write leaves), is
 // resumed by the next run on the same stream: the server stores each
 // event once (one not yet acknowledged may be sent again), nothing is lost, the partial line is no event, and the
 // records fold to the session's last export.
@@ -448,7 +441,8 @@ func TestOpenCodeResumesAStoppedStream(t *testing.T) {
 				t.Fatal(err)
 			}
 			in, api := streamtest.NewIngest(t)
-			o := streamtest.NewFakeOpenCode(t, v.version, "touch_db\n")
+			quit := filepath.Join(t.TempDir(), "quit")
+			o := streamtest.NewFakeOpenCode(t, v.version, "touch_db\nwhile [ ! -f '"+quit+"' ]; do sleep 0.05; done\n")
 			o.List(t, v.id+"@"+repo+"@5")
 			o.ExportAs(t, v.id, v.first)
 			liveEnv(t, dir, o, api)
@@ -456,17 +450,23 @@ func TestOpenCodeResumesAStoppedStream(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			var term streamtest.SyncBuffer
 			done := make(chan error, 1)
-			go func() { done <- Attach(ctx, agentrun.Options{}, Name+":"+v.id, v.id, &term) }()
-			streamtest.WaitFor(t, "the attached session's records", func() bool {
+			go func() { done <- Run(ctx, []string{"--", "-s", v.id}, strings.NewReader(""), &term, &term) }()
+			streamtest.WaitFor(t, "the session's records", func() bool {
 				return slices.Contains(in.Stored(v.id), streamtest.KindRecords)
 			})
-			cancel()
-			if err := <-done; err != nil {
-				t.Fatalf("attach: %v\n%s", err, term.String())
+			cancel() // streaming stops; opencode goes on until told to quit
+			// The follow ends at once on the cancel; opencode quitting
+			// before it did would close the stream.
+			time.Sleep(500 * time.Millisecond)
+			if err := os.WriteFile(quit, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-done; err != nil { // the summary reports the stream left open
+				t.Logf("the stopped run: %v", err)
 			}
 			first := in.Stored(v.id)
 			if slices.Contains(first, streamtest.KindClose) {
-				t.Fatalf("a stopped attach closed the session: %v", first)
+				t.Fatalf("a stopped run closed the session: %v", first)
 			}
 			log := filepath.Join(dir, ".entire", "tmp", "opencode", v.id+".redacted.jsonl")
 			f, err := os.OpenFile(log, os.O_APPEND|os.O_WRONLY, 0)
@@ -504,7 +504,7 @@ func TestOpenCodeResumesAStoppedStream(t *testing.T) {
 					seqs[e.Seq]++
 				}
 			}
-			// Events the server hadn't acknowledged when the attach stopped may
+			// Events the server hadn't acknowledged when the stream stopped may
 			// be sent again (the protocol allows it, and state is saved only
 			// now and then): what matters is that the server stored each
 			// event once, in order, and that every event sent was stored.

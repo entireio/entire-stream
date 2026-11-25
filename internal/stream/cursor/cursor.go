@@ -1,4 +1,4 @@
-// Package cursor is entire stream cursor, and attach and list for Cursor
+// Package cursor is entire stream cursor, and list for Cursor
 // CLI sessions (cursor:<id>): which session cursor-agent's arguments choose
 // (args.go), Cursor's folders, and following it with internal/cursor.
 package cursor
@@ -192,30 +192,8 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 		Status: status, Log: logPath,
 	})
 	s.Client.Close() // its last reports go to stderr, before the summary
-	status.Summary(s.Starter.Started(), project.Repo, true)
+	status.Summary(s.Starter.Started(), project.Repo)
 	return err
-}
-
-// Attach is entire stream attach cursor:<id> (ref): it streams Cursor
-// session id until Ctrl-C.
-func Attach(ctx context.Context, o agentrun.Options, ref, id string, errout io.Writer) error {
-	project, err := agentrun.ResolveCheckout(ctx, ".")
-	if err != nil {
-		return fmt.Errorf("resolve checkout: %w", err)
-	}
-	status := agentrun.NewStatus(errout, agent.AgentName, Name, agent.NotStreaming)
-	cfg, err := cursorConfig(project.Repo, status.Line)
-	if err != nil {
-		return err
-	}
-	session, err := agent.Locate(cfg, id)
-	if err != nil {
-		return fmt.Errorf("attach %s: %w", ref, err)
-	}
-
-	return agentrun.AttachSession(ctx, o, project, status, session.ID, session.Dir, func(ctx context.Context, st *agentrun.LinkStarter) error {
-		return agent.Follow(ctx, cfg, session, st, nil)
-	})
 }
 
 // List is the checkout's Cursor sessions, as rows.

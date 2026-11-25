@@ -121,28 +121,14 @@ touch_db
 	}
 }
 
-// attach refuses a tracked session log the same way, and list leaves the
-// sessions of tracked logs out, saying why.
-func TestOpenCodeAttachAndListRefuseATrackedSessionLog(t *testing.T) {
+// list leaves the sessions of tracked logs out, saying why.
+func TestOpenCodeListRefusesATrackedSessionLog(t *testing.T) {
 	dir := streamtest.Checkout(t)
 	repo, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	plantLog(t, dir, streamtest.OpenCode1ID)
-	in, api := streamtest.NewIngest(t)
-	o := streamtest.NewFakeOpenCode(t, streamtest.OpenCode1Version, "")
-	o.List(t, streamtest.OpenCode1ID+"@"+repo+"@5")
-	o.ExportAs(t, streamtest.OpenCode1ID, "v1_1.json")
-	liveEnv(t, dir, o, api)
-	var term streamtest.SyncBuffer
-	err = Attach(t.Context(), agentrun.Options{}, Name+":"+streamtest.OpenCode1ID, streamtest.OpenCode1ID, &term)
-	if err == nil || !strings.Contains(err.Error(), "git tracks") {
-		t.Fatalf("attach: err = %v, want the tracked log refused\n%s", err, term.String())
-	}
-	if got := in.IDs(); got != nil {
-		t.Errorf("attach streamed %v", got)
-	}
 	rows, err := List(t.Context(), repo)
 	if err == nil || !strings.Contains(err.Error(), "git tracks") || rows != nil {
 		t.Fatalf("list = %v, %v; want the tracked logs refused", rows, err)

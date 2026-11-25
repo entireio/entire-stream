@@ -219,14 +219,6 @@ func (s *Status) dropStale(msg string) {
 	})
 }
 
-// dropProblem drops from the summary's problems the lines that contain msg,
-// which the command's error says instead.
-func (s *Status) dropProblem(msg string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.serious = slices.DeleteFunc(s.serious, func(l string) bool { return strings.Contains(l, msg) })
-}
-
 // stopsStreaming tells the status lines that mean a stream, or all of
 // them, stopped (as opposed to retries and progress); notStreaming is the
 // agent's (NewStatus).
@@ -257,10 +249,10 @@ func (s *Status) baseline(repo string) {
 // their session's), what this run delivered and how long it streamed
 // (closeLine), then the problems, and where the log is when there are any
 // : the lines that meant streaming stopped, a session whose delivery is
-// unknown, or left open when the agent's exit should have closed it (closes:
-// a launch's, not an attach's), or with events not acked (the next
-// run or attach resumes it), and a log that couldn't be written.
-func (s *Status) Summary(ids []string, repo string, closes bool) {
+// unknown, or left open when the agent's exit should have closed it, or with
+// events not acked (the next run resumes it), and a log that couldn't be
+// written.
+func (s *Status) Summary(ids []string, repo string) {
 	if len(ids) == 0 {
 		s.Printf("no %s session was streamed", s.agent)
 	}
@@ -296,15 +288,13 @@ func (s *Status) Summary(ids []string, repo string, closes bool) {
 		case e.Closed:
 			msg = fmt.Sprintf("session %s: closed, %d events acked", id, e.LastAck)
 		case e.LastAck < e.LastSeq:
-			msg = fmt.Sprintf("session %s: open, %d of %d events acked (the next run or attach sends the rest)", id, e.LastAck, e.LastSeq)
+			msg = fmt.Sprintf("session %s: open, %d of %d events acked (the next run sends the rest)", id, e.LastAck, e.LastSeq)
 			problems = append(problems, msg)
 			t.problem = true
 		default:
-			msg = fmt.Sprintf("session %s: open (the next run or attach resumes it), %d events acked", id, e.LastAck)
-			if closes {
-				problems = append(problems, msg)
-				t.problem = true
-			}
+			msg = fmt.Sprintf("session %s: open (the next run resumes it), %d events acked", id, e.LastAck)
+			problems = append(problems, msg)
+			t.problem = true
 		}
 		if ok {
 			t.events += delivered(e, before[id])
@@ -358,7 +348,7 @@ func delivered(now, before livestream.Saved) int64 {
 // closeLine is the terminal's closing line for program's session id, which
 // went well: what this run delivered (its subagents' included), in how long,
 // and, when it is, that the stream is closed (one left open, for the next
-// run or attach, is not said: that only confused).
+// run, is not said: that only confused).
 func closeLine(program, id string, events, subagents int64, took time.Duration, closed bool) string {
 	what := fmt.Sprintf("%d events", events)
 	if events == 1 {

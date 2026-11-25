@@ -223,8 +223,8 @@ func TestResumeOfAnUnreadableSessionLaunchesHere(t *testing.T) {
 	}
 }
 
-// A --resume of a session that ran outside the checkout is refused, as
-// attach refuses it, before claude runs: it would be streamed to this
+// A --resume of a session that ran outside the checkout is refused,
+// before claude runs: it would be streamed to this
 // checkout's repo.
 func TestResumeOfAnotherCheckoutsSessionIsRefused(t *testing.T) {
 	dir := streamtest.Checkout(t)

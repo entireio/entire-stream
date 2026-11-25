@@ -30,12 +30,6 @@ entire stream droid [--context NAME] [-- droid-args…]     start a Droid sessio
 entire stream cursor [--context NAME] [-- cursor-agent-args…]  start a Cursor session and stream it
 entire stream codex [--context NAME] [-- codex-args…]     start a Codex session and stream it
 entire stream opencode [--context NAME] [-- opencode-args…]  start an OpenCode session and stream it
-entire stream attach claude:<session-id> [--context NAME]  stream a session that is already open
-entire stream attach pi:<session-id> [--context NAME]      the same, for a Pi session
-entire stream attach droid:<session-id> [--context NAME]   the same, for a Droid session
-entire stream attach cursor:<session-id> [--context NAME]  the same, for a Cursor session
-entire stream attach codex:<session-id> [--context NAME]   the same, for a Codex session (from its saved file)
-entire stream attach opencode:<session-id> [--context NAME]  the same, for an OpenCode session
 entire stream list                                         the sessions streamed from this checkout, as claude:<id>, pi:<id>, droid:<id>, cursor:<id>, codex:<id> and opencode:<id>
 entire stream list --live [--touching [paths…]] [--json] [--context NAME]  the repo's live sessions in Entire
 entire stream version                                      this build: release (or pseudo-) version and commit
@@ -74,26 +68,20 @@ entire stream claude                          # a new session; then use Claude a
 entire stream claude -- --resume <session>    # everything after -- goes to claude
 entire stream claude -- --continue            # the newest session of this folder
 entire stream list                            # the streamed sessions: claude:<id>, last write, size, streamer, sent/acked, bytes out of date
-entire stream attach claude:<session>         # a Claude started without entire stream; Ctrl-C stops
 entire stream list --live                     # the repo's live sessions, everyone's you may see
 entire stream list --live --touching          # those that edited a file changed in this working tree
 entire stream list --live --touching src/a.go # those that edited src/a.go
 entire stream pi                              # a new Pi session
 entire stream pi -- --continue                # the newest Pi session of this folder
-entire stream attach pi:<session>             # a Pi started without entire stream; Ctrl-C stops
 entire stream droid                           # a new Droid session
 entire stream droid -- --resume --last        # the newest Droid session of this folder
-entire stream attach droid:<session>          # a Droid started without entire stream; Ctrl-C stops
 entire stream cursor                          # a new cursor-agent session
 entire stream cursor -- --continue            # the newest Cursor session of this folder
-entire stream attach cursor:<session>         # a cursor-agent started without entire stream
 entire stream codex                           # a new Codex session
 entire stream codex -- resume <session>       # everything after -- goes to codex
 entire stream codex -- resume --last          # the newest Codex session of this folder
-entire stream attach codex:<session>          # any Codex session, from its saved file; Ctrl-C stops
 entire stream opencode                        # a new OpenCode session
 entire stream opencode -- --continue          # the newest OpenCode session of this folder
-entire stream attach opencode:<session>       # an opencode started without entire stream
 ```
 
 `entire stream claude` checks the login and the repo, runs `claude` and exits
@@ -193,8 +181,8 @@ been quiet for 0.75 s (at most 5 s), and the session is closed. A turn
 still running then (Codex 0.167 goes on with it in the background after
 `/quit`) is streamed to its end first; the terminal says so, and Ctrl-C
 stops streaming and leaves the stream open. One whose session files don't grow for 5
-minutes is left the same way (`entire stream attach codex:<id>` follows
-it). Refused:
+minutes is left the same way (the next `entire stream codex -- resume
+<id>` catches up). Refused:
 other subcommands (`exec`, `review`, `fork`, …, and the hidden
 `cloud-tasks`, `execpolicy`, `stdio-to-uds` and `responses-api-proxy`),
 the resume picker, resuming by name, `resume --last` with `-i` images,
@@ -226,11 +214,11 @@ message that grows is sent again whole and replaces the earlier one, and a
 message reverted away is dropped. A failed export is reported and run again
 on the next change; when `opencode` exits, a last export runs before the
 stream closes. Subagents (child sessions) aren't streamed yet. The log is
-trusted as the session's own (a resumed or attached session's is streamed
+trusted as the session's own (a resumed session's is streamed
 again from its first line), so when git tracks a file in
 `.entire/tmp/opencode/` (one committed to the repository, which may plant
-a session's log for whoever clones it), `entire stream opencode`, `attach
-opencode:` and `list` refuse OpenCode's sessions there until the tracked
+a session's log for whoever clones it), `entire stream opencode` and
+`list` refuse OpenCode's sessions there until the tracked
 files are removed (`git rm -r .entire/tmp/opencode` removes those only).
 
 Of each agent's arguments, `entire stream` reads only the options that
@@ -239,35 +227,28 @@ argument before `--`; everything else is passed on as it is, unread. So an
 argument that is another option's value and looks like one of these (a
 prompt `--resume`, say: `-p --resume`) is taken for it.
 
-`entire stream attach claude:<id>`, `pi:<id>`, `droid:<id>`, `cursor:<id>`,
-`codex:<id>` or `opencode:<id>` streams a session that is already running (or ran) in this
-checkout: its history, then what it writes, until Ctrl-C. A bare ID, a
-Claude subagent's ID and another checkout's session are refused.
-`attach codex:<id>` works for every Codex session (`codex`, `codex exec`,
-an IDE's and an app-server's), with no `codex` needed: it follows the
-session's saved files as `entire stream codex` does, including a
-continuation that appears while attached. Attaching by a continuation's
-window ID names the session to attach instead. A session Codex hasn't saved yet (it saves one at
+A session started without `entire stream` isn't streamed while it runs:
+`entire stream` streams only a session whose agent it runs, on the
+terminal it passes down. To stream it, quit it and resume it under
+`entire stream <agent>` (`entire stream claude -- --resume <id>`, say).
+For Codex, a session Codex hasn't saved yet (it saves one at
 its first prompt), one Codex compressed (`.jsonl.zst`; resuming it in
 Codex restores it) or archived (`codex unarchive` restores it), a
 sub-agent's, one in a format the stream can't follow (an older Codex's,
 which saves prompts only as `response_item`s; under `entire stream codex`
 a session still undecided when codex exits is that one) and a
 `$CODEX_HOME/sessions` (or a folder below it) that is a symbolic link are
-refused, by `attach` and by `entire stream codex -- resume`. A file
+refused by `entire stream codex -- resume`. A file
 (continuations included) that can't be read for a moment is reported once
 and read again; one removed or renamed stops the follow with an error
 saying so (the stream stays open), and so does one
 rewritten shorter than what was streamed (Codex only appends). `list`
-leaves out sub-agents' and Codex's internal sessions. `entire stream codex` and `attach codex:`
-continue each other's streams; a stream an earlier build recorded from
-Codex's app-server starts again once (its format differs).
-`attach opencode:<id>` needs `opencode` on `PATH`, which exports the
-session as `entire stream opencode` does; `entire stream opencode` and
-`attach opencode:` continue each other's streams.
+leaves out sub-agents' and Codex's internal sessions. A stream an earlier
+build recorded from Codex's app-server starts again once (its format
+differs).
 
 The flags are `--context NAME` (the `entire` login context), on `claude`,
-`pi`, `droid`, `cursor`, `codex`, `opencode`, `attach` and `list --live`, and `list`'s `--live`,
+`pi`, `droid`, `cursor`, `codex`, `opencode` and `list --live`, and `list`'s `--live`,
 `--touching` and `--json` ([below](#live-sessions-touching-files)); `ENTIRE_CONTEXT=NAME entire stream …` works too (the
 dispatcher forwards `ENTIRE_*`), but the CLI's global form `entire --context
 NAME stream …` does not: the CLI rejects `live` as an unknown command.
@@ -276,8 +257,8 @@ Everything else comes from the environment:
 - The checkout is the git root of the current folder; the agent runs in the
   current folder (a resumed session in the folder it ran in).
 - `claude`, `pi`, `droid`, `cursor-agent`, `codex`, `opencode` and
-  `entire` are run from `PATH`; `list` and `attach` run nothing of Codex,
-  and `list` nothing of OpenCode (its rows come from the session logs).
+  `entire` are run from `PATH`; `list` runs nothing of Codex or OpenCode
+  (OpenCode's rows come from the session logs).
 - Codex's home is `$CODEX_HOME`, else `~/.codex`. Entire's dispatcher
   passes a plugin only an allowlist of variables (`PATH`, `HOME`, `TERM`,
   locale, proxies, `ENTIRE_*`, …): `CODEX_HOME`, `OPENAI_API_KEY`,
@@ -331,8 +312,8 @@ ENTIRE_STREAM_API=http://localhost:8082 ENTIRE_STREAM_REPO_ID=01M5CMNQ3J4T730J7V
 There, `go run ./tools/stream-replay --context localhost:8180 --api
 http://localhost:8082 --repo-id 01M5CMNQ3J4T730J7VG190KSD0 --check --session <id> --transcript ~/.claude/projects/<the directory Claude
 ran in, each non-alphanumeric character as ->/<id>.jsonl` prints `MATCH` when the server's
-snapshot matches the transcript (add `--expect-open` for an attached session,
-which stays open). For a Pi session add `--agent pi` and pass its session file
+snapshot matches the transcript (add `--expect-open` for a session whose
+stream stays open). For a Pi session add `--agent pi` and pass its session file
 (`~/.pi/agent/sessions/<folder>/<time>_<id>.jsonl`); for a Droid session,
 `--agent droid` and `~/.factory/sessions/<folder>/<id>.jsonl`; for a Cursor
 session, `--agent cursor` and its transcript
@@ -340,7 +321,7 @@ session, `--agent cursor` and its transcript
 Codex session, `--agent codex` and its saved rollout
 (`~/.codex/sessions/<y>/<m>/<d>/rollout-…-<id>.jsonl`), with `--transcript`
 repeated for each continuation, in order: that checks an `entire stream
-codex` or `attach codex:` stream exactly. For an OpenCode session,
+codex` stream exactly. For an OpenCode session,
 `--agent opencode` and the stream's own session log
 (`.entire/tmp/opencode/<id>.redacted.jsonl` in the checkout), whose last
 state is what the snapshot must show.
@@ -350,8 +331,8 @@ For the viewer, `go run ./tools/live-session-fake --context localhost:8180 --api
 `entire stream` prints no status while it streams: all status (the target, each session's live link, retries, refusals, the
 summary per session) goes to the session's log,
 `.entire/tmp/logs/<claude|pi|droid|cursor|codex|opencode>-<session ID>.log` (a new
-Pi, Droid, Codex or OpenCode session's is named once the agent writes its file), for `attach`
-too. Every run of the session appends to it, each run's part its whole
+Pi, Droid, Codex or OpenCode session's is named once the agent writes its file).
+Every run of the session appends to it, each run's part its whole
 record: the build's version (`entire stream version`) and pid, then every
 line, the summary last (`session <id>: closed, N events acked`, or open).
 The 10 most recently written logs are kept, and those of sessions being
@@ -359,7 +340,7 @@ streamed. `entire stream list` shows their `STREAMER` as `running (pid N)`,
 the others' as `stopped`, with each session's events sent and acked
 (`SENT/ACKED`) and how much of its transcript the server lacks
 (`TRANSCRIPT`: `all sent`, or e.g. `1.2 MiB out of date` when it went on
-after the stream stopped; the next run or attach catches up; for OpenCode,
+after the stream stopped; the next run catches up; for OpenCode,
 `last export failed` while `opencode export` fails). The
 terminal gets an error that stops the command, and, when streaming stops, a
 closing line per session with what this run delivered:
@@ -377,19 +358,19 @@ folder), a session left open or with events not acked, then `details:
 `entire stream`'s.
 
 Only the agent exiting under `entire stream claude`, `pi`, `droid`,
-`cursor`, `codex` or `opencode` closes a stream. Stopping otherwise (Ctrl-C on `attach`, a crash)
+`cursor`, `codex` or `opencode` closes a stream. Stopping otherwise (a crash, a signal)
 leaves it open, and the next `entire stream claude -- --resume <id>`,
 `entire stream pi -- --session <id>`, `entire stream droid -- --resume <id>`,
 `entire stream cursor -- --resume <id>`, `entire stream codex -- resume
-<id>`, `entire stream opencode -- --session <id>` or `attach` resumes it from the last
+<id>` or `entire stream opencode -- --session <id>` resumes it from the last
 acked event, with nothing lost or duplicated. Network and server failures are retried. Resuming a closed
 session starts a new stream that sends the whole transcript.
 
 Files, in `.entire/tmp/` (kept out of git: `/.entire/tmp/` is added to
 `.git/info/exclude` unless the CLI's `.entire/.gitignore` ignores it already):
 `streams/`, a `<session>.json` and its `.lock` per session (its stream ID and
-acked events; one `entire stream claude`, `pi`, `droid`, `cursor`, `codex`,
-`opencode` or `attach` per session at a time), `logs/`, each session's status log (and
+acked events; one `entire stream claude`, `pi`, `droid`, `cursor`, `codex`
+or `opencode` per session at a time), `logs/`, each session's status log (and
 `<log>.1`, its older part once it passes 1 MiB), and
 `codex/<session>.redacted.jsonl` (for a Codex session saved in more than
 one file only, its files' lines, redacted; not cleaned up yet; the
@@ -411,7 +392,7 @@ the checkout root), so Entire knows which live sessions of the repo edit
 which files. Nothing needs to be committed or pushed.
 Whoever has write access to the repo sees its live sessions; with read
 access you see only your own. Nothing tells you or the agent on its own
-while a session streams: `entire stream claude`, `pi`, `codex`, `opencode` and `attach` only send the
+while a session streams: `entire stream claude`, `pi`, `codex` and `opencode` only send the
 edits (telling the person or the agent automatically is to be designed
 with collaboration and comments, [follow-up 83](docs/stream-followups.md)).
 An agent can be asked to check before it edits: see
@@ -534,8 +515,9 @@ Limits:
   redaction scanner fails, the stream stops rather than send the line.
 - `/clear`, or `/resume` of another conversation inside a running Claude,
   switches to a new session ID that isn't followed; the first session's
-  stream goes quiet. Its new ID is to `attach` by hand: `entire stream
-  list` shows only streamed sessions. The same holds for `/new`, `/resume` and `/fork` inside Pi,
+  stream goes quiet. The new session isn't streamed until it is quit and
+  resumed under `entire stream` (`entire stream list` shows only streamed
+  sessions). The same holds for `/new`, `/resume` and `/fork` inside Pi,
   and for whatever switches sessions inside a running Droid.
 - `files.edited` counts only edits through Claude's and OpenCode's edit
   tools, Pi's built-in `edit` and `write`, and Codex's and OpenCode's
@@ -561,12 +543,10 @@ Limits:
   most 200 Codex sessions of the checkout,
   found among the 4,000 most recently changed saved sessions (it says so
   when it stops there), without their names.
-- An attached session never gets `session.close` (there is no end signal): it
-  stays open until the next run or the server's retention.
 - The `--resume` picker and `--fork-session` without `--session-id` are
   refused.
-- One `entire stream claude`, `pi`, `droid`, `cursor`, `codex`, `opencode`
-  or `attach` per session at a time (the session's stream state lock); different
+- One `entire stream claude`, `pi`, `droid`, `cursor`, `codex` or `opencode`
+  per session at a time (the session's stream state lock); different
   sessions of one checkout stream side by side, each from its own command.
   A new Pi, Droid, Codex or OpenCode session's ID is known only once the
   agent writes its file (OpenCode: lists the session), so a clash with it shows then, as

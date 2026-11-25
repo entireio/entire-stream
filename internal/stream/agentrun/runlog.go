@@ -103,8 +103,8 @@ func LiveHolder(streams *os.Root, id string) (livestream.Holder, bool) {
 }
 
 // toSessionLog opens the log (RunLog) of s.program's session sessionID as
-// this run's, unless it has one already or ended: for attach, which runs
-// no agent, for a new Pi or Droid session once its ID is known (launch opens
+// this run's, unless it has one already or ended: for a new Pi or Droid
+// session once its ID is known (launch opens
 // the others' when the agent starts), and for a run refused the session. An
 // ID that names no log opens none: the lines stay kept until one does.
 func (s *Status) toSessionLog(repo, sessionID string) error {
