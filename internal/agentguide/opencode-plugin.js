@@ -1,9 +1,10 @@
 // entire-stream: written by `entire stream init-agents --opencode`; `entire stream init-agents --remove` deletes it.
 //
 // Before OpenCode edits a file (its edit, write, multiedit, patch and
-// apply_patch tools), runs `entire stream check-edit --agent opencode` with
-// the files on its standard input (a shell command isn't checked). When a
-// teammate's live session edited
+// apply_patch tools) or runs a shell command (bash in OpenCode 1, shell in
+// 2), runs `entire stream check-edit --agent opencode` with the files, or
+// the command (entire stream reads which files it writes, best effort), on
+// its standard input. When a teammate's live session edited
 // one, entire stream pauses the first try in this session: the plugin
 // throws its reason, so OpenCode doesn't run the tool and the model is
 // told to stop and tell the user; the next try goes through. If the check
@@ -16,8 +17,10 @@
 // (setup: ctx.tool.hook("execute.before")); OpenCode 1 also calls setup,
 // whose hook doesn't fire there.
 import { spawn } from "node:child_process";
+import { resolve as resolvePath } from "node:path";
 
 const EDIT_TOOLS = new Set(["edit", "write", "multiedit", "patch", "apply_patch"]);
+const SHELL_TOOLS = new Set(["bash", "shell"]);
 // Above check-edit's own 5 s (and entire's start): a pause it remembers is
 // one this plugin waits for.
 const LIMIT_MS = 9000;
@@ -25,20 +28,27 @@ const MAX_ANSWER = 1 << 20;
 
 /**
  * request is what check-edit reads for a tool call: the session's folder,
- * its ID, the tool and its files (OpenCode 1's filePath, 2's path) or
- * patch; null for a tool that edits no file.
+ * its ID, the tool and its files (OpenCode 1's filePath, 2's path), patch
+ * or shell command; null for a tool that edits no file.
  * @param {unknown} tool
  * @param {unknown} args
  * @param {unknown} sessionID
  * @param {string} cwd
  * @param {unknown} callID
- * @returns {{cwd: string, session_id: string, tool: string, tool_use_id: string, paths: string[], patchText?: string} | null}
+ * @returns {{cwd: string, session_id: string, tool: string, tool_use_id: string, paths: string[], patchText?: string, command?: string, hook_event_name?: string} | null}
  */
 function request(tool, args, sessionID, cwd, callID) {
 	if (typeof tool !== "string" || !args || typeof args !== "object") return null;
 	const a = /** @type {Record<string, unknown>} */ (args);
 	const session_id = typeof sessionID === "string" ? sessionID : "";
 	const tool_use_id = typeof callID === "string" ? callID : "";
+	if (SHELL_TOOLS.has(tool)) {
+		if (typeof a.command !== "string" || a.command === "") return null;
+		// The command runs in workdir (OpenCode 1's and 2's bash and shell
+		// tools), relative to the session's folder.
+		const dir = typeof a.workdir === "string" && a.workdir !== "" ? resolvePath(cwd, a.workdir) : cwd;
+		return { cwd: dir, session_id, tool, tool_use_id, paths: [], command: a.command };
+	}
 	if (!EDIT_TOOLS.has(tool)) return null;
 	/** @type {string[]} */
 	const paths = [];
@@ -64,9 +74,21 @@ async function pauseReason(req) {
 }
 
 /**
+ * afterWarning runs check-edit after a shell command: its warning when the
+ * command changed a file another live session edited, else null.
+ * @param {NonNullable<ReturnType<typeof request>>} req
+ * @returns {Promise<string | null>}
+ */
+async function afterWarning(req) {
+	const a = await checkEdit({ ...req, hook_event_name: "PostToolUse" });
+	const d = a && a.hookSpecificOutput;
+	return d && typeof d.additionalContext === "string" && d.additionalContext !== "" ? d.additionalContext : null;
+}
+
+/**
  * checkEdit runs entire stream check-edit on req: its JSON answer, or null
  * (none, or it couldn't run).
- * @param {{cwd: string}} req
+ * @param {{cwd: string, hook_event_name?: string}} req
  * @returns {Promise<any>}
  */
 function checkEdit(req) {
@@ -257,6 +279,26 @@ async function guard(tool, args, sessionID, cwd, callID, client) {
 	if (reason) throw new Error(reason);
 }
 
+/**
+ * warnAfter is the warning to add to a shell command's output when it
+ * changed a file another live session edited, else null. It never throws.
+ * @param {unknown} tool
+ * @param {unknown} args
+ * @param {unknown} sessionID
+ * @param {string} cwd
+ * @param {unknown} callID
+ * @returns {Promise<string | null>}
+ */
+async function warnAfter(tool, args, sessionID, cwd, callID, client) {
+	try {
+		if (typeof tool !== "string" || !SHELL_TOOLS.has(tool)) return null;
+		const req = request(tool, args, sessionID, cwd, callID);
+		return req ? await afterWarning({ ...req, ...parents(), session_id: asSession(await rootSession(client, sessionID), req.session_id) }) : null;
+	} catch {
+		return null;
+	}
+}
+
 /** @param {unknown} dir */
 function folderOr(dir) {
 	return typeof dir === "string" && dir !== "" ? dir : process.cwd();
@@ -274,6 +316,13 @@ export default {
 		const client = input && input.client;
 		return {
 			"tool.execute.before": async (i, o) => guard(i && i.tool, o && o.args, i && i.sessionID, cwd, i && i.callID, client),
+			// After a shell command: its output gets the warning (the model reads it).
+			"tool.execute.after": async (i, o) => {
+				try {
+					const w = await warnAfter(i && i.tool, (i && i.args) || {}, i && i.sessionID, cwd, i && i.callID, client);
+					if (w && o && typeof o.output === "string") o.output += "\n\n" + w;
+				} catch {}
+			},
 		};
 	},
 	/** OpenCode 2. @param {any} ctx */
@@ -285,6 +334,18 @@ export default {
 			const client = ctx && ctx.client;
 			if (ctx && ctx.tool && typeof ctx.tool.hook === "function") {
 				await ctx.tool.hook("execute.before", async (/** @type {any} */ e) => guard(e && e.tool, e && e.input, e && e.sessionID, cwd, e && e.id, client));
+				// After a shell command: its result gets the warning (the model reads it).
+				await ctx.tool.hook("execute.after", async (/** @type {any} */ e) => {
+					try {
+						if (!e || e.status !== "completed" || !e.result) return;
+						const w = await warnAfter(e.tool, e.input, e.sessionID, cwd, e.id, client);
+						if (!w) return;
+						const r = e.result;
+						if (typeof r.content === "string") r.content += "\n\n" + w;
+						else if (Array.isArray(r.content) && r.content.length > 0) r.content = [...r.content, { type: "text", text: w }];
+						else r.output = (typeof r.output === "string" ? r.output + "\n\n" : "") + w;
+					} catch {}
+				});
 			}
 		} catch {
 			// No check, rather than a plugin that fails to load.

@@ -1,6 +1,7 @@
 package stream
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -31,8 +32,16 @@ headless Claude Code (claude -p, the Agent SDK: CLAUDE_CODE_ENTRYPOINT)
 are stopped once per file, session on it and agent session, and told to
 tell you; every later try goes through (calls sent with the paused one
 too: it never blocks). If the check can't run, or gives no answer in 5
-seconds, the edit goes ahead. Only the agents' edit tools are checked: a
-shell command's writes aren't.
+seconds, the edit goes ahead. A shell command (a Bash or shell tool) is
+checked by the files it names to write (redirections, tee, sed -i, cp,
+mv, rm and the like), best effort: what a script or program it runs
+writes isn't seen, and a command writing nothing it can tell goes ahead
+without a lookup; the files named in an interpreter's inline script
+(python3 - <<EOF, node -e) are candidates too. After a shell command, the
+files it actually changed (git status, size and time, noted before it ran
+when other live sessions are on the repository) are checked: the agent,
+and the user where its interface shows hook messages, is told of one
+another live session is editing.
 `
 
 // claudeEntrypointEnv is how Claude Code tells its hooks how it runs
@@ -115,11 +124,11 @@ func checkEditRecovered(ctx context.Context, o agentrun.Options, agent, entrypoi
 }
 
 // checkEdit is check-edit's answer to the hook's input in: a pause, a note,
-// or nothing (the edit goes ahead).
+// a warning after a shell command, or nothing (the edit goes ahead).
 // parentCodex is the Codex session that may have started this agent, as
 // Claude Code's hook passes it (--parent-codex, else the variable when run
 // directly).
-func checkEdit(ctx context.Context, o agentrun.Options, agent, entrypoint, parentCodex string, in io.Reader) []byte {
+func checkEdit(ctx context.Context, o agentrun.Options, agent, entrypoint, parentCodex string, in io.Reader) (answer []byte) {
 	input, err := readWithin(ctx, in)
 	if err != nil {
 		return nil // nothing to name a session by, for a note
@@ -128,15 +137,34 @@ func checkEdit(ctx context.Context, o agentrun.Options, agent, entrypoint, paren
 	if err != nil {
 		return nil
 	}
-	if len(edit.Paths) == 0 {
-		return nil // no file: no lookup
-	}
-	if agent == agentguide.Codex {
-		edit.SessionID = codexSession(ctx, edit)
-	}
 	var parents []string
-	o.Self, parents = parentsOwn(ctx, agent, parentCodex, edit, o.Self)
+	if edit.ShellTool || len(edit.Paths) > 0 {
+		if agent == agentguide.Codex {
+			edit.SessionID = codexSession(ctx, edit)
+		}
+		o.Self, parents = parentsOwn(ctx, agent, parentCodex, edit, o.Self)
+	}
 	after := edit.HookEvent == agentguide.PostToolUse
+	call := agentrun.ShellCall{Agent: agent, SessionID: edit.SessionID, Cwd: edit.Cwd, CallID: edit.CallID, Parents: parents}
+	if edit.ShellTool && after {
+		// What the command changed: told to the agent (and the user).
+		defer func() {
+			if told := shellAfter(ctx, o, call); told != nil && answer == nil {
+				answer = told
+			}
+		}()
+	}
+	if edit.ShellTool && !after {
+		// Noted before it runs, unless it is denied (an ask may be allowed).
+		defer func() {
+			if !bytes.Contains(answer, []byte(`"permissionDecision":"deny"`)) {
+				_ = agentrun.ShellBefore(ctx, o, call) //nolint:errcheck // nothing noted: nothing told after
+			}
+		}()
+	}
+	if len(edit.Paths) == 0 {
+		return nil // nothing it writes can be told: no lookup (a shell command's read)
+	}
 	// Interactive Claude Code asks until an edit ran; the others, and a
 	// headless Claude Code (where an ask is a denial), pause once.
 	ask := agent == agentguide.Claude && !agentguide.ClaudeHeadless(entrypoint)
@@ -151,7 +179,7 @@ func checkEdit(ctx context.Context, o agentrun.Options, agent, entrypoint, paren
 	}
 	overlaps, err := agentrun.CheckEdit(ctx, o, agentrun.EditCheck{
 		Agent: agent, SessionID: edit.SessionID, Cwd: edit.Cwd, Paths: edit.Paths, Stage: stage,
-		CallID: edit.CallID, Parents: parents,
+		CallID: edit.CallID, Candidate: edit.Script, Parents: parents,
 	})
 	if err != nil && stage == agentrun.EditRan {
 		return nil // after the edit: nothing to note
@@ -175,11 +203,25 @@ func checkEdit(ctx context.Context, o agentrun.Options, agent, entrypoint, paren
 		return nil
 	}
 	shown := shownOverlaps(overlaps)
-	pause, err := agentguide.PauseAnswer(ask, agentguide.EditReason(ask, shown))
+	pause, err := agentguide.PauseAnswer(ask, agentguide.EditReason(ask, edit, shown))
 	if err != nil {
 		return nil
 	}
 	return pause
+}
+
+// shellAfter is the warning after a shell command that changed files
+// other live sessions edited, or nil.
+func shellAfter(ctx context.Context, o agentrun.Options, call agentrun.ShellCall) []byte {
+	told, err := agentrun.ShellAfter(ctx, o, call)
+	if err != nil || len(told) == 0 {
+		return nil
+	}
+	w, err := agentguide.AfterAnswer(agentguide.AfterWarning(shownOverlaps(told)))
+	if err != nil {
+		return nil
+	}
+	return w
 }
 
 // shownOverlaps is overlaps as agentguide words them.

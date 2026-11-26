@@ -112,27 +112,53 @@ func TestDecidePausesOncePerFamily(t *testing.T) {
 	}
 }
 
-// An agent that asks: asked at every call until the edit of the call that
-// asked ran (that call's EditRan); another call's edit (one that failed
-// open after a No) isn't the go-ahead.
-func TestDecideAsksUntilItsCallRan(t *testing.T) {
+// A command whose files are only an inline script's candidates goes ahead
+// after a pause without being taken for the go-ahead (it may only read
+// them).
+func TestDecideCandidateIsNoGoAhead(t *testing.T) {
 	t.Parallel()
 	dir := checksDir(t)
+	c := EditCheck{Agent: "a", SessionID: "me", Stage: EditPauseOnce, Candidate: true}
 	ov, fams := onFile(marks{}, session("bob", "B"))
-	at := func(stage EditStage, call string) []EditOverlap {
-		t.Helper()
-		return decide(t, dir, EditCheck{Agent: "a", SessionID: "me", Stage: stage, CallID: call}, ov, fams)
+	if got := decide(t, dir, c, ov, fams); ids(got) != bobOnF {
+		t.Fatalf("first: %q", ids(got))
 	}
-	if ids(at(EditAsk, "c1")) != bobOnF {
-		t.Fatal("not asked")
+	if got := decide(t, dir, c, ov, fams); got != nil {
+		t.Fatalf("second: %q", ids(got))
 	}
-	at(EditRan, "c2") // another call's edit ran
-	if ids(at(EditAsk, "c3")) != bobOnF {
-		t.Error("another call's edit was taken for the go-ahead")
+	if remembered(dir, editCheckKey(throughCheck, c, fGo, fams[0][0])) {
+		t.Error("a candidate recorded the go-ahead")
 	}
-	at(EditRan, "c3")
-	if got := at(EditAsk, "c4"); got != nil {
-		t.Errorf("asked again after its call ran: %q", ids(got))
+}
+
+// An agent that asks: asked at every call until the edit of the call that
+// asked ran (that call's EditRan); another call's edit (one that failed
+// open after a No) isn't the go-ahead. A script candidate the user allowed
+// is: the user said yes.
+func TestDecideAsksUntilItsCallRan(t *testing.T) {
+	t.Parallel()
+	for _, candidate := range []bool{false, true} {
+		dir := checksDir(t)
+		ov, fams := onFile(marks{}, session("bob", "B"))
+		at := func(stage EditStage, call string) []EditOverlap {
+			t.Helper()
+			got, err := decideEditCheck(dir, EditCheck{Agent: "a", SessionID: "me", Stage: stage, CallID: call, Candidate: candidate}, ov, fams)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return got
+		}
+		if ids(at(EditAsk, "c1")) != bobOnF {
+			t.Fatal("not asked")
+		}
+		at(EditRan, "c2") // another call's edit ran
+		if ids(at(EditAsk, "c3")) != bobOnF {
+			t.Errorf("candidate %v: another call's edit was taken for the go-ahead", candidate)
+		}
+		at(EditRan, "c3")
+		if got := at(EditAsk, "c4"); got != nil {
+			t.Errorf("candidate %v: asked again after its call ran: %q", candidate, ids(got))
+		}
 	}
 }
 

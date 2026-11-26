@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -45,9 +46,11 @@ const (
 	commandKey   = "command"
 	hookEventKey = "hook_event_name"
 	agentFlag    = "--agent"
+	makeCmd      = "make"
 	toolUseIDKey = "tool_use_id"
 	codexAgent   = "Codex"
 	claudeAgent  = "Claude Code"
+	bashTool     = "Bash"
 	toolKey      = "tool"
 	toolInputKey = "tool_input"
 )
@@ -641,6 +644,164 @@ func TestCheckEditClaudeRemembersOnlyWhatWasAsked(t *testing.T) {
 	}
 }
 
+// A shell command is checked by the files it writes (best effort): one
+// writing a teammate's file pauses, saying it is a shell command; one that
+// only reads, or writes nothing it can tell, goes ahead with no lookup.
+func TestCheckEditShellCommands(t *testing.T) {
+	dir, route := editEnv(t, bob)
+	bash := func(session, command string) map[string]any {
+		return claudeInput(dir, session, "Bash", map[string]any{commandKey: command, "description": "x"})
+	}
+	for _, read := range []string{"cat src/a.go", "grep -rn x src | head", "go test ./... > /dev/null 2>&1", "echo x > $OUT", "echo x > src/b.go"} {
+		if out := checkEditRun(t, "claude", bash("s-read", read)); out != "" {
+			t.Errorf("%q answered %q", read, out)
+		}
+	}
+	for _, asked := range route.requests() {
+		if slices.Contains(asked, aGo) {
+			t.Errorf("a command not writing src/a.go asked about it: %q", asked)
+		}
+	}
+	got, reason := decision(t, checkEditRun(t, "claude", bash("s-heredoc", "set -e; cat > src/a.go <<'EOF'\npackage src\nEOF")))
+	if got != askDecision || !strings.Contains(reason, "a file this shell command writes") || !strings.Contains(reason, quotedBob) {
+		t.Errorf("heredoc: %q %q", got, reason)
+	}
+	codex := map[string]any{sessionKey: "codex-sh", cwdKey: dir, toolNameKey: bashTool, toolInputKey: map[string]any{commandKey: "cd src && sed -i 's/x/y/' a.go"}}
+	if got, _ := decision(t, checkEditRun(t, "codex", codex)); got != deny {
+		t.Errorf("Codex sed -i after cd: %q", got)
+	}
+	if out := checkEditRun(t, "codex", codex); out != "" {
+		t.Errorf("Codex's retry: %q", out)
+	}
+	oc := map[string]any{cwdKey: dir, sessionKey: "ses_sh", toolKey: bashName, pathsKey: []string{}, commandKey: "mv src/a.go src/c.go"}
+	if got, _ := decision(t, checkEditRun(t, "opencode", oc)); got != deny {
+		t.Errorf("OpenCode mv: %q", got)
+	}
+}
+
+// An interpreter's inline script naming a teammate's file pauses like a
+// write, saying the script names it.
+func TestCheckEditInlineScriptNamesAFile(t *testing.T) {
+	dir, _ := editEnv(t, bob)
+	in := map[string]any{sessionKey: "c-py", cwdKey: dir, toolNameKey: bashTool, toolInputKey: map[string]any{commandKey: "python3 - <<'EOF'\np='src/a.go'\nopen(p,'w').write('x')\nEOF"}}
+	got, reason := decision(t, checkEditRun(t, "codex", in))
+	if got != deny || !strings.Contains(reason, "named by a script this command runs") {
+		t.Errorf("%q %q", got, reason)
+	}
+}
+
+// After a shell command, the files it changed that a teammate's session
+// edited are told to the agent and the user (systemMessage and
+// additionalContext), once per file and teammates in the session; a
+// command that changed nothing, or one run with no other live session on
+// the repository, is silent, and then no snapshot is taken.
+func TestCheckEditAfterAShellCommand(t *testing.T) {
+	dir, route := editEnv(t, bob)
+	shell := func(agent, event, id string) map[string]any {
+		in := map[string]any{sessionKey: "s-" + agent, cwdKey: dir, hookEventKey: event, toolUseIDKey: id}
+		if agent == agentguide.OpenCode {
+			in[toolKey], in[commandKey] = bashName, makePy
+		} else {
+			in[toolNameKey], in[toolInputKey] = bashTool, map[string]any{commandKey: makePy}
+		}
+		return in
+	}
+	for i, agent := range []string{agentguide.Claude, agentguide.Codex, agentguide.OpenCode} {
+		id := fmt.Sprintf("call-%d", i)
+		if out := checkEditRun(t, agent, shell(agent, "PreToolUse", id)); out != "" {
+			t.Fatalf("%s: before: %q", agent, out)
+		}
+		writeFile(t, filepath.Join(dir, "src", "a.go"), fmt.Sprintf("package src // %d\n", i))
+		var a hookAnswer
+		out := checkEditRun(t, agent, shell(agent, "PostToolUse", id))
+		if err := json.Unmarshal([]byte(out), &a); err != nil {
+			t.Fatalf("%s: after: %q", agent, out)
+		}
+		ctx := a.HookSpecificOutput.AdditionalContext
+		if a.SystemMessage != ctx || !strings.Contains(ctx, "just changed") || !strings.Contains(ctx, `"src/a.go"`) || !strings.Contains(ctx, quotedBob) || a.HookSpecificOutput.PermissionDecision != "" {
+			t.Errorf("%s: after: %q", agent, out)
+		}
+		// Told once: the same change again is silent.
+		checkEditRun(t, agent, shell(agent, "PreToolUse", id+"b"))
+		writeFile(t, filepath.Join(dir, "src", "a.go"), fmt.Sprintf("package src // %d again\n", i))
+		if out := checkEditRun(t, agent, shell(agent, "PostToolUse", id+"b")); out != "" {
+			t.Errorf("%s: told twice: %q", agent, out)
+		}
+	}
+	// A command that changed nothing: silent, and no lookup of paths.
+	before := len(route.requests())
+	checkEditRun(t, agentguide.Codex, shell(agentguide.Codex, "PreToolUse", "quiet"))
+	if out := checkEditRun(t, agentguide.Codex, shell(agentguide.Codex, "PostToolUse", "quiet")); out != "" {
+		t.Errorf("nothing changed: %q", out)
+	}
+	for _, asked := range route.requests()[before:] {
+		if len(asked) > 0 {
+			t.Errorf("asked about %q after a command that changed nothing", asked)
+		}
+	}
+}
+
+// With no other live session on the repository, a shell command costs one
+// lookup per 10 seconds (cached) and no snapshot.
+func TestCheckEditShellWithNoOneElse(t *testing.T) {
+	dir, route := editEnv(t)
+	in := map[string]any{sessionKey: "s", cwdKey: dir, hookEventKey: "PreToolUse", toolUseIDKey: "x", toolNameKey: bashTool, toolInputKey: map[string]any{commandKey: makeCmd}}
+	start := time.Now()
+	for i := range 5 {
+		in[toolUseIDKey] = strconv.Itoa(i)
+		if out := checkEditRun(t, "claude", in); out != "" {
+			t.Fatalf("%q", out)
+		}
+	}
+	t.Logf("5 shell commands checked in %v", time.Since(start))
+	if n := len(route.requests()); n != 1 {
+		t.Errorf("asked the server %d times, want once (cached)", n)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(dir, agentrun.EditChecksDir, "shell")); len(entries) != 0 { //nolint:errcheck // none: the test's point
+		t.Errorf("noted %d snapshots with no one else live", len(entries))
+	}
+}
+
+// A script that only reads a teammate's file doesn't pause (it is checked
+// after it ran).
+func TestCheckEditReadOnlyScriptGoesAhead(t *testing.T) {
+	dir, _ := editEnv(t, bob)
+	for _, c := range []string{`python3 -c "print(open('src/a.go').read())"`, "python3 - <<'EOF'\nprint(len(open('src/a.go').read()))\nEOF"} {
+		in := map[string]any{sessionKey: "c-read", cwdKey: dir, toolNameKey: bashTool, toolInputKey: map[string]any{commandKey: c}}
+		if out := checkEditRun(t, agentguide.Codex, in); out != "" {
+			t.Errorf("%q: %q", c, out)
+		}
+	}
+}
+
+// After a shell command, the agent's own live session (under its hook's
+// session ID) is neither counted as another session nor told of: with only
+// it live, no note is taken; with a teammate too, a change to a file only
+// the agent's own session edited is silent.
+func TestCheckEditAfterLeavesOutTheAgentsOwnSession(t *testing.T) {
+	mine := liveSession{ID: sOwnSession, Agent: codexAgent, Login: "me", Account: myAccount, Edited: []string{aGo}}
+	dir, route := editEnv(t, mine)
+	shell := func(event, id string) map[string]any {
+		return map[string]any{sessionKey: sOwnSession, cwdKey: dir, hookEventKey: event, toolUseIDKey: id, toolNameKey: bashTool, toolInputKey: map[string]any{commandKey: makeCmd}}
+	}
+	checkEditRun(t, agentguide.Codex, shell("PreToolUse", "1"))
+	if entries, _ := os.ReadDir(filepath.Join(dir, agentrun.EditChecksDir, "shell")); len(entries) != 0 { //nolint:errcheck // none: the test's point
+		t.Errorf("the agent's own session counted as another: %d notes", len(entries))
+	}
+	// A teammate on another file: the agent's own change to src/a.go isn't told.
+	route.set(func(r *liveRoute) {
+		r.sessions = append(r.sessions, liveSession{ID: carolID, Agent: "Pi", Login: carolLogin, Account: carolAccount, Edited: []string{bGo}})
+	})
+	if err := os.RemoveAll(filepath.Join(dir, agentrun.EditChecksDir)); err != nil {
+		t.Fatal(err)
+	}
+	checkEditRun(t, agentguide.Codex, shell("PreToolUse", "2"))
+	writeFile(t, filepath.Join(dir, "src", "a.go"), "package src // mine\n")
+	if out := checkEditRun(t, agentguide.Codex, shell("PostToolUse", "2")); out != "" {
+		t.Errorf("told of the agent's own session: %q", out)
+	}
+}
+
 // The live bug: interactive Claude Code (its terminal, auto mode) got the
 // deny-once path. Its hook's environment has CLAUDE_CODE_ENTRYPOINT=cli,
 // but entire runs plugins with a filtered environment, so check-edit saw
@@ -702,6 +863,26 @@ func TestCheckEditClaudeEntrypointFromTheHook(t *testing.T) {
 	}
 }
 
+// The live-session cache is shared by the checkout's agent sessions: one
+// session's own session must not make another's count of other sessions
+// zero. Session A (whose own live session is on src/a.go) caches the list;
+// session B, within its 10 s, reads it, counts A as another, notes the
+// tree, and is told after its command changed src/a.go.
+func TestCheckEditAfterTwoSessionsInOneCheckout(t *testing.T) {
+	a := liveSession{ID: "sess-a", Agent: codexAgent, Login: "me", Account: myAccount, Edited: []string{aGo}}
+	dir, _ := editEnv(t, a)
+	shell := func(session, event, id string) map[string]any {
+		return map[string]any{sessionKey: session, cwdKey: dir, hookEventKey: event, toolUseIDKey: id, toolNameKey: bashTool, toolInputKey: map[string]any{commandKey: makeCmd}}
+	}
+	checkEditRun(t, agentguide.Codex, shell("sess-a", "PreToolUse", "a1")) // A: alone, caches the list
+	checkEditRun(t, agentguide.Codex, shell("sess-b", "PreToolUse", "b1")) // B: reads the cache
+	writeFile(t, filepath.Join(dir, "src", "a.go"), "package src // B\n")
+	out := checkEditRun(t, agentguide.Codex, shell("sess-b", "PostToolUse", "b1"))
+	if !strings.Contains(out, "just changed") || !strings.Contains(out, "the user's own other session") {
+		t.Errorf("B wasn't told of the change to A's file: %q", out)
+	}
+}
+
 // codexRollout writes a Codex rollout's session_meta line for session id
 // in Codex's home (CODEX_HOME), with source src (JSON).
 func codexRollout(t *testing.T, home, id, cwd, src string) {
@@ -714,7 +895,7 @@ func codexRollout(t *testing.T, home, id, cwd, src string) {
 // whether or not ENTIRE_STREAM_SELF reaches the hook. Claude Code streams
 // a subagent as <session>:agent:<id>: the parent's hook leaves its
 // children out, a child's hook (were it to give the child's ID) its parent
-// and siblings; a teammate's
+// and siblings, before an edit and after a shell command; a teammate's
 // session of that shape is still a teammate's. Codex streams no
 // sub-agent: a sub-agent's hook gives its own thread ID, taken to the
 // session that spawned it (its rollout says), which is the agent's own.
@@ -731,6 +912,14 @@ func TestCheckEditLeavesOutTheAgentsOwnSubagents(t *testing.T) {
 		for _, session := range []string{parent, child} {
 			if out := checkEditRun(t, agentguide.Claude, claudeInput(dir, session, "Edit", map[string]any{filePathKey: a})); out != "" {
 				t.Errorf("hook of %s: paused by its own family: %q", session, out)
+			}
+			shell := func(event, id string) map[string]any {
+				return map[string]any{sessionKey: session, cwdKey: dir, hookEventKey: event, toolUseIDKey: id, toolNameKey: bashTool, toolInputKey: map[string]any{commandKey: makeCmd}}
+			}
+			checkEditRun(t, agentguide.Claude, shell(preToolUse, session+"-1"))
+			writeFile(t, a, "package src // "+session+"\n")
+			if out := checkEditRun(t, agentguide.Claude, shell("PostToolUse", session+"-1")); out != "" {
+				t.Errorf("hook of %s: told of its own family after a command: %q", session, out)
 			}
 		}
 		// Another root's child, or a teammate's session of that shape, isn't family.
@@ -785,6 +974,39 @@ func TestCheckEditLeavesOutTheAgentsOwnSubagents(t *testing.T) {
 	})
 }
 
+// A shell command paused before it ran (Codex's deny, then the retry the
+// user let through; Claude Code's ask, allowed) isn't warned about again
+// after it ran: the user already said to go ahead.
+func TestCheckEditAfterTheUsersGoAhead(t *testing.T) {
+	const cmd = "echo x > src/a.go"
+	for _, agent := range []string{agentguide.Codex, agentguide.Claude} {
+		t.Run(agent, func(t *testing.T) {
+			dir, _ := editEnv(t, bob)
+			shell := func(event, id string) map[string]any {
+				return map[string]any{sessionKey: "s-" + agent, cwdKey: dir, hookEventKey: event, toolUseIDKey: id, toolNameKey: bashTool, toolInputKey: map[string]any{commandKey: cmd}}
+			}
+			want := deny
+			if agent == agentguide.Claude {
+				want = askDecision
+			}
+			if got, _ := decision(t, checkEditRun(t, agent, shell(preToolUse, "1"))); got != want {
+				t.Fatalf("before: %q, want %q", got, want)
+			}
+			id := "1"
+			if agent == agentguide.Codex { // denied: the retry goes through
+				id = "2"
+				if out := checkEditRun(t, agent, shell(preToolUse, id)); out != "" {
+					t.Fatalf("retry: %q", out)
+				}
+			}
+			writeFile(t, filepath.Join(dir, "src", "a.go"), "x\n")
+			if out := checkEditRun(t, agent, shell("PostToolUse", id)); out != "" {
+				t.Errorf("warned after the user's go-ahead: %q", out)
+			}
+		})
+	}
+}
+
 // CODEX_THREAD_ID is inherited by an agent Codex starts (claude -p as a
 // worker): the Codex session that started it is its own too, so the
 // worker is never paused about its own parent; a teammate's Codex session
@@ -825,6 +1047,24 @@ func TestCheckEditCodexWorkerNotPausedAboutItsParent(t *testing.T) {
 	}
 }
 
+// Interactive Claude Code asked about a command and the user said No (it
+// never ran): a script that then rewrites the file is warned about after.
+func TestCheckEditAfterANoIsNotAGoAhead(t *testing.T) {
+	dir, _ := editEnv(t, bob)
+	shell := func(event, id, cmd string) map[string]any {
+		return map[string]any{sessionKey: sNo, cwdKey: dir, hookEventKey: event, toolUseIDKey: id, toolNameKey: bashTool, toolInputKey: map[string]any{commandKey: cmd}}
+	}
+	if got, _ := decision(t, checkEditRun(t, agentguide.Claude, shell(preToolUse, "1", "echo x > src/a.go"))); got != askDecision {
+		t.Fatalf("before: %q, want ask", got)
+	}
+	// No: the command doesn't run. A script does, and changes the file.
+	checkEditRun(t, agentguide.Claude, shell(preToolUse, "2", makePy))
+	writeFile(t, filepath.Join(dir, "src", "a.go"), "by the script\n")
+	if out := checkEditRun(t, agentguide.Claude, shell("PostToolUse", "2", makePy)); !strings.Contains(out, "just changed") {
+		t.Errorf("after a No, the script's change wasn't told: %q", out)
+	}
+}
+
 // A teammate's session and its subagents' streams are one: named once in
 // the pause, and a file let through for them isn't paused again when
 // another of their subagents edits it.
@@ -852,6 +1092,33 @@ func TestCheckEditGroupsATeammatesSubagents(t *testing.T) {
 	}
 }
 
+// After a shell command too, a teammate's family is told once, and not
+// again when another of its subagents joins.
+func TestCheckEditAfterGroupsATeammatesSubagents(t *testing.T) {
+	bobChild := bob
+	bobChild.ID = bob.ID + ":agent:x1"
+	dir, route := editEnv(t, bob, bobChild)
+	shell := func(event, id string) map[string]any {
+		return map[string]any{sessionKey: "s-fam", cwdKey: dir, hookEventKey: event, toolUseIDKey: id, toolNameKey: bashTool, toolInputKey: map[string]any{commandKey: makePy}}
+	}
+	checkEditRun(t, agentguide.Codex, shell(preToolUse, "1"))
+	writeFile(t, filepath.Join(dir, "src", "a.go"), "1\n")
+	if out := checkEditRun(t, agentguide.Codex, shell("PostToolUse", "1")); strings.Count(out, `\"bob\"`) != 2 { // in systemMessage and additionalContext
+		t.Errorf("after: %q, want bob once in each", out)
+	}
+	bobChild2 := bob
+	bobChild2.ID = bob.ID + ":agent:x2"
+	route.set(func(r *liveRoute) { r.sessions = append(r.sessions, bobChild2) })
+	checkEditRun(t, agentguide.Codex, shell(preToolUse, "2"))
+	writeFile(t, filepath.Join(dir, "src", "a.go"), "2\n")
+	if out := checkEditRun(t, agentguide.Codex, shell("PostToolUse", "2")); out != "" {
+		t.Errorf("told again for another of bob's subagents: %q", out)
+	}
+}
+
+// makePy is a script command that writes what can't be read from it.
+const makePy = "python3 make.py"
+
 // The go-ahead is per file and family: after it, a family leaving the
 // file doesn't pause again about those already let through.
 func TestCheckEditGoAheadSurvivesAFamilyLeaving(t *testing.T) {
@@ -869,8 +1136,43 @@ func TestCheckEditGoAheadSurvivesAFamilyLeaving(t *testing.T) {
 	}
 }
 
-// malloryAccount is a teammate's account in the later tests.
-const malloryAccount = "01MALLORY"
+// A pause the user refused (Codex denied, never retried) isn't a
+// go-ahead: a script that later changes the file is told.
+func TestCheckEditAfterARefusedPause(t *testing.T) {
+	for _, agent := range []string{agentguide.Codex, agentguide.OpenCode} {
+		t.Run(agent, func(t *testing.T) {
+			dir, _ := editEnv(t, bob)
+			edit := map[string]any{sessionKey: sNo, cwdKey: dir, pathsKey: []string{aGo}}
+			if agent == agentguide.Codex {
+				edit = map[string]any{sessionKey: sNo, cwdKey: dir, toolInputKey: map[string]any{filePathKey: filepath.Join(dir, "src", "a.go")}}
+			}
+			if got, _ := decision(t, checkEditRun(t, agent, edit)); got != deny {
+				t.Fatalf("before: %q, want deny", got)
+			}
+			shell := func(event string) map[string]any {
+				in := map[string]any{sessionKey: sNo, cwdKey: dir, hookEventKey: event, toolUseIDKey: "2"}
+				if agent == agentguide.OpenCode {
+					in[toolKey], in[commandKey] = bashName, makePy
+				} else {
+					in[toolNameKey], in[toolInputKey] = bashTool, map[string]any{commandKey: makePy}
+				}
+				return in
+			}
+			checkEditRun(t, agent, shell(preToolUse))
+			writeFile(t, filepath.Join(dir, "src", "a.go"), "by the script\n")
+			if out := checkEditRun(t, agent, shell("PostToolUse")); !strings.Contains(out, "just changed") {
+				t.Errorf("after a refused pause, the script's change wasn't told: %q", out)
+			}
+		})
+	}
+}
+
+// Values of the later tests.
+const (
+	sNo            = "s-no"
+	malloryAccount = "01MALLORY"
+	bashName       = "bash"
+)
 
 // malloryLogin is a teammate holding an ID like the agent's.
 const malloryLogin = "mallory"
@@ -953,6 +1255,26 @@ func TestCheckEditRanOnlyForTheCallThatAsked(t *testing.T) {
 	checkEditRun(t, agentguide.Claude, in("PostToolUse", "call-3"))
 	if out := checkEditRun(t, agentguide.Claude, in(preToolUse, "call-4")); out != "" {
 		t.Errorf("after the go-ahead: %q", out)
+	}
+}
+
+// A command whose only link to the file is an inline script naming it (it
+// may only read it) isn't a go-ahead after a refused pause.
+func TestCheckEditScriptCandidateIsNotAGoAhead(t *testing.T) {
+	dir, _ := editEnv(t, bob)
+	if got, _ := decision(t, checkEditRun(t, agentguide.Codex, map[string]any{sessionKey: "c-cand", cwdKey: dir, toolInputKey: map[string]any{filePathKey: filepath.Join(dir, "src", "a.go")}})); got != deny {
+		t.Fatalf("first: %q", got)
+	}
+	// Refused. A script naming a.go runs (its own pause was the same
+	// family's, so it goes ahead), then a.go changes.
+	script := "python3 - <<'EOF'\nopen('src/a.go').read()\nopen('out.txt','w').write('x')\nEOF"
+	shell := func(event string) map[string]any {
+		return map[string]any{sessionKey: "c-cand", cwdKey: dir, hookEventKey: event, toolUseIDKey: "s1", toolNameKey: bashTool, toolInputKey: map[string]any{commandKey: script}}
+	}
+	checkEditRun(t, agentguide.Codex, shell(preToolUse))
+	writeFile(t, filepath.Join(dir, "src", "a.go"), "changed\n")
+	if out := checkEditRun(t, agentguide.Codex, shell("PostToolUse")); !strings.Contains(out, "just changed") {
+		t.Errorf("the script's change after a refused pause wasn't told: %q", out)
 	}
 }
 
@@ -1040,5 +1362,23 @@ func ageLiveCache(t *testing.T, dir string, d time.Duration) {
 		if err := os.WriteFile(path, data, 0o600); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// Interactive Claude Code asked about a script naming the file, and the
+// user said yes (the call that asked ran): the go-ahead, so it isn't asked
+// again, as the question says.
+func TestCheckEditClaudeAllowedScriptIsTheGoAhead(t *testing.T) {
+	dir, _ := editEnv(t, bob)
+	script := "python3 - <<'EOF'\nopen('src/a.go','w').write('x')\nEOF"
+	shell := func(event, call string) map[string]any {
+		return map[string]any{sessionKey: "cl-script", cwdKey: dir, hookEventKey: event, toolUseIDKey: call, toolNameKey: bashTool, toolInputKey: map[string]any{commandKey: script}}
+	}
+	if got, _ := decision(t, checkEditRun(t, agentguide.Claude, shell(preToolUse, "c1"))); got != askDecision {
+		t.Fatalf("first: %q, want ask", got)
+	}
+	checkEditRun(t, agentguide.Claude, shell("PostToolUse", "c1")) // allowed: it ran
+	if out := checkEditRun(t, agentguide.Claude, shell(preToolUse, "c2")); out != "" {
+		t.Errorf("asked again after the user's yes: %q", out)
 	}
 }

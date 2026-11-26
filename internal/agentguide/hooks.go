@@ -103,14 +103,17 @@ type hookFile struct {
 	events  []string
 }
 
-// The matchers take the edit tools only: a shell command (Claude Code's
-// Bash, Codex's shell) isn't checked by the hook.
+// The matchers take Claude Code's Bash and Codex's shell too: their
+// commands' file writes are checked best effort (ScanShell); a command
+// that writes no file it can tell is let through without a lookup.
 var (
 	// Claude Code asks before an edit and is told after one ran (check-edit
 	// remembers then that the user let it go ahead).
-	claudeHooks = hookFile{ClaudeSettingsFile, Claude, "Edit|Write|MultiEdit|NotebookEdit", []string{PreToolUse, PostToolUse}}
-	// Codex's apply_patch tool also answers to Edit and Write in matchers.
-	codexHooks = hookFile{CodexHooksFile, Codex, "apply_patch|Edit|Write", []string{PreToolUse}}
+	claudeHooks = hookFile{ClaudeSettingsFile, Claude, "Edit|Write|MultiEdit|NotebookEdit|Bash", []string{PreToolUse, PostToolUse}}
+	// Codex's apply_patch tool also answers to Edit and Write in matchers;
+	// its shell tool to Bash. After a tool ran, only a shell command's
+	// changes are checked (ShellAfter).
+	codexHooks = hookFile{CodexHooksFile, Codex, "apply_patch|Edit|Write|Bash", []string{PreToolUse, PostToolUse}}
 )
 
 // hookGroup is a hook event's group: a matcher and its hooks (its keys in
