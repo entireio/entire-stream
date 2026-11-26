@@ -50,7 +50,7 @@ protocol    │ livestream                                             │ ─�
 | Layer | Package | Imports | Must not know |
 | --- | --- | --- | --- |
 | Command | `internal/stream` (binary `cmd/entire-stream`): the root command and `list`, `agent-guide`, `init-agents` and `check-edit` (the per-edit check agents' hooks run) | `agentguide`, `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) | any agent's internals |
-| Guide | `internal/agentguide`: the guide for coding agents and `init-agents`' writing of it to the repo's `AGENTS.md`, `CLAUDE.md` and `.entire/stream-guide.md`, and with `--pi` of the Pi extension that runs the check before Pi's edits (`.pi/extensions/entire-stream.ts`); with `--claude`, `--codex` and `--opencode`, of the hooks (`.claude/settings.json`, `.codex/hooks.json`, merged) and plugin (`.opencode/plugins/entire-stream.js`) that run `check-edit`; and `check-edit`'s hook protocol: reading the hook's input (files, `apply_patch` patches), the pause's wording and the answer | `localfs`, `yuin/goldmark` (CommonMark, to tell code blocks), `golang.org/x/sys/windows` (a file's hard links, on Windows) | any agent's internals, the network |
+| Guide | `internal/agentguide`: the guide for coding agents and `init-agents`' writing of it to the repo's `AGENTS.md`, `CLAUDE.md` and `.entire/stream-guide.md`, and with `--pi` of the Pi extension that runs the check before Pi's edits (`.pi/extensions/entire-stream.ts`); with `--claude`, `--codex` and `--opencode`, of the hooks (`.claude/settings.json`, `.codex/hooks.json`, merged) and plugin (`.opencode/plugins/entire-stream.js`) that run `check-edit`; and `check-edit`'s hook protocol: reading the hook's input (files, `apply_patch` patches), the pause's wording and the answer | `localfs`, `yuin/goldmark` (CommonMark, to tell code blocks), `mvdan.cc/sh/v3/syntax` (the files a shell command writes, for check-edit), `golang.org/x/sys/windows` (a file's hard links, on Windows) | any agent's internals, the network |
 | Command | `internal/stream/claude`, `stream/pi`, `stream/droid`, `stream/cursor`, `stream/codex`, `stream/opencode`: one agent's command and its `list` | `stream/agentrun`, its own agent package, `spf13/cobra` | another agent |
 | Command | `internal/stream/agentrun`: what the agent commands share (checkout, state folder, launch, status and logs; the temporary self-update) | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` | any agent |
 | Agent | `internal/claude` | `sessionsource`, `trigger`, `cli/transcript` (adapter constructor only), `localfs` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings |
@@ -846,8 +846,11 @@ session whose last export failed shows `last export failed` as its
   2>/dev/null || true`) keeps a teammate without entire or the plugin
   silent too, but not Codex's Windows one (`commandWindows`, the plain
   call): there a teammate without them sees Codex's failed-hook notice.
-  The hooks take the edit tools only: shell commands aren't checked
-  (follow-up 97).
+  For shell tools, `ShellBefore` (before) notes the working tree's
+  changed files when the live-session cache's list (10 s) shows others, and
+  `ShellAfter` (`shellafter.go`, after) asks about the files the command
+  changed and returns those another session edited, which check-edit
+  words with `agentguide.AfterWarning`/`AfterAnswer`.
 - `entire stream version`: the build (`Version`: the release version
   goreleaser sets with `-X`, else the module version Go stamped, else `dev`,
   then the commit from `debug.ReadBuildInfo`).
