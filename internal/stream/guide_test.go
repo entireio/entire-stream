@@ -184,7 +184,9 @@ func TestInitAgentsRefusesTheUsersOwnSettings(t *testing.T) {
 
 // A dotfiles repository whose ~/.claude and ~/.codex link into it: those
 // folders are the user's own settings whatever they are called, so
-// --claude and --codex are refused there and nothing is written.
+// --claude and --codex are refused there, and --codex from a worktree of
+// it (whose Codex reads the primary's .codex) too; the worktree's own
+// .claude isn't the user's and is written.
 func TestInitAgentsRefusesSettingsLinkedIntoTheCheckout(t *testing.T) {
 	tmp := realDir(t, t.TempDir())
 	home, repo := filepath.Join(tmp, "home"), filepath.Join(tmp, "dots")
@@ -210,8 +212,16 @@ func TestInitAgentsRefusesSettingsLinkedIntoTheCheckout(t *testing.T) {
 			t.Errorf("%s in the dotfiles repository: %v", flag, err)
 		}
 	}
+	linked := filepath.Join(tmp, "linked")
+	gitAt(t, repo, "worktree", "add", "-q", "-b", "feature", linked)
+	if _, err := initAgentsIn(t, linked, codexFlag); err == nil || !strings.Contains(err.Error(), codexFlag) {
+		t.Errorf("--codex from a worktree of it: %v", err)
+	}
 	if _, err := os.Stat(filepath.Join(repo, agentguide.CodexHooksFile)); !os.IsNotExist(err) {
 		t.Errorf("the refusal wrote the Codex home: %v", err)
+	}
+	if out, err := initAgentsIn(t, linked, claudeFlag); err != nil || !strings.Contains(out, agentguide.ClaudeSettingsFile) {
+		t.Errorf("--claude in the worktree: %v %q", err, out)
 	}
 }
 

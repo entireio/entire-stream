@@ -453,6 +453,83 @@ func TestHooksLeaveTheUsersWrapperAlone(t *testing.T) {
 	}
 }
 
+// With CodexRoot (the folder whose hooks file Codex reads in a linked
+// worktree), Codex's hook goes there too, merged with the user's hooks and
+// recorded in that folder's own record beside its other entries; Remove
+// takes out only that, and a refusal there leaves both folders as they were.
+func TestHooksInTheFileCodexReads(t *testing.T) {
+	t.Parallel()
+	repo, primary := t.TempDir(), t.TempDir()
+	// The user's group is after a tool: the PreToolUse list is init-agents'
+	// to create (and record), and to take out again.
+	user := `{"hooks": {"PostToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "mine"}]}]}}` + "\n"
+	write(t, primary, CodexHooksFile, user)
+	claudeRec := `{"about": "x", "created": {".claude/settings.json": ["file"]}}` + "\n"
+	write(t, primary, HookRecordFile, claudeRec)
+	opts := Options{Codex: true, CodexRoot: primary}
+	changes, err := Install(repo, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "updated " + filepath.Join(primary, CodexHooksFile)
+	if s := summary(changes); !strings.Contains(s, "created "+CodexHooksFile) || !strings.Contains(s, want) {
+		t.Errorf("changes %s, want the worktree's file created and %q", s, want)
+	}
+	if n := noted(changes); !strings.Contains(n, primary) || !strings.Contains(n, "uncommitted change") {
+		t.Errorf("notes %q don't say the file is another checkout's", n)
+	}
+	for _, dir := range []string{repo, primary} {
+		if g := preToolUse(t, read(t, dir, CodexHooksFile)); len(g) == 0 || !ourCommand(g[len(g)-1].Hooks[0].Command) {
+			t.Errorf("%s: no check-edit hook last: %+v", dir, g)
+		}
+	}
+	if g := eventGroups(t, read(t, primary, CodexHooksFile), PostToolUse); g[0].Hooks[0].Command != usersCommand {
+		t.Errorf("the user's hook moved: %+v", g)
+	}
+	rec := read(t, primary, HookRecordFile)
+	if !strings.Contains(rec, ".claude/settings.json") || !strings.Contains(rec, `"hooks.PreToolUse"`) {
+		t.Errorf("primary's record %s", rec)
+	}
+	if changes, err := Install(repo, opts); err != nil || len(changes) != 0 {
+		t.Errorf("second install changed %s (%v)", summary(changes), err)
+	}
+
+	if _, err := Remove(repo, Options{CodexRoot: primary}); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, primary, CodexHooksFile); eventGroups(t, got, PostToolUse)[0].Hooks[0].Command != usersCommand || strings.Contains(got, checkEditPrefix) || strings.Contains(got, PreToolUse) {
+		t.Errorf("after Remove the primary's file is %q", got)
+	}
+	if got := read(t, primary, HookRecordFile); strings.Contains(got, CodexHooksFile) || !strings.Contains(got, ".claude/settings.json") {
+		t.Errorf("after Remove the primary's record is %q", got)
+	}
+	if !missing(t, repo, dotCodexDir) || !missing(t, repo, HookRecordFile) {
+		t.Error("the worktree's own hook file or record is left")
+	}
+
+	// A malformed file there, or a linked .codex: nothing is written in
+	// either folder.
+	for _, setup := range []func(dir string){
+		func(dir string) { write(t, dir, CodexHooksFile, "{,}") },
+		func(dir string) {
+			elsewhere := t.TempDir()
+			symlink(t, elsewhere, filepath.Join(dir, dotCodexDir))
+		},
+	} {
+		repo, primary := t.TempDir(), t.TempDir()
+		setup(primary)
+		if _, err := Install(repo, Options{Codex: true, CodexRoot: primary}); err == nil || !strings.Contains(err.Error(), primary) {
+			t.Errorf("install into a refused file: %v", err)
+		}
+		if entries, err := os.ReadDir(repo); err != nil || len(entries) != 0 {
+			t.Errorf("a refusal wrote %v in the worktree (%v)", entries, err)
+		}
+		if !missing(t, primary, HookRecordFile) {
+			t.Error("a refusal wrote the primary's record")
+		}
+	}
+}
+
 func summary(changes []Change) string {
 	var s []string
 	for _, c := range changes {

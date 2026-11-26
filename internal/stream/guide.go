@@ -67,8 +67,17 @@ shell command's writes aren't (the guide's check before editing still
 covers them). Codex runs a project's hooks only once you trust them:
 start codex here, run /hooks, review entire stream's hook and trust it.
 In a linked git worktree Codex reads the primary checkout's
-` + agentguide.CodexHooksFile + `, not the worktree's: --codex there writes
-only the worktree's file and says so; run it in the primary checkout too.
+` + agentguide.CodexHooksFile + ` (a .bare layout's root's), not the worktree's:
+--codex writes the hook there too (an uncommitted change in that checkout
+if it tracks the file). Every checkout whose --codex leaves the hook in
+the file Codex reads claims it, the primary's own --codex included, and
+--remove takes it out of that file only when no other checkout's claim
+remains: a worktree that never ran --codex leaves it, a worktree's
+--remove leaves it while the primary committed it, and the primary's
+--remove leaves its own file's hook while a worktree claims it. Where
+git's layout doesn't say which file Codex reads (a submodule's worktree, a
+moved one, a separate git directory's), --codex writes nothing and says
+why.
 These are project files: commit them to share the check with your team.
 --remove takes them out too (with or without the flags), and plain
 init-agents never writes them.
@@ -133,7 +142,7 @@ func runInitAgents(ctx context.Context, args []string, out, errout io.Writer) er
 	}
 	opts := agentguide.Options{GitLinks: links, Pi: *withPi, Claude: *withClaude, Codex: *withCodex, OpenCode: *withOpenCode}
 	if !*remove {
-		if err := userSettingsRefusal(checkout.Repo, opts); err != nil {
+		if err := userSettingsRefusal(checkout.Repo, opts, ""); err != nil {
 			return err
 		}
 	}
@@ -144,50 +153,65 @@ func runInitAgents(ctx context.Context, args []string, out, errout io.Writer) er
 	if *remove {
 		opts.Guard = guardUserSettingsPaths
 	}
+	var codex codexRoot // whose claim this run settles (see codexClaimFile)
+	hadClaim := false
+	switch {
+	case *remove:
+		codex, hadClaim = codexToRemove(ctx, checkout.Repo, &opts, *withCodex, out)
+	case *withCodex:
+		// In a linked worktree Codex reads its hooks from another folder's
+		// file: --codex adds the hook there too. The claim is written
+		// before anything else, so a run failing halfway owns what it wrote.
+		if codex, err = codexHooksRoot(ctx, checkout.Repo); err != nil {
+			return fmt.Errorf("%s --codex: %w. Nothing was written: run it again without --codex, and add the hook to the file Codex reads by hand", initAgentsCmd, err)
+		}
+		if err := userSettingsRefusal(checkout.Repo, opts, codex.dir); err != nil {
+			return err
+		}
+		if hadClaim = codex.claimed(); codex.target() != "" {
+			if err := codex.claim(); err != nil {
+				return fmt.Errorf("%s --codex: %w. Nothing was written", initAgentsCmd, err)
+			}
+		}
+		opts.CodexRoot = codex.dir
+	}
 	apply := agentguide.Install
 	if *remove {
 		apply = agentguide.Remove
 	}
 	changes, err := apply(checkout.Repo, opts)
-	codexTouched := false
+	codexTouched, codexLeft := false, false
 	for _, c := range changes {
 		fmt.Fprintf(out, "%s %s\n", c.What, c.Path)
 		if c.Note != "" {
 			fmt.Fprintln(out, c.Note)
 		}
-		codexTouched = codexTouched || (c.Path == agentguide.CodexHooksFile && c.What != agentguide.LeftHook)
+		isCodex := strings.HasSuffix(filepath.ToSlash(c.Path), agentguide.CodexHooksFile)
+		codexTouched = codexTouched || (isCodex && c.What != agentguide.LeftHook)
+		// Only the file Codex reads (the primary's, in a linked worktree)
+		// keeps the claim when --remove left it.
+		codexLeft = codexLeft || (c.What == agentguide.LeftHook && c.Path == codexReadPath(codex))
+	}
+	if codex.target() != "" {
+		// A hooks file --remove left (a link) keeps the claim, for a run
+		// after it is fixed.
+		err = errors.Join(err, settleClaim(codex, *remove, err == nil && !codexLeft, hadClaim))
 	}
 	if err != nil {
 		return fmt.Errorf("%s: %w", initAgentsCmd, err)
 	}
-	if !*remove && codexTouched {
+	// The trust note, when this run wrote Codex's hooks or newly claimed
+	// the one Codex reads (an earlier run may have failed before its note).
+	if !*remove && *withCodex && (codexTouched || (!hadClaim && codex.hasHook())) {
+		if codex.dir != "" {
+			fmt.Fprintf(out, "Codex reads its hooks in this worktree from %s.\n", filepath.Join(codex.dir, agentguide.CodexHooksFile))
+		}
 		fmt.Fprintln(out, codexTrustNote)
-	}
-	if !*remove && *withCodex && linkedWorktree(ctx, checkout.Repo) {
-		fmt.Fprintln(out, codexWorktreeNote)
 	}
 	if len(changes) == 0 {
 		fmt.Fprintln(out, "nothing to change: the guide is already", map[bool]string{false: "in place", true: "out"}[*remove])
 	}
 	return nil
-}
-
-// codexWorktreeNote is what init-agents --codex says in a linked worktree,
-// where Codex doesn't read the worktree's hooks file.
-var codexWorktreeNote = `This is a linked git worktree: Codex reads its hooks here from the primary
-checkout's ` + agentguide.CodexHooksFile + `, not this worktree's, so it won't run the check written
-here. Run entire stream init-agents --codex in the primary checkout as well
-(init-agents doesn't write another checkout's files).`
-
-// linkedWorktree reports whether repo is a linked git worktree (its git
-// directory isn't the repository's common one).
-func linkedWorktree(ctx context.Context, repo string) bool {
-	out, err := exec.CommandContext(ctx, "git", "-C", repo, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir").Output() //nolint:gosec // fixed executable and arguments; repo is git's own toplevel
-	if err != nil {
-		return false
-	}
-	dirs := strings.Split(strings.TrimSpace(string(out)), "\n")
-	return len(dirs) == 2 && !sameLocation(dirs[0], dirs[1])
 }
 
 // gitLinks are the instruction files git's index records as symbolic links
@@ -209,25 +233,129 @@ func gitLinks(ctx context.Context, repo string) (map[string]bool, error) {
 	return links, nil
 }
 
+// codexToRemove works out what --remove does with check-edit's hook in
+// the file Codex reads (asked: --remove came with --codex), setting opts, and returns the checkout whose claim
+// settleClaim then settles (a zero codexRoot when none) and whether it had
+// one. It deletes this checkout's claim first, then reads the others' (two
+// --removes at once can't both leave the hook; at worst both remove it).
+// The hook stays while another live claim wants it; a linked worktree
+// takes it out of the shared file only with a claim of its own and when
+// the primary hasn't committed it. Whatever it leaves, it says why.
+func codexToRemove(ctx context.Context, repo string, opts *agentguide.Options, asked bool, out io.Writer) (codexRoot, bool) {
+	codex, err := codexHooksRoot(ctx, repo)
+	if err != nil {
+		// Its claim stays: once git's layout is put right (a moved
+		// worktree: git worktree repair), --remove finishes.
+		_, serr := os.Lstat(filepath.Join(codex.gitDir, codexClaimFile))
+		switch claimed := codex.gitDir != "" && serr == nil; {
+		case claimed:
+			fmt.Fprintf(out, "didn't look at the file Codex reads in this worktree (%v): run git worktree repair, then --remove again\n", err)
+		case asked:
+			fmt.Fprintf(out, "didn't look at the file Codex reads in this worktree: %v\n", err)
+		}
+		return codexRoot{}, false
+	}
+	if codex.target() == "" {
+		return codexRoot{}, false
+	}
+	file := filepath.Join(codex.target(), agentguide.CodexHooksFile)
+	leave := func(why string) (codexRoot, bool) {
+		fmt.Fprintf(out, "left the hook in %s: %s\n", file, why)
+		return codexRoot{}, false
+	}
+	had := codex.claimed()
+	if had {
+		if err := codex.unclaim(); err != nil {
+			return leave(err.Error())
+		}
+	}
+	others := codex.otherClaims()
+	committed := codex.committed(ctx)
+	// Where the hook is committed, only that checkout's own --remove takes
+	// it out: the messages say so rather than promise it goes by itself.
+	finish := "run entire stream " + initAgentsCmd + " --remove in " + codex.target() + " to take it out (it is committed there)"
+	if codex.dir == "" {
+		finish = "run " + initAgentsCmd + " --remove here again then (it is committed here)"
+	}
+	stillUsed := "still used by " + codex.users(others) + "; it goes with the last of their " + initAgentsCmd + " --remove"
+	switch {
+	case committed && codex.dir != "" && len(others) == 1 && others[0] == codex.common:
+		// The primary alone claims it, and has it committed: its one
+		// --remove takes it out.
+		stillUsed = "still used by the primary checkout, which has it committed: " + finish
+	case committed:
+		stillUsed = "still used by " + codex.users(others) + "; once their " + initAgentsCmd + " --remove ran, " + finish
+	}
+	switch {
+	case !codex.hasHook():
+		if codex.dir != "" && !had {
+			return codexRoot{}, false
+		}
+	case codex.dir != "" && !had: // never touches the shared file
+		if !asked {
+			// Not this worktree's: said only when asked (--remove --codex),
+			// not at every --remove of a worktree that never ran --codex.
+			return codexRoot{}, false
+		}
+		why := "this worktree's init-agents --codex didn't put it there"
+		switch {
+		case len(others) > 0:
+			why += "; " + stillUsed
+		case committed:
+			why += "; " + finish
+		case codex.checkout:
+			why += ", and no checkout claims it; to remove it, run entire stream " + initAgentsCmd + " --remove in " + codex.dir
+		default:
+			why += ", and no checkout claims it; to remove it, run entire stream " + initAgentsCmd + " --codex, then --remove, here"
+		}
+		return leave(why)
+	case len(others) > 0:
+		opts.KeepCodex = codex.dir == ""
+		return leave(stillUsed)
+	case codex.dir != "" && committed:
+		return leave(finish)
+	}
+	opts.CodexRoot = codex.dir
+	return codex, had
+}
+
+// settleClaim settles this checkout's claim after init-agents ran. On
+// install the checkout claims the hook whenever the file Codex reads
+// ends up with it, whoever put it there; otherwise the claim made before
+// the run goes, unless it had one before. On remove (the claim deleted
+// before) a failed run writes it back for the next.
+func settleClaim(codex codexRoot, remove, ok, hadClaim bool) error {
+	switch {
+	case remove && (ok || !hadClaim):
+		return nil
+	case remove, codex.hasHook():
+		return codex.claim()
+	case !hadClaim:
+		return codex.unclaim()
+	}
+	return nil
+}
+
 // userSettingsRefusal refuses, before anything is written, the hook,
 // plugin and extension files of a checkout where they are the user's own
 // settings for every project: a checkout whose .claude is Claude Code's
-// settings folder ($CLAUDE_CONFIG_DIR, else ~/.claude) or whose .codex is
-// Codex's home ($CODEX_HOME, else ~/.codex), compared as
+// settings folder ($CLAUDE_CONFIG_DIR, else ~/.claude) or whose .codex (or,
+// in a linked worktree, that of codexDir, the folder whose hooks file
+// Codex reads) is Codex's home ($CODEX_HOME, else ~/.codex), compared as
 // files (sameLocation: links followed, even to a folder not made yet, and
 // case as the file system has it: a dotfiles repository that ~/.claude
 // links into); and a checkout at the home folder, for --opencode and --pi
 // too, for a clear message before anything is written. The writes
 // themselves are what keeps the user's settings safe: each passes
 // guardUserSettings right before it happens.
-func userSettingsRefusal(repo string, opts agentguide.Options) error {
+func userSettingsRefusal(repo string, opts agentguide.Options, codexDir string) error {
 	home, _ := os.UserHomeDir() //nolint:errcheck // "": only the variables are compared
 	atHome := home != "" && sameLocation(repo, home)
 	var flags []string
 	if opts.Claude && (atHome || isUserSettings(filepath.Join(repo, ".claude"))) {
 		flags = append(flags, "--claude")
 	}
-	if opts.Codex && (atHome || isUserSettings(filepath.Join(repo, ".codex"))) {
+	if opts.Codex && (atHome || isUserSettings(filepath.Join(repo, ".codex")) || (codexDir != "" && isUserSettings(filepath.Join(codexDir, ".codex")))) {
 		flags = append(flags, "--codex")
 	}
 	if opts.OpenCode && atHome {
@@ -483,4 +611,13 @@ func resolvePath(p string) string {
 		return filepath.Clean(cur)
 	}
 	return walk(p)
+}
+
+// codexReadPath is the file Codex reads as the changes name it: the
+// checkout's own (relative) or, in a linked worktree, the primary's.
+func codexReadPath(codex codexRoot) string {
+	if codex.dir != "" {
+		return filepath.Join(codex.dir, agentguide.CodexHooksFile)
+	}
+	return agentguide.CodexHooksFile
 }

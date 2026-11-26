@@ -742,11 +742,14 @@ Missing features, gaps for less common options, and robustness.
       (`init-agents --codex` says so); an untrusted hook is silently not
       run.
     - Codex in a linked worktree reads the primary checkout's (or a
-      `.bare` layout root's) `.codex/hooks.json` (entireio/cli#3045);
-      `init-agents --codex` there writes only the worktree's file and
-      says to run it in the primary checkout too. Writing the file Codex
-      reads, with what takes it out again when several checkouts want it,
-      comes separately. Where: `internal/stream` (`guide.go`).
+      `.bare` layout root's) `.codex/hooks.json`; `init-agents --codex`
+      writes the hook there too, from git's metadata, following the
+      entire CLI's finding (entireio/cli#3045), not checked here against
+      Codex's own `hooks/list` (tests never run the real Codex). Layouts
+      it can't place (a submodule's linked worktree, a moved one, a
+      separate git directory's) are refused; a bare repository's worktree
+      with no `.git` pointing to it is taken to read its own file, as the
+      CLI found. Where: `internal/stream` (`codexroot.go`).
     - OpenCode 2's `apply_patch` is handled like 1's (`patchText`) but
       wasn't seen in 2.4.1 (its models used `edit` and `write`); its
       `execute` code tool, which can write files from code, isn't checked.
