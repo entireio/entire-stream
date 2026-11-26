@@ -1062,20 +1062,69 @@ one's own mechanism, as project files the team shares when committed:
   can't change (a link, a hard-linked file, one it can't read) is left
   and said so ("left the hook (if any) in …") when init-agents' hook may
   be in it (its record entry, or the file read through the link holds the
-  command), with its record entry kept, so a run once it is plain again
-  finishes. Removing init-agents' group, or dropping a second
+  command), with its record entry and, for the file Codex reads, the
+  checkout's claim kept, so a run once it is plain again finishes.
+  A worktree's `--remove` speaks of the primary's file it never claimed
+  only when asked (`--remove --codex`). Where the primary checkout has the hook committed, only
+  its own `--remove` takes it out: a worktree's `--remove` says to run it
+  there, and the primary's, while a worktree still claims it, says to run
+  it again once theirs ran. Removing init-agents' group, or dropping a second
   copy, moves the user's Codex groups after it up a place, and Codex
   trusts hooks by place: `init-agents` names them ("Codex will ask you to
   review these hooks again in /hooks: …").
 
   In a linked git worktree Codex doesn't read the worktree's
   `.codex/hooks.json`: it reads the primary checkout's, or for a `.bare`
-  layout the layout root's (found by the entire CLI and pinned with `codex
-  app-server`'s `hooks/list`, entireio/cli#3045). `init-agents --codex`
-  there writes the worktree's own file (the project file committed with
-  the branch) and says that Codex won't run it there and to run
-  `init-agents --codex` in the primary checkout as well; it doesn't write
-  another checkout's files (follow-up 97).
+  layout (a bare clone in `.bare` with a `.git` file pointing to it
+  beside the worktrees) the layout root's (found by the entire CLI and
+  pinned with `codex app-server`'s `hooks/list`, entireio/cli#3045).
+  `init-agents --codex` there writes the hook into both: the file Codex
+  reads, so the check runs, and the worktree's own, the project file
+  committed with the branch that a normal clone reads. It finds that
+  folder from git's metadata (`git rev-parse --git-dir --git-common-dir`,
+  the worktree's `gitdir` record, the common directory's folder owning
+  it through its `.git`), with the same merge rules and refusals, every
+  file of both folders checked before any is written, and the other
+  folder's own `.entire/stream-hooks.json` recording what it created
+  there (only its Codex entry changes; another agent's stays). It prints
+  the file's full path and that it is another checkout's (an
+  uncommitted change there if that checkout tracks it), and the `/hooks`
+  note: Codex runs it only once trusted there, the user's `--codex` being
+  the consent to write it (no prompt). That file is written first, so a
+  failure there (a read-only folder) leaves the worktree as it was, and
+  the note (naming the file Codex reads) is printed only after a run that
+  succeeded, when it wrote Codex's hooks or newly claimed the one Codex
+  reads. Which checkouts want the hook in that file is kept in claims, one
+  per checkout in its own git directory (`entire-stream-codex-hooks`,
+  never committed, holding the folder's path: a linked worktree's in its
+  own, the primary checkout's in the repository's; none without git's
+  layout). The rule is the same for every checkout: one whose `--codex`
+  run ends with the hook in the file Codex reads holds a claim, whoever
+  put it there (it wrote it, or found another's, the primary's, or an
+  unclaimed one); the claim is written before anything else, so a run
+  failing halfway owns what it wrote. `--remove` deletes its own claim
+  first, then reads the others' (two at once can't both leave the hook;
+  at worst both remove it; a failed run writes the claim back), and takes
+  the hook out only when no other live claim remains (a worktree deleted
+  without `git worktree prune` doesn't count) and, from a linked
+  worktree, the primary's committed tree (`HEAD`) hasn't got it;
+  otherwise it leaves it and says who still uses it (it goes with the
+  last of their `--remove`), or that it is committed. A linked worktree
+  without a claim never touches that file and says so, and when no one
+  claims the hook, how to remove it: `init-agents --remove` in the
+  primary checkout, or in a `.bare` layout `--codex`, then `--remove`,
+  there. The primary checkout's own file is its to change: its `--remove`
+  takes the hook out unless a live claim of another checkout remains (its
+  committed hook included, as in any checkout). Where the folder
+  can't be placed with confidence (a linked worktree of a submodule, or
+  of a repository whose git directory sets `core.worktree`, one git's
+  record doesn't match, one of a repository with a separate git
+  directory, whose storage's folder can hold other repositories', or a
+  root that is the user's home), `--codex` writes nothing and says why;
+  `--remove` cleans the worktree and says the other file wasn't looked
+  at, keeping the worktree's claim (a moved one: after `git worktree
+  repair`, `--remove` again finishes). A checkout that isn't a linked worktree, and a linked worktree of a
+  bare repository no `.git` points to, read their own file, as before.
 - OpenCode: `agentguide.OpenCodePlugin` (embedded JavaScript) at
   `.opencode/plugins/entire-stream.js`, with a marker line like Pi's. One
   file serves OpenCode 1 (`server(input)` returns `tool.execute.before`)

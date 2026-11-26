@@ -46,6 +46,18 @@ type Options struct {
 	// CodexHooksFile, or writes OpenCodePluginFile. Remove takes all of them
 	// out either way.
 	Claude, Codex, OpenCode bool
+	// CodexRoot is the folder whose CodexHooksFile Codex reads when it
+	// isn't the repository's own: in a linked git worktree, the primary
+	// checkout (or a .bare layout's root), the caller having resolved it
+	// from git's metadata. Install with Codex adds check-edit's hook there
+	// too, Remove takes it out of there too, each with that folder's own
+	// HookRecordFile; "" when Codex reads the repository's own file.
+	CodexRoot string
+	// KeepCodex is set on Remove when another checkout (a linked worktree
+	// reading this one's file) still wants check-edit's hook in
+	// CodexHooksFile: Remove leaves that file, and its record entry, as
+	// they are.
+	KeepCodex bool
 	// Guard, when set, is asked about every file the run writes or
 	// deletes (its absolute path: the guide, the instruction files, the
 	// hook, plugin and extension files, the record), all of them before
@@ -165,14 +177,31 @@ func apply(repo string, opts Options, install bool) ([]Change, error) {
 		f    hookFile
 		want bool
 	}{{claudeHooks, opts.Claude}, {codexHooks, opts.Codex}} {
+		if h.f.path == CodexHooksFile && !install && opts.KeepCodex {
+			continue
+		}
 		if !install || h.want {
 			files = append(files, h.f)
 		}
 	}
-	hooks, err := planHooks(root, files, install)
+	hooks, err := planHooks(root, "", files, install)
 	hooks.guard = opts.Guard
 	if err != nil {
 		return nil, err
+	}
+	// The file Codex reads in a linked worktree, in another folder: planned
+	// with the rest, so a refusal there leaves both folders as they were.
+	var elsewhere hooksPlan
+	var codexRoot *os.Root
+	if opts.CodexRoot != "" && (opts.Codex || !install) {
+		if codexRoot, err = os.OpenRoot(opts.CodexRoot); err != nil {
+			return nil, fmt.Errorf("open %s, whose %s Codex reads here: %w", opts.CodexRoot, CodexHooksFile, err)
+		}
+		defer codexRoot.Close()
+		if elsewhere, err = planHooks(codexRoot, opts.CodexRoot, []hookFile{codexHooks}, install); err != nil {
+			return nil, err
+		}
+		elsewhere.guard = opts.Guard
 	}
 
 	// Every file this run writes or deletes passes the guard before any
@@ -192,11 +221,19 @@ func apply(repo string, opts Options, install bool) ([]Change, error) {
 				at(root, o.f.path)
 			}
 		}
-		for _, w := range hooks.writes {
-			at(root, w.h.path)
-		}
-		if hooks.recordWrite {
-			at(root, HookRecordFile)
+		for _, p := range []struct {
+			r *os.Root
+			h hooksPlan
+		}{{root, hooks}, {codexRoot, elsewhere}} {
+			if p.r == nil {
+				continue
+			}
+			for _, w := range p.h.writes {
+				at(p.r, w.h.path)
+			}
+			if p.h.recordWrite {
+				at(p.r, HookRecordFile)
+			}
 		}
 		for _, f := range planned {
 			if err := opts.Guard(f); err != nil {
@@ -206,6 +243,13 @@ func apply(repo string, opts Options, install bool) ([]Change, error) {
 	}
 
 	var changes []Change
+	// The other folder's file first: a failure there (a read-only folder)
+	// leaves the repository as it was.
+	if codexRoot != nil {
+		if changes, err = elsewhere.apply(codexRoot, changes); err != nil {
+			return changes, err
+		}
+	}
 	if install && (!guideExists || guide != Guide) {
 		if err := ask(opts.Guard, root, GuideFile); err != nil {
 			return changes, err
@@ -258,8 +302,12 @@ type hookWrite struct {
 	existed bool
 }
 
-// hooksPlan is the hook files' changes and the hookRecord after them.
+// hooksPlan is one folder's hook file changes and its hookRecord after
+// them.
 type hooksPlan struct {
+	// where is the folder's path when it isn't the repository (the file
+	// Codex reads in a linked worktree): changes name their files by it.
+	where  string
 	writes []hookWrite
 	// guard checks a hook file (absolute) right before it is written.
 	guard func(file string) error
@@ -271,22 +319,23 @@ type hooksPlan struct {
 	recordWrite, recordExists bool
 }
 
-// planHooks works out the new content of the repository's hook files
-// before anything is written: on install, those the user asked for; on
-// remove, all of them (a file behind a link is left alone, not
-// init-agents' to change). The record's entries for files are its to
-// change; others are kept.
-func planHooks(root *os.Root, files []hookFile, install bool) (hooksPlan, error) {
-	var p hooksPlan
+// planHooks works out the new content of a folder's hook files before
+// anything is written: on install, those the user asked for; on remove,
+// all of them (a file behind a link is left alone, not init-agents' to
+// change). where is the folder's path when it isn't the repository's
+// root, else "". The record's entries for files are its to change; others
+// (another agent's, in a folder only Codex's file is planned for) are kept.
+func planHooks(root *os.Root, where string, files []hookFile, install bool) (hooksPlan, error) {
+	p := hooksPlan{where: where}
 	var err error
 	if p.record, p.recordExists, err = readHookRecord(root, !install); err != nil {
-		return p, err
+		return p, p.named(err)
 	}
 	for _, f := range files {
 		data, err := inspect(root, f.path, false)
 		switch {
 		case err != nil && install:
-			return p, err
+			return p, p.named(err)
 		case err != nil:
 			// A link, a hard-linked file or one that can't be read: not
 			// init-agents' to change. Said when init-agents' hook may be
@@ -308,7 +357,7 @@ func planHooks(root *os.Root, files []hookFile, install bool) (hooksPlan, error)
 			if !install && !bytes.Contains(data, []byte(checkEditPrefix)) {
 				continue // not readable, and nothing of init-agents' in it
 			}
-			return p, err
+			return p, p.named(err)
 		}
 		if e.next == nil && !e.del {
 			continue
@@ -325,14 +374,38 @@ func planHooks(root *os.Root, files []hookFile, install bool) (hooksPlan, error)
 	return p, nil
 }
 
+// named puts the folder in an error about one of its files, when it isn't
+// the repository.
+func (p hooksPlan) named(err error) error {
+	if p.where == "" {
+		return err
+	}
+	return fmt.Errorf("in %s (the folder whose %s Codex reads in this worktree): %w", p.where, CodexHooksFile, err)
+}
+
+// name is how a change names a file of the folder.
+func (p hooksPlan) name(rel string) string {
+	if p.where == "" {
+		return rel
+	}
+	return filepath.Join(p.where, filepath.FromSlash(rel))
+}
+
 // apply writes the plan, appending what changed (and what it left) to
 // changes.
 func (p hooksPlan) apply(root *os.Root, changes []Change) ([]Change, error) {
-	changes = append(changes, p.left...)
+	for _, c := range p.left {
+		c.Path = p.name(c.Path)
+		changes = append(changes, c)
+	}
 	for _, w := range p.writes {
 		c, err := w.write(root, p.guard)
 		if err != nil {
-			return changes, err
+			return changes, p.named(err)
+		}
+		c.Path = p.name(c.Path)
+		if p.where != "" {
+			c.Note = strings.TrimSpace(c.Note + "\n" + elsewhereNote(p.where))
 		}
 		changes = append(changes, c)
 	}
@@ -342,11 +415,19 @@ func (p hooksPlan) apply(root *os.Root, changes []Change) ([]Change, error) {
 		}
 		c, err := p.record.write(root)
 		if err != nil {
-			return changes, err
+			return changes, p.named(err)
 		}
+		c.Path = p.name(c.Path)
 		changes = append(changes, c)
 	}
 	return changes, nil
+}
+
+// elsewhereNote says what a change to the file Codex reads in a linked
+// worktree means.
+func elsewhereNote(where string) string {
+	return "This is the file Codex reads in this worktree: its hooks come from " + where +
+		", not from this worktree. If " + where + " is a checkout that tracks the file, this is an uncommitted change there."
 }
 
 func union(a, b []string) []string {
