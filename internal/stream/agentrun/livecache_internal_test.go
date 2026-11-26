@@ -24,6 +24,7 @@ const (
 	cacheAccount = "01CACHEACCOUNT"
 	bobAcct      = "BOB"
 	carolID      = "carol"
+	carolAcct    = "CAROL"
 	bobID        = "bob"
 	aFile        = "a.go"
 	bFile        = "b.go"
@@ -224,7 +225,7 @@ func TestLiveCacheStaleStartsOneRefresh(t *testing.T) {
 func TestLiveCacheTooOldAsksAtOnce(t *testing.T) {
 	dir, route, starts := cacheEnv(t, teammate{bobID, bobAcct, []string{aFile}})
 	ask(t, dir, aFile)
-	route.add(teammate{carolID, "CAROL", []string{aFile}})
+	route.add(teammate{carolID, carolAcct, []string{aFile}})
 	ageLive(t, dir, liveUsable+time.Second)
 	if got := ask(t, dir, aFile); got != aBobCarol {
 		t.Errorf("past liveUsable: %q", got)
@@ -240,7 +241,7 @@ func TestLiveCacheTooOldAsksAtOnce(t *testing.T) {
 func TestRefreshLive(t *testing.T) {
 	dir, route, _ := cacheEnv(t, teammate{bobID, bobAcct, []string{aFile}})
 	ask(t, dir, aFile)
-	route.add(teammate{carolID, "CAROL", []string{aFile, bFile}})
+	route.add(teammate{carolID, carolAcct, []string{aFile, bFile}})
 	mark := filepath.Join(dir, LiveCacheDir, liveMarkName(""))
 	if err := os.WriteFile(mark, nil, 0o600); err != nil {
 		t.Fatal(err)
