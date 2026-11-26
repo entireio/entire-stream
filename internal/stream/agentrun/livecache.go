@@ -54,6 +54,9 @@ const (
 type liveCache struct {
 	Account string               `json:"account,omitempty"`
 	Files   map[string]liveEntry `json:"files"`
+	// All is the repository's live sessions, listed without a filter (the
+	// shell check's count of others: liveOthers).
+	All *liveEntry `json:"all,omitempty"`
 }
 
 // liveEntry is what a query said of one file: the sessions that edited
@@ -146,6 +149,15 @@ func (cs cachedSession) live() livestream.LiveSession {
 	return s
 }
 
+// cachedOf is what the cache keeps of s.
+func cachedOf(s livestream.LiveSession) cachedSession {
+	cs := cachedSession{ID: s.SessionID, Agent: s.Agent, Task: s.FirstPrompt}
+	if s.Owner != nil {
+		cs.Login, cs.Label, cs.Account = s.Owner.Login, s.Owner.Label, s.Owner.Identity.AccountID
+	}
+	return cs
+}
+
 func accountOf(s livestream.LiveSession) string {
 	if s.Owner == nil {
 		return ""
@@ -165,11 +177,7 @@ func (c *liveCache) record(files []string, sessions []livestream.LiveSession, at
 			if !slices.Contains(s.Touching, f) {
 				continue
 			}
-			cs := cachedSession{ID: s.SessionID, Agent: s.Agent, Task: s.FirstPrompt}
-			if s.Owner != nil {
-				cs.Login, cs.Label, cs.Account = s.Owner.Login, s.Owner.Label, s.Owner.Identity.AccountID
-			}
-			e.Sessions = append(e.Sessions, cs)
+			e.Sessions = append(e.Sessions, cachedOf(s))
 		}
 		c.Files[f] = e
 	}
@@ -183,6 +191,9 @@ func writeLiveFile(dir *os.Root, name string, c liveCache, now time.Time) error 
 	merged := readLiveFile(dir, name)
 	if c.Account != "" {
 		merged.Account = c.Account
+	}
+	if c.All != nil && (merged.All == nil || !merged.All.At.After(c.All.At)) {
+		merged.All = c.All
 	}
 	for f, e := range c.Files {
 		if old, ok := merged.Files[f]; !ok || !old.At.After(e.At) {
@@ -256,12 +267,19 @@ func liveSessionsFor(ctx context.Context, o Options, project *Checkout, files []
 }
 
 // queryLive asks entire-api which live sessions edited files (in requests
-// of MaxTouching), and the login's account.
+// of MaxTouching; with none, the whole list), and the login's account.
 func queryLive(ctx context.Context, o Options, repo string, files []string) ([]livestream.LiveSession, string, error) {
 	creds := newCredentials(o, repo)
 	client := livestream.NewClient(livestream.Config{Credentials: creds})
 	defer client.Close()
 	var sessions []livestream.LiveSession
+	if len(files) == 0 { // the whole list
+		got, err := client.LiveSessions(ctx, nil)
+		if err != nil {
+			return nil, "", fmt.Errorf("list live sessions: %s", strip(err.Error()))
+		}
+		sessions = got
+	}
 	for chunk := range slices.Chunk(files, livestream.MaxTouching) {
 		got, err := client.LiveSessions(ctx, chunk)
 		if err != nil {

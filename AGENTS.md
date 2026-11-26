@@ -11,8 +11,8 @@ streams.
   [--live]`, `entire stream agent-help`, `entire stream agent-guide`,
   `entire stream init-agents [--pi] [--claude] [--codex] [--opencode]`, and
   the hidden `entire stream check-edit`). It installs no hooks of its own
-  accord: Pi's extension, Claude Code's `PreToolUse` and `PostToolUse`
-  and Codex's `PreToolUse` hooks
+  accord: Pi's extension, Claude Code's and Codex's `PreToolUse` and
+  `PostToolUse` hooks
   (project files) and OpenCode's plugin, which run the per-edit check, are
   written only on the user's `init-agents` flags.
 - `tools/stream-replay`: developer tool, not shipped. It replays a

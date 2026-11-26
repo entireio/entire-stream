@@ -714,25 +714,26 @@ Missing features, gaps for less common options, and robustness.
 - **95. A per-edit check through hooks, opt-in.** _(Agent guide)_ Done
     for Claude Code: `entire stream init-agents --claude` adds a
     `PreToolUse` and a `PostToolUse` hook for
-    `Edit`/`Write`/`MultiEdit`/`NotebookEdit` to the project's
+    `Edit`/`Write`/`MultiEdit`/`NotebookEdit`/`Bash` to the project's
     `.claude/settings.json` (merged, the user's entries kept), running the
     hidden `entire stream check-edit --agent claude`, which asks the user
     when another live session edited the file, until an edit of it has run
     in the session (spec, "entire stream"). Headless (`claude -p`, the
     Agent SDK) it pauses once, as for Codex: an ask would be a denial
     every time there. The hook's `ask` dialog was seen live in Claude
-    Code's TUI (auto mode). Left: edits made with shell commands aren't
-    checked (follow-up 97's list); calls sent before the
+    Code's TUI (auto mode). Left: edits made with shell commands are
+    checked only best effort (follow-up 97's list); calls sent before the
     agent saw a pause go through (pause once, never a block). Where: `internal/agentguide`, `internal/stream/agentrun`
     (`editcheck.go`).
 
 - **97. Hooks for the other agents.** _(Agent guide)_ What: the per-edit
     check of 95 for the other agents, through each one's own hook or
     extension mechanism. Done for Pi (`init-agents --pi`: an extension
-    asking the user), Codex (`init-agents --codex`: a `PreToolUse` hook in
-    `.codex/hooks.json` for `apply_patch`, denying the first try with a
-    reason telling the model to stop and tell the user; the next goes
-    through) and OpenCode 1 and 2 (`init-agents --opencode`: a plugin,
+    asking the user), Codex (`init-agents --codex`: a `PreToolUse` and a
+    `PostToolUse` hook in `.codex/hooks.json` for `apply_patch` and its
+    shell tool (`Bash`), denying the first try with a reason telling the
+    model to stop and tell the user; the next goes through; after a shell
+    command, its changes are checked) and OpenCode 1 and 2 (`init-agents --opencode`: a plugin,
     `.opencode/plugins/entire-stream.js`, doing the same through
     `check-edit`). Why it matters: in live runs Pi (0.70.2, haiku and opus)
     had the guide in its context and still edited without the check, every
@@ -750,13 +751,23 @@ Missing features, gaps for less common options, and robustness.
     - OpenCode 2's `apply_patch` is handled like 1's (`patchText`) but
       wasn't seen in 2.4.1 (its models used `edit` and `write`); its
       `execute` code tool, which can write files from code, isn't checked.
-    - Shell commands: the hooks and the plugin take the edit tools only,
-      so a file a shell command writes (a heredoc, `sed -i`, a script, a
-      formatter) isn't checked; the guide's `list --live --touching`
-      before editing still asks the agent to. Checking them (the files a
-      command names to write, before it runs, and what it changed, after)
-      comes separately. Pi's `bash` isn't checked either (its extension
-      reads `edit` and `write` only).
+    - Shell commands, beyond what `agentguide.ScanShell` reads (their
+      redirections and the usual file commands, literal paths only): what
+      a script, an editor, a formatter (`gofmt -w`, `prettier --write`), a
+      build, a code generator, `git apply` or a `git checkout` without
+      `--` writes (`git checkout -- PATHS` and `git restore` are read); paths in variables, globs or command substitutions; a `cd`
+      it can't follow; more than one level of `sh -c`. Pi's `bash` isn't
+      checked at all (its extension reads `edit` and `write` only).
+      Inline interpreter scripts name candidates only by their quoted
+      strings (a path built from variables isn't seen before); the check
+      after a shell command (git status, size and time) sees what it
+      changed but not a background process's later writes, files outside
+      the checkout or ignored by git, a change keeping size and time, or
+      one past the first 2000 changed paths (in path order) of a large
+      working tree; it costs a `git status` before and after each shell
+      command while teammates are live (~75 ms on 40k files);
+      Codex's `systemMessage` after a tool wasn't seen printed by `codex
+      exec` (the model got the context and told the user).
     - For Pi: a Pi started below the checkout's root (it loads
       `.pi/extensions` from the folder it starts in only).
       Pi before 0.71.0 shows the block reason twice in its TUI after the
@@ -779,6 +790,16 @@ Missing features, gaps for less common options, and robustness.
       -lc`, hence the POSIX command's own `sh -c` (fish doesn't let `||
       true` catch a missing command). Claude Code's command uses `${…:-}` and relies on
       Claude Code running hooks with `/bin/sh` (Git Bash on Windows).
+    - Inline scripts' write-shaped calls are matched by call form after
+      taking out comments and prose strings; a write through an alias
+      (`w = open; w(p, "w")`) or a variable method (`p.rename(q)` on a
+      non-Path object, Ruby's `File.open(p, mode)` with a variable mode)
+      isn't seen before the command (the check after it sees it).
+      Also missed before the command (and caught by the check after it):
+      a write inside a JavaScript template literal's `${ … }` holding a
+      space (the literal reads as prose), and an `-e`/`-c` script in shell
+      double quotes with `\"` escapes (its text keeps the backslashes, so
+      its strings don't pair).
     - Paths that differ from a teammate's only in letter case on a
       case-insensitive disk (macOS): the server compares paths exactly, so
       `SRC/a.ts` and `src/a.ts` don't match (the same holds for the
@@ -1220,7 +1241,11 @@ Edge cases, checks and tidying.
     agent-side parser in each agent package (`internal/claude`,
     `internal/codex`), behind `EditNaming`, deterministic from the
     transcript (a format bump); or, coarser, the stream comparing `git
-    status` before and after each shell command.
+    status` before and after each shell command. (The per-edit check of
+    `init-agents --claude/--codex/--opencode` already reads shell commands'
+    writes best effort, `agentguide.ScanShell`, before they run; the
+    streamed sessions still don't send them as `files.edited`, so a
+    teammate's shell writes aren't found.)
 
 - **81. `files.edited` in the replay tool.** _(Edited files)_ What: have `tools/stream-replay` set
     `Edits` (the root and working folder from flags) and `--check` compare

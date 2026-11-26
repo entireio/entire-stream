@@ -83,7 +83,7 @@ Dependencies point down only. No package imports a sibling or a package above it
 | `internal/trigger` | Native file notifications on folders, the debounce, the end settle | Sessions, transcripts, agents, HTTP | `localfs`, `fsnotify` |
 | `internal/entireapi` | Token and repo target from the `entire` CLI, caching | Everything else | stdlib (`os/exec`) |
 | `internal/stream` | `entire stream`: a cobra root that only lists its subcommands; `list`, which gathers every agent's sessions; `version`, `agent-help`, `agent-guide`, `init-agents`, `check-edit` | Any agent's internals | `agentguide`, `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) |
-| `internal/agentguide` | The guide for coding agents and `init-agents`' writing of it (`.entire/stream-guide.md`, its block in `AGENTS.md` and `CLAUDE.md`, and with `--pi` the Pi extension `.pi/extensions/entire-stream.ts`; with `--claude`, `--codex`, `--opencode` the edit check's hooks and plugin), and `check-edit`'s reading of a hook's input and its answer | Any agent's internals, the network | `localfs`, `yuin/goldmark` |
+| `internal/agentguide` | The guide for coding agents and `init-agents`' writing of it (`.entire/stream-guide.md`, its block in `AGENTS.md` and `CLAUDE.md`, and with `--pi` the Pi extension `.pi/extensions/entire-stream.ts`; with `--claude`, `--codex`, `--opencode` the edit check's hooks and plugin), and `check-edit`'s reading of a hook's input and its answer | Any agent's internals, the network | `localfs`, `yuin/goldmark`, `mvdan.cc/sh/v3/syntax` |
 | `internal/stream/claude` (and `stream/pi`, `stream/droid`, `stream/cursor`) | One agent's command (`entire stream claude`): its flags and `-h`, the reading of claude's arguments, its run and `List` | Another agent | `stream/agentrun`, `internal/claude`, `spf13/cobra` |
 | `internal/stream/agentrun` | What the agent commands share: the checkout (git) and its state folder, the stream (`StartStreaming`), running the agent (`Launch`), the status and its logs, and `list --live` (`ListLive`) | Any agent | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` |
 
@@ -939,13 +939,11 @@ before every file edit in Claude Code, Codex and OpenCode, through each
 one's own mechanism, as project files the team shares when committed:
 
 - Claude Code: a `PreToolUse` and a `PostToolUse` group in
-  `.claude/settings.json`, matcher `Edit|Write|MultiEdit|NotebookEdit`.
-  Codex: a `PreToolUse` group in `.codex/hooks.json`, matcher
-  `apply_patch|Edit|Write` (Codex's `apply_patch` answers to `Edit` and
-  `Write` too). The matchers take the edit tools only: a shell command's
-  writes aren't checked by the hooks (the guide's `list --live --touching`
-  before editing still covers them; the shell check comes separately,
-  follow-up 97). Codex's runs `sh -c 'entire stream check-edit --agent
+  `.claude/settings.json`, matcher `Edit|Write|MultiEdit|NotebookEdit|Bash`.
+  Codex: a `PreToolUse` and a `PostToolUse` group in `.codex/hooks.json`,
+  matcher `apply_patch|Edit|Write|Bash` (Codex's `apply_patch` answers to
+  `Edit` and `Write` too, its shell tool to `Bash`; after a tool ran only a
+  shell command's changes are checked). Codex's runs `sh -c 'entire stream check-edit --agent
   codex 2>/dev/null || true'`, Claude Code's `entire stream check-edit
   --agent claude --entrypoint "${CLAUDE_CODE_ENTRYPOINT:-}" --parent-codex
   "${CODEX_THREAD_ID:-}" 2>/dev/null || true` (timeout 10 s; the
@@ -1091,8 +1089,8 @@ one's own mechanism, as project files the team shares when committed:
   limit (above check-edit's 5 s budget, `agentguide.CheckEditBudget`, and
   `entire`'s start: a pause check-edit remembers is one the plugin waits
   for; the hooks' 10 s timeout leaves the same room), catches everything,
-  and throws only the reason of a `deny`. Its shell tools (1's `bash`,
-  2's `shell`) aren't checked. On
+  and throws only the reason of a `deny`. A shell command's `workdir` (1's
+  and 2's `bash` and `shell`) is the `cwd` it sends. On
   POSIX it starts `entire` in a process group of its own and the limit
   kills the group, since `entire` runs `entire-stream` as its child. On its
   first run OpenCode 1 writes `.opencode/package.json`,
@@ -1128,7 +1126,7 @@ parent_thread_id` in Codex's home: the one the hook's `transcript_path`
 else `$CODEX_HOME`, else `~/.codex` (older entire CLIs don't forward
 `CODEX_HOME` to plugins: follow-up 93). Each rollout is found newest day
 first and the lookup is bounded by the check's 5 s; it runs only for a
-hook with files (measured: about 0.1 ms with
+hook with files or a shell command (measured: about 0.1 ms with
 `transcript_path`, 0.3 ms for today's rollout without it, 45 ms for an
 ID absent from three years of sessions). OpenCode's subagents (child
 sessions) aren't streamed: the plugin sends a child's session as the top
@@ -1146,9 +1144,13 @@ can be paused once about its own parent: the check can't tell them apart
 then.
 Droid's and Cursor's subagents aren't streamed, and Pi has none. Another
 session's family is grouped the same way (its root's ID and owner): named
-once in a pause, and remembered once, so a teammate's new
+once in a pause or a warning, and remembered once, so a teammate's new
 subagent on a file the user let through for that teammate doesn't pause
-again. The
+again. After a shell command, a file the session was paused on before it
+ran and let go ahead (Codex's deny then the retry, or Claude Code's ask
+once the edit ran) isn't warned about again; an ask alone isn't a
+go-ahead (the user may have said No), so a script that then changes the
+file is told. The
 user's other sessions (`you`, not `self`) pause the edit like a teammate's,
 named as the user's own, as Pi's extension names them: a second agent of
 the same user on the same file is worth the same question.
@@ -1201,13 +1203,15 @@ check-edit never answers `"allow"`, which in Claude Code would skip the
 user's own permission prompts: an edit that goes ahead gets no output.
 What it remembers is in `.entire/tmp/edit-checks/` (kept out of git,
 created without following links, files of mode 0600 named by a hash of
-what (a pause given, a question asked, the go-ahead), agent, agent session, file with links resolved, and the family
+what (a pause given, a question asked, the go-ahead, a warning after a
+command), agent, agent session, file with links resolved, and the family
 on it (a session with its subagents' streams, by root ID and owner);
 pruned past 30 days and past 1000 files). Families not yet paused about
 pause (interactive Claude Code: not yet let through): a new family on the file pauses about itself alone, and one
 leaving the file doesn't pause again about the others. A panic in the check is recovered (no output, exit
 0): its exit status 2 would be a blocking hook error. A hook input without `session_id` is remembered under
-the agent alone: the go-ahead still goes through.
+the agent alone: the go-ahead still goes through, and a later session
+without an ID isn't warned again about the same file and families.
 
 The pause is given once per family, file and agent session, recorded
 with `O_CREATE|O_EXCL` (which works on any file system): every later call
@@ -1216,7 +1220,11 @@ recorded as the go-ahead, so the check is never a block. The accepted
 trade-off: calls the agent sent before it saw the pause (parallel calls,
 or the next edit of the same message), and a call racing the one that
 records it, go through too. After a refused pause, a later edit of the
-file goes through as well (the user's No is the model's to follow). For interactive Claude
+file goes through as well (the user's No is the model's to follow); a
+script that then changes it is told after it ran, unless the agent's edit
+of the file already went through (below).
+A command whose only link to the file is an inline script
+naming it (it may only read it) isn't a go-ahead. For interactive Claude
 Code, the question is remembered per tool call, and only the edit of the
 call that asked (its `PostToolUse`) is the go-ahead: a No followed by
 another call's edit that failed open isn't. The memory is pruned least
@@ -1273,12 +1281,107 @@ long. Pause once, the own and parent sessions, the account check and
 failing open are as above: they apply to the cached sessions the same
 way.
 
-Shell commands aren't checked by these hooks: the matchers and the plugin
-take the edit tools only, so a file a shell command writes (a heredoc, `sed
--i`, a script) goes ahead unchecked, as it did before them; the guide's
-`list --live --touching` before editing still asks the agent to check.
-Checking shell commands (the files a command names to write, and what it
-changed, after it ran) comes separately (follow-up 97).
+Shell commands are checked too, best effort: Claude Code's `Bash` (in
+both groups' matchers), Codex's shell (its hook's `tool_name` is `Bash`)
+and OpenCode's `bash` (1) and `shell` (2) give check-edit the command
+(`tool_input.command`, or the plugin's `command`). A shell tool's command
+is always the shell's (an `apply_patch` call in it is read as below, and
+the rest of the command too); another tool's command that starts with
+`apply_patch` or `*** Begin Patch` (Codex's `apply_patch` tool) is read as
+a patch; a heredoc holding patch headers is the shell's;
+otherwise `agentguide.ScanShell` parses it with `mvdan.cc/sh/v3/syntax`
+(Bash's grammar: quoting, escapes, heredocs, lists, pipelines, subshells)
+and takes the files it writes or deletes: output redirections (`>`, `>>`,
+`>|`, `&>`, `&>>`, `<>`, on fd 1 or 2), `tee`, `sed -i` (GNU and BSD
+forms), `perl -i`, `cp`/`install` (the destination, and the source's name
+in it, since whether it is a folder isn't known), `mv` (both ends), `rm`,
+`unlink`, `shred`, `truncate` and `dd of=`, after `sudo`, `env`, `command`
+and the like (`sudo`'s and `env`'s options that take a value skipped), `git
+rm` (not `--cached`), `git mv`, `git checkout … -- PATHS` and `git
+restore` (unless only `--staged`; after `git -C DIR`), `ln` (the link, as
+`cp`'s destination), `patch FILE` (with `-o`, only its output; a patch
+on standard input isn't read), `apply_patch` called through the shell (`cd DIR &&
+apply_patch <<'EOF'`, its patch's files from the `cd`'s folder), and one
+level into `sh -c`/`bash -c`. `perl` counts only with `-i` in a cluster of switches
+(`-pi`, `-i.bak`; the values of `-M`, `-I` and the like are not read as
+switches). A function's body is not read (it runs only if called).
+Relative paths follow a `cd` to a literal folder (a subshell's `cd` stays
+in it); after any other `cd`, or a `cd` inside `if`, `for`, `while` or
+`case`, relative paths are left out. A command over 256 KiB names
+nothing, and at most 300 files are checked per edit (deduplicated in
+linear time: a 4 MiB command takes milliseconds). Only literal words count: a path
+with a variable, a command substitution, a glob or a leading `~` is left
+out, as is a command that doesn't parse. `touch` isn't counted (it changes
+no content). A command naming no file it writes makes no lookup (no git,
+no network); one naming files is checked like an edit of them, with the
+same rules per agent, and the reason says a shell command writes the
+file. Seen live, a heredoc (`cat > route.ts <<'EOF'`) paused in Claude
+Code (`claude -p`; its retry after "go ahead" went through), Codex, and
+OpenCode 1.19.6 and 2.4.1. What a script, an editor, a formatter, a build
+or a code generator writes isn't seen beforehand (follow-up 97).
+
+An interpreter run on inline code (`python`/`python3`, `node`, `bun`,
+`deno eval`, `ruby`, `perl`, `php`, `Rscript`, `lua`… fed a heredoc, a
+here-string or `-c`/`-e`/`--eval` code) names candidate files: the script's
+quoted strings that look like paths (a folder or an extension in them, no
+URL, no "v1.0"), from the command's folder, at most 50 per script
+(`ScanShell`'s `Named`), and only when the script holds a write-shaped call
+(`agentguide.writeShaped`: Python's `open(…, 'w'/'a'/'x'/'+')`,
+`write_text`, `shutil`, `os.remove`/`rename`; Node's `writeFile`,
+`appendFile`, `createWriteStream`, `rename`, `unlink`, `rm`; Ruby's
+`File.write`, `FileUtils`; Perl's `open(… '>' …)`, `unlink`; PHP's
+`file_put_contents`, `fopen(…, 'w')`; R's and Lua's writers). Whether it
+writes the files it names can't be told; a script that only reads
+(`json.load(open('package.json'))`) names none and isn't paused: the check
+after the command sees what it changed. The reason says a script the
+command runs names the file. Plain reads (`cat`, `grep`) name nothing.
+
+After a shell command, what it actually changed is checked
+(`agentrun.ShellBefore`/`ShellAfter`): Claude Code's and Codex's
+`PostToolUse` (same matcher; for Codex only shell commands are checked
+after), OpenCode 1's `tool.execute.after` and 2's `execute.after`, paired
+with the hook before by the tool call's ID (`tool_use_id`, the plugin's
+`callID`/`id`). Before the command, check-edit finds the checkout by
+stats (the nearest `.git`), and counts the live sessions besides the
+agent's own on the repository from the live-session cache above (its
+list of the repository's sessions, unfiltered, beside the per-file
+entries), refreshed from the server's list at most every 10 s. The list
+holds the sessions (IDs, agents and owners' accounts, and the login's
+account) and is shared by the checkout's agent sessions, so each leaves
+out its own session when it reads it. With none it does nothing more (about 9 ms per command,
+the process start included, plus, for a Codex hook, the sub-agent lookup
+above); with some it notes the working tree's
+changed files (`git status`, untracked ones too) with their size and
+time, in `.entire/tmp/edit-checks/shell/` per call (notes of commands that
+never ended are pruned after an hour, and beyond the newest 100). After
+the command, the files whose state differs (new in `git status`, gone from
+it, or another size or time; at most 100) are asked about, and those
+another live session edited are told once per file, family and agent
+session, and not for a family the agent's edit of the file already went
+ahead past (the go-ahead above; a refused pause or a No isn't one): to Claude Code and Codex as `systemMessage` (shown to the
+user) and `hookSpecificOutput.additionalContext` (given to the model),
+which both accept after a tool ran (Codex's
+`codex-rs/hooks/src/engine/output_parser.rs`) without refusing anything;
+in OpenCode appended to the tool's output (1: `output.output`; 2:
+`result.content`, which the model reads). It can't catch what changes
+outside the command (a background process, a write after it returned),
+files outside the checkout or that git ignores, or a change that keeps a
+file's size and time; and what another local process changed while the
+command ran (another agent session in the same checkout, an editor's
+save) is told as the command's change (the warning says "this command
+just changed", which is then wrong about who). A file the session was
+paused on before the command ran, and let go ahead, isn't told again. A note holds at most 2000 files, the first in path
+order: when a note was cut, only the range of paths both notes cover is
+compared (up to the smaller last path), so a change past it is missed
+rather than a file past it taken for changed. The cost while other live
+sessions are on the repository is one `git status` before and one after
+each shell command: about 25 ms each in a small repository, about 75 ms in
+a 40,000-file one (measured with the binary, median of 20); within the
+5 s budget, and a check that runs out lets the command go and says
+nothing. Seen live: a Python heredoc that built the path at
+run time (no pause before) was told after in `claude -p` (the model named
+bob, the agent and the file), `codex exec`, and OpenCode 1.19.6 and
+2.4.1; a command that changed nothing was silent.
 
 `--context NAME` is on `claude` and `list --live`
 (`ENTIRE_CONTEXT` works too; the CLI's global `entire --context NAME stream

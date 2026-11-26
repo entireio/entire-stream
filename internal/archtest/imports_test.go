@@ -133,6 +133,8 @@ var layers = []layer{
 		"github.com/yuin/goldmark/ast",
 		"github.com/yuin/goldmark/parser",
 		"github.com/yuin/goldmark/text",
+		// check-edit's reading of the files a shell command writes.
+		"mvdan.cc/sh/v3/syntax",
 		// a file's hard links on Windows (its FileInfo doesn't say).
 		"golang.org/x/sys/windows",
 	}},

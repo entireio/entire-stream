@@ -25,29 +25,40 @@ const steps = JSON.parse(process.argv[3]);
 const out = { steps: [], setupWithoutTool: null, clientCalls: 0 };
 try { await plugin.setup({}); } catch (e) { out.setupWithoutTool = String(e && e.message); }
 for (const s of steps) {
-  let hook;
+  let hook, result;
   // A fake client whose sessions have the parents s.parents names, read
   // through either of the SDK's shapes.
   // Its first s.failFirst calls (counted over all steps) fail.
   const client = s.parents ? { session: { get: async (a) => { out.clientCalls++; if (out.clientCalls <= (s.failFirst || 0)) throw new Error("busy"); const id = a.path ? a.path.id : a.sessionID; return { data: { id, parentID: s.parents[id] } }; } } } : undefined;
   if (s.shape === "v1") {
     const hooks = await plugin.server({ directory: s.cwd, worktree: s.cwd, client });
-    hook = () => hooks["tool.execute.before"]({ tool: s.tool, sessionID: s.session, callID: "c" }, { args: s.args });
+    if (s.after) {
+      const o = { title: "", output: "ran", metadata: {} };
+      hook = async () => { await hooks["tool.execute.after"]({ tool: s.tool, sessionID: s.session, callID: "c", args: s.args }, o); result = o.output; };
+    } else {
+      hook = () => hooks["tool.execute.before"]({ tool: s.tool, sessionID: s.session, callID: "c" }, { args: s.args });
+    }
   } else {
     const registered = {};
     await plugin.setup({ location: { directory: s.cwd }, client, tool: { hook: async (name, fn) => { registered[name] = fn; } } });
-    hook = () => registered["execute.before"]({ tool: s.tool, sessionID: s.session, agent: "build", id: "c", input: s.args });
+    if (s.after) {
+      const e = { tool: s.tool, sessionID: s.session, agent: "build", id: "c", input: s.args, status: "completed", result: { output: "ran", content: [{ type: "text", text: "ran" }] } };
+      hook = async () => { await registered["execute.after"](e); result = JSON.stringify(e.result.content); };
+    } else {
+      hook = () => registered["execute.before"]({ tool: s.tool, sessionID: s.session, agent: "build", id: "c", input: s.args });
+    }
   }
   const start = Date.now();
   let threw = null;
   try { await hook(); } catch (e) { threw = String(e && e.message); }
-  out.steps.push({ threw, ms: Date.now() - start });
+  out.steps.push({ threw, ms: Date.now() - start, result: result ?? null });
 }
 console.log(JSON.stringify(out));
 `
 
 type ocStep struct {
 	Shape   string         `json:"shape"` // v1 or v2
+	After   bool           `json:"after"` // the hook after the tool ran
 	Tool    string         `json:"tool"`
 	Session string         `json:"session"`
 	Args    map[string]any `json:"args"`
@@ -60,8 +71,9 @@ type ocStep struct {
 
 type ocOutcome struct {
 	Steps []struct {
-		Threw *string `json:"threw"`
-		Ms    int     `json:"ms"`
+		Threw  *string `json:"threw"`
+		Ms     int     `json:"ms"`
+		Result *string `json:"result"` // after: the tool's output as the model gets it
 	} `json:"steps"`
 	SetupWithoutTool *string `json:"setupWithoutTool"`
 	ClientCalls      int     `json:"clientCalls"`
@@ -142,8 +154,8 @@ const denyAnswer = `printf '%s' '{"hookSpecificOutput":{"hookEventName":"PreTool
 // A pause from check-edit is thrown (its reason the error's message), in
 // both of OpenCode's shapes, for each file-editing tool; check-edit gets
 // the session's folder, its ID, the tool and the files on its standard
-// input, and ENTIRE_STREAM_SELF in its environment. Other tools, the
-// shell tools too, don't run it.
+// input, and ENTIRE_STREAM_SELF in its environment. Other tools don't run
+// it.
 func TestOpenCodePluginPausesWhatCheckEditPauses(t *testing.T) {
 	t.Parallel()
 	steps := []ocStep{
@@ -152,12 +164,12 @@ func TestOpenCodePluginPausesWhatCheckEditPauses(t *testing.T) {
 		{Shape: "v1", Tool: writeTool, Session: "ses_3", Args: map[string]any{filePathKey: "/abs/b.go", "content": "y"}},
 		{Shape: "v1", Tool: "multiedit", Session: "ses_4", Args: map[string]any{filePathKey: "/abs/c.go", "edits": []any{map[string]any{filePathKey: "/abs/c.go"}}}},
 		{Shape: "v2", Tool: "apply_patch", Session: "ses_5", Args: map[string]any{"patchText": "*** Begin Patch\n*** Update File: a.go\n*** End Patch"}},
-		{Shape: "v1", Tool: readTool, Session: "ses_6", Args: map[string]any{filePathKey: absA}},
-		{Shape: "v2", Tool: "grep", Session: "ses_7", Args: map[string]any{"pattern": "x"}},
-		{Shape: "v2", Tool: shellTool, Session: "ses_8", Args: map[string]any{commandHook: "sed -i s/a/b/ a.go"}},
-		{Shape: "v1", Tool: bashName, Session: "ses_9", Args: map[string]any{commandHook: "cat > a.go <<'EOF'\nx\nEOF", "description": writeTool}},
+		{Shape: "v2", Tool: shellTool, Session: "ses_6", Args: map[string]any{commandHook: "sed -i s/a/b/ a.go"}},
+		{Shape: "v1", Tool: bashName, Session: "ses_7", Args: map[string]any{commandHook: "cat > a.go <<'EOF'\nx\nEOF", "description": writeTool}},
+		{Shape: "v1", Tool: readTool, Session: "ses_8", Args: map[string]any{filePathKey: absA}},
+		{Shape: "v2", Tool: "grep", Session: "ses_9", Args: map[string]any{"pattern": "x"}},
 	}
-	const checked = 5 // the edits
+	const checked = 7 // the edits and the shell commands
 	got, calls := runOpenCodePlugin(t, denyAnswer, steps...)
 	for i, s := range got.Steps {
 		edits := i < checked
@@ -178,6 +190,7 @@ func TestOpenCodePluginPausesWhatCheckEditPauses(t *testing.T) {
 			Tool      string   `json:"tool"`
 			Paths     []string `json:"paths"`
 			PatchText string   `json:"patchText"`
+			Command   string   `json:"command"`
 		}
 		if err := json.Unmarshal([]byte(calls[3*i+1]), &req); err != nil {
 			t.Fatalf("call %d: stdin %q: %v", i, calls[3*i+1], err)
@@ -185,7 +198,7 @@ func TestOpenCodePluginPausesWhatCheckEditPauses(t *testing.T) {
 		if req.SessionID != steps[i].Session || req.Tool != steps[i].Tool || req.Cwd == "" {
 			t.Errorf("call %d: %+v", i, req)
 		}
-		if i == 4 && !strings.Contains(req.PatchText, "*** Update File: a.go") || i < 4 && len(req.Paths) == 0 {
+		if i == 4 && !strings.Contains(req.PatchText, "*** Update File: a.go") || i < 4 && len(req.Paths) == 0 || i > 4 && req.Command != steps[i].Args["command"] {
 			t.Errorf("call %d: no files: %+v", i, req)
 		}
 		if calls[3*i+2] != "self=run:checkout" {
@@ -257,6 +270,38 @@ func TestOpenCodePluginTimeLimit(t *testing.T) {
 	}
 }
 
+// After a shell command, check-edit's warning is added to what the model
+// reads (OpenCode 1's output, 2's content), and check-edit is told it is
+// after (hook_event_name) with the call's ID; other tools aren't checked
+// after, and nothing is ever thrown there.
+func TestOpenCodePluginWarnsAfterAShellCommand(t *testing.T) {
+	t.Parallel()
+	warn := `printf '%s' '{"systemMessage":"W","hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"entire stream: this command just changed \"src/a.go\""}}'`
+	steps := []ocStep{
+		{Shape: "v1", After: true, Tool: bashName, Session: "s1", Args: map[string]any{commandHook: "python3 make.py"}},
+		{Shape: "v2", After: true, Tool: shellTool, Session: "s2", Args: map[string]any{commandHook: "python3 make.py"}},
+		{Shape: "v1", After: true, Tool: editTool, Session: "s3", Args: map[string]any{filePathKey: absA}},
+	}
+	got, calls := runOpenCodePlugin(t, warn, steps...)
+	for i, s := range got.Steps {
+		if s.Threw != nil {
+			t.Errorf("step %d threw %q", i, *s.Threw)
+		}
+	}
+	if r := got.Steps[0].Result; r == nil || !strings.HasPrefix(*r, "ran\n\nentire stream: this command just changed") {
+		t.Errorf("OpenCode 1's output: %v", r)
+	}
+	if r := got.Steps[1].Result; r == nil || !strings.Contains(*r, `"text":"ran"`) || !strings.Contains(*r, "just changed") {
+		t.Errorf("OpenCode 2's content: %v", r)
+	}
+	if r := got.Steps[2].Result; r == nil || *r != "ran" {
+		t.Errorf("an edit tool's output changed after: %v", r)
+	}
+	if len(calls) != 2*3 || !strings.Contains(calls[1], `"hook_event_name":"PostToolUse"`) || !strings.Contains(calls[1], `"tool_use_id":"c"`) {
+		t.Errorf("entire got %q", calls)
+	}
+}
+
 // The agents' limits on check-edit leave room above its own budget: a
 // pause check-edit remembers (shown once) is never cut off before the
 // agent gets it. OpenCode's plugin keeps its own limit; Claude Code and
@@ -280,8 +325,38 @@ func TestHookLimitsAboveCheckEditBudget(t *testing.T) {
 	}
 }
 
-// shellTool is OpenCode 2's shell tool.
-const shellTool = "shell"
+// A shell command's workdir (OpenCode 1's and 2's bash and shell tools) is
+// where check-edit reads its relative paths from.
+func TestOpenCodePluginShellWorkdir(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	steps := []ocStep{
+		{Shape: "v1", Tool: bashName, Session: "s1", Cwd: dir, Args: map[string]any{commandHook: echoToA, "workdir": "sub"}},
+		{Shape: "v2", Tool: shellTool, Session: "s2", Cwd: dir, Args: map[string]any{commandHook: echoToA, "workdir": filepath.Join(dir, "sub")}},
+		{Shape: "v2", Tool: shellTool, Session: "s3", Cwd: dir, Args: map[string]any{commandHook: echoToA}},
+	}
+	_, calls := runOpenCodePlugin(t, "true", steps...)
+	if len(calls) != 3*3 {
+		t.Fatalf("entire got %q", calls)
+	}
+	for i, want := range []string{filepath.Join(dir, "sub"), filepath.Join(dir, "sub"), dir} {
+		var req struct {
+			Cwd string `json:"cwd"`
+		}
+		if err := json.Unmarshal([]byte(calls[3*i+1]), &req); err != nil || req.Cwd != want {
+			t.Errorf("step %d: cwd %q (%v), want %q", i, req.Cwd, err, want)
+		}
+	}
+}
+
+// Values the plugin tests share.
+const (
+	shellTool = "shell"
+	echoToA   = "echo x > a.go"
+)
 
 // A subagent's (child) session is checked as its parent's, the top of its
 // parentID chain as OpenCode's client reads it, so a file the parent was

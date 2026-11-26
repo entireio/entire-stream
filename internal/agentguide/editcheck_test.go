@@ -69,7 +69,7 @@ func TestEditReasonLetsTheUsersAnswerDecide(t *testing.T) {
 		true:  {"Allow the edit if you want it despite that session", "If it is refused: stop, tell the user the owner's login (name it), the agent and the file"},
 		false: {"Only if the user's own message in this conversation said to go ahead with this file despite that session, edit it again now", "Otherwise stop: tell the user the owner's login (name it), the agent and the file"},
 	} {
-		r := EditReason(ask, o)
+		r := EditReason(ask, Edit{}, o)
 		for _, w := range append(want, `"bob"`, `"Claude Code"`, `"src/a.go"`, `"Add pagination"`, dataNote) {
 			if !strings.Contains(r, w) {
 				t.Errorf("ask %v: %q doesn't say %q", ask, r, w)
@@ -107,6 +107,39 @@ func TestGuideLetsTheUsersAnswerDecide(t *testing.T) {
 		}
 	}
 }
+
+// A shell tool's command (Claude Code's and Codex's Bash, OpenCode's bash
+// and shell) names the files it writes, from the hook's cwd, as a shell
+// write; Codex's apply_patch run through its shell is still a patch.
+func TestParseEditShellCommands(t *testing.T) {
+	t.Parallel()
+	skipOnWindows(t, "Unix paths")
+	for in, want := range map[string]struct {
+		paths []string
+		shell bool
+	}{
+		`{"cwd":"/repo","session_id":"s","tool_name":"Bash","tool_input":{"command":"cat > src/a.go <<'EOF'\nx\nEOF","description":"write"}}`:                             {[]string{repoA}, true},
+		`{"cwd":"/repo","session_id":"s","tool_name":"Bash","tool_input":{"command":"cd src && sed -i s/a/b/ a.go"}}`:                                                     {[]string{repoA}, true},
+		`{"cwd":"/repo","session_id":"s","tool":"shell","paths":[],"command":"rm -f old.go"}`:                                                                             {[]string{"/repo/old.go"}, true},
+		`{"cwd":"/repo","session_id":"s","tool_name":"Bash","tool_input":{"command":"apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: n.go\n+x\n*** End Patch\nEOF"}}`: {[]string{"/repo/n.go"}, true},
+		// A shell command starting with apply_patch is still read whole.
+		`{"cwd":"/repo","session_id":"s","tool_name":"Bash","tool_input":{"command":"apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: n.go\n+x\n*** End Patch\nEOF\nrm src/a.go"}}`: {[]string{"/repo/n.go", repoA}, true},
+		`{"cwd":"/repo","session_id":"s","tool_name":"Bash","tool_input":{"command":"apply_patch_gen > src/a.go"}}`:                                                                    {[]string{repoA}, true},
+		// Codex's apply_patch tool (not a shell): its command is the patch.
+		`{"cwd":"/repo","session_id":"s","tool_name":"apply_patch","tool_input":{"command":"*** Begin Patch\n*** Add File: p.go\n+x\n*** End Patch"}}`: {[]string{"/repo/p.go"}, false},
+		// A heredoc holding patch headers is the shell's, not a patch.
+		`{"cwd":"/repo","session_id":"s","tool_name":"Bash","tool_input":{"command":"cat > notes.md <<'EOF'\n*** Update File: other.go\nEOF"}}`: {[]string{"/repo/notes.md"}, true},
+		`{"cwd":"/repo","session_id":"s","tool_name":"Bash","tool_input":{"command":"cat src/a.go | grep x"}}`:                                  {nil, false},
+	} {
+		e, err := ParseEdit([]byte(in))
+		if err != nil || !slices.Equal(e.Paths, want.paths) || e.Shell != want.shell {
+			t.Errorf("ParseEdit(%s) = %q shell %v, %v; want %q shell %v", in, e.Paths, e.Shell, err, want.paths, want.shell)
+		}
+	}
+}
+
+// repoA is src/a.go in the tests' /repo.
+const repoA = "/repo/src/a.go"
 
 // Files and names the tests share.
 const (

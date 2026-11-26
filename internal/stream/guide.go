@@ -50,7 +50,7 @@ to replace a file there that isn't its own. --remove deletes it too (with or wit
 With --claude, --codex and --opencode it also sets up a check before every
 file edit in that agent, which runs entire stream check-edit: hooks in
 ` + agentguide.ClaudeSettingsFile + ` (Claude Code: PreToolUse and PostToolUse) or
-` + agentguide.CodexHooksFile + ` (Codex: PreToolUse), merged with what is there (the
+` + agentguide.CodexHooksFile + ` (Codex: PreToolUse and PostToolUse), merged with what is there (the
 user's keys and hooks kept as they are, its own groups added last, what it
 created recorded in ` + agentguide.HookRecordFile + `), and a plugin at
 ` + agentguide.OpenCodePluginFile + ` (OpenCode 1 and 2). When a teammate's
@@ -62,9 +62,13 @@ try, after you say to go ahead, goes through (every later try does: it
 never blocks). A new session on the file pauses about itself
 again. If the check can't run (no entire, no stream plugin, not logged in,
 no answer in 5 seconds), the edit goes ahead: silently, but for one note
-per session in Claude Code. Only the agents' edit tools are checked: a
-shell command's writes aren't (the guide's check before editing still
-covers them). Codex runs a project's hooks only once you trust them:
+per session in Claude Code. Shell commands (Claude Code's and Codex's Bash,
+OpenCode's bash and shell) are checked too, best effort: by the files
+their redirections, tee, sed -i, cp, mv, rm and the like name; a script
+or program they run isn't read, but files an inline script (python3 -
+<<EOF, node -e) names count, and after a shell command the agent is told
+of any file it changed that a teammate's live session is editing. Codex
+runs a project's hooks only once you trust them:
 start codex here, run /hooks, review entire stream's hook and trust it.
 In a linked git worktree Codex reads the primary checkout's
 ` + agentguide.CodexHooksFile + `, not the worktree's: --codex there writes
@@ -78,7 +82,7 @@ init-agents never writes them.
 // project's hooks only once they are trusted, and a hook it hasn't
 // reviewed is silently not run.
 var codexTrustNote = `Codex runs these hooks only once you trust them: start codex here, run /hooks,
-and review and trust entire stream's hook, PreToolUse
+and review and trust both of entire stream's hooks, PreToolUse and PostToolUse
 (` + "`" + agentguide.CheckEditCommand(agentguide.Codex) + "`" + `). Until then Codex edits without the check.
 Each teammate trusts them once.`
 

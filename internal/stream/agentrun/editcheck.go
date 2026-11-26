@@ -39,6 +39,10 @@ type EditCheck struct {
 	Stage     EditStage
 	// CallID is the tool call's ID (a question is remembered per call).
 	CallID string
+	// Candidate is set when the files are only named by an inline script
+	// the command runs: its going ahead isn't a go-ahead for them (the
+	// script may only read them).
+	Candidate bool
 	// Parents are the sessions of the agents that started this one: their
 	// families are its own.
 	Parents []string
@@ -268,8 +272,8 @@ func decideEditCheck(dir *os.Root, c EditCheck, overlaps []EditOverlap, families
 		return fresh, nil
 	case EditRan:
 		// The go-ahead: an edit ran after its own call asked (not one
-		// whose question was answered No and that failed open later): the
-		// user said yes to it.
+		// whose question was answered No and that failed open later), a
+		// script naming the file too: the user said yes to it.
 		return nil, each(func(i, j int) error {
 			if remembered(dir, askedOf(i, j)) {
 				return remember(dir, key(throughCheck, i, j))
@@ -307,7 +311,9 @@ func decideEditCheck(dir *os.Root, c EditCheck, overlaps []EditOverlap, families
 	if len(paused) > 0 {
 		return pending(func(i, j int) bool { return !paused[[2]int{i, j}] }), nil
 	}
-	_ = each(func(i, j int) error { return remember(dir, key(throughCheck, i, j)) }) //nolint:errcheck // best effort: the pause is remembered either way
+	if !c.Candidate {
+		_ = each(func(i, j int) error { return remember(dir, key(throughCheck, i, j)) }) //nolint:errcheck // not remembered: a later script's change is told
+	}
 	return nil, nil
 }
 
@@ -330,11 +336,12 @@ func rememberNew(dir *os.Root, name string) (bool, error) {
 	return true, nil
 }
 
-// The kinds of what CheckEdit remembers per file and family.
+// The kinds of what CheckEdit and ShellAfter remember per file and family.
 const (
 	pausedCheck  = "paused"
 	askedCheck   = "asked"
 	throughCheck = "through"
+	changedCheck = "changed"
 )
 
 // editCheckKey is the file in EditChecksDir that remembers kind, for the
