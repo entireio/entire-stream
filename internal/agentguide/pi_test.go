@@ -26,7 +26,7 @@ func TestInstallWritesThePiExtensionOnlyWithPi(t *testing.T) {
 	if got, want := changed(changes), "created "+PiExtensionFile; got != want {
 		t.Errorf("changes = %q, want %q", got, want)
 	}
-	if read(t, repo, PiExtensionFile) != PiExtension || !strings.HasPrefix(PiExtension, piMarker) {
+	if read(t, repo, PiExtensionFile) != PiExtension || !strings.HasPrefix(PiExtension, piFile.marker) {
 		t.Error("the file isn't PiExtension with its marker")
 	}
 	if changes, err := Install(repo, Options{Pi: true}); err != nil || len(changes) != 0 {
@@ -65,7 +65,7 @@ func TestRemoveKeepsOtherPiFiles(t *testing.T) {
 func TestInstallUpdatesItsOwnOlderExtension(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
-	write(t, repo, PiExtensionFile, piMarker+"; an older one\nexport default function () {}\n")
+	write(t, repo, PiExtensionFile, piFile.marker+"; an older one\nexport default function () {}\n")
 	changes, err := Install(repo, Options{Pi: true})
 	if err != nil {
 		t.Fatal(err)

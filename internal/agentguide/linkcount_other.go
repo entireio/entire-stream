@@ -1,9 +1,12 @@
-//go:build !unix
+//go:build !unix && !windows
 
 package agentguide
 
-import "io/fs"
+import (
+	"io/fs"
+	"os"
+)
 
-// linkCount is info's number of hard links, when the system says: this one
-// doesn't (in its FileInfo), so a hard link outside the pair goes unseen.
-func linkCount(fs.FileInfo) (uint64, bool) { return 0, false }
+// linkCount is the number of hard links of name, when the system says:
+// this one doesn't, so a hard link outside the pair goes unseen.
+func linkCount(*os.Root, string, fs.FileInfo) (uint64, bool) { return 0, false }

@@ -4,11 +4,13 @@ package agentguide
 
 import (
 	"io/fs"
+	"os"
 	"syscall"
 )
 
-// linkCount is info's number of hard links, when the system says.
-func linkCount(info fs.FileInfo) (uint64, bool) {
+// linkCount is the number of hard links of name (in root, info its Lstat),
+// when the system says.
+func linkCount(_ *os.Root, _ string, info fs.FileInfo) (uint64, bool) {
 	st, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
 		return 0, false

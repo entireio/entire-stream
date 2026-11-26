@@ -133,6 +133,8 @@ var layers = []layer{
 		"github.com/yuin/goldmark/ast",
 		"github.com/yuin/goldmark/parser",
 		"github.com/yuin/goldmark/text",
+		// a file's hard links on Windows (its FileInfo doesn't say).
+		"golang.org/x/sys/windows",
 	}},
 	{pkg: module + "/internal/stream", allowed: []string{
 		module + "/internal/agentguide",
