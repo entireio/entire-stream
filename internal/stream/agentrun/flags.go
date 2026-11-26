@@ -32,7 +32,18 @@ func defaults(flags *flag.FlagSet) string {
 }
 
 // Options are the flags of the commands that stream (the agent commands).
-type Options struct{ Context string }
+type Options struct {
+	Context string
+	// Self is the caller's own session as the agent running it tells it,
+	// for when SelfEnv doesn't reach the caller (not a flag).
+	Self AgentSelf
+	// Family is the session a live session's ID belongs to (its root):
+	// a session and the streams opened for its subagents are one family,
+	// left out together as the caller's own and named and remembered once
+	// as another's. The caller gives the agents' rule (not a flag); nil:
+	// every ID is its own.
+	Family func(sessionID string) string
+}
 
 func (o *Options) Define(flags *flag.FlagSet) {
 	flags.StringVar(&o.Context, "context", "", "Entire login `NAME` (default: $ENTIRE_CONTEXT, then the active one)")

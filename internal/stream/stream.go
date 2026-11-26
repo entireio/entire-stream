@@ -115,6 +115,11 @@ func newRootCmd(in io.Reader, out, errout io.Writer) *cobra.Command {
 		cmd.GroupID = otherGroup
 		root.AddCommand(cmd)
 	}
+	checkEdit := agentrun.Command(checkEditCmd, "Check an edit against teammates' live sessions (run by the hooks init-agents installs)", func(ctx context.Context, args []string) error {
+		return runCheckEdit(ctx, args, in, out, errout)
+	})
+	checkEdit.Hidden = true // run by agents' hooks, not people
+	root.AddCommand(checkEdit)
 	agentHelpCmd := agentrun.Command("agent-help", "Help for agents, as text or --json", func(_ context.Context, args []string) error {
 		asJSON := slices.Contains(args, "--json")
 		args = slices.DeleteFunc(slices.Clone(args), func(a string) bool { return a == "--json" })
