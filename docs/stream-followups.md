@@ -711,37 +711,79 @@ Missing features, gaps for less common options, and robustness.
     `entire stream init-agents` puts a guide saying so in the repo's
     `AGENTS.md` and `CLAUDE.md` (follow-ups 95 to 99).
 
-- **95. A per-edit check through hooks, opt-in.** _(Agent guide)_ What: an
-    `entire stream init-agents --hooks` that also adds a Claude Code
-    `PreToolUse` hook for `Write`/`Edit`/`MultiEdit`/`NotebookEdit` (as
-    brain's `init-agents` adds `hook pre-edit`), running the `--touching`
-    check on the file about to be edited and giving the agent the answer.
-    Why: the guide relies on the agent following it; a hook checks every
-    edit. It writes `.claude/settings.json`, so it stays opt-in and needs
-    its own review (a second exception to passive observation). Where:
-    `internal/agentguide`, a hidden `entire stream` subcommand the hook
-    runs. Pi's has been built this way (97: `init-agents --pi`, the
-    user's explicit opt-in, writing a project file, not Pi's settings).
+- **95. A per-edit check through hooks, opt-in.** _(Agent guide)_ Done
+    for Claude Code: `entire stream init-agents --claude` adds a
+    `PreToolUse` and a `PostToolUse` hook for
+    `Edit`/`Write`/`MultiEdit`/`NotebookEdit` to the project's
+    `.claude/settings.json` (merged, the user's entries kept), running the
+    hidden `entire stream check-edit --agent claude`, which asks the user
+    when another live session edited the file, until an edit of it has run
+    in the session (spec, "entire stream"). Headless (`claude -p`, the
+    Agent SDK) it pauses once, as for Codex: an ask would be a denial
+    every time there. The hook's `ask` dialog was seen live in Claude
+    Code's TUI (auto mode). Left: edits made with shell commands aren't
+    checked (follow-up 97's list); calls sent before the
+    agent saw a pause go through (pause once, never a block). Where: `internal/agentguide`, `internal/stream/agentrun`
+    (`editcheck.go`).
 
 - **97. Hooks for the other agents.** _(Agent guide)_ What: the per-edit
-    check of 95 for Codex, Droid, Cursor and Pi, through each one's own
-    hook or extension mechanism where it has one. Why: 95 covers Claude
-    Code only, and Pi needs it most: in live runs Pi (0.70.2, on
-    claude-haiku-4-5 and on claude-opus-4-5) had the guide's block in its
-    context from AGENTS.md (it quoted it when asked), and with the same
-    text passed through `--append-system-prompt`, yet edited a file another
-    live session had edited without running the check, every time.
-    Claude Code and Codex ran it. Where: `internal/agentguide`, per agent.
-    Pi's is done, opt-in: `entire stream init-agents --pi` writes
-    `.pi/extensions/entire-stream.ts`, which runs `list --live --json
-    --touching` before Pi's `edit` and `write` and asks the user (blocks
-    with no UI) when another live session edited the file; `--remove`
-    deletes it. Left: Codex, Droid and Cursor; and for Pi, its `bash`
-    tool's file changes, a Pi started below the checkout's root (Pi
-    loads `.pi/extensions` from the folder it starts in only), and paths
-    that differ from a teammate's only in letter case on a case-insensitive
-    disk (macOS): the server compares paths exactly, so `SRC/a.ts` and
-    `src/a.ts` don't match (the same holds for the guide's check).
+    check of 95 for the other agents, through each one's own hook or
+    extension mechanism. Done for Pi (`init-agents --pi`: an extension
+    asking the user), Codex (`init-agents --codex`: a `PreToolUse` hook in
+    `.codex/hooks.json` for `apply_patch`, denying the first try with a
+    reason telling the model to stop and tell the user; the next goes
+    through) and OpenCode 1 and 2 (`init-agents --opencode`: a plugin,
+    `.opencode/plugins/entire-stream.js`, doing the same through
+    `check-edit`). Why it matters: in live runs Pi (0.70.2, haiku and opus)
+    had the guide in its context and still edited without the check, every
+    time. Left:
+    - Droid and Cursor: no hook yet.
+    - Codex runs the hook only once the user trusts it in `/hooks`
+      (`init-agents --codex` says so); an untrusted hook is silently not
+      run.
+    - Codex in a linked worktree reads the primary checkout's (or a
+      `.bare` layout root's) `.codex/hooks.json` (entireio/cli#3045);
+      `init-agents --codex` there writes only the worktree's file and
+      says to run it in the primary checkout too. Writing the file Codex
+      reads, with what takes it out again when several checkouts want it,
+      comes separately. Where: `internal/stream` (`guide.go`).
+    - OpenCode 2's `apply_patch` is handled like 1's (`patchText`) but
+      wasn't seen in 2.4.1 (its models used `edit` and `write`); its
+      `execute` code tool, which can write files from code, isn't checked.
+    - Shell commands: the hooks and the plugin take the edit tools only,
+      so a file a shell command writes (a heredoc, `sed -i`, a script, a
+      formatter) isn't checked; the guide's `list --live --touching`
+      before editing still asks the agent to. Checking them (the files a
+      command names to write, before it runs, and what it changed, after)
+      comes separately. Pi's `bash` isn't checked either (its extension
+      reads `edit` and `write` only).
+    - For Pi: a Pi started below the checkout's root (it loads
+      `.pi/extensions` from the folder it starts in only).
+      Pi before 0.71.0 shows the block reason twice in its TUI after the
+      dialog (Pi's bug, pi-mono #3830); nothing to change on our side.
+    - An OpenCode subagent whose plugin has no client to read its
+      session's `parentID` (OpenCode 2's `setup` context may give none;
+      OpenCode 1's `server` input has one, and the plugin sends the
+      parent's ID then): without `ENTIRE_STREAM_SELF` its parent's live
+      session is on the files the parent edited, so the subagent's first
+      edit of one pauses once as "the user's own other session". The same
+      once a lookup fails (Codex's rollout or OpenCode's client): the check
+      can't tell the parent then. Where: the plugin
+      (`internal/agentguide/opencode-plugin.js`), once OpenCode 2's context
+      gives a client.
+    - Codex on Windows: Codex hands a hook's line to `cmd.exe /C`; its
+      group carries `commandWindows` (the plain `entire stream check-edit
+      --agent codex`, nothing a shell reads), reasoned, not run (no
+      Windows here); a Codex older than `commandWindows` runs the POSIX
+      form there, which fails. Elsewhere Codex uses the user's `$SHELL
+      -lc`, hence the POSIX command's own `sh -c` (fish doesn't let `||
+      true` catch a missing command). Claude Code's command uses `${…:-}` and relies on
+      Claude Code running hooks with `/bin/sh` (Git Bash on Windows).
+    - Paths that differ from a teammate's only in letter case on a
+      case-insensitive disk (macOS): the server compares paths exactly, so
+      `SRC/a.ts` and `src/a.ts` don't match (the same holds for the
+      guide's check).
+    Where: `internal/agentguide`, per agent.
 
 - **98. Plugins in the CLI's `entire agent-help`.** _(Agent guide)_ What:
     list installed plugins, with a one-line "when to use", in the CLI's
@@ -895,7 +937,13 @@ Missing features, gaps for less common options, and robustness.
     `ENTIRE_*`, `XDG_*`, … and what `ENTIRE_PLUGIN_ENV` names), so
     `CODEX_HOME`, `OPENAI_API_KEY`, `CODEX_*`, `EDITOR` and tools'
     variables don't reach codex, while a plain `codex` in the same shell
-    has them. The README says how to forward them. Where: entireio/cli
+    has them. The README says how to forward them. It reaches the edit
+    checks too: `CODEX_HOME`, `CODEX_THREAD_ID` and `CODEX_SESSION_ID`
+    don't reach `entire stream check-edit` or `list --live`, so a Codex
+    home other than `~/.codex` is found only from a hook's
+    `transcript_path`, and `list --live` from Codex can't mark its own
+    session (cli#3180 adds the three to the allowlist; older CLIs keep
+    the gap). Where: entireio/cli
     (`cmd/entire/cli/plugin_env.go`: an allowlist per plugin, or the whole
     environment for an agent wrapper).
 
@@ -975,6 +1023,29 @@ Missing features, gaps for less common options, and robustness.
     agent on the same transcript. The list's hint says so for now. Where:
     each agent's command package (a process check like Codex's
     `otherCodex`), before launch.
+
+- **116. Codex's daemon drops `ENTIRE_*`.** _(Codex)_ What: get the
+    variables that say who and where the caller is to the commands Codex
+    runs. Why: Codex 0.172 runs tools and hooks in a shared app-server
+    daemon whose environment has no `ENTIRE_*` (seen live), so
+    `ENTIRE_STREAM_SELF` and `ENTIRE_CONTEXT` never reach `entire stream
+    list` or `check-edit` from Codex. `list --live`'s `self` falls back to
+    Codex's `CODEX_THREAD_ID`/`CODEX_SESSION_ID` (`stream/codex.Self`,
+    while a Codex runs above it), but the entire CLI's plugin dispatcher
+    drops `CODEX_*` (`pluginEnvAllowed`, and the daemon has no
+    `ENTIRE_PLUGIN_ENV` to opt them in), so that fallback works through
+    `entire stream` only once the CLI forwards those two names (follow-up
+    93). `check-edit` doesn't need them: a Codex hook has its session's ID
+    in its input, and a worker Codex started gets it from its hook's
+    `--parent-codex`. A Codex that Claude Code started can't tell its
+    starter (its hooks run in the daemon, with the daemon starter's
+    environment), so it may be paused once about that Claude Code session. A user with several Entire contexts gets the active
+    one in Codex's commands, not the one `ENTIRE_CONTEXT` named
+    (`ENTIRE_PLUGIN_DIR` doesn't matter for an installed plugin). Where:
+    entireio/cli (`cmd/entire/cli/plugin_env.go`: forward
+    `CODEX_THREAD_ID` and `CODEX_SESSION_ID`); for the context, a
+    `--context` the guide's commands could pass, or Codex passing the
+    daemon's starter's environment.
 
 ## Low
 
