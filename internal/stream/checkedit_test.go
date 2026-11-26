@@ -57,6 +57,11 @@ const (
 // tests would read it as no pause. The tests of the budget set their own.
 func TestMain(m *testing.M) {
 	checkEditWait = time.Minute
+	// The live-session cache's refresh runs here, in this process, as
+	// check-edit would start it: never this test binary.
+	agentrun.LiveRefreshStart = func(cmd *exec.Cmd) error {
+		return Run(context.Background(), cmd.Args[1:], strings.NewReader(""), io.Discard, io.Discard)
+	}
 	os.Exit(m.Run())
 }
 
@@ -73,6 +78,9 @@ type liveRoute struct {
 	mu       sync.Mutex
 	sessions []liveSession
 	asked    [][]string
+	// checkout's live-session cache is dropped by set: a change on the
+	// server is seen at the next edit, as once the cache has aged out.
+	checkout string
 	status   int           // 0: 200
 	delay    time.Duration // before answering
 }
@@ -124,6 +132,9 @@ func (r *liveRoute) set(f func(r *liveRoute)) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	f(r)
+	if r.checkout != "" {
+		_ = os.RemoveAll(filepath.Join(r.checkout, agentrun.LiveCacheDir))
+	}
 }
 
 func (r *liveRoute) requests() [][]string {
@@ -142,6 +153,7 @@ func editEnv(t *testing.T, sessions ...liveSession) (dir string, route *liveRout
 	t.Helper()
 	dir = streamtest.Checkout(t)
 	route, api := newLiveRoute(t, sessions...)
+	route.checkout = dir
 	streamtest.LiveEnv(t, dir, "", api, filepath.Join(t.TempDir(), "claude-home"))
 	claims := base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"` + myAccount + `"}`))
 	fake := streamtest.Script(t, "entire", `echo 'eyJhbGciOiJFUzI1NiJ9.`+claims+`.c2ln'`+"\n")
@@ -522,11 +534,17 @@ func TestCheckEditMemory(t *testing.T) {
 		t.Fatalf("%q, want deny", got)
 	}
 	entries, err := os.ReadDir(filepath.Join(dir, agentrun.EditChecksDir))
-	if err != nil || len(entries) != 1 {
+	if err != nil || len(entries) != 2 || !entries[1].IsDir() { // the pause and the live-session cache's folder
 		t.Fatalf("%v %v", entries, err)
 	}
-	if info, _ := entries[0].Info(); info.Mode().Perm() != 0o600 { //nolint:errcheck // nil info fails the test
-		t.Errorf("mode %v", info.Mode())
+	cache, err := os.ReadDir(filepath.Join(dir, agentrun.LiveCacheDir))
+	if err != nil || len(cache) != 1 {
+		t.Fatalf("the cache: %v %v", cache, err)
+	}
+	for _, e := range []os.DirEntry{entries[0], cache[0]} {
+		if info, _ := e.Info(); info.Mode().Perm() != 0o600 { //nolint:errcheck // nil info fails the test
+			t.Errorf("%s: mode %v", e.Name(), info.Mode())
+		}
 	}
 	status := gitOut(t, dir, "status", "--porcelain", "--untracked-files=all")
 	if strings.Contains(status, "edit-checks") {
@@ -957,3 +975,70 @@ func TestCheckEditCodexStartedByClaude(t *testing.T) {
 
 // turnKey is the hook input's model turn (Codex's turn_id).
 const turnKey = "turn_id"
+
+// check-edit reads teammates' sessions from the checkout's live-session
+// cache: a fresh one makes no request; a stale one answers the edit (a
+// teammate who came since isn't seen yet) and starts check-edit
+// --refresh-live (run here in this process, as TestMain sets), after which
+// the next edit sees them without a request of its own.
+func TestCheckEditReadsTheLiveCache(t *testing.T) {
+	dir, route := editEnv(t, bob)
+	in := claudeInput(dir, "s-cache", "Edit", map[string]any{filePathKey: filepath.Join(dir, "src", "a.go")})
+	for range 3 {
+		if got, _ := decision(t, checkEditRun(t, agentguide.Claude, in)); got != askDecision {
+			t.Fatalf("%q, want ask", got)
+		}
+	}
+	if n := len(route.requests()); n != 1 {
+		t.Fatalf("%d requests for three edits with a fresh cache, want one", n)
+	}
+	route.mu.Lock() // carol comes, without set (which drops the cache)
+	route.sessions = append(route.sessions, carolOnA)
+	route.mu.Unlock()
+	ageLiveCache(t, dir, 20*time.Second)
+	if _, reason := decision(t, checkEditRun(t, agentguide.Claude, in)); strings.Contains(reason, carolLogin) {
+		t.Errorf("the stale cache's answer named carol: %q", reason)
+	}
+	if n := len(route.requests()); n != 2 {
+		t.Fatalf("%d requests: the refresh didn't run once", n)
+	}
+	if _, reason := decision(t, checkEditRun(t, agentguide.Claude, in)); !strings.Contains(reason, `"`+carolLogin+`"`) || len(route.requests()) != 2 {
+		t.Errorf("after the refresh: %q, %d requests", reason, len(route.requests()))
+	}
+}
+
+// ageLiveCache makes every entry of dir's live-session cache d older.
+func ageLiveCache(t *testing.T, dir string, d time.Duration) {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(dir, agentrun.LiveCacheDir, "*"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no cache: %v", err)
+	}
+	for _, path := range files {
+		data, err := os.ReadFile(path)
+		if err != nil || len(data) == 0 {
+			continue // the refresh's marker
+		}
+		var c struct {
+			Account string                    `json:"account"`
+			Files   map[string]map[string]any `json:"files"`
+		}
+		if err := json.Unmarshal(data, &c); err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range c.Files {
+			s, _ := e["at"].(string) //nolint:errcheck // not a string: Parse fails the test
+			at, err := time.Parse(time.RFC3339Nano, s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e["at"] = at.Add(-d)
+		}
+		if data, err = json.Marshal(c); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

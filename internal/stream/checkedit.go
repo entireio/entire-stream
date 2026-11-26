@@ -59,10 +59,17 @@ func runCheckEdit(ctx context.Context, args []string, in io.Reader, out, errout 
 	entrypoint := flags.String("entrypoint", "", "Claude Code's CLAUDE_CODE_ENTRYPOINT, as its hook's shell expands it (entire doesn't pass the variable to plugins); default: the variable")
 	var parentCodex string
 	flags.StringVar(&parentCodex, "parent-codex", "", "the Codex session that started this agent (CODEX_THREAD_ID, as the hook's shell expands it); default: the variable")
+	refresh := flags.Bool(agentrun.RefreshLiveFlag, false, "refresh the live-session cache of the checkout named after it (check-edit starts it in the background) and exit")
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
 		return nil
 	} else if err != nil {
 		return fmt.Errorf("parse stream %s flags: %w", checkEditCmd, err)
+	}
+	if *refresh {
+		if flags.NArg() != 1 {
+			return fmt.Errorf("--%s takes the checkout's folder", agentrun.RefreshLiveFlag)
+		}
+		return agentrun.RefreshLive(ctx, o, flags.Arg(0))
 	}
 	if flags.NArg() > 0 {
 		return fmt.Errorf("unexpected arguments %q", flags.Args())

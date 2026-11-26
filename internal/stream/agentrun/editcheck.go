@@ -131,21 +131,11 @@ func CheckEdit(ctx context.Context, o Options, c EditCheck) ([]EditOverlap, erro
 	if len(files) == 0 {
 		return nil, nil
 	}
-	creds := newCredentials(o, project.Repo)
-	client := livestream.NewClient(livestream.Config{Credentials: creds})
-	defer client.Close()
-	var sessions []livestream.LiveSession
-	for chunk := range slices.Chunk(asked, livestream.MaxTouching) {
-		got, err := client.LiveSessions(ctx, chunk)
-		if err != nil {
-			return nil, fmt.Errorf("list live sessions: %s", strip(err.Error()))
-		}
-		sessions = append(sessions, got...)
+	sessions, account, err := liveSessionsFor(ctx, o, project, asked)
+	if err != nil {
+		return nil, err
 	}
-	m := marks{self: ownSessions(ctx, project, sessions, os.Getenv(SelfEnv), o.Self), family: o.Family}
-	if id, ok, err := creds.AccountID(ctx); err == nil && ok {
-		m.account = id
-	}
+	m := marks{self: ownSessions(ctx, project, sessions, os.Getenv(SelfEnv), o.Self), account: account, family: o.Family}
 	// Each file's families (familyKey), in o.Sessions' order.
 	var overlaps []EditOverlap
 	var families [][]string

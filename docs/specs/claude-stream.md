@@ -1245,6 +1245,34 @@ go ahead: Claude Code's `PreToolUse` gets one `systemMessage` per session
 saying so, Codex and OpenCode nothing. Exit 1, a timeout and a missing binary also let
 the edit through in both hooks.
 
+An edit doesn't ask entire-api each time: check-edit reads the sessions
+from the checkout's live-session cache (`agentrun.LiveCacheDir`,
+`.entire/tmp/edit-checks/live/`, kept out of git, created without
+following links, one file per Entire login, written atomically, mode
+0600). It holds, per file as `files.edited` spells it, the sessions a
+`--touching` query said edited that file, when it asked, and the login's
+account; so an edit is checked against the exact file, as before, and a
+teammate who never touched it isn't in its entry. For an edit whose
+files all have entries younger than 15 s, there is no request and no
+credential read. With entries older than that but younger than a minute,
+the edit is checked against them and one refresh starts in the
+background: `entire-stream check-edit --refresh-live <checkout>`,
+detached (its own session, or process group on Windows), at most one per
+checkout and login (a marker made with `O_EXCL`; one older than 30 s is
+taken for a refresh that died; when the marker can't be made, as in a
+folder that can't be written, none starts). The refresh asks again, in
+requests of 100 paths (at most 300 in all, 20 s), about the files edits
+asked about in the last 10 minutes and those `git status` lists, and
+writes the answers; entries past 10 minutes are dropped. A file with no
+entry younger than a minute is asked about at once, within the check's
+5 s as before, and the answer cached. The trade-off: a teammate who
+starts editing a file is seen up to 15 s late, and up to a minute late by
+the first edit of it after a quiet spell (the stale answer, while the
+refresh runs); a teammate whose session ended may still pause an edit as
+long. Pause once, the own and parent sessions, the account check and
+failing open are as above: they apply to the cached sessions the same
+way.
+
 Shell commands aren't checked by these hooks: the matchers and the plugin
 take the edit tools only, so a file a shell command writes (a heredoc, `sed
 -i`, a script) goes ahead unchecked, as it did before them; the guide's

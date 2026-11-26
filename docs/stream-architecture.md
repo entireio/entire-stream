@@ -826,7 +826,9 @@ session whose last export failed shows `last export failed` as its
   and `--opencode` run, the hook's JSON on its standard input.
   `agentguide.ParseEdit` reads the files (an `apply_patch` patch too);
   `agentrun.CheckEdit` (`editcheck.go`) runs `ListLive`'s lookup in-process
-  with its path rules, leaves out the agent's own session (`self`, and the
+  with its path rules, through a per-file live-session cache
+  (`livecache.go`: no request while fresh, a detached `check-edit
+  --refresh-live` when stale, a direct query when there is none), leaves out the agent's own session (`self`, and the
   hook's session family and the agents that started it; a family is the
   root `Options.Family` gives, which `check-edit` takes from
   `stream/claude.SessionFamily`, as `agentrun` knows no agent's IDs), and remembers
