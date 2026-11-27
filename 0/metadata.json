@@ -1,0 +1,50 @@
+{
+  "cli_version": "0.13.5-nightly.202611270617.49965c10e.0.20261127141712-e0641e5f2d90",
+  "checkpoint_id": "01M8EWG7P2BHKACPGP7XW2JMQY",
+  "session_id": "262668ef-44ad-45ee-a566-630a6368f205",
+  "strategy": "manual-commit",
+  "created_at": "2026-11-27T16:13:04.918474Z",
+  "branch": "worktree/lucky-river-86c4",
+  "checkpoints_count": 4,
+  "save_step_count": 1,
+  "files_touched": [
+    "docs/specs/claude-stream.md",
+    "internal/entireapi/entireapi.go",
+    "internal/entireapi/entireapi_test.go"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "6acb7bfa02c7",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 34,
+    "cache_creation_tokens": 45102,
+    "cache_read_tokens": 790644,
+    "output_tokens": 7489,
+    "api_call_count": 17
+  },
+  "session_token_usage": {
+    "input_tokens": 34,
+    "cache_creation_tokens": 45102,
+    "cache_read_tokens": 790644,
+    "output_tokens": 7489,
+    "api_call_count": 17
+  },
+  "redaction": {
+    "replacements": 1,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 1,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 4
+  }
+}

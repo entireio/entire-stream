@@ -1,0 +1,29 @@
+what would happend if I start streaming a session in a repo that is not in entire?
+
+---
+
+what is the error that the user gets?
+
+---
+
+I dont see anything:
+
+
+<pasted_content id="bcb6">
+gtrrz-victor@Victors-Mac-Studio ~/t/stream (main)> entire stream claude
+
+Resume this session with:
+CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 claude --resume f5677211-20a3-480a-b832-84fcaa4c7410
+Gave up sending the last events of Claude session f5677211-20a3-480a-b832-84fcaa4c7410 after 5s; the stream stays open.
+session f5677211-20a3-480a-b832-84fcaa4c7410: open (the next run resumes it), 0 events acked
+details: /Users/gtrrz-victor/test/stream/.entire/tmp/logs/claude-f5677211-20a3-480a-b832-84fcaa4c7410.log
+gtrrz-victor@Victors-Mac-Studio ~/t/stream (main)>
+</pasted_content id="bcb6">
+
+---
+
+fix it
+
+---
+
+commit push and create a trail
