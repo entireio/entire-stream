@@ -895,7 +895,7 @@ Missing features, gaps for less common options, and robustness.
     `ENTIRE_*`, `XDG_*`, … and what `ENTIRE_PLUGIN_ENV` names), so
     `CODEX_HOME`, `OPENAI_API_KEY`, `CODEX_*`, `EDITOR` and tools'
     variables don't reach codex, while a plain `codex` in the same shell
-    has them. The README says how to forward them. Where: entireio/cli
+    has them. The README and the spec ("Flags and environment") say how to forward them. Where: entireio/cli
     (`cmd/entire/cli/plugin_env.go`: an allowlist per plugin, or the whole
     environment for an agent wrapper).
 
@@ -1061,7 +1061,7 @@ Edge cases, checks and tidying.
     is passed through on the belief that it only merges runtime settings;
     if the dispatcher filters the variable out, `droid` and the observer
     still agree (neither sees it), but not with a `droid` run outside
-    `entire`. Where: `stream/droid` (`chooseDroidSession`, the README).
+    `entire`. Where: `stream/droid` (`chooseDroidSession`, the spec's "The other agents' commands").
 
 - **48. Droid's `btw` side sessions.** _(Droid)_ What: decide whether to stream the
     `btw` forks Droid keeps in `sessions/btw/`. Why: they are not in
