@@ -21,6 +21,11 @@ import (
 // claudeBinName is the claude launched, from PATH.
 const claudeBinName = "claude"
 
+// SessionFamily is the session a live session's ID belongs to: Claude Code
+// streams a subagent as <session>:agent:<id> (agent.SessionFamily). The
+// edit checks take it as agentrun.Options.Family.
+func SessionFamily(id string) string { return agent.SessionFamily(id) }
+
 // Name is the agent in entire stream: its command (entire stream claude)
 // and its sessions' references (claude:<id>).
 const Name = claudeBinName

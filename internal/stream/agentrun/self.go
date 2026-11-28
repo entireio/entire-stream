@@ -67,6 +67,32 @@ func selfSessions(ctx context.Context, project *Checkout, sessions []livestream.
 	return self
 }
 
+// AgentSelf is the caller's own session as the agent running it tells it,
+// from the variables it sets for the commands it runs: the live session
+// whose agent is Agent (session.open's agent name) and whose ID is
+// SessionID. It counts beside what SelfEnv marks (an agent that runs
+// commands where SelfEnv doesn't reach, or an agent it started), and like
+// SelfEnv only for a session the caller's account owns (marks.isSelf).
+type AgentSelf struct{ Agent, SessionID string }
+
+// ownSessions is selfSessions and the session self names, exactly (an
+// agent another started can have that one's session as its own too).
+func ownSessions(ctx context.Context, project *Checkout, sessions []livestream.LiveSession, env string, self AgentSelf) map[string]bool {
+	own := selfSessions(ctx, project, sessions, env)
+	if self.Agent == "" || self.SessionID == "" {
+		return own
+	}
+	for _, s := range sessions {
+		if s.Agent == self.Agent && s.SessionID == self.SessionID {
+			if own == nil {
+				own = map[string]bool{}
+			}
+			own[s.SessionID] = true
+		}
+	}
+	return own
+}
+
 // isWorktree reports whether dir is one of the worktrees of repo's
 // repository, as git lists them in repo.
 func isWorktree(ctx context.Context, repo, dir string) bool {

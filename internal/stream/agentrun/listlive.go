@@ -62,7 +62,7 @@ func ListLive(ctx context.Context, o ListLiveOptions, paths []string, out, errou
 	if err != nil {
 		return fmt.Errorf("list live sessions: %s", strip(err.Error()))
 	}
-	m := marks{self: selfSessions(ctx, project, sessions, os.Getenv(SelfEnv))}
+	m := marks{self: ownSessions(ctx, project, sessions, os.Getenv(SelfEnv), o.Self)}
 	if id, ok, err := creds.AccountID(ctx); err == nil && ok {
 		m.account = id
 	}
@@ -113,6 +113,16 @@ func ListLive(ctx context.Context, o ListLiveOptions, paths []string, out, errou
 type marks struct {
 	self    map[string]bool
 	account string
+	family  func(sessionID string) string // Options.Family
+}
+
+// root is the session live session ID id belongs to (marks.family; the ID
+// itself without one).
+func (m marks) root(id string) string {
+	if m.family == nil {
+		return id
+	}
+	return m.family(id)
 }
 
 // isSelf reports whether s is the caller's own session: its ID is one a run

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/entireio/entire-stream/internal/livestream"
@@ -227,7 +228,9 @@ func TestALargeListIsRead(t *testing.T) {
 }
 
 func TestAListOverItsBoundFailsCleanly(t *testing.T) {
-	t.Parallel()
+	// Not parallel: a loaded machine may take longer than the 15 s bound to
+	// send 66 MiB, and this checks the size bound, not the time one.
+	livestream.SetQueryTimeout(t, 2*time.Minute)
 	c := newListClient(t, bigList(33, 2<<20)) // 66 MiB
 	if got, err := c.LiveSessions(t.Context(), nil); err == nil || !strings.Contains(err.Error(), "over") {
 		t.Fatalf("LiveSessions = %d sessions, %v; want the answer refused as too large", len(got), err)

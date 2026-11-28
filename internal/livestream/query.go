@@ -22,11 +22,12 @@ const (
 	// maxListBytes bounds a live-session list: up to 200 sessions, each
 	// with its session.open body (up to 2 MiB on the server).
 	maxListBytes = 64 << 20
-	// queryTimeout bounds one read.
-	queryTimeout = 15 * time.Second
 	// MaxTouching caps the paths LiveSessions asks about.
 	MaxTouching = 100
 )
+
+// queryTimeout bounds one read (a variable for tests).
+var queryTimeout = 15 * time.Second
 
 // ReadError is a read the server refused.
 type ReadError struct {

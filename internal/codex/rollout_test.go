@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -198,5 +199,72 @@ func TestLocateRolloutRefusesALinkedSessionsFolder(t *testing.T) {
 	}
 	if _, err := LocateRollout(cfg, rolloutID); err == nil || !strings.Contains(err.Error(), "no symlinks") {
 		t.Fatalf("err = %v, want the linked folder refused", err)
+	}
+}
+
+// RootThread climbs a sub-agent's rollouts to the session that spawned
+// them; a user's session, an unknown ID and a cycle stay as they are.
+func TestRootThread(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	const (
+		top   = "01a17007-0000-7000-8000-0000000000a1"
+		child = "01a17007-0000-7000-8000-0000000000a2"
+		grand = "01a17007-0000-7000-8000-0000000000a3"
+		loopA = "01a17007-0000-7000-8000-0000000000a4"
+		loopB = "01a17007-0000-7000-8000-0000000000a5"
+	)
+	meta := func(id, src string) string {
+		return fmt.Sprintf(`{"type":"session_meta","payload":{"id":%q,"cwd":%q,"source":%s}}`, id, cfg.Repo, src) + "\n"
+	}
+	spawned := func(parent string) string {
+		return `{"subagent":{"thread_spawn":{"parent_thread_id":"` + parent + `","depth":1}}}`
+	}
+	writeRollout(t, cfg, "2030/01/02", rolloutName(top), meta(top, `"cli"`))
+	writeRollout(t, cfg, "2030/01/02", rolloutName(child), meta(child, spawned(top)))
+	writeRollout(t, cfg, "2030/01/03", rolloutName(grand), meta(grand, spawned(child)))
+	writeRollout(t, cfg, "2030/01/03", rolloutName(loopA), meta(loopA, spawned(loopB)))
+	writeRollout(t, cfg, "2030/01/03", rolloutName(loopB), meta(loopB, spawned(loopA)))
+	for id, want := range map[string]string{
+		top: top, child: top, grand: top,
+		"01a17007-0000-7000-8000-0000000000ff": "01a17007-0000-7000-8000-0000000000ff",
+		"not-an-id":                            "not-an-id",
+	} {
+		if got := RootThread(t.Context(), cfg.CodexHome, id, ""); got != want {
+			t.Errorf("RootThread(%s) = %s, want %s", id, got, want)
+		}
+	}
+	if got := RootThread(t.Context(), cfg.CodexHome, loopA, ""); got != loopA && got != loopB {
+		t.Errorf("a cycle: %s", got)
+	}
+}
+
+// HomeOfRollout reads Codex's home from a rollout's path (a hook's
+// transcript_path); RootThread stops when its context ends.
+func TestHomeOfRolloutAndRootThreadsBound(t *testing.T) {
+	t.Parallel()
+	base := t.TempDir() // absolute on every system (a drive on Windows)
+	abs := func(p string) string { return filepath.Join(base, filepath.FromSlash(p)) }
+	for p, want := range map[string]string{
+		abs("h/.codex/sessions/2030/01/02/rollout-2030-01-02T03-04-05-x.jsonl"): abs("h/.codex"),
+		abs("h/.codex/other/2030/01/02/rollout-x.jsonl"):                        "",
+		abs("h/.codex/sessions/2030/01/02/notes.jsonl"):                         "",
+		filepath.FromSlash("relative/sessions/2030/01/02/rollout-x.jsonl"):      "",
+		"": "",
+	} {
+		if got, ok := HomeOfRollout(p); got != want || ok != (want != "") {
+			t.Errorf("HomeOfRollout(%q) = %q %v, want %q", p, got, ok, want)
+		}
+	}
+	cfg := rolloutConfig(t)
+	const child, parent = "01a17007-0000-7000-8000-0000000000b1", "01a17007-0000-7000-8000-0000000000b0"
+	writeRollout(t, cfg, "2030/01/02", rolloutName(child), fmt.Sprintf(`{"type":"session_meta","payload":{"id":%q,"source":{"subagent":{"thread_spawn":{"parent_thread_id":%q}}}}}`+"\n", child, parent))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if got := RootThread(ctx, cfg.CodexHome, child, ""); got != child {
+		t.Errorf("RootThread after its context ended = %s", got)
+	}
+	if got := RootThread(t.Context(), cfg.CodexHome, child, ""); got != parent {
+		t.Errorf("RootThread = %s, want %s", got, parent)
 	}
 }

@@ -3,6 +3,7 @@ package codex
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -305,6 +306,146 @@ func (m rolloutMeta) subagent() bool {
 		return ok
 	}
 	return false
+}
+
+// parent is the thread that spawned a sub-agent's session (its source's
+// subagent.thread_spawn.parent_thread_id), "" when it isn't one's or
+// doesn't say.
+func (m rolloutMeta) parent() string {
+	var src struct {
+		Subagent struct {
+			ThreadSpawn struct {
+				ParentThreadID string `json:"parent_thread_id"`
+			} `json:"thread_spawn"`
+		} `json:"subagent"`
+	}
+	if json.Unmarshal(m.Source, &src) != nil {
+		return ""
+	}
+	return src.Subagent.ThreadSpawn.ParentThreadID
+}
+
+// maxSubagentDepth bounds how many sub-agent levels RootThread climbs.
+const maxSubagentDepth = 8
+
+// RootThread is the user's session a Codex session id belongs to: id, or,
+// for a sub-agent's (its rollout in Codex's home says so), the thread that
+// spawned it, climbed to the top. Codex runs a sub-agent's hooks and
+// commands under the sub-agent's own thread ID, while only the top session
+// streams. Each rollout is found newest day first (a sub-agent and its
+// parent are recent), and the walk stops when ctx ends. Anything it can't
+// read (no rollout, an invalid ID, ctx ended) leaves the ID it got to.
+//
+// rollout, when not "", is id's rollout file (a hook's transcript_path): read
+// at once rather than looked for.
+func RootThread(ctx context.Context, home, id, rollout string) string {
+	for range maxSubagentDepth {
+		if checkID(id) != nil || ctx.Err() != nil {
+			return id
+		}
+		day, name := dayOf(home, rollout, id)
+		if name == "" {
+			day, name = findRolloutNewest(ctx, home, id)
+		}
+		rollout = ""
+		if name == "" {
+			return id
+		}
+		meta, err := readRolloutMeta(home, day, name)
+		if err != nil || meta.ID != id || !meta.subagent() {
+			return id
+		}
+		p := meta.parent()
+		if p == "" || p == id {
+			return id
+		}
+		id = p
+	}
+	return id
+}
+
+// dayOf is rollout's day folder (relative to home's sessions folder) and
+// name when it is id's rollout in home; "" otherwise.
+func dayOf(home, rollout, id string) (string, string) {
+	if rollout == "" || !strings.HasSuffix(filepath.Base(rollout), "-"+id+".jsonl") {
+		return "", ""
+	}
+	rel, err := filepath.Rel(filepath.Join(home, rolloutsFolder), filepath.Clean(rollout))
+	if err != nil {
+		return "", ""
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	if len(parts) != 4 || slices.Contains(parts, "..") {
+		return "", ""
+	}
+	return path.Join(parts[:3]...), parts[3]
+}
+
+// HomeOfRollout is Codex's home a rollout's path is in
+// (<home>/sessions/<y>/<m>/<d>/rollout-….jsonl, as a Codex hook's
+// transcript_path gives it), so the home needs no variable; false for a
+// path of another shape.
+func HomeOfRollout(p string) (string, bool) {
+	if p == "" || !filepath.IsAbs(p) || !strings.HasPrefix(filepath.Base(p), "rollout-") {
+		return "", false
+	}
+	sessions := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Dir(filepath.Clean(p)))))
+	if filepath.Base(sessions) != rolloutsFolder {
+		return "", false
+	}
+	return filepath.Dir(sessions), true
+}
+
+// findRolloutNewest is id's rollout (its day folder relative to the
+// sessions folder, and its name), looking in the newest year, month and
+// day first; "" when none is found before ctx ends.
+func findRolloutNewest(ctx context.Context, home, id string) (string, string) {
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		return "", ""
+	}
+	defer root.Close()
+	sessions, err := localfs.Child(root, rolloutsFolder)
+	if err != nil {
+		return "", ""
+	}
+	defer sessions.Close()
+	suffix := "-" + id + ".jsonl"
+	var walk func(dir *os.Root, rel string, depth int) (string, string)
+	walk = func(dir *os.Root, rel string, depth int) (string, string) {
+		if ctx.Err() != nil {
+			return "", ""
+		}
+		entries, err := readEntries(dir, rel)
+		if err != nil {
+			return "", ""
+		}
+		if depth == 3 {
+			for _, e := range entries {
+				if n := e.Name(); strings.HasPrefix(n, "rollout-") && strings.HasSuffix(n, suffix) && e.Type().IsRegular() {
+					return rel, n
+				}
+			}
+			return "", ""
+		}
+		slices.SortFunc(entries, func(a, b fs.DirEntry) int { return strings.Compare(b.Name(), a.Name()) })
+		for _, e := range entries {
+			if !e.IsDir() {
+				continue
+			}
+			child, err := localfs.Child(dir, e.Name())
+			if err != nil {
+				continue
+			}
+			day, name := walk(child, path.Join(rel, e.Name()), depth+1)
+			_ = child.Close()
+			if name != "" || ctx.Err() != nil {
+				return day, name
+			}
+		}
+		return "", ""
+	}
+	return walk(sessions, "", 0)
 }
 
 // source is the session's source when it is a name ("cli", "vscode",

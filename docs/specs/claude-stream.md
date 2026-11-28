@@ -82,8 +82,8 @@ Dependencies point down only. No package imports a sibling or a package above it
 | `internal/claude` | Where Claude transcripts live (finding a session, listing the checkout's), which changes concern it, building the Claude adapter | HTTP, git, seq/ack, event shapes, Claude's settings | `sessionsource`, `trigger`, `cli/transcript` (`NewClaudeAdapter`), `localfs` (no `net/http`) |
 | `internal/trigger` | Native file notifications on folders, the debounce, the end settle | Sessions, transcripts, agents, HTTP | `localfs`, `fsnotify` |
 | `internal/entireapi` | Token and repo target from the `entire` CLI, caching | Everything else | stdlib (`os/exec`) |
-| `internal/stream` | `entire stream`: a cobra root that only lists its subcommands; `list`, which gathers every agent's sessions; `version`, `agent-help`, `agent-guide`, `init-agents` | Any agent's internals | `agentguide`, `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) |
-| `internal/agentguide` | The guide for coding agents and `init-agents`' writing of it (`.entire/stream-guide.md`, its block in `AGENTS.md` and `CLAUDE.md`, and with `--pi` the Pi extension `.pi/extensions/entire-stream.ts`) | Any agent's internals, the network | `localfs` |
+| `internal/stream` | `entire stream`: a cobra root that only lists its subcommands; `list`, which gathers every agent's sessions; `version`, `agent-help`, `agent-guide`, `init-agents`, `check-edit` | Any agent's internals | `agentguide`, `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) |
+| `internal/agentguide` | The guide for coding agents and `init-agents`' writing of it (`.entire/stream-guide.md`, its block in `AGENTS.md` and `CLAUDE.md`, and with `--pi` the Pi extension `.pi/extensions/entire-stream.ts`; with `--claude`, `--codex`, `--opencode` the edit check's hooks and plugin), and `check-edit`'s reading of a hook's input and its answer | Any agent's internals, the network | `localfs`, `yuin/goldmark` |
 | `internal/stream/claude` (and `stream/pi`, `stream/droid`, `stream/cursor`) | One agent's command (`entire stream claude`): its flags and `-h`, the reading of claude's arguments, its run and `List` | Another agent | `stream/agentrun`, `internal/claude`, `spf13/cobra` |
 | `internal/stream/agentrun` | What the agent commands share: the checkout (git) and its state folder, the stream (`StartStreaming`), running the agent (`Launch`), the status and its logs, and `list --live` (`ListLive`) | Any agent | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` |
 
@@ -826,7 +826,10 @@ entire stream list [--unstreamed]                          sessions streamed fro
 entire stream list --live [--touching [paths…]] [--json] [--context NAME]  the repo's live sessions in Entire
 entire stream version                                      this build's version
 entire stream agent-guide                                  the guide for coding agents
-entire stream init-agents [--pi] [--remove]                put it in the repo's AGENTS.md and CLAUDE.md (--pi: and a Pi extension)
+entire stream init-agents [--pi] [--claude] [--codex] [--opencode] [--remove]
+                                                           put it in the repo's AGENTS.md and CLAUDE.md (--pi: and a Pi extension;
+                                                           --claude, --codex, --opencode: and a check before each edit)
+entire stream check-edit --agent claude|codex|opencode     (hidden) the check those hooks run, the hook's JSON on stdin
 entire stream agent-help [command] [--json]
 ```
 
@@ -926,7 +929,356 @@ replaces only a file starting with it, refuses any other file there, a link
 anything, and changes nothing when current; plain `init-agents` doesn't
 write it. `--remove`, with or without `--pi`, deletes its own file and then
 `.pi/extensions` and `.pi` when they are left empty, and leaves someone
-else's file alone.
+else's file alone. Pi 0.70.2's TUI shows a blocked edit's reason twice after an
+extension's dialog (Pi's bug, pi-mono #3830, fixed in Pi 0.71.0; seen with
+a minimal extension that only calls `ctx.ui.select` and blocks): the model
+gets it once, so the extension is left as it is.
+
+`init-agents --claude`, `--codex` and `--opencode` set up the same check
+before every file edit in Claude Code, Codex and OpenCode, through each
+one's own mechanism, as project files the team shares when committed:
+
+- Claude Code: a `PreToolUse` and a `PostToolUse` group in
+  `.claude/settings.json`, matcher `Edit|Write|MultiEdit|NotebookEdit`.
+  Codex: a `PreToolUse` group in `.codex/hooks.json`, matcher
+  `apply_patch|Edit|Write` (Codex's `apply_patch` answers to `Edit` and
+  `Write` too). The matchers take the edit tools only: a shell command's
+  writes aren't checked by the hooks (the guide's `list --live --touching`
+  before editing still covers them; the shell check comes separately,
+  follow-up 97). Codex's runs `sh -c 'entire stream check-edit --agent
+  codex 2>/dev/null || true'`, Claude Code's `entire stream check-edit
+  --agent claude --entrypoint "${CLAUDE_CODE_ENTRYPOINT:-}" --parent-codex
+  "${CODEX_THREAD_ID:-}" 2>/dev/null || true` (timeout 10 s; the
+  entrypoint and the parent below). Both are POSIX shell. Claude
+  Code runs a hook's command with `/bin/sh -c` (seen: `/bin/sh: entire:
+  command not found` in its hook events), so `${…:-}` and `|| true` work
+  whatever the user's shell. Codex runs it with the user's `$SHELL -lc`
+  (`codex-rs/hooks/src/engine/command_runner.rs`; `cmd.exe /C` on
+  Windows): under fish (4.4), `2>/dev/null` and `||` work, but a missing
+  `entire` is an error that `|| true` doesn't catch (exit 127), so Codex's
+  command runs its own `sh -c` and behaves the same under fish, zsh and
+  bash (`TestCodexHookCommandUnderAnyShell`; Codex still paused live with
+  it). Both agents show a notice for a hook that fails; the
+  files are committed for the whole team, so a teammate without `entire`,
+  without the stream plugin, or with a plugin that has no `check-edit`
+  would see one at every edit. The command drops check-edit's error output
+  and turns its failure into success; a pause is check-edit's JSON on
+  standard output with exit 0, so it is kept. Checked with `claude -p`
+  (`--include-hook-events`: `outcome: success`, exit 0, against `exit_code:
+  127, outcome: error` for the bare command) and `codex exec` ("PreToolUse
+  Completed", where the bare command gave "Failed"), with no `entire` and
+  with an `entire` lacking the plugin; the pause still blocks in both.
+  Windows: Claude Code runs hooks through Git Bash, which reads the command
+  the same way. Codex hands a hook's line to a Windows shell (`cmd.exe
+  /C`), where single quotes are plain characters: cmd.exe would take the
+  wrapper's `2>/dev/null` and `||` as its own, so the POSIX form fails at
+  every edit there. Codex's hook handler has `commandWindows` beside
+  `command` (Codex 0.172: `HookHandlerConfig::Command` holds `command`,
+  `commandWindows`, `timeout`, `async`, `statusMessage`,
+  `additionalContextLimit`), so Codex's group carries a Windows command
+  with nothing any shell reads: `entire stream check-edit --agent codex`,
+  which cmd.exe and PowerShell run alike (check-edit prints only its
+  answer and exits 0; a Windows teammate without `entire` or the stream
+  plugin sees Codex's notice of a failed hook, and the edit goes ahead).
+  The POSIX form is checked under sh, bash, zsh and fish
+  (`TestCodexHookCommandUnderAnyShell`); the Windows one is reasoned, not
+  run (no Windows here), and a Codex older than `commandWindows` runs the
+  POSIX form there as before. The commands never change between
+  releases unless they must: Codex trusts each hook by its place and
+  content (a changed one needs the user's review in `/hooks` again; a hook
+  Codex hasn't been told to trust is silently not run, which `init-agents
+  --codex` says, with what to do).
+
+  The JSON is merged, not rewritten: only the file's object, `hooks` and
+  the events' lists are written anew, in the file's own indentation and
+  line endings (a CRLF file stays CRLF), and every other value is kept byte
+  for byte. The groups go at the end of their lists, so the user's keep
+  their places. A group is init-agents' when it runs a single command that
+  is one init-agents writes (`CheckEditCommand`, or the plain `entire
+  stream check-edit --agent X`, Codex's `commandWindows`); a command of
+  the user's that merely runs check-edit (a wrapper) is the user's. One
+  with other settings (its matcher, its timeout) is updated where it is,
+  a second dropped, and a group running check-edit beside the user's own
+  hooks is the user's. A file that isn't plain JSON (comments, trailing
+  commas), has a key twice, or has a `hooks` or event of another type is
+  refused rather than rewritten, as are links (the file, its folder) and
+  hard links, all before anything is written. What install created in each
+  file (the file, `hooks`, an event's list) is recorded in
+  `.entire/stream-hooks.json`, committed with the hooks: `--remove` takes
+  init-agents' groups out and deletes a container left empty, and the file
+  (with its folder), only when the record says install created it, so a
+  `"hooks": {}` or `"PreToolUse": []` the user had stays and `--remove`
+  gives the file's values back byte for byte (the file itself comes back
+  exactly when it was written one member per line, as agents and editors
+  write it; the file's object, `hooks` and the events' lists are written
+  that way, so a compact file comes back re-indented); without the
+  record, nothing is deleted (empty lists stay). A file at the record's
+  path that isn't init-agents' record (not its JSON) is refused by
+  install and left alone by `--remove`. A rewritten hook file keeps its
+  mode. Init-agents never writes the user's own settings for every
+  project. One check (`guardUserSettings`, `agentguide.Options.Guard`)
+  is asked about every file a run writes or deletes (the guide, the
+  instruction files, the hook, plugin and extension files, the record):
+  all of them while the run is planned, before anything is written or any
+  folder made, so a refusal leaves everything as it was, and each again
+  right before its write, on install and on `--remove`. It refuses a file
+  that is one of the global settings files (`~/.claude/settings.json`,
+  `$CLAUDE_CONFIG_DIR/settings.json`, `~/.codex/hooks.json`,
+  `$CODEX_HOME/hooks.json`), one in a global settings folder (those, and
+  OpenCode's `$XDG_CONFIG_HOME/opencode` with its plugin folders, Pi's
+  `~/.pi/agent` and its extensions, Droid's `~/.factory`, Cursor's
+  `~/.cursor`) or directly in the home folder
+  (Claude Code reads a parent folder's `CLAUDE.md`); and, on install, a
+  hook, plugin or extension file whose agent folder (`.claude`, `.codex`,
+  the `.pi` holding `extensions`) has what only that agent's own home has
+  together: Claude Code's `.credentials.json`, or `projects/` with
+  `history.jsonl`; Codex's `auth.json` with `sessions/` or
+  `config.toml`; Pi's `auth.json` with `sessions/` (OpenCode's global
+  folder holds what a project's `.opencode` does: paths only). The
+  message says it looks like one and what to move aside if it isn't:
+  `CLAUDE_CONFIG_DIR` and `CODEX_HOME` may name a folder without reaching
+  the plugin. A checkout's root is judged only by a narrower set (never a
+  single file): one with `projects/` and `history.jsonl` (Claude Code's
+  home), or `auth.json`, `config.toml` and `sessions/` all three (Codex's),
+  whatever its name (a `CLAUDE_CONFIG_DIR` or `CODEX_HOME` kept in git), is
+  refused on install; an Angular workspace's `projects/`, a Composer
+  `auth.json` beside a Hugo `config.toml`, or an Express `sessions/` beside
+  an `auth.json` isn't. `--remove` is never refused by what a checkout
+  holds, only by the home and global-folder checks, so an uninstall always
+  runs. The instruction files are never judged by what is beside them,
+  and `--remove`, which takes out only init-agents'
+  own files and hooks, is checked by paths only. Paths
+  are compared as files: `os.Stat` on the paths as given, so the system
+  resolves every link in them, and `os.SameFile`; when one doesn't exist,
+  each is resolved through every link on its way (a link to a folder not
+  made yet followed too, a relative target from the link's own folder)
+  and compared by its deepest existing folder and the rest of its path.
+  A checkout whose root is the home folder or one of those settings
+  folders is refused altogether, plain `init-agents` and `--remove` too
+  (its `CLAUDE.md` would be `~/CLAUDE.md` or Claude Code's global memory
+  `~/.claude/CLAUDE.md`). Before anything is planned, the same
+  comparisons refuse `--claude` and `--codex` (and at the home folder
+  `--opencode` and `--pi`) for a clear message. A hook file `--remove`
+  can't change (a link, a hard-linked file, one it can't read) is left
+  and said so ("left the hook (if any) in …") when init-agents' hook may
+  be in it (its record entry, or the file read through the link holds the
+  command), with its record entry kept, so a run once it is plain again
+  finishes. Removing init-agents' group, or dropping a second
+  copy, moves the user's Codex groups after it up a place, and Codex
+  trusts hooks by place: `init-agents` names them ("Codex will ask you to
+  review these hooks again in /hooks: …").
+
+  In a linked git worktree Codex doesn't read the worktree's
+  `.codex/hooks.json`: it reads the primary checkout's, or for a `.bare`
+  layout the layout root's (found by the entire CLI and pinned with `codex
+  app-server`'s `hooks/list`, entireio/cli#3045). `init-agents --codex`
+  there writes the worktree's own file (the project file committed with
+  the branch) and says that Codex won't run it there and to run
+  `init-agents --codex` in the primary checkout as well; it doesn't write
+  another checkout's files (follow-up 97).
+- OpenCode: `agentguide.OpenCodePlugin` (embedded JavaScript) at
+  `.opencode/plugins/entire-stream.js`, with a marker line like Pi's. One
+  file serves OpenCode 1 (`server(input)` returns `tool.execute.before`)
+  and 2 (`setup(ctx)` registers `ctx.tool.hook("execute.before")`); OpenCode
+  1 also calls `setup`, whose hook doesn't fire there. It is written in
+  `plugins/` only: OpenCode loads `plugin/` too, and a copy in each would
+  run twice. For the `edit`, `write`, `multiedit`, `patch` and
+  `apply_patch` tools it runs `entire stream check-edit --agent opencode`
+  (no shell) with `{"cwd", "session_id", "tool", "paths", "patchText"}` on
+  its standard input (1's `filePath`, 2's `path`, relative or absolute;
+  the patch is parsed in Go). OpenCode waits on a plugin without a limit
+  and a plugin's throw blocks the tool, so the plugin keeps its own 9 s
+  limit (above check-edit's 5 s budget, `agentguide.CheckEditBudget`, and
+  `entire`'s start: a pause check-edit remembers is one the plugin waits
+  for; the hooks' 10 s timeout leaves the same room), catches everything,
+  and throws only the reason of a `deny`. Its shell tools (1's `bash`,
+  2's `shell`) aren't checked. On
+  POSIX it starts `entire` in a process group of its own and the limit
+  kills the group, since `entire` runs `entire-stream` as its child. On its
+  first run OpenCode 1 writes `.opencode/package.json`,
+  `package-lock.json`, `node_modules/` and a `.gitignore` of its own;
+  `--remove` leaves them (they are OpenCode's) and so keeps `.opencode`.
+
+`check-edit` reads the hook's input (at most 16 MiB, within its 5 s):
+`session_id`, `cwd`, and the files of `tool_input` (`file_path`,
+`notebook_path`, `path`, `filePath`) or of an `apply_patch` patch
+(`tool_input.command`, or OpenCode's `patchText`: the paths of `*** Add
+File:`, `*** Update File:`, `*** Delete File:` and `*** Move to:` lines,
+read where Codex's parser reads them (`codex-rs/apply-patch`,
+`streaming_parser.rs`): trimmed before the first hunk and in Add and
+Delete hunks, at the line's start in an Update hunk, whose indented lines
+are its text, and `*** Move to:` only right after its Update header;
+relative paths from `cwd`). It runs `list --live --touching`'s lookup in its
+own process (`agentrun.CheckEdit`), with its path rules: a file outside the
+checkout of `cwd`, or one entire-api doesn't keep, isn't checked, and each
+is asked as spelled and with links resolved. It leaves out the agent's own
+session: those `ENTIRE_STREAM_SELF` marks `self` (an OpenCode subagent has
+a session ID of its own, but inherits the variable; a run's locks name the
+subagents' child streams it opened too), and the family of the hook's
+`session_id` (when the token's account is known, only those the account
+owns: the server gives an ID to whoever opens it first). The family is
+the session and its subagents' streams, the same with or without
+`ENTIRE_STREAM_SELF`: Claude Code's `<session>:agent:<id>` (the one
+agent whose subagents stream on their own; a child's ID counts its
+parent and siblings), and for Codex, whose sub-agents don't stream but
+run their hooks under their own thread ID, the session that spawned the
+sub-agent, read from its rollout's `source.subagent.thread_spawn.
+parent_thread_id` in Codex's home: the one the hook's `transcript_path`
+(the sub-agent's rollout, read at once) is in, so no variable is needed,
+else `$CODEX_HOME`, else `~/.codex` (older entire CLIs don't forward
+`CODEX_HOME` to plugins: follow-up 93). Each rollout is found newest day
+first and the lookup is bounded by the check's 5 s; it runs only for a
+hook with files (measured: about 0.1 ms with
+`transcript_path`, 0.3 ms for today's rollout without it, 45 ms for an
+ID absent from three years of sessions). OpenCode's subagents (child
+sessions) aren't streamed: the plugin sends a child's session as the top
+of its `parentID` chain, as OpenCode's client (the plugin input's
+`client`, `client.session.get`, either SDK shape) reads it, so a child is
+checked and remembered as its parent whatever `ENTIRE_STREAM_SELF` says.
+The lookup runs only for a tool that is checked, takes at most 1.5 s on
+top of check-edit's own limit (9 s), and only an answer (a root, or no
+parent) is kept per session: a failed or late lookup sends the furthest
+ancestor it reached (the child's own ID when it failed at once) that time
+and is tried again at the next call. Without a client
+(OpenCode 2's `setup` context may give none) the child's own ID is sent.
+When a lookup fails (Codex's rollout or OpenCode's client), a subagent
+can be paused once about its own parent: the check can't tell them apart
+then.
+Droid's and Cursor's subagents aren't streamed, and Pi has none. Another
+session's family is grouped the same way (its root's ID and owner): named
+once in a pause, and remembered once, so a teammate's new
+subagent on a file the user let through for that teammate doesn't pause
+again. The
+user's other sessions (`you`, not `self`) pause the edit like a teammate's,
+named as the user's own, as Pi's extension names them: a second agent of
+the same user on the same file is worth the same question.
+
+When another session edited a file, the edit pauses. The reason names
+who (by login, else label), the agent, the file and the session's first
+prompt, each stripped of control and format characters, cut to 80 and
+quoted under a note that it is teammates' data, and says the user's answer
+decides, once: a model edits again only if the user's own message said to
+go ahead with the file despite that session; otherwise it stops, names
+the owner's login, the agent and the file to the user, and asks.
+
+- Interactive Claude Code gets `permissionDecision: "ask"`: its own
+  permission dialog shows the reason. `PreToolUse` remembers only that it
+  asked (per file and family on it), so it asks at every try (after a
+  No, or through another tool) until an edit of the file has run: its
+  `PostToolUse` (hook_event_name on check-edit's input), which Claude Code
+  runs only when the tool ran, i.e. the user let it, remembers the
+  go-ahead for each family on the file the user was asked about (not
+  after a check that failed open; a family that came in between is asked
+  about at the next try).
+- Headless Claude Code turns an ask into a denial, and its `PostToolUse`
+  never runs for a denied edit, so asking until an edit ran would block
+  the file for good. Claude Code tells its hooks how it runs in
+  `CLAUDE_CODE_ENTRYPOINT`: it sets `sdk-cli` for `claude -p` and `cli`
+  for its terminal (2.1.332: `set("CLAUDE_CODE_ENTRYPOINT", e ? "sdk-cli"
+  : "cli")`, and a preset `cli` becomes `sdk-cli` in print mode), the Agent
+  SDK `sdk-ts` or `sdk-py`, GitHub Actions `claude-code-github-action`.
+  Only the entrypoints known to show the user a permission dialog (`cli`,
+  also inside JetBrains IDEs; `claude-vscode`; `claude-desktop`) are
+  asked; any other, or none, gets the Codex rule below
+  (`agentguide.ClaudeHeadless`), so an entrypoint Claude Code adds later
+  can't turn into a block. Seen live: a `claude -p` hook gets
+  `sdk-cli`, whether `CLAUDE_CODE_ENTRYPOINT` was unset or `cli` before.
+  The variable is in the hook's environment, but `entire` runs its plugins
+  with a filtered one (the CLI's `plugin_env.go`: OS basics and
+  `ENTIRE_*`, `LC_*`, `XDG_*`), so it never reaches check-edit: the hook
+  command passes it as `--entrypoint`, expanded by the hook's shell
+  (check-edit reads the variable only when the flag isn't given, as when
+  run directly). Without it, interactive Claude Code was taken for
+  headless and denied (seen live in the terminal, auto mode).
+- Codex and OpenCode get `"deny"` (Codex doesn't support `"ask"`, and
+  OpenCode 2's ask hides the reason and defaults to allow), once per file,
+  family and session: the pause is remembered as it is given, so the retry
+  after the user's go-ahead goes through, and that retry going through is
+  remembered as the go-ahead. A pause it can't remember isn't given
+  (every retry would pause: a block).
+
+check-edit never answers `"allow"`, which in Claude Code would skip the
+user's own permission prompts: an edit that goes ahead gets no output.
+What it remembers is in `.entire/tmp/edit-checks/` (kept out of git,
+created without following links, files of mode 0600 named by a hash of
+what (a pause given, a question asked, the go-ahead), agent, agent session, file with links resolved, and the family
+on it (a session with its subagents' streams, by root ID and owner);
+pruned past 30 days and past 1000 files). Families not yet paused about
+pause (interactive Claude Code: not yet let through): a new family on the file pauses about itself alone, and one
+leaving the file doesn't pause again about the others. A panic in the check is recovered (no output, exit
+0): its exit status 2 would be a blocking hook error. A hook input without `session_id` is remembered under
+the agent alone: the go-ahead still goes through.
+
+The pause is given once per family, file and agent session, recorded
+with `O_CREATE|O_EXCL` (which works on any file system): every later call
+about that family on that file goes through, however soon, and is
+recorded as the go-ahead, so the check is never a block. The accepted
+trade-off: calls the agent sent before it saw the pause (parallel calls,
+or the next edit of the same message), and a call racing the one that
+records it, go through too. After a refused pause, a later edit of the
+file goes through as well (the user's No is the model's to follow). For interactive Claude
+Code, the question is remembered per tool call, and only the edit of the
+call that asked (its `PostToolUse`) is the go-ahead: a No followed by
+another call's edit that failed open isn't. The memory is pruned least
+recently used first (a file found is touched), so a go-ahead still in
+use outlives newer ones.
+
+An agent another agent started isn't paused about that one where it can
+tell: Codex sets `CODEX_THREAD_ID` for the commands it runs (a `claude -p`
+worker, an OpenCode), and entire doesn't pass it to plugins, so Claude
+Code's hook passes it as `--parent-codex "${CODEX_THREAD_ID:-}"`,
+expanded by its own shell, and the OpenCode plugin reads its environment
+(and Claude Code's `CLAUDE_CODE_SESSION_ID`, for an OpenCode Claude Code
+started). A Codex parent counts as its top session (`RootThread`), a
+Claude Code parent as its family, the account checked as always, and each
+only while a process of that agent runs above check-edit (one `ps` of all
+processes, the parents walked up to 64; a terminal multiplexer's server
+Codex started keeps the variable for what it starts later). Where that
+can't be told the ID is taken as given: on Windows, and when `ps` can't
+run (Codex's macOS sandbox refuses `/bin/ps`). Codex's hooks pass no
+parent: they run in its shared app-server daemon, whose environment is its
+starter's, not the session's, so a Codex started by Claude Code is paused
+once about that Claude Code session.
+A check that can't run (no `entire`, no login, a server error or one that
+can't filter by path, no answer in 5 s, input it can't read) lets the edit
+go ahead: Claude Code's `PreToolUse` gets one `systemMessage` per session
+saying so, Codex and OpenCode nothing. Exit 1, a timeout and a missing binary also let
+the edit through in both hooks.
+
+An edit doesn't ask entire-api each time: check-edit reads the sessions
+from the checkout's live-session cache (`agentrun.LiveCacheDir`,
+`.entire/tmp/edit-checks/live/`, kept out of git, created without
+following links, one file per Entire login, written atomically, mode
+0600). It holds, per file as `files.edited` spells it, the sessions a
+`--touching` query said edited that file, when it asked, and the login's
+account; so an edit is checked against the exact file, as before, and a
+teammate who never touched it isn't in its entry. For an edit whose
+files all have entries younger than 15 s, there is no request and no
+credential read. With entries older than that but younger than a minute,
+the edit is checked against them and one refresh starts in the
+background: `entire-stream check-edit --refresh-live <checkout>`,
+detached (its own session, or process group on Windows), at most one per
+checkout and login (a marker made with `O_EXCL`; one older than 30 s is
+taken for a refresh that died; when the marker can't be made, as in a
+folder that can't be written, none starts). The refresh asks again, in
+requests of 100 paths (at most 300 in all, 20 s), about the files edits
+asked about in the last 10 minutes and those `git status` lists, and
+writes the answers; entries past 10 minutes are dropped. A file with no
+entry younger than a minute is asked about at once, within the check's
+5 s as before, and the answer cached. The trade-off: a teammate who
+starts editing a file is seen up to 15 s late, and up to a minute late by
+the first edit of it after a quiet spell (the stale answer, while the
+refresh runs); a teammate whose session ended may still pause an edit as
+long. Pause once, the own and parent sessions, the account check and
+failing open are as above: they apply to the cached sessions the same
+way.
+
+Shell commands aren't checked by these hooks: the matchers and the plugin
+take the edit tools only, so a file a shell command writes (a heredoc, `sed
+-i`, a script) goes ahead unchecked, as it did before them; the guide's
+`list --live --touching` before editing still asks the agent to check.
+Checking shell commands (the files a command names to write, and what it
+changed, after it ran) comes separately (follow-up 97).
 
 `--context NAME` is on `claude` and `list --live`
 (`ENTIRE_CONTEXT` works too; the CLI's global `entire --context NAME stream
@@ -1199,6 +1551,32 @@ after the OWNER:
   server gives a session ID to whoever opens it first, so a teammate could
   hold the ID a local run resumes, and the guide tells agents to leave
   `self` out.
+  Codex 0.172 runs its tools and hooks in a shared app-server daemon
+  whose environment has no `ENTIRE_*` variable (`ENTIRE_STREAM_SELF`,
+  `ENTIRE_CONTEXT` and `ENTIRE_PLUGIN_ENV` included), so the variable
+  never reaches what Codex runs. Codex sets `CODEX_THREAD_ID` and
+  `CODEX_SESSION_ID` for the commands it runs instead (daemon and
+  `--no-daemon` alike), each the session's live ID (seen live). `list
+  --live` also marks `self` the live session whose agent is Codex and whose ID is
+  exactly `CODEX_THREAD_ID` (else `CODEX_SESSION_ID`; a sub-agent's
+  thread taken to the session that spawned it), with the same account
+  check (`agentrun.AgentSelf`, filled by `stream/codex.Self`),
+  beside what `ENTIRE_STREAM_SELF` marks, and only while a Codex process
+  runs above `list` (a terminal multiplexer's server Codex started keeps
+  the variable for whatever it runs later). The entire CLI's plugin
+  dispatcher forwards only its allowlist, which has no `CODEX_*`, so
+  through `entire stream` the variables reach `list` only once the CLI
+  forwards them ([follow-up 93](../stream-followups.md)). `check-edit`
+  doesn't read them for its own session: a Codex hook has its session's
+  ID in its input. An agent Codex starts (`claude -p` as Codex's worker,
+  an OpenCode) gets the Codex session from its hook's `--parent-codex`
+  (or the plugin's environment), with the ancestor check above, and isn't
+  paused about it (the user's decision); a teammate's session of that ID
+  still counts as theirs. A Codex started by Claude Code may be paused
+  once about that Claude Code session: Codex's hooks run in its shared
+  app-server daemon, whose environment is its starter's, not the
+  session's, so it can't tell which Claude Code (if any) started a
+  session (fails safe).
 - `you`: the owner's `identity.account_id` is the token's account, the JWT
   `sub` of `entire auth token`'s token (read without checking the
   signature: it marks, it grants nothing; a token that isn't a JWT marks

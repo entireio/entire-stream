@@ -15,6 +15,7 @@ import (
 	"github.com/entireio/cli/cmd/entire/cli/interactive"
 	"github.com/entireio/cli/cmd/entire/cli/palette"
 
+	"github.com/entireio/entire-stream/internal/agentguide"
 	"github.com/entireio/entire-stream/internal/livestream"
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
 	"github.com/entireio/entire-stream/internal/stream/claude"
@@ -127,6 +128,11 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 	case o.live && o.unstreamed:
 		return errors.New("--unstreamed lists this checkout's sessions; --live the repo's live sessions in Entire: use one")
 	case o.live:
+		// CODEX_THREAD_ID, while a Codex runs above this (a terminal
+		// multiplexer's server Codex started keeps it for later commands).
+		if codex.Thread() != "" && agentAncestors(ctx, agentguide.Codex)[agentguide.Codex] {
+			o.Self = codex.Self(ctx)
+		}
 		return agentrun.ListLive(ctx, o.ListLiveOptions, paths, out, errout)
 	case o.Touching || o.JSON || o.Context != "":
 		return errors.New("--touching, --json and --context go with --live")

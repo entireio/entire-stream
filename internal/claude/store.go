@@ -284,7 +284,19 @@ func (s *store) present(name string) (bool, error) {
 	return true, nil
 }
 
-func childSessionID(parent, agent string) string { return parent + ":agent:" + agent }
+func childSessionID(parent, agent string) string { return parent + childMark + agent }
+
+// childMark is between a session's ID and its subagent's in the subagent's
+// child stream ID.
+const childMark = ":agent:"
+
+// SessionFamily is the session a stream ID belongs to: a subagent's child
+// stream (<session>:agent:<id>) belongs to its session; any other ID is
+// its own.
+func SessionFamily(id string) string {
+	root, _, _ := strings.Cut(id, childMark)
+	return root
+}
 
 func agentIDFromFile(name string) string {
 	id, ok := strings.CutPrefix(name, "agent-")

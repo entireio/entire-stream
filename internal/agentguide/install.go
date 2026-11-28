@@ -1,11 +1,15 @@
 package agentguide
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/entireio/entire-stream/internal/localfs"
@@ -20,6 +24,8 @@ const maxInstructionBytes = 4 << 20
 type Change struct {
 	Path string
 	What string // "created", "updated", "removed the block from" or "deleted"
+	// Note is what the user should know of the change, or "".
+	Note string
 }
 
 // Options are what the caller knows about the checkout that the files
@@ -34,6 +40,20 @@ type Options struct {
 	// (init-agents --pi): Install also writes PiExtensionFile. Remove
 	// deletes init-agents' PiExtensionFile either way.
 	Pi bool
+	// Claude, Codex and OpenCode are set when the user asked for the
+	// per-edit check in that agent too (init-agents --claude, --codex,
+	// --opencode): Install adds check-edit's hook to ClaudeSettingsFile or
+	// CodexHooksFile, or writes OpenCodePluginFile. Remove takes all of them
+	// out either way.
+	Claude, Codex, OpenCode bool
+	// Guard, when set, is asked about every file the run writes or
+	// deletes (its absolute path: the guide, the instruction files, the
+	// hook, plugin and extension files, the record), all of them before
+	// any is written or any folder made, and each again right before its
+	// write, on install and on remove: an error refuses the run (the
+	// caller's one check that no file is the user's own settings for
+	// every project).
+	Guard func(file string) error
 }
 
 // target is one instruction file.
@@ -75,6 +95,23 @@ func Remove(repo string, opts Options) ([]Change, error) {
 	return apply(repo, opts, false)
 }
 
+// holdsHook reports whether the file at p (relative to root), read through
+// any link (bounded: maxInstructionBytes), holds check-edit's command.
+func holdsHook(root *os.Root, p string) bool {
+	f, err := os.Open(filepath.Join(root.Name(), filepath.FromSlash(p)))
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxInstructionBytes))
+	return err == nil && bytes.Contains(data, []byte(checkEditPrefix))
+}
+
+// LeftHook is Change.What for a hook file Remove left as it is (a link, a
+// hard-linked file, one it can't read): any hook of init-agents' in it
+// stays, and so does its record entry.
+const LeftHook = "left the hook (if any) in"
+
 // deleted is Change.What for a file init-agents deleted.
 const deleted = "deleted"
 
@@ -113,19 +150,75 @@ func apply(repo string, opts Options, install bool) ([]Change, error) {
 	if err != nil {
 		return nil, err
 	}
-	pi, err := readPi(root, !install || !opts.Pi)
+	owns := []struct {
+		f    ownFile
+		want bool
+	}{{piFile, opts.Pi}, {ocFile, opts.OpenCode}}
+	ownStates := make([]ownState, len(owns))
+	for i, o := range owns {
+		if ownStates[i], err = readOwn(root, o.f, !install || !o.want); err != nil {
+			return nil, err
+		}
+	}
+	var files []hookFile
+	for _, h := range []struct {
+		f    hookFile
+		want bool
+	}{{claudeHooks, opts.Claude}, {codexHooks, opts.Codex}} {
+		if !install || h.want {
+			files = append(files, h.f)
+		}
+	}
+	hooks, err := planHooks(root, files, install)
+	hooks.guard = opts.Guard
 	if err != nil {
 		return nil, err
 	}
 
+	// Every file this run writes or deletes passes the guard before any
+	// is written or any folder made: a refusal leaves everything as it
+	// was. Each is asked again right before its write.
+	if opts.Guard != nil {
+		var planned []string
+		at := func(r *os.Root, p string) { planned = append(planned, filepath.Join(r.Name(), filepath.FromSlash(p))) }
+		if (install && (!guideExists || guide != Guide)) || (!install && guideExists) {
+			at(root, GuideFile)
+		}
+		for _, w := range writes {
+			at(root, w.t.name)
+		}
+		for i, o := range owns {
+			if st := ownStates[i]; (install && o.want && st != ownCurrent) || (!install && st != ownNone) {
+				at(root, o.f.path)
+			}
+		}
+		for _, w := range hooks.writes {
+			at(root, w.h.path)
+		}
+		if hooks.recordWrite {
+			at(root, HookRecordFile)
+		}
+		for _, f := range planned {
+			if err := opts.Guard(f); err != nil {
+				return nil, err
+			}
+		}
+	}
+
 	var changes []Change
 	if install && (!guideExists || guide != Guide) {
+		if err := ask(opts.Guard, root, GuideFile); err != nil {
+			return changes, err
+		}
 		if err := writeGuide(root, guideDir, guideName); err != nil {
 			return changes, err
 		}
-		changes = append(changes, Change{GuideFile, made(guideExists)})
+		changes = append(changes, Change{Path: GuideFile, What: made(guideExists)})
 	}
 	for _, w := range writes {
+		if err := ask(opts.Guard, root, w.t.name); err != nil {
+			return changes, err
+		}
 		c, err := writeTarget(root, w, targets)
 		if err != nil {
 			return changes, err
@@ -133,24 +226,162 @@ func apply(repo string, opts Options, install bool) ([]Change, error) {
 		changes = append(changes, c)
 	}
 	if !install && guideExists {
+		if err := ask(opts.Guard, root, GuideFile); err != nil {
+			return changes, err
+		}
 		if err := removeGuide(root, guideDir, guideName); err != nil {
 			return changes, err
 		}
-		changes = append(changes, Change{GuideFile, deleted})
+		changes = append(changes, Change{Path: GuideFile, What: deleted})
 	}
-	switch {
-	case install && opts.Pi && pi != piCurrent:
-		if err := writePi(root); err != nil {
+	for i, o := range owns {
+		switch st := ownStates[i]; {
+		case install && o.want && st != ownCurrent:
+			if err := writeFileChecked(root, o.f.path, []byte(o.f.content), opts.Guard); err != nil {
+				return changes, err
+			}
+			changes = append(changes, Change{Path: o.f.path, What: made(st == ownOurs)})
+		case !install && st != ownNone:
+			if err := removeFileChecked(root, o.f.path, opts.Guard); err != nil {
+				return changes, err
+			}
+			changes = append(changes, Change{Path: o.f.path, What: deleted})
+		}
+	}
+	return hooks.apply(root, changes)
+}
+
+// hookWrite is a hook file's new content, or its deletion.
+type hookWrite struct {
+	h       hookFile
+	edit    hookEdit
+	existed bool
+}
+
+// hooksPlan is the hook files' changes and the hookRecord after them.
+type hooksPlan struct {
+	writes []hookWrite
+	// guard checks a hook file (absolute) right before it is written.
+	guard func(file string) error
+	// left is the files remove left as they are (LeftHook).
+	left   []Change
+	record hookRecord
+	// recordWrite is set when the record changes: written, or deleted when
+	// nothing is left in it.
+	recordWrite, recordExists bool
+}
+
+// planHooks works out the new content of the repository's hook files
+// before anything is written: on install, those the user asked for; on
+// remove, all of them (a file behind a link is left alone, not
+// init-agents' to change). The record's entries for files are its to
+// change; others are kept.
+func planHooks(root *os.Root, files []hookFile, install bool) (hooksPlan, error) {
+	var p hooksPlan
+	var err error
+	if p.record, p.recordExists, err = readHookRecord(root, !install); err != nil {
+		return p, err
+	}
+	for _, f := range files {
+		data, err := inspect(root, f.path, false)
+		switch {
+		case err != nil && install:
+			return p, err
+		case err != nil:
+			// A link, a hard-linked file or one that can't be read: not
+			// init-agents' to change. Said when init-agents' hook may be
+			// in it (its record entry, or the file read through the link
+			// holds the command), and its record entry (and the caller's
+			// claim) kept, so a run after it is fixed finishes.
+			if _, recorded := p.record.Created[f.path]; recorded || holdsHook(root, f.path) {
+				p.left = append(p.left, Change{Path: f.path, What: LeftHook, Note: err.Error() + "; take entire stream's hook out of it by hand, or replace the link with a plain file or folder of this checkout, then run --remove again"})
+			}
+			continue
+		}
+		made, recorded := p.record.Created[f.path]
+		if !install && recorded {
+			delete(p.record.Created, f.path)
+			p.recordWrite = true
+		}
+		e, err := withHook(data, data != nil, f, install, made)
+		if err != nil {
+			if !install && !bytes.Contains(data, []byte(checkEditPrefix)) {
+				continue // not readable, and nothing of init-agents' in it
+			}
+			return p, err
+		}
+		if e.next == nil && !e.del {
+			continue
+		}
+		p.writes = append(p.writes, hookWrite{f, e, data != nil})
+		if install && len(e.created) > 0 {
+			p.record.Created[f.path] = union(p.record.Created[f.path], e.created)
+			p.recordWrite = true
+		}
+	}
+	// On remove the record changes when an entry went, or goes when
+	// nothing is left in it.
+	p.recordWrite = p.recordWrite || (!install && p.recordExists && len(p.record.Created) == 0)
+	return p, nil
+}
+
+// apply writes the plan, appending what changed (and what it left) to
+// changes.
+func (p hooksPlan) apply(root *os.Root, changes []Change) ([]Change, error) {
+	changes = append(changes, p.left...)
+	for _, w := range p.writes {
+		c, err := w.write(root, p.guard)
+		if err != nil {
 			return changes, err
 		}
-		changes = append(changes, Change{PiExtensionFile, made(pi == piOurs)})
-	case !install && pi != piNone:
-		if err := removePi(root); err != nil {
+		changes = append(changes, c)
+	}
+	if p.recordWrite {
+		if err := ask(p.guard, root, HookRecordFile); err != nil {
 			return changes, err
 		}
-		changes = append(changes, Change{PiExtensionFile, deleted})
+		c, err := p.record.write(root)
+		if err != nil {
+			return changes, err
+		}
+		changes = append(changes, c)
 	}
 	return changes, nil
+}
+
+func union(a, b []string) []string {
+	out := slices.Clone(a)
+	for _, x := range b {
+		if !slices.Contains(out, x) {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+func (w hookWrite) write(root *os.Root, guard func(file string) error) (Change, error) {
+	var c Change
+	switch {
+	case w.edit.del:
+		if err := removeFileChecked(root, w.h.path, guard); err != nil {
+			return Change{}, err
+		}
+		c = Change{Path: w.h.path + " (it held only the hook)", What: deleted}
+	default:
+		if err := writeFileChecked(root, w.h.path, w.edit.next, guard); err != nil {
+			return Change{}, err
+		}
+		c = Change{Path: w.h.path, What: "removed the hook from"}
+		if !w.existed || bytes.Contains(w.edit.next, []byte(checkEditPrefix)) {
+			c.What = made(w.existed)
+		}
+	}
+	if len(w.edit.shifted) > 0 && w.h.agent == Codex {
+		// Codex trusts a hook by its place in its event's list: the user's
+		// groups after one of init-agents' that went moved up a place.
+		c.Note = "Codex will ask you to review these hooks again in /hooks (they moved up a place, and Codex trusts hooks by place): " + strings.Join(w.edit.shifted, "; ")
+	}
+	return c, nil
 }
 
 // plan works out every file's new content before anything is written.
@@ -244,7 +475,7 @@ func readTargets(root *os.Root, opts Options) ([]target, error) {
 			}
 		}
 	}
-	if err := checkHardLinks(targets, infos); err != nil {
+	if err := checkHardLinks(root, targets, infos); err != nil {
 		return nil, err
 	}
 	// A CLAUDE.md that imports AGENTS.md reads its block from there.
@@ -258,7 +489,7 @@ func readTargets(root *os.Root, opts Options) ([]target, error) {
 // hard links of each other, and refuses a file hard-linked to anything
 // else: rewriting it would either break that link or change a file outside
 // the pair.
-func checkHardLinks(targets []target, infos []fs.FileInfo) error {
+func checkHardLinks(root *os.Root, targets []target, infos []fs.FileInfo) error {
 	pair := infos[0] != nil && infos[1] != nil && os.SameFile(infos[0], infos[1])
 	for i, info := range infos {
 		if info == nil {
@@ -268,7 +499,7 @@ func checkHardLinks(targets []target, infos []fs.FileInfo) error {
 		if pair {
 			want = 2
 		}
-		if n, ok := linkCount(info); ok && n > want {
+		if n, ok := linkCount(root, targets[i].name, info); ok && n > want {
 			return fmt.Errorf("%s has %d hard links (to files besides AGENTS.md and CLAUDE.md): refusing to rewrite it", targets[i].name, n)
 		}
 	}
@@ -341,7 +572,7 @@ func writeTarget(root *os.Root, w fileWrite, targets []target) (Change, error) {
 		if err := root.Remove(t.name); err != nil {
 			return Change{}, fmt.Errorf("delete %s: %w", t.name, err)
 		}
-		return Change{names + " (it held only the block)", deleted}, nil
+		return Change{Path: names + " (it held only the block)", What: deleted}, nil
 	case t.inPlace:
 		if err := writeInPlace(root, t.name, w.data); err != nil {
 			return Change{}, err
@@ -353,9 +584,9 @@ func writeTarget(root *os.Root, w fileWrite, targets []target) (Change, error) {
 	}
 	switch {
 	case !t.exists || strings.Contains(w.data, beginMarker) || len(w.data) > len(t.data):
-		return Change{names, made(t.exists)}, nil
+		return Change{Path: names, What: made(t.exists)}, nil
 	default:
-		return Change{names, "removed the block from"}, nil
+		return Change{Path: names, What: "removed the block from"}, nil
 	}
 }
 

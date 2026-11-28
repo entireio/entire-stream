@@ -30,3 +30,11 @@ func StateWrites(c *Client) int {
 
 // Fatal is why c stopped for good (ErrUnauthorized), or nil while it runs.
 func Fatal(c *Client) error { return context.Cause(c.ctx) }
+
+// SetQueryTimeout changes the bound on one read of the live-session list
+// until the test ends; only for a test that isn't parallel.
+func SetQueryTimeout(t interface{ Cleanup(f func()) }, d time.Duration) {
+	old := queryTimeout
+	queryTimeout = d
+	t.Cleanup(func() { queryTimeout = old })
+}
