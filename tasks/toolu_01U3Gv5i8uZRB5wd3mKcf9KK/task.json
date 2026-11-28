@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01U3Gv5i8uZRB5wd3mKcf9KK",
+  "agent_id": "a7b04887e83072bab",
+  "task_description": "Review cli#3244: listing/dispatch",
+  "token_usage": {
+    "input_tokens": 62,
+    "cache_creation_tokens": 244428,
+    "cache_read_tokens": 3072373,
+    "output_tokens": 21095,
+    "api_call_count": 28
+  },
+  "started_at": "2026-11-27T13:43:16.142151-08:00",
+  "completed_at": "2026-11-27T13:47:05.987581-08:00"
+}

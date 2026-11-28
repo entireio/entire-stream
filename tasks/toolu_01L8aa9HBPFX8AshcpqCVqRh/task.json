@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01L8aa9HBPFX8AshcpqCVqRh",
+  "agent_id": "a8ec7f3529751869b",
+  "task_description": "Review cli#3244: agent text/docs",
+  "token_usage": {
+    "input_tokens": 70,
+    "cache_creation_tokens": 249613,
+    "cache_read_tokens": 3479038,
+    "output_tokens": 17793,
+    "api_call_count": 33
+  },
+  "started_at": "2026-11-27T13:43:16.231172-08:00",
+  "completed_at": "2026-11-27T13:46:36.035254-08:00"
+}

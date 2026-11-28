@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01KQigwNRLcXYDJ9Ux2otobi",
+  "agent_id": "a455eb91cc76c7739",
+  "task_description": "Review cli#3180 r3: turn-start/parents",
+  "token_usage": {
+    "input_tokens": 92,
+    "cache_creation_tokens": 297731,
+    "cache_read_tokens": 5710646,
+    "output_tokens": 33193,
+    "api_call_count": 44
+  },
+  "started_at": "2026-11-25T23:25:02.437242-08:00",
+  "completed_at": "2026-11-25T23:30:25.342362-08:00"
+}

@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_011zf7Nvky46f5JYGEj9UeYM",
+  "agent_id": "a3565f4603dbd637f",
+  "task_description": "Review small agent-help PR",
+  "token_usage": {
+    "input_tokens": 44,
+    "cache_creation_tokens": 236096,
+    "cache_read_tokens": 1854797,
+    "output_tokens": 14329,
+    "api_call_count": 20
+  },
+  "started_at": "2026-11-27T13:07:00.322962-08:00",
+  "completed_at": "2026-11-27T13:09:00.547332-08:00"
+}

@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01BJY7NkkDSpVbpNz9nfqTA5",
+  "agent_id": "a3f645d4121581978",
+  "task_description": "Confirm review cli#3180 r3 fixes",
+  "token_usage": {
+    "input_tokens": 124,
+    "cache_creation_tokens": 320166,
+    "cache_read_tokens": 7726840,
+    "output_tokens": 26136,
+    "api_call_count": 60
+  },
+  "started_at": "2026-11-25T23:53:12.622652-08:00",
+  "completed_at": "2026-11-25T23:58:09.497677-08:00"
+}

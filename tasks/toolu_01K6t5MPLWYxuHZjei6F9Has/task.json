@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01K6t5MPLWYxuHZjei6F9Has",
+  "agent_id": "a713a20dec4234961",
+  "task_description": "Final live test #70, 3 agents",
+  "token_usage": {
+    "input_tokens": 290,
+    "cache_creation_tokens": 193422,
+    "cache_read_tokens": 20233889,
+    "output_tokens": 54213,
+    "api_call_count": 136
+  },
+  "started_at": "2026-11-25T16:20:50.495733-08:00",
+  "completed_at": "2026-11-25T16:39:16.895128-08:00"
+}

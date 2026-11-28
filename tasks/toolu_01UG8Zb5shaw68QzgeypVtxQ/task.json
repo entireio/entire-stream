@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01UG8Zb5shaw68QzgeypVtxQ",
+  "agent_id": "a312dd52fc6259dff",
+  "task_description": "Review minimal cli#3244",
+  "token_usage": {
+    "input_tokens": 90,
+    "cache_creation_tokens": 110694,
+    "cache_read_tokens": 4549658,
+    "output_tokens": 20557,
+    "api_call_count": 43
+  },
+  "started_at": "2026-11-27T15:10:13.32591-08:00",
+  "completed_at": "2026-11-27T15:14:32.203631-08:00"
+}

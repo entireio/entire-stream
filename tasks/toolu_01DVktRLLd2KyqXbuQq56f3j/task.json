@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01DVktRLLd2KyqXbuQq56f3j",
+  "agent_id": "a45b78aeb411c5367",
+  "task_description": "Live test cli#3180 turn-start",
+  "token_usage": {
+    "input_tokens": 176,
+    "cache_creation_tokens": 367512,
+    "cache_read_tokens": 9629123,
+    "output_tokens": 33158,
+    "api_call_count": 82
+  },
+  "started_at": "2026-11-25T23:53:12.622618-08:00",
+  "completed_at": "2026-11-26T00:02:56.076357-08:00"
+}

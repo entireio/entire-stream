@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01MeaQJpYzYfBxiEJ5rdGm1G",
+  "agent_id": "af29bc242db73ba75",
+  "task_description": "Review cli#3180 r2: turn-start",
+  "token_usage": {
+    "input_tokens": 126,
+    "cache_creation_tokens": 179045,
+    "cache_read_tokens": 8950182,
+    "output_tokens": 37241,
+    "api_call_count": 61
+  },
+  "started_at": "2026-11-25T22:37:35.824188-08:00",
+  "completed_at": "2026-11-25T22:53:00.334971-08:00"
+}

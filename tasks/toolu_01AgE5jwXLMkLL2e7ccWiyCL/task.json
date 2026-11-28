@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01AgE5jwXLMkLL2e7ccWiyCL",
+  "agent_id": "a3b5590eca0f887d5",
+  "task_description": "Review cli#3244: manifest/backfill",
+  "token_usage": {
+    "input_tokens": 72,
+    "cache_creation_tokens": 221479,
+    "cache_read_tokens": 3411959,
+    "output_tokens": 19017,
+    "api_call_count": 34
+  },
+  "started_at": "2026-11-27T13:43:16.142189-08:00",
+  "completed_at": "2026-11-27T13:47:16.726592-08:00"
+}

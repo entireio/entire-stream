@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_015Mjt3u4JgmwdVoRcmWBjP8",
+  "agent_id": "a9a163609546b5090",
+  "task_description": "Review cli#3180: turn-start injection",
+  "token_usage": {
+    "input_tokens": 98,
+    "cache_creation_tokens": 162655,
+    "cache_read_tokens": 6447426,
+    "output_tokens": 27882,
+    "api_call_count": 49
+  },
+  "started_at": "2026-11-25T21:54:29.665682-08:00",
+  "completed_at": "2026-11-25T22:12:07.109259-08:00"
+}

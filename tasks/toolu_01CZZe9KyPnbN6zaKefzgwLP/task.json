@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01CZZe9KyPnbN6zaKefzgwLP",
+  "agent_id": "a66531ae4120f60f6",
+  "task_description": "Review cli#3180: trust/own/docs",
+  "token_usage": {
+    "input_tokens": 106,
+    "cache_creation_tokens": 323394,
+    "cache_read_tokens": 6543005,
+    "output_tokens": 29035,
+    "api_call_count": 51
+  },
+  "started_at": "2026-11-25T21:54:29.693239-08:00",
+  "completed_at": "2026-11-25T21:59:52.46817-08:00"
+}
