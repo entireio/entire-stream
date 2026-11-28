@@ -26,30 +26,48 @@ func End(ctx context.Context, timeout time.Duration, report func(string), what s
 	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	type result struct {
-		name string
-		err  error
-	}
-	results := make(chan result, len(sessions))
+	results := make(chan flushResult, len(sessions))
 	for _, s := range sessions {
-		go func() { results <- result{s.Name, s.Session.Flush(ctx)} }()
+		go func() { results <- flushResult{s.Name, s.Session.Flush(ctx)} }()
 	}
 	left := "the stream stays open"
 	if len(sessions) > 1 {
 		left = "streams not closed yet stay open"
 	}
-	for range sessions {
+	waitFlushes(ctx, parent, timeout, results, len(sessions), report, what, left)
+}
+
+// flushResult is one session's flush: its name and error.
+type flushResult struct {
+	name string
+	err  error
+}
+
+// waitFlushes reports n flushes' results from results until ctx (End's,
+// with its timeout, under parent) ends: a flush that failed of its own
+// with its error; one stopped because ctx ended (its result may come
+// before Done is picked) as the end itself, once: stopped when parent
+// ended, else given up after timeout.
+func waitFlushes(ctx, parent context.Context, timeout time.Duration, results <-chan flushResult, n int, report func(string), what, left string) {
+	ended := func() {
+		if parent.Err() != nil { // the caller stopped it, not the timeout
+			report(fmt.Sprintf("Stopped sending the last events of %s; %s.", what, left))
+		} else {
+			report(fmt.Sprintf("Gave up sending the last events of %s after %v; %s.", what, timeout, left))
+		}
+	}
+	for range n {
 		select {
 		case r := <-results:
+			if r.err != nil && ctx.Err() != nil {
+				ended()
+				return
+			}
 			if r.err != nil {
 				report(fmt.Sprintf("%s: its last events were not all sent: %v", r.name, r.err))
 			}
 		case <-ctx.Done():
-			if parent.Err() != nil { // the caller stopped it, not the timeout
-				report(fmt.Sprintf("Stopped sending the last events of %s; %s.", what, left))
-			} else {
-				report(fmt.Sprintf("Gave up sending the last events of %s after %v; %s.", what, timeout, left))
-			}
+			ended()
 			return
 		}
 	}
