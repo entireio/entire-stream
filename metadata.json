@@ -3,14 +3,22 @@
   "checkpoint_id": "01M8PC9ZXJN8WPDWB7CYMQHEN3",
   "strategy": "manual-commit",
   "branch": "victor/stream-inbox",
-  "checkpoints_count": 2,
+  "checkpoints_count": 5,
   "files_touched": [
     "docs/stream-followups.md",
     "go.mod",
     "internal/archtest/imports_test.go",
+    "internal/stream/agentrun/inbox.go",
+    "internal/stream/agentrun/inbox_other.go",
+    "internal/stream/agentrun/inbox_unix.go",
+    "internal/stream/agentrun/inbox_unix_test.go",
     "internal/stream/agentrun/launch.go",
+    "internal/stream/agentrun/peeruid_darwin.go",
+    "internal/stream/agentrun/peeruid_linux.go",
     "internal/stream/agentrun/status.go",
-    "internal/stream/agentrun/stream.go"
+    "internal/stream/agentrun/stream.go",
+    "internal/stream/agentrun/tty_other.go",
+    "internal/stream/agentrun/tty_unix.go"
   ],
   "sessions": [
     {
@@ -19,24 +27,31 @@
       "compact_transcript": "/0/transcript.jsonl",
       "content_hash": "/0/content_hash.txt",
       "prompt": "/0/prompt.txt"
+    },
+    {
+      "metadata": "/1/metadata.json",
+      "transcript": "/1/full.jsonl",
+      "compact_transcript": "/1/transcript.jsonl",
+      "content_hash": "/1/content_hash.txt",
+      "prompt": "/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 4,
-    "cache_creation_tokens": 33944,
-    "cache_read_tokens": 33943,
-    "output_tokens": 254,
-    "api_call_count": 2
+    "input_tokens": 16,
+    "cache_creation_tokens": 74203,
+    "cache_read_tokens": 229732,
+    "output_tokens": 1502,
+    "api_call_count": 8
   },
   "redaction": {
-    "replacements": 0,
+    "replacements": 3,
     "layers": {
       "betterleaks": 0,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 0,
       "credentialed_uri": 0,
-      "entropy": 0,
+      "entropy": 3,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
