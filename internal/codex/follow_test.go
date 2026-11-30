@@ -129,6 +129,63 @@ func TestFollowNewSession(t *testing.T) {
 	}
 }
 
+// Codex creates the rollout with session_meta before it saves the first
+// prompt, then appends every step while keeping the file open. On Windows
+// such writes notify nothing until the file is closed: the stream must
+// still start and follow each step with the file open all along.
+func TestFollowNewSessionPromptAppendedToOpenRollout(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	s, err := Expect(cfg, cfg.Repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := followSession(t, cfg, s)
+	waitFor(t, "the waiting report", func() bool {
+		return f.reports.count("Waiting for the new Codex session's file") == 1
+	})
+	id := fresh(40)
+	path := writeRollout(t, cfg, dayFolder(time.Now()), rolloutName(id), "")
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = file.Close() }) // before the folder's removal: Windows removes no open file
+	meta := strings.Replace(metaLine(cfg.Repo, liveTUI), rolloutID, id, 1)
+	if _, err := file.WriteString(meta); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the new rollout to be found", func() bool {
+		return f.reports.count("Found the new Codex session "+id) == 1
+	})
+	waitFor(t, "the first prompt wait", func() bool {
+		return f.reports.count("Codex session "+id+": waiting for the session's first prompt to be saved") == 1
+	})
+	if _, err := file.WriteString(rolloutTurns); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the stream to start with the file still open", func() bool {
+		return f.starter.count() == 1
+	})
+	tr, sess := f.starter.first()
+	if tr.SessionID != id {
+		t.Fatalf("streamed %s, want %s", tr.SessionID, id)
+	}
+	changes := sess.changes()
+	if _, err := file.WriteString(turnEnded); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the next step to reach the stream with the file still open", func() bool {
+		return sess.changes() > changes
+	})
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.exit(t); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Launched in a linked folder, the session is found by the cwd Codex
 // saves, links resolved.
 func TestFollowNewSessionInALinkedFolder(t *testing.T) {
