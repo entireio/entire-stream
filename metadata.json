@@ -3,7 +3,7 @@
   "checkpoint_id": "01M8PC9ZXJN8WPDWB7CYMQHEN3",
   "strategy": "manual-commit",
   "branch": "victor/stream-inbox",
-  "checkpoints_count": 6,
+  "checkpoints_count": 8,
   "files_touched": [
     "docs/stream-followups.md",
     "go.mod",
@@ -41,14 +41,21 @@
       "compact_transcript": "/2/transcript.jsonl",
       "content_hash": "/2/content_hash.txt",
       "prompt": "/2/prompt.txt"
+    },
+    {
+      "metadata": "/3/metadata.json",
+      "transcript": "/3/full.jsonl",
+      "compact_transcript": "/3/transcript.jsonl",
+      "content_hash": "/3/content_hash.txt",
+      "prompt": "/3/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 18,
-    "cache_creation_tokens": 91894,
-    "cache_read_tokens": 245964,
-    "output_tokens": 1530,
-    "api_call_count": 9
+    "input_tokens": 22,
+    "cache_creation_tokens": 109753,
+    "cache_read_tokens": 296115,
+    "output_tokens": 1667,
+    "api_call_count": 11
   },
   "redaction": {
     "replacements": 3,
