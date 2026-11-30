@@ -1,0 +1,12 @@
+improve the readme. I want to have the readme documentation ready to have this plugin released and public. Please have a look to other official plugins like entire-graph and entire-brain. How shouls we modify our readme to look like as the same company? First thing I saw was the entire banner image. Can we have one?
+
+---
+
+1. OK, I will do it later.
+2. mimic same licanse as other plugins 
+3. use latest cli stable
+4. no yet as we won't enable contributors PRs
+
+---
+
+can you create the trail?
