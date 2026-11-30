@@ -9,8 +9,9 @@ out at review time, or at the merge conflict.
 
 Entire Stream is a plugin for the [Entire CLI](https://github.com/entireio/cli)
 that streams a coding agent's session to Entire while it runs, so your team
-can watch it live on [entire.com](https://entire.com), and so you and your
-agents can ask which live sessions are editing which files before you start.
+can watch it live on [entire.com](https://entire.com). Experimental: you and
+your agents can also ask which live sessions are editing which files before
+you start.
 
 It only reads. Nothing prompts or controls the agent, nothing is written to
 its settings, and no hooks are installed: you start your agent through
@@ -21,14 +22,14 @@ its settings, and no hooks are installed: you start your agent through
 - Live sessions for Claude Code, Codex, OpenCode, Pi, Cursor CLI and Factory
   AI Droid, converted the same way Entire's checkpoints convert them.
 - Claude Code subagents streamed as their own sessions, linked to the parent.
-- The model in use and, for Claude Code, Codex, OpenCode and Pi, the files the
-  agent edits, sent as it edits them. Nothing has to be committed or pushed.
-- `entire stream list --live --touching`: the repository's live sessions,
-  yours and your teammates', that edited the files changed in your working
-  tree.
-- An agent guide that has your agents check for teammates' live sessions at
-  the start of a task and before they edit, and stop to ask you when someone
-  is already on it.
+- The model in use.
+- Experimental: the files the agent edits (Claude Code, Codex, OpenCode and
+  Pi), sent as it edits them, and `entire stream list --live --touching`, the
+  repository's live sessions, yours and your teammates', that edited the
+  files changed in your working tree. Nothing has to be committed or pushed.
+- Experimental: an agent guide (`entire stream init-agents`) that has your
+  agents check for teammates' live sessions at the start of a task and before
+  they edit, and stop to ask you when someone is already on it.
 - Redaction on your machine before anything is sent, with Entire's checkpoint
   rules. If redaction fails, the stream stops rather than send the line.
 - Interrupted streams resume from the last acknowledged event, with nothing
@@ -109,7 +110,12 @@ entire stream init-agents            # have your agents check live sessions befo
 Quitting the agent closes the stream. Everything after `--` goes to the
 agent: `entire stream claude -- --model opus`.
 
-## Seeing who is working on what
+## Seeing who is working on what (experimental)
+
+> [!NOTE]
+> Sending edited files, `list --live --touching` and `init-agents` are
+> experimental: their behaviour and output may change, and `--touching`
+> needs the matching entire-api support.
 
 Each successful edit through an agent's edit tools (Claude Code, Codex,
 OpenCode and Pi) is sent as the paths it edited, so Entire knows which live
@@ -159,9 +165,9 @@ Once the guide is in place, you can ask in plain language:
 | `entire stream <agent>:<session-id>` | Resumes a session `list` shows and streams it. |
 | `entire stream list` | This checkout's streamed sessions, newest first, with whether each is still streaming and up to date. Needs no login. |
 | `entire stream list --unstreamed` | This checkout's agent sessions that were never streamed (the ones you can resume and stream). |
-| `entire stream list --live [--touching [paths…]] [--json]` | The repo's live sessions in Entire; with `--touching`, only those that edited the given files (or, with none given, the files changed in your working tree). |
-| `entire stream agent-guide` | Prints the guide for coding agents: check teammates' live sessions before editing. |
-| `entire stream init-agents [--pi] [--remove]` | Puts that guide in this repo's `AGENTS.md` and `CLAUDE.md` (`--pi`: and a Pi extension). |
+| `entire stream list --live [--touching [paths…]] [--json]` | The repo's live sessions in Entire; with `--touching` (experimental), only those that edited the given files (or, with none given, the files changed in your working tree). |
+| `entire stream agent-guide` | Experimental. Prints the guide for coding agents: check teammates' live sessions before editing. |
+| `entire stream init-agents [--pi] [--remove]` | Experimental. Puts that guide in this repo's `AGENTS.md` and `CLAUDE.md` (`--pi`: and a Pi extension). |
 | `entire stream version` | This build's version and commit. |
 
 `entire stream <command> -h` shows each command's flags, and `entire stream
@@ -173,13 +179,17 @@ followed by every command's help. `--context NAME` (or
 ### Resuming a session
 
 ```sh
-entire stream claude -- --resume <id>     # or --continue (claude:<id> is the same)
-entire stream codex -- resume <id>        # or resume --last (codex:<id>)
-entire stream opencode -- --session <id>  # or --continue (opencode:<id>)
-entire stream pi -- --session <id>        # or --continue (pi:<id>)
-entire stream cursor -- --resume <id>     # or --continue (cursor:<id>)
-entire stream droid -- --resume <id>      # or --resume --last (droid:<id>)
+entire stream claude:<id>                 # the same as: entire stream claude -- --resume <id>
+entire stream codex:<id>                  # entire stream codex -- resume <id>
+entire stream opencode:<id>               # entire stream opencode -- --session <id>
+entire stream pi:<id>                     # entire stream pi -- --session <id>
+entire stream cursor:<id>                 # entire stream cursor -- --resume <id>
+entire stream droid:<id>                  # entire stream droid -- --resume <id>
 ```
+
+To resume the most recent session instead, pass the agent's own option after
+`--`: `--continue` for Claude Code, OpenCode, Pi and Cursor, `resume --last`
+for Codex, `--resume --last` for Droid (`entire stream claude -- --continue`).
 
 Session pickers and options that move the agent's session files are refused
 before the agent starts. A session started without `entire stream` isn't
@@ -193,7 +203,7 @@ are in [the spec](docs/specs/claude-stream.md#the-other-agents-commands).
   passwords, connection strings, credential key=value). Your repository's own
   redaction settings in `.entire/settings.json` aren't applied yet. If
   redaction fails, the stream stops rather than send the line.
-- **The model in use and the files edited** (above).
+- **The model in use and, experimentally, the files edited** (above).
 - **Who sees it**: people with write access to the repository see its live
   sessions; with read access you see only your own.
 
@@ -241,39 +251,9 @@ streamed claude:<id>: 120 events delivered in 5m12s; the stream is closed
 
 The full list is in [the spec](docs/specs/claude-stream.md#limits).
 
-## Development
+## Feedback
 
-Tooling is pinned in `mise.toml`; `mise install` sets it up.
-
-```sh
-mise run build          # entire-stream and the developer tools into bin/
-mise run test           # unit tests
-mise run check          # gofmt, lint, go mod tidy, shellcheck, tests with -race (before every commit)
-mise run test:agents    # agent contract tests against the real agents
-mise run release:check  # a snapshot release into dist/, nothing published
-```
-
-To try a local build: `go build -o ./bin/entire-stream ./cmd/entire-stream
-&& entire plugin install ./bin/entire-stream`. Set `ENTIRE_PLUGIN_DIR` to a
-scratch folder first (and keep it set) to leave the installed one alone.
-golangci-lint reports only issues since the merge base with `origin/main`;
-run `git fetch origin main` if it complains the ref is missing.
-
-Releasing: push a `v*` tag; `.github/workflows/release.yml` runs the tests
-and goreleaser, which publishes the archives and `checksums.txt`.
-
-## Documentation
-
-- [The spec](docs/specs/claude-stream.md): what is built, each agent's
-  command, the environment, local runs against entire-api and the limits
-- [The architecture](docs/stream-architecture.md): the layers and each
-  package's contract
-- [The follow-ups](docs/stream-followups.md): what is left
-- [Agent contract tests](docs/agent-contract-tests.md)
-- [AGENTS.md](AGENTS.md): the packages and working rules, for contributors and their agents
-
-Please report problems in [GitHub Issues](https://github.com/entireio/entire-stream/issues)
-or open a pull request.
+Please report problems in [GitHub Issues](https://github.com/entireio/entire-stream/issues).
 
 ## License
 
