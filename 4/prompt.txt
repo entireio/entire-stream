@@ -1,0 +1,69 @@
+I want to explore the feature of start injecting prompts to an streamed session. as we are streaming by entire stream agent. we are the tty input for the agent. Can we do something like herdr does? can we take other that tty and send text as if the user was typing there?
+
+---
+
+when to send? we dont' control it. It should be a remote user controlling its session from somewhere else, so, we should send it as soon as we get the text. Right now, make something super dummy to forward text to the session, something we can esaly replace later with something else/
+
+---
+
+how can I get the pid? entire stream list?
+
+---
+
+can we use something more easy to find? the streamed session id?
+
+---
+
+why? 
+
+
+<pasted_content id="6984">
+gtrrz-victor@Victors-Mac-Studio ~/.h/w/e/worktree-rapid-stone-cb76 (worktree/rapid-stone-cb76)> entire stream list --live
+SESSION                               AGENT        OWNER               LAST EVENT  TASK
+5cd0e3ce-2dd7-4667-b4ca-e35dea7c3f84  Claude Code  gtrrz-victor (you)  23s ago     hi, I'm testing remote control
+gtrrz-victor@Victors-Mac-Studio ~/.h/w/e/worktree-rapid-stone-cb76 (worktree/rapid-stone-cb76)> ls .entire/tmp/inbox/5cd0e3ce-2dd7-4667-b4ca-e35dea7c3f84
+ls: .entire/tmp/inbox/5cd0e3ce-2dd7-4667-b4ca-e35dea7c3f84: No such file or directory
+gtrrz-victor@Victors-Mac-Studio ~/.h/w/e/worktree-rapid-stone-cb76 (worktree/rapid-stone-cb76) [1]> echo "this prompt is sent from somewherelse!" >  .entire/tmp/inbox/5cd0e3ce-2dd7-4667-b4ca-e35dea7c3f84
+warning: An error occurred while redirecting file '.entire/tmp/inbox/5cd0e3ce-2dd7-4667-b4ca-e35dea7c3f84'
+warning: Path '.entire/tmp/inbox' does not exist
+</pasted_content id="6984">
+
+---
+
+true, my falt
+
+---
+
+can we make sure that only the owner of the pid that opens the sock file is the one that is allow to send test to it? same as claude does with its own internal sock file
+
+---
+
+do not over complicate it
+
+---
+
+I reckon that can be a step in a stop for next steps, if remote -> creates a sock file linked to the session that redirects downstream text to agent.
+
+---
+
+what do you think about it?
+
+---
+
+how to test it?
+
+---
+
+why storing it at ~/Library/Caches/entire-stream/inbox/ and not under any existing .entire folder?
+
+---
+
+is there any issues about folder access depending on who is running this command? issues that we won't face if we use .config/entire?
+
+---
+
+y
+
+---
+
+can you create a trail with this?

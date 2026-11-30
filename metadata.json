@@ -3,7 +3,7 @@
   "checkpoint_id": "01M8PC9ZXJN8WPDWB7CYMQHEN3",
   "strategy": "manual-commit",
   "branch": "victor/stream-inbox",
-  "checkpoints_count": 8,
+  "checkpoints_count": 21,
   "files_touched": [
     "docs/stream-followups.md",
     "go.mod",
@@ -48,24 +48,31 @@
       "compact_transcript": "/3/transcript.jsonl",
       "content_hash": "/3/content_hash.txt",
       "prompt": "/3/prompt.txt"
+    },
+    {
+      "metadata": "/4/metadata.json",
+      "transcript": "/4/full.jsonl",
+      "compact_transcript": "/4/transcript.jsonl",
+      "content_hash": "/4/content_hash.txt",
+      "prompt": "/4/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 22,
-    "cache_creation_tokens": 109753,
-    "cache_read_tokens": 296115,
-    "output_tokens": 1667,
-    "api_call_count": 11
+    "input_tokens": 124,
+    "cache_creation_tokens": 239089,
+    "cache_read_tokens": 5574043,
+    "output_tokens": 58362,
+    "api_call_count": 62
   },
   "redaction": {
-    "replacements": 3,
+    "replacements": 19,
     "layers": {
       "betterleaks": 0,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 0,
       "credentialed_uri": 0,
-      "entropy": 3,
+      "entropy": 63,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
