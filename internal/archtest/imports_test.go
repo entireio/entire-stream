@@ -93,10 +93,15 @@ var layers = []layer{
 		module + "/internal/entireapi",
 		module + "/internal/selfupdate",
 		module + "/internal/localfs",
+		module + "/internal/stream/inbox",
 		cobra,
-		// The inbox (experimental): the agent's pseudo-terminal and its pipe.
+		// The inbox (experimental): the agent's pseudo-terminal.
 		"github.com/creack/pty",
 		"golang.org/x/term",
+	}},
+	// Where text for a streamed agent comes from (agentrun.Inbox): the
+	// socket's peer credentials.
+	{pkg: module + "/internal/stream/inbox", allowed: []string{
 		"golang.org/x/sys/unix",
 	}},
 	// Each agent's command uses agentrun and its own agent package, never
@@ -163,6 +168,7 @@ var final = []string{
 	module + "/internal/stream",
 	module + "/internal/agentguide",
 	module + "/internal/stream/agentrun",
+	module + "/internal/stream/inbox",
 	module + "/internal/stream/claude",
 	module + "/internal/stream/pi",
 	module + "/internal/stream/droid",

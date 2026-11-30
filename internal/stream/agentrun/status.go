@@ -42,10 +42,6 @@ type Status struct {
 	serious      []string                    // lines that mean streaming stopped
 	keepRefusals bool                        // KeepRefusals: a start leaves notStreaming lines
 	repo         string                      // the checkout streamed (baseline), whose state names this run's sessions
-
-	// The inbox's (inbox.go): the session streamed now and who follows it.
-	session     string
-	onSessionFn func(id string)
 }
 
 // NewStatus is the status of a run of agent (its name in status lines, e.g.

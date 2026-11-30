@@ -1258,11 +1258,11 @@ Edge cases, checks and tidying.
     `~/.cache/entire/stream/inbox/<session ID>.sock` (Entire's cache
     folder, found as the CLI's `userdirs` finds it) (the run's PID
     until its session starts streaming; only the user's own processes are
-    heard, by peer credentials) into it, then Enter (`openInbox`). Next
-    step: the socket stays the local contract, and a downstream client (a
-    goroutine of the run, or any process of the user's) takes the
-    session's messages from entire-api and writes each as a line to
-    `<session ID>.sock`; the socket, `Launch` and `agentTTY` don't
-    change. Left: the server channel, Windows (ConPTY), multi-line
+    heard, by peer credentials) into it, then Enter. `Launch` takes any
+    `agentrun.Inbox` (its messages, closed when the agent exits);
+    `inbox.Socket` (`internal/stream/inbox`) is the one source,
+    opened by `StartStreaming`. Next step: a downstream client takes the
+    session's messages from entire-api as another `Inbox` (or merged
+    with the socket); `Launch` and `agentTTY` don't change. Left: the server channel, Windows (ConPTY), multi-line
     messages, `session.open` capabilities (item 4), the spec's
     passive-observation rule, and a check of each agent's TUI.

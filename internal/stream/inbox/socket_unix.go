@@ -1,10 +1,9 @@
 //go:build darwin || linux
 
-package agentrun
+package inbox
 
 import (
 	"bufio"
-	"context"
 	"fmt"
 	"net"
 	"os"
@@ -14,12 +13,12 @@ import (
 	"sync"
 )
 
-// inboxRoot is the folder of the inbox sockets: stream/inbox in Entire's
-// per-user cache folder, found as the Entire CLI finds it (its userdirs):
+// root is the folder of the sockets: stream/inbox in Entire's per-user
+// cache folder, found as the Entire CLI finds it (its userdirs):
 // $XDG_CACHE_HOME/entire if set (absolute only), else ~/.cache/entire, on
 // macOS too. Not the checkout's state folder, often too long for a socket
 // path (104 bytes on macOS). Tests replace it.
-var inboxRoot = func() (string, error) {
+var root = func() (string, error) {
 	if xdg := os.Getenv("XDG_CACHE_HOME"); xdg != "" {
 		if !filepath.IsAbs(xdg) {
 			return "", fmt.Errorf("XDG_CACHE_HOME=%q is not an absolute path", xdg)
@@ -54,15 +53,25 @@ func entireHome() (string, error) {
 // 104 bytes on macOS, with its terminating NUL).
 const maxSocketPath = 103
 
-// openInbox is the lines sent to a Unix socket in inboxRoot, until ctx
-// ends: <pid>.sock, renamed <session ID>.sock when a session starts
-// streaming. Connections from another user are refused. errInboxOff when
-// InboxEnv is not set.
-func openInbox(ctx context.Context, status *Status) (<-chan string, error) {
-	if os.Getenv(InboxEnv) != "1" {
-		return nil, errInboxOff
-	}
-	dir, err := inboxRoot()
+// Socket is an inbox fed by a Unix socket in root: <pid>.sock, renamed
+// <session ID>.sock by SetSession. Each non-empty line a connection sends
+// is a message; connections from another user are refused.
+type Socket struct {
+	dir      string
+	l        *net.UnixListener
+	report   func(string)
+	messages chan string
+	done     chan struct{}
+	once     sync.Once
+
+	mu   sync.Mutex
+	path string
+}
+
+// Open listens on root/<pid>.sock. report gets what is worth logging: where
+// it listens and the connections it refuses.
+func Open(report func(string)) (*Socket, error) {
+	dir, err := root()
 	if err != nil {
 		return nil, err
 	}
@@ -78,54 +87,80 @@ func openInbox(ctx context.Context, status *Status) (<-chan string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("listen on %s: %w", path, err)
 	}
-	l.SetUnlinkOnClose(false) // it is renamed; removed below
-	status.Printf("inbox: listening on %s", path)
-
-	var mu sync.Mutex // path
-	status.onSession(func(id string) {
-		mu.Lock()
-		defer mu.Unlock()
-		to := filepath.Join(dir, filepath.Base(id)+".sock")
-		if ctx.Err() != nil || to == path {
-			return
-		}
-		if len(to) > maxSocketPath {
-			status.Printf("inbox: %s is too long for a socket; it stays %s", to, path)
-			return
-		}
-		if err := os.Rename(path, to); err != nil {
-			status.Printf("inbox: rename %s to %s: %v", path, to, err)
-			return
-		}
-		path = to
-		status.Printf("inbox: listening on %s", path)
-	})
-	go func() {
-		<-ctx.Done()
-		_ = l.Close()
-		mu.Lock()
-		_ = os.Remove(path)
-		mu.Unlock()
-	}()
-
-	messages := make(chan string)
-	go func() {
-		for {
-			c, err := l.AcceptUnix()
-			if err != nil {
-				return // closed
-			}
-			go readInbox(ctx, c, messages, status)
-		}
-	}()
-	return messages, nil
+	l.SetUnlinkOnClose(false) // it is renamed; Close removes it
+	s := &Socket{dir: dir, l: l, report: report, messages: make(chan string), done: make(chan struct{}), path: path}
+	report("inbox: listening on " + path)
+	go s.accept()
+	return s, nil
 }
 
-// readInbox passes on each non-empty line c sends, if c is this user's.
-func readInbox(ctx context.Context, c *net.UnixConn, messages chan<- string, status *Status) {
+// Messages is the lines sent to the socket.
+func (s *Socket) Messages() <-chan string { return s.messages }
+
+// Path is where the socket is now.
+func (s *Socket) Path() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.path
+}
+
+// SetSession renames the socket <id>.sock, replacing one a previous run of
+// the session left; on failure it stays where it is (reported).
+func (s *Socket) SetSession(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	to := filepath.Join(s.dir, filepath.Base(id)+".sock")
+	select {
+	case <-s.done:
+		return
+	default:
+	}
+	if to == s.path {
+		return
+	}
+	if len(to) > maxSocketPath {
+		s.report(fmt.Sprintf("inbox: %s is too long for a socket; it stays %s", to, s.path))
+		return
+	}
+	if err := os.Rename(s.path, to); err != nil {
+		s.report(fmt.Sprintf("inbox: rename %s to %s: %v", s.path, to, err))
+		return
+	}
+	s.path = to
+	s.report("inbox: listening on " + to)
+}
+
+// Close stops listening and removes the socket. Messages is not closed.
+func (s *Socket) Close() error {
+	var err error
+	s.once.Do(func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		close(s.done)
+		err = s.l.Close()
+		_ = os.Remove(s.path)
+	})
+	if err != nil {
+		return fmt.Errorf("close the inbox: %w", err)
+	}
+	return nil
+}
+
+func (s *Socket) accept() {
+	for {
+		c, err := s.l.AcceptUnix()
+		if err != nil {
+			return // closed
+		}
+		go s.read(c)
+	}
+}
+
+// read passes on each non-empty line c sends, if c is this user's.
+func (s *Socket) read(c *net.UnixConn) {
 	defer c.Close()
 	if uid, err := connUID(c); err != nil || uid != os.Getuid() {
-		status.Printf("inbox: refused a connection from another user (uid %d, %v)", uid, err)
+		s.report(fmt.Sprintf("inbox: refused a connection from another user (uid %d, %v)", uid, err))
 		return
 	}
 	sc := bufio.NewScanner(c)
@@ -134,8 +169,8 @@ func readInbox(ctx context.Context, c *net.UnixConn, messages chan<- string, sta
 			continue
 		}
 		select {
-		case messages <- sc.Text():
-		case <-ctx.Done():
+		case s.messages <- sc.Text():
+		case <-s.done:
 			return
 		}
 	}
@@ -153,16 +188,4 @@ func connUID(c *net.UnixConn) (int, error) {
 		return -1, fmt.Errorf("the connection: %w", err)
 	}
 	return uid, uidErr
-}
-
-// onSession calls fn with the session the run streams now, if one has
-// started, and with each one that starts after.
-func (s *Status) onSession(fn func(id string)) {
-	s.mu.Lock()
-	s.onSessionFn = fn
-	id := s.session
-	s.mu.Unlock()
-	if id != "" {
-		fn(id)
-	}
 }

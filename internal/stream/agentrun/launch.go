@@ -37,6 +37,7 @@ type LaunchConfig struct {
 	Out, Errout io.Writer
 	Program     string                                               // the program run, for messages: "claude", "pi"
 	Follow      func(ctx context.Context, end <-chan struct{}) error // follows its session until ctx ends or end closes
+	Inbox       Inbox                                                // nil: the agent runs on the user's terminal; else typed into, closed when the agent exits
 	Status      *Status
 	Log         string // the session's status log; "" until its ID is known
 }
@@ -85,6 +86,9 @@ func Launch(ctx context.Context, c LaunchConfig) error {
 			return abandon(fmt.Errorf("the status log: %w", err))
 		}
 	}
+	if c.Inbox != nil {
+		defer c.Inbox.Close() // closed when the agent exits; this is for an early return
+	}
 	inboxCtx, stopInbox := context.WithCancel(ctx)
 	defer stopInbox()
 	closeTTY, err := startOnInbox(inboxCtx, cmd, c)
@@ -104,6 +108,11 @@ func Launch(ctx context.Context, c LaunchConfig) error {
 		case waitErr = <-exited:
 			running = false
 			stopInbox()
+			if c.Inbox != nil {
+				if err := c.Inbox.Close(); err != nil {
+					c.Status.Printf("%v", err)
+				}
+			}
 			if closeTTY != nil {
 				closeTTY() // the terminal is the user's again, for the wind-down
 			}
@@ -145,18 +154,13 @@ func Launch(ctx context.Context, c LaunchConfig) error {
 	return exitCode(c.Program, waitErr)
 }
 
-// startOnInbox, with the inbox on (openInbox), starts cmd on a
-// pseudo-terminal in front of c's terminal (agentTTY), which types each
-// message the inbox gets into the agent until ctx ends, and returns its
-// Close. It returns errNoInbox, cmd not started, when the inbox is off, or
-// can't open or have a terminal to stand in front of (both reported).
+// startOnInbox, with c.Inbox, starts cmd on a pseudo-terminal in front of
+// c's terminal (agentTTY), which types each message c.Inbox gives into the
+// agent until ctx ends, and returns its Close. It returns errNoInbox, cmd
+// not started, without c.Inbox or a terminal to stand in front of
+// (reported).
 func startOnInbox(ctx context.Context, cmd *exec.Cmd, c LaunchConfig) (func(), error) {
-	inbox, err := openInbox(ctx, c.Status)
-	if errors.Is(err, errInboxOff) {
-		return nil, errNoInbox
-	}
-	if err != nil {
-		c.Status.Printf("inbox: %v; running %s without it", err, c.Program)
+	if c.Inbox == nil {
 		return nil, errNoInbox
 	}
 	tty, err := startInTTY(cmd, c.In, c.Out)
@@ -167,10 +171,11 @@ func startOnInbox(ctx context.Context, cmd *exec.Cmd, c LaunchConfig) (func(), e
 	if err != nil {
 		return nil, err
 	}
+	messages := c.Inbox.Messages()
 	go func() {
 		for {
 			select {
-			case text := <-inbox:
+			case text := <-messages:
 				tty.Type(text)
 				c.Status.Printf("inbox: typed a message (%d bytes) into %s", len(text), c.Program)
 			case <-ctx.Done():

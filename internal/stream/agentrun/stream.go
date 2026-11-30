@@ -21,6 +21,7 @@ import (
 	"github.com/entireio/entire-stream/internal/entireapi"
 	"github.com/entireio/entire-stream/internal/livestream"
 	"github.com/entireio/entire-stream/internal/sessionsource"
+	"github.com/entireio/entire-stream/internal/stream/inbox"
 )
 
 // The local-development overrides of the stream target, from the
@@ -39,6 +40,7 @@ const entireBin = "entire"
 type Streaming struct {
 	Client  *livestream.Client
 	Starter *LinkStarter
+	Inbox   Inbox // with InboxEnv set; for Launch, which closes it
 }
 
 // StartStreaming prepares the state directory (kept out of git), checks
@@ -88,6 +90,7 @@ func StartStreaming(ctx context.Context, o Options, project *Checkout, id string
 	if apiURL != "" {
 		status.Printf("streaming %s sessions of %s to %s (repo %s); secrets redacted (built-in rules; the repo's redaction settings are not applied yet)", status.agent, project.Repo, apiURL, repoID)
 	}
+	var sock *inbox.Socket // the inbox's, named after the session streamed
 	starter := &LinkStarter{
 		Starter: sessionsource.NewStarter(client, sessionsource.Options{
 			CLIVersion:    cliVersion(ctx, creds, status.Line),
@@ -97,10 +100,21 @@ func StartStreaming(ctx context.Context, o Options, project *Checkout, id string
 		link: func(id string) {
 			_ = status.toSessionLog(project.Repo, id) //nolint:errcheck // a new Pi or Droid session's log, now that its ID is known; else the lines stay kept
 			status.Line(liveLink(id, apiURL, repoID))
-			status.sessionStarted(id)
+			if sock != nil {
+				sock.SetSession(id)
+			}
 		},
 	}
-	return &Streaming{Client: client, Starter: starter}, nil
+	s := &Streaming{Client: client, Starter: starter}
+	if os.Getenv(InboxEnv) == "1" {
+		if sock, err = inbox.Open(status.Line); err != nil {
+			status.Printf("inbox: %v; running without it", err)
+			sock = nil
+		} else {
+			s.Inbox = sock
+		}
+	}
+	return s, nil
 }
 
 // newCredentials is the token and target of checkout repo, for login

@@ -23,7 +23,9 @@ streams.
   command each: its flags, the reading of its arguments, its run and
   list), `internal/stream/agentrun` (what the agent commands
   share: checkout, state folder, launch, status and logs; it knows no
-  agent), `internal/claude` (agent: finds and follows
+  agent; experimental: the agent's pseudo-terminal that an `Inbox` types
+  into), `internal/stream/inbox` (where an `Inbox`'s text comes from: a
+  Unix socket for now), `internal/claude` (agent: finds and follows
   one session's transcript), `internal/pi` (agent: finds and follows a Pi
   session file), `internal/droid` (agent: finds and follows a Droid session
   file), `internal/cursor` (agent: finds and follows a Cursor CLI session's

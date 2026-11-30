@@ -189,7 +189,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 			}
 			return nil
 		},
-		Status: status, Log: logPath,
+		Status: status, Log: logPath, Inbox: s.Inbox,
 	})
 	s.Client.Close() // its last reports go to stderr, before the summary
 	status.Summary(s.Starter.Started(), project.Repo)
