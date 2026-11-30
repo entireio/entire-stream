@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/creack/pty"
+	"golang.org/x/sys/unix"
 )
 
 // fakeInbox is an Inbox the test sends on.
@@ -59,6 +60,10 @@ func TestLaunchTypesInboxMessagesIntoTheAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, filepath.Join(work, "typed"), "from the keyboard")
+	// The user's terminal is left blocking: it is the agent's screen too.
+	if flags, err := unix.FcntlInt(userTTY.Fd(), unix.F_GETFL, 0); err != nil || flags&unix.O_NONBLOCK != 0 {
+		t.Fatalf("the user's terminal is non-blocking (flags %#x, %v) while the agent runs", flags, err)
+	}
 	inbox.messages <- "from the \x1b[A\x03inbox"
 	waitFor(t, filepath.Join(work, "inbox"), "from the [Ainbox") // Esc and Ctrl-C left out
 

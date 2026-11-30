@@ -3,6 +3,7 @@
 package agentrun
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -31,33 +32,65 @@ type agentTTY struct {
 	keys    io.Closer // the user's keys, read until Close
 }
 
-// cancelableReader reads terminal fd through a non-blocking duplicate, so
-// Close ends a read in progress (a blocking read of the terminal can't be
-// stopped, and would swallow what the user types once the agent exited).
-// O_NONBLOCK is the terminal's, shared with fd and the user's shell: Close
-// clears it again.
+// cancelableReader reads terminal fd, waiting for keys with select(2) (poll
+// doesn't take terminals on macOS) alongside a pipe that Close writes to,
+// so Close ends a read in progress: a blocking read of the terminal can't
+// be stopped, and would swallow what the user types once the agent exited.
+// The terminal's flags are left as they are (O_NONBLOCK would be its
+// stdout's and the shell's too).
 func cancelableReader(fd int) (io.ReadCloser, error) {
-	dup, err := unix.Dup(fd)
-	if err != nil {
-		return nil, fmt.Errorf("duplicate the terminal: %w", err)
+	var wake [2]int
+	if err := unix.Pipe(wake[:]); err != nil {
+		return nil, fmt.Errorf("a pipe to stop reading the terminal: %w", err)
 	}
-	if err := unix.SetNonblock(dup, true); err != nil {
-		_ = unix.Close(dup)
-		return nil, fmt.Errorf("make the terminal non-blocking: %w", err)
-	}
-	return &terminalKeys{File: os.NewFile(uintptr(dup), "terminal"), fd: fd}, nil
+	return &terminalKeys{fd: fd, wakeR: wake[0], wakeW: wake[1]}, nil
 }
 
 type terminalKeys struct {
-	*os.File
-
-	fd int
+	fd, wakeR, wakeW int
+	once             sync.Once
 }
 
+// Read waits for keys or Close, then reads what is there; io.EOF once
+// closed.
+func (k *terminalKeys) Read(buf []byte) (int, error) {
+	for {
+		var set unix.FdSet
+		set.Set(k.fd)
+		set.Set(k.wakeR)
+		if _, err := unix.Select(max(k.fd, k.wakeR)+1, &set, nil, nil, nil); err != nil {
+			if errors.Is(err, unix.EINTR) {
+				continue
+			}
+			return 0, fmt.Errorf("wait for keys: %w", err)
+		}
+		if set.IsSet(k.wakeR) {
+			_ = unix.Close(k.wakeR)
+			return 0, io.EOF
+		}
+		if set.IsSet(k.fd) {
+			n, err := unix.Read(k.fd, buf)
+			if errors.Is(err, unix.EINTR) || errors.Is(err, unix.EAGAIN) {
+				continue
+			}
+			if err != nil {
+				return 0, fmt.Errorf("read the terminal: %w", err)
+			}
+			if n == 0 {
+				return 0, io.EOF
+			}
+			return n, nil
+		}
+	}
+}
+
+// Close wakes a Read waiting, which then ends.
 func (k *terminalKeys) Close() error {
-	err := k.File.Close()
-	_ = unix.SetNonblock(k.fd, false) //nolint:errcheck // nothing better to do
-	return err                        //nolint:wrapcheck // os.File's own
+	k.once.Do(func() {
+		_, _ = unix.Write(k.wakeW, []byte{0}) //nolint:errcheck // a full pipe is already awake
+		_ = unix.Close(k.wakeW)
+	})
+	return nil
 }
 
 // startInTTY starts cmd on a new pseudo-terminal the size of in, or returns
