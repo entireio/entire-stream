@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "repl_8ad496ad-dec6-45c7-bcab-8596679aa7d0",
+  "agent_id": "a7720e0fd26c7f3c6",
+  "subagent_type": "general-purpose",
+  "task_description": "Madrid weather lookup",
+  "token_usage": {
+    "input_tokens": 8,
+    "cache_creation_tokens": 31133,
+    "cache_read_tokens": 80283,
+    "output_tokens": 649,
+    "api_call_count": 8
+  },
+  "started_at": "2026-11-27T16:27:10.962267+01:00",
+  "completed_at": "2026-11-27T16:27:27.343799+01:00"
+}

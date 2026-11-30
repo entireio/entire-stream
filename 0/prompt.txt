@@ -1,0 +1,35 @@
+this is testing streaming
+
+---
+
+[Image #1]
+
+---
+
+can you ask aa about the weather in madrid?
+
+---
+
+<task-notification>
+<task-id>a7720e0fd26c7f3c6</task-id>
+<tool-use-id>repl_8ad496ad-dec6-45c7-bcab-8596679aa7d0</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-gtrrz-victor-wks-entire-entire-stream/5bf1e6cb-022a-4147-9482-c922a50846ad/tasks/a7720e0fd26c7f3c6.output</output-file>
+<status>completed</status>
+<summary>Agent "Madrid weather lookup" finished</summary>
+<note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>
+<result>In Madrid it's sunny and 10°C right now (feels like 10°C), with less than a 5% chance of rain. Today's high is 10°C and the low is 4°C.
+Source: the UK Met Office Madrid forecast for Friday 27 November 2026, updated at 12:06pm (https://weather.metoffice.gov.uk/forecast/ezjmun1p8).
+
+WebSearch on its own only turned up old pages (the newest from 12 and 23 November), so I took today's figures from the Met Office forecast page itself.</result>
+<usage><subagent_tokens>31313</subagent_tokens><tool_uses>8</tool_uses><duration_ms>16488</duration_ms></usage>
+</task-notification>
+
+---
+
+aa is another session
+
+---
+
+<cross-session-message from="uds:/tmp/cc-socks/8464.sock" from-name="aa" from-mode="prompting">
+Madrid weather: I couldn't find a live reading for today (2026-11-27). The latest I found is from WindBorne Systems on 2026-11-23: about 11°C (52°F), partly cloudy, light easterly wind around 5 mph, 63% humidity. For current conditions, check AEMET (aemet.es) or timeanddate.com/weather/spain/madrid.
+</cross-session-message>
