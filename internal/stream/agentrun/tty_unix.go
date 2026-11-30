@@ -8,11 +8,14 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/creack/pty"
+	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 )
 
@@ -25,6 +28,36 @@ type agentTTY struct {
 	restore func()
 	mu      sync.Mutex // one write to the agent at a time
 	outDone chan struct{}
+	keys    io.Closer // the user's keys, read until Close
+}
+
+// cancelableReader reads terminal fd through a non-blocking duplicate, so
+// Close ends a read in progress (a blocking read of the terminal can't be
+// stopped, and would swallow what the user types once the agent exited).
+// O_NONBLOCK is the terminal's, shared with fd and the user's shell: Close
+// clears it again.
+func cancelableReader(fd int) (io.ReadCloser, error) {
+	dup, err := unix.Dup(fd)
+	if err != nil {
+		return nil, fmt.Errorf("duplicate the terminal: %w", err)
+	}
+	if err := unix.SetNonblock(dup, true); err != nil {
+		_ = unix.Close(dup)
+		return nil, fmt.Errorf("make the terminal non-blocking: %w", err)
+	}
+	return &terminalKeys{File: os.NewFile(uintptr(dup), "terminal"), fd: fd}, nil
+}
+
+type terminalKeys struct {
+	*os.File
+
+	fd int
+}
+
+func (k *terminalKeys) Close() error {
+	err := k.File.Close()
+	_ = unix.SetNonblock(k.fd, false) //nolint:errcheck // nothing better to do
+	return err                        //nolint:wrapcheck // os.File's own
 }
 
 // startInTTY starts cmd on a new pseudo-terminal the size of in, or returns
@@ -48,7 +81,14 @@ func startInTTY(cmd *exec.Cmd, in io.Reader, out io.Writer) (*agentTTY, error) {
 		_ = term.Restore(int(inF.Fd()), state) //nolint:errcheck // best effort, the start failed
 		return nil, fmt.Errorf("on a pseudo-terminal: %w", err)
 	}
-	t := &agentTTY{master: master, outDone: make(chan struct{})}
+	keys, err := cancelableReader(int(inF.Fd()))
+	if err != nil {
+		_ = term.Restore(int(inF.Fd()), state) //nolint:errcheck // best effort
+		_ = cmd.Process.Kill()                 //nolint:errcheck // it can't be driven
+		_ = master.Close()
+		return nil, err
+	}
+	t := &agentTTY{master: master, outDone: make(chan struct{}), keys: keys}
 	winch := make(chan os.Signal, 1)
 	signal.Notify(winch, syscall.SIGWINCH)
 	stopWinch := make(chan struct{})
@@ -67,6 +107,7 @@ func startInTTY(cmd *exec.Cmd, in io.Reader, out io.Writer) (*agentTTY, error) {
 		once.Do(func() {
 			signal.Stop(winch)
 			close(stopWinch)
+			_ = keys.Close()                       // stops the key copy below, before the terminal is the user's again
 			_ = term.Restore(int(inF.Fd()), state) //nolint:errcheck // nothing better to do
 		})
 	}
@@ -75,11 +116,9 @@ func startInTTY(cmd *exec.Cmd, in io.Reader, out io.Writer) (*agentTTY, error) {
 		close(t.outDone)
 	}()
 	go func() {
-		// Left blocked on the terminal once the agent exits; the process
-		// ends soon after.
 		buf := make([]byte, 4096)
 		for {
-			n, err := inF.Read(buf)
+			n, err := keys.Read(buf)
 			if n > 0 {
 				t.write(buf[:n])
 			}
@@ -102,8 +141,19 @@ func (t *agentTTY) write(b []byte) {
 // doesn't submit it.
 const typeEnterDelay = 100 * time.Millisecond
 
-// Type types text into the agent and presses Enter.
+// Type types text into the agent and presses Enter. Control characters
+// (but tab) are left out: they are keys of the agent's TUI (Ctrl-C, Esc,
+// arrows), not text. Text with nothing else types nothing.
 func (t *agentTTY) Type(text string) {
+	text = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && r != '\t' {
+			return -1
+		}
+		return r
+	}, text)
+	if strings.TrimSpace(text) == "" {
+		return
+	}
 	t.write([]byte(text))
 	time.Sleep(typeEnterDelay)
 	t.write([]byte("\r"))

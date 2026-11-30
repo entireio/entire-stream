@@ -10,7 +10,8 @@ const InboxEnv = "ENTIRE_STREAM_INBOX"
 
 // Inbox is where text for the agent comes from. Launch runs the agent on a
 // pseudo-terminal in front of the user's (agentTTY), types each message
-// into it, and closes the inbox when the agent exits. Launch knows no
+// into it, and closes the inbox when the agent exits, or at once when it
+// can't type into it; Close may be called more than once. Launch knows no
 // source: inbox.Socket is one, a downstream channel from entire-api the
 // next.
 type Inbox interface {

@@ -95,9 +95,11 @@ var layers = []layer{
 		module + "/internal/localfs",
 		module + "/internal/stream/inbox",
 		cobra,
-		// The inbox (experimental): the agent's pseudo-terminal.
+		// The inbox (experimental): the agent's pseudo-terminal, and a
+		// non-blocking read of the user's terminal.
 		"github.com/creack/pty",
 		"golang.org/x/term",
+		"golang.org/x/sys/unix",
 	}},
 	// Where text for a streamed agent comes from (agentrun.Inbox): the
 	// socket's peer credentials.

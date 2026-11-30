@@ -59,8 +59,8 @@ func TestLaunchTypesInboxMessagesIntoTheAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, filepath.Join(work, "typed"), "from the keyboard")
-	inbox.messages <- "from the inbox"
-	waitFor(t, filepath.Join(work, "inbox"), "from the inbox")
+	inbox.messages <- "from the \x1b[A\x03inbox"
+	waitFor(t, filepath.Join(work, "inbox"), "from the [Ainbox") // Esc and Ctrl-C left out
 
 	select {
 	case err := <-done:
@@ -72,6 +72,26 @@ func TestLaunchTypesInboxMessagesIntoTheAgent(t *testing.T) {
 	}
 	if !inbox.closed.Load() {
 		t.Error("the inbox is still open after the agent exited")
+	}
+
+	// The keys typed after are the terminal's again, not swallowed by a
+	// copy left reading.
+	if _, err := user.WriteString("after\n"); err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan string, 1)
+	go func() {
+		buf := make([]byte, 64)
+		n, _ := userTTY.Read(buf) //nolint:errcheck // checked by what arrives
+		got <- string(buf[:n])
+	}()
+	select {
+	case s := <-got:
+		if s != "after\n" {
+			t.Fatalf("the terminal read %q after the run, want %q", s, "after\n")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("keys typed after the run never reached the terminal: the key copy is still reading")
 	}
 }
 

@@ -166,6 +166,10 @@ func startOnInbox(ctx context.Context, cmd *exec.Cmd, c LaunchConfig) (func(), e
 	tty, err := startInTTY(cmd, c.In, c.Out)
 	if errors.Is(err, errNotTerminal) {
 		c.Status.Printf("inbox: %v; running %s without it", err, c.Program)
+		// Senders are refused rather than left waiting for a reader.
+		if err := c.Inbox.Close(); err != nil {
+			c.Status.Printf("%v", err)
+		}
 		return nil, errNoInbox
 	}
 	if err != nil {

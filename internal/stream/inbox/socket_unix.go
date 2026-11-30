@@ -78,6 +78,10 @@ func Open(report func(string)) (*Socket, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create %s: %w", dir, err)
 	}
+	// MkdirAll leaves a folder that exists as it is.
+	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // a folder: 0700 is the user's alone
+		return nil, fmt.Errorf("restrict %s: %w", dir, err)
+	}
 	path := filepath.Join(dir, strconv.Itoa(os.Getpid())+".sock")
 	if len(path) > maxSocketPath {
 		return nil, fmt.Errorf("%s is longer than a socket path can be (%d bytes); set XDG_CACHE_HOME to a shorter folder", path, maxSocketPath)
