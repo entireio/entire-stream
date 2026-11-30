@@ -78,7 +78,6 @@ func Launch(ctx context.Context, c LaunchConfig) error {
 	// ID; an ENTIRE_STREAM_SELF the agent was given is replaced, the last of
 	// a name winning.
 	cmd.Env = append(append(os.Environ(), c.Env...), SelfEnv+"="+selfValue(c.Status.checkout()))
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = c.In, c.Out, c.Errout
 	// Status goes to the session's log, never to the terminal (the agent's
 	// TUI from now until it exits).
 	if c.Log != "" { // else a new Pi or Droid session's, opened once its ID is known
@@ -86,7 +85,14 @@ func Launch(ctx context.Context, c LaunchConfig) error {
 			return abandon(fmt.Errorf("the status log: %w", err))
 		}
 	}
-	if err := cmd.Start(); err != nil {
+	inboxCtx, stopInbox := context.WithCancel(ctx)
+	defer stopInbox()
+	closeTTY, err := startOnInbox(inboxCtx, cmd, c)
+	if errors.Is(err, errNoInbox) {
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = c.In, c.Out, c.Errout
+		err = cmd.Start()
+	}
+	if err != nil {
 		return abandon(fmt.Errorf("start %s: %w", c.Program, err))
 	}
 	exited := make(chan error, 1)
@@ -97,6 +103,10 @@ func Launch(ctx context.Context, c LaunchConfig) error {
 		select {
 		case waitErr = <-exited:
 			running = false
+			stopInbox()
+			if closeTTY != nil {
+				closeTTY() // the terminal is the user's again, for the wind-down
+			}
 		case sig := <-signals:
 			switch {
 			case sig == os.Interrupt: // Ctrl-C reached the agent from the terminal
@@ -134,6 +144,44 @@ func Launch(ctx context.Context, c LaunchConfig) error {
 	}
 	return exitCode(c.Program, waitErr)
 }
+
+// startOnInbox, with the inbox on (openInbox), starts cmd on a
+// pseudo-terminal in front of c's terminal (agentTTY), which types each
+// message the inbox gets into the agent until ctx ends, and returns its
+// Close. It returns errNoInbox, cmd not started, when the inbox is off, or
+// can't open or have a terminal to stand in front of (both reported).
+func startOnInbox(ctx context.Context, cmd *exec.Cmd, c LaunchConfig) (func(), error) {
+	inbox, err := openInbox(ctx, c.Status)
+	if errors.Is(err, errInboxOff) {
+		return nil, errNoInbox
+	}
+	if err != nil {
+		c.Status.Printf("inbox: %v; running %s without it", err, c.Program)
+		return nil, errNoInbox
+	}
+	tty, err := startInTTY(cmd, c.In, c.Out)
+	if errors.Is(err, errNotTerminal) {
+		c.Status.Printf("inbox: %v; running %s without it", err, c.Program)
+		return nil, errNoInbox
+	}
+	if err != nil {
+		return nil, err
+	}
+	go func() {
+		for {
+			select {
+			case text := <-inbox:
+				tty.Type(text)
+				c.Status.Printf("inbox: typed a message (%d bytes) into %s", len(text), c.Program)
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	return tty.Close, nil
+}
+
+var errNoInbox = errors.New("no inbox")
 
 // InterruptGrace is how long after the agent exits a Ctrl-C is taken for
 // one of those that quit it, not a request to stop streaming.

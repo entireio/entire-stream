@@ -94,6 +94,10 @@ var layers = []layer{
 		module + "/internal/selfupdate",
 		module + "/internal/localfs",
 		cobra,
+		// The inbox (experimental): the agent's pseudo-terminal and its pipe.
+		"github.com/creack/pty",
+		"golang.org/x/term",
+		"golang.org/x/sys/unix",
 	}},
 	// Each agent's command uses agentrun and its own agent package, never
 	// another agent's.

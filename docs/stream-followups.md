@@ -1252,4 +1252,17 @@ Edge cases, checks and tidying.
     owns, so that TTY can later carry messages to the agent (a teammate's
     comment, a note that another live session edited the same file, item
     83). Where: `stream/agentrun` (`Launch`), with a server channel
-    to design in entire-api.
+    to design in entire-api. Prototype (Unix only, off by default):
+    `ENTIRE_STREAM_INBOX=1` runs the agent on a pseudo-terminal in front of
+    the user's (`agentTTY`) and types each line sent to the Unix socket
+    `~/.cache/entire/stream/inbox/<session ID>.sock` (Entire's cache
+    folder, found as the CLI's `userdirs` finds it) (the run's PID
+    until its session starts streaming; only the user's own processes are
+    heard, by peer credentials) into it, then Enter (`openInbox`). Next
+    step: the socket stays the local contract, and a downstream client (a
+    goroutine of the run, or any process of the user's) takes the
+    session's messages from entire-api and writes each as a line to
+    `<session ID>.sock`; the socket, `Launch` and `agentTTY` don't
+    change. Left: the server channel, Windows (ConPTY), multi-line
+    messages, `session.open` capabilities (item 4), the spec's
+    passive-observation rule, and a check of each agent's TUI.

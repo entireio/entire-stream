@@ -97,6 +97,7 @@ func StartStreaming(ctx context.Context, o Options, project *Checkout, id string
 		link: func(id string) {
 			_ = status.toSessionLog(project.Repo, id) //nolint:errcheck // a new Pi or Droid session's log, now that its ID is known; else the lines stay kept
 			status.Line(liveLink(id, apiURL, repoID))
+			status.sessionStarted(id)
 		},
 	}
 	return &Streaming{Client: client, Starter: starter}, nil
