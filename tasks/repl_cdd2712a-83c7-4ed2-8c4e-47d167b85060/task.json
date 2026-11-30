@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "repl_cdd2712a-83c7-4ed2-8c4e-47d167b85060",
+  "agent_id": "afe85b6539b9b1615",
+  "subagent_type": "general-purpose",
+  "task_description": "Review opencode plugin",
+  "token_usage": {
+    "input_tokens": 30,
+    "cache_creation_tokens": 95287,
+    "cache_read_tokens": 880320,
+    "output_tokens": 15108,
+    "api_call_count": 26
+  },
+  "started_at": "2026-11-26T09:57:05.674618+01:00",
+  "completed_at": "2026-11-26T09:59:44.367613+01:00"
+}

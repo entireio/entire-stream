@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "repl_f8d477d9-19a5-49e5-923e-f90f53b869b6",
+  "agent_id": "a14dcd84b01da7528",
+  "subagent_type": "general-purpose",
+  "task_description": "Review shell checks",
+  "token_usage": {
+    "input_tokens": 24,
+    "cache_creation_tokens": 89743,
+    "cache_read_tokens": 693830,
+    "output_tokens": 20722,
+    "api_call_count": 34
+  },
+  "started_at": "2026-11-26T09:57:05.675494+01:00",
+  "completed_at": "2026-11-26T10:00:46.028473+01:00"
+}

@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "repl_b2ec3ae5-22c2-477a-81ac-cb0944ea7942",
+  "agent_id": "adcbe55ea72fa0416",
+  "subagent_type": "general-purpose",
+  "task_description": "Review install/merge",
+  "token_usage": {
+    "input_tokens": 12,
+    "cache_creation_tokens": 88772,
+    "cache_read_tokens": 261483,
+    "output_tokens": 17456,
+    "api_call_count": 21
+  },
+  "started_at": "2026-11-26T09:57:05.622193+01:00",
+  "completed_at": "2026-11-26T10:00:08.630268+01:00"
+}
