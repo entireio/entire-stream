@@ -4,6 +4,7 @@ package inbox
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"net"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"time"
 )
 
 // root is the folder of the sockets: stream/inbox in Entire's per-user
@@ -66,6 +68,7 @@ type Socket struct {
 
 	mu   sync.Mutex
 	path string
+	file os.FileInfo // the socket's file, which Close removes only while it is at path
 }
 
 // Open listens on root/<pid>.sock. report gets what is worth logging: where
@@ -92,7 +95,13 @@ func Open(report func(string)) (*Socket, error) {
 		return nil, fmt.Errorf("listen on %s: %w", path, err)
 	}
 	l.SetUnlinkOnClose(false) // it is renamed; Close removes it
-	s := &Socket{dir: dir, l: l, report: report, messages: make(chan string), done: make(chan struct{}), path: path}
+	info, err := os.Lstat(path)
+	if err != nil {
+		_ = l.Close()
+		_ = os.Remove(path)
+		return nil, fmt.Errorf("inspect %s: %w", path, err)
+	}
+	s := &Socket{dir: dir, l: l, report: report, messages: make(chan string), done: make(chan struct{}), path: path, file: info}
 	report("inbox: listening on " + path)
 	go s.accept()
 	return s, nil
@@ -109,7 +118,8 @@ func (s *Socket) Path() string {
 }
 
 // SetSession renames the socket <id>.sock, replacing one a previous run of
-// the session left; on failure it stays where it is (reported).
+// the session left, but not one another run still listens on; otherwise,
+// or on failure, it stays where it is (reported).
 func (s *Socket) SetSession(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -124,6 +134,10 @@ func (s *Socket) SetSession(id string) {
 	}
 	if len(to) > maxSocketPath {
 		s.report(fmt.Sprintf("inbox: %s is too long for a socket; it stays %s", to, s.path))
+		return
+	}
+	if live(to) {
+		s.report(fmt.Sprintf("inbox: another run listens on %s; it stays %s", to, s.path))
 		return
 	}
 	if err := os.Rename(s.path, to); err != nil {
@@ -142,12 +156,25 @@ func (s *Socket) Close() error {
 		defer s.mu.Unlock()
 		close(s.done)
 		err = s.l.Close()
-		_ = os.Remove(s.path)
+		// Only while it is still this socket's: not one another run put there.
+		if info, statErr := os.Lstat(s.path); statErr == nil && os.SameFile(info, s.file) {
+			_ = os.Remove(s.path)
+		}
 	})
 	if err != nil {
 		return fmt.Errorf("close the inbox: %w", err)
 	}
 	return nil
+}
+
+// live reports whether a socket at path answers.
+func live(path string) bool {
+	c, err := (&net.Dialer{Timeout: time.Second}).DialContext(context.Background(), "unix", path)
+	if err != nil {
+		return false
+	}
+	_ = c.Close()
+	return true
 }
 
 func (s *Socket) accept() {

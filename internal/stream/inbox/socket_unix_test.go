@@ -63,3 +63,37 @@ func TestSocket(t *testing.T) {
 		t.Fatalf("the socket is still there after Close: %v", err)
 	}
 }
+
+// A socket doesn't take the name of one another run still listens on, and
+// closing it leaves that one in place.
+func TestSocketLeavesAnotherRunsSocket(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "inbox") //nolint:usetesting // t.TempDir is too long for a socket path on macOS
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	defer func(old func() (string, error)) { root = old }(root)
+	root = func() (string, error) { return filepath.Join(dir, "inbox"), nil }
+
+	first, err := Open(func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	first.SetSession("same-session")
+	second, err := Open(func(string) {}) // the PID's name is free again
+	if err != nil {
+		t.Fatal(err)
+	}
+	pidPath := second.Path()
+	second.SetSession("same-session")
+	if second.Path() != pidPath {
+		t.Fatalf("the second socket moved to %s, over the first's", second.Path())
+	}
+	if err := second.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !live(first.Path()) {
+		t.Fatalf("the first socket %s no longer answers", first.Path())
+	}
+}
