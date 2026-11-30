@@ -1,0 +1,25 @@
+there is one low, can we fix it?
+
+---
+
+now, there is a medium finding..
+
+---
+
+but wait a moment, can we have 2 streaming process over the same session?
+
+---
+
+so, why do we need to use pid sock instead of session/
+
+---
+
+aaa got it
+
+---
+
+but, then, how do we know how to prompt to a session? what is public is the seession id not our internal pid
+
+---
+
+that is ok
