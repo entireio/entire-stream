@@ -1,0 +1,3 @@
+<cross-session-message from="uds:/tmp/cc-socks/2173.sock" from-name="entire-stream-ef" from-mode="prompting">
+What's the weather in Madrid right now? Please reply to entire-stream-ef with SendMessage.
+</cross-session-message>
