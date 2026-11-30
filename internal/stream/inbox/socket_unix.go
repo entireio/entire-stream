@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
-	"strconv"
 	"sync"
 	"time"
 )
@@ -55,24 +54,25 @@ func entireHome() (string, error) {
 // 104 bytes on macOS, with its terminating NUL).
 const maxSocketPath = 103
 
-// Socket is an inbox fed by a Unix socket in root: <pid>.sock, renamed
-// <session ID>.sock by SetSession. Each non-empty line a connection sends
-// is a message; connections from another user are refused.
+// Socket is an inbox fed by a Unix socket in root named after the session
+// streamed, <session ID>.sock, listened on from SetSession. Each non-empty
+// line a connection sends is a message; connections from another user are
+// refused.
 type Socket struct {
 	dir      string
-	l        *net.UnixListener
 	report   func(string)
 	messages chan string
 	done     chan struct{}
 	once     sync.Once
 
 	mu   sync.Mutex
+	l    *net.UnixListener // nil until SetSession
 	path string
-	file os.FileInfo // the socket's file, which Close removes only while it is at path
+	file os.FileInfo // the socket's file, removed only while it is at path
 }
 
-// Open listens on root/<pid>.sock. report gets what is worth logging: where
-// it listens and the connections it refuses.
+// Open prepares the inbox folder; nothing listens until SetSession. report
+// gets what is worth logging: where it listens and what it refuses.
 func Open(report func(string)) (*Socket, error) {
 	dir, err := root()
 	if err != nil {
@@ -85,86 +85,85 @@ func Open(report func(string)) (*Socket, error) {
 	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // a folder: 0700 is the user's alone
 		return nil, fmt.Errorf("restrict %s: %w", dir, err)
 	}
-	path := filepath.Join(dir, strconv.Itoa(os.Getpid())+".sock")
-	if len(path) > maxSocketPath {
-		return nil, fmt.Errorf("%s is longer than a socket path can be (%d bytes); set XDG_CACHE_HOME to a shorter folder", path, maxSocketPath)
-	}
-	_ = os.Remove(path) // a previous run's with this PID
-	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
-	if err != nil {
-		return nil, fmt.Errorf("listen on %s: %w", path, err)
-	}
-	l.SetUnlinkOnClose(false) // it is renamed; Close removes it
-	info, err := os.Lstat(path)
-	if err != nil {
-		_ = l.Close()
-		_ = os.Remove(path)
-		return nil, fmt.Errorf("inspect %s: %w", path, err)
-	}
-	s := &Socket{dir: dir, l: l, report: report, messages: make(chan string), done: make(chan struct{}), path: path, file: info}
-	report("inbox: listening on " + path)
-	go s.accept()
-	return s, nil
+	return &Socket{dir: dir, report: report, messages: make(chan string), done: make(chan struct{})}, nil
 }
 
 // Messages is the lines sent to the socket.
 func (s *Socket) Messages() <-chan string { return s.messages }
 
-// Path is where the socket is now.
+// Path is where the socket listens, "" before SetSession.
 func (s *Socket) Path() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.path
 }
 
-// SetSession renames the socket <id>.sock, replacing one a previous run of
-// the session left, but not one another run still listens on; otherwise,
-// or on failure, it stays where it is (reported).
+// SetSession listens on <id>.sock, the session the run streams now, and
+// stops listening for the one before (a run can move on to a new session).
+// It replaces a socket a previous run of the session left, but not one
+// another run still listens on; then, or on failure, nothing changes
+// (reported).
 func (s *Socket) SetSession(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	to := filepath.Join(s.dir, filepath.Base(id)+".sock")
 	select {
 	case <-s.done:
 		return
 	default:
 	}
+	to := filepath.Join(s.dir, filepath.Base(id)+".sock")
 	if to == s.path {
 		return
 	}
 	if len(to) > maxSocketPath {
-		s.report(fmt.Sprintf("inbox: %s is too long for a socket; it stays %s", to, s.path))
+		s.report(fmt.Sprintf("inbox: %s is longer than a socket path can be (%d bytes); set XDG_CACHE_HOME to a shorter folder", to, maxSocketPath))
 		return
 	}
 	if live(to) {
-		s.report(fmt.Sprintf("inbox: another run listens on %s; it stays %s", to, s.path))
+		s.report(fmt.Sprintf("inbox: another run listens on %s; not listening for session %s", to, id))
 		return
 	}
-	if err := os.Rename(s.path, to); err != nil {
-		s.report(fmt.Sprintf("inbox: rename %s to %s: %v", s.path, to, err))
+	_ = os.Remove(to) // a previous run's
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: to, Net: "unix"})
+	if err != nil {
+		s.report(fmt.Sprintf("inbox: listen on %s: %v", to, err))
 		return
 	}
-	s.path = to
+	l.SetUnlinkOnClose(false) // removed by stop, while still this socket's
+	info, err := os.Lstat(to)
+	if err != nil {
+		_ = l.Close()
+		s.report(fmt.Sprintf("inbox: inspect %s: %v", to, err))
+		return
+	}
+	s.stop()
+	s.l, s.path, s.file = l, to, info
+	go s.accept(l)
 	s.report("inbox: listening on " + to)
 }
 
 // Close stops listening and removes the socket. Messages is not closed.
 func (s *Socket) Close() error {
-	var err error
 	s.once.Do(func() {
+		close(s.done)
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		close(s.done)
-		err = s.l.Close()
-		// Only while it is still this socket's: not one another run put there.
-		if info, statErr := os.Lstat(s.path); statErr == nil && os.SameFile(info, s.file) {
-			_ = os.Remove(s.path)
-		}
+		s.stop()
 	})
-	if err != nil {
-		return fmt.Errorf("close the inbox: %w", err)
-	}
 	return nil
+}
+
+// stop closes the listener and removes its file while it is still this
+// socket's (not one another run put there). s.mu is held.
+func (s *Socket) stop() {
+	if s.l == nil {
+		return
+	}
+	_ = s.l.Close()
+	if info, err := os.Lstat(s.path); err == nil && os.SameFile(info, s.file) {
+		_ = os.Remove(s.path)
+	}
+	s.l, s.path, s.file = nil, "", nil
 }
 
 // live reports whether a socket at path answers.
@@ -177,9 +176,9 @@ func live(path string) bool {
 	return true
 }
 
-func (s *Socket) accept() {
+func (s *Socket) accept(l *net.UnixListener) {
 	for {
-		c, err := s.l.AcceptUnix()
+		c, err := l.AcceptUnix()
 		if err != nil {
 			return // closed
 		}

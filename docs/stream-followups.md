@@ -1256,8 +1256,8 @@ Edge cases, checks and tidying.
     `ENTIRE_STREAM_INBOX=1` runs the agent on a pseudo-terminal in front of
     the user's (`agentTTY`) and types each line sent to the Unix socket
     `~/.cache/entire/stream/inbox/<session ID>.sock` (Entire's cache
-    folder, found as the CLI's `userdirs` finds it) (the run's PID
-    until its session starts streaming; only the user's own processes are
+    folder, found as the CLI's `userdirs` finds it; listened on once the
+    session streams; only the user's own processes are
     heard, by peer credentials) into it, then Enter. `Launch` takes any
     `agentrun.Inbox` (its messages, closed when the agent exits);
     `inbox.Socket` (`internal/stream/inbox`) is the one source,

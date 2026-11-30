@@ -3,7 +3,7 @@ package agentrun
 import "errors"
 
 // InboxEnv, set to 1, turns on the experimental inbox (StartStreaming opens
-// an inbox.Socket): text that arrives for the session is typed into the
+// an inbox.Socket, listening at <session ID>.sock once the session streams): text that arrives for the session is typed into the
 // agent's terminal, as soon as it arrives, as if the user typed it and
 // pressed Enter.
 const InboxEnv = "ENTIRE_STREAM_INBOX"

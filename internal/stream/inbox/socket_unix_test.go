@@ -6,33 +6,40 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strconv"
 	"testing"
 	"time"
 )
 
-// A socket listens under the PID, moves to the session's name, hands on
-// each non-empty line a connection sends, and is gone once closed.
-func TestSocket(t *testing.T) {
-	// A short folder: t.TempDir is often too long for a socket path.
+// shortRoot points root at a short folder: t.TempDir is often too long for
+// a socket path on macOS.
+func shortRoot(t *testing.T) string {
+	t.Helper()
 	dir, err := os.MkdirTemp("/tmp", "inbox") //nolint:usetesting // t.TempDir is too long for a socket path on macOS
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	defer func(old func() (string, error)) { root = old }(root)
+	old := root
+	t.Cleanup(func() { root = old })
 	root = func() (string, error) { return filepath.Join(dir, "inbox"), nil }
+	return filepath.Join(dir, "inbox")
+}
 
+// A socket listens only once its session is known, at the session's name,
+// hands on each non-empty line a connection sends, moves with the session,
+// and is gone once closed.
+func TestSocket(t *testing.T) {
+	dir := shortRoot(t)
 	s, err := Open(func(string) {})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if want := filepath.Join(dir, "inbox", strconv.Itoa(os.Getpid())+".sock"); s.Path() != want {
-		t.Fatalf("Path = %s, want %s", s.Path(), want)
+	if entries, _ := os.ReadDir(dir); s.Path() != "" || len(entries) != 0 { //nolint:errcheck // an unreadable folder fails below
+		t.Fatalf("listening (%q, %d files) before a session is known", s.Path(), len(entries))
 	}
 	s.SetSession("0a1b2c3d-session")
-	path := filepath.Join(dir, "inbox", "0a1b2c3d-session.sock")
+	path := filepath.Join(dir, "0a1b2c3d-session.sock")
 	if s.Path() != path {
 		t.Fatalf("Path = %s after SetSession, want %s", s.Path(), path)
 	}
@@ -56,10 +63,15 @@ func TestSocket(t *testing.T) {
 		}
 	}
 
+	s.SetSession("next-session") // the run moved on (/new)
+	next := filepath.Join(dir, "next-session.sock")
+	if _, err := os.Lstat(path); !os.IsNotExist(err) || !live(next) {
+		t.Fatalf("after the next session: old socket %v, new one live %v", err, live(next))
+	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+	if _, err := os.Lstat(next); !os.IsNotExist(err) {
 		t.Fatalf("the socket is still there after Close: %v", err)
 	}
 }
@@ -67,28 +79,20 @@ func TestSocket(t *testing.T) {
 // A socket doesn't take the name of one another run still listens on, and
 // closing it leaves that one in place.
 func TestSocketLeavesAnotherRunsSocket(t *testing.T) {
-	dir, err := os.MkdirTemp("/tmp", "inbox") //nolint:usetesting // t.TempDir is too long for a socket path on macOS
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	defer func(old func() (string, error)) { root = old }(root)
-	root = func() (string, error) { return filepath.Join(dir, "inbox"), nil }
-
+	shortRoot(t)
 	first, err := Open(func(string) {})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer first.Close()
 	first.SetSession("same-session")
-	second, err := Open(func(string) {}) // the PID's name is free again
+	second, err := Open(func(string) {})
 	if err != nil {
 		t.Fatal(err)
 	}
-	pidPath := second.Path()
 	second.SetSession("same-session")
-	if second.Path() != pidPath {
-		t.Fatalf("the second socket moved to %s, over the first's", second.Path())
+	if second.Path() != "" {
+		t.Fatalf("the second socket listens on %s, over the first's", second.Path())
 	}
 	if err := second.Close(); err != nil {
 		t.Fatal(err)
