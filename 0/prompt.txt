@@ -1,0 +1,13 @@
+I'm running this codex session with streaming enabled  01a22c4b-a319-7771-bf43-2c9f40e17354 but it does not work. It does not stream anything, i don't know why. I asked that session to find out what wa wrong but it can't find it. Please, debug it.
+
+---
+
+do it
+
+---
+
+it's working!
+
+---
+
+can you commit push and create a new trail?
