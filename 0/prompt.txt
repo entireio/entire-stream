@@ -1,0 +1,49 @@
+about the docs. "and so you and your agents can ask which live sessions are editing which files before you start" is it really shipped?
+
+---
+
+can we mark that files.edited feature and also the  init-agents as experimental?
+
+---
+
+which is related..
+
+---
+
+nah
+
+---
+
+is it true?
+entire stream claude -- --resume <id>     # or --continue (claude:<id> is the same)
+
+do we accept entire stream --continue claude:id?
+
+---
+
+Subagents are followed for Claude Code only. Is it true? I reckon we are sending subagents session for all the integrations, don't we?
+
+---
+
+I did use pi and I saw the subagent transcript being streamed.. Can you please read the code and be 100% sure about which integration does it?
+
+---
+
+is that limitation written somewhere inside followups document?
+
+---
+
+about this -> Please report problems in GitHub Issues or open a pull request. 
+We won't allow creating PR, so, just gh issues
+
+---
+
+Do we need all those items under Documentation? are they useful?
+
+---
+
+do it
+
+---
+
+great. Push it all!
