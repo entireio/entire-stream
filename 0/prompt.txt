@@ -1,0 +1,5 @@
+hi opencode
+
+---
+
+I'm good, can you run a subagent to count how many files are here?

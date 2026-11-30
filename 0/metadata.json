@@ -1,0 +1,62 @@
+{
+  "cli_version": "0.13.6-nightly.202611280615.ff5fa043c.0.20261128000138-291e6a8835c2",
+  "checkpoint_id": "01M8NS2CYA91GS9G3M76K470RK",
+  "session_id": "ses_de2546938ffeZL6rkcVJtf4n8H",
+  "strategy": "manual-commit",
+  "created_at": "2026-11-30T08:27:46.001193Z",
+  "branch": "main",
+  "checkpoints_count": 2,
+  "save_step_count": 2,
+  "files_touched": [
+    "internal/trigger/filewatch.go"
+  ],
+  "agent": "OpenCode",
+  "model": "gpt-6-luna",
+  "turn_id": "42622b549b57",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 14419,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 10368,
+    "output_tokens": 193,
+    "api_call_count": 3,
+    "subagent_tokens": {
+      "input_tokens": 3298,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 2816,
+      "output_tokens": 89,
+      "api_call_count": 2
+    }
+  },
+  "session_token_usage": {
+    "input_tokens": 14419,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 10368,
+    "output_tokens": 193,
+    "api_call_count": 3,
+    "subagent_tokens": {
+      "input_tokens": 3298,
+      "cache_creation_tokens": 0,
+      "cache_read_tokens": 2816,
+      "output_tokens": 89,
+      "api_call_count": 2
+    }
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 2,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 2
+  }
+}
