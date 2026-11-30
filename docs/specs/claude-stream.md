@@ -731,7 +731,8 @@ Details:
 - Errors: `ErrNotLoggedIn` when `auth token` fails with "Not logged in" on
   stderr (it names the login command, with `--context` when one was given);
   `ErrRepoNotOnboarded` when `repo view --json` omits `repoId`/`apiUrl` or
-  fails with "no repo matching" (it says only a GitHub origin resolves and how
+  fails with "no repo matching" or `remote "origin" not found` (a checkout
+  without an origin remote), which no retry fixes (it says only a GitHub origin resolves and how
   to onboard it); `ErrAPIURLRefused` for a refused API URL (above); any
   other failure is a `*CommandError` with the command and
   the last 4 KiB of stderr. stdout (where the token is) is never put in an

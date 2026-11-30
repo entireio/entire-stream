@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"net/url"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -27,8 +28,8 @@ import (
 var ErrNotLoggedIn = errors.New("not logged in to Entire")
 
 // ErrRepoNotOnboarded means `entire repo view --json` could not resolve the
-// checkout to an entire-api repo: the repo is not onboarded, or its origin
-// remote is not a GitHub or Entire repository.
+// checkout to an entire-api repo: the repo is not onboarded, it has no origin
+// remote, or its origin remote is not a GitHub or Entire repository.
 var ErrRepoNotOnboarded = errors.New("repo not onboarded to Entire")
 
 // ErrAPIURLRefused means the API URL (ENTIRE_STREAM_API, or the apiUrl
@@ -39,6 +40,11 @@ var ErrAPIURLRefused = errors.New("API URL refused")
 
 // onboardHint says what to do about ErrRepoNotOnboarded.
 const onboardHint = "only a GitHub origin remote resolves; onboard it with 'entire repo mirror add /gh/OWNER/REPO'"
+
+// notOnboarded are the stderr phrases of a failed `entire repo view --json`
+// that retrying cannot fix: the login sees no such repo, or the checkout has
+// no origin remote to name one.
+var notOnboarded = []string{"no repo matching", `remote "origin" not found`}
 
 // CommandError is a failed run of the entire binary. It carries the arguments
 // and the tail of stderr, never stdout, so it cannot carry the token.
@@ -235,7 +241,7 @@ func (r *Resolver) fetchTarget(ctx context.Context) (target, error) {
 	out, err := r.run(ctx, r.repoDir, args...)
 	if err != nil {
 		var cerr *CommandError
-		if errors.As(err, &cerr) && strings.Contains(cerr.Stderr, "no repo matching") {
+		if errors.As(err, &cerr) && slices.ContainsFunc(notOnboarded, func(s string) bool { return strings.Contains(cerr.Stderr, s) }) {
 			return target{}, fmt.Errorf("%w (%w); %s", ErrRepoNotOnboarded, err, onboardHint)
 		}
 		return target{}, fmt.Errorf("resolve Entire repo: %w", err)

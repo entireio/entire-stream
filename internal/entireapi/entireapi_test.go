@@ -315,6 +315,13 @@ func TestErrors(t *testing.T) {
 			call:  targetErr, want: entireapi.ErrRepoNotOnboarded, wantMsg: "no repo matching \"acme/web\" visible from your login); only a GitHub origin remote resolves; onboard it with 'entire repo mirror add",
 		},
 		{
+			// A checkout with no origin remote never resolves: it fails at
+			// once instead of retrying while the agent runs.
+			name:  "repo without an origin remote",
+			files: map[string]string{viewOut: "", "view.err": `remote "origin" not found; pass /gh/<owner>/<repo> or /et/<project>/<repo> explicitly` + "\n", "view.code": "1"},
+			call:  targetErr, want: entireapi.ErrRepoNotOnboarded, wantMsg: `remote "origin" not found; pass /gh/<owner>/<repo> or /et/<project>/<repo> explicitly); only a GitHub origin remote resolves`,
+		},
+		{
 			name:  "repo view fails otherwise",
 			files: map[string]string{viewOut: "", "view.err": "not in a git repository\n", "view.code": "1"},
 			call:  targetErr, wantMsg: "repo view --json: exit status 1: not in a git repository",
