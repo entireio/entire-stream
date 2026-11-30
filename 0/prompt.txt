@@ -1,0 +1,13 @@
+nice, now thinking about code architecture. how is this new logic structured? where is the code around the sock file created and how does it interact with sending the content to the hijacked tty ?
+
+---
+
+here, there  are 2 different modules, one is in charge of hijaking the tty and the other that should be the one that sends the text to the tty which should be generic just an interface, right now, the only implementation is the sock file as the way to input. are we following that pattern?
+
+---
+
+y
+
+---
+
+commit and push this refactor
