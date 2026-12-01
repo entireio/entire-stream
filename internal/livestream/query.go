@@ -1,6 +1,7 @@
 package livestream
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -33,6 +34,10 @@ type ReadError struct {
 	StatusCode int    // HTTP status
 	Code       string // the server's error code; may be empty
 	Message    string // the server's message, or the start of its body
+	// Body is the whole answer (within the call's limit), never printed:
+	// callers read fields a refusal carries (the machine of a 409
+	// host_connected).
+	Body []byte
 }
 
 func (e *ReadError) Error() string {
@@ -102,7 +107,7 @@ func (c *Client) LiveSessions(ctx context.Context, touching []string) ([]LiveSes
 	var answer struct {
 		Sessions []json.RawMessage `json:"sessions"`
 	}
-	if err := c.get(ctx, "/stream/sessions", q, maxListBytes, &answer); err != nil {
+	if err := c.call(ctx, http.MethodGet, "/stream/sessions", q, nil, maxListBytes, &answer); err != nil {
 		return nil, fmt.Errorf("live sessions: %w", err)
 	}
 	out := make([]LiveSession, 0, len(answer.Sessions))
@@ -126,9 +131,12 @@ func (c *Client) LiveSessions(ctx context.Context, touching []string) ([]LiveSes
 	return out, nil
 }
 
-// get reads path (under /api/v0/repos/<repo>) with query into v; an answer
-// over limit bytes is an error.
-func (c *Client) get(ctx context.Context, path string, query url.Values, limit int, v any) error {
+// call sends method to path (under /api/v0/repos/<repo>) with query and,
+// unless body is nil, body as JSON, and decodes a 2xx answer into v (nil
+// ignores it); an answer over limit bytes is an error. A 401 refreshes the
+// token and a 409 wrong_cell the target, once each; any other refusal is
+// a *ReadError.
+func (c *Client) call(ctx context.Context, method, path string, query url.Values, body any, limit int, v any) error {
 	creds := c.cfg.Credentials
 	if creds == nil {
 		return errors.New("no credentials")
@@ -136,14 +144,24 @@ func (c *Client) get(ctx context.Context, path string, query url.Values, limit i
 	if err := context.Cause(c.ctx); err != nil {
 		return err //nolint:wrapcheck // the client's own ErrUnauthorized
 	}
+	var payload []byte
+	if body != nil {
+		var err error
+		if payload, err = json.Marshal(body); err != nil {
+			return fmt.Errorf("encode request: %w", err)
+		}
+	}
 	refreshedToken, refreshedTarget := false, false
 	for {
-		status, code, data, err := c.read(ctx, path, query, limit)
+		status, code, data, err := c.do(ctx, method, path, query, payload, limit)
 		if err != nil {
 			return err
 		}
 		switch {
-		case status == http.StatusOK:
+		case status >= 200 && status < 300:
+			if v == nil || len(bytes.TrimSpace(data)) == 0 {
+				return nil
+			}
 			if err := json.Unmarshal(data, v); err != nil {
 				return fmt.Errorf("an unreadable answer: %w", err)
 			}
@@ -162,14 +180,14 @@ func (c *Client) get(ctx context.Context, path string, query url.Values, limit i
 			}
 		default:
 			res := parseResponse(status, data)
-			return &ReadError{StatusCode: status, Code: res.code, Message: res.message}
+			return &ReadError{StatusCode: status, Code: res.code, Message: res.message, Body: data}
 		}
 	}
 }
 
-// read sends one GET and returns its status, error code and body (at most
-// limit bytes).
-func (c *Client) read(ctx context.Context, path string, query url.Values, limit int) (status int, code string, data []byte, err error) {
+// do sends one request (payload as JSON unless nil) and returns its
+// status, error code and body (at most limit bytes).
+func (c *Client) do(ctx context.Context, method, path string, query url.Values, payload []byte, limit int) (status int, code string, data []byte, err error) {
 	creds := c.cfg.Credentials
 	token, err := creds.Token(ctx)
 	if err != nil {
@@ -185,12 +203,19 @@ func (c *Client) read(ctx context.Context, path string, query url.Values, limit 
 	}
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	var reqBody io.Reader
+	if payload != nil {
+		reqBody = bytes.NewReader(payload)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u, reqBody)
 	if err != nil {
 		return 0, "", nil, fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/json")
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	res, err := c.http.Do(req)
 	if err != nil {
 		return 0, "", nil, fmt.Errorf("send request: %w", err)

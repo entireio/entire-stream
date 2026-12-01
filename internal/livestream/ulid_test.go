@@ -57,3 +57,18 @@ func TestEncodeULID(t *testing.T) {
 		}
 	}
 }
+
+func TestNewIDSorts(t *testing.T) {
+	t.Parallel()
+	a, err := NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := NewID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(a) != ulidLen || a >= b {
+		t.Fatalf("NewID gave %q then %q, want two ULIDs in order", a, b)
+	}
+}

@@ -99,3 +99,7 @@ func (g *ulidGenerator) nextAfter(now time.Time, prev string) (string, error) {
 	}
 	return g.next(now)
 }
+
+// NewID is a new ULID of this process, sorting after every earlier one:
+// the console's turn IDs and its control events' idempotency keys.
+func NewID() (string, error) { return ulids.next(time.Now()) }
