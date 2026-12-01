@@ -66,10 +66,6 @@ const codexHomeEnv = "CODEX_HOME"
 // still runs a turn in the background.
 const drainEnv = "ENTIRE_STREAM_CODEX_DRAIN"
 
-// self is this program, which handOff runs again in the background; a var
-// so tests run the test binary.
-var self = os.Executable
-
 // codexOptions are `entire stream codex`'s flags and the arguments after
 // them, which go to codex.
 type codexOptions struct {
@@ -216,7 +212,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 // only while something follows it. A background follow that can't start
 // leaves the stream open, and the summary says so.
 func handOff(ctx context.Context, o codexOptions, repo, id string, status *agentrun.Status) {
-	bin, err := self()
+	bin, err := os.Executable() // in tests, the test binary: its TestMain runs Run
 	var pid int
 	if err == nil {
 		var args []string

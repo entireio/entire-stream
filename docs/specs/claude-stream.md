@@ -1287,6 +1287,8 @@ Everything else comes from the environment:
   Forward `OPENCODE_DB` the same way if you set it.
   Provider API keys in the environment are filtered out too (forward one
   with `ENTIRE_PLUGIN_ENV`, or keep it in OpenCode's own login).
+- `ENTIRE_STREAM_CODEX_DRAIN` is internal: `entire stream codex` sets it
+  for its background stream ([above](#background-stream-codex)).
 - Local development: `ENTIRE_STREAM_API=URL` (an entire-api base URL) and
   `ENTIRE_STREAM_REPO_ID=ULID` replace the resolved target (with both, `entire
   repo view` isn't run). The live link is the API's event stream URL. The URL
@@ -1304,6 +1306,45 @@ leaves it open, and the next `entire stream claude -- --resume <id>`,
 <id>` or `entire stream opencode -- --session <id>` resumes it from the last
 acked event, with nothing lost or duplicated. Network and server failures are retried. Resuming a closed
 session starts a new stream that sends the whole transcript.
+
+### Background stream (Codex)
+
+The one process `entire stream` leaves running after it returns. Codex
+0.167 and later goes on with a running turn after its TUI quits; a
+session is never closed mid-turn (`session.close` is for a session that
+ended), and a session the stream stops following shows live until the
+server gives up on it (follow-up 8). So a Ctrl-C while `entire stream
+codex` waits for such a turn hands the session over:
+
+- When: only `entire stream codex`, only after codex exited, only on a
+  Ctrl-C (past the 2 s grace) while the session's last turn has no
+  `task_complete` or `turn_aborted`. With no turn running, the Ctrl-C
+  closes the session in the foreground instead.
+- How: the foreground follow stops, the stream open
+  (`codex.TurnRunningError`), its client closes, releasing the session's
+  stream state lock, and `entire stream codex` starts its own executable
+  again (`agentrun.Detach`): `codex [--context NAME]` in the checkout, with
+  `ENTIRE_STREAM_CODEX_DRAIN=<session ID>` added to its environment (an
+  internal switch, not for users: with it, `entire stream codex` never runs
+  codex), in a session of its own on Unix (`setsid`: no SIGINT from the
+  terminal, no SIGHUP when it closes) or its own process group on a hidden
+  console on Windows, with no stdin, stdout or stderr. Nothing waits for it.
+- What it does: claims the session's lock (holder `entire stream codex
+  (background)`, so `list` shows it as the session's streamer), resumes
+  the same stream from its last acked event, and follows the session with
+  its end already closed (`agentrun.Follow`): the drain, until the turn
+  ends and the files are quiet for 0.75 s, then `session.close` and the
+  final flush. A turn whose files don't grow for 5 minutes is left, the
+  stream open. A SIGTERM or SIGINT stops it, the stream open; SIGHUP is
+  ignored. Its status goes to the session's log, after the foreground
+  run's part.
+- The terminal: the summary says `handed codex:<id> over to a background
+  stream (pid N), which streams it until Codex ends the turn and then
+  closes it; its log: …`, not that the session is open. A background
+  stream that can't start leaves the session open, and the summary says so.
+- At most one per session (the lock); a later `entire stream codex --
+  resume <id>` while it runs is refused, as for any session another run
+  streams.
 
 Files, in `.entire/tmp/` (kept out of git: `/.entire/tmp/` is added to
 `.git/info/exclude` unless the CLI's `.entire/.gitignore` ignores it already):
