@@ -317,3 +317,33 @@ func TestFollowDrainOutlastsAnUnreadableFile(t *testing.T) {
 		t.Fatalf("session calls = %q, want %q", sess.log(), callsEnded)
 	}
 }
+
+// Quit right as codex exits, before the end settled, closes the session
+// too: what is saved is streamed, and nothing waits for the settle.
+func TestFollowClosesOnQuitBeforeTheSettle(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	quit := make(chan struct{})
+	cfg.Quit = quit
+	writeRollout(t, cfg, "2030/01/02", rolloutName(rolloutID), metaLine(cfg.Repo, "")+rolloutTurns) // t2 runs
+	s, err := Resume(cfg, rolloutID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := followSession(t, cfg, s)
+	waitFor(t, "the stream to start", func() bool { return f.starter.count() == 1 })
+	close(f.end)
+	close(quit)
+	select {
+	case err := <-f.done:
+		f.done <- err // for the cleanup
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Follow did not return after Quit")
+	}
+	if _, sess := f.starter.first(); sess.log() != callsEnded {
+		t.Fatalf("session calls = %q, want %q (closed)", sess.log(), callsEnded)
+	}
+}
