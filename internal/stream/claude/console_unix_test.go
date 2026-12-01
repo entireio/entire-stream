@@ -3,6 +3,7 @@
 package claude
 
 import (
+	"errors"
 	"io"
 	"strings"
 	"syscall"
@@ -90,8 +91,9 @@ func TestConsoleRestartRightAfterACrash(t *testing.T) {
 	<-c.done //nolint:errcheck // its terminal sees the host gone
 	c.done <- nil
 	out := &streamtest.SyncBuffer{}
-	if err := Run(t.Context(), []string{"--", resumeOption, id}, strings.NewReader(""), out, out); err == nil {
-		t.Fatal("a second host took the session entire-api still holds")
+	err := Run(t.Context(), []string{"--", resumeOption, id}, strings.NewReader(""), out, out)
+	if code, ok := errors.AsType[*agentrun.ExitCodeError](err); !ok || code.Code != 1 {
+		t.Fatalf("Run = %v: want refused with exit 1 and nothing more to print", err)
 	}
 	want := "✗ The previous host on " + c.machine + " stopped; Entire will release the session within a minute. Try again shortly\n"
 	if !strings.Contains(out.String(), want) {

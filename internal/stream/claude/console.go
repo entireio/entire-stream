@@ -214,8 +214,7 @@ func console(ctx context.Context, o claudeOptions, id string, resume bool, in io
 	}
 	if refusal != nil {
 		agentrun.PrintFailure(out, *refusal)
-		what, _ := refusal.Message()
-		return errors.New(what)
+		return &agentrun.ExitCodeError{Code: 1, Agent: "entire stream"} // said: nothing more to print
 	}
 	return attach(ctx, socket, in, out)
 }
