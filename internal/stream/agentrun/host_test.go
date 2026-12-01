@@ -299,3 +299,89 @@ func TestHostOldServerRunsWithoutTheWeb(t *testing.T) {
 		t.Fatal("a host on an old server called the console routes")
 	}
 }
+
+func permissionReport(id string) Report {
+	return Report{Kind: ReportPermission, Permission: Permission{RequestID: id, Tool: "Bash", Summary: "git push", Subagent: "Explore: find the race"}}
+}
+
+// Terminal first: the host allows; the web's later deny changes nothing;
+// the API gets the host's outcome, via terminal.
+func TestHostPermissionTerminalFirstWins(t *testing.T) {
+	r := startHost(t, streamtest.ConsoleOptions{}, false)
+	r.driver.emit(Report{Kind: ReportTurnStart})
+	r.driver.emit(permissionReport("req-1"))
+	card := r.term.wait(t, "the card", func(m wireMsg) bool { return m.Permission != nil && m.Permission.Outcome == "" }).Permission
+	if card.Summary != "git push" || card.Subagent != "Explore: find the race" || !card.Web {
+		t.Fatalf("card %+v", card)
+	}
+	streamtest.WaitFor(t, "the open", func() bool { return len(r.console.Opened(consoleID)) == 1 })
+	r.term.send(t, wireMsg{Type: msgAnswer, RequestID: "req-1", Allow: true})
+	streamtest.WaitFor(t, "the answer", func() bool { _, a, _ := r.driver.got(); return len(a) == 1 })
+	r.console.WebAnswer(consoleID, "req-1", "deny", "no")
+	time.Sleep(200 * time.Millisecond)
+	_, answers, _ := r.driver.got()
+	if len(answers) != 1 || !answers[0].Allow {
+		t.Fatalf("answers %+v, want one allow", answers)
+	}
+	streamtest.WaitFor(t, "the resolve", func() bool { return len(r.console.Resolutions(consoleID)) == 1 })
+	if got := r.console.Resolutions(consoleID); got[0] != "req-1 allowed terminal" {
+		t.Fatalf("resolutions %v", got)
+	}
+	r.term.wait(t, "the outcome", func(m wireMsg) bool { return m.Permission != nil && m.Permission.Outcome == "Allowed in terminal" })
+}
+
+// Web first: the host applies the web's deny; the terminal's later allow
+// changes nothing; the terminal shows "Denied on web".
+func TestHostPermissionWebFirstWins(t *testing.T) {
+	r := startHost(t, streamtest.ConsoleOptions{}, false)
+	r.driver.emit(Report{Kind: ReportTurnStart})
+	r.driver.emit(permissionReport("req-2"))
+	streamtest.WaitFor(t, "the open", func() bool { return len(r.console.Opened(consoleID)) == 1 })
+	r.console.WebAnswer(consoleID, "req-2", "deny", "not now")
+	streamtest.WaitFor(t, "the answer", func() bool { _, a, _ := r.driver.got(); return len(a) == 1 })
+	r.term.send(t, wireMsg{Type: msgAnswer, RequestID: "req-2", Allow: true})
+	time.Sleep(200 * time.Millisecond)
+	_, answers, _ := r.driver.got()
+	if len(answers) != 1 || answers[0].Allow || answers[0].Reason != "not now" {
+		t.Fatalf("answers %+v, want one deny with the web's reason", answers)
+	}
+	streamtest.WaitFor(t, "the resolve", func() bool { return len(r.console.Resolutions(consoleID)) == 1 })
+	if got := r.console.Resolutions(consoleID); got[0] != "req-2 denied web" {
+		t.Fatalf("resolutions %v", got)
+	}
+	r.term.wait(t, "the outcome", func(m wireMsg) bool { return m.Permission != nil && m.Permission.Outcome == "Denied on web" })
+}
+
+// The turn ends before an answer: the request expires, at the API and in
+// the terminal, and a late answer is ignored.
+func TestHostPermissionExpiresAtTurnEnd(t *testing.T) {
+	r := startHost(t, streamtest.ConsoleOptions{}, false)
+	r.driver.emit(Report{Kind: ReportTurnStart})
+	r.driver.emit(permissionReport("req-3"))
+	r.driver.emit(Report{Kind: ReportTurnEnd, Reason: TurnInterrupted})
+	streamtest.WaitFor(t, "the expiry", func() bool { return len(r.console.Resolutions(consoleID)) == 1 })
+	if got := r.console.Resolutions(consoleID); got[0] != "req-3 expired " { // resolve {"expired":"turn_end"}: no via
+		t.Fatalf("resolutions %v", got)
+	}
+	r.term.wait(t, "the expired card", func(m wireMsg) bool {
+		return m.Permission != nil && m.Permission.Outcome == "Expired: the turn ended before an answer"
+	})
+	r.term.send(t, wireMsg{Type: msgAnswer, RequestID: "req-3", Allow: true})
+	time.Sleep(100 * time.Millisecond)
+	if _, a, _ := r.driver.got(); len(a) != 0 {
+		t.Fatalf("a late answer reached the agent: %+v", a)
+	}
+}
+
+// A secret in the summary never leaves the host.
+func TestHostPermissionSummaryRedacted(t *testing.T) {
+	r := startHost(t, streamtest.ConsoleOptions{}, false)
+	r.driver.emit(Report{Kind: ReportTurnStart})
+	secret := "sk-ant-api03-" + strings.Repeat("A", 90)
+	r.driver.emit(Report{Kind: ReportPermission, Permission: Permission{RequestID: "req-4", Tool: "Bash", Summary: "curl -H 'x-api-key: " + secret + "'"}})
+	streamtest.WaitFor(t, "the open", func() bool { return len(r.console.Opened(consoleID)) == 1 })
+	open := string(r.console.Opened(consoleID)[0])
+	if strings.Contains(open, secret) || !strings.Contains(open, `"open":{`) || !strings.Contains(open, `"summaryRedacted":true`) {
+		t.Fatalf("open %s", open)
+	}
+}
