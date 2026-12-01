@@ -6,8 +6,10 @@ streams.
 
 - `cmd/entire-stream`: the `entire stream` external command (`entire stream
   claude`, `entire stream pi`, `entire stream droid`, `entire stream cursor`,
-  `entire stream codex`, `entire stream opencode`, `entire stream
-  <agent>:<id>` (a shortcut for the agent's resume), `entire stream list
+  `entire stream codex`, `entire stream opencode`, `entire stream claude
+  --console [--no-web]` (Claude driven headless under a session host),
+  `entire stream <agent>:<id>` (a shortcut for the agent's resume; a
+  Claude console session resumes in the console), `entire stream list
   [--live]`, `entire stream agent-help`, `entire stream agent-guide`,
   `entire stream init-agents [--pi]`). It installs no hooks; the one agent
   extension, Pi's, is written only on `init-agents --pi`.
@@ -22,9 +24,12 @@ streams.
   `internal/stream/codex` and `internal/stream/opencode` (one agent's
   command each: its flags, the reading of its arguments, its run and
   list), `internal/stream/agentrun` (what the agent commands
-  share: checkout, state folder, launch, status and logs; it knows no
+  share: checkout, state folder, launch, status and logs, and the console:
+  the `Driver` interface, the session host, the host-client protocol, the
+  terminal client and the failure catalogue; it knows no
   agent), `internal/claude` (agent: finds and follows
-  one session's transcript), `internal/pi` (agent: finds and follows a Pi
+  one session's transcript, and the headless Claude driver for `--console`:
+  stream-JSON on stdin and stdout), `internal/pi` (agent: finds and follows a Pi
   session file), `internal/droid` (agent: finds and follows a Droid session
   file), `internal/cursor` (agent: finds and follows a Cursor CLI session's
   transcript), `internal/codex` (agent: finds and follows a Codex
@@ -82,16 +87,20 @@ stream state and the tests the spec lists are in scope.
   registries, or abstractions for hypothetical requirements. Add dependencies
   only when they simplify required work.
 - Preserve the essential behaviour: passive observation (nothing prompts or
-  controls the agent, nothing is written to its settings; the one exception
-  is `entire stream init-agents`, which, run by the user, writes the agents'
+  controls the agent, nothing is written to its settings; `entire stream
+  claude --console`, run by the user, drives Claude through its stdin
+  (prompts, interrupts, permission answers), never its settings; the other
+  exception is `entire stream init-agents`, which, run by the user, writes the agents'
   guide to the repo's instruction files, `AGENTS.md` and `CLAUDE.md`, never
   to an agent's settings, and with `--pi`, the user's explicit opt-in, Pi's
   project extension `.pi/extensions/entire-stream.ts`, which asks the user
   before Pi edits a file a teammate's live session edited), session isolation,
   no lost or duplicated events, and honest delivery status.
 - Test the uncertain behaviour and the real integration boundaries (fake
-  `claude`, `pi`, `droid`, `cursor-agent`, `codex`, `opencode` and `entire`
-  on `PATH`, an `httptest` model of entire-api, and runs against a local
+  `claude` (the passive script, and the stream-JSON fake of
+  `streamtest.ConsoleClaude`), `pi`, `droid`, `cursor-agent`, `codex`, `opencode` and `entire`
+  on `PATH`, an `httptest` model of entire-api (`streamtest.NewIngest`, and
+  `streamtest.NewConsole` for the console's host routes), and runs against a local
   entire-api checked with `stream-replay --check`). Tests never run the
   real Codex or OpenCode.
   Avoid tests that only mirror the implementation.

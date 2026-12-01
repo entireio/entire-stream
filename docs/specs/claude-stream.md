@@ -38,6 +38,9 @@ In:
   streamed (its terminal is to carry messages to the agent, follow-up 114).
 - `entire stream claude`: start the stream and run `claude` in the same
   terminal; `entire stream list`.
+- `entire stream claude --console`: Claude headless under a session host,
+  typed into and answered from the terminal or the session's page
+  ([below](#entire-stream-claude---console)).
 - Each successful edit as a `files.edited` event (`sessionsource/6`), and
   `entire stream list --live [--touching [paths…]]`: the repo's live
   sessions, or those that edited given files ([below](#live-sessions-touching-files)).
@@ -1071,6 +1074,69 @@ them: the next run resumes them. Unacked events are
 resent on the next run; a resume of a closed session starts a new stream
 that sends the whole transcript.
 
+### `entire stream claude --console`
+
+The design is the agent console design (2026-12-01, not in this repo);
+the wire shapes are entire-api's console plan's Appendix A. Built (PR 1):
+
+- **Claude.** `claude -p --input-format stream-json --output-format
+  stream-json --verbose --permission-prompt-tool stdio
+  --replay-user-messages --session-id <uuid>` (or `--resume <id>`), then
+  the user's arguments after `--`, in a process group of its own. Claude
+  Code 2.1.333 or newer (`claude --version`; a missing or older one is
+  refused before anything starts). The arguments the driver owns are
+  refused (`-p`, `--input-format`, `--output-format`,
+  `--permission-prompt-tool`, `--permission-prompts`, `--session-id`,
+  `--continue`, `--fork-session`, `--replay-user-messages`); `--resume
+  <uuid>` names the session to resume. `--permission-mode` and
+  `--dangerously-skip-permissions` pass unchanged (with web control on,
+  skipping permissions is warned about once).
+- **Resuming.** `entire stream claude:<id>` (`claude -- --resume <id>`)
+  of a session that ran in the console in this checkout (it has
+  `.entire/tmp/console/<id>.json`) resumes it in the console; `--no-web`
+  may follow.
+- **The host.** It claims the session (`host/state` with its `hostId`; a
+  `409 host_connected` refuses a second host, naming its machine), then
+  follows the host channel (snapshot, prompts, permission proposals,
+  interrupt, restart, end; `Last-Event-ID` is the last command's id). The
+  heartbeat is `host/state` every 15 s and on every change.
+- **Prompts.** Typed in the terminal or sent from the page, written to
+  Claude at once, also mid-turn (it reads them after the current step).
+  A web prompt is acknowledged (`host/ack`) before it is written, its seq
+  saved first: a refused ack (`409 undelivered`) drops it, and a host
+  restarted after a crash skips every seq it saved.
+- **Permissions.** Shown in every window; the first answer to reach the
+  host is applied and resolved at entire-api with where it came from
+  (`via`); a later answer changes nothing. Open requests expire at the
+  turn's end and the session's. Summaries are redacted and cut to 16 KiB
+  before they leave the host. No "always allow".
+- **Control log.** The host posts `prompt.sent` (terminal), `prompt.read`,
+  `turn.start`, `turn.end` (with `by` for an interrupt),
+  `terminal.attached`, `terminal.detached`, `session.cleared` and
+  `failure`; none carries prompt text, which appears once, as the
+  transcript's user message.
+- **Failures.** The catalogue (`agentrun/failures.go`) gives each its text
+  and fix with real values (session, checkout, machine, versions, the
+  agent's last stderr line, redacted). An entire-api without the console
+  routes leaves streaming only (said unless `--no-web`); an expired login
+  keeps the session running and retries every 15 s; a dropped channel
+  reconnects with backoff. Claude exiting is a `failure`; with web control
+  connected the host stays for **Restart session**.
+- **Ending.** `/exit`, Ctrl-D (PR 1), or the page's end: a running turn is
+  interrupted and its result awaited, stdin closed, the process group
+  stopped after 10 s; permissions expire, `terminal.detached`, the state
+  `ended`, the transcript's `session.close`.
+- **`/clear`.** Claude continues under a new session ID: the old one's
+  stream closes and its control log gets `session.cleared`; the host
+  follows, streams and serves the new one.
+- **The terminal.** Plain lines; with a terminal, line editing and Tab
+  completion of the commands Claude offers; `a` / `d [reason]` answer the
+  oldest permission; Ctrl-C interrupts; commands that need Claude's own UI
+  are refused with the catalogue's message.
+
+PR 2 adds detach and reattach, the picker, sleep blocking and cleanup when
+the host dies.
+
 ### The other agents' commands
 
 Each agent's command does what `entire stream claude` does, with its own
@@ -1553,6 +1619,13 @@ What a user meets (moved here from the README):
 ## Testing
 
 Each package with fakes at its boundary:
+
+- The console: a fake `claude` speaking stream-JSON from a scenario
+  (`streamtest.ConsoleClaude`, the test binary itself), an `httptest`
+  model of the console's host routes (`streamtest.NewConsole`), a fake
+  driver for the host's own tests, and command tests that run `entire
+  stream claude --console` against both; the manual end-to-end runs real
+  Claude (haiku) against a local entire-api.
 
 - `livestream`: fake server (drops, duplicates, gaps, lower ack, `ack: 0`, every
   refusal above) and a fake `Source`; restart from a state file.

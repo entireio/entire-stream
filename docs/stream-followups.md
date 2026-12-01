@@ -1253,3 +1253,56 @@ Edge cases, checks and tidying.
     comment, a note that another live session edited the same file, item
     83). Where: `stream/agentrun` (`Launch`), with a server channel
     to design in entire-api.
+
+- **116. "Sent, not in transcript" for a web prompt.** _(Console)_ What: show
+    on the page a web prompt that was acknowledged but never reached the
+    transcript (a host that crashed between its ack and its write). Why: the
+    host loses such a prompt rather than doubling it; the page should say
+    so. Where: the page, from `prompt.sent` without a matching
+    `prompt.read`.
+
+- **117. Token-by-token console replies.** _(Console)_ What: stream Claude's
+    partial messages to the page. Why: the transcript, the only uploaded
+    content, arrives per message. Where: `internal/claude`'s headless reader
+    and a new event kind.
+
+- **118. Console drivers for the other agents.** _(Console)_ What: Codex
+    (app-server), OpenCode (server API), Pi (RPC). Why: the console drives
+    Claude only. Where: a driver in each agent package, its adapter in its
+    command (`agentrun.Driver`).
+
+- **119. Teammates typing.** _(Console)_ What: let teammates send prompts.
+    Why: the console is the owner's only. Where: the multi-person design.
+
+- **120. Notifications, images, starting from the web.** _(Console)_ What:
+    notifications, image prompts, starting or resuming a session from the
+    web, continuing on a cloud machine. Why: out of v1's scope. Where: the
+    spec's later steps.
+
+- **121. The terminal's status line and viewers.** _(Console)_ What: a
+    right-aligned status line and `web: open` (who views) once the channel
+    carries viewers. Why: the terminal prints status as lines today. Where:
+    `agentrun/client.go`.
+
+- **122. Background shells outside Claude's process group.** _(Console)_
+    What: stop shells Claude started with `setsid` at the session's end.
+    Why: stopping the process group misses them. Where:
+    `agentrun/agentproc_*.go`.
+
+- **123. The console as the default.** _(Console)_ What: make `--console`
+    the default for `entire stream claude` once proven. Why: one way to run
+    Claude. Where: `internal/stream/claude`.
+
+- **124. The console's login recovery when only the transcript's client
+    refused.** _(Console)_ What: a 401 on the transcript's stream (not the
+    channel) is shown as an expired login and recovered when the channel
+    next connects; a channel that never drops (it reconnects at least every
+    50 s) recovers it then. Why: the two clients share no state. Where:
+    `agentrun/console.go` (`following.restart`).
+
+- **125. Waiting for a session not open yet.** _(Console)_ What: a new
+    session's control routes answer `404 no_live_session` until its first
+    transcript line opens it; the host takes that as a console-capable
+    server and the channel waits quietly, so web control starts with the
+    first prompt. Why: entire-api opens a session from its transcript. Where:
+    `agentrun/host.go` (`connect`), entire-api's console rules.
