@@ -189,12 +189,15 @@ func console(ctx context.Context, o claudeOptions, id string, resume bool, in io
 	if hostID, hostResume, ok := agentrun.IsHost(); ok {
 		return host(ctx, o, hostID, hostResume, errout)
 	}
-	if _, err := checkClaude(ctx, errout); err != nil {
-		return err
-	}
 	project, err := agentrun.ResolveCheckout(ctx, ".")
 	if err != nil {
 		return fmt.Errorf("resolve checkout: %w", err)
+	}
+	if socket, ok := agentrun.RunningHost(project.Repo, id); ok && resume {
+		return attach(ctx, socket, in, out) // its host runs: reattach
+	}
+	if _, err := checkClaude(ctx, errout); err != nil {
+		return err
 	}
 	socket, refusal, err := agentrun.StartHost(ctx, project.Repo, claudeBinName, id, resume, append([]string{Name}, o.raw...))
 	if err != nil {
@@ -205,10 +208,16 @@ func console(ctx context.Context, o claudeOptions, id string, resume bool, in io
 		what, _ := refusal.Message()
 		return errors.New(what)
 	}
+	return attach(ctx, socket, in, out)
+}
+
+// attach runs this terminal on the host at socket; detaching is a clean
+// exit (the session keeps running).
+func attach(ctx context.Context, socket string, in io.Reader, out io.Writer) error {
 	if err := agentrun.Attach(ctx, socket, "Claude", claudeBinName, in, out); !errors.Is(err, agentrun.ErrDetached) {
 		return err
 	}
-	return nil // the session keeps running
+	return nil
 }
 
 // host is the session host process of session id (the command started
@@ -233,7 +242,7 @@ func host(ctx context.Context, o claudeOptions, id string, resume bool, errout i
 	if err != nil {
 		return err
 	}
-	d := &consoleDriver{bin: bin, dir: dir, args: o.args, nudge: nudge}
+	d := &consoleDriver{bin: bin, dir: dir, args: o.args, nudge: nudge, cfg: cfg}
 	return agentrun.RunConsole(ctx, agentrun.ConsoleConfig{
 		Options: o.Options, Project: project, Status: status, Agent: "Claude", Product: "Claude Code", Program: claudeBinName, AgentName: agentName,
 		SessionID: id, Resume: resume, Web: !o.noWeb, Driver: d, SkipsPermissions: skipsPermissions(o.args),
@@ -257,6 +266,7 @@ func host(ctx context.Context, o claudeOptions, id string, resume bool, errout i
 
 // consoleDriver adapts the headless Claude to agentrun.Driver.
 type consoleDriver struct {
+	cfg      agent.Config
 	bin, dir string
 	args     []string
 	nudge    chan struct{}
@@ -312,6 +322,30 @@ func (d *consoleDriver) Answer(a agentrun.Answer) error {
 		return h.Allow(a.RequestID, input) //nolint:wrapcheck // as above
 	}
 	return h.Deny(a.RequestID, a.Reason) //nolint:wrapcheck // as above
+}
+
+// maxHistory is the most messages a resumed console shows of its
+// conversation so far.
+const maxHistory = 200
+
+// History is resumed session id's conversation so far, from its
+// transcript; nothing when it can't be read (the session still runs).
+func (d *consoleDriver) History(id string) []agentrun.Message {
+	s, err := agent.Locate(d.cfg, id)
+	if err != nil {
+		return nil
+	}
+	msgs, err := agent.History(s, maxHistory)
+	if err != nil {
+		return nil
+	}
+	out := make([]agentrun.Message, 0, len(msgs))
+	for _, m := range msgs {
+		if r, ok := report(agent.Output{Kind: agent.OutMessage, Message: m}); ok {
+			out = append(out, r.Message)
+		}
+	}
+	return out
 }
 
 func (d *consoleDriver) Exit() agentrun.AgentExit {

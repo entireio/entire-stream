@@ -683,3 +683,60 @@ func TestConsoleHostOutlivesItsTerminal(t *testing.T) {
 	c.console.WebPrompt(id, "while detached")
 	streamtest.WaitFor(t, "the detached host writes it", func() bool { return slices.Contains(c.run.Prompts(t), "while detached") })
 }
+
+// Reattaching (entire stream claude:<id>) to a running host replays the
+// session so far, the pending permission included, and it can be
+// answered at once.
+func TestConsoleReattachReplaysHistoryAndThePendingPermission(t *testing.T) {
+	c := startConsoleCmd(t, streamtest.ConsoleOptions{}, askScenario())
+	id := c.run.SessionID(t)
+	c.say(t, "push it")
+	c.waitOut(t, "⚠ Permission: Bash `git push`")
+	c.say(t, "/detach")
+	if err := <-c.done; err != nil {
+		t.Fatal(err)
+	}
+	c.done <- nil
+	out := &streamtest.SyncBuffer{}
+	inR, inW := io.Pipe()
+	done := make(chan error, 1)
+	go func() { done <- Run(t.Context(), []string{"--", resumeOption, id}, inR, out, out) }() // claude:<id>
+	streamtest.WaitFor(t, "the history", func() bool {
+		s := out.String()
+		return strings.Contains(s, "› push it\n") && strings.Contains(s, "⚠ Permission: Bash `git push` — [a]llow [d]eny")
+	})
+	if _, err := io.WriteString(inW, "a\n"); err != nil {
+		t.Fatal(err)
+	}
+	streamtest.WaitFor(t, "allowed", func() bool { return strings.Contains(out.String(), "Allowed in terminal") })
+	if _, err := io.WriteString(inW, "/exit\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A session resumed in a new host shows its conversation so far, from the
+// transcript.
+func TestConsoleResumedHostShowsTheConversation(t *testing.T) {
+	c := startConsoleCmd(t, streamtest.ConsoleOptions{}, okTurn)
+	id := c.run.SessionID(t)
+	c.say(t, "hello")
+	c.waitOut(t, "Claude: ok\n")
+	if err := c.exit(t); err != nil {
+		t.Fatal(err)
+	}
+	streamtest.WaitFor(t, "the host to end", func() bool { _, running := agentrun.FindHost(id); return !running })
+	out := &streamtest.SyncBuffer{}
+	inR, inW := io.Pipe()
+	done := make(chan error, 1)
+	go func() { done <- Run(t.Context(), []string{"--", resumeOption, id}, inR, out, out) }() // claude:<id>
+	streamtest.WaitFor(t, "the conversation", func() bool { return strings.Contains(out.String(), "› hello\nClaude: ok\n") })
+	if _, err := io.WriteString(inW, "/exit\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}

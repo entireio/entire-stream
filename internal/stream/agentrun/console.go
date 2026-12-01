@@ -115,6 +115,9 @@ func RunConsole(ctx context.Context, c ConsoleConfig) (err error) {
 		}
 		return fmt.Errorf("start %s: %w", c.Program, err)
 	}
+	if hist, ok := c.Driver.(Historian); ok && c.Resume {
+		h.seedHistory(hist.History(c.SessionID))
+	}
 	if c.SkipsPermissions {
 		h.warnSkip()
 	}

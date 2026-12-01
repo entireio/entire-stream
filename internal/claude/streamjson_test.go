@@ -170,3 +170,33 @@ func TestStreamJSONModelAndRunningSubagents(t *testing.T) {
 		t.Fatalf("got  %v\nwant %s", got, want)
 	}
 }
+
+// A resumed console shows the conversation so far, folded from the
+// transcript: prompts as user text, Claude's messages as they came.
+func TestHistoryFoldsTheTranscript(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	write(t, e.transcript(e.repo, sessionID),
+		`{"type":"user","message":{"role":"user","content":"fix the test"},"sessionId":"`+sessionID+`","cwd":"`+e.repo+`"}`+"\n",
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"on it"},{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"go test"}}]},"sessionId":"`+sessionID+`"}`+"\n",
+		`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}]},"sessionId":"`+sessionID+`"}`+"\n",
+		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"fixed"}]},"sessionId":"`+sessionID+`"}`+"\n")
+	s, err := Locate(e.cfg, sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs, err := History(s, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, m := range msgs {
+		for _, b := range m.Blocks {
+			got = append(got, m.Role+" "+b.Kind+" "+b.Text+b.Tool)
+		}
+	}
+	want := "[assistant text on it assistant tool_use Bash user tool_result ok assistant text fixed]" // the latest 3 messages
+	if fmt.Sprint(got) != want {
+		t.Fatalf("history %v\nwant    %s", got, want)
+	}
+}

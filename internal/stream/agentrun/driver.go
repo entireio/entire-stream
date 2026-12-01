@@ -22,6 +22,12 @@ type Driver interface {
 	Exit() AgentExit
 }
 
+// Historian is a Driver that can tell a resumed session's conversation so
+// far (from its transcript), for the terminals that attach.
+type Historian interface {
+	History(id string) []Message
+}
+
 // ReportKind is what the agent reported.
 type ReportKind int
 

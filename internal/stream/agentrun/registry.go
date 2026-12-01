@@ -116,3 +116,20 @@ func FindHost(session string) (HostEntry, bool) {
 	}
 	return hosts[i], true
 }
+
+// RunningHost is the socket of session id's running host, if it has one:
+// from this machine's registry, else from checkout repo's console state
+// (whose host, still running, has the socket).
+func RunningHost(repo, id string) (string, bool) {
+	if e, ok := FindHost(id); ok {
+		return e.Socket, true
+	}
+	st, err := readConsoleState(repo, id)
+	if err != nil || !st.Running || st.Socket == "" || st.PID == os.Getpid() || !processRunning(st.PID) {
+		return "", false
+	}
+	if _, err := os.Stat(st.Socket); err != nil {
+		return "", false
+	}
+	return st.Socket, true
+}

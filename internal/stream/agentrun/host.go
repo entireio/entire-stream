@@ -485,6 +485,24 @@ func (h *host) interrupt(by, turnID string) {
 	}
 }
 
+// seedHistory starts the session's history with a resumed session's
+// conversation so far: a user's text is a prompt; the rest as it came.
+func (h *host) seedHistory(msgs []Message) {
+	for _, m := range msgs {
+		if m.Role == roleUser && m.Parent == "" {
+			for _, p := range m.Parts {
+				if p.Kind == partText && strings.TrimSpace(p.Text) != "" {
+					h.broadcast(wireMsg{Type: msgMessage, Line: &Line{Kind: linePrompt, Text: p.Text}})
+				}
+			}
+			continue
+		}
+		for _, l := range h.lines(m) {
+			h.broadcast(wireMsg{Type: msgMessage, Line: &l})
+		}
+	}
+}
+
 // lines turns a message into printed lines; tool results are not shown.
 func (h *host) lines(m Message) []Line {
 	depth := 0

@@ -87,6 +87,9 @@ const (
 	lineFailure = "failure"
 )
 
+// roleUser is a user message's Role.
+const roleUser = "user"
+
 // Part kinds (Part.Kind), as the agent packages give them.
 const (
 	partText       = "text"
