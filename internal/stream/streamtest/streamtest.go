@@ -1,7 +1,9 @@
 // Package streamtest is test support for internal/stream and its packages:
 // a checkout, a fake entire, fake agents on PATH (WritingClaude, WritingPi,
-// WritingDroid, WritingCursor, NewFakeOpenCode) and their session files, an
-// httptest model of entire-api's ingest, and checks of the status logs. Only tests import it.
+// WritingDroid, WritingCursor, NewFakeOpenCode, and ConsoleClaude, a fake
+// headless Claude for the console) and their session files, an httptest
+// model of entire-api's ingest (NewIngest) and of its console host routes
+// (NewConsole), and checks of the status logs. Only tests import it.
 package streamtest
 
 import (
@@ -224,41 +226,58 @@ type Ingest struct {
 
 func NewIngest(t *testing.T) (*Ingest, string) {
 	t.Helper()
-	in := &Ingest{kinds: map[string][]string{}, bodies: map[string][]json.RawMessage{}, streams: map[string][]string{}}
+	in := newIngest()
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /api/v0/repos/{repo}/stream/sessions/{session}/streams/{stream}/events", func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			Events []struct {
-				Seq  int             `json:"seq"`
-				Kind string          `json:"kind"`
-				Body json.RawMessage `json:"body"`
-			} `json:"events"`
-		}
-		body, err := io.ReadAll(r.Body)
-		if err != nil || json.Unmarshal(body, &req) != nil {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		in.mu.Lock()
-		defer in.mu.Unlock()
-		in.requests = append(in.requests, body)
-		id, stream := r.PathValue("session"), r.PathValue("stream")
-		if streams := in.streams[id]; len(streams) == 0 || streams[len(streams)-1] != stream {
-			in.streams[id] = append(in.streams[id], stream)
-			in.kinds[id], in.bodies[id] = nil, nil
-		}
-		for _, e := range req.Events {
-			if e.Seq == len(in.kinds[id])+1 {
-				in.kinds[id] = append(in.kinds[id], e.Kind)
-				in.bodies[id] = append(in.bodies[id], e.Body)
-			}
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]int{"ack": len(in.kinds[id])}) //nolint:errcheck // the client retries
-	})
+	in.register(mux, nil)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return in, srv.URL
+}
+
+func newIngest() *Ingest {
+	return &Ingest{kinds: map[string][]string{}, bodies: map[string][]json.RawMessage{}, streams: map[string][]string{}}
+}
+
+// register adds the ingest's route to mux; gate, when set, may refuse a
+// request first (the console model's 401).
+func (in *Ingest) register(mux *http.ServeMux, gate func(http.ResponseWriter) bool) {
+	mux.HandleFunc("POST /api/v0/repos/{repo}/stream/sessions/{session}/streams/{stream}/events", func(w http.ResponseWriter, r *http.Request) {
+		if gate != nil && gate(w) {
+			return
+		}
+		in.handleEvents(w, r)
+	})
+}
+
+// handleEvents stores a batch of a session's events and acks them.
+func (in *Ingest) handleEvents(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Events []struct {
+			Seq  int             `json:"seq"`
+			Kind string          `json:"kind"`
+			Body json.RawMessage `json:"body"`
+		} `json:"events"`
+	}
+	body, err := io.ReadAll(r.Body)
+	if err != nil || json.Unmarshal(body, &req) != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	in.requests = append(in.requests, body)
+	id, stream := r.PathValue("session"), r.PathValue("stream")
+	if streams := in.streams[id]; len(streams) == 0 || streams[len(streams)-1] != stream {
+		in.streams[id] = append(in.streams[id], stream)
+		in.kinds[id], in.bodies[id] = nil, nil
+	}
+	for _, e := range req.Events {
+		if e.Seq == len(in.kinds[id])+1 {
+			in.kinds[id] = append(in.kinds[id], e.Kind)
+			in.bodies[id] = append(in.bodies[id], e.Body)
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]int{"ack": len(in.kinds[id])})
 }
 
 func (in *Ingest) Stored(id string) []string {
