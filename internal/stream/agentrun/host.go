@@ -1117,7 +1117,9 @@ func (h *host) cleared(next string) {
 		h.after = afterReconnect // the same host goes on, under the new session
 		h.openChannel(nil)
 	}
-	h.event("terminal.attached", map[string]string{keyMachine: h.cfg.Machine}) // the new session's terminal
+	for range h.terms { // the new session's terminals
+		h.event("terminal.attached", map[string]string{keyMachine: h.cfg.Machine})
+	}
 	h.notice("Cleared · continued in a new session (" + next + ")")
 	h.dirty()
 }

@@ -894,3 +894,17 @@ func TestHostAttachRacingTheEnd(t *testing.T) {
 	close(ended)
 	(<-late).wait(t, "the end", func(m wireMsg) bool { return m.Type == msgEnded })
 }
+
+// After /clear, every attached terminal is attached to the new session.
+func TestHostClearAttachesEveryTerminal(t *testing.T) {
+	const next = "9d1e8c70-2a4b-4f6e-8c0d-1e2f3a4b5c6d"
+	r := startHost(t, streamtest.ConsoleOptions{}, false)
+	attachTerm(r.h)
+	streamtest.WaitFor(t, "two terminals", func() bool {
+		return strings.Count(strings.Join(r.console.HostEvents(consoleID), " "), "terminal.attached") == 2
+	})
+	r.driver.emit(Report{Kind: ReportCleared, SessionID: next})
+	streamtest.WaitFor(t, "both attached to the new session", func() bool {
+		return strings.Count(strings.Join(r.console.HostEvents(next), " "), "terminal.attached") == 2
+	})
+}
