@@ -577,7 +577,7 @@ func (h *host) postState(phase string) {
 		st.Agent = &livestream.AgentInfo{Name: h.cfg.AgentName, Version: h.version, Model: h.model}
 	}
 	for _, sa := range h.running {
-		st.Subagents = append(st.Subagents, livestream.RunningSubagent{ID: sa.ID, Description: sa.Description, Type: sa.Type})
+		st.Subagents = append(st.Subagents, livestream.RunningSubagent{ID: sa.ID, Description: sa.Description, Type: sa.Type, ToolUseID: sa.ToolUseID})
 	}
 	for _, t := range h.tasks {
 		st.BackgroundTasks = append(st.BackgroundTasks, livestream.BackgroundTask{ID: t.ID, Command: t.Command})

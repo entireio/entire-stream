@@ -694,7 +694,7 @@ func TestHostFailureValues(t *testing.T) {
 func TestHostReportsTheAgent(t *testing.T) {
 	r := startHost(t, streamtest.ConsoleOptions{}, false)
 	r.driver.emit(Report{Kind: ReportTurnStart, Version: "2.1.333", PermissionMode: "auto", ModeLabel: "Auto mode", Model: "claude-haiku-5-5"})
-	r.driver.emit(Report{Kind: ReportSubagents, Subagents: []RunningSubagent{{ID: "t1", Description: "find the race", Type: "Explore"}}})
+	r.driver.emit(Report{Kind: ReportSubagents, Subagents: []RunningSubagent{{ID: "t1", Description: "find the race", Type: "Explore", ToolUseID: "toolu_A"}}})
 	var st struct {
 		PermissionMode string `json:"permissionMode"`
 		Agent          struct {
@@ -703,8 +703,9 @@ func TestHostReportsTheAgent(t *testing.T) {
 			Model   string `json:"model"`
 		} `json:"agent"`
 		Subagents []struct {
-			ID   string `json:"id"`
-			Type string `json:"type"`
+			ID        string `json:"id"`
+			Type      string `json:"type"`
+			ToolUseID string `json:"toolUseId"`
 		} `json:"subagents"`
 		SubagentsRunning int `json:"subagentsRunning"`
 	}
@@ -712,7 +713,7 @@ func TestHostReportsTheAgent(t *testing.T) {
 		return json.Unmarshal(r.console.LastState(consoleID), &st) == nil && len(st.Subagents) == 1
 	})
 	if st.PermissionMode != "auto" || st.Agent.Name != "claude-code" || st.Agent.Version != "2.1.333" || st.Agent.Model != "claude-haiku-5-5" ||
-		st.Subagents[0].Type != "Explore" || st.SubagentsRunning != 1 {
+		st.Subagents[0].Type != "Explore" || st.Subagents[0].ToolUseID != "toolu_A" || st.SubagentsRunning != 1 {
 		t.Fatalf("state %+v", st)
 	}
 	r.term.wait(t, "the status line", func(m wireMsg) bool {

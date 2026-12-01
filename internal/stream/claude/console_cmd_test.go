@@ -585,8 +585,9 @@ func TestConsoleTooOldAtInit(t *testing.T) {
 	}
 }
 
-// A subagent's messages nest under its Agent call while it runs, and its
-// permission request names it.
+// A subagent's messages nest under its Agent call while it runs, its
+// permission request names it, and the host's state lists it under that
+// call (toolUseId) for the web.
 func TestConsoleSubagentWhileItRuns(t *testing.T) {
 	sc := streamtest.ClaudeScenario{Turns: map[string][]streamtest.FakeStep{"explore": {
 		{Tool: "Agent", ID: "toolu_a", Input: json.RawMessage(`{"description":"find the race","subagent_type":"Explore"}`), Task: "find the race", AgentID: "task_1"},
@@ -597,6 +598,13 @@ func TestConsoleSubagentWhileItRuns(t *testing.T) {
 	c.say(t, "explore")
 	c.waitOut(t, "● Agent find the race\n  ⎿ ● Bash go test ./...\n")
 	c.waitOut(t, "⚠ Permission (find the race): Bash `go test ./...` — [a]llow [d]eny")
+	want := `[{"id":"task_1","description":"find the race","type":"general-purpose","toolUseId":"toolu_a"}]`
+	var st struct {
+		Subagents json.RawMessage `json:"subagents"`
+	}
+	streamtest.WaitFor(t, "the running subagent in host/state", func() bool {
+		return json.Unmarshal(c.console.LastState(c.run.SessionID(t)), &st) == nil && string(st.Subagents) == want
+	})
 	c.say(t, "a")
 	c.waitOut(t, "Claude: found it\n")
 }

@@ -150,8 +150,8 @@ func TestModeLabel(t *testing.T) {
 	if !ok || r.ModeLabel != "Auto mode" || r.Model != "claude-haiku-5-5" || r.PermissionMode != "auto" {
 		t.Fatalf("report %+v", r)
 	}
-	r, ok = report(agent.Output{Kind: agent.OutSubagents, Subagents: []agent.Subagent{{ID: "t1", Description: "find", Type: "Explore"}}})
-	if !ok || r.Kind != agentrun.ReportSubagents || len(r.Subagents) != 1 || r.Subagents[0].Type != "Explore" {
+	r, ok = report(agent.Output{Kind: agent.OutSubagents, Subagents: []agent.Subagent{{ID: "t1", Description: "find", Type: "Explore", ToolUseID: "toolu_A"}}})
+	if !ok || r.Kind != agentrun.ReportSubagents || len(r.Subagents) != 1 || r.Subagents[0].Type != "Explore" || r.Subagents[0].ToolUseID != "toolu_A" {
 		t.Fatalf("report %+v", r)
 	}
 }

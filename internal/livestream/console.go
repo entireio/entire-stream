@@ -168,6 +168,7 @@ type RunningSubagent struct {
 	ID          string `json:"id"`
 	Description string `json:"description"`
 	Type        string `json:"type,omitempty"`
+	ToolUseID   string `json:"toolUseId,omitempty"` // the Agent/Task call that started it
 }
 
 // AgentInfo is the agent the host runs: its name, version and model, as

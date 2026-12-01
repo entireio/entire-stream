@@ -165,7 +165,7 @@ func TestStreamJSONModelAndRunningSubagents(t *testing.T) {
 			}
 		}
 	}
-	want := "[init auto claude-haiku-5-5 subagents [{t1 find the race Explore false}] subagents []]"
+	want := "[init auto claude-haiku-5-5 subagents [{t1 find the race Explore toolu_A false}] subagents []]"
 	if fmt.Sprint(got) != want {
 		t.Fatalf("got  %v\nwant %s", got, want)
 	}

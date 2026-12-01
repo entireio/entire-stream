@@ -82,10 +82,11 @@ type Permission struct {
 type Task struct{ ID, Kind, Description string }
 
 // Subagent is a subagent Claude runs (an Agent call's task): its task ID,
-// description and type; Background when it outlives the turn.
+// description and type, the tool_use_id of the Agent call that started it;
+// Background when it outlives the turn.
 type Subagent struct {
-	ID, Description, Type string
-	Background            bool
+	ID, Description, Type, ToolUseID string
+	Background                       bool
 }
 
 type Result struct {
@@ -192,7 +193,7 @@ func (r *streamReader) parse(data []byte) []Output {
 			r.subagents, r.byToolUse = map[string]string{}, map[string]string{}
 		}
 		r.subagents[l.TaskID], r.byToolUse[l.ToolUseID] = l.Description, l.Description
-		r.running = append(r.running, Subagent{ID: l.TaskID, Description: l.Description, Type: l.SubagentType, Background: l.Backgrounded})
+		r.running = append(r.running, Subagent{ID: l.TaskID, Description: l.Description, Type: l.SubagentType, ToolUseID: l.ToolUseID, Background: l.Backgrounded})
 		out = append(out, Output{Kind: OutSubagents, Subagents: slices.Clone(r.running)})
 	case l.Type == typeSystem && l.Subtype == "task_notification" && slices.ContainsFunc(r.running, func(s Subagent) bool { return s.ID == l.TaskID }):
 		r.running = slices.DeleteFunc(r.running, func(s Subagent) bool { return s.ID == l.TaskID })

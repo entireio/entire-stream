@@ -334,7 +334,7 @@ func report(o agent.Output) (agentrun.Report, bool) {
 	case agent.OutSubagents:
 		r := agentrun.Report{Kind: agentrun.ReportSubagents, Subagents: []agentrun.RunningSubagent{}}
 		for _, s := range o.Subagents {
-			r.Subagents = append(r.Subagents, agentrun.RunningSubagent{ID: s.ID, Description: s.Description, Type: s.Type, Background: s.Background})
+			r.Subagents = append(r.Subagents, agentrun.RunningSubagent{ID: s.ID, Description: s.Description, Type: s.Type, ToolUseID: s.ToolUseID, Background: s.Background})
 		}
 		return r, true
 	case agent.OutReset:

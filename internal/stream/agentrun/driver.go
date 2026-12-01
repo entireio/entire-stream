@@ -59,8 +59,8 @@ type Report struct {
 // RunningSubagent is a subagent the agent runs; Background when it
 // outlives its turn.
 type RunningSubagent struct {
-	ID, Description, Type string
-	Background            bool
+	ID, Description, Type, ToolUseID string // ToolUseID: the call that started it
+	Background                       bool
 }
 
 // TurnReason is how a turn ended (turn.end's reason).
