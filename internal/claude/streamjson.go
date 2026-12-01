@@ -22,6 +22,7 @@ const (
 	OutResult                           // the turn ended: Result
 	OutLocal                            // a local command's reply: Text, Unavailable
 	OutReset                            // /clear: the session continues as Text
+	OutSubagents                        // the subagents running now: Subagents
 )
 
 type Output struct {
@@ -33,10 +34,12 @@ type Output struct {
 	Permission  Permission
 	Tasks       []Task
 	Result      Result
+	Subagents   []Subagent
 }
 
 type Init struct {
 	Version, PermissionMode, SessionID string
+	Model                              string    // the turn's model
 	Commands                           []Command // without Hidden
 	Hidden                             []string  // terminal_slash_commands: need Claude's own UI
 }
@@ -78,6 +81,13 @@ type Permission struct {
 
 type Task struct{ ID, Kind, Description string }
 
+// Subagent is a subagent Claude runs (an Agent call's task): its task ID,
+// description and type; Background when it outlives the turn.
+type Subagent struct {
+	ID, Description, Type string
+	Background            bool
+}
+
 type Result struct {
 	Reason string // completed, interrupted, failed
 	Detail string // terminal_reason
@@ -91,6 +101,7 @@ type streamReader struct {
 	subagents    map[string]string // task_id → description
 	byToolUse    map[string]string // Agent tool_use_id → description
 	descriptions map[string]string // command → description
+	running      []Subagent        // the subagents running now, oldest first
 	hidden       []string
 	commands     []string
 }
@@ -101,6 +112,9 @@ type line struct {
 	SessionID      string   `json:"session_id"`
 	Version        string   `json:"claude_code_version"`
 	PermissionMode string   `json:"permissionMode"`
+	Model          string   `json:"model"`
+	SubagentType   string   `json:"subagent_type"`
+	Backgrounded   bool     `json:"is_backgrounded"`
 	SlashCommands  []string `json:"slash_commands"`
 	TerminalOnly   []string `json:"terminal_slash_commands"`
 	Commands       []struct {
@@ -163,7 +177,7 @@ func (r *streamReader) parse(data []byte) []Output {
 		r.reset = true // the new ID comes with the next line's session_id
 	case l.Type == typeSystem && l.Subtype == "init":
 		r.commands, r.hidden = l.SlashCommands, l.TerminalOnly
-		out = append(out, Output{Kind: OutInit, Init: Init{Version: l.Version, PermissionMode: l.PermissionMode,
+		out = append(out, Output{Kind: OutInit, Init: Init{Version: l.Version, PermissionMode: l.PermissionMode, Model: l.Model,
 			SessionID: l.SessionID, Commands: r.commandList(), Hidden: l.TerminalOnly}})
 	case l.Type == typeSystem && l.Subtype == "commands_changed":
 		if r.descriptions == nil {
@@ -178,6 +192,11 @@ func (r *streamReader) parse(data []byte) []Output {
 			r.subagents, r.byToolUse = map[string]string{}, map[string]string{}
 		}
 		r.subagents[l.TaskID], r.byToolUse[l.ToolUseID] = l.Description, l.Description
+		r.running = append(r.running, Subagent{ID: l.TaskID, Description: l.Description, Type: l.SubagentType, Background: l.Backgrounded})
+		out = append(out, Output{Kind: OutSubagents, Subagents: slices.Clone(r.running)})
+	case l.Type == typeSystem && l.Subtype == "task_notification" && slices.ContainsFunc(r.running, func(s Subagent) bool { return s.ID == l.TaskID }):
+		r.running = slices.DeleteFunc(r.running, func(s Subagent) bool { return s.ID == l.TaskID })
+		out = append(out, Output{Kind: OutSubagents, Subagents: slices.Clone(r.running)})
 	case l.Type == typeSystem && l.Subtype == "background_tasks_changed":
 		tasks := []Task{}
 		for _, t := range l.Tasks {

@@ -52,8 +52,10 @@ type TurnView struct {
 }
 
 type StatusView struct {
-	Phase      string `json:"phase"`      // active, idle, stopped
-	WebControl string `json:"webControl"` // on, off, view-only, unsupported
+	Phase      string `json:"phase"`           // active, idle, stopped
+	Mode       string `json:"mode,omitempty"`  // the agent's mode, readable ("Auto mode")
+	Agent      string `json:"agent,omitempty"` // the agent and its version ("Claude Code 2.1.333")
+	WebControl string `json:"webControl"`      // on, off, view-only, unsupported
 	Tasks      int    `json:"tasks"`
 	Subagents  int    `json:"subagents"`
 }

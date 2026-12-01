@@ -210,7 +210,7 @@ func (h *Headless) track(o Output) {
 			h.running = false
 			close(h.ended)
 		}
-	case OutCommands, OutReplay, OutMessage, OutPermission, OutTasks, OutLocal, OutReset: // the turn goes on
+	case OutCommands, OutReplay, OutMessage, OutPermission, OutTasks, OutLocal, OutReset, OutSubagents: // the turn goes on
 	}
 }
 

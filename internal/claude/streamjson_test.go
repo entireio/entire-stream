@@ -48,6 +48,8 @@ func describe(o Output) string {
 		return fmt.Sprintf("local %q unavailable=%v", o.Text, o.Unavailable)
 	case OutReset:
 		return "reset " + o.Text
+	case OutSubagents:
+		return fmt.Sprintf("subagents %d", len(o.Subagents))
 	}
 	return "?"
 }
@@ -71,6 +73,7 @@ func TestStreamJSONTurn(t *testing.T) {
 		"commands [{review Review a PR} {greet } {compact }]",
 		"read run it in a subagent",
 		"assistant [tool_use:Agent] parent= sub=\"\"",
+		"subagents 1",
 		"assistant [tool_use:Bash] parent=toolu_A sub=\"Run touch sub.txt\"",
 		"permission 0c65 Bash \"touch sub.txt\" sub=\"Run touch sub.txt\"",
 		"user [tool_result:(Bash completed with no output)] parent=toolu_A sub=\"Run touch sub.txt\"",
@@ -138,5 +141,32 @@ func TestPermissionSummary(t *testing.T) {
 		if got != want {
 			t.Errorf("%s: %q, want %q", tool, got, want)
 		}
+	}
+}
+
+// A turn's init gives the model too; a subagent runs from its
+// task_started to its task_notification.
+func TestStreamJSONModelAndRunningSubagents(t *testing.T) {
+	t.Parallel()
+	var r streamReader
+	var got []string
+	for _, line := range []string{
+		`{"type":"system","subtype":"init","session_id":"S1","claude_code_version":"2.1.333","permissionMode":"auto","model":"claude-haiku-5-5","slash_commands":[]}`,
+		`{"type":"system","subtype":"task_started","task_id":"t1","tool_use_id":"toolu_A","description":"find the race","subagent_type":"Explore","task_type":"local_agent","session_id":"S1"}`,
+		`{"type":"system","subtype":"task_started","task_id":"b1","tool_use_id":"toolu_B","description":"Sleep","task_type":"local_bash","session_id":"S1"}`,
+		`{"type":"system","subtype":"task_notification","task_id":"t1","tool_use_id":"toolu_A","status":"completed","session_id":"S1"}`,
+	} {
+		for _, o := range r.parse([]byte(line)) {
+			if o.Kind == OutInit {
+				got = append(got, "init "+o.Init.PermissionMode+" "+o.Init.Model)
+			}
+			if o.Kind == OutSubagents {
+				got = append(got, fmt.Sprint("subagents ", o.Subagents))
+			}
+		}
+	}
+	want := "[init auto claude-haiku-5-5 subagents [{t1 find the race Explore false}] subagents []]"
+	if fmt.Sprint(got) != want {
+		t.Fatalf("got  %v\nwant %s", got, want)
 	}
 }

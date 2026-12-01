@@ -16,6 +16,18 @@ import (
 // continueOption is claude's --continue.
 const continueOption = "--continue"
 
+// agentName is Claude Code in host/state's agent.
+const agentName = "claude-code"
+
+// modeLabel is Claude's permission mode as the terminal shows it.
+func modeLabel(mode string) string {
+	if l, ok := map[string]string{"default": "Ask", "acceptEdits": "Accept edits", "plan": "Plan",
+		"bypassPermissions": "Bypass", "auto": "Auto mode"}[mode]; ok {
+		return l
+	}
+	return mode
+}
+
 // The console's update and install commands, for its failures.
 const (
 	claudeUpdate  = "claude update"
@@ -190,7 +202,7 @@ func console(ctx context.Context, o claudeOptions, id string, resume bool, in io
 	}
 	d := &consoleDriver{bin: bin, dir: dir, args: o.args, nudge: nudge}
 	return agentrun.RunConsole(ctx, agentrun.ConsoleConfig{
-		Options: o.Options, Project: project, Status: status, Agent: "Claude", Product: "Claude Code", Program: claudeBinName,
+		Options: o.Options, Project: project, Status: status, Agent: "Claude", Product: "Claude Code", Program: claudeBinName, AgentName: agentName,
 		SessionID: id, Resume: resume, Web: !o.noWeb, Driver: d, SkipsPermissions: skipsPermissions(o.args),
 		MinVersion: agent.MinConsoleVersion, Update: claudeUpdate, Install: claudeInstall, In: in, Out: out,
 		Follow: func(ctx context.Context, id string, st *agentrun.LinkStarter, end <-chan struct{}) error {
@@ -289,6 +301,7 @@ func report(o agent.Output) (agentrun.Report, bool) {
 			return agentrun.Report{Kind: agentrun.ReportTooOld, Version: o.Init.Version}, true
 		}
 		return agentrun.Report{Kind: agentrun.ReportTurnStart, Version: o.Init.Version, PermissionMode: o.Init.PermissionMode,
+			ModeLabel: modeLabel(o.Init.PermissionMode), Model: o.Init.Model,
 			Commands: cmds(o.Init.Commands), Hidden: o.Init.Hidden}, true
 	case agent.OutCommands:
 		return agentrun.Report{Kind: agentrun.ReportCommands, Commands: cmds(o.Init.Commands)}, true
@@ -318,6 +331,12 @@ func report(o agent.Output) (agentrun.Report, bool) {
 		return agentrun.Report{Kind: agentrun.ReportTurnEnd, Reason: agentrun.TurnReason(o.Result.Reason)}, true
 	case agent.OutLocal:
 		return agentrun.Report{Kind: agentrun.ReportOutput, Text: o.Text, Unavailable: o.Unavailable}, true
+	case agent.OutSubagents:
+		r := agentrun.Report{Kind: agentrun.ReportSubagents, Subagents: []agentrun.RunningSubagent{}}
+		for _, s := range o.Subagents {
+			r.Subagents = append(r.Subagents, agentrun.RunningSubagent{ID: s.ID, Description: s.Description, Type: s.Type, Background: s.Background})
+		}
+		return r, true
 	case agent.OutReset:
 		return agentrun.Report{Kind: agentrun.ReportCleared, SessionID: o.Text}, true
 	}

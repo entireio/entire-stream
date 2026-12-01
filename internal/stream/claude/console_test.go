@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	agent "github.com/entireio/entire-stream/internal/claude"
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
 	"github.com/entireio/entire-stream/internal/stream/streamtest"
 )
@@ -130,5 +131,27 @@ func TestResumingAConsoleSessionRunsTheConsole(t *testing.T) {
 	err = Run(t.Context(), []string{"--", resumeOption, consoleID}, strings.NewReader(""), io.Discard, &errout)
 	if err == nil || !strings.Contains(errout.String(), "Claude Code not found on PATH; the console needs") {
 		t.Fatalf("Run = %v, printed\n%s\nwant the console's check", err, errout.String())
+	}
+}
+
+// Claude's mode, as the terminal's status line shows it; a mode it doesn't
+// know shows as Claude says it.
+func TestModeLabel(t *testing.T) {
+	t.Parallel()
+	for mode, want := range map[string]string{
+		"default": "Ask", "acceptEdits": "Accept edits", "plan": "Plan", "bypassPermissions": "Bypass", "auto": "Auto mode",
+		"dontAsk": "dontAsk", "": "",
+	} {
+		if got := modeLabel(mode); got != want {
+			t.Errorf("modeLabel(%q) = %q, want %q", mode, got, want)
+		}
+	}
+	r, ok := report(agent.Output{Kind: agent.OutInit, Init: agent.Init{Version: "2.1.333", PermissionMode: "auto", Model: "claude-haiku-5-5"}})
+	if !ok || r.ModeLabel != "Auto mode" || r.Model != "claude-haiku-5-5" || r.PermissionMode != "auto" {
+		t.Fatalf("report %+v", r)
+	}
+	r, ok = report(agent.Output{Kind: agent.OutSubagents, Subagents: []agent.Subagent{{ID: "t1", Description: "find", Type: "Explore"}}})
+	if !ok || r.Kind != agentrun.ReportSubagents || len(r.Subagents) != 1 || r.Subagents[0].Type != "Explore" {
+		t.Fatalf("report %+v", r)
 	}
 }

@@ -36,6 +36,7 @@ const (
 	ReportOutput                           // a local command's reply: Text, Unavailable
 	ReportCleared                          // the session continues as SessionID
 	ReportTooOld                           // the agent's Version is below what the console needs: Version
+	ReportSubagents                        // the subagents running now: Subagents
 )
 
 // Report is one thing the agent did, in the console's terms.
@@ -44,12 +45,22 @@ type Report struct {
 	Text                               string
 	Unavailable                        bool
 	Version, PermissionMode, SessionID string
+	ModeLabel                          string // PermissionMode as the terminal shows it ("Auto mode")
+	Model                              string
+	Subagents                          []RunningSubagent
 	Commands                           []SlashCommand
 	Hidden                             []string // commands that need the agent's own UI
 	Message                            Message
 	Permission                         Permission
 	Tasks                              []BackgroundTask
 	Reason                             TurnReason
+}
+
+// RunningSubagent is a subagent the agent runs; Background when it
+// outlives its turn.
+type RunningSubagent struct {
+	ID, Description, Type string
+	Background            bool
 }
 
 // TurnReason is how a turn ended (turn.end's reason).

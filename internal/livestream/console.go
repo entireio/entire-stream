@@ -145,17 +145,37 @@ type HostFailure struct {
 
 // HostState is the heartbeat (every 15 s and on every change).
 type HostState struct {
-	HostID            string           `json:"hostId"`
-	Machine           string           `json:"machine"`
-	Phase             string           `json:"phase"`      // active, idle, ended
-	TurnID            *string          `json:"turnId"`     // null when idle
-	WebControl        bool             `json:"webControl"` // false with --no-web
-	TerminalsAttached int              `json:"terminalsAttached"`
-	BackgroundTasks   []BackgroundTask `json:"backgroundTasks"`
-	SubagentsRunning  int              `json:"subagentsRunning"`
-	Commands          []HostCommand    `json:"commands"`
-	LastError         *HostFailure     `json:"lastError"`       // null clears it
-	After             string           `json:"after,omitempty"` // restart, wake, reconnect: why the host comes online
+	HostID            string            `json:"hostId"`
+	Machine           string            `json:"machine"`
+	Phase             string            `json:"phase"`      // active, idle, ended
+	TurnID            *string           `json:"turnId"`     // null when idle
+	WebControl        bool              `json:"webControl"` // false with --no-web
+	TerminalsAttached int               `json:"terminalsAttached"`
+	BackgroundTasks   []BackgroundTask  `json:"backgroundTasks"`
+	SubagentsRunning  int               `json:"subagentsRunning"`
+	Commands          []HostCommand     `json:"commands"`
+	LastError         *HostFailure      `json:"lastError"` // null clears it
+	Subagents         []RunningSubagent `json:"subagents"` // the agent's running subagents ([] for none)
+	// PermissionMode is the agent's mode, verbatim ("default", "auto", …);
+	// "" keeps the stored one.
+	PermissionMode string     `json:"permissionMode,omitempty"`
+	Agent          *AgentInfo `json:"agent,omitempty"` // nil keeps the stored one
+	After          string     `json:"after,omitempty"` // restart, wake, reconnect: why the host comes online
+}
+
+// RunningSubagent is a subagent the agent runs now.
+type RunningSubagent struct {
+	ID          string `json:"id"`
+	Description string `json:"description"`
+	Type        string `json:"type,omitempty"`
+}
+
+// AgentInfo is the agent the host runs: its name, version and model, as
+// its last turn reported them.
+type AgentInfo struct {
+	Name    string `json:"name,omitempty"`
+	Version string `json:"version,omitempty"`
+	Model   string `json:"model,omitempty"`
 }
 
 // PostHostState sends s; a *HostConnectedError when another host runs the
@@ -166,6 +186,9 @@ func (c *Client) PostHostState(ctx context.Context, id string, s HostState) erro
 	}
 	if s.Commands == nil {
 		s.Commands = []HostCommand{}
+	}
+	if s.Subagents == nil {
+		s.Subagents = []RunningSubagent{}
 	}
 	err := c.call(ctx, http.MethodPost, hostPath(id, "state"), nil, s, maxConsoleBytes, nil)
 	if re, ok := refusal(err); ok && re.StatusCode == http.StatusConflict && re.Code == codeHostConnected {

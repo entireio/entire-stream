@@ -201,3 +201,10 @@ func TestClientWithALineEditor(t *testing.T) {
 		t.Fatalf("shown %q: want the end on a line of its own, no prompt after it", got)
 	}
 }
+
+func TestClientStatusLine(t *testing.T) {
+	t.Parallel()
+	r := runClient(t)
+	r.hostSends(t, wireMsg{Type: msgStatus, Status: &StatusView{Phase: "idle", Mode: "Auto mode", Agent: "Claude Code 2.1.333", WebControl: "on"}})
+	waitOutput(t, r, "· idle · Auto mode · Claude Code 2.1.333 · web control: on\n")
+}

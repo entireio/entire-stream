@@ -24,6 +24,7 @@ type ConsoleConfig struct {
 	Project                 *Checkout
 	Status                  *Status
 	Agent, Product, Program string // "Claude", "Claude Code", "claude"
+	AgentName               string // the agent in host/state ("claude-code")
 	SessionID               string
 	Resume                  bool // continue SessionID (claude:<id>, a restart)
 	Web                     bool // web control; false with --no-web
@@ -149,6 +150,10 @@ type host struct {
 	loginOut    bool   // the login expired; shown once until it works again
 	onLogin     func() // the login works again: RunConsole restarts the transcript streams if they stopped
 	justCleared bool   // /clear moved the session; no prompt written since
+	// The agent as its turns report it: its mode (raw and readable),
+	// version and model, and its running subagents.
+	mode, modeLabel, version, model string
+	running                         []RunningSubagent
 }
 
 func newHost(parent context.Context, cfg ConsoleConfig, api *livestream.Client) *host {
@@ -342,6 +347,13 @@ func (h *host) report(r Report) {
 	switch r.Kind {
 	case ReportTurnStart:
 		h.commands, h.hidden = r.Commands, r.Hidden
+		h.mode, h.modeLabel = r.PermissionMode, r.ModeLabel
+		if r.Version != "" {
+			h.version = r.Version
+		}
+		if r.Model != "" {
+			h.model = r.Model
+		}
 		h.broadcast(wireMsg{Type: msgCommands, Commands: h.commands})
 		if r.PermissionMode == "bypassPermissions" {
 			h.warnSkip()
@@ -356,6 +368,8 @@ func (h *host) report(r Report) {
 			h.event("turn.start", map[string]string{"turnId": id})
 			h.broadcast(wireMsg{Type: msgTurn, Turn: &TurnView{ID: id, Active: true}})
 		}
+	case ReportSubagents:
+		h.running = r.Subagents
 	case ReportCommands:
 		h.commands = r.Commands
 		h.broadcast(wireMsg{Type: msgCommands, Commands: h.commands})
@@ -408,6 +422,7 @@ func (h *host) turnEnded(reason TurnReason) {
 	}
 	h.phase, h.turnID, h.interruptBy = phaseIdle, "", ""
 	clear(h.subagents)
+	h.running = slices.DeleteFunc(h.running, func(s RunningSubagent) bool { return !s.Background }) // a foreground one ends with its turn
 }
 
 func (h *host) interrupt(by, turnID string) {
@@ -555,8 +570,14 @@ func (h *host) postState(phase string) {
 		turn = &id
 	}
 	st := livestream.HostState{HostID: h.hostID, Machine: h.cfg.Machine, Phase: phase, TurnID: turn, WebControl: h.web,
-		TerminalsAttached: len(h.terms), BackgroundTasks: []livestream.BackgroundTask{}, SubagentsRunning: len(h.subagents),
+		TerminalsAttached: len(h.terms), BackgroundTasks: []livestream.BackgroundTask{}, SubagentsRunning: max(len(h.subagents), len(h.running)), PermissionMode: h.mode,
 		Commands: []livestream.HostCommand{}, LastError: h.lastErr, After: h.after}
+	if h.version != "" || h.model != "" {
+		st.Agent = &livestream.AgentInfo{Name: h.cfg.AgentName, Version: h.version, Model: h.model}
+	}
+	for _, sa := range h.running {
+		st.Subagents = append(st.Subagents, livestream.RunningSubagent{ID: sa.ID, Description: sa.Description, Type: sa.Type})
+	}
 	for _, t := range h.tasks {
 		st.BackgroundTasks = append(st.BackgroundTasks, livestream.BackgroundTask{ID: t.ID, Command: t.Command})
 	}
@@ -581,7 +602,11 @@ func (h *host) status() *StatusView {
 	case !h.web:
 		web = "off" // the server stopped it
 	}
-	return &StatusView{Phase: h.phase, WebControl: web, Tasks: len(h.tasks), Subagents: len(h.subagents)}
+	agent := ""
+	if h.version != "" {
+		agent = strings.TrimSpace(h.cfg.Product + " " + h.version)
+	}
+	return &StatusView{Phase: h.phase, Mode: h.modeLabel, Agent: agent, WebControl: web, Tasks: len(h.tasks), Subagents: len(h.subagents)}
 }
 
 func (h *host) tick(now time.Time) {

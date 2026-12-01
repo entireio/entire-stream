@@ -158,7 +158,7 @@ func startHostOn(t *testing.T, dir string, console *streamtest.Console, api stri
 	client := livestream.NewClient(livestream.Config{Credentials: newCredentials(Options{}, project.Repo), MinBackoff: time.Millisecond, MaxBackoff: 20 * time.Millisecond})
 	t.Cleanup(client.Close)
 	h := newHost(t.Context(), ConsoleConfig{Project: project, Status: NewStatus(io.Discard, "Claude", "claude", ""),
-		Agent: "Claude", Product: "Claude Code", Program: "claude", SessionID: consoleID, Web: !noWeb, Driver: d, Machine: "devbox"}, client)
+		Agent: "Claude", Product: "Claude Code", Program: "claude", AgentName: "claude-code", SessionID: consoleID, Web: !noWeb, Driver: d, Machine: "devbox"}, client)
 	if err := h.connect(); err != nil {
 		t.Fatal(err)
 	}
@@ -687,4 +687,40 @@ func TestHostFailureValues(t *testing.T) {
 	if v := h.failure(Failure{Kind: FailClaudeVersion, Version: "2.1.300"}).Values(); v["minVersion"] != "2.1.333" {
 		t.Fatalf("claude_version values %v", v)
 	}
+}
+
+// The host reports the agent's mode, version and model (from its turns)
+// and its running subagents, in its state and on the status line.
+func TestHostReportsTheAgent(t *testing.T) {
+	r := startHost(t, streamtest.ConsoleOptions{}, false)
+	r.driver.emit(Report{Kind: ReportTurnStart, Version: "2.1.333", PermissionMode: "auto", ModeLabel: "Auto mode", Model: "claude-haiku-5-5"})
+	r.driver.emit(Report{Kind: ReportSubagents, Subagents: []RunningSubagent{{ID: "t1", Description: "find the race", Type: "Explore"}}})
+	var st struct {
+		PermissionMode string `json:"permissionMode"`
+		Agent          struct {
+			Name    string `json:"name"`
+			Version string `json:"version"`
+			Model   string `json:"model"`
+		} `json:"agent"`
+		Subagents []struct {
+			ID   string `json:"id"`
+			Type string `json:"type"`
+		} `json:"subagents"`
+		SubagentsRunning int `json:"subagentsRunning"`
+	}
+	streamtest.WaitFor(t, "the state", func() bool {
+		return json.Unmarshal(r.console.LastState(consoleID), &st) == nil && len(st.Subagents) == 1
+	})
+	if st.PermissionMode != "auto" || st.Agent.Name != "claude-code" || st.Agent.Version != "2.1.333" || st.Agent.Model != "claude-haiku-5-5" ||
+		st.Subagents[0].Type != "Explore" || st.SubagentsRunning != 1 {
+		t.Fatalf("state %+v", st)
+	}
+	r.term.wait(t, "the status line", func(m wireMsg) bool {
+		return m.Status != nil && m.Status.Mode == "Auto mode" && m.Status.Agent == "Claude Code 2.1.333"
+	})
+	// A foreground subagent ends with its turn.
+	r.driver.emit(Report{Kind: ReportTurnEnd, Reason: TurnCompleted})
+	streamtest.WaitFor(t, "no subagent", func() bool {
+		return json.Unmarshal(r.console.LastState(consoleID), &st) == nil && len(st.Subagents) == 0
+	})
 }

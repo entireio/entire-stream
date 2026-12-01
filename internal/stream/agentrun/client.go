@@ -267,7 +267,13 @@ func (c *termClient) render(m wireMsg) {
 		c.commands = m.Commands
 		c.mu.Unlock()
 	case msgStatus:
-		s := "· " + m.Status.Phase + " · web control: " + m.Status.WebControl
+		parts := []string{m.Status.Phase}
+		for _, part := range []string{m.Status.Mode, m.Status.Agent} {
+			if part != "" {
+				parts = append(parts, part)
+			}
+		}
+		s := "· " + strings.Join(append(parts, "web control: "+m.Status.WebControl), " · ")
 		if m.Status.Tasks > 0 {
 			s += fmt.Sprintf(" · %d background", m.Status.Tasks)
 		}
