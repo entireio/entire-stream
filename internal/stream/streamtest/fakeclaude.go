@@ -74,7 +74,8 @@ func ConsoleClaude(t *testing.T, dir, api string, sc ClaudeScenario) ConsoleRun 
 	if err != nil {
 		t.Fatal(err)
 	}
-	fake := Script(t, "claude", "exec '"+self+"' -test.run='^TestFakeClaudeHelper$' -- \"$@\"\n")
+	// No race detector's exit sleep (1 s) in the fake.
+	fake := Script(t, "claude", "GORACE=\"${GORACE:+$GORACE }atexit_sleep_ms=0\" exec '"+self+"' -test.run='^TestFakeClaudeHelper$' -- \"$@\"\n")
 	base := t.TempDir()
 	r := ConsoleRun{Home: filepath.Join(base, "claude-home"), ArgsFile: filepath.Join(base, "args"), StdinLog: filepath.Join(base, "stdin.jsonl")}
 	data, err := json.Marshal(sc)

@@ -34,6 +34,11 @@ type Config struct {
 	// FinalFlush bounds, once Follow's end is closed, sending what the
 	// ended sessions still have, session.close included. Zero means 5 s.
 	FinalFlush time.Duration
+	// Nudge, when set, rereads the root transcript (and looks for
+	// subagents) on each value: the console's headless Claude nudges it on
+	// every stdout line, so records go out about one flush after Claude
+	// writes them, without waiting for a file notification.
+	Nudge <-chan struct{}
 }
 
 // Starter starts a transcript stream; *sessionsource.Starter satisfies it.
@@ -140,6 +145,9 @@ func Follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-
 			case subagentFolder:
 				f.subagentChanged(ev.Name)
 			}
+		case <-cfg.Nudge:
+			f.wake(f.root)
+			f.discover()
 		case <-watch.Settled():
 			f.finish()
 			return nil

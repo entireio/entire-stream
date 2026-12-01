@@ -190,7 +190,7 @@ func (r *streamReader) parse(data []byte) []Output {
 		q := l.Request
 		out = append(out, Output{Kind: OutPermission, Permission: Permission{RequestID: l.RequestID, Tool: q.ToolName,
 			Summary: permissionSummary(q.Desc, q.Input), ToolUseID: q.ToolUseID, SubagentID: q.AgentID, Subagent: r.subagents[q.AgentID], Input: q.Input}})
-	case (l.Type == "assistant" || l.Type == "user") && l.Message != nil:
+	case (l.Type == "assistant" || l.Type == roleUser) && l.Message != nil:
 		out = append(out, r.message(l)...)
 	}
 	return out

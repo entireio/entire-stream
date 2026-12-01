@@ -474,3 +474,25 @@ func errorIs(t *testing.T, what string, err, want error) {
 		t.Errorf("%s: err = %v, want %v", what, err, want)
 	}
 }
+
+// A Nudge rereads the root transcript at once, without a file
+// notification: the headless Claude's stdout lines say it wrote.
+func TestNudgeRereadsTheTranscript(t *testing.T) {
+	t.Parallel()
+	e := newEnv(t)
+	write(t, e.transcript(e.repo, sessionID), snapshotLine, userLine(e.repo, sessionID))
+	s, err := Expect(e.cfg, e.repo, sessionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nudge := make(chan struct{})
+	cfg := e.cfg
+	cfg.Nudge = nudge
+	f := follow(t, cfg, s, &fakeStarter{})
+	_, sess := f.startedOnce(sessionID)
+	for range 3 {
+		before := sess.changes()
+		nudge <- struct{}{} // nothing written: only the nudge can wake it
+		eventually(t, "Changed after a nudge", func() bool { return sess.changes() > before })
+	}
+}
