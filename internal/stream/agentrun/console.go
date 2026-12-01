@@ -7,8 +7,10 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/signal"
 	"regexp"
 	"strings"
+	"syscall"
 
 	"github.com/entireio/entire-stream/internal/entireapi"
 	"github.com/entireio/entire-stream/internal/livestream"
@@ -70,6 +72,22 @@ func RunConsole(ctx context.Context, c ConsoleConfig) error {
 	if err := writeConsoleState(c.Project.Repo, c.SessionID, st); err != nil {
 		return err
 	}
+	// SIGTERM or SIGHUP (the terminal closed) ends the session as /exit
+	// does, so the agent, in a process group of its own, isn't left
+	// behind. Ctrl-C stays the terminal client's interrupt.
+	signals := make(chan os.Signal, 4)
+	signal.Notify(signals, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(signals)
+	go func() {
+		for {
+			select {
+			case <-h.ctx.Done():
+				return
+			case sig := <-signals:
+				h.post(evSignal{sig})
+			}
+		}
+	}()
 	if err := c.Driver.Start(ctx, c.SessionID, c.Resume, h.onReport); err != nil {
 		st.Running = false // nothing runs: not a crashed host for the next one
 		if werr := writeConsoleState(c.Project.Repo, c.SessionID, st); werr != nil {

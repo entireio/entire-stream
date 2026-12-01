@@ -97,6 +97,7 @@ type (
 	}
 	evChannel struct{ err error } // nil: connected
 	evExited  struct{}
+	evSignal  struct{ sig os.Signal }
 	evEnded   struct{}
 )
 
@@ -231,6 +232,9 @@ func (h *host) handle(m any) (done bool) {
 		h.channelChanged(m.err)
 	case evExited:
 		return h.exited()
+	case evSignal:
+		h.cfg.Status.Printf("console: %v: ending the session", m.sig)
+		h.end()
 	case evEnded:
 		return true
 	}
