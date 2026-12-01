@@ -108,6 +108,7 @@ func LiveEnv(t *testing.T, dir, fakeClaude, api, home string) {
 	CursorEnv(t)                                                // never the developer's Cursor folders
 	t.Setenv(apiEnv, api)
 	t.Setenv(repoIDEnv, repoID)
+	isolateRunDir(t)
 	t.Chdir(dir)
 }
 

@@ -22,6 +22,7 @@ import (
 // the pending permissions and the command list.
 type termClient struct {
 	agent    string
+	program  string // "claude": an *ExitCodeError names it
 	conn     net.Conn
 	in       io.Reader // the terminal's input
 	out      io.Writer // the terminal's output
@@ -31,6 +32,7 @@ type termClient struct {
 	status   string
 	line     *term.Terminal // nil without a terminal
 	sent     []string       // prompts sent, not yet echoed back by the host
+	code     int            // the agent's exit status, when the host said it failed
 }
 
 // syncWriter serializes writes from the renderer and the line editor.
@@ -112,6 +114,9 @@ func (c *termClient) run(_ context.Context) error {
 		if err := dec.Decode(&m); err != nil {
 			if errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrClosedPipe) {
 				c.sessionEnded()
+				if c.code != 0 {
+					return &ExitCodeError{Code: c.code, Agent: c.program}
+				}
 				return nil
 			}
 			return fmt.Errorf("the session host: %w", err)
@@ -262,6 +267,8 @@ func (c *termClient) render(m wireMsg) {
 		}
 	case msgPermission:
 		c.permission(*m.Permission)
+	case msgEnded:
+		c.code = m.Code
 	case msgCommands:
 		c.mu.Lock()
 		c.commands = m.Commands

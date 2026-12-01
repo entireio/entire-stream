@@ -2,8 +2,10 @@ package claude
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -180,7 +182,35 @@ func resumeConsole(ctx context.Context, o claudeOptions, id string, in io.Reader
 	return console(ctx, o, id, true, in, out, errout)
 }
 
+// console checks claude, starts the session's host (this command again,
+// as a process of its own) and attaches this terminal to it. In the host,
+// it runs the session.
 func console(ctx context.Context, o claudeOptions, id string, resume bool, in io.Reader, out, errout io.Writer) error {
+	if hostID, hostResume, ok := agentrun.IsHost(); ok {
+		return host(ctx, o, hostID, hostResume, errout)
+	}
+	if _, err := checkClaude(ctx, errout); err != nil {
+		return err
+	}
+	project, err := agentrun.ResolveCheckout(ctx, ".")
+	if err != nil {
+		return fmt.Errorf("resolve checkout: %w", err)
+	}
+	socket, refusal, err := agentrun.StartHost(ctx, project.Repo, claudeBinName, id, resume, append([]string{Name}, o.raw...))
+	if err != nil {
+		return err
+	}
+	if refusal != nil {
+		agentrun.PrintFailure(out, *refusal)
+		what, _ := refusal.Message()
+		return errors.New(what)
+	}
+	return agentrun.Attach(ctx, socket, "Claude", claudeBinName, in, out)
+}
+
+// host is the session host process of session id (the command started
+// it): it runs Claude and serves the terminals that attach.
+func host(ctx context.Context, o claudeOptions, id string, resume bool, errout io.Writer) error {
 	bin, err := checkClaude(ctx, errout)
 	if err != nil {
 		return err
@@ -204,7 +234,7 @@ func console(ctx context.Context, o claudeOptions, id string, resume bool, in io
 	return agentrun.RunConsole(ctx, agentrun.ConsoleConfig{
 		Options: o.Options, Project: project, Status: status, Agent: "Claude", Product: "Claude Code", Program: claudeBinName, AgentName: agentName,
 		SessionID: id, Resume: resume, Web: !o.noWeb, Driver: d, SkipsPermissions: skipsPermissions(o.args),
-		MinVersion: agent.MinConsoleVersion, Update: claudeUpdate, Install: claudeInstall, In: in, Out: out,
+		MinVersion: agent.MinConsoleVersion, Update: claudeUpdate, Install: claudeInstall, Out: errout, Handshake: os.Stdout,
 		Follow: func(ctx context.Context, id string, st *agentrun.LinkStarter, end <-chan struct{}) error {
 			session := session
 			if id != session.ID { // the session /clear continued in, in the same folder

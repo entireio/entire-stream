@@ -3,6 +3,8 @@ package claude
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -23,6 +25,9 @@ const consoleID = "3f2c9a10-5b7e-4c1d-9e8f-0a1b2c3d4e5f"
 // TestMain hides an installed claude: no test can reach the real one;
 // those that need claude put the fake first on PATH.
 func TestMain(m *testing.M) {
+	if _, ok := os.LookupEnv(hostArgsEnv); ok { // a session host: its PATH is the test's, fake claude first
+		os.Exit(m.Run())
+	}
 	var keep []string
 	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
 		if _, err := os.Stat(filepath.Join(dir, claudeBinName)); err != nil {
@@ -40,7 +45,41 @@ func TestMain(m *testing.M) {
 			}
 		}
 	}
+	// The command starts its session host as this test binary's
+	// TestConsoleHostHelper: a process of its own, as entire-stream is.
+	agentrun.SetHostExec(func(args []string) *exec.Cmd {
+		data, err := json.Marshal(args)
+		if err != nil {
+			panic(err)
+		}
+		cmd := exec.Command(os.Args[0], "-test.run=^TestConsoleHostHelper$") //nolint:noctx // it outlives the command, as a host does
+		cmd.Env = append(os.Environ(), hostArgsEnv+"="+string(data), "GORACE="+strings.TrimSpace(os.Getenv("GORACE")+" atexit_sleep_ms=0"))
+		return cmd
+	})
 	os.Exit(m.Run())
+}
+
+// hostArgsEnv carries the host's arguments to TestConsoleHostHelper.
+const hostArgsEnv = "ENTIRE_STREAM_TEST_HOST_ARGS"
+
+// TestConsoleHostHelper is the session host the command starts: the test
+// binary running Run with the command's arguments, as entire-stream runs
+// stream.Run with them.
+func TestConsoleHostHelper(t *testing.T) {
+	data, ok := os.LookupEnv(hostArgsEnv)
+	if !ok {
+		t.Skip("the session host of the console tests")
+	}
+	var argv []string
+	if err := json.Unmarshal([]byte(data), &argv); err != nil || len(argv) == 0 || argv[0] != Name {
+		fmt.Fprintf(os.Stderr, "host args %q: %v\n", data, err)
+		os.Exit(2)
+	}
+	if err := Run(context.Background(), argv[1:], strings.NewReader(""), io.Discard, os.Stderr); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	os.Exit(0)
 }
 
 // TestFakeClaudeHelper is the fake claude of streamtest.ConsoleClaude.

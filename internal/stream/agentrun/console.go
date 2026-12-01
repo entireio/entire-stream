@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/entireio/entire-stream/internal/entireapi"
 	"github.com/entireio/entire-stream/internal/livestream"
@@ -37,7 +38,15 @@ func PrintFailure(w io.Writer, f Failure) {
 // streams the session (as the passive command does), runs the session
 // host around c.Driver and attaches this terminal to it. It returns when
 // the session ends; an agent that failed gives its *ExitCodeError.
-func RunConsole(ctx context.Context, c ConsoleConfig) error {
+func RunConsole(ctx context.Context, c ConsoleConfig) (err error) {
+	if c.Handshake != nil {
+		c.hs = &handshake{w: c.Handshake}
+		defer func() {
+			if err != nil {
+				c.hs.send(handshakeError, err.Error()) // nothing once it said ready or refused
+			}
+		}()
+	}
 	if c.Machine == "" {
 		c.Machine, _ = os.Hostname() //nolint:errcheck // "" reads as unknown
 	}
@@ -47,7 +56,7 @@ func RunConsole(ctx context.Context, c ConsoleConfig) error {
 	command := "entire stream " + c.Program + " --console"
 	s, err := StartStreaming(ctx, c.Options, c.Project, c.SessionID, c.Status, command)
 	if errors.Is(err, entireapi.ErrRepoNotOnboarded) {
-		PrintFailure(c.Out, Failure{Kind: FailRepoNotOnboarded, Onboard: onboardCommand(ctx, c.Project)})
+		c.refuse(Failure{Kind: FailRepoNotOnboarded, Onboard: onboardCommand(ctx, c.Project)})
 	}
 	if err != nil {
 		return err
@@ -92,6 +101,13 @@ func RunConsole(ctx context.Context, c ConsoleConfig) error {
 			}
 		}
 	}()
+	var hosting *hostSocket
+	if c.hs != nil {
+		if hosting, err = serveTerminals(c, h); err != nil {
+			return err
+		}
+		defer hosting.stop()
+	}
 	if err := c.Driver.Start(ctx, c.SessionID, c.Resume, h.onReport); err != nil {
 		// Nothing runs: not a crashed host for the next one.
 		if werr := updateConsoleState(c.Project.Repo, c.SessionID, func(st *consoleState) { st.Running = false }); werr != nil {
@@ -105,19 +121,35 @@ func RunConsole(ctx context.Context, c ConsoleConfig) error {
 	f := &following{c: c, h: h, s: s, id: c.SessionID}
 	f.start(ctx)
 	h.onLogin = func() { f.restart(ctx) }
-	h.switchTo = func(id string) error { return f.switchTo(ctx, id) }
+	h.switchTo = func(id string) error {
+		if hosting != nil {
+			hosting.moveTo(id)
+		}
+		return f.switchTo(ctx, id)
+	}
 
-	local, remote := net.Pipe()
-	h.attach(local)
-	client := &termClient{agent: c.Agent, conn: remote, in: c.In, out: c.Out}
-	clientDone := make(chan error, 1)
-	go func() { clientDone <- client.run(ctx) }()
+	var detachTerminal func()
+	if hosting != nil {
+		c.hs.send(handshakeReady, hosting.entry.Socket)
+	} else {
+		local, remote := net.Pipe()
+		h.attach(local)
+		client := &termClient{agent: c.Agent, program: c.Program, conn: remote, in: c.In, out: c.Out}
+		clientDone := make(chan error, 1)
+		go func() { clientDone <- client.run(ctx) }()
+		detachTerminal = func() {
+			_ = remote.Close()
+			if err := <-clientDone; err != nil {
+				c.Status.Printf("console: the terminal: %v", err)
+			}
+		}
+	}
 
 	runErr := h.run()
 	f.finish()
-	_ = remote.Close()
-	if err := <-clientDone; err != nil {
-		c.Status.Printf("console: the terminal: %v", err)
+	h.closeTerminals()
+	if detachTerminal != nil {
+		detachTerminal()
 	}
 	// The latest session's, after a /clear; a stale "running" only reads
 	// as a crash later.
@@ -228,6 +260,72 @@ func (f *following) finish() {
 		}
 		e.stop()
 	}
+}
+
+// hostSocket is the host's socket and its registry entry.
+type hostSocket struct {
+	ln    net.Listener
+	entry HostEntry
+	repo  string
+}
+
+// serveTerminals makes this process the session's host: it listens on
+// the session's socket in the per-user folder (terminals of this user
+// only), registers itself and records the socket in the console state.
+func serveTerminals(c ConsoleConfig, h *host) (*hostSocket, error) {
+	dir, err := RunDir()
+	if err != nil {
+		return nil, err
+	}
+	socket := SocketPath(dir, c.SessionID)
+	_ = os.Remove(socket) // a crashed host's (no running host has the session: connect said so)
+	ln, err := (&net.ListenConfig{}).Listen(h.ctx, "unix", socket)
+	if err != nil {
+		return nil, fmt.Errorf("listen on %s: %w", socket, err)
+	}
+	if err := os.Chmod(socket, 0o600); err != nil {
+		_ = ln.Close()
+		return nil, fmt.Errorf("listen on %s: %w", socket, err)
+	}
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return // closed
+			}
+			if uid, err := peerUID(conn); err != nil || uid != os.Getuid() {
+				c.Status.Printf("console: refused a terminal of uid %d (%v)", uid, err)
+				_ = conn.Close()
+				continue
+			}
+			h.attach(conn)
+		}
+	}()
+	entry := HostEntry{Session: c.SessionID, Agent: c.Agent, Program: c.Program, Checkout: c.Project.Repo,
+		Socket: socket, PID: os.Getpid(), Machine: c.Machine, Started: time.Now()}
+	if err := RegisterHost(entry); err != nil {
+		_ = ln.Close()
+		return nil, err
+	}
+	if err := updateConsoleState(c.Project.Repo, c.SessionID, func(st *consoleState) { st.Socket = socket }); err != nil {
+		c.Status.Printf("console: %v", err)
+	}
+	return &hostSocket{ln: ln, entry: entry, repo: c.Project.Repo}, nil
+}
+
+// moveTo registers the host under session next, which /clear continued
+// in: entire stream <program>:<next> finds it.
+func (s *hostSocket) moveTo(next string) {
+	UnregisterHost(s.entry.Session)
+	s.entry.Session = next
+	_ = RegisterHost(s.entry)                                                                   //nolint:errcheck // the old entry's gone either way; Hosts drops a bad one
+	_ = updateConsoleState(s.repo, next, func(st *consoleState) { st.Socket = s.entry.Socket }) //nolint:errcheck // as above
+}
+
+func (s *hostSocket) stop() {
+	UnregisterHost(s.entry.Session)
+	_ = s.ln.Close()
+	_ = os.Remove(s.entry.Socket)
 }
 
 var githubRemote = regexp.MustCompile(`github\.com[:/]([^/]+)/([^/]+?)(\.git)?/?$`)

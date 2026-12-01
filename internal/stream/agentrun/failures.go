@@ -40,17 +40,22 @@ const OnboardDocs = "https://docs.entire.com"
 // Failure is a failure with its real values. Message is what the terminal
 // prints; the page renders the same texts from Kind and Values.
 type Failure struct {
-	Kind                   FailureKind
-	Agent, Product         string // "Claude", "Claude Code"
-	Program                string // "claude": entire stream claude:<id>
-	Session, Path, Machine string
-	Version, MinVersion    string
-	LastErrorLine          string // the agent's last stderr line, redacted
-	Command                string // "/config"
-	Outcome                string // "Allowed in terminal" (terminal only)
-	Long                   bool   // network: down for over 2 minutes
-	Update, Install        string // "claude update"; the install command
-	Onboard                string // the onboarding command
+	Kind          FailureKind `json:"kind"`
+	Agent         string      `json:"agent,omitempty"`   // "Claude"
+	Product       string      `json:"product,omitempty"` // "Claude Code"
+	Program       string      `json:"program,omitempty"` // "claude": entire stream claude:<id>
+	Session       string      `json:"session,omitempty"`
+	Path          string      `json:"path,omitempty"`
+	Machine       string      `json:"machine,omitempty"`
+	Version       string      `json:"version,omitempty"`
+	MinVersion    string      `json:"minVersion,omitempty"`
+	LastErrorLine string      `json:"lastErrorLine,omitempty"` // the agent's last stderr line, redacted
+	Command       string      `json:"command,omitempty"`       // "/config"
+	Outcome       string      `json:"outcome,omitempty"`       // "Allowed in terminal" (terminal only)
+	Long          bool        `json:"long,omitempty"`          // network: down for over 2 minutes
+	Update        string      `json:"update,omitempty"`        // "claude update"
+	Install       string      `json:"install,omitempty"`       // the install command
+	Onboard       string      `json:"onboard,omitempty"`       // the onboarding command
 }
 
 func (f Failure) ref() string { return "entire stream " + f.Program + ":" + f.Session }

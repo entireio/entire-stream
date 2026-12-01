@@ -644,3 +644,20 @@ func TestConsoleWebSlashCommands(t *testing.T) {
 		return len(b) == 1 && string(b[0]) == `{"kind":"command_unavailable","values":{"command":"/help"}}`
 	})
 }
+
+// The session host is a process of its own, not the command's: the
+// conversation goes through it, and /exit ends it.
+func TestConsoleHostRunsAsItsOwnProcess(t *testing.T) {
+	c := startConsoleCmd(t, streamtest.ConsoleOptions{}, okTurn)
+	id := c.run.SessionID(t)
+	host, ok := agentrun.FindHost(id)
+	if !ok || host.PID == os.Getpid() || host.Checkout != c.repo {
+		t.Fatalf("host %+v, %v: want a registered process of its own", host, ok)
+	}
+	c.say(t, "hello")
+	c.waitOut(t, "Claude: ok\n")
+	if err := c.exit(t); err != nil {
+		t.Fatal(err)
+	}
+	streamtest.WaitFor(t, "the host to end", func() bool { _, running := agentrun.FindHost(id); return !running })
+}

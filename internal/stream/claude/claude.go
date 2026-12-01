@@ -66,6 +66,7 @@ type claudeOptions struct {
 	console bool // run Claude headless under a session host
 	noWeb   bool // with the console: the web only watches
 	args    []string
+	raw     []string // the command's own arguments, as given: its session host's
 }
 
 // claudeFlags defines `entire stream claude`'s flags on o.
@@ -102,6 +103,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 	if err != nil {
 		return fmt.Errorf("parse stream claude flags: %w", err)
 	}
+	o.raw = args
 	if o.console {
 		return runConsole(ctx, o, in, out, errout)
 	}

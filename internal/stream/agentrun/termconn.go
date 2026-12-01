@@ -36,11 +36,12 @@ func (c *termConn) close() {
 	c.closeLocked()
 }
 
+// closeLocked ends the terminal: its writer sends what is queued, then
+// closes the connection.
 func (c *termConn) closeLocked() {
 	if !c.closed {
 		c.closed = true
 		close(c.out)
-		_ = c.conn.Close()
 	}
 }
 
@@ -54,6 +55,7 @@ func (h *host) attach(conn net.Conn) {
 				c.close()
 			}
 		}
+		_ = conn.Close()
 	}()
 	go func() {
 		dec := json.NewDecoder(conn)

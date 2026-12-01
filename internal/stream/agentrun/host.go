@@ -40,6 +40,25 @@ type ConsoleConfig struct {
 	Machine          string // this machine's name
 	In               io.Reader
 	Out              io.Writer
+	// Handshake, when set, makes this process the session's host: no
+	// terminal of its own; it listens on its socket, registers itself and
+	// says ready (or why not) here, then closes it.
+	Handshake io.WriteCloser
+
+	hs *handshake
+}
+
+// refuse says f, a refusal before the agent starts: on the terminal, or
+// in the host's handshake for the command to print.
+func (c ConsoleConfig) refuse(f Failure) {
+	if c.hs != nil {
+		data, err := json.Marshal(f)
+		if err == nil {
+			c.hs.send(handshakeFailed, string(data))
+			return
+		}
+	}
+	PrintFailure(c.Out, f)
 }
 
 // Where an answer, prompt or interrupt came from, and an allow.
@@ -831,7 +850,7 @@ func (h *host) connected(err error, open bool) error {
 		h.loginExpired()
 	default:
 		if other, ok := errors.AsType[*livestream.HostConnectedError](err); ok {
-			PrintFailure(h.cfg.Out, h.failure(Failure{Kind: FailHostConnected, Machine: other.Machine}))
+			h.cfg.refuse(h.failure(Failure{Kind: FailHostConnected, Machine: other.Machine}))
 			h.cfg.Status.Printf("console: session %s: %v", h.id, err)
 			return errRefusedPrinted // the message is out: nothing more to print
 		}
@@ -969,6 +988,17 @@ func (h *host) exited() (done bool) {
 	return true
 }
 
+// closeTerminals tells every terminal the session ended (with the
+// agent's exit status) and closes them: once the transcript is finished,
+// so a terminal's /exit returns after the session's last event went.
+// The loop has ended: no other goroutine uses h.terms.
+func (h *host) closeTerminals() {
+	for c := range h.terms {
+		c.send(wireMsg{Type: msgEnded, Code: h.exitCode})
+		c.close()
+	}
+}
+
 func (h *host) finish() error {
 	select {
 	case <-h.cfg.Driver.Done():
@@ -989,9 +1019,6 @@ func (h *host) finish() error {
 		h.postState("ended")
 	}
 	h.calls.drain(5 * time.Second)
-	for c := range h.terms {
-		c.close()
-	}
 	h.cancel()
 	return nil
 }
