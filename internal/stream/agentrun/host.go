@@ -906,10 +906,12 @@ func (h *host) channelChanged(err error) {
 }
 
 // refusedForGood is a 4xx on the host channel that retrying won't change
-// (HostChannel returns it): a 403, a 400 or 422.
+// (HostChannel returns it): a 403, a 400 or 422; not a 408, a 429 or a
+// session not open yet (404 no_live_session), which it retries.
 func refusedForGood(err error) bool {
 	re, ok := errors.AsType[*livestream.ReadError](err)
-	return ok && re.StatusCode >= 400 && re.StatusCode < 500
+	return ok && re.StatusCode >= 400 && re.StatusCode < 500 && re.Code != codeNoLiveSession &&
+		re.StatusCode != http.StatusRequestTimeout && re.StatusCode != http.StatusTooManyRequests
 }
 
 // channelRefused stops web control after the server refused the channel

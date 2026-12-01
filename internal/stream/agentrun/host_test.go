@@ -484,3 +484,24 @@ func TestHostAcceptsATurnItDidNotStart(t *testing.T) {
 		}
 	}
 }
+
+// A 429 (or 408) on the host channel is retried, not final: once it
+// clears, web control works.
+func TestHostChannelBusyIsRetried(t *testing.T) {
+	dir := streamtest.Checkout(t)
+	console, api := streamtest.NewConsole(t, streamtest.ConsoleOptions{})
+	console.RefuseChannel(http.StatusTooManyRequests)
+	r := startHostOn(t, dir, console, api, false)
+	r.term.wait(t, "the drop", func(m wireMsg) bool { return m.Line != nil && strings.Contains(m.Line.Text, "Reconnecting") })
+	console.RefuseChannel(0)
+	streamtest.WaitFor(t, "connected", func() bool { return console.Connected(consoleID) })
+	console.WebPrompt(consoleID, "from the web")
+	streamtest.WaitFor(t, "the web prompt", func() bool { p, _, _ := r.driver.got(); return slices.Contains(p, "from the web") })
+	r.term.mu.Lock()
+	defer r.term.mu.Unlock()
+	for _, m := range r.term.msgs {
+		if m.Line != nil && strings.HasPrefix(m.Line.Text, "Web control is off") {
+			t.Fatalf("a 429 stopped web control: %+v", m.Line)
+		}
+	}
+}
