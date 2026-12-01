@@ -32,6 +32,11 @@ type ExitCodeError = agentrun.ExitCodeError
 
 // Run is the command's entry point, with injectable I/O for tests.
 func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer) error {
+	if len(args) == 0 { // console sessions running here: pick one; else the help
+		if listed, err := agentrun.Pick(ctx, in, out); listed || err != nil {
+			return err
+		}
+	}
 	args, err := expandRef(args)
 	if err != nil {
 		return err
