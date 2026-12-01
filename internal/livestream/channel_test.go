@@ -41,7 +41,7 @@ func TestHostChannelSnapshotCommandsAndReconnect(t *testing.T) {
 		seen = append(seen, r.URL.Query().Get("host_id")+" "+r.Header.Get("Last-Event-ID"))
 		mu.Unlock()
 		w.Header().Set("Content-Type", "text/event-stream")
-		sse(t, w, "snapshot", "17", fmt.Sprintf(`{"inbox":[{"seq":%d,"text":"from the web"}],"permissions":[{"requestId":"toolu_1","webAnswer":{"decision":"allow","reason":""}}],"turn":{"turnId":"t3","phase":"active"},"lastEventId":17}`, n))
+		sse(t, w, "snapshot", "", fmt.Sprintf(`{"inbox":[{"seq":%d,"text":"from the web"}],"permissions":[{"requestId":"toolu_1","webAnswer":{"decision":"allow","reason":""}}],"turn":{"turnId":"t3","phase":"active"},"lastEventId":17}`, n))
 		if n == 1 {
 			writeString(t, w, ": ping 1796000000000\n\n")
 			sse(t, w, "prompt", "", `{"seq":2,"text":"second"}`)
@@ -187,5 +187,48 @@ func TestHostChannelIdleReconnects(t *testing.T) {
 		}
 	}, func(error) {}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Last-Event-ID is the last command frame's id: a connection that saw only
+// its snapshot (whose lastEventId is a cursor in the body, not an id)
+// reconnects without one.
+func TestHostChannelLastEventIDIsTheLastCommands(t *testing.T) {
+	t.Parallel()
+	var conns atomic.Int32
+	var mu sync.Mutex
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := conns.Add(1)
+		mu.Lock()
+		seen = append(seen, r.Header.Get("Last-Event-ID"))
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		sse(t, w, "snapshot", "", `{"inbox":[],"permissions":[],"lastEventId":40}`)
+		switch n {
+		case 1:
+			sse(t, w, "reconnect", "", `{"reason":"max_duration"}`)
+		case 2:
+			sse(t, w, "restart", "41", `{"via":"web"}`)
+			sse(t, w, "reconnect", "", `{"reason":"max_duration"}`)
+		default:
+			<-r.Context().Done()
+		}
+	}))
+	t.Cleanup(srv.Close)
+	c := NewClient(Config{Credentials: staticCreds{api: srv.URL, repo: "R1"}, MinBackoff: time.Millisecond})
+	t.Cleanup(c.Close)
+	ctx, cancel := context.WithCancel(t.Context())
+	if err := c.HostChannel(ctx, "s1", "01HOST", func(ConsoleCommand) {
+		if conns.Load() == 3 {
+			cancel()
+		}
+	}, func(error) {}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if fmt.Sprint(seen) != "[  41]" {
+		t.Fatalf("Last-Event-IDs %q, want none, none, then the restart's 41", seen)
 	}
 }

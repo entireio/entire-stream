@@ -274,7 +274,7 @@ func (c *Console) channel(w http.ResponseWriter, r *http.Request) {
 	}
 	c.mu.Unlock()
 	w.Header().Set("Content-Type", "text/event-stream")
-	writeFrame(w, consoleFrame{"snapshot", last, snap})
+	writeFrame(w, consoleFrame{"snapshot", 0, snap}) // no id: the cursor is the body's lastEventId
 	for _, f := range replay {
 		writeFrame(w, f)
 	}

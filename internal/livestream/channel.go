@@ -25,7 +25,7 @@ var ErrChannelForbidden = errors.New("the server revoked this host's access to t
 // ConsoleCommand is one event of the host channel.
 type ConsoleCommand struct {
 	Kind      string           `json:"-"` // snapshot, prompt, permission.answer, interrupt, restart, end
-	EventID   int64            `json:"-"` // the control event's id (interrupt, restart, end)
+	EventID   int64            `json:"-"` // a command frame's id: the control event's (interrupt, restart, end); the snapshot has none
 	Seq       int64            `json:"seq,omitempty"`
 	Text      string           `json:"text,omitempty"`
 	TurnID    string           `json:"turnId,omitempty"`
@@ -236,9 +236,8 @@ func dispatch(event, id string, data []byte, handle func(ConsoleCommand), last *
 	if err != nil {
 		return err
 	}
-	if cmd.Snapshot != nil {
-		*last = max(*last, cmd.Snapshot.LastEventID)
-	}
+	// Last-Event-ID is the last command frame's id (interrupt, restart,
+	// end), never the snapshot's lastEventId.
 	*last = max(*last, cmd.EventID)
 	handle(cmd)
 	return nil
