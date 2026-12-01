@@ -82,10 +82,8 @@ const launchSlack = 5 * time.Second
 // it in the background once its TUI exits), until that turn ends (its
 // task_complete or turn_aborted, then 750 ms quiet; Config.Notice says so),
 // or stops, leaving the stream open, once the session's files didn't grow
-// for Config.TurnIdle. When Config.Quit closes (a Ctrl-C) while that turn
-// runs, it stops too, leaving the stream open, and returns a
-// *TurnRunningError (the command hands the session to a background follow);
-// with no turn running, Quit ends the session at once. It then ends the session and flushes it within Config.FinalFlush
+// for Config.TurnIdle. Config.Quit (a Ctrl-C: the user ends the session)
+// ends the wait at once, without the rest of a turn still running. It then ends the session and flushes it within Config.FinalFlush
 // (sessionsource.End), stops it and returns nil; a rollout still undecided then takes the old
 // response_item path and is refused. When ctx ends first, the stream is
 // only stopped: it stays open for a resume.
@@ -206,9 +204,8 @@ type rolloutFollower struct {
 // loop reacts to the watch's Events (trigger debounces them) until ctx
 // ends, the follow is over, or, once end is closed, the files settled and
 // no turn runs: one still running then (Codex finishes it in the
-// background after its TUI exits) is drained first (drainTick). cfg.Quit
-// ends the session at once when no turn runs, else stops the follow with a
-// *TurnRunningError: a session is never closed mid-turn.
+// background after its TUI exits) is drained first (drainTick), unless
+// cfg.Quit closes (the user ends the session), which ends it at once.
 func (f *rolloutFollower) loop(end <-chan struct{}) error {
 	tick := time.NewTicker(lookAgainEvery)
 	defer tick.Stop()
@@ -226,11 +223,11 @@ func (f *rolloutFollower) loop(end <-chan struct{}) error {
 				return f.err
 			}
 			if f.turnRunning() {
-				// Never closed mid-turn: session.close is only for a session
-				// that ended. The stream stops, open, for another follow to
-				// go on with (the command hands it to a background one).
-				f.cfg.report(fmt.Sprintf("Codex session %s: a turn still runs; stopped streaming, the stream stays open", f.r.ID))
-				return &TurnRunningError{ID: f.r.ID}
+				// The user ends the session: the rest of the turn Codex runs
+				// on isn't streamed (a resume of the session streams it).
+				msg := fmt.Sprintf("Codex session %s: closing the session without the rest of the turn Codex still runs ('entire stream codex -- resume %s' streams the session again, with it)", f.r.ID, f.r.ID)
+				f.cfg.report(msg)
+				f.cfg.notice(msg)
 			}
 			f.finish()
 			return f.err
@@ -261,7 +258,7 @@ func (f *rolloutFollower) loop(end <-chan struct{}) error {
 			if f.turnRunning() {
 				settled = nil
 				f.draining, f.lastWrite = true, time.Now() // read was set by turnRunning
-				msg := fmt.Sprintf("Codex session %s: codex exited while a turn was still running, and Codex goes on with it in the background; streaming until the turn ends (Ctrl-C hands this over to a background stream and frees the terminal)", f.r.ID)
+				msg := fmt.Sprintf("Codex session %s: codex exited while a turn was still running, and Codex goes on with it in the background; streaming until the turn ends (Ctrl-C ends the session now, without the rest of the turn)", f.r.ID)
 				f.cfg.report(msg)
 				f.cfg.notice(msg)
 				continue

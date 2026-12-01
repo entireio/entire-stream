@@ -106,6 +106,12 @@ func (n *notices) notice(s string) {
 	n.lines = append(n.lines, s)
 }
 
+func (n *notices) all() []string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return slices.Clone(n.lines)
+}
+
 func (n *notices) count() int {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -285,10 +291,12 @@ func TestFollowDrainOutlastsAnUnreadableFile(t *testing.T) {
 }
 
 // quitDuring follows a session whose rollout is turns, closes end and, once
-// ready says so, Config.Quit, and returns what Follow returned.
-func quitDuring(t *testing.T, turns string, ready func(*following) bool) (*following, error) {
+// ready says so, Config.Quit, and returns what Follow returned; n gets the
+// terminal's notices.
+func quitDuring(t *testing.T, turns string, n *notices, ready func(*following) bool) (*following, error) {
 	t.Helper()
 	cfg := rolloutConfig(t)
+	cfg.Notice = n.notice
 	quit := make(chan struct{})
 	cfg.Quit = quit
 	writeRollout(t, cfg, "2030/01/02", rolloutName(rolloutID), metaLine(cfg.Repo, "")+turns)
@@ -312,10 +320,10 @@ func quitDuring(t *testing.T, turns string, ready func(*following) bool) (*follo
 }
 
 // A Ctrl-C (Config.Quit) while Codex still runs a turn in the background
-// never closes the session: session.close is for a session that ended, and
-// the rest of the turn is still to come. The stream stops, open, and Follow
-// says which session a background follow must go on with.
-func TestFollowStopsOpenOnQuitWhileATurnRuns(t *testing.T) {
+// is the user ending the session: it is closed at once, without the rest of
+// the turn, and the terminal hears so (a resume streams the rest), whether
+// the drain had begun or the end hadn't settled yet.
+func TestFollowClosesOnQuitWhileATurnRuns(t *testing.T) {
 	t.Parallel()
 	for name, ready := range map[string]func(*following) bool{
 		"during the drain":  func(f *following) bool { return f.reports.count("still running") == 1 },
@@ -323,13 +331,16 @@ func TestFollowStopsOpenOnQuitWhileATurnRuns(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			f, err := quitDuring(t, rolloutTurns, ready) // t2 runs
-			var running *TurnRunningError
-			if !errors.As(err, &running) || running.ID != rolloutID {
-				t.Fatalf("err = %v, want a *TurnRunningError for %s", err, rolloutID)
+			var n notices
+			f, err := quitDuring(t, rolloutTurns, &n, ready) // t2 runs
+			if err != nil {
+				t.Fatal(err)
 			}
-			if _, sess := f.starter.first(); sess.log() != callsStopped {
-				t.Fatalf("session calls = %q, want %q (stopped, left open)", sess.log(), callsStopped)
+			if _, sess := f.starter.first(); sess.log() != callsEnded {
+				t.Fatalf("session calls = %q, want %q (closed)", sess.log(), callsEnded)
+			}
+			if f.reports.count("closing the session without the rest of the turn") != 1 || !slices.ContainsFunc(n.all(), func(s string) bool { return strings.Contains(s, "closing the session without the rest of the turn") }) {
+				t.Fatalf("reports %q, notices %q; want the terminal told", f.reports.all(), n.all())
 			}
 		})
 	}
@@ -338,7 +349,8 @@ func TestFollowStopsOpenOnQuitWhileATurnRuns(t *testing.T) {
 // With no turn running, Quit closes the session at once: it has ended.
 func TestFollowClosesOnQuitWithNoTurnRunning(t *testing.T) {
 	t.Parallel()
-	f, err := quitDuring(t, rolloutTurns+turnLine("task_complete", "t2"), func(*following) bool { return true })
+	var n notices
+	f, err := quitDuring(t, rolloutTurns+turnLine("task_complete", "t2"), &n, func(*following) bool { return true })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,9 +359,9 @@ func TestFollowClosesOnQuitWithNoTurnRunning(t *testing.T) {
 	}
 }
 
-// What the background follow does after a Quit mid-turn: a follow of the
-// session started with its end already closed (codex is gone) streams what
-// the turn still writes, and ends the session only once the turn ends.
+// A follow of the session started after codex exited (its end already
+// closed) streams what a turn Codex runs on in the background still writes,
+// and ends the session only once the turn ends.
 func TestFollowAfterExitStreamsTheRestOfTheTurn(t *testing.T) {
 	t.Parallel()
 	cfg := rolloutConfig(t)
@@ -359,7 +371,7 @@ func TestFollowAfterExitStreamsTheRestOfTheTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := followSession(t, cfg, s)
-	close(f.end) // as the background follow starts: codex exited already
+	close(f.end) // codex exited already
 	waitFor(t, "the drain", func() bool { return f.reports.count("still running") == 1 })
 	time.Sleep(1500 * time.Millisecond) // past the settle: the turn still runs
 	select {

@@ -44,9 +44,9 @@ type Config struct {
 	// the stream open. Zero means 5 minutes.
 	TurnIdle time.Duration
 	// Quit, closed once codex exited (a Ctrl-C then, agentrun's
-	// LaunchConfig.Quit), ends the follow now: the session is closed when no
-	// turn runs; else the stream stops, open, and Follow returns a
-	// *TurnRunningError. Nil never closes.
+	// LaunchConfig.Quit: the user ends the session), closes the session now,
+	// without the rest of a turn Codex still runs (Notice says so). Nil
+	// never closes.
 	Quit <-chan struct{}
 	// FinalFlush bounds, once Follow's end is closed, sending what the ended
 	// session still has, session.close included. Zero means 5 s.
@@ -59,16 +59,6 @@ type Config struct {
 	// one this run launched) whose folder is dir, for telling a new session
 	// apart; an error means it couldn't tell. Nil checks nothing.
 	OtherCodex func(dir string) ([]int, error)
-}
-
-// TurnRunningError is Follow's error when Config.Quit closed while a turn
-// of session ID still ran (Codex goes on with it in the background): the
-// stream stopped, open, at its last event, for another follow of the
-// session to go on with until the turn ends.
-type TurnRunningError struct{ ID string }
-
-func (e *TurnRunningError) Error() string {
-	return fmt.Sprintf("Codex session %s: a turn still runs", e.ID)
 }
 
 func (cfg Config) report(s string) {

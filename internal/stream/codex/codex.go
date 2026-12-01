@@ -60,12 +60,6 @@ Log: .entire/tmp/logs/codex-<session-id>.log
 // codexHomeEnv selects Codex's home, as it does for codex.
 const codexHomeEnv = "CODEX_HOME"
 
-// drainEnv, set to a session ID, makes `entire stream codex` the background
-// follow of that session (runDrain) instead of running codex: the run that
-// launched codex starts it so (handOff) when a Ctrl-C comes while Codex
-// still runs a turn in the background.
-const drainEnv = "ENTIRE_STREAM_CODEX_DRAIN"
-
 // codexOptions are `entire stream codex`'s flags and the arguments after
 // them, which go to codex.
 type codexOptions struct {
@@ -102,9 +96,6 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 	}
 	if err != nil {
 		return fmt.Errorf("parse stream codex flags: %w", err)
-	}
-	if id := os.Getenv(drainEnv); id != "" {
-		return runDrain(ctx, o, id)
 	}
 	codexBin, err := exec.LookPath(codexBinName)
 	if err != nil {
@@ -176,21 +167,15 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 		}
 	}
 	label := cmp.Or(session.ID, "(new)")
-	// A Ctrl-C once codex exited ends the wait for a turn Codex runs on in
-	// the background: the session is closed if no turn runs, else handed
-	// to a background follow (running), which closes it once the turn ends.
+	// A Ctrl-C once codex exited closes the session without waiting for
+	// a turn Codex runs on in the background.
 	quit := make(chan struct{})
 	cfg.Quit = quit
-	var running *agent.TurnRunningError
 	err = agentrun.Launch(ctx, agentrun.LaunchConfig{
 		Bin: codexBin, Args: codexArgs, Dir: dir, Env: env, In: in, Out: out, Errout: errout,
 		Program: codexBinName,
 		Follow: func(ctx context.Context, end <-chan struct{}) error {
-			err := agent.Follow(ctx, cfg, session, s.Starter, end)
-			if errors.As(err, &running) {
-				return nil // handed off below, once this run's lock is released
-			}
-			if err != nil {
+			if err := agent.Follow(ctx, cfg, session, s.Starter, end); err != nil {
 				return fmt.Errorf("follow Codex session %s: %w", label, err)
 			}
 			return nil
@@ -198,79 +183,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 		Quit:   quit,
 		Status: status, Log: logPath,
 	})
-	s.Client.Close() // its last reports go to stderr, before the summary; releases the session's lock
-	if running != nil {
-		handOff(ctx, o, project.Repo, running.ID, status)
-	}
-	status.Summary(s.Starter.Started(), project.Repo)
-	return err
-}
-
-// handOff starts the background follow of session id (this program again,
-// with drainEnv), which resumes its open stream and closes it once Codex
-// ends the turn it runs on: the terminal is free, and the session shows live
-// only while something follows it. A background follow that can't start
-// leaves the stream open, and the summary says so.
-func handOff(ctx context.Context, o codexOptions, repo, id string, status *agentrun.Status) {
-	bin, err := os.Executable() // in tests, the test binary: its TestMain runs Run
-	var pid int
-	if err == nil {
-		var args []string
-		if o.Context != "" {
-			args = append(args, "--context", o.Context)
-		}
-		pid, err = agentrun.Detach(ctx, bin, append([]string{codexBinName}, args...), repo, []string{drainEnv + "=" + id})
-	}
-	if err != nil {
-		status.Printf("Codex session %s: the background stream could not start: %v; the stream stays open ('entire stream codex -- resume %s' resumes it)", id, err, id)
-		return
-	}
-	status.Printf("Codex session %s: handed over to a background stream (pid %d)", id, pid)
-	status.HandedOff(id, pid, "until Codex ends the turn")
-}
-
-// runDrain is the background follow handOff starts: it resumes session
-// id's open stream and follows the session (codex exited already) until the
-// turn Codex runs on in the background ends, then closes it; a turn whose
-// files don't grow for 5 minutes is left, the stream open. Its status goes
-// to the session's log only: no terminal is left.
-func runDrain(ctx context.Context, o codexOptions, id string) error {
-	project, err := agentrun.ResolveCheckout(ctx, ".")
-	if err != nil {
-		return fmt.Errorf("resolve checkout: %w", err)
-	}
-	home, err := codexHome(os.Getenv(codexHomeEnv))
-	if err != nil {
-		return err
-	}
-	status := agentrun.NewStatus(io.Discard, agent.AgentName, codexBinName, agent.NotStreaming)
-	status.KeepRefusals()
-	cfg := agent.Config{Repo: project.Repo, CodexHome: home, Report: status.Line}
-	logPath, err := agentrun.RunLog(project.Repo, codexBinName, id)
-	if err != nil {
-		return err
-	}
-	s, err := agentrun.StartStreaming(ctx, o.Options, project, id, status, "entire stream codex (background)")
-	if err != nil {
-		return err
-	}
-	defer s.Client.Close()
-	cfg.Claim = s.Client.Claim
-	session, err := agent.Resume(cfg, id)
-	if err != nil {
-		return fmt.Errorf("the Codex session to follow: %w", err)
-	}
-	status.Printf("background stream (pid %d): following Codex session %s until Codex ends the turn", os.Getpid(), id)
-	err = agentrun.Follow(ctx, agentrun.FollowConfig{
-		Follow: func(ctx context.Context, end <-chan struct{}) error {
-			return agent.Follow(ctx, cfg, session, s.Starter, end)
-		},
-		Status: status, Log: logPath,
-	})
-	if err != nil {
-		status.Printf("follow Codex session %s: %v", id, err)
-	}
-	s.Client.Close()
+	s.Client.Close() // its last reports go to stderr, before the summary
 	status.Summary(s.Starter.Started(), project.Repo)
 	return err
 }

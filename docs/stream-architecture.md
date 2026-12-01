@@ -52,7 +52,7 @@ protocol    │ livestream                                             │ ─�
 | Command | `internal/stream` (binary `cmd/entire-stream`): the root command and `list`, `agent-guide` and `init-agents` | `agentguide`, `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) | any agent's internals |
 | Guide | `internal/agentguide`: the guide for coding agents and `init-agents`' writing of it to the repo's `AGENTS.md`, `CLAUDE.md` and `.entire/stream-guide.md`, and with `--pi` of the Pi extension that runs the check before Pi's edits (`.pi/extensions/entire-stream.ts`) | `localfs`, `yuin/goldmark` (CommonMark, to tell code blocks) | any agent's internals, the network |
 | Command | `internal/stream/claude`, `stream/pi`, `stream/droid`, `stream/cursor`, `stream/codex`, `stream/opencode`: one agent's command and its `list` | `stream/agentrun`, its own agent package, `spf13/cobra` | another agent |
-| Command | `internal/stream/agentrun`: what the agent commands share (checkout, state folder, launch, a detached background follow, status and logs; the temporary self-update) | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` | any agent |
+| Command | `internal/stream/agentrun`: what the agent commands share (checkout, state folder, launch, status and logs; the temporary self-update) | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` | any agent |
 | Agent | `internal/claude` | `sessionsource`, `trigger`, `cli/transcript` (adapter constructor only), `localfs` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings |
 | Agent | `internal/pi` | like `claude` | HTTP, git, seq/ack, event shapes |
 | Agent | `internal/droid` | like `claude` | HTTP, git, seq/ack, event shapes |
@@ -542,13 +542,9 @@ session of the launch folder, which the command repeats in the summary.
   haven't grown for 0.75 s, or they haven't grown for `Config.TurnIdle`
   (5 minutes: the stream then stops, open); other sessions' writes don't
   count, and a file that can't be read for now keeps the turn running.
-  Then `sessionsource.End`. A session is never closed mid-turn:
-  `Config.Quit` (a Ctrl-C) during the drain stops the stream, open, and
-  `Follow` returns a `*TurnRunningError`; `stream/codex` then starts
-  itself again detached (`agentrun.Detach`, the session in
-  `ENTIRE_STREAM_CODEX_DRAIN`), which resumes the stream and follows the
-  session with its end already closed (`agentrun.Follow`) until the turn
-  ends. Which CLI adapter to build
+  `Config.Quit` (a Ctrl-C once codex exited: the user ends the session)
+  ends the drain at once, without the rest of the turn, and says so.
+  Then `sessionsource.End`. Which CLI adapter to build
   (`transcript.NewCodexRolloutAdapter`). A file removed or renamed (seen
   when it can't be opened at the next reaction) stops the follow with
   `sessionsource.ErrTranscriptGone`, as Pi's follow does; ctx stops it
@@ -719,18 +715,13 @@ its own, `internal/stream/<agent>` (`claude`, `pi`, `droid`, `cursor`,
 cobra subcommand, flags and `-h`, the reading of the agent's arguments
 (`args.go`), its run and `List`. They share
 `internal/stream/agentrun` (the checkout, the state folder, `StartStreaming`,
-`Launch`, `Detach` and `Follow` for a background follow, `Status` and the
-logs), which knows no agent. The
+`Launch`, `Status` and the logs), which knows no agent. The
 root package, `internal/stream`, is the cobra root (it does nothing itself,
 so it lists the subcommands), `list`, which gathers every agent's
 sessions, and `version`. A new agent is a new package next to them, added
 to the root's commands and `list`. There is no `attach`: `entire stream`
 streams only a session whose agent it launches, on the terminal it
-passes down (one day to carry messages to the agent, follow-up 114). The
-one exception, still a session it launched: `entire stream codex` hands a
-turn Codex runs on after its TUI quit to a background copy of itself
-(`agentrun.Detach`, then `agentrun.Follow`), the only process left running
-after a run returns ([spec](specs/claude-stream.md#background-stream-codex)).
+passes down (one day to carry messages to the agent, follow-up 114).
 
 - `entire stream claude`: chooses the session from claude's arguments (a new
   `--session-id`, a given `--session-id` or `--resume <id>`, `--continue`

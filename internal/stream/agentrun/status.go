@@ -42,19 +42,6 @@ type Status struct {
 	serious      []string                    // lines that mean streaming stopped
 	keepRefusals bool                        // KeepRefusals: a start leaves notStreaming lines
 	repo         string                      // the checkout streamed (baseline), whose state names this run's sessions
-	handedOff    map[string]string           // HandedOff: the sessions a background follow goes on with, and its line
-}
-
-// HandedOff records that a background follow (pid, Detach) goes on with
-// session id, left open for it: what for (e.g. "until Codex ends the
-// turn"). The summary says so instead of reporting the session open.
-func (s *Status) HandedOff(id string, pid int, what string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.handedOff == nil {
-		s.handedOff = map[string]string{}
-	}
-	s.handedOff[id] = fmt.Sprintf("handed %s:%s over to a background stream (pid %d), which streams it %s and then closes it; its log: %s", s.program, id, pid, what, s.logPath)
 }
 
 // NewStatus is the status of a run of agent (its name in status lines, e.g.
@@ -270,13 +257,12 @@ func (s *Status) Summary(ids []string, repo string) {
 		s.Printf("no %s session was streamed", s.agent)
 	}
 	s.mu.Lock()
-	began, before, handedOff := s.began, s.before, s.handedOff
+	began, before := s.began, s.before
 	s.mu.Unlock()
 	var problems []string
 	type tally struct {
 		events, subagents int64
 		closed, problem   bool
-		handedOff         string // HandedOff's line, for a session left open for a background follow
 	}
 	tallies := map[string]*tally{}
 	var roots []string
@@ -301,9 +287,6 @@ func (s *Status) Summary(ids []string, repo string) {
 			t.problem = true
 		case e.Closed:
 			msg = fmt.Sprintf("session %s: closed, %d events acked", id, e.LastAck)
-		case handedOff[id] != "":
-			msg = fmt.Sprintf("session %s: open, %d events acked, handed over to a background stream", id, e.LastAck)
-			t.handedOff = handedOff[id]
 		case e.LastAck < e.LastSeq:
 			msg = fmt.Sprintf("session %s: open, %d of %d events acked (the next run sends the rest)", id, e.LastAck, e.LastSeq)
 			problems = append(problems, msg)
@@ -325,9 +308,6 @@ func (s *Status) Summary(ids []string, repo string) {
 	for _, root := range roots {
 		if t := tallies[root]; !t.problem {
 			closing = append(closing, closeLine(s.program, root, t.events, t.subagents, time.Since(began), t.closed))
-			if t.handedOff != "" {
-				closing = append(closing, t.handedOff)
-			}
 		}
 	}
 	s.mu.Lock()
