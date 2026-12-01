@@ -21,10 +21,9 @@ const (
 	printArg = "-p"
 	promptX  = "x"
 
-	continueOption = "--continue"
-	forkOption     = "--fork-session"
-	pickerRefusal  = "session picker"
-	badID          = "abc"
+	forkOption    = "--fork-session"
+	pickerRefusal = "session picker"
+	badID         = "abc"
 )
 
 // chooseSession reads the options that choose claude's session, with their

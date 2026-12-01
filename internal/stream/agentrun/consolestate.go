@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/entireio/entire-stream/internal/livestream"
@@ -141,4 +142,11 @@ func (d *deliverer) deliver(ctx context.Context, p livestream.ConsoleCommand) {
 	}
 	d.last = p.Seq
 	d.write(p.Seq, p.Text)
+}
+
+// IsConsoleSession is whether session id ran in the console in checkout
+// repo (its console state exists): resuming it runs the console again.
+func IsConsoleSession(repo, id string) bool {
+	info, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(ConsoleDir), id+".json"))
+	return err == nil && info.Mode().IsRegular()
 }

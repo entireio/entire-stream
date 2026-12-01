@@ -1,0 +1,134 @@
+//nolint:goconst // claude's arguments, as typed
+package claude
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/entireio/entire-stream/internal/stream/agentrun"
+	"github.com/entireio/entire-stream/internal/stream/streamtest"
+)
+
+const consoleID = "3f2c9a10-5b7e-4c1d-9e8f-0a1b2c3d4e5f"
+
+// TestMain hides an installed claude: no test can reach the real one;
+// those that need claude put the fake first on PATH.
+func TestMain(m *testing.M) {
+	var keep []string
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if _, err := os.Stat(filepath.Join(dir, claudeBinName)); err != nil {
+			keep = append(keep, dir)
+		}
+	}
+	if err := os.Setenv("PATH", strings.Join(keep, string(os.PathListSeparator))); err != nil {
+		panic(err)
+	}
+	if runtime.GOOS != "windows" { // there the fakes, shell scripts, skip their tests
+		for _, tool := range []string{"git", "sh"} {
+			if _, err := exec.LookPath(tool); err != nil {
+				fmt.Fprintf(os.Stderr, "claude tests: %s is not on PATH once the folders holding claude are dropped: %v\n", tool, err)
+				os.Exit(1)
+			}
+		}
+	}
+	os.Exit(m.Run())
+}
+
+// TestFakeClaudeHelper is the fake claude of streamtest.ConsoleClaude.
+func TestFakeClaudeHelper(t *testing.T) { streamtest.FakeClaudeHelper(t) }
+
+func TestConsoleRefusesTheDriversArguments(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{
+		{"-p"}, {"--print"}, {"--input-format", "text"}, {"--output-format=json"}, {"--permission-prompt-tool", "mcp__x"},
+		{"--permission-prompts", "host"}, {"--session-id", consoleID}, {"--resume", "x"}, {"-r", "x"}, {"--resume"},
+		{"--continue"}, {"-c"}, {"--fork-session"}, {"--replay-user-messages"}, {"--resume", consoleID, "--continue"},
+	} {
+		_, _, err := consoleArgs(args)
+		if err == nil || !strings.Contains(err.Error(), "--console drives claude") {
+			t.Errorf("%q: %v, want refused", args, err)
+		}
+	}
+	for _, args := range [][]string{
+		{}, {"--model", "haiku"}, {"--permission-mode", "acceptEdits"}, {"--dangerously-skip-permissions"}, {"--add-dir", "../other"},
+	} {
+		if resume, rest, err := consoleArgs(args); err != nil || resume != "" || !slices.Equal(rest, args) {
+			t.Errorf("%q: %q %q %v, want passed as they are", args, resume, rest, err)
+		}
+	}
+}
+
+// --resume <session-id> (what entire stream claude:<id> --console passes)
+// is the session to resume, not an argument for claude.
+func TestConsoleTakesTheResumedSession(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{
+		{"--model", "haiku", "--resume", consoleID}, {"--resume=" + consoleID, "--model", "haiku"}, {"-r", consoleID, "--model", "haiku"},
+	} {
+		resume, rest, err := consoleArgs(args)
+		if err != nil || resume != consoleID || !slices.Equal(rest, []string{"--model", "haiku"}) {
+			t.Errorf("%q: %q %q %v", args, resume, rest, err)
+		}
+	}
+}
+
+func TestSkipsPermissions(t *testing.T) {
+	t.Parallel()
+	for args, want := range map[string]bool{
+		"--dangerously-skip-permissions":      true,
+		"--permission-mode bypassPermissions": true,
+		"--permission-mode=bypassPermissions": true,
+		"--permission-mode acceptEdits":       false,
+		"--model haiku":                       false,
+	} {
+		if got := skipsPermissions(strings.Fields(args)); got != want {
+			t.Errorf("%q: %v, want %v", args, got, want)
+		}
+	}
+}
+
+func TestNoWebNeedsConsole(t *testing.T) {
+	t.Parallel()
+	_, err := parseClaudeFlags([]string{"--no-web"}, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "--no-web goes with --console") {
+		t.Fatalf("%v", err)
+	}
+}
+
+// entire stream claude --console with no claude on PATH: the catalogue's
+// message, before anything starts.
+func TestConsoleWithoutClaude(t *testing.T) {
+	dir := streamtest.Checkout(t)
+	streamtest.LiveEnv(t, dir, "", "http://127.0.0.1:1", t.TempDir())
+	var errout bytes.Buffer
+	err := Run(t.Context(), []string{"--console"}, strings.NewReader(""), io.Discard, &errout)
+	want := "✗ Claude Code not found on PATH; the console needs ≥ 2.1.333\n  → Install it (curl -fsSL https://claude.ai/install.sh | bash), then rerun entire stream claude --console\n"
+	if err == nil || errout.String() != want {
+		t.Fatalf("Run = %v, printed\n%s\nwant\n%s", err, errout.String(), want)
+	}
+}
+
+// Resuming a console session of this checkout (entire stream claude:<id>
+// expands to claude -- --resume <id>) runs the console again.
+func TestResumingAConsoleSessionRunsTheConsole(t *testing.T) {
+	dir := streamtest.Checkout(t)
+	streamtest.LiveEnv(t, dir, "", "http://127.0.0.1:1", t.TempDir())
+	project, err := agentrun.ResolveCheckout(t.Context(), ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	streamtest.AppendTo(t, filepath.Join(project.Repo, agentrun.ConsoleDir, consoleID+".json"), `{"lastSeq":0,"running":false}`)
+	var errout bytes.Buffer
+	err = Run(t.Context(), []string{"--", resumeOption, consoleID}, strings.NewReader(""), io.Discard, &errout)
+	if err == nil || !strings.Contains(errout.String(), "Claude Code not found on PATH; the console needs") {
+		t.Fatalf("Run = %v, printed\n%s\nwant the console's check", err, errout.String())
+	}
+}
