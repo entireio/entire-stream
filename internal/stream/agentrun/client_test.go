@@ -1,0 +1,168 @@
+//nolint:goconst // test values
+package agentrun
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"testing"
+	"time"
+)
+
+// clientRig runs the client against a scripted host on a pipe.
+type clientRig struct {
+	host net.Conn
+	out  *syncWriter
+	in   *io.PipeWriter
+	sent chan wireMsg
+	done chan error
+}
+
+func runClient(t *testing.T) *clientRig {
+	t.Helper()
+	a, b := net.Pipe()
+	inR, inW := io.Pipe()
+	r := &clientRig{host: b, out: &syncWriter{w: &bytes.Buffer{}}, in: inW, sent: make(chan wireMsg, 16), done: make(chan error, 1)}
+	go func() { r.done <- (&termClient{agent: "Claude", conn: a, in: inR, out: r.out}).run(t.Context()) }()
+	go func() {
+		dec := json.NewDecoder(b)
+		for {
+			var m wireMsg
+			if dec.Decode(&m) != nil {
+				return
+			}
+			r.sent <- m
+		}
+	}()
+	t.Cleanup(func() {
+		_ = inW.Close()
+		_ = b.Close()
+		if err := <-r.done; err != nil {
+			t.Errorf("the client: %v", err)
+		}
+	})
+	return r
+}
+
+func (r *clientRig) hostSends(t *testing.T, msgs ...wireMsg) {
+	t.Helper()
+	enc := json.NewEncoder(r.host)
+	for _, m := range msgs {
+		if err := enc.Encode(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func (r *clientRig) next(t *testing.T) wireMsg {
+	t.Helper()
+	select {
+	case m := <-r.sent:
+		return m
+	case <-time.After(5 * time.Second):
+		t.Fatal("the client sent nothing")
+		return wireMsg{}
+	}
+}
+
+func TestClientRendersTheSession(t *testing.T) {
+	r := runClient(t)
+	r.hostSends(t,
+		wireMsg{Type: msgHistory, Lines: []wireMsg{{Type: msgMessage, Line: &Line{Kind: "prompt", Text: "fix the flaky test in codex_test.go"}}}},
+		wireMsg{Type: msgMessage, Line: &Line{Kind: "tool", Text: "Agent Explore: find the race"}},
+		wireMsg{Type: msgMessage, Line: &Line{Kind: "tool", Text: "Grep t.Parallel", Depth: 1}},
+		wireMsg{Type: msgMessage, Line: &Line{Kind: "text", Text: "The test races on …"}},
+		wireMsg{Type: msgMessage, Line: &Line{Kind: "prompt", Text: "also run vet", Via: "web", Note: "sent · Claude reads it after the current step"}},
+		wireMsg{Type: msgPermission, Permission: &PermissionView{RequestID: "r1", Tool: "Bash", Summary: "git push", Web: true}},
+		wireMsg{Type: msgMessage, Line: &Line{Kind: "failure", Text: "Claude stopped: boom", Fix: "Run entire stream claude:s1 in /r on m"}},
+		wireMsg{Type: msgStatus, Status: &StatusView{Phase: "active", WebControl: "on"}},
+	)
+	want := "› fix the flaky test in codex_test.go\n" +
+		"● Agent Explore: find the race\n" +
+		"  ⎿ ● Grep t.Parallel\n" +
+		"Claude: The test races on …\n" +
+		"› (web) also run vet  (sent · Claude reads it after the current step)\n" +
+		"⚠ Permission: Bash `git push` — [a]llow [d]eny   (also on entire.com)\n" +
+		"✗ Claude stopped: boom\n  → Run entire stream claude:s1 in /r on m\n" +
+		"· active · web control: on\n"
+	waitOutput(t, r, want)
+}
+
+func TestClientAnswersThePendingPermission(t *testing.T) {
+	r := runClient(t)
+	r.hostSends(t, wireMsg{Type: msgPermission, Permission: &PermissionView{RequestID: "r1", Tool: "Bash", Summary: "git push"}})
+	time.Sleep(50 * time.Millisecond)
+	typeIn(t, r, "d not on main\n")
+	if m := r.next(t); m.Type != msgAnswer || m.RequestID != "r1" || m.Allow || m.Reason != "not on main" {
+		t.Fatalf("sent %+v", m)
+	}
+	r.hostSends(t, wireMsg{Type: msgPermission, Permission: &PermissionView{RequestID: "r1", Outcome: "Denied in terminal"}})
+	time.Sleep(50 * time.Millisecond)
+	typeIn(t, r, "d\n") // no permission waits now: a prompt
+	if m := r.next(t); m.Type != msgPrompt || m.Text != "d" {
+		t.Fatalf("sent %+v", m)
+	}
+}
+
+// In raw mode, Ctrl-C (byte 3) is an interrupt, not the end.
+func TestClientCtrlCInterrupts(t *testing.T) {
+	r := runClient(t)
+	typeIn(t, r, "\x03\n") // what a pipe carries; a terminal's raw byte goes through ctrlWatch
+	if m := r.next(t); m.Type != msgInterrupt {
+		t.Fatalf("sent %+v, want an interrupt", m)
+	}
+}
+
+// Ctrl-D (EOF) ends the session in PR 1 (/exit); PR 2 makes it detach.
+func TestClientEOFEnds(t *testing.T) {
+	r := runClient(t)
+	_ = r.in.Close()
+	if m := r.next(t); m.Type != msgPrompt || m.Text != "/exit" {
+		t.Fatalf("sent %+v, want /exit", m)
+	}
+}
+
+func TestClientCompletesCommands(t *testing.T) {
+	t.Parallel()
+	c := &termClient{commands: []SlashCommand{{Name: "review"}, {Name: "release-notes"}, {Name: "greet"}}}
+	for _, tt := range []struct {
+		in, want string
+		ok       bool
+	}{{"/gr", "/greet ", true}, {"/rev", "/review ", true}, {"/re", "", false}, {"hello", "", false}} {
+		got, _, ok := c.complete(tt.in, len(tt.in), '\t')
+		if ok != tt.ok || got != tt.want {
+			t.Errorf("complete(%q) = %q, %v; want %q, %v", tt.in, got, ok, tt.want, tt.ok)
+		}
+	}
+}
+
+func waitOutput(t *testing.T, r *clientRig, want string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		got := r.out.String()
+		if got == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("output\n%s\nwant\n%s", got, want)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func (s *syncWriter) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return fmt.Sprint(s.w)
+}
+
+// typeIn types s into the client's input.
+func typeIn(t *testing.T, r *clientRig, s string) {
+	t.Helper()
+	if _, err := io.WriteString(r.in, s); err != nil {
+		t.Fatal(err)
+	}
+}

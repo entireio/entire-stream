@@ -97,6 +97,7 @@ var layers = []layer{
 		// the console's permission summaries and failure lines, redacted as
 		// the transcript is
 		"github.com/entireio/cli/redact",
+		"golang.org/x/term", // the console's line editing
 	}},
 	// Each agent's command uses agentrun and its own agent package, never
 	// another agent's.

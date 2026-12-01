@@ -70,6 +70,23 @@ const (
 	msgDetach     = "detach"
 )
 
+// Line kinds.
+const (
+	linePrompt  = "prompt"
+	lineText    = "text"
+	lineTool    = "tool"
+	lineOutput  = "output"
+	lineNotice  = "notice"
+	lineFailure = "failure"
+)
+
+// Part kinds (Part.Kind), as the agent packages give them.
+const (
+	partText       = "text"
+	partToolUse    = "tool_use"
+	partToolResult = "tool_result"
+)
+
 // midTurnNote is a prompt's note when the agent is busy (spec: no queue,
 // it joins the running turn).
 const midTurnNote = "sent · %s reads it after the current step"

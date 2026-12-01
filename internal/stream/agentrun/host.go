@@ -236,7 +236,7 @@ func (h *host) fromWeb(cmd livestream.ConsoleCommand) {
 				h.resolve(p.RequestID, p.WebAnswer.Decision == decisionAllow, p.WebAnswer.Reason, viaWeb)
 			}
 		}
-	case "prompt":
+	case msgPrompt:
 		if h.web {
 			h.webIn <- cmd
 		}
@@ -267,7 +267,7 @@ func (h *host) writePrompt(text string, seq int64) {
 		return
 	}
 	h.written = append(h.written, written{seq: seq, text: text, isCommand: strings.HasPrefix(text, "/")})
-	line := Line{Kind: "prompt", Text: text}
+	line := Line{Kind: linePrompt, Text: text}
 	if seq > 0 {
 		line.Via = viaWeb
 	} else {
@@ -322,7 +322,7 @@ func (h *host) report(r Report) {
 			h.unavailable[strings.TrimPrefix(commandOf(r.Text), "/")] = true // available: false from now on
 			h.fail(Failure{Kind: FailCommandUnavailable, Command: commandOf(r.Text)}, false)
 		} else {
-			h.broadcast(wireMsg{Type: msgMessage, Line: &Line{Kind: "output", Text: r.Text}})
+			h.broadcast(wireMsg{Type: msgMessage, Line: &Line{Kind: lineOutput, Text: r.Text}})
 		}
 	case ReportTurnEnd:
 		h.turnEnded(r.Reason)
@@ -373,16 +373,16 @@ func (h *host) lines(m Message) []Line {
 	var out []Line
 	for _, p := range m.Parts {
 		switch {
-		case p.Kind == "text" && m.Role == "assistant" && strings.TrimSpace(p.Text) != "":
-			out = append(out, Line{Kind: "text", Text: p.Text, Depth: depth})
-		case p.Kind == "tool_use":
+		case p.Kind == partText && m.Role == "assistant" && strings.TrimSpace(p.Text) != "":
+			out = append(out, Line{Kind: lineText, Text: p.Text, Depth: depth})
+		case p.Kind == partToolUse:
 			if p.Tool == "Agent" || p.Tool == "Task" {
 				h.subagents[p.ID] = true
 			}
-			out = append(out, Line{Kind: "tool", Text: strings.TrimSpace(p.Tool + " " + p.Summary), Depth: depth})
-		case p.Kind == "tool_result" && h.subagents[p.ID]:
+			out = append(out, Line{Kind: lineTool, Text: strings.TrimSpace(p.Tool + " " + p.Summary), Depth: depth})
+		case p.Kind == partToolResult && h.subagents[p.ID]:
 			delete(h.subagents, p.ID)
-			out = append(out, Line{Kind: "tool", Text: "done", Depth: 1})
+			out = append(out, Line{Kind: lineTool, Text: "done", Depth: 1})
 		}
 	}
 	return out
@@ -427,7 +427,7 @@ func (h *host) failure(f Failure) Failure {
 }
 
 func (h *host) notice(text string) {
-	h.broadcast(wireMsg{Type: msgMessage, Line: &Line{Kind: "notice", Text: text}})
+	h.broadcast(wireMsg{Type: msgMessage, Line: &Line{Kind: lineNotice, Text: text}})
 }
 
 // fail shows f to the terminals and, when logged, sends it to the
@@ -438,7 +438,7 @@ func (h *host) fail(f Failure, logged bool) {
 	if what == "" {
 		return
 	}
-	h.broadcast(wireMsg{Type: msgMessage, Line: &Line{Kind: "failure", Text: what, Fix: fix}})
+	h.broadcast(wireMsg{Type: msgMessage, Line: &Line{Kind: lineFailure, Text: what, Fix: fix}})
 	h.cfg.Status.Printf("console: %s: %s", f.Kind, what)
 	if logged && f.Kind.Sent() {
 		values := f.Values()
