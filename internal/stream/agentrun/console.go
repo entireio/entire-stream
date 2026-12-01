@@ -67,9 +67,9 @@ func RunConsole(ctx context.Context, c ConsoleConfig) error {
 		h.fail(Failure{Kind: FailHostGone, Machine: prev.Machine}, true)
 		h.after = afterRestart
 	}
-	st := prev
-	st.PID, st.Machine, st.Running, st.NoWeb = os.Getpid(), c.Machine, true, !c.Web
-	if err := writeConsoleState(c.Project.Repo, c.SessionID, st); err != nil {
+	if err := updateConsoleState(c.Project.Repo, c.SessionID, func(st *consoleState) {
+		st.PID, st.Machine, st.Running, st.NoWeb = os.Getpid(), c.Machine, true, !c.Web
+	}); err != nil {
 		return err
 	}
 	// SIGTERM or SIGHUP (the terminal closed) ends the session as /exit
@@ -89,8 +89,8 @@ func RunConsole(ctx context.Context, c ConsoleConfig) error {
 		}
 	}()
 	if err := c.Driver.Start(ctx, c.SessionID, c.Resume, h.onReport); err != nil {
-		st.Running = false // nothing runs: not a crashed host for the next one
-		if werr := writeConsoleState(c.Project.Repo, c.SessionID, st); werr != nil {
+		// Nothing runs: not a crashed host for the next one.
+		if werr := updateConsoleState(c.Project.Repo, c.SessionID, func(st *consoleState) { st.Running = false }); werr != nil {
 			c.Status.Printf("console: %v", werr)
 		}
 		return fmt.Errorf("start %s: %w", c.Program, err)
@@ -115,11 +115,10 @@ func RunConsole(ctx context.Context, c ConsoleConfig) error {
 	if err := <-clientDone; err != nil {
 		c.Status.Printf("console: the terminal: %v", err)
 	}
-	if st, err := readConsoleState(c.Project.Repo, h.id); err == nil { // the latest session, after a /clear
-		st.Running = false
-		if err := writeConsoleState(c.Project.Repo, h.id, st); err != nil {
-			c.Status.Printf("console: %v", err) // a stale "running" only reads as a crash later
-		}
+	// The latest session's, after a /clear; a stale "running" only reads
+	// as a crash later.
+	if err := updateConsoleState(c.Project.Repo, h.id, func(st *consoleState) { st.Running = false }); err != nil {
+		c.Status.Printf("console: %v", err)
 	}
 	s = f.s
 	s.Client.Close()

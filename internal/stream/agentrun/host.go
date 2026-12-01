@@ -901,14 +901,13 @@ func (h *host) cleared(next string) {
 	}
 	h.id = next
 	h.written = nil
-	if err := writeConsoleState(h.cfg.Project.Repo, next, consoleState{PID: os.Getpid(), Machine: h.cfg.Machine, Running: true, NoWeb: !h.cfg.Web}); err != nil {
+	if err := updateConsoleState(h.cfg.Project.Repo, next, func(st *consoleState) {
+		st.PID, st.Machine, st.Running, st.NoWeb = os.Getpid(), h.cfg.Machine, true, !h.cfg.Web
+	}); err != nil {
 		h.cfg.Status.Printf("console: %v", err)
 	}
-	if st, err := readConsoleState(h.cfg.Project.Repo, old); err == nil {
-		st.Running = false
-		if err := writeConsoleState(h.cfg.Project.Repo, old, st); err != nil {
-			h.cfg.Status.Printf("console: %v", err)
-		}
+	if err := updateConsoleState(h.cfg.Project.Repo, old, func(st *consoleState) { st.Running = false }); err != nil {
+		h.cfg.Status.Printf("console: %v", err)
 	}
 	h.cfg.Status.Printf("console: session %s cleared; continued as %s", old, next)
 	if h.console {

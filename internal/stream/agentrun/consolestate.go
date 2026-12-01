@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/entireio/entire-stream/internal/livestream"
@@ -45,6 +46,22 @@ func readConsoleState(repo, id string) (consoleState, error) {
 		return st, fmt.Errorf("read the console state: %w", err)
 	}
 	return st, nil
+}
+
+// consoleStateMu serializes the console state's read-modify-writes: the
+// deliverer saves seqs while the host's loop saves the running flag.
+var consoleStateMu sync.Mutex
+
+// updateConsoleState changes id's state with change and saves it.
+func updateConsoleState(repo, id string, change func(*consoleState)) error {
+	consoleStateMu.Lock()
+	defer consoleStateMu.Unlock()
+	st, err := readConsoleState(repo, id)
+	if err != nil {
+		return err
+	}
+	change(&st)
+	return writeConsoleState(repo, id, st)
 }
 
 // writeConsoleState replaces id's state durably: written, synced, renamed.
@@ -132,9 +149,7 @@ func (d *deliverer) deliver(ctx context.Context, p livestream.ConsoleCommand) {
 		case <-time.After(wait):
 		}
 	}
-	st, _ := readConsoleState(d.repo, d.id) //nolint:errcheck // reported on load
-	st.LastSeq = p.Seq
-	if err := writeConsoleState(d.repo, d.id, st); err != nil {
+	if err := updateConsoleState(d.repo, d.id, func(st *consoleState) { st.LastSeq = p.Seq }); err != nil {
 		// Unsaved, the prompt could be written twice after a crash: don't
 		// write it (the page shows it sent; the transcript shows it never
 		// arrived, as for a crash).

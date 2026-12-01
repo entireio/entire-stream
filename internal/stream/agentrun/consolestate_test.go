@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -103,5 +104,35 @@ func TestDeliverRetriesAFailedAck(t *testing.T) {
 	d.deliver(t.Context(), livestream.ConsoleCommand{Seq: 1, Text: "p"})
 	if calls != 3 || written != 1 {
 		t.Fatalf("acks %d writes %d, want 3 and 1", calls, written)
+	}
+}
+
+// The deliverer's seq and the host's running flag are saved from two
+// goroutines: neither update loses the other's.
+func TestConsoleStateUpdatesDontLoseEachOther(t *testing.T) {
+	repo := t.TempDir()
+	const n = 100
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := int64(1); i <= n; i++ {
+			if err := updateConsoleState(repo, consoleID, func(st *consoleState) { st.LastSeq = i }); err != nil {
+				t.Error(err)
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := range n {
+			if err := updateConsoleState(repo, consoleID, func(st *consoleState) { st.Running, st.PID = true, i+1 }); err != nil {
+				t.Error(err)
+			}
+		}
+	}()
+	wg.Wait()
+	st, err := readConsoleState(repo, consoleID)
+	if err != nil || st.LastSeq != n || st.PID != n || !st.Running {
+		t.Fatalf("state %+v %v: an update was lost", st, err)
 	}
 }
