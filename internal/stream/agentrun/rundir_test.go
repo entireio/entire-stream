@@ -12,6 +12,9 @@ import (
 	"testing"
 )
 
+// linuxOS is runtime.GOOS on Linux.
+const linuxOS = "linux"
+
 func TestRunDirIsPrivate(t *testing.T) {
 	base := t.TempDir()
 	t.Setenv("XDG_RUNTIME_DIR", "")
@@ -27,7 +30,7 @@ func TestRunDirIsPrivate(t *testing.T) {
 	if want := filepath.Join(base, fmt.Sprintf("entire-stream-%d", os.Getuid())); dir != want {
 		t.Fatalf("dir %s, want %s", dir, want)
 	}
-	if runtime.GOOS == "linux" {
+	if runtime.GOOS == linuxOS {
 		xdg := t.TempDir()
 		t.Setenv("XDG_RUNTIME_DIR", xdg)
 		if dir, err := RunDir(); err != nil || dir != filepath.Join(xdg, "entire-stream") {

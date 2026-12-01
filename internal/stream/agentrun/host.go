@@ -169,6 +169,7 @@ type host struct {
 	loginOut    bool        // the login expired; shown once until it works again
 	onLogin     func()      // the login works again: RunConsole restarts the transcript streams if they stopped
 	onTerminals func(n int) // the terminal count changed (the registry entry's)
+	awake       *keepAwake  // no idle sleep while a turn runs
 	// endWhenAlone ends the session when its last terminal leaves: a host
 	// in the command's own process (no socket to come back to).
 	endWhenAlone bool
@@ -197,6 +198,7 @@ func newHost(parent context.Context, cfg ConsoleConfig, api *livestream.Client) 
 		phase: phaseIdle, perms: map[string]*PermissionView{}, subagents: map[string]bool{}, terms: map[*termConn]bool{},
 		lastTick: time.Now(), unavailable: map[string]bool{}}
 	h.api.Store(api)
+	h.awake = newKeepAwake(cfg.Agent, cfg.Status.Line)
 	h.calls = newCallQueue(qctx, cfg.Status.Line)
 	return h
 }
@@ -381,6 +383,7 @@ func (h *host) report(r Report) {
 				id = fmt.Sprintf("turn-%d", time.Now().UnixNano())
 			}
 			h.phase, h.turnID, h.interruptBy = phaseActive, id, ""
+			h.awake.start()
 			h.event("turn.start", map[string]string{"turnId": id})
 			h.broadcast(wireMsg{Type: msgTurn, Turn: &TurnView{ID: id, Active: true}})
 		}
@@ -466,6 +469,7 @@ func (h *host) turnEnded(reason TurnReason) {
 	h.phase, h.turnID, h.interruptBy = phaseIdle, "", ""
 	clear(h.subagents)
 	h.running = slices.DeleteFunc(h.running, func(s RunningSubagent) bool { return !s.Background }) // a foreground one ends with its turn
+	h.awake.stop()
 }
 
 func (h *host) interrupt(by, turnID string) {
@@ -1035,6 +1039,7 @@ func (h *host) finish() error {
 		h.turnEnded(TurnInterrupted)
 	}
 	h.phase = phaseStopped
+	h.awake.stop()
 	for range h.terms {
 		h.event("terminal.detached", map[string]string{keyMachine: h.cfg.Machine})
 	}
