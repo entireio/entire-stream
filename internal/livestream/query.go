@@ -34,10 +34,10 @@ type ReadError struct {
 	StatusCode int    // HTTP status
 	Code       string // the server's error code; may be empty
 	Message    string // the server's message, or the start of its body
-	// Body is the whole answer (within the call's limit), never printed:
-	// callers read fields a refusal carries (the machine of a 409
-	// host_connected).
-	Body []byte
+	// Detail is the refusal's "detail" when it is a string: the value a
+	// client needs (the other machine of a 409 host_connected), never
+	// printed as the message.
+	Detail string
 }
 
 func (e *ReadError) Error() string {
@@ -180,7 +180,7 @@ func (c *Client) call(ctx context.Context, method, path string, query url.Values
 			}
 		default:
 			res := parseResponse(status, data)
-			return &ReadError{StatusCode: status, Code: res.code, Message: res.message, Body: data}
+			return &ReadError{StatusCode: status, Code: res.code, Message: res.message, Detail: refusalDetail(data)}
 		}
 	}
 }
@@ -229,4 +229,16 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 		return 0, "", nil, fmt.Errorf("an answer (%d) over %d bytes", res.StatusCode, limit)
 	}
 	return res.StatusCode, parseResponse(res.StatusCode, data).code, data, nil
+}
+
+// refusalDetail is a compact error's "detail" when it is a string, else "".
+func refusalDetail(data []byte) string {
+	var v struct {
+		Detail json.RawMessage `json:"detail"`
+	}
+	var detail string
+	if json.Unmarshal(data, &v) != nil || json.Unmarshal(v.Detail, &detail) != nil {
+		return ""
+	}
+	return detail
 }
