@@ -332,3 +332,40 @@ func TestListLiveFlagsAfterThePaths(t *testing.T) {
 		t.Fatalf("an unknown flag after the paths: %v", err)
 	}
 }
+
+// The console sessions running on this machine follow the server's table,
+// each with how to reattach; --json lists them as "hosts".
+func TestListLiveShowsThisMachinesHosts(t *testing.T) {
+	dir := streamtest.Checkout(t)
+	_, api := newLiveList(t, `{"sessions":[]}`)
+	streamtest.LiveEnv(t, dir, "", api, filepath.Join(t.TempDir(), "claude-home"))
+	run, err := agentrun.RunDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := agentrun.HostEntry{Session: "s-here", Agent: "Claude", Program: "claude", Checkout: "/home/dev/widgets",
+		Socket: agentrun.SocketPath(run, "s-here"), PID: os.Getpid(), Machine: "devbox", Terminals: 1}
+	if err := os.WriteFile(e.Socket, nil, 0o600); err != nil { // stands for the socket
+		t.Fatal(err)
+	}
+	if err := agentrun.RegisterHost(e); err != nil {
+		t.Fatal(err)
+	}
+	out, err := listLive(t, liveFlag)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "no live sessions\n\nRunning on this machine:\n" +
+		"SESSION  AGENT   CHECKOUT           TERMINALS  REATTACH\n" +
+		"s-here   Claude  /home/dev/widgets  1          entire stream claude:s-here\n"
+	if out != want {
+		t.Fatalf("printed\n%s\nwant\n%s", out, want)
+	}
+	out, err = listLive(t, liveFlag, jsonFlag)
+	var got struct {
+		Hosts []map[string]any `json:"hosts"`
+	}
+	if err != nil || json.Unmarshal([]byte(out), &got) != nil || len(got.Hosts) != 1 || got.Hosts[0]["session"] != "s-here" || got.Hosts[0]["socket"] != nil {
+		t.Fatalf("printed %s (%v)", out, err)
+	}
+}

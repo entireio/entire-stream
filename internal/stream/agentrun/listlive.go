@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -50,7 +51,7 @@ func ListLive(ctx context.Context, o ListLiveOptions, paths []string, out, errou
 		if len(touching) == 0 {
 			fmt.Fprintln(errout, "no files changed in the working tree; name the paths after --touching")
 			if o.JSON {
-				return writeListErr(writeLiveJSON(out, nil, marks{}))
+				return writeListErr(writeLiveJSON(out, nil, marks{}, nil))
 			}
 			return nil
 		}
@@ -66,12 +67,16 @@ func ListLive(ctx context.Context, o ListLiveOptions, paths []string, out, errou
 	if id, ok, err := creds.AccountID(ctx); err == nil && ok {
 		m.account = id
 	}
+	hosts, err := Hosts()
+	if err != nil {
+		fmt.Fprintf(errout, "this machine's console sessions: %v\n", err)
+	}
 	if o.JSON {
-		return writeListErr(writeLiveJSON(out, sessions, m))
+		return writeListErr(writeLiveJSON(out, sessions, m, hosts))
 	}
 	if len(sessions) == 0 {
 		_, err := fmt.Fprintln(out, "no live sessions")
-		return writeListErr(err)
+		return writeListErr(errors.Join(err, writeHosts(out, hosts)))
 	}
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	header := []string{"SESSION", "AGENT", "OWNER", "LAST EVENT"}
@@ -104,7 +109,40 @@ func ListLive(ctx context.Context, o ListLiveOptions, paths []string, out, errou
 		row = append(row, t)
 		fmt.Fprintln(w, strings.Join(row, "\t"))
 	}
-	return writeListErr(w.Flush())
+	return writeListErr(errors.Join(w.Flush(), writeHosts(out, hosts)))
+}
+
+// writeHosts lists the console sessions running on this machine (their
+// hosts), attached or not, with how to reattach; nothing when none runs.
+func writeHosts(out io.Writer, hosts []HostEntry) error {
+	if len(hosts) == 0 {
+		return nil
+	}
+	fmt.Fprint(out, "\nRunning on this machine:\n")
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "SESSION\tAGENT\tCHECKOUT\tTERMINALS\tREATTACH")
+	for _, e := range hosts {
+		n := "detached"
+		if e.Terminals > 0 {
+			n = strconv.Itoa(e.Terminals)
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\tentire stream %s\n", column(e.Session), column(e.Agent), column(e.Checkout), n, column(e.Ref()))
+	}
+	return w.Flush() //nolint:wrapcheck // writeListErr says what failed
+}
+
+// listedHost is a host in list --live --json: its entry without the
+// socket's path.
+type listedHost struct {
+	Session   string    `json:"session"`
+	Agent     string    `json:"agent"`
+	Program   string    `json:"program"`
+	Checkout  string    `json:"checkout"`
+	PID       int       `json:"pid"`
+	Machine   string    `json:"machine"`
+	Started   time.Time `json:"started"`
+	Terminals int       `json:"terminals"`
+	Reattach  string    `json:"reattach"`
 }
 
 // marks is what list --live adds to the server's sessions: which are the
@@ -137,7 +175,7 @@ func (m marks) you(s livestream.LiveSession) bool {
 // (sessionsource.MisleadingRune: bidi overrides, zero-width ones, line
 // separators, controls JSON leaves raw) and invalid UTF-8 escaped as
 // \uXXXX: the same JSON, which shows as it is.
-func writeLiveJSON(out io.Writer, sessions []livestream.LiveSession, m marks) error {
+func writeLiveJSON(out io.Writer, sessions []livestream.LiveSession, m marks, hosts []HostEntry) error {
 	raw := make([]json.RawMessage, len(sessions))
 	for i, s := range sessions {
 		var fields map[string]json.RawMessage
@@ -158,7 +196,16 @@ func writeLiveJSON(out io.Writer, sessions []livestream.LiveSession, m marks) er
 		}
 		raw[i] = b
 	}
-	data, err := json.Marshal(map[string]any{"sessions": raw})
+	doc := map[string]any{"sessions": raw}
+	if len(hosts) > 0 {
+		listed := make([]listedHost, 0, len(hosts))
+		for _, e := range hosts {
+			listed = append(listed, listedHost{Session: e.Session, Agent: e.Agent, Program: e.Program, Checkout: e.Checkout, PID: e.PID,
+				Machine: e.Machine, Started: e.Started, Terminals: e.Terminals, Reattach: "entire stream " + e.Ref()})
+		}
+		doc["hosts"] = listed
+	}
+	data, err := json.Marshal(doc)
 	if err != nil {
 		return err //nolint:wrapcheck // writeErr says what failed
 	}
