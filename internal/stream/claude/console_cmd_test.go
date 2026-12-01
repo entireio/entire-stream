@@ -503,3 +503,38 @@ func TestConsoleNothingLostBeforeTheSessionOpens(t *testing.T) {
 		t.Fatalf("a call was dropped:\n%s", streamtest.StatusLogs(t, c.repo))
 	}
 }
+
+// A session run with --no-web stays view-only when it is resumed
+// (claude:<id>), though the flag isn't given again.
+func TestConsoleNoWebKeptOnResume(t *testing.T) {
+	c := startConsoleCmd(t, streamtest.ConsoleOptions{}, okTurn, "--no-web")
+	id := c.run.SessionID(t)
+	c.say(t, "hello")
+	c.waitOut(t, "Claude: ok\n")
+	if err := c.exit(t); err != nil {
+		t.Fatal(err)
+	}
+	out := &streamtest.SyncBuffer{}
+	inR, inW := io.Pipe()
+	done := make(chan error, 1)
+	go func() { done <- Run(t.Context(), []string{"--", resumeOption, id}, inR, out, out) }() // claude:<id>
+	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(out.String(), "web control: view-only"); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("no view-only status:\n%s", out.String())
+		}
+	}
+	c.console.WebPrompt(id, "from the web")
+	if _, err := io.WriteString(inW, "from here\n"); err != nil {
+		t.Fatal(err)
+	}
+	streamtest.WaitFor(t, "the terminal's prompt", func() bool { return slices.Contains(c.run.Prompts(t), "from here") })
+	if err := inW.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(c.run.Prompts(t), "from the web") {
+		t.Fatal("a resumed --no-web session took a web prompt")
+	}
+}

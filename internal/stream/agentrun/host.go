@@ -1009,7 +1009,7 @@ func (h *host) cleared(next string) {
 	}
 	h.id = next
 	h.written = nil
-	if err := writeConsoleState(h.cfg.Project.Repo, next, consoleState{PID: os.Getpid(), Machine: h.cfg.Machine, Running: true}); err != nil {
+	if err := writeConsoleState(h.cfg.Project.Repo, next, consoleState{PID: os.Getpid(), Machine: h.cfg.Machine, Running: true, NoWeb: !h.cfg.Web}); err != nil {
 		h.cfg.Status.Printf("console: %v", err)
 	}
 	if st, err := readConsoleState(h.cfg.Project.Repo, old); err == nil {

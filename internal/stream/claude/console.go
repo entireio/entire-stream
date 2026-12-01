@@ -177,6 +177,9 @@ func console(ctx context.Context, o claudeOptions, id string, resume bool, in io
 	if err != nil {
 		return err
 	}
+	if resume && !o.noWeb && agentrun.SavedNoWeb(project.Repo, id) {
+		o.noWeb = true // it ran with --no-web: still view-only
+	}
 	status := agentrun.NewStatus(errout, "Claude", claudeBinName, "")
 	dir := agentrun.LaunchDir(project.Repo)
 	nudge := make(chan struct{}, 1)

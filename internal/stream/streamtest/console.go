@@ -452,6 +452,9 @@ func (c *Console) state(w http.ResponseWriter, r *http.Request) {
 	}
 	c.turn[id] = consoleTurn{TurnID: body.TurnID, Phase: body.Phase}
 	c.states[id] = append(c.states[id], data)
+	if body.Phase == "ended" { // the host left: another may take the session
+		delete(c.host, id)
+	}
 	writeJSON(w, http.StatusOK, map[string]bool{"hostOnline": true})
 }
 
