@@ -225,3 +225,19 @@ func TestClientStatusLine(t *testing.T) {
 	r.hostSends(t, wireMsg{Type: msgStatus, Status: &StatusView{Phase: "idle", Mode: "Auto mode", Agent: "Claude Code 2.1.333", WebControl: "on"}})
 	waitOutput(t, r, "· idle · Auto mode · Claude Code 2.1.333 · web control: on\n")
 }
+
+// A host that dies without saying the session ended (killed): the
+// terminal says so, with how to resume, on lines of their own.
+func TestClientHostGone(t *testing.T) {
+	r := runClient(t)
+	r.hostSends(t, wireMsg{Type: msgHistory, Ref: "claude:s1", Machine: "devbox", Path: "/r"})
+	if err := r.host.Close(); err != nil {
+		t.Fatal(err)
+	}
+	err := <-r.done
+	r.done <- nil // for the cleanup
+	if code, ok := errors.AsType[*ExitCodeError](err); !ok || code.Code != 1 {
+		t.Fatalf("run = %v, want exit 1", err)
+	}
+	waitOutput(t, r, "✗ Session ended unexpectedly on devbox\n  → Run entire stream claude:s1 in /r\n")
+}

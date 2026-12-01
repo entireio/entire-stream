@@ -34,8 +34,10 @@ type termClient struct {
 	sent     []string       // prompts sent, not yet echoed back by the host
 	code     int            // the agent's exit status, when the host said it failed
 	ref      string         // the session's reference, to reattach
-	ended    bool           // the host said the session ended
-	detached bool           // this terminal asked to detach
+	machine  string         // the host's machine and checkout
+	path     string
+	ended    bool // the host said the session ended
+	detached bool // this terminal asked to detach
 }
 
 // ErrDetached is a terminal that detached: the session keeps running.
@@ -220,12 +222,23 @@ func (c *termClient) detach(send func(wireMsg)) {
 // ended (nil, or the agent's exit status), or this terminal detached.
 func (c *termClient) closed() error {
 	c.mu.Lock()
-	ended, code, detached, ref := c.ended, c.code, c.detached, c.ref
+	ended, code, detached, ref, machine, path := c.ended, c.code, c.detached, c.ref, c.machine, c.path
 	c.mu.Unlock()
 	switch {
 	case !ended && detached:
 		c.print("Detached. Session keeps running. Reattach: entire stream " + ref + "\n")
 		return ErrDetached
+	case !ended && ref == "": // closed before it said anything (it refused this terminal)
+		return nil
+	case !ended: // the host died (killed): no end said
+		if c.line != nil {
+			c.line.SetPrompt("") // the shell's prompt comes on a line of its own
+		}
+		program, session, _ := strings.Cut(ref, ":")
+		var b strings.Builder
+		PrintFailure(&b, Failure{Kind: FailHostGone, Program: program, Session: session, Machine: machine, Path: path})
+		c.print(b.String())
+		return &ExitCodeError{Code: 1, Agent: "entire stream"} // said: nothing more to print
 	case code != 0:
 		return &ExitCodeError{Code: code, Agent: c.program}
 	}
@@ -283,7 +296,7 @@ func (c *termClient) render(m wireMsg) {
 	switch m.Type {
 	case msgHistory:
 		c.mu.Lock()
-		c.ref = m.Ref
+		c.ref, c.machine, c.path = m.Ref, m.Machine, m.Path
 		c.mu.Unlock()
 		for _, h := range m.Lines {
 			c.render(h)

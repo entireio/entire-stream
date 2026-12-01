@@ -100,7 +100,8 @@ func (h *host) welcome(c *termConn) {
 	h.terms[c] = true
 	h.event("terminal.attached", map[string]string{keyMachine: h.cfg.Machine})
 	h.terminalsChanged()
-	c.send(wireMsg{Type: msgHistory, Lines: slices.Clone(h.history), Ref: h.cfg.Program + ":" + h.id})
+	c.send(wireMsg{Type: msgHistory, Lines: slices.Clone(h.history), Ref: h.cfg.Program + ":" + h.id,
+		Machine: h.cfg.Machine, Path: h.cfg.Project.Repo})
 	c.send(wireMsg{Type: msgCommands, Commands: h.commands})
 	c.send(wireMsg{Type: msgStatus, Status: h.status()})
 	h.dirty()

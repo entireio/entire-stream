@@ -17,8 +17,10 @@ type wireMsg struct {
 	Turn       *TurnView       `json:"turn,omitempty"`
 	Status     *StatusView     `json:"status,omitempty"`
 	Commands   []SlashCommand  `json:"commands,omitempty"`
-	Code       int             `json:"code,omitempty"` // ended: the agent's exit status when it failed
-	Ref        string          `json:"ref,omitempty"`  // history: the session's reference (claude:<id>), to reattach
+	Code       int             `json:"code,omitempty"`    // ended: the agent's exit status when it failed
+	Ref        string          `json:"ref,omitempty"`     // history: the session's reference (claude:<id>), to reattach
+	Machine    string          `json:"machine,omitempty"` // history: the host's machine and checkout, for a host gone
+	Path       string          `json:"path,omitempty"`
 	// client → host
 	Text      string `json:"text,omitempty"`
 	RequestID string `json:"requestId,omitempty"`
