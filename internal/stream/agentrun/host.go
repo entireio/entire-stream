@@ -875,7 +875,12 @@ func (h *host) connected(err error, open bool) error {
 		h.loginExpired()
 	default:
 		if other, ok := errors.AsType[*livestream.HostConnectedError](err); ok {
-			h.cfg.refuse(h.failure(Failure{Kind: FailHostConnected, Machine: other.Machine}))
+			// On this machine with no host of the session running: a host
+			// that crashed, which entire-api holds the session for until
+			// its heartbeats stop for 45 s.
+			_, live := FindHost(h.id)
+			stale := other.Machine == h.cfg.Machine && !live
+			h.cfg.refuse(h.failure(Failure{Kind: FailHostConnected, Machine: other.Machine, Stale: stale}))
 			h.cfg.Status.Printf("console: session %s: %v", h.id, err)
 			return errRefusedPrinted // the message is out: nothing more to print
 		}

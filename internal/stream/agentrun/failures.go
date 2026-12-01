@@ -53,6 +53,7 @@ type Failure struct {
 	Command       string      `json:"command,omitempty"`       // "/config"
 	Outcome       string      `json:"outcome,omitempty"`       // "Allowed in terminal" (terminal only)
 	Long          bool        `json:"long,omitempty"`          // network: down for over 2 minutes
+	Stale         bool        `json:"stale,omitempty"`         // host_connected: that host, on this machine, crashed (entire-api holds the session for it a while)
 	Update        string      `json:"update,omitempty"`        // "claude update"
 	Install       string      `json:"install,omitempty"`       // the install command
 	Onboard       string      `json:"onboard,omitempty"`       // the onboarding command
@@ -84,6 +85,9 @@ func (f Failure) Message() (what, fix string) {
 	case FailPermissionExpired:
 		return "Expired: the turn ended before an answer", f.Agent + " will ask again if it still needs it"
 	case FailHostConnected:
+		if f.Stale {
+			return "The previous host on " + f.Machine + " stopped; Entire will release the session within a minute. Try again shortly", ""
+		}
 		return "This session is already running on " + f.Machine, "Run " + f.ref() + " there to attach; entire stream list --live shows where"
 	case FailClaudeVersion:
 		if f.Version == "" {

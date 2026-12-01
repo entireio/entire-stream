@@ -36,6 +36,7 @@ func TestFailureCatalogue(t *testing.T) {
 		{with(FailOtherWindow, func(f *Failure) { f.Outcome = "Denied on web" }), "Denied on web", ""},
 		{with(FailPermissionExpired, nil), "Expired: the turn ended before an answer", "Claude will ask again if it still needs it"},
 		{with(FailHostConnected, nil), "This session is already running on devbox", "Run " + ref + " there to attach; entire stream list --live shows where"},
+		{with(FailHostConnected, func(f *Failure) { f.Stale = true }), "The previous host on devbox stopped; Entire will release the session within a minute. Try again shortly", ""},
 		{with(FailClaudeVersion, func(f *Failure) { f.Version = "2.1.300" }), "Claude Code 2.1.300 found; the console needs ≥ 2.1.333", "Run claude update, then rerun entire stream claude --console"},
 		{with(FailClaudeVersion, nil), "Claude Code not found on PATH; the console needs ≥ 2.1.333", "Install it (curl -fsSL https://claude.ai/install.sh | bash), then rerun entire stream claude --console"},
 		{with(FailRepoNotOnboarded, nil), "This repo isn't on Entire yet", "Run entire repo mirror add /gh/acme/widgets, then check it with entire repo view --json (" + OnboardDocs + ")"},

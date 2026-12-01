@@ -59,3 +59,28 @@ func TestConsoleHostCrashLeavesNoClaude(t *testing.T) {
 		})
 	}
 }
+
+// Right after a host crashed, entire-api still holds the session for it
+// (until 45 s without a heartbeat): the refusal says so, rather than that
+// the session runs on this very machine.
+func TestConsoleRestartRightAfterACrash(t *testing.T) {
+	c := startConsoleCmd(t, streamtest.ConsoleOptions{}, okTurn)
+	id := c.run.SessionID(t)
+	host, ok := agentrun.FindHost(id)
+	if !ok {
+		t.Fatal("no host")
+	}
+	if err := syscall.Kill(host.PID, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	<-c.done //nolint:errcheck // its terminal sees the host gone
+	c.done <- nil
+	out := &streamtest.SyncBuffer{}
+	if err := Run(t.Context(), []string{"--", resumeOption, id}, strings.NewReader(""), out, out); err == nil {
+		t.Fatal("a second host took the session entire-api still holds")
+	}
+	want := "✗ The previous host on " + c.machine + " stopped; Entire will release the session within a minute. Try again shortly\n"
+	if !strings.Contains(out.String(), want) {
+		t.Fatalf("printed\n%s\nwant\n%s", out.String(), want)
+	}
+}
