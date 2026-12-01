@@ -190,7 +190,15 @@ func console(ctx context.Context, o claudeOptions, id string, resume bool, in io
 		Options: o.Options, Project: project, Status: status, Agent: "Claude", Product: "Claude Code", Program: claudeBinName,
 		SessionID: id, Resume: resume, Web: !o.noWeb, Driver: d, SkipsPermissions: skipsPermissions(o.args),
 		MinVersion: agent.MinConsoleVersion, Update: claudeUpdate, Install: claudeInstall, In: in, Out: out,
-		Follow: func(ctx context.Context, _ string, st *agentrun.LinkStarter, end <-chan struct{}) error {
+		Follow: func(ctx context.Context, id string, st *agentrun.LinkStarter, end <-chan struct{}) error {
+			session := session
+			if id != session.ID { // the session /clear continued in, in the same folder
+				next, err := agent.Expect(cfg, dir, id)
+				if err != nil {
+					return fmt.Errorf("the cleared Claude session's next: %w", err)
+				}
+				session = next
+			}
 			if err := agent.Follow(ctx, cfg, session, st, end); err != nil {
 				return fmt.Errorf("follow Claude session %s: %w", session.ID, err)
 			}

@@ -451,3 +451,37 @@ func resolved(t *testing.T, dir string) string {
 	}
 	return r
 }
+
+func TestConsoleClearFollowsTheNewSession(t *testing.T) {
+	const next = "9d1e8c70-2a4b-4f6e-8c0d-1e2f3a4b5c6d"
+	sc := streamtest.ClaudeScenario{Turns: map[string][]streamtest.FakeStep{
+		"/clear": {{Reset: next}},
+		"*":      {{Text: "ok"}},
+	}}
+	c := startConsoleCmd(t, streamtest.ConsoleOptions{}, sc)
+	old := c.run.SessionID(t)
+	c.say(t, "hello")
+	c.waitOut(t, "Claude: ok\n")
+	c.say(t, "/clear")
+	c.waitOut(t, "· Cleared · continued in a new session ("+next+")\n")
+	c.say(t, "after the clear")
+	streamtest.WaitFor(t, "the reply after the clear", func() bool { return strings.Count(c.out.String(), "Claude: ok\n") == 2 })
+	streamtest.WaitFor(t, "the new session's channel", func() bool { return c.console.Connected(next) })
+	c.console.WebPrompt(next, "from the web")
+	streamtest.WaitFor(t, "the web prompt", func() bool { return slices.Contains(c.run.Prompts(t), "from the web") })
+	if err := c.exit(t); err != nil {
+		t.Fatal(err)
+	}
+	if s := c.console.Stored(old); len(s) == 0 || s[len(s)-1] != streamtest.KindClose {
+		t.Fatalf("old session %v: want closed", s)
+	}
+	if s := c.console.Stored(next); len(s) < 2 || s[0] != streamtest.KindOpen {
+		t.Fatalf("new session %v: want streamed", s)
+	}
+	if !slices.Contains(c.console.Events(old), "session.cleared") {
+		t.Fatalf("old session's events %v", c.console.Events(old))
+	}
+	if b := string(c.console.EventBody(old, "session.cleared")); b != `{"nextSessionId":"`+next+`"}` {
+		t.Fatalf("session.cleared %s", b)
+	}
+}

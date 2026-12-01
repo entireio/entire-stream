@@ -76,9 +76,10 @@ func RunConsole(ctx context.Context, c ConsoleConfig) error {
 	if c.SkipsPermissions {
 		h.warnSkip()
 	}
-	f := &following{c: c, h: h, s: s}
+	f := &following{c: c, h: h, s: s, id: c.SessionID}
 	f.start(ctx)
 	h.onLogin = func() { f.restart(ctx) }
+	h.switchTo = func(id string) error { return f.switchTo(ctx, id) }
 
 	local, remote := net.Pipe()
 	h.attach(local)
@@ -92,9 +93,9 @@ func RunConsole(ctx context.Context, c ConsoleConfig) error {
 	if err := <-clientDone; err != nil {
 		c.Status.Printf("console: the terminal: %v", err)
 	}
-	if st, err := readConsoleState(c.Project.Repo, c.SessionID); err == nil {
+	if st, err := readConsoleState(c.Project.Repo, h.id); err == nil { // the latest session, after a /clear
 		st.Running = false
-		if err := writeConsoleState(c.Project.Repo, c.SessionID, st); err != nil {
+		if err := writeConsoleState(c.Project.Repo, h.id, st); err != nil {
 			c.Status.Printf("console: %v", err) // a stale "running" only reads as a crash later
 		}
 	}
@@ -118,16 +119,26 @@ type following struct {
 	c      ConsoleConfig
 	h      *host
 	s      *Streaming
+	id     string // the session followed: a /clear moves it
 	stop   context.CancelFunc
 	end    chan struct{}
+	result chan error
+	ended  []endedFollow // sessions /clear left, settling
+}
+
+// endedFollow is a session /clear left: its Follow ends once its
+// transcript settled.
+type endedFollow struct {
+	id     string
+	stop   context.CancelFunc
 	result chan error
 }
 
 func (f *following) start(ctx context.Context) {
 	fctx, stop := context.WithCancel(ctx)
 	f.stop, f.end, f.result = stop, make(chan struct{}), make(chan error, 1)
-	end, result, s := f.end, f.result, f.s
-	go func() { result <- f.c.Follow(fctx, f.c.SessionID, s.Starter, end) }()
+	end, result, s, id := f.end, f.result, f.s, f.id
+	go func() { result <- f.c.Follow(fctx, id, s.Starter, end) }()
 	// The transcript client's own 401 says the same as the channel's.
 	go func() {
 		select {
@@ -149,7 +160,7 @@ func (f *following) restart(ctx context.Context) {
 	}
 	f.stop() // its streams stay open
 	if err := <-f.result; err != nil {
-		f.c.Status.Printf("follow %s session %s: %v", f.c.Agent, f.c.SessionID, err)
+		f.c.Status.Printf("follow %s session %s: %v", f.c.Agent, f.id, err)
 	}
 	f.s.Client.Close()
 	s, err := StartStreaming(ctx, f.c.Options, f.c.Project, f.c.SessionID, f.c.Status, "entire stream "+f.c.Program+" --console")
@@ -162,13 +173,30 @@ func (f *following) restart(ctx context.Context) {
 	f.start(ctx)
 }
 
-// finish ends the transcript: it settles, then session.close.
+// switchTo follows session id, which /clear continued in: claimed on the
+// stream client, followed from its first line; the old session's
+// transcript settles and closes in the background.
+func (f *following) switchTo(ctx context.Context, id string) error {
+	if err := f.s.Client.Claim(id); err != nil {
+		return fmt.Errorf("claim session %s: %w", id, err)
+	}
+	close(f.end)
+	f.ended = append(f.ended, endedFollow{id: f.id, stop: f.stop, result: f.result})
+	f.id = id
+	f.start(ctx)
+	return nil
+}
+
+// finish ends the transcripts: each settles, then session.close.
 func (f *following) finish() {
 	close(f.end)
-	if err := <-f.result; err != nil {
-		f.c.Status.Printf("follow %s session %s: %v", f.c.Agent, f.c.SessionID, err)
+	f.ended = append(f.ended, endedFollow{id: f.id, stop: f.stop, result: f.result})
+	for _, e := range f.ended {
+		if err := <-e.result; err != nil {
+			f.c.Status.Printf("follow %s session %s: %v", f.c.Agent, e.id, err)
+		}
+		e.stop()
 	}
-	f.stop()
 }
 
 var githubRemote = regexp.MustCompile(`github\.com[:/]([^/]+)/([^/]+?)(\.git)?/?$`)

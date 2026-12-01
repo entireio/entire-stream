@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -84,8 +85,11 @@ type (
 	}
 	evAttach struct{ c *termConn }
 	evGone   struct{ c *termConn }
-	evWeb    struct{ cmd livestream.ConsoleCommand }
-	evWrite  struct {
+	evWeb    struct {
+		id  string // the session whose channel it came on
+		cmd livestream.ConsoleCommand
+	}
+	evWrite struct {
 		seq  int64
 		text string
 	}
@@ -127,10 +131,13 @@ type host struct {
 	terms       map[*termConn]bool
 	history     []wireMsg
 	calls       *callQueue
-	webIn       chan livestream.ConsoleCommand
-	hostID      string          // this host process's ULID: host_id and host/state's hostId
-	after       string          // why the host comes online next: restart, wake, reconnect (host/state's after)
-	unavailable map[string]bool // commands that answered unavailable_headless
+	webIn       chan livestream.ConsoleCommand // the current session's web prompts, to its deliverer
+	chanCtx     context.Context                // the current session's channel and deliverer
+	chanCancel  context.CancelFunc
+	switchTo    func(id string) error // follows the session /clear continued in (RunConsole)
+	hostID      string                // this host process's ULID: host_id and host/state's hostId
+	after       string                // why the host comes online next: restart, wake, reconnect (host/state's after)
+	unavailable map[string]bool       // commands that answered unavailable_headless
 	downSince   time.Time
 	warnedLong  bool
 	lastTick    time.Time
@@ -151,7 +158,7 @@ func newHost(ctx context.Context, cfg ConsoleConfig, api *livestream.Client) *ho
 	}
 	h := &host{cfg: cfg, id: cfg.SessionID, ctx: ctx, cancel: cancel, ev: make(chan any, 256), hostID: hostID,
 		phase: phaseIdle, perms: map[string]*PermissionView{}, subagents: map[string]bool{}, terms: map[*termConn]bool{},
-		webIn: make(chan livestream.ConsoleCommand, 256), lastTick: time.Now(), unavailable: map[string]bool{}}
+		lastTick: time.Now(), unavailable: map[string]bool{}}
 	h.api.Store(api)
 	h.calls = newCallQueue(ctx, cfg.Status.Line)
 	return h
@@ -209,7 +216,9 @@ func (h *host) handle(m any) (done bool) {
 	case evClient:
 		h.fromTerminal(m.c, m.m)
 	case evWeb:
-		h.fromWeb(m.cmd)
+		if m.id == h.id { // not a cleared session's late command
+			h.fromWeb(m.cmd)
+		}
 	case evWrite:
 		h.writePrompt(m.text, m.seq)
 	case evChannel:
@@ -741,18 +750,7 @@ func (q *callQueue) drain(d time.Duration) {
 // it quietly. On a network failure it waits up to 10 s for the channel's
 // first answer.
 func (h *host) connect() error {
-	acks := ackFunc(func(ctx context.Context, id string, seq int64) error { return h.client().Ack(ctx, id, seq) })
-	d := newDeliverer(h.cfg.Project.Repo, h.id, acks, func(seq int64, text string) { h.post(evWrite{seq, text}) }, h.cfg.Status.Line)
-	go func() {
-		for {
-			select {
-			case <-h.ctx.Done():
-				return
-			case p := <-h.webIn:
-				d.deliver(h.ctx, p)
-			}
-		}
-	}()
+	h.serve()
 	err := h.client().PostHostState(h.ctx, h.id, livestream.HostState{HostID: h.hostID, Machine: h.cfg.Machine, Phase: phaseIdle,
 		WebControl: h.cfg.Web, After: h.after})
 	re, refused := errors.AsType[*livestream.ReadError](err)
@@ -778,6 +776,29 @@ func (h *host) connect() error {
 	}
 }
 
+// serve starts the current session's deliverer, under a context of its
+// own that the session's channel shares (a /clear moves both).
+func (h *host) serve() {
+	if h.chanCancel != nil {
+		h.chanCancel()
+	}
+	h.chanCtx, h.chanCancel = context.WithCancel(h.ctx)
+	h.webIn = make(chan livestream.ConsoleCommand, 256)
+	ctx, in := h.chanCtx, h.webIn
+	acks := ackFunc(func(ctx context.Context, id string, seq int64) error { return h.client().Ack(ctx, id, seq) })
+	d := newDeliverer(h.cfg.Project.Repo, h.id, acks, func(seq int64, text string) { h.post(evWrite{seq, text}) }, h.cfg.Status.Line)
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case p := <-in:
+				d.deliver(ctx, p)
+			}
+		}
+	}()
+}
+
 // codeNoLiveSession is entire-api's 404 for a session not open yet.
 const codeNoLiveSession = "no_live_session"
 
@@ -791,23 +812,24 @@ func (h *host) openChannel(first chan<- error) {
 			once.Do(func() { first <- err })
 		}
 	}
+	ctx, id := h.chanCtx, h.id
 	go func() {
 		for {
-			err := h.client().HostChannel(h.ctx, h.id, h.hostID, func(cmd livestream.ConsoleCommand) { h.post(evWeb{cmd}) },
+			err := h.client().HostChannel(ctx, id, h.hostID, func(cmd livestream.ConsoleCommand) { h.post(evWeb{id, cmd}) },
 				func(err error) {
 					answer(err)
 					h.post(evChannel{err})
 				})
 			answer(err)
 			if err == nil {
-				return // the host ended
+				return // the session's channel ended
 			}
 			h.post(evChannel{err})
 			if !errors.Is(err, livestream.ErrUnauthorized) {
 				return
 			}
 			select {
-			case <-h.ctx.Done():
+			case <-ctx.Done():
 				return
 			case <-time.After(loginRetry):
 			}
@@ -957,7 +979,48 @@ func (h *host) finish() error {
 	return nil
 }
 
-func (h *host) cleared(string) {} // Task 18
+// cleared follows /clear: Claude continues as session next in the same
+// process. The old session's stream closes, its control log gets
+// session.cleared, and the host, its channel, its deliverer and its
+// console state move to next.
+func (h *host) cleared(next string) {
+	if next == "" || next == h.id {
+		return
+	}
+	h.event("session.cleared", map[string]string{"nextSessionId": next})
+	h.expirePermissions("session_end")
+	if h.phase == phaseActive {
+		h.turnEnded(TurnCompleted)
+	}
+	if h.console {
+		h.postState("ended") // the old session's last state
+	}
+	old := h.id
+	if h.switchTo != nil {
+		if err := h.switchTo(next); err != nil {
+			h.cfg.Status.Printf("console: follow the cleared session's next %s: %v", next, err)
+		}
+	}
+	h.id = next
+	h.written = nil
+	if err := writeConsoleState(h.cfg.Project.Repo, next, consoleState{PID: os.Getpid(), Machine: h.cfg.Machine, Running: true}); err != nil {
+		h.cfg.Status.Printf("console: %v", err)
+	}
+	if st, err := readConsoleState(h.cfg.Project.Repo, old); err == nil {
+		st.Running = false
+		if err := writeConsoleState(h.cfg.Project.Repo, old, st); err != nil {
+			h.cfg.Status.Printf("console: %v", err)
+		}
+	}
+	h.cfg.Status.Printf("console: session %s cleared; continued as %s", old, next)
+	if h.console {
+		h.serve()
+		h.after = afterRestart
+		h.openChannel(nil)
+	}
+	h.notice("Cleared · continued in a new session (" + next + ")")
+	h.dirty()
+}
 
 func (h *host) permissionAsked(p Permission) {
 	summary, truncated, redacted := Summarize(p.Summary)
@@ -974,7 +1037,7 @@ func (h *host) permissionAsked(p Permission) {
 		h.calls.add("open permission", func(ctx context.Context) error {
 			st, err := h.client().OpenPermission(ctx, id, req, open)
 			if err == nil && st.WebProposal != nil { // proposed before the open reached us (a retried open)
-				h.post(evWeb{livestream.ConsoleCommand{Kind: "permission.answer", RequestID: req, Decision: st.WebProposal.Decision, Reason: st.WebProposal.Reason}})
+				h.post(evWeb{id, livestream.ConsoleCommand{Kind: "permission.answer", RequestID: req, Decision: st.WebProposal.Decision, Reason: st.WebProposal.Reason}})
 			}
 			return err //nolint:wrapcheck // the queue reports it
 		})
