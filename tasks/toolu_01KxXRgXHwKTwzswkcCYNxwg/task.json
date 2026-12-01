@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01KxXRgXHwKTwzswkcCYNxwg",
+  "agent_id": "adda0fd50aa08b24b",
+  "subagent_type": "general-purpose",
+  "task_description": "Spec review console-api-host",
+  "token_usage": {
+    "input_tokens": 44,
+    "cache_creation_tokens": 171945,
+    "cache_read_tokens": 3070588,
+    "output_tokens": 11076,
+    "api_call_count": 22
+  },
+  "started_at": "2026-11-30T18:50:01.873149-08:00",
+  "completed_at": "2026-11-30T18:52:01.724182-08:00"
+}
