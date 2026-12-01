@@ -165,11 +165,12 @@ type host struct {
 	warnedLong  bool
 	lastTick    time.Time
 	stateDirty  bool
-	exitCode    int         // the agent's, once it failed: the command's exit status
-	loginOut    bool        // the login expired; shown once until it works again
-	onLogin     func()      // the login works again: RunConsole restarts the transcript streams if they stopped
-	onTerminals func(n int) // the terminal count changed (the registry entry's)
-	awake       *keepAwake  // no idle sleep while a turn runs
+	exitCode    int           // the agent's, once it failed: the command's exit status
+	loginOut    bool          // the login expired; shown once until it works again
+	onLogin     func()        // the login works again: RunConsole restarts the transcript streams if they stopped
+	onTerminals func(n int)   // the terminal count changed (the registry entry's)
+	awake       *keepAwake    // no idle sleep while a turn runs
+	loopDone    chan struct{} // closed once the loop ended: no terminal attaches any more
 	// endWhenAlone ends the session when its last terminal leaves: a host
 	// in the command's own process (no socket to come back to).
 	endWhenAlone bool
@@ -197,6 +198,7 @@ func newHost(parent context.Context, cfg ConsoleConfig, api *livestream.Client) 
 	h := &host{cfg: cfg, id: cfg.SessionID, ctx: ctx, cancel: cancel, ev: make(chan any, 256), hostID: hostID,
 		phase: phaseIdle, perms: map[string]*PermissionView{}, subagents: map[string]bool{}, terms: map[*termConn]bool{},
 		lastTick: time.Now(), unavailable: map[string]bool{}}
+	h.loopDone = make(chan struct{})
 	h.api.Store(api)
 	h.awake = newKeepAwake(cfg.Agent, cfg.Status.Line)
 	h.calls = newCallQueue(qctx, cfg.Status.Line)
@@ -1030,6 +1032,17 @@ func (h *host) closeTerminals() {
 }
 
 func (h *host) finish() error {
+	close(h.loopDone) // attaching terminals hear the session ended
+	for drained := false; !drained; {
+		select {
+		case m := <-h.ev:
+			if a, ok := m.(evAttach); ok {
+				rejectEnded(a.c)
+			}
+		default:
+			drained = true
+		}
+	}
 	select {
 	case <-h.cfg.Driver.Done():
 	default: // the context ended first: the agent must not outlive the host

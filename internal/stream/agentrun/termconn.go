@@ -68,7 +68,24 @@ func (h *host) attach(conn net.Conn) {
 			h.post(evClient{c, m})
 		}
 	}()
-	h.post(evAttach{c})
+	select {
+	case <-h.loopDone:
+		rejectEnded(c)
+		return
+	default:
+	}
+	select {
+	case h.ev <- evAttach{c}: // finish turns it away if the loop ended meanwhile
+	case <-h.loopDone:
+		rejectEnded(c)
+	}
+}
+
+// rejectEnded tells terminal c, attaching once the session's loop ended,
+// that the session ended.
+func rejectEnded(c *termConn) {
+	c.send(wireMsg{Type: msgEnded})
+	c.close()
 }
 
 // welcome gives a terminal the session so far: history (with any pending

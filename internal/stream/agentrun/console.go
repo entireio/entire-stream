@@ -152,10 +152,10 @@ func RunConsole(ctx context.Context, c ConsoleConfig) (err error) {
 	}
 
 	runErr := h.run()
-	f.finish()
 	if hosting != nil {
-		hosting.stop() // unregistered before the terminals hear the end: a reattach right after starts anew
+		hosting.stop() // at once: no terminal attaches to a session that ended, and a reattach starts anew
 	}
+	f.finish()
 	h.closeTerminals()
 	if detachTerminal != nil {
 		detachTerminal()

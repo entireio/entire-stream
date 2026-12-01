@@ -863,3 +863,16 @@ func TestHostDetachKeepsRunning(t *testing.T) {
 		return json.Unmarshal(r.console.LastState(consoleID), &st) == nil && st.Terminals == 0
 	})
 }
+
+// A terminal that attaches once the session ended (the host shutting
+// down) hears so at once: no hang.
+func TestHostAttachAfterTheEnd(t *testing.T) {
+	r := startHost(t, streamtest.ConsoleOptions{}, false)
+	r.term.send(t, wireMsg{Type: msgPrompt, Text: "/exit"})
+	if err := <-r.done; err != nil {
+		t.Fatal(err)
+	}
+	r.done <- nil // for the cleanup
+	late := attachTerm(r.h)
+	late.wait(t, "the end", func(m wireMsg) bool { return m.Type == msgEnded })
+}
