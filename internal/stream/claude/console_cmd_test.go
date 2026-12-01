@@ -584,3 +584,19 @@ func TestConsoleTooOldAtInit(t *testing.T) {
 		t.Fatalf("failure %+v", failure)
 	}
 }
+
+// A subagent's messages nest under its Agent call while it runs, and its
+// permission request names it.
+func TestConsoleSubagentWhileItRuns(t *testing.T) {
+	sc := streamtest.ClaudeScenario{Turns: map[string][]streamtest.FakeStep{"explore": {
+		{Tool: "Agent", ID: "toolu_a", Input: json.RawMessage(`{"description":"find the race","subagent_type":"Explore"}`), Task: "find the race", AgentID: "task_1"},
+		{Tool: "Bash", ID: "toolu_b", Input: json.RawMessage(`{"command":"go test ./..."}`), Parent: "toolu_a", AgentID: "task_1", Ask: true},
+		{Text: "found it"},
+	}}}
+	c := startConsoleCmd(t, streamtest.ConsoleOptions{}, sc)
+	c.say(t, "explore")
+	c.waitOut(t, "● Agent find the race\n  ⎿ ● Bash go test ./...\n")
+	c.waitOut(t, "⚠ Permission (find the race): Bash `go test ./...` — [a]llow [d]eny")
+	c.say(t, "a")
+	c.waitOut(t, "Claude: found it\n")
+}
