@@ -199,6 +199,30 @@ func startHostOn(t *testing.T, dir string, console *streamtest.Console, api stri
 	return r
 }
 
+// syncPrompt is the terminal prompt syncTerm and syncWeb write.
+const syncPrompt = "sync"
+
+// syncTerm returns once the host's loop handled every terminal message
+// sent before: it handles them in order, and a prompt is observable.
+func (r *hostRig) syncTerm(t *testing.T) {
+	t.Helper()
+	p, _, _ := r.driver.got()
+	before := len(p)
+	r.term.send(t, wireMsg{Type: msgPrompt, Text: syncPrompt})
+	streamtest.WaitFor(t, "the loop to catch up", func() bool { p, _, _ := r.driver.got(); return len(p) > before })
+}
+
+// syncWeb returns once the host's loop handled every web command pushed
+// before: the channel is reconnected the server's way (its earlier frames
+// read first, in order), then the terminal is synced.
+func (r *hostRig) syncWeb(t *testing.T) {
+	t.Helper()
+	n := r.console.Connects(consoleID)
+	r.console.Reconnect(consoleID)
+	streamtest.WaitFor(t, "the reconnect", func() bool { return r.console.Connects(consoleID) > n })
+	r.syncTerm(t)
+}
+
 func TestHostPromptsFromTerminalAndWeb(t *testing.T) {
 	r := startHost(t, streamtest.ConsoleOptions{}, false)
 	r.term.send(t, wireMsg{Type: msgPrompt, Text: "fix the flaky test"})
@@ -258,8 +282,9 @@ func TestHostNoPromptTwiceAcrossReconnect(t *testing.T) {
 	r.console.Drop(consoleID)
 	streamtest.WaitFor(t, "the reconnect", func() bool { return r.console.Connects(consoleID) == 2 && r.console.Connected(consoleID) })
 	r.console.WebPrompt(consoleID, "two")
-	streamtest.WaitFor(t, "two", func() bool { p, _, _ := r.driver.got(); return len(p) == 2 })
-	time.Sleep(100 * time.Millisecond)
+	// A snapshot's prompt written again would come before "two": the
+	// deliverer takes them in order.
+	streamtest.WaitFor(t, "two", func() bool { p, _, _ := r.driver.got(); return slices.Contains(p, "two") })
 	if p, _, _ := r.driver.got(); !slices.Equal(p, []string{"one", "two"}) {
 		t.Fatalf("prompts %q", p)
 	}
@@ -303,8 +328,8 @@ func TestHostNoWebRefusesTheWeb(t *testing.T) {
 	r.driver.emit(Report{Kind: ReportTurnStart})
 	r.console.WebPrompt(consoleID, "from the web")
 	r.console.WebInterrupt(consoleID, "")
-	time.Sleep(200 * time.Millisecond)
-	if p, a, n := r.driver.got(); len(p) != 0 || len(a) != 0 || n != 0 || len(r.console.Acks()) != 0 {
+	r.syncWeb(t)
+	if p, a, n := r.driver.got(); !slices.Equal(p, []string{syncPrompt}) || len(a) != 0 || n != 0 || len(r.console.Acks()) != 0 {
 		t.Fatalf("prompts %q, answers %v, interrupts %d, acks %v: want none", p, a, n, r.console.Acks())
 	}
 	streamtest.WaitFor(t, "a state", func() bool { return r.console.LastState(consoleID) != nil })
@@ -352,7 +377,7 @@ func TestHostPermissionTerminalFirstWins(t *testing.T) {
 	r.term.send(t, wireMsg{Type: msgAnswer, RequestID: "req-1", Allow: true})
 	streamtest.WaitFor(t, "the answer", func() bool { _, a, _ := r.driver.got(); return len(a) == 1 })
 	r.console.WebAnswer(consoleID, "req-1", "deny", "no")
-	time.Sleep(200 * time.Millisecond)
+	r.syncWeb(t)
 	_, answers, _ := r.driver.got()
 	if len(answers) != 1 || !answers[0].Allow {
 		t.Fatalf("answers %+v, want one allow", answers)
@@ -374,7 +399,7 @@ func TestHostPermissionWebFirstWins(t *testing.T) {
 	r.console.WebAnswer(consoleID, "req-2", "deny", "not now")
 	streamtest.WaitFor(t, "the answer", func() bool { _, a, _ := r.driver.got(); return len(a) == 1 })
 	r.term.send(t, wireMsg{Type: msgAnswer, RequestID: "req-2", Allow: true})
-	time.Sleep(200 * time.Millisecond)
+	r.syncTerm(t)
 	_, answers, _ := r.driver.got()
 	if len(answers) != 1 || answers[0].Allow || answers[0].Reason != "not now" {
 		t.Fatalf("answers %+v, want one deny with the web's reason", answers)
@@ -402,7 +427,7 @@ func TestHostPermissionExpiresAtTurnEnd(t *testing.T) {
 			m.Permission.Fix == "Claude will ask again if it still needs it"
 	})
 	r.term.send(t, wireMsg{Type: msgAnswer, RequestID: "req-3", Allow: true})
-	time.Sleep(100 * time.Millisecond)
+	r.syncTerm(t)
 	if _, a, _ := r.driver.got(); len(a) != 0 {
 		t.Fatalf("a late answer reached the agent: %+v", a)
 	}

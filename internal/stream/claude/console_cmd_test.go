@@ -292,8 +292,7 @@ func TestConsoleNoPromptWrittenTwiceAcrossAReconnect(t *testing.T) {
 	c.console.Drop(id)
 	streamtest.WaitFor(t, "reconnected", func() bool { return c.console.Connects(id) == 2 && c.console.Connected(id) })
 	c.console.WebPrompt(id, "two")
-	c.wrote(t, 2)
-	time.Sleep(200 * time.Millisecond)
+	c.wrote(t, 2) // a snapshot's prompt written again would come before "two"
 	if got := c.run.Prompts(t); !slices.Equal(got, []string{"one", "two"}) {
 		t.Fatalf("written %q", got)
 	}
@@ -304,9 +303,13 @@ func TestConsoleNoWebIsViewOnly(t *testing.T) {
 	id := c.run.SessionID(t)
 	streamtest.WaitFor(t, "connected", func() bool { return c.console.Connected(id) })
 	c.console.WebPrompt(id, "from the web")
+	// The server's reconnect follows the prompt on the channel: once the
+	// host reconnected, it had the prompt, and a terminal prompt after it
+	// is handled after it.
+	c.console.Reconnect(id)
+	streamtest.WaitFor(t, "the reconnect", func() bool { return c.console.Connects(id) == 2 })
 	c.say(t, "from here")
 	c.waitOut(t, "Claude: ok\n")
-	time.Sleep(200 * time.Millisecond)
 	if got := c.run.Prompts(t); !slices.Equal(got, []string{"from here"}) {
 		t.Fatalf("written %q", got)
 	}

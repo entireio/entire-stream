@@ -93,13 +93,13 @@ func TestClientRendersTheSession(t *testing.T) {
 func TestClientAnswersThePendingPermission(t *testing.T) {
 	r := runClient(t)
 	r.hostSends(t, wireMsg{Type: msgPermission, Permission: &PermissionView{RequestID: "r1", Tool: "Bash", Summary: "git push"}})
-	time.Sleep(50 * time.Millisecond)
+	waitOutput(t, r, "⚠ Permission: Bash `git push` — [a]llow [d]eny\n") // the card is in: the client knows it waits
 	typeIn(t, r, "d not on main\n")
 	if m := r.next(t); m.Type != msgAnswer || m.RequestID != "r1" || m.Allow || m.Reason != "not on main" {
 		t.Fatalf("sent %+v", m)
 	}
-	r.hostSends(t, wireMsg{Type: msgPermission, Permission: &PermissionView{RequestID: "r1", Outcome: "Denied in terminal"}})
-	time.Sleep(50 * time.Millisecond)
+	r.hostSends(t, wireMsg{Type: msgPermission, Permission: &PermissionView{RequestID: "r1", Tool: "Bash", Summary: "git push", Outcome: "Denied in terminal"}})
+	waitOutput(t, r, "⚠ Permission: Bash `git push` — [a]llow [d]eny\n✗ Bash `git push`: Denied in terminal\n")
 	typeIn(t, r, "d\n") // no permission waits now: a prompt
 	if m := r.next(t); m.Type != msgPrompt || m.Text != "d" {
 		t.Fatalf("sent %+v", m)

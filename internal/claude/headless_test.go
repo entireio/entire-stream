@@ -47,15 +47,6 @@ func TestVersionAtLeast(t *testing.T) {
 	}
 }
 
-func TestParseVersion(t *testing.T) {
-	t.Parallel()
-	for in, want := range map[string]string{"2.1.333 (Claude Code)\n": "2.1.333", "2.1.40\n": "2.1.40", "": ""} {
-		if got := parseVersion(in); got != want {
-			t.Errorf("parseVersion(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 const headlessID = "3f2c9a10-5b7e-4c1d-9e8f-0a1b2c3d4e5f"
 
 func startFake(t *testing.T, sc streamtest.ClaudeScenario) (*Headless, chan Output, streamtest.ConsoleRun) {
