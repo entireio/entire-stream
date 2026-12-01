@@ -740,3 +740,33 @@ func TestConsoleResumedHostShowsTheConversation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// entire stream claude:<id> reattaches to the session's running host from
+// any folder, not only its checkout: no second Claude resumes it.
+func TestConsoleReattachFromAnotherFolder(t *testing.T) {
+	c := startConsoleCmd(t, streamtest.ConsoleOptions{}, okTurn)
+	id := c.run.SessionID(t)
+	claudePID := c.run.PID(t)
+	c.say(t, "hello")
+	c.waitOut(t, "Claude: ok\n")
+	c.say(t, "/detach")
+	if err := <-c.done; err != nil {
+		t.Fatal(err)
+	}
+	c.done <- nil
+	t.Chdir(t.TempDir()) // not a checkout at all
+	out := &streamtest.SyncBuffer{}
+	inR, inW := io.Pipe()
+	done := make(chan error, 1)
+	go func() { done <- Run(t.Context(), []string{"--", resumeOption, id}, inR, out, out) }() // claude:<id>
+	streamtest.WaitFor(t, "the reattached history", func() bool { return strings.Contains(out.String(), "› hello\nClaude: ok\n") })
+	if _, err := io.WriteString(inW, "/exit\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if pid := c.run.PID(t); pid != claudePID {
+		t.Fatalf("claude %d started again (was %d): want the running host reattached", pid, claudePID)
+	}
+}

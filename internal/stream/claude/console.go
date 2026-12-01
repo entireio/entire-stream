@@ -123,6 +123,9 @@ func resumedConsole(ctx context.Context, args []string) (string, bool) {
 	if !c.hasResume || !uuidPattern.MatchString(c.resume) {
 		return "", false
 	}
+	if _, running := agentrun.FindHost(c.resume); running {
+		return c.resume, true // its host runs on this machine: from any folder
+	}
 	project, err := agentrun.ResolveCheckout(ctx, ".")
 	if err != nil {
 		return "", false // the passive command says why
@@ -188,6 +191,9 @@ func resumeConsole(ctx context.Context, o claudeOptions, id string, in io.Reader
 func console(ctx context.Context, o claudeOptions, id string, resume bool, in io.Reader, out, errout io.Writer) error {
 	if hostID, hostResume, ok := agentrun.IsHost(); ok {
 		return host(ctx, o, hostID, hostResume, errout)
+	}
+	if e, running := agentrun.FindHost(id); running && resume {
+		return attach(ctx, e.Socket, in, out) // its host runs: reattach, from any folder
 	}
 	project, err := agentrun.ResolveCheckout(ctx, ".")
 	if err != nil {

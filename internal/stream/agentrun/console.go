@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -152,6 +153,9 @@ func RunConsole(ctx context.Context, c ConsoleConfig) (err error) {
 
 	runErr := h.run()
 	f.finish()
+	if hosting != nil {
+		hosting.stop() // unregistered before the terminals hear the end: a reattach right after starts anew
+	}
 	h.closeTerminals()
 	if detachTerminal != nil {
 		detachTerminal()
@@ -269,9 +273,10 @@ func (f *following) finish() {
 
 // hostSocket is the host's socket and its registry entry.
 type hostSocket struct {
-	ln    net.Listener
-	entry HostEntry
-	repo  string
+	ln       net.Listener
+	entry    HostEntry
+	repo     string
+	stopOnce sync.Once
 }
 
 // serveTerminals makes this process the session's host: it listens on
@@ -334,9 +339,11 @@ func (s *hostSocket) setTerminals(n int) {
 }
 
 func (s *hostSocket) stop() {
-	UnregisterHost(s.entry.Session)
-	_ = s.ln.Close()
-	_ = os.Remove(s.entry.Socket)
+	s.stopOnce.Do(func() {
+		UnregisterHost(s.entry.Session)
+		_ = s.ln.Close()
+		_ = os.Remove(s.entry.Socket)
+	})
 }
 
 var githubRemote = regexp.MustCompile(`github\.com[:/]([^/]+)/([^/]+?)(\.git)?/?$`)
