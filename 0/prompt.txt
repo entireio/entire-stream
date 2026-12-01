@@ -1,0 +1,11 @@
+<task-notification>
+<task-id>b78cfy25o</task-id>
+<tool-use-id>toolu_01HRT1DA5Jg7iRKS9V8GNLkj</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-peytonmontei-dev-entire-devenv-entireio-entire-stream-fixes/c9db753e-f936-4056-9afe-90a5e29a508a/tasks/b78cfy25o.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait, then check CI and trail review" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+yes
