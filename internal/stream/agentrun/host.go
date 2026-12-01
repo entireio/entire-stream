@@ -68,6 +68,8 @@ var (
 	heartbeat   = 15 * time.Second // host/state's period
 	networkLong = 2 * time.Minute  // a drop this long gets the fix
 	loginRetry  = 15 * time.Second // the channel's retry after a 401
+
+	notOpenRetry = 2 * time.Second // the longest wait for a session to open (404 no_live_session)
 )
 
 const (
@@ -707,9 +709,13 @@ func (q *callQueue) run(ctx context.Context) {
 			if err == nil || ctx.Err() != nil {
 				break
 			}
-			var other *livestream.HostConnectedError
-			if re, ok := errors.AsType[*livestream.ReadError](err); (ok && re.StatusCode >= 400 && re.StatusCode < 500 && re.StatusCode != http.StatusRequestTimeout && re.StatusCode != http.StatusTooManyRequests) ||
-				errors.Is(err, livestream.ErrInvalidEvent) || errors.As(err, &other) {
+			re, refused := errors.AsType[*livestream.ReadError](err)
+			if refused && re.Code == codeNoLiveSession {
+				// The session opens with its first transcript line: retry
+				// soon, so nothing said before is lost.
+				wait = min(wait, notOpenRetry)
+			} else if _, other := errors.AsType[*livestream.HostConnectedError](err); other || errors.Is(err, livestream.ErrInvalidEvent) ||
+				(refused && re.StatusCode >= 400 && re.StatusCode < 500 && re.StatusCode != http.StatusRequestTimeout && re.StatusCode != http.StatusTooManyRequests) {
 				q.report(fmt.Sprintf("console: %s refused: %v", c.what, err)) // retrying sends the same refusal
 				break
 			}

@@ -17,16 +17,21 @@ import (
 // ConsoleOptions choose the server the console talks to.
 type ConsoleOptions struct {
 	Old bool // an entire-api from before the console: no console routes (404 without a code)
+	// OpenOnTranscript: the console routes answer 404 no_live_session
+	// until the session's first transcript event reaches the ingest, as
+	// entire-api opens a session from it.
+	OpenOnTranscript bool
 }
 
 // Console is the ingest plus a model of entire-api's console host routes
 // (the entire-api console plan's Appendix A), with the web side's actions
 // for tests. It decodes bodies with its own structs, not livestream's, so
 // a shape change on one side fails the tests, and is strict where
-// entire-api is. Every session exists in it (no 404 no_live_session).
+// entire-api is. Every session exists in it, unless OpenOnTranscript.
 type Console struct {
 	*Ingest
 
+	opts         ConsoleOptions
 	mu           sync.Mutex
 	seq          int64
 	inbox        map[string][]consolePrompt // pending web prompts, by session
@@ -110,8 +115,8 @@ var (
 func NewConsole(t *testing.T, o ConsoleOptions) (*Console, string) {
 	t.Helper()
 	c := &Console{
-		Ingest: newIngest(),
-		inbox:  map[string][]consolePrompt{}, undelivered: map[int64]bool{}, host: map[string]consoleHost{}, turn: map[string]consoleTurn{},
+		Ingest: newIngest(), opts: o,
+		inbox: map[string][]consolePrompt{}, undelivered: map[int64]bool{}, host: map[string]consoleHost{}, turn: map[string]consoleTurn{},
 		channels: map[string]chan consoleFrame{}, connects: map[string]int{}, lastEventIDs: map[string][]string{},
 		perms: map[string]map[string]*consolePerm{}, opens: map[string][]json.RawMessage{}, resolves: map[string][]string{},
 		states: map[string][]json.RawMessage{}, log: map[string][]consoleEvent{}, keys: map[string]int64{},
@@ -186,11 +191,21 @@ func (c *Console) refusedLogin(w http.ResponseWriter) bool {
 
 func (c *Console) gated(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if c.refusedLogin(w) {
+		if c.refusedLogin(w) || c.notOpen(w, r) {
 			return
 		}
 		h(w, r)
 	}
+}
+
+// notOpen answers 404 no_live_session for a session the ingest has no
+// event of yet (OpenOnTranscript).
+func (c *Console) notOpen(w http.ResponseWriter, r *http.Request) bool {
+	if !c.opts.OpenOnTranscript || len(c.Stored(r.PathValue("session"))) > 0 {
+		return false
+	}
+	problem(w, http.StatusNotFound, "no_live_session", "no live session")
+	return true
 }
 
 // appendLocked adds a control event (c.mu held) and returns its id.
@@ -228,7 +243,7 @@ func (c *Console) refuseHost(w http.ResponseWriter, other string) {
 }
 
 func (c *Console) channel(w http.ResponseWriter, r *http.Request) {
-	if c.refusedLogin(w) {
+	if c.refusedLogin(w) || c.notOpen(w, r) {
 		return
 	}
 	id, hostID := r.PathValue("session"), r.URL.Query().Get("host_id")

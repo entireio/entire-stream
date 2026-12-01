@@ -485,3 +485,21 @@ func TestConsoleClearFollowsTheNewSession(t *testing.T) {
 		t.Fatalf("session.cleared %s", b)
 	}
 }
+
+// entire-api answers 404 no_live_session until the session's first
+// transcript line opens it: the host's calls made before (the terminal
+// attached, the prompt sent, the turn started) wait for it, none lost.
+func TestConsoleNothingLostBeforeTheSessionOpens(t *testing.T) {
+	c := startConsoleCmd(t, streamtest.ConsoleOptions{OpenOnTranscript: true}, okTurn)
+	id := c.run.SessionID(t)
+	c.say(t, "hello")
+	c.waitOut(t, "Claude: ok\n")
+	want := []string{"terminal.attached", "prompt.sent", "turn.start", "prompt.read", "turn.end"}
+	streamtest.WaitFor(t, "the host's events", func() bool { return slices.Equal(c.console.HostEvents(id), want) })
+	if c.console.LastState(id) == nil {
+		t.Fatal("no host/state reached the server")
+	}
+	if strings.Contains(streamtest.StatusLogs(t, c.repo), "refused") {
+		t.Fatalf("a call was dropped:\n%s", streamtest.StatusLogs(t, c.repo))
+	}
+}
