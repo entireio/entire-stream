@@ -1318,3 +1318,14 @@ Edge cases, checks and tidying.
     silent for 45 s, so `entire stream claude:<id>` right after a crash is
     refused. Where: the host's start (`agentrun.RunConsole`) and
     entire-api's owner rule.
+
+- **128. The console's socket checks on Windows.** _(Console)_ What: cover
+    the per-user folder and its socket on Windows as on Unix: the folder's
+    owner and ACL (not just "a folder"), the socket's own permissions
+    (`os.Chmod` 0600 has no effect there), and the peer's identity on
+    accept and dial (`peerUID` returns this user's ID without asking).
+    Why: on Windows the user's own temp folder's ACL is the only guard
+    today, and no test runs the console's host and terminal there (the
+    fakes are shell scripts). Where: `agentrun/rundir_windows.go`,
+    `peer_other.go`, `console.go` (`serveTerminals`), and Windows fakes
+    for `streamtest`.
