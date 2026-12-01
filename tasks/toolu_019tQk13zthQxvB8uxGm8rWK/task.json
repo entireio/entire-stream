@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_019tQk13zthQxvB8uxGm8rWK",
+  "agent_id": "af0a04ab8114e70db",
+  "subagent_type": "general-purpose",
+  "task_description": "Implement console-api-host chunk",
+  "token_usage": {
+    "input_tokens": 156,
+    "cache_creation_tokens": 380242,
+    "cache_read_tokens": 13001248,
+    "output_tokens": 45818,
+    "api_call_count": 76
+  },
+  "started_at": "2026-11-30T17:59:28.190428-08:00",
+  "completed_at": "2026-11-30T18:15:09.615444-08:00"
+}
