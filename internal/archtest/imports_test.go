@@ -94,6 +94,9 @@ var layers = []layer{
 		module + "/internal/selfupdate",
 		module + "/internal/localfs",
 		cobra,
+		// the console's permission summaries and failure lines, redacted as
+		// the transcript is
+		"github.com/entireio/cli/redact",
 	}},
 	// Each agent's command uses agentrun and its own agent package, never
 	// another agent's.
