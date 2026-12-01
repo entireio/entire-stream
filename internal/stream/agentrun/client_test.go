@@ -4,6 +4,7 @@ package agentrun
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -42,7 +43,7 @@ func runClient(t *testing.T) *clientRig {
 	t.Cleanup(func() {
 		_ = inW.Close()
 		_ = b.Close()
-		if err := <-r.done; err != nil {
+		if err := <-r.done; err != nil && !errors.Is(err, ErrDetached) {
 			t.Errorf("the client: %v", err)
 		}
 	})
@@ -118,12 +119,28 @@ func TestClientCtrlCInterrupts(t *testing.T) {
 	}
 }
 
-// Ctrl-D (EOF) ends the session in PR 1 (/exit); PR 2 makes it detach.
-func TestClientEOFEnds(t *testing.T) {
-	r := runClient(t)
-	_ = r.in.Close()
-	if m := r.next(t); m.Type != msgPrompt || m.Text != "/exit" {
-		t.Fatalf("sent %+v, want /exit", m)
+// Ctrl-D (EOF) and /detach detach: the session keeps running, and the
+// terminal says how to come back.
+func TestClientCtrlDDetaches(t *testing.T) {
+	for name, detach := range map[string]func(r *clientRig){
+		"Ctrl-D":  func(r *clientRig) { _ = r.in.Close() },
+		"/detach": func(r *clientRig) { typeIn(t, r, "/detach\n") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := runClient(t)
+			r.hostSends(t, wireMsg{Type: msgHistory, Ref: "claude:s1"})
+			detach(r)
+			if m := r.next(t); m.Type != msgDetach {
+				t.Fatalf("sent %+v, want detach", m)
+			}
+			r.hostSends(t, wireMsg{Type: msgDetached})
+			_ = r.host.Close()
+			if err := <-r.done; !errors.Is(err, ErrDetached) {
+				t.Fatalf("run = %v, want ErrDetached", err)
+			}
+			r.done <- nil
+			waitOutput(t, r, "Detached. Session keeps running. Reattach: entire stream claude:s1\n")
+		})
 	}
 }
 

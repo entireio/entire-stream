@@ -33,7 +33,13 @@ type termClient struct {
 	line     *term.Terminal // nil without a terminal
 	sent     []string       // prompts sent, not yet echoed back by the host
 	code     int            // the agent's exit status, when the host said it failed
+	ref      string         // the session's reference, to reattach
+	ended    bool           // the host said the session ended
+	detached bool           // this terminal asked to detach
 }
+
+// ErrDetached is a terminal that detached: the session keeps running.
+var ErrDetached = errors.New("detached from the session")
 
 // syncWriter serializes writes from the renderer and the line editor.
 type syncWriter struct {
@@ -113,11 +119,7 @@ func (c *termClient) run(_ context.Context) error {
 		var m wireMsg
 		if err := dec.Decode(&m); err != nil {
 			if errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrClosedPipe) {
-				c.sessionEnded()
-				if c.code != 0 {
-					return &ExitCodeError{Code: c.code, Agent: c.program}
-				}
-				return nil
+				return c.closed()
 			}
 			return fmt.Errorf("the session host: %w", err)
 		}
@@ -154,7 +156,11 @@ func (c *termClient) input(watch *ctrlWatch, send func(wireMsg)) {
 				send(wireMsg{Type: msgInterrupt})
 				continue
 			}
-			send(wireMsg{Type: msgPrompt, Text: "/exit"}) // Ctrl-D: PR 2 detaches instead
+			c.detach(send) // Ctrl-D
+			return
+		}
+		if strings.TrimSpace(text) == "/detach" {
+			c.detach(send)
 			return
 		}
 		if m, ok := c.answer(text); ok {
@@ -200,6 +206,30 @@ func (c *termClient) sessionEnded() {
 		c.line.SetPrompt("")
 	}
 	c.print("Session ended\n")
+}
+
+// detach asks the host to detach this terminal.
+func (c *termClient) detach(send func(wireMsg)) {
+	c.mu.Lock()
+	c.detached = true
+	c.mu.Unlock()
+	send(wireMsg{Type: msgDetach})
+}
+
+// closed is run's end once the host closed the connection: the session
+// ended (nil, or the agent's exit status), or this terminal detached.
+func (c *termClient) closed() error {
+	c.mu.Lock()
+	ended, code, detached, ref := c.ended, c.code, c.detached, c.ref
+	c.mu.Unlock()
+	switch {
+	case !ended && detached:
+		c.print("Detached. Session keeps running. Reattach: entire stream " + ref + "\n")
+		return ErrDetached
+	case code != 0:
+		return &ExitCodeError{Code: code, Agent: c.program}
+	}
+	return nil
 }
 
 // answer reads text as an answer to the oldest waiting permission.
@@ -252,6 +282,9 @@ func (c *termClient) print(s string) {
 func (c *termClient) render(m wireMsg) {
 	switch m.Type {
 	case msgHistory:
+		c.mu.Lock()
+		c.ref = m.Ref
+		c.mu.Unlock()
 		for _, h := range m.Lines {
 			c.render(h)
 		}
@@ -268,7 +301,10 @@ func (c *termClient) render(m wireMsg) {
 	case msgPermission:
 		c.permission(*m.Permission)
 	case msgEnded:
-		c.code = m.Code
+		c.mu.Lock()
+		c.ended, c.code = true, m.Code
+		c.mu.Unlock()
+		c.sessionEnded()
 	case msgCommands:
 		c.mu.Lock()
 		c.commands = m.Commands

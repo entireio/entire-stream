@@ -75,8 +75,34 @@ func (h *host) attach(conn net.Conn) {
 // permission), the commands and the status.
 func (h *host) welcome(c *termConn) {
 	h.terms[c] = true
-	c.send(wireMsg{Type: msgHistory, Lines: slices.Clone(h.history)})
+	h.event("terminal.attached", map[string]string{keyMachine: h.cfg.Machine})
+	h.terminalsChanged()
+	c.send(wireMsg{Type: msgHistory, Lines: slices.Clone(h.history), Ref: h.cfg.Program + ":" + h.id})
 	c.send(wireMsg{Type: msgCommands, Commands: h.commands})
 	c.send(wireMsg{Type: msgStatus, Status: h.status()})
 	h.dirty()
+}
+
+// detachTerminal removes terminal c (it detached, or its connection
+// dropped); the session keeps running, unless the host ends with its only
+// terminal (endWhenAlone: in the command's own process).
+func (h *host) detachTerminal(c *termConn) {
+	if !h.terms[c] {
+		return
+	}
+	delete(h.terms, c)
+	h.event("terminal.detached", map[string]string{keyMachine: h.cfg.Machine})
+	h.terminalsChanged()
+	if h.endWhenAlone && len(h.terms) == 0 {
+		h.end()
+	}
+}
+
+// terminalsChanged reports the terminal count: host/state and the
+// registry entry.
+func (h *host) terminalsChanged() {
+	h.dirty()
+	if h.onTerminals != nil {
+		h.onTerminals(len(h.terms))
+	}
 }

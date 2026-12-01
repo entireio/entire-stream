@@ -98,6 +98,27 @@ func (d *fakeDriver) got() (prompts []string, answers []Answer, interrupts int) 
 	return slices.Clone(d.prompts), slices.Clone(d.answers), d.interrupts
 }
 
+// attachTerm attaches a test terminal to h on an in-memory connection.
+func attachTerm(h *host) *testTerm {
+	a, b := net.Pipe()
+	term := &testTerm{conn: b}
+	go func() {
+		dec := json.NewDecoder(bufio.NewReader(b))
+		for {
+			var m wireMsg
+			if dec.Decode(&m) != nil {
+				return
+			}
+			term.mu.Lock()
+			term.msgs = append(term.msgs, m)
+			term.msgs = append(term.msgs, m.Lines...) // a history's lines count as shown
+			term.mu.Unlock()
+		}
+	}()
+	h.attach(a)
+	return term
+}
+
 // testTerm is a terminal on the host's in-memory connection.
 type testTerm struct {
 	conn net.Conn
@@ -165,22 +186,7 @@ func startHostOn(t *testing.T, dir string, console *streamtest.Console, api stri
 	if err := d.Start(t.Context(), consoleID, false, h.onReport); err != nil {
 		t.Fatal(err)
 	}
-	a, b := net.Pipe()
-	term := &testTerm{conn: b}
-	go func() {
-		dec := json.NewDecoder(bufio.NewReader(b))
-		for {
-			var m wireMsg
-			if dec.Decode(&m) != nil {
-				return
-			}
-			term.mu.Lock()
-			term.msgs = append(term.msgs, m)
-			term.msgs = append(term.msgs, m.Lines...) // a history's lines count as shown
-			term.mu.Unlock()
-		}
-	}()
-	h.attach(a)
+	term := attachTerm(h)
 	r := &hostRig{h: h, console: console, driver: d, term: term, done: make(chan error, 1)}
 	go func() { r.done <- h.run() }()
 	t.Cleanup(func() {
@@ -620,6 +626,7 @@ func TestHostEndsTheAgentWhenItsContextEnds(t *testing.T) {
 	if err := d.Start(ctx, consoleID, false, h.onReport); err != nil {
 		t.Fatal(err)
 	}
+	attachTerm(h) // its terminal.attached says the loop runs
 	done := make(chan error, 1)
 	go func() { done <- h.run() }()
 	streamtest.WaitFor(t, "the loop", func() bool { return slices.Contains(console.HostEvents(consoleID), "terminal.attached") })
@@ -812,4 +819,47 @@ func TestHostCommandUnavailableIsSent(t *testing.T) {
 	if strings.Contains(string(r.console.LastState(consoleID)), "command_unavailable") {
 		t.Fatal("an unavailable command became the session's last error")
 	}
+}
+
+// Two terminals on one session: a prompt typed in one shows in the
+// other, and either answers a permission (the first answer wins).
+func TestHostTwoTerminalsSeeEachOther(t *testing.T) {
+	r := startHost(t, streamtest.ConsoleOptions{}, false)
+	b := attachTerm(r.h)
+	streamtest.WaitFor(t, "two terminals", func() bool {
+		return strings.Count(strings.Join(r.console.HostEvents(consoleID), " "), "terminal.attached") == 2
+	})
+	r.term.send(t, wireMsg{Type: msgPrompt, Text: "from A"})
+	b.wait(t, "A's prompt in B", func(m wireMsg) bool { return m.Line != nil && m.Line.Kind == linePrompt && m.Line.Text == "from A" })
+	r.driver.emit(Report{Kind: ReportTurnStart})
+	r.driver.emit(permissionReport("req-ab"))
+	r.term.wait(t, "the card in A", func(m wireMsg) bool { return m.Permission != nil && m.Permission.Outcome == "" })
+	b.send(t, wireMsg{Type: msgAnswer, RequestID: "req-ab", Allow: true})
+	r.term.wait(t, "B's answer in A", func(m wireMsg) bool { return m.Permission != nil && m.Permission.Outcome == "Allowed in terminal" })
+	if _, a, _ := r.driver.got(); len(a) != 1 || !a[0].Allow {
+		t.Fatalf("answers %+v", a)
+	}
+}
+
+// A terminal that detaches leaves the session running: Claude isn't
+// ended, the control log says so, and web prompts are still written.
+func TestHostDetachKeepsRunning(t *testing.T) {
+	r := startHost(t, streamtest.ConsoleOptions{}, false)
+	r.term.wait(t, "the history", func(m wireMsg) bool { return m.Type == msgHistory && m.Ref == "claude:"+consoleID })
+	r.term.send(t, wireMsg{Type: msgDetach})
+	r.term.wait(t, "detached", func(m wireMsg) bool { return m.Type == msgDetached })
+	streamtest.WaitFor(t, "terminal.detached", func() bool { return slices.Contains(r.console.HostEvents(consoleID), "terminal.detached") })
+	r.console.WebPrompt(consoleID, "while detached")
+	streamtest.WaitFor(t, "the web prompt", func() bool { p, _, _ := r.driver.got(); return slices.Contains(p, "while detached") })
+	select {
+	case <-r.driver.Done():
+		t.Fatal("detaching ended Claude")
+	default:
+	}
+	var st struct {
+		Terminals int `json:"terminalsAttached"`
+	}
+	streamtest.WaitFor(t, "no terminal in the state", func() bool {
+		return json.Unmarshal(r.console.LastState(consoleID), &st) == nil && st.Terminals == 0
+	})
 }

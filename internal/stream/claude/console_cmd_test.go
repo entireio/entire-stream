@@ -661,3 +661,25 @@ func TestConsoleHostRunsAsItsOwnProcess(t *testing.T) {
 	}
 	streamtest.WaitFor(t, "the host to end", func() bool { _, running := agentrun.FindHost(id); return !running })
 }
+
+// /detach leaves the session to its host: the command returns 0, and the
+// host keeps running and writing web prompts.
+func TestConsoleHostOutlivesItsTerminal(t *testing.T) {
+	c := startConsoleCmd(t, streamtest.ConsoleOptions{}, okTurn)
+	id := c.run.SessionID(t)
+	host, ok := agentrun.FindHost(id)
+	if !ok {
+		t.Fatal("no host")
+	}
+	c.say(t, "/detach")
+	if err := <-c.done; err != nil {
+		t.Fatal(err)
+	}
+	c.done <- nil
+	c.waitOut(t, "Detached. Session keeps running. Reattach: entire stream claude:"+id+"\n")
+	if h, ok := agentrun.FindHost(id); !ok || h.PID != host.PID {
+		t.Fatal("the host ended with its terminal")
+	}
+	c.console.WebPrompt(id, "while detached")
+	streamtest.WaitFor(t, "the detached host writes it", func() bool { return slices.Contains(c.run.Prompts(t), "while detached") })
+}

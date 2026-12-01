@@ -205,7 +205,10 @@ func console(ctx context.Context, o claudeOptions, id string, resume bool, in io
 		what, _ := refusal.Message()
 		return errors.New(what)
 	}
-	return agentrun.Attach(ctx, socket, "Claude", claudeBinName, in, out)
+	if err := agentrun.Attach(ctx, socket, "Claude", claudeBinName, in, out); !errors.Is(err, agentrun.ErrDetached) {
+		return err
+	}
+	return nil // the session keeps running
 }
 
 // host is the session host process of session id (the command started

@@ -130,8 +130,10 @@ func RunConsole(ctx context.Context, c ConsoleConfig) (err error) {
 
 	var detachTerminal func()
 	if hosting != nil {
+		h.onTerminals = hosting.setTerminals
 		c.hs.send(handshakeReady, hosting.entry.Socket)
 	} else {
+		h.endWhenAlone = true // the terminal is this command's: nothing to come back to
 		local, remote := net.Pipe()
 		h.attach(local)
 		client := &termClient{agent: c.Agent, program: c.Program, conn: remote, in: c.In, out: c.Out}
@@ -320,6 +322,12 @@ func (s *hostSocket) moveTo(next string) {
 	s.entry.Session = next
 	_ = RegisterHost(s.entry)                                                                   //nolint:errcheck // the old entry's gone either way; Hosts drops a bad one
 	_ = updateConsoleState(s.repo, next, func(st *consoleState) { st.Socket = s.entry.Socket }) //nolint:errcheck // as above
+}
+
+// setTerminals records the terminal count in the registry entry.
+func (s *hostSocket) setTerminals(n int) {
+	s.entry.Terminals = n
+	_ = RegisterHost(s.entry) //nolint:errcheck // the count is a hint for list --live
 }
 
 func (s *hostSocket) stop() {

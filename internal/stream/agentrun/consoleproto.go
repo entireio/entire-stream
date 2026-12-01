@@ -18,6 +18,7 @@ type wireMsg struct {
 	Status     *StatusView     `json:"status,omitempty"`
 	Commands   []SlashCommand  `json:"commands,omitempty"`
 	Code       int             `json:"code,omitempty"` // ended: the agent's exit status when it failed
+	Ref        string          `json:"ref,omitempty"`  // history: the session's reference (claude:<id>), to reattach
 	// client → host
 	Text      string `json:"text,omitempty"`
 	RequestID string `json:"requestId,omitempty"`
@@ -72,7 +73,8 @@ const (
 	msgAnswer     = "answer"
 	msgInterrupt  = "interrupt"
 	msgDetach     = "detach"
-	msgEnded      = "ended" // host → client: the session ended (Code)
+	msgEnded      = "ended"    // host → client: the session ended (Code)
+	msgDetached   = "detached" // host → client: this terminal is detached
 )
 
 // Line kinds.

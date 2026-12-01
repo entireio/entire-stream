@@ -165,11 +165,15 @@ type host struct {
 	warnedLong  bool
 	lastTick    time.Time
 	stateDirty  bool
-	exitCode    int                                  // the agent's, once it failed: the command's exit status
-	loginOut    bool                                 // the login expired; shown once until it works again
-	onLogin     func()                               // the login works again: RunConsole restarts the transcript streams if they stopped
-	justCleared bool                                 // /clear moved the session; no prompt written since
-	latestState atomic.Pointer[livestream.HostState] // the last host/state queued, for the forbidden check
+	exitCode    int         // the agent's, once it failed: the command's exit status
+	loginOut    bool        // the login expired; shown once until it works again
+	onLogin     func()      // the login works again: RunConsole restarts the transcript streams if they stopped
+	onTerminals func(n int) // the terminal count changed (the registry entry's)
+	// endWhenAlone ends the session when its last terminal leaves: a host
+	// in the command's own process (no socket to come back to).
+	endWhenAlone bool
+	justCleared  bool                                 // /clear moved the session; no prompt written since
+	latestState  atomic.Pointer[livestream.HostState] // the last host/state queued, for the forbidden check
 	// The agent as its turns report it: its mode (raw and readable),
 	// version and model, and its running subagents.
 	mode, modeLabel, version, model string
@@ -218,7 +222,6 @@ func (h *host) run() error {
 		<-h.cfg.Driver.Done()
 		h.post(evExited{})
 	}()
-	h.event("terminal.attached", map[string]string{keyMachine: h.cfg.Machine}) // PR 2: per terminal
 	h.dirty()
 	for {
 		select {
@@ -242,10 +245,7 @@ func (h *host) handle(m any) (done bool) {
 	case evAttach:
 		h.welcome(m.c)
 	case evGone:
-		delete(h.terms, m.c)
-		if len(h.terms) == 0 && !h.ending { // PR 1: the only terminal left
-			h.end()
-		}
+		h.detachTerminal(m.c)
 	case evClient:
 		h.fromTerminal(m.c, m.m)
 	case evWeb:
@@ -268,7 +268,7 @@ func (h *host) handle(m any) (done bool) {
 }
 
 // fromTerminal is a terminal's message.
-func (h *host) fromTerminal(_ *termConn, m wireMsg) {
+func (h *host) fromTerminal(c *termConn, m wireMsg) {
 	switch m.Type {
 	case msgPrompt:
 		text := strings.TrimSpace(m.Text)
@@ -285,7 +285,10 @@ func (h *host) fromTerminal(_ *termConn, m wireMsg) {
 		h.resolve(m.RequestID, m.Allow, m.Reason, viaTerminal)
 	case msgInterrupt:
 		h.interrupt(viaTerminal, "")
-	case msgDetach: // PR 2
+	case msgDetach:
+		c.send(wireMsg{Type: msgDetached})
+		c.close()
+		h.detachTerminal(c)
 	}
 }
 
@@ -1014,7 +1017,9 @@ func (h *host) finish() error {
 		h.turnEnded(TurnInterrupted)
 	}
 	h.phase = phaseStopped
-	h.event("terminal.detached", map[string]string{keyMachine: h.cfg.Machine})
+	for range h.terms {
+		h.event("terminal.detached", map[string]string{keyMachine: h.cfg.Machine})
+	}
 	if h.console {
 		h.postState("ended")
 	}
