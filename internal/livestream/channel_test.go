@@ -190,9 +190,10 @@ func TestHostChannelIdleReconnects(t *testing.T) {
 	}
 }
 
-// Last-Event-ID is the last command frame's id: a connection that saw only
-// its snapshot (whose lastEventId is a cursor in the body, not an id)
-// reconnects without one.
+// The cursor (Last-Event-ID) is a connection's snapshot lastEventId when
+// the connection replayed nothing (opened without Last-Event-ID), then the
+// last command frame's id; a snapshot of a connection that replays never
+// moves it.
 func TestHostChannelLastEventIDIsTheLastCommands(t *testing.T) {
 	t.Parallel()
 	var conns atomic.Int32
@@ -204,12 +205,12 @@ func TestHostChannelLastEventIDIsTheLastCommands(t *testing.T) {
 		seen = append(seen, r.Header.Get("Last-Event-ID"))
 		mu.Unlock()
 		w.Header().Set("Content-Type", "text/event-stream")
-		sse(t, w, "snapshot", "", `{"inbox":[],"permissions":[],"lastEventId":40}`)
+		sse(t, w, "snapshot", "", fmt.Sprintf(`{"inbox":[],"permissions":[],"lastEventId":%d}`, 40+10*n))
 		switch n {
 		case 1:
 			sse(t, w, "reconnect", "", `{"reason":"max_duration"}`)
 		case 2:
-			sse(t, w, "restart", "41", `{"via":"web"}`)
+			sse(t, w, "restart", "61", `{"via":"web"}`)
 			sse(t, w, "reconnect", "", `{"reason":"max_duration"}`)
 		default:
 			<-r.Context().Done()
@@ -228,7 +229,44 @@ func TestHostChannelLastEventIDIsTheLastCommands(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if fmt.Sprint(seen) != "[  41]" {
-		t.Fatalf("Last-Event-IDs %q, want none, none, then the restart's 41", seen)
+	if fmt.Sprint(seen) != "[ 50 61]" {
+		t.Fatalf("Last-Event-IDs %q, want none, the first snapshot's 50, then the restart's 61 (not the second snapshot's 60)", seen)
+	}
+}
+
+// A host that has seen no command reconnects with its first snapshot's
+// cursor, so an end posted while it was away is replayed.
+func TestHostChannelReplaysWhatCameDuringADrop(t *testing.T) {
+	t.Parallel()
+	var conns atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := conns.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		if n == 1 {
+			sse(t, w, "snapshot", "", `{"inbox":[],"permissions":[],"lastEventId":7}`)
+			return // a drop; the page's end is logged as 8 meanwhile
+		}
+		sse(t, w, "snapshot", "", `{"inbox":[],"permissions":[],"lastEventId":8}`)
+		if r.Header.Get("Last-Event-ID") == "7" {
+			sse(t, w, "end", "8", `{"via":"web"}`)
+		}
+		<-r.Context().Done()
+	}))
+	t.Cleanup(srv.Close)
+	c := NewClient(Config{Credentials: staticCreds{api: srv.URL, repo: "R1"}, MinBackoff: time.Millisecond, MaxBackoff: 5 * time.Millisecond})
+	t.Cleanup(c.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var ended bool
+	if err := c.HostChannel(ctx, "s1", "01HOST", func(cmd ConsoleCommand) {
+		if cmd.Kind == "end" {
+			ended = true
+			cancel()
+		}
+	}, func(error) {}); err != nil {
+		t.Fatal(err)
+	}
+	if !ended {
+		t.Fatal("the end posted during the drop was never replayed")
 	}
 }

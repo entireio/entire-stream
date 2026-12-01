@@ -1,3 +1,4 @@
+//nolint:goconst // the channel's event kinds, as tests expect them
 package streamtest
 
 import (
@@ -164,5 +165,40 @@ func TestConsoleModelRefusesBadBodies(t *testing.T) {
 		if res.StatusCode != want || err != nil || e.Error == "" {
 			t.Errorf("%s: %d (%v), want %d with a compact error", body, res.StatusCode, err, want)
 		}
+	}
+}
+
+// A web end posted while the host's channel was down is replayed when it
+// reconnects, though the host had seen no command before.
+func TestConsoleModelReplaysAfterADrop(t *testing.T) {
+	t.Parallel()
+	con, api := NewConsole(t, ConsoleOptions{})
+	c := consoleClient(t, api)
+	con.WebPrompt("s1", "first") // a control log that isn't empty
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cmds := make(chan livestream.ConsoleCommand, 16)
+	done := make(chan error, 1)
+	go func() {
+		done <- c.HostChannel(ctx, "s1", "H1", func(cmd livestream.ConsoleCommand) { cmds <- cmd }, func(error) {})
+	}()
+	if cmd := <-cmds; cmd.Kind != "snapshot" {
+		t.Fatalf("first %+v", cmd)
+	}
+	con.SetDown(true)
+	con.Drop("s1")
+	con.WebEnd("s1") // logged while no channel is open
+	con.SetDown(false)
+	for ended := false; !ended; {
+		select {
+		case cmd := <-cmds:
+			ended = cmd.Kind == "end"
+		case <-time.After(10 * time.Second):
+			t.Fatal("the end posted during the drop was never replayed")
+		}
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

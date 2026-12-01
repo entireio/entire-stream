@@ -119,7 +119,8 @@ func (c *Client) channelOnce(ctx context.Context, id, hostID string, since int64
 		}
 		if res.StatusCode == http.StatusOK {
 			up()
-			err := c.readChannel(ctx, res.Body, handle, last)
+			replays := !first && since > 0 // opened with Last-Event-ID
+			err := c.readChannel(ctx, res.Body, handle, last, replays)
 			_ = res.Body.Close()
 			return err
 		}
@@ -182,7 +183,7 @@ func (c *Client) openChannel(ctx context.Context, id, hostID string, since int64
 
 // readChannel reads events until the body ends, fails, stays silent for
 // ChannelIdle, or the server says reconnect or forbidden.
-func (c *Client) readChannel(ctx context.Context, body io.ReadCloser, handle func(ConsoleCommand), last *int64) error {
+func (c *Client) readChannel(ctx context.Context, body io.ReadCloser, handle func(ConsoleCommand), last *int64, replays bool) error {
 	idle := time.AfterFunc(c.cfg.ChannelIdle, func() { _ = body.Close() })
 	defer idle.Stop()
 	sc := bufio.NewScanner(body)
@@ -195,7 +196,7 @@ func (c *Client) readChannel(ctx context.Context, body io.ReadCloser, handle fun
 		switch {
 		case line == "":
 			if event != "" {
-				if err := dispatch(event, id, data, handle, last); err != nil {
+				if err := dispatch(event, id, data, handle, last, replays); err != nil {
 					return err
 				}
 			}
@@ -223,7 +224,7 @@ func (c *Client) readChannel(ctx context.Context, body io.ReadCloser, handle fun
 
 // dispatch handles one complete event: the channel's own (reconnect,
 // forbidden, error) end the connection, the others go to handle.
-func dispatch(event, id string, data []byte, handle func(ConsoleCommand), last *int64) error {
+func dispatch(event, id string, data []byte, handle func(ConsoleCommand), last *int64, replays bool) error {
 	switch event {
 	case "reconnect":
 		return errReconnect
@@ -236,8 +237,13 @@ func dispatch(event, id string, data []byte, handle func(ConsoleCommand), last *
 	if err != nil {
 		return err
 	}
-	// Last-Event-ID is the last command frame's id (interrupt, restart,
-	// end), never the snapshot's lastEventId.
+	// The cursor (the next Last-Event-ID) is the last command frame's id
+	// (interrupt, restart, end). A connection opened without Last-Event-ID
+	// replays nothing before its snapshot, so that snapshot's lastEventId
+	// is a safe start; one that replays keeps to command ids.
+	if cmd.Snapshot != nil && !replays {
+		*last = max(*last, cmd.Snapshot.LastEventID)
+	}
 	*last = max(*last, cmd.EventID)
 	handle(cmd)
 	return nil
