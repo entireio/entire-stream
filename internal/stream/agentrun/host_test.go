@@ -597,3 +597,37 @@ func TestHostEndsTheAgentWhenItsContextEnds(t *testing.T) {
 		t.Fatalf("last state %s (%v), want ended", console.LastState(consoleID), err)
 	}
 }
+
+// Web prompts waiting for their ack (entire-api slow to answer) never
+// block the host's loop: handing them to the deliverer returns at once,
+// however many wait.
+func TestHostLoopNeverWaitsForTheDeliverer(t *testing.T) {
+	dir := streamtest.Checkout(t)
+	console, api := streamtest.NewConsole(t, streamtest.ConsoleOptions{})
+	streamtest.LiveEnv(t, dir, "", api, t.TempDir())
+	project, err := ResolveCheckout(t.Context(), ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := livestream.NewClient(livestream.Config{Credentials: newCredentials(Options{}, project.Repo)})
+	t.Cleanup(client.Close)
+	h := newHost(t.Context(), ConsoleConfig{Project: project, Status: NewStatus(io.Discard, "Claude", "claude", ""), Agent: "Claude",
+		Program: "claude", SessionID: consoleID, Web: true, Driver: newFakeDriver(), Machine: "devbox"}, client)
+	t.Cleanup(h.cancel)
+	console.HoldAcks(true)
+	t.Cleanup(func() { console.HoldAcks(false) })
+	h.web = true
+	h.serve() // the deliverer, its first ack held
+	handed := make(chan struct{})
+	go func() { // what the loop does with a snapshot or pushed prompts
+		for i := range 1000 {
+			h.fromWeb(livestream.ConsoleCommand{Kind: msgPrompt, Seq: int64(i + 1), Text: "p"})
+		}
+		close(handed)
+	}()
+	select {
+	case <-handed:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the loop blocked handing web prompts to a held deliverer")
+	}
+}

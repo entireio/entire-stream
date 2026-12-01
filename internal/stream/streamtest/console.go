@@ -40,7 +40,8 @@ type Console struct {
 	host         map[string]consoleHost // the online host, by session
 	turn         map[string]consoleTurn // the host's latest turnId and phase, for the snapshot
 	unauthorized bool
-	refuseChan   int // a status the channel answers (RefuseChannel), 0: none
+	refuseChan   int           // a status the channel answers (RefuseChannel), 0: none
+	acksHeld     chan struct{} // while set, acks wait until it closes (HoldAcks)
 	down         bool
 	channels     map[string]chan consoleFrame
 	connects     map[string]int
@@ -336,6 +337,16 @@ func (c *Console) ack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("session")
+	c.mu.Lock()
+	held := c.acksHeld
+	c.mu.Unlock()
+	if held != nil {
+		select {
+		case <-held:
+		case <-r.Context().Done():
+			return
+		}
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	switch {
@@ -639,6 +650,19 @@ func (c *Console) SetOtherHost(id, hostID, machine string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.host[id] = consoleHost{hostID, machine}
+}
+
+// HoldAcks makes acks wait (v true) until it is called with false.
+func (c *Console) HoldAcks(v bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch {
+	case v && c.acksHeld == nil:
+		c.acksHeld = make(chan struct{})
+	case !v && c.acksHeld != nil:
+		close(c.acksHeld)
+		c.acksHeld = nil
+	}
 }
 
 // RefuseChannel makes the host channel answer status (403, 422, …) from

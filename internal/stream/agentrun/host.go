@@ -134,8 +134,8 @@ type host struct {
 	terms       map[*termConn]bool
 	history     []wireMsg
 	calls       *callQueue
-	webIn       chan livestream.ConsoleCommand // the current session's web prompts, to its deliverer
-	chanCtx     context.Context                // the current session's channel and deliverer
+	webIn       *promptQueue    // the current session's web prompts, to its deliverer
+	chanCtx     context.Context // the current session's channel and deliverer
 	chanCancel  context.CancelFunc
 	switchTo    func(id string) error // follows the session /clear continued in (RunConsole)
 	hostID      string                // this host process's ULID: host_id and host/state's hostId
@@ -310,7 +310,7 @@ func (h *host) deliver(p livestream.ConsoleCommand) {
 	if h.phase == phaseStopped {
 		return
 	}
-	h.webIn <- p
+	h.webIn.push(p)
 }
 
 func (h *host) writePrompt(text string, seq int64) {
@@ -643,20 +643,56 @@ func (h *host) serve() {
 		h.chanCancel()
 	}
 	h.chanCtx, h.chanCancel = context.WithCancel(h.ctx)
-	h.webIn = make(chan livestream.ConsoleCommand, 256)
+	h.webIn = &promptQueue{wake: make(chan struct{}, 1)}
 	ctx, in := h.chanCtx, h.webIn
 	acks := ackFunc(func(ctx context.Context, id string, seq int64) error { return h.client().Ack(ctx, id, seq) })
 	d := newDeliverer(h.cfg.Project.Repo, h.id, acks, func(seq int64, text string) { h.post(evWrite{seq, text}) }, h.cfg.Status.Line)
 	go func() {
 		for {
-			select {
-			case <-ctx.Done():
+			p, ok := in.pop(ctx)
+			if !ok {
 				return
-			case p := <-in:
-				d.deliver(ctx, p)
 			}
+			d.deliver(ctx, p)
 		}
 	}()
+}
+
+// promptQueue hands web prompts from the loop to the deliverer without
+// ever blocking the loop: the deliverer may wait long on an ack.
+type promptQueue struct {
+	mu    sync.Mutex
+	items []livestream.ConsoleCommand
+	wake  chan struct{}
+}
+
+func (q *promptQueue) push(p livestream.ConsoleCommand) {
+	q.mu.Lock()
+	q.items = append(q.items, p)
+	q.mu.Unlock()
+	select {
+	case q.wake <- struct{}{}:
+	default:
+	}
+}
+
+// pop waits for the next prompt; false once ctx ends.
+func (q *promptQueue) pop(ctx context.Context) (livestream.ConsoleCommand, bool) {
+	for {
+		q.mu.Lock()
+		if len(q.items) > 0 {
+			p := q.items[0]
+			q.items = q.items[1:]
+			q.mu.Unlock()
+			return p, true
+		}
+		q.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return livestream.ConsoleCommand{}, false
+		case <-q.wake:
+		}
+	}
 }
 
 // codeNoLiveSession is entire-api's 404 for a session not open yet.
