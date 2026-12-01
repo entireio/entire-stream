@@ -124,6 +124,7 @@ type following struct {
 	end    chan struct{}
 	result chan error
 	ended  []endedFollow // sessions /clear left, settling
+	cause  func() error  // why the client stopped; nil reads the client's (tests set it)
 }
 
 // endedFollow is a session /clear left: its Follow ends once its
@@ -155,7 +156,11 @@ func (f *following) start(ctx context.Context) {
 // old one stopped at a 401: each resumes from its state file, so nothing
 // is lost or sent twice.
 func (f *following) restart(ctx context.Context) {
-	if !errors.Is(f.s.Client.Cause(), livestream.ErrUnauthorized) {
+	cause := f.s.Client.Cause
+	if f.cause != nil {
+		cause = f.cause
+	}
+	if !errors.Is(cause(), livestream.ErrUnauthorized) {
 		return
 	}
 	f.stop() // its streams stay open
@@ -163,7 +168,8 @@ func (f *following) restart(ctx context.Context) {
 		f.c.Status.Printf("follow %s session %s: %v", f.c.Agent, f.id, err)
 	}
 	f.s.Client.Close()
-	s, err := StartStreaming(ctx, f.c.Options, f.c.Project, f.c.SessionID, f.c.Status, "entire stream "+f.c.Program+" --console")
+	// The current session: after a /clear, the one it continued in.
+	s, err := StartStreaming(ctx, f.c.Options, f.c.Project, f.id, f.c.Status, "entire stream "+f.c.Program+" --console")
 	if err != nil {
 		f.c.Status.Printf("console: restart the live stream: %v", err)
 		return

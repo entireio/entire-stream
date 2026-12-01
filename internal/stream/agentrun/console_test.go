@@ -12,10 +12,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/entireio/entire-stream/internal/entireapi"
+	"github.com/entireio/entire-stream/internal/livestream"
 	"github.com/entireio/entire-stream/internal/stream/streamtest"
 )
 
@@ -249,4 +251,56 @@ func TestRunConsoleNotOnboarded(t *testing.T) {
 	if !strings.Contains(out.String(), want) {
 		t.Fatalf("output\n%s\nwant\n%s", out.String(), want)
 	}
+}
+
+// After a /clear, the transcript's client restarted for a login that came
+// back claims and follows the session /clear continued in, not the first.
+func TestLoginRecoveryAfterClearFollowsTheNewSession(t *testing.T) {
+	const next = "9d1e8c70-2a4b-4f6e-8c0d-1e2f3a4b5c6d"
+	dir := streamtest.Checkout(t)
+	_, api := streamtest.NewConsole(t, streamtest.ConsoleOptions{})
+	streamtest.LiveEnv(t, dir, "", api, t.TempDir())
+	project, err := ResolveCheckout(t.Context(), ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := NewStatus(io.Discard, "Claude", "claude", "")
+	s, err := StartStreaming(t.Context(), Options{}, project, consoleID, status, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var followed []string
+	cfg := ConsoleConfig{Project: project, Status: status, Agent: "Claude", Program: "claude", SessionID: consoleID,
+		Follow: func(ctx context.Context, id string, _ *LinkStarter, end <-chan struct{}) error {
+			mu.Lock()
+			followed = append(followed, id)
+			mu.Unlock()
+			select {
+			case <-ctx.Done():
+			case <-end:
+			}
+			return nil
+		}}
+	h := newHost(t.Context(), cfg, s.Client)
+	defer h.cancel()
+	f := &following{c: cfg, h: h, s: s, id: consoleID}
+	f.start(t.Context())
+	if err := f.switchTo(t.Context(), next); err != nil {
+		t.Fatal(err)
+	}
+	f.cause = func() error { return livestream.ErrUnauthorized } // the client stopped at a 401
+	f.restart(t.Context())
+	defer f.finish()
+	defer func() { f.s.Client.Close() }()
+	other := livestream.NewClient(livestream.Config{StateDir: filepath.Join(project.Repo, StreamsDir), Holder: "other"})
+	defer other.Close()
+	if err := other.Claim(next); !errors.Is(err, livestream.ErrSessionLocked) {
+		t.Fatalf("claim %s from another client = %v: the restarted client must hold it", next, err)
+	}
+	streamtest.WaitFor(t, "the follow of "+next, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Equal(followed, []string{consoleID, next, next})
+	})
 }
