@@ -4,6 +4,7 @@ package agentrun
 import (
 	"bytes"
 	"context"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -52,5 +53,20 @@ func TestPickerAttachesTheChosenOne(t *testing.T) {
 		if err != nil || !listed || got != want || !strings.HasSuffix(out.String(), "Attach which? [1-2] ") {
 			t.Fatalf("input %q: listed %v, attached %q, %v; printed\n%s", in, listed, got, err, out.String())
 		}
+	}
+}
+
+// The choice is read without reading past it: what follows is the
+// attached terminal's input.
+func TestPickerLeavesTheRestOfTheInput(t *testing.T) {
+	t.Parallel()
+	in := strings.NewReader("1\nhello\n")
+	var rest string
+	if _, err := pick(t.Context(), pickerHosts, pickerNow(), in, io.Discard, true, func(context.Context, HostEntry) error {
+		data, err := io.ReadAll(in)
+		rest = string(data)
+		return err
+	}); err != nil || rest != "hello\n" {
+		t.Fatalf("the attached terminal read %q (%v), want hello", rest, err)
 	}
 }

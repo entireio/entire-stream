@@ -1,7 +1,6 @@
 package agentrun
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -25,7 +24,7 @@ func Pick(ctx context.Context, in io.Reader, out io.Writer) (listed bool, err er
 	f, isFile := in.(*os.File)
 	interactive := isFile && term.IsTerminal(int(f.Fd()))
 	return pick(ctx, hosts, time.Now(), in, out, interactive, func(ctx context.Context, e HostEntry) error {
-		err := Attach(ctx, e.Socket, e.Agent, e.Program, in, out)
+		err := AttachHost(ctx, e, in, out)
 		if errors.Is(err, ErrDetached) {
 			return nil
 		}
@@ -54,12 +53,31 @@ func pick(ctx context.Context, hosts []HostEntry, now time.Time, in io.Reader, o
 	if _, err := io.WriteString(out, b.String()); err != nil {
 		return true, err //nolint:wrapcheck // as above
 	}
-	line, _ := bufio.NewReader(in).ReadString('\n') //nolint:errcheck // nothing typed quits
+	line := readLine(in)
 	n, err := strconv.Atoi(strings.TrimSpace(line))
 	if err != nil || n < 1 || n > len(hosts) {
 		return true, nil //nolint:nilerr // empty or not a number: quit
 	}
 	return true, attach(ctx, hosts[n-1])
+}
+
+// readLine reads one line from in, a byte at a time: what follows stays
+// for the attached terminal (a buffered read would take it).
+func readLine(in io.Reader) string {
+	var b strings.Builder
+	var c [1]byte
+	for {
+		n, err := in.Read(c[:])
+		if n == 1 {
+			if c[0] == '\n' {
+				return b.String()
+			}
+			b.WriteByte(c[0])
+		}
+		if err != nil {
+			return b.String()
+		}
+	}
 }
 
 func terminals(n int) string {

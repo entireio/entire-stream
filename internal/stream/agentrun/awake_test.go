@@ -18,7 +18,7 @@ import (
 // records "<pid> <args>" in the file returned, then sleeps.
 func fakeInhibitor(t *testing.T) string {
 	t.Helper()
-	tool := map[string]string{"darwin": "caffeinate", linuxOS: "systemd-inhibit"}[runtime.GOOS]
+	tool := map[string]string{darwinOS: "caffeinate", linuxOS: "systemd-inhibit"}[runtime.GOOS]
 	record := filepath.Join(t.TempDir(), "awake")
 	fake := streamtest.Script(t, tool, `echo "$$ $*" >> '`+record+`'`+"\nexec sleep 30\n")
 	t.Setenv("PATH", filepath.Dir(fake)+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -61,7 +61,7 @@ func TestKeepAwakeDuringTurns(t *testing.T) {
 	a.start()
 	a.start() // a second turn start while one runs changes nothing
 	pid, args := inhibitorPID(t, record)
-	want := map[string]string{"darwin": fmt.Sprintf("-i -w %d", os.Getpid()),
+	want := map[string]string{darwinOS: fmt.Sprintf("-i -w %d", os.Getpid()),
 		linuxOS: "--what=idle:sleep --mode=block --who=entire-stream --why=Claude is working sleep infinity"}[runtime.GOOS]
 	if args != want {
 		t.Fatalf("args %q, want %q", args, want)
@@ -69,5 +69,25 @@ func TestKeepAwakeDuringTurns(t *testing.T) {
 	a.stop()
 	if processRunning(pid) {
 		t.Fatal("the inhibitor still runs after the turn")
+	}
+}
+
+// An inhibitor that ends by itself mid-turn is reported, once.
+func TestKeepAwakeReportsAnEarlyExit(t *testing.T) {
+	tool := map[string]string{darwinOS: "caffeinate", linuxOS: "systemd-inhibit"}[runtime.GOOS]
+	fake := streamtest.Script(t, tool, "exit 1\n")
+	t.Setenv("PATH", filepath.Dir(fake)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	reports := make(chan string, 4)
+	a := newKeepAwake("Claude", func(s string) { reports <- s })
+	a.start()
+	if r := <-reports; !strings.Contains(r, "stopped keeping the machine awake") {
+		t.Fatalf("report %q", r)
+	}
+	a.start() // the next turn: not reported again
+	a.stop()
+	select {
+	case r := <-reports:
+		t.Fatalf("reported again: %q", r)
+	default:
 	}
 }

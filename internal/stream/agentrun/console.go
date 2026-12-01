@@ -277,6 +277,7 @@ type hostSocket struct {
 	entry    HostEntry
 	repo     string
 	stopOnce sync.Once
+	release  func() // the socket's lock
 }
 
 // serveTerminals makes this process the session's host: it listens on
@@ -288,13 +289,18 @@ func serveTerminals(c ConsoleConfig, h *host) (*hostSocket, error) {
 		return nil, err
 	}
 	socket := SocketPath(dir, c.SessionID)
-	_ = os.Remove(socket) // a crashed host's (no running host has the session: connect said so)
+	release, err := claimSocket(socket)
+	if err != nil {
+		return nil, err
+	}
 	ln, err := (&net.ListenConfig{}).Listen(h.ctx, "unix", socket)
 	if err != nil {
+		release()
 		return nil, fmt.Errorf("listen on %s: %w", socket, err)
 	}
 	if err := os.Chmod(socket, 0o600); err != nil {
 		_ = ln.Close()
+		release()
 		return nil, fmt.Errorf("listen on %s: %w", socket, err)
 	}
 	go func() {
@@ -315,12 +321,13 @@ func serveTerminals(c ConsoleConfig, h *host) (*hostSocket, error) {
 		Socket: socket, PID: os.Getpid(), Machine: c.Machine, Started: time.Now()}
 	if err := RegisterHost(entry); err != nil {
 		_ = ln.Close()
+		release()
 		return nil, err
 	}
 	if err := updateConsoleState(c.Project.Repo, c.SessionID, func(st *consoleState) { st.Socket = socket }); err != nil {
 		c.Status.Printf("console: %v", err)
 	}
-	return &hostSocket{ln: ln, entry: entry, repo: c.Project.Repo}, nil
+	return &hostSocket{ln: ln, entry: entry, repo: c.Project.Repo, release: release}, nil
 }
 
 // moveTo registers the host under session next, which /clear continued
@@ -343,6 +350,7 @@ func (s *hostSocket) stop() {
 		UnregisterHost(s.entry.Session)
 		_ = s.ln.Close()
 		_ = os.Remove(s.entry.Socket)
+		s.release()
 	})
 }
 

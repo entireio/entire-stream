@@ -136,12 +136,26 @@ func lastLine(path string) string {
 	return lines[len(lines)-1][:500]
 }
 
+// ErrHostGone is a registered host whose socket doesn't answer: it ended
+// (its process ID reused since); its entry is dropped.
+var ErrHostGone = errors.New("the session's host is gone")
+
+// AttachHost runs this terminal's client on registered host e (Attach); a
+// socket that doesn't answer is ErrHostGone, and e is unregistered.
+func AttachHost(ctx context.Context, e HostEntry, in io.Reader, out io.Writer) error {
+	err := Attach(ctx, e.Socket, e.Agent, e.Program, in, out)
+	if errors.Is(err, ErrHostGone) {
+		UnregisterHost(e.Session)
+	}
+	return err
+}
+
 // Attach runs this terminal's client on the host at socket until the
 // session ends: nil, or the agent's *ExitCodeError when it failed.
 func Attach(ctx context.Context, socket, agent, program string, in io.Reader, out io.Writer) error {
 	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	if err != nil {
-		return fmt.Errorf("attach to the session host: %w", err)
+		return fmt.Errorf("attach to the session host: %w (%w)", ErrHostGone, err)
 	}
 	defer conn.Close()
 	uid, err := peerUID(conn)

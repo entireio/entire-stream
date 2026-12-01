@@ -3,7 +3,9 @@
 package agentrun
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -14,6 +16,9 @@ import (
 
 // linuxOS is runtime.GOOS on Linux.
 const linuxOS = "linux"
+
+// darwinOS is runtime.GOOS on macOS.
+const darwinOS = "darwin"
 
 func TestRunDirIsPrivate(t *testing.T) {
 	base := t.TempDir()
@@ -114,4 +119,56 @@ func shortTempDir(t *testing.T) string {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	return dir
+}
+
+// One host per session: a host holds its socket's lock for its life, so a
+// second is refused before it touches the socket; a socket left by a host
+// that crashed (its lock gone with it) is removed.
+func TestClaimSocket(t *testing.T) {
+	t.Parallel()
+	socket := filepath.Join(shortTempDir(t), "s.sock")
+	if err := os.WriteFile(socket, nil, 0o600); err != nil { // a crashed host's
+		t.Fatal(err)
+	}
+	release, err := claimSocket(socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(socket); !os.IsNotExist(err) {
+		t.Fatalf("the stale socket is still there: %v", err)
+	}
+	if _, err := claimSocket(socket); err == nil || !strings.Contains(err.Error(), "already") {
+		t.Fatalf("a second claim = %v, want refused", err)
+	}
+	release()
+	again, err := claimSocket(socket)
+	if err != nil {
+		t.Fatalf("a claim after the release = %v", err)
+	}
+	again()
+}
+
+// A registered host whose socket no longer answers (its PID reused by
+// another process) is gone: attaching says so, and its entry is dropped.
+func TestAttachToAGoneHost(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	t.Setenv("TMPDIR", shortTempDir(t))
+	dir, err := RunDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := HostEntry{Session: consoleID, Program: claudeProgram, PID: os.Getpid(), Socket: SocketPath(dir, consoleID)}
+	if err := os.WriteFile(e.Socket, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := RegisterHost(e); err != nil {
+		t.Fatal(err)
+	}
+	err = AttachHost(t.Context(), e, strings.NewReader(""), io.Discard)
+	if !errors.Is(err, ErrHostGone) {
+		t.Fatalf("AttachHost = %v, want ErrHostGone", err)
+	}
+	if _, ok := FindHost(consoleID); ok {
+		t.Fatal("the gone host is still registered")
+	}
 }

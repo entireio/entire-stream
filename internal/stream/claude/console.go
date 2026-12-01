@@ -193,7 +193,13 @@ func console(ctx context.Context, o claudeOptions, id string, resume bool, in io
 		return host(ctx, o, hostID, hostResume, errout)
 	}
 	if e, running := agentrun.FindHost(id); running && resume {
-		return attach(ctx, e.Socket, in, out) // its host runs: reattach, from any folder
+		// Its host runs: reattach, from any folder (unless it's gone after all).
+		if err := agentrun.AttachHost(ctx, e, in, out); !errors.Is(err, agentrun.ErrHostGone) {
+			if errors.Is(err, agentrun.ErrDetached) {
+				return nil
+			}
+			return err
+		}
 	}
 	project, err := agentrun.ResolveCheckout(ctx, ".")
 	if err != nil {

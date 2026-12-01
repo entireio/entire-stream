@@ -75,6 +75,7 @@ func TestHostDeathKillsTheAgent(t *testing.T) {
 		pid, err = strconv.Atoi(string(data))
 		return err == nil
 	})
+	t.Cleanup(func() { terminate(pid) }) // whatever the test found, no agent outlives it
 	if !stillActive(pid) {
 		t.Fatal("the agent isn't running")
 	}
@@ -98,4 +99,14 @@ func stillActive(pid int) bool {
 		return false
 	}
 	return code == 259 // STILL_ACTIVE
+}
+
+// terminate kills process pid if it still runs.
+func terminate(pid int) {
+	h, err := windows.OpenProcess(windows.PROCESS_TERMINATE, false, uint32(pid))
+	if err != nil {
+		return // gone
+	}
+	_ = windows.TerminateProcess(h, 1) //nolint:errcheck // gone meanwhile is as good
+	_ = windows.CloseHandle(h)         //nolint:errcheck // as above
 }
