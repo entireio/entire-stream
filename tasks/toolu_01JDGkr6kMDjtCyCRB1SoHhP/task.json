@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01JDGkr6kMDjtCyCRB1SoHhP",
+  "agent_id": "a05971a587f134d98",
+  "subagent_type": "general-purpose",
+  "task_description": "Spec review console-claude",
+  "token_usage": {
+    "input_tokens": 62,
+    "cache_creation_tokens": 183329,
+    "cache_read_tokens": 4430989,
+    "output_tokens": 17658,
+    "api_call_count": 31
+  },
+  "started_at": "2026-11-30T19:24:19.365367-08:00",
+  "completed_at": "2026-11-30T19:28:08.915209-08:00"
+}
