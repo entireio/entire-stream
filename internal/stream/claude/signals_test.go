@@ -189,3 +189,44 @@ exit 0
 		t.Fatalf("stored %v, want the session closed\n%s", got, term.String())
 	}
 }
+
+// One Ctrl-C after the grace, while the session's close is still on its
+// way (a slow server), lets the close finish: the session ends closed,
+// not open with nothing following it.
+func TestCtrlCDuringTheCloseLetsItFinish(t *testing.T) {
+	catchSignals(t, syscall.SIGINT)
+	dir := streamtest.Checkout(t)
+	in, api := streamtest.NewIngest(t)
+	in.DelayClose(3500 * time.Millisecond) // within the final flush's 5 s
+	exited := filepath.Join(t.TempDir(), "exited")
+	r := streamtest.WritingClaude(t, dir, api, `printf '%s\n' "$LINE" > "$TRANSCRIPT"
+sleep 0.5
+touch '`+exited+`'
+exit 0
+`)
+	var term streamtest.SyncBuffer
+	done := runAsync(t, r, &term)
+	waitFile(t, exited)
+	time.Sleep(agentrun.InterruptGrace + 300*time.Millisecond) // the close is held back now
+	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("err = %v\n%s", err, term.String())
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("entire stream claude did not return")
+	}
+	ids := in.IDs()
+	if len(ids) != 1 {
+		t.Fatalf("sessions %v", ids)
+	}
+	if got := in.Stored(ids[0]); len(got) == 0 || got[len(got)-1] != streamtest.KindClose {
+		t.Fatalf("stored %v, want the session closed\n%s", got, term.String())
+	}
+	if out := term.String(); strings.Contains(out, ": open") {
+		t.Errorf("summary reports the session open:\n%s", out)
+	}
+}
