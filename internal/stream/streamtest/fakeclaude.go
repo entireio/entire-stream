@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -140,7 +141,8 @@ func runFakeClaude(path string, args []string) int {
 		fmt.Printf("%s (Claude Code)\n", f.sc.Version)
 		return 0
 	}
-	_ = os.WriteFile(filepath.Join(f.dir, "args"), []byte(strings.Join(args, "\n")+"\n"), 0o600) //nolint:errcheck // the test reads it
+	_ = os.WriteFile(filepath.Join(f.dir, "pid"), []byte(strconv.Itoa(os.Getpid())), 0o600)      //nolint:errcheck // the test reads it
+	_ = os.WriteFile(filepath.Join(f.dir, "args"), []byte(strings.Join(args, "\n")+"\n"), 0o600) //nolint:errcheck // as above
 	for i, a := range args {
 		if (a == "--session-id" || a == "--resume") && i+1 < len(args) {
 			f.id = args[i+1]
@@ -503,4 +505,20 @@ func (r ConsoleRun) AgentArgs(t *testing.T) []string {
 		t.Fatal(err)
 	}
 	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+}
+
+// PID waits for the fake claude to run and returns its process ID.
+func (r ConsoleRun) PID(t *testing.T) int {
+	t.Helper()
+	path := filepath.Join(filepath.Dir(r.ArgsFile), "pid")
+	var pid int
+	WaitFor(t, "the fake claude's pid", func() bool {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return false
+		}
+		pid, err = strconv.Atoi(string(data))
+		return err == nil
+	})
+	return pid
 }

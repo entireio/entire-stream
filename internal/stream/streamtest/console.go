@@ -704,6 +704,17 @@ func (c *Console) RefuseChannel(status int) {
 	c.refuseChan = status
 }
 
+// HostOffline is session id's host gone silent for 45 s: the server
+// marks it offline (host.offline), and another host may take the session.
+func (c *Console) HostOffline(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if h, ok := c.host[id]; ok {
+		c.appendLocked(id, "host.offline", map[string]string{"machine": h.machine}, false)
+		delete(c.host, id)
+	}
+}
+
 // SetUnauthorized makes every route answer 401 (v true) or not.
 func (c *Console) SetUnauthorized(v bool) {
 	c.mu.Lock()

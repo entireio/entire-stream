@@ -8,7 +8,7 @@ import (
 
 // awakeCommand is systemd-inhibit blocking idle and sleep while it runs.
 func awakeCommand(agent string) *exec.Cmd {
-	return exec.Command("systemd-inhibit", "--what=idle:sleep", "--mode=block", "--who=entire-stream", //nolint:noctx // stopped at the turn's end
+	return exec.Command("systemd-inhibit", "--what=idle:sleep", "--mode=block", "--who=entire-stream", //nolint:noctx,gosec // our own arguments; stopped at the turn's end
 		"--why="+agent+" is working", "sleep", "infinity")
 }
 
@@ -30,7 +30,7 @@ func startAwake(cmd *exec.Cmd) (chan struct{}, error) {
 		close(done)
 	}()
 	if err := <-started; err != nil {
-		return nil, err //nolint:wrapcheck // keepAwake says what failed
+		return nil, err
 	}
 	return done, nil
 }
