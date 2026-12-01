@@ -396,7 +396,7 @@ func TestConsoleFailureMessages(t *testing.T) {
 		c.say(t, "push it")
 		c.waitOut(t, "⚠ Permission")
 		c.say(t, "\x03")
-		c.waitOut(t, "Bash `git push`: Expired: the turn ended before an answer\n")
+		c.waitOut(t, "Bash `git push`: Expired: the turn ended before an answer\n  → Claude will ask again if it still needs it\n")
 	})
 	t.Run("login expired", func(t *testing.T) {
 		c := startConsoleCmd(t, streamtest.ConsoleOptions{}, okTurn)

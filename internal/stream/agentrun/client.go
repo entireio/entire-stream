@@ -290,7 +290,11 @@ func (c *termClient) permission(p PermissionView) {
 		if !strings.HasPrefix(p.Outcome, "Allowed") {
 			mark = "✗ "
 		}
-		c.print(mark + p.Tool + " `" + p.Summary + "`: " + p.Outcome + "\n")
+		line := mark + p.Tool + " `" + p.Summary + "`: " + p.Outcome + "\n"
+		if p.Fix != "" {
+			line += "  → " + p.Fix + "\n"
+		}
+		c.print(line)
 		return
 	}
 	who := ""

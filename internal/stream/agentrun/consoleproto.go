@@ -41,6 +41,7 @@ type PermissionView struct {
 	Summary   string `json:"summary"`
 	Subagent  string `json:"subagent,omitempty"`
 	Outcome   string `json:"outcome,omitempty"`
+	Fix       string `json:"fix,omitempty"` // what to do about the outcome (an expired request)
 	Web       bool   `json:"web,omitempty"` // also answerable on entire.com
 }
 

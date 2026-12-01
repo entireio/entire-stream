@@ -1065,22 +1065,22 @@ func (h *host) resolve(id string, allow bool, reason, via string) {
 		decision, outcome = decisionAllow, "Allowed"
 	}
 	where := map[string]string{viaTerminal: " in terminal", viaWeb: " on web"}[via]
-	h.closePermission(id, outcome+where, livestream.PermissionResolve{Decision: decision, Via: via, Reason: reason})
+	h.closePermission(id, outcome+where, "", livestream.PermissionResolve{Decision: decision, Via: via, Reason: reason})
 }
 
 func (h *host) expirePermissions(why string) {
 	for _, id := range slices.Clone(h.permOrder) {
-		what, _ := Failure{Kind: FailPermissionExpired, Agent: h.cfg.Agent}.Message()
-		h.closePermission(id, what, livestream.PermissionResolve{Expired: why})
+		what, fix := Failure{Kind: FailPermissionExpired, Agent: h.cfg.Agent}.Message()
+		h.closePermission(id, what, fix, livestream.PermissionResolve{Expired: why})
 	}
 }
 
-func (h *host) closePermission(id, outcome string, res livestream.PermissionResolve) {
+func (h *host) closePermission(id, outcome, fix string, res livestream.PermissionResolve) {
 	v := h.perms[id]
 	delete(h.perms, id)
 	h.permOrder = slices.DeleteFunc(h.permOrder, func(x string) bool { return x == id })
 	closed := *v
-	closed.Outcome = outcome
+	closed.Outcome, closed.Fix = outcome, fix
 	h.broadcast(wireMsg{Type: msgPermission, Permission: &closed})
 	if h.console {
 		sid := h.id

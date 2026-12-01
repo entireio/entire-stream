@@ -382,7 +382,8 @@ func TestHostPermissionExpiresAtTurnEnd(t *testing.T) {
 		t.Fatalf("resolutions %v", got)
 	}
 	r.term.wait(t, "the expired card", func(m wireMsg) bool {
-		return m.Permission != nil && m.Permission.Outcome == "Expired: the turn ended before an answer"
+		return m.Permission != nil && m.Permission.Outcome == "Expired: the turn ended before an answer" &&
+			m.Permission.Fix == "Claude will ask again if it still needs it"
 	})
 	r.term.send(t, wireMsg{Type: msgAnswer, RequestID: "req-3", Allow: true})
 	time.Sleep(100 * time.Millisecond)
