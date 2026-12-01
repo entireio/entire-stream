@@ -724,3 +724,27 @@ func TestHostReportsTheAgent(t *testing.T) {
 		return json.Unmarshal(r.console.LastState(consoleID), &st) == nil && len(st.Subagents) == 0
 	})
 }
+
+// The channel's forbidden is checked with a fresh host/state before web
+// control stops: a 403 confirms it; a 503 (or the network) is retried, and
+// the channel comes back.
+func TestHostForbiddenIsConfirmed(t *testing.T) {
+	t.Run("confirmed", func(t *testing.T) {
+		r := startHost(t, streamtest.ConsoleOptions{}, false)
+		streamtest.WaitFor(t, "the channel", func() bool { return r.console.Connected(consoleID) })
+		r.console.RefuseState(http.StatusForbidden)
+		r.console.Forbid(consoleID)
+		r.term.wait(t, "web control off", func(m wireMsg) bool { return m.Status != nil && m.Status.WebControl == "off" })
+	})
+	t.Run("transient", func(t *testing.T) {
+		r := startHost(t, streamtest.ConsoleOptions{}, false)
+		streamtest.WaitFor(t, "the channel", func() bool { return r.console.Connected(consoleID) })
+		r.console.RefuseState(http.StatusServiceUnavailable)
+		r.console.Forbid(consoleID)
+		streamtest.WaitFor(t, "the host's check", func() bool { return r.console.StateRefusals() > 0 })
+		r.console.RefuseState(0)
+		streamtest.WaitFor(t, "the channel back", func() bool { return r.console.Connects(consoleID) == 2 && r.console.Connected(consoleID) })
+		r.console.WebPrompt(consoleID, "still on")
+		streamtest.WaitFor(t, "the web prompt", func() bool { p, _, _ := r.driver.got(); return slices.Contains(p, "still on") })
+	})
+}

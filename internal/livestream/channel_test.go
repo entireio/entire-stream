@@ -1,3 +1,4 @@
+//nolint:goconst // the channel's event kinds, as tests expect them
 package livestream
 
 import (
@@ -300,5 +301,40 @@ func TestHostChannelReconnectWaits(t *testing.T) {
 	}
 	if n := conns.Load(); n > 11 {
 		t.Fatalf("%d connections in 10 reconnect delays", n)
+	}
+}
+
+// unavailable (the server's transient failure, an auth check that failed
+// for now) is a reconnect, never the end.
+func TestHostChannelUnavailableReconnects(t *testing.T) {
+	t.Parallel()
+	var conns atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := conns.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		sse(t, w, "snapshot", "", `{}`)
+		if n == 1 {
+			sse(t, w, "unavailable", "", `{"reason":"auth_check_failed"}`) // the stream stays open: the host must go
+		}
+		<-r.Context().Done()
+	}))
+	t.Cleanup(srv.Close)
+	c := NewClient(Config{Credentials: staticCreds{api: srv.URL, repo: "R1"}, MinBackoff: time.Millisecond, MaxBackoff: 5 * time.Millisecond})
+	t.Cleanup(c.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	snapshots := 0
+	if err := c.HostChannel(ctx, "s1", "01HOST", func(cmd ConsoleCommand) {
+		if cmd.Kind != "snapshot" {
+			return
+		}
+		if snapshots++; snapshots == 2 {
+			cancel()
+		}
+	}, func(error) {}); err != nil {
+		t.Fatalf("HostChannel = %v, want it to reconnect after unavailable", err)
+	}
+	if snapshots != 2 {
+		t.Fatalf("%d connections, want a reconnect after unavailable", snapshots)
 	}
 }

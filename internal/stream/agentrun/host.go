@@ -146,10 +146,11 @@ type host struct {
 	warnedLong  bool
 	lastTick    time.Time
 	stateDirty  bool
-	exitCode    int    // the agent's, once it failed: the command's exit status
-	loginOut    bool   // the login expired; shown once until it works again
-	onLogin     func() // the login works again: RunConsole restarts the transcript streams if they stopped
-	justCleared bool   // /clear moved the session; no prompt written since
+	exitCode    int                                  // the agent's, once it failed: the command's exit status
+	loginOut    bool                                 // the login expired; shown once until it works again
+	onLogin     func()                               // the login works again: RunConsole restarts the transcript streams if they stopped
+	justCleared bool                                 // /clear moved the session; no prompt written since
+	latestState atomic.Pointer[livestream.HostState] // the last host/state queued, for the forbidden check
 	// The agent as its turns report it: its mode (raw and readable),
 	// version and model, and its running subagents.
 	mode, modeLabel, version, model string
@@ -589,6 +590,7 @@ func (h *host) postState(phase string) {
 	}
 	h.after = "" // sent once: it is recorded on host.online
 	id := h.id
+	h.latestState.Store(&st)
 	h.calls.replace("state:"+id, func(ctx context.Context) error { return h.client().PostHostState(ctx, id, st) })
 }
 
@@ -771,6 +773,9 @@ func (h *host) openChannelFor(ctx context.Context, id string, first chan<- error
 			if err == nil {
 				return // the session's channel ended
 			}
+			if errors.Is(err, livestream.ErrChannelForbidden) && !h.forbiddenConfirmed(ctx, id) {
+				continue // a transient refusal: the channel comes back
+			}
 			h.post(evChannel{err})
 			if !errors.Is(err, livestream.ErrUnauthorized) {
 				return
@@ -834,7 +839,12 @@ func (h *host) channelChanged(err error) {
 	case replaced: // another host took the session over
 		h.fail(Failure{Kind: FailHostConnected, Machine: other.Machine}, false)
 		h.web = false
-	case errors.Is(err, livestream.ErrConsoleUnsupported), errors.Is(err, livestream.ErrChannelForbidden):
+	case errors.Is(err, livestream.ErrChannelForbidden): // confirmed by a host/state's 403
+		h.web = false
+		h.notice("Web control is off: Entire refused this session's host its access; the session keeps running here")
+		h.cfg.Status.Printf("console: the host channel ended: %v", err)
+		h.dirty()
+	case errors.Is(err, livestream.ErrConsoleUnsupported):
 		h.web = false
 		h.cfg.Status.Printf("console: the host channel ended: %v", err)
 	case refusedForGood(err):
@@ -842,6 +852,32 @@ func (h *host) channelChanged(err error) {
 	case h.downSince.IsZero() && h.console:
 		h.downSince = time.Now()
 		h.fail(Failure{Kind: FailNetwork}, false)
+	}
+}
+
+// forbiddenConfirmed checks the channel's forbidden with a fresh
+// host/state: a 403 confirms the host lost its access (true); a success
+// says it was transient (false: reconnect); anything else (a 503, the
+// network) is retried with backoff until one of those, or ctx ends.
+func (h *host) forbiddenConfirmed(ctx context.Context, id string) bool {
+	for wait := 250 * time.Millisecond; ; wait = min(wait*2, 30*time.Second) {
+		st := livestream.HostState{HostID: h.hostID, Machine: h.cfg.Machine, Phase: phaseIdle, WebControl: h.cfg.Web}
+		if latest := h.latestState.Load(); latest != nil {
+			st = *latest
+		}
+		err := h.client().PostHostState(ctx, id, st)
+		if err == nil {
+			return false
+		}
+		if re, ok := errors.AsType[*livestream.ReadError](err); ok && re.StatusCode == http.StatusForbidden {
+			return true
+		}
+		h.cfg.Status.Printf("console: checking the channel's forbidden: %v", err)
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(wait):
+		}
 	}
 }
 

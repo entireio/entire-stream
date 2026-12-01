@@ -61,6 +61,11 @@ type ConsoleSnapshot struct {
 // reconnectDelay is the wait before following the server's reconnect.
 const reconnectDelay = 50 * time.Millisecond
 
+// errUnavailable is the server's unavailable event (a transient failure,
+// an auth check that failed for now): reconnect after the backoff, as
+// after a drop, but quietly.
+var errUnavailable = errors.New("the server is unavailable for now")
+
 // errReconnect is the server's reconnect event: reconnect at once.
 var errReconnect = errors.New("the server asked for a reconnect")
 
@@ -99,6 +104,15 @@ func (c *Client) HostChannel(ctx context.Context, id, hostID string, handle func
 		if _, ok := errors.AsType[*HostConnectedError](err); ok ||
 			errors.Is(err, ErrConsoleUnsupported) || errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrChannelForbidden) {
 			return err
+		}
+		if errors.Is(err, errUnavailable) {
+			failures++
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(c.retryDelay(failures, 0)):
+			}
+			continue
 		}
 		re, refused := refusal(err)
 		if refused && re.Code != codeNoLiveSession && re.StatusCode >= 400 && re.StatusCode < 500 &&
@@ -242,6 +256,8 @@ func dispatch(event, id string, data []byte, handle func(ConsoleCommand), last *
 	switch event {
 	case "reconnect":
 		return errReconnect
+	case "unavailable":
+		return errUnavailable
 	case "forbidden":
 		return ErrChannelForbidden
 	case "error":

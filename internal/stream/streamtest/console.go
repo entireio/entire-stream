@@ -41,6 +41,8 @@ type Console struct {
 	turn         map[string]consoleTurn // the host's latest turnId and phase, for the snapshot
 	unauthorized bool
 	refuseChan   int           // a status the channel answers (RefuseChannel), 0: none
+	refuseState  int           // a status host/state answers (RefuseState), 0: none
+	stateRefused int           // the host/state calls refused so
 	acksHeld     chan struct{} // while set, acks wait until it closes (HoldAcks)
 	down         bool
 	channels     map[string]chan consoleFrame
@@ -465,6 +467,11 @@ func (c *Console) state(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("session")
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.refuseState != 0 {
+		c.stateRefused++
+		problem(w, c.refuseState, "", http.StatusText(c.refuseState))
+		return
+	}
 	if other, ok := c.onlineLocked(id, body.HostID, body.Machine, body.After); !ok {
 		c.refuseHost(w, other)
 		return
@@ -662,6 +669,33 @@ func (c *Console) HoldAcks(v bool) {
 	case !v && c.acksHeld != nil:
 		close(c.acksHeld)
 		c.acksHeld = nil
+	}
+}
+
+// RefuseState makes host/state answer status (403, 503, …) from now on;
+// 0 stops it.
+func (c *Console) RefuseState(status int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.refuseState = status
+}
+
+// StateRefusals is how many host/state calls RefuseState refused.
+func (c *Console) StateRefusals() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.stateRefused
+}
+
+// Forbid ends session id's channel the server's way for a host that lost
+// its access: a forbidden event, then the stream ends.
+func (c *Console) Forbid(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.pushLocked(id, consoleFrame{event: "forbidden", data: `{"reason":"access_revoked"}`})
+	if ch := c.channels[id]; ch != nil {
+		close(ch)
+		delete(c.channels, id)
 	}
 }
 
