@@ -502,6 +502,11 @@ func TestConsoleNothingLostBeforeTheSessionOpens(t *testing.T) {
 	// The latest state is queued after the events (a newer one replaces
 	// it at the queue's end): it follows them.
 	streamtest.WaitFor(t, "a host/state", func() bool { return c.console.LastState(id) != nil })
+	// The host came online with its machine: its first state went before
+	// its channel.
+	if b := string(c.console.EventBody(id, "host.online")); b != `{"machine":"`+c.machine+`"}` {
+		t.Fatalf("host.online %s", b)
+	}
 	if strings.Contains(streamtest.StatusLogs(t, c.repo), "refused") {
 		t.Fatalf("a call was dropped:\n%s", streamtest.StatusLogs(t, c.repo))
 	}

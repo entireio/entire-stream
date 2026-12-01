@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"sync"
 
@@ -29,6 +30,7 @@ type termClient struct {
 	commands []SlashCommand
 	status   string
 	line     *term.Terminal // nil without a terminal
+	sent     []string       // prompts sent, not yet echoed back by the host
 }
 
 // syncWriter serializes writes from the renderer and the line editor.
@@ -109,6 +111,7 @@ func (c *termClient) run(_ context.Context) error {
 		var m wireMsg
 		if err := dec.Decode(&m); err != nil {
 			if errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrClosedPipe) {
+				c.sessionEnded()
 				return nil
 			}
 			return fmt.Errorf("the session host: %w", err)
@@ -154,9 +157,44 @@ func (c *termClient) input(watch *ctrlWatch, send func(wireMsg)) {
 			continue
 		}
 		if strings.TrimSpace(text) != "" {
+			c.sentPrompt(text)
 			send(wireMsg{Type: msgPrompt, Text: text})
 		}
 	}
+}
+
+// sentPrompt notes a prompt this terminal sent: the line editor shows it
+// already, so the host's echo of it isn't printed again.
+func (c *termClient) sentPrompt(text string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.sent = append(c.sent, text)
+}
+
+// echoed reports whether prompt line l is this terminal's own, shown
+// already by its line editor (and takes it off the sent list).
+func (c *termClient) echoed(l Line) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if l.Kind != linePrompt || l.Via != "" {
+		return false
+	}
+	i := slices.Index(c.sent, l.Text)
+	if i < 0 {
+		return false // another terminal's
+	}
+	c.sent = c.sent[i+1:] // earlier ones never came back (a command refused here)
+	return c.line != nil
+}
+
+// sessionEnded says the session ended: with a line editor, on a line of
+// its own and with no prompt redrawn after it, so the shell's prompt
+// comes on a line of its own.
+func (c *termClient) sessionEnded() {
+	if c.line != nil {
+		c.line.SetPrompt("")
+	}
+	c.print("Session ended\n")
 }
 
 // answer reads text as an answer to the oldest waiting permission.
@@ -213,7 +251,13 @@ func (c *termClient) render(m wireMsg) {
 			c.render(h)
 		}
 	case msgMessage:
-		if m.Line != nil {
+		switch {
+		case m.Line == nil:
+		case c.echoed(*m.Line): // shown as typed; its note only
+			if m.Line.Note != "" {
+				c.print("  (" + m.Line.Note + ")\n")
+			}
+		default:
 			c.print(c.format(*m.Line))
 		}
 	case msgPermission:

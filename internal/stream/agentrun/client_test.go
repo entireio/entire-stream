@@ -7,8 +7,11 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/term"
 )
 
 // clientRig runs the client against a scripted host on a pipe.
@@ -164,5 +167,37 @@ func typeIn(t *testing.T, r *clientRig, s string) {
 	t.Helper()
 	if _, err := io.WriteString(r.in, s); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// With a line editor, the terminal shows what was typed already: the
+// host's echo of this terminal's prompt isn't printed again (its note
+// is), and the end leaves the cursor on a line of its own.
+func TestClientWithALineEditor(t *testing.T) {
+	t.Parallel()
+	a, b := net.Pipe()
+	t.Cleanup(func() { _ = a.Close(); _ = b.Close() })
+	inR, inW := io.Pipe()
+	t.Cleanup(func() { _ = inW.Close() })
+	var shown bytes.Buffer
+	out := &syncWriter{w: &shown}
+	c := &termClient{agent: "Claude", conn: a, in: inR, out: out}
+	c.line = term.NewTerminal(struct {
+		io.Reader
+		io.Writer
+	}{inR, out}, "› ")
+	c.sentPrompt("say hi")
+	c.sentPrompt("also this")
+	c.render(wireMsg{Type: msgMessage, Line: &Line{Kind: linePrompt, Text: "say hi"}})
+	c.render(wireMsg{Type: msgMessage, Line: &Line{Kind: linePrompt, Text: "also this", Note: "sent · Claude reads it after the current step"}})
+	c.render(wireMsg{Type: msgMessage, Line: &Line{Kind: linePrompt, Text: "from another terminal"}})
+	c.sessionEnded() // the host closed the connection
+	got := out.String()
+	if strings.Contains(got, "say hi") || strings.Contains(got, "› also this") || !strings.Contains(got, "(sent · Claude reads it after the current step)") ||
+		!strings.Contains(got, "› from another terminal") {
+		t.Fatalf("shown %q", got)
+	}
+	if !strings.HasSuffix(got, "Session ended\r\n") {
+		t.Fatalf("shown %q: want the end on a line of its own, no prompt after it", got)
 	}
 }

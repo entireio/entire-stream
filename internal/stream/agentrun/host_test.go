@@ -318,6 +318,7 @@ func TestHostWebInterrupt(t *testing.T) {
 	if _, _, n := r.driver.got(); n != 1 {
 		t.Fatalf("%d interrupts, want 1 (the stale one ignored)", n)
 	}
+	r.term.wait(t, "the notice", func(m wireMsg) bool { return m.Line != nil && m.Line.Text == "Interrupted from the web" })
 }
 
 // --no-web: the host refuses web prompts, interrupts and answers, and
@@ -326,11 +327,26 @@ func TestHostWebInterrupt(t *testing.T) {
 func TestHostNoWebRefusesTheWeb(t *testing.T) {
 	r := startHost(t, streamtest.ConsoleOptions{}, true)
 	r.driver.emit(Report{Kind: ReportTurnStart})
+	streamtest.WaitFor(t, "the channel", func() bool { return r.console.Connected(consoleID) })
 	r.console.WebPrompt(consoleID, "from the web")
 	r.console.WebInterrupt(consoleID, "")
 	r.syncWeb(t)
 	if p, a, n := r.driver.got(); !slices.Equal(p, []string{syncPrompt}) || len(a) != 0 || n != 0 || len(r.console.Acks()) != 0 {
 		t.Fatalf("prompts %q, answers %v, interrupts %d, acks %v: want none", p, a, n, r.console.Acks())
+	}
+	// The terminal says why the web's actions did nothing, once (its lines
+	// come in order: the sync prompt's after the notices).
+	r.term.wait(t, "the sync prompt shown", func(m wireMsg) bool { return m.Line != nil && m.Line.Text == syncPrompt })
+	r.term.mu.Lock()
+	notices := 0
+	for _, m := range r.term.msgs {
+		if m.Line != nil && m.Line.Kind == lineFailure && m.Line.Text == "Web control is off for this session: view only" {
+			notices++
+		}
+	}
+	r.term.mu.Unlock()
+	if notices != 1 {
+		t.Fatalf("%d web_control_off notices, want 1", notices)
 	}
 	streamtest.WaitFor(t, "a state", func() bool { return r.console.LastState(consoleID) != nil })
 	var st struct {
@@ -654,5 +670,20 @@ func TestHostLoopNeverWaitsForTheDeliverer(t *testing.T) {
 	case <-handed:
 	case <-time.After(10 * time.Second):
 		t.Fatal("the loop blocked handing web prompts to a held deliverer")
+	}
+}
+
+// A failure carries the values that mean something for it: the minimum
+// version only for a version failure (host_gone's had it).
+func TestHostFailureValues(t *testing.T) {
+	t.Parallel()
+	h := newHost(t.Context(), ConsoleConfig{Project: &Checkout{Repo: "/r"}, Status: NewStatus(io.Discard, "Claude", "claude", ""),
+		Agent: "Claude", Program: "claude", SessionID: consoleID, Machine: "devbox", MinVersion: "2.1.333"}, nil)
+	t.Cleanup(h.cancel)
+	if v := h.failure(Failure{Kind: FailHostGone}).Values(); v["minVersion"] != "" || v["machine"] != "devbox" {
+		t.Fatalf("host_gone values %v", v)
+	}
+	if v := h.failure(Failure{Kind: FailClaudeVersion, Version: "2.1.300"}).Values(); v["minVersion"] != "2.1.333" {
+		t.Fatalf("claude_version values %v", v)
 	}
 }

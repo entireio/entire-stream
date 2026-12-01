@@ -148,6 +148,7 @@ type host struct {
 	exitCode    int    // the agent's, once it failed: the command's exit status
 	loginOut    bool   // the login expired; shown once until it works again
 	onLogin     func() // the login works again: RunConsole restarts the transcript streams if they stopped
+	toldWebOff  bool   // the web_control_off notice was shown
 }
 
 func newHost(parent context.Context, cfg ConsoleConfig, api *livestream.Client) *host {
@@ -265,6 +266,10 @@ func (h *host) fromTerminal(_ *termConn, m wireMsg) {
 
 // fromWeb is a host channel command.
 func (h *host) fromWeb(cmd livestream.ConsoleCommand) {
+	if !h.cfg.Web && cmd.Kind != "snapshot" {
+		h.webRefused() // --no-web: the page's action does nothing here
+		return
+	}
 	switch cmd.Kind {
 	case "snapshot":
 		if !h.web || cmd.Snapshot == nil {
@@ -301,8 +306,16 @@ func (h *host) fromWeb(cmd livestream.ConsoleCommand) {
 	}
 }
 
-// writePrompt writes text to the agent at once (mid-turn too: it joins
-// the running turn) and shows it.
+// webRefused says once, on the terminals, that the page's actions do
+// nothing in a --no-web session (entire-api refuses them with 409
+// web_control_off; one that reached the host is dropped).
+func (h *host) webRefused() {
+	if !h.toldWebOff {
+		h.toldWebOff = true
+		h.fail(Failure{Kind: FailWebControlOff}, false)
+	}
+}
+
 // deliver hands web prompt p to the deliverer (ack, save, write). While
 // the agent is stopped it is left in the server's inbox, unacknowledged:
 // the snapshot after a restart brings it back.
@@ -313,6 +326,8 @@ func (h *host) deliver(p livestream.ConsoleCommand) {
 	h.webIn.push(p)
 }
 
+// writePrompt writes text to the agent at once (mid-turn too: it joins
+// the running turn) and shows it.
 func (h *host) writePrompt(text string, seq int64) {
 	if err := h.cfg.Driver.Prompt(text); err != nil {
 		what := "Not written to " + h.cfg.Agent + ": " + text
@@ -419,6 +434,9 @@ func (h *host) interrupt(by, turnID string) {
 		return
 	}
 	h.interruptBy = by
+	if by == viaWeb {
+		h.notice("Interrupted from the web")
+	}
 }
 
 // lines turns a message into printed lines; tool results are not shown.
@@ -477,7 +495,9 @@ func (h *host) failure(f Failure) Failure {
 	fill(&f.Session, h.id)
 	fill(&f.Path, h.cfg.Project.Repo)
 	fill(&f.Machine, h.cfg.Machine)
-	fill(&f.MinVersion, h.cfg.MinVersion)
+	if f.Kind == FailClaudeVersion { // the only failure it means anything for
+		fill(&f.MinVersion, h.cfg.MinVersion)
+	}
 	fill(&f.Update, h.cfg.Update)
 	fill(&f.Install, h.cfg.Install)
 	return f
@@ -615,8 +635,24 @@ func (h *host) connect() error {
 		WebControl: h.cfg.Web, After: h.after})
 	re, refused := errors.AsType[*livestream.ReadError](err)
 	switch {
-	case err == nil, refused && re.Code == codeNoLiveSession:
+	case err == nil:
 		return h.connected(nil, true)
+	case refused && re.Code == codeNoLiveSession:
+		// The session opens with its first transcript line. The channel
+		// waits for a host/state to go first: the server learns the host
+		// (its machine) from that, not from the channel.
+		ctx, id, st := h.chanCtx, h.id, livestream.HostState{HostID: h.hostID, Machine: h.cfg.Machine, Phase: phaseIdle, WebControl: h.cfg.Web, After: h.after}
+		go func() {
+			for h.client().PostHostState(ctx, id, st) != nil {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(notOpenRetry):
+				}
+			}
+			h.openChannelFor(ctx, id, nil)
+		}()
+		return h.connected(nil, false)
 	case refused && re.StatusCode == http.StatusNotFound && re.Code == "":
 		return h.connected(livestream.ErrConsoleUnsupported, false) // no console routes: no channel either
 	case errors.Is(err, livestream.ErrUnauthorized):
@@ -701,14 +737,16 @@ const codeNoLiveSession = "no_live_session"
 // openChannel follows the host channel until the host ends, starting it
 // again after a 401 (entire login elsewhere fixes it); first, when set,
 // gets its first answer.
-func (h *host) openChannel(first chan<- error) {
+func (h *host) openChannel(first chan<- error) { h.openChannelFor(h.chanCtx, h.id, first) }
+
+// openChannelFor is openChannel for session id, until ctx ends.
+func (h *host) openChannelFor(ctx context.Context, id string, first chan<- error) {
 	var once sync.Once
 	answer := func(err error) {
 		if first != nil {
 			once.Do(func() { first <- err })
 		}
 	}
-	ctx, id := h.chanCtx, h.id
 	go func() {
 		for {
 			err := h.client().HostChannel(ctx, id, h.hostID, func(cmd livestream.ConsoleCommand) { h.post(evWeb{id, cmd}) },
