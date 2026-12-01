@@ -171,6 +171,11 @@ type host struct {
 	onTerminals func(n int)   // the terminal count changed (the registry entry's)
 	awake       *keepAwake    // no idle sleep while a turn runs
 	loopDone    chan struct{} // closed once the loop ended: no terminal attaches any more
+	// beforeAttach, when set (tests), runs as a terminal attaches, before
+	// it is handed to the loop.
+	beforeAttach func()
+	attachMu     sync.Mutex // attach's hand-over and finish's turning away
+	attachClosed bool       // the loop ended: under attachMu
 	// endWhenAlone ends the session when its last terminal leaves: a host
 	// in the command's own process (no socket to come back to).
 	endWhenAlone bool
@@ -1032,7 +1037,9 @@ func (h *host) closeTerminals() {
 }
 
 func (h *host) finish() error {
-	close(h.loopDone) // attaching terminals hear the session ended
+	close(h.loopDone) // an attach waiting on a full h.ev gives up
+	h.attachMu.Lock()
+	h.attachClosed = true // attaching terminals hear the session ended
 	for drained := false; !drained; {
 		select {
 		case m := <-h.ev:
@@ -1043,6 +1050,7 @@ func (h *host) finish() error {
 			drained = true
 		}
 	}
+	h.attachMu.Unlock()
 	select {
 	case <-h.cfg.Driver.Done():
 	default: // the context ended first: the agent must not outlive the host

@@ -68,15 +68,21 @@ func (h *host) attach(conn net.Conn) {
 			h.post(evClient{c, m})
 		}
 	}()
-	select {
-	case <-h.loopDone:
+	if h.beforeAttach != nil {
+		h.beforeAttach()
+	}
+	// Under attachMu, which finish holds while it turns the waiting
+	// terminals away: an attach is either in h.ev before finish drains it,
+	// or sees the session ended.
+	h.attachMu.Lock()
+	defer h.attachMu.Unlock()
+	if h.attachClosed {
 		rejectEnded(c)
 		return
-	default:
 	}
 	select {
-	case h.ev <- evAttach{c}: // finish turns it away if the loop ended meanwhile
-	case <-h.loopDone:
+	case h.ev <- evAttach{c}: // the loop welcomes it, or finish turns it away
+	case <-h.loopDone: // the loop ended with h.ev full: finish waits for attachMu
 		rejectEnded(c)
 	}
 }

@@ -876,3 +876,21 @@ func TestHostAttachAfterTheEnd(t *testing.T) {
 	late := attachTerm(r.h)
 	late.wait(t, "the end", func(m wireMsg) bool { return m.Type == msgEnded })
 }
+
+// A terminal attaching while the session ends hears it ended, even when
+// its attach decided the loop ran just before the loop ended and finish
+// turned the waiting terminals away.
+func TestHostAttachRacingTheEnd(t *testing.T) {
+	r := startHost(t, streamtest.ConsoleOptions{}, false)
+	ended := make(chan struct{})
+	r.h.beforeAttach = func() { <-ended } // the attach found the loop running; it ends now
+	late := make(chan *testTerm, 1)
+	go func() { late <- attachTerm(r.h) }()
+	r.term.send(t, wireMsg{Type: msgPrompt, Text: "/exit"})
+	if err := <-r.done; err != nil {
+		t.Fatal(err)
+	}
+	r.done <- nil // for the cleanup
+	close(ended)
+	(<-late).wait(t, "the end", func(m wireMsg) bool { return m.Type == msgEnded })
+}
