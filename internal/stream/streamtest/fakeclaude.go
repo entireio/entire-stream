@@ -141,8 +141,9 @@ func runFakeClaude(path string, args []string) int {
 		fmt.Printf("%s (Claude Code)\n", f.sc.Version)
 		return 0
 	}
-	_ = os.WriteFile(filepath.Join(f.dir, "pid"), []byte(strconv.Itoa(os.Getpid())), 0o600)      //nolint:errcheck // the test reads it
-	_ = os.WriteFile(filepath.Join(f.dir, "args"), []byte(strings.Join(args, "\n")+"\n"), 0o600) //nolint:errcheck // as above
+	_ = os.WriteFile(filepath.Join(f.dir, "env"), []byte(strings.Join(os.Environ(), "\n")+"\n"), 0o600) //nolint:errcheck // as above
+	_ = os.WriteFile(filepath.Join(f.dir, "pid"), []byte(strconv.Itoa(os.Getpid())), 0o600)             //nolint:errcheck // the test reads it
+	_ = os.WriteFile(filepath.Join(f.dir, "args"), []byte(strings.Join(args, "\n")+"\n"), 0o600)        //nolint:errcheck // as above
 	for i, a := range args {
 		if (a == "--session-id" || a == "--resume") && i+1 < len(args) {
 			f.id = args[i+1]
@@ -521,4 +522,14 @@ func (r ConsoleRun) PID(t *testing.T) int {
 		return err == nil
 	})
 	return pid
+}
+
+// Env returns the environment the fake claude last ran with.
+func (r ConsoleRun) Env(t *testing.T) []string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(filepath.Dir(r.ArgsFile), "env"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
 }

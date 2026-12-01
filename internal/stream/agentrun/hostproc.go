@@ -49,10 +49,14 @@ var hostExec = func(args []string) *exec.Cmd {
 func SetHostExec(f func(args []string) *exec.Cmd) { hostExec = f }
 
 // IsHost reports whether this process is a console host, its session and
-// whether it resumes it.
+// whether it resumes it. It takes both out of the environment once read:
+// they are the host's, not the agent's it starts.
 func IsHost() (id string, resume, ok bool) {
 	id, ok = os.LookupEnv(HostEnv)
-	return id, os.Getenv(hostResumeEnv) == "1", ok
+	resume = os.Getenv(hostResumeEnv) == "1"
+	_ = os.Unsetenv(HostEnv) // unsetting a name can't fail
+	_ = os.Unsetenv(hostResumeEnv)
+	return id, resume, ok
 }
 
 // StartHost starts session id's host for checkout repo with args (the

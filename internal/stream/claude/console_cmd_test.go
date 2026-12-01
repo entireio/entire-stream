@@ -770,3 +770,14 @@ func TestConsoleReattachFromAnotherFolder(t *testing.T) {
 		t.Fatalf("claude %d started again (was %d): want the running host reattached", pid, claudePID)
 	}
 }
+
+// The host's own environment (the session it runs) is not Claude's.
+func TestConsoleHostEnvIsNotClaudes(t *testing.T) {
+	c := startConsoleCmd(t, streamtest.ConsoleOptions{}, okTurn)
+	c.run.PID(t) // claude ran
+	for _, kv := range c.run.Env(t) {
+		if strings.HasPrefix(kv, agentrun.HostEnv+"=") || strings.HasPrefix(kv, "ENTIRE_STREAM_CONSOLE_RESUME=") {
+			t.Fatalf("claude's environment has %s", kv)
+		}
+	}
+}
