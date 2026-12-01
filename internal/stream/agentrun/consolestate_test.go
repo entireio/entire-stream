@@ -1,0 +1,106 @@
+package agentrun
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/entireio/entire-stream/internal/livestream"
+)
+
+const consoleID = "3f2c9a10-5b7e-4c1d-9e8f-0a1b2c3d4e5f"
+
+func TestConsoleStateRoundTrip(t *testing.T) {
+	repo := t.TempDir()
+	if st, err := readConsoleState(repo, consoleID); err != nil || st.LastSeq != 0 {
+		t.Fatalf("no state: %+v %v", st, err)
+	}
+	if err := writeConsoleState(repo, consoleID, consoleState{LastSeq: 7, PID: 42, Machine: "devbox", Running: true}); err != nil {
+		t.Fatal(err)
+	}
+	st, err := readConsoleState(repo, consoleID)
+	if err != nil || st.LastSeq != 7 || st.PID != 42 || !st.Running {
+		t.Fatalf("read back %+v %v", st, err)
+	}
+	if info, err := os.Stat(filepath.Join(repo, ConsoleDir, consoleID+".json")); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("state file: %v %v", info, err)
+	}
+}
+
+// fakeAcker acks from a script and records the order of acks, saves and
+// writes.
+type fakeAcker struct {
+	refuse map[int64]bool
+	log    []string
+}
+
+func (a *fakeAcker) Ack(_ context.Context, _ string, seq int64) error {
+	if a.refuse[seq] {
+		a.log = append(a.log, fmt.Sprintf("refused %d", seq))
+		return fmt.Errorf("ack: %w", livestream.ErrUndelivered)
+	}
+	a.log = append(a.log, fmt.Sprintf("ack %d", seq))
+	return nil
+}
+
+func TestDeliverAcksSavesThenWrites(t *testing.T) {
+	repo := t.TempDir()
+	a := &fakeAcker{refuse: map[int64]bool{2: true}}
+	d := newDeliverer(repo, consoleID, a, func(seq int64, text string) {
+		st, err := readConsoleState(repo, consoleID)
+		if err != nil {
+			t.Error(err)
+		}
+		a.log = append(a.log, fmt.Sprintf("write %d %s (saved %d)", seq, text, st.LastSeq))
+	}, func(string) {})
+	for _, p := range []livestream.ConsoleCommand{{Seq: 1, Text: "one"}, {Seq: 2, Text: "late"}, {Seq: 3, Text: "three"}, {Seq: 1, Text: "one"}} {
+		d.deliver(t.Context(), p)
+	}
+	want := []string{"ack 1", "write 1 one (saved 1)", "refused 2", "ack 3", "write 3 three (saved 3)"}
+	if !slices.Equal(a.log, want) {
+		t.Fatalf("log %q\nwant %q", a.log, want)
+	}
+}
+
+// A host that crashed after saving a seq and before writing it never
+// writes it again: the prompt is lost, not doubled.
+func TestDeliverAfterACrashSkipsTheSavedSeq(t *testing.T) {
+	repo := t.TempDir()
+	if err := writeConsoleState(repo, consoleID, consoleState{LastSeq: 5}); err != nil {
+		t.Fatal(err)
+	}
+	a := &fakeAcker{}
+	var written []int64
+	d := newDeliverer(repo, consoleID, a, func(seq int64, _ string) { written = append(written, seq) }, func(string) {})
+	for seq := int64(4); seq <= 6; seq++ {
+		d.deliver(t.Context(), livestream.ConsoleCommand{Seq: seq, Text: "p"})
+	}
+	if !slices.Equal(written, []int64{6}) || !slices.Equal(a.log, []string{"ack 6"}) {
+		t.Fatalf("written %v, acks %v: want only 6", written, a.log)
+	}
+}
+
+// A network failure retries the ack; the prompt is written once.
+func TestDeliverRetriesAFailedAck(t *testing.T) {
+	repo := t.TempDir()
+	calls := 0
+	a := ackFunc(func(context.Context, string, int64) error {
+		calls++
+		if calls < 3 {
+			return errors.New("connection reset")
+		}
+		return nil
+	})
+	var written int
+	d := newDeliverer(repo, consoleID, a, func(int64, string) { written++ }, func(string) {})
+	d.retry = time.Millisecond
+	d.deliver(t.Context(), livestream.ConsoleCommand{Seq: 1, Text: "p"})
+	if calls != 3 || written != 1 {
+		t.Fatalf("acks %d writes %d, want 3 and 1", calls, written)
+	}
+}
