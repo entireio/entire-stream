@@ -40,9 +40,13 @@ type Config struct {
 	// (its TUI is gone): why the stream still runs. Nil discards them.
 	Notice func(string)
 	// TurnIdle bounds, once codex exited while a turn ran, how long the
-	// stream waits for the session's files to grow before it stops, leaving
-	// the stream open. Zero means 5 minutes.
+	// stream waits for the session's files to grow before it gives up and
+	// closes the session. Zero means 5 minutes.
 	TurnIdle time.Duration
+	// Quit, closed once codex exited (a Ctrl-C then, agentrun's
+	// LaunchConfig.Quit), closes the session now: a turn still running is
+	// not waited for. Nil never closes.
+	Quit <-chan struct{}
 	// FinalFlush bounds, once Follow's end is closed, sending what the ended
 	// session still has, session.close included. Zero means 5 s.
 	FinalFlush time.Duration

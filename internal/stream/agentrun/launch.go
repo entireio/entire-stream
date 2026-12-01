@@ -37,8 +37,14 @@ type LaunchConfig struct {
 	Out, Errout io.Writer
 	Program     string                                               // the program run, for messages: "claude", "pi"
 	Follow      func(ctx context.Context, end <-chan struct{}) error // follows its session until ctx ends or end closes
-	Status      *Status
-	Log         string // the session's status log; "" until its ID is known
+	// Quit, when set, is closed at the first Ctrl-C after the agent exited
+	// (past InterruptGrace): the follow closes its session now rather than
+	// waiting on (Codex's drain of a turn running in the background). A
+	// follow whose wind-down is short anyway leaves it nil, and closes its
+	// session as it would have.
+	Quit   chan struct{}
+	Status *Status
+	Log    string // the session's status log; "" until its ID is known
 }
 
 // Launch runs the agent in this terminal and follows its session (c.follow).
@@ -47,11 +53,13 @@ type LaunchConfig struct {
 // logoff or a shutdown reads as SIGTERM, the console sends it to the agent
 // itself), and a second one kills the agent. When the
 // agent exits, the session's last lines are read, it is closed and flushed
-// (c.follow's end), and the agent's exit code is returned. A SIGTERM or
-// SIGHUP during that wind-down stops the streams at once, leaving them
-// open for the next run, and so does a Ctrl-C (SIGINT) after the first
-// InterruptGrace: one sooner is the rest of the Ctrl-C presses that quit
-// the agent, and the session is closed as usual.
+// (c.follow's end), and the agent's exit code is returned. A Ctrl-C
+// (SIGINT) during that wind-down closes the session now (c.Quit) and a
+// second one stops the streams at once, leaving them open for the next
+// run; a Ctrl-C within InterruptGrace of the exit is the rest of the
+// presses that quit the agent, and is ignored. A SIGTERM or SIGHUP stops
+// the streams at once, leaving them open: whoever sent it (`entire`
+// forwards one) kills this process a few seconds later.
 func Launch(ctx context.Context, c LaunchConfig) error {
 	cmd := exec.CommandContext(context.WithoutCancel(ctx), c.Bin, c.Args...) //nolint:gosec // the user's agent and arguments
 	if err := prepareAgent(cmd); err != nil {
@@ -115,6 +123,7 @@ func Launch(ctx context.Context, c LaunchConfig) error {
 	}
 	close(end)
 	exitedAt := time.Now()
+	closing := false
 	for observed != nil {
 		select {
 		case err := <-observed:
@@ -126,8 +135,18 @@ func Launch(ctx context.Context, c LaunchConfig) error {
 			if sig == os.Interrupt && time.Since(exitedAt) < InterruptGrace {
 				continue // the Ctrl-C that quit the agent, pressed twice
 			}
-			// The agent has exited: stop streaming now rather than after the
-			// settle and the final flush. c.follow only stops the streams.
+			if sig == os.Interrupt && !closing {
+				// Whoever presses it is done with the session: close it, so
+				// that it doesn't show live with nothing following it.
+				closing = true
+				c.Status.Printf("%v: closing the session now (Ctrl-C again stops at once and leaves it open)", sig)
+				if c.Quit != nil {
+					close(c.Quit)
+				}
+				continue
+			}
+			// Stop streaming now rather than after the settle and the
+			// final flush. c.follow only stops the streams.
 			c.Status.Printf("%v: stopping the streams without closing them; the next run resumes them", sig)
 			cancel()
 		}

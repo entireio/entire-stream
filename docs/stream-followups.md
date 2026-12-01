@@ -392,7 +392,11 @@ Missing features, gaps for less common options, and robustness.
 
 - **8. Heartbeat.** _(Protocol and content)_ What: a seq-less liveness signal for open sessions. Why:
    open sessions silent for more than 1 h drop out of the session list (still
-   reachable by ID). Where: entire-api first (the server side's empty-batch
+   reachable by ID), and a stream left open with nothing following it (a
+   second Ctrl-C, a SIGTERM or SIGHUP, a crash or `kill -9`) shows live on
+   entire.com until the server gives up on it: about 25 minutes for a Codex
+   session on 2026-12-01, when a Ctrl-C after `codex` quit still left it
+   open (now it closes the session). Where: entire-api first (the server side's empty-batch
    proposal), then `livestream`, outside the seq space.
 
 - **34. Pi migrates old session files while `follow` reads them.** _(Pi)_ What: don't

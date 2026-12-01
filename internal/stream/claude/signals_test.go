@@ -49,11 +49,13 @@ func runAsync(t *testing.T, r streamtest.FakeRun, term *streamtest.SyncBuffer) <
 	return done
 }
 
-// A signal during the wind-down after claude exited stops it at once,
-// without waiting for the settle or the final flush: the stream stays open,
-// and claude's exit code is kept.
+// A SIGTERM or SIGHUP during the wind-down after claude exited stops it at
+// once, without waiting for the settle or the final flush, and so does a
+// second Ctrl-C (the first closes the session): the stream stays open, and
+// claude's exit code is kept.
 func TestSignalDuringWindDownStopsPromptly(t *testing.T) {
-	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
+	for _, sigs := range [][]syscall.Signal{{syscall.SIGINT, syscall.SIGINT}, {syscall.SIGTERM}, {syscall.SIGHUP}} {
+		sig := sigs[0]
 		t.Run(sig.String(), func(t *testing.T) {
 			catchSignals(t, sig)
 			dir := streamtest.Checkout(t)
@@ -71,10 +73,15 @@ exit 5
 				wait += agentrun.InterruptGrace // sooner, it is taken for the Ctrl-C that quit claude
 			}
 			time.Sleep(wait)
-			sent := time.Now()
-			if err := syscall.Kill(os.Getpid(), sig); err != nil {
-				t.Fatal(err)
+			for i, sig := range sigs {
+				if i > 0 {
+					time.Sleep(100 * time.Millisecond)
+				}
+				if err := syscall.Kill(os.Getpid(), sig); err != nil {
+					t.Fatal(err)
+				}
 			}
+			sent := time.Now()
 			var err error
 			select {
 			case err = <-done:

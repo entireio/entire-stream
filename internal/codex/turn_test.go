@@ -168,8 +168,9 @@ func TestFollowDrainsATurnRunningAtExit(t *testing.T) {
 }
 
 // A turn running at exit that then writes nothing for Config.TurnIdle is
-// left: the stream stops, open, and the terminal hears so.
-func TestFollowStopsADrainThatGoesQuiet(t *testing.T) {
+// given up: the session is closed (no viewer is left watching a stream
+// nothing follows), and the terminal hears so.
+func TestFollowClosesADrainThatGoesQuiet(t *testing.T) {
 	t.Parallel()
 	cfg := rolloutConfig(t)
 	var n notices
@@ -185,8 +186,8 @@ func TestFollowStopsADrainThatGoesQuiet(t *testing.T) {
 	if err := f.exit(t); err != nil {
 		t.Fatal(err)
 	}
-	if _, sess := f.starter.first(); sess.log() != callsStopped {
-		t.Fatalf("session calls = %q, want %q (stopped, left open)", sess.log(), callsStopped)
+	if _, sess := f.starter.first(); sess.log() != callsEnded {
+		t.Fatalf("session calls = %q, want %q (closed)", sess.log(), callsEnded)
 	}
 	if f.reports.count("wrote nothing for 1.5s") != 1 || n.count() != 2 {
 		t.Fatalf("reports %q, %d notices", f.reports.all(), n.count())
@@ -237,8 +238,43 @@ func TestFollowDrainIgnoresOtherSessions(t *testing.T) {
 	if err := f.exit(t); err != nil {
 		t.Fatal(err)
 	}
-	if _, sess := f.starter.first(); sess.log() != callsStopped {
-		t.Fatalf("session calls = %q, want %q (stopped, left open)", sess.log(), callsStopped)
+	if _, sess := f.starter.first(); sess.log() != callsEnded {
+		t.Fatalf("session calls = %q, want %q (given up, closed)", sess.log(), callsEnded)
+	}
+}
+
+// A Ctrl-C during the drain (Config.Quit) closes the session at once,
+// without the rest of the turn: whoever pressed it is done with it, and
+// an open stream would show live with nothing following it.
+func TestFollowClosesADrainOnQuit(t *testing.T) {
+	t.Parallel()
+	cfg := rolloutConfig(t)
+	quit := make(chan struct{})
+	cfg.Quit = quit
+	writeRollout(t, cfg, "2030/01/02", rolloutName(rolloutID), metaLine(cfg.Repo, "")+rolloutTurns) // t2 runs
+	s, err := Resume(cfg, rolloutID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := followSession(t, cfg, s)
+	waitFor(t, "the stream to start", func() bool { return f.starter.count() == 1 })
+	close(f.end)
+	waitFor(t, "the drain", func() bool { return f.reports.count("still running") == 1 })
+	close(quit)
+	select {
+	case err := <-f.done:
+		f.done <- err // for the cleanup
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Follow did not return after Quit")
+	}
+	if _, sess := f.starter.first(); sess.log() != callsEnded {
+		t.Fatalf("session calls = %q, want %q (closed)", sess.log(), callsEnded)
+	}
+	if f.reports.count("closing the stream without the rest of the turn") != 1 {
+		t.Fatalf("reports %q", f.reports.all())
 	}
 }
 

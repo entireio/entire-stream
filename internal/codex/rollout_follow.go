@@ -81,8 +81,8 @@ const launchSlack = 5 * time.Second
 // at most 5 s) and, when a turn still runs then (Codex 0.167 goes on with
 // it in the background once its TUI exits), until that turn ends (its
 // task_complete or turn_aborted, then 750 ms quiet; Config.Notice says so),
-// or stops, leaving the stream open, once the session's files didn't grow
-// for Config.TurnIdle. It then ends the session and flushes it within Config.FinalFlush
+// until the session's files didn't grow for Config.TurnIdle, or until
+// Config.Quit closes (a Ctrl-C), without the rest of the turn. It then ends the session and flushes it within Config.FinalFlush
 // (sessionsource.End), stops it and returns nil; a rollout still undecided then takes the old
 // response_item path and is refused. When ctx ends first, the stream is
 // only stopped: it stays open for a resume.
@@ -203,16 +203,29 @@ type rolloutFollower struct {
 // loop reacts to the watch's Events (trigger debounces them) until ctx
 // ends, the follow is over, or, once end is closed, the files settled and
 // no turn runs: one still running then (Codex finishes it in the
-// background after its TUI exits) is drained first (drainTick).
+// background after its TUI exits) is drained first (drainTick), unless
+// cfg.Quit closes, which ends the session at once.
 func (f *rolloutFollower) loop(end <-chan struct{}) error {
 	tick := time.NewTicker(lookAgainEvery)
 	defer tick.Stop()
 	f.today = dayFolder(time.Now())
 	settled := f.w.Settled()
+	quit := f.cfg.Quit
 	for {
 		select {
 		case <-f.ctx.Done():
 			return nil
+		case <-quit:
+			// Closing now: what is saved already is read first, a turn
+			// still running is not waited for.
+			if f.fire() {
+				return f.err
+			}
+			if f.turnRunning() {
+				f.cfg.report(fmt.Sprintf("Codex session %s: closing the stream without the rest of the turn ('entire stream codex -- resume %s' streams the session again)", f.r.ID, f.r.ID))
+			}
+			f.finish()
+			return f.err
 		case <-end:
 			end = nil
 			f.w.Settle()
@@ -240,7 +253,7 @@ func (f *rolloutFollower) loop(end <-chan struct{}) error {
 			if f.turnRunning() {
 				settled = nil
 				f.draining, f.lastWrite = true, time.Now() // read was set by turnRunning
-				msg := fmt.Sprintf("Codex session %s: codex exited while a turn was still running, and Codex goes on with it in the background; streaming until the turn ends (Ctrl-C stops streaming and leaves the stream open)", f.r.ID)
+				msg := fmt.Sprintf("Codex session %s: codex exited while a turn was still running, and Codex goes on with it in the background; streaming until the turn ends (Ctrl-C closes the stream now, without the rest of the turn)", f.r.ID)
 				f.cfg.report(msg)
 				f.cfg.notice(msg)
 				continue
@@ -292,8 +305,8 @@ func (f *rolloutFollower) turnRunning() bool {
 
 // drainTick is the drain's look at each tick: it streams what was written,
 // then ends the session once no turn runs and the session's files haven't
-// grown for drainQuiet, or stops (leaving the stream open, for a resume to
-// go on) once they haven't grown for cfg.TurnIdle while a turn runs. Only the
+// grown for drainQuiet, or once they haven't grown for cfg.TurnIdle while
+// a turn runs (given up, without the rest of the turn). Only the
 // session's own files count: other sessions' writes keep nothing alive. It
 // reports whether the follow is over.
 func (f *rolloutFollower) drainTick(now time.Time) (done bool) {
@@ -307,9 +320,10 @@ func (f *rolloutFollower) drainTick(now time.Time) (done bool) {
 		f.finish()
 		return true
 	case running && quiet >= f.cfg.TurnIdle:
-		msg := fmt.Sprintf("Codex session %s: its turn wrote nothing for %s after codex exited; stopped streaming and left the stream open ('entire stream codex -- resume %s' resumes it)", f.r.ID, f.cfg.TurnIdle, f.r.ID)
+		msg := fmt.Sprintf("Codex session %s: its turn wrote nothing for %s after codex exited; closing the stream without the rest of the turn ('entire stream codex -- resume %s' streams the session again)", f.r.ID, f.cfg.TurnIdle, f.r.ID)
 		f.cfg.report(msg)
 		f.cfg.notice(msg)
+		f.finish()
 		return true
 	}
 	return false

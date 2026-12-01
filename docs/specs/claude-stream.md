@@ -1163,9 +1163,10 @@ id>` so codex resumes the session followed. When codex exits, the files are read
 been quiet for 0.75 s (at most 5 s), and the session is closed. A turn
 still running then (Codex 0.167 goes on with it in the background after
 `/quit`) is streamed to its end first; the terminal says so, and Ctrl-C
-stops streaming and leaves the stream open. One whose session files don't grow for 5
-minutes is left the same way (the next `entire stream codex -- resume
-<id>` catches up). Refused:
+closes the session at once, without the rest of the turn. One whose
+session files don't grow for 5 minutes is closed the same way. Either
+way the next `entire stream codex -- resume <id>` streams the session
+again, as a new stream. Refused:
 other subcommands (`exec`, `review`, `fork`, …, and the hidden
 `cloud-tasks`, `execpolicy`, `stdio-to-uds` and `responses-api-proxy`),
 the resume picker, resuming by name, `resume --last` with `-i` images,
@@ -1511,8 +1512,13 @@ What a user meets (moved here from the README):
   reported). Each step streams once Codex saves it, complete: no word by
   word text or live command output (follow-up 84).
 - After any agent exits, a Ctrl-C within 2 s is taken for the presses that
-  quit it, and the session is closed as usual; a later Ctrl-C, SIGTERM or
-  SIGHUP stops the streams at once, leaving them open for the next run.
+  quit it, and the session is closed as usual. A later Ctrl-C closes the
+  session now: Codex's wait for a turn running in the background ends, and
+  the other agents' wind-down (the settle, the final flush) goes on to
+  `session.close`, so that no session shows live with nothing following
+  it. A second one, a SIGTERM or a SIGHUP stops the streams at once,
+  leaving them open for the next run (`entire` kills the plugin 5 s after
+  a SIGTERM or SIGHUP it forwards).
 - A resumed Codex session's token usage starts again from zero, which the
   stored transcript reads as a counter going down: from then on its calls
   show no usage, live as in the checkpoint (follow-up 92). `list` shows at
