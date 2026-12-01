@@ -71,6 +71,10 @@ func RunConsole(ctx context.Context, c ConsoleConfig) error {
 		return err
 	}
 	if err := c.Driver.Start(ctx, c.SessionID, c.Resume, h.onReport); err != nil {
+		st.Running = false // nothing runs: not a crashed host for the next one
+		if werr := writeConsoleState(c.Project.Repo, c.SessionID, st); werr != nil {
+			c.Status.Printf("console: %v", werr)
+		}
 		return fmt.Errorf("start %s: %w", c.Program, err)
 	}
 	if c.SkipsPermissions {

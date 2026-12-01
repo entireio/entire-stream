@@ -304,3 +304,25 @@ func TestLoginRecoveryAfterClearFollowsTheNewSession(t *testing.T) {
 		return slices.Equal(followed, []string{consoleID, next, next})
 	})
 }
+
+// An agent that fails to start leaves the console state not running: the
+// next host doesn't take it for a crashed one.
+func TestRunConsoleStartFailureIsNotRunning(t *testing.T) {
+	dir := streamtest.Checkout(t)
+	_, api := streamtest.NewConsole(t, streamtest.ConsoleOptions{})
+	streamtest.LiveEnv(t, dir, "", api, t.TempDir())
+	project, err := ResolveCheckout(t.Context(), ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := newFakeDriver()
+	d.startErr = errors.New("no such file")
+	err = RunConsole(t.Context(), ConsoleConfig{Project: project, Status: NewStatus(io.Discard, "Claude", "claude", ""), Agent: "Claude",
+		Program: "claude", SessionID: consoleID, Web: true, Driver: d, Machine: "devbox", In: strings.NewReader(""), Out: io.Discard})
+	if err == nil {
+		t.Fatal("no error")
+	}
+	if st, err := readConsoleState(project.Repo, consoleID); err != nil || st.Running {
+		t.Fatalf("state %+v %v, want not running", st, err)
+	}
+}

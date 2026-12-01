@@ -278,3 +278,27 @@ func TestHostChannelReplaysWhatCameDuringADrop(t *testing.T) {
 		t.Fatal("the end posted during the drop was never replayed")
 	}
 }
+
+// The server's reconnect is followed after a short delay, never in a
+// tight loop.
+func TestHostChannelReconnectWaits(t *testing.T) {
+	t.Parallel()
+	var conns atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		conns.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		sse(t, w, "snapshot", "", `{}`)
+		sse(t, w, "reconnect", "", `{"reason":"host_replaced"}`)
+	}))
+	t.Cleanup(srv.Close)
+	c := NewClient(Config{Credentials: staticCreds{api: srv.URL, repo: "R1"}})
+	t.Cleanup(c.Close)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*reconnectDelay)
+	defer cancel()
+	if err := c.HostChannel(ctx, "s1", "01HOST", func(ConsoleCommand) {}, func(error) {}); err != nil {
+		t.Fatal(err)
+	}
+	if n := conns.Load(); n > 11 {
+		t.Fatalf("%d connections in 10 reconnect delays", n)
+	}
+}

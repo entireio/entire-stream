@@ -29,6 +29,7 @@ type fakeDriver struct {
 	starts     int
 	done       chan struct{}
 	exit       AgentExit
+	startErr   error
 }
 
 func newFakeDriver() *fakeDriver { return &fakeDriver{done: make(chan struct{})} }
@@ -36,6 +37,9 @@ func newFakeDriver() *fakeDriver { return &fakeDriver{done: make(chan struct{})}
 func (d *fakeDriver) Start(_ context.Context, _ string, _ bool, on func(Report)) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.startErr != nil {
+		return d.startErr
+	}
 	d.on, d.starts = on, d.starts+1
 	select {
 	case <-d.done: // a restart: a new run
@@ -543,5 +547,47 @@ func TestCallQueueKeepsTheLatestState(t *testing.T) {
 	defer mu.Unlock()
 	if !slices.Equal(sent, []string{"old active", "old ended", "new idle"}) {
 		t.Fatalf("sent %q", sent)
+	}
+}
+
+// The host's context ending (the command cancelled) still ends the agent
+// and sends the session's last state.
+func TestHostEndsTheAgentWhenItsContextEnds(t *testing.T) {
+	dir := streamtest.Checkout(t)
+	console, api := streamtest.NewConsole(t, streamtest.ConsoleOptions{})
+	streamtest.LiveEnv(t, dir, "", api, t.TempDir())
+	project, err := ResolveCheckout(t.Context(), ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := newFakeDriver()
+	client := livestream.NewClient(livestream.Config{Credentials: newCredentials(Options{}, project.Repo)})
+	t.Cleanup(client.Close)
+	ctx, cancel := context.WithCancel(t.Context())
+	h := newHost(ctx, ConsoleConfig{Project: project, Status: NewStatus(io.Discard, "Claude", "claude", ""), Agent: "Claude",
+		Program: "claude", SessionID: consoleID, Web: true, Driver: d, Machine: "devbox"}, client)
+	if err := h.connect(); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Start(ctx, consoleID, false, h.onReport); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- h.run() }()
+	streamtest.WaitFor(t, "the loop", func() bool { return slices.Contains(console.HostEvents(consoleID), "terminal.attached") })
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-d.Done():
+	default:
+		t.Fatal("the agent was left running")
+	}
+	var st struct {
+		Phase string `json:"phase"`
+	}
+	if err := json.Unmarshal(console.LastState(consoleID), &st); err != nil || st.Phase != "ended" {
+		t.Fatalf("last state %s (%v), want ended", console.LastState(consoleID), err)
 	}
 }

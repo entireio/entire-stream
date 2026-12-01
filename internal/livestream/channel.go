@@ -58,6 +58,9 @@ type ConsoleSnapshot struct {
 	LastEventID int64                `json:"lastEventId"`
 }
 
+// reconnectDelay is the wait before following the server's reconnect.
+const reconnectDelay = 50 * time.Millisecond
+
 // errReconnect is the server's reconnect event: reconnect at once.
 var errReconnect = errors.New("the server asked for a reconnect")
 
@@ -86,6 +89,11 @@ func (c *Client) HostChannel(ctx context.Context, id, hostID string, handle func
 			return nil //nolint:nilerr // the caller ended the channel: whatever the connection said is moot
 		}
 		if errors.Is(err, errReconnect) {
+			select { // at once, but never a tight loop
+			case <-ctx.Done():
+				return nil
+			case <-time.After(reconnectDelay):
+			}
 			continue
 		}
 		if _, ok := errors.AsType[*HostConnectedError](err); ok ||

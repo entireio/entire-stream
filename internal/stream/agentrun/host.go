@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"slices"
@@ -69,7 +68,8 @@ var (
 	networkLong = 2 * time.Minute  // a drop this long gets the fix
 	loginRetry  = 15 * time.Second // the channel's retry after a 401
 
-	notOpenRetry = 2 * time.Second // the longest wait for a session to open (404 no_live_session)
+	notOpenRetry = 2 * time.Second  // the longest wait for a session to open (404 no_live_session)
+	endTimeout   = 30 * time.Second // the longest an agent's End may take when the host's context ended
 )
 
 const (
@@ -149,8 +149,12 @@ type host struct {
 	onLogin     func() // the login works again: RunConsole restarts the transcript streams if they stopped
 }
 
-func newHost(ctx context.Context, cfg ConsoleConfig, api *livestream.Client) *host {
-	ctx, cancel := context.WithCancel(ctx)
+func newHost(parent context.Context, cfg ConsoleConfig, api *livestream.Client) *host {
+	ctx, stop := context.WithCancel(parent)
+	// The call queue outlives the loop's context: finish still sends the
+	// session's last events and state; cancel ends both.
+	qctx, qstop := context.WithCancel(context.WithoutCancel(parent))
+	cancel := func() { stop(); qstop() }
 	hostID, err := livestream.NewID()
 	if err != nil {
 		hostID = fmt.Sprintf("host%d", time.Now().UnixNano())
@@ -162,7 +166,7 @@ func newHost(ctx context.Context, cfg ConsoleConfig, api *livestream.Client) *ho
 		phase: phaseIdle, perms: map[string]*PermissionView{}, subagents: map[string]bool{}, terms: map[*termConn]bool{},
 		lastTick: time.Now(), unavailable: map[string]bool{}}
 	h.api.Store(api)
-	h.calls = newCallQueue(ctx, cfg.Status.Line)
+	h.calls = newCallQueue(qctx, cfg.Status.Line)
 	return h
 }
 
@@ -579,184 +583,6 @@ func (h *host) broadcast(m wireMsg) {
 	}
 }
 
-// termConn is an attached terminal: writes go through its own goroutine,
-// so a slow terminal never blocks the loop (it is dropped when its
-// buffer fills).
-type termConn struct {
-	conn   net.Conn
-	out    chan wireMsg
-	mu     sync.Mutex
-	closed bool
-}
-
-func (c *termConn) send(m wireMsg) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.closed {
-		return
-	}
-	select {
-	case c.out <- m:
-	default:
-		c.closeLocked()
-	}
-}
-
-func (c *termConn) close() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.closeLocked()
-}
-
-func (c *termConn) closeLocked() {
-	if !c.closed {
-		c.closed = true
-		close(c.out)
-		_ = c.conn.Close()
-	}
-}
-
-// attach serves a terminal on conn.
-func (h *host) attach(conn net.Conn) {
-	c := &termConn{conn: conn, out: make(chan wireMsg, 1024)}
-	go func() {
-		enc := json.NewEncoder(conn)
-		for m := range c.out {
-			if err := enc.Encode(m); err != nil {
-				c.close()
-			}
-		}
-	}()
-	go func() {
-		dec := json.NewDecoder(conn)
-		for {
-			var m wireMsg
-			if err := dec.Decode(&m); err != nil {
-				h.post(evGone{c})
-				return
-			}
-			h.post(evClient{c, m})
-		}
-	}()
-	h.post(evAttach{c})
-}
-
-// welcome gives a terminal the session so far: history (with any pending
-// permission), the commands and the status.
-func (h *host) welcome(c *termConn) {
-	h.terms[c] = true
-	c.send(wireMsg{Type: msgHistory, Lines: slices.Clone(h.history)})
-	c.send(wireMsg{Type: msgCommands, Commands: h.commands})
-	c.send(wireMsg{Type: msgStatus, Status: h.status()})
-	h.dirty()
-}
-
-// callQueue sends the host's calls to entire-api in order, each retried
-// until it succeeds or is refused for good; replace keeps only the
-// latest of a kind (the state).
-type callQueue struct {
-	ctx      context.Context
-	mu       sync.Mutex
-	calls    []queuedCall
-	next     uint64 // the next call's id
-	inFlight uint64 // the id of the call being sent, 0 when none
-	wake     chan struct{}
-	report   func(string)
-}
-
-type queuedCall struct {
-	id   uint64
-	what string
-	call func(context.Context) error
-}
-
-func newCallQueue(ctx context.Context, report func(string)) *callQueue {
-	q := &callQueue{ctx: ctx, wake: make(chan struct{}, 1), report: report}
-	go q.run(ctx)
-	return q
-}
-
-func (q *callQueue) add(what string, call func(context.Context) error) {
-	q.mu.Lock()
-	q.next++
-	q.calls = append(q.calls, queuedCall{q.next, what, call})
-	q.mu.Unlock()
-	select {
-	case q.wake <- struct{}{}:
-	default:
-	}
-}
-
-// replace queues call in place of the queued calls of what (one
-// session's state: "state:<id>"); the one in flight still goes out, then
-// call.
-func (q *callQueue) replace(what string, call func(context.Context) error) {
-	q.mu.Lock()
-	q.calls = slices.DeleteFunc(q.calls, func(c queuedCall) bool { return c.what == what && c.id != q.inFlight })
-	q.mu.Unlock()
-	q.add(what, call)
-}
-
-func (q *callQueue) run(ctx context.Context) {
-	for {
-		q.mu.Lock()
-		if len(q.calls) == 0 {
-			q.mu.Unlock()
-			select {
-			case <-ctx.Done():
-				return
-			case <-q.wake:
-				continue
-			}
-		}
-		c := q.calls[0]
-		q.inFlight = c.id
-		q.mu.Unlock()
-		for wait := 250 * time.Millisecond; ; wait = min(wait*2, 30*time.Second) {
-			callCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-			err := c.call(callCtx)
-			cancel()
-			if err == nil || ctx.Err() != nil {
-				break
-			}
-			re, refused := errors.AsType[*livestream.ReadError](err)
-			if refused && re.Code == codeNoLiveSession {
-				// The session opens with its first transcript line: retry
-				// soon, so nothing said before is lost.
-				wait = min(wait, notOpenRetry)
-			} else if _, other := errors.AsType[*livestream.HostConnectedError](err); other || errors.Is(err, livestream.ErrInvalidEvent) ||
-				(refused && re.StatusCode >= 400 && re.StatusCode < 500 && re.StatusCode != http.StatusRequestTimeout && re.StatusCode != http.StatusTooManyRequests) {
-				q.report(fmt.Sprintf("console: %s refused: %v", c.what, err)) // retrying sends the same refusal
-				break
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(wait):
-			}
-		}
-		q.mu.Lock()
-		q.calls = slices.DeleteFunc(q.calls, func(x queuedCall) bool { return x.id == c.id })
-		q.inFlight = 0
-		q.mu.Unlock()
-	}
-}
-
-// drain waits up to d for the queue to empty (the session's last events),
-// or for its context to end.
-func (q *callQueue) drain(d time.Duration) {
-	deadline := time.Now().Add(d)
-	for time.Now().Before(deadline) && q.ctx.Err() == nil {
-		q.mu.Lock()
-		n := len(q.calls)
-		q.mu.Unlock()
-		if n == 0 {
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-}
-
 // connect claims the session for this host (its first host/state) and
 // opens the host channel, so a refusal is known before the agent starts:
 // another host (an error), an entire-api without the console routes, a
@@ -1002,6 +828,15 @@ func (h *host) restart() {
 }
 
 func (h *host) finish() error {
+	select {
+	case <-h.cfg.Driver.Done():
+	default: // the context ended first: the agent must not outlive the host
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(h.ctx), endTimeout)
+		if err := h.cfg.Driver.End(ctx); err != nil {
+			h.cfg.Status.Printf("console: end %s: %v", h.cfg.Program, err)
+		}
+		cancel()
+	}
 	h.expirePermissions("session_end")
 	if h.phase == phaseActive {
 		h.turnEnded(TurnInterrupted)
@@ -1060,67 +895,4 @@ func (h *host) cleared(next string) {
 	}
 	h.notice("Cleared · continued in a new session (" + next + ")")
 	h.dirty()
-}
-
-func (h *host) permissionAsked(p Permission) {
-	summary, truncated, redacted := Summarize(p.Summary)
-	v := &PermissionView{RequestID: p.RequestID, Tool: p.Tool, Summary: summary, Subagent: p.Subagent, Web: h.web}
-	h.perms[p.RequestID] = v
-	h.permOrder = append(h.permOrder, p.RequestID)
-	h.broadcast(wireMsg{Type: msgPermission, Permission: v})
-	if h.console {
-		open := livestream.PermissionOpen{Tool: p.Tool, Summary: summary, SummaryTruncated: truncated, SummaryRedacted: redacted}
-		if p.SubagentID != "" {
-			open.Subagent = &livestream.Subagent{ID: p.SubagentID, Description: p.Subagent}
-		}
-		id, req := h.id, p.RequestID
-		h.calls.add("open permission", func(ctx context.Context) error {
-			st, err := h.client().OpenPermission(ctx, id, req, open)
-			if err == nil && st.WebProposal != nil { // proposed before the open reached us (a retried open)
-				h.post(evWeb{id, livestream.ConsoleCommand{Kind: "permission.answer", RequestID: req, Decision: st.WebProposal.Decision, Reason: st.WebProposal.Reason}})
-			}
-			return err //nolint:wrapcheck // the queue reports it
-		})
-	}
-}
-
-// resolve applies the first answer to request id; later ones are ignored.
-func (h *host) resolve(id string, allow bool, reason, via string) {
-	v := h.perms[id]
-	if v == nil {
-		return // answered or expired already: the first answer won
-	}
-	if err := h.cfg.Driver.Answer(Answer{RequestID: id, Allow: allow, Reason: reason}); err != nil {
-		h.cfg.Status.Printf("console: cannot answer %s's permission request: %v", h.cfg.Program, err)
-		return
-	}
-	decision, outcome := "deny", "Denied"
-	if allow {
-		decision, outcome = decisionAllow, "Allowed"
-	}
-	where := map[string]string{viaTerminal: " in terminal", viaWeb: " on web"}[via]
-	h.closePermission(id, outcome+where, "", livestream.PermissionResolve{Decision: decision, Via: via, Reason: reason})
-}
-
-func (h *host) expirePermissions(why string) {
-	for _, id := range slices.Clone(h.permOrder) {
-		what, fix := Failure{Kind: FailPermissionExpired, Agent: h.cfg.Agent}.Message()
-		h.closePermission(id, what, fix, livestream.PermissionResolve{Expired: why})
-	}
-}
-
-func (h *host) closePermission(id, outcome, fix string, res livestream.PermissionResolve) {
-	v := h.perms[id]
-	delete(h.perms, id)
-	h.permOrder = slices.DeleteFunc(h.permOrder, func(x string) bool { return x == id })
-	closed := *v
-	closed.Outcome, closed.Fix = outcome, fix
-	h.broadcast(wireMsg{Type: msgPermission, Permission: &closed})
-	if h.console {
-		sid := h.id
-		h.calls.add("resolve permission", func(ctx context.Context) error {
-			_, err := h.client().ResolvePermission(ctx, sid, id, res) // a later resolve changes nothing server-side either
-			return err                                                //nolint:wrapcheck // the queue reports it
-		})
-	}
 }
