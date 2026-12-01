@@ -1306,3 +1306,15 @@ Edge cases, checks and tidying.
     server and the channel waits quietly, so web control starts with the
     first prompt. Why: entire-api opens a session from its transcript. Where:
     `agentrun/host.go` (`connect`), entire-api's console rules.
+
+- **126. Idle-sleep blocking on Windows.** _(Console)_ What: keep a Windows
+    machine awake while a console turn runs (`SetThreadExecutionState`).
+    Why: only macOS and Linux have an inhibitor today. Where:
+    `agentrun/awake_other.go`.
+
+- **127. A crashed host's session within 45 s.** _(Console)_ What: let a
+    new host of a session whose host was killed take it over at once. Why:
+    entire-api answers `409 host_connected` until the old host has been
+    silent for 45 s, so `entire stream claude:<id>` right after a crash is
+    refused. Where: the host's start (`agentrun.RunConsole`) and
+    entire-api's owner rule.

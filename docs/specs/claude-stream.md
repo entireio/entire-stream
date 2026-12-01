@@ -1140,8 +1140,29 @@ the wire shapes are entire-api's console plan's Appendix A. Built (PR 1):
   oldest permission; Ctrl-C interrupts; commands that need Claude's own UI
   are refused with the catalogue's message.
 
-PR 2 adds detach and reattach, the picker, sleep blocking and cleanup when
-the host dies.
+- **The host process.** The command checks claude, then starts the host
+  as a process of its own (the same command line, in a session of its
+  own) and attaches to its socket, in a per-user folder
+  (`$XDG_RUNTIME_DIR/entire-stream` on Linux, else
+  `<temp>/entire-stream-<uid>`; 0700 and this user's, or refused; the
+  peer's user ID checked). A refusal before Claude starts (another host,
+  a repo not onboarded) is printed by the command.
+- **Detach and reattach.** `/detach` and Ctrl-D detach (`terminal.detached`);
+  the session keeps running. `entire stream claude:<id>` reattaches to its
+  running host (the registry, else the console state's socket), which
+  replays the session so far and the pending permission; with no host
+  running it resumes in a new one, which shows the conversation so far
+  from the transcript. Many terminals may attach; every one sees every
+  line, and the first answer wins.
+- **The picker.** `entire stream` with no arguments lists this machine's
+  running console sessions and, on a terminal, attaches to the one chosen;
+  with none, it shows its help. `list --live` adds them after the server's
+  table (`hosts` in `--json`).
+- **Sleep and cleanup.** While a turn runs the host blocks idle sleep
+  (macOS `caffeinate -i -w <pid>`, Linux `systemd-inhibit`). Claude never
+  outlives its host: Linux kills it with the host (`Pdeathsig`), Windows
+  with its job object, macOS through its stdin's EOF; what it left in its
+  process group is stopped when it exits.
 
 ### The other agents' commands
 
@@ -1630,7 +1651,9 @@ Each package with fakes at its boundary:
   (`streamtest.ConsoleClaude`, the test binary itself), an `httptest`
   model of the console's host routes (`streamtest.NewConsole`), a fake
   driver for the host's own tests, and command tests that run `entire
-  stream claude --console` against both; the manual end-to-end runs real
+  stream claude --console` against both, with the session host a real
+  process (the test binary's `TestConsoleHostHelper`): detach, reattach,
+  the picker, a host killed mid-turn; the manual end-to-end runs real
   Claude (haiku) against a local entire-api.
 
 - `livestream`: fake server (drops, duplicates, gaps, lower ack, `ack: 0`, every

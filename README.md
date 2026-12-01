@@ -181,14 +181,18 @@ followed by every command's help. `--context NAME` (or
 ```sh
 entire stream claude --console            # Claude headless under a session host
 entire stream claude --console --no-web   # the web only watches
-entire stream claude:<id>                 # a console session resumes in the console
+entire stream claude:<id>                 # reattach to a console session, or resume it
+entire stream                             # pick a running console session
 ```
 
 With `--console`, Claude Code (2.1.333 or newer) runs headless: type
 prompts in this terminal or on the session's page on entire.com, answer
 its permission requests in either (`a` allows, `d [reason]` denies; the
 first answer wins), interrupt it with Ctrl-C or from the page, Tab
-completes its commands, and `/exit` (or Ctrl-D) ends the session. The
+completes its commands. The session runs in a host process of its own:
+`/detach` (or Ctrl-D) leaves it running, `entire stream claude:<id>`
+reattaches from any terminal (the conversation so far and a pending
+permission show at once), and `/exit` ends it. The
 transcript streams as without it.
 
 ### Resuming a session

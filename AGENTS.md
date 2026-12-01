@@ -7,7 +7,9 @@ streams.
 - `cmd/entire-stream`: the `entire stream` external command (`entire stream
   claude`, `entire stream pi`, `entire stream droid`, `entire stream cursor`,
   `entire stream codex`, `entire stream opencode`, `entire stream claude
-  --console [--no-web]` (Claude driven headless under a session host),
+  --console [--no-web]` (Claude driven headless under a session host, a
+  process of its own: `/detach` or Ctrl-D leaves it running, `entire
+  stream claude:<id>` reattaches, `entire stream` alone picks one),
   `entire stream <agent>:<id>` (a shortcut for the agent's resume; a
   Claude console session resumes in the console), `entire stream list
   [--live]`, `entire stream agent-help`, `entire stream agent-guide`,
@@ -25,8 +27,10 @@ streams.
   command each: its flags, the reading of its arguments, its run and
   list), `internal/stream/agentrun` (what the agent commands
   share: checkout, state folder, launch, status and logs, and the console:
-  the `Driver` interface, the session host, the host-client protocol, the
-  terminal client and the failure catalogue; it knows no
+  the `Driver` interface, the session host and its process (the per-user
+  socket folder, the host registry, the handshake), the host-client
+  protocol, the terminal client, the picker and the failure catalogue; it
+  knows no
   agent), `internal/claude` (agent: finds and follows
   one session's transcript, and the headless Claude driver for `--console`:
   stream-JSON on stdin and stdout), `internal/pi` (agent: finds and follows a Pi
@@ -110,3 +114,7 @@ stream state and the tests the spec lists are in scope.
   tests with `-race`) passes before every commit.
 
 For each change, report what works, how it was verified, and what remains.
+
+The console's session host is meant to outlive its terminal: `/exit`, the
+page's **End session**, or SIGTERM to the host ends it. Tests stop every
+host they start (`streamtest.LiveEnv`).

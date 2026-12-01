@@ -52,7 +52,7 @@ protocol    │ livestream                                             │ ─�
 | Command | `internal/stream` (binary `cmd/entire-stream`): the root command and `list`, `agent-guide` and `init-agents` | `agentguide`, `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) | any agent's internals |
 | Guide | `internal/agentguide`: the guide for coding agents and `init-agents`' writing of it to the repo's `AGENTS.md`, `CLAUDE.md` and `.entire/stream-guide.md`, and with `--pi` of the Pi extension that runs the check before Pi's edits (`.pi/extensions/entire-stream.ts`) | `localfs`, `yuin/goldmark` (CommonMark, to tell code blocks) | any agent's internals, the network |
 | Command | `internal/stream/claude`, `stream/pi`, `stream/droid`, `stream/cursor`, `stream/codex`, `stream/opencode`: one agent's command and its `list` | `stream/agentrun`, its own agent package, `spf13/cobra` | another agent |
-| Command | `internal/stream/agentrun`: what the agent commands share (checkout, state folder, launch, status and logs; the temporary self-update; the console: `Driver`, host, terminal client, failures) | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra`, `cli/redact` (permission summaries, failure lines), `x/term` (the console's line editing) | any agent |
+| Command | `internal/stream/agentrun`: what the agent commands share (checkout, state folder, launch, status and logs; the temporary self-update; the console: `Driver`, host, terminal client, failures) | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra`, `cli/redact` (permission summaries, failure lines), `x/term` (the console's line editing), `x/sys/unix`, `x/sys/windows` (the peer's user ID, the agent's job object) | any agent |
 | Agent | `internal/claude` | `sessionsource`, `trigger`, `cli/transcript` (adapter constructor only), `localfs` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings |
 | Agent | `internal/pi` | like `claude` | HTTP, git, seq/ack, event shapes |
 | Agent | `internal/droid` | like `claude` | HTTP, git, seq/ack, event shapes |
@@ -864,9 +864,18 @@ by `.github/workflows/release.yml` on a `v*` tag.
 
 ### Console
 
-`entire stream claude --console` runs the session host in the command's
-own process (PR 2 moves it into a process of its own, for detach and
-reattach). `agentrun.RunConsole` streams the transcript as the passive
+`entire stream claude --console` starts the session host as a process of
+its own: the same command line again (`hostExec`), in a session of its own
+(`Setsid`; detached on Windows), with the session in
+`ENTIRE_STREAM_CONSOLE_HOST`. The host says `ready <socket>` (or why it
+refused) on its stdout and closes it; the command then attaches the
+terminal to the socket, in a per-user folder (`RunDir`: 0700, owner
+checked; the peer's user ID checked on accept). A registry of running
+hosts there (`Hosts`) serves reattach, the picker and `list --live`.
+Detaching leaves the host running; the agent never outlives it (Linux:
+`Pdeathsig` from a locked thread; Windows: a job object; macOS: stdin's
+EOF). While a turn runs the host blocks idle sleep (`caffeinate`,
+`systemd-inhibit`). `agentrun.RunConsole` streams the transcript as the passive
 command does and runs the host around the agent's `Driver`: one event loop
 owns the driver, the host channel, permissions, turns and the control log,
 so its state needs no locks. Web prompts are acknowledged before they are
