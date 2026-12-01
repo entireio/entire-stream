@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01A1UK6ZTDVf8veU2doyH9xh",
+  "agent_id": "a4fdc5ebdc895973f",
+  "task_description": "Clean up entire-stream README",
+  "token_usage": {
+    "input_tokens": 60,
+    "cache_creation_tokens": 485135,
+    "cache_read_tokens": 2705744,
+    "output_tokens": 18135,
+    "api_call_count": 29
+  },
+  "started_at": "2026-11-27T16:08:38.147327-08:00",
+  "completed_at": "2026-11-27T22:39:09.476245-08:00"
+}

@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_011eNrC7KWJ3TDWM2NKAosp3",
+  "agent_id": "afbc0733e6d1c7b27",
+  "subagent_type": "general-purpose",
+  "task_description": "Write entire-api console plan",
+  "token_usage": {
+    "input_tokens": 134,
+    "cache_creation_tokens": 1440680,
+    "cache_read_tokens": 12081660,
+    "output_tokens": 170317,
+    "api_call_count": 63
+  },
+  "started_at": "2026-11-30T16:33:46.777875-08:00",
+  "completed_at": "2026-11-30T16:47:03.271808-08:00"
+}

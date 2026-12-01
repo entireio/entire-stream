@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01X2LySR9X9zcsxDJ7jPF3oM",
+  "agent_id": "a64e30950a1f12b62",
+  "task_description": "Research non-command overlap surfaces",
+  "token_usage": {
+    "input_tokens": 64,
+    "cache_creation_tokens": 130769,
+    "cache_read_tokens": 3144698,
+    "output_tokens": 15429,
+    "api_call_count": 31
+  },
+  "started_at": "2026-11-30T10:34:23.501421-08:00",
+  "completed_at": "2026-11-30T10:37:40.527671-08:00"
+}
