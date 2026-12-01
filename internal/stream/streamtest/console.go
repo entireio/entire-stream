@@ -148,6 +148,21 @@ func problem(w http.ResponseWriter, status int, code, message string, detail ...
 	writeJSON(w, status, body)
 }
 
+// unprocessable is huma's 422 for a body that breaks the route's schema
+// (the same compact format); handler checks answer 400.
+func unprocessable(w http.ResponseWriter) {
+	writeJSON(w, http.StatusUnprocessableEntity, map[string]string{"error": "the body does not match the route's schema"})
+}
+
+// decodeBody decodes r's JSON body into v, or answers 422.
+func decodeBody(w http.ResponseWriter, r *http.Request, v any) bool {
+	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
+		unprocessable(w)
+		return false
+	}
+	return true
+}
+
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	data := marshal(v)
 	w.Header().Set("Content-Type", "application/json")
@@ -290,7 +305,10 @@ func (c *Console) ack(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Seq int64 `json:"seq"`
 	}
-	if json.NewDecoder(r.Body).Decode(&body) != nil || body.Seq <= 0 {
+	if !decodeBody(w, r, &body) {
+		return
+	}
+	if body.Seq <= 0 {
 		problem(w, http.StatusBadRequest, "invalid_body", "seq is required")
 		return
 	}
@@ -333,7 +351,11 @@ type permissionBody struct {
 func (c *Console) permissions(w http.ResponseWriter, r *http.Request) {
 	data, err := io.ReadAll(r.Body)
 	var body permissionBody
-	if err != nil || json.Unmarshal(data, &body) != nil || body.RequestID == "" || (body.Open == nil) == (body.Resolve == nil) {
+	if err != nil || json.Unmarshal(data, &body) != nil {
+		unprocessable(w)
+		return
+	}
+	if body.RequestID == "" || (body.Open == nil) == (body.Resolve == nil) {
 		problem(w, http.StatusBadRequest, "invalid_body", "send requestId and exactly one of open or resolve")
 		return
 	}
@@ -396,7 +418,11 @@ func (c *Console) state(w http.ResponseWriter, r *http.Request) {
 		TurnID  *string `json:"turnId"`
 		After   string  `json:"after"`
 	}
-	if err != nil || json.Unmarshal(data, &body) != nil || body.HostID == "" || body.Machine == "" ||
+	if err != nil || json.Unmarshal(data, &body) != nil {
+		unprocessable(w)
+		return
+	}
+	if body.HostID == "" || body.Machine == "" ||
 		!slices.Contains([]string{"active", "idle", "ended"}, body.Phase) ||
 		!slices.Contains([]string{"", "restart", "wake", "reconnect"}, body.After) {
 		problem(w, http.StatusBadRequest, "invalid_body", "a field is missing or not one of its values")
@@ -425,7 +451,10 @@ func (c *Console) hostEvents(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Events []hostEvent `json:"events"`
 	}
-	if json.NewDecoder(r.Body).Decode(&body) != nil || len(body.Events) == 0 || len(body.Events) > 100 {
+	if !decodeBody(w, r, &body) {
+		return
+	}
+	if len(body.Events) == 0 || len(body.Events) > 100 {
 		problem(w, http.StatusBadRequest, "invalid_body", "1 to 100 events")
 		return
 	}

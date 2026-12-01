@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -383,5 +384,34 @@ func TestHostPermissionSummaryRedacted(t *testing.T) {
 	open := string(r.console.Opened(consoleID)[0])
 	if strings.Contains(open, secret) || !strings.Contains(open, `"open":{`) || !strings.Contains(open, `"summaryRedacted":true`) {
 		t.Fatalf("open %s", open)
+	}
+}
+
+// entire-api refuses a call for good with a 400 (its handler's checks) or
+// huma's 422 (a body that breaks the route's schema): the queue reports
+// it and moves on, without retrying; a 5xx is retried.
+func TestCallQueueRefusalsAreNotRetried(t *testing.T) {
+	t.Parallel()
+	var reports []string
+	var mu sync.Mutex
+	q := newCallQueue(t.Context(), func(s string) { mu.Lock(); reports = append(reports, s); mu.Unlock() })
+	calls := map[string]int{}
+	answer := map[string]int{"bad body": http.StatusUnprocessableEntity, "bad field": http.StatusBadRequest, "flaky": http.StatusServiceUnavailable}
+	for _, what := range []string{"bad body", "bad field", "flaky"} {
+		q.add(what, func(context.Context) error {
+			mu.Lock()
+			defer mu.Unlock()
+			calls[what]++
+			if what == "flaky" && calls[what] > 1 {
+				return nil
+			}
+			return &livestream.ReadError{StatusCode: answer[what]}
+		})
+	}
+	streamtest.WaitFor(t, "the queue to empty", func() bool { q.mu.Lock(); defer q.mu.Unlock(); return len(q.calls) == 0 })
+	mu.Lock()
+	defer mu.Unlock()
+	if calls["bad body"] != 1 || calls["bad field"] != 1 || calls["flaky"] != 2 || len(reports) != 2 {
+		t.Fatalf("calls %v, reports %q: want each refusal once and reported, the 503 retried", calls, reports)
 	}
 }

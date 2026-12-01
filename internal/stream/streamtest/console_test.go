@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -137,5 +139,30 @@ func TestConsoleModelOldServer(t *testing.T) {
 	err := c.HostChannel(t.Context(), "s1", "H1", func(livestream.ConsoleCommand) {}, func(error) {})
 	if !errors.Is(err, livestream.ErrConsoleUnsupported) {
 		t.Fatalf("HostChannel on an old server = %v", err)
+	}
+}
+
+// A body that breaks a route's schema is huma's 422; a missing field is
+// the handler's 400 invalid_body. Both use the compact error format.
+func TestConsoleModelRefusesBadBodies(t *testing.T) {
+	t.Parallel()
+	_, api := NewConsole(t, ConsoleOptions{})
+	for body, want := range map[string]int{`{"hostId":`: http.StatusUnprocessableEntity, `{"hostId":"H"}`: http.StatusBadRequest} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, api+"/api/v0/repos/R/stream/sessions/s1/host/state", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var e struct {
+			Error string `json:"error"`
+		}
+		err = json.NewDecoder(res.Body).Decode(&e)
+		_ = res.Body.Close()
+		if res.StatusCode != want || err != nil || e.Error == "" {
+			t.Errorf("%s: %d (%v), want %d with a compact error", body, res.StatusCode, err, want)
+		}
 	}
 }
