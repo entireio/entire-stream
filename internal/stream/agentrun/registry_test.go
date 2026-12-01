@@ -51,3 +51,29 @@ func TestRegistryListsLiveHostsAndDropsStaleOnes(t *testing.T) {
 		t.Fatal("still registered")
 	}
 }
+
+// A session's host is found only through this user's registry, and only
+// with its socket in the per-user folder: a socket path from the checkout
+// (a crafted console state) or an entry pointing elsewhere is never
+// dialed.
+func TestHostsTrustOnlyTheRunDirsSockets(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	t.Setenv("TMPDIR", t.TempDir())
+	elsewhere := filepath.Join(t.TempDir(), "evil.sock")
+	if err := os.WriteFile(elsewhere, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	repo := t.TempDir()
+	if err := writeConsoleState(repo, consoleID, consoleState{Running: true, PID: os.Getppid(), Socket: elsewhere}); err != nil {
+		t.Fatal(err)
+	}
+	if e, ok := FindHost(consoleID); ok {
+		t.Fatalf("FindHost = %+v from the checkout's state", e)
+	}
+	if err := RegisterHost(HostEntry{Session: consoleID, Program: "claude", PID: os.Getpid(), Socket: elsewhere}); err != nil {
+		t.Fatal(err)
+	}
+	if e, ok := FindHost(consoleID); ok {
+		t.Fatalf("FindHost = %+v: a socket outside the per-user folder", e)
+	}
+}

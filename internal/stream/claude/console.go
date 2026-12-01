@@ -199,9 +199,6 @@ func console(ctx context.Context, o claudeOptions, id string, resume bool, in io
 	if err != nil {
 		return fmt.Errorf("resolve checkout: %w", err)
 	}
-	if socket, ok := agentrun.RunningHost(project.Repo, id); ok && resume {
-		return attach(ctx, socket, in, out) // its host runs: reattach
-	}
 	if _, err := checkClaude(ctx, errout); err != nil {
 		return err
 	}

@@ -73,7 +73,8 @@ func UnregisterHost(session string) {
 }
 
 // Hosts lists the running hosts, newest first; an entry whose process or
-// socket is gone (a host that crashed) is removed.
+// socket is gone (a host that crashed), or whose socket isn't in the
+// per-user folder (never dialed), is removed.
 func Hosts() ([]HostEntry, error) {
 	dir, err := hostsDir()
 	if err != nil {
@@ -94,7 +95,7 @@ func Hosts() ([]HostEntry, error) {
 		if err != nil || json.Unmarshal(data, &e) != nil {
 			continue
 		}
-		if _, serr := os.Stat(e.Socket); !processRunning(e.PID) || serr != nil {
+		if _, serr := os.Stat(e.Socket); !processRunning(e.PID) || serr != nil || filepath.Dir(e.Socket) != filepath.Dir(dir) {
 			_ = os.Remove(path) // stale
 			continue
 		}
@@ -115,21 +116,4 @@ func FindHost(session string) (HostEntry, bool) {
 		return HostEntry{}, false
 	}
 	return hosts[i], true
-}
-
-// RunningHost is the socket of session id's running host, if it has one:
-// from this machine's registry, else from checkout repo's console state
-// (whose host, still running, has the socket).
-func RunningHost(repo, id string) (string, bool) {
-	if e, ok := FindHost(id); ok {
-		return e.Socket, true
-	}
-	st, err := readConsoleState(repo, id)
-	if err != nil || !st.Running || st.Socket == "" || st.PID == os.Getpid() || !processRunning(st.PID) {
-		return "", false
-	}
-	if _, err := os.Stat(st.Socket); err != nil {
-		return "", false
-	}
-	return st.Socket, true
 }

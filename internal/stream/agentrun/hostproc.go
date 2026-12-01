@@ -144,6 +144,13 @@ func Attach(ctx context.Context, socket, agent, program string, in io.Reader, ou
 		return fmt.Errorf("attach to the session host: %w", err)
 	}
 	defer conn.Close()
+	uid, err := peerUID(conn)
+	if err != nil {
+		return fmt.Errorf("attach to the session host: check %s's owner: %w", socket, err)
+	}
+	if uid != os.Getuid() {
+		return fmt.Errorf("attach to the session host: %s is another user's (uid %d); not attaching", socket, uid)
+	}
 	c := &termClient{agent: agent, program: program, conn: conn, in: in, out: out}
 	return c.run(ctx)
 }
