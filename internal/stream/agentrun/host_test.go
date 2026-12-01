@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -50,8 +51,13 @@ func (d *fakeDriver) Start(_ context.Context, _ string, _ bool, on func(Report))
 }
 func (d *fakeDriver) Prompt(text string) error {
 	d.mu.Lock()
+	defer d.mu.Unlock()
+	select {
+	case <-d.done:
+		return errors.New("write |1: broken pipe") // the agent exited
+	default:
+	}
 	d.prompts = append(d.prompts, text)
-	d.mu.Unlock()
 	return nil
 }
 func (d *fakeDriver) Interrupt() error { d.mu.Lock(); d.interrupts++; d.mu.Unlock(); return nil }

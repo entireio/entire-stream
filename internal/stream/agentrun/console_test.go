@@ -326,3 +326,27 @@ func TestRunConsoleStartFailureIsNotRunning(t *testing.T) {
 		t.Fatalf("state %+v %v, want not running", st, err)
 	}
 }
+
+// A web prompt sent while Claude is stopped stays in the server's inbox
+// (not acknowledged) and is written once Claude runs again; a terminal
+// prompt then fails visibly.
+func TestRunConsolePromptsWhileStopped(t *testing.T) {
+	r := startConsole(t, streamtest.ConsoleOptions{}, nil)
+	r.running(t)
+	r.driver.crash(AgentExit{Code: 1, LastLine: "boom"})
+	r.waitOut(t, "✗ Claude stopped: boom\n")
+	r.typeLine(t, "are you there")
+	r.waitOut(t, "✗ Not written to Claude (it is stopped): are you there\n")
+	seq := r.console.WebPrompt(consoleID, "while stopped")
+	r.console.WebRestart(consoleID)
+	streamtest.WaitFor(t, "the prompt after the restart", func() bool {
+		p, _, _ := r.driver.got()
+		return slices.Contains(p, "while stopped")
+	})
+	if got := r.console.Acks(); !slices.Equal(got, []int64{seq}) {
+		t.Fatalf("acks %v, want [%d]", got, seq)
+	}
+	if p, _, _ := r.driver.got(); slices.Contains(p, "are you there") {
+		t.Fatalf("prompts %q: the stopped agent took one", p)
+	}
+}

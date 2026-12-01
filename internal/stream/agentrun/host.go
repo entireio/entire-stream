@@ -271,7 +271,7 @@ func (h *host) fromWeb(cmd livestream.ConsoleCommand) {
 			return
 		}
 		for _, p := range cmd.Snapshot.Inbox {
-			h.webIn <- p
+			h.deliver(p)
 		}
 		for _, p := range cmd.Snapshot.Permissions { // answered on the web while we were away
 			if p.WebAnswer != nil {
@@ -280,7 +280,7 @@ func (h *host) fromWeb(cmd livestream.ConsoleCommand) {
 		}
 	case msgPrompt:
 		if h.web {
-			h.webIn <- cmd
+			h.deliver(cmd)
 		}
 	case "interrupt": // interrupt.requested, from the control log (replayed after a reconnect)
 		if h.web {
@@ -303,8 +303,23 @@ func (h *host) fromWeb(cmd livestream.ConsoleCommand) {
 
 // writePrompt writes text to the agent at once (mid-turn too: it joins
 // the running turn) and shows it.
+// deliver hands web prompt p to the deliverer (ack, save, write). While
+// the agent is stopped it is left in the server's inbox, unacknowledged:
+// the snapshot after a restart brings it back.
+func (h *host) deliver(p livestream.ConsoleCommand) {
+	if h.phase == phaseStopped {
+		return
+	}
+	h.webIn <- p
+}
+
 func (h *host) writePrompt(text string, seq int64) {
 	if err := h.cfg.Driver.Prompt(text); err != nil {
+		what := "Not written to " + h.cfg.Agent + ": " + text
+		if h.phase == phaseStopped {
+			what = "Not written to " + h.cfg.Agent + " (it is stopped): " + text
+		}
+		h.broadcast(wireMsg{Type: msgMessage, Line: &Line{Kind: lineFailure, Text: what}})
 		h.cfg.Status.Printf("console: cannot write a prompt to %s: %v", h.cfg.Program, err)
 		return
 	}
@@ -823,6 +838,10 @@ func (h *host) restart() {
 		return
 	}
 	h.lastErr, h.exitCode, h.phase, h.after = nil, 0, phaseIdle, afterRestart
+	if h.web { // a fresh snapshot brings the prompts left in the inbox while it was stopped
+		h.serve()
+		h.openChannel(nil)
+	}
 	go func() {
 		<-h.cfg.Driver.Done()
 		h.post(evExited{})
