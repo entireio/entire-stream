@@ -505,3 +505,43 @@ func TestHostChannelBusyIsRetried(t *testing.T) {
 		}
 	}
 }
+
+// A state replaced while the previous one is in flight still goes out
+// (the session's last "ended" included), and replacing one session's
+// state never drops another's (/clear's old session ends, then the new
+// one's state).
+func TestCallQueueKeepsTheLatestState(t *testing.T) {
+	t.Parallel()
+	q := newCallQueue(t.Context(), func(string) {})
+	var mu sync.Mutex
+	var sent []string
+	inFlight, release := make(chan struct{}), make(chan struct{})
+	record := func(what string) func(context.Context) error {
+		return func(context.Context) error {
+			mu.Lock()
+			sent = append(sent, what)
+			mu.Unlock()
+			return nil
+		}
+	}
+	q.replace("state:old", func(context.Context) error {
+		close(inFlight)
+		<-release
+		return record("old active")(t.Context())
+	})
+	<-inFlight
+	q.replace("state:old", record("old ended")) // while "old active" is in flight
+	q.replace("state:new", record("new idle"))
+	close(release)
+	streamtest.WaitFor(t, "the states", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(sent) == 3
+	})
+	q.drain(time.Second)
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(sent, []string{"old active", "old ended", "new idle"}) {
+		t.Fatalf("sent %q", sent)
+	}
+}

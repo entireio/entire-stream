@@ -537,7 +537,7 @@ func (h *host) postState(phase string) {
 	}
 	h.after = "" // sent once: it is recorded on host.online
 	id := h.id
-	h.calls.replace("state", func(ctx context.Context) error { return h.client().PostHostState(ctx, id, st) })
+	h.calls.replace("state:"+id, func(ctx context.Context) error { return h.client().PostHostState(ctx, id, st) })
 }
 
 func (h *host) status() *StatusView {
@@ -655,14 +655,17 @@ func (h *host) welcome(c *termConn) {
 // until it succeeds or is refused for good; replace keeps only the
 // latest of a kind (the state).
 type callQueue struct {
-	ctx    context.Context
-	mu     sync.Mutex
-	calls  []queuedCall
-	wake   chan struct{}
-	report func(string)
+	ctx      context.Context
+	mu       sync.Mutex
+	calls    []queuedCall
+	next     uint64 // the next call's id
+	inFlight uint64 // the id of the call being sent, 0 when none
+	wake     chan struct{}
+	report   func(string)
 }
 
 type queuedCall struct {
+	id   uint64
 	what string
 	call func(context.Context) error
 }
@@ -675,7 +678,8 @@ func newCallQueue(ctx context.Context, report func(string)) *callQueue {
 
 func (q *callQueue) add(what string, call func(context.Context) error) {
 	q.mu.Lock()
-	q.calls = append(q.calls, queuedCall{what, call})
+	q.next++
+	q.calls = append(q.calls, queuedCall{q.next, what, call})
 	q.mu.Unlock()
 	select {
 	case q.wake <- struct{}{}:
@@ -683,9 +687,12 @@ func (q *callQueue) add(what string, call func(context.Context) error) {
 	}
 }
 
+// replace queues call in place of the queued calls of what (one
+// session's state: "state:<id>"); the one in flight still goes out, then
+// call.
 func (q *callQueue) replace(what string, call func(context.Context) error) {
 	q.mu.Lock()
-	q.calls = slices.DeleteFunc(q.calls, func(c queuedCall) bool { return c.what == what })
+	q.calls = slices.DeleteFunc(q.calls, func(c queuedCall) bool { return c.what == what && c.id != q.inFlight })
 	q.mu.Unlock()
 	q.add(what, call)
 }
@@ -703,6 +710,7 @@ func (q *callQueue) run(ctx context.Context) {
 			}
 		}
 		c := q.calls[0]
+		q.inFlight = c.id
 		q.mu.Unlock()
 		for wait := 250 * time.Millisecond; ; wait = min(wait*2, 30*time.Second) {
 			callCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -728,9 +736,8 @@ func (q *callQueue) run(ctx context.Context) {
 			}
 		}
 		q.mu.Lock()
-		if len(q.calls) > 0 && q.calls[0].what == c.what {
-			q.calls = q.calls[1:]
-		}
+		q.calls = slices.DeleteFunc(q.calls, func(x queuedCall) bool { return x.id == c.id })
+		q.inFlight = 0
 		q.mu.Unlock()
 	}
 }
