@@ -509,7 +509,8 @@ func (h *host) flushState() {
 func (h *host) postState(phase string) {
 	var turn *string
 	if h.turnID != "" {
-		turn = &h.turnID
+		id := h.turnID // a copy: the call queue reads it later
+		turn = &id
 	}
 	st := livestream.HostState{HostID: h.hostID, Machine: h.cfg.Machine, Phase: phase, TurnID: turn, WebControl: h.web,
 		TerminalsAttached: len(h.terms), BackgroundTasks: []livestream.BackgroundTask{}, SubagentsRunning: len(h.subagents),

@@ -4,6 +4,7 @@ package streamtest
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -451,4 +452,34 @@ func (r ConsoleRun) Prompts(t *testing.T) []string {
 		}
 	}
 	return out
+}
+
+// SessionID waits for the fake claude to run and returns its session
+// (--session-id or --resume).
+func (r ConsoleRun) SessionID(t *testing.T) string {
+	t.Helper()
+	var id string
+	WaitFor(t, "the fake claude's arguments", func() bool {
+		for i, a := range r.AgentArgs(t) {
+			if (a == "--session-id" || a == "--resume") && i+1 < len(r.AgentArgs(t)) {
+				id = r.AgentArgs(t)[i+1]
+			}
+		}
+		return id != ""
+	})
+	return id
+}
+
+// AgentArgs returns the arguments the fake claude ran with, or nil when it
+// didn't run.
+func (r ConsoleRun) AgentArgs(t *testing.T) []string {
+	t.Helper()
+	data, err := os.ReadFile(r.ArgsFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
 }
