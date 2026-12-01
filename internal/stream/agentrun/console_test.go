@@ -121,8 +121,10 @@ func TestRunConsoleSecondHostRefused(t *testing.T) {
 	d := newFakeDriver()
 	err = RunConsole(t.Context(), ConsoleConfig{Project: project, Status: NewStatus(out, "Claude", "claude", ""), Agent: "Claude",
 		Program: "claude", SessionID: consoleID, Web: true, Driver: d, Machine: "devbox", In: strings.NewReader(""), Out: out})
-	if err == nil || d.startCount() != 0 {
-		t.Fatalf("RunConsole = %v, agent started %d times: want refused before it starts", err, d.startCount())
+	// Refused with the catalogue's message only: an exit status, which
+	// entire stream doesn't print again.
+	if code, ok := errors.AsType[*ExitCodeError](err); !ok || code.Code != 1 || d.startCount() != 0 {
+		t.Fatalf("RunConsole = %v, agent started %d times: want refused (exit 1) before it starts", err, d.startCount())
 	}
 	want := "✗ This session is already running on laptop-2\n  → Run entire stream claude:" + consoleID + " there to attach; entire stream list --live shows where\n"
 	if !strings.Contains(out.String(), want) {

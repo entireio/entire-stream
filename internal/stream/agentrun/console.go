@@ -16,6 +16,10 @@ import (
 	"github.com/entireio/entire-stream/internal/livestream"
 )
 
+// errRefusedPrinted is a refusal whose catalogue message is printed: the
+// command exits 1 and prints nothing more.
+var errRefusedPrinted = &ExitCodeError{Code: 1, Agent: "entire stream"}
+
 // PrintFailure writes f as the terminal shows it.
 func PrintFailure(w io.Writer, f Failure) {
 	what, fix := f.Message()

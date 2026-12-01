@@ -778,7 +778,8 @@ func (h *host) connected(err error, open bool) error {
 	default:
 		if other, ok := errors.AsType[*livestream.HostConnectedError](err); ok {
 			PrintFailure(h.cfg.Out, h.failure(Failure{Kind: FailHostConnected, Machine: other.Machine}))
-			return fmt.Errorf("session %s: %w", h.id, err)
+			h.cfg.Status.Printf("console: session %s: %v", h.id, err)
+			return errRefusedPrinted // the message is out: nothing more to print
 		}
 		h.console, h.web = true, h.cfg.Web
 		if refusedForGood(err) {
