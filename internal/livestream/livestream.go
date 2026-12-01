@@ -250,6 +250,14 @@ func NewClient(cfg Config) *Client {
 	return c
 }
 
+// Stopped is closed once the client stopped for good (Cause says why:
+// ErrUnauthorized after a 401 that a token refresh didn't fix); Close
+// doesn't close it.
+func (c *Client) Stopped() <-chan struct{} { return c.ctx.Done() }
+
+// Cause is why the client stopped for good, or nil.
+func (c *Client) Cause() error { return context.Cause(c.ctx) } //nolint:wrapcheck // the client's own ErrUnauthorized
+
 // Err returns why the stream state directory could not be opened, or nil.
 // Every Open fails with it, so a caller can refuse to start before anything
 // else.

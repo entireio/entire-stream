@@ -37,6 +37,11 @@ func (d *fakeDriver) Start(_ context.Context, _ string, _ bool, on func(Report))
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.on, d.starts = on, d.starts+1
+	select {
+	case <-d.done: // a restart: a new run
+		d.done = make(chan struct{})
+	default:
+	}
 	return nil
 }
 func (d *fakeDriver) Prompt(text string) error {
@@ -62,9 +67,21 @@ func (d *fakeDriver) End(context.Context) error {
 	}
 	return nil
 }
-func (d *fakeDriver) Done() <-chan struct{} { return d.done }
-func (d *fakeDriver) Exit() AgentExit       { return d.exit }
-func (d *fakeDriver) emit(r Report)         { d.mu.Lock(); on := d.on; d.mu.Unlock(); on(r) }
+func (d *fakeDriver) Done() <-chan struct{} { d.mu.Lock(); defer d.mu.Unlock(); return d.done }
+func (d *fakeDriver) Exit() AgentExit       { d.mu.Lock(); defer d.mu.Unlock(); return d.exit }
+
+// crash makes the agent exit by itself with x.
+func (d *fakeDriver) crash(x AgentExit) {
+	d.mu.Lock()
+	d.exit = x
+	d.mu.Unlock()
+	if err := d.End(context.Background()); err != nil {
+		panic(err)
+	}
+}
+
+func (d *fakeDriver) startCount() int { d.mu.Lock(); defer d.mu.Unlock(); return d.starts }
+func (d *fakeDriver) emit(r Report)   { d.mu.Lock(); on := d.on; d.mu.Unlock(); on(r) }
 func (d *fakeDriver) got() (prompts []string, answers []Answer, interrupts int) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

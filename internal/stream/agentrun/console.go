@@ -1,0 +1,183 @@
+package agentrun
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"regexp"
+	"strings"
+
+	"github.com/entireio/entire-stream/internal/entireapi"
+	"github.com/entireio/entire-stream/internal/livestream"
+)
+
+// PrintFailure writes f as the terminal shows it.
+func PrintFailure(w io.Writer, f Failure) {
+	what, fix := f.Message()
+	if what == "" {
+		return
+	}
+	s := "✗ " + what + "\n"
+	if fix != "" {
+		s += "  → " + fix + "\n"
+	}
+	_, _ = io.WriteString(w, s) //nolint:errcheck // the terminal's
+}
+
+// RunConsole is entire stream <agent> --console in this terminal: it
+// streams the session (as the passive command does), runs the session
+// host around c.Driver and attaches this terminal to it. It returns when
+// the session ends; an agent that failed gives its *ExitCodeError.
+func RunConsole(ctx context.Context, c ConsoleConfig) error {
+	if c.Machine == "" {
+		c.Machine, _ = os.Hostname() //nolint:errcheck // "" reads as unknown
+	}
+	if c.Out == nil {
+		c.Out = io.Discard
+	}
+	command := "entire stream " + c.Program + " --console"
+	s, err := StartStreaming(ctx, c.Options, c.Project, c.SessionID, c.Status, command)
+	if errors.Is(err, entireapi.ErrRepoNotOnboarded) {
+		PrintFailure(c.Out, Failure{Kind: FailRepoNotOnboarded, Onboard: onboardCommand(ctx, c.Project)})
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { s.Client.Close() }()
+	if err := c.Status.toSessionLog(c.Project.Repo, c.SessionID); err != nil {
+		return err
+	}
+	h := newHost(ctx, c, s.Client)
+	defer h.cancel()
+	if err := h.connect(); err != nil {
+		return err
+	}
+	// lastSeq is kept (exactly once across restarts); a previous host that
+	// never said it ended crashed: the page learns it from the control log.
+	prev, err := readConsoleState(c.Project.Repo, c.SessionID)
+	if err != nil {
+		return err
+	}
+	if prev.Running && prev.PID != 0 && prev.PID != os.Getpid() && !processRunning(prev.PID) {
+		h.fail(Failure{Kind: FailHostGone, Machine: prev.Machine}, true)
+		h.after = afterRestart
+	}
+	st := prev
+	st.PID, st.Machine, st.Running = os.Getpid(), c.Machine, true
+	if err := writeConsoleState(c.Project.Repo, c.SessionID, st); err != nil {
+		return err
+	}
+	if err := c.Driver.Start(ctx, c.SessionID, c.Resume, h.onReport); err != nil {
+		return fmt.Errorf("start %s: %w", c.Program, err)
+	}
+	if c.SkipsPermissions {
+		h.warnSkip()
+	}
+	f := &following{c: c, h: h, s: s}
+	f.start(ctx)
+	h.onLogin = func() { f.restart(ctx) }
+
+	local, remote := net.Pipe()
+	h.attach(local)
+	client := &termClient{agent: c.Agent, conn: remote, in: c.In, out: c.Out}
+	clientDone := make(chan error, 1)
+	go func() { clientDone <- client.run(ctx) }()
+
+	runErr := h.run()
+	f.finish()
+	_ = remote.Close()
+	if err := <-clientDone; err != nil {
+		c.Status.Printf("console: the terminal: %v", err)
+	}
+	if st, err := readConsoleState(c.Project.Repo, c.SessionID); err == nil {
+		st.Running = false
+		if err := writeConsoleState(c.Project.Repo, c.SessionID, st); err != nil {
+			c.Status.Printf("console: %v", err) // a stale "running" only reads as a crash later
+		}
+	}
+	s = f.s
+	s.Client.Close()
+	c.Status.Summary(s.Starter.Started(), c.Project.Repo)
+	if runErr != nil {
+		return runErr
+	}
+	if h.exitCode != 0 {
+		return &ExitCodeError{Code: h.exitCode, Agent: c.Program}
+	}
+	return nil
+}
+
+// following is the session's transcript stream: Follow on the current
+// client, started again on a new client after the login came back.
+// Its methods run on the host's loop goroutine (the one RunConsole runs
+// it on).
+type following struct {
+	c      ConsoleConfig
+	h      *host
+	s      *Streaming
+	stop   context.CancelFunc
+	end    chan struct{}
+	result chan error
+}
+
+func (f *following) start(ctx context.Context) {
+	fctx, stop := context.WithCancel(ctx)
+	f.stop, f.end, f.result = stop, make(chan struct{}), make(chan error, 1)
+	end, result, s := f.end, f.result, f.s
+	go func() { result <- f.c.Follow(fctx, f.c.SessionID, s.Starter, end) }()
+	// The transcript client's own 401 says the same as the channel's.
+	go func() {
+		select {
+		case <-s.Client.Stopped():
+			if errors.Is(s.Client.Cause(), livestream.ErrUnauthorized) {
+				f.h.post(evChannel{livestream.ErrUnauthorized})
+			}
+		case <-fctx.Done():
+		}
+	}()
+}
+
+// restart starts the transcript streams again on a new client when the
+// old one stopped at a 401: each resumes from its state file, so nothing
+// is lost or sent twice.
+func (f *following) restart(ctx context.Context) {
+	if !errors.Is(f.s.Client.Cause(), livestream.ErrUnauthorized) {
+		return
+	}
+	f.stop() // its streams stay open
+	if err := <-f.result; err != nil {
+		f.c.Status.Printf("follow %s session %s: %v", f.c.Agent, f.c.SessionID, err)
+	}
+	f.s.Client.Close()
+	s, err := StartStreaming(ctx, f.c.Options, f.c.Project, f.c.SessionID, f.c.Status, "entire stream "+f.c.Program+" --console")
+	if err != nil {
+		f.c.Status.Printf("console: restart the live stream: %v", err)
+		return
+	}
+	f.s = s
+	f.h.api.Store(s.Client)
+	f.start(ctx)
+}
+
+// finish ends the transcript: it settles, then session.close.
+func (f *following) finish() {
+	close(f.end)
+	if err := <-f.result; err != nil {
+		f.c.Status.Printf("follow %s session %s: %v", f.c.Agent, f.c.SessionID, err)
+	}
+	f.stop()
+}
+
+var githubRemote = regexp.MustCompile(`github\.com[:/]([^/]+)/([^/]+?)(\.git)?/?$`)
+
+// onboardCommand is the command that onboards the checkout's origin.
+func onboardCommand(ctx context.Context, project *Checkout) string {
+	out, err := gitCmd(ctx, project.Repo, "remote", "get-url", "origin")
+	if m := githubRemote.FindStringSubmatch(strings.TrimSpace(string(out))); err == nil && m != nil {
+		return "entire repo mirror add /gh/" + m[1] + "/" + m[2]
+	}
+	return "entire repo mirror add /gh/OWNER/REPO"
+}

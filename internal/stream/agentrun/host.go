@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/entireio/entire-stream/internal/livestream"
@@ -54,9 +55,21 @@ const (
 	phaseStopped = "stopped"
 )
 
+// host/state's after: why the host comes online.
 const (
-	heartbeat   = 15 * time.Second
-	networkLong = 2 * time.Minute
+	afterRestart   = "restart"
+	afterWake      = "wake"
+	afterReconnect = "reconnect"
+)
+
+// The host's timing; tests shorten them.
+var (
+	heartbeat   = 15 * time.Second // host/state's period
+	networkLong = 2 * time.Minute  // a drop this long gets the fix
+	loginRetry  = 15 * time.Second // the channel's retry after a 401
+)
+
+const (
 	maxHistory  = 2000                                                                                              // lines kept for a terminal that attaches
 	asleepGap   = 45 * time.Second                                                                                  // a longer gap between ticks: the machine slept (host.online after: wake)
 	skipWarning = "Web control is on and permissions are skipped: anything typed on entire.com runs without asking" //nolint:gosec // a warning, not a credential
@@ -90,7 +103,7 @@ type written struct {
 
 type host struct {
 	cfg     ConsoleConfig
-	api     *livestream.Client
+	api     atomic.Pointer[livestream.Client] // replaced after a login recovery (onLogin)
 	id      string
 	ctx     context.Context
 	cancel  context.CancelFunc
@@ -122,6 +135,9 @@ type host struct {
 	warnedLong  bool
 	lastTick    time.Time
 	stateDirty  bool
+	exitCode    int    // the agent's, once it failed: the command's exit status
+	loginOut    bool   // the login expired; shown once until it works again
+	onLogin     func() // the login works again: RunConsole restarts the transcript streams if they stopped
 }
 
 func newHost(ctx context.Context, cfg ConsoleConfig, api *livestream.Client) *host {
@@ -130,12 +146,19 @@ func newHost(ctx context.Context, cfg ConsoleConfig, api *livestream.Client) *ho
 	if err != nil {
 		hostID = fmt.Sprintf("host%d", time.Now().UnixNano())
 	}
-	h := &host{cfg: cfg, api: api, id: cfg.SessionID, ctx: ctx, cancel: cancel, ev: make(chan any, 256), hostID: hostID,
+	if cfg.Out == nil {
+		cfg.Out = io.Discard
+	}
+	h := &host{cfg: cfg, id: cfg.SessionID, ctx: ctx, cancel: cancel, ev: make(chan any, 256), hostID: hostID,
 		phase: phaseIdle, perms: map[string]*PermissionView{}, subagents: map[string]bool{}, terms: map[*termConn]bool{},
 		webIn: make(chan livestream.ConsoleCommand, 256), lastTick: time.Now(), unavailable: map[string]bool{}}
+	h.api.Store(api)
 	h.calls = newCallQueue(ctx, cfg.Status.Line)
 	return h
 }
+
+// client is the API client the host calls entire-api with.
+func (h *host) client() *livestream.Client { return h.api.Load() }
 
 // onReport is the driver's callback: reports go through the loop.
 func (h *host) onReport(r Report) { h.post(evReport{r}) }
@@ -465,7 +488,7 @@ func (h *host) event(kind string, body any) {
 	ev := livestream.ControlEvent{Key: key, Kind: kind, At: time.Now(), Body: data}
 	id := h.id
 	h.calls.add(kind, func(ctx context.Context) error {
-		_, err := h.api.PostControlEvents(ctx, id, []livestream.ControlEvent{ev})
+		_, err := h.client().PostControlEvents(ctx, id, []livestream.ControlEvent{ev})
 		return err //nolint:wrapcheck // the queue reports it
 	})
 }
@@ -502,7 +525,7 @@ func (h *host) postState(phase string) {
 	}
 	h.after = "" // sent once: it is recorded on host.online
 	id := h.id
-	h.calls.replace("state", func(ctx context.Context) error { return h.api.PostHostState(ctx, id, st) })
+	h.calls.replace("state", func(ctx context.Context) error { return h.client().PostHostState(ctx, id, st) })
 }
 
 func (h *host) status() *StatusView {
@@ -518,7 +541,7 @@ func (h *host) status() *StatusView {
 
 func (h *host) tick(now time.Time) {
 	if gap := now.Sub(h.lastTick); gap > asleepGap+heartbeat {
-		h.after = "wake" // the server marked it offline meanwhile; host.online says why it is back
+		h.after = afterWake // the server marked it offline meanwhile; host.online says why it is back
 	}
 	h.lastTick = now
 	if !h.downSince.IsZero() && !h.warnedLong && now.Sub(h.downSince) > networkLong {
@@ -709,13 +732,16 @@ func (q *callQueue) drain(d time.Duration) {
 	}
 }
 
-// connect opens the host channel and waits for its first answer (up to
-// 10 s), so a refusal is known before the agent starts. Task 15 handles
-// the refusals; here: connected, or no console routes.
+// connect claims the session for this host (its first host/state) and
+// opens the host channel, so a refusal is known before the agent starts:
+// another host (an error), an entire-api without the console routes, a
+// login that expired. A session not open yet (404 no_live_session: its
+// first transcript line opens it) has the routes; the channel waits for
+// it quietly. On a network failure it waits up to 10 s for the channel's
+// first answer.
 func (h *host) connect() error {
-	first := make(chan error, 1)
-	var once sync.Once
-	d := newDeliverer(h.cfg.Project.Repo, h.id, h.api, func(seq int64, text string) { h.post(evWrite{seq, text}) }, h.cfg.Status.Line)
+	acks := ackFunc(func(ctx context.Context, id string, seq int64) error { return h.client().Ack(ctx, id, seq) })
+	d := newDeliverer(h.cfg.Project.Repo, h.id, acks, func(seq int64, text string) { h.post(evWrite{seq, text}) }, h.cfg.Status.Line)
 	go func() {
 		for {
 			select {
@@ -726,78 +752,190 @@ func (h *host) connect() error {
 			}
 		}
 	}()
-	// The first state goes before the channel: it claims the session for
-	// this hostId (a 409 host_connected says who has it).
-	if err := h.api.PostHostState(h.ctx, h.id, livestream.HostState{HostID: h.hostID, Machine: h.cfg.Machine, Phase: phaseIdle,
-		WebControl: h.cfg.Web, After: h.after}); err != nil {
-		var second *livestream.HostConnectedError
-		if errors.As(err, &second) || errors.Is(err, livestream.ErrUnauthorized) {
-			return h.connected(err)
-		}
-		// 404 (old server, or the session not open yet) and the network: the channel decides
+	err := h.client().PostHostState(h.ctx, h.id, livestream.HostState{HostID: h.hostID, Machine: h.cfg.Machine, Phase: phaseIdle,
+		WebControl: h.cfg.Web, After: h.after})
+	re, refused := errors.AsType[*livestream.ReadError](err)
+	switch {
+	case err == nil, refused && re.Code == codeNoLiveSession:
+		return h.connected(nil, true)
+	case refused && re.StatusCode == http.StatusNotFound && re.Code == "":
+		return h.connected(livestream.ErrConsoleUnsupported, false) // no console routes: no channel either
+	case errors.Is(err, livestream.ErrUnauthorized):
+		h.openChannel(nil)
+		return h.connected(err, false)
 	}
-	go func() {
-		err := h.api.HostChannel(h.ctx, h.id, h.hostID, func(cmd livestream.ConsoleCommand) { h.post(evWeb{cmd}) },
-			func(err error) {
-				once.Do(func() { first <- err })
-				h.post(evChannel{err})
-			})
-		once.Do(func() { first <- err })
-		if err != nil {
-			h.post(evChannel{err})
-		}
-	}()
+	if _, other := errors.AsType[*livestream.HostConnectedError](err); other {
+		return h.connected(err, false)
+	}
+	first := make(chan error, 1) // the network: the channel decides
+	h.openChannel(first)
 	select {
 	case err := <-first:
-		return h.connected(err)
+		return h.connected(err, false)
 	case <-time.After(10 * time.Second):
-		h.console, h.web = true, h.cfg.Web // still trying: assume the routes exist
-		return nil
+		return h.connected(nil, false) // still trying: assume the routes exist
 	}
 }
 
-// connected applies the channel's first answer.
-func (h *host) connected(err error) error {
+// codeNoLiveSession is entire-api's 404 for a session not open yet.
+const codeNoLiveSession = "no_live_session"
+
+// openChannel follows the host channel until the host ends, starting it
+// again after a 401 (entire login elsewhere fixes it); first, when set,
+// gets its first answer.
+func (h *host) openChannel(first chan<- error) {
+	var once sync.Once
+	answer := func(err error) {
+		if first != nil {
+			once.Do(func() { first <- err })
+		}
+	}
+	go func() {
+		for {
+			err := h.client().HostChannel(h.ctx, h.id, h.hostID, func(cmd livestream.ConsoleCommand) { h.post(evWeb{cmd}) },
+				func(err error) {
+					answer(err)
+					h.post(evChannel{err})
+				})
+			answer(err)
+			if err == nil {
+				return // the host ended
+			}
+			h.post(evChannel{err})
+			if !errors.Is(err, livestream.ErrUnauthorized) {
+				return
+			}
+			select {
+			case <-h.ctx.Done():
+				return
+			case <-time.After(loginRetry):
+			}
+		}
+	}()
+}
+
+// connected applies connect's answer; open says the channel is still to
+// be opened.
+func (h *host) connected(err error, open bool) error {
 	switch {
 	case err == nil:
 		h.console, h.web = true, h.cfg.Web
+		if open {
+			h.openChannel(nil)
+		}
 	case errors.Is(err, livestream.ErrConsoleUnsupported):
 		if h.cfg.Web {
 			h.fail(Failure{Kind: FailOldServer}, false)
 		}
+	case errors.Is(err, livestream.ErrUnauthorized):
+		h.console, h.web = true, h.cfg.Web
+		h.loginExpired()
 	default:
-		h.console, h.web = true, h.cfg.Web // a network failure: it retries
+		if other, ok := errors.AsType[*livestream.HostConnectedError](err); ok {
+			PrintFailure(h.cfg.Out, h.failure(Failure{Kind: FailHostConnected, Machine: other.Machine}))
+			return fmt.Errorf("session %s: %w", h.id, err)
+		}
+		h.console, h.web = true, h.cfg.Web // the network: the channel retries
 	}
 	return nil
 }
 
 func (h *host) channelChanged(err error) {
-	if err == nil {
-		if !h.downSince.IsZero() {
+	other, replaced := errors.AsType[*livestream.HostConnectedError](err)
+	switch {
+	case err == nil:
+		if h.loginOut {
+			h.loginOut = false
+			h.notice("Entire login works again; the web can see and control this session")
+			if h.onLogin != nil {
+				h.onLogin()
+			}
+		} else if !h.downSince.IsZero() {
 			h.notice("Reconnected to Entire")
+			h.after = afterReconnect
 		}
 		h.downSince, h.warnedLong = time.Time{}, false
-		return
-	}
-	if h.downSince.IsZero() && h.console {
+	case errors.Is(err, livestream.ErrUnauthorized):
+		h.loginExpired()
+	case replaced: // another host took the session over
+		h.fail(Failure{Kind: FailHostConnected, Machine: other.Machine}, false)
+		h.web = false
+	case errors.Is(err, livestream.ErrConsoleUnsupported), errors.Is(err, livestream.ErrChannelForbidden):
+		h.web = false
+		h.cfg.Status.Printf("console: the host channel ended: %v", err)
+	case h.downSince.IsZero() && h.console:
 		h.downSince = time.Now()
 		h.fail(Failure{Kind: FailNetwork}, false)
 	}
 }
 
+func (h *host) loginExpired() {
+	if !h.loginOut {
+		h.loginOut = true
+		h.fail(Failure{Kind: FailLoginExpired}, false) // the API can't take it: shown here only
+	}
+}
+
 // end ends the session: the driver ends the agent (in its own goroutine:
-// it waits for reports that come through this loop).
+// it waits for reports that come through this loop). With the agent
+// stopped already, the session ends at once.
 func (h *host) end() {
 	if h.ending {
 		return
 	}
 	h.ending = true
+	select {
+	case <-h.cfg.Driver.Done():
+		go h.post(evEnded{})
+		return
+	default:
+	}
 	go func() { _ = h.cfg.Driver.End(h.ctx) }() //nolint:errcheck // Done follows either way
 }
 
-// exited: the agent is gone. A planned end finishes the session.
+// exited: the agent is gone. A planned end finishes the session; an
+// unexpected exit is a failure, and with web control connected the host
+// stays for a restart (or /exit).
 func (h *host) exited() (done bool) {
-	return true // Task 15: an unexpected exit keeps the host for a restart
+	if h.ending {
+		return true
+	}
+	x := h.cfg.Driver.Exit()
+	line, _ := RedactLine(x.LastLine)
+	if line == "" {
+		line = fmt.Sprintf("exit status %d", x.Code)
+	}
+	h.fail(Failure{Kind: FailClaudeExited, LastErrorLine: line}, true)
+	if h.phase == phaseActive {
+		h.turnEnded(TurnFailed)
+	}
+	h.expirePermissions("session_end")
+	h.phase, h.exitCode = phaseStopped, max(x.Code, 1)
+	if h.web && h.downSince.IsZero() && !h.loginOut {
+		h.notice("Restart it from entire.com, or /exit to end the session")
+		return false // stay for a restart
+	}
+	return true
+}
+
+// restart starts the stopped agent again, resuming the session.
+func (h *host) restart() {
+	select {
+	case <-h.cfg.Driver.Done():
+	default:
+		return // still running
+	}
+	if err := h.cfg.Driver.Start(h.ctx, h.id, true, h.onReport); err != nil {
+		h.cfg.Status.Printf("console: restart %s: %v", h.cfg.Program, err)
+		return
+	}
+	h.lastErr, h.exitCode, h.phase, h.after = nil, 0, phaseIdle, afterRestart
+	go func() {
+		<-h.cfg.Driver.Done()
+		h.post(evExited{})
+	}()
+	h.notice("Restarted " + h.cfg.Agent)
+	h.dirty()
 }
 
 func (h *host) finish() error {
@@ -818,7 +956,6 @@ func (h *host) finish() error {
 	return nil
 }
 
-func (h *host) restart()       {} // Task 15
 func (h *host) cleared(string) {} // Task 18
 
 func (h *host) permissionAsked(p Permission) {
@@ -834,7 +971,7 @@ func (h *host) permissionAsked(p Permission) {
 		}
 		id, req := h.id, p.RequestID
 		h.calls.add("open permission", func(ctx context.Context) error {
-			st, err := h.api.OpenPermission(ctx, id, req, open)
+			st, err := h.client().OpenPermission(ctx, id, req, open)
 			if err == nil && st.WebProposal != nil { // proposed before the open reached us (a retried open)
 				h.post(evWeb{livestream.ConsoleCommand{Kind: "permission.answer", RequestID: req, Decision: st.WebProposal.Decision, Reason: st.WebProposal.Reason}})
 			}
@@ -878,8 +1015,8 @@ func (h *host) closePermission(id, outcome string, res livestream.PermissionReso
 	if h.console {
 		sid := h.id
 		h.calls.add("resolve permission", func(ctx context.Context) error {
-			_, err := h.api.ResolvePermission(ctx, sid, id, res) // a later resolve changes nothing server-side either
-			return err                                           //nolint:wrapcheck // the queue reports it
+			_, err := h.client().ResolvePermission(ctx, sid, id, res) // a later resolve changes nothing server-side either
+			return err                                                //nolint:wrapcheck // the queue reports it
 		})
 	}
 }
