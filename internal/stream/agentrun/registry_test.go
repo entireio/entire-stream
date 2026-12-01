@@ -1,0 +1,53 @@
+//nolint:goconst // test values
+package agentrun
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+)
+
+func TestRegistryListsLiveHostsAndDropsStaleOnes(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	t.Setenv("TMPDIR", t.TempDir())
+	dir, err := RunDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone := exec.CommandContext(t.Context(), "git", "--version") // a PID that ended
+	if err := gone.Run(); err != nil {
+		t.Fatal(err)
+	}
+	live := HostEntry{Session: "s-live", Agent: "Claude", Program: "claude", Checkout: "/home/dev/widgets", PID: os.Getpid(), Machine: "devbox", Socket: SocketPath(dir, "s-live")}
+	dead := HostEntry{Session: "s-dead", Agent: "Claude", Program: "claude", Checkout: "/home/dev/other", PID: gone.Process.Pid, Socket: SocketPath(dir, "s-dead")}
+	noSocket := HostEntry{Session: "s-nosock", Agent: "Claude", Program: "claude", PID: os.Getpid(), Socket: SocketPath(dir, "s-nosock")}
+	for _, e := range []HostEntry{live, dead} {
+		if err := os.WriteFile(e.Socket, nil, 0o600); err != nil { // stands for the socket
+			t.Fatal(err)
+		}
+	}
+	for _, e := range []HostEntry{live, dead, noSocket} {
+		if err := RegisterHost(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := Hosts()
+	if err != nil || len(got) != 1 || got[0].Session != "s-live" {
+		t.Fatalf("Hosts = %+v %v, want only the live one", got, err)
+	}
+	for _, s := range []string{"s-dead", "s-nosock"} {
+		if _, err := os.Stat(filepath.Join(dir, "hosts", hostFile(s))); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("%s's stale entry is still there: %v", s, err)
+		}
+	}
+	if e, ok := FindHost("s-live"); !ok || e.Checkout != "/home/dev/widgets" {
+		t.Fatalf("FindHost = %+v %v", e, ok)
+	}
+	UnregisterHost("s-live")
+	if _, ok := FindHost("s-live"); ok {
+		t.Fatal("still registered")
+	}
+}
