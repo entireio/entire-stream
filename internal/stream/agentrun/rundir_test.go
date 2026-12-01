@@ -12,6 +12,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/entireio/entire-stream/internal/stream/streamtest"
 )
 
 // linuxOS is runtime.GOOS on Linux.
@@ -141,10 +143,14 @@ func TestClaimSocket(t *testing.T) {
 		t.Fatalf("a second claim = %v, want refused", err)
 	}
 	release()
-	again, err := claimSocket(socket)
-	if err != nil {
-		t.Fatalf("a claim after the release = %v", err)
-	}
+	// A process another test starts at the same moment may hold a copy of
+	// the lock's descriptor between its fork and its exec (it closes on
+	// exec): the claim succeeds once that copy is gone.
+	var again func()
+	streamtest.WaitFor(t, "the claim after the release", func() bool {
+		again, err = claimSocket(socket)
+		return err == nil
+	})
 	again()
 }
 

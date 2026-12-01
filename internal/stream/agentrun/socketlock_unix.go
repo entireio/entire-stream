@@ -11,6 +11,8 @@ import (
 
 // claimSocket takes socket's lock (<socket>.lock, held until release), so
 // one host only listens there, and removes a socket a crashed host left.
+// The lock's descriptor is close-on-exec (os.OpenFile's O_CLOEXEC): Claude
+// and what it starts never inherit it.
 func claimSocket(socket string) (release func(), err error) {
 	f, err := os.OpenFile(socket+".lock", os.O_RDWR|os.O_CREATE|noFollow, 0o600) //nolint:gosec // in the per-user folder RunDir checked
 	if err != nil {
