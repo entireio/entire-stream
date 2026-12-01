@@ -1,0 +1,301 @@
+//nolint:goconst // test prompts and values
+package agentrun
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/entireio/entire-stream/internal/livestream"
+	"github.com/entireio/entire-stream/internal/stream/streamtest"
+)
+
+// fakeDriver records what the host asks of the agent; emit plays reports.
+type fakeDriver struct {
+	mu         sync.Mutex
+	on         func(Report)
+	prompts    []string
+	answers    []Answer
+	interrupts int
+	starts     int
+	done       chan struct{}
+	exit       AgentExit
+}
+
+func newFakeDriver() *fakeDriver { return &fakeDriver{done: make(chan struct{})} }
+
+func (d *fakeDriver) Start(_ context.Context, _ string, _ bool, on func(Report)) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.on, d.starts = on, d.starts+1
+	return nil
+}
+func (d *fakeDriver) Prompt(text string) error {
+	d.mu.Lock()
+	d.prompts = append(d.prompts, text)
+	d.mu.Unlock()
+	return nil
+}
+func (d *fakeDriver) Interrupt() error { d.mu.Lock(); d.interrupts++; d.mu.Unlock(); return nil }
+func (d *fakeDriver) Answer(a Answer) error {
+	d.mu.Lock()
+	d.answers = append(d.answers, a)
+	d.mu.Unlock()
+	return nil
+}
+func (d *fakeDriver) End(context.Context) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	select {
+	case <-d.done:
+	default:
+		close(d.done)
+	}
+	return nil
+}
+func (d *fakeDriver) Done() <-chan struct{} { return d.done }
+func (d *fakeDriver) Exit() AgentExit       { return d.exit }
+func (d *fakeDriver) emit(r Report)         { d.mu.Lock(); on := d.on; d.mu.Unlock(); on(r) }
+func (d *fakeDriver) got() (prompts []string, answers []Answer, interrupts int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.prompts), slices.Clone(d.answers), d.interrupts
+}
+
+// testTerm is a terminal on the host's in-memory connection.
+type testTerm struct {
+	conn net.Conn
+	mu   sync.Mutex
+	msgs []wireMsg
+}
+
+func (tt *testTerm) send(t *testing.T, m wireMsg) {
+	t.Helper()
+	if err := json.NewEncoder(tt.conn).Encode(m); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (tt *testTerm) wait(t *testing.T, what string, ok func(wireMsg) bool) wireMsg {
+	t.Helper()
+	var found wireMsg
+	streamtest.WaitFor(t, what, func() bool {
+		tt.mu.Lock()
+		defer tt.mu.Unlock()
+		for _, m := range tt.msgs {
+			if ok(m) {
+				found = m
+				return true
+			}
+		}
+		return false
+	})
+	return found
+}
+
+type hostRig struct {
+	h       *host
+	console *streamtest.Console
+	driver  *fakeDriver
+	term    *testTerm
+	done    chan error
+}
+
+// startHost runs a host for consoleID with web control on (unless
+// noWeb), its console model as o says, and one terminal attached.
+func startHost(t *testing.T, o streamtest.ConsoleOptions, noWeb bool) *hostRig {
+	t.Helper()
+	dir := streamtest.Checkout(t)
+	console, api := streamtest.NewConsole(t, o)
+	streamtest.LiveEnv(t, dir, "", api, t.TempDir())
+	project, err := ResolveCheckout(t.Context(), ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := newFakeDriver()
+	client := livestream.NewClient(livestream.Config{Credentials: newCredentials(Options{}, project.Repo), MinBackoff: time.Millisecond, MaxBackoff: 20 * time.Millisecond})
+	t.Cleanup(client.Close)
+	h := newHost(t.Context(), ConsoleConfig{Project: project, Status: NewStatus(io.Discard, "Claude", "claude", ""),
+		Agent: "Claude", Product: "Claude Code", Program: "claude", SessionID: consoleID, Web: !noWeb, Driver: d, Machine: "devbox"}, client)
+	if err := h.connect(); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Start(t.Context(), consoleID, false, h.onReport); err != nil {
+		t.Fatal(err)
+	}
+	a, b := net.Pipe()
+	term := &testTerm{conn: b}
+	go func() {
+		dec := json.NewDecoder(bufio.NewReader(b))
+		for {
+			var m wireMsg
+			if dec.Decode(&m) != nil {
+				return
+			}
+			term.mu.Lock()
+			term.msgs = append(term.msgs, m)
+			term.msgs = append(term.msgs, m.Lines...) // a history's lines count as shown
+			term.mu.Unlock()
+		}
+	}()
+	h.attach(a)
+	r := &hostRig{h: h, console: console, driver: d, term: term, done: make(chan error, 1)}
+	go func() { r.done <- h.run() }()
+	t.Cleanup(func() {
+		if err := d.End(context.Background()); err != nil {
+			t.Error(err)
+		}
+		select {
+		case err := <-r.done:
+			if err != nil {
+				t.Errorf("the host: %v", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Error("the host did not end")
+		}
+	})
+	return r
+}
+
+func TestHostPromptsFromTerminalAndWeb(t *testing.T) {
+	r := startHost(t, streamtest.ConsoleOptions{}, false)
+	r.term.send(t, wireMsg{Type: msgPrompt, Text: "fix the flaky test"})
+	streamtest.WaitFor(t, "the terminal prompt", func() bool { p, _, _ := r.driver.got(); return len(p) == 1 })
+	seq := r.console.WebPrompt(consoleID, "also run the linter")
+	streamtest.WaitFor(t, "the web prompt", func() bool { p, _, _ := r.driver.got(); return len(p) == 2 })
+	prompts, _, _ := r.driver.got()
+	if !slices.Equal(prompts, []string{"fix the flaky test", "also run the linter"}) {
+		t.Fatalf("prompts %q", prompts)
+	}
+	if !slices.Equal(r.console.Acks(), []int64{seq}) {
+		t.Fatalf("acks %v, want [%d]", r.console.Acks(), seq)
+	}
+	r.term.wait(t, "the web prompt shown", func(m wireMsg) bool {
+		return m.Line != nil && m.Line.Kind == "prompt" && m.Line.Via == "web" && m.Line.Text == "also run the linter"
+	})
+	// Claude takes both in: prompt.read for each, the web one with its seq.
+	r.driver.emit(Report{Kind: ReportTurnStart, Version: "2.1.333"})
+	r.driver.emit(Report{Kind: ReportRead, Text: "fix the flaky test"})
+	r.driver.emit(Report{Kind: ReportRead, Text: "also run the linter"})
+	r.driver.emit(Report{Kind: ReportTurnEnd, Reason: TurnCompleted})
+	streamtest.WaitFor(t, "the control events", func() bool { return len(r.console.HostEvents(consoleID)) >= 6 })
+	want := []string{"terminal.attached", "prompt.sent", "turn.start", "prompt.read", "prompt.read", "turn.end"}
+	if got := r.console.HostEvents(consoleID); !slices.Equal(got[:6], want) {
+		t.Fatalf("events %v, want %v", got, want)
+	}
+	// The terminal's prompt.sent is the host's, the web one's the server's
+	// (on ack); neither carries the text.
+	var sent []string
+	for _, b := range r.console.EventBodies(consoleID, "prompt.sent") {
+		sent = append(sent, string(b))
+	}
+	slices.Sort(sent)
+	if want := []string{fmt.Sprintf(`{"seq":%d,"via":"web"}`, seq), `{"via":"terminal"}`}; !slices.Equal(sent, want) {
+		t.Fatalf("prompt.sent %q, want %q", sent, want)
+	}
+}
+
+// A prompt sent while a turn runs is written at once, not queued, and
+// says Claude reads it after the current step.
+func TestHostMidTurnPromptWrittenAtOnce(t *testing.T) {
+	r := startHost(t, streamtest.ConsoleOptions{}, false)
+	r.driver.emit(Report{Kind: ReportTurnStart})
+	r.term.send(t, wireMsg{Type: msgPrompt, Text: "also say BANANA"})
+	streamtest.WaitFor(t, "the mid-turn prompt written", func() bool { p, _, _ := r.driver.got(); return len(p) == 1 })
+	r.term.wait(t, "its note", func(m wireMsg) bool {
+		return m.Line != nil && m.Line.Text == "also say BANANA" && m.Line.Note == "sent · Claude reads it after the current step"
+	})
+}
+
+// A reconnect replays the snapshot; nothing already written is written
+// again.
+func TestHostNoPromptTwiceAcrossReconnect(t *testing.T) {
+	r := startHost(t, streamtest.ConsoleOptions{}, false)
+	r.console.WebPrompt(consoleID, "one")
+	streamtest.WaitFor(t, "one", func() bool { p, _, _ := r.driver.got(); return len(p) == 1 })
+	r.console.Drop(consoleID)
+	streamtest.WaitFor(t, "the reconnect", func() bool { return r.console.Connects(consoleID) == 2 && r.console.Connected(consoleID) })
+	r.console.WebPrompt(consoleID, "two")
+	streamtest.WaitFor(t, "two", func() bool { p, _, _ := r.driver.got(); return len(p) == 2 })
+	time.Sleep(100 * time.Millisecond)
+	if p, _, _ := r.driver.got(); !slices.Equal(p, []string{"one", "two"}) {
+		t.Fatalf("prompts %q", p)
+	}
+}
+
+// A web interrupt for the running turn interrupts; a stale one doesn't.
+// turn.end says who interrupted.
+func TestHostWebInterrupt(t *testing.T) {
+	r := startHost(t, streamtest.ConsoleOptions{}, false)
+	r.driver.emit(Report{Kind: ReportTurnStart})
+	turn := r.term.wait(t, "the turn", func(m wireMsg) bool { return m.Turn != nil && m.Turn.Active }).Turn.ID
+	r.console.WebInterrupt(consoleID, "01STALE")
+	r.console.WebInterrupt(consoleID, turn)
+	streamtest.WaitFor(t, "the interrupt", func() bool { _, _, n := r.driver.got(); return n == 1 })
+	r.driver.emit(Report{Kind: ReportTurnEnd, Reason: TurnInterrupted})
+	streamtest.WaitFor(t, "turn.end", func() bool { return r.console.EventBody(consoleID, "turn.end") != nil })
+	var end struct {
+		TurnID string `json:"turnId"`
+		Reason string `json:"reason"`
+		By     string `json:"by"`
+	}
+	if err := json.Unmarshal(r.console.EventBody(consoleID, "turn.end"), &end); err != nil {
+		t.Fatal(err)
+	}
+	if b := string(r.console.EventBody(consoleID, "interrupt.requested")); !strings.Contains(b, `"via":"web"`) {
+		t.Fatalf("interrupt.requested %s", b)
+	}
+	if end.TurnID != turn || end.Reason != "interrupted" || end.By != "web" {
+		t.Fatalf("turn.end %+v", end)
+	}
+	if _, _, n := r.driver.got(); n != 1 {
+		t.Fatalf("%d interrupts, want 1 (the stale one ignored)", n)
+	}
+}
+
+// --no-web: the host refuses web prompts, interrupts and answers, and
+// reports webControl false (entire-api then refuses the page's actions
+// with 409 web_control_off).
+func TestHostNoWebRefusesTheWeb(t *testing.T) {
+	r := startHost(t, streamtest.ConsoleOptions{}, true)
+	r.driver.emit(Report{Kind: ReportTurnStart})
+	r.console.WebPrompt(consoleID, "from the web")
+	r.console.WebInterrupt(consoleID, "")
+	time.Sleep(200 * time.Millisecond)
+	if p, a, n := r.driver.got(); len(p) != 0 || len(a) != 0 || n != 0 || len(r.console.Acks()) != 0 {
+		t.Fatalf("prompts %q, answers %v, interrupts %d, acks %v: want none", p, a, n, r.console.Acks())
+	}
+	streamtest.WaitFor(t, "a state", func() bool { return r.console.LastState(consoleID) != nil })
+	var st struct {
+		WebControl bool `json:"webControl"`
+	}
+	if err := json.Unmarshal(r.console.LastState(consoleID), &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.WebControl {
+		t.Fatal("a --no-web host reported webControl true")
+	}
+}
+
+// An entire-api from before the console: the session runs, its prompts
+// are written, and nothing is sent to the missing routes.
+func TestHostOldServerRunsWithoutTheWeb(t *testing.T) {
+	r := startHost(t, streamtest.ConsoleOptions{Old: true}, false)
+	r.term.wait(t, "the old-server notice", func(m wireMsg) bool {
+		return m.Line != nil && m.Line.Kind == "failure" && strings.Contains(m.Line.Text, "doesn't support web control")
+	})
+	r.term.send(t, wireMsg{Type: msgPrompt, Text: "hello"})
+	streamtest.WaitFor(t, "the prompt", func() bool { p, _, _ := r.driver.got(); return len(p) == 1 })
+	r.term.wait(t, "the status", func(m wireMsg) bool { return m.Status != nil && m.Status.WebControl == "unsupported" })
+	if r.console.LastState(consoleID) != nil || len(r.console.HostEvents(consoleID)) != 0 {
+		t.Fatal("a host on an old server called the console routes")
+	}
+}

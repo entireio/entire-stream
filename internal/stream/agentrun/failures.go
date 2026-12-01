@@ -31,6 +31,9 @@ const (
 // Sent reports whether k goes to the control log (an old server has none).
 func (k FailureKind) Sent() bool { return k != FailOldServer }
 
+// keyMachine is the machine's key in failure values and control events.
+const keyMachine = "machine"
+
 // OnboardDocs is where onboarding a repo is explained.
 const OnboardDocs = "https://docs.entire.com"
 
@@ -100,7 +103,7 @@ func (f Failure) Message() (what, fix string) {
 // Values are the failure's non-empty values under the contract's keys.
 func (f Failure) Values() map[string]string {
 	v := map[string]string{}
-	for k, s := range map[string]string{"sessionId": f.Session, "path": f.Path, "machine": f.Machine, "version": f.Version,
+	for k, s := range map[string]string{"sessionId": f.Session, "path": f.Path, keyMachine: f.Machine, "version": f.Version,
 		"minVersion": f.MinVersion, "command": f.Command, "lastErrorLine": f.LastErrorLine} {
 		if s != "" {
 			v[k] = s

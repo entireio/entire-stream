@@ -1,3 +1,4 @@
+//nolint:goconst // test prompts and values
 package agentrun
 
 import (

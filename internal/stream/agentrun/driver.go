@@ -62,7 +62,10 @@ const (
 )
 
 // SlashCommand is one of the agent's slash commands, for completion.
-type SlashCommand struct{ Name, Description string }
+type SlashCommand struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+}
 
 // BackgroundTask is a task the agent runs in the background (host/state's
 // backgroundTasks: Command is what it runs, or its description).

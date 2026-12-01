@@ -287,8 +287,11 @@ func TestStreamsProgressIndependently(t *testing.T) {
 	h.fs.setDown("stuck", true)
 	stuck := h.open("stuck", newFakeSource(session(2, false)...))
 	streamLive(t, h, "ok")
-	if !h.reported("live stream stuck: ") || len(h.fs.stored("stuck")) != 0 {
-		t.Fatalf("reports %q, stored %d; want the stuck stream retrying", h.reports, len(h.fs.stored("stuck")))
+	// The stuck stream's first refused POST may come after the other
+	// stream finished: wait for its report rather than assume the order.
+	eventually(t, "the stuck stream's report", func() bool { return h.reported("live stream stuck: ") })
+	if n := len(h.fs.stored("stuck")); n != 0 {
+		t.Fatalf("stored %d; want the stuck stream retrying", n)
 	}
 	select {
 	case <-stuck.Done():
