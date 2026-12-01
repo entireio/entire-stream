@@ -301,7 +301,11 @@ func TestLoginRecoveryAfterClearFollowsTheNewSession(t *testing.T) {
 	streamtest.WaitFor(t, "the follow of "+next, func() bool {
 		mu.Lock()
 		defer mu.Unlock()
-		return slices.Equal(followed, []string{consoleID, next, next})
+		// Each Follow runs on a goroutine of its own: the first session's
+		// may record itself after the next one's.
+		got := slices.Clone(followed)
+		slices.Sort(got)
+		return slices.Equal(got, []string{consoleID, next, next})
 	})
 }
 
