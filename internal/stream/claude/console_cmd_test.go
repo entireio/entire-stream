@@ -499,9 +499,9 @@ func TestConsoleNothingLostBeforeTheSessionOpens(t *testing.T) {
 	c.waitOut(t, "Claude: ok\n")
 	want := []string{"terminal.attached", "prompt.sent", "turn.start", "prompt.read", "turn.end"}
 	streamtest.WaitFor(t, "the host's events", func() bool { return slices.Equal(c.console.HostEvents(id), want) })
-	if c.console.LastState(id) == nil {
-		t.Fatal("no host/state reached the server")
-	}
+	// The latest state is queued after the events (a newer one replaces
+	// it at the queue's end): it follows them.
+	streamtest.WaitFor(t, "a host/state", func() bool { return c.console.LastState(id) != nil })
 	if strings.Contains(streamtest.StatusLogs(t, c.repo), "refused") {
 		t.Fatalf("a call was dropped:\n%s", streamtest.StatusLogs(t, c.repo))
 	}
