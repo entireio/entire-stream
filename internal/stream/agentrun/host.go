@@ -148,7 +148,6 @@ type host struct {
 	exitCode    int    // the agent's, once it failed: the command's exit status
 	loginOut    bool   // the login expired; shown once until it works again
 	onLogin     func() // the login works again: RunConsole restarts the transcript streams if they stopped
-	toldWebOff  bool   // the web_control_off notice was shown
 	justCleared bool   // /clear moved the session; no prompt written since
 }
 
@@ -267,10 +266,6 @@ func (h *host) fromTerminal(_ *termConn, m wireMsg) {
 
 // fromWeb is a host channel command.
 func (h *host) fromWeb(cmd livestream.ConsoleCommand) {
-	if !h.cfg.Web && cmd.Kind != "snapshot" {
-		h.webRefused() // --no-web: the page's action does nothing here
-		return
-	}
 	switch cmd.Kind {
 	case "snapshot":
 		if !h.web || cmd.Snapshot == nil {
@@ -304,16 +299,6 @@ func (h *host) fromWeb(cmd livestream.ConsoleCommand) {
 		if h.web {
 			h.end()
 		}
-	}
-}
-
-// webRefused says once, on the terminals, that the page's actions do
-// nothing in a --no-web session (entire-api refuses them with 409
-// web_control_off; one that reached the host is dropped).
-func (h *host) webRefused() {
-	if !h.toldWebOff {
-		h.toldWebOff = true
-		h.fail(Failure{Kind: FailWebControlOff}, false)
 	}
 }
 

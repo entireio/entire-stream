@@ -334,8 +334,9 @@ func TestHostNoWebRefusesTheWeb(t *testing.T) {
 	if p, a, n := r.driver.got(); !slices.Equal(p, []string{syncPrompt}) || len(a) != 0 || n != 0 || len(r.console.Acks()) != 0 {
 		t.Fatalf("prompts %q, answers %v, interrupts %d, acks %v: want none", p, a, n, r.console.Acks())
 	}
-	// The terminal says why the web's actions did nothing, once (its lines
-	// come in order: the sync prompt's after the notices).
+	// No notice: entire-api refuses the page's actions before they reach
+	// the host, and the status says view-only (the terminal's lines come
+	// in order: the sync prompt's after any notice).
 	r.term.wait(t, "the sync prompt shown", func(m wireMsg) bool { return m.Line != nil && m.Line.Text == syncPrompt })
 	r.term.mu.Lock()
 	notices := 0
@@ -345,8 +346,8 @@ func TestHostNoWebRefusesTheWeb(t *testing.T) {
 		}
 	}
 	r.term.mu.Unlock()
-	if notices != 1 {
-		t.Fatalf("%d web_control_off notices, want 1", notices)
+	if notices != 0 {
+		t.Fatalf("%d web_control_off notices, want none", notices)
 	}
 	streamtest.WaitFor(t, "a state", func() bool { return r.console.LastState(consoleID) != nil })
 	var st struct {
