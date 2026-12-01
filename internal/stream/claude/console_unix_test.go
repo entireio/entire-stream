@@ -61,6 +61,9 @@ func TestConsoleHostCrashLeavesNoClaude(t *testing.T) {
 			streamtest.WaitFor(t, "host_gone logged", func() bool {
 				return strings.Contains(string(c.console.EventBody(id, "failure")), `"kind":"host_gone"`)
 			})
+			if b := string(c.console.EventBody(id, "failure")); strings.Contains(b, "minVersion") {
+				t.Fatalf("host_gone carries minVersion: %s", b)
+			}
 			if _, err := io.WriteString(inW, "/exit\n"); err != nil {
 				t.Fatal(err)
 			}
