@@ -1,3 +1,4 @@
+//nolint:goconst // the model writes entire-api's bodies key by key
 package streamtest
 
 import (
