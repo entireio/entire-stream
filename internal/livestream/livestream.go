@@ -84,6 +84,10 @@ type Credentials interface {
 	RefreshTarget(ctx context.Context) error
 }
 
+// defaultChannelIdle is Config.ChannelIdle's default: three of the
+// server's pings.
+const defaultChannelIdle = 45 * time.Second
+
 // Config configures a Client.
 type Config struct {
 	Credentials Credentials
@@ -126,6 +130,10 @@ type Config struct {
 	MinBackoff time.Duration
 	// MaxBackoff caps the retry delay; see MinBackoff.
 	MaxBackoff time.Duration
+	// ChannelIdle is how long the console's host channel may stay silent
+	// (no event, no ping: the server pings every 15 s) before it is
+	// dropped and reopened; zero means 45 s.
+	ChannelIdle time.Duration
 }
 
 // Defaults and the server's limits (with headroom: its body limit is 4 MiB).
@@ -228,6 +236,9 @@ func NewClient(cfg Config) *Client {
 		cfg.MaxBackoff = defaultMaxBackoff
 	}
 	cfg.MaxBackoff = max(cfg.MaxBackoff, cfg.MinBackoff)
+	if cfg.ChannelIdle <= 0 {
+		cfg.ChannelIdle = defaultChannelIdle
+	}
 	hc := cfg.HTTPClient
 	if hc == nil {
 		transport := http.DefaultTransport.(*http.Transport).Clone() //nolint:errcheck,forcetypeassert // the standard library's DefaultTransport is an *http.Transport
