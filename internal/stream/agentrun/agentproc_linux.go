@@ -33,5 +33,6 @@ func StartAgent(cmd *exec.Cmd) (<-chan error, error) {
 	if err := <-started; err != nil {
 		return nil, err
 	}
+	startWatcher(cmd.Process.Pid) // Pdeathsig ends the agent; the watcher, what it started
 	return exited, nil
 }

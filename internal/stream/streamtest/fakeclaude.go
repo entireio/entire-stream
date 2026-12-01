@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"regexp"
@@ -36,6 +37,7 @@ type ClaudeScenario struct {
 	PermissionMode string                `json:"permissionMode,omitempty"`
 	ExitAtStart    *FakeExit             `json:"exitAtStart,omitempty"` // a crash before reading anything
 	Hang           bool                  `json:"hang,omitempty"`        // ignore SIGTERM, and keep running once stdin closes
+	Child          bool                  `json:"child,omitempty"`       // start a long-running child (a tool's command), its pid in "childpid"
 	Turns          map[string][]FakeStep `json:"turns"`                 // by prompt text; "*" for any other
 	// Expand is a custom slash command's expanded prompt, which Claude
 	// echoes in its place; any other slash command is not echoed.
@@ -156,6 +158,14 @@ func runFakeClaude(path string, args []string) int {
 	}
 	if f.sc.Hang {
 		signal.Ignore(syscall.SIGTERM)
+	}
+	if f.sc.Child {
+		child := exec.Command("sleep", "60") //nolint:noctx // a tool's command, in claude's process group
+		if err := child.Start(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 2
+		}
+		_ = os.WriteFile(filepath.Join(f.dir, "childpid"), []byte(strconv.Itoa(child.Process.Pid)), 0o600) //nolint:errcheck // the test reads it
 	}
 	go f.read()
 	for {
@@ -532,4 +542,21 @@ func (r ConsoleRun) Env(t *testing.T) []string {
 		t.Fatal(err)
 	}
 	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+}
+
+// ChildPID waits for the fake claude's child (ClaudeScenario.Child) and
+// returns its process ID.
+func (r ConsoleRun) ChildPID(t *testing.T) int {
+	t.Helper()
+	path := filepath.Join(filepath.Dir(r.ArgsFile), "childpid")
+	var pid int
+	WaitFor(t, "the fake claude's child", func() bool {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return false
+		}
+		pid, err = strconv.Atoi(string(data))
+		return err == nil
+	})
+	return pid
 }

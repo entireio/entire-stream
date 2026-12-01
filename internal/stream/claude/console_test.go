@@ -25,6 +25,15 @@ const consoleID = "3f2c9a10-5b7e-4c1d-9e8f-0a1b2c3d4e5f"
 // TestMain hides an installed claude: no test can reach the real one;
 // those that need claude put the fake first on PATH.
 func TestMain(m *testing.M) {
+	if agentrun.RunWatcherIfAsked() { // a session host's watcher
+		os.Exit(0)
+	}
+	// The host starts its watcher as this test binary, running no test.
+	agentrun.SetWatchExec(func() *exec.Cmd {
+		cmd := exec.Command(os.Args[0], "-test.run=^$") //nolint:noctx // it outlives the host, as a watcher does
+		cmd.Env = append(os.Environ(), "GORACE="+strings.TrimSpace(os.Getenv("GORACE")+" atexit_sleep_ms=0"))
+		return cmd
+	})
 	if _, ok := os.LookupEnv(hostArgsEnv); ok { // a session host: its PATH is the test's, fake claude first
 		os.Exit(m.Run())
 	}

@@ -4,25 +4,23 @@ package claude
 
 import (
 	"io"
-	"runtime"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
 	"github.com/entireio/entire-stream/internal/stream/streamtest"
 )
 
-// A session host that dies (kill -9) leaves no Claude behind: it ends on
-// its stdin's EOF, or, on Linux, with its parent (Pdeathsig) even when it
-// ignores that. The session's next host logs host_gone.
+// A session host that dies (kill -9) leaves no Claude behind, nor what it
+// runs (a tool's command), within about a second: even a Claude that
+// ignores its stdin's EOF and SIGTERM. The session's next host logs
+// host_gone.
 func TestConsoleHostCrashLeavesNoClaude(t *testing.T) {
-	for name, hang := range map[string]bool{"stdin EOF": false, "Pdeathsig": true} {
+	for name, hang := range map[string]bool{"stdin EOF": false, "a Claude finishing its tool": true} {
 		t.Run(name, func(t *testing.T) {
-			if hang && runtime.GOOS != "linux" {
-				t.Skip("Pdeathsig is Linux's")
-			}
-			sc := streamtest.ClaudeScenario{Hang: hang, Turns: map[string][]streamtest.FakeStep{
+			sc := streamtest.ClaudeScenario{Hang: hang, Child: hang, Turns: map[string][]streamtest.FakeStep{
 				"wait": {{Tool: "Bash", ID: "toolu_w", Block: true}}, "*": {{Text: "ok"}}, //nolint:goconst // the scenario's values
 			}}
 			c := startConsoleCmd(t, streamtest.ConsoleOptions{}, sc)
@@ -37,7 +35,20 @@ func TestConsoleHostCrashLeavesNoClaude(t *testing.T) {
 			if err := syscall.Kill(host.PID, syscall.SIGKILL); err != nil {
 				t.Fatal(err)
 			}
-			streamtest.WaitFor(t, "claude gone", func() bool { return syscall.Kill(claudePID, 0) != nil })
+			var childPID int
+			if hang {
+				childPID = c.run.ChildPID(t)
+			}
+			killed := time.Now()
+			streamtest.WaitFor(t, "claude gone", func() bool {
+				return syscall.Kill(claudePID, 0) != nil && (childPID == 0 || syscall.Kill(childPID, 0) != nil)
+			})
+			if took := time.Since(killed); took > 3*time.Second {
+				t.Fatalf("claude outlived its host by %v", took)
+			}
+			if hang {
+				return // a resumed claude would hang as well: the restart is the other case's
+			}
 			c.console.HostOffline(id)        // 45 s without a heartbeat
 			if err := <-c.done; err != nil { // its terminal sees the host gone
 				t.Logf("the terminal: %v", err)

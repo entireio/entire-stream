@@ -18,6 +18,7 @@ func StartAgent(cmd *exec.Cmd) (<-chan error, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err //nolint:wrapcheck // the driver says what failed to start
 	}
+	startWatcher(cmd.Process.Pid)
 	exited := make(chan error, 1)
 	go func() {
 		err := cmd.Wait()
