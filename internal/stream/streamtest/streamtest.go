@@ -222,7 +222,8 @@ type Ingest struct {
 	requests [][]byte                     // every request body received, in order
 	// closeDelay holds back a request carrying session.close this long
 	// before storing and acking it; one the client gives up on meanwhile
-	// stores nothing (DelayClose).
+	// (its request cancelled: livestream's Stop, which follows a flush
+	// given up on) stores nothing (DelayClose).
 	closeDelay time.Duration
 }
 

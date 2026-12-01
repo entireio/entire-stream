@@ -50,6 +50,12 @@ func TestMain(m *testing.M) {
 		time.Sleep(30 * time.Second)
 		os.Exit(0)
 	}
+	if os.Getenv(drainEnv) != "" { // a background follow handOff started (self is this binary)
+		if err := run(context.Background(), os.Args[1:], strings.NewReader(""), io.Discard, io.Discard); err != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	var keep []string
 	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
 		if _, err := os.Stat(filepath.Join(dir, codexCmd)); err != nil {

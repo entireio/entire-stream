@@ -15,9 +15,9 @@ import (
 
 // launchExited runs an agent that exits at once, with a Follow that stays
 // in the wind-down until ctx ends or, past its end, quit closes; it sends
-// sigs to this process once the agent has exited, InterruptGrace apart
-// from its exit, and returns what the follow saw.
-func launchExited(t *testing.T, sigs ...syscall.Signal) (quitClosed, cancelled bool) {
+// sigs to this process once the agent has exited, past InterruptGrace from
+// its exit and gap apart, and returns what the follow saw.
+func launchExited(t *testing.T, gap time.Duration, sigs ...syscall.Signal) (quitClosed, cancelled bool) {
 	t.Helper()
 	ch := make(chan os.Signal, 8) // keeps a signal Launch doesn't take from killing the test
 	signal.Notify(ch, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
@@ -43,7 +43,7 @@ func launchExited(t *testing.T, sigs ...syscall.Signal) (quitClosed, cancelled b
 					select {
 					case <-ctx.Done():
 						saw <- seen{quit: true, cancelled: true}
-					case <-time.After(time.Second):
+					case <-time.After(gap + time.Second):
 						saw <- seen{quit: true}
 					}
 				case <-ctx.Done():
@@ -57,11 +57,13 @@ func launchExited(t *testing.T, sigs ...syscall.Signal) (quitClosed, cancelled b
 	}()
 	<-ended
 	time.Sleep(InterruptGrace + 200*time.Millisecond) // past the presses that quit the agent
-	for _, sig := range sigs {
+	for i, sig := range sigs {
+		if i > 0 {
+			time.Sleep(gap)
+		}
 		if err := syscall.Kill(os.Getpid(), sig); err != nil {
 			t.Fatal(err)
 		}
-		time.Sleep(100 * time.Millisecond)
 	}
 	select {
 	case err := <-done:
@@ -79,17 +81,27 @@ func launchExited(t *testing.T, sigs ...syscall.Signal) (quitClosed, cancelled b
 // now (Quit), not to stop leaving it open: whoever presses it is done with
 // the session.
 func TestCtrlCAfterExitClosesTheSession(t *testing.T) {
-	quit, cancelled := launchExited(t, syscall.SIGINT)
+	quit, cancelled := launchExited(t, 0, syscall.SIGINT)
 	if !quit || cancelled {
 		t.Fatalf("quit = %v, cancelled = %v; want Quit closed and the follow left to close the session", quit, cancelled)
 	}
 }
 
-// A second Ctrl-C stops the streams at once, leaving them open.
+// A second Ctrl-C, past InterruptGrace from the first, stops the streams
+// at once, leaving them open.
 func TestSecondCtrlCAfterExitStopsAtOnce(t *testing.T) {
-	quit, cancelled := launchExited(t, syscall.SIGINT, syscall.SIGINT)
+	quit, cancelled := launchExited(t, InterruptGrace+300*time.Millisecond, syscall.SIGINT, syscall.SIGINT)
 	if !quit || !cancelled {
 		t.Fatalf("quit = %v, cancelled = %v; want both", quit, cancelled)
+	}
+}
+
+// Ctrl-C pressed twice from habit (a fraction of a second apart) is one
+// press: the session is still wound up, not left open.
+func TestDoubleCtrlCAfterExitStillWindsUp(t *testing.T) {
+	quit, cancelled := launchExited(t, 300*time.Millisecond, syscall.SIGINT, syscall.SIGINT)
+	if !quit || cancelled {
+		t.Fatalf("quit = %v, cancelled = %v; want Quit closed and nothing cancelled", quit, cancelled)
 	}
 }
 
@@ -98,7 +110,7 @@ func TestSecondCtrlCAfterExitStopsAtOnce(t *testing.T) {
 func TestTerminationAfterExitStopsAtOnce(t *testing.T) {
 	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP} {
 		t.Run(sig.String(), func(t *testing.T) {
-			quit, cancelled := launchExited(t, sig)
+			quit, cancelled := launchExited(t, 0, sig)
 			if quit || !cancelled {
 				t.Fatalf("quit = %v, cancelled = %v; want the follow cancelled only", quit, cancelled)
 			}

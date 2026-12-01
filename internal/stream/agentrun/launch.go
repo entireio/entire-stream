@@ -38,10 +38,10 @@ type LaunchConfig struct {
 	Program     string                                               // the program run, for messages: "claude", "pi"
 	Follow      func(ctx context.Context, end <-chan struct{}) error // follows its session until ctx ends or end closes
 	// Quit, when set, is closed at the first Ctrl-C after the agent exited
-	// (past InterruptGrace): the follow closes its session now rather than
-	// waiting on (Codex's drain of a turn running in the background). A
-	// follow whose wind-down is short anyway leaves it nil, and closes its
-	// session as it would have.
+	// (past InterruptGrace): the follow winds up now rather than waiting on
+	// (Codex's drain of a turn running in the background). A follow whose
+	// wind-down is short anyway leaves it nil, and closes its session as it
+	// would have.
 	Quit   chan struct{}
 	Status *Status
 	Log    string // the session's status log; "" until its ID is known
@@ -54,10 +54,10 @@ type LaunchConfig struct {
 // itself), and a second one kills the agent. When the
 // agent exits, the session's last lines are read, it is closed and flushed
 // (c.follow's end), and the agent's exit code is returned. A Ctrl-C
-// (SIGINT) during that wind-down closes the session now (c.Quit) and a
-// second one stops the streams at once, leaving them open for the next
-// run; a Ctrl-C within InterruptGrace of the exit is the rest of the
-// presses that quit the agent, and is ignored. A SIGTERM or SIGHUP stops
+// (SIGINT) during that wind-down winds the session up now (c.Quit; the
+// terminal hears so) and a second one stops the streams at once, leaving
+// them open for the next run; a Ctrl-C within InterruptGrace of the exit,
+// or of that first one, is the same press doubled, and is ignored. A SIGTERM or SIGHUP stops
 // the streams at once, leaving them open: whoever sent it (`entire`
 // forwards one) kills this process a few seconds later.
 func Launch(ctx context.Context, c LaunchConfig) error {
@@ -123,7 +123,7 @@ func Launch(ctx context.Context, c LaunchConfig) error {
 	}
 	close(end)
 	exitedAt := time.Now()
-	closing := false
+	var closingAt time.Time // the first Ctrl-C past the grace
 	for observed != nil {
 		select {
 		case err := <-observed:
@@ -135,15 +135,21 @@ func Launch(ctx context.Context, c LaunchConfig) error {
 			if sig == os.Interrupt && time.Since(exitedAt) < InterruptGrace {
 				continue // the Ctrl-C that quit the agent, pressed twice
 			}
-			if sig == os.Interrupt && !closing {
-				// Whoever presses it is done with the session: close it, so
-				// that it doesn't show live with nothing following it.
-				closing = true
-				c.Status.Printf("%v: closing the session now (Ctrl-C again stops at once and leaves it open)", sig)
+			if sig == os.Interrupt && closingAt.IsZero() {
+				// Whoever presses it is done with the session: wind it up
+				// now, so that it doesn't show live with nothing following
+				// it. The agent's TUI is gone: the terminal hears so too.
+				closingAt = time.Now()
+				msg := "Ctrl-C: winding up the session's stream (a Ctrl-C more than 2 s from now stops at once and leaves it open)"
+				c.Status.Line(msg)
+				fmt.Fprintln(c.Errout, msg)
 				if c.Quit != nil {
 					close(c.Quit)
 				}
 				continue
+			}
+			if sig == os.Interrupt && time.Since(closingAt) < InterruptGrace {
+				continue // the same press, doubled from habit
 			}
 			// Stop streaming now rather than after the settle and the
 			// final flush. c.follow only stops the streams.

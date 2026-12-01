@@ -396,7 +396,10 @@ Missing features, gaps for less common options, and robustness.
    second Ctrl-C, a SIGTERM or SIGHUP, a crash or `kill -9`) shows live on
    entire.com until the server gives up on it: about 25 minutes for a Codex
    session on 2026-12-01, when a Ctrl-C after `codex` quit still left it
-   open (now it closes the session). Where: entire-api first (the server side's empty-batch
+   open (now it winds the session up, Codex's mid-turn by a background
+   stream). A Codex turn quiet for 5 minutes is also left open, not closed
+   mid-turn: only a heartbeat (or an "observer gone" state) can show such
+   a session as not followed without ending it. Where: entire-api first (the server side's empty-batch
    proposal), then `livestream`, outside the seq space.
 
 - **34. Pi migrates old session files while `follow` reads them.** _(Pi)_ What: don't

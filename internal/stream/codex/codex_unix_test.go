@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -122,10 +123,10 @@ func TestCodexTUI(t *testing.T) {
 }
 
 // codex quit while a turn ran (Codex goes on with it in the background):
-// the terminal hears the stream waits for the turn, and a Ctrl-C then
-// closes the session at once, without the rest of the turn, instead of
-// leaving it open (shown live with nothing following it).
-func TestCodexCtrlCDuringTheDrainClosesTheSession(t *testing.T) {
+// a Ctrl-C then frees the terminal at once without closing the session
+// mid-turn. A background stream takes it over, on the same stream, streams
+// the rest of the turn once Codex writes it, and only then closes it.
+func TestCodexCtrlCDuringTheDrainHandsOff(t *testing.T) {
 	ch := make(chan os.Signal, 4) // keeps a SIGINT Launch doesn't take from killing the test
 	signal.Notify(ch, syscall.SIGINT)
 	t.Cleanup(func() { signal.Stop(ch) })
@@ -142,13 +143,7 @@ exit 0
 	go func() {
 		done <- run(t.Context(), []string{codexCmd}, strings.NewReader(""), &term, &term)
 	}()
-	deadline := time.Now().Add(15 * time.Second)
-	for !strings.Contains(term.String(), "Ctrl-C closes the stream now") {
-		if time.Now().After(deadline) {
-			t.Fatalf("no drain notice on the terminal:\n%s", term.String())
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+	streamtest.WaitFor(t, "the drain notice", func() bool { return strings.Contains(term.String(), "Ctrl-C hands this over") })
 	time.Sleep(agentrun.InterruptGrace) // sooner, it is taken for a press that quit codex
 	sent := time.Now()
 	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
@@ -165,8 +160,50 @@ exit 0
 	if took := time.Since(sent); took > 3*time.Second {
 		t.Errorf("returned %v after the Ctrl-C, want promptly", took)
 	}
-	e.assertClosed(t, term.String())
-	if !strings.Contains(term.String(), "the stream is closed") {
-		t.Errorf("summary does not say the stream is closed:\n%s", term.String())
+	m := regexp.MustCompile(`handed codex:` + e.id + ` over to a background stream \(pid (\d+)\)`).FindStringSubmatch(term.String())
+	if m == nil {
+		t.Fatalf("summary does not tell of the background stream:\n%s", term.String())
 	}
+	pid, _ := strconv.Atoi(m[1])                                 //nolint:errcheck // the pattern took digits
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) }) //nolint:errcheck // it should have exited
+	if strings.Contains(term.String(), ": open (the next run") {
+		t.Errorf("summary reports the session left open:\n%s", term.String())
+	}
+	if got := e.in.Stored(e.id); slices.Contains(got, streamtest.KindClose) {
+		t.Fatalf("closed mid-turn: stored %v", got)
+	}
+	before := len(e.in.Stored(e.id))
+
+	files, err := filepath.Glob(filepath.Join(e.home, "sessions", "*", "*", "*", "rollout-*-"+e.id+".jsonl"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("the session's rollout: %v, %v", files, err)
+	}
+	rest := `{"timestamp":"2030-01-02T03:05:10.000Z","type":"event_msg","payload":{"type":"item_completed","turn_id":"t9","item":{"type":"AgentMessage","id":"m9","content":[{"type":"Text","text":"Done in the background."}]}}}` + "\n" +
+		`{"timestamp":"2030-01-02T03:05:11.000Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t9"}}` + "\n"
+	f, err := os.OpenFile(files[0], os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(rest); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	streamtest.WaitFor(t, "the background stream to close the session", func() bool {
+		got := e.in.Stored(e.id)
+		return len(got) > 0 && got[len(got)-1] == streamtest.KindClose
+	})
+	if got := e.in.Stored(e.id); len(got) < before+2 {
+		t.Fatalf("stored %v (%d before the hand-off), want the rest of the turn, then the close", got, before)
+	}
+	if streams := e.in.StreamIDs(e.id); len(streams) != 1 {
+		t.Fatalf("streams %v, want the one stream resumed", streams)
+	}
+	// Its last words, in the session's log (as a child of this test it is
+	// never reaped, so its pid stays taken).
+	streamtest.WaitFor(t, "the background stream's summary", func() bool {
+		return strings.Contains(streamtest.StatusLogs(t, e.repo), "streamed codex:"+e.id+": ") &&
+			strings.Contains(streamtest.StatusLogs(t, e.repo), "background stream (pid "+m[1]+"): following")
+	})
 }

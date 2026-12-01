@@ -542,7 +542,13 @@ session of the launch folder, which the command repeats in the summary.
   haven't grown for 0.75 s, or they haven't grown for `Config.TurnIdle`
   (5 minutes: the stream then stops, open); other sessions' writes don't
   count, and a file that can't be read for now keeps the turn running.
-  Then `sessionsource.End`. Which CLI adapter to build
+  Then `sessionsource.End`. A session is never closed mid-turn:
+  `Config.Quit` (a Ctrl-C) during the drain stops the stream, open, and
+  `Follow` returns a `*TurnRunningError`; `stream/codex` then starts
+  itself again detached (`agentrun.Detach`, the session in
+  `ENTIRE_STREAM_CODEX_DRAIN`), which resumes the stream and follows the
+  session with its end already closed (`agentrun.Follow`) until the turn
+  ends. Which CLI adapter to build
   (`transcript.NewCodexRolloutAdapter`). A file removed or renamed (seen
   when it can't be opened at the next reaction) stops the follow with
   `sessionsource.ErrTranscriptGone`, as Pi's follow does; ctx stops it

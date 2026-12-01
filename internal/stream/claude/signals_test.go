@@ -70,12 +70,12 @@ exit 5
 			waitFile(t, exited)
 			wait := 200 * time.Millisecond // claude has exited: the wind-down runs
 			if sig == syscall.SIGINT {
-				wait += agentrun.InterruptGrace // sooner, it is taken for the Ctrl-C that quit claude
+				wait = agentrun.InterruptGrace + 100*time.Millisecond // sooner, it is taken for the Ctrl-C that quit claude
 			}
 			time.Sleep(wait)
 			for i, sig := range sigs {
 				if i > 0 {
-					time.Sleep(100 * time.Millisecond)
+					time.Sleep(agentrun.InterruptGrace + 300*time.Millisecond) // sooner, it is the first press doubled
 				}
 				if err := syscall.Kill(os.Getpid(), sig); err != nil {
 					t.Fatal(err)
@@ -96,7 +96,8 @@ exit 5
 				t.Errorf("err = %v, want claude's exit code 5", err)
 			}
 			// Left open, though claude exited: a problem, so the terminal hears of it.
-			if out := term.String(); !strings.HasPrefix(out, "session ") || !strings.Contains(out, ": open") || !strings.Contains(out, "\ndetails: ") {
+			// (After a Ctrl-C, the terminal first hears it winds the session up.)
+			if out := term.String(); !strings.Contains(out, "session ") || !strings.Contains(out, ": open") || !strings.Contains(out, "\ndetails: ") {
 				t.Errorf("summary does not report the stream open with events unacked:\n%s", out)
 			}
 		})
@@ -197,7 +198,7 @@ func TestCtrlCDuringTheCloseLetsItFinish(t *testing.T) {
 	catchSignals(t, syscall.SIGINT)
 	dir := streamtest.Checkout(t)
 	in, api := streamtest.NewIngest(t)
-	in.DelayClose(3500 * time.Millisecond) // within the final flush's 5 s
+	in.DelayClose(3 * time.Second) // well within the final flush's 5 s
 	exited := filepath.Join(t.TempDir(), "exited")
 	r := streamtest.WritingClaude(t, dir, api, `printf '%s\n' "$LINE" > "$TRANSCRIPT"
 sleep 0.5
