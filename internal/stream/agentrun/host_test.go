@@ -463,3 +463,24 @@ func TestHostChannelRefusedForGood(t *testing.T) {
 		})
 	}
 }
+
+// A turn the host didn't start (a background task's, or one Claude began
+// on its own) is a turn all the same: turn.start, then turn.end.
+func TestHostAcceptsATurnItDidNotStart(t *testing.T) {
+	r := startHost(t, streamtest.ConsoleOptions{}, false)
+	r.driver.emit(Report{Kind: ReportTurnStart})
+	turn := r.term.wait(t, "the turn", func(m wireMsg) bool { return m.Turn != nil && m.Turn.Active }).Turn.ID
+	r.driver.emit(Report{Kind: ReportTurnEnd, Reason: TurnCompleted})
+	streamtest.WaitFor(t, "turn.end", func() bool { return r.console.EventBody(consoleID, "turn.end") != nil })
+	if p, _, _ := r.driver.got(); len(p) != 0 {
+		t.Fatalf("prompts %q, want none", p)
+	}
+	for kind, want := range map[string]string{
+		"turn.start": `{"turnId":"` + turn + `"}`,
+		"turn.end":   `{"reason":"completed","turnId":"` + turn + `"}`,
+	} {
+		if got := string(r.console.EventBody(consoleID, kind)); got != want {
+			t.Errorf("%s %s, want %s", kind, got, want)
+		}
+	}
+}

@@ -538,3 +538,31 @@ func TestConsoleNoWebKeptOnResume(t *testing.T) {
 		t.Fatal("a resumed --no-web session took a web prompt")
 	}
 }
+
+// A claude whose first turn reports a version older than the console
+// needs (its --version passed) is refused there: the failure is shown and
+// logged, and the session ends.
+func TestConsoleTooOldAtInit(t *testing.T) {
+	sc := okTurn
+	sc.InitVersion = "2.1.300"
+	c := startConsoleCmd(t, streamtest.ConsoleOptions{}, sc)
+	id := c.run.SessionID(t)
+	c.say(t, "hello")
+	c.waitOut(t, "✗ Claude Code 2.1.300 found; the console needs ≥ 2.1.333\n  → Run claude update, then rerun entire stream claude --console\n")
+	select {
+	case err := <-c.done:
+		c.done <- err // for the cleanup
+	case <-time.After(30 * time.Second):
+		t.Fatal("the session did not end")
+	}
+	var failure struct {
+		Kind   string            `json:"kind"`
+		Values map[string]string `json:"values"`
+	}
+	if err := json.Unmarshal(c.console.EventBody(id, "failure"), &failure); err != nil {
+		t.Fatal(err)
+	}
+	if failure.Kind != "claude_version" || failure.Values["version"] != "2.1.300" || failure.Values["minVersion"] != "2.1.333" {
+		t.Fatalf("failure %+v", failure)
+	}
+}

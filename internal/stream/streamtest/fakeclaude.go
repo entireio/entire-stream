@@ -27,8 +27,9 @@ const FakeClaudeVersion = "2.1.333"
 // ClaudeScenario is what the fake claude does.
 type ClaudeScenario struct {
 	Version        string                `json:"version,omitempty"`
-	Commands       []string              `json:"commands,omitempty"` // init's slash_commands
-	Hidden         []string              `json:"hidden,omitempty"`   // init's terminal_slash_commands
+	InitVersion    string                `json:"initVersion,omitempty"` // init's claude_code_version, when it differs from --version's
+	Commands       []string              `json:"commands,omitempty"`    // init's slash_commands
+	Hidden         []string              `json:"hidden,omitempty"`      // init's terminal_slash_commands
 	PermissionMode string                `json:"permissionMode,omitempty"`
 	ExitAtStart    *FakeExit             `json:"exitAtStart,omitempty"` // a crash before reading anything
 	Turns          map[string][]FakeStep `json:"turns"`                 // by prompt text; "*" for any other
@@ -233,7 +234,7 @@ func (f *fakeClaude) next(block bool) (m map[string]any, ok bool) {
 
 // turn plays prompt's steps and the steps of prompts that join it.
 func (f *fakeClaude) turn(prompt string) (code int, exit bool) {
-	f.emit(map[string]any{"type": "system", "subtype": "init", "cwd": mustGetwd(), "claude_code_version": f.sc.Version,
+	f.emit(map[string]any{"type": "system", "subtype": "init", "cwd": mustGetwd(), "claude_code_version": or(f.sc.InitVersion, f.sc.Version),
 		"permissionMode": or(f.sc.PermissionMode, "default"), "slash_commands": f.sc.Commands,
 		"terminal_slash_commands": f.sc.Hidden, "skills": []string{}})
 	steps := f.takeIn(prompt)
