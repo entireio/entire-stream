@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01HhpYMcDVef99gTAUJFgAGn",
+  "agent_id": "ab428da4f7e72e281",
+  "subagent_type": "superpowers:code-reviewer",
+  "task_description": "Correctness review of PR 79",
+  "token_usage": {
+    "input_tokens": 44,
+    "cache_creation_tokens": 135940,
+    "cache_read_tokens": 2333723,
+    "output_tokens": 14249,
+    "api_call_count": 22
+  },
+  "started_at": "2026-12-01T13:10:36.562642-08:00",
+  "completed_at": "2026-12-01T13:14:33.118385-08:00"
+}

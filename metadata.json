@@ -1,0 +1,67 @@
+{
+  "cli_version": "0.12.3-nightly.202610280619.04e1a6b2e.0.20261028134751-6870b7b18e66",
+  "checkpoint_id": "01M8SRHJ9NFTVJ67YA89F15HQN",
+  "strategy": "manual-commit",
+  "branch": "ctrl-c-closes-session",
+  "checkpoints_count": 6,
+  "files_touched": [
+    "AGENTS.md",
+    "README.md",
+    "docs/specs/claude-stream.md",
+    "docs/specs/stream-command.md",
+    "docs/stream-architecture.md",
+    "docs/stream-followups.md",
+    "internal/codex/codex.go",
+    "internal/codex/rollout_follow.go",
+    "internal/codex/turn_test.go",
+    "internal/stream/agentrun/background.go",
+    "internal/stream/agentrun/detach_other.go",
+    "internal/stream/agentrun/detach_unix.go",
+    "internal/stream/agentrun/detach_windows.go",
+    "internal/stream/agentrun/launch.go",
+    "internal/stream/agentrun/launch_unix_test.go",
+    "internal/stream/agentrun/status.go",
+    "internal/stream/claude/signals_test.go",
+    "internal/stream/codex/codex.go",
+    "internal/stream/codex/codex_test.go",
+    "internal/stream/codex/codex_unix_test.go",
+    "internal/stream/streamtest/streamtest.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 130,
+    "cache_creation_tokens": 558821,
+    "cache_read_tokens": 16176557,
+    "output_tokens": 57711,
+    "api_call_count": 58,
+    "subagent_tokens": {
+      "input_tokens": 74,
+      "cache_creation_tokens": 276245,
+      "cache_read_tokens": 3573237,
+      "output_tokens": 26407,
+      "api_call_count": 37
+    }
+  },
+  "redaction": {
+    "replacements": 4,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 4,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}

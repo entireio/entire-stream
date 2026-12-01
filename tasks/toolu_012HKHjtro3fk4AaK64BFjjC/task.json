@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_012HKHjtro3fk4AaK64BFjjC",
+  "agent_id": "a01ebda17cb3ae9de",
+  "subagent_type": "codex:codex-rescue",
+  "task_description": "Codex review of PR 79",
+  "token_usage": {
+    "input_tokens": 4,
+    "cache_creation_tokens": 19566,
+    "cache_read_tokens": 11521,
+    "output_tokens": 840,
+    "api_call_count": 2
+  },
+  "started_at": "2026-12-01T13:10:36.794731-08:00",
+  "completed_at": "2026-12-01T13:10:42.700521-08:00"
+}

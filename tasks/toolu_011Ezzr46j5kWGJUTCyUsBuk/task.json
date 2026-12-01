@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_011Ezzr46j5kWGJUTCyUsBuk",
+  "agent_id": "a686c08c73679e2a0",
+  "subagent_type": "pr-review-toolkit:silent-failure-hunter",
+  "task_description": "Failure-path review of PR 79",
+  "token_usage": {
+    "input_tokens": 26,
+    "cache_creation_tokens": 120739,
+    "cache_read_tokens": 1227993,
+    "output_tokens": 11318,
+    "api_call_count": 13
+  },
+  "started_at": "2026-12-01T13:10:36.562408-08:00",
+  "completed_at": "2026-12-01T13:12:45.096104-08:00"
+}
