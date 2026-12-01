@@ -226,7 +226,7 @@ func (d *consoleDriver) Start(_ context.Context, id string, resume bool, on func
 	defer d.mu.Unlock()
 	d.inputs = map[string][]byte{}
 	h, err := agent.StartHeadless(agent.HeadlessConfig{Bin: d.bin, Args: agent.HeadlessArgs(id, resume, d.args), Dir: d.dir,
-		Start: agentrun.StartAgent, Stop: agentrun.StopAgent, Nudge: d.nudge}, func(o agent.Output) {
+		Start: agentrun.StartAgent, Stop: agentrun.StopAgent, Kill: agentrun.KillAgent, Nudge: d.nudge}, func(o agent.Output) {
 		if o.Kind == agent.OutPermission {
 			d.mu.Lock()
 			d.inputs[o.Permission.RequestID] = o.Permission.Input

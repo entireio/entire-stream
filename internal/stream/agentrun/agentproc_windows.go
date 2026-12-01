@@ -25,3 +25,6 @@ func StartAgent(cmd *exec.Cmd) (<-chan error, error) {
 
 // StopAgent kills the agent (its children die with the job in PR 2).
 func StopAgent(p *os.Process) error { return p.Kill() } //nolint:wrapcheck // as above
+
+// KillAgent kills the agent.
+func KillAgent(p *os.Process) error { return p.Kill() } //nolint:wrapcheck // the driver says what failed

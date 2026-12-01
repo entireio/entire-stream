@@ -99,6 +99,8 @@ type HeadlessConfig struct {
 	Start func(cmd *exec.Cmd) (<-chan error, error)
 	// Stop stops the process and what it started; nil is Process.Kill.
 	Stop func(p *os.Process) error
+	// Kill kills them when Stop was not enough; nil is Process.Kill.
+	Kill func(p *os.Process) error
 	// Nudge gets a value (without blocking) for every stdout line: the
 	// transcript follower rereads at once.
 	Nudge chan<- struct{}
@@ -288,8 +290,8 @@ const (
 	roleUser = "user"
 )
 
-// endWait bounds each wait of End.
-const endWait = 10 * time.Second
+// endWait bounds each wait of End; tests shorten it.
+var endWait = 10 * time.Second
 
 // End ends the session as the spike found works: an interrupt and its
 // result if a turn runs, then stdin closed, then Stop if Claude is still
@@ -317,7 +319,18 @@ func (h *Headless) End(ctx context.Context) error {
 	case <-time.After(endWait):
 	case <-ctx.Done():
 	}
-	return h.Stop()
+	if err := h.Stop(); err != nil {
+		return err
+	}
+	select {
+	case <-h.done:
+		return nil
+	case <-time.After(endWait): // it ignored the stop: kill it
+	}
+	if h.cfg.Kill != nil {
+		return h.cfg.Kill(h.cmd.Process)
+	}
+	return h.cmd.Process.Kill() //nolint:wrapcheck // the caller says what stopped
 }
 
 // Stop stops Claude now (HeadlessConfig.Stop).

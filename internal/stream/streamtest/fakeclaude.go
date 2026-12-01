@@ -8,11 +8,13 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -32,6 +34,7 @@ type ClaudeScenario struct {
 	Hidden         []string              `json:"hidden,omitempty"`      // init's terminal_slash_commands
 	PermissionMode string                `json:"permissionMode,omitempty"`
 	ExitAtStart    *FakeExit             `json:"exitAtStart,omitempty"` // a crash before reading anything
+	Hang           bool                  `json:"hang,omitempty"`        // ignore SIGTERM, and keep running once stdin closes
 	Turns          map[string][]FakeStep `json:"turns"`                 // by prompt text; "*" for any other
 }
 
@@ -145,9 +148,15 @@ func runFakeClaude(path string, args []string) int {
 		fmt.Fprint(os.Stderr, e.Stderr)
 		return e.Code
 	}
+	if f.sc.Hang {
+		signal.Ignore(syscall.SIGTERM)
+	}
 	go f.read()
 	for {
 		msg, ok := f.next(true) // prompts queued during a turn first
+		if !ok && f.sc.Hang {
+			time.Sleep(time.Hour) // until killed
+		}
 		if !ok {
 			return 0
 		}
