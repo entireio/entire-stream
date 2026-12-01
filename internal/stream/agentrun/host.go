@@ -547,6 +547,8 @@ func (h *host) status() *StatusView {
 		web = "unsupported"
 	case !h.cfg.Web:
 		web = "view-only"
+	case !h.web:
+		web = "off" // the server stopped it
 	}
 	return &StatusView{Phase: h.phase, WebControl: web, Tasks: len(h.tasks), Subagents: len(h.subagents)}
 }
@@ -864,7 +866,10 @@ func (h *host) connected(err error, open bool) error {
 			PrintFailure(h.cfg.Out, h.failure(Failure{Kind: FailHostConnected, Machine: other.Machine}))
 			return fmt.Errorf("session %s: %w", h.id, err)
 		}
-		h.console, h.web = true, h.cfg.Web // the network: the channel retries
+		h.console, h.web = true, h.cfg.Web
+		if refusedForGood(err) {
+			h.channelRefused(err)
+		} // else the network: the channel retries
 	}
 	return nil
 }
@@ -892,10 +897,30 @@ func (h *host) channelChanged(err error) {
 	case errors.Is(err, livestream.ErrConsoleUnsupported), errors.Is(err, livestream.ErrChannelForbidden):
 		h.web = false
 		h.cfg.Status.Printf("console: the host channel ended: %v", err)
+	case refusedForGood(err):
+		h.channelRefused(err)
 	case h.downSince.IsZero() && h.console:
 		h.downSince = time.Now()
 		h.fail(Failure{Kind: FailNetwork}, false)
 	}
+}
+
+// refusedForGood is a 4xx on the host channel that retrying won't change
+// (HostChannel returns it): a 403, a 400 or 422.
+func refusedForGood(err error) bool {
+	re, ok := errors.AsType[*livestream.ReadError](err)
+	return ok && re.StatusCode >= 400 && re.StatusCode < 500
+}
+
+// channelRefused stops web control after the server refused the channel
+// for good; the session keeps running here.
+func (h *host) channelRefused(err error) {
+	h.web = false
+	re, _ := errors.AsType[*livestream.ReadError](err) // refusedForGood checked it
+	h.notice(fmt.Sprintf("Web control is off: the server refused this session's channel (%d %s); the session keeps running here",
+		re.StatusCode, http.StatusText(re.StatusCode)))
+	h.cfg.Status.Printf("console: the host channel refused: %v", err)
+	h.dirty()
 }
 
 func (h *host) loginExpired() {

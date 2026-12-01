@@ -64,7 +64,8 @@ var errReconnect = errors.New("the server asked for a reconnect")
 // HostChannel follows session id's host channel as host hostID until ctx
 // ends (nil) or the server refuses it for good: ErrConsoleUnsupported,
 // a *HostConnectedError, ErrUnauthorized (the client's transcript streams
-// are left alone) or ErrChannelForbidden. handle gets each command in
+// are left alone), ErrChannelForbidden or another 4xx *ReadError (a 403,
+// a 400 or 422). handle gets each command in
 // order, from this goroutine, a snapshot first on every connection.
 // connected is called with nil on each connection and with why on each
 // drop (never for the server's reconnect event, which is routine, nor
@@ -91,7 +92,12 @@ func (c *Client) HostChannel(ctx context.Context, id, hostID string, handle func
 			errors.Is(err, ErrConsoleUnsupported) || errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrChannelForbidden) {
 			return err
 		}
-		if re, ok := refusal(err); !ok || re.Code != codeNoLiveSession {
+		re, refused := refusal(err)
+		if refused && re.Code != codeNoLiveSession && re.StatusCode >= 400 && re.StatusCode < 500 &&
+			re.StatusCode != http.StatusRequestTimeout && re.StatusCode != http.StatusTooManyRequests {
+			return err // a 403 (no access), a 400 or 422 (a bad request): retrying gets the same answer
+		}
+		if !refused || re.Code != codeNoLiveSession {
 			connected(err)
 		}
 		failures++

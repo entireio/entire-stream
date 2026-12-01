@@ -133,6 +133,12 @@ func startHost(t *testing.T, o streamtest.ConsoleOptions, noWeb bool) *hostRig {
 	t.Helper()
 	dir := streamtest.Checkout(t)
 	console, api := streamtest.NewConsole(t, o)
+	return startHostOn(t, dir, console, api, noWeb)
+}
+
+// startHostOn runs startHost's host on checkout dir and console.
+func startHostOn(t *testing.T, dir string, console *streamtest.Console, api string, noWeb bool) *hostRig {
+	t.Helper()
 	streamtest.LiveEnv(t, dir, "", api, t.TempDir())
 	project, err := ResolveCheckout(t.Context(), ".")
 	if err != nil {
@@ -431,5 +437,29 @@ func TestCallQueueRefusalsAreNotRetried(t *testing.T) {
 	defer mu.Unlock()
 	if calls["bad body"] != 1 || calls["bad field"] != 1 || calls["flaky"] != 2 || len(reports) != 2 {
 		t.Fatalf("calls %v, reports %q: want each refusal once and reported, the 503 retried", calls, reports)
+	}
+}
+
+// A 403 (or a 400 or 422) on the host channel is final: web control
+// stops, said once, and it is not taken for a network drop.
+func TestHostChannelRefusedForGood(t *testing.T) {
+	for _, status := range []int{http.StatusForbidden, http.StatusUnprocessableEntity} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			dir := streamtest.Checkout(t)
+			console, api := streamtest.NewConsole(t, streamtest.ConsoleOptions{})
+			console.RefuseChannel(status)
+			r := startHostOn(t, dir, console, api, false)
+			r.term.wait(t, "the refusal", func(m wireMsg) bool {
+				return m.Line != nil && strings.HasPrefix(m.Line.Text, "Web control is off: the server refused this session's channel")
+			})
+			r.term.wait(t, "the status", func(m wireMsg) bool { return m.Status != nil && m.Status.WebControl == "off" })
+			r.term.mu.Lock()
+			defer r.term.mu.Unlock()
+			for _, m := range r.term.msgs {
+				if m.Line != nil && strings.Contains(m.Line.Text, "Reconnecting") {
+					t.Fatalf("a refusal was shown as a drop: %+v", m.Line)
+				}
+			}
+		})
 	}
 }

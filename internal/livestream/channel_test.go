@@ -113,6 +113,14 @@ func TestHostChannelRefusals(t *testing.T) {
 		}},
 		{"login", 401, `{}`, func(err error) bool { return errors.Is(err, ErrUnauthorized) }},
 		{"forbidden", 200, "event: forbidden\ndata: {\"reason\":\"access_revoked\"}\n\n", func(err error) bool { return errors.Is(err, ErrChannelForbidden) }},
+		{"no push", 403, `{"error":"push access required"}`, func(err error) bool {
+			re, ok := errors.AsType[*ReadError](err)
+			return ok && re.StatusCode == http.StatusForbidden
+		}},
+		{"bad request", 422, `{"error":"host_id must be a ULID"}`, func(err error) bool {
+			re, ok := errors.AsType[*ReadError](err)
+			return ok && re.StatusCode == http.StatusUnprocessableEntity
+		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()

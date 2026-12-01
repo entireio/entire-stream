@@ -202,3 +202,21 @@ func TestConsoleModelReplaysAfterADrop(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A channel opened without host_id breaks the route's schema: huma's 422.
+func TestConsoleModelChannelNeedsAHostID(t *testing.T) {
+	t.Parallel()
+	_, api := NewConsole(t, ConsoleOptions{})
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, api+"/api/v0/repos/R/stream/sessions/s1/host/channel", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("status %d, want 422", res.StatusCode)
+	}
+}

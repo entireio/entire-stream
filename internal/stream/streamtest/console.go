@@ -40,6 +40,7 @@ type Console struct {
 	host         map[string]consoleHost // the online host, by session
 	turn         map[string]consoleTurn // the host's latest turnId and phase, for the snapshot
 	unauthorized bool
+	refuseChan   int // a status the channel answers (RefuseChannel), 0: none
 	down         bool
 	channels     map[string]chan consoleFrame
 	connects     map[string]int
@@ -247,8 +248,15 @@ func (c *Console) channel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, hostID := r.PathValue("session"), r.URL.Query().Get("host_id")
+	c.mu.Lock()
+	refuse := c.refuseChan
+	c.mu.Unlock()
+	if refuse != 0 {
+		problem(w, refuse, "", http.StatusText(refuse))
+		return
+	}
 	if hostID == "" {
-		problem(w, http.StatusBadRequest, "invalid_body", "host_id is required")
+		unprocessable(w) // huma's: the query breaks the route's schema
 		return
 	}
 	c.mu.Lock()
@@ -631,6 +639,14 @@ func (c *Console) SetOtherHost(id, hostID, machine string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.host[id] = consoleHost{hostID, machine}
+}
+
+// RefuseChannel makes the host channel answer status (403, 422, …) from
+// now on; 0 stops it.
+func (c *Console) RefuseChannel(status int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.refuseChan = status
 }
 
 // SetUnauthorized makes every route answer 401 (v true) or not.
