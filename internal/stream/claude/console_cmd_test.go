@@ -487,6 +487,16 @@ func TestConsoleClearFollowsTheNewSession(t *testing.T) {
 	if b := string(c.console.EventBody(old, "session.cleared")); b != `{"nextSessionId":"`+next+`"}` {
 		t.Fatalf("session.cleared %s", b)
 	}
+	// The new session: its terminal attached, no turn before its first
+	// prompt, and the same host online again (not a restart).
+	evs := c.console.HostEvents(next)
+	first, sent := slices.Index(evs, "turn.start"), slices.Index(evs, "prompt.sent")
+	if len(evs) == 0 || evs[0] != "terminal.attached" || sent < 0 || first < sent {
+		t.Fatalf("new session's events %v", evs)
+	}
+	if b := string(c.console.EventBody(next, "host.online")); strings.Contains(b, "restart") {
+		t.Fatalf("host.online %s: the same host goes on", b)
+	}
 }
 
 // entire-api answers 404 no_live_session until the session's first

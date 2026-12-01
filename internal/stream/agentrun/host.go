@@ -149,6 +149,7 @@ type host struct {
 	loginOut    bool   // the login expired; shown once until it works again
 	onLogin     func() // the login works again: RunConsole restarts the transcript streams if they stopped
 	toldWebOff  bool   // the web_control_off notice was shown
+	justCleared bool   // /clear moved the session; no prompt written since
 }
 
 func newHost(parent context.Context, cfg ConsoleConfig, api *livestream.Client) *host {
@@ -339,6 +340,7 @@ func (h *host) writePrompt(text string, seq int64) {
 		return
 	}
 	h.written = append(h.written, written{seq: seq, text: text, isCommand: strings.HasPrefix(text, "/")})
+	h.justCleared = false
 	line := Line{Kind: linePrompt, Text: text}
 	if seq > 0 {
 		line.Via = viaWeb
@@ -359,7 +361,8 @@ func (h *host) report(r Report) {
 		if r.PermissionMode == "bypassPermissions" {
 			h.warnSkip()
 		}
-		if h.phase != phaseActive { // a turn it did not start (a background task) counts too
+		clearsInit := h.justCleared && len(h.written) == 0 // /clear's own init: no turn of the person's
+		if h.phase != phaseActive && !clearsInit {         // a turn it did not start (a background task) counts too
 			id, err := livestream.NewID()
 			if err != nil {
 				id = fmt.Sprintf("turn-%d", time.Now().UnixNano())
@@ -984,11 +987,13 @@ func (h *host) cleared(next string) {
 		h.cfg.Status.Printf("console: %v", err)
 	}
 	h.cfg.Status.Printf("console: session %s cleared; continued as %s", old, next)
+	h.justCleared = true // Claude's init for the new session is no turn of the person's
 	if h.console {
 		h.serve()
-		h.after = afterRestart
+		h.after = afterReconnect // the same host goes on, under the new session
 		h.openChannel(nil)
 	}
+	h.event("terminal.attached", map[string]string{keyMachine: h.cfg.Machine}) // the new session's terminal
 	h.notice("Cleared · continued in a new session (" + next + ")")
 	h.dirty()
 }
