@@ -1,0 +1,42 @@
+//go:build unix
+
+package agentrun
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"syscall"
+)
+
+// RunDir is the per-user folder of the console's sockets and registry:
+// $XDG_RUNTIME_DIR/entire-stream on Linux when set, else
+// <temp>/entire-stream-<uid>, created 0700 if missing. One that is a link,
+// another user's, or open to others is refused (someone else may have
+// made it in a shared /tmp).
+func RunDir() (string, error) {
+	dir := filepath.Join(os.TempDir(), fmt.Sprintf("entire-stream-%d", os.Getuid()))
+	if x := os.Getenv("XDG_RUNTIME_DIR"); runtime.GOOS == "linux" && x != "" {
+		dir = filepath.Join(x, "entire-stream")
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) { //nolint:gosec // the user's own temp or runtime folder, checked below
+		return "", fmt.Errorf("create %s: %w", dir, err)
+	}
+	info, err := os.Lstat(dir) //nolint:gosec // as above
+	if err != nil {
+		return "", fmt.Errorf("check %s: %w", dir, err)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	switch {
+	case !info.IsDir():
+		return "", fmt.Errorf("refusing %s: not a folder (a link?); remove it", dir)
+	case !ok || int(st.Uid) != os.Getuid():
+		return "", fmt.Errorf("refusing %s: another user owns it; remove it", dir)
+	case info.Mode().Perm()&0o077 != 0:
+		return "", fmt.Errorf("refusing %s: mode %o lets others in; remove it or chmod 700 it", dir, info.Mode().Perm())
+	}
+	return dir, nil
+}

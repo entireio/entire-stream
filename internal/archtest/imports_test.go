@@ -98,6 +98,9 @@ var layers = []layer{
 		// the transcript is
 		"github.com/entireio/cli/redact",
 		"golang.org/x/term", // the console's line editing
+		// the console: the peer's user ID, the agent's job object
+		"golang.org/x/sys/unix",
+		"golang.org/x/sys/windows",
 	}},
 	// Each agent's command uses agentrun and its own agent package, never
 	// another agent's.
