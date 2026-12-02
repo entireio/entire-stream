@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_015sN4HUywJZ84eEEiY5o8L5",
+  "agent_id": "af0dc3baee89623e0",
+  "task_description": "Fix web 25780 two lows",
+  "token_usage": {
+    "input_tokens": 58,
+    "cache_creation_tokens": 118167,
+    "cache_read_tokens": 2815699,
+    "output_tokens": 17405,
+    "api_call_count": 29
+  },
+  "started_at": "2026-12-02T12:05:37.53917-08:00",
+  "completed_at": "2026-12-02T12:14:28.578962-08:00"
+}
