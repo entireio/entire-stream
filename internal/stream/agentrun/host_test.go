@@ -754,6 +754,20 @@ func TestHostForbiddenIsConfirmed(t *testing.T) {
 		r.console.WebPrompt(consoleID, "still on")
 		streamtest.WaitFor(t, "the web prompt", func() bool { p, _, _ := r.driver.got(); return slices.Contains(p, "still on") })
 	})
+	// The channel keeps being forbidden while host/state is allowed:
+	// the host reconnects with a growing wait, not in a tight loop.
+	t.Run("repeated", func(t *testing.T) {
+		r := startHost(t, streamtest.ConsoleOptions{}, false)
+		streamtest.WaitFor(t, "the channel", func() bool { return r.console.Connected(consoleID) })
+		r.console.ForbidChannel(true)
+		r.console.Forbid(consoleID)
+		time.Sleep(2 * time.Second)
+		if n := r.console.Connects(consoleID); n > 8 {
+			t.Fatalf("%d channel connects in 2s: the forbidden channel is retried in a tight loop", n)
+		}
+		r.console.ForbidChannel(false)
+		streamtest.WaitFor(t, "the channel back", func() bool { return r.console.Connected(consoleID) })
+	})
 }
 
 // Claude never echoes a slash command as typed: a custom one comes back
