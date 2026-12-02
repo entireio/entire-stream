@@ -1331,16 +1331,19 @@ Edge cases, checks and tidying.
     refused. Where: the host's start (`agentrun.RunConsole`) and
     entire-api's owner rule.
 
-- **128. The console's socket checks on Windows.** _(Console)_ What: cover
-    the per-user folder and its socket on Windows as on Unix: the folder's
-    owner and ACL (not just "a folder"), the socket's own permissions
-    (`os.Chmod` 0600 has no effect there), and the peer's identity on
-    accept and dial (`peerUID` returns this user's ID without asking).
-    Why: on Windows the user's own temp folder's ACL is the only guard
-    today, and no test runs the console's host and terminal there (the
-    fakes are shell scripts). Where: `agentrun/rundir_windows.go`,
-    `peer_other.go`, `console.go` (`serveTerminals`), and Windows fakes
-    for `streamtest`.
+- **128. The console's host and terminal on Windows, end to end.**
+    _(Console)_ What: run the console tests that start a host and attach
+    a terminal (`console_test.go`, `hostproc_unix_test.go`) on Windows,
+    with Windows fakes for `streamtest`. Why: the socket checks there are
+    built and tested on their own (`rundir_windows.go`: the folder and
+    socket's owner-only protected DACL; `peer_windows.go`: the peer's
+    process by `SIO_AF_UNIX_GETPEERPID`, its token's user SID against
+    ours, on accept and dial), but no test runs a whole session there
+    (the fakes are shell scripts). The peer check reads the peer's
+    process ID at connect: a peer that exits and whose ID another of this
+    user's processes takes would pass it, which the socket's DACL (only
+    this user can connect) already rules out. Where:
+    `internal/stream/streamtest`, `agentrun/console_test.go`.
 
 - **129. Continue a session in the cloud.** _(Console)_ What: a session
     that keeps running with the laptop closed: a cloud host that resumes

@@ -40,3 +40,6 @@ func RunDir() (string, error) {
 	}
 	return dir, nil
 }
+
+// restrictSocket makes the socket file socket this user's only (0600).
+func restrictSocket(socket string) error { return os.Chmod(socket, 0o600) } //nolint:wrapcheck // the caller names socket

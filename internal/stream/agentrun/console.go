@@ -303,7 +303,7 @@ func serveTerminals(c ConsoleConfig, h *host) (*hostSocket, error) {
 		release()
 		return nil, fmt.Errorf("listen on %s: %w", socket, err)
 	}
-	if err := os.Chmod(socket, 0o600); err != nil {
+	if err := restrictSocket(socket); err != nil {
 		_ = ln.Close()
 		release()
 		return nil, fmt.Errorf("listen on %s: %w", socket, err)
@@ -341,8 +341,8 @@ func acceptTerminals(ln net.Listener, status *Status, attach func(net.Conn)) {
 			continue
 		}
 		pause = 0
-		if uid, err := peerUID(conn); err != nil || uid != os.Getuid() {
-			status.Printf("console: refused a terminal of uid %d (%v)", uid, err)
+		if err := peerIsThisUser(conn); err != nil {
+			status.Printf("console: refused a terminal: %v", err)
 			_ = conn.Close()
 			continue
 		}

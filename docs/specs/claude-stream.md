@@ -1146,7 +1146,9 @@ the wire shapes are entire-api's console plan's Appendix A. Built (PR 1):
   own) and attaches to its socket, in a per-user folder
   (`$XDG_RUNTIME_DIR/entire-stream` on Linux, else
   `<temp>/entire-stream-<uid>`; 0700 and this user's, or refused; the
-  peer's user ID checked). A refusal before Claude starts (another host,
+  peer's user ID checked. Windows: `<temp>\entire-stream`, this user's
+  with a DACL of this user and SYSTEM only, or refused; the peer
+  process's user SID checked). A refusal before Claude starts (another host,
   a repo not onboarded) is printed by the command.
 - **Detach and reattach.** `/detach` and Ctrl-D detach (`terminal.detached`);
   the session keeps running. `entire stream claude:<id>` reattaches to its

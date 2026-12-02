@@ -247,14 +247,9 @@ func dialHost(ctx context.Context, socket string, alive func() bool) (net.Conn, 
 		}
 		return nil, fmt.Errorf("attach to the session host: %w", err)
 	}
-	uid, err := peerUID(conn)
-	if err != nil {
+	if err := peerIsThisUser(conn); err != nil {
 		_ = conn.Close()
-		return nil, fmt.Errorf("attach to the session host: check %s's owner: %w", socket, err)
-	}
-	if uid != os.Getuid() {
-		_ = conn.Close()
-		return nil, fmt.Errorf("attach to the session host: %s is another user's (uid %d); not attaching", socket, uid)
+		return nil, fmt.Errorf("attach to the session host: can't confirm %s's host is this user's: %w; not attaching", socket, err)
 	}
 	return conn, nil
 }

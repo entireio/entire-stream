@@ -871,9 +871,13 @@ its own: the same command line again (`hostExec`), in a session of its own
 (`Setsid`; detached on Windows), with the session in
 `ENTIRE_STREAM_CONSOLE_HOST`. The host says `ready <socket>` (or why it
 refused) on its stdout and closes it; the command then attaches the
-terminal to the socket, in a per-user folder (`RunDir`: 0700, owner
-checked; the peer's user ID checked on accept; a failed accept is retried
-after a pause, only a closed listener ends the loop). Until the terminal
+terminal to the socket, in a per-user folder (`RunDir`: 0700 and owner
+checked on Unix; on Windows a protected DACL of this user and SYSTEM
+only, set at creation and checked with the owner, the socket's set too).
+Both ends check the other is this user's (`peerIsThisUser`): the peer's
+user ID on Unix; on Windows the peer's process (`SIO_AF_UNIX_GETPEERPID`)
+and its token's user SID, any failure refusing it. A failed accept is
+retried after a pause; only a closed listener ends the loop. Until the terminal
 is attached, an interrupt (Ctrl-C, which the setsid'd host never gets), a
 closed terminal or a failed attach ends the host (`StartedHost`): a
 session nobody saw never runs on hidden. A registry of running

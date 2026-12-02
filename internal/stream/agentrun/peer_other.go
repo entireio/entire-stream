@@ -1,13 +1,9 @@
-//go:build !linux && !darwin
+//go:build !linux && !darwin && !windows
 
 package agentrun
 
-import (
-	"net"
-	"os"
-)
+import "net"
 
-// peerUID is this user's ID: where the peer can't be asked, the per-user
-// folder (0700, or the user's own temp folder's ACL on Windows) is the
-// guard.
-func peerUID(net.Conn) (int, error) { return os.Getuid(), nil }
+// peerIsThisUser can't ask the peer here: the per-user folder (0700) is
+// the guard. No release is built for these systems.
+func peerIsThisUser(net.Conn) error { return nil }
