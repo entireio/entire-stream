@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01HCWqdefA8ohwxSykZwFEHG",
+  "agent_id": "a7d51873cd26091ba",
+  "subagent_type": "superpowers:code-reviewer",
+  "task_description": "Quality review console-web",
+  "token_usage": {
+    "input_tokens": 60,
+    "cache_creation_tokens": 262452,
+    "cache_read_tokens": 3162953,
+    "output_tokens": 17728,
+    "api_call_count": 29
+  },
+  "started_at": "2026-11-30T21:06:11.553881-08:00",
+  "completed_at": "2026-11-30T21:09:06.971728-08:00"
+}
