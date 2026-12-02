@@ -32,6 +32,7 @@ func startConsoleCmd(t *testing.T, o streamtest.ConsoleOptions, sc streamtest.Cl
 	dir := streamtest.Checkout(t)
 	console, api := streamtest.NewConsole(t, o)
 	run := streamtest.ConsoleClaude(t, dir, api, sc)
+	endHostsAtCleanup(t) // registered after the test's folders and servers: it runs before their removal
 	repo, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		t.Fatal(err)

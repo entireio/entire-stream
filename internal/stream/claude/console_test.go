@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,7 +14,10 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
+	"time"
 
 	agent "github.com/entireio/entire-stream/internal/claude"
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
@@ -63,9 +67,71 @@ func TestMain(m *testing.M) {
 		}
 		cmd := exec.Command(os.Args[0], "-test.run=^TestConsoleHostHelper$") //nolint:noctx // it outlives the command, as a host does
 		cmd.Env = append(os.Environ(), hostArgsEnv+"="+string(data), "GORACE="+strings.TrimSpace(os.Getenv("GORACE")+" atexit_sleep_ms=0"))
+		startedHosts.add(cmd)
 		return cmd
 	})
 	os.Exit(m.Run())
+}
+
+// startedHosts are the session hosts the tests' commands started, in order.
+var startedHosts hostList
+
+type hostList struct {
+	mu   sync.Mutex
+	cmds []*exec.Cmd
+}
+
+func (l *hostList) add(cmd *exec.Cmd) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.cmds = append(l.cmds, cmd)
+}
+
+func (l *hostList) since(n int) []*exec.Cmd {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.cmds[n:])
+}
+
+func (l *hostList) len() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.cmds)
+}
+
+// endHostsAtCleanup ends, when the test ends, the session hosts started
+// from now on (SIGTERM, as a closed terminal does; SIGKILL if one doesn't
+// end) and waits for their processes to exit. A host writes the session's
+// console state into the checkout as it ends, after it left the registry,
+// so the test's folders are removed only once no host can write there.
+// Registered after the test's folders, it runs before their removal.
+func endHostsAtCleanup(t *testing.T) {
+	t.Helper()
+	n := startedHosts.len()
+	t.Cleanup(func() {
+		for _, cmd := range startedHosts.since(n) {
+			if cmd.Process == nil {
+				continue // never started
+			}
+			_ = cmd.Process.Signal(syscall.SIGTERM) //nolint:errcheck // one that ended already is as good
+			if !hostExited(cmd.Process, 30*time.Second) {
+				t.Errorf("session host %d did not end on SIGTERM", cmd.Process.Pid)
+				_ = cmd.Process.Kill() //nolint:errcheck // as above
+				hostExited(cmd.Process, 30*time.Second)
+			}
+		}
+	})
+}
+
+// hostExited waits up to d for p to have exited and been reaped (StartHost
+// waits for it): signalling it then fails with os.ErrProcessDone.
+func hostExited(p *os.Process, d time.Duration) bool {
+	for deadline := time.Now().Add(d); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if errors.Is(p.Signal(syscall.Signal(0)), os.ErrProcessDone) {
+			return true
+		}
+	}
+	return false
 }
 
 // hostArgsEnv carries the host's arguments to TestConsoleHostHelper.
