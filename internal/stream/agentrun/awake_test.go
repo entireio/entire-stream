@@ -62,7 +62,7 @@ func TestKeepAwakeDuringTurns(t *testing.T) {
 	a.start() // a second turn start while one runs changes nothing
 	pid, args := inhibitorPID(t, record)
 	want := map[string]string{darwinOS: fmt.Sprintf("-i -w %d", os.Getpid()),
-		linuxOS: "--what=idle:sleep --mode=block --who=entire-stream --why=Claude is working sleep infinity"}[runtime.GOOS]
+		linuxOS: "--what=idle:sleep --mode=block --who=entire-stream --why=Claude is working cat"}[runtime.GOOS]
 	if args != want {
 		t.Fatalf("args %q, want %q", args, want)
 	}

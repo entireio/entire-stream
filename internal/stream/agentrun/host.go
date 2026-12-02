@@ -1045,11 +1045,23 @@ func (h *host) exited() (done bool) {
 // closeTerminals tells every terminal the session ended (with the
 // agent's exit status) and closes them: once the transcript is finished,
 // so a terminal's /exit returns after the session's last event went.
+// It waits, within termFlush, for their writers to send it: the host's
+// process exits next, and a terminal that sees its connection close
+// without "ended" reports the session ended unexpectedly.
 // The loop has ended: no other goroutine uses h.terms.
 func (h *host) closeTerminals() {
 	for c := range h.terms {
 		c.send(wireMsg{Type: msgEnded, Code: h.exitCode})
 		c.close()
+	}
+	timeout := time.NewTimer(termFlush)
+	defer timeout.Stop()
+	for c := range h.terms {
+		select {
+		case <-c.flushed:
+		case <-timeout.C:
+			return // the writers give up by themselves (their write deadline)
+		}
 	}
 }
 

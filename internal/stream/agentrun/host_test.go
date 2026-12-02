@@ -915,6 +915,44 @@ func TestHostAttachRacingTheEnd(t *testing.T) {
 	(<-late).wait(t, "the end", func(m wireMsg) bool { return m.Type == msgEnded })
 }
 
+// A terminal hears the session ended, with the agent's exit code, before
+// its connection closes, even one slow to read: closeTerminals waits for
+// its writer, as the host's process exits right after it (and closes the
+// connection).
+func TestHostCloseTerminalsWaitsForTheEnd(t *testing.T) {
+	r := startHost(t, streamtest.ConsoleOptions{}, false)
+	host, slow := net.Pipe() // slow isn't read until the session ended
+	t.Cleanup(func() { _ = slow.Close() })
+	r.h.attach(host)
+	streamtest.WaitFor(t, "two terminals", func() bool {
+		return strings.Count(strings.Join(r.console.HostEvents(consoleID), " "), "terminal.attached") == 2
+	})
+	r.term.send(t, wireMsg{Type: msgPrompt, Text: "/exit"})
+	if err := <-r.done; err != nil {
+		t.Fatal(err)
+	}
+	r.done <- nil // for the cleanup
+	last := make(chan wireMsg, 1)
+	go func() {
+		time.Sleep(50 * time.Millisecond) // a terminal slow to read
+		var prev wireMsg
+		dec := json.NewDecoder(slow)
+		for {
+			var m wireMsg
+			if dec.Decode(&m) != nil {
+				break
+			}
+			prev = m
+		}
+		last <- prev
+	}()
+	r.h.closeTerminals()
+	_ = host.Close() // the host's process exits
+	if m := <-last; m.Type != msgEnded {
+		t.Fatalf("the terminal's last message before its connection closed: %+v, want %q", m, msgEnded)
+	}
+}
+
 // After /clear, every attached terminal is attached to the new session.
 func TestHostClearAttachesEveryTerminal(t *testing.T) {
 	const next = "9d1e8c70-2a4b-4f6e-8c0d-1e2f3a4b5c6d"
@@ -940,7 +978,7 @@ func TestTermConnStuckTerminalIsReleased(t *testing.T) {
 		t.Helper()
 		a, b := net.Pipe() // b is never read: the writer blocks on its first message
 		t.Cleanup(func() { _ = b.Close() })
-		c := &termConn{conn: a, out: make(chan wireMsg, 4)}
+		c := newTermConn(a, 4)
 		done := make(chan struct{})
 		go func() { defer close(done); c.write() }()
 		drop(c)

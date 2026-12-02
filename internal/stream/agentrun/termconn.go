@@ -16,10 +16,15 @@ var termFlush = 5 * time.Second
 // so a slow terminal never blocks the loop (it is dropped when its
 // buffer fills).
 type termConn struct {
-	conn   net.Conn
-	out    chan wireMsg
-	mu     sync.Mutex
-	closed bool
+	conn    net.Conn
+	out     chan wireMsg
+	flushed chan struct{} // closed when write returns: the queue went (or was given up)
+	mu      sync.Mutex
+	closed  bool
+}
+
+func newTermConn(conn net.Conn, queue int) *termConn {
+	return &termConn{conn: conn, out: make(chan wireMsg, queue), flushed: make(chan struct{})}
 }
 
 func (c *termConn) send(m wireMsg) {
@@ -58,6 +63,7 @@ func (c *termConn) closeLocked() {
 // write sends the terminal's messages until it closes, then closes its
 // connection.
 func (c *termConn) write() {
+	defer close(c.flushed)
 	enc := json.NewEncoder(c.conn)
 	for m := range c.out {
 		if err := enc.Encode(m); err != nil {
@@ -69,7 +75,7 @@ func (c *termConn) write() {
 
 // attach serves a terminal on conn.
 func (h *host) attach(conn net.Conn) {
-	c := &termConn{conn: conn, out: make(chan wireMsg, 1024)}
+	c := newTermConn(conn, 1024)
 	go c.write()
 	go func() {
 		dec := json.NewDecoder(conn)
