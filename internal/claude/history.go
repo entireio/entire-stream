@@ -37,6 +37,13 @@ func History(s Session, limit int) ([]Message, error) {
 			if o.Kind == OutMessage && len(o.Message.Blocks) > 0 {
 				out = append(out, o.Message)
 			}
+			// Only the latest are kept while reading: a long session's
+			// transcript isn't held whole for its last limit messages.
+			if limit > 0 && len(out) >= 2*limit {
+				n := copy(out, out[len(out)-limit:])
+				clear(out[n:])
+				out = out[:n]
+			}
 		}
 	}
 	if err := sc.Err(); err != nil {

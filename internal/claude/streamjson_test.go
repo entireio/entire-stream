@@ -4,6 +4,8 @@ package claude
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -198,5 +200,41 @@ func TestHistoryFoldsTheTranscript(t *testing.T) {
 	want := "[assistant text on it assistant tool_use Bash user tool_result ok assistant text fixed]" // the latest 3 messages
 	if fmt.Sprint(got) != want {
 		t.Fatalf("history %v\nwant    %s", got, want)
+	}
+}
+
+// A long transcript gives its latest messages, in order, whatever its
+// length: what came before is dropped while it's read.
+func TestHistoryOfALongTranscriptIsTheLatest(t *testing.T) {
+	t.Parallel()
+	const limit = 3
+	var lines, texts []string
+	for i := range 10 * limit {
+		lines = append(lines,
+			`{"type":"user","message":{"role":"user","content":"prompt `+strconv.Itoa(i)+`"},"sessionId":"`+sessionID+`"}`+"\n",
+			`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"reply `+strconv.Itoa(i)+`"}]},"sessionId":"`+sessionID+`"}`+"\n")
+		texts = append(texts, "prompt "+strconv.Itoa(i), "reply "+strconv.Itoa(i))
+	}
+	for n := 1; n <= len(lines); n++ {
+		e := newEnv(t)
+		first := `{"type":"system","sessionId":"` + sessionID + `","cwd":"` + e.repo + `"}` + "\n" // where it ran
+		write(t, e.transcript(e.repo, sessionID), append([]string{first}, lines[:n]...)...)
+		s, err := Locate(e.cfg, sessionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		msgs, err := History(s, limit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, m := range msgs {
+			for _, b := range m.Blocks {
+				got = append(got, b.Text)
+			}
+		}
+		if want := texts[max(0, n-limit):n]; !slices.Equal(got, want) {
+			t.Fatalf("%d messages: history %v, want %v", n, got, want)
+		}
 	}
 }
