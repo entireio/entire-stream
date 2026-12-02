@@ -17,7 +17,7 @@ func TestKeepAwakeStopEndsTheInhibitorsChild(t *testing.T) {
 	record := filepath.Join(t.TempDir(), "child")
 	fake := streamtest.Script(t, "systemd-inhibit", "sleep 30 &\necho $! > '"+record+"'\nwait\n")
 	t.Setenv("PATH", filepath.Dir(fake)+string(os.PathListSeparator)+os.Getenv("PATH"))
-	a := newKeepAwake("Claude", func(string) {})
+	a := newKeepAwake("an agent", func(string) {})
 	a.start()
 	var child int
 	streamtest.WaitFor(t, "the inhibitor's child", func() bool {
@@ -28,7 +28,7 @@ func TestKeepAwakeStopEndsTheInhibitorsChild(t *testing.T) {
 		child, err = strconv.Atoi(strings.TrimSpace(string(data)))
 		return err == nil
 	})
-	t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) })
+	t.Cleanup(func() { _ = syscall.Kill(child, syscall.SIGKILL) }) //nolint:errcheck // it ended (the test passed)
 	a.stop()
 	streamtest.WaitFor(t, "the inhibitor's child to end", func() bool { return !processRunning(child) })
 }
