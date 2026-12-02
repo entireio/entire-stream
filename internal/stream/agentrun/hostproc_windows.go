@@ -21,3 +21,6 @@ func detach(cmd *exec.Cmd) {
 func nobodyListens(err error) bool {
 	return errors.Is(err, windows.WSAECONNREFUSED) || errors.Is(err, fs.ErrNotExist)
 }
+
+// connReset reports whether a host's connection was reset: the host died.
+func connReset(err error) bool { return errors.Is(err, windows.WSAECONNRESET) }

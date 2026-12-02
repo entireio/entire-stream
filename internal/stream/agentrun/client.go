@@ -123,6 +123,15 @@ func (c *termClient) run(_ context.Context) error {
 			if errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrClosedPipe) {
 				return c.closed()
 			}
+			if connReset(err) { // the host died (killed)
+				c.mu.Lock()
+				spoke := c.ref != ""
+				c.mu.Unlock()
+				if !spoke { // this terminal's connection still waited in its backlog
+					return fmt.Errorf("attach to the session host: %w (%w)", ErrHostGone, err)
+				}
+				return c.closed()
+			}
 			return fmt.Errorf("the session host: %w", err)
 		}
 		c.render(m)

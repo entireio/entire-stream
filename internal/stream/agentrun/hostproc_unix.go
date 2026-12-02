@@ -18,3 +18,6 @@ func detach(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true
 func nobodyListens(err error) bool {
 	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ENOTSOCK)
 }
+
+// connReset reports whether a host's connection was reset: the host died.
+func connReset(err error) bool { return errors.Is(err, syscall.ECONNRESET) }

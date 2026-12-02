@@ -18,7 +18,7 @@ func TestAttachToAMissingSocketIsGone(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	socket := filepath.Join(dir, "x.sock")
-	err = Attach(t.Context(), socket, "Claude", claudeProgram, strings.NewReader(""), io.Discard)
+	err = Attach(t.Context(), socket, "an agent", claudeProgram, strings.NewReader(""), io.Discard)
 	if !errors.Is(err, ErrHostGone) {
 		t.Fatalf("Attach = %v, want ErrHostGone", err)
 	}
