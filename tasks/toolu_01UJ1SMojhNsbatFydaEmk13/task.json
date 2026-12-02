@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01UJ1SMojhNsbatFydaEmk13",
+  "agent_id": "a7cde9837bf8aa5a8",
+  "subagent_type": "general-purpose",
+  "task_description": "Fix entire-stream trail findings",
+  "token_usage": {
+    "input_tokens": 84,
+    "cache_creation_tokens": 112831,
+    "cache_read_tokens": 4389416,
+    "output_tokens": 27669,
+    "api_call_count": 42
+  },
+  "started_at": "2026-12-01T23:53:20.350738-08:00",
+  "completed_at": "2026-12-02T00:04:26.179739-08:00"
+}
