@@ -608,3 +608,39 @@ func TestConsoleSubagentWhileItRuns(t *testing.T) {
 	c.say(t, "a")
 	c.waitOut(t, "Claude: found it\n")
 }
+
+// Slash commands from the web are read when Claude takes them in, though
+// it never echoes them as typed: a custom one by its expansion, a local
+// one by its reply; an unavailable one is a failure event for the page.
+func TestConsoleWebSlashCommands(t *testing.T) {
+	sc := okTurn
+	sc.Expand = map[string]string{"/hello": "Say hello to the team"}
+	sc.Turns = map[string][]streamtest.FakeStep{
+		"/hello": {{Text: "hello team"}},
+		"/cost":  {{Local: "Total cost: $0.00"}},
+		"/help":  {{Unavailable: "/help"}},
+	}
+	c := startConsoleCmd(t, streamtest.ConsoleOptions{}, sc)
+	id := c.run.SessionID(t)
+	streamtest.WaitFor(t, "connected", func() bool { return c.console.Connected(id) })
+	var want []string
+	for _, p := range []struct{ prompt, out string }{
+		{"/hello", "Claude: hello team\n"},
+		{"/cost", "Total cost: $0.00"},
+		{"/help", "✗ /help isn't available here; run it in Claude directly\n"},
+	} {
+		want = append(want, fmt.Sprintf(`{"seq":%d}`, c.console.WebPrompt(id, p.prompt)))
+		c.waitOut(t, p.out)
+	}
+	streamtest.WaitFor(t, "every command read", func() bool {
+		var got []string
+		for _, b := range c.console.EventBodies(id, "prompt.read") {
+			got = append(got, string(b))
+		}
+		return slices.Equal(got, want)
+	})
+	streamtest.WaitFor(t, "the unavailable command's failure", func() bool {
+		b := c.console.EventBodies(id, "failure")
+		return len(b) == 1 && string(b[0]) == `{"kind":"command_unavailable","values":{"command":"/help"}}`
+	})
+}

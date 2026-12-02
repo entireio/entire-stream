@@ -36,6 +36,9 @@ type ClaudeScenario struct {
 	ExitAtStart    *FakeExit             `json:"exitAtStart,omitempty"` // a crash before reading anything
 	Hang           bool                  `json:"hang,omitempty"`        // ignore SIGTERM, and keep running once stdin closes
 	Turns          map[string][]FakeStep `json:"turns"`                 // by prompt text; "*" for any other
+	// Expand is a custom slash command's expanded prompt, which Claude
+	// echoes in its place; any other slash command is not echoed.
+	Expand map[string]string `json:"expand,omitempty"`
 }
 
 // FakeExit is an exit with code, after writing Stderr's lines.
@@ -309,11 +312,16 @@ func (f *fakeClaude) turn(prompt string) (code int, exit bool) {
 	return 0, false
 }
 
-// takeIn echoes prompt (isReplay), writes it to the transcript and
+// takeIn echoes prompt (isReplay; a custom command as its expansion, any
+// other slash command not at all), writes it to the transcript and
 // returns its steps.
 func (f *fakeClaude) takeIn(prompt string) []FakeStep {
-	if f.replay {
-		f.emit(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": prompt}, "parent_tool_use_id": nil, "isReplay": true})
+	echo, ok := prompt, true
+	if strings.HasPrefix(prompt, "/") {
+		echo, ok = f.sc.Expand[prompt]
+	}
+	if f.replay && ok {
+		f.emit(map[string]any{"type": "user", "message": map[string]any{"role": "user", "content": echo}, "parent_tool_use_id": nil, "isReplay": true})
 	}
 	f.transcript("user", prompt)
 	if steps, ok := f.sc.Turns[prompt]; ok {

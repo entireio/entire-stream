@@ -375,14 +375,12 @@ func (h *host) report(r Report) {
 		h.commands = r.Commands
 		h.broadcast(wireMsg{Type: msgCommands, Commands: h.commands})
 	case ReportRead:
+		// A prompt comes back as written; a custom command as its
+		// expansion, which takes the oldest pending command.
 		if i := slices.IndexFunc(h.written, func(w written) bool { return w.text == r.Text }); i >= 0 {
-			w := h.written[i]
-			h.written = slices.Delete(h.written, i, i+1)
-			body := map[string]int64{}
-			if w.seq > 0 {
-				body["seq"] = w.seq
-			}
-			h.event("prompt.read", body)
+			h.read(i)
+		} else {
+			h.readCommand()
 		}
 	case ReportMessage:
 		for _, l := range h.lines(r.Message) {
@@ -393,6 +391,7 @@ func (h *host) report(r Report) {
 	case ReportTasks:
 		h.tasks = r.Tasks
 	case ReportOutput:
+		h.readCommand() // a local command's reply: Claude took it in
 		if r.Unavailable {
 			h.unavailable[strings.TrimPrefix(commandOf(r.Text), "/")] = true // available: false from now on
 			h.fail(Failure{Kind: FailCommandUnavailable, Command: commandOf(r.Text)}, false)
@@ -410,9 +409,37 @@ func (h *host) report(r Report) {
 	h.dirty()
 }
 
+// read sends prompt.read for the written prompt i (with its seq, for a
+// web one) and forgets it.
+func (h *host) read(i int) {
+	w := h.written[i]
+	h.written = slices.Delete(h.written, i, i+1)
+	body := map[string]int64{}
+	if w.seq > 0 {
+		body["seq"] = w.seq
+	}
+	h.event("prompt.read", body)
+}
+
+// readCommand reads the oldest pending slash command, which Claude never
+// echoes as written.
+func (h *host) readCommand() {
+	if i := slices.IndexFunc(h.written, func(w written) bool { return w.isCommand }); i >= 0 {
+		h.read(i)
+	}
+}
+
+// readAll reads every prompt still pending: Claude took them in, whether
+// it said so or not.
+func (h *host) readAll() {
+	for len(h.written) > 0 {
+		h.read(0)
+	}
+}
+
 func (h *host) turnEnded(reason TurnReason) {
 	h.expirePermissions("turn_end")
-	h.written = slices.DeleteFunc(h.written, func(w written) bool { return w.isCommand }) // a command's prompt is never echoed
+	h.readAll()
 	if h.phase == phaseActive {
 		body := map[string]string{"turnId": h.turnID, "reason": string(reason)}
 		if reason == TurnInterrupted && h.interruptBy != "" {
@@ -512,7 +539,8 @@ func (h *host) notice(text string) {
 }
 
 // fail shows f to the terminals and, when logged, sends it to the
-// control log and the page's last error.
+// control log and the page's last error; an unavailable command goes to
+// the control log only.
 func (h *host) fail(f Failure, logged bool) {
 	f = h.failure(f)
 	what, fix := f.Message()
@@ -521,11 +549,14 @@ func (h *host) fail(f Failure, logged bool) {
 	}
 	h.broadcast(wireMsg{Type: msgMessage, Line: &Line{Kind: lineFailure, Text: what, Fix: fix}})
 	h.cfg.Status.Printf("console: %s: %s", f.Kind, what)
-	if logged && f.Kind.Sent() {
+	switch {
+	case logged && f.Kind.Sent():
 		values := f.Values()
 		h.lastErr = &livestream.HostFailure{Kind: string(f.Kind), Values: values}
 		h.event("failure", map[string]any{"kind": f.Kind, "values": values})
 		h.dirty()
+	case f.Kind == FailCommandUnavailable: // the page shows it too; it is no error of the session's
+		h.event("failure", map[string]any{"kind": f.Kind, "values": map[string]string{"command": f.Command}})
 	}
 }
 
@@ -1009,6 +1040,7 @@ func (h *host) cleared(next string) {
 	if next == "" || next == h.id {
 		return
 	}
+	h.readAll() // /clear among them, in the old session
 	h.event("session.cleared", map[string]string{"nextSessionId": next})
 	h.expirePermissions("session_end")
 	if h.phase == phaseActive {

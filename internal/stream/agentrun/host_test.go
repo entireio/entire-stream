@@ -749,3 +749,67 @@ func TestHostForbiddenIsConfirmed(t *testing.T) {
 		streamtest.WaitFor(t, "the web prompt", func() bool { p, _, _ := r.driver.got(); return slices.Contains(p, "still on") })
 	})
 }
+
+// Claude never echoes a slash command as typed: a custom one comes back
+// as its expanded prompt, a local one as its reply. Either marks the
+// pending command read when Claude takes it in, in order; a prompt still
+// pending when its turn ends is read then.
+func TestHostSlashPromptsAreRead(t *testing.T) {
+	r := startHost(t, streamtest.ConsoleOptions{}, false)
+	streamtest.WaitFor(t, "the channel", func() bool { return r.console.Connected(consoleID) })
+	reads := func() []string {
+		var out []string
+		for _, b := range r.console.EventBodies(consoleID, "prompt.read") {
+			out = append(out, string(b))
+		}
+		return out
+	}
+	hello := r.console.WebPrompt(consoleID, "/hello")
+	streamtest.WaitFor(t, "/hello written", func() bool { p, _, _ := r.driver.got(); return len(p) == 1 })
+	r.driver.emit(Report{Kind: ReportTurnStart, Version: "2.1.333"})
+	r.driver.emit(Report{Kind: ReportRead, Text: "Say hello to the team"})
+	want := []string{fmt.Sprintf(`{"seq":%d}`, hello)}
+	streamtest.WaitFor(t, "/hello read before its turn ends", func() bool { return slices.Equal(reads(), want) })
+	r.driver.emit(Report{Kind: ReportTurnEnd, Reason: TurnCompleted})
+
+	cost := r.console.WebPrompt(consoleID, "/cost")
+	streamtest.WaitFor(t, "/cost written", func() bool { p, _, _ := r.driver.got(); return len(p) == 2 })
+	r.driver.emit(Report{Kind: ReportTurnStart, Version: "2.1.333"})
+	r.driver.emit(Report{Kind: ReportOutput, Text: "Total cost: $0.00"})
+	want = append(want, fmt.Sprintf(`{"seq":%d}`, cost))
+	streamtest.WaitFor(t, "/cost read on its reply", func() bool { return slices.Equal(reads(), want) })
+	r.driver.emit(Report{Kind: ReportTurnEnd, Reason: TurnCompleted})
+
+	quiet := r.console.WebPrompt(consoleID, "/quiet")
+	streamtest.WaitFor(t, "/quiet written", func() bool { p, _, _ := r.driver.got(); return len(p) == 3 })
+	r.driver.emit(Report{Kind: ReportTurnStart, Version: "2.1.333"})
+	r.driver.emit(Report{Kind: ReportTurnEnd, Reason: TurnCompleted})
+	want = append(want, fmt.Sprintf(`{"seq":%d}`, quiet))
+	streamtest.WaitFor(t, "/quiet read at its turn's end, before turn.end", func() bool {
+		got := r.console.HostEvents(consoleID)
+		return slices.Equal(reads(), want) && slices.Equal(got[len(got)-2:], []string{"prompt.read", "turn.end"})
+	})
+}
+
+// An unavailable command is a failure event for the page too, with just
+// the command.
+func TestHostCommandUnavailableIsSent(t *testing.T) {
+	r := startHost(t, streamtest.ConsoleOptions{}, false)
+	streamtest.WaitFor(t, "the channel", func() bool { return r.console.Connected(consoleID) })
+	r.console.WebPrompt(consoleID, "/help")
+	streamtest.WaitFor(t, "/help written", func() bool { p, _, _ := r.driver.got(); return len(p) == 1 })
+	r.driver.emit(Report{Kind: ReportTurnStart, Version: "2.1.333"})
+	r.driver.emit(Report{Kind: ReportOutput, Text: "/help isn't available in this environment.", Unavailable: true})
+	r.term.wait(t, "the terminal's failure", func(m wireMsg) bool {
+		return m.Line != nil && m.Line.Text == "/help isn't available here; run it in Claude directly"
+	})
+	want := `{"kind":"command_unavailable","values":{"command":"/help"}}`
+	streamtest.WaitFor(t, "the failure event", func() bool {
+		b := r.console.EventBodies(consoleID, "failure")
+		return len(b) == 1 && string(b[0]) == want
+	})
+	r.driver.emit(Report{Kind: ReportTurnEnd, Reason: TurnCompleted})
+	if strings.Contains(string(r.console.LastState(consoleID)), "command_unavailable") {
+		t.Fatal("an unavailable command became the session's last error")
+	}
+}

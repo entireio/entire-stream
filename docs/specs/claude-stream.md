@@ -1114,7 +1114,12 @@ the wire shapes are entire-api's console plan's Appendix A. Built (PR 1):
   `turn.start`, `turn.end` (with `by` for an interrupt),
   `terminal.attached`, `terminal.detached`, `session.cleared` and
   `failure`; none carries prompt text, which appears once, as the
-  transcript's user message.
+  transcript's user message. A prompt is read when Claude echoes it;
+  Claude never echoes a slash command as typed, so the oldest pending one
+  is read on the next echo (a custom command's expansion) or a local
+  command's reply, and anything still pending is read at its turn's end.
+  An unavailable command is a `failure` (`command_unavailable`, with only
+  `command`) that never becomes the session's last error.
 - **Failures.** The catalogue (`agentrun/failures.go`) gives each its text
   and fix with real values (session, checkout, machine, versions, the
   agent's last stderr line, redacted). An entire-api without the console
