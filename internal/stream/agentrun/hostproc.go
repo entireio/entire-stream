@@ -136,14 +136,17 @@ func lastLine(path string) string {
 	return lines[len(lines)-1][:500]
 }
 
-// ErrHostGone is a registered host whose socket doesn't answer: it ended
-// (its process ID reused since); its entry is dropped.
+// ErrHostGone is a registered host that isn't there: nothing listens on
+// its socket, or its process ended; its entry is dropped. Any other
+// failure to reach a host (no permission, a full backlog) is an error of
+// its own, and the host stays registered.
 var ErrHostGone = errors.New("the session's host is gone")
 
 // AttachHost runs this terminal's client on registered host e (Attach); a
-// socket that doesn't answer is ErrHostGone, and e is unregistered.
+// host that isn't there, or whose process ended, is ErrHostGone, and e is
+// unregistered.
 func AttachHost(ctx context.Context, e HostEntry, in io.Reader, out io.Writer) error {
-	err := Attach(ctx, e.Socket, e.Agent, e.Program, in, out)
+	err := attach(ctx, e.Socket, e.Agent, e.Program, func() bool { return processRunning(e.PID) }, in, out)
 	if errors.Is(err, ErrHostGone) {
 		UnregisterHost(e.Session)
 	}
@@ -153,9 +156,19 @@ func AttachHost(ctx context.Context, e HostEntry, in io.Reader, out io.Writer) e
 // Attach runs this terminal's client on the host at socket until the
 // session ends: nil, or the agent's *ExitCodeError when it failed.
 func Attach(ctx context.Context, socket, agent, program string, in io.Reader, out io.Writer) error {
+	return attach(ctx, socket, agent, program, nil, in, out)
+}
+
+// attach is Attach; a socket that can't be dialed is ErrHostGone when
+// nobody listens there (nobodyListens) or, with alive, the host's process
+// ended.
+func attach(ctx context.Context, socket, agent, program string, alive func() bool, in io.Reader, out io.Writer) error {
 	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	if err != nil {
-		return fmt.Errorf("attach to the session host: %w (%w)", ErrHostGone, err)
+		if nobodyListens(err) || (alive != nil && !alive()) {
+			return fmt.Errorf("attach to the session host: %w (%w)", ErrHostGone, err)
+		}
+		return fmt.Errorf("attach to the session host: %w", err)
 	}
 	defer conn.Close()
 	uid, err := peerUID(conn)
