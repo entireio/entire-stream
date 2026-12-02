@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01JSNRS63LH2RJMsPg44KLos",
+  "agent_id": "ae553917e545f3eab",
+  "subagent_type": "general-purpose",
+  "task_description": "Web: second-round findings",
+  "token_usage": {
+    "input_tokens": 64,
+    "cache_creation_tokens": 107054,
+    "cache_read_tokens": 2740402,
+    "output_tokens": 12419,
+    "api_call_count": 31
+  },
+  "started_at": "2026-12-02T00:31:16.975644-08:00",
+  "completed_at": "2026-12-02T00:37:40.33942-08:00"
+}
