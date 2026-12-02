@@ -179,7 +179,7 @@ func TestHistoryFoldsTheTranscript(t *testing.T) {
 	t.Parallel()
 	e := newEnv(t)
 	write(t, e.transcript(e.repo, sessionID),
-		`{"type":"user","message":{"role":"user","content":"fix the test"},"sessionId":"`+sessionID+`","cwd":"`+e.repo+`"}`+"\n",
+		`{"type":"user","message":{"role":"user","content":"fix the test"},"sessionId":"`+sessionID+`","cwd":`+jsonString(e.repo)+`}`+"\n", // escaped: a Windows path has backslashes
 		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"on it"},{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"go test"}}]},"sessionId":"`+sessionID+`"}`+"\n",
 		`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}]},"sessionId":"`+sessionID+`"}`+"\n",
 		`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"fixed"}]},"sessionId":"`+sessionID+`"}`+"\n")
@@ -217,7 +217,7 @@ func TestHistoryOfALongTranscriptIsTheLatest(t *testing.T) {
 	}
 	for n := 1; n <= len(lines); n++ {
 		e := newEnv(t)
-		first := `{"type":"system","sessionId":"` + sessionID + `","cwd":"` + e.repo + `"}` + "\n" // where it ran
+		first := `{"type":"system","sessionId":"` + sessionID + `","cwd":` + jsonString(e.repo) + `}` + "\n" // where it ran
 		write(t, e.transcript(e.repo, sessionID), append([]string{first}, lines[:n]...)...)
 		s, err := Locate(e.cfg, sessionID)
 		if err != nil {
@@ -237,4 +237,13 @@ func TestHistoryOfALongTranscriptIsTheLatest(t *testing.T) {
 			t.Fatalf("%d messages: history %v, want %v", n, got, want)
 		}
 	}
+}
+
+// jsonString is s as a JSON string, escaped (a Windows path's backslashes).
+func jsonString(s string) string {
+	b, err := json.Marshal(s)
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
 }
