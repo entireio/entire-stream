@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01HBroji87HHytmfFaGJjm24",
+  "agent_id": "a72b2a26d98b1f116",
+  "subagent_type": "superpowers:code-reviewer",
+  "task_description": "Narrow review of Launch signal loop",
+  "token_usage": {
+    "input_tokens": 10,
+    "cache_creation_tokens": 88154,
+    "cache_read_tokens": 314530,
+    "output_tokens": 3091,
+    "api_call_count": 5
+  },
+  "started_at": "2026-12-01T20:34:10.917461-08:00",
+  "completed_at": "2026-12-01T20:34:58.374318-08:00"
+}

@@ -1,0 +1,84 @@
+{
+  "cli_version": "0.13.6-nightly.202612010623.ed6f8d34f.0.20261201192019-87812dcc1fc0",
+  "checkpoint_id": "01M8TGN2SJC7H6HCSJ7R8E8B62",
+  "session_id": "c9db753e-f936-4056-9afe-90a5e29a508a",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-02T04:36:54.118577Z",
+  "branch": "ctrl-c-closes-session",
+  "checkpoints_count": 13,
+  "save_step_count": 1,
+  "files_touched": [
+    "docs/stream-followups.md"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "ff872e13038d",
+  "checkpoint_transcript_start": 1716,
+  "transcript_lines_at_start": 1716,
+  "compact_transcript_start": 224,
+  "token_usage": {
+    "input_tokens": 170,
+    "cache_creation_tokens": 4031168,
+    "cache_read_tokens": 26358653,
+    "output_tokens": 48856,
+    "api_call_count": 72,
+    "subagent_tokens": {
+      "input_tokens": 6,
+      "cache_creation_tokens": 83014,
+      "cache_read_tokens": 144432,
+      "output_tokens": 1274,
+      "api_call_count": 3
+    }
+  },
+  "redaction": {
+    "replacements": 14,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 14,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "skill_events_version": 1,
+  "skill_events": [
+    {
+      "id": "claude-skill-toolu_01JzmfeF11JxbFEHm87gJG9z",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "codex:adversarial-review"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "a7ae0a45f1ee",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 952,
+        "end": 953,
+        "entry_ids": [
+          "db5cb2ee-65df-4e52-addb-68d0996a7e72"
+        ],
+        "tool_use_id": "toolu_01JzmfeF11JxbFEHm87gJG9z"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01JzmfeF11JxbFEHm87gJG9z"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: codex:adversarial-review",
+        "default_collapsed": true
+      }
+    }
+  ],
+  "session_metrics": {
+    "turn_count": 29
+  }
+}
