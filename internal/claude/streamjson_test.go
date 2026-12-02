@@ -126,6 +126,20 @@ func TestStreamJSONLocalCommandsAndClear(t *testing.T) {
 	}
 }
 
+// /clear continues only as a session ID that can name a session: one
+// that could be a path is passed over for the next line's.
+func TestStreamJSONClearToAnInvalidSessionID(t *testing.T) {
+	t.Parallel()
+	lines := `{"type":"system","subtype":"init","session_id":"S1","claude_code_version":"2.1.333","slash_commands":[]}
+{"type":"conversation_reset","trigger":"clear","session_id":"S1"}
+{"type":"system","subtype":"background_tasks_changed","tasks":[],"session_id":"../../etc"}
+{"type":"system","subtype":"background_tasks_changed","tasks":[],"session_id":"S2"}`
+	want := []string{"init 2.1.333  [] hidden []", "tasks 0", "reset S2", "tasks 0"}
+	if got := readAll(t, lines); strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 // The permission summary names what the tool would do; suggestions that
 // write settings are never carried.
 func TestPermissionSummary(t *testing.T) {
