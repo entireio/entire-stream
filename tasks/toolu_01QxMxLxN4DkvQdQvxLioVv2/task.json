@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01QxMxLxN4DkvQdQvxLioVv2",
+  "agent_id": "a18798ccc47f5ecc3",
+  "subagent_type": "general-purpose",
+  "task_description": "Stream: third-round findings",
+  "token_usage": {
+    "input_tokens": 138,
+    "cache_creation_tokens": 129771,
+    "cache_read_tokens": 7510718,
+    "output_tokens": 28826,
+    "api_call_count": 65
+  },
+  "started_at": "2026-12-02T00:59:20.741378-08:00",
+  "completed_at": "2026-12-02T01:11:49.054695-08:00"
+}
