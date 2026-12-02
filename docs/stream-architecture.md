@@ -872,7 +872,11 @@ its own: the same command line again (`hostExec`), in a session of its own
 `ENTIRE_STREAM_CONSOLE_HOST`. The host says `ready <socket>` (or why it
 refused) on its stdout and closes it; the command then attaches the
 terminal to the socket, in a per-user folder (`RunDir`: 0700, owner
-checked; the peer's user ID checked on accept). A registry of running
+checked; the peer's user ID checked on accept; a failed accept is retried
+after a pause, only a closed listener ends the loop). Until the terminal
+is attached, an interrupt (Ctrl-C, which the setsid'd host never gets), a
+closed terminal or a failed attach ends the host (`StartedHost`): a
+session nobody saw never runs on hidden. A registry of running
 hosts there (`Hosts`) serves reattach, the picker and `list --live`.
 Detaching leaves the host running; the agent never outlives it (Linux:
 `Pdeathsig` from a locked thread; Windows: a job object; macOS: stdin's

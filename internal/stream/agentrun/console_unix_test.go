@@ -3,6 +3,11 @@
 package agentrun
 
 import (
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -35,5 +40,54 @@ func TestRunConsoleEndsOnSIGTERMAndSIGHUP(t *testing.T) {
 				t.Fatal("the agent was left running")
 			}
 		})
+	}
+}
+
+// flakyListener fails its first Accepts as a full file table does.
+type flakyListener struct {
+	net.Listener
+
+	fails atomic.Int32
+}
+
+func (l *flakyListener) Accept() (net.Conn, error) {
+	if l.fails.Add(-1) >= 0 {
+		return nil, &net.OpError{Op: "accept", Net: "unix", Err: os.NewSyscallError("accept", syscall.EMFILE)}
+	}
+	return l.Listener.Accept()
+}
+
+// A failed accept (EMFILE) doesn't stop the host taking terminals; only
+// the listener's close does.
+func TestAcceptTerminalsOutlivesAFailedAccept(t *testing.T) {
+	socket := filepath.Join(shortTempDir(t), "x.sock")
+	inner, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln := &flakyListener{Listener: inner}
+	ln.fails.Store(3)
+	attached := make(chan net.Conn, 1)
+	done := make(chan struct{})
+	go func() {
+		acceptTerminals(ln, NewStatus(io.Discard, "Claude", claudeProgram, ""), func(c net.Conn) { attached <- c })
+		close(done)
+	}()
+	conn, err := (&net.Dialer{}).DialContext(t.Context(), "unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	select {
+	case c := <-attached:
+		_ = c.Close()
+	case <-time.After(10 * time.Second):
+		t.Fatal("no terminal attached after a failed accept")
+	}
+	_ = ln.Close()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("acceptTerminals still runs on a closed listener")
 	}
 }

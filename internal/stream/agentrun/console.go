@@ -308,20 +308,7 @@ func serveTerminals(c ConsoleConfig, h *host) (*hostSocket, error) {
 		release()
 		return nil, fmt.Errorf("listen on %s: %w", socket, err)
 	}
-	go func() {
-		for {
-			conn, err := ln.Accept()
-			if err != nil {
-				return // closed
-			}
-			if uid, err := peerUID(conn); err != nil || uid != os.Getuid() {
-				c.Status.Printf("console: refused a terminal of uid %d (%v)", uid, err)
-				_ = conn.Close()
-				continue
-			}
-			h.attach(conn)
-		}
-	}()
+	go acceptTerminals(ln, c.Status, h.attach)
 	entry := HostEntry{Session: c.SessionID, Agent: c.Agent, Program: c.Program, Checkout: c.Project.Repo,
 		Socket: socket, PID: os.Getpid(), Machine: c.Machine, Started: time.Now()}
 	if err := RegisterHost(entry); err != nil {
@@ -333,6 +320,34 @@ func serveTerminals(c ConsoleConfig, h *host) (*hostSocket, error) {
 		c.Status.Printf("console: %v", err)
 	}
 	return &hostSocket{ln: ln, entry: entry, repo: c.Project.Repo, release: release}, nil
+}
+
+// acceptTerminals hands each terminal of this user that connects to ln to
+// attach, until ln is closed. A failed accept (too many open files, a
+// connection aborted as it came) is retried after a pause, growing to a
+// second: one such error doesn't leave a registered host that takes no
+// terminal.
+func acceptTerminals(ln net.Listener, status *Status, attach func(net.Conn)) {
+	var pause time.Duration
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
+			pause = min(max(2*pause, 5*time.Millisecond), time.Second)
+			status.Printf("console: accept a terminal: %v; retrying in %s", err, pause)
+			time.Sleep(pause)
+			continue
+		}
+		pause = 0
+		if uid, err := peerUID(conn); err != nil || uid != os.Getuid() {
+			status.Printf("console: refused a terminal of uid %d (%v)", uid, err)
+			_ = conn.Close()
+			continue
+		}
+		attach(conn)
+	}
 }
 
 // moveTo registers the host under session next, which /clear continued

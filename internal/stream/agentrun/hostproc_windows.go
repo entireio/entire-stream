@@ -3,6 +3,7 @@ package agentrun
 import (
 	"errors"
 	"io/fs"
+	"os"
 	"os/exec"
 	"syscall"
 
@@ -24,3 +25,6 @@ func nobodyListens(err error) bool {
 
 // connReset reports whether a host's connection was reset: the host died.
 func connReset(err error) bool { return errors.Is(err, windows.WSAECONNRESET) }
+
+// terminateHost can't ask a process to end on Windows: the caller kills it.
+func terminateHost(*os.Process) error { return errors.ErrUnsupported }

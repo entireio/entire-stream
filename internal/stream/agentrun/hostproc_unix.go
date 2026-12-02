@@ -4,6 +4,7 @@ package agentrun
 
 import (
 	"errors"
+	"os"
 	"os/exec"
 	"syscall"
 )
@@ -21,3 +22,6 @@ func nobodyListens(err error) bool {
 
 // connReset reports whether a host's connection was reset: the host died.
 func connReset(err error) bool { return errors.Is(err, syscall.ECONNRESET) }
+
+// terminateHost asks process p to end (SIGTERM).
+func terminateHost(p *os.Process) error { return p.Signal(syscall.SIGTERM) } //nolint:wrapcheck // the caller kills it then

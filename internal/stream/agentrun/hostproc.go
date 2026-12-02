@@ -14,8 +14,10 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -25,6 +27,7 @@ const (
 	HostEnv       = "ENTIRE_STREAM_CONSOLE_HOST"
 	hostResumeEnv = "ENTIRE_STREAM_CONSOLE_RESUME"
 	hostStartWait = 30 * time.Second
+	hostEndWait   = 5 * time.Second
 )
 
 // The handshake lines the host writes on its stdout, then closes it.
@@ -59,25 +62,47 @@ func IsHost() (id string, resume, ok bool) {
 	return id, resume, ok
 }
 
+// A StartedHost is a session host StartHost started, which this terminal
+// has yet to attach to (Attach). Until it has, an interrupt (Ctrl-C), a
+// closed terminal or the end of StartHost's ctx ends the host: nobody saw
+// its session, and the host, in a session of its own, would run on hidden.
+type StartedHost struct {
+	Socket string
+	cmd    *exec.Cmd
+	exited <-chan struct{}
+	parent context.Context // StartHost's
+	ctx    context.Context // parent, ended by an interrupt too
+	stop   context.CancelFunc
+}
+
 // StartHost starts session id's host for checkout repo with args (the
 // command line, e.g. claude --console -- --model haiku) and waits for its
-// handshake: the socket to attach to, or a refusal for the caller to
-// print. The host's stderr goes to the session's log.
-func StartHost(ctx context.Context, repo, program, id string, resume bool, args []string) (socket string, refusal *Failure, err error) {
+// handshake: the host to attach to, or a refusal for the caller to print.
+// The host's stderr goes to the session's log.
+func StartHost(ctx context.Context, repo, program, id string, resume bool, args []string) (*StartedHost, *Failure, error) {
 	if err := ensureStateDir(repo); err != nil {
-		return "", nil, err
+		return nil, nil, err
 	}
 	logs, err := openStateDir(repo, LogsDir)
 	if err != nil {
-		return "", nil, err
+		return nil, nil, err
 	}
 	logPath := filepath.Join(repo, LogsDir, program+"-"+id+".log")
 	logFile, err := logs.OpenFile(filepath.Base(logPath), os.O_WRONLY|os.O_APPEND|os.O_CREATE|noFollow, 0o600)
 	_ = logs.Close()
 	if err != nil {
-		return "", nil, fmt.Errorf("the session host's log: %w", err)
+		return nil, nil, fmt.Errorf("the session host's log: %w", err)
 	}
 	defer logFile.Close()
+	// From the host's start until the terminal attached, an interrupt is
+	// this command's to handle: it ends the host too (StartedHost).
+	sigCtx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	started := false
+	defer func() {
+		if !started {
+			stop()
+		}
+	}()
 	cmd := hostExec(args)
 	cmd.Env = append(cmd.Environ(), HostEnv+"="+id)
 	if resume {
@@ -87,39 +112,79 @@ func StartHost(ctx context.Context, repo, program, id string, resume bool, args 
 	cmd.Stdin, cmd.Stderr = nil, logFile
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		return "", nil, fmt.Errorf("the session host's handshake: %w", err)
+		return nil, nil, fmt.Errorf("the session host's handshake: %w", err)
 	}
 	if err := cmd.Start(); err != nil {
-		return "", nil, fmt.Errorf("start the session host: %w", err)
+		return nil, nil, fmt.Errorf("start the session host: %w", err)
 	}
-	go func() { _ = cmd.Wait() }() //nolint:errcheck // it outlives us; reaped if it ends first
+	exited := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(exited) }() //nolint:errcheck // it outlives us; reaped if it ends first
 	line := make(chan string, 1)
 	go func() {
 		s, _ := bufio.NewReader(out).ReadString('\n') //nolint:errcheck // "" is a host that ended first
 		line <- strings.TrimSpace(s)
 	}()
+	h := &StartedHost{cmd: cmd, exited: exited, parent: ctx, ctx: sigCtx, stop: stop}
 	select {
 	case s := <-line:
 		switch {
 		case strings.HasPrefix(s, handshakeReady):
-			return strings.TrimPrefix(s, handshakeReady), nil, nil
+			started = true
+			h.Socket = strings.TrimPrefix(s, handshakeReady)
+			return h, nil, nil
 		case strings.HasPrefix(s, handshakeFailed):
 			var f Failure
 			if err := json.Unmarshal([]byte(strings.TrimPrefix(s, handshakeFailed)), &f); err != nil {
-				return "", nil, fmt.Errorf("the session host refused: %s", s)
+				return nil, nil, fmt.Errorf("the session host refused: %s", s)
 			}
-			return "", &f, nil
+			return nil, &f, nil
 		case strings.HasPrefix(s, handshakeError):
-			return "", nil, errors.New(strings.TrimPrefix(s, handshakeError))
+			return nil, nil, errors.New(strings.TrimPrefix(s, handshakeError))
 		default:
-			return "", nil, fmt.Errorf("the session host did not start: %s (the log: %s)", lastLine(logPath), logPath)
+			return nil, nil, fmt.Errorf("the session host did not start: %s (the log: %s)", lastLine(logPath), logPath)
 		}
 	case <-time.After(hostStartWait):
-		_ = cmd.Process.Kill() //nolint:errcheck // a host that never answered
-		return "", nil, fmt.Errorf("the session host did not answer in %s (see %s)", hostStartWait, logPath)
-	case <-ctx.Done():
-		return "", nil, fmt.Errorf("start the session host: %w", context.Cause(ctx))
+		h.end()
+		return nil, nil, fmt.Errorf("the session host did not answer in %s (see %s)", hostStartWait, logPath)
+	case <-sigCtx.Done():
+		h.end()
+		return nil, nil, fmt.Errorf("start the session host: %w", context.Cause(sigCtx))
 	}
+}
+
+// Attach runs this terminal's client on h until the session ends (as
+// Attach does). An interrupt before the terminal is attached, or a
+// failure to attach, ends the host.
+func (h *StartedHost) Attach(agent, program string, in io.Reader, out io.Writer) error {
+	conn, err := dialHost(h.ctx, h.Socket, nil)
+	if err == nil && h.ctx.Err() != nil { // interrupted as it attached
+		_ = conn.Close()
+		err = fmt.Errorf("attach to the session host: %w", context.Cause(h.ctx))
+	}
+	if err != nil {
+		h.end()
+		h.stop()
+		return err
+	}
+	h.stop() // attached: Ctrl-C is the terminal client's interrupt, and a closed terminal detaches
+	defer conn.Close()
+	c := &termClient{agent: agent, program: program, conn: conn, in: in, out: out}
+	return c.run(h.parent)
+}
+
+// end ends the host, as a closed terminal does (SIGTERM: it ends the
+// agent), and kills it if it hasn't ended in hostEndWait. It returns once
+// the host's process is gone.
+func (h *StartedHost) end() {
+	if err := terminateHost(h.cmd.Process); err == nil {
+		select {
+		case <-h.exited:
+			return
+		case <-time.After(hostEndWait):
+		}
+	}
+	_ = h.cmd.Process.Kill() //nolint:errcheck // one that ended already is as good
+	<-h.exited
 }
 
 // lastLine is the last non-empty line of the log at path: why a host
@@ -163,23 +228,35 @@ func Attach(ctx context.Context, socket, agent, program string, in io.Reader, ou
 // nobody listens there (nobodyListens) or, with alive, the host's process
 // ended.
 func attach(ctx context.Context, socket, agent, program string, alive func() bool, in io.Reader, out io.Writer) error {
+	conn, err := dialHost(ctx, socket, alive)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	c := &termClient{agent: agent, program: program, conn: conn, in: in, out: out}
+	return c.run(ctx)
+}
+
+// dialHost connects to the host at socket, a host of this user only (see
+// attach for alive).
+func dialHost(ctx context.Context, socket string, alive func() bool) (net.Conn, error) {
 	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	if err != nil {
 		if nobodyListens(err) || (alive != nil && !alive()) {
-			return fmt.Errorf("attach to the session host: %w (%w)", ErrHostGone, err)
+			return nil, fmt.Errorf("attach to the session host: %w (%w)", ErrHostGone, err)
 		}
-		return fmt.Errorf("attach to the session host: %w", err)
+		return nil, fmt.Errorf("attach to the session host: %w", err)
 	}
-	defer conn.Close()
 	uid, err := peerUID(conn)
 	if err != nil {
-		return fmt.Errorf("attach to the session host: check %s's owner: %w", socket, err)
+		_ = conn.Close()
+		return nil, fmt.Errorf("attach to the session host: check %s's owner: %w", socket, err)
 	}
 	if uid != os.Getuid() {
-		return fmt.Errorf("attach to the session host: %s is another user's (uid %d); not attaching", socket, uid)
+		_ = conn.Close()
+		return nil, fmt.Errorf("attach to the session host: %s is another user's (uid %d); not attaching", socket, uid)
 	}
-	c := &termClient{agent: agent, program: program, conn: conn, in: in, out: out}
-	return c.run(ctx)
+	return conn, nil
 }
 
 // handshake is the host's side: its stdout until it says ready.

@@ -208,7 +208,7 @@ func console(ctx context.Context, o claudeOptions, id string, resume bool, in io
 	if _, err := checkClaude(ctx, errout); err != nil {
 		return err
 	}
-	socket, refusal, err := agentrun.StartHost(ctx, project.Repo, claudeBinName, id, resume, append([]string{Name}, o.raw...))
+	started, refusal, err := agentrun.StartHost(ctx, project.Repo, claudeBinName, id, resume, append([]string{Name}, o.raw...))
 	if err != nil {
 		return err
 	}
@@ -216,13 +216,8 @@ func console(ctx context.Context, o claudeOptions, id string, resume bool, in io
 		agentrun.PrintFailure(out, *refusal)
 		return &agentrun.ExitCodeError{Code: 1, Agent: "entire stream"} // said: nothing more to print
 	}
-	return attach(ctx, socket, in, out)
-}
-
-// attach runs this terminal on the host at socket; detaching is a clean
-// exit (the session keeps running).
-func attach(ctx context.Context, socket string, in io.Reader, out io.Writer) error {
-	if err := agentrun.Attach(ctx, socket, "Claude", claudeBinName, in, out); !errors.Is(err, agentrun.ErrDetached) {
+	// Detaching is a clean exit (the session keeps running).
+	if err := started.Attach("Claude", claudeBinName, in, out); !errors.Is(err, agentrun.ErrDetached) {
 		return err
 	}
 	return nil
