@@ -370,6 +370,10 @@ func TestRewritesRaceWithReads(t *testing.T) {
 	path := writeTemp(t, []byte(droidHeader("start")))
 	tr := droidTranscript(path)
 	s := newTestSource(t, tr)
+	// The writer rewrites without pause, so a replay may catch the file
+	// half written until it stops; past s.wait that counts as shrunk. A
+	// loaded CI runner under -race took over 2 s for the 40 rewrites.
+	s.wait = 15 * time.Second
 
 	var wg sync.WaitGroup
 	wg.Go(func() {
@@ -387,7 +391,7 @@ func TestRewritesRaceWithReads(t *testing.T) {
 		s.Ended()
 	})
 	var got []livestream.Event
-	timeout := time.After(20 * time.Second)
+	timeout := time.After(30 * time.Second)
 	for len(got) == 0 || got[len(got)-1].Kind != kindClose {
 		select {
 		case <-s.Ready():
