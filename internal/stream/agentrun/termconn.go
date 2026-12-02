@@ -5,7 +5,12 @@ import (
 	"net"
 	"slices"
 	"sync"
+	"time"
 )
+
+// termFlush is how long a closing terminal's writer may take to send what
+// is queued before its connection closes anyway; tests shorten it.
+var termFlush = 5 * time.Second
 
 // termConn is an attached terminal: writes go through its own goroutine,
 // so a slow terminal never blocks the loop (it is dropped when its
@@ -25,8 +30,9 @@ func (c *termConn) send(m wireMsg) {
 	}
 	select {
 	case c.out <- m:
-	default:
+	default: // dropped: nothing queued is worth waiting for
 		c.closeLocked()
+		_ = c.conn.Close() // unblocks its writer and reader
 	}
 }
 
@@ -36,27 +42,35 @@ func (c *termConn) close() {
 	c.closeLocked()
 }
 
-// closeLocked ends the terminal: its writer sends what is queued, then
+// closeLocked ends the terminal: its writer sends what is queued, within
+// termFlush (a terminal that stopped reading never holds it), then
 // closes the connection.
 func (c *termConn) closeLocked() {
 	if !c.closed {
 		c.closed = true
 		close(c.out)
+		if err := c.conn.SetWriteDeadline(time.Now().Add(termFlush)); err != nil {
+			_ = c.conn.Close() // no deadline: the queue can't be waited for
+		}
 	}
+}
+
+// write sends the terminal's messages until it closes, then closes its
+// connection.
+func (c *termConn) write() {
+	enc := json.NewEncoder(c.conn)
+	for m := range c.out {
+		if err := enc.Encode(m); err != nil {
+			c.close()
+		}
+	}
+	_ = c.conn.Close()
 }
 
 // attach serves a terminal on conn.
 func (h *host) attach(conn net.Conn) {
 	c := &termConn{conn: conn, out: make(chan wireMsg, 1024)}
-	go func() {
-		enc := json.NewEncoder(conn)
-		for m := range c.out {
-			if err := enc.Encode(m); err != nil {
-				c.close()
-			}
-		}
-		_ = conn.Close()
-	}()
+	go c.write()
 	go func() {
 		dec := json.NewDecoder(conn)
 		for {

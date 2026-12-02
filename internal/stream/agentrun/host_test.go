@@ -928,3 +928,40 @@ func TestHostClearAttachesEveryTerminal(t *testing.T) {
 		return strings.Count(strings.Join(r.console.HostEvents(next), " "), "terminal.attached") == 2
 	})
 }
+
+// A terminal that stops reading never holds its writer (nor its
+// connection): dropped for a full buffer, its connection closes at once;
+// closed by the host, its writer gives up on the queue after termFlush.
+func TestTermConnStuckTerminalIsReleased(t *testing.T) {
+	flush := termFlush
+	termFlush = 100 * time.Millisecond
+	t.Cleanup(func() { termFlush = flush })
+	stuck := func(t *testing.T, drop func(c *termConn)) {
+		t.Helper()
+		a, b := net.Pipe() // b is never read: the writer blocks on its first message
+		t.Cleanup(func() { _ = b.Close() })
+		c := &termConn{conn: a, out: make(chan wireMsg, 4)}
+		done := make(chan struct{})
+		go func() { defer close(done); c.write() }()
+		drop(c)
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the writer is still blocked on a terminal that stopped reading")
+		}
+	}
+	t.Run("buffer full", func(t *testing.T) {
+		stuck(t, func(c *termConn) {
+			for range 10 {
+				c.send(wireMsg{Type: msgStatus})
+			}
+		})
+	})
+	t.Run("closed", func(t *testing.T) {
+		stuck(t, func(c *termConn) {
+			c.send(wireMsg{Type: msgStatus})
+			c.send(wireMsg{Type: msgEnded})
+			c.close()
+		})
+	})
+}
