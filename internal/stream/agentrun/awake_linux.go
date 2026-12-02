@@ -12,11 +12,12 @@ func awakeCommand(agent string) *exec.Cmd {
 		"--why="+agent+" is working", "sleep", "infinity")
 }
 
-// startAwake starts cmd so that it dies with this process: Pdeathsig fires
+// startAwake starts cmd in a process group of its own (killAwake ends its
+// child, sleep, with it) so that it dies with this process: Pdeathsig fires
 // when the starting thread exits, so a goroutine locked to its thread
 // starts it and waits for it.
 func startAwake(cmd *exec.Cmd) (chan struct{}, error) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGTERM}
 	started := make(chan error, 1)
 	done := make(chan struct{})
 	go func() {
@@ -33,4 +34,10 @@ func startAwake(cmd *exec.Cmd) (chan struct{}, error) {
 		return nil, err
 	}
 	return done, nil
+}
+
+// killAwake ends the inhibitor's process group: systemd-inhibit and the
+// sleep it runs, which a kill of systemd-inhibit alone would leave behind.
+func killAwake(cmd *exec.Cmd) {
+	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) //nolint:errcheck // it may have ended (the host it watched)
 }

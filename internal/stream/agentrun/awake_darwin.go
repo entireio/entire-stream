@@ -20,3 +20,8 @@ func startAwake(cmd *exec.Cmd) (chan struct{}, error) {
 	go func() { _ = cmd.Wait(); close(done) }() //nolint:errcheck // killed on purpose
 	return done, nil
 }
+
+// killAwake ends caffeinate (it runs no child).
+func killAwake(cmd *exec.Cmd) {
+	_ = cmd.Process.Kill() //nolint:errcheck // it may have ended (the host it watched)
+}

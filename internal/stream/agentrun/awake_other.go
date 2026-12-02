@@ -13,3 +13,5 @@ func awakeCommand(string) *exec.Cmd { return nil }
 func startAwake(*exec.Cmd) (chan struct{}, error) {
 	return nil, errors.New("no inhibitor on this OS")
 }
+
+func killAwake(*exec.Cmd) {}

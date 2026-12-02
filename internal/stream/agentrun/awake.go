@@ -68,6 +68,6 @@ func (a *keepAwake) stop() {
 	if cmd == nil {
 		return
 	}
-	_ = cmd.Process.Kill() //nolint:errcheck // it may have ended (the host it watched)
+	killAwake(cmd)
 	<-done
 }
