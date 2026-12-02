@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01Y6hmZmuGCZpTeu7xvZ5udX",
+  "agent_id": "ab04dc05113a17d8b",
+  "subagent_type": "general-purpose",
+  "task_description": "Web: Stop focus finding",
+  "token_usage": {
+    "input_tokens": 56,
+    "cache_creation_tokens": 93253,
+    "cache_read_tokens": 2528142,
+    "output_tokens": 13962,
+    "api_call_count": 27
+  },
+  "started_at": "2026-12-02T01:31:46.15404-08:00",
+  "completed_at": "2026-12-02T01:39:58.446031-08:00"
+}
