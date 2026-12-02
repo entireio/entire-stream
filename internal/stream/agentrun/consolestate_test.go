@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -29,8 +30,12 @@ func TestConsoleStateRoundTrip(t *testing.T) {
 	if err != nil || st.LastSeq != 7 || st.PID != 42 || !st.Running {
 		t.Fatalf("read back %+v %v", st, err)
 	}
-	if info, err := os.Stat(filepath.Join(repo, ConsoleDir, consoleID+".json")); err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("state file: %v %v", info, err)
+	info, err := os.Stat(filepath.Join(repo, ConsoleDir, consoleID+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 { // Windows has no Unix permission bits
+		t.Fatalf("state file mode %v, want 0600", info.Mode().Perm())
 	}
 }
 
