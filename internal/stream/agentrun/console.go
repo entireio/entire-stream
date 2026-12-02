@@ -234,6 +234,11 @@ func (f *following) restart(ctx context.Context) {
 		f.c.Status.Printf("follow %s session %s: %v", f.c.Agent, f.id, err)
 	}
 	f.s.Client.Close()
+	// Its result is taken: until a new follow starts, the current one
+	// reads as ended, so finish (and the next login's restart) don't wait
+	// for a follow that no longer runs.
+	f.result = make(chan error, 1)
+	f.result <- nil
 	// The current session: after a /clear, the one it continued in.
 	s, err := StartStreaming(ctx, f.c.Options, f.c.Project, f.id, f.c.Status, "entire stream "+f.c.Program+" --console")
 	if err != nil {

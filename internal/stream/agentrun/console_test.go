@@ -341,3 +341,50 @@ func TestRunConsoleStartFailureIsNotRunning(t *testing.T) {
 		t.Fatalf("state %+v %v, want not running", st, err)
 	}
 }
+
+// A restart whose new live stream fails to start leaves the console able
+// to end: finish (and a later login's restart) don't wait for a follow
+// that no longer runs.
+func TestFailedLoginRestartStillFinishes(t *testing.T) {
+	dir := streamtest.Checkout(t)
+	_, api := streamtest.NewConsole(t, streamtest.ConsoleOptions{})
+	streamtest.LiveEnv(t, dir, "", api, t.TempDir())
+	project, err := ResolveCheckout(t.Context(), ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := NewStatus(io.Discard, "Claude", "claude", "")
+	s, err := StartStreaming(t.Context(), Options{}, project, consoleID, status, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { s.Client.Close() }()
+	cfg := ConsoleConfig{Project: project, Status: status, Agent: "Claude", Program: "claude", SessionID: consoleID,
+		Follow: func(ctx context.Context, _ string, _ *LinkStarter, end <-chan struct{}) error {
+			select {
+			case <-ctx.Done():
+			case <-end:
+			}
+			return nil
+		}}
+	h := newHost(t.Context(), cfg, s.Client)
+	defer h.cancel()
+	f := &following{c: cfg, h: h, s: s, id: consoleID}
+	f.start(t.Context())
+	f.cause = func() error { return livestream.ErrUnauthorized } // the client stopped at a 401
+	// The new live stream can't start: its context is already over.
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	done := make(chan struct{})
+	go func() {
+		f.restart(ended)
+		f.restart(ended) // the login came back again
+		f.finish()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the console hangs after a failed restart")
+	}
+}
