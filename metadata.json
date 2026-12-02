@@ -1,0 +1,45 @@
+{
+  "cli_version": "0.13.6-nightly.202612010623.ed6f8d34f.0.20261201192019-87812dcc1fc0",
+  "checkpoint_id": "01M8TWGA3ZVP3TBDYSHGVQR8VN",
+  "strategy": "manual-commit",
+  "branch": "peyton/console-detach",
+  "checkpoints_count": 1,
+  "files_touched": null,
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 8,
+    "cache_creation_tokens": 6072,
+    "cache_read_tokens": 758316,
+    "output_tokens": 1760,
+    "api_call_count": 3,
+    "subagent_tokens": {
+      "input_tokens": 62,
+      "cache_creation_tokens": 41693,
+      "cache_read_tokens": 4493969,
+      "output_tokens": 17952,
+      "api_call_count": 30
+    }
+  },
+  "redaction": {
+    "replacements": 65457,
+    "layers": {
+      "betterleaks": 189,
+      "connection_string": 4,
+      "credential_key": 0,
+      "credential_value": 317,
+      "credentialed_uri": 33,
+      "entropy": 64988,
+      "key_context": 0,
+      "provider_token": 3,
+      "shell_stdin": 0
+    }
+  }
+}
