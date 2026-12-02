@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01VXjcGji8soFmkuHHV8ftCD",
+  "agent_id": "a54124365fc25827d",
+  "subagent_type": "general-purpose",
+  "task_description": "Stream: detach findings round 4",
+  "token_usage": {
+    "input_tokens": 116,
+    "cache_creation_tokens": 118442,
+    "cache_read_tokens": 6049829,
+    "output_tokens": 31271,
+    "api_call_count": 55
+  },
+  "started_at": "2026-12-02T01:31:46.153559-08:00",
+  "completed_at": "2026-12-02T01:44:23.457281-08:00"
+}

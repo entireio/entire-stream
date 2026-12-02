@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01L5XdWwMigGkYWojX9oxDkj",
+  "agent_id": "a6f1f356825d3d369",
+  "subagent_type": "general-purpose",
+  "task_description": "Web: follow-scroll timing fix",
+  "token_usage": {
+    "input_tokens": 64,
+    "cache_creation_tokens": 97420,
+    "cache_read_tokens": 2857435,
+    "output_tokens": 22628,
+    "api_call_count": 30
+  },
+  "started_at": "2026-12-02T01:40:21.151238-08:00",
+  "completed_at": "2026-12-02T01:48:43.613812-08:00"
+}
