@@ -5,14 +5,17 @@ package codex
 import (
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	agent "github.com/entireio/entire-stream/internal/codex"
+	"github.com/entireio/entire-stream/internal/stream/agentrun"
 	"github.com/entireio/entire-stream/internal/stream/streamtest"
 )
 
@@ -115,5 +118,58 @@ func TestCodexTUI(t *testing.T) {
 		if got := codexTUI(args); got != want {
 			t.Errorf("codexTUI(%q) = %v, want %v", args, got, want)
 		}
+	}
+}
+
+// codex quit while a turn ran (Codex goes on with it in the background):
+// the terminal hears the stream waits for the turn, and a Ctrl-C then
+// closes the session at once, without the rest of the turn, instead of
+// leaving it open (shown live with nothing following it).
+func TestCodexCtrlCDuringTheDrainClosesTheSession(t *testing.T) {
+	ch := make(chan os.Signal, 4) // keeps a SIGINT Launch doesn't take from killing the test
+	signal.Notify(ch, syscall.SIGINT)
+	t.Cleanup(func() { signal.Stop(ch) })
+	e := newCodexEnv(t, `sleep 0.3
+start
+add "$TURN"
+printf '%s\n' '{"timestamp":"2030-01-02T03:04:11.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t9"}}' >> "$FILE"
+sleep 0.3
+exit 0
+`)
+	t.Setenv("TURN", e.turnFile(t, 1, "hi"))
+	var term streamtest.SyncBuffer
+	done := make(chan error, 1)
+	go func() {
+		done <- run(t.Context(), []string{codexCmd}, strings.NewReader(""), &term, &term)
+	}()
+	deadline := time.Now().Add(15 * time.Second)
+	for !strings.Contains(term.String(), "Ctrl-C ends the session now") {
+		if time.Now().After(deadline) {
+			t.Fatalf("no drain notice on the terminal:\n%s", term.String())
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	time.Sleep(agentrun.InterruptGrace) // sooner, it is taken for a press that quit codex
+	sent := time.Now()
+	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("err = %v\n%s", err, term.String())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("entire stream codex did not return after the Ctrl-C\n%s", term.String())
+	}
+	if took := time.Since(sent); took > 3*time.Second {
+		t.Errorf("returned %v after the Ctrl-C, want promptly", took)
+	}
+	e.assertClosed(t, term.String())
+	if !strings.Contains(term.String(), "the stream is closed") {
+		t.Errorf("summary does not say the stream is closed:\n%s", term.String())
+	}
+	if !strings.Contains(term.String(), "without the rest of the turn Codex still runs") {
+		t.Errorf("the terminal is not told the rest of the turn isn't streamed:\n%s", term.String())
 	}
 }

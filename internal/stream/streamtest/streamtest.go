@@ -223,6 +223,27 @@ type Ingest struct {
 	bodies   map[string][]json.RawMessage // by session ID, the current stream's
 	streams  map[string][]string          // by session ID, each stream ID once
 	requests [][]byte                     // every request body received, in order
+	// closeDelay holds back a request carrying session.close this long
+	// before storing and acking it; one the client gives up on meanwhile
+	// (its request cancelled: livestream's Stop, which follows a flush
+	// given up on) stores nothing (DelayClose).
+	closeDelay time.Duration
+}
+
+// ingestEvent is one event of a request to the ingest.
+type ingestEvent struct {
+	Seq  int             `json:"seq"`
+	Kind string          `json:"kind"`
+	Body json.RawMessage `json:"body"`
+}
+
+// DelayClose makes the ingest answer a request carrying session.close only
+// after d, as a slow server does: a client that stops waiting meanwhile
+// leaves the session open.
+func (in *Ingest) DelayClose(d time.Duration) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	in.closeDelay = d
 }
 
 func NewIngest(t *testing.T) (*Ingest, string) {
@@ -253,16 +274,22 @@ func (in *Ingest) register(mux *http.ServeMux, gate func(http.ResponseWriter) bo
 // handleEvents stores a batch of a session's events and acks them.
 func (in *Ingest) handleEvents(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Events []struct {
-			Seq  int             `json:"seq"`
-			Kind string          `json:"kind"`
-			Body json.RawMessage `json:"body"`
-		} `json:"events"`
+		Events []ingestEvent `json:"events"`
 	}
 	body, err := io.ReadAll(r.Body)
 	if err != nil || json.Unmarshal(body, &req) != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		return
+	}
+	in.mu.Lock()
+	delay := in.closeDelay
+	in.mu.Unlock()
+	if delay > 0 && slices.ContainsFunc(req.Events, func(e ingestEvent) bool { return e.Kind == KindClose }) {
+		select {
+		case <-time.After(delay):
+		case <-r.Context().Done():
+			return // given up on: nothing stored
+		}
 	}
 	in.mu.Lock()
 	defer in.mu.Unlock()

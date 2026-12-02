@@ -1068,9 +1068,10 @@ first on `PATH` prints `/cygdrive/c/…` or `/c/…`, which is refused, naming
 Git for Windows.
 When `claude` exits the command closes `Follow`'s `end` (the settle, then
 `session.close` flushed within 5 s), closes the client and exits with
-`claude`'s exit code (128+N when a signal killed it). A SIGINT, SIGTERM or
-SIGHUP during that wind-down stops the streams at once, without closing
-them: the next run resumes them. Unacked events are
+`claude`'s exit code (128+N when a signal killed it). A SIGINT during
+that wind-down (past 2 s from the exit) lets it go on to `session.close`;
+a second one (past 2 s from the first), a SIGTERM or a SIGHUP stops the
+streams at once, without closing them: the next run resumes them. Unacked events are
 resent on the next run; a resume of a closed session starts a new stream
 that sends the whole transcript.
 
@@ -1255,10 +1256,13 @@ passed to codex as `resume <its
 id>` so codex resumes the session followed. When codex exits, the files are read until they have
 been quiet for 0.75 s (at most 5 s), and the session is closed. A turn
 still running then (Codex 0.167 goes on with it in the background after
-`/quit`) is streamed to its end first; the terminal says so, and Ctrl-C
-stops streaming and leaves the stream open. One whose session files don't grow for 5
-minutes is left the same way (the next `entire stream codex -- resume
-<id>` catches up). Refused:
+`/quit`) is streamed to its end first; the terminal says so. A Ctrl-C
+then is the user ending the session: it is closed at once, without the
+rest of the turn, and the terminal says so (the next `entire stream codex
+-- resume <id>` streams the session again, the rest included, as a new
+stream). One whose session files don't grow for 5 minutes (a long
+command, or a dead turn) is left open, not closed: nobody ended it (the
+next `entire stream codex -- resume <id>` catches up). Refused:
 other subcommands (`exec`, `review`, `fork`, …, and the hidden
 `cloud-tasks`, `execpolicy`, `stdio-to-uds` and `responses-api-proxy`),
 the resume picker, resuming by name, `resume --last` with `-i` images,
@@ -1604,8 +1608,16 @@ What a user meets (moved here from the README):
   reported). Each step streams once Codex saves it, complete: no word by
   word text or live command output (follow-up 84).
 - After any agent exits, a Ctrl-C within 2 s is taken for the presses that
-  quit it, and the session is closed as usual; a later Ctrl-C, SIGTERM or
-  SIGHUP stops the streams at once, leaving them open for the next run.
+  quit it, and the session is closed as usual. A later Ctrl-C winds the
+  session up now, and the terminal says so: the other agents' wind-down
+  (the settle, the final flush; OpenCode's last export) goes on to
+  `session.close`, and Codex's wait for a turn running in the background
+  ends, the session closed without the rest of the turn; so that no
+  session shows live with nothing following it. A
+  Ctrl-C within 2 s of that one is the same press doubled. A second one
+  later, a SIGTERM or a SIGHUP stops the streams at once, leaving them open
+  for the next run (`entire` kills the plugin 5 s after a SIGTERM or SIGHUP
+  it forwards).
 - A resumed Codex session's token usage starts again from zero, which the
   stored transcript reads as a counter going down: from then on its calls
   show no usage, live as in the checkpoint (follow-up 92). `list` shows at

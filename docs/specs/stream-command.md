@@ -85,7 +85,8 @@ variable.
    SIGTERM or SIGHUP is forwarded, a second one kills Claude.
 4. When `claude` exits: read the transcript's remaining lines (settle 750 ms of
    quiet, at most 5 s), send `session.close`, flush within 5 s, and exit with
-   Claude's exit code. A SIGINT, SIGTERM or SIGHUP meanwhile stops the
+   Claude's exit code. A SIGINT meanwhile (past 2 s) lets the close finish;
+   a second one (past 2 s from the first), a SIGTERM or a SIGHUP stops the
    streams at once, leaving them open. Status goes to the session's log in
    `.entire/tmp/logs/`; the terminal hears only of problems, after the run.
 
