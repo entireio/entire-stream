@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_012Eqhq55xaKfAADAj5AmjY7",
+  "agent_id": "abb45683d14947c36",
+  "task_description": "Fix web trail 25780 findings",
+  "token_usage": {
+    "input_tokens": 136,
+    "cache_creation_tokens": 244813,
+    "cache_read_tokens": 6795859,
+    "output_tokens": 22601,
+    "api_call_count": 61
+  },
+  "started_at": "2026-12-02T09:58:49.174281-08:00",
+  "completed_at": "2026-12-02T10:28:05.699604-08:00"
+}
