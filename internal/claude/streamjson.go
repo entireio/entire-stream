@@ -164,7 +164,10 @@ func (r *streamReader) parse(data []byte) []Output {
 		return nil
 	}
 	var out []Output
-	if l.SessionID != "" {
+	// A session ID that couldn't name a session (a path, a device name)
+	// never becomes the one /clear continues as: the host names its state
+	// files after it.
+	if l.SessionID != "" && validSessionID(l.SessionID) == nil {
 		if r.reset && r.session != "" && l.SessionID != r.session {
 			out = append(out, Output{Kind: OutReset, Text: l.SessionID})
 			r.reset = false
