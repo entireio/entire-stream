@@ -1329,3 +1329,16 @@ Edge cases, checks and tidying.
     fakes are shell scripts). Where: `agentrun/rundir_windows.go`,
     `peer_other.go`, `console.go` (`serveTerminals`), and Windows fakes
     for `streamtest`.
+
+- **129. Continue a session in the cloud.** _(Console)_ What: a session
+    that keeps running with the laptop closed: a cloud host that resumes
+    the session and serves the same host channel, so entire.com drives it
+    as it drives a local host. Why: detach keeps the host on the user's
+    machine, so a sleeping or closed laptop pauses the session (the page
+    shows it offline); decided on 2026-12-02 to follow v1. Where: a new
+    host kind behind the existing `host/*` contract (Appendix A of the
+    entire-api console plan; the page needs no change beyond the machine
+    shown), plus what it must solve: getting the branch and the unpushed
+    and uncommitted changes there, the agent's credentials and tool access,
+    resuming from the transcript, sandboxing and cost, and what happens to
+    the local copy. Its own spec, spike and plan.
