@@ -3,7 +3,7 @@
   "checkpoint_id": "01M8V1Q5JMKT5PH9E1MZBS8SPC",
   "session_id": "d1a45cbd-80bb-4c0e-9b3e-451d679f478b",
   "strategy": "manual-commit",
-  "created_at": "2026-12-02T09:35:19.01073Z",
+  "created_at": "2026-12-02T09:38:47.92592Z",
   "branch": "peyton/console-detach",
   "checkpoints_count": 4,
   "save_step_count": 630,
@@ -11,21 +11,21 @@
   "agent": "Claude Code",
   "model": "claude-opus-5-5",
   "turn_id": "07c60c046e85",
-  "checkpoint_transcript_start": 79195,
-  "transcript_lines_at_start": 79195,
-  "compact_transcript_start": 11609,
+  "checkpoint_transcript_start": 79343,
+  "transcript_lines_at_start": 79343,
+  "compact_transcript_start": 11627,
   "token_usage": {
-    "input_tokens": 28,
-    "cache_creation_tokens": 17822,
-    "cache_read_tokens": 3214390,
-    "output_tokens": 6872,
-    "api_call_count": 10,
+    "input_tokens": 0,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 0,
+    "output_tokens": 0,
+    "api_call_count": 0,
     "subagent_tokens": {
-      "input_tokens": 170,
-      "cache_creation_tokens": 321367,
-      "cache_read_tokens": 8598483,
-      "output_tokens": 23726,
-      "api_call_count": 76
+      "input_tokens": 142,
+      "cache_creation_tokens": 84898,
+      "cache_read_tokens": 6529185,
+      "output_tokens": 33131,
+      "api_call_count": 69
     }
   },
   "redaction": {
