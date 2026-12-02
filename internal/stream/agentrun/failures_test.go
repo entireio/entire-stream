@@ -25,7 +25,7 @@ func TestFailureCatalogue(t *testing.T) {
 		what, fix string
 	}{
 		{with(FailClaudeExited, func(f *Failure) { f.LastErrorLine = "Error: API key revoked" }),
-			"Claude stopped: Error: API key revoked", "Restart session on entire.com, or run " + ref + " in /home/dev/widgets on devbox"},
+			"Claude stopped: Error: API key revoked", "Run " + ref + " in /home/dev/widgets on devbox"},
 		{with(FailHostGone, nil), "Session ended unexpectedly on devbox", "Run " + ref + " in /home/dev/widgets"},
 		{with(FailOffline, nil), "Offline · devbox: the session is paused there", "Wake the machine or check its connection; it reconnects by itself"},
 		{with(FailNetwork, nil), "Reconnecting to Entire… (your session keeps running here)", ""},

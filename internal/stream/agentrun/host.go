@@ -297,10 +297,6 @@ func (h *host) fromWeb(cmd livestream.ConsoleCommand) {
 		if h.web {
 			h.resolve(cmd.RequestID, cmd.Decision == decisionAllow, cmd.Reason, viaWeb)
 		}
-	case "restart":
-		if h.web {
-			h.restart()
-		}
 	case "end":
 		if h.web {
 			h.end()
@@ -308,9 +304,9 @@ func (h *host) fromWeb(cmd livestream.ConsoleCommand) {
 	}
 }
 
-// deliver hands web prompt p to the deliverer (ack, save, write). While
-// the agent is stopped it is left in the server's inbox, unacknowledged:
-// the snapshot after a restart brings it back.
+// deliver hands web prompt p to the deliverer (ack, save, write). Once
+// the agent stopped it is left in the server's inbox, unacknowledged:
+// the next host's snapshot brings it back.
 func (h *host) deliver(p livestream.ConsoleCommand) {
 	if h.phase == phaseStopped {
 		return
@@ -323,9 +319,6 @@ func (h *host) deliver(p livestream.ConsoleCommand) {
 func (h *host) writePrompt(text string, seq int64) {
 	if err := h.cfg.Driver.Prompt(text); err != nil {
 		what := "Not written to " + h.cfg.Agent + ": " + text
-		if h.phase == phaseStopped {
-			what = "Not written to " + h.cfg.Agent + " (it is stopped): " + text
-		}
 		h.broadcast(wireMsg{Type: msgMessage, Line: &Line{Kind: lineFailure, Text: what}})
 		h.cfg.Status.Printf("console: cannot write a prompt to %s: %v", h.cfg.Program, err)
 		return
@@ -957,8 +950,7 @@ func (h *host) end() {
 }
 
 // exited: the agent is gone. A planned end finishes the session; an
-// unexpected exit is a failure, and with web control connected the host
-// stays for a restart (or /exit).
+// unexpected exit is a failure, whose fix resumes it, and ends it too.
 func (h *host) exited() (done bool) {
 	if h.ending {
 		return true
@@ -974,35 +966,7 @@ func (h *host) exited() (done bool) {
 	}
 	h.expirePermissions("session_end")
 	h.phase, h.exitCode = phaseStopped, max(x.Code, 1)
-	if h.web && h.downSince.IsZero() && !h.loginOut {
-		h.notice("Restart it from entire.com, or /exit to end the session")
-		return false // stay for a restart
-	}
 	return true
-}
-
-// restart starts the stopped agent again, resuming the session.
-func (h *host) restart() {
-	select {
-	case <-h.cfg.Driver.Done():
-	default:
-		return // still running
-	}
-	if err := h.cfg.Driver.Start(h.ctx, h.id, true, h.onReport); err != nil {
-		h.cfg.Status.Printf("console: restart %s: %v", h.cfg.Program, err)
-		return
-	}
-	h.lastErr, h.exitCode, h.phase, h.after = nil, 0, phaseIdle, afterRestart
-	if h.web { // a fresh snapshot brings the prompts left in the inbox while it was stopped
-		h.serve()
-		h.openChannel(nil)
-	}
-	go func() {
-		<-h.cfg.Driver.Done()
-		h.post(evExited{})
-	}()
-	h.notice("Restarted " + h.cfg.Agent)
-	h.dirty()
 }
 
 func (h *host) finish() error {

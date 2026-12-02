@@ -353,7 +353,7 @@ func TestConsoleFailureMessages(t *testing.T) {
 		id := c.run.SessionID(t)
 		c.say(t, "go")
 		c.waitOut(t, "✗ Claude stopped: Error: API key ")
-		c.waitOut(t, "  → Restart session on entire.com, or run entire stream claude:"+id+" in "+c.repo+" on "+c.machine+"\n")
+		c.waitOut(t, "  → Run entire stream claude:"+id+" in "+c.repo+" on "+c.machine+"\n")
 		if strings.Contains(c.out.String(), strings.Repeat("B", 90)) {
 			t.Fatal("the stderr line was shown unredacted")
 		}

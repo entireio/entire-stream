@@ -161,12 +161,24 @@ func TestRunConsoleNetworkMessages(t *testing.T) {
 	r.waitOut(t, "· Reconnected to Entire\n")
 }
 
-func TestRunConsoleAgentCrashThenRestart(t *testing.T) {
+// An agent that fails is a failure, sent to the page, and the session
+// ends with its exit status, web control or not: it resumes with the
+// command the failure names.
+func TestRunConsoleAgentCrashEnds(t *testing.T) {
 	r := startConsole(t, streamtest.ConsoleOptions{}, nil)
 	r.running(t)
+	streamtest.WaitFor(t, "connected", func() bool { return r.console.Connected(consoleID) })
 	r.driver.crash(AgentExit{Code: 1, LastLine: "Error: API key revoked"})
-	r.waitOut(t, "✗ Claude stopped: Error: API key revoked\n  → Restart session on entire.com, or run entire stream claude:"+consoleID+" in "+r.repo+" on devbox\n")
-	streamtest.WaitFor(t, "the failure event", func() bool { return r.console.EventBody(consoleID, "failure") != nil })
+	r.waitOut(t, "✗ Claude stopped: Error: API key revoked\n  → Run entire stream claude:"+consoleID+" in "+r.repo+" on devbox\n")
+	select {
+	case err := <-r.done:
+		r.done <- err // for the cleanup
+		if code, ok := errors.AsType[*ExitCodeError](err); !ok || code.Code != 1 {
+			t.Fatalf("RunConsole = %v, want claude's exit status 1", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the session did not end")
+	}
 	var failure struct {
 		Kind   string            `json:"kind"`
 		Values map[string]string `json:"values"`
@@ -177,9 +189,6 @@ func TestRunConsoleAgentCrashThenRestart(t *testing.T) {
 	if failure.Kind != "claude_exited" || failure.Values["lastErrorLine"] != "Error: API key revoked" || failure.Values["sessionId"] != consoleID {
 		t.Fatalf("failure %+v", failure)
 	}
-	r.console.WebRestart(consoleID)
-	streamtest.WaitFor(t, "the restart", func() bool { return r.driver.startCount() == 2 })
-	r.waitOut(t, "· Restarted Claude\n")
 }
 
 // Without web control, an agent that fails ends the session with its
@@ -330,29 +339,5 @@ func TestRunConsoleStartFailureIsNotRunning(t *testing.T) {
 	}
 	if st, err := readConsoleState(project.Repo, consoleID); err != nil || st.Running {
 		t.Fatalf("state %+v %v, want not running", st, err)
-	}
-}
-
-// A web prompt sent while Claude is stopped stays in the server's inbox
-// (not acknowledged) and is written once Claude runs again; a terminal
-// prompt then fails visibly.
-func TestRunConsolePromptsWhileStopped(t *testing.T) {
-	r := startConsole(t, streamtest.ConsoleOptions{}, nil)
-	r.running(t)
-	r.driver.crash(AgentExit{Code: 1, LastLine: "boom"})
-	r.waitOut(t, "✗ Claude stopped: boom\n")
-	r.typeLine(t, "are you there")
-	r.waitOut(t, "✗ Not written to Claude (it is stopped): are you there\n")
-	seq := r.console.WebPrompt(consoleID, "while stopped")
-	r.console.WebRestart(consoleID)
-	streamtest.WaitFor(t, "the prompt after the restart", func() bool {
-		p, _, _ := r.driver.got()
-		return slices.Contains(p, "while stopped")
-	})
-	if got := r.console.Acks(); !slices.Equal(got, []int64{seq}) {
-		t.Fatalf("acks %v, want [%d]", got, seq)
-	}
-	if p, _, _ := r.driver.got(); slices.Contains(p, "are you there") {
-		t.Fatalf("prompts %q: the stopped agent took one", p)
 	}
 }

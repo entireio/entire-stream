@@ -60,7 +60,7 @@ func (f Failure) Message() (what, fix string) {
 	rerun := "rerun entire stream " + f.Program + " --console"
 	switch f.Kind {
 	case FailClaudeExited:
-		return f.Agent + " stopped: " + f.LastErrorLine, "Restart session on entire.com, or run " + f.ref() + " in " + f.Path + " on " + f.Machine
+		return f.Agent + " stopped: " + f.LastErrorLine, "Run " + f.ref() + " in " + f.Path + " on " + f.Machine
 	case FailHostGone:
 		return "Session ended unexpectedly on " + f.Machine, "Run " + f.ref() + " in " + f.Path
 	case FailOffline:

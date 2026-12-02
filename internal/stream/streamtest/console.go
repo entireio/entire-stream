@@ -112,7 +112,7 @@ var (
 	eventKey      = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 	// webCommands are the logged page commands the channel sends (and
 	// replays after Last-Event-ID).
-	webCommands = map[string]string{"interrupt.requested": "interrupt", "restart.requested": "restart", "end.requested": "end"}
+	webCommands = map[string]string{"interrupt.requested": "interrupt", "end.requested": "end"}
 )
 
 // NewConsole serves the ingest and, unless o.Old, the console host routes.
@@ -617,9 +617,6 @@ func (c *Console) webCommand(id, kind string, body map[string]string) {
 func (c *Console) WebInterrupt(id, turnID string) {
 	c.webCommand(id, "interrupt", map[string]string{"turnId": turnID})
 }
-
-// WebRestart is the page's restart.
-func (c *Console) WebRestart(id string) { c.webCommand(id, "restart", map[string]string{}) }
 
 // WebEnd is the page's end.
 func (c *Console) WebEnd(id string) { c.webCommand(id, "end", map[string]string{}) }

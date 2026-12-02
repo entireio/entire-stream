@@ -219,7 +219,7 @@ func TestHostChannelLastEventIDIsTheLastCommands(t *testing.T) {
 		case 1:
 			sse(t, w, "reconnect", "", `{"reason":"max_duration"}`)
 		case 2:
-			sse(t, w, "restart", "61", `{"via":"web"}`)
+			sse(t, w, "interrupt", "61", `{"turnId":"t1","by":"web"}`)
 			sse(t, w, "reconnect", "", `{"reason":"max_duration"}`)
 		default:
 			<-r.Context().Done()
@@ -239,7 +239,7 @@ func TestHostChannelLastEventIDIsTheLastCommands(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	if fmt.Sprint(seen) != "[ 50 61]" {
-		t.Fatalf("Last-Event-IDs %q, want none, the first snapshot's 50, then the restart's 61 (not the second snapshot's 60)", seen)
+		t.Fatalf("Last-Event-IDs %q, want none, the first snapshot's 50, then the interrupt's 61 (not the second snapshot's 60)", seen)
 	}
 }
 

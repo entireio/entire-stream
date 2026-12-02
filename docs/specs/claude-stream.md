@@ -1098,7 +1098,7 @@ the wire shapes are entire-api's console plan's Appendix A. Built (PR 1):
 - **The host.** It claims the session (`host/state` with its `hostId`; a
   `409 host_connected` refuses a second host, naming its machine), then
   follows the host channel (snapshot, prompts, permission proposals,
-  interrupt, restart, end; `Last-Event-ID` is the last command's id). The
+  interrupt, end; `Last-Event-ID` is the last command's id). The
   heartbeat is `host/state` every 15 s and on every change.
 - **Prompts.** Typed in the terminal or sent from the page, written to
   Claude at once, also mid-turn (it reads them after the current step).
@@ -1125,8 +1125,9 @@ the wire shapes are entire-api's console plan's Appendix A. Built (PR 1):
   agent's last stderr line, redacted). An entire-api without the console
   routes leaves streaming only (said unless `--no-web`); an expired login
   keeps the session running and retries every 15 s; a dropped channel
-  reconnects with backoff. Claude exiting is a `failure`; with web control
-  connected the host stays for **Restart session**.
+  reconnects with backoff. Claude exiting is a `failure` whose fix is
+  `entire stream claude:<id>` in its checkout on its machine (there is no
+  web restart), and it ends the session with Claude's exit status.
 - **Ending.** `/exit`, Ctrl-D (PR 1), or the page's end: a running turn is
   interrupted and its result awaited, stdin closed, the process group
   stopped after 10 s; permissions expire, `terminal.detached`, the state
