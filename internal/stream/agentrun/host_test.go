@@ -658,6 +658,12 @@ func TestHostLoopNeverWaitsForTheDeliverer(t *testing.T) {
 	t.Cleanup(h.cancel)
 	console.HoldAcks(true)
 	t.Cleanup(func() { console.HoldAcks(false) })
+	// As RunConsole does before the host serves: the deliverer, which may
+	// start only after the test ends, then reads the state without
+	// creating its folder in the checkout being removed.
+	if err := updateConsoleState(project.Repo, consoleID, func(st *consoleState) { st.Running = true }); err != nil {
+		t.Fatal(err)
+	}
 	h.web = true
 	h.serve() // the deliverer, its first ack held
 	handed := make(chan struct{})
