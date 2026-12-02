@@ -105,6 +105,15 @@ func TestDoubleCtrlCAfterExitStillWindsUp(t *testing.T) {
 	}
 }
 
+// A SIGTERM right after the winding-up Ctrl-C (within InterruptGrace, where
+// a second Ctrl-C would be ignored) still stops the streams at once.
+func TestTerminationDuringTheCtrlCGraceStopsAtOnce(t *testing.T) {
+	quit, cancelled := launchExited(t, 300*time.Millisecond, syscall.SIGINT, syscall.SIGTERM)
+	if !quit || !cancelled {
+		t.Fatalf("quit = %v, cancelled = %v; want both", quit, cancelled)
+	}
+}
+
 // A SIGTERM or SIGHUP after the agent exited stops the streams at once:
 // whoever sent it kills `entire` a few seconds later.
 func TestTerminationAfterExitStopsAtOnce(t *testing.T) {

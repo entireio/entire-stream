@@ -1249,8 +1249,13 @@ Edge cases, checks and tidying.
     (the terminal sends it one too), and OpenCode's wind-down (the settle,
     a last export of 1 to 3 s on 1.19, the flush) can take longer, so a
     double Ctrl-C at quit can leave an OpenCode session open on the server,
-    shown live until it expires. Seen live on OpenCode 1.19.6. Where:
-    `agentrun` (`Launch`), or the plugin's minimum CLI version.
+    shown live until it expires. Seen live on OpenCode 1.19.6. Such a CLI
+    also prints "Failed to run plugin entire-stream: context canceled" and
+    exits 1 after a Ctrl-C that wound the session up cleanly (checked
+    2026-12-01 with a 2026-10-28 nightly: the session closed, the message
+    showed). cli#3211 is merged (2026-11-26); what is left is a CLI release
+    that contains it, then requiring it. Where: `agentrun` (`Launch`), or
+    the plugin's minimum CLI version.
 
 - **114. Downstream messages through the agent's TTY.** _(Command shape)_ What:
     deliver messages from entire-api to a streamed session through the

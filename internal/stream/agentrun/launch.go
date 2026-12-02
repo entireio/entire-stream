@@ -57,9 +57,9 @@ type LaunchConfig struct {
 // (SIGINT) during that wind-down winds the session up now (c.Quit; the
 // terminal hears so) and a second one stops the streams at once, leaving
 // them open for the next run; a Ctrl-C within InterruptGrace of the exit,
-// or of that first one, is the same press doubled, and is ignored. A SIGTERM or SIGHUP stops
-// the streams at once, leaving them open: whoever sent it (`entire`
-// forwards one) kills this process a few seconds later.
+// or of that first one, is the same press doubled, and is ignored. A
+// SIGTERM or SIGHUP stops the streams at once, leaving them open: whoever
+// sent it (`entire` forwards one) kills this process a few seconds later.
 func Launch(ctx context.Context, c LaunchConfig) error {
 	cmd := exec.CommandContext(context.WithoutCancel(ctx), c.Bin, c.Args...) //nolint:gosec // the user's agent and arguments
 	if err := prepareAgent(cmd); err != nil {
@@ -140,7 +140,7 @@ func Launch(ctx context.Context, c LaunchConfig) error {
 				// now, so that it doesn't show live with nothing following
 				// it. The agent's TUI is gone: the terminal hears so too.
 				closingAt = time.Now()
-				msg := "Ctrl-C: winding up the session's stream (a Ctrl-C more than 2 s from now stops at once and leaves it open)"
+				msg := fmt.Sprintf("Ctrl-C: winding up the session's stream (a Ctrl-C more than %v from now stops at once and leaves it open)", InterruptGrace)
 				c.Status.Line(msg)
 				fmt.Fprintln(c.Errout, msg)
 				if c.Quit != nil {
