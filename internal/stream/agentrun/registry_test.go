@@ -52,6 +52,40 @@ func TestRegistryListsLiveHostsAndDropsStaleOnes(t *testing.T) {
 	}
 }
 
+// A host finds its own entry in the registry (it registers before it
+// connects): only another process's entry is another host running.
+func TestOtherHostRunningIsNotThisHost(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	t.Setenv("TMPDIR", t.TempDir())
+	dir, err := RunDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := exec.CommandContext(t.Context(), "sleep", "60") // another live process
+	if err := other.Start(); err != nil {
+		t.Skip("no sleep to stand for another host:", err)
+	}
+	t.Cleanup(func() { _ = other.Process.Kill(); _ = other.Wait() }) //nolint:errcheck // killed at the end
+	for session, pid := range map[string]int{"s-self": os.Getpid(), "s-other": other.Process.Pid} {
+		e := HostEntry{Session: session, Agent: "Claude", Program: "claude", PID: pid, Socket: SocketPath(dir, session)}
+		if err := os.WriteFile(e.Socket, nil, 0o600); err != nil { // stands for the socket
+			t.Fatal(err)
+		}
+		if err := RegisterHost(e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if otherHostRunning("s-self") {
+		t.Error("this process's own entry reads as another host")
+	}
+	if !otherHostRunning("s-other") {
+		t.Error("another process's entry doesn't read as a host running")
+	}
+	if otherHostRunning("s-none") {
+		t.Error("no entry reads as a host running")
+	}
+}
+
 // A session's host is found only through this user's registry, and only
 // with its socket in the per-user folder: a socket path from the checkout
 // (a crafted console state) or an entry pointing elsewhere is never

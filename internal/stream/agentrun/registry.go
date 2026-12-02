@@ -117,3 +117,11 @@ func FindHost(session string) (HostEntry, bool) {
 	}
 	return hosts[i], true
 }
+
+// otherHostRunning reports whether a host of session other than this
+// process runs on this machine: a host registers itself before it
+// connects, so its own entry says nothing about another.
+func otherHostRunning(session string) bool {
+	e, ok := FindHost(session)
+	return ok && e.PID != os.Getpid()
+}
