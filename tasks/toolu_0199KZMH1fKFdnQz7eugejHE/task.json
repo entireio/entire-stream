@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_0199KZMH1fKFdnQz7eugejHE",
+  "agent_id": "ae512b49d1fe704a1",
+  "subagent_type": "general-purpose",
+  "task_description": "Stream: CI, conflicts, findings",
+  "token_usage": {
+    "input_tokens": 160,
+    "cache_creation_tokens": 154761,
+    "cache_read_tokens": 8860999,
+    "output_tokens": 30432,
+    "api_call_count": 78
+  },
+  "started_at": "2026-12-02T00:31:16.975565-08:00",
+  "completed_at": "2026-12-02T00:54:09.81479-08:00"
+}

@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01FVF6BGi9oduwZ8fTBEveaP",
+  "agent_id": "a80b5f78212f692cd",
+  "subagent_type": "general-purpose",
+  "task_description": "Web: third-round findings",
+  "token_usage": {
+    "input_tokens": 46,
+    "cache_creation_tokens": 84292,
+    "cache_read_tokens": 1862074,
+    "output_tokens": 9542,
+    "api_call_count": 21
+  },
+  "started_at": "2026-12-02T00:59:20.741738-08:00",
+  "completed_at": "2026-12-02T01:01:30.755489-08:00"
+}
