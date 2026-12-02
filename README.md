@@ -239,9 +239,12 @@ streamed claude:<id>: 120 events delivered in 5m12s; the stream is closed
 - **Status**: `entire stream list` shows each session's `STREAMER`
   (`running (pid N)` or `stopped`), events sent and acknowledged, and
   whether the server lacks part of the transcript (`1.2 MiB out of date`).
-- **Interrupted streams**: a crash or signal leaves the stream open;
-  resuming the session under `entire stream` picks up from the last
-  acknowledged event.
+- **Interrupted streams**: a crash, a SIGTERM or SIGHUP, or a second
+  Ctrl-C after the agent quit leaves the stream open; resuming the session
+  under `entire stream` picks up from the last acknowledged event. One
+  Ctrl-C after the agent quit ends the session instead (for Codex, without
+  the rest of a turn it still runs in the background; resuming the session
+  streams it).
 - **Environment**: Entire passes plugins only some variables. Agent homes and
   API keys set in your shell (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`,
   `OPENAI_API_KEY`, …) need forwarding, for example

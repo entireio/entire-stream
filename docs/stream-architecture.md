@@ -555,6 +555,8 @@ session of the launch folder, which the command repeats in the summary.
   haven't grown for 0.75 s, or they haven't grown for `Config.TurnIdle`
   (5 minutes: the stream then stops, open); other sessions' writes don't
   count, and a file that can't be read for now keeps the turn running.
+  `Config.Quit` (a Ctrl-C once codex exited: the user ends the session)
+  ends the drain at once, without the rest of the turn, and says so.
   Then `sessionsource.End`. Which CLI adapter to build
   (`transcript.NewCodexRolloutAdapter`). A file removed or renamed (seen
   when it can't be opened at the next reaction) stops the follow with
