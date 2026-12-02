@@ -88,6 +88,10 @@ var (
 	networkLong = 2 * time.Minute  // a drop this long gets the fix
 	loginRetry  = 15 * time.Second // the channel's retry after a 401
 
+	forbiddenRetry = 250 * time.Millisecond // the first wait after an unconfirmed forbidden; doubles, up to forbiddenMax
+	forbiddenMax   = 30 * time.Second
+	channelStable  = time.Minute // a channel open this long resets forbiddenRetry's doubling
+
 	notOpenRetry = 2 * time.Second  // the longest wait for a session to open (404 no_live_session)
 	endTimeout   = 30 * time.Second // the longest an agent's End may take when the host's context ended
 )
@@ -838,7 +842,9 @@ func (h *host) openChannelFor(ctx context.Context, id string, first chan<- error
 		}
 	}
 	go func() {
+		wait := forbiddenRetry
 		for {
+			opened := time.Now()
 			err := h.client().HostChannel(ctx, id, h.hostID, func(cmd livestream.ConsoleCommand) { h.post(evWeb{id, cmd}) },
 				func(err error) {
 					answer(err)
@@ -849,7 +855,19 @@ func (h *host) openChannelFor(ctx context.Context, id string, first chan<- error
 				return // the session's channel ended
 			}
 			if errors.Is(err, livestream.ErrChannelForbidden) && !h.forbiddenConfirmed(ctx, id) {
-				continue // a transient refusal: the channel comes back
+				// A transient refusal: the channel comes back, after a
+				// wait that grows while the channel keeps being refused
+				// (host/state allowed, the channel not: no tight loop).
+				if time.Since(opened) >= channelStable {
+					wait = forbiddenRetry
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(wait):
+				}
+				wait = min(wait*2, forbiddenMax)
+				continue
 			}
 			h.post(evChannel{err})
 			if !errors.Is(err, livestream.ErrUnauthorized) {

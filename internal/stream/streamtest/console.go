@@ -42,6 +42,7 @@ type Console struct {
 	unauthorized bool
 	refuseChan   int           // a status the channel answers (RefuseChannel), 0: none
 	refuseState  int           // a status host/state answers (RefuseState), 0: none
+	forbidChan   bool          // every channel ends with forbidden after its snapshot (ForbidChannel)
 	stateRefused int           // the host/state calls refused so
 	acksHeld     chan struct{} // while set, acks wait until it closes (HoldAcks)
 	down         bool
@@ -303,6 +304,18 @@ func (c *Console) channel(w http.ResponseWriter, r *http.Request) {
 	writeFrame(w, consoleFrame{"snapshot", 0, snap}) // no id: the cursor is the body's lastEventId
 	for _, f := range replay {
 		writeFrame(w, f)
+	}
+	c.mu.Lock()
+	forbid := c.forbidChan
+	c.mu.Unlock()
+	if forbid {
+		writeFrame(w, consoleFrame{event: "forbidden", data: `{"reason":"access_revoked"}`})
+		c.mu.Lock()
+		if c.channels[id] == ch {
+			delete(c.channels, id)
+		}
+		c.mu.Unlock()
+		return
 	}
 	for {
 		select {
@@ -694,6 +707,15 @@ func (c *Console) Forbid(id string) {
 		close(ch)
 		delete(c.channels, id)
 	}
+}
+
+// ForbidChannel makes every host channel end with a forbidden event
+// right after its snapshot (v true), while host/state still answers: an
+// auth mismatch between the two routes.
+func (c *Console) ForbidChannel(v bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.forbidChan = v
 }
 
 // RefuseChannel makes the host channel answer status (403, 422, …) from

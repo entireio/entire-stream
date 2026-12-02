@@ -4,8 +4,10 @@ package claude
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os/exec"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -212,5 +214,48 @@ func TestHeadlessNudgesOnEveryLine(t *testing.T) {
 	case <-nudge:
 	case <-time.After(10 * time.Second):
 		t.Fatal("no nudge")
+	}
+}
+
+// A line longer than the reader keeps (a minified stack trace on stderr,
+// a huge tool result on stdout) never stops the reading: the pipe is read
+// to its end, so Claude never blocks writing, and the lines after it count.
+func TestHeadlessReadsPastAnOverlongLine(t *testing.T) {
+	limit := maxStdoutLine
+	maxStdoutLine = 1 << 10
+	t.Cleanup(func() { maxStdoutLine = limit })
+	long := strings.Repeat("x", 2<<20) + "\n"
+	h := &Headless{}
+	var got []Output
+	write := func(t *testing.T, read func(io.Reader), text string) {
+		t.Helper()
+		r, w := io.Pipe()
+		done := make(chan struct{})
+		go func() { defer close(done); read(r) }()
+		wrote := make(chan error, 1)
+		go func() {
+			_, err := io.WriteString(w, text)
+			_ = w.Close()
+			wrote <- err
+		}()
+		select {
+		case err := <-wrote:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(10 * time.Second):
+			_ = r.Close()
+			t.Fatal("the writer blocked: the reader stopped at the long line")
+		}
+		<-done
+	}
+	write(t, h.readStderr, "loading\n"+long+"Error: API key revoked\n")
+	if h.LastStderr() != "Error: API key revoked" {
+		t.Fatalf("last stderr %q", h.LastStderr())
+	}
+	write(t, func(r io.Reader) { h.readStdout(r, func(o Output) { got = append(got, o) }) },
+		long+`{"type":"system","subtype":"init","session_id":"S1","claude_code_version":"2.1.333","slash_commands":[]}`+"\n")
+	if len(got) != 1 || got[0].Kind != OutInit || got[0].Init.Version != "2.1.333" {
+		t.Fatalf("outputs %+v", got)
 	}
 }

@@ -2,6 +2,7 @@ package claude
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -180,19 +181,54 @@ func StartHeadless(cfg HeadlessConfig, on func(Output)) (*Headless, error) {
 
 func (h *Headless) readStdout(r io.Reader, on func(Output)) {
 	var reader streamReader
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 64<<10), 64<<20)
-	for sc.Scan() {
+	readLines(r, maxStdoutLine, func(line []byte, cut bool) {
 		if h.cfg.Nudge != nil {
 			select {
 			case h.cfg.Nudge <- struct{}{}:
 			default:
 			}
 		}
-		for _, o := range reader.parse(sc.Bytes()) {
+		if cut {
+			return // a part of a JSON line parses as nothing
+		}
+		for _, o := range reader.parse(line) {
 			h.track(o)
 			on(o)
 		}
+	})
+}
+
+// The longest lines kept whole; tests shorten them.
+var (
+	maxStdoutLine = 64 << 20
+	maxStderrLine = 4 << 10
+)
+
+// readLines calls line with each of r's lines, without its line ending,
+// until r ends: a line longer than limit comes as its first limit bytes,
+// cut true, the rest read and dropped. It reads r to its end whatever the
+// lines, so Claude never blocks writing to a pipe no one reads.
+func readLines(r io.Reader, limit int, line func(b []byte, cut bool)) {
+	br := bufio.NewReaderSize(r, 64<<10)
+	var buf []byte
+	cut := false
+	for {
+		chunk, err := br.ReadSlice('\n')
+		if room := limit - len(buf); len(chunk) > room {
+			buf, cut = append(buf, chunk[:max(room, 0)]...), true
+		} else {
+			buf = append(buf, chunk...)
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue // the line goes on
+		}
+		if err == nil || len(buf) > 0 {
+			line(bytes.TrimSuffix(bytes.TrimSuffix(buf, []byte("\n")), []byte("\r")), cut)
+		}
+		if err != nil {
+			return // io.EOF, or the pipe closed
+		}
+		buf, cut = buf[:0], false
 	}
 }
 
@@ -214,18 +250,14 @@ func (h *Headless) track(o Output) {
 	}
 }
 
-const maxStderrLine = 4 << 10
-
 func (h *Headless) readStderr(r io.Reader) {
-	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 0, 4<<10), 1<<20)
-	for sc.Scan() {
-		if s := strings.TrimSpace(sc.Text()); s != "" {
+	readLines(r, maxStderrLine, func(b []byte, _ bool) {
+		if s := strings.TrimSpace(string(b)); s != "" {
 			h.lastMu.Lock()
 			h.last = cut(s, maxStderrLine)
 			h.lastMu.Unlock()
 		}
-	}
+	})
 }
 
 func cut(s string, n int) string {
