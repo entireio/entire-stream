@@ -268,7 +268,10 @@ func TestInstallRefusesDeepNestingQuickly(t *testing.T) {
 		write(t, repo, "AGENTS.md", c.agents)
 		start := time.Now()
 		_, err := Install(repo, Options{})
-		if took := time.Since(start); took > 2*time.Second {
+		// Each takes milliseconds; unguarded, the hostile ones took 18 s
+		// and more. 10 s leaves room for a loaded CI runner under -race
+		// (2.6 s seen for "just enough").
+		if took := time.Since(start); took > 10*time.Second {
 			t.Errorf("%s: took %v", name, took)
 		}
 		if refused := err != nil && strings.Contains(err.Error(), "nests more than"); refused != c.refused {
