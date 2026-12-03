@@ -1,0 +1,7 @@
+{
+  "tool_use_id": "toolu_01TYwRAs5Lv8KzHG33QRnThY",
+  "agent_id": "a0b9a2e99f29fa5ac",
+  "subagent_type": "general-purpose",
+  "task_description": "Stream lifecycle fixes and drift",
+  "started_at": "2026-12-02T19:22:12.891764-08:00"
+}
