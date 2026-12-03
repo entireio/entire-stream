@@ -7,9 +7,9 @@ streams.
 - `cmd/entire-stream`: the `entire stream` external command (`entire stream
   claude`, `entire stream pi`, `entire stream droid`, `entire stream cursor`,
   `entire stream codex`, `entire stream opencode`, `entire stream claude
-  --console [--no-web]` (Claude driven headless under a session host),
-  `entire stream <agent>:<id>` (a shortcut for the agent's resume; a
-  Claude console session resumes in the console), `entire stream list
+  --console` (Claude driven headless under a session host),
+  `entire stream <agent>:<id>` (a shortcut for the agent's resume),
+  `entire stream list
   [--live]`, `entire stream agent-help`, `entire stream agent-guide`,
   `entire stream init-agents [--pi]`). It installs no hooks; the one agent
   extension, Pi's, is written only on `init-agents --pi`.

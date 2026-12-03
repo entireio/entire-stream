@@ -179,17 +179,17 @@ followed by every command's help. `--context NAME` (or
 ### Console
 
 ```sh
-entire stream claude --console            # Claude headless under a session host
-entire stream claude --console --no-web   # the web only watches
-entire stream claude:<id>                 # a console session resumes in the console
+entire stream claude --console                      # Claude headless under a session host
+entire stream claude --console -- --resume <id>     # resume a session in the console
 ```
 
 With `--console`, Claude Code (2.1.333 or newer) runs headless: type
 prompts in this terminal or on the session's page on entire.com, answer
-its permission requests in either (`a` allows, `d [reason]` denies; the
-first answer wins), interrupt it with Ctrl-C or from the page, Tab
-completes its commands, and `/exit` (or Ctrl-D) ends the session. The
-transcript streams as without it.
+its permission requests in either (`y` allows, `n [reason]` denies; the
+first answer wins), interrupt it with Ctrl-C or from the page, and
+`/exit` (or Ctrl-D) ends the session. Slash commands go to Claude as
+typed; `/clear` isn't available in the console yet. The transcript
+streams as without it.
 
 ### Resuming a session
 

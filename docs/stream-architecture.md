@@ -268,11 +268,10 @@ only when `end` is closed; its subagents end with it.
 **The headless driver (`--console`):** `HeadlessArgs`, `Version` and
 `StartHeadless` run Claude with stream-JSON on stdin and stdout (`-p
 --input-format stream-json --output-format stream-json --verbose
---permission-prompt-tool stdio --replay-user-messages`); its stdout is read
-into the package's own `Output` types (`streamjson.go`: init and commands,
-the replay of a prompt taken in, messages with their subagent, permission
-requests, background tasks, a turn's result, local command replies,
-`/clear`'s reset), and `Send`, `Interrupt`, `Allow`, `Deny` and `End`
+--permission-prompt-tool stdio`); its stdout is read into the package's
+own `Output` types (`streamjson.go`: init, messages with their subagent,
+permission requests, background tasks, a turn's result, local command
+replies), and `Send`, `Interrupt`, `Allow`, `Deny` and `End`
 write to it. It never answers with a settings suggestion. Each stdout
 line nudges `Follow` (`Config.Nudge`), so the transcript, still the only
 uploaded content, goes out without waiting for a file notification. It
@@ -876,11 +875,16 @@ written (`deliverer`: ack, save the seq in `.entire/tmp/console/<id>.json`,
 write), so a crash loses a prompt rather than doubling it. Calls to
 entire-api go through one ordered queue (`callQueue`: retried, a 4xx
 refusal reported and dropped), so a permission's open always precedes its
-resolve. The terminal is a client of the host over JSON lines on an
-in-memory pipe (`consoleproto.go`), the same protocol PR 2 puts on a
-per-user socket. The failure catalogue (`failures.go`) gives every failure
-its text and fix with real values, and its keys and values to the control
-log.
+resolve. Every retry in the host waits on one backoff (`retry.go`). The
+terminal is a client of the host over JSON lines on an in-memory pipe
+(`consoleproto.go`), the same protocol PR 2 puts on a per-user socket.
+What terminals show is one numbered message list (`msglist.go`): the loop
+appends, each terminal's writer reads from its own bookmark (`termconn.go`),
+and one that attaches or falls behind the kept entries gets the current
+state first; nothing waits on a terminal and none is dropped for being
+slow. The failure catalogue (`failures.go`) gives the contract's six
+kinds their text and fix with real values, and their keys and values to
+the control log.
 
 ## Where future additions go
 
