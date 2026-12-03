@@ -50,7 +50,7 @@ func startConsoleIn(t *testing.T, dir string, mutate func(*ConsoleConfig)) *runC
 	r := &runConsoleRig{console: console, driver: newFakeDriver(), repo: project.Repo, in: inW, out: &syncWriter{w: &bytes.Buffer{}}, done: make(chan error, 1)}
 	cfg := ConsoleConfig{Project: project, Status: NewStatus(r.out, "Claude", "claude", ""), Agent: "Claude", Product: "Claude Code",
 		Program: "claude", SessionID: consoleID, Driver: r.driver, Machine: "devbox", MinVersion: "2.1.333",
-		Update: "claude update", Install: "curl -fsSL https://claude.ai/install.sh | bash", In: inR, Out: r.out,
+		Failures: testFailures, In: inR, Out: r.out,
 		Follow: func(ctx context.Context, _ string, _ *LinkStarter, end <-chan struct{}) error {
 			select {
 			case <-ctx.Done():
@@ -301,7 +301,7 @@ func TestFailedLoginRestartStillFinishes(t *testing.T) {
 		}}
 	h := newHost(t.Context(), cfg, s.Client)
 	defer h.cancel()
-	f := &following{c: cfg, h: h, s: s, id: consoleID}
+	f := &following{c: cfg, h: h, s: s, id: consoleID, g: &group{}}
 	f.start(t.Context())
 	f.cause = func() error { return livestream.ErrUnauthorized } // the client stopped at a 401
 	// The new live stream can't start: its context is already over.
@@ -309,8 +309,8 @@ func TestFailedLoginRestartStillFinishes(t *testing.T) {
 	cancel()
 	done := make(chan struct{})
 	go func() {
-		f.restart(ended)
-		f.restart(ended) // the login came back again
+		f.restart(ended, ended)
+		f.restart(ended, ended) // the login came back again
 		f.finish()
 		close(done)
 	}()

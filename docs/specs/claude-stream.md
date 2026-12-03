@@ -1112,11 +1112,16 @@ the wire shapes are entire-api's console plan's Appendix A. Built (PR 1):
   commands go to Claude as typed and Claude's own reply is shown, its
   "isn't available in this environment" included. `/clear` is refused
   with one line ("/clear isn't available in the console yet: exit and
-  start a new console.") and never reaches Claude.
+  start a new console.") and never reaches Claude: the Claude command
+  names it in the host's `Refuse` (a command and the line it answers).
+  A refused web prompt is acked and read (`prompt.read`), so the page
+  doesn't leave it waiting.
 - **Permissions.** Shown in every terminal; the first answer to reach the
   host is applied and resolved at entire-api with where it came from
   (`via`); a later answer changes nothing, and the resolution is shown
-  everywhere. Open requests expire at the turn's end and the session's.
+  everywhere. Open requests expire at the turn's end and the session's,
+  but a running background subagent's, which waits past its turn's end
+  until it is answered or the subagent ends.
   Summaries are redacted and cut to 16 KiB before they leave the host. No
   "always allow".
 - **Control log.** The host posts `prompt.sent` (terminal), `prompt.read`
@@ -1128,8 +1133,10 @@ the wire shapes are entire-api's console plan's Appendix A. Built (PR 1):
 - **Failures.** Six kinds, the contract's: `claude_exited`, `offline`
   (the server's: the host's heartbeats stopped), `login_expired`,
   `claude_version`, `repo_not_onboarded`, `already_running`. The
-  catalogue (`agentrun/failures.go`) gives each its text and fix with
-  real values; a failure carries `sessionId`, `path`, `machine`,
+  catalogue (`agentrun/failures.go`) gives the console's own four their
+  text and fix with real values; Claude's two (`claude_exited`,
+  `claude_version`) are the Claude command's (`stream/claude/failures.go`,
+  given to the host as its `AgentFailures`); a failure carries `sessionId`, `path`, `machine`,
   `version` and `minVersion` only. Claude's last stderr line is shown in
   the terminal and kept in the local log, never sent. An expired login
   keeps the session running and is a state: the host retries it until it
@@ -1137,13 +1144,23 @@ the wire shapes are entire-api's console plan's Appendix A. Built (PR 1):
   ("Reconnecting to Entire…"), not a failure. Claude exiting is a
   `failure` whose fix is `entire stream claude:<id>` in its checkout on
   its machine (there is no web restart), and it ends the session with
-  Claude's exit status.
+  Claude's exit status; so is Claude crashing while the session ends (a
+  non-zero exit the end didn't cause by stopping it). `host/state`'s
+  `after` (restart, wake, reconnect) goes on every state until one
+  carrying it went out: a state replaced in the queue before it was sent
+  doesn't lose it.
 - **Retries.** Every call, reconnect and check the host repeats waits on
   one backoff: 250 ms doubling up to 30 s.
-- **Ending.** `/exit`, Ctrl-D (PR 1), or the page's end: a running turn is
+- **Ending.** `/exit`, Ctrl-D (PR 1), SIGTERM, SIGHUP or the page's end:
+  the writes before it reach Claude first (5 s at most), a running turn is
   interrupted and its result awaited, stdin closed, the process group
   stopped after 10 s; permissions expire, `terminal.detached`, the state
-  `ended`, the transcript's `session.close`.
+  `ended`, the transcript's `session.close`. Every step is bounded: the
+  host's loop never writes to Claude itself (one writer does, in order),
+  so a Claude that stopped reading its input can't hold it, and closing
+  stdin fails a write blocked on it. The end joins every goroutine the
+  host started (5 s at most; one still stuck is logged). Ctrl-C (SIGINT)
+  is taken as the terminal's interrupt from before Claude starts.
 - **The terminal.** The host keeps one ordered, numbered message list of
   what terminals show (lines, permissions opened and resolved, turns,
   status), its last 5000 entries plus the current state (the status and

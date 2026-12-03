@@ -22,6 +22,7 @@ type callQueue struct {
 	next     uint64 // the next call's id
 	inFlight uint64 // the id of the call being sent, 0 when none
 	wake     chan struct{}
+	idle     chan struct{} // closed while no call waits, then replaced
 	report   func(string)
 }
 
@@ -31,14 +32,22 @@ type queuedCall struct {
 	call func(context.Context) error
 }
 
-func newCallQueue(ctx context.Context, report func(string)) *callQueue {
-	q := &callQueue{ctx: ctx, wake: make(chan struct{}, 1), report: report}
-	go q.run(ctx)
+// newCallQueue starts the queue's sender in g; it returns once ctx ends.
+func newCallQueue(ctx context.Context, g *group, report func(string)) *callQueue {
+	idle := make(chan struct{})
+	close(idle)
+	q := &callQueue{ctx: ctx, wake: make(chan struct{}, 1), idle: idle, report: report}
+	g.Go(func() { q.run(ctx) })
 	return q
 }
 
 func (q *callQueue) add(what string, call func(context.Context) error) {
 	q.mu.Lock()
+	select {
+	case <-q.idle: // it was empty: it waits again
+		q.idle = make(chan struct{})
+	default:
+	}
 	q.next++
 	q.calls = append(q.calls, queuedCall{q.next, what, call})
 	q.mu.Unlock()
@@ -81,9 +90,7 @@ func (q *callQueue) run(ctx context.Context) {
 			if err == nil || ctx.Err() != nil {
 				break
 			}
-			re, refused := errors.AsType[*livestream.ReadError](err)
-			if _, other := errors.AsType[*livestream.HostConnectedError](err); other || errors.Is(err, livestream.ErrInvalidEvent) ||
-				(refused && re.Code != codeNoLiveSession && re.StatusCode >= 400 && re.StatusCode < 500 && re.StatusCode != http.StatusRequestTimeout && re.StatusCode != http.StatusTooManyRequests) {
+			if refusedCall(err) {
 				q.report(fmt.Sprintf("console: %s refused: %v", c.what, err)) // retrying sends the same refusal
 				break
 			}
@@ -94,21 +101,38 @@ func (q *callQueue) run(ctx context.Context) {
 		q.mu.Lock()
 		q.calls = slices.DeleteFunc(q.calls, func(x queuedCall) bool { return x.id == c.id })
 		q.inFlight = 0
+		if len(q.calls) == 0 {
+			close(q.idle)
+		}
 		q.mu.Unlock()
 	}
 }
 
 // drain waits up to d for the queue to empty (the session's last events),
-// or for its context to end.
-func (q *callQueue) drain(d time.Duration) {
-	deadline := time.Now().Add(d)
-	for time.Now().Before(deadline) && q.ctx.Err() == nil {
-		q.mu.Lock()
-		n := len(q.calls)
-		q.mu.Unlock()
-		if n == 0 {
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
+// or for its context to end; false if calls were left.
+func (q *callQueue) drain(d time.Duration) bool {
+	q.mu.Lock()
+	idle := q.idle
+	q.mu.Unlock()
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-idle:
+		return true
+	case <-t.C:
+	case <-q.ctx.Done():
 	}
+	return false
+}
+
+// refusedCall is a call's refusal that retrying won't change: another
+// host, an invalid event, a 4xx (not a 408, a 429 or a session not open
+// yet).
+func refusedCall(err error) bool {
+	if _, other := errors.AsType[*livestream.HostConnectedError](err); other || errors.Is(err, livestream.ErrInvalidEvent) {
+		return true
+	}
+	re, refused := errors.AsType[*livestream.ReadError](err)
+	return refused && re.Code != codeNoLiveSession && re.StatusCode >= 400 && re.StatusCode < 500 &&
+		re.StatusCode != http.StatusRequestTimeout && re.StatusCode != http.StatusTooManyRequests
 }

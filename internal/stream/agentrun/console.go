@@ -89,11 +89,16 @@ func RunConsole(ctx context.Context, c ConsoleConfig) (err error) {
 	}
 	// SIGTERM or SIGHUP (the terminal closed) ends the session as /exit
 	// does, so the agent, in a process group of its own, isn't left
-	// behind. Ctrl-C stays the terminal client's interrupt.
+	// behind. Ctrl-C (SIGINT, without a line editor) is the terminal's
+	// interrupt: taken from here on, so one during the agent's start
+	// interrupts rather than kills this process and orphans the agent.
 	signals := make(chan os.Signal, 4)
 	signal.Notify(signals, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(signals)
-	go func() {
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt)
+	defer signal.Stop(interrupts)
+	h.g.Go(func() {
 		for {
 			select {
 			case <-h.ctx.Done():
@@ -102,7 +107,9 @@ func RunConsole(ctx context.Context, c ConsoleConfig) (err error) {
 				h.post(evSignal{sig})
 			}
 		}
-	}()
+	})
+	var g group // RunConsole's own goroutines: joined before it returns
+	defer g.wait(joinWait)
 	var hosting *hostSocket
 	if c.hs != nil {
 		if hosting, err = serveTerminals(c, h); err != nil {
@@ -123,9 +130,9 @@ func RunConsole(ctx context.Context, c ConsoleConfig) (err error) {
 	if c.SkipsPermissions {
 		h.warnSkip()
 	}
-	f := &following{c: c, h: h, s: s, id: c.SessionID}
+	f := &following{c: c, h: h, s: s, id: c.SessionID, g: &g}
 	f.start(ctx)
-	h.onLogin = func() { f.restart(ctx) }
+	h.onLogin = func() { f.restart(ctx, h.ctx) }
 
 	var detachTerminal func()
 	if hosting != nil {
@@ -135,9 +142,9 @@ func RunConsole(ctx context.Context, c ConsoleConfig) (err error) {
 		h.endWhenAlone = true // the terminal is this command's: nothing to come back to
 		local, remote := net.Pipe()
 		h.attach(local)
-		client := &termClient{agent: c.Agent, program: c.Program, conn: remote, in: c.In, out: c.Out}
+		client := &termClient{agent: c.Agent, program: c.Program, conn: remote, in: c.In, out: c.Out, interrupts: interrupts}
 		clientDone := make(chan error, 1)
-		go func() { clientDone <- client.run(ctx) }()
+		g.Go(func() { clientDone <- client.run(ctx) })
 		detachTerminal = func() {
 			_ = remote.Close()
 			if err := <-clientDone; err != nil {
@@ -155,11 +162,12 @@ func RunConsole(ctx context.Context, c ConsoleConfig) (err error) {
 	if detachTerminal != nil {
 		detachTerminal()
 	}
+	h.join()
 	// A stale "running" only reads as a crash later.
 	if err := updateConsoleState(c.Project.Repo, c.SessionID, func(st *consoleState) { st.Running = false }); err != nil {
 		c.Status.Printf("console: %v", err)
 	}
-	s = f.s
+	s = f.streaming()
 	s.Client.Close()
 	c.Status.Summary(s.Starter.Started(), c.Project.Repo)
 	if runErr != nil {
@@ -176,10 +184,11 @@ func RunConsole(ctx context.Context, c ConsoleConfig) (err error) {
 var errTranscript401 = fmt.Errorf("the transcript stream: %w", livestream.ErrUnauthorized)
 
 // following is the session's transcript stream: Follow on the current
-// client, started again on a new client after the login came back.
-// Its methods run on the host's loop goroutine (the one RunConsole runs
-// it on).
+// client, started again on a new client after the login came back. Its
+// restart runs off the host's loop (it starts a live stream: network
+// calls); mu keeps it and finish apart.
 type following struct {
+	mu     sync.Mutex
 	c      ConsoleConfig
 	h      *host
 	s      *Streaming
@@ -188,15 +197,16 @@ type following struct {
 	end    chan struct{}
 	result chan error
 	cause  func() error // why the client stopped; nil reads the client's (tests set it)
+	g      *group       // its goroutines
 }
 
 func (f *following) start(ctx context.Context) {
 	fctx, stop := context.WithCancel(ctx)
 	f.stop, f.end, f.result = stop, make(chan struct{}), make(chan error, 1)
 	end, result, s, id := f.end, f.result, f.s, f.id
-	go func() { result <- f.c.Follow(fctx, id, s.Starter, end) }()
+	f.g.Go(func() { result <- f.c.Follow(fctx, id, s.Starter, end) })
 	// The transcript client's own 401 says the same as the channel's.
-	go func() {
+	f.g.Go(func() {
 		select {
 		case <-s.Client.Stopped():
 			if errors.Is(s.Client.Cause(), livestream.ErrUnauthorized) {
@@ -204,13 +214,16 @@ func (f *following) start(ctx context.Context) {
 			}
 		case <-fctx.Done():
 		}
-	}()
+	})
 }
 
 // restart starts the transcript streams again on a new client when the
 // old one stopped at a 401: each resumes from its state file, so nothing
-// is lost or sent twice.
-func (f *following) restart(ctx context.Context) {
+// is lost or sent twice. The new client's start is bounded by callCtx
+// (the host's), the follow's run by ctx.
+func (f *following) restart(ctx, callCtx context.Context) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	cause := f.s.Client.Cause
 	if f.cause != nil {
 		cause = f.cause
@@ -228,7 +241,7 @@ func (f *following) restart(ctx context.Context) {
 	// for a follow that no longer runs.
 	f.result = make(chan error, 1)
 	f.result <- nil
-	s, err := StartStreaming(ctx, f.c.Options, f.c.Project, f.id, f.c.Status, "entire stream "+f.c.Program+" --console")
+	s, err := StartStreaming(callCtx, f.c.Options, f.c.Project, f.id, f.c.Status, "entire stream "+f.c.Program+" --console")
 	if err != nil {
 		f.c.Status.Printf("console: restart the live stream: %v", err)
 		return
@@ -240,6 +253,8 @@ func (f *following) restart(ctx context.Context) {
 
 // finish ends the transcript: it settles, then session.close.
 func (f *following) finish() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	close(f.end)
 	if err := <-f.result; err != nil {
 		f.c.Status.Printf("follow %s session %s: %v", f.c.Agent, f.id, err)
@@ -279,7 +294,7 @@ func serveTerminals(c ConsoleConfig, h *host) (*hostSocket, error) {
 		release()
 		return nil, fmt.Errorf("listen on %s: %w", socket, err)
 	}
-	go acceptTerminals(ln, c.Status, h.attach)
+	h.g.Go(func() { acceptTerminals(ln, c.Status, h.attach) })
 	entry := HostEntry{Session: c.SessionID, Agent: c.Agent, Program: c.Program, Checkout: c.Project.Repo,
 		Socket: socket, PID: os.Getpid(), Machine: c.Machine, Started: time.Now()}
 	if err := RegisterHost(entry); err != nil {
@@ -334,6 +349,13 @@ func (s *hostSocket) stop() {
 		_ = os.Remove(s.entry.Socket)
 		s.release()
 	})
+}
+
+// streaming is the current live stream.
+func (f *following) streaming() *Streaming {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.s
 }
 
 var githubRemote = regexp.MustCompile(`github\.com[:/]([^/]+)/([^/]+?)(\.git)?/?$`)

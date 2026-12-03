@@ -44,17 +44,23 @@ type Console struct {
 	forbidChan   bool          // every channel ends with forbidden after its snapshot (ForbidChannel)
 	stateRefused int           // the host/state calls refused so
 	acksHeld     chan struct{} // while set, acks wait until it closes (HoldAcks)
-	down         bool
-	channels     map[string]chan consoleFrame
-	connects     map[string]int
-	lastEventIDs map[string][]string // the Last-Event-ID of each connect
-	perms        map[string]map[string]*consolePerm
-	opens        map[string][]json.RawMessage
-	resolves     map[string][]string // "<request> <state> <via>"
-	states       map[string][]json.RawMessage
-	log          map[string][]consoleEvent // the control log, by session
-	keys         map[string]int64          // host keys → event id
-	nextID       int64
+	opened       map[string]bool
+	// host/state calls: how many came, how many are being answered (and
+	// the most at once), and those held (HoldStatesAfter) and waiting.
+	stateCalls, statesInFlight, maxStatesInFlight int
+	holdStatesAfter, statesWaiting                int
+	statesHeld                                    chan struct{}
+	down                                          bool
+	channels                                      map[string]chan consoleFrame
+	connects                                      map[string]int
+	lastEventIDs                                  map[string][]string // the Last-Event-ID of each connect
+	perms                                         map[string]map[string]*consolePerm
+	opens                                         map[string][]json.RawMessage
+	resolves                                      map[string][]string // "<request> <state> <via>"
+	states                                        map[string][]json.RawMessage
+	log                                           map[string][]consoleEvent // the control log, by session
+	keys                                          map[string]int64          // host keys → event id
+	nextID                                        int64
 }
 
 // Values and keys the model's bodies repeat.
@@ -125,7 +131,7 @@ func NewConsole(t *testing.T, o ConsoleOptions) (*Console, string) {
 		inbox: map[string][]consolePrompt{}, host: map[string]consoleHost{}, turn: map[string]consoleTurn{},
 		channels: map[string]chan consoleFrame{}, connects: map[string]int{}, lastEventIDs: map[string][]string{},
 		perms: map[string]map[string]*consolePerm{}, opens: map[string][]json.RawMessage{}, resolves: map[string][]string{},
-		states: map[string][]json.RawMessage{}, log: map[string][]consoleEvent{}, keys: map[string]int64{},
+		states: map[string][]json.RawMessage{}, log: map[string][]consoleEvent{}, keys: map[string]int64{}, opened: map[string]bool{},
 	}
 	mux := http.NewServeMux()
 	c.register(mux, c.refusedLogin)
@@ -134,11 +140,12 @@ func NewConsole(t *testing.T, o ConsoleOptions) (*Console, string) {
 		mux.HandleFunc("GET "+base+"channel", c.channel)
 		mux.HandleFunc("POST "+base+"ack", c.gated(c.ack))
 		mux.HandleFunc("POST "+base+"permissions", c.gated(c.permissions))
-		mux.HandleFunc("POST "+base+"state", c.gated(c.state))
+		mux.HandleFunc("POST "+base+"state", c.countState(c.gated(c.state)))
 		mux.HandleFunc("POST "+base+"events", c.gated(c.hostEvents))
 	}
 	srv := httptest.NewServer(mux)
 	t.Cleanup(func() {
+		c.ReleaseStates()
 		c.mu.Lock()
 		for id, ch := range c.channels {
 			close(ch)
@@ -207,7 +214,11 @@ func (c *Console) gated(h http.HandlerFunc) http.HandlerFunc {
 // notOpen answers 404 no_live_session for a session the ingest has no
 // event of yet (OpenOnTranscript).
 func (c *Console) notOpen(w http.ResponseWriter, r *http.Request) bool {
-	if !c.opts.OpenOnTranscript || len(c.Stored(r.PathValue("session"))) > 0 {
+	id := r.PathValue("session")
+	c.mu.Lock()
+	opened := c.opened[id]
+	c.mu.Unlock()
+	if !c.opts.OpenOnTranscript || opened || len(c.Stored(id)) > 0 {
 		return false
 	}
 	problem(w, http.StatusNotFound, "no_live_session", "no live session")
@@ -661,6 +672,80 @@ func (c *Console) SetOtherHost(id, hostID, machine string) {
 	c.host[id] = consoleHost{hostID, machine}
 }
 
+// countState counts host/state calls, and holds those HoldStatesAfter
+// holds.
+func (c *Console) countState(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		c.mu.Lock()
+		c.stateCalls++
+		c.statesInFlight++
+		c.maxStatesInFlight = max(c.maxStatesInFlight, c.statesInFlight)
+		held := c.statesHeld
+		if held != nil && c.stateCalls > c.holdStatesAfter {
+			c.statesWaiting++
+		} else {
+			held = nil
+		}
+		c.mu.Unlock()
+		if held != nil {
+			select {
+			case <-held:
+			case <-r.Context().Done():
+			}
+			c.mu.Lock()
+			c.statesWaiting--
+			c.mu.Unlock()
+		}
+		h(w, r)
+		c.mu.Lock()
+		c.statesInFlight--
+		c.mu.Unlock()
+	}
+}
+
+// HoldStatesAfter makes every host/state call after the next n wait
+// until ReleaseStates.
+func (c *Console) HoldStatesAfter(n int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.holdStatesAfter = c.stateCalls + n
+	if c.statesHeld == nil {
+		c.statesHeld = make(chan struct{})
+	}
+}
+
+// ReleaseStates lets the held host/state calls, and every later one, go.
+func (c *Console) ReleaseStates() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.statesHeld != nil {
+		close(c.statesHeld)
+		c.statesHeld = nil
+	}
+}
+
+// StatesWaiting is how many host/state calls are held.
+func (c *Console) StatesWaiting() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.statesWaiting
+}
+
+// MaxStatesInFlight is the most host/state calls answered at once.
+func (c *Console) MaxStatesInFlight() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.maxStatesInFlight
+}
+
+// Open opens session id as its first transcript event would
+// (OpenOnTranscript).
+func (c *Console) Open(id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.opened[id] = true
+}
+
 // HoldAcks makes acks wait (v true) until it is called with false.
 func (c *Console) HoldAcks(v bool) {
 	c.mu.Lock()
@@ -827,6 +912,13 @@ func (c *Console) EventBodies(id, kind string) []json.RawMessage {
 		}
 	}
 	return out
+}
+
+// States are session id's host/state bodies, in the order they came.
+func (c *Console) States(id string) []json.RawMessage {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.states[id])
 }
 
 // LastState is session id's latest host/state body.

@@ -21,6 +21,10 @@ const continueOption = "--continue"
 // agentName is Claude Code in host/state's agent.
 const agentName = "claude-code"
 
+// clearRefused is /clear's answer: the console doesn't follow Claude into
+// the session /clear starts.
+const clearRefused = "/clear isn't available in the console yet: exit and start a new console."
+
 // modeLabel is Claude's permission mode as the terminal shows it.
 func modeLabel(mode string) string {
 	if l, ok := map[string]string{"default": "Ask", "acceptEdits": "Accept edits", "plan": "Plan",
@@ -29,12 +33,6 @@ func modeLabel(mode string) string {
 	}
 	return mode
 }
-
-// The console's update and install commands, for its failures.
-const (
-	claudeUpdate  = "claude update"
-	claudeInstall = "curl -fsSL https://claude.ai/install.sh | bash"
-)
 
 // driverOptions are claude's options the console's driver sets itself.
 // --resume <session-id> is the one taken: the session to resume.
@@ -131,8 +129,8 @@ func runningHost(args []string) (agentrun.HostEntry, bool) {
 // checkClaude finds claude and refuses a missing or too old one with the
 // catalogue's message (before anything starts).
 func checkClaude(ctx context.Context, errout io.Writer) (string, error) {
-	f := agentrun.Failure{Kind: agentrun.FailClaudeVersion, Agent: "Claude", Product: "Claude Code", Program: claudeBinName,
-		MinVersion: agent.MinConsoleVersion, Update: claudeUpdate, Install: claudeInstall}
+	f := agentrun.Failure{Kind: failVersion, Agent: "Claude", Product: "Claude Code", Program: claudeBinName,
+		MinVersion: agent.MinConsoleVersion, Explain: failureMessage}
 	bin, err := exec.LookPath(claudeBinName)
 	if err != nil {
 		agentrun.PrintFailure(errout, f) // Version "": not found
@@ -196,6 +194,7 @@ func console(ctx context.Context, o claudeOptions, id string, resume bool, in io
 		return err
 	}
 	if refusal != nil {
+		refusal.Explain = failureMessage // the handshake carries the values, not the wording
 		agentrun.PrintFailure(out, *refusal)
 		return &agentrun.ExitCodeError{Code: 1, Agent: "entire stream"} // said: nothing more to print
 	}
@@ -229,7 +228,8 @@ func host(ctx context.Context, o claudeOptions, id string, resume bool, errout i
 	return agentrun.RunConsole(ctx, agentrun.ConsoleConfig{
 		Options: o.Options, Project: project, Status: status, Agent: "Claude", Product: "Claude Code", Program: claudeBinName, AgentName: agentName,
 		SessionID: id, Resume: resume, Driver: d, SkipsPermissions: skipsPermissions(o.args),
-		MinVersion: agent.MinConsoleVersion, Update: claudeUpdate, Install: claudeInstall, Out: errout, Handshake: os.Stdout,
+		MinVersion: agent.MinConsoleVersion, Failures: claudeFailures, Refuse: map[string]string{"/clear": clearRefused},
+		Out: errout, Handshake: os.Stdout,
 		Follow: func(ctx context.Context, _ string, st *agentrun.LinkStarter, end <-chan struct{}) error {
 			if err := agent.Follow(ctx, cfg, session, st, end); err != nil {
 				return fmt.Errorf("follow Claude session %s: %w", session.ID, err)
@@ -325,7 +325,7 @@ func (d *consoleDriver) History(id string) []agentrun.Message {
 
 func (d *consoleDriver) Exit() agentrun.AgentExit {
 	h := d.headless()
-	return agentrun.AgentExit{Code: h.ExitCode(), LastLine: h.LastStderr(), Err: h.Err()}
+	return agentrun.AgentExit{Code: h.ExitCode(), LastLine: h.LastStderr(), Err: h.Err(), Stopped: h.Stopped()}
 }
 
 // report maps the headless Claude's output to the console's terms.

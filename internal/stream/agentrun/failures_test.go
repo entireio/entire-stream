@@ -9,8 +9,7 @@ import (
 func TestFailureCatalogue(t *testing.T) {
 	t.Parallel()
 	base := Failure{Agent: "Claude", Product: "Claude Code", Program: "claude", Session: "3f2c9a10-5b7e-4c1d-9e8f-0a1b2c3d4e5f",
-		Path: "/home/dev/widgets", Machine: "devbox", MinVersion: "2.1.333", Update: "claude update",
-		Install: "curl -fsSL https://claude.ai/install.sh | bash", Onboard: "entire repo mirror add /gh/acme/widgets"}
+		Path: "/home/dev/widgets", Machine: "devbox", MinVersion: "2.1.333", Onboard: "entire repo mirror add /gh/acme/widgets"}
 	with := func(k FailureKind, f func(*Failure)) Failure {
 		x := base
 		x.Kind = k
@@ -24,15 +23,13 @@ func TestFailureCatalogue(t *testing.T) {
 		f         Failure
 		what, fix string
 	}{
-		{with(FailClaudeExited, func(f *Failure) { f.LastErrorLine = "Error: API key revoked" }),
-			"Claude stopped: Error: API key revoked", "Run " + ref + " in /home/dev/widgets on devbox"},
-		{with(FailClaudeExited, nil), "Claude stopped", "Run " + ref + " in /home/dev/widgets on devbox"},
 		{with(FailOffline, nil), "Offline · devbox: the session is paused there", "Wake the machine or check its connection; it reconnects by itself"},
 		{with(FailLoginExpired, nil), "Entire login expired. Your session keeps running here, but the web can't see or control it", "Run entire login in any terminal; it resumes by itself"},
 		{with(FailAlreadyRunning, nil), "This session is already running on devbox", "Run " + ref + " there to attach; entire stream list --live shows where"},
 		{with(FailAlreadyRunning, func(f *Failure) { f.Stale = true }), "The previous host on devbox stopped; Entire will release the session within a minute. Try again shortly", ""},
-		{with(FailClaudeVersion, func(f *Failure) { f.Version = "2.1.300" }), "Claude Code 2.1.300 found; the console needs ≥ 2.1.333", "Run claude update, then rerun entire stream claude --console"},
-		{with(FailClaudeVersion, nil), "Claude Code not found on PATH; the console needs ≥ 2.1.333", "Install it (curl -fsSL https://claude.ai/install.sh | bash), then rerun entire stream claude --console"},
+		// The agent's own kinds are its command's to word.
+		{with(testFailures.Exited, func(f *Failure) { f.LastErrorLine = "boom"; f.Explain = testFailures.Message }), "Claude stopped: boom", "Run " + ref + " in /home/dev/widgets on devbox"},
+		{with(testFailures.Exited, nil), "", ""},
 		{with(FailRepoNotOnboarded, nil), "This repo isn't on Entire yet", "Run entire repo mirror add /gh/acme/widgets, then check it with entire repo view --json (" + OnboardDocs + ")"},
 	} {
 		what, fix := tt.f.Message()
@@ -46,7 +43,7 @@ func TestFailureCatalogue(t *testing.T) {
 // and never the agent's stderr.
 func TestFailureValues(t *testing.T) {
 	t.Parallel()
-	f := Failure{Kind: FailClaudeExited, Agent: "Claude", Program: "claude", Session: "s1", Path: "/r", Machine: "m",
+	f := Failure{Kind: testFailures.Exited, Agent: "Claude", Program: "claude", Session: "s1", Path: "/r", Machine: "m",
 		MinVersion: "2.1.333", LastErrorLine: "boom"}
 	got := f.Values()
 	want := map[string]string{"sessionId": "s1", "path": "/r", "machine": "m", "minVersion": "2.1.333"}
@@ -68,3 +65,19 @@ func TestRedactLine(t *testing.T) {
 		t.Fatalf("RedactLine = %q, %v", got, redacted)
 	}
 }
+
+// testFailures are the tests' agent's own failures, worded as Claude's
+// command words them (internal/stream/claude tests its own).
+var testFailures = AgentFailures{Exited: "claude_exited", TooOld: "claude_version", Message: func(f Failure) (what, fix string) {
+	switch f.Kind { //nolint:exhaustive // the console's own kinds are its catalogue's
+	case "claude_exited":
+		what = f.Agent + " stopped"
+		if f.LastErrorLine != "" {
+			what += ": " + f.LastErrorLine
+		}
+		return what, "Run " + f.Ref() + " in " + f.Path + " on " + f.Machine
+	case "claude_version":
+		return f.Product + " " + f.Version + " found; the console needs ≥ " + f.MinVersion, ""
+	}
+	return "", ""
+}}

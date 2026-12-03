@@ -34,11 +34,14 @@ type ConsoleConfig struct {
 	// SkipsPermissions: the agent's arguments skip permission prompts
 	// (--dangerously-skip-permissions, --permission-mode bypassPermissions).
 	SkipsPermissions bool
-	MinVersion       string // for the version failure's message
-	Update, Install  string // the agent's update and install commands
-	Machine          string // this machine's name
-	In               io.Reader
-	Out              io.Writer
+	MinVersion       string        // for the version failure's message
+	Failures         AgentFailures // the agent's own failures: their kinds and wording
+	// Refuse are the typed commands the console refuses ("/clear"), each
+	// with the line it answers instead; the agent never gets them.
+	Refuse  map[string]string
+	Machine string // this machine's name
+	In      io.Reader
+	Out     io.Writer
 	// Handshake, when set, makes this process the session's host: no
 	// terminal of its own; it listens on its socket, registers itself and
 	// says ready (or why not) here, then closes it.
@@ -87,6 +90,8 @@ var (
 	networkLong   = 2 * time.Minute  // a drop this long gets the fix
 	channelStable = time.Minute      // a channel open this long starts its retries over
 	endTimeout    = 30 * time.Second // the longest an agent's End may take when the host's context ended
+	writeWait     = 5 * time.Second  // how long an end lets the writes before it reach the agent first
+	joinWait      = 5 * time.Second  // how long the host's end waits for its goroutines
 )
 
 // What the terminal says while the host channel is down, and after
@@ -118,11 +123,15 @@ type (
 		seq  int64
 		text string
 	}
+	evWriteFailed struct {
+		op  agentOp
+		err error
+	}
 	evChannel struct{ err error } // nil: connected
 	evExited  struct{}
 	evSignal  struct{ sig os.Signal }
-	evEnded   struct{}
-	evLogin   struct{} // the login works again
+	evLogin   struct{}               // the login works again
+	evAfter   struct{ after string } // a host/state carrying after went out
 )
 
 type host struct {
@@ -132,33 +141,35 @@ type host struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	ev     chan any
-	web    bool // web control: on, until the server refuses it
+	g      group // every goroutine the host starts: its end joins them
+	web    bool  // web control: on, until the server refuses it
 
 	phase       string // active, idle, stopped
 	turnID      string
 	interruptBy string
 	unread      []int64 // the prompts written, not read yet: their seqs (0 for a terminal's)
 	perms       map[string]*PermissionView
-	permOrder   []string // the open requests, oldest first
+	permOrder   []string          // the open requests, oldest first
+	permSub     map[string]string // the subagent asking, by open request
 	tasks       []BackgroundTask
 	subagents   map[string]bool // Agent calls running
 	lastErr     *livestream.HostFailure
 	warnedSkip  bool
 	ending      bool
+	over        bool // the session ended with the agent gone already: the loop finishes
 	terms       map[*termConn]bool
 	msgs        *msgList // what the terminals show
 	calls       *callQueue
-	webIn       *promptQueue    // the current session's web prompts, to its deliverer
-	chanCtx     context.Context // the current session's channel and deliverer
-	chanCancel  context.CancelFunc
-	hostID      string // this host process's ULID: host_id and host/state's hostId
-	after       string // why the host comes online next: restart, wake, reconnect (host/state's after)
+	webIn       *fifo[livestream.ConsoleCommand] // web prompts, to the deliverer
+	toAgent     *fifo[agentOp]                   // prompts, answers and interrupts, to the agent's writer
+	hostID      string                           // this host process's ULID: host_id and host/state's hostId
+	after       string                           // why the host comes online next: restart, wake, reconnect (host/state's after)
 	downSince   time.Time
 	warnedLong  bool
 	lastTick    time.Time
 	stateDirty  bool
 	exitCode    int           // the agent's, once it failed: the command's exit status
-	loginOut    bool          // the login expired: retried (retryLogin) until it works again
+	loginOut    bool          // the login expired: retried on the call queue until it works again
 	channelOut  bool          // a 401 ended the host channel: the login's return opens it again
 	onLogin     func()        // the login works again: RunConsole restarts the transcript streams if they stopped
 	onTerminals func(n int)   // the terminal count changed (the registry entry's)
@@ -173,6 +184,7 @@ type host struct {
 	// in the command's own process (no socket to come back to).
 	endWhenAlone bool
 	latestState  atomic.Pointer[livestream.HostState] // the last host/state queued, for the forbidden check
+	channelWait  func(time.Duration)                  // each wait before the channel opens again (tests)
 	// The agent as its turns report it: its mode (raw and readable),
 	// version and model, and its running subagents.
 	mode, modeLabel, version, model string
@@ -193,12 +205,12 @@ func newHost(parent context.Context, cfg ConsoleConfig, api *livestream.Client) 
 		cfg.Out = io.Discard
 	}
 	h := &host{cfg: cfg, id: cfg.SessionID, ctx: ctx, cancel: cancel, ev: make(chan any, 256), hostID: hostID,
-		msgs: newMsgList(keepEntries), phase: phaseIdle, web: true, perms: map[string]*PermissionView{}, subagents: map[string]bool{}, terms: map[*termConn]bool{},
-		lastTick: time.Now()}
+		msgs: newMsgList(keepEntries), phase: phaseIdle, web: true, perms: map[string]*PermissionView{}, permSub: map[string]string{}, subagents: map[string]bool{}, terms: map[*termConn]bool{},
+		lastTick: time.Now(), webIn: newFifo[livestream.ConsoleCommand](), toAgent: newFifo[agentOp]()}
 	h.loopDone = make(chan struct{})
 	h.api.Store(api)
 	h.awake = newKeepAwake(cfg.Agent, cfg.Status.Line)
-	h.calls = newCallQueue(qctx, cfg.Status.Line)
+	h.calls = newCallQueue(qctx, &h.g, cfg.Status.Line)
 	return h
 }
 
@@ -219,15 +231,19 @@ func (h *host) post(m any) {
 func (h *host) run() error {
 	tick := time.NewTicker(heartbeat)
 	defer tick.Stop()
-	go func() {
-		<-h.cfg.Driver.Done()
-		h.post(evExited{})
-	}()
+	h.g.Go(func() {
+		select {
+		case <-h.cfg.Driver.Done():
+			h.post(evExited{})
+		case <-h.ctx.Done():
+		}
+	})
+	h.g.Go(h.writeToAgent)
 	h.dirty()
 	for {
 		select {
 		case m := <-h.ev:
-			if done := h.handle(m); done {
+			if done := h.handle(m); done || h.over {
 				return h.finish()
 			}
 		case now := <-tick.C:
@@ -256,6 +272,8 @@ func (h *host) handle(m any) (done bool) {
 		}
 	case evWrite:
 		h.writePrompt(m.text, m.seq)
+	case evWriteFailed:
+		h.writeFailed(m.op, m.err)
 	case evChannel:
 		h.channelChanged(m.err)
 	case evExited:
@@ -265,8 +283,10 @@ func (h *host) handle(m any) (done bool) {
 		h.end()
 	case evLogin:
 		h.loginBack()
-	case evEnded:
-		return true
+	case evAfter:
+		if h.after == m.after {
+			h.after = ""
+		}
 	}
 	return false
 }
@@ -337,23 +357,18 @@ func (h *host) deliver(p livestream.ConsoleCommand) {
 	h.webIn.push(p)
 }
 
-// clearRefused is /clear's answer: the console doesn't follow Claude
-// into the session /clear starts.
-const clearRefused = "/clear isn't available in the console yet: exit and start a new console."
-
 // writePrompt writes text to the agent at once (mid-turn too: it joins
-// the running turn) and shows it; /clear is refused.
+// the running turn) and shows it; a command the agent's command refuses
+// (Refuse) is answered with its line instead.
 func (h *host) writePrompt(text string, seq int64) {
-	if commandOf(text) == "/clear" {
-		h.notice(clearRefused)
+	if line, refused := h.cfg.Refuse[commandOf(text)]; refused {
+		h.notice(line)
+		if seq > 0 { // acked: read, so the page doesn't leave it waiting
+			h.event("prompt.read", map[string]int64{"seq": seq})
+		}
 		return
 	}
-	if err := h.cfg.Driver.Prompt(text); err != nil {
-		what := "Not written to " + h.cfg.Agent + ": " + text
-		h.msgs.add(wireMsg{Type: msgMessage, Line: &Line{Kind: lineFailure, Text: what}})
-		h.cfg.Status.Printf("console: cannot write a prompt to %s: %v", h.cfg.Program, err)
-		return
-	}
+	h.toAgent.push(agentOp{kind: opPrompt, text: text, seq: seq})
 	h.unread = append(h.unread, seq)
 	line := Line{Kind: linePrompt, Text: text}
 	if seq > 0 {
@@ -393,6 +408,9 @@ func (h *host) report(r Report) {
 		}
 	case ReportSubagents:
 		h.running = r.Subagents
+		if h.phase != phaseActive { // a background subagent that ended took its requests with it
+			h.expirePermissions("turn_end", h.backgroundAsks)
+		}
 	case ReportMessage:
 		for _, l := range h.lines(r.Message) {
 			h.msgs.add(wireMsg{Type: msgMessage, Line: &l})
@@ -406,7 +424,7 @@ func (h *host) report(r Report) {
 	case ReportTurnEnd:
 		h.turnEnded(r.Reason)
 	case ReportTooOld:
-		h.fail(Failure{Kind: FailClaudeVersion, Version: r.Version}, true)
+		h.fail(Failure{Kind: h.cfg.Failures.TooOld, Version: r.Version}, true)
 		h.end()
 	}
 	h.dirty()
@@ -428,7 +446,7 @@ func (h *host) readAll() {
 }
 
 func (h *host) turnEnded(reason TurnReason) {
-	h.expirePermissions("turn_end")
+	h.expirePermissions("turn_end", h.backgroundAsks) // a background subagent's outlives the turn
 	h.readAll()
 	if h.phase == phaseActive {
 		body := map[string]string{"turnId": h.turnID, "reason": string(reason)}
@@ -451,10 +469,7 @@ func (h *host) interrupt(by, turnID string) {
 		}
 		return // a stale web interrupt: the server answers 409 not_running itself
 	}
-	if err := h.cfg.Driver.Interrupt(); err != nil {
-		h.cfg.Status.Printf("console: cannot interrupt %s: %v", h.cfg.Program, err)
-		return
-	}
+	h.toAgent.push(agentOp{kind: opInterrupt})
 	h.interruptBy = by
 	if by == viaWeb {
 		h.notice("Interrupted from the web")
@@ -530,11 +545,12 @@ func (h *host) failure(f Failure) Failure {
 	fill(&f.Session, h.id)
 	fill(&f.Path, h.cfg.Project.Repo)
 	fill(&f.Machine, h.cfg.Machine)
-	if f.Kind == FailClaudeVersion { // the only failure it means anything for
+	if f.Kind == h.cfg.Failures.TooOld { // the only failure it means anything for
 		fill(&f.MinVersion, h.cfg.MinVersion)
 	}
-	fill(&f.Update, h.cfg.Update)
-	fill(&f.Install, h.cfg.Install)
+	if f.Explain == nil {
+		f.Explain = h.cfg.Failures.Message
+	}
 	return f
 }
 
@@ -610,10 +626,18 @@ func (h *host) postState(phase string) {
 	for _, t := range h.tasks {
 		st.BackgroundTasks = append(st.BackgroundTasks, livestream.BackgroundTask{ID: t.ID, Command: t.Command})
 	}
-	h.after = "" // sent once: it is recorded on host.online
-	id := h.id
+	// after goes on every state until one carrying it went out (one
+	// queued may be replaced before it is sent); the server records it on
+	// host.online.
+	id, after := h.id, h.after
 	h.latestState.Store(&st)
-	h.calls.replace("state:"+id, func(ctx context.Context) error { return h.client().PostHostState(ctx, id, st) })
+	h.calls.replace("state:"+id, func(ctx context.Context) error {
+		err := h.client().PostHostState(ctx, id, st)
+		if err == nil && after != "" {
+			h.post(evAfter{after})
+		}
+		return err //nolint:wrapcheck // the queue reports it
+	})
 }
 
 func (h *host) status() *StatusView {
@@ -649,25 +673,32 @@ func (h *host) tick(now time.Time) {
 // first answer.
 func (h *host) connect() error {
 	h.serve()
-	err := h.client().PostHostState(h.ctx, h.id, livestream.HostState{HostID: h.hostID, Machine: h.cfg.Machine, Phase: phaseIdle, After: h.after})
+	first := livestream.HostState{HostID: h.hostID, Machine: h.cfg.Machine, Phase: phaseIdle, After: h.after}
+	h.latestState.Store(&first)
+	// The one host/state not sent by the call queue: the claim, before
+	// anything else is queued.
+	err := h.client().PostHostState(h.ctx, h.id, first)
 	re, refused := errors.AsType[*livestream.ReadError](err)
 	switch {
 	case err == nil:
 		return h.connected(nil, true)
 	case refused && re.Code == codeNoLiveSession:
 		// The session opens with its first transcript line. The channel
-		// waits for a host/state to go first: the server learns the host
-		// (its machine) from that, not from the channel.
-		ctx, id, st := h.chanCtx, h.id, livestream.HostState{HostID: h.hostID, Machine: h.cfg.Machine, Phase: phaseIdle, After: h.after}
-		go func() {
-			var retry backoff
-			for h.client().PostHostState(ctx, id, st) != nil {
-				if !retry.wait(ctx) {
-					return
-				}
+		// waits for a host/state to go first (the server learns the
+		// host's machine from that, not from the channel): the queue's
+		// first call sends the latest, retried until the session is open,
+		// then opens the channel. In the queue, it can't land after a
+		// newer state.
+		id := h.id
+		h.calls.add("host state", func(ctx context.Context) error {
+			if err := h.client().PostHostState(ctx, id, h.lastState()); err != nil {
+				return err //nolint:wrapcheck // the queue reports it
 			}
-			h.openChannelFor(ctx, id, nil)
-		}()
+			if h.ctx.Err() == nil {
+				h.openChannel(nil)
+			}
+			return nil
+		})
 		return h.connected(nil, false)
 	case refused && re.StatusCode == http.StatusNotFound && re.Code == "":
 		return fmt.Errorf("the console: %w", livestream.ErrConsoleUnsupported) // no console routes
@@ -678,72 +709,87 @@ func (h *host) connect() error {
 	if _, other := errors.AsType[*livestream.HostConnectedError](err); other {
 		return h.connected(err, false)
 	}
-	first := make(chan error, 1) // the network: the channel decides
-	h.openChannel(first)
+	answer := make(chan error, 1) // the network: the channel decides
+	h.openChannel(answer)
 	select {
-	case err := <-first:
+	case err := <-answer:
 		return h.connected(err, false)
 	case <-time.After(10 * time.Second):
 		return h.connected(nil, false) // still trying: assume the routes exist
 	}
 }
 
-// serve starts the current session's deliverer, under a context of its
-// own that the session's channel shares (a /clear moves both).
+// serve starts the deliverer: web prompts are acked, saved, then handed
+// to the loop to write, one at a time and off the loop.
 func (h *host) serve() {
-	if h.chanCancel != nil {
-		h.chanCancel()
-	}
-	h.chanCtx, h.chanCancel = context.WithCancel(h.ctx)
-	h.webIn = &promptQueue{wake: make(chan struct{}, 1)}
-	ctx, in := h.chanCtx, h.webIn
 	acks := ackFunc(func(ctx context.Context, id string, seq int64) error { return h.client().Ack(ctx, id, seq) })
 	d := newDeliverer(h.cfg.Project.Repo, h.id, acks, func(seq int64, text string) { h.post(evWrite{seq, text}) }, h.cfg.Status.Line)
-	go func() {
+	h.g.Go(func() {
 		for {
-			p, ok := in.pop(ctx)
+			p, ok := h.webIn.take(h.ctx)
 			if !ok {
 				return
 			}
-			d.deliver(ctx, p)
+			d.deliver(h.ctx, p)
+			h.webIn.done()
 		}
-	}()
+	})
 }
 
-// promptQueue hands web prompts from the loop to the deliverer without
-// ever blocking the loop: the deliverer may wait long on an ack.
-type promptQueue struct {
-	mu    sync.Mutex
-	items []livestream.ConsoleCommand
-	wake  chan struct{}
+// agentOp is a write to the agent: a prompt (its web seq, 0 for a
+// terminal's), a permission's answer or an interrupt.
+type agentOp struct {
+	kind   string
+	text   string
+	seq    int64
+	answer Answer
 }
 
-func (q *promptQueue) push(p livestream.ConsoleCommand) {
-	q.mu.Lock()
-	q.items = append(q.items, p)
-	q.mu.Unlock()
-	select {
-	case q.wake <- struct{}{}:
-	default:
+const (
+	opPrompt    = "prompt"
+	opAnswer    = "answer"
+	opInterrupt = "interrupt"
+)
+
+// writeToAgent writes the loop's agent operations in order, off the loop:
+// an agent that stops reading its input never holds the loop, so /exit,
+// a signal or the agent's exit still end the session.
+func (h *host) writeToAgent() {
+	for {
+		op, ok := h.toAgent.take(h.ctx)
+		if !ok {
+			return
+		}
+		var err error
+		switch op.kind {
+		case opPrompt:
+			err = h.cfg.Driver.Prompt(op.text)
+		case opAnswer:
+			err = h.cfg.Driver.Answer(op.answer)
+		case opInterrupt:
+			err = h.cfg.Driver.Interrupt()
+		}
+		if err != nil {
+			h.post(evWriteFailed{op, err})
+		}
+		h.toAgent.done()
 	}
 }
 
-// pop waits for the next prompt; false once ctx ends.
-func (q *promptQueue) pop(ctx context.Context) (livestream.ConsoleCommand, bool) {
-	for {
-		q.mu.Lock()
-		if len(q.items) > 0 {
-			p := q.items[0]
-			q.items = q.items[1:]
-			q.mu.Unlock()
-			return p, true
+// writeFailed: the agent didn't take a write (it is exiting, most
+// likely: its exit follows).
+func (h *host) writeFailed(op agentOp, err error) {
+	switch op.kind {
+	case opPrompt:
+		h.msgs.add(wireMsg{Type: msgMessage, Line: &Line{Kind: lineFailure, Text: "Not written to " + h.cfg.Agent + ": " + op.text}})
+		h.cfg.Status.Printf("console: cannot write a prompt to %s: %v", h.cfg.Program, err)
+		if i := slices.Index(h.unread, op.seq); i >= 0 { // never read
+			h.unread = slices.Delete(h.unread, i, i+1)
 		}
-		q.mu.Unlock()
-		select {
-		case <-ctx.Done():
-			return livestream.ConsoleCommand{}, false
-		case <-q.wake:
-		}
+	case opAnswer:
+		h.cfg.Status.Printf("console: cannot answer %s's permission request: %v", h.cfg.Program, err)
+	case opInterrupt:
+		h.cfg.Status.Printf("console: cannot interrupt %s: %v", h.cfg.Program, err)
 	}
 }
 
@@ -753,7 +799,7 @@ const codeNoLiveSession = "no_live_session"
 // openChannel follows the host channel until the host ends, starting it
 // again after a 401 (entire login elsewhere fixes it); first, when set,
 // gets its first answer.
-func (h *host) openChannel(first chan<- error) { h.openChannelFor(h.chanCtx, h.id, first) }
+func (h *host) openChannel(first chan<- error) { h.openChannelFor(h.ctx, h.id, first) }
 
 // openChannelFor is openChannel for session id, until ctx ends.
 func (h *host) openChannelFor(ctx context.Context, id string, first chan<- error) {
@@ -763,8 +809,8 @@ func (h *host) openChannelFor(ctx context.Context, id string, first chan<- error
 			once.Do(func() { first <- err })
 		}
 	}
-	go func() {
-		var retry backoff
+	h.g.Go(func() {
+		retry := backoff{observe: h.channelWait}
 		for {
 			opened := time.Now()
 			err := h.client().HostChannel(ctx, id, h.hostID, func(cmd livestream.ConsoleCommand) { h.post(evWeb{id, cmd}) },
@@ -791,7 +837,7 @@ func (h *host) openChannelFor(ctx context.Context, id string, first chan<- error
 			h.post(evChannel{err}) // a 401 too: the login's retry opens it again
 			return
 		}
-	}()
+	})
 }
 
 // connected applies connect's answer; open says the channel is still to
@@ -854,28 +900,36 @@ func (h *host) channelChanged(err error) {
 	}
 }
 
-// forbiddenConfirmed checks the channel's forbidden with a fresh
-// host/state: a 403 confirms the host lost its access (true); a success
-// says it was transient (false: reconnect); anything else (a 503, the
-// network) is retried with backoff until one of those, or ctx ends.
+// forbiddenConfirmed checks the channel's forbidden with the latest
+// host/state, sent by the call queue (in order with every other): a 403
+// confirms the host lost its access (true); a success says it was
+// transient (false: reconnect), as does a refusal retrying won't change;
+// anything else (a 503, the network) is retried on the queue's backoff
+// until one of those, or ctx ends.
 func (h *host) forbiddenConfirmed(ctx context.Context, id string) bool {
-	var retry backoff
-	for {
-		err := h.client().PostHostState(ctx, id, h.lastState())
-		if err == nil {
-			return false
-		}
+	answer := make(chan bool, 1)
+	h.calls.add("host state", func(cctx context.Context) error {
+		err := h.client().PostHostState(cctx, id, h.lastState())
 		if re, ok := errors.AsType[*livestream.ReadError](err); ok && re.StatusCode == http.StatusForbidden {
-			return true
+			answer <- true
+			return nil
 		}
-		h.cfg.Status.Printf("console: checking the channel's forbidden: %v", err)
-		if !retry.wait(ctx) {
-			return false
+		if err != nil && !refusedCall(err) {
+			h.cfg.Status.Printf("console: checking the channel's forbidden: %v", err)
+			return err //nolint:wrapcheck // retried
 		}
+		answer <- false
+		return nil
+	})
+	select {
+	case confirmed := <-answer:
+		return confirmed
+	case <-ctx.Done():
+		return false
 	}
 }
 
-// lastState is the last host/state queued, or an idle one before any.
+// lastState is the last host/state queued (connect's before any).
 func (h *host) lastState() livestream.HostState {
 	if latest := h.latestState.Load(); latest != nil {
 		return *latest
@@ -907,21 +961,16 @@ func (h *host) loginExpired() {
 	if !h.loginOut {
 		h.loginOut = true
 		h.fail(Failure{Kind: FailLoginExpired}, false) // the API can't take it: shown here only
-		go h.retryLogin(h.chanCtx, h.id)
-	}
-}
-
-// retryLogin tries host/state on the host's retry policy while the login
-// is expired, until it works (evLogin) or ctx ends.
-func (h *host) retryLogin(ctx context.Context, id string) {
-	var retry backoff
-	for retry.wait(ctx) {
-		err := h.client().PostHostState(ctx, id, h.lastState())
-		if err == nil {
-			h.post(evLogin{})
-			return
-		}
-		h.cfg.Status.Printf("console: the login: %v", err)
+		// The latest host/state, retried on the queue's backoff (a 401
+		// is) until it goes through: the login works again.
+		id := h.id
+		h.calls.add("host state", func(ctx context.Context) error {
+			err := h.client().PostHostState(ctx, id, h.lastState())
+			if err == nil {
+				h.post(evLogin{})
+			}
+			return err //nolint:wrapcheck // the queue reports it
+		})
 	}
 }
 
@@ -934,7 +983,7 @@ func (h *host) loginBack() {
 	h.loginOut = false
 	h.notice("Entire login works again; the web can see and control this session")
 	if h.onLogin != nil {
-		h.onLogin()
+		h.g.Go(h.onLogin) // off the loop: it may start a live stream
 	}
 	if h.channelOut {
 		h.channelOut = false
@@ -942,8 +991,10 @@ func (h *host) loginBack() {
 	}
 }
 
-// end ends the session: the driver ends the agent (in its own goroutine:
-// it waits for reports that come through this loop). With the agent
+// end ends the session: the driver ends the agent (off the loop: it waits
+// for reports that come through this loop), once the writes before the
+// end reached the agent, or after writeWait if one blocks (the agent's end
+// closes its input, which fails the blocked write). With the agent
 // stopped already, the session ends at once.
 func (h *host) end() {
 	if h.ending {
@@ -952,29 +1003,34 @@ func (h *host) end() {
 	h.ending = true
 	select {
 	case <-h.cfg.Driver.Done():
-		go h.post(evEnded{})
+		h.over = true
 		return
 	default:
 	}
-	go func() { _ = h.cfg.Driver.End(h.ctx) }() //nolint:errcheck // Done follows either way
+	h.g.Go(func() {
+		h.toAgent.drained(h.ctx, writeWait)
+		_ = h.cfg.Driver.End(h.ctx) //nolint:errcheck // Done follows either way
+	})
 }
 
 // exited: the agent is gone. A planned end finishes the session; an
-// unexpected exit is a failure, whose fix resumes it, and ends it too.
+// unexpected exit, also one during the end (a non-zero exit the driver
+// didn't cause by stopping it), is a failure whose fix resumes it, and
+// ends it too.
 func (h *host) exited() (done bool) {
-	if h.ending {
+	x := h.cfg.Driver.Exit()
+	if h.ending && (x.Code == 0 || x.Stopped) {
 		return true
 	}
-	x := h.cfg.Driver.Exit()
 	line, _ := RedactLine(x.LastLine)
 	if line == "" {
 		line = fmt.Sprintf("exit status %d", x.Code)
 	}
-	h.fail(Failure{Kind: FailClaudeExited, LastErrorLine: line}, true)
+	h.fail(Failure{Kind: h.cfg.Failures.Exited, LastErrorLine: line}, true)
 	if h.phase == phaseActive {
 		h.turnEnded(TurnFailed)
 	}
-	h.expirePermissions("session_end")
+	h.expirePermissions("session_end", nil)
 	h.phase, h.exitCode = phaseStopped, max(x.Code, 1)
 	return true
 }
@@ -1003,7 +1059,7 @@ func (h *host) finish() error {
 		}
 		cancel()
 	}
-	h.expirePermissions("session_end")
+	h.expirePermissions("session_end", nil)
 	if h.phase == phaseActive {
 		h.turnEnded(TurnInterrupted)
 	}
@@ -1013,7 +1069,18 @@ func (h *host) finish() error {
 		h.event("terminal.detached", map[string]string{keyMachine: h.cfg.Machine})
 	}
 	h.postState("ended")
-	h.calls.drain(5 * time.Second)
+	if !h.calls.drain(5 * time.Second) {
+		h.cfg.Status.Printf("console: the session's last calls to Entire did not all go out")
+	}
 	h.cancel()
 	return nil
+}
+
+// join waits, once the terminals are closed (closeTerminals), for every
+// goroutine the host started, joinWait at most: one still running is
+// stuck on a write to an agent that ignored its kill, and is logged.
+func (h *host) join() {
+	if n := h.g.wait(joinWait); n > 0 {
+		h.cfg.Status.Printf("console: %d of the host's goroutines did not end", n)
+	}
 }

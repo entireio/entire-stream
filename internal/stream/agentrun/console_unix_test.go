@@ -89,3 +89,19 @@ func TestAcceptTerminalsOutlivesAFailedAccept(t *testing.T) {
 		t.Fatal("acceptTerminals still runs on a closed listener")
 	}
 }
+
+// Ctrl-C (SIGINT) is the terminal's interrupt from the start: one that
+// comes while the agent starts interrupts, and never kills the command
+// (which would leave the agent behind).
+func TestRunConsoleTakesSIGINTFromTheStart(t *testing.T) {
+	r := startConsole(t, func(c *ConsoleConfig) {
+		if d, ok := c.Driver.(*fakeDriver); ok {
+			d.onStart = func() {
+				if err := syscall.Kill(syscall.Getpid(), syscall.SIGINT); err != nil {
+					panic(err)
+				}
+			}
+		}
+	})
+	r.waitOut(t, "· Nothing to interrupt; /exit ends the session\n")
+}

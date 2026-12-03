@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -227,4 +228,29 @@ func TestClientHostGone(t *testing.T) {
 		t.Fatalf("run = %v, want exit 1", err)
 	}
 	waitOutput(t, r, "✗ Session ended unexpectedly on devbox\n  → Run entire stream claude:s1 in /r\n")
+}
+
+// The client forwards the SIGINTs the command took as interrupts, and its
+// forwarder ends with it.
+func TestClientJoinsItsInterrupts(t *testing.T) {
+	t.Parallel()
+	a, b := net.Pipe()
+	inR, inW := io.Pipe()
+	t.Cleanup(func() { _ = inW.Close() })
+	ints := make(chan os.Signal, 1)
+	c := &termClient{agent: "Claude", conn: a, in: inR, out: io.Discard, interrupts: ints}
+	done := make(chan error, 1)
+	go func() { done <- c.run(t.Context()) }()
+	ints <- os.Interrupt
+	var m wireMsg
+	if err := json.NewDecoder(b).Decode(&m); err != nil || m.Type != msgInterrupt {
+		t.Fatalf("sent %+v (%v), want an interrupt", m, err)
+	}
+	_ = b.Close() // the host ends the session
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if n := c.g.running(); n != 0 {
+		t.Fatalf("%d of the client's goroutines still run after it returned", n)
+	}
 }

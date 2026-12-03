@@ -103,9 +103,11 @@ type Answer struct {
 }
 
 // AgentExit is how the agent exited: its code, its last stderr line (raw:
-// the host redacts it) and Wait's error.
+// the host redacts it) and Wait's error; Stopped when the driver stopped
+// it (an end it didn't follow), so its code is the driver's doing.
 type AgentExit struct {
 	Code     int
 	LastLine string
 	Err      error
+	Stopped  bool
 }

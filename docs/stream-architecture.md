@@ -886,13 +886,22 @@ Detaching leaves the host running; the agent never outlives it (Linux:
 EOF). While a turn runs the host blocks idle sleep (`caffeinate`,
 `systemd-inhibit`). `agentrun.RunConsole` streams the transcript as the passive
 command does and runs the host around the agent's `Driver`: one event loop
-owns the driver, the host channel, permissions, turns and the control log,
-so its state needs no locks. Web prompts are acknowledged before they are
+owns the host's state (the host channel's commands, permissions, turns, the
+control log), so its state needs no locks, and nothing on it blocks: calls
+to entire-api, writes to the agent (one writer goroutine, in order) and
+terminal writes are all off the loop, each handed over through a queue
+that never waits. Every goroutine the host starts runs in its `group`
+(`group.go`), which its end joins, bounded, so `/exit`, a signal or the
+agent's exit ends the session in a fixed time. Web prompts are acknowledged before they are
 written (`deliverer`: ack, save the seq in `.entire/tmp/console/<id>.json`,
 write), so a crash loses a prompt rather than doubling it. Calls to
 entire-api go through one ordered queue (`callQueue`: retried, a 4xx
 refusal reported and dropped), so a permission's open always precedes its
-resolve. Every retry in the host waits on one backoff (`retry.go`). The
+resolve; every `host/state` but the claim (`connect`'s first) goes through
+it too, the channel's opening for a session not open yet, the forbidden
+check and the login's retry included, so an older state never lands after
+a newer one. The login's return restarts the transcript streams off the
+loop. Every retry in the host waits on one backoff (`retry.go`). The
 terminal is a client of the host over JSON lines on the host's socket
 (`consoleproto.go`; an in-memory pipe when the host runs in the
 command's process).
@@ -900,9 +909,12 @@ What terminals show is one numbered message list (`msglist.go`): the loop
 appends, each terminal's writer reads from its own bookmark (`termconn.go`),
 and one that attaches or falls behind the kept entries gets the current
 state first; nothing waits on a terminal and none is dropped for being
-slow. The failure catalogue (`failures.go`) gives the contract's six
-kinds their text and fix with real values, and their keys and values to
-the control log.
+slow. The failure catalogue (`failures.go`) gives the console's own
+failure kinds their text and fix with real values, and their keys and
+values to the control log; the agent's own (its exit, its version) are
+its command's (`ConsoleConfig.Failures`), as are the typed commands the
+console refuses (`ConsoleConfig.Refuse`: Claude's `/clear`), so
+`agentrun` names no agent.
 
 ## Where future additions go
 

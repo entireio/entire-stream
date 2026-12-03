@@ -166,9 +166,15 @@ func (h *StartedHost) Attach(agent, program string, in io.Reader, out io.Writer)
 		h.stop()
 		return err
 	}
-	h.stop() // attached: Ctrl-C is the terminal client's interrupt, and a closed terminal detaches
+	// Attached: Ctrl-C is the terminal client's interrupt (taken before
+	// StartHost's handling stops, so none falls in between), and a closed
+	// terminal detaches.
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt)
+	defer signal.Stop(interrupts)
+	h.stop()
 	defer conn.Close()
-	c := &termClient{agent: agent, program: program, conn: conn, in: in, out: out}
+	c := &termClient{agent: agent, program: program, conn: conn, in: in, out: out, interrupts: interrupts}
 	return c.run(h.parent)
 }
 
@@ -228,12 +234,17 @@ func Attach(ctx context.Context, socket, agent, program string, in io.Reader, ou
 // nobody listens there (nobodyListens) or, with alive, the host's process
 // ended.
 func attach(ctx context.Context, socket, agent, program string, alive func() bool, in io.Reader, out io.Writer) error {
+	// Ctrl-C (SIGINT, without a line editor) is the terminal's interrupt
+	// from here on: never the default, which would kill this command.
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt)
+	defer signal.Stop(interrupts)
 	conn, err := dialHost(ctx, socket, alive)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	c := &termClient{agent: agent, program: program, conn: conn, in: in, out: out}
+	c := &termClient{agent: agent, program: program, conn: conn, in: in, out: out, interrupts: interrupts}
 	return c.run(ctx)
 }
 

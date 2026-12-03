@@ -9,7 +9,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"os/signal"
 	"slices"
 	"strings"
 	"sync"
@@ -21,22 +20,26 @@ import (
 // sends and sends what the person types. It holds no session state beyond
 // the pending permissions.
 type termClient struct {
-	agent    string
-	program  string // "claude": an *ExitCodeError names it
-	conn     net.Conn
-	in       io.Reader // the terminal's input
-	out      io.Writer // the terminal's output
-	mu       sync.Mutex
-	pending  []string // waiting permission requests, oldest first
-	status   string
-	line     *term.Terminal // nil without a terminal
-	sent     []string       // prompts sent, not yet echoed back by the host
-	code     int            // the agent's exit status, when the host said it failed
-	ref      string         // the session's reference, to reattach
-	machine  string         // the host's machine and checkout
-	path     string
-	ended    bool // the host said the session ended
-	detached bool // this terminal asked to detach
+	agent   string
+	program string // "claude": an *ExitCodeError names it
+	conn    net.Conn
+	in      io.Reader // the terminal's input
+	out     io.Writer // the terminal's output
+	// interrupts are the SIGINTs the command took (Ctrl-C without a line
+	// editor), registered before anything started; nil: none.
+	interrupts <-chan os.Signal
+	g          group // its goroutines but the input's: joined when run returns
+	mu         sync.Mutex
+	pending    []string // waiting permission requests, oldest first
+	status     string
+	line       *term.Terminal // nil without a terminal
+	sent       []string       // prompts sent, not yet echoed back by the host
+	code       int            // the agent's exit status, when the host said it failed
+	ref        string         // the session's reference, to reattach
+	machine    string         // the host's machine and checkout
+	path       string
+	ended      bool // the host said the session ended
+	detached   bool // this terminal asked to detach
 }
 
 // ErrDetached is a terminal that detached: the session keeps running.
@@ -102,17 +105,26 @@ func (c *termClient) run(_ context.Context) error {
 				io.Writer
 			}{watch, c.out}, "› ")
 		}
-	} else {
-		// Cooked mode: Ctrl-C is SIGINT.
-		sig := make(chan os.Signal, 1)
-		signal.Notify(sig, os.Interrupt)
-		defer signal.Stop(sig)
-		go func() {
-			for range sig {
-				send(wireMsg{Type: msgInterrupt})
-			}
-		}()
 	}
+	// Cooked mode: Ctrl-C is SIGINT. Raw mode reads it as a byte, but a
+	// SIGINT sent to the process still interrupts.
+	stop := make(chan struct{})
+	defer c.g.wait(joinWait)
+	defer close(stop)
+	if c.interrupts != nil {
+		c.g.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				case <-c.interrupts:
+					send(wireMsg{Type: msgInterrupt})
+				}
+			}
+		})
+	}
+	// The input isn't joined: it waits on the terminal's next read, which
+	// only the person or the process's exit ends.
 	go c.input(watch, send)
 	dec := json.NewDecoder(bufio.NewReader(c.conn))
 	for {
