@@ -52,6 +52,45 @@ var agentMarkers = []string{
 	"PI_CODING_AGENT",
 }
 
+// markedAgents are the agents whose marker says they run a command: name,
+// the `entire stream` command that streams their session, the marker and
+// its value ("" for any) and their program.
+var markedAgents = []struct{ name, command, env, value, program string }{
+	{"Claude Code", "claude", "CLAUDECODE", "1", "claude"},
+	{"Codex", "codex", "CODEX_THREAD_ID", "", "codex"},
+	{"OpenCode", "opencode", "OPENCODE", "1", "opencode"},
+	{"Pi", "pi", "PI_CODING_AGENT", "true", "pi"},
+}
+
+// RefuseOtherAgent is the refusal of `entire stream <command>` with no agent
+// arguments run by another agent's shell tool (a model taking itself for
+// the agent it was trained by: Claude in Pi runs `entire stream claude`),
+// which would launch an agent inside that tool: nil when command's own
+// agent runs it or no other agent does. An agent runs it when its marker
+// is set and it is an ancestor (Codex's and OpenCode's services are), so a
+// marker left in a terminal's environment (tmux started from an agent)
+// doesn't count.
+func RefuseOtherAgent(ctx context.Context, command string, getenv func(string) string) error {
+	marked := func(env, value string) bool {
+		v := getenv(env)
+		return v != "" && (value == "" || v == value)
+	}
+	for _, a := range markedAgents {
+		if a.command == command && marked(a.env, a.value) {
+			return nil
+		}
+	}
+	for _, a := range markedAgents {
+		if a.command == command || !marked(a.env, a.value) {
+			continue
+		}
+		if AncestorPID(ctx, func(args string) bool { return RunsProgram(args, a.program) }) != 0 {
+			return fmt.Errorf("`entire stream %s` is run by %s: to stream this %s session, run `entire stream %s`", command, a.name, a.name, a.command)
+		}
+	}
+	return nil
+}
+
 // Own is the agent session a command run by the agent itself streams.
 type Own struct {
 	SessionID string
@@ -67,6 +106,7 @@ type OwnConfig struct {
 	Args    []string  // the background run's arguments: the command's name and flags, e.g. {"claude", "--context", "work"}
 	Repo    string    // the checkout, where the background run runs
 	Out     io.Writer // what the agent reads
+	Env     []string  // more of the background run's environment, NAME=value
 }
 
 // StreamOwn hands c's session to a detached run of this command and reports
@@ -91,7 +131,8 @@ func StreamOwn(ctx context.Context, c OwnConfig) error {
 		return fmt.Errorf("the background stream's pipe: %w", err)
 	}
 	defer r.Close()
-	env := append(withoutAgentMarkers(os.Environ()), fmt.Sprintf("%s=%d:%s", ownEnv, c.AgentPID, c.SessionID))
+	env := append(withoutAgentMarkers(os.Environ()), c.Env...)
+	env = append(env, fmt.Sprintf("%s=%d:%s", ownEnv, c.AgentPID, c.SessionID))
 	pid, err := Detach(ctx, exe, c.Args, c.Repo, env, []*os.File{w})
 	_ = w.Close() // the background run holds its own copy
 	if err != nil {

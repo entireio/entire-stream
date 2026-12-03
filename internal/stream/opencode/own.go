@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -18,6 +19,9 @@ const (
 	openCodeEnv     = "OPENCODE"            // "1": OpenCode runs this command
 	openCodeIDEnv   = "OPENCODE_SESSION_ID" // its session (OpenCode 2)
 	openCodeOwnHelp = "quit OpenCode and run `entire stream opencode -- --session <session-id>`"
+	// openCodeBinEnv hands the background run the opencode that runs the
+	// session (ownOpenCode).
+	openCodeBinEnv = "ENTIRE_STREAM_OPENCODE_BIN"
 )
 
 // errNoOwn: not a run for the agent's own session.
@@ -34,6 +38,11 @@ func ownRun(ctx context.Context, o openCodeOptions, out, errout io.Writer) error
 		}
 		return runOwn(ctx, o, own, errout)
 	}
+	if len(o.args) == 0 {
+		if err := agentrun.RefuseOtherAgent(ctx, Name, os.Getenv); err != nil {
+			return err
+		}
+	}
 	if os.Getenv(openCodeEnv) != "1" || len(o.args) > 0 {
 		return errNoOwn
 	}
@@ -41,7 +50,8 @@ func ownRun(ctx context.Context, o openCodeOptions, out, errout io.Writer) error
 	if id == "" {
 		return errors.New("OpenCode 1 doesn't say which session runs this command: update OpenCode, or " + openCodeOwnHelp)
 	}
-	project, cfg, _, err := openCodeSetup(ctx, io.Discard)
+	bin := ownOpenCode(ctx)
+	project, cfg, _, err := openCodeSetup(ctx, bin, io.Discard)
 	if err != nil {
 		return err
 	}
@@ -56,8 +66,25 @@ func ownRun(ctx context.Context, o openCodeOptions, out, errout io.Writer) error
 	return agentrun.StreamOwn(ctx, agentrun.OwnConfig{
 		Own: agentrun.Own{SessionID: id, AgentPID: pid}, Agent: agent.AgentName, Program: openCodeBinName,
 		Args: append([]string{openCodeBinName}, o.Args()...),
-		Repo: project.Repo, Out: out,
+		Repo: project.Repo, Out: out, Env: []string{openCodeBinEnv + "=" + cfg.Bin},
 	})
+}
+
+// ownOpenCode is the opencode whose session runs this command: the
+// executable of the nearest ancestor running opencode (OpenCode's service,
+// or its window when it has none), which may not be the opencode on PATH
+// (an OpenCode 1 on PATH, OpenCode 2 installed elsewhere, both reading one
+// database OpenCode 2 changed); "" (opencode on PATH) when there is none.
+func ownOpenCode(ctx context.Context) string {
+	pid := agentrun.AncestorPID(ctx, func(args string) bool { return agentrun.RunsProgram(args, openCodeBinName) })
+	if pid == 0 {
+		return ""
+	}
+	exe, err := agentrun.ProcessExe(ctx, pid)
+	if err != nil || strings.TrimSuffix(filepath.Base(exe), ".exe") != openCodeBinName {
+		return "" // node or bun running opencode's script: the one on PATH
+	}
+	return exe
 }
 
 // openCodeWindow is the OpenCode window whose session this command runs
@@ -87,7 +114,9 @@ func runOwn(ctx context.Context, o openCodeOptions, own agentrun.Own, errout io.
 		agentrun.OwnReady("", err)
 		return err
 	}
-	project, cfg, status, err := openCodeSetup(ctx, errout)
+	bin := os.Getenv(openCodeBinEnv)
+	_ = os.Unsetenv(openCodeBinEnv) // it can't fail for a valid name
+	project, cfg, status, err := openCodeSetup(ctx, bin, errout)
 	if err != nil {
 		return fail(err)
 	}
@@ -118,11 +147,14 @@ func runOwn(ctx context.Context, o openCodeOptions, own agentrun.Own, errout io.
 
 // openCodeSetup is the checkout, the OpenCode config and the status a run
 // on this checkout uses, set up as Run does (the state kept out of git, the
-// session logs' folder checked); status lines go to errout.
-func openCodeSetup(ctx context.Context, errout io.Writer) (*agentrun.Checkout, agent.Config, *agentrun.Status, error) {
-	bin, err := findOpenCode()
-	if err != nil {
-		return nil, agent.Config{}, nil, err
+// session logs' folder checked), with bin as opencode ("": the one on
+// PATH); status lines go to errout.
+func openCodeSetup(ctx context.Context, bin string, errout io.Writer) (*agentrun.Checkout, agent.Config, *agentrun.Status, error) {
+	if bin == "" {
+		var err error
+		if bin, err = findOpenCode(); err != nil {
+			return nil, agent.Config{}, nil, err
+		}
 	}
 	project, err := agentrun.ResolveCheckout(ctx, ".")
 	if err != nil {

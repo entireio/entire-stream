@@ -4,6 +4,7 @@ package opencode
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -148,5 +149,62 @@ func TestOpenCode1RunByOpenCodeIsRefused(t *testing.T) {
 	}
 	if ids := in.IDs(); len(ids) != 0 {
 		t.Fatalf("streamed %v", ids)
+	}
+}
+
+// ownBinHelperEnv makes the test binary, run as an OpenCode service named
+// opencode, run itself again as a command of that service, which prints
+// ownOpenCode (TestOwnOpenCodeHelper).
+const ownBinHelperEnv = "ENTIRE_TEST_OWN_OPENCODE"
+
+// OpenCode runs the command under an opencode that isn't the one on PATH
+// (an OpenCode 1 there, OpenCode 2 installed elsewhere): the run uses the
+// one it runs under.
+func TestOwnOpenCodeIsTheOneItRunsUnder(t *testing.T) {
+	if got := ownOpenCode(t.Context()); got != "" {
+		t.Fatalf("under no opencode: %q, want the one on PATH", got)
+	}
+	service := filepath.Join(t.TempDir(), openCodeBinName)
+	copyFile(t, os.Args[0], service)
+	cmd := exec.CommandContext(t.Context(), service, "-test.run=^TestOwnOpenCodeHelper$")
+	cmd.Env = append(os.Environ(), ownBinHelperEnv+"=service")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("service: %v\n%s", err, out)
+	}
+	want, err := filepath.EvalSymlinks(service)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0]); got != want {
+		t.Fatalf("ownOpenCode = %q, want %q", got, want)
+	}
+}
+
+func TestOwnOpenCodeHelper(t *testing.T) {
+	switch os.Getenv(ownBinHelperEnv) {
+	case "service":
+		cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestOwnOpenCodeHelper$")
+		cmd.Env = append(os.Environ(), ownBinHelperEnv+"=command")
+		cmd.Stdout = os.Stdout
+		if err := cmd.Run(); err != nil {
+			t.Fatal(err)
+		}
+	case "command":
+		fmt.Println(ownOpenCode(t.Context()))
+	default:
+		t.Skip("run by TestOwnOpenCodeIsTheOneItRunsUnder")
+	}
+}
+
+// copyFile copies from to to, executable.
+func copyFile(t *testing.T, from, to string) {
+	t.Helper()
+	data, err := os.ReadFile(from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(to, data, 0o700); err != nil { //nolint:gosec // an executable copy
+		t.Fatal(err)
 	}
 }

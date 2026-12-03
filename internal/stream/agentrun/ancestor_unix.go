@@ -101,3 +101,25 @@ func ProcessDir(ctx context.Context, pid int) (string, error) {
 	}
 	return "", errors.New("lsof printed no folder")
 }
+
+// ProcessExe is the executable process pid runs, absolute: /proc on
+// Linux, lsof's first text file elsewhere.
+func ProcessExe(ctx context.Context, pid int) (string, error) {
+	if runtime.GOOS == "linux" {
+		exe, err := os.Readlink("/proc/" + strconv.Itoa(pid) + "/exe")
+		if err != nil {
+			return "", fmt.Errorf("read its executable: %w", err)
+		}
+		return exe, nil
+	}
+	out, err := exec.CommandContext(ctx, "lsof", "-a", "-d", "txt", "-Fn", "-p", strconv.Itoa(pid)).Output() //nolint:gosec // a process ID, as a number
+	if err != nil {
+		return "", fmt.Errorf("lsof: %w", err)
+	}
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if exe, ok := strings.CutPrefix(line, "n"); ok && filepath.IsAbs(exe) {
+			return exe, nil
+		}
+	}
+	return "", errors.New("lsof printed no executable")
+}

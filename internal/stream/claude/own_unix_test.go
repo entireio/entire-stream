@@ -33,7 +33,10 @@ func newOwnEnv(t *testing.T) ownEnv {
 	}
 	in, api := streamtest.NewIngest(t)
 	home := filepath.Join(t.TempDir(), "claude-home")
-	streamtest.LiveEnv(t, dir, "", api, home)
+	// A run that wrongly launches claude launches this one, never the
+	// developer's own.
+	fake := streamtest.Script(t, claudeBinName, "echo fake claude launched\nexit 3\n")
+	streamtest.LiveEnv(t, dir, fake, api, home)
 	store := filepath.Join(home, "projects", streamtest.ClaudeProjectDir(repo))
 	if err := os.MkdirAll(store, 0o700); err != nil {
 		t.Fatal(err)
@@ -56,9 +59,16 @@ type claudeWindow struct {
 
 func openClaudeWindow(t *testing.T, args ...string) *claudeWindow {
 	t.Helper()
+	return openWindow(t, claudeBinName, args...)
+}
+
+// openWindow is a window like openClaudeWindow's, of the agent program
+// name.
+func openWindow(t *testing.T, name string, args ...string) *claudeWindow {
+	t.Helper()
 	base := t.TempDir()
 	w := &claudeWindow{out: filepath.Join(base, "out"), code: filepath.Join(base, "code")}
-	script := streamtest.Script(t, claudeBinName, `"$BIN" claude "$@" > '`+w.out+`' 2>&1
+	script := streamtest.Script(t, name, `"$BIN" claude "$@" > '`+w.out+`' 2>&1
 echo $? > '`+w.code+`'
 exec sleep 600
 `)
@@ -184,5 +194,22 @@ for a in "$@"; do [ "$a" = token ] && { echo tok-SECRET-123; exit 0; }; done; ex
 	got, err := os.ReadFile(asked)
 	if err != nil || !strings.Contains(string(got), "--context work") {
 		t.Fatalf("entire was asked %q (%v), want --context work", got, err)
+	}
+}
+
+// Claude in Pi, taking itself for Claude Code, runs `entire stream claude`:
+// refused, naming Pi's command, and no claude is launched in Pi's tool.
+func TestClaudeRunByAnotherAgentIsRefused(t *testing.T) {
+	e := newOwnEnv(t)
+	t.Setenv(claudeCodeEnv, "")
+	t.Setenv(claudeIDEnv, "")
+	t.Setenv("PI_CODING_AGENT", "true")
+	w := openWindow(t, "pi")
+	out, code := w.result(t)
+	if code != "1" || !strings.Contains(out, "`entire stream claude` is run by Pi: to stream this Pi session, run `entire stream pi`") {
+		t.Fatalf("exit %s, printed %q", code, out)
+	}
+	if ids := e.in.IDs(); len(ids) != 0 {
+		t.Fatalf("streamed %v", ids)
 	}
 }

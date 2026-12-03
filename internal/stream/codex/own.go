@@ -32,6 +32,11 @@ func ownRun(ctx context.Context, o codexOptions, out, errout io.Writer) error {
 		}
 		return runOwn(ctx, o, own, errout)
 	}
+	if len(o.args) == 0 {
+		if err := agentrun.RefuseOtherAgent(ctx, Name, os.Getenv); err != nil {
+			return err
+		}
+	}
 	id := os.Getenv(codexThreadEnv)
 	if id == "" || len(o.args) > 0 {
 		return errNoOwn

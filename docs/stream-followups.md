@@ -1009,6 +1009,20 @@ Missing features, gaps for less common options, and robustness.
     and resume"; the session busy running the command in its database
     would tell it. Where: `stream/opencode` (`ownRun`), `opencode`.
 
+- **119. OpenCode installs off PATH for launch, resume and list.** _(Commands)_
+    What: find OpenCode's installs as the CLI's cli/1906 does (the one on
+    PATH, then `~/.opencode/bin/opencode` and the macOS desktop app's
+    `OpenCode.app/Contents/Resources/opencode-cli`), and retry another
+    install, newest first, when one fails with a schema error (`no such
+    column`). Why: OpenCode 1 and 2 share one database that OpenCode 2
+    changes in place, so an OpenCode 1 on PATH can't list or export after
+    OpenCode 2 ran; a run by OpenCode itself already uses the opencode it
+    runs under (spec, "Run by the agent itself"), but launching, resuming
+    and `entire stream list` use PATH's. The desktop app's CLI
+    (`opencode-cli`) isn't taken for an OpenCode window or service either,
+    so its sessions can't be streamed from inside it yet. Where:
+    `stream/opencode` (`findOpenCode`, `isOpenCodeWindow`, `ownOpenCode`).
+
 ## Low
 
 Edge cases, checks and tidying.

@@ -1353,6 +1353,23 @@ outside it), two windows of Codex or OpenCode 2 in the session's folder
 (nothing tells which runs it), OpenCode 1 (no session ID), a window not
 found, and Windows (no ancestor walk yet).
 
+Another agent's run of a command, with no agent arguments, is refused
+(`agentrun.RefuseOtherAgent`), naming that agent's command: a model takes
+itself for the agent it was trained by (Claude in Pi runs `entire stream
+claude`), and the command would launch that agent inside the other's shell
+tool. An agent runs it when its marker is set and it is an ancestor (Codex's
+and OpenCode's services are), so a marker left in a terminal's environment
+(tmux started from an agent) doesn't count; the command's own marker wins.
+Every agent command checks, Droid's and Cursor's too.
+
+OpenCode's runs use the opencode they run under (`ownOpenCode`: the
+executable of the nearest ancestor running opencode, its service or
+window), handed to the background run in `ENTIRE_STREAM_OPENCODE_BIN`, not
+the one on PATH: OpenCode 2 installed off PATH (its desktop app, npm under
+another prefix) with an OpenCode 1 on PATH fails to read the database
+OpenCode 2 changed. With none (node or bun running opencode's script), the
+one on PATH.
+
 `agentrun.StreamOwn` then: a session whose stream lock a running process
 holds (`StreamedBy`: launched by `entire stream`, or asked before) is said
 to be streaming already, exit 0. Otherwise it starts the same command

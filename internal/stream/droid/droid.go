@@ -101,6 +101,11 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 	if err != nil {
 		return fmt.Errorf("parse stream droid flags: %w", err)
 	}
+	if len(o.args) == 0 {
+		if err := agentrun.RefuseOtherAgent(ctx, Name, os.Getenv); err != nil {
+			return err
+		}
+	}
 	droidBin, err := exec.LookPath(droidBinName)
 	if err != nil {
 		return fmt.Errorf("find droid on PATH: %w", err)

@@ -34,6 +34,11 @@ func ownRun(ctx context.Context, o piOptions, out, errout io.Writer) error {
 		}
 		return runOwn(ctx, o, own, errout)
 	}
+	if len(o.args) == 0 {
+		if err := agentrun.RefuseOtherAgent(ctx, Name, os.Getenv); err != nil {
+			return err
+		}
+	}
 	if os.Getenv(piAgentEnv) != "true" || len(o.args) > 0 {
 		return errNoOwn
 	}
