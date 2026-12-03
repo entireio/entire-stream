@@ -1119,7 +1119,9 @@ the wire shapes are entire-api's console plan's Appendix A. Built (PR 1):
 - **Permissions.** Shown in every terminal; the first answer to reach the
   host is applied and resolved at entire-api with where it came from
   (`via`); a later answer changes nothing, and the resolution is shown
-  everywhere. Open requests expire at the turn's end and the session's.
+  everywhere. Open requests expire at the turn's end and the session's,
+  but a running background subagent's, which waits past its turn's end
+  until it is answered or the subagent ends.
   Summaries are redacted and cut to 16 KiB before they leave the host. No
   "always allow".
 - **Control log.** The host posts `prompt.sent` (terminal), `prompt.read`

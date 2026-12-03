@@ -1088,3 +1088,24 @@ func TestHostRefusedWebCommandIsRead(t *testing.T) {
 		t.Fatalf("prompts %q", p)
 	}
 }
+
+// A background subagent's permission request outlives the turn that
+// started it: it can still be answered after the turn's end, and expires
+// once the subagent is gone.
+func TestHostBackgroundSubagentPermissionOutlivesTheTurn(t *testing.T) {
+	r := startHost(t)
+	r.driver.emit(Report{Kind: ReportTurnStart})
+	r.driver.emit(Report{Kind: ReportSubagents, Subagents: []RunningSubagent{{ID: "t1", Description: "watch the build", Background: true}}})
+	r.driver.emit(Report{Kind: ReportPermission, Permission: Permission{RequestID: "req-bg", Tool: "Bash", Summary: "make", SubagentID: "t1", Subagent: "watch the build"}})
+	r.driver.emit(Report{Kind: ReportTurnEnd, Reason: TurnCompleted})
+	r.syncTerm(t)
+	if got := r.console.Resolutions(consoleID); len(got) != 0 {
+		t.Fatalf("resolutions %v: the background subagent's request expired with the turn", got)
+	}
+	r.term.send(t, wireMsg{Type: msgAnswer, RequestID: "req-bg", Allow: true})
+	streamtest.WaitFor(t, "the answer", func() bool { _, a, _ := r.driver.got(); return len(a) == 1 })
+	// Another one, then the subagent ends: it expires.
+	r.driver.emit(Report{Kind: ReportPermission, Permission: Permission{RequestID: "req-bg2", Tool: "Bash", Summary: "make test", SubagentID: "t1", Subagent: "watch the build"}})
+	r.driver.emit(Report{Kind: ReportSubagents, Subagents: []RunningSubagent{}})
+	streamtest.WaitFor(t, "the expiry", func() bool { return slices.Contains(r.console.Resolutions(consoleID), "req-bg2 expired ") })
+}

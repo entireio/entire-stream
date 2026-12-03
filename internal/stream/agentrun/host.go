@@ -130,7 +130,8 @@ type host struct {
 	interruptBy string
 	unread      []int64 // the prompts written, not read yet: their seqs (0 for a terminal's)
 	perms       map[string]*PermissionView
-	permOrder   []string // the open requests, oldest first
+	permOrder   []string          // the open requests, oldest first
+	permSub     map[string]string // the subagent asking, by open request
 	tasks       []BackgroundTask
 	subagents   map[string]bool // Agent calls running
 	lastErr     *livestream.HostFailure
@@ -173,7 +174,7 @@ func newHost(parent context.Context, cfg ConsoleConfig, api *livestream.Client) 
 		cfg.Out = io.Discard
 	}
 	h := &host{cfg: cfg, id: cfg.SessionID, ctx: ctx, cancel: cancel, ev: make(chan any, 256), hostID: hostID,
-		msgs: newMsgList(keepEntries), phase: phaseIdle, web: true, perms: map[string]*PermissionView{}, subagents: map[string]bool{}, terms: map[*termConn]bool{},
+		msgs: newMsgList(keepEntries), phase: phaseIdle, web: true, perms: map[string]*PermissionView{}, permSub: map[string]string{}, subagents: map[string]bool{}, terms: map[*termConn]bool{},
 		lastTick: time.Now(), webIn: newFifo[livestream.ConsoleCommand](), toAgent: newFifo[agentOp]()}
 	h.api.Store(api)
 	h.calls = newCallQueue(qctx, &h.g, cfg.Status.Line)
@@ -375,6 +376,9 @@ func (h *host) report(r Report) {
 		}
 	case ReportSubagents:
 		h.running = r.Subagents
+		if h.phase != phaseActive { // a background subagent that ended took its requests with it
+			h.expirePermissions("turn_end", h.backgroundAsks)
+		}
 	case ReportMessage:
 		for _, l := range h.lines(r.Message) {
 			h.msgs.add(wireMsg{Type: msgMessage, Line: &l})
@@ -410,7 +414,7 @@ func (h *host) readAll() {
 }
 
 func (h *host) turnEnded(reason TurnReason) {
-	h.expirePermissions("turn_end")
+	h.expirePermissions("turn_end", h.backgroundAsks) // a background subagent's outlives the turn
 	h.readAll()
 	if h.phase == phaseActive {
 		body := map[string]string{"turnId": h.turnID, "reason": string(reason)}
@@ -971,7 +975,7 @@ func (h *host) exited() (done bool) {
 	if h.phase == phaseActive {
 		h.turnEnded(TurnFailed)
 	}
-	h.expirePermissions("session_end")
+	h.expirePermissions("session_end", nil)
 	h.phase, h.exitCode = phaseStopped, max(x.Code, 1)
 	return true
 }
@@ -986,7 +990,7 @@ func (h *host) finish() error {
 		}
 		cancel()
 	}
-	h.expirePermissions("session_end")
+	h.expirePermissions("session_end", nil)
 	if h.phase == phaseActive {
 		h.turnEnded(TurnInterrupted)
 	}

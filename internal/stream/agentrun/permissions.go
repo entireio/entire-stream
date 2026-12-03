@@ -12,6 +12,9 @@ func (h *host) permissionAsked(p Permission) {
 	v := &PermissionView{RequestID: p.RequestID, Tool: p.Tool, Summary: summary, Subagent: p.Subagent, Web: h.web}
 	h.perms[p.RequestID] = v
 	h.permOrder = append(h.permOrder, p.RequestID)
+	if p.SubagentID != "" {
+		h.permSub[p.RequestID] = p.SubagentID
+	}
 	h.msgs.add(wireMsg{Type: msgPermission, Permission: v})
 	open := livestream.PermissionOpen{Tool: p.Tool, Summary: summary, SummaryTruncated: truncated, SummaryRedacted: redacted}
 	if p.SubagentID != "" {
@@ -42,8 +45,12 @@ func (h *host) resolve(id string, allow bool, reason, via string) {
 	h.closePermission(id, outcome+where, "", livestream.PermissionResolve{Decision: decision, Via: via, Reason: reason})
 }
 
-func (h *host) expirePermissions(why string) {
+// expirePermissions expires the open requests but those keep keeps.
+func (h *host) expirePermissions(why string, keep func(id string) bool) {
 	for _, id := range slices.Clone(h.permOrder) {
+		if keep != nil && keep(id) {
+			continue
+		}
 		h.closePermission(id, "Expired: the turn ended before an answer", h.cfg.Agent+" will ask again if it still needs it", livestream.PermissionResolve{Expired: why})
 	}
 }
@@ -51,6 +58,7 @@ func (h *host) expirePermissions(why string) {
 func (h *host) closePermission(id, outcome, fix string, res livestream.PermissionResolve) {
 	v := h.perms[id]
 	delete(h.perms, id)
+	delete(h.permSub, id)
 	h.permOrder = slices.DeleteFunc(h.permOrder, func(x string) bool { return x == id })
 	closed := *v
 	closed.Outcome, closed.Fix = outcome, fix
@@ -60,4 +68,11 @@ func (h *host) closePermission(id, outcome, fix string, res livestream.Permissio
 		_, err := h.client().ResolvePermission(ctx, sid, id, res) // a later resolve changes nothing server-side either
 		return err                                                //nolint:wrapcheck // the queue reports it
 	})
+}
+
+// backgroundAsks is whether request id is a running background subagent's:
+// it waits for an answer past its turn's end.
+func (h *host) backgroundAsks(id string) bool {
+	sub := h.permSub[id]
+	return sub != "" && slices.ContainsFunc(h.running, func(s RunningSubagent) bool { return s.ID == sub && s.Background })
 }
