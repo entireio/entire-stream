@@ -156,8 +156,8 @@ func TestRunConsoleNetworkMessages(t *testing.T) {
 	streamtest.WaitFor(t, "connected", func() bool { return r.console.Connected(consoleID) })
 	r.console.SetDown(true) // the model answers 503 on the channel
 	r.console.Drop(consoleID)
-	r.waitOut(t, "✗ Reconnecting to Entire… (your session keeps running here)\n")
-	r.waitOut(t, "  → Check your connection; nothing is lost, it resumes where it left off\n")
+	r.waitOut(t, "· Reconnecting to Entire… (your session keeps running here)\n")
+	r.waitOut(t, "· Still reconnecting: check your connection; nothing is lost, it resumes where it left off\n")
 	r.console.SetDown(false)
 	r.waitOut(t, "· Reconnected to Entire\n")
 }
@@ -187,7 +187,7 @@ func TestRunConsoleAgentCrashEnds(t *testing.T) {
 	if err := json.Unmarshal(r.console.EventBody(consoleID, "failure"), &failure); err != nil {
 		t.Fatal(err)
 	}
-	if failure.Kind != "claude_exited" || failure.Values["lastErrorLine"] != "Error: API key revoked" || failure.Values["sessionId"] != consoleID {
+	if failure.Kind != "claude_exited" || failure.Values["lastErrorLine"] != "" || failure.Values["sessionId"] != consoleID {
 		t.Fatalf("failure %+v", failure)
 	}
 }

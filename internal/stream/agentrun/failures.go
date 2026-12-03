@@ -12,18 +12,12 @@ import (
 type FailureKind string
 
 const (
-	FailClaudeExited      FailureKind = "claude_exited"
-	FailHostGone          FailureKind = "host_gone"
-	FailOffline           FailureKind = "offline" // the server's; the page shows it
-	FailNetwork           FailureKind = "network"
-	FailPromptUndelivered FailureKind = "prompt_undelivered" // the page's
-	FailLoginExpired      FailureKind = "login_expired"
-	FailOtherWindow       FailureKind = "permission_other_window"
-	FailPermissionExpired FailureKind = "permission_expired"
-	FailHostConnected     FailureKind = "host_connected"
-	FailClaudeVersion     FailureKind = "claude_version" // Version "" when claude is missing
-	FailRepoNotOnboarded  FailureKind = "repo_not_onboarded"
-	FailWebControlOff     FailureKind = "web_control_off" // the page's (409 web_control_off)
+	FailClaudeExited     FailureKind = "claude_exited"
+	FailOffline          FailureKind = "offline" // the server's (the host's heartbeats stopped); the page shows it
+	FailLoginExpired     FailureKind = "login_expired"
+	FailClaudeVersion    FailureKind = "claude_version" // Version "" when claude is missing
+	FailRepoNotOnboarded FailureKind = "repo_not_onboarded"
+	FailAlreadyRunning   FailureKind = "already_running" // another host runs the session (409 host_connected)
 )
 
 // keyMachine is the machine's key in failure values and control events.
@@ -40,10 +34,7 @@ type Failure struct {
 	Program                string // "claude": entire stream claude:<id>
 	Session, Path, Machine string
 	Version, MinVersion    string
-	LastErrorLine          string // the agent's last stderr line, redacted
-	Command                string // "/config"
-	Outcome                string // "Allowed in terminal" (terminal only)
-	Long                   bool   // network: down for over 2 minutes
+	LastErrorLine          string // the agent's last stderr line, redacted: the terminal's only, never sent
 	Update, Install        string // "claude update"; the install command
 	Onboard                string // the onboarding command
 }
@@ -55,25 +46,16 @@ func (f Failure) Message() (what, fix string) {
 	rerun := "rerun entire stream " + f.Program + " --console"
 	switch f.Kind {
 	case FailClaudeExited:
-		return f.Agent + " stopped: " + f.LastErrorLine, "Run " + f.ref() + " in " + f.Path + " on " + f.Machine
-	case FailHostGone:
-		return "Session ended unexpectedly on " + f.Machine, "Run " + f.ref() + " in " + f.Path
+		what = f.Agent + " stopped"
+		if f.LastErrorLine != "" {
+			what += ": " + f.LastErrorLine
+		}
+		return what, "Run " + f.ref() + " in " + f.Path + " on " + f.Machine
 	case FailOffline:
 		return "Offline · " + f.Machine + ": the session is paused there", "Wake the machine or check its connection; it reconnects by itself"
-	case FailNetwork:
-		if f.Long {
-			return "Reconnecting to Entire… (your session keeps running here)", "Check your connection; nothing is lost, it resumes where it left off"
-		}
-		return "Reconnecting to Entire… (your session keeps running here)", ""
-	case FailPromptUndelivered:
-		return "Not delivered", "Resend on entire.com"
 	case FailLoginExpired:
 		return "Entire login expired. Your session keeps running here, but the web can't see or control it", "Run entire login in any terminal; it resumes by itself"
-	case FailOtherWindow:
-		return f.Outcome, ""
-	case FailPermissionExpired:
-		return "Expired: the turn ended before an answer", f.Agent + " will ask again if it still needs it"
-	case FailHostConnected:
+	case FailAlreadyRunning:
 		return "This session is already running on " + f.Machine, "Run " + f.ref() + " there to attach; entire stream list --live shows where"
 	case FailClaudeVersion:
 		if f.Version == "" {
@@ -82,8 +64,6 @@ func (f Failure) Message() (what, fix string) {
 		return f.Product + " " + f.Version + " found; the console needs ≥ " + f.MinVersion, "Run " + f.Update + ", then " + rerun
 	case FailRepoNotOnboarded:
 		return "This repo isn't on Entire yet", "Run " + f.Onboard + ", then check it with entire repo view --json (" + OnboardDocs + ")"
-	case FailWebControlOff:
-		return "Web control is off for this session: view only", "Type in the terminal on " + f.Machine + ", or restart with entire stream " + f.Program + " --console (without --no-web)"
 	}
 	return "", ""
 }
@@ -92,7 +72,7 @@ func (f Failure) Message() (what, fix string) {
 func (f Failure) Values() map[string]string {
 	v := map[string]string{}
 	for k, s := range map[string]string{"sessionId": f.Session, "path": f.Path, keyMachine: f.Machine, "version": f.Version,
-		"minVersion": f.MinVersion, "command": f.Command, "lastErrorLine": f.LastErrorLine} {
+		"minVersion": f.MinVersion} {
 		if s != "" {
 			v[k] = s
 		}

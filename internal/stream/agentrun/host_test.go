@@ -656,14 +656,14 @@ func TestHostLoopNeverWaitsForTheDeliverer(t *testing.T) {
 }
 
 // A failure carries the values that mean something for it: the minimum
-// version only for a version failure (host_gone's had it).
+// version only for a version failure, never the agent's stderr.
 func TestHostFailureValues(t *testing.T) {
 	t.Parallel()
 	h := newHost(t.Context(), ConsoleConfig{Project: &Checkout{Repo: "/r"}, Status: NewStatus(io.Discard, "Claude", "claude", ""),
 		Agent: "Claude", Program: "claude", SessionID: consoleID, Machine: "devbox", MinVersion: "2.1.333"}, nil)
 	t.Cleanup(h.cancel)
-	if v := h.failure(Failure{Kind: FailHostGone}).Values(); v["minVersion"] != "" || v["machine"] != "devbox" {
-		t.Fatalf("host_gone values %v", v)
+	if v := h.failure(Failure{Kind: FailClaudeExited, LastErrorLine: "boom"}).Values(); v["minVersion"] != "" || v["machine"] != "devbox" || len(v) != 3 {
+		t.Fatalf("claude_exited values %v", v)
 	}
 	if v := h.failure(Failure{Kind: FailClaudeVersion, Version: "2.1.300"}).Values(); v["minVersion"] != "2.1.333" {
 		t.Fatalf("claude_version values %v", v)

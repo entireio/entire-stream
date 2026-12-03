@@ -107,8 +107,8 @@ type consoleEvent struct {
 // (Appendix A.5).
 var (
 	hostKinds     = []string{"prompt.sent", "prompt.read", "turn.start", "turn.end", "terminal.attached", "terminal.detached", "failure"}
-	failureKinds  = []string{"claude_exited", "host_gone", "offline", "network", "prompt_undelivered", "login_expired", "permission_other_window", "permission_expired", "host_connected", "claude_version", "repo_not_onboarded", "command_unavailable", "web_control_off"}
-	failureValues = []string{"sessionId", "path", "machine", "version", "minVersion", "command", "lastErrorLine"}
+	failureKinds  = []string{"claude_exited", "offline", "login_expired", "claude_version", "repo_not_onboarded", "already_running"}
+	failureValues = []string{"sessionId", "path", "machine", "version", "minVersion"}
 	stateFields   = []string{"hostId", "machine", "phase", "turnId", "terminalsAttached", "backgroundTasks", "subagentsRunning",
 		"lastError", "subagents", "permissionMode", "agent", "after"}
 	eventKey = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
@@ -459,11 +459,12 @@ func (c *Console) permissions(w http.ResponseWriter, r *http.Request) {
 func (c *Console) state(w http.ResponseWriter, r *http.Request) {
 	data, err := io.ReadAll(r.Body)
 	var body struct {
-		HostID  string  `json:"hostId"`
-		Machine string  `json:"machine"`
-		Phase   string  `json:"phase"`
-		TurnID  *string `json:"turnId"`
-		After   string  `json:"after"`
+		HostID    string          `json:"hostId"`
+		Machine   string          `json:"machine"`
+		Phase     string          `json:"phase"`
+		TurnID    *string         `json:"turnId"`
+		After     string          `json:"after"`
+		LastError json.RawMessage `json:"lastError"`
 	}
 	var fields map[string]json.RawMessage
 	if err != nil || json.Unmarshal(data, &body) != nil || json.Unmarshal(data, &fields) != nil {
@@ -478,7 +479,8 @@ func (c *Console) state(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.HostID == "" || body.Machine == "" ||
 		!slices.Contains([]string{"active", "idle", "ended"}, body.Phase) ||
-		!slices.Contains([]string{"", "restart", "wake", "reconnect"}, body.After) {
+		!slices.Contains([]string{"", "restart", "wake", "reconnect"}, body.After) ||
+		(len(body.LastError) > 0 && string(body.LastError) != "null" && !validFailure(body.LastError)) {
 		problem(w, http.StatusBadRequest, "invalid_body", "a field is missing or not one of its values")
 		return
 	}
@@ -551,17 +553,24 @@ func validHostEvent(e hostEvent) bool {
 	case "prompt.sent":
 		return string(obj["via"]) == `"terminal"`
 	case "failure":
-		var f struct {
-			Kind   string            `json:"kind"`
-			Values map[string]string `json:"values"`
-		}
-		if json.Unmarshal(e.Body, &f) != nil || !slices.Contains(failureKinds, f.Kind) {
+		return validFailure(e.Body)
+	}
+	return true
+}
+
+// validFailure is a failure entire-api takes: a catalogue kind and its
+// allowed values only.
+func validFailure(data json.RawMessage) bool {
+	var f struct {
+		Kind   string            `json:"kind"`
+		Values map[string]string `json:"values"`
+	}
+	if json.Unmarshal(data, &f) != nil || !slices.Contains(failureKinds, f.Kind) {
+		return false
+	}
+	for k := range f.Values {
+		if !slices.Contains(failureValues, k) {
 			return false
-		}
-		for k := range f.Values {
-			if !slices.Contains(failureValues, k) {
-				return false
-			}
 		}
 	}
 	return true

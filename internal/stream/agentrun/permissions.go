@@ -47,8 +47,7 @@ func (h *host) resolve(id string, allow bool, reason, via string) {
 
 func (h *host) expirePermissions(why string) {
 	for _, id := range slices.Clone(h.permOrder) {
-		what, fix := Failure{Kind: FailPermissionExpired, Agent: h.cfg.Agent}.Message()
-		h.closePermission(id, what, fix, livestream.PermissionResolve{Expired: why})
+		h.closePermission(id, "Expired: the turn ended before an answer", h.cfg.Agent+" will ask again if it still needs it", livestream.PermissionResolve{Expired: why})
 	}
 }
 

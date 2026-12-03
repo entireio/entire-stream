@@ -76,6 +76,13 @@ var (
 	endTimeout   = 30 * time.Second // the longest an agent's End may take when the host's context ended
 )
 
+// What the terminal says while the host channel is down, and after
+// networkLong.
+const (
+	reconnecting     = "Reconnecting to Entire… (your session keeps running here)"
+	reconnectingLong = "Still reconnecting: check your connection; nothing is lost, it resumes where it left off"
+)
+
 const (
 	maxHistory  = 2000                                                                                              // lines kept for a terminal that attaches
 	asleepGap   = 45 * time.Second                                                                                  // a longer gap between ticks: the machine slept (host.online after: wake)
@@ -580,7 +587,7 @@ func (h *host) tick(now time.Time) {
 	h.lastTick = now
 	if !h.downSince.IsZero() && !h.warnedLong && now.Sub(h.downSince) > networkLong {
 		h.warnedLong = true
-		h.fail(Failure{Kind: FailNetwork, Long: true}, false)
+		h.notice(reconnectingLong)
 	}
 	h.dirty() // the heartbeat
 }
@@ -778,7 +785,7 @@ func (h *host) connected(err error, open bool) error {
 		h.loginExpired()
 	default:
 		if other, ok := errors.AsType[*livestream.HostConnectedError](err); ok {
-			PrintFailure(h.cfg.Out, h.failure(Failure{Kind: FailHostConnected, Machine: other.Machine}))
+			PrintFailure(h.cfg.Out, h.failure(Failure{Kind: FailAlreadyRunning, Machine: other.Machine}))
 			h.cfg.Status.Printf("console: session %s: %v", h.id, err)
 			return errRefusedPrinted // the message is out: nothing more to print
 		}
@@ -807,7 +814,7 @@ func (h *host) channelChanged(err error) {
 	case errors.Is(err, livestream.ErrUnauthorized):
 		h.loginExpired()
 	case replaced: // another host took the session over
-		h.fail(Failure{Kind: FailHostConnected, Machine: other.Machine}, false)
+		h.fail(Failure{Kind: FailAlreadyRunning, Machine: other.Machine}, false)
 		h.web = false
 	case errors.Is(err, livestream.ErrChannelForbidden): // confirmed by a host/state's 403
 		h.web = false
@@ -821,7 +828,7 @@ func (h *host) channelChanged(err error) {
 		h.channelRefused(err)
 	case h.downSince.IsZero():
 		h.downSince = time.Now()
-		h.fail(Failure{Kind: FailNetwork}, false)
+		h.notice(reconnecting)
 	}
 }
 

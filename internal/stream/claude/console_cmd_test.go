@@ -365,7 +365,7 @@ func TestConsoleFailureMessages(t *testing.T) {
 		streamtest.WaitFor(t, "connected", func() bool { return c.console.Connected(id) })
 		c.console.SetDown(true)
 		c.console.Drop(id)
-		c.waitOut(t, "✗ Reconnecting to Entire… (your session keeps running here)\n")
+		c.waitOut(t, "· Reconnecting to Entire… (your session keeps running here)\n")
 		c.console.SetDown(false)
 		c.waitOut(t, "· Reconnected to Entire\n")
 	})
