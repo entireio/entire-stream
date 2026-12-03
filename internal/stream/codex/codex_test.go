@@ -42,12 +42,24 @@ const (
 // sleepEnv makes this test binary a codex that sleeps (codexLink).
 const sleepEnv = "ENTIRE_STREAM_TEST_CODEX_SLEEP"
 
+// mainEnv makes this test binary, run as `<binary> codex args...`, run
+// `entire stream codex args...` (Run): the command Codex runs, and the
+// background run StreamOwn starts.
+const mainEnv = "ENTIRE_STREAM_TEST_CODEX_MAIN"
+
 // TestMain hides an installed codex: no test may run the real Codex. Whole PATH directories holding a codex are dropped (with
 // whatever else they hold); tests that need codex put a fake first on PATH.
 // The tools the tests run must still be found.
 func TestMain(m *testing.M) {
 	if os.Getenv(sleepEnv) != "" { // codexLink's codex
 		time.Sleep(30 * time.Second)
+		os.Exit(0)
+	}
+	if os.Getenv(mainEnv) == "1" && len(os.Args) > 1 && os.Args[1] == codexCmd { // `entire stream codex`
+		if err := Run(context.Background(), os.Args[2:], os.Stdin, os.Stdout, os.Stderr); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(1)
+		}
 		os.Exit(0)
 	}
 	var keep []string

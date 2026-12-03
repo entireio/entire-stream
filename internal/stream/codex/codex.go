@@ -97,6 +97,9 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 	if err != nil {
 		return fmt.Errorf("parse stream codex flags: %w", err)
 	}
+	if err := ownRun(ctx, o, out, errout); !errors.Is(err, errNoOwn) {
+		return err
+	}
 	codexBin, err := exec.LookPath(codexBinName)
 	if err != nil {
 		return fmt.Errorf("find codex on PATH: %w", err)
