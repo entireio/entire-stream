@@ -1,0 +1,152 @@
+//go:build unix
+
+package opencode
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/entireio/entire-stream/internal/stream/agentrun"
+	"github.com/entireio/entire-stream/internal/stream/streamtest"
+)
+
+// ownOpenCodeEnv is a checkout, an ingest and a fake OpenCode 2 whose
+// window (run with no arguments) has session OpenCode2ID in the checkout,
+// then runs then (a shell line), says it is up and stays open until killed
+// (a shell, still opencode to ps). OpenCode's
+// markers are set as in the commands it runs.
+func ownOpenCodeEnv(t *testing.T, then string) (string, streamtest.FakeOpenCode, *streamtest.Ingest) {
+	t.Helper()
+	dir := streamtest.Checkout(t)
+	repo, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, api := streamtest.NewIngest(t)
+	o := streamtest.NewFakeOpenCode(t, streamtest.OpenCode2Version, `list "`+streamtest.OpenCode2ID+`@$P@5"
+export_as `+streamtest.OpenCode2ID+` v2_1.json
+touch_db
+`+then+`
+echo up >> "$UP"
+while :; do sleep 1; done
+`)
+	liveEnv(t, dir, o, api)
+	t.Setenv(mainEnv, "1")
+	t.Setenv(openCodeEnv, "1")
+	t.Setenv(openCodeIDEnv, streamtest.OpenCode2ID)
+	t.Setenv("UP", filepath.Join(t.TempDir(), "up"))
+	return repo, o, in
+}
+
+// openWindow starts the fake OpenCode's window in repo; it is killed and
+// reaped at cleanup, or by the returned quit.
+func openWindow(t *testing.T, o streamtest.FakeOpenCode, repo string) (quit func()) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), o.Bin)
+	cmd.Dir = repo
+	cmd.Env = append(os.Environ(), "BIN="+os.Args[0])
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	quit = func() { _ = cmd.Process.Kill(); _ = cmd.Wait() } //nolint:errcheck // it may have exited
+	t.Cleanup(quit)
+	return quit
+}
+
+// waitForWindows waits until n windows are up.
+func waitForWindows(t *testing.T, n int) {
+	t.Helper()
+	streamtest.WaitFor(t, "the windows", func() bool {
+		data, _ := os.ReadFile(os.Getenv("UP")) //nolint:errcheck // none yet
+		return strings.Count(string(data), "up\n") >= n
+	})
+}
+
+// OpenCode, asked to stream its session, runs `entire stream opencode`
+// (under its server, under the window): the session is streamed from its
+// start, and quitting the window closes it.
+func TestOpenCodeRunByOpenCodeStreamsItsOwnSession(t *testing.T) {
+	result := filepath.Join(t.TempDir(), "result")
+	repo, o, in := ownOpenCodeEnv(t, `"$BIN" opencode > '`+result+`.out' 2>&1; echo $? > '`+result+`'`)
+	quit := openWindow(t, o, repo)
+	streamtest.WaitFor(t, "the command OpenCode ran to return", func() bool {
+		_, err := os.Stat(result)
+		return err == nil
+	})
+	out, _ := os.ReadFile(result + ".out") //nolint:errcheck // empty when missing
+	if !strings.HasPrefix(string(out), "Streaming this OpenCode session ("+streamtest.OpenCode2ID+") to Entire: live: session "+streamtest.OpenCode2ID) {
+		t.Fatalf("printed %q", out)
+	}
+	id := streamtest.OpenCode2ID
+	streamtest.WaitFor(t, "the session so far", func() bool { return len(in.Events(id)) >= 2 })
+	if got := in.Stored(id); got[len(got)-1] == streamtest.KindClose {
+		t.Fatalf("closed while the window is open: %v", got)
+	}
+	quit()
+	streamtest.WaitFor(t, "the session's close", func() bool {
+		got := in.Stored(id)
+		return len(got) > 0 && got[len(got)-1] == streamtest.KindClose
+	})
+	streamtest.WaitFor(t, "the background run to end", func() bool {
+		_, streamed := agentrun.StreamedBy(repo, id)
+		return !streamed
+	})
+}
+
+// runAsOpenCode runs `entire stream opencode` in repo apart from the
+// window, as OpenCode's shared service (started by a window since closed)
+// runs it.
+func runAsOpenCode(t *testing.T, repo string) (string, error) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), os.Args[0], openCodeBinName)
+	cmd.Dir = repo
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	err := cmd.Run()
+	return out.String(), err
+}
+
+// Run by OpenCode's service, not under the window: the window is the one
+// working in the session's folder; two there are refused.
+func TestOpenCodeRunByItsServiceFindsTheWindowByItsFolder(t *testing.T) {
+	repo, o, in := ownOpenCodeEnv(t, "")
+	openWindow(t, o, repo)
+	waitForWindows(t, 1)
+	out, err := runAsOpenCode(t, repo)
+	if err != nil || !strings.HasPrefix(out, "Streaming this OpenCode session") {
+		t.Fatalf("err = %v, printed %q", err, out)
+	}
+	streamtest.WaitFor(t, "the session", func() bool { return len(in.Events(streamtest.OpenCode2ID)) >= 2 })
+}
+
+func TestOpenCodeRunByItsServiceWithTwoWindowsIsRefused(t *testing.T) {
+	repo, o, in := ownOpenCodeEnv(t, "")
+	openWindow(t, o, repo)
+	waitForWindows(t, 1)
+	openWindow(t, o, repo)
+	waitForWindows(t, 2)
+	out, err := runAsOpenCode(t, repo)
+	if err == nil || !strings.Contains(out, agentrun.ErrSeveralWindows.Error()) {
+		t.Fatalf("err = %v, printed %q", err, out)
+	}
+	if ids := in.IDs(); len(ids) != 0 {
+		t.Fatalf("streamed %v", ids)
+	}
+}
+
+// OpenCode 1 doesn't say which session runs a command: refused.
+func TestOpenCode1RunByOpenCodeIsRefused(t *testing.T) {
+	repo, _, in := ownOpenCodeEnv(t, "")
+	t.Setenv(openCodeIDEnv, "")
+	out, err := runAsOpenCode(t, repo)
+	if err == nil || !strings.Contains(out, "OpenCode 1 doesn't say which session") {
+		t.Fatalf("err = %v, printed %q", err, out)
+	}
+	if ids := in.IDs(); len(ids) != 0 {
+		t.Fatalf("streamed %v", ids)
+	}
+}

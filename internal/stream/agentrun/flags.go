@@ -50,11 +50,11 @@ func (o Options) Args() []string {
 
 // RunsProgram reports whether command line args runs program name: its
 // first word's base name, or, under a shell or a script runtime (sh, bash,
-// node, bun), its second word's.
+// node, bun), its second word's; ".exe" aside (npm's opencode.exe).
 func RunsProgram(args, name string) bool {
 	words := strings.Fields(args)
 	if len(words) > 1 && slices.Contains([]string{"sh", "bash", "zsh", "node", "bun"}, filepath.Base(words[0])) {
 		words = words[1:]
 	}
-	return len(words) > 0 && filepath.Base(words[0]) == name
+	return len(words) > 0 && strings.TrimSuffix(filepath.Base(words[0]), ".exe") == name
 }
