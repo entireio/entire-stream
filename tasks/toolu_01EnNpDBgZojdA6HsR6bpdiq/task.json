@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01EnNpDBgZojdA6HsR6bpdiq",
+  "agent_id": "af95f9f91e96350f4",
+  "subagent_type": "general-purpose",
+  "task_description": "API and web trail findings",
+  "token_usage": {
+    "input_tokens": 190,
+    "cache_creation_tokens": 240741,
+    "cache_read_tokens": 16220388,
+    "output_tokens": 57535,
+    "api_call_count": 94
+  },
+  "started_at": "2026-12-02T19:22:12.929518-08:00",
+  "completed_at": "2026-12-02T19:37:42.374404-08:00"
+}
