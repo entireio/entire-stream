@@ -423,47 +423,24 @@ func resolved(t *testing.T, dir string) string {
 	return r
 }
 
-func TestConsoleClearFollowsTheNewSession(t *testing.T) {
-	const next = "9d1e8c70-2a4b-4f6e-8c0d-1e2f3a4b5c6d"
-	sc := streamtest.ClaudeScenario{Turns: map[string][]streamtest.FakeStep{
-		"/clear": {{Reset: next}},
-		"*":      {{Text: "ok"}},
-	}}
-	c := startConsoleCmd(t, streamtest.ConsoleOptions{}, sc)
-	old := c.run.SessionID(t)
-	c.say(t, "hello")
-	c.waitOut(t, "Claude: ok\n")
+// /clear, typed in the terminal or on the web, is refused with one line;
+// Claude never gets it and the session keeps running.
+func TestConsoleClearRefused(t *testing.T) {
+	c := startConsoleCmd(t, streamtest.ConsoleOptions{}, okTurn)
+	id := c.run.SessionID(t)
+	streamtest.WaitFor(t, "connected", func() bool { return c.console.Connected(id) })
+	const refused = "· /clear isn't available in the console yet: exit and start a new console.\n"
 	c.say(t, "/clear")
-	c.waitOut(t, "· Cleared · continued in a new session ("+next+")\n")
-	c.say(t, "after the clear")
-	streamtest.WaitFor(t, "the reply after the clear", func() bool { return strings.Count(c.out.String(), "Claude: ok\n") == 2 })
-	streamtest.WaitFor(t, "the new session's channel", func() bool { return c.console.Connected(next) })
-	c.console.WebPrompt(next, "from the web")
-	streamtest.WaitFor(t, "the web prompt", func() bool { return slices.Contains(c.run.Prompts(t), "from the web") })
+	c.waitOut(t, refused)
+	c.console.WebPrompt(id, "/clear")
+	streamtest.WaitFor(t, "the web /clear refused", func() bool { return strings.Count(c.out.String(), refused) == 2 })
+	c.say(t, "still here")
+	c.waitOut(t, "Claude: ok\n")
+	if got := c.run.Prompts(t); !slices.Equal(got, []string{"still here"}) {
+		t.Fatalf("written %q: /clear must not reach Claude", got)
+	}
 	if err := c.exit(t); err != nil {
 		t.Fatal(err)
-	}
-	if s := c.console.Stored(old); len(s) == 0 || s[len(s)-1] != streamtest.KindClose {
-		t.Fatalf("old session %v: want closed", s)
-	}
-	if s := c.console.Stored(next); len(s) < 2 || s[0] != streamtest.KindOpen {
-		t.Fatalf("new session %v: want streamed", s)
-	}
-	if !slices.Contains(c.console.Events(old), "session.cleared") {
-		t.Fatalf("old session's events %v", c.console.Events(old))
-	}
-	if b := string(c.console.EventBody(old, "session.cleared")); b != `{"nextSessionId":"`+next+`"}` {
-		t.Fatalf("session.cleared %s", b)
-	}
-	// The new session: its terminal attached, no turn before its first
-	// prompt, and the same host online again (not a restart).
-	evs := c.console.HostEvents(next)
-	first, sent := slices.Index(evs, "turn.start"), slices.Index(evs, "prompt.sent")
-	if len(evs) == 0 || evs[0] != "terminal.attached" || sent < 0 || first < sent {
-		t.Fatalf("new session's events %v", evs)
-	}
-	if b := string(c.console.EventBody(next, "host.online")); strings.Contains(b, "restart") {
-		t.Fatalf("host.online %s: the same host goes on", b)
 	}
 }
 

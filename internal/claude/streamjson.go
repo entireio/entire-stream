@@ -21,7 +21,6 @@ const (
 	OutTasks                            // the background tasks: Tasks
 	OutResult                           // the turn ended: Result
 	OutLocal                            // a local command's reply: Text, Unavailable
-	OutReset                            // /clear: the session continues as Text
 	OutSubagents                        // the subagents running now: Subagents
 )
 
@@ -97,8 +96,6 @@ type Result struct {
 // streamReader turns stdout lines into Outputs, remembering what later
 // lines refer to: subagents by task, command descriptions, the session.
 type streamReader struct {
-	session      string
-	reset        bool
 	subagents    map[string]string // task_id → description
 	byToolUse    map[string]string // Agent tool_use_id → description
 	descriptions map[string]string // command → description
@@ -164,21 +161,7 @@ func (r *streamReader) parse(data []byte) []Output {
 		return nil
 	}
 	var out []Output
-	// A session ID that couldn't name a session (a path, a device name)
-	// never becomes the one /clear continues as: the host names its state
-	// files after it.
-	if l.SessionID != "" && validSessionID(l.SessionID) == nil {
-		if r.reset && r.session != "" && l.SessionID != r.session {
-			out = append(out, Output{Kind: OutReset, Text: l.SessionID})
-			r.reset = false
-		}
-		if r.session == "" || !r.reset {
-			r.session = l.SessionID
-		}
-	}
 	switch {
-	case l.Type == "conversation_reset":
-		r.reset = true // the new ID comes with the next line's session_id
 	case l.Type == typeSystem && l.Subtype == "init":
 		r.commands, r.hidden = l.SlashCommands, l.TerminalOnly
 		out = append(out, Output{Kind: OutInit, Init: Init{Version: l.Version, PermissionMode: l.PermissionMode, Model: l.Model,

@@ -140,10 +140,9 @@ type host struct {
 	webIn       *promptQueue    // the current session's web prompts, to its deliverer
 	chanCtx     context.Context // the current session's channel and deliverer
 	chanCancel  context.CancelFunc
-	switchTo    func(id string) error // follows the session /clear continued in (RunConsole)
-	hostID      string                // this host process's ULID: host_id and host/state's hostId
-	after       string                // why the host comes online next: restart, wake, reconnect (host/state's after)
-	unavailable map[string]bool       // commands that answered unavailable_headless
+	hostID      string          // this host process's ULID: host_id and host/state's hostId
+	after       string          // why the host comes online next: restart, wake, reconnect (host/state's after)
+	unavailable map[string]bool // commands that answered unavailable_headless
 	downSince   time.Time
 	warnedLong  bool
 	lastTick    time.Time
@@ -151,7 +150,6 @@ type host struct {
 	exitCode    int                                  // the agent's, once it failed: the command's exit status
 	loginOut    bool                                 // the login expired; shown once until it works again
 	onLogin     func()                               // the login works again: RunConsole restarts the transcript streams if they stopped
-	justCleared bool                                 // /clear moved the session; no prompt written since
 	latestState atomic.Pointer[livestream.HostState] // the last host/state queued, for the forbidden check
 	// The agent as its turns report it: its mode (raw and readable),
 	// version and model, and its running subagents.
@@ -316,9 +314,17 @@ func (h *host) deliver(p livestream.ConsoleCommand) {
 	h.webIn.push(p)
 }
 
+// clearRefused is /clear's answer: the console doesn't follow Claude
+// into the session /clear starts.
+const clearRefused = "/clear isn't available in the console yet: exit and start a new console."
+
 // writePrompt writes text to the agent at once (mid-turn too: it joins
-// the running turn) and shows it.
+// the running turn) and shows it; /clear is refused.
 func (h *host) writePrompt(text string, seq int64) {
+	if commandOf(text) == "/clear" {
+		h.notice(clearRefused)
+		return
+	}
 	if err := h.cfg.Driver.Prompt(text); err != nil {
 		what := "Not written to " + h.cfg.Agent + ": " + text
 		h.broadcast(wireMsg{Type: msgMessage, Line: &Line{Kind: lineFailure, Text: what}})
@@ -326,7 +332,6 @@ func (h *host) writePrompt(text string, seq int64) {
 		return
 	}
 	h.written = append(h.written, written{seq: seq, text: text, isCommand: strings.HasPrefix(text, "/")})
-	h.justCleared = false
 	line := Line{Kind: linePrompt, Text: text}
 	if seq > 0 {
 		line.Via = viaWeb
@@ -354,8 +359,7 @@ func (h *host) report(r Report) {
 		if r.PermissionMode == "bypassPermissions" {
 			h.warnSkip()
 		}
-		clearsInit := h.justCleared && len(h.written) == 0 // /clear's own init: no turn of the person's
-		if h.phase != phaseActive && !clearsInit {         // a turn it did not start (a background task) counts too
+		if h.phase != phaseActive { // a turn it did not start (a background task) counts too
 			id, err := livestream.NewID()
 			if err != nil {
 				id = fmt.Sprintf("turn-%d", time.Now().UnixNano())
@@ -395,8 +399,6 @@ func (h *host) report(r Report) {
 		}
 	case ReportTurnEnd:
 		h.turnEnded(r.Reason)
-	case ReportCleared:
-		h.cleared(r.SessionID) // Task 18
 	case ReportTooOld:
 		h.fail(Failure{Kind: FailClaudeVersion, Version: r.Version}, true)
 		h.end()
@@ -995,45 +997,4 @@ func (h *host) finish() error {
 	}
 	h.cancel()
 	return nil
-}
-
-// cleared follows /clear: Claude continues as session next in the same
-// process. The old session's stream closes, its control log gets
-// session.cleared, and the host, its channel, its deliverer and its
-// console state move to next.
-func (h *host) cleared(next string) {
-	if next == "" || next == h.id {
-		return
-	}
-	h.readAll() // /clear among them, in the old session
-	h.event("session.cleared", map[string]string{"nextSessionId": next})
-	h.expirePermissions("session_end")
-	if h.phase == phaseActive {
-		h.turnEnded(TurnCompleted)
-	}
-	h.postState("ended") // the old session's last state
-	old := h.id
-	if h.switchTo != nil {
-		if err := h.switchTo(next); err != nil {
-			h.cfg.Status.Printf("console: follow the cleared session's next %s: %v", next, err)
-		}
-	}
-	h.id = next
-	h.written = nil
-	if err := updateConsoleState(h.cfg.Project.Repo, next, func(st *consoleState) {
-		st.PID, st.Machine, st.Running = os.Getpid(), h.cfg.Machine, true
-	}); err != nil {
-		h.cfg.Status.Printf("console: %v", err)
-	}
-	if err := updateConsoleState(h.cfg.Project.Repo, old, func(st *consoleState) { st.Running = false }); err != nil {
-		h.cfg.Status.Printf("console: %v", err)
-	}
-	h.cfg.Status.Printf("console: session %s cleared; continued as %s", old, next)
-	h.justCleared = true // Claude's init for the new session is no turn of the person's
-	h.serve()
-	h.after = afterReconnect // the same host goes on, under the new session
-	h.openChannel(nil)
-	h.event("terminal.attached", map[string]string{keyMachine: h.cfg.Machine}) // the new session's terminal
-	h.notice("Cleared · continued in a new session (" + next + ")")
-	h.dirty()
 }

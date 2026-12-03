@@ -272,6 +272,31 @@ func TestHostMidTurnPromptWrittenAtOnce(t *testing.T) {
 	})
 }
 
+// /clear from the terminal or the web is refused with one line; the agent
+// never gets it, and the web's is still acked (nothing left to redeliver).
+func TestHostClearRefused(t *testing.T) {
+	r := startHost(t)
+	streamtest.WaitFor(t, "the channel", func() bool { return r.console.Connected(consoleID) })
+	r.term.send(t, wireMsg{Type: msgPrompt, Text: "/clear"})
+	seq := r.console.WebPrompt(consoleID, "/clear")
+	streamtest.WaitFor(t, "the web /clear acked", func() bool { return slices.Equal(r.console.Acks(), []int64{seq}) })
+	r.syncWeb(t)
+	streamtest.WaitFor(t, "both refused", func() bool {
+		r.term.mu.Lock()
+		defer r.term.mu.Unlock()
+		n := 0
+		for _, m := range r.term.msgs {
+			if m.Line != nil && m.Line.Kind == lineNotice && m.Line.Text == clearRefused {
+				n++
+			}
+		}
+		return n == 2
+	})
+	if p, _, _ := r.driver.got(); !slices.Equal(p, []string{syncPrompt}) {
+		t.Fatalf("prompts %q: /clear must not reach the agent", p)
+	}
+}
+
 // A reconnect replays the snapshot; nothing already written is written
 // again.
 func TestHostNoPromptTwiceAcrossReconnect(t *testing.T) {

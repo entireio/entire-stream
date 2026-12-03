@@ -107,7 +107,7 @@ type consoleEvent struct {
 // The kinds a host may post, and the failure values the catalogue allows
 // (Appendix A.5).
 var (
-	hostKinds     = []string{"prompt.sent", "prompt.read", "turn.start", "turn.end", "terminal.attached", "terminal.detached", "session.cleared", "failure"}
+	hostKinds     = []string{"prompt.sent", "prompt.read", "turn.start", "turn.end", "terminal.attached", "terminal.detached", "failure"}
 	failureKinds  = []string{"claude_exited", "host_gone", "offline", "network", "prompt_undelivered", "login_expired", "permission_other_window", "permission_expired", "host_connected", "claude_version", "repo_not_onboarded", "command_unavailable", "web_control_off"}
 	failureValues = []string{"sessionId", "path", "machine", "version", "minVersion", "command", "lastErrorLine"}
 	eventKey      = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)

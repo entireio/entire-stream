@@ -61,7 +61,6 @@ type FakeStep struct {
 	Background  []string        `json:"background,omitempty"`  // background_tasks_changed with these descriptions
 	Local       string          `json:"local,omitempty"`       // a local command's synthetic reply
 	Unavailable string          `json:"unavailable,omitempty"` // "/help": its unavailable_headless reply
-	Reset       string          `json:"reset,omitempty"`       // conversation_reset: the session continues as this ID
 	Result      string          `json:"result,omitempty"`      // end the turn: "success" (default), or "<subtype> <terminal_reason>"
 	Exit        *FakeExit       `json:"exit,omitempty"`        // exit now
 	SleepMS     int             `json:"sleepMs,omitempty"`
@@ -263,12 +262,6 @@ func (f *fakeClaude) turn(prompt string) (code int, exit bool) {
 		case s.Result != "":
 			f.result(s.Result)
 			return 0, false
-		case s.Reset != "":
-			f.emit(map[string]any{"type": "conversation_reset", "new_conversation_id": "00000000-0000-4000-8000-00000000c1ea", "trigger": "clear"})
-			f.id = s.Reset // the next line carries it: an init, as Claude's after /clear
-			f.emit(map[string]any{"type": "system", "subtype": "init", "cwd": mustGetwd(), "claude_code_version": f.sc.Version,
-				"permissionMode": or(f.sc.PermissionMode, "default"), "slash_commands": f.sc.Commands,
-				"terminal_slash_commands": f.sc.Hidden, "skills": []string{}})
 		case s.Local != "":
 			f.emit(map[string]any{"type": "assistant", "message": map[string]any{"model": "<synthetic>", "role": "assistant",
 				"content": []any{map[string]any{"type": "text", "text": s.Local}}}, "parent_tool_use_id": nil,

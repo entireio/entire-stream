@@ -176,15 +176,7 @@ func console(ctx context.Context, o claudeOptions, id string, resume bool, in io
 		Options: o.Options, Project: project, Status: status, Agent: "Claude", Product: "Claude Code", Program: claudeBinName, AgentName: agentName,
 		SessionID: id, Resume: resume, Driver: d, SkipsPermissions: skipsPermissions(o.args),
 		MinVersion: agent.MinConsoleVersion, Update: claudeUpdate, Install: claudeInstall, In: in, Out: out,
-		Follow: func(ctx context.Context, id string, st *agentrun.LinkStarter, end <-chan struct{}) error {
-			session := session
-			if id != session.ID { // the session /clear continued in, in the same folder
-				next, err := agent.Expect(cfg, dir, id)
-				if err != nil {
-					return fmt.Errorf("the cleared Claude session's next: %w", err)
-				}
-				session = next
-			}
+		Follow: func(ctx context.Context, _ string, st *agentrun.LinkStarter, end <-chan struct{}) error {
 			if err := agent.Follow(ctx, cfg, session, st, end); err != nil {
 				return fmt.Errorf("follow Claude session %s: %w", session.ID, err)
 			}
@@ -308,8 +300,6 @@ func report(o agent.Output) (agentrun.Report, bool) {
 			r.Subagents = append(r.Subagents, agentrun.RunningSubagent{ID: s.ID, Description: s.Description, Type: s.Type, ToolUseID: s.ToolUseID, Background: s.Background})
 		}
 		return r, true
-	case agent.OutReset:
-		return agentrun.Report{Kind: agentrun.ReportCleared, SessionID: o.Text}, true
 	}
 	return agentrun.Report{}, false
 }
