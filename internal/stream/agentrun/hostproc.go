@@ -19,6 +19,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/entireio/entire-stream/internal/localfs"
 )
 
 // The host process's environment: the session it runs, and whether it
@@ -211,9 +213,20 @@ const (
 
 // lastLine is the last non-empty line of the log at path, cut to 500
 // bytes: why a host ended before its handshake. It reads only the log's
-// last logTail bytes (the log may be long: the session's every run).
+// last logTail bytes (the log may be long: the session's every run). As
+// the status log is written, it is read only as a regular file in a real
+// directory: a symbolic link at the log or its folder is no log.
 func lastLine(path string) string {
-	f, err := os.Open(path) //nolint:gosec // the session's log, in the checkout's state folder
+	dir := filepath.Dir(path)
+	if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+		return noLog
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return noLog
+	}
+	f, err := localfs.OpenRead(root, filepath.Base(path))
+	_ = root.Close()
 	if err != nil {
 		return noLog
 	}

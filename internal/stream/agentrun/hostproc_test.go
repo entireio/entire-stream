@@ -36,3 +36,32 @@ func TestLastLineReadsTheTail(t *testing.T) {
 		t.Fatalf("lastLine = %q", got)
 	}
 }
+
+// lastLine never follows a symbolic link, at the log or at its folder: a
+// link planted there is no log, and what it points to is never read.
+func TestLastLineRefusesLinks(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	secret := filepath.Join(dir, "secret")
+	if err := os.WriteFile(secret, []byte("not the session's log\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	logs := filepath.Join(dir, "logs")
+	if err := os.Mkdir(logs, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(logs, "claude-x.log")
+	if err := os.Symlink(secret, link); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	if got := lastLine(link); got != noLog {
+		t.Fatalf("lastLine through a linked log = %q, want no log", got)
+	}
+	linkedDir := filepath.Join(dir, "linked")
+	if err := os.Symlink(dir, linkedDir); err != nil {
+		t.Fatal(err)
+	}
+	if got := lastLine(filepath.Join(linkedDir, "secret")); got != noLog {
+		t.Fatalf("lastLine through a linked folder = %q, want no log", got)
+	}
+}
