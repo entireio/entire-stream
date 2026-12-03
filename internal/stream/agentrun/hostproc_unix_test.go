@@ -197,3 +197,17 @@ func TestStartedHostInterruptedBeforeAttachEndsTheHost(t *testing.T) {
 		})
 	}
 }
+
+// A host that says its handshake and exits at once (a refusal) is read:
+// the handshake's pipe is the command's own, which the host's reaping
+// (Wait, started right away) never closes before it was read. With
+// StdoutPipe it failed most runs under GOMAXPROCS=1 -race.
+func TestStartHostReadsAHandshakeAfterTheHostExited(t *testing.T) {
+	fakeHosts(t, `echo 'failed {"kind":"already_running","machine":"laptop-2"}'; exit 0`)
+	for range 20 {
+		h, refusal, err := StartHost(t.Context(), t.TempDir(), claudeProgram, consoleID, false, nil)
+		if err != nil || h != nil || refusal == nil || refusal.Kind != FailAlreadyRunning || refusal.Machine != "laptop-2" {
+			t.Fatalf("StartHost = %v, %+v, %v: want the refusal", h, refusal, err)
+		}
+	}
+}

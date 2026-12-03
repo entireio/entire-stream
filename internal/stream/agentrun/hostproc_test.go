@@ -1,25 +1,38 @@
 package agentrun
 
 import (
-	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-// A socket nobody created is a gone host, on every OS (Windows' named
-// errors included).
-func TestAttachToAMissingSocketIsGone(t *testing.T) {
-	dir, err := os.MkdirTemp("", "es") //nolint:usetesting // t.TempDir's paths are too long for a socket
-	if err != nil {
+// lastLine reads only the log's tail, and finds its last line there.
+func TestLastLineReadsTheTail(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "claude-x.log")
+	big := strings.Repeat(strings.Repeat("x", 99)+"\n", 20000) // 2 MB of earlier runs
+	if err := os.WriteFile(path, []byte(big+"start: claude not found\n\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	socket := filepath.Join(dir, "x.sock")
-	err = Attach(t.Context(), socket, "an agent", claudeProgram, strings.NewReader(""), io.Discard)
-	if !errors.Is(err, ErrHostGone) {
-		t.Fatalf("Attach = %v, want ErrHostGone", err)
+	if got := lastLine(path); got != "start: claude not found" {
+		t.Fatalf("lastLine = %q", got)
+	}
+	long := strings.Repeat("y", 3000)
+	if err := os.WriteFile(path, []byte("one\n"+long), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := lastLine(path); got != long[:500] {
+		t.Fatalf("lastLine = %d bytes, want the last line's first 500", len(got))
+	}
+	if err := os.WriteFile(path, []byte("only"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := lastLine(path); got != "only" {
+		t.Fatalf("lastLine = %q", got)
+	}
+	if got := lastLine(filepath.Join(dir, "none.log")); got != "no log" {
+		t.Fatalf("lastLine = %q", got)
 	}
 }

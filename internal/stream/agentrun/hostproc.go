@@ -109,18 +109,27 @@ func StartHost(ctx context.Context, repo, program, id string, resume bool, args 
 		cmd.Env = append(cmd.Env, hostResumeEnv+"=1")
 	}
 	detach(cmd)
-	cmd.Stdin, cmd.Stderr = nil, logFile
-	out, err := cmd.StdoutPipe()
+	// A plain pipe, not StdoutPipe: Wait, which runs as soon as the host
+	// started (to reap it whenever it ends), would close StdoutPipe's read
+	// end, maybe before the handshake was read (os/exec: Wait must not be
+	// called before the reads finish). This read end is ours: closed
+	// once the handshake is read, or abandoned (the host ended, killed).
+	out, outW, err := os.Pipe()
 	if err != nil {
 		return nil, nil, fmt.Errorf("the session host's handshake: %w", err)
 	}
-	if err := cmd.Start(); err != nil {
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, outW, logFile
+	err = cmd.Start()
+	_ = outW.Close() // the host holds its own copy
+	if err != nil {
+		_ = out.Close()
 		return nil, nil, fmt.Errorf("start the session host: %w", err)
 	}
 	exited := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(exited) }() //nolint:errcheck // it outlives us; reaped if it ends first
 	line := make(chan string, 1)
 	go func() {
+		defer out.Close()
 		s, _ := bufio.NewReader(out).ReadString('\n') //nolint:errcheck // "" is a host that ended first
 		line <- strings.TrimSpace(s)
 	}()
@@ -193,18 +202,37 @@ func (h *StartedHost) end() {
 	<-h.exited
 }
 
-// lastLine is the last non-empty line of the log at path: why a host
-// ended before its handshake.
+// logTail is how much of a log's end lastLine reads; noLog is its answer
+// without one.
+const (
+	logTail = 8 << 10
+	noLog   = "no log"
+)
+
+// lastLine is the last non-empty line of the log at path, cut to 500
+// bytes: why a host ended before its handshake. It reads only the log's
+// last logTail bytes (the log may be long: the session's every run).
 func lastLine(path string) string {
-	data, err := os.ReadFile(path) //nolint:gosec // the session's log, in the checkout's state folder
+	f, err := os.Open(path) //nolint:gosec // the session's log, in the checkout's state folder
 	if err != nil {
-		return "no log"
+		return noLog
 	}
-	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	if line := lines[len(lines)-1]; len(line) <= 500 {
-		return line
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return noLog
 	}
-	return lines[len(lines)-1][:500]
+	from := max(st.Size()-logTail, 0)
+	data, err := io.ReadAll(io.NewSectionReader(f, from, st.Size()-from))
+	if err != nil {
+		return noLog
+	}
+	text := strings.TrimSpace(string(data))
+	line := text[strings.LastIndexByte(text, '\n')+1:]
+	if len(line) > 500 {
+		line = line[:500]
+	}
+	return line
 }
 
 // ErrHostGone is a registered host that isn't there: nothing listens on
