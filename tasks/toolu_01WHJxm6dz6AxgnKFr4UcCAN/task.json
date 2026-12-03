@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01WHJxm6dz6AxgnKFr4UcCAN",
+  "agent_id": "ac16fc860501e05de",
+  "subagent_type": "general-purpose",
+  "task_description": "API console v1 cuts",
+  "token_usage": {
+    "input_tokens": 172,
+    "cache_creation_tokens": 599471,
+    "cache_read_tokens": 15976225,
+    "output_tokens": 56090,
+    "api_call_count": 84
+  },
+  "started_at": "2026-12-02T17:36:13.178712-08:00",
+  "completed_at": "2026-12-02T18:30:14.714571-08:00"
+}
