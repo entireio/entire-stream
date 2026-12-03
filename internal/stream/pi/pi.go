@@ -116,6 +116,9 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 	if err != nil {
 		return fmt.Errorf("parse stream pi flags: %w", err)
 	}
+	if err := ownRun(ctx, o, out, errout); !errors.Is(err, errNoOwn) {
+		return err
+	}
 	piBin, err := exec.LookPath(piBinName)
 	if err != nil {
 		return fmt.Errorf("find pi on PATH: %w", err)
