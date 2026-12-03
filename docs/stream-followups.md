@@ -1332,6 +1332,7 @@ Edge cases, checks and tidying.
     with Windows fakes for `streamtest`. Why: the socket checks there are
     built and tested on their own (`rundir_windows.go`: the folder and
     socket's owner-only protected DACL; `peer_windows.go`: the peer's
+    process; their logic in `access.go`, tested on every platform;
     process by `SIO_AF_UNIX_GETPEERPID`, its token's user SID against
     ours, on accept and dial), but no test runs a whole session there
     (the fakes are shell scripts). The peer check reads the peer's

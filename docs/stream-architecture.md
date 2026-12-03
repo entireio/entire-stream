@@ -875,7 +875,10 @@ checked on Unix; on Windows a protected DACL of this user and SYSTEM
 only, set at creation and checked with the owner, the socket's set too).
 Both ends check the other is this user's (`peerIsThisUser`): the peer's
 user ID on Unix; on Windows the peer's process (`SIO_AF_UNIX_GETPEERPID`)
-and its token's user SID, any failure refusing it. A failed accept is
+and its token's user SID, any failure refusing it. The checks' logic
+(the DACL's SDDL, what an owner-only DACL is, a peer process ID of 0
+refused) is in `access.go`, apart from the Windows calls that feed it,
+so every platform's tests run it. A failed accept is
 retried after a pause; only a closed listener ends the loop. Until the terminal
 is attached, an interrupt (Ctrl-C, which the setsid'd host never gets), a
 closed terminal or a failed attach ends the host (`StartedHost`): a

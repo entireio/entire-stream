@@ -36,8 +36,8 @@ func peerIsThisUser(conn net.Conn) error {
 	if err := errors.Join(err, ierr); err != nil {
 		return fmt.Errorf("ask the socket for its peer's process (SIO_AF_UNIX_GETPEERPID; Windows 10 1803 or later): %w", err)
 	}
-	if pid == 0 { // the ioctl leaves n at 0 even when it answers: pid, set from 0, is the answer
-		return errors.New("the socket named no peer process")
+	if err := peerProcess(pid); err != nil { // the ioctl leaves n at 0 even when it answers: pid, set from 0, is the answer
+		return err
 	}
 	peer, err := processUser(pid)
 	if err != nil {

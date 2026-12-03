@@ -32,17 +32,10 @@ func RunDir() (string, error) {
 	return dir, nil
 }
 
-// ownerOnlySDDL is a security descriptor owned by user, whose protected
-// DACL (P: no inherited entries) gives user and SYSTEM full access, to
-// the folder and, inherited (OICI), to what is made in it.
-func ownerOnlySDDL(user *windows.SID) string {
-	return fmt.Sprintf("O:%sD:P(A;OICI;FA;;;%s)(A;OICI;FA;;;SY)", user, user)
-}
-
 // createPrivateDir creates dir with ownerOnlySDDL's DACL from the start:
 // no moment open to others.
 func createPrivateDir(dir string, me *windows.SID) error {
-	sd, err := windows.SecurityDescriptorFromString(ownerOnlySDDL(me))
+	sd, err := windows.SecurityDescriptorFromString(ownerOnlySDDL(me.String()))
 	if err != nil {
 		return fmt.Errorf("build the folder's DACL: %w", err)
 	}
@@ -92,48 +85,45 @@ func checkPrivate(path string, me *windows.SID, dir bool) error {
 }
 
 // ownerOnly checks that sd is me's and lets in only me and SYSTEM, with a
-// protected DACL (no entry a parent gains later reaches it). Anything it
-// can't read is refused.
+// protected DACL (no entry a parent gains later reaches it): it reads sd
+// for ownerOnlyACL. Anything it can't read is refused.
 func ownerOnly(sd *windows.SECURITY_DESCRIPTOR, me *windows.SID) error {
 	owner, _, err := sd.Owner()
-	if err != nil || owner == nil {
+	if err != nil {
 		return fmt.Errorf("no owner (%w)", err)
 	}
-	if !owner.Equals(me) {
-		return fmt.Errorf("another user (%s) owns it", owner)
+	ownerSID := ""
+	if owner != nil {
+		ownerSID = owner.String()
 	}
 	control, _, err := sd.Control()
 	if err != nil {
 		return fmt.Errorf("read its control: %w", err)
 	}
-	if control&windows.SE_DACL_PROTECTED == 0 {
-		return errors.New("its DACL inherits its parent's entries")
-	}
 	dacl, _, err := sd.DACL()
-	if err != nil || dacl == nil {
+	if err != nil {
 		return fmt.Errorf("no DACL, open to everyone (%w)", err)
 	}
-	system, err := windows.CreateWellKnownSid(windows.WinLocalSystemSid)
-	if err != nil {
-		return fmt.Errorf("find SYSTEM: %w", err)
-	}
-	for i := range uint32(dacl.AceCount) {
-		var ace *windows.ACCESS_ALLOWED_ACE
-		if err := windows.GetAce(dacl, i, &ace); err != nil {
-			return fmt.Errorf("read its DACL: %w", err)
-		}
-		switch ace.Header.AceType {
-		case windows.ACCESS_DENIED_ACE_TYPE: // only takes away
-		case windows.ACCESS_ALLOWED_ACE_TYPE:
-			sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart)) //nolint:gosec // the ACE's SID starts at SidStart
-			if !sid.Equals(me) && !sid.Equals(system) {
-				return fmt.Errorf("its DACL lets %s in", sid)
+	var entries []aclEntry
+	if dacl != nil {
+		entries = []aclEntry{}
+		for i := range uint32(dacl.AceCount) {
+			var ace *windows.ACCESS_ALLOWED_ACE
+			if err := windows.GetAce(dacl, i, &ace); err != nil {
+				return fmt.Errorf("read its DACL: %w", err)
 			}
-		default:
-			return fmt.Errorf("its DACL has an entry of type %d", ace.Header.AceType)
+			e := aclEntry{kind: aceOther, typ: ace.Header.AceType}
+			switch ace.Header.AceType {
+			case windows.ACCESS_DENIED_ACE_TYPE:
+				e.kind = aceDenied
+			case windows.ACCESS_ALLOWED_ACE_TYPE:
+				e.kind = aceAllowed
+				e.sid = (*windows.SID)(unsafe.Pointer(&ace.SidStart)).String() //nolint:gosec // the ACE's SID starts at SidStart
+			}
+			entries = append(entries, e)
 		}
 	}
-	return nil
+	return ownerOnlyACL(ownerSID, me.String(), control&windows.SE_DACL_PROTECTED != 0, entries)
 }
 
 // restrictSocket gives the socket file ownerOnlySDDL's owner and DACL (it
@@ -144,7 +134,7 @@ func restrictSocket(socket string) error {
 	if err != nil {
 		return fmt.Errorf("find this user: %w", err)
 	}
-	sd, err := windows.SecurityDescriptorFromString(ownerOnlySDDL(me))
+	sd, err := windows.SecurityDescriptorFromString(ownerOnlySDDL(me.String()))
 	if err != nil {
 		return fmt.Errorf("build the socket's DACL: %w", err)
 	}
