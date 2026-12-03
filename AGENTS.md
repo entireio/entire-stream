@@ -24,10 +24,10 @@ streams.
   `internal/stream/codex` and `internal/stream/opencode` (one agent's
   command each: its flags, the reading of its arguments, its run and
   list), `internal/stream/agentrun` (what the agent commands
-  share: checkout, state folder, launch, status and logs, and the console:
-  the `Driver` interface, the session host, the host-client protocol, the
-  terminal client and the failure catalogue; it knows no
-  agent), `internal/claude` (agent: finds and follows
+  share: checkout, state folder, launch, status and logs, and the console
+  host, the console framework every agent's console runs on: the `Driver`
+  interface, the session host, the host-client protocol, the terminal
+  client and the failure catalogue; it knows no agent), `internal/claude` (agent: finds and follows
   one session's transcript, and the headless Claude driver for `--console`:
   stream-JSON on stdin and stdout), `internal/pi` (agent: finds and follows a Pi
   session file), `internal/droid` (agent: finds and follows a Droid session
@@ -77,7 +77,10 @@ stream state and the tests the spec lists are in scope.
   `Transcript.Subagents` and `Transcript.Edits`; `Edits` and
   `sessionsource/6` were the one change for `files.edited`, and
   `EditNaming.ToolPaths` the one for Codex's file changes; OpenCode's
-  `files.edited` needed none). The earlier ACP
+  `files.edited` needed none). An agent's console is a driver on
+  `agentrun`'s console host: its agent package starts the agent headless
+  and reads its events, its command adapts that to `agentrun.Driver` and
+  fills the agent's `ConsoleConfig` hooks; the host doesn't change. The earlier ACP
   prototype is in git history (up to `ef1e35c`) to
   copy from, never to restore as a dependency.
 
@@ -85,17 +88,29 @@ stream state and the tests the spec lists are in scope.
 
 - Prefer a few concrete functions and files over frameworks, generic
   registries, or abstractions for hypothetical requirements. Add dependencies
-  only when they simplify required work.
+  only when they simplify required work. The one framework is deliberate:
+  `agentrun`'s console host, shared by every agent's console (Claude's
+  now; Codex's, OpenCode's and Pi's are next, follow-ups 118, 132 and
+  133). An agent supplies only its driver: the `Driver` interface (start
+  the agent headless, report its events, write prompts, interrupts and
+  permission answers, end it) and its `ConsoleConfig` hooks (`Follow`,
+  `Failures`, `Refuse`, `SkipsPermissions`, `MinVersion`). Everything
+  else (the host channel, permissions, the control log, the terminal,
+  retries, the end) is the host's, written once.
 - Preserve the essential behaviour: passive observation (nothing prompts or
-  controls the agent, nothing is written to its settings; `entire stream
-  claude --console`, run by the user, drives Claude through its stdin
-  (prompts, interrupts, permission answers), never its settings; the other
-  exception is `entire stream init-agents`, which, run by the user, writes the agents'
-  guide to the repo's instruction files, `AGENTS.md` and `CLAUDE.md`, never
-  to an agent's settings, and with `--pi`, the user's explicit opt-in, Pi's
-  project extension `.pi/extensions/entire-stream.ts`, which asks the user
-  before Pi edits a file a teammate's live session edited), session isolation,
-  no lost or duplicated events, and honest delivery status.
+  controls the agent, nothing is written to its settings), session
+  isolation, no lost or duplicated events, and honest delivery status.
+  There are two exceptions to passive observation, both chosen by the
+  user and neither touching an agent's settings:
+  - `entire stream <agent> --console` (Claude's today) runs the agent
+    headless under a session host and drives it: it writes prompts,
+    permission answers and interrupts (Stop) to the agent, taken from the
+    user's terminal and, owner-only, from the session's page.
+  - `entire stream init-agents` writes the agents' guide to the repo's
+    instruction files, `AGENTS.md` and `CLAUDE.md`, and with `--pi`, the
+    user's explicit opt-in, Pi's project extension
+    `.pi/extensions/entire-stream.ts`, which asks the user before Pi edits
+    a file a teammate's live session edited.
 - Test the uncertain behaviour and the real integration boundaries (fake
   `claude` (the passive script, and the stream-JSON fake of
   `streamtest.ConsoleClaude`), `pi`, `droid`, `cursor-agent`, `codex`, `opencode` and `entire`

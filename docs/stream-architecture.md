@@ -16,6 +16,17 @@ and where future additions go. The behaviour itself is specified in
 - **The transcript is the source of truth.** Every event can be rebuilt from the
   agent's transcript, so the protocol layer keeps only a thin state
   (`streamId`, `lastSeq`, `lastAck`) and its buffer is a cache.
+- **Passive, but for what the user chooses.** The stream only observes:
+  nothing prompts or controls the agent and nothing is written to its
+  settings. The two exceptions are run by the user: `--console`, which
+  runs the agent headless and drives it (prompts, permission answers,
+  Stop) from the user's terminal and, owner-only, from the session's
+  page, and `init-agents`, which writes the agents' guide to the repo's
+  instruction files.
+- **Concrete code, one framework.** A few concrete functions beat
+  abstractions for requirements nobody has. The console host is the one
+  framework, on purpose: every agent's console runs on it (Claude's now;
+  Codex, OpenCode and Pi next), and an agent supplies only its driver.
 - **No shared helpers across layers.** There is no common "utils" package. The
   one exception is `internal/localfs`, a few rooted, no-symlink file helpers
   with no live stream behaviour. (Code taken from the earlier ACP prototype,
@@ -865,6 +876,34 @@ by `.github/workflows/release.yml` on a `v*` tag.
 
 ### Console
 
+The console host in `agentrun` is the console framework every agent
+shares; it names no agent. An agent's console is a driver on it, in two
+pieces:
+
+- **`agentrun.Driver`**, implemented by the agent's command over its agent
+  package: `Start` runs the agent headless for a session (new or resumed)
+  and hands the host every `Report` in order (turn start and end,
+  messages, permission requests, background tasks, subagents, a local
+  command's output, a version too old); `Prompt`, `Interrupt` and
+  `Answer` write to the agent; `End` ends it (a running turn interrupted,
+  its input closed, the agent stopped if it lingers); `Done` and `Exit`
+  say when and how it exited.
+- **`ConsoleConfig`'s agent hooks**: `Follow` (stream the session's
+  transcript, as the agent's passive command does), `Failures` (the
+  agent's own failure kinds and their wording: its exit, its version),
+  `Refuse` (the typed commands the console answers itself, never sending
+  them to the agent), `SkipsPermissions` (the agent's arguments skip
+  permission prompts, warned about once) and `MinVersion`, with the
+  agent's names (`Agent`, `Product`, `Program`, `AgentName`).
+
+Everything else is the host's, written once for every agent: the host
+channel and its calls, permissions, prompts and their acks, turns, the
+control log, failures, retries, the terminal and the end. For Claude,
+`internal/claude`'s `Headless` runs `claude -p` with stream-JSON on stdin
+and stdout and `internal/stream/claude/console.go` adapts it to the
+`Driver`. Codex, OpenCode and Pi are next, each a driver on this host
+(follow-ups 118, 132 and 133).
+
 `entire stream claude --console` runs the session host in the command's
 own process (PR 2 moves it into a process of its own, for detach and
 reattach). `agentrun.RunConsole` streams the transcript as the passive
@@ -916,7 +955,7 @@ console refuses (`ConsoleConfig.Refuse`: Claude's `/clear`), so
 | `subagent.spawned` for another agent | Its agent package sets `Transcript.Subagents`; its CLI adapter sets `result.agent.id` | Nothing in `sessionsource` |
 | New event kinds in general | Produced in `sessionsource`, sent unchanged by `livestream` | `livestream` only if the kind needs special handling (it shouldn't) |
 | Heartbeat | `livestream` (outside the seq space) | Needs the server's empty-batch support first |
-| Remote control (prompt, interrupt, permissions) | Done for Claude (`--console`): `livestream`'s host channel and calls; the `Driver` interface in `agentrun`, implemented in the agent's command package over its agent package. Next agents: Codex (app-server), OpenCode (server API), Pi (RPC) | A driver in their agent package and an adapter in their command; observe-only agents change nothing |
+| Remote control (prompt, interrupt, permissions) for another agent | A driver on `agentrun`'s console host: the agent package starts the agent headless and reads its events, the command adapts it to `agentrun.Driver` and fills `ConsoleConfig`'s hooks. Done for Claude (`--console`); next Codex (app-server), OpenCode (server API), Pi (RPC): follow-ups 118, 132, 133 | Nothing in the host, `livestream` or the other agents; observe-only agents change nothing |
 | Another transport (WebSocket) | Inside `livestream` | Nothing above it |
 | Another backend or a local debug sink | A second implementation behind the same `Client` shape | Nothing above it |
 

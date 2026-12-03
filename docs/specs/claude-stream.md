@@ -15,7 +15,10 @@ are historical.
 ## Goal
 
 Stream an ordinary Claude Code session (and its subagents) to entire-api's
-live-session ingest, read-only, so entire.io shows it live. The content is the
+live-session ingest, read-only, so entire.io shows it live. The one
+exception the user chooses is the console (`--console`), which runs Claude
+headless and drives it from the user's terminal and, owner-only, from the
+session's page ([below](#entire-stream-claude---console)). The content is the
 agent's own transcript, converted with the CLI's transcript library, so the live
 view folds exactly like checkpoints do.
 
@@ -1079,6 +1082,21 @@ that sends the whole transcript.
 
 The design is the agent console design (2026-12-01, not in this repo);
 the wire shapes are entire-api's console plan's Appendix A. Built (PR 1):
+
+- **Not passive.** The console is the explicit exception to passive
+  observation, run only when the user passes `--console`: it runs Claude
+  headless and writes to it the prompts, permission answers and
+  interrupts (Stop) the user gives in the terminal and, owner-only, on the
+  session's page. It never writes Claude's settings. Without `--console`
+  the command only observes.
+- **One host for every agent.** The host (`agentrun`) is the console
+  framework every agent's console runs on; Claude supplies only its
+  driver: `agentrun.Driver` (start headless, report its events, write
+  prompts, interrupts and answers, end) and `ConsoleConfig`'s hooks
+  (`Follow`, `Failures`, `Refuse`, `SkipsPermissions`, `MinVersion`).
+  Everything below that isn't Claude's own (its command line, its
+  version, its failures, `/clear`) is the host's, and holds for the next
+  agents' consoles (Codex, OpenCode, Pi: follow-ups 118, 132, 133).
 
 - **Claude.** `claude -p --input-format stream-json --output-format
   stream-json --verbose --permission-prompt-tool stdio --session-id
