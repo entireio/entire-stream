@@ -27,7 +27,6 @@ type ReportKind int
 
 const (
 	ReportTurnStart  ReportKind = iota + 1 // a turn started: Version, PermissionMode, ModeLabel, Model
-	ReportRead                             // the agent took a prompt in: Text
 	ReportMessage                          // Message
 	ReportPermission                       // Permission
 	ReportTasks                            // the background tasks now: Tasks

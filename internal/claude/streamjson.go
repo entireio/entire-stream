@@ -14,7 +14,6 @@ type OutputKind int
 
 const (
 	OutInit       OutputKind = iota + 1 // a turn starts: Init
-	OutReplay                           // Claude took a prompt in: Text
 	OutMessage                          // an assistant or user message: Message
 	OutPermission                       // a can_use_tool request: Permission
 	OutTasks                            // the background tasks: Tasks
@@ -107,7 +106,6 @@ type line struct {
 	Message        *rawMessage     `json:"message"`
 	Parent         *string         `json:"parent_tool_use_id"`
 	AgentID        string          `json:"agent_id"`
-	IsReplay       bool            `json:"isReplay"`
 	LocalRun       json.RawMessage `json:"local_command_run"`
 	LocalOutcome   *struct {
 		Kind string `json:"kind"`
@@ -185,8 +183,6 @@ func (r *streamReader) message(l line) []Output {
 		return []Output{{Kind: OutLocal, Text: text}}
 	case len(l.LocalRun) > 0 || l.Message.Model == "<synthetic>":
 		return []Output{{Kind: OutLocal, Text: strings.TrimSpace(stripTags(text))}}
-	case l.IsReplay:
-		return []Output{{Kind: OutReplay, Text: text}}
 	}
 	m := Message{Role: l.Message.Role, Blocks: blocks(l.Message.Content)}
 	if l.Parent != nil {

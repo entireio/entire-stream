@@ -35,7 +35,6 @@ type Console struct {
 	mu           sync.Mutex
 	seq          int64
 	inbox        map[string][]consolePrompt // pending web prompts, by session
-	undelivered  map[int64]bool
 	acks         []int64
 	host         map[string]consoleHost // the online host, by session
 	turn         map[string]consoleTurn // the host's latest turnId and phase, for the snapshot
@@ -110,7 +109,9 @@ var (
 	hostKinds     = []string{"prompt.sent", "prompt.read", "turn.start", "turn.end", "terminal.attached", "terminal.detached", "failure"}
 	failureKinds  = []string{"claude_exited", "host_gone", "offline", "network", "prompt_undelivered", "login_expired", "permission_other_window", "permission_expired", "host_connected", "claude_version", "repo_not_onboarded", "command_unavailable", "web_control_off"}
 	failureValues = []string{"sessionId", "path", "machine", "version", "minVersion", "command", "lastErrorLine"}
-	eventKey      = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
+	stateFields   = []string{"hostId", "machine", "phase", "turnId", "terminalsAttached", "backgroundTasks", "subagentsRunning",
+		"lastError", "subagents", "permissionMode", "agent", "after"}
+	eventKey = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 	// webCommands are the logged page commands the channel sends (and
 	// replays after Last-Event-ID).
 	webCommands = map[string]string{"interrupt.requested": "interrupt", "end.requested": "end"}
@@ -121,7 +122,7 @@ func NewConsole(t *testing.T, o ConsoleOptions) (*Console, string) {
 	t.Helper()
 	c := &Console{
 		Ingest: newIngest(), opts: o,
-		inbox: map[string][]consolePrompt{}, undelivered: map[int64]bool{}, host: map[string]consoleHost{}, turn: map[string]consoleTurn{},
+		inbox: map[string][]consolePrompt{}, host: map[string]consoleHost{}, turn: map[string]consoleTurn{},
 		channels: map[string]chan consoleFrame{}, connects: map[string]int{}, lastEventIDs: map[string][]string{},
 		perms: map[string]map[string]*consolePerm{}, opens: map[string][]json.RawMessage{}, resolves: map[string][]string{},
 		states: map[string][]json.RawMessage{}, log: map[string][]consoleEvent{}, keys: map[string]int64{},
@@ -365,9 +366,6 @@ func (c *Console) ack(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	switch {
-	case c.undelivered[body.Seq]:
-		problem(w, http.StatusConflict, "undelivered", "the prompt was not delivered in time")
-		return
 	case slices.Contains(c.acks, body.Seq): // a retry
 	case !slices.ContainsFunc(c.inbox[id], func(p consolePrompt) bool { return p.Seq == body.Seq }):
 		problem(w, http.StatusNotFound, "no_prompt", "no such prompt")
@@ -467,9 +465,16 @@ func (c *Console) state(w http.ResponseWriter, r *http.Request) {
 		TurnID  *string `json:"turnId"`
 		After   string  `json:"after"`
 	}
-	if err != nil || json.Unmarshal(data, &body) != nil {
+	var fields map[string]json.RawMessage
+	if err != nil || json.Unmarshal(data, &body) != nil || json.Unmarshal(data, &fields) != nil {
 		unprocessable(w)
 		return
+	}
+	for k := range fields { // entire-api refuses unknown fields (webControl and commands are gone)
+		if !slices.Contains(stateFields, k) {
+			unprocessable(w)
+			return
+		}
 	}
 	if body.HostID == "" || body.Machine == "" ||
 		!slices.Contains([]string{"active", "idle", "ended"}, body.Phase) ||
@@ -590,19 +595,6 @@ func (c *Console) WebPrompt(id, text string) int64 {
 	return p.Seq
 }
 
-// WebPromptLate is a prompt the server gave up on (60 s without an ack)
-// whose push reaches the host only now: its ack is refused.
-func (c *Console) WebPromptLate(id, text string) int64 {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.seq++
-	p := consolePrompt{Seq: c.seq, Text: text}
-	c.undelivered[p.Seq] = true
-	c.appendLocked(id, "prompt.undelivered", map[string]int64{keySeq: p.Seq}, false)
-	c.pushLocked(id, consoleFrame{event: "prompt", data: marshal(p)})
-	return p.Seq
-}
-
 // WebAnswer is a permission answered on the page: a proposal
 // (permission.proposed) until the host resolves the request.
 func (c *Console) WebAnswer(id, requestID, decision, reason string) {
@@ -633,15 +625,6 @@ func (c *Console) WebInterrupt(id, turnID string) {
 
 // WebEnd is the page's end.
 func (c *Console) WebEnd(id string) { c.webCommand(id, "end", map[string]string{}) }
-
-// MarkUndelivered is the server giving up on prompt seq at 60 s.
-func (c *Console) MarkUndelivered(id string, seq int64) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.undelivered[seq] = true
-	c.inbox[id] = slices.DeleteFunc(c.inbox[id], func(p consolePrompt) bool { return p.Seq == seq })
-	c.appendLocked(id, "prompt.undelivered", map[string]int64{keySeq: seq}, false)
-}
 
 // Drop closes session id's channel abruptly: the host must reconnect.
 func (c *Console) Drop(id string) {

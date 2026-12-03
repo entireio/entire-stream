@@ -221,24 +221,6 @@ func TestConsoleAckBeforeWrite(t *testing.T) {
 	}
 }
 
-func TestConsoleLateAckRefusedAndDropped(t *testing.T) {
-	c := startConsoleCmd(t, streamtest.ConsoleOptions{}, okTurn)
-	id := c.run.SessionID(t)
-	streamtest.WaitFor(t, "connected", func() bool { return c.console.Connected(id) })
-	c.console.WebPromptLate(id, "too late")
-	c.console.WebPrompt(id, "in time")
-	streamtest.WaitFor(t, "in time", func() bool { return slices.Contains(c.run.Prompts(t), "in time") })
-	if slices.Contains(c.run.Prompts(t), "too late") {
-		t.Fatal("an undelivered prompt was written")
-	}
-	if err := c.exit(t); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(streamtest.StatusLogs(t, c.repo), "came too late (the page offers Resend); dropped") {
-		t.Fatalf("log:\n%s", streamtest.StatusLogs(t, c.repo))
-	}
-}
-
 func TestConsoleCtrlCInterrupts(t *testing.T) {
 	c := startConsoleCmd(t, streamtest.ConsoleOptions{}, streamtest.ClaudeScenario{Turns: map[string][]streamtest.FakeStep{
 		"wait": {{Tool: "Bash", ID: "toolu_w", Input: json.RawMessage(`{"command":"sleep 30"}`), Block: true}},

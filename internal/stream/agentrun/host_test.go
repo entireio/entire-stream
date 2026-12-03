@@ -238,14 +238,13 @@ func TestHostPromptsFromTerminalAndWeb(t *testing.T) {
 	r.term.wait(t, "the web prompt shown", func(m wireMsg) bool {
 		return m.Line != nil && m.Line.Kind == "prompt" && m.Line.Via == "web" && m.Line.Text == "also run the linter"
 	})
-	// Claude takes both in: prompt.read for each, the web one with its seq.
+	// The turn takes both in: prompt.read for each at its start, the web
+	// one with its seq.
 	r.driver.emit(Report{Kind: ReportTurnStart, Version: "2.1.333"})
-	r.driver.emit(Report{Kind: ReportRead, Text: "fix the flaky test"})
-	r.driver.emit(Report{Kind: ReportRead, Text: "also run the linter"})
 	r.driver.emit(Report{Kind: ReportTurnEnd, Reason: TurnCompleted})
 	streamtest.WaitFor(t, "the control events", func() bool { return len(r.console.HostEvents(consoleID)) >= 6 })
 	want := []string{"terminal.attached", "prompt.sent", "turn.start", "prompt.read", "prompt.read", "turn.end"}
-	if got := r.console.HostEvents(consoleID); !slices.Equal(got[:6], want) {
+	if got := r.console.HostEvents(consoleID); !slices.Equal(got, want) {
 		t.Fatalf("events %v, want %v", got, want)
 	}
 	// The terminal's prompt.sent is the host's, the web one's the server's
@@ -257,6 +256,13 @@ func TestHostPromptsFromTerminalAndWeb(t *testing.T) {
 	slices.Sort(sent)
 	if want := []string{fmt.Sprintf(`{"seq":%d,"via":"web"}`, seq), `{"via":"terminal"}`}; !slices.Equal(sent, want) {
 		t.Fatalf("prompt.sent %q, want %q", sent, want)
+	}
+	var read []string
+	for _, b := range r.console.EventBodies(consoleID, "prompt.read") {
+		read = append(read, string(b))
+	}
+	if want := []string{`{}`, fmt.Sprintf(`{"seq":%d}`, seq)}; !slices.Equal(read, want) {
+		t.Fatalf("prompt.read %q, want %q", read, want)
 	}
 }
 
@@ -739,43 +745,21 @@ func TestHostForbiddenIsConfirmed(t *testing.T) {
 	})
 }
 
-// Claude never echoes a slash command as typed: a custom one comes back
-// as its expanded prompt, a local one as its reply. Either marks the
-// pending command read when Claude takes it in, in order; a prompt still
-// pending when its turn ends is read then.
-func TestHostSlashPromptsAreRead(t *testing.T) {
+// A prompt written while a turn runs (a web one, a slash command Claude
+// never echoes) is read at that turn's end, before turn.end.
+func TestHostMidTurnPromptReadAtTurnEnd(t *testing.T) {
 	r := startHost(t)
 	streamtest.WaitFor(t, "the channel", func() bool { return r.console.Connected(consoleID) })
-	reads := func() []string {
-		var out []string
-		for _, b := range r.console.EventBodies(consoleID, "prompt.read") {
-			out = append(out, string(b))
-		}
-		return out
+	r.driver.emit(Report{Kind: ReportTurnStart, Version: "2.1.333"})
+	seq := r.console.WebPrompt(consoleID, "/cost")
+	streamtest.WaitFor(t, "/cost written", func() bool { p, _, _ := r.driver.got(); return len(p) == 1 })
+	r.driver.emit(Report{Kind: ReportTurnEnd, Reason: TurnCompleted})
+	streamtest.WaitFor(t, "turn.end", func() bool { return r.console.EventBody(consoleID, "turn.end") != nil })
+	got := r.console.HostEvents(consoleID)
+	if !slices.Equal(got[len(got)-2:], []string{"prompt.read", "turn.end"}) {
+		t.Fatalf("events %v: want prompt.read right before turn.end", got)
 	}
-	hello := r.console.WebPrompt(consoleID, "/hello")
-	streamtest.WaitFor(t, "/hello written", func() bool { p, _, _ := r.driver.got(); return len(p) == 1 })
-	r.driver.emit(Report{Kind: ReportTurnStart, Version: "2.1.333"})
-	r.driver.emit(Report{Kind: ReportRead, Text: "Say hello to the team"})
-	want := []string{fmt.Sprintf(`{"seq":%d}`, hello)}
-	streamtest.WaitFor(t, "/hello read before its turn ends", func() bool { return slices.Equal(reads(), want) })
-	r.driver.emit(Report{Kind: ReportTurnEnd, Reason: TurnCompleted})
-
-	cost := r.console.WebPrompt(consoleID, "/cost")
-	streamtest.WaitFor(t, "/cost written", func() bool { p, _, _ := r.driver.got(); return len(p) == 2 })
-	r.driver.emit(Report{Kind: ReportTurnStart, Version: "2.1.333"})
-	r.driver.emit(Report{Kind: ReportOutput, Text: "Total cost: $0.00"})
-	want = append(want, fmt.Sprintf(`{"seq":%d}`, cost))
-	streamtest.WaitFor(t, "/cost read on its reply", func() bool { return slices.Equal(reads(), want) })
-	r.driver.emit(Report{Kind: ReportTurnEnd, Reason: TurnCompleted})
-
-	quiet := r.console.WebPrompt(consoleID, "/quiet")
-	streamtest.WaitFor(t, "/quiet written", func() bool { p, _, _ := r.driver.got(); return len(p) == 3 })
-	r.driver.emit(Report{Kind: ReportTurnStart, Version: "2.1.333"})
-	r.driver.emit(Report{Kind: ReportTurnEnd, Reason: TurnCompleted})
-	want = append(want, fmt.Sprintf(`{"seq":%d}`, quiet))
-	streamtest.WaitFor(t, "/quiet read at its turn's end, before turn.end", func() bool {
-		got := r.console.HostEvents(consoleID)
-		return slices.Equal(reads(), want) && slices.Equal(got[len(got)-2:], []string{"prompt.read", "turn.end"})
-	})
+	if b := string(r.console.EventBody(consoleID, "prompt.read")); b != fmt.Sprintf(`{"seq":%d}`, seq) {
+		t.Fatalf("prompt.read %s", b)
+	}
 }

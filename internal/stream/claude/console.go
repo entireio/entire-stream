@@ -258,8 +258,6 @@ func report(o agent.Output) (agentrun.Report, bool) {
 		}
 		return agentrun.Report{Kind: agentrun.ReportTurnStart, Version: o.Init.Version, PermissionMode: o.Init.PermissionMode,
 			ModeLabel: modeLabel(o.Init.PermissionMode), Model: o.Init.Model}, true
-	case agent.OutReplay:
-		return agentrun.Report{Kind: agentrun.ReportRead, Text: o.Text}, true
 	case agent.OutMessage:
 		m := agentrun.Message{Role: o.Message.Role, Parent: o.Message.Parent, Subagent: o.Message.Subagent}
 		for _, b := range o.Message.Blocks {

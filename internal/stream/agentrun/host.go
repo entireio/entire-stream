@@ -105,13 +105,6 @@ type (
 	evEnded   struct{}
 )
 
-// written is a prompt written to the agent, waiting for its read.
-type written struct {
-	seq       int64 // 0 for a terminal's
-	text      string
-	isCommand bool
-}
-
 type host struct {
 	cfg    ConsoleConfig
 	api    atomic.Pointer[livestream.Client] // replaced after a login recovery (onLogin)
@@ -124,7 +117,7 @@ type host struct {
 	phase       string // active, idle, stopped
 	turnID      string
 	interruptBy string
-	written     []written
+	unread      []int64 // the prompts written, not read yet: their seqs (0 for a terminal's)
 	perms       map[string]*PermissionView
 	permOrder   []string // the open requests, oldest first
 	tasks       []BackgroundTask
@@ -326,7 +319,7 @@ func (h *host) writePrompt(text string, seq int64) {
 		h.cfg.Status.Printf("console: cannot write a prompt to %s: %v", h.cfg.Program, err)
 		return
 	}
-	h.written = append(h.written, written{seq: seq, text: text, isCommand: strings.HasPrefix(text, "/")})
+	h.unread = append(h.unread, seq)
 	line := Line{Kind: linePrompt, Text: text}
 	if seq > 0 {
 		line.Via = viaWeb
@@ -359,18 +352,11 @@ func (h *host) report(r Report) {
 			}
 			h.phase, h.turnID, h.interruptBy = phaseActive, id, ""
 			h.event("turn.start", map[string]string{"turnId": id})
+			h.readAll() // the prompts written before it: this turn takes them in
 			h.broadcast(wireMsg{Type: msgTurn, Turn: &TurnView{ID: id, Active: true}})
 		}
 	case ReportSubagents:
 		h.running = r.Subagents
-	case ReportRead:
-		// A prompt comes back as written; a custom command as its
-		// expansion, which takes the oldest pending command.
-		if i := slices.IndexFunc(h.written, func(w written) bool { return w.text == r.Text }); i >= 0 {
-			h.read(i)
-		} else {
-			h.readCommand()
-		}
 	case ReportMessage:
 		for _, l := range h.lines(r.Message) {
 			h.broadcast(wireMsg{Type: msgMessage, Line: &l})
@@ -380,7 +366,6 @@ func (h *host) report(r Report) {
 	case ReportTasks:
 		h.tasks = r.Tasks
 	case ReportOutput:
-		h.readCommand() // a local command's reply: Claude took it in
 		h.broadcast(wireMsg{Type: msgMessage, Line: &Line{Kind: lineOutput, Text: r.Text}})
 	case ReportTurnEnd:
 		h.turnEnded(r.Reason)
@@ -391,32 +376,19 @@ func (h *host) report(r Report) {
 	h.dirty()
 }
 
-// read sends prompt.read for the written prompt i (with its seq, for a
-// web one) and forgets it.
-func (h *host) read(i int) {
-	w := h.written[i]
-	h.written = slices.Delete(h.written, i, i+1)
-	body := map[string]int64{}
-	if w.seq > 0 {
-		body["seq"] = w.seq
-	}
-	h.event("prompt.read", body)
-}
-
-// readCommand reads the oldest pending slash command, which Claude never
-// echoes as written.
-func (h *host) readCommand() {
-	if i := slices.IndexFunc(h.written, func(w written) bool { return w.isCommand }); i >= 0 {
-		h.read(i)
-	}
-}
-
-// readAll reads every prompt still pending: Claude took them in, whether
-// it said so or not.
+// readAll sends prompt.read for every prompt written and not read yet
+// (with its seq, for a web one): a turn's start takes in those written
+// before it, its end those written while it ran. The page clears its
+// waiting row on it.
 func (h *host) readAll() {
-	for len(h.written) > 0 {
-		h.read(0)
+	for _, seq := range h.unread {
+		body := map[string]int64{}
+		if seq > 0 {
+			body["seq"] = seq
+		}
+		h.event("prompt.read", body)
 	}
+	h.unread = nil
 }
 
 func (h *host) turnEnded(reason TurnReason) {
@@ -571,7 +543,7 @@ func (h *host) postState(phase string) {
 		id := h.turnID // a copy: the call queue reads it later
 		turn = &id
 	}
-	st := livestream.HostState{HostID: h.hostID, Machine: h.cfg.Machine, Phase: phase, TurnID: turn, WebControl: h.web,
+	st := livestream.HostState{HostID: h.hostID, Machine: h.cfg.Machine, Phase: phase, TurnID: turn,
 		TerminalsAttached: len(h.terms), BackgroundTasks: []livestream.BackgroundTask{}, SubagentsRunning: max(len(h.subagents), len(h.running)), PermissionMode: h.mode,
 		LastError: h.lastErr, After: h.after}
 	if h.version != "" || h.model != "" {
@@ -636,8 +608,7 @@ func (h *host) broadcast(m wireMsg) {
 // first answer.
 func (h *host) connect() error {
 	h.serve()
-	err := h.client().PostHostState(h.ctx, h.id, livestream.HostState{HostID: h.hostID, Machine: h.cfg.Machine, Phase: phaseIdle,
-		WebControl: true, After: h.after})
+	err := h.client().PostHostState(h.ctx, h.id, livestream.HostState{HostID: h.hostID, Machine: h.cfg.Machine, Phase: phaseIdle, After: h.after})
 	re, refused := errors.AsType[*livestream.ReadError](err)
 	switch {
 	case err == nil:
@@ -646,7 +617,7 @@ func (h *host) connect() error {
 		// The session opens with its first transcript line. The channel
 		// waits for a host/state to go first: the server learns the host
 		// (its machine) from that, not from the channel.
-		ctx, id, st := h.chanCtx, h.id, livestream.HostState{HostID: h.hostID, Machine: h.cfg.Machine, Phase: phaseIdle, WebControl: true, After: h.after}
+		ctx, id, st := h.chanCtx, h.id, livestream.HostState{HostID: h.hostID, Machine: h.cfg.Machine, Phase: phaseIdle, After: h.after}
 		go func() {
 			for h.client().PostHostState(ctx, id, st) != nil {
 				select {
@@ -860,7 +831,7 @@ func (h *host) channelChanged(err error) {
 // network) is retried with backoff until one of those, or ctx ends.
 func (h *host) forbiddenConfirmed(ctx context.Context, id string) bool {
 	for wait := 250 * time.Millisecond; ; wait = min(wait*2, 30*time.Second) {
-		st := livestream.HostState{HostID: h.hostID, Machine: h.cfg.Machine, Phase: phaseIdle, WebControl: true}
+		st := livestream.HostState{HostID: h.hostID, Machine: h.cfg.Machine, Phase: phaseIdle}
 		if latest := h.latestState.Load(); latest != nil {
 			st = *latest
 		}

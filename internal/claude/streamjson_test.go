@@ -27,8 +27,6 @@ func describe(o Output) string {
 	switch o.Kind {
 	case OutInit:
 		return fmt.Sprintf("init %s %s", o.Init.Version, o.Init.PermissionMode)
-	case OutReplay:
-		return "read " + o.Text
 	case OutMessage:
 		var b []string
 		for _, bl := range o.Message.Blocks {
@@ -66,7 +64,7 @@ func TestStreamJSONTurn(t *testing.T) {
 	t.Parallel()
 	want := []string{
 		"init 2.1.333 default",
-		"read run it in a subagent",
+		"user [text:run it in a subagent] parent= sub=\"\"",
 		"assistant [tool_use:Agent] parent= sub=\"\"",
 		"subagents 1",
 		"assistant [tool_use:Bash] parent=toolu_A sub=\"Run touch sub.txt\"",

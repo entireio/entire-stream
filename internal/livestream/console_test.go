@@ -80,18 +80,10 @@ func TestAck(t *testing.T) {
 	if h.body(0) != `{"seq":3}` {
 		t.Fatalf("ack body %s", h.body(0))
 	}
-	h.answer(s1Host+"ack", reply(t, 409, `{"error":"the prompt was not delivered","code":"undelivered"}`))
-	if err := c.Ack(t.Context(), "s1", 4); !errors.Is(err, ErrUndelivered) {
-		t.Fatalf("Ack of an undelivered prompt = %v, want ErrUndelivered", err)
-	}
-	h.answer(s1Host+"ack", reply(t, 404, `{"error":"no such prompt","code":"no_prompt"}`))
-	if err := c.Ack(t.Context(), "s1", 9); !errors.Is(err, ErrUndelivered) {
-		t.Fatalf("Ack of an unknown prompt = %v, want it dropped as ErrUndelivered", err)
-	}
 	h.answer(s1Host+"ack", reply(t, 500, `{"error":"db down"}`))
 	err := c.Ack(t.Context(), "s1", 5)
-	if re, ok := errors.AsType[*ReadError](err); !ok || errors.Is(err, ErrUndelivered) || re.Message != "db down" {
-		t.Fatalf("Ack on a 500 = %v, want a ReadError with the server's message, not ErrUndelivered", err)
+	if re, ok := errors.AsType[*ReadError](err); !ok || re.Message != "db down" {
+		t.Fatalf("Ack on a 500 = %v, want a ReadError with the server's message", err)
 	}
 }
 
@@ -148,7 +140,7 @@ func TestHostState(t *testing.T) {
 	h, c := newHostAPI(t)
 	h.answer(s1Host+"state", reply(t, 200, `{"hostOnline":true}`))
 	turn := "t3"
-	st := HostState{HostID: "01JD3Y8K6V7Q2M3N4P5R6S7T8V", Machine: "mbp", Phase: "active", TurnID: &turn, WebControl: true,
+	st := HostState{HostID: "01JD3Y8K6V7Q2M3N4P5R6S7T8V", Machine: "mbp", Phase: "active", TurnID: &turn,
 		TerminalsAttached: 1, BackgroundTasks: []BackgroundTask{{ID: "bash_1", Command: "go test ./..."}},
 		After:     "wake",
 		Subagents: []RunningSubagent{{ID: "task_1", Description: "Explore: find the race", Type: "Explore"}}, SubagentsRunning: 1,
@@ -156,7 +148,7 @@ func TestHostState(t *testing.T) {
 	if err := c.PostHostState(t.Context(), "s1", st); err != nil {
 		t.Fatal(err)
 	}
-	want := `{"hostId":"01JD3Y8K6V7Q2M3N4P5R6S7T8V","machine":"mbp","phase":"active","turnId":"t3","webControl":true,` +
+	want := `{"hostId":"01JD3Y8K6V7Q2M3N4P5R6S7T8V","machine":"mbp","phase":"active","turnId":"t3",` +
 		`"terminalsAttached":1,"backgroundTasks":[{"id":"bash_1","command":"go test ./..."}],"subagentsRunning":1,` +
 		`"lastError":null,` +
 		`"subagents":[{"id":"task_1","description":"Explore: find the race","type":"Explore"}],"permissionMode":"auto",` +

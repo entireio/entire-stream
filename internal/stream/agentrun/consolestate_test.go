@@ -49,7 +49,7 @@ type fakeAcker struct {
 func (a *fakeAcker) Ack(_ context.Context, _ string, seq int64) error {
 	if a.refuse[seq] {
 		a.log = append(a.log, fmt.Sprintf("refused %d", seq))
-		return fmt.Errorf("ack: %w", livestream.ErrUndelivered)
+		return fmt.Errorf("ack: %w", &livestream.ReadError{StatusCode: 404, Code: "no_prompt"}) // refused for good
 	}
 	a.log = append(a.log, fmt.Sprintf("ack %d", seq))
 	return nil

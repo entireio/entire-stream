@@ -133,10 +133,6 @@ func (d *deliverer) deliver(ctx context.Context, p livestream.ConsoleCommand) {
 		if err == nil {
 			break
 		}
-		if errors.Is(err, livestream.ErrUndelivered) {
-			d.report(fmt.Sprintf("console: web prompt %d came too late (the page offers Resend); dropped", p.Seq))
-			return
-		}
 		if re, ok := errors.AsType[*livestream.ReadError](err); ok && re.StatusCode >= 400 && re.StatusCode < 500 && re.StatusCode != http.StatusRequestTimeout && re.StatusCode != http.StatusTooManyRequests {
 			d.report(fmt.Sprintf("console: web prompt %d refused (%v); dropped", p.Seq, err))
 			return

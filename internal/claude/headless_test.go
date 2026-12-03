@@ -21,7 +21,7 @@ func TestHeadlessArgs(t *testing.T) {
 	t.Parallel()
 	const id = "3f2c9a10-5b7e-4c1d-9e8f-0a1b2c3d4e5f"
 	base := []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-		"--permission-prompt-tool", "stdio", "--replay-user-messages"}
+		"--permission-prompt-tool", "stdio"}
 	got := HeadlessArgs(id, false, []string{"--model", "haiku", "--permission-mode", "acceptEdits"})
 	want := append(slices.Clone(base), "--session-id", id, "--model", "haiku", "--permission-mode", "acceptEdits")
 	if !slices.Equal(got, want) {
@@ -112,7 +112,6 @@ func TestHeadlessPromptAllowAndEnd(t *testing.T) {
 	if o := waitKind(t, outs, OutInit); o.Init.Version != streamtest.FakeClaudeVersion {
 		t.Fatalf("init %+v", o.Init)
 	}
-	waitKind(t, outs, OutReplay)
 	p := waitKind(t, outs, OutPermission).Permission
 	if p.Tool != "Bash" || p.Summary != "git push" {
 		t.Fatalf("permission %+v", p)

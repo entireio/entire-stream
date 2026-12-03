@@ -26,11 +26,10 @@ import (
 const MinConsoleVersion = "2.1.333"
 
 // headlessFlags drive Claude through stdin and stdout: stream-JSON both
-// ways, permission requests as control requests, a prompt echoed when
-// Claude takes it in. (Open question 1: --permission-prompts host if it
+// ways, permission requests as control requests. (Open question 1: --permission-prompts host if it
 // behaves the same.)
 var headlessFlags = []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
-	"--permission-prompt-tool", "stdio", "--replay-user-messages"}
+	"--permission-prompt-tool", "stdio"}
 
 // HeadlessArgs is claude's command line for the console: the driver's
 // flags, the session (new with --session-id, or --resume), then the
@@ -246,7 +245,7 @@ func (h *Headless) track(o Output) {
 			h.running = false
 			close(h.ended)
 		}
-	case OutReplay, OutMessage, OutPermission, OutTasks, OutLocal, OutSubagents: // the turn goes on
+	case OutMessage, OutPermission, OutTasks, OutLocal, OutSubagents: // the turn goes on
 	}
 }
 

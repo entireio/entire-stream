@@ -18,8 +18,6 @@ import (
 
 const (
 	codeHostConnected = "host_connected"
-	codeUndelivered   = "undelivered"
-	codeNoPrompt      = "no_prompt"
 	codeNoLiveSession = "no_live_session"
 	codeInvalidEvent  = "invalid_event"
 	maxConsoleBytes   = 64 << 10
@@ -29,9 +27,6 @@ var (
 	// ErrConsoleUnsupported is a 404 without a code on the host channel:
 	// an entire-api from before the console.
 	ErrConsoleUnsupported = errors.New("this Entire server doesn't support web control yet")
-	// ErrUndelivered is a prompt that became undelivered (or cancelled, or
-	// is unknown) before its ack; it must not be written.
-	ErrUndelivered = errors.New("the prompt was not delivered in time")
 	// ErrInvalidEvent is a batch of control events entire-api refused (400
 	// invalid_event); retrying sends the same refusal.
 	ErrInvalidEvent = errors.New("the server refused the control events")
@@ -50,13 +45,9 @@ func hostPath(id, call string) string {
 }
 
 // Ack marks web prompt seq of session id delivered, before the host
-// writes it; ErrUndelivered when the server gave up on it or doesn't know
-// it (the prompt is dropped).
+// writes it.
 func (c *Client) Ack(ctx context.Context, id string, seq int64) error {
 	err := c.call(ctx, http.MethodPost, hostPath(id, "ack"), nil, map[string]int64{"seq": seq}, maxConsoleBytes, nil)
-	if re, ok := refusal(err); ok && (re.Code == codeUndelivered || re.Code == codeNoPrompt) {
-		return fmt.Errorf("ack prompt %d (%s): %w", seq, re.Code, ErrUndelivered)
-	}
 	return wrapCall(fmt.Sprintf("ack prompt %d", seq), err)
 }
 
@@ -139,9 +130,8 @@ type HostFailure struct {
 type HostState struct {
 	HostID            string            `json:"hostId"`
 	Machine           string            `json:"machine"`
-	Phase             string            `json:"phase"`      // active, idle, ended
-	TurnID            *string           `json:"turnId"`     // null when idle
-	WebControl        bool              `json:"webControl"` // false with --no-web
+	Phase             string            `json:"phase"`  // active, idle, ended
+	TurnID            *string           `json:"turnId"` // null when idle
 	TerminalsAttached int               `json:"terminalsAttached"`
 	BackgroundTasks   []BackgroundTask  `json:"backgroundTasks"`
 	SubagentsRunning  int               `json:"subagentsRunning"`
