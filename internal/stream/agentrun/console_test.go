@@ -309,8 +309,8 @@ func TestFailedLoginRestartStillFinishes(t *testing.T) {
 	cancel()
 	done := make(chan struct{})
 	go func() {
-		f.restart(ended)
-		f.restart(ended) // the login came back again
+		f.restart(ended, ended)
+		f.restart(ended, ended) // the login came back again
 		f.finish()
 		close(done)
 	}()

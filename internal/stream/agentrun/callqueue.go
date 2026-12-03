@@ -90,9 +90,7 @@ func (q *callQueue) run(ctx context.Context) {
 			if err == nil || ctx.Err() != nil {
 				break
 			}
-			re, refused := errors.AsType[*livestream.ReadError](err)
-			if _, other := errors.AsType[*livestream.HostConnectedError](err); other || errors.Is(err, livestream.ErrInvalidEvent) ||
-				(refused && re.Code != codeNoLiveSession && re.StatusCode >= 400 && re.StatusCode < 500 && re.StatusCode != http.StatusRequestTimeout && re.StatusCode != http.StatusTooManyRequests) {
+			if refusedCall(err) {
 				q.report(fmt.Sprintf("console: %s refused: %v", c.what, err)) // retrying sends the same refusal
 				break
 			}
@@ -125,4 +123,16 @@ func (q *callQueue) drain(d time.Duration) bool {
 	case <-q.ctx.Done():
 	}
 	return false
+}
+
+// refusedCall is a call's refusal that retrying won't change: another
+// host, an invalid event, a 4xx (not a 408, a 429 or a session not open
+// yet).
+func refusedCall(err error) bool {
+	if _, other := errors.AsType[*livestream.HostConnectedError](err); other || errors.Is(err, livestream.ErrInvalidEvent) {
+		return true
+	}
+	re, refused := errors.AsType[*livestream.ReadError](err)
+	return refused && re.Code != codeNoLiveSession && re.StatusCode >= 400 && re.StatusCode < 500 &&
+		re.StatusCode != http.StatusRequestTimeout && re.StatusCode != http.StatusTooManyRequests
 }

@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/entireio/entire-stream/internal/entireapi"
@@ -112,7 +113,7 @@ func RunConsole(ctx context.Context, c ConsoleConfig) error {
 	}
 	f := &following{c: c, h: h, s: s, id: c.SessionID, g: &g}
 	f.start(ctx)
-	h.onLogin = func() { f.restart(ctx) }
+	h.onLogin = func() { f.restart(ctx, h.ctx) }
 
 	local, remote := net.Pipe()
 	h.attach(local)
@@ -130,7 +131,7 @@ func RunConsole(ctx context.Context, c ConsoleConfig) error {
 	if err := updateConsoleState(c.Project.Repo, c.SessionID, func(st *consoleState) { st.Running = false }); err != nil {
 		c.Status.Printf("console: %v", err)
 	}
-	s = f.s
+	s = f.streaming()
 	s.Client.Close()
 	c.Status.Summary(s.Starter.Started(), c.Project.Repo)
 	if runErr != nil {
@@ -147,10 +148,11 @@ func RunConsole(ctx context.Context, c ConsoleConfig) error {
 var errTranscript401 = fmt.Errorf("the transcript stream: %w", livestream.ErrUnauthorized)
 
 // following is the session's transcript stream: Follow on the current
-// client, started again on a new client after the login came back.
-// Its methods run on the host's loop goroutine (the one RunConsole runs
-// it on).
+// client, started again on a new client after the login came back. Its
+// restart runs off the host's loop (it starts a live stream: network
+// calls); mu keeps it and finish apart.
 type following struct {
+	mu     sync.Mutex
 	c      ConsoleConfig
 	h      *host
 	s      *Streaming
@@ -181,8 +183,11 @@ func (f *following) start(ctx context.Context) {
 
 // restart starts the transcript streams again on a new client when the
 // old one stopped at a 401: each resumes from its state file, so nothing
-// is lost or sent twice.
-func (f *following) restart(ctx context.Context) {
+// is lost or sent twice. The new client's start is bounded by callCtx
+// (the host's), the follow's run by ctx.
+func (f *following) restart(ctx, callCtx context.Context) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	cause := f.s.Client.Cause
 	if f.cause != nil {
 		cause = f.cause
@@ -200,7 +205,7 @@ func (f *following) restart(ctx context.Context) {
 	// for a follow that no longer runs.
 	f.result = make(chan error, 1)
 	f.result <- nil
-	s, err := StartStreaming(ctx, f.c.Options, f.c.Project, f.id, f.c.Status, "entire stream "+f.c.Program+" --console")
+	s, err := StartStreaming(callCtx, f.c.Options, f.c.Project, f.id, f.c.Status, "entire stream "+f.c.Program+" --console")
 	if err != nil {
 		f.c.Status.Printf("console: restart the live stream: %v", err)
 		return
@@ -212,11 +217,20 @@ func (f *following) restart(ctx context.Context) {
 
 // finish ends the transcript: it settles, then session.close.
 func (f *following) finish() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	close(f.end)
 	if err := <-f.result; err != nil {
 		f.c.Status.Printf("follow %s session %s: %v", f.c.Agent, f.id, err)
 	}
 	f.stop()
+}
+
+// streaming is the current live stream.
+func (f *following) streaming() *Streaming {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.s
 }
 
 var githubRemote = regexp.MustCompile(`github\.com[:/]([^/]+)/([^/]+?)(\.git)?/?$`)

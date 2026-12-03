@@ -602,24 +602,31 @@ func (h *host) tick(now time.Time) {
 // first answer.
 func (h *host) connect() error {
 	h.serve()
-	err := h.client().PostHostState(h.ctx, h.id, livestream.HostState{HostID: h.hostID, Machine: h.cfg.Machine, Phase: phaseIdle, After: h.after})
+	first := livestream.HostState{HostID: h.hostID, Machine: h.cfg.Machine, Phase: phaseIdle, After: h.after}
+	h.latestState.Store(&first)
+	// The one host/state not sent by the call queue: the claim, before
+	// anything else is queued.
+	err := h.client().PostHostState(h.ctx, h.id, first)
 	re, refused := errors.AsType[*livestream.ReadError](err)
 	switch {
 	case err == nil:
 		return h.connected(nil, true)
 	case refused && re.Code == codeNoLiveSession:
 		// The session opens with its first transcript line. The channel
-		// waits for a host/state to go first: the server learns the host
-		// (its machine) from that, not from the channel.
-		ctx, id, st := h.ctx, h.id, livestream.HostState{HostID: h.hostID, Machine: h.cfg.Machine, Phase: phaseIdle, After: h.after}
-		h.g.Go(func() {
-			var retry backoff
-			for h.client().PostHostState(ctx, id, st) != nil {
-				if !retry.wait(ctx) {
-					return
-				}
+		// waits for a host/state to go first (the server learns the
+		// host's machine from that, not from the channel): the queue's
+		// first call sends the latest, retried until the session is open,
+		// then opens the channel. In the queue, it can't land after a
+		// newer state.
+		id := h.id
+		h.calls.add("host state", func(ctx context.Context) error {
+			if err := h.client().PostHostState(ctx, id, h.lastState()); err != nil {
+				return err //nolint:wrapcheck // the queue reports it
 			}
-			h.openChannelFor(ctx, id, nil)
+			if h.ctx.Err() == nil {
+				h.openChannel(nil)
+			}
+			return nil
 		})
 		return h.connected(nil, false)
 	case refused && re.StatusCode == http.StatusNotFound && re.Code == "":
@@ -631,10 +638,10 @@ func (h *host) connect() error {
 	if _, other := errors.AsType[*livestream.HostConnectedError](err); other {
 		return h.connected(err, false)
 	}
-	first := make(chan error, 1) // the network: the channel decides
-	h.openChannel(first)
+	answer := make(chan error, 1) // the network: the channel decides
+	h.openChannel(answer)
 	select {
-	case err := <-first:
+	case err := <-answer:
 		return h.connected(err, false)
 	case <-time.After(10 * time.Second):
 		return h.connected(nil, false) // still trying: assume the routes exist
@@ -818,28 +825,36 @@ func (h *host) channelChanged(err error) {
 	}
 }
 
-// forbiddenConfirmed checks the channel's forbidden with a fresh
-// host/state: a 403 confirms the host lost its access (true); a success
-// says it was transient (false: reconnect); anything else (a 503, the
-// network) is retried with backoff until one of those, or ctx ends.
+// forbiddenConfirmed checks the channel's forbidden with the latest
+// host/state, sent by the call queue (in order with every other): a 403
+// confirms the host lost its access (true); a success says it was
+// transient (false: reconnect), as does a refusal retrying won't change;
+// anything else (a 503, the network) is retried on the queue's backoff
+// until one of those, or ctx ends.
 func (h *host) forbiddenConfirmed(ctx context.Context, id string) bool {
-	var retry backoff
-	for {
-		err := h.client().PostHostState(ctx, id, h.lastState())
-		if err == nil {
-			return false
-		}
+	answer := make(chan bool, 1)
+	h.calls.add("host state", func(cctx context.Context) error {
+		err := h.client().PostHostState(cctx, id, h.lastState())
 		if re, ok := errors.AsType[*livestream.ReadError](err); ok && re.StatusCode == http.StatusForbidden {
-			return true
+			answer <- true
+			return nil
 		}
-		h.cfg.Status.Printf("console: checking the channel's forbidden: %v", err)
-		if !retry.wait(ctx) {
-			return false
+		if err != nil && !refusedCall(err) {
+			h.cfg.Status.Printf("console: checking the channel's forbidden: %v", err)
+			return err //nolint:wrapcheck // retried
 		}
+		answer <- false
+		return nil
+	})
+	select {
+	case confirmed := <-answer:
+		return confirmed
+	case <-ctx.Done():
+		return false
 	}
 }
 
-// lastState is the last host/state queued, or an idle one before any.
+// lastState is the last host/state queued (connect's before any).
 func (h *host) lastState() livestream.HostState {
 	if latest := h.latestState.Load(); latest != nil {
 		return *latest
@@ -871,21 +886,16 @@ func (h *host) loginExpired() {
 	if !h.loginOut {
 		h.loginOut = true
 		h.fail(Failure{Kind: FailLoginExpired}, false) // the API can't take it: shown here only
-		h.g.Go(func() { h.retryLogin(h.ctx, h.id) })
-	}
-}
-
-// retryLogin tries host/state on the host's retry policy while the login
-// is expired, until it works (evLogin) or ctx ends.
-func (h *host) retryLogin(ctx context.Context, id string) {
-	var retry backoff
-	for retry.wait(ctx) {
-		err := h.client().PostHostState(ctx, id, h.lastState())
-		if err == nil {
-			h.post(evLogin{})
-			return
-		}
-		h.cfg.Status.Printf("console: the login: %v", err)
+		// The latest host/state, retried on the queue's backoff (a 401
+		// is) until it goes through: the login works again.
+		id := h.id
+		h.calls.add("host state", func(ctx context.Context) error {
+			err := h.client().PostHostState(ctx, id, h.lastState())
+			if err == nil {
+				h.post(evLogin{})
+			}
+			return err //nolint:wrapcheck // the queue reports it
+		})
 	}
 }
 
@@ -898,7 +908,7 @@ func (h *host) loginBack() {
 	h.loginOut = false
 	h.notice("Entire login works again; the web can see and control this session")
 	if h.onLogin != nil {
-		h.onLogin()
+		h.g.Go(h.onLogin) // off the loop: it may start a live stream
 	}
 	if h.channelOut {
 		h.channelOut = false

@@ -880,7 +880,11 @@ written (`deliverer`: ack, save the seq in `.entire/tmp/console/<id>.json`,
 write), so a crash loses a prompt rather than doubling it. Calls to
 entire-api go through one ordered queue (`callQueue`: retried, a 4xx
 refusal reported and dropped), so a permission's open always precedes its
-resolve. Every retry in the host waits on one backoff (`retry.go`). The
+resolve; every `host/state` but the claim (`connect`'s first) goes through
+it too, the channel's opening for a session not open yet, the forbidden
+check and the login's retry included, so an older state never lands after
+a newer one. The login's return restarts the transcript streams off the
+loop. Every retry in the host waits on one backoff (`retry.go`). The
 terminal is a client of the host over JSON lines on an in-memory pipe
 (`consoleproto.go`), the same protocol PR 2 puts on a per-user socket.
 What terminals show is one numbered message list (`msglist.go`): the loop

@@ -977,3 +977,46 @@ func TestHostEndJoinsItsGoroutines(t *testing.T) {
 		t.Fatalf("%d of the host's goroutines still run after its end", n)
 	}
 }
+
+// Every host/state after the claim goes through the call queue, one at a
+// time: while the session isn't open yet, the state that opens the channel
+// and the loop's newer states never race (an older one landing last).
+func TestHostStatesGoThroughTheQueue(t *testing.T) {
+	dir := streamtest.Checkout(t)
+	console, api := streamtest.NewConsole(t, streamtest.ConsoleOptions{OpenOnTranscript: true})
+	console.HoldStatesAfter(1) // the claim answers no_live_session; every later state waits
+	r := startHostOn(t, dir, console, api)
+	r.driver.emit(Report{Kind: ReportTurnStart}) // a newer state
+	streamtest.WaitFor(t, "a state held", func() bool { return console.StatesWaiting() > 0 })
+	console.Open(consoleID) // what the queue holds behind the held state could go now
+	r.syncTerm(t)           // the loop queued its states
+	r.syncTerm(t)
+	if n := console.MaxStatesInFlight(); n != 1 {
+		t.Fatalf("%d host/state calls at once: one went around the queue", n)
+	}
+	console.ReleaseStates()
+	streamtest.WaitFor(t, "the channel", func() bool { return r.console.Connected(consoleID) })
+	var st struct {
+		Phase string `json:"phase"`
+	}
+	streamtest.WaitFor(t, "the latest state", func() bool {
+		return json.Unmarshal(console.LastState(consoleID), &st) == nil && st.Phase == phaseActive
+	})
+}
+
+// The login's return never holds the loop: what it restarts (the live
+// stream: network calls) runs off it.
+func TestHostLoginBackNeverHoldsTheLoop(t *testing.T) {
+	release := make(chan struct{})
+	r := startHost(t, func(h *host) { h.onLogin = func() { <-release } })
+	t.Cleanup(func() { close(release) })
+	streamtest.WaitFor(t, "the channel", func() bool { return r.console.Connected(consoleID) })
+	r.console.SetUnauthorized(true)
+	r.h.post(evChannel{errTranscript401})
+	r.term.wait(t, "login expired", func(m wireMsg) bool { return m.Line != nil && strings.HasPrefix(m.Line.Text, "Entire login expired") })
+	r.console.SetUnauthorized(false)
+	r.term.wait(t, "login back", func(m wireMsg) bool {
+		return m.Line != nil && m.Line.Text == "Entire login works again; the web can see and control this session"
+	})
+	r.syncTerm(t) // the loop goes on while the restart waits
+}
