@@ -6,12 +6,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -112,21 +110,5 @@ func codexTUI(args string) bool {
 
 // processDir is process pid's working folder.
 func processDir(ctx context.Context, pid int) (string, error) {
-	if runtime.GOOS == "linux" {
-		dir, err := os.Readlink("/proc/" + strconv.Itoa(pid) + "/cwd")
-		if err != nil {
-			return "", fmt.Errorf("read its cwd: %w", err)
-		}
-		return dir, nil
-	}
-	out, err := exec.CommandContext(ctx, "lsof", "-a", "-d", "cwd", "-Fn", "-p", strconv.Itoa(pid)).Output() //nolint:gosec // a process ID, as a number
-	if err != nil {
-		return "", fmt.Errorf("lsof: %w", err)
-	}
-	for line := range strings.SplitSeq(string(out), "\n") {
-		if dir, ok := strings.CutPrefix(line, "n"); ok && filepath.IsAbs(dir) {
-			return dir, nil
-		}
-	}
-	return "", errors.New("lsof printed no folder")
+	return agentrun.ProcessDir(ctx, pid)
 }
