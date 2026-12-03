@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01Jo7xmUMZozmSCD6yE9Zr8x",
+  "agent_id": "adadf8798d765fa9a",
+  "task_description": "Audit 79 concurrency and shutdown",
+  "token_usage": {
+    "input_tokens": 104,
+    "cache_creation_tokens": 377299,
+    "cache_read_tokens": 7804017,
+    "output_tokens": 44902,
+    "api_call_count": 49
+  },
+  "started_at": "2026-12-02T13:26:13.964232-08:00",
+  "completed_at": "2026-12-02T13:36:22.853262-08:00"
+}
