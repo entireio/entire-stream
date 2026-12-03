@@ -1279,10 +1279,33 @@ Edge cases, checks and tidying.
     content, arrives per message. Where: `internal/claude`'s headless reader
     and a new event kind.
 
-- **118. Console drivers for the other agents.** _(Console)_ What: Codex
-    (app-server), OpenCode (server API), Pi (RPC). Why: the console drives
-    Claude only. Where: a driver in each agent package, its adapter in its
-    command (`agentrun.Driver`).
+- **118. A console for Codex.** _(Console)_ What: `entire stream codex
+    --console`, a driver on `agentrun`'s console host: Codex run headless
+    through its app-server (JSON-RPC on stdio), its turns, items and
+    approval requests read as `agentrun.Report`s, prompts, interrupts and
+    approvals written back. Why: the console drives Claude only, and Codex
+    is a stable-release agent; the host is shared, so only the driver is
+    new. Where: `internal/codex` (the app-server client), its `Driver`
+    and `ConsoleConfig` hooks (`Follow`, `Failures`, `Refuse`,
+    `MinVersion`) in `internal/stream/codex`; nothing in `agentrun`'s host.
+
+- **132. A console for OpenCode.** _(Console)_ What: `entire stream
+    opencode --console`, a driver on `agentrun`'s console host: OpenCode's
+    server (`opencode serve`) started for the session, its event stream
+    read as `agentrun.Report`s, prompts, aborts and permission replies sent
+    through its HTTP API. Why: the console drives Claude only; the host is
+    shared, so only the driver is new. Where: `internal/opencode` (the
+    server client), its `Driver` and `ConsoleConfig` hooks in
+    `internal/stream/opencode`; nothing in `agentrun`'s host.
+
+- **133. A console for Pi.** _(Console)_ What: `entire stream pi
+    --console`, a driver on `agentrun`'s console host: Pi in RPC mode
+    (JSON lines on stdio), its events read as
+    `agentrun.Report`s, prompts and aborts written back. Why: the console
+    drives Claude only; the host is shared, so only the driver is new.
+    Where: `internal/pi` (the RPC client), its `Driver` and
+    `ConsoleConfig` hooks in `internal/stream/pi`; nothing in `agentrun`'s
+    host.
 
 - **119. Teammates typing.** _(Console)_ What: let teammates send prompts.
     Why: the console is the owner's only. Where: the multi-person design.

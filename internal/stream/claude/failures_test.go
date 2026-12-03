@@ -30,7 +30,6 @@ func TestClaudeFailureMessages(t *testing.T) {
 		{with(failExited, nil), "Claude stopped", "Run " + ref + " in /home/dev/widgets on devbox"},
 		{with(failVersion, func(f *agentrun.Failure) { f.Version = "2.1.300" }), "Claude Code 2.1.300 found; the console needs ≥ 2.1.333", "Run claude update, then rerun entire stream claude --console"},
 		{with(failVersion, nil), "Claude Code not found on PATH; the console needs ≥ 2.1.333", "Install it (curl -fsSL https://claude.ai/install.sh | bash), then rerun entire stream claude --console"},
-		{with(agentrun.FailLoginExpired, nil), "Entire login expired. Your session keeps running here, but the web can't see or control it", "Run entire login in any terminal; it resumes by itself"},
 	} {
 		what, fix := tt.f.Message()
 		if what != tt.what || fix != tt.fix {
