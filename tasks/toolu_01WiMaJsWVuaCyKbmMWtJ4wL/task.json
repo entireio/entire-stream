@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01WiMaJsWVuaCyKbmMWtJ4wL",
+  "agent_id": "a57187dfdebd07637",
+  "subagent_type": "general-purpose",
+  "task_description": "Stream console v1 cuts",
+  "token_usage": {
+    "input_tokens": 450,
+    "cache_creation_tokens": 916636,
+    "cache_read_tokens": 70613840,
+    "output_tokens": 162300,
+    "api_call_count": 221
+  },
+  "started_at": "2026-12-02T17:36:13.179038-08:00",
+  "completed_at": "2026-12-02T19:10:36.912394-08:00"
+}
