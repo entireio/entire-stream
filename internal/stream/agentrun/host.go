@@ -127,11 +127,12 @@ type (
 		op  agentOp
 		err error
 	}
-	evChannel struct{ err error } // nil: connected
-	evExited  struct{}
-	evSignal  struct{ sig os.Signal }
-	evLogin   struct{}               // the login works again
-	evAfter   struct{ after string } // a host/state carrying after went out
+	evChannel      struct{ err error } // nil: connected
+	evExited       struct{}
+	evSignal       struct{ sig os.Signal }
+	evLogin        struct{}               // the login works again
+	evLoginExpired struct{}               // a call other than the channel's met an expired login
+	evAfter        struct{ after string } // a host/state carrying after went out
 )
 
 type host struct {
@@ -276,6 +277,8 @@ func (h *host) handle(m any) (done bool) {
 		h.writeFailed(m.op, m.err)
 	case evChannel:
 		h.channelChanged(m.err)
+	case evLoginExpired:
+		h.loginExpired()
 	case evExited:
 		return h.exited()
 	case evSignal:
@@ -723,7 +726,8 @@ func (h *host) connect() error {
 // to the loop to write, one at a time and off the loop.
 func (h *host) serve() {
 	acks := ackFunc(func(ctx context.Context, id string, seq int64) error { return h.client().Ack(ctx, id, seq) })
-	d := newDeliverer(h.cfg.Project.Repo, h.id, acks, func(seq int64, text string) { h.post(evWrite{seq, text}) }, h.cfg.Status.Line)
+	d := newDeliverer(h.cfg.Project.Repo, h.id, acks, func(seq int64, text string) { h.post(evWrite{seq, text}) }, h.cfg.Status.Line,
+		func() { h.post(evLoginExpired{}) })
 	h.g.Go(func() {
 		for {
 			p, ok := h.webIn.take(h.ctx)

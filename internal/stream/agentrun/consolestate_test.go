@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -63,7 +64,7 @@ func TestDeliverAcksSavesThenWrites(t *testing.T) {
 			t.Error(err)
 		}
 		a.log = append(a.log, fmt.Sprintf("write %d %s (saved %d)", seq, text, st.LastSeq))
-	}, func(string) {})
+	}, func(string) {}, func() {})
 	for _, p := range []livestream.ConsoleCommand{{Seq: 1, Text: "one"}, {Seq: 2, Text: "late"}, {Seq: 3, Text: "three"}, {Seq: 1, Text: "one"}} {
 		d.deliver(t.Context(), p)
 	}
@@ -85,7 +86,7 @@ func TestDeliverRetriesAFailedAck(t *testing.T) {
 		return nil
 	})
 	var written int
-	d := newDeliverer(repo, consoleID, a, func(int64, string) { written++ }, func(string) {})
+	d := newDeliverer(repo, consoleID, a, func(int64, string) { written++ }, func(string) {}, func() {})
 	d.deliver(t.Context(), livestream.ConsoleCommand{Seq: 1, Text: "p"})
 	if calls != 3 || written != 1 {
 		t.Fatalf("acks %d writes %d, want 3 and 1", calls, written)
@@ -119,5 +120,44 @@ func TestConsoleStateUpdatesDontLoseEachOther(t *testing.T) {
 	st, err := readConsoleState(repo, consoleID)
 	if err != nil || st.LastSeq != n || st.PID != n || !st.Running {
 		t.Fatalf("state %+v %v: an update was lost", st, err)
+	}
+}
+
+// An ack refused for the login (401, 403) or for a session not open yet
+// (404 no_live_session) is retried, the login's expiry said once: the
+// prompt is written once it goes through. Only the server's refusal of
+// the prompt itself (409 cancelled, 404 gone, 422 invalid) drops it.
+func TestDeliverRetriesAnAckTheLoginRefused(t *testing.T) {
+	refusal := func(status int, code string) error {
+		return fmt.Errorf("ack: %w", &livestream.ReadError{StatusCode: status, Code: code})
+	}
+	t.Run("retried", func(t *testing.T) {
+		answers := []error{livestream.ErrUnauthorized, refusal(http.StatusForbidden, ""), refusal(http.StatusNotFound, "no_live_session"), nil}
+		calls, expired := 0, 0
+		a := ackFunc(func(context.Context, string, int64) error {
+			err := answers[calls]
+			calls++
+			return err
+		})
+		var written []int64
+		d := newDeliverer(t.TempDir(), consoleID, a, func(seq int64, _ string) { written = append(written, seq) }, func(string) {}, func() { expired++ })
+		d.deliver(t.Context(), livestream.ConsoleCommand{Seq: 1, Text: "p"})
+		if calls != len(answers) || !slices.Equal(written, []int64{1}) || expired != 1 {
+			t.Fatalf("acks %d, written %v, login expired said %d times: want %d acks, the prompt written, said once", calls, written, expired, len(answers))
+		}
+	})
+	for _, r := range []struct {
+		status int
+		code   string
+	}{{http.StatusConflict, "prompt_cancelled"}, {http.StatusNotFound, "no_prompt"}, {http.StatusUnprocessableEntity, ""}} {
+		t.Run(fmt.Sprint(r.status, r.code), func(t *testing.T) {
+			calls, written := 0, 0
+			a := ackFunc(func(context.Context, string, int64) error { calls++; return refusal(r.status, r.code) })
+			d := newDeliverer(t.TempDir(), consoleID, a, func(int64, string) { written++ }, func(string) {}, func() { t.Error("a refusal said the login expired") })
+			d.deliver(t.Context(), livestream.ConsoleCommand{Seq: 1, Text: "p"})
+			if calls != 1 || written != 0 {
+				t.Fatalf("acks %d, written %d: want one ack, the prompt dropped", calls, written)
+			}
+		})
 	}
 }

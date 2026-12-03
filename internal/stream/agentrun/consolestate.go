@@ -105,13 +105,14 @@ type deliverer struct {
 	api      acker
 	write    func(seq int64, text string) // hands the prompt to the host's loop, which writes it at once
 	report   func(string)
+	expired  func()         // the login expired (an ack's 401 or 403): the host's login-expired state
 	last     int64          // the saved seq
 	seen     map[int64]bool // seqs handled by this process
 	loaded   bool
 }
 
-func newDeliverer(repo, id string, api acker, write func(int64, string), report func(string)) *deliverer {
-	return &deliverer{repo: repo, id: id, api: api, write: write, report: report, seen: map[int64]bool{}}
+func newDeliverer(repo, id string, api acker, write func(int64, string), report func(string), expired func()) *deliverer {
+	return &deliverer{repo: repo, id: id, api: api, write: write, report: report, expired: expired, seen: map[int64]bool{}}
 }
 
 func (d *deliverer) deliver(ctx context.Context, p livestream.ConsoleCommand) {
@@ -127,12 +128,19 @@ func (d *deliverer) deliver(ctx context.Context, p livestream.ConsoleCommand) {
 	}
 	d.seen[p.Seq] = true
 	var retry backoff
+	said := false
 	for {
 		err := d.api.Ack(ctx, d.id, p.Seq)
 		if err == nil {
 			break
 		}
-		if re, ok := errors.AsType[*livestream.ReadError](err); ok && re.StatusCode >= 400 && re.StatusCode < 500 && re.StatusCode != http.StatusRequestTimeout && re.StatusCode != http.StatusTooManyRequests {
+		switch {
+		case ackLoginExpired(err):
+			if !said { // the host retries the login; this ack waits for it
+				said = true
+				d.expired()
+			}
+		case ackRefused(err):
 			d.report(fmt.Sprintf("console: web prompt %d refused (%v); dropped", p.Seq, err))
 			return
 		}
@@ -149,4 +157,32 @@ func (d *deliverer) deliver(ctx context.Context, p livestream.ConsoleCommand) {
 	}
 	d.last = p.Seq
 	d.write(p.Seq, p.Text)
+}
+
+// ackLoginExpired is an ack refused for the login (a 401 a token refresh
+// didn't fix, or a 403), not for the prompt: retried once it works.
+func ackLoginExpired(err error) bool {
+	if errors.Is(err, livestream.ErrUnauthorized) {
+		return true
+	}
+	re, ok := errors.AsType[*livestream.ReadError](err)
+	return ok && (re.StatusCode == http.StatusUnauthorized || re.StatusCode == http.StatusForbidden)
+}
+
+// ackRefused is the server's refusal of the prompt itself, which retrying
+// won't change: cancelled (409), gone with its session (a 404 but a
+// session not open yet, which is retried), invalid (400, 422). Any other
+// 4xx (408, 429) and the network are retried.
+func ackRefused(err error) bool {
+	re, ok := errors.AsType[*livestream.ReadError](err)
+	if !ok {
+		return false
+	}
+	switch re.StatusCode {
+	case http.StatusConflict, http.StatusBadRequest, http.StatusUnprocessableEntity, http.StatusGone:
+		return true
+	case http.StatusNotFound:
+		return re.Code != codeNoLiveSession
+	}
+	return false
 }
