@@ -1112,7 +1112,8 @@ the wire shapes are entire-api's console plan's Appendix A. Built (PR 1):
   commands go to Claude as typed and Claude's own reply is shown, its
   "isn't available in this environment" included. `/clear` is refused
   with one line ("/clear isn't available in the console yet: exit and
-  start a new console.") and never reaches Claude.
+  start a new console.") and never reaches Claude: the Claude command
+  names it in the host's `Refuse` (a command and the line it answers).
 - **Permissions.** Shown in every terminal; the first answer to reach the
   host is applied and resolved at entire-api with where it came from
   (`via`); a later answer changes nothing, and the resolution is shown
@@ -1128,8 +1129,10 @@ the wire shapes are entire-api's console plan's Appendix A. Built (PR 1):
 - **Failures.** Six kinds, the contract's: `claude_exited`, `offline`
   (the server's: the host's heartbeats stopped), `login_expired`,
   `claude_version`, `repo_not_onboarded`, `already_running`. The
-  catalogue (`agentrun/failures.go`) gives each its text and fix with
-  real values; a failure carries `sessionId`, `path`, `machine`,
+  catalogue (`agentrun/failures.go`) gives the console's own four their
+  text and fix with real values; Claude's two (`claude_exited`,
+  `claude_version`) are the Claude command's (`stream/claude/failures.go`,
+  given to the host as its `AgentFailures`); a failure carries `sessionId`, `path`, `machine`,
   `version` and `minVersion` only. Claude's last stderr line is shown in
   the terminal and kept in the local log, never sent. An expired login
   keeps the session running and is a state: the host retries it until it

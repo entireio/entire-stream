@@ -50,7 +50,7 @@ func startConsoleIn(t *testing.T, dir string, mutate func(*ConsoleConfig)) *runC
 	r := &runConsoleRig{console: console, driver: newFakeDriver(), repo: project.Repo, in: inW, out: &syncWriter{w: &bytes.Buffer{}}, done: make(chan error, 1)}
 	cfg := ConsoleConfig{Project: project, Status: NewStatus(r.out, "Claude", "claude", ""), Agent: "Claude", Product: "Claude Code",
 		Program: "claude", SessionID: consoleID, Driver: r.driver, Machine: "devbox", MinVersion: "2.1.333",
-		Update: "claude update", Install: "curl -fsSL https://claude.ai/install.sh | bash", In: inR, Out: r.out,
+		Failures: testFailures, In: inR, Out: r.out,
 		Follow: func(ctx context.Context, _ string, _ *LinkStarter, end <-chan struct{}) error {
 			select {
 			case <-ctx.Done():

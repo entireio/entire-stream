@@ -34,11 +34,14 @@ type ConsoleConfig struct {
 	// SkipsPermissions: the agent's arguments skip permission prompts
 	// (--dangerously-skip-permissions, --permission-mode bypassPermissions).
 	SkipsPermissions bool
-	MinVersion       string // for the version failure's message
-	Update, Install  string // the agent's update and install commands
-	Machine          string // this machine's name
-	In               io.Reader
-	Out              io.Writer
+	MinVersion       string        // for the version failure's message
+	Failures         AgentFailures // the agent's own failures: their kinds and wording
+	// Refuse are the typed commands the console refuses ("/clear"), each
+	// with the line it answers instead; the agent never gets them.
+	Refuse  map[string]string
+	Machine string // this machine's name
+	In      io.Reader
+	Out     io.Writer
 }
 
 // Where an answer, prompt or interrupt came from, and an allow.
@@ -307,15 +310,12 @@ func (h *host) deliver(p livestream.ConsoleCommand) {
 	h.webIn.push(p)
 }
 
-// clearRefused is /clear's answer: the console doesn't follow Claude
-// into the session /clear starts.
-const clearRefused = "/clear isn't available in the console yet: exit and start a new console."
-
 // writePrompt writes text to the agent at once (mid-turn too: it joins
-// the running turn) and shows it; /clear is refused.
+// the running turn) and shows it; a command the agent's command refuses
+// (Refuse) is answered with its line instead.
 func (h *host) writePrompt(text string, seq int64) {
-	if commandOf(text) == "/clear" {
-		h.notice(clearRefused)
+	if line, refused := h.cfg.Refuse[commandOf(text)]; refused {
+		h.notice(line)
 		return
 	}
 	if err := h.cfg.Driver.Prompt(text); err != nil {
@@ -375,7 +375,7 @@ func (h *host) report(r Report) {
 	case ReportTurnEnd:
 		h.turnEnded(r.Reason)
 	case ReportTooOld:
-		h.fail(Failure{Kind: FailClaudeVersion, Version: r.Version}, true)
+		h.fail(Failure{Kind: h.cfg.Failures.TooOld, Version: r.Version}, true)
 		h.end()
 	}
 	h.dirty()
@@ -480,11 +480,12 @@ func (h *host) failure(f Failure) Failure {
 	fill(&f.Session, h.id)
 	fill(&f.Path, h.cfg.Project.Repo)
 	fill(&f.Machine, h.cfg.Machine)
-	if f.Kind == FailClaudeVersion { // the only failure it means anything for
+	if f.Kind == h.cfg.Failures.TooOld { // the only failure it means anything for
 		fill(&f.MinVersion, h.cfg.MinVersion)
 	}
-	fill(&f.Update, h.cfg.Update)
-	fill(&f.Install, h.cfg.Install)
+	if f.Explain == nil {
+		f.Explain = h.cfg.Failures.Message
+	}
 	return f
 }
 
@@ -638,8 +639,8 @@ func (h *host) connect() error {
 	}
 }
 
-// serve starts the current session's deliverer, under a context of its
-// own that the session's channel shares (a /clear moves both).
+// serve starts the session's deliverer, under a context of its own that
+// the session's channel shares.
 func (h *host) serve() {
 	if h.chanCancel != nil {
 		h.chanCancel()
@@ -916,7 +917,7 @@ func (h *host) exited() (done bool) {
 	if line == "" {
 		line = fmt.Sprintf("exit status %d", x.Code)
 	}
-	h.fail(Failure{Kind: FailClaudeExited, LastErrorLine: line}, true)
+	h.fail(Failure{Kind: h.cfg.Failures.Exited, LastErrorLine: line}, true)
 	if h.phase == phaseActive {
 		h.turnEnded(TurnFailed)
 	}

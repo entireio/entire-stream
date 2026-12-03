@@ -882,9 +882,12 @@ What terminals show is one numbered message list (`msglist.go`): the loop
 appends, each terminal's writer reads from its own bookmark (`termconn.go`),
 and one that attaches or falls behind the kept entries gets the current
 state first; nothing waits on a terminal and none is dropped for being
-slow. The failure catalogue (`failures.go`) gives the contract's six
-kinds their text and fix with real values, and their keys and values to
-the control log.
+slow. The failure catalogue (`failures.go`) gives the console's own
+failure kinds their text and fix with real values, and their keys and
+values to the control log; the agent's own (its exit, its version) are
+its command's (`ConsoleConfig.Failures`), as are the typed commands the
+console refuses (`ConsoleConfig.Refuse`: Claude's `/clear`), so
+`agentrun` names no agent.
 
 ## Where future additions go
 

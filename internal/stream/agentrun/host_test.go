@@ -182,7 +182,8 @@ func startHostOn(t *testing.T, dir string, console *streamtest.Console, api stri
 	client := livestream.NewClient(livestream.Config{Credentials: newCredentials(Options{}, project.Repo), MinBackoff: time.Millisecond, MaxBackoff: 20 * time.Millisecond})
 	t.Cleanup(client.Close)
 	h := newHost(t.Context(), ConsoleConfig{Project: project, Status: NewStatus(io.Discard, "Claude", "claude", ""),
-		Agent: "Claude", Product: "Claude Code", Program: "claude", AgentName: "claude-code", SessionID: consoleID, Driver: d, Machine: "devbox"}, client)
+		Agent: "Claude", Product: "Claude Code", Program: "claude", AgentName: "claude-code", SessionID: consoleID, Driver: d, Machine: "devbox", Failures: testFailures,
+		Refuse: map[string]string{"/clear": testRefusal}}, client)
 	for _, o := range opts {
 		o(h)
 	}
@@ -291,9 +292,13 @@ func TestHostMidTurnPromptWrittenAtOnce(t *testing.T) {
 	})
 }
 
-// /clear from the terminal or the web is refused with one line; the agent
-// never gets it, and the web's is still acked (nothing left to redeliver).
-func TestHostClearRefused(t *testing.T) {
+// testRefusal is the tests' agent's answer to /clear (Refuse).
+const testRefusal = "/clear isn't available here"
+
+// A command the agent's command refuses (/clear), from the terminal or the
+// web, is answered with its line; the agent never gets it, and the web's
+// is still acked (nothing left to redeliver).
+func TestHostRefusesACommand(t *testing.T) {
 	r := startHost(t)
 	streamtest.WaitFor(t, "the channel", func() bool { return r.console.Connected(consoleID) })
 	r.term.send(t, wireMsg{Type: msgPrompt, Text: "/clear"})
@@ -305,7 +310,7 @@ func TestHostClearRefused(t *testing.T) {
 		defer r.term.mu.Unlock()
 		n := 0
 		for _, m := range r.term.msgs {
-			if m.Line != nil && m.Line.Kind == lineNotice && m.Line.Text == clearRefused {
+			if m.Line != nil && m.Line.Kind == lineNotice && m.Line.Text == testRefusal {
 				n++
 			}
 		}
@@ -601,7 +606,7 @@ func TestHostEndsTheAgentWhenItsContextEnds(t *testing.T) {
 	t.Cleanup(client.Close)
 	ctx, cancel := context.WithCancel(t.Context())
 	h := newHost(ctx, ConsoleConfig{Project: project, Status: NewStatus(io.Discard, "Claude", "claude", ""), Agent: "Claude",
-		Program: "claude", SessionID: consoleID, Driver: d, Machine: "devbox"}, client)
+		Program: "claude", SessionID: consoleID, Driver: d, Machine: "devbox", Failures: testFailures}, client)
 	if err := h.connect(); err != nil {
 		t.Fatal(err)
 	}
@@ -673,12 +678,12 @@ func TestHostLoopNeverWaitsForTheDeliverer(t *testing.T) {
 func TestHostFailureValues(t *testing.T) {
 	t.Parallel()
 	h := newHost(t.Context(), ConsoleConfig{Project: &Checkout{Repo: "/r"}, Status: NewStatus(io.Discard, "Claude", "claude", ""),
-		Agent: "Claude", Program: "claude", SessionID: consoleID, Machine: "devbox", MinVersion: "2.1.333"}, nil)
+		Agent: "Claude", Program: "claude", SessionID: consoleID, Machine: "devbox", MinVersion: "2.1.333", Failures: testFailures}, nil)
 	t.Cleanup(h.cancel)
-	if v := h.failure(Failure{Kind: FailClaudeExited, LastErrorLine: "boom"}).Values(); v["minVersion"] != "" || v["machine"] != "devbox" || len(v) != 3 {
+	if v := h.failure(Failure{Kind: testFailures.Exited, LastErrorLine: "boom"}).Values(); v["minVersion"] != "" || v["machine"] != "devbox" || len(v) != 3 {
 		t.Fatalf("claude_exited values %v", v)
 	}
-	if v := h.failure(Failure{Kind: FailClaudeVersion, Version: "2.1.300"}).Values(); v["minVersion"] != "2.1.333" {
+	if v := h.failure(Failure{Kind: testFailures.TooOld, Version: "2.1.300"}).Values(); v["minVersion"] != "2.1.333" {
 		t.Fatalf("claude_version values %v", v)
 	}
 }

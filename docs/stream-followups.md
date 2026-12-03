@@ -1318,7 +1318,8 @@ Edge cases, checks and tidying.
     the session `/clear` starts (stream it, move the host and its channel,
     log `session.cleared`). Why: v1 refuses `/clear` in the console ("exit
     and start a new console"); following it was cut to keep the host to one
-    session. Where: `agentrun/host.go` (`writePrompt`), `internal/claude`'s
+    session. Where: `stream/claude/console.go` (its `Refuse`),
+    `agentrun/host.go` (`writePrompt`), `internal/claude`'s
     reader (`conversation_reset`), the old implementation in git history
     (before the v1 cuts).
 

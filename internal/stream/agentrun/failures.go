@@ -8,17 +8,26 @@ import (
 )
 
 // FailureKind keys the failure catalogue: the failure control event's kind
-// and host/state's lastError.kind (the wire contract's keys).
+// and host/state's lastError.kind (the wire contract's keys). These are
+// the console's own; an agent's command names its own (AgentFailures).
 type FailureKind string
 
 const (
-	FailClaudeExited     FailureKind = "claude_exited"
 	FailOffline          FailureKind = "offline" // the server's (the host's heartbeats stopped); the page shows it
 	FailLoginExpired     FailureKind = "login_expired"
-	FailClaudeVersion    FailureKind = "claude_version" // Version "" when claude is missing
 	FailRepoNotOnboarded FailureKind = "repo_not_onboarded"
 	FailAlreadyRunning   FailureKind = "already_running" // another host runs the session (409 host_connected)
 )
+
+// AgentFailures are the agent's own failures, which only its command
+// names and words: the agent exiting by itself, and its version below the
+// console's minimum.
+type AgentFailures struct {
+	Exited FailureKind // Failure.LastErrorLine is its last stderr line
+	TooOld FailureKind // Failure.Version ("" when it is missing) and MinVersion
+	// Message is what happened and the fix, for those kinds.
+	Message func(Failure) (what, fix string)
+}
 
 // keyMachine is the machine's key in failure values and control events.
 const keyMachine = "machine"
@@ -35,35 +44,29 @@ type Failure struct {
 	Session, Path, Machine string
 	Version, MinVersion    string
 	LastErrorLine          string // the agent's last stderr line, redacted: the terminal's only, never sent
-	Update, Install        string // "claude update"; the install command
 	Onboard                string // the onboarding command
+	// Explain words the kinds the catalogue doesn't know: the agent's own
+	// (AgentFailures.Message).
+	Explain func(Failure) (what, fix string)
 }
 
-func (f Failure) ref() string { return "entire stream " + f.Program + ":" + f.Session }
+// Ref is the command that resumes the session: entire stream <program>:<id>.
+func (f Failure) Ref() string { return "entire stream " + f.Program + ":" + f.Session }
 
 // Message is what happened and the fix ("" when there is nothing to do).
 func (f Failure) Message() (what, fix string) {
-	rerun := "rerun entire stream " + f.Program + " --console"
 	switch f.Kind {
-	case FailClaudeExited:
-		what = f.Agent + " stopped"
-		if f.LastErrorLine != "" {
-			what += ": " + f.LastErrorLine
-		}
-		return what, "Run " + f.ref() + " in " + f.Path + " on " + f.Machine
 	case FailOffline:
 		return "Offline · " + f.Machine + ": the session is paused there", "Wake the machine or check its connection; it reconnects by itself"
 	case FailLoginExpired:
 		return "Entire login expired. Your session keeps running here, but the web can't see or control it", "Run entire login in any terminal; it resumes by itself"
 	case FailAlreadyRunning:
-		return "This session is already running on " + f.Machine, "Run " + f.ref() + " there to attach; entire stream list --live shows where"
-	case FailClaudeVersion:
-		if f.Version == "" {
-			return f.Product + " not found on PATH; the console needs ≥ " + f.MinVersion, "Install it (" + f.Install + "), then " + rerun
-		}
-		return f.Product + " " + f.Version + " found; the console needs ≥ " + f.MinVersion, "Run " + f.Update + ", then " + rerun
+		return "This session is already running on " + f.Machine, "Run " + f.Ref() + " there to attach; entire stream list --live shows where"
 	case FailRepoNotOnboarded:
 		return "This repo isn't on Entire yet", "Run " + f.Onboard + ", then check it with entire repo view --json (" + OnboardDocs + ")"
+	}
+	if f.Explain != nil {
+		return f.Explain(f)
 	}
 	return "", ""
 }
