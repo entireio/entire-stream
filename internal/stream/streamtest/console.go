@@ -53,7 +53,6 @@ type Console struct {
 	down                                          bool
 	channels                                      map[string]chan consoleFrame
 	connects                                      map[string]int
-	lastEventIDs                                  map[string][]string // the Last-Event-ID of each connect
 	perms                                         map[string]map[string]*consolePerm
 	opens                                         map[string][]json.RawMessage
 	resolves                                      map[string][]string // "<request> <state> <via>"
@@ -129,7 +128,7 @@ func NewConsole(t *testing.T, o ConsoleOptions) (*Console, string) {
 	c := &Console{
 		Ingest: newIngest(), opts: o,
 		inbox: map[string][]consolePrompt{}, host: map[string]consoleHost{}, turn: map[string]consoleTurn{},
-		channels: map[string]chan consoleFrame{}, connects: map[string]int{}, lastEventIDs: map[string][]string{},
+		channels: map[string]chan consoleFrame{}, connects: map[string]int{},
 		perms: map[string]map[string]*consolePerm{}, opens: map[string][]json.RawMessage{}, resolves: map[string][]string{},
 		states: map[string][]json.RawMessage{}, log: map[string][]consoleEvent{}, keys: map[string]int64{}, opened: map[string]bool{},
 	}
@@ -284,7 +283,6 @@ func (c *Console) channel(w http.ResponseWriter, r *http.Request) {
 	ch := make(chan consoleFrame, 64)
 	c.channels[id] = ch
 	c.connects[id]++
-	c.lastEventIDs[id] = append(c.lastEventIDs[id], r.Header.Get("Last-Event-ID"))
 	type snapPerm struct {
 		RequestID string         `json:"requestId"`
 		WebAnswer *consoleAnswer `json:"webAnswer,omitempty"`
@@ -656,14 +654,6 @@ func (c *Console) Drop(id string) {
 	}
 }
 
-// Reconnect ends session id's channel the server's way (a reconnect
-// event).
-func (c *Console) Reconnect(id string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.pushLocked(id, consoleFrame{event: "reconnect", data: `{"reason":"max_duration"}`})
-}
-
 // SetOtherHost makes another host (hostID on machine) session id's online
 // one: this host gets 409 host_connected.
 func (c *Console) SetOtherHost(id, hostID, machine string) {
@@ -836,13 +826,6 @@ func (c *Console) Acks() []int64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return slices.Clone(c.acks)
-}
-
-// LastEventIDs are the Last-Event-ID headers of session id's connects.
-func (c *Console) LastEventIDs(id string) []string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return slices.Clone(c.lastEventIDs[id])
 }
 
 // Resolutions are the first resolves, "<request> <state> <via>".
