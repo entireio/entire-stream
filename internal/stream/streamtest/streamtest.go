@@ -104,6 +104,11 @@ func LiveEnv(t *testing.T, dir, fakeClaude, api, home string) {
 	t.Setenv(CodexHomeEnv, filepath.Join(home, "codex-home"))   // nor Codex's
 	t.Setenv(xdgDataHomeEnv, filepath.Join(home, "data-home"))  // nor OpenCode's
 	CursorEnv(t)                                                // never the developer's Cursor folders
+	// Not run by an agent, even when the tests are (an agent's command for
+	// its own session takes another path): the agents' markers are cleared.
+	for _, name := range []string{"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_SANDBOX", "OPENCODE", "OPENCODE_SESSION_ID", "OPENCODE_PID", "PI_CODING_AGENT"} {
+		t.Setenv(name, "")
+	}
 	t.Setenv(apiEnv, api)
 	t.Setenv(repoIDEnv, repoID)
 	t.Chdir(dir)

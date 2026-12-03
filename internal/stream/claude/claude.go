@@ -86,6 +86,9 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 	if err != nil {
 		return fmt.Errorf("parse stream claude flags: %w", err)
 	}
+	if err := ownRun(ctx, o, out, errout); !errors.Is(err, errNoOwn) {
+		return err
+	}
 	claudeBin, err := exec.LookPath(claudeBinName)
 	if err != nil {
 		return fmt.Errorf("find claude on PATH: %w", err)

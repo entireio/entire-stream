@@ -1,0 +1,113 @@
+package claude
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+
+	agent "github.com/entireio/entire-stream/internal/claude"
+	"github.com/entireio/entire-stream/internal/stream/agentrun"
+)
+
+// Claude's environment in the commands it runs.
+const (
+	claudeCodeEnv  = "CLAUDECODE"             // "1": Claude Code runs this command
+	claudeIDEnv    = "CLAUDE_CODE_SESSION_ID" // its session (it follows /clear)
+	claudeOwnUsage = "update Claude Code, or quit it and run `entire stream claude -- --resume <session-id>`"
+)
+
+// ownSession is the session of the Claude that runs this command, when
+// Claude runs it (CLAUDECODE=1) with no claude arguments: asked to stream
+// its own session. ok is false for any other run.
+func ownSession(ctx context.Context, o claudeOptions, getenv func(string) string) (own agentrun.Own, ok bool, err error) {
+	if getenv(claudeCodeEnv) != "1" || len(o.args) > 0 {
+		return agentrun.Own{}, false, nil
+	}
+	id := getenv(claudeIDEnv)
+	if id == "" {
+		return agentrun.Own{}, true, fmt.Errorf("claude didn't say which session this is (no %s): %s", claudeIDEnv, claudeOwnUsage)
+	}
+	pid := agentrun.AncestorPID(ctx, func(args string) bool { return agentrun.RunsProgram(args, claudeBinName) })
+	if pid == 0 {
+		return agentrun.Own{}, true, fmt.Errorf("can't find the claude process this command runs under: %s", claudeOwnUsage)
+	}
+	return agentrun.Own{SessionID: id, AgentPID: pid}, true, nil
+}
+
+// streamOwn hands Claude's own session (ownSession) to a background run.
+func streamOwn(ctx context.Context, o claudeOptions, own agentrun.Own, out io.Writer) error {
+	project, _, err := checkoutAndHome(ctx)
+	if err != nil {
+		return err
+	}
+	return agentrun.StreamOwn(ctx, agentrun.OwnConfig{
+		Own: own, Agent: "Claude", Program: claudeBinName,
+		Args: append([]string{Name}, o.Args()...),
+		Repo: project.Repo, Out: out,
+	})
+}
+
+// runOwn is the background run streamOwn starts: it streams session
+// own.SessionID until the Claude process own.AgentPID exits, then closes
+// it. Every failure before the stream starts goes back to streamOwn
+// (OwnReady).
+func runOwn(ctx context.Context, o claudeOptions, own agentrun.Own, errout io.Writer) error {
+	fail := func(err error) error {
+		agentrun.OwnReady("", err)
+		return err
+	}
+	project, home, err := checkoutAndHome(ctx)
+	if err != nil {
+		return fail(err)
+	}
+	status := agentrun.NewStatus(errout, "Claude", claudeBinName, "")
+	cfg := agent.Config{Repo: project.Repo, ClaudeHome: home, Report: status.Line}
+	session, err := agent.Locate(cfg, own.SessionID)
+	if err != nil {
+		return fail(fmt.Errorf("the Claude session to stream: %w", err))
+	}
+	s, err := agentrun.StartStreaming(ctx, o.Options, project, session.ID, status, "entire stream "+claudeBinName+" (asked by Claude)")
+	if err != nil {
+		return fail(err)
+	}
+	defer s.Client.Close()
+	logPath, err := agentrun.RunLog(project.Repo, claudeBinName, session.ID)
+	if err != nil {
+		return fail(err)
+	}
+	agentrun.OwnReady(s.Link(session.ID), nil)
+	err = agentrun.FollowOwn(ctx, own, status, logPath, func(ctx context.Context, end <-chan struct{}) error {
+		if err := agent.Follow(ctx, cfg, session, s.Starter, end); err != nil {
+			return fmt.Errorf("follow Claude session %s: %w", session.ID, err)
+		}
+		return nil
+	})
+	s.Client.Close()
+	status.Summary(s.Starter.Started(), project.Repo)
+	return err
+}
+
+// errNoOwn: not a run for the agent's own session.
+var errNoOwn = errors.New("not run by claude for its own session")
+
+// ownRun is the run Run makes when Claude runs it for its own session or
+// when StreamOwn started it; errNoOwn when it is neither.
+func ownRun(ctx context.Context, o claudeOptions, out, errout io.Writer) error {
+	if own, ok, err := agentrun.FollowingOwn(); ok {
+		if err != nil {
+			agentrun.OwnReady("", err)
+			return err
+		}
+		return runOwn(ctx, o, own, errout)
+	}
+	own, ok, err := ownSession(ctx, o, os.Getenv)
+	if !ok {
+		return errNoOwn
+	}
+	if err != nil {
+		return err
+	}
+	return streamOwn(ctx, o, own, out)
+}
