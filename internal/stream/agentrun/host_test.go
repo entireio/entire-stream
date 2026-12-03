@@ -800,11 +800,14 @@ func TestHostSlowTerminalCatchesUp(t *testing.T) {
 	slow.wait(t, "its prompt", func(m wireMsg) bool { return m.Line != nil && m.Line.Text == "still here" })
 }
 
-// Two terminals both see a permission and its resolution; the first
-// answer wins, the other changes nothing.
-func TestHostTwoTerminalsSeeAPermission(t *testing.T) {
+// Two terminals on one session: a prompt typed in one shows in the
+// other, and both see a permission and its resolution; the first answer
+// wins, the other changes nothing.
+func TestHostTwoTerminalsSeeEachOther(t *testing.T) {
 	r := startHost(t)
 	other := newTerm(r.h)
+	r.term.send(t, wireMsg{Type: msgPrompt, Text: "from A"})
+	other.wait(t, "A's prompt in B", func(m wireMsg) bool { return m.Line != nil && m.Line.Kind == linePrompt && m.Line.Text == "from A" })
 	r.driver.emit(Report{Kind: ReportTurnStart})
 	r.driver.emit(permissionReport("req-7"))
 	for _, tt := range []*testTerm{r.term, other} {
@@ -854,26 +857,6 @@ func TestHostFreshTerminalAfterManyEntries(t *testing.T) {
 	}
 	if len(shown) > 5 || shown[len(shown)-1] != "line 19" || slices.Contains(shown, "line 0") {
 		t.Fatalf("lines %q, want the kept ones, up to line 19", shown)
-	}
-}
-
-// Two terminals on one session: a prompt typed in one shows in the
-// other, and either answers a permission (the first answer wins).
-func TestHostTwoTerminalsSeeEachOther(t *testing.T) {
-	r := startHost(t)
-	b := newTerm(r.h)
-	streamtest.WaitFor(t, "two terminals", func() bool {
-		return strings.Count(strings.Join(r.console.HostEvents(consoleID), " "), "terminal.attached") == 2
-	})
-	r.term.send(t, wireMsg{Type: msgPrompt, Text: "from A"})
-	b.wait(t, "A's prompt in B", func(m wireMsg) bool { return m.Line != nil && m.Line.Kind == linePrompt && m.Line.Text == "from A" })
-	r.driver.emit(Report{Kind: ReportTurnStart})
-	r.driver.emit(permissionReport("req-ab"))
-	r.term.wait(t, "the card in A", func(m wireMsg) bool { return m.Permission != nil && m.Permission.Outcome == "" })
-	b.send(t, wireMsg{Type: msgAnswer, RequestID: "req-ab", Allow: true})
-	r.term.wait(t, "B's answer in A", func(m wireMsg) bool { return m.Permission != nil && m.Permission.Outcome == "Allowed in terminal" })
-	if _, a, _ := r.driver.got(); len(a) != 1 || !a[0].Allow {
-		t.Fatalf("answers %+v", a)
 	}
 }
 

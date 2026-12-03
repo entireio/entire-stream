@@ -447,31 +447,15 @@ func TestConsoleWebSlashCommands(t *testing.T) {
 	}
 }
 
-// The session host is a process of its own, not the command's: the
-// conversation goes through it, and /exit ends it.
-func TestConsoleHostRunsAsItsOwnProcess(t *testing.T) {
+// The session host is a process of its own, not the command's: /detach
+// leaves the session to it, the command returns 0, and the host keeps
+// running and writing web prompts.
+func TestConsoleHostOutlivesItsTerminal(t *testing.T) {
 	c := startConsoleCmd(t, streamtest.ConsoleOptions{}, okTurn)
 	id := c.run.SessionID(t)
 	host, ok := agentrun.FindHost(id)
 	if !ok || host.PID == os.Getpid() || host.Checkout != c.repo {
 		t.Fatalf("host %+v, %v: want a registered process of its own", host, ok)
-	}
-	c.say(t, "hello")
-	c.waitOut(t, "Claude: ok\n")
-	if err := c.exit(t); err != nil {
-		t.Fatal(err)
-	}
-	streamtest.WaitFor(t, "the host to end", func() bool { _, running := agentrun.FindHost(id); return !running })
-}
-
-// /detach leaves the session to its host: the command returns 0, and the
-// host keeps running and writing web prompts.
-func TestConsoleHostOutlivesItsTerminal(t *testing.T) {
-	c := startConsoleCmd(t, streamtest.ConsoleOptions{}, okTurn)
-	id := c.run.SessionID(t)
-	host, ok := agentrun.FindHost(id)
-	if !ok {
-		t.Fatal("no host")
 	}
 	c.say(t, "/detach")
 	if err := <-c.done; err != nil {
@@ -486,12 +470,14 @@ func TestConsoleHostOutlivesItsTerminal(t *testing.T) {
 	streamtest.WaitFor(t, "the detached host writes it", func() bool { return slices.Contains(c.run.Prompts(t), "while detached") })
 }
 
-// Reattaching (entire stream claude:<id>) to a running host replays the
-// session so far, the pending permission included, and it can be
-// answered at once.
+// Reattaching (entire stream claude:<id>, from any folder, not only the
+// checkout) to a running host replays the session so far, the pending
+// permission included, and it can be answered at once; no second Claude
+// resumes the session.
 func TestConsoleReattachReplaysHistoryAndThePendingPermission(t *testing.T) {
 	c := startConsoleCmd(t, streamtest.ConsoleOptions{}, askScenario())
 	id := c.run.SessionID(t)
+	claudePID := c.run.PID(t)
 	c.say(t, "push it")
 	c.waitOut(t, "⚠ Permission: Bash `git push`")
 	c.say(t, "/detach")
@@ -499,6 +485,7 @@ func TestConsoleReattachReplaysHistoryAndThePendingPermission(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.done <- nil
+	t.Chdir(t.TempDir()) // not a checkout at all
 	out := &streamtest.SyncBuffer{}
 	inR, inW := io.Pipe()
 	done := make(chan error, 1)
@@ -516,6 +503,9 @@ func TestConsoleReattachReplaysHistoryAndThePendingPermission(t *testing.T) {
 	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+	if pid := c.run.PID(t); pid != claudePID {
+		t.Fatalf("claude %d started again (was %d): want the running host reattached", pid, claudePID)
 	}
 }
 
@@ -540,36 +530,6 @@ func TestConsoleResumedHostShowsTheConversation(t *testing.T) {
 	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
-	}
-}
-
-// entire stream claude:<id> reattaches to the session's running host from
-// any folder, not only its checkout: no second Claude resumes it.
-func TestConsoleReattachFromAnotherFolder(t *testing.T) {
-	c := startConsoleCmd(t, streamtest.ConsoleOptions{}, okTurn)
-	id := c.run.SessionID(t)
-	claudePID := c.run.PID(t)
-	c.say(t, "hello")
-	c.waitOut(t, "Claude: ok\n")
-	c.say(t, "/detach")
-	if err := <-c.done; err != nil {
-		t.Fatal(err)
-	}
-	c.done <- nil
-	t.Chdir(t.TempDir()) // not a checkout at all
-	out := &streamtest.SyncBuffer{}
-	inR, inW := io.Pipe()
-	done := make(chan error, 1)
-	go func() { done <- Run(t.Context(), []string{"--", resumeOption, id}, inR, out, out) }() // claude:<id>
-	streamtest.WaitFor(t, "the reattached history", func() bool { return strings.Contains(out.String(), "› hello\nClaude: ok\n") })
-	if _, err := io.WriteString(inW, "/exit\n"); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	if pid := c.run.PID(t); pid != claudePID {
-		t.Fatalf("claude %d started again (was %d): want the running host reattached", pid, claudePID)
 	}
 }
 

@@ -139,35 +139,29 @@ func waitForFile(t *testing.T, path string) {
 	}
 }
 
-// A host that hasn't answered yet when the command is cancelled is ended:
-// in a session of its own, it would run on, hidden, once ready.
+// A host that hasn't answered yet when the command is cancelled, or
+// interrupted (Ctrl-C: SIGINT, the terminal isn't raw yet), is ended: in
+// a session of its own, it would run on, hidden, once ready.
 func TestStartHostCancelledEndsTheHost(t *testing.T) {
-	marker, cmds := fakeHosts(t, `touch "$1"; exec sleep 60`)
-	ctx, cancel := context.WithCancel(t.Context())
-	go func() {
-		waitForFile(t, marker)
-		cancel()
-	}()
-	h, _, err := StartHost(ctx, t.TempDir(), claudeProgram, consoleID, false, nil)
-	if !errors.Is(err, context.Canceled) || h != nil {
-		t.Fatalf("StartHost = %v, %v, want cancelled", h, err)
+	for name, stop := range map[string]func(cancel context.CancelFunc){
+		"cancelled": func(cancel context.CancelFunc) { cancel() },
+		"SIGINT":    func(context.CancelFunc) { _ = syscall.Kill(os.Getpid(), syscall.SIGINT) }, //nolint:errcheck // StartHost then waits on, and the test fails
+	} {
+		t.Run(name, func(t *testing.T) {
+			marker, cmds := fakeHosts(t, `touch "$1"; exec sleep 60`)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			go func() {
+				waitForFile(t, marker)
+				stop(cancel)
+			}()
+			h, _, err := StartHost(ctx, t.TempDir(), claudeProgram, consoleID, false, nil)
+			if !errors.Is(err, context.Canceled) || h != nil {
+				t.Fatalf("StartHost = %v, %v, want cancelled", h, err)
+			}
+			hostGone(t, cmds())
+		})
 	}
-	hostGone(t, cmds())
-}
-
-// Ctrl-C (SIGINT; the terminal isn't raw yet) while the host starts ends
-// the host too, not only this command.
-func TestStartHostInterruptedEndsTheHost(t *testing.T) {
-	marker, cmds := fakeHosts(t, `touch "$1"; exec sleep 60`)
-	go func() {
-		waitForFile(t, marker)
-		_ = syscall.Kill(os.Getpid(), syscall.SIGINT) //nolint:errcheck // StartHost then waits on, and the test fails
-	}()
-	h, _, err := StartHost(t.Context(), t.TempDir(), claudeProgram, consoleID, false, nil)
-	if !errors.Is(err, context.Canceled) || h != nil {
-		t.Fatalf("StartHost = %v, %v, want interrupted", h, err)
-	}
-	hostGone(t, cmds())
 }
 
 // Between the host's ready and the terminal attached, an interrupt still
