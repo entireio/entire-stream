@@ -57,7 +57,14 @@ func RunConsole(ctx context.Context, c ConsoleConfig) error {
 	if err := c.Status.toSessionLog(c.Project.Repo, c.SessionID); err != nil {
 		return err
 	}
-	h := newHost(ctx, c, s.Client)
+	// The console's calls (the host channel, its state, events, acks,
+	// permissions) go on a client of their own: a 401 on the transcript
+	// stream stops the transcript's client for good, and the console must
+	// still reach entire-api to learn the login works again. Its 401s
+	// never stop it; each call retries with a refreshed token.
+	api := livestream.NewClient(livestream.Config{Credentials: newCredentials(c.Options, c.Project.Repo), Version: Version(), Report: c.Status.Line})
+	defer api.Close()
+	h := newHost(ctx, c, api)
 	defer h.cancel()
 	// lastSeq is kept (exactly once across restarts); a previous host that
 	// never said it ended crashed: this one's first host/state says it
@@ -211,7 +218,6 @@ func (f *following) restart(ctx, callCtx context.Context) {
 		return
 	}
 	f.s = s
-	f.h.api.Store(s.Client)
 	f.start(ctx)
 }
 

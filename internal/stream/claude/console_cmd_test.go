@@ -528,3 +528,27 @@ func TestConsoleWebSlashCommands(t *testing.T) {
 		t.Fatalf("failures %q: a command's reply is no failure", b)
 	}
 }
+
+// A 401 on the transcript stream stops its client; the console stays in
+// the login-expired state and recovers once the login works again: the
+// web control and the transcript stream both come back.
+func TestConsoleRecoversFromATranscript401(t *testing.T) {
+	c := startConsoleCmd(t, streamtest.ConsoleOptions{}, okTurn)
+	id := c.run.SessionID(t)
+	streamtest.WaitFor(t, "connected", func() bool { return c.console.Connected(id) })
+	c.console.SetUnauthorized(true) // the channel stays up: only the transcript sees it
+	c.say(t, "go")
+	c.waitOut(t, "✗ Entire login expired")
+	c.console.SetUnauthorized(false)
+	c.waitOut(t, "· Entire login works again; the web can see and control this session\n")
+	c.console.WebPrompt(id, "from the web")
+	c.wrote(t, 2) // web control works
+	streamtest.WaitFor(t, "the transcript streamed again", func() bool {
+		for _, e := range c.console.Ingest.Events(id) {
+			if strings.Contains(string(e), "from the web") {
+				return true
+			}
+		}
+		return false
+	})
+}
