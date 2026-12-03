@@ -58,11 +58,9 @@ func RunConsole(ctx context.Context, c ConsoleConfig) error {
 	}
 	h := newHost(ctx, c, s.Client)
 	defer h.cancel()
-	if err := h.connect(); err != nil {
-		return err
-	}
 	// lastSeq is kept (exactly once across restarts); a previous host that
-	// never said it ended crashed: host.online says this one restarted.
+	// never said it ended crashed: this one's first host/state says it
+	// restarted (host.online's after).
 	prev, err := readConsoleState(c.Project.Repo, c.SessionID)
 	if err != nil {
 		return err
@@ -70,6 +68,9 @@ func RunConsole(ctx context.Context, c ConsoleConfig) error {
 	if prev.Running && prev.PID != 0 && prev.PID != os.Getpid() && !processRunning(prev.PID) {
 		c.Status.Printf("console: the session's previous host (pid %d on %s) ended unexpectedly", prev.PID, prev.Machine)
 		h.after = afterRestart
+	}
+	if err := h.connect(); err != nil {
+		return err
 	}
 	if err := updateConsoleState(c.Project.Repo, c.SessionID, func(st *consoleState) {
 		st.PID, st.Machine, st.Running = os.Getpid(), c.Machine, true
