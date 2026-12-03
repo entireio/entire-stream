@@ -28,9 +28,11 @@ streams.
   list), `internal/stream/agentrun` (what the agent commands
   share: checkout, state folder, launch, status and logs, and the console
   host, the console framework every agent's console runs on: the `Driver`
-  interface, the session host and its process (the per-user socket folder,
-  the host registry, the handshake), the host-client protocol, the
-  terminal client and the failure catalogue; it knows no agent),
+  interface, the session host and its process (the handshake, the
+  per-user socket folder and its owner checks, the host registry for
+  reattach, the watcher that stops the agent if the host dies, keep-awake
+  while a turn runs), the host-client protocol, the terminal client and
+  the failure catalogue; it knows no agent),
   `internal/claude` (agent: finds and follows
   one session's transcript, and the headless Claude driver for `--console`:
   stream-JSON on stdin and stdout), `internal/pi` (agent: finds and follows a Pi
@@ -98,9 +100,13 @@ stream state and the tests the spec lists are in scope.
   133). An agent supplies only its driver: the `Driver` interface (start
   the agent headless, report its events, write prompts, interrupts and
   permission answers, end it) and its `ConsoleConfig` hooks (`Follow`,
-  `Failures`, `Refuse`, `SkipsPermissions`, `MinVersion`). Everything
-  else (the host channel, permissions, the control log, the terminal,
-  retries, the end) is the host's, written once.
+  `Failures`, `Refuse`, `SkipsPermissions`, `MinVersion`; `Historian`
+  if it can tell a resumed session's conversation). Everything else (the
+  host channel, permissions, the control log, the terminal, retries, the
+  end, and detach: the host's own process, its socket and owner checks,
+  the registry and reattach, the watcher, keep-awake) is the host's,
+  written once; the agent's command only calls it (`IsHost`,
+  `StartHost`, `FindHost`, `AttachHost`, `RunConsole`, `StartAgent`).
 - Preserve the essential behaviour: passive observation (nothing prompts or
   controls the agent, nothing is written to its settings), session
   isolation, no lost or duplicated events, and honest delivery status.
@@ -109,7 +115,10 @@ stream state and the tests the spec lists are in scope.
   - `entire stream <agent> --console` (Claude's today) runs the agent
     headless under a session host and drives it: it writes prompts,
     permission answers and interrupts (Stop) to the agent, taken from the
-    user's terminal and, owner-only, from the session's page.
+    user's terminal and, owner-only, from the session's page. The host is
+    a background process of the user's: it keeps running when the
+    terminal detaches, until `/exit`, the page's end or SIGTERM, and stops
+    the agent if it dies.
   - `entire stream init-agents` writes the agents' guide to the repo's
     instruction files, `AGENTS.md` and `CLAUDE.md`, and with `--pi`, the
     user's explicit opt-in, Pi's project extension

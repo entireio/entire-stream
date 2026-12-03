@@ -19,9 +19,9 @@ and where future additions go. The behaviour itself is specified in
 - **Passive, but for what the user chooses.** The stream only observes:
   nothing prompts or controls the agent and nothing is written to its
   settings. The two exceptions are run by the user: `--console`, which
-  runs the agent headless and drives it (prompts, permission answers,
-  Stop) from the user's terminal and, owner-only, from the session's
-  page, and `init-agents`, which writes the agents' guide to the repo's
+  runs the agent headless under a background host and drives it
+  (prompts, permission answers, Stop) from the user's terminal and,
+  owner-only, from the session's page, and `init-agents`, which writes the agents' guide to the repo's
   instruction files.
 - **Concrete code, one framework.** A few concrete functions beat
   abstractions for requirements nobody has. The console host is the one
@@ -894,11 +894,21 @@ pieces:
   `Refuse` (the typed commands the console answers itself, never sending
   them to the agent), `SkipsPermissions` (the agent's arguments skip
   permission prompts, warned about once) and `MinVersion`, with the
-  agent's names (`Agent`, `Product`, `Program`, `AgentName`).
+  agent's names (`Agent`, `Product`, `Program`, `AgentName`). A driver
+  that can tell a resumed session's conversation so far also implements
+  `Historian`, for the terminals that attach.
 
 Everything else is the host's, written once for every agent: the host
 channel and its calls, permissions, prompts and their acks, turns, the
-control log, failures, retries, the terminal and the end. For Claude,
+control log, failures, retries, the terminal and the end, and all of
+detach and reattach: the host's own process and its handshake
+(`StartHost`, `IsHost`), the per-user socket folder and both ends' owner
+checks (`rundir_*.go`, `peer_*.go`, `access.go`), the registry of running
+hosts (`registry.go`: `FindHost`, `AttachHost`, `list --live`), starting
+the agent so it never outlives the host (`StartAgent`: its process group,
+`Pdeathsig`, a job object, the watcher of `watch*.go`), and keep-awake
+while a turn runs (`awake*.go`). An agent's command only decides when to
+call them; none of it names an agent. For Claude,
 `internal/claude`'s `Headless` runs `claude -p` with stream-JSON on stdin
 and stdout and `internal/stream/claude/console.go` adapts it to the
 `Driver`. Codex, OpenCode and Pi are next, each a driver on this host
@@ -925,7 +935,11 @@ session nobody saw never runs on hidden. A registry of running
 hosts there (`Hosts`) serves reattach and `list --live`.
 Detaching leaves the host running; the agent never outlives it (Linux:
 `Pdeathsig` from a locked thread; Windows: a job object; macOS: stdin's
-EOF). While a turn runs the host blocks idle sleep (`caffeinate`,
+EOF). On Unix a watcher (`watch_unix.go`: this binary again, in a session
+of its own, run by `RunWatcherIfAsked`) outlives a killed host and stops
+the agent's process group within about a second, where the agent alone
+would finish its current tool first; it ends by itself once the group
+is gone. While a turn runs the host blocks idle sleep (`caffeinate`,
 `systemd-inhibit`). `agentrun.RunConsole` streams the transcript as the passive
 command does and runs the host around the agent's `Driver`: one event loop
 owns the host's state (the host channel's commands, permissions, turns, the

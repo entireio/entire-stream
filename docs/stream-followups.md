@@ -1285,8 +1285,9 @@ Edge cases, checks and tidying.
     approval requests read as `agentrun.Report`s, prompts, interrupts and
     approvals written back. Why: the console drives Claude only, and Codex
     is a stable-release agent; the host is shared, so only the driver is
-    new. Where: `internal/codex` (the app-server client), its `Driver`
-    and `ConsoleConfig` hooks (`Follow`, `Failures`, `Refuse`,
+    new: detach and reattach, the owner checks, the watcher and keep-awake
+    come with the host. Where: `internal/codex` (the app-server client),
+    its `Driver` and `ConsoleConfig` hooks (`Follow`, `Failures`, `Refuse`,
     `MinVersion`) in `internal/stream/codex`; nothing in `agentrun`'s host.
 
 - **132. A console for OpenCode.** _(Console)_ What: `entire stream
@@ -1294,7 +1295,9 @@ Edge cases, checks and tidying.
     server (`opencode serve`) started for the session, its event stream
     read as `agentrun.Report`s, prompts, aborts and permission replies sent
     through its HTTP API. Why: the console drives Claude only; the host is
-    shared, so only the driver is new. Where: `internal/opencode` (the
+    shared, so only the driver is new: detach and reattach, the owner
+    checks, the watcher and keep-awake come with the host. Where:
+    `internal/opencode` (the
     server client), its `Driver` and `ConsoleConfig` hooks in
     `internal/stream/opencode`; nothing in `agentrun`'s host.
 
@@ -1302,8 +1305,9 @@ Edge cases, checks and tidying.
     --console`, a driver on `agentrun`'s console host: Pi in RPC mode
     (JSON lines on stdio), its events read as
     `agentrun.Report`s, prompts and aborts written back. Why: the console
-    drives Claude only; the host is shared, so only the driver is new.
-    Where: `internal/pi` (the RPC client), its `Driver` and
+    drives Claude only; the host is shared, so only the driver is new:
+    detach and reattach, the owner checks, the watcher and keep-awake come
+    with the host. Where: `internal/pi` (the RPC client), its `Driver` and
     `ConsoleConfig` hooks in `internal/stream/pi`; nothing in `agentrun`'s
     host.
 

@@ -1096,7 +1096,9 @@ the wire shapes are entire-api's console plan's Appendix A. Built (PR 1):
   (`Follow`, `Failures`, `Refuse`, `SkipsPermissions`, `MinVersion`).
   Everything below that isn't Claude's own (its command line, its
   version, its failures, `/clear`) is the host's, and holds for the next
-  agents' consoles (Codex, OpenCode, Pi: follow-ups 118, 132, 133).
+  agents' consoles (Codex, OpenCode, Pi: follow-ups 118, 132, 133): the
+  host process, detach and reattach, the socket's owner checks, the
+  registry, the watcher and keep-awake included.
 
 - **Claude.** `claude -p --input-format stream-json --output-format
   stream-json --verbose --permission-prompt-tool stdio --session-id
@@ -1218,8 +1220,11 @@ the wire shapes are entire-api's console plan's Appendix A. Built (PR 1):
 - **Sleep and cleanup.** While a turn runs the host blocks idle sleep
   (macOS `caffeinate -i -w <pid>`, Linux `systemd-inhibit`). Claude never
   outlives its host: Linux kills it with the host (`Pdeathsig`), Windows
-  with its job object, macOS through its stdin's EOF; what it left in its
-  process group is stopped when it exits.
+  with its job object, macOS through its stdin's EOF; on Unix a watcher
+  process, which outlives a killed host, stops Claude's process group
+  within about a second (SIGTERM, then SIGKILL) rather than waiting for
+  its turn to end; what Claude left in its process group is stopped when
+  it exits.
 
 ### The other agents' commands
 
