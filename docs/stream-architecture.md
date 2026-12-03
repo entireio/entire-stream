@@ -903,11 +903,14 @@ refusal reported and dropped), so a permission's open always precedes its
 resolve; every `host/state` but the claim (`connect`'s first) goes through
 it too, the channel's opening for a session not open yet, the forbidden
 check and the login's retry included, so an older state never lands after
-a newer one. The login's return restarts the transcript streams off the
-loop. Every retry in the host waits on one backoff (`retry.go`). The
-terminal is a client of the host over JSON lines on the host's socket
-(`consoleproto.go`; an in-memory pipe when the host runs in the
-command's process).
+a newer one. The queue's calls use a `livestream.Client` of the console's
+own, apart from the transcript's: a 401 on a transcript stream stops that
+client for good, and the console's retry must still reach entire-api to
+see the login work again. The login's return restarts the transcript
+streams, on a new client, off the loop. Every retry in the host waits on
+one backoff (`retry.go`). The terminal is a client of the host over JSON
+lines on the host's socket (`consoleproto.go`; an in-memory pipe when the
+host runs in the command's process).
 What terminals show is one numbered message list (`msglist.go`): the loop
 appends, each terminal's writer reads from its own bookmark (`termconn.go`),
 and one that attaches or falls behind the kept entries gets the current

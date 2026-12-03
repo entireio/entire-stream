@@ -1140,7 +1140,11 @@ the wire shapes are entire-api's console plan's Appendix A. Built (PR 1):
   `version` and `minVersion` only. Claude's last stderr line is shown in
   the terminal and kept in the local log, never sent. An expired login
   keeps the session running and is a state: the host retries it until it
-  works or the session ends. A dropped channel is a notice
+  works or the session ends. A 401 on the transcript stream or on the
+  host channel puts it there; the console's calls go on a client of
+  their own, apart from the transcript's (which a 401 stops for good), so
+  the retry reaches entire-api, and once it goes through the channel
+  opens again and the transcript stream restarts on a new client. A dropped channel is a notice
   ("Reconnecting to Entire…"), not a failure. Claude exiting is a
   `failure` whose fix is `entire stream claude:<id>` in its checkout on
   its machine (there is no web restart), and it ends the session with

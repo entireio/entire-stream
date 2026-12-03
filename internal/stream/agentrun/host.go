@@ -136,7 +136,7 @@ type (
 
 type host struct {
 	cfg    ConsoleConfig
-	api    atomic.Pointer[livestream.Client] // replaced after a login recovery (onLogin)
+	api    atomic.Pointer[livestream.Client] // the console's own client, apart from the transcript's
 	id     string
 	ctx    context.Context
 	cancel context.CancelFunc
