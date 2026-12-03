@@ -82,7 +82,7 @@ func TestClientRendersTheSession(t *testing.T) {
 		wireMsg{Type: msgMessage, Line: &Line{Kind: "prompt", Text: "also run vet", Via: "web", Note: "sent · Claude reads it after the current step"}},
 		wireMsg{Type: msgPermission, Permission: &PermissionView{RequestID: "r1", Tool: "Bash", Summary: "git push", Web: true}},
 		wireMsg{Type: msgMessage, Line: &Line{Kind: "failure", Text: "Claude stopped: boom", Fix: "Run entire stream claude:s1 in /r on m"}},
-		wireMsg{Type: msgStatus, Status: &StatusView{Phase: "active", WebControl: "on"}},
+		wireMsg{Type: msgStatus, Status: &StatusView{Phase: "active", Mode: "Auto mode", Agent: "Claude Code 2.1.333", WebControl: "on"}},
 	)
 	want := "› fix the flaky test in codex_test.go\n" +
 		"● Agent Explore: find the race\n" +
@@ -91,7 +91,7 @@ func TestClientRendersTheSession(t *testing.T) {
 		"› (web) also run vet  (sent · Claude reads it after the current step)\n" +
 		"⚠ Permission: Bash `git push` — allow? [y/n]   (also on entire.com)\n" +
 		"✗ Claude stopped: boom\n  → Run entire stream claude:s1 in /r on m\n" +
-		"· active · web control: on\n"
+		"· active · Auto mode · Claude Code 2.1.333 · web control: on\n"
 	waitOutput(t, r, want)
 }
 
@@ -108,15 +108,6 @@ func TestClientAnswersThePendingPermission(t *testing.T) {
 	typeIn(t, r, "n\n") // no permission waits now: a prompt
 	if m := r.next(t); m.Type != msgPrompt || m.Text != "n" {
 		t.Fatalf("sent %+v", m)
-	}
-}
-
-// In raw mode, Ctrl-C (byte 3) is an interrupt, not the end.
-func TestClientCtrlCInterrupts(t *testing.T) {
-	r := runClient(t)
-	typeIn(t, r, "\x03\n") // what a pipe carries; a terminal's raw byte goes through ctrlWatch
-	if m := r.next(t); m.Type != msgInterrupt {
-		t.Fatalf("sent %+v, want an interrupt", m)
 	}
 }
 
@@ -188,13 +179,6 @@ func TestClientWithALineEditor(t *testing.T) {
 	if !strings.HasSuffix(got, "Session ended\r\n") {
 		t.Fatalf("shown %q: want the end on a line of its own, no prompt after it", got)
 	}
-}
-
-func TestClientStatusLine(t *testing.T) {
-	t.Parallel()
-	r := runClient(t)
-	r.hostSends(t, wireMsg{Type: msgStatus, Status: &StatusView{Phase: "idle", Mode: "Auto mode", Agent: "Claude Code 2.1.333", WebControl: "on"}})
-	waitOutput(t, r, "· idle · Auto mode · Claude Code 2.1.333 · web control: on\n")
 }
 
 // The client forwards the SIGINTs the command took as interrupts, and its

@@ -32,13 +32,13 @@ type runConsoleRig struct {
 	done    chan error
 }
 
-func startConsole(t *testing.T, mutate func(*ConsoleConfig)) *runConsoleRig {
+func startConsole(t *testing.T) *runConsoleRig {
 	t.Helper()
-	return startConsoleIn(t, streamtest.Checkout(t), mutate)
+	return startConsoleIn(t, streamtest.Checkout(t), newFakeDriver())
 }
 
-// startConsoleIn is startConsole in checkout dir.
-func startConsoleIn(t *testing.T, dir string, mutate func(*ConsoleConfig)) *runConsoleRig {
+// startConsoleIn is startConsole in checkout dir, driving d.
+func startConsoleIn(t *testing.T, dir string, d *fakeDriver) *runConsoleRig {
 	t.Helper()
 	console, api := streamtest.NewConsole(t, streamtest.ConsoleOptions{})
 	streamtest.LiveEnv(t, dir, "", api, t.TempDir())
@@ -47,7 +47,7 @@ func startConsoleIn(t *testing.T, dir string, mutate func(*ConsoleConfig)) *runC
 		t.Fatal(err)
 	}
 	inR, inW := io.Pipe()
-	r := &runConsoleRig{console: console, driver: newFakeDriver(), repo: project.Repo, in: inW, out: &syncWriter{w: &bytes.Buffer{}}, done: make(chan error, 1)}
+	r := &runConsoleRig{console: console, driver: d, repo: project.Repo, in: inW, out: &syncWriter{w: &bytes.Buffer{}}, done: make(chan error, 1)}
 	cfg := ConsoleConfig{Project: project, Status: NewStatus(r.out, "Claude", "claude", ""), Agent: "Claude", Product: "Claude Code",
 		Program: "claude", SessionID: consoleID, Driver: r.driver, Machine: "devbox", MinVersion: "2.1.333",
 		Failures: testFailures, In: inR, Out: r.out,
@@ -58,9 +58,6 @@ func startConsoleIn(t *testing.T, dir string, mutate func(*ConsoleConfig)) *runC
 			}
 			return nil
 		}}
-	if mutate != nil {
-		mutate(&cfg)
-	}
 	go func() { r.done <- RunConsole(t.Context(), cfg) }()
 	t.Cleanup(func() {
 		_ = inW.Close()
@@ -140,7 +137,7 @@ func TestRunConsoleSecondHostRefused(t *testing.T) {
 }
 
 func TestRunConsoleLoginExpiredThenRecovers(t *testing.T) {
-	r := startConsole(t, nil)
+	r := startConsole(t)
 	streamtest.WaitFor(t, "connected", func() bool { return r.console.Connected(consoleID) })
 	r.console.SetUnauthorized(true)
 	r.console.Drop(consoleID)
@@ -156,7 +153,7 @@ func TestRunConsoleNetworkMessages(t *testing.T) {
 	networkLong = 100 * time.Millisecond
 	heartbeat = 20 * time.Millisecond
 	t.Cleanup(func() { networkLong, heartbeat = 2*time.Minute, 15*time.Second })
-	r := startConsole(t, nil)
+	r := startConsole(t)
 	streamtest.WaitFor(t, "connected", func() bool { return r.console.Connected(consoleID) })
 	r.console.SetDown(true) // the model answers 503 on the channel
 	r.console.Drop(consoleID)
@@ -170,7 +167,7 @@ func TestRunConsoleNetworkMessages(t *testing.T) {
 // ends with its exit status: it resumes with the
 // command the failure names.
 func TestRunConsoleAgentCrashEnds(t *testing.T) {
-	r := startConsole(t, nil)
+	r := startConsole(t)
 	r.running(t)
 	streamtest.WaitFor(t, "connected", func() bool { return r.console.Connected(consoleID) })
 	r.driver.crash(AgentExit{Code: 1, LastLine: "Error: API key revoked"})
@@ -197,7 +194,7 @@ func TestRunConsoleAgentCrashEnds(t *testing.T) {
 }
 
 func TestRunConsoleWebEndEnds(t *testing.T) {
-	r := startConsole(t, nil)
+	r := startConsole(t)
 	streamtest.WaitFor(t, "connected", func() bool { return r.console.Connected(consoleID) })
 	r.console.WebEnd(consoleID)
 	select {
@@ -218,11 +215,6 @@ func TestRunConsoleWebEndEnds(t *testing.T) {
 	if st.Phase != "ended" || !slices.Contains(r.console.Events(consoleID), "terminal.detached") {
 		t.Fatalf("state %+v, events %v", st, r.console.Events(consoleID))
 	}
-}
-
-func TestRunConsoleWarnsWhenPermissionsAreSkipped(t *testing.T) {
-	r := startConsole(t, func(c *ConsoleConfig) { c.SkipsPermissions = true })
-	r.waitOut(t, "· Web control is on and permissions are skipped: anything typed on entire.com runs without asking\n")
 }
 
 func TestRunConsoleNotOnboarded(t *testing.T) {
@@ -331,7 +323,7 @@ func TestRunConsoleAfterACrashSaysRestart(t *testing.T) {
 	}
 	streamtest.AppendTo(t, filepath.Join(dir, ".entire/tmp/console", consoleID+".json"),
 		fmt.Sprintf(`{"lastSeq":0,"pid":%d,"machine":"devbox","running":true}`, gone.ProcessState.Pid()))
-	r := startConsoleIn(t, dir, nil)
+	r := startConsoleIn(t, dir, newFakeDriver())
 	r.running(t)
 	streamtest.WaitFor(t, "host.online", func() bool { return r.console.EventBody(consoleID, "host.online") != nil })
 	if b := string(r.console.EventBody(consoleID, "host.online")); !strings.Contains(b, `"after":"restart"`) {

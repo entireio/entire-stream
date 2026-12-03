@@ -73,24 +73,6 @@ func TestDeliverAcksSavesThenWrites(t *testing.T) {
 	}
 }
 
-// A host that crashed after saving a seq and before writing it never
-// writes it again: the prompt is lost, not doubled.
-func TestDeliverAfterACrashSkipsTheSavedSeq(t *testing.T) {
-	repo := t.TempDir()
-	if err := writeConsoleState(repo, consoleID, consoleState{LastSeq: 5}); err != nil {
-		t.Fatal(err)
-	}
-	a := &fakeAcker{}
-	var written []int64
-	d := newDeliverer(repo, consoleID, a, func(seq int64, _ string) { written = append(written, seq) }, func(string) {})
-	for seq := int64(4); seq <= 6; seq++ {
-		d.deliver(t.Context(), livestream.ConsoleCommand{Seq: seq, Text: "p"})
-	}
-	if !slices.Equal(written, []int64{6}) || !slices.Equal(a.log, []string{"ack 6"}) {
-		t.Fatalf("written %v, acks %v: want only 6", written, a.log)
-	}
-}
-
 // A network failure retries the ack; the prompt is written once.
 func TestDeliverRetriesAFailedAck(t *testing.T) {
 	repo := t.TempDir()

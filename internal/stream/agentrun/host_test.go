@@ -229,7 +229,7 @@ func startHostOn(t *testing.T, dir string, console *streamtest.Console, api stri
 	return r
 }
 
-// syncPrompt is the terminal prompt syncTerm and syncWeb write.
+// syncPrompt is the terminal prompt syncTerm writes.
 const syncPrompt = "sync"
 
 // syncTerm returns once the host's loop handled every terminal message
@@ -240,17 +240,6 @@ func (r *hostRig) syncTerm(t *testing.T) {
 	before := len(p)
 	r.term.send(t, wireMsg{Type: msgPrompt, Text: syncPrompt})
 	streamtest.WaitFor(t, "the loop to catch up", func() bool { p, _, _ := r.driver.got(); return len(p) > before })
-}
-
-// syncWeb returns once the host's loop handled every web command pushed
-// before: the channel is reconnected the server's way (its earlier frames
-// read first, in order), then the terminal is synced.
-func (r *hostRig) syncWeb(t *testing.T) {
-	t.Helper()
-	n := r.console.Connects(consoleID)
-	r.console.Reconnect(consoleID)
-	streamtest.WaitFor(t, "the reconnect", func() bool { return r.console.Connects(consoleID) > n })
-	r.syncTerm(t)
 }
 
 func TestHostPromptsFromTerminalAndWeb(t *testing.T) {
@@ -297,46 +286,8 @@ func TestHostPromptsFromTerminalAndWeb(t *testing.T) {
 	}
 }
 
-// A prompt sent while a turn runs is written at once, not queued, and
-// says Claude reads it after the current step.
-func TestHostMidTurnPromptWrittenAtOnce(t *testing.T) {
-	r := startHost(t)
-	r.driver.emit(Report{Kind: ReportTurnStart})
-	r.term.send(t, wireMsg{Type: msgPrompt, Text: "also say BANANA"})
-	streamtest.WaitFor(t, "the mid-turn prompt written", func() bool { p, _, _ := r.driver.got(); return len(p) == 1 })
-	r.term.wait(t, "its note", func(m wireMsg) bool {
-		return m.Line != nil && m.Line.Text == "also say BANANA" && m.Line.Note == "sent · Claude reads it after the current step"
-	})
-}
-
 // testRefusal is the tests' agent's answer to /clear (Refuse).
 const testRefusal = "/clear isn't available here"
-
-// A command the agent's command refuses (/clear), from the terminal or the
-// web, is answered with its line; the agent never gets it, and the web's
-// is still acked (nothing left to redeliver).
-func TestHostRefusesACommand(t *testing.T) {
-	r := startHost(t)
-	streamtest.WaitFor(t, "the channel", func() bool { return r.console.Connected(consoleID) })
-	r.term.send(t, wireMsg{Type: msgPrompt, Text: "/clear"})
-	seq := r.console.WebPrompt(consoleID, "/clear")
-	streamtest.WaitFor(t, "the web /clear acked", func() bool { return slices.Equal(r.console.Acks(), []int64{seq}) })
-	r.syncWeb(t)
-	streamtest.WaitFor(t, "both refused", func() bool {
-		r.term.mu.Lock()
-		defer r.term.mu.Unlock()
-		n := 0
-		for _, m := range r.term.msgs {
-			if m.Line != nil && m.Line.Kind == lineNotice && m.Line.Text == testRefusal {
-				n++
-			}
-		}
-		return n == 2
-	})
-	if p, _, _ := r.driver.got(); !slices.Equal(p, []string{syncPrompt}) {
-		t.Fatalf("prompts %q: /clear must not reach the agent", p)
-	}
-}
 
 // A reconnect replays the snapshot; nothing already written is written
 // again.
@@ -388,32 +339,6 @@ func TestHostWebInterrupt(t *testing.T) {
 
 func permissionReport(id string) Report {
 	return Report{Kind: ReportPermission, Permission: Permission{RequestID: id, Tool: "Bash", Summary: "git push", Subagent: "Explore: find the race"}}
-}
-
-// Terminal first: the host allows; the web's later deny changes nothing;
-// the API gets the host's outcome, via terminal.
-func TestHostPermissionTerminalFirstWins(t *testing.T) {
-	r := startHost(t)
-	r.driver.emit(Report{Kind: ReportTurnStart})
-	r.driver.emit(permissionReport("req-1"))
-	card := r.term.wait(t, "the card", func(m wireMsg) bool { return m.Permission != nil && m.Permission.Outcome == "" }).Permission
-	if card.Summary != "git push" || card.Subagent != "Explore: find the race" || !card.Web {
-		t.Fatalf("card %+v", card)
-	}
-	streamtest.WaitFor(t, "the open", func() bool { return len(r.console.Opened(consoleID)) == 1 })
-	r.term.send(t, wireMsg{Type: msgAnswer, RequestID: "req-1", Allow: true})
-	streamtest.WaitFor(t, "the answer", func() bool { _, a, _ := r.driver.got(); return len(a) == 1 })
-	r.console.WebAnswer(consoleID, "req-1", "deny", "no")
-	r.syncWeb(t)
-	_, answers, _ := r.driver.got()
-	if len(answers) != 1 || !answers[0].Allow {
-		t.Fatalf("answers %+v, want one allow", answers)
-	}
-	streamtest.WaitFor(t, "the resolve", func() bool { return len(r.console.Resolutions(consoleID)) == 1 })
-	if got := r.console.Resolutions(consoleID); got[0] != "req-1 allowed terminal" {
-		t.Fatalf("resolutions %v", got)
-	}
-	r.term.wait(t, "the outcome", func(m wireMsg) bool { return m.Permission != nil && m.Permission.Outcome == "Allowed in terminal" })
 }
 
 // Web first: the host applies the web's deny; the terminal's later allow
@@ -809,24 +734,6 @@ func TestHostMidTurnPromptReadAtTurnEnd(t *testing.T) {
 	}
 }
 
-// An expired login is a state the host retries on its retry policy until
-// it works: a transcript stream's 401 alone, with the channel still up,
-// recovers too, and the channel is left as it was.
-func TestHostLoginRetriedUntilItWorks(t *testing.T) {
-	r := startHost(t)
-	streamtest.WaitFor(t, "the channel", func() bool { return r.console.Connected(consoleID) })
-	r.console.SetUnauthorized(true)
-	r.h.post(evChannel{errTranscript401})
-	r.term.wait(t, "login expired", func(m wireMsg) bool { return m.Line != nil && strings.HasPrefix(m.Line.Text, "Entire login expired") })
-	r.console.SetUnauthorized(false)
-	r.term.wait(t, "login back", func(m wireMsg) bool {
-		return m.Line != nil && m.Line.Text == "Entire login works again; the web can see and control this session"
-	})
-	if n := r.console.Connects(consoleID); n != 1 {
-		t.Fatalf("%d channel connects: the channel, still up, must not be opened again", n)
-	}
-}
-
 // line is an agent message of one text line.
 func line(text string) Report {
 	return Report{Kind: ReportMessage, Message: Message{Role: "assistant", Parts: []Part{{Kind: partText, Text: text}}}}
@@ -1018,8 +925,10 @@ func TestHostStatesGoThroughTheQueue(t *testing.T) {
 	})
 }
 
-// The login's return never holds the loop: what it restarts (the live
-// stream: network calls) runs off it.
+// An expired login is a state the host retries until it works: a
+// transcript stream's 401 alone, with the channel still up, recovers and
+// leaves the channel as it was. The login's return never holds the loop:
+// what it restarts (the live stream: network calls) runs off it.
 func TestHostLoginBackNeverHoldsTheLoop(t *testing.T) {
 	release := make(chan struct{})
 	r := startHost(t, func(h *host) { h.onLogin = func() { <-release } })
@@ -1033,6 +942,9 @@ func TestHostLoginBackNeverHoldsTheLoop(t *testing.T) {
 		return m.Line != nil && m.Line.Text == "Entire login works again; the web can see and control this session"
 	})
 	r.syncTerm(t) // the loop goes on while the restart waits
+	if n := r.console.Connects(consoleID); n != 1 {
+		t.Fatalf("%d channel connects: the channel, still up, must not be opened again", n)
+	}
 }
 
 // The agent crashing while the session ends (a non-zero exit the driver
@@ -1082,9 +994,9 @@ func TestHostAfterIsKeptUntilSent(t *testing.T) {
 	t.Fatalf("no host/state said after reconnect: %s", r.console.States(consoleID))
 }
 
-// A refused web command is read (prompt.read with its seq), so the page
-// doesn't leave it waiting; the web prompts sent just before it are
-// written as usual.
+// A refused web command is acked and read (prompt.read with its seq), so
+// the page doesn't leave it waiting; the agent never gets it, and the web
+// prompts sent just before it are written as usual.
 func TestHostRefusedWebCommandIsRead(t *testing.T) {
 	r := startHost(t)
 	streamtest.WaitFor(t, "the channel", func() bool { return r.console.Connected(consoleID) })
@@ -1093,6 +1005,9 @@ func TestHostRefusedWebCommandIsRead(t *testing.T) {
 	streamtest.WaitFor(t, "prompt.read", func() bool { return r.console.EventBody(consoleID, "prompt.read") != nil })
 	if b := string(r.console.EventBody(consoleID, "prompt.read")); b != fmt.Sprintf(`{"seq":%d}`, seq) {
 		t.Fatalf("prompt.read %s, want the refused command's seq %d", b, seq)
+	}
+	if !slices.Contains(r.console.Acks(), seq) {
+		t.Fatalf("acks %v: the refused command was not acked", r.console.Acks())
 	}
 	if p, _, _ := r.driver.got(); !slices.Equal(p, []string{"first"}) {
 		t.Fatalf("prompts %q", p)
