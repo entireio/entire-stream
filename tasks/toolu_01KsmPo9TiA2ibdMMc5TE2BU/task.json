@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01KsmPo9TiA2ibdMMc5TE2BU",
+  "agent_id": "a412f78522c098ee1",
+  "subagent_type": "general-purpose",
+  "task_description": "Review own-session stream plan",
+  "token_usage": {
+    "input_tokens": 42,
+    "cache_creation_tokens": 150161,
+    "cache_read_tokens": 2233509,
+    "output_tokens": 18950,
+    "api_call_count": 20
+  },
+  "started_at": "2026-12-02T18:41:17.101191-08:00",
+  "completed_at": "2026-12-02T18:43:44.132201-08:00"
+}
