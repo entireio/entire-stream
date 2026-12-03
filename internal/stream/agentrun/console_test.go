@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -33,7 +34,12 @@ type runConsoleRig struct {
 
 func startConsole(t *testing.T, mutate func(*ConsoleConfig)) *runConsoleRig {
 	t.Helper()
-	dir := streamtest.Checkout(t)
+	return startConsoleIn(t, streamtest.Checkout(t), mutate)
+}
+
+// startConsoleIn is startConsole in checkout dir.
+func startConsoleIn(t *testing.T, dir string, mutate func(*ConsoleConfig)) *runConsoleRig {
+	t.Helper()
 	console, api := streamtest.NewConsole(t, streamtest.ConsoleOptions{})
 	streamtest.LiveEnv(t, dir, "", api, t.TempDir())
 	project, err := ResolveCheckout(t.Context(), ".")
@@ -312,5 +318,23 @@ func TestFailedLoginRestartStillFinishes(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the console hangs after a failed restart")
+	}
+}
+
+// A host whose previous one crashed (its state says running, its process
+// is gone) comes online saying it restarted: host.online's after.
+func TestRunConsoleAfterACrashSaysRestart(t *testing.T) {
+	dir := streamtest.Checkout(t)
+	gone := exec.CommandContext(t.Context(), "git", "--version")
+	if err := gone.Run(); err != nil {
+		t.Fatal(err)
+	}
+	streamtest.AppendTo(t, filepath.Join(dir, ".entire/tmp/console", consoleID+".json"),
+		fmt.Sprintf(`{"lastSeq":0,"pid":%d,"machine":"devbox","running":true}`, gone.ProcessState.Pid()))
+	r := startConsoleIn(t, dir, nil)
+	r.running(t)
+	streamtest.WaitFor(t, "host.online", func() bool { return r.console.EventBody(consoleID, "host.online") != nil })
+	if b := string(r.console.EventBody(consoleID, "host.online")); !strings.Contains(b, `"after":"restart"`) {
+		t.Fatalf("host.online %s, want after restart", b)
 	}
 }
