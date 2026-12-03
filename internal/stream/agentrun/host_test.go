@@ -31,7 +31,8 @@ type fakeDriver struct {
 	done       chan struct{}
 	exit       AgentExit
 	startErr   error
-	onStart    func() // runs as the agent starts
+	onStart    func()     // runs as the agent starts
+	endExit    *AgentExit // the agent's exit when End ends it (a crash during the end)
 	// blockPrompts: a prompt's write blocks until the agent ends (an
 	// agent that stopped reading its input), then fails.
 	blockPrompts bool
@@ -86,6 +87,9 @@ func (d *fakeDriver) End(context.Context) error {
 	select {
 	case <-d.done:
 	default:
+		if d.endExit != nil {
+			d.exit = *d.endExit
+		}
 		close(d.done)
 	}
 	return nil
@@ -1019,4 +1023,51 @@ func TestHostLoginBackNeverHoldsTheLoop(t *testing.T) {
 		return m.Line != nil && m.Line.Text == "Entire login works again; the web can see and control this session"
 	})
 	r.syncTerm(t) // the loop goes on while the restart waits
+}
+
+// The agent crashing while the session ends (a non-zero exit the driver
+// didn't cause) is still a failure, sent and shown.
+func TestHostCrashDuringTheEndIsAFailure(t *testing.T) {
+	r := startHost(t, func(h *host) {
+		if d, ok := h.cfg.Driver.(*fakeDriver); ok {
+			d.endExit = &AgentExit{Code: 2, LastLine: "panic: boom"}
+		}
+	})
+	r.term.send(t, wireMsg{Type: msgPrompt, Text: "/exit"})
+	r.ended(t)
+	var failure struct {
+		Kind string `json:"kind"`
+	}
+	if err := json.Unmarshal(r.console.EventBody(consoleID, "failure"), &failure); err != nil || failure.Kind != "claude_exited" {
+		t.Fatalf("failure %s (%v), want claude_exited", r.console.EventBody(consoleID, "failure"), err)
+	}
+	if r.h.exitCode != 2 {
+		t.Fatalf("exit code %d, want the agent's 2", r.h.exitCode)
+	}
+}
+
+// host/state's after goes out even when the state that first carried it
+// is replaced in the queue by a newer one before it was sent.
+func TestHostAfterIsKeptUntilSent(t *testing.T) {
+	r := startHost(t)
+	streamtest.WaitFor(t, "the channel", func() bool { return r.console.Connected(consoleID) })
+	r.syncTerm(t) // the first states went out
+	streamtest.WaitFor(t, "the queue empty", func() bool { return r.h.calls.drain(0) })
+	r.console.HoldStatesAfter(0)
+	r.driver.emit(Report{Kind: ReportTurnStart}) // a state, held in flight
+	streamtest.WaitFor(t, "a state held", func() bool { return r.console.StatesWaiting() == 1 })
+	r.console.Drop(consoleID)
+	r.term.wait(t, "reconnected", func(m wireMsg) bool { return m.Line != nil && m.Line.Text == "Reconnected to Entire" })
+	r.driver.emit(Report{Kind: ReportTasks})                          // the state that carries after, queued
+	r.driver.emit(Report{Kind: ReportTurnEnd, Reason: TurnCompleted}) // a newer one replaces it before it is sent
+	r.syncTerm(t)
+	n := len(r.console.States(consoleID))
+	r.console.ReleaseStates()
+	streamtest.WaitFor(t, "the held state and the newest", func() bool { return len(r.console.States(consoleID)) >= n+2 })
+	for _, b := range r.console.States(consoleID) {
+		if strings.Contains(string(b), `"after":"reconnect"`) {
+			return
+		}
+	}
+	t.Fatalf("no host/state said after reconnect: %s", r.console.States(consoleID))
 }

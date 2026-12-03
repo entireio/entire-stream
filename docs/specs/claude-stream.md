@@ -1140,7 +1140,11 @@ the wire shapes are entire-api's console plan's Appendix A. Built (PR 1):
   ("Reconnecting to Entire…"), not a failure. Claude exiting is a
   `failure` whose fix is `entire stream claude:<id>` in its checkout on
   its machine (there is no web restart), and it ends the session with
-  Claude's exit status.
+  Claude's exit status; so is Claude crashing while the session ends (a
+  non-zero exit the end didn't cause by stopping it). `host/state`'s
+  `after` (restart, wake, reconnect) goes on every state until one
+  carrying it went out: a state replaced in the queue before it was sent
+  doesn't lose it.
 - **Retries.** Every call, reconnect and check the host repeats waits on
   one backoff: 250 ms doubling up to 30 s.
 - **Ending.** `/exit`, Ctrl-D (PR 1), SIGTERM, SIGHUP or the page's end:

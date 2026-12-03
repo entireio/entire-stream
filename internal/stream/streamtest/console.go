@@ -703,12 +703,12 @@ func (c *Console) countState(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// HoldStatesAfter makes every host/state call after the first n wait
+// HoldStatesAfter makes every host/state call after the next n wait
 // until ReleaseStates.
 func (c *Console) HoldStatesAfter(n int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.holdStatesAfter = n
+	c.holdStatesAfter = c.stateCalls + n
 	if c.statesHeld == nil {
 		c.statesHeld = make(chan struct{})
 	}
@@ -901,6 +901,13 @@ func (c *Console) EventBodies(id, kind string) []json.RawMessage {
 		}
 	}
 	return out
+}
+
+// States are session id's host/state bodies, in the order they came.
+func (c *Console) States(id string) []json.RawMessage {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.states[id])
 }
 
 // LastState is session id's latest host/state body.

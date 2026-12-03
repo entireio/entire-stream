@@ -111,7 +111,8 @@ type (
 	evChannel struct{ err error } // nil: connected
 	evExited  struct{}
 	evSignal  struct{ sig os.Signal }
-	evLogin   struct{} // the login works again
+	evLogin   struct{}               // the login works again
+	evAfter   struct{ after string } // a host/state carrying after went out
 )
 
 type host struct {
@@ -252,6 +253,10 @@ func (h *host) handle(m any) (done bool) {
 		h.end()
 	case evLogin:
 		h.loginBack()
+	case evAfter:
+		if h.after == m.after {
+			h.after = ""
+		}
 	}
 	return false
 }
@@ -563,10 +568,18 @@ func (h *host) postState(phase string) {
 	for _, t := range h.tasks {
 		st.BackgroundTasks = append(st.BackgroundTasks, livestream.BackgroundTask{ID: t.ID, Command: t.Command})
 	}
-	h.after = "" // sent once: it is recorded on host.online
-	id := h.id
+	// after goes on every state until one carrying it went out (one
+	// queued may be replaced before it is sent); the server records it on
+	// host.online.
+	id, after := h.id, h.after
 	h.latestState.Store(&st)
-	h.calls.replace("state:"+id, func(ctx context.Context) error { return h.client().PostHostState(ctx, id, st) })
+	h.calls.replace("state:"+id, func(ctx context.Context) error {
+		err := h.client().PostHostState(ctx, id, st)
+		if err == nil && after != "" {
+			h.post(evAfter{after})
+		}
+		return err //nolint:wrapcheck // the queue reports it
+	})
 }
 
 func (h *host) status() *StatusView {
@@ -939,12 +952,14 @@ func (h *host) end() {
 }
 
 // exited: the agent is gone. A planned end finishes the session; an
-// unexpected exit is a failure, whose fix resumes it, and ends it too.
+// unexpected exit, also one during the end (a non-zero exit the driver
+// didn't cause by stopping it), is a failure whose fix resumes it, and
+// ends it too.
 func (h *host) exited() (done bool) {
-	if h.ending {
+	x := h.cfg.Driver.Exit()
+	if h.ending && (x.Code == 0 || x.Stopped) {
 		return true
 	}
-	x := h.cfg.Driver.Exit()
 	line, _ := RedactLine(x.LastLine)
 	if line == "" {
 		line = fmt.Sprintf("exit status %d", x.Code)

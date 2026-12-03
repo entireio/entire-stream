@@ -245,7 +245,7 @@ func (d *consoleDriver) Answer(a agentrun.Answer) error {
 
 func (d *consoleDriver) Exit() agentrun.AgentExit {
 	h := d.headless()
-	return agentrun.AgentExit{Code: h.ExitCode(), LastLine: h.LastStderr(), Err: h.Err()}
+	return agentrun.AgentExit{Code: h.ExitCode(), LastLine: h.LastStderr(), Err: h.Err(), Stopped: h.Stopped()}
 }
 
 // report maps the headless Claude's output to the console's terms.

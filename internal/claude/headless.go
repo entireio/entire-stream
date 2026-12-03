@@ -118,6 +118,7 @@ type Headless struct {
 	writing   chan struct{}
 	closed    chan struct{} // closed with the input
 	closeOnce sync.Once
+	stopped   atomic.Bool // Stop (or End's kill) was sent: an exit by signal is ours
 	done      chan struct{}
 	err       error
 	turnMu    sync.Mutex
@@ -398,6 +399,7 @@ func (h *Headless) Stop() error {
 		return nil
 	default:
 	}
+	h.stopped.Store(true)
 	if h.cfg.Stop != nil {
 		return h.cfg.Stop(h.cmd.Process)
 	}
@@ -405,6 +407,10 @@ func (h *Headless) Stop() error {
 }
 
 func (h *Headless) Done() <-chan struct{} { return h.done }
+
+// Stopped is whether Claude was stopped (Stop, or End stopping it): its
+// exit then says nothing about Claude itself.
+func (h *Headless) Stopped() bool { return h.stopped.Load() }
 
 // Err is Wait's error once Done.
 func (h *Headless) Err() error { <-h.done; return h.err }
