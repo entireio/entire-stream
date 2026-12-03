@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01TYwRAs5Lv8KzHG33QRnThY",
+  "agent_id": "a0b9a2e99f29fa5ac",
+  "subagent_type": "general-purpose",
+  "task_description": "Stream lifecycle fixes and drift",
+  "token_usage": {
+    "input_tokens": 396,
+    "cache_creation_tokens": 1247309,
+    "cache_read_tokens": 55023222,
+    "output_tokens": 171395,
+    "api_call_count": 192
+  },
+  "started_at": "2026-12-02T19:22:12.891764-08:00",
+  "completed_at": "2026-12-02T20:17:57.525995-08:00"
+}
