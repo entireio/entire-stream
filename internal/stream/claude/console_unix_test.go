@@ -16,8 +16,8 @@ import (
 
 // A session host that dies (kill -9) leaves no Claude behind, nor what it
 // runs (a tool's command), within about a second: even a Claude that
-// ignores its stdin's EOF and SIGTERM. The session's next host logs
-// host_gone.
+// ignores its stdin's EOF and SIGTERM. The session's next host comes
+// online saying it restarted.
 func TestConsoleHostCrashLeavesNoClaude(t *testing.T) {
 	for name, hang := range map[string]bool{"stdin EOF": false, "a Claude finishing its tool": true} {
 		t.Run(name, func(t *testing.T) {
@@ -58,13 +58,15 @@ func TestConsoleHostCrashLeavesNoClaude(t *testing.T) {
 			out := &streamtest.SyncBuffer{}
 			inR, inW := io.Pipe()
 			done := make(chan error, 1)
-			go func() { done <- Run(t.Context(), []string{"--", resumeOption, id}, inR, out, out) }() // claude:<id>
-			streamtest.WaitFor(t, "host_gone logged", func() bool {
-				return strings.Contains(string(c.console.EventBody(id, "failure")), `"kind":"host_gone"`)
+			go func() { done <- Run(t.Context(), resumeInConsole(id), inR, out, out) }()
+			streamtest.WaitFor(t, "the restart", func() bool {
+				for _, b := range c.console.EventBodies(id, "host.online") {
+					if strings.Contains(string(b), "restart") {
+						return true
+					}
+				}
+				return false
 			})
-			if b := string(c.console.EventBody(id, "failure")); strings.Contains(b, "minVersion") {
-				t.Fatalf("host_gone carries minVersion: %s", b)
-			}
 			if _, err := io.WriteString(inW, "/exit\n"); err != nil {
 				t.Fatal(err)
 			}
@@ -91,7 +93,7 @@ func TestConsoleRestartRightAfterACrash(t *testing.T) {
 	<-c.done //nolint:errcheck // its terminal sees the host gone
 	c.done <- nil
 	out := &streamtest.SyncBuffer{}
-	err := Run(t.Context(), []string{"--", resumeOption, id}, strings.NewReader(""), out, out)
+	err := Run(t.Context(), resumeInConsole(id), strings.NewReader(""), out, out)
 	if code, ok := errors.AsType[*agentrun.ExitCodeError](err); !ok || code.Code != 1 {
 		t.Fatalf("Run = %v: want refused with exit 1 and nothing more to print", err)
 	}

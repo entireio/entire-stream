@@ -98,27 +98,6 @@ func (d *fakeDriver) got() (prompts []string, answers []Answer, interrupts int) 
 	return slices.Clone(d.prompts), slices.Clone(d.answers), d.interrupts
 }
 
-// attachTerm attaches a test terminal to h on an in-memory connection.
-func attachTerm(h *host) *testTerm {
-	a, b := net.Pipe()
-	term := &testTerm{conn: b}
-	go func() {
-		dec := json.NewDecoder(bufio.NewReader(b))
-		for {
-			var m wireMsg
-			if dec.Decode(&m) != nil {
-				return
-			}
-			term.mu.Lock()
-			term.msgs = append(term.msgs, m)
-			term.msgs = append(term.msgs, m.Lines...) // a history's lines count as shown
-			term.mu.Unlock()
-		}
-	}()
-	h.attach(a)
-	return term
-}
-
 // testTerm is a terminal on the host's in-memory connection.
 type testTerm struct {
 	conn net.Conn
@@ -158,17 +137,41 @@ type hostRig struct {
 	done    chan error
 }
 
-// startHost runs a host for consoleID with web control on (unless
-// noWeb), its console model as o says, and one terminal attached.
-func startHost(t *testing.T, o streamtest.ConsoleOptions, noWeb bool) *hostRig {
+// startHost runs a host for consoleID with one terminal attached; opts
+// change the host before it runs.
+func startHost(t *testing.T, opts ...func(*host)) *hostRig {
 	t.Helper()
 	dir := streamtest.Checkout(t)
-	console, api := streamtest.NewConsole(t, o)
-	return startHostOn(t, dir, console, api, noWeb)
+	console, api := streamtest.NewConsole(t, streamtest.ConsoleOptions{})
+	return startHostOn(t, dir, console, api, opts...)
+}
+
+// keeping makes a host's message list keep n entries.
+func keeping(n int) func(*host) { return func(h *host) { h.msgs = newMsgList(n) } }
+
+// newTerm attaches a terminal to h that records what it is sent.
+func newTerm(h *host) *testTerm {
+	a, b := net.Pipe()
+	term := &testTerm{conn: b}
+	go func() {
+		dec := json.NewDecoder(bufio.NewReader(b))
+		for {
+			var m wireMsg
+			if dec.Decode(&m) != nil {
+				return
+			}
+			term.mu.Lock()
+			term.msgs = append(term.msgs, m)
+			term.msgs = append(term.msgs, m.Lines...) // a state's permissions count as shown
+			term.mu.Unlock()
+		}
+	}()
+	h.attach(a)
+	return term
 }
 
 // startHostOn runs startHost's host on checkout dir and console.
-func startHostOn(t *testing.T, dir string, console *streamtest.Console, api string, noWeb bool) *hostRig {
+func startHostOn(t *testing.T, dir string, console *streamtest.Console, api string, opts ...func(*host)) *hostRig {
 	t.Helper()
 	streamtest.LiveEnv(t, dir, "", api, t.TempDir())
 	project, err := ResolveCheckout(t.Context(), ".")
@@ -179,14 +182,17 @@ func startHostOn(t *testing.T, dir string, console *streamtest.Console, api stri
 	client := livestream.NewClient(livestream.Config{Credentials: newCredentials(Options{}, project.Repo), MinBackoff: time.Millisecond, MaxBackoff: 20 * time.Millisecond})
 	t.Cleanup(client.Close)
 	h := newHost(t.Context(), ConsoleConfig{Project: project, Status: NewStatus(io.Discard, "Claude", "claude", ""),
-		Agent: "Claude", Product: "Claude Code", Program: "claude", AgentName: "claude-code", SessionID: consoleID, Web: !noWeb, Driver: d, Machine: "devbox"}, client)
+		Agent: "Claude", Product: "Claude Code", Program: "claude", AgentName: "claude-code", SessionID: consoleID, Driver: d, Machine: "devbox"}, client)
+	for _, o := range opts {
+		o(h)
+	}
 	if err := h.connect(); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.Start(t.Context(), consoleID, false, h.onReport); err != nil {
 		t.Fatal(err)
 	}
-	term := attachTerm(h)
+	term := newTerm(h)
 	r := &hostRig{h: h, console: console, driver: d, term: term, done: make(chan error, 1)}
 	go func() { r.done <- h.run() }()
 	t.Cleanup(func() {
@@ -230,7 +236,7 @@ func (r *hostRig) syncWeb(t *testing.T) {
 }
 
 func TestHostPromptsFromTerminalAndWeb(t *testing.T) {
-	r := startHost(t, streamtest.ConsoleOptions{}, false)
+	r := startHost(t)
 	r.term.send(t, wireMsg{Type: msgPrompt, Text: "fix the flaky test"})
 	streamtest.WaitFor(t, "the terminal prompt", func() bool { p, _, _ := r.driver.got(); return len(p) == 1 })
 	seq := r.console.WebPrompt(consoleID, "also run the linter")
@@ -245,14 +251,13 @@ func TestHostPromptsFromTerminalAndWeb(t *testing.T) {
 	r.term.wait(t, "the web prompt shown", func(m wireMsg) bool {
 		return m.Line != nil && m.Line.Kind == "prompt" && m.Line.Via == "web" && m.Line.Text == "also run the linter"
 	})
-	// Claude takes both in: prompt.read for each, the web one with its seq.
+	// The turn takes both in: prompt.read for each at its start, the web
+	// one with its seq.
 	r.driver.emit(Report{Kind: ReportTurnStart, Version: "2.1.333"})
-	r.driver.emit(Report{Kind: ReportRead, Text: "fix the flaky test"})
-	r.driver.emit(Report{Kind: ReportRead, Text: "also run the linter"})
 	r.driver.emit(Report{Kind: ReportTurnEnd, Reason: TurnCompleted})
 	streamtest.WaitFor(t, "the control events", func() bool { return len(r.console.HostEvents(consoleID)) >= 6 })
 	want := []string{"terminal.attached", "prompt.sent", "turn.start", "prompt.read", "prompt.read", "turn.end"}
-	if got := r.console.HostEvents(consoleID); !slices.Equal(got[:6], want) {
+	if got := r.console.HostEvents(consoleID); !slices.Equal(got, want) {
 		t.Fatalf("events %v, want %v", got, want)
 	}
 	// The terminal's prompt.sent is the host's, the web one's the server's
@@ -265,12 +270,19 @@ func TestHostPromptsFromTerminalAndWeb(t *testing.T) {
 	if want := []string{fmt.Sprintf(`{"seq":%d,"via":"web"}`, seq), `{"via":"terminal"}`}; !slices.Equal(sent, want) {
 		t.Fatalf("prompt.sent %q, want %q", sent, want)
 	}
+	var read []string
+	for _, b := range r.console.EventBodies(consoleID, "prompt.read") {
+		read = append(read, string(b))
+	}
+	if want := []string{`{}`, fmt.Sprintf(`{"seq":%d}`, seq)}; !slices.Equal(read, want) {
+		t.Fatalf("prompt.read %q, want %q", read, want)
+	}
 }
 
 // A prompt sent while a turn runs is written at once, not queued, and
 // says Claude reads it after the current step.
 func TestHostMidTurnPromptWrittenAtOnce(t *testing.T) {
-	r := startHost(t, streamtest.ConsoleOptions{}, false)
+	r := startHost(t)
 	r.driver.emit(Report{Kind: ReportTurnStart})
 	r.term.send(t, wireMsg{Type: msgPrompt, Text: "also say BANANA"})
 	streamtest.WaitFor(t, "the mid-turn prompt written", func() bool { p, _, _ := r.driver.got(); return len(p) == 1 })
@@ -279,10 +291,35 @@ func TestHostMidTurnPromptWrittenAtOnce(t *testing.T) {
 	})
 }
 
+// /clear from the terminal or the web is refused with one line; the agent
+// never gets it, and the web's is still acked (nothing left to redeliver).
+func TestHostClearRefused(t *testing.T) {
+	r := startHost(t)
+	streamtest.WaitFor(t, "the channel", func() bool { return r.console.Connected(consoleID) })
+	r.term.send(t, wireMsg{Type: msgPrompt, Text: "/clear"})
+	seq := r.console.WebPrompt(consoleID, "/clear")
+	streamtest.WaitFor(t, "the web /clear acked", func() bool { return slices.Equal(r.console.Acks(), []int64{seq}) })
+	r.syncWeb(t)
+	streamtest.WaitFor(t, "both refused", func() bool {
+		r.term.mu.Lock()
+		defer r.term.mu.Unlock()
+		n := 0
+		for _, m := range r.term.msgs {
+			if m.Line != nil && m.Line.Kind == lineNotice && m.Line.Text == clearRefused {
+				n++
+			}
+		}
+		return n == 2
+	})
+	if p, _, _ := r.driver.got(); !slices.Equal(p, []string{syncPrompt}) {
+		t.Fatalf("prompts %q: /clear must not reach the agent", p)
+	}
+}
+
 // A reconnect replays the snapshot; nothing already written is written
 // again.
 func TestHostNoPromptTwiceAcrossReconnect(t *testing.T) {
-	r := startHost(t, streamtest.ConsoleOptions{}, false)
+	r := startHost(t)
 	r.console.WebPrompt(consoleID, "one")
 	streamtest.WaitFor(t, "one", func() bool { p, _, _ := r.driver.got(); return len(p) == 1 })
 	r.console.Drop(consoleID)
@@ -299,7 +336,7 @@ func TestHostNoPromptTwiceAcrossReconnect(t *testing.T) {
 // A web interrupt for the running turn interrupts; a stale one doesn't.
 // turn.end says who interrupted.
 func TestHostWebInterrupt(t *testing.T) {
-	r := startHost(t, streamtest.ConsoleOptions{}, false)
+	r := startHost(t)
 	r.driver.emit(Report{Kind: ReportTurnStart})
 	turn := r.term.wait(t, "the turn", func(m wireMsg) bool { return m.Turn != nil && m.Turn.Active }).Turn.ID
 	r.console.WebInterrupt(consoleID, "01STALE")
@@ -327,61 +364,6 @@ func TestHostWebInterrupt(t *testing.T) {
 	r.term.wait(t, "the notice", func(m wireMsg) bool { return m.Line != nil && m.Line.Text == "Interrupted from the web" })
 }
 
-// --no-web: the host refuses web prompts, interrupts and answers, and
-// reports webControl false (entire-api then refuses the page's actions
-// with 409 web_control_off).
-func TestHostNoWebRefusesTheWeb(t *testing.T) {
-	r := startHost(t, streamtest.ConsoleOptions{}, true)
-	r.driver.emit(Report{Kind: ReportTurnStart})
-	streamtest.WaitFor(t, "the channel", func() bool { return r.console.Connected(consoleID) })
-	r.console.WebPrompt(consoleID, "from the web")
-	r.console.WebInterrupt(consoleID, "")
-	r.syncWeb(t)
-	if p, a, n := r.driver.got(); !slices.Equal(p, []string{syncPrompt}) || len(a) != 0 || n != 0 || len(r.console.Acks()) != 0 {
-		t.Fatalf("prompts %q, answers %v, interrupts %d, acks %v: want none", p, a, n, r.console.Acks())
-	}
-	// No notice: entire-api refuses the page's actions before they reach
-	// the host, and the status says view-only (the terminal's lines come
-	// in order: the sync prompt's after any notice).
-	r.term.wait(t, "the sync prompt shown", func(m wireMsg) bool { return m.Line != nil && m.Line.Text == syncPrompt })
-	r.term.mu.Lock()
-	notices := 0
-	for _, m := range r.term.msgs {
-		if m.Line != nil && m.Line.Kind == lineFailure && m.Line.Text == "Web control is off for this session: view only" {
-			notices++
-		}
-	}
-	r.term.mu.Unlock()
-	if notices != 0 {
-		t.Fatalf("%d web_control_off notices, want none", notices)
-	}
-	streamtest.WaitFor(t, "a state", func() bool { return r.console.LastState(consoleID) != nil })
-	var st struct {
-		WebControl bool `json:"webControl"`
-	}
-	if err := json.Unmarshal(r.console.LastState(consoleID), &st); err != nil {
-		t.Fatal(err)
-	}
-	if st.WebControl {
-		t.Fatal("a --no-web host reported webControl true")
-	}
-}
-
-// An entire-api from before the console: the session runs, its prompts
-// are written, and nothing is sent to the missing routes.
-func TestHostOldServerRunsWithoutTheWeb(t *testing.T) {
-	r := startHost(t, streamtest.ConsoleOptions{Old: true}, false)
-	r.term.wait(t, "the old-server notice", func(m wireMsg) bool {
-		return m.Line != nil && m.Line.Kind == "failure" && strings.Contains(m.Line.Text, "doesn't support web control")
-	})
-	r.term.send(t, wireMsg{Type: msgPrompt, Text: "hello"})
-	streamtest.WaitFor(t, "the prompt", func() bool { p, _, _ := r.driver.got(); return len(p) == 1 })
-	r.term.wait(t, "the status", func(m wireMsg) bool { return m.Status != nil && m.Status.WebControl == "unsupported" })
-	if r.console.LastState(consoleID) != nil || len(r.console.HostEvents(consoleID)) != 0 {
-		t.Fatal("a host on an old server called the console routes")
-	}
-}
-
 func permissionReport(id string) Report {
 	return Report{Kind: ReportPermission, Permission: Permission{RequestID: id, Tool: "Bash", Summary: "git push", Subagent: "Explore: find the race"}}
 }
@@ -389,7 +371,7 @@ func permissionReport(id string) Report {
 // Terminal first: the host allows; the web's later deny changes nothing;
 // the API gets the host's outcome, via terminal.
 func TestHostPermissionTerminalFirstWins(t *testing.T) {
-	r := startHost(t, streamtest.ConsoleOptions{}, false)
+	r := startHost(t)
 	r.driver.emit(Report{Kind: ReportTurnStart})
 	r.driver.emit(permissionReport("req-1"))
 	card := r.term.wait(t, "the card", func(m wireMsg) bool { return m.Permission != nil && m.Permission.Outcome == "" }).Permission
@@ -415,7 +397,7 @@ func TestHostPermissionTerminalFirstWins(t *testing.T) {
 // Web first: the host applies the web's deny; the terminal's later allow
 // changes nothing; the terminal shows "Denied on web".
 func TestHostPermissionWebFirstWins(t *testing.T) {
-	r := startHost(t, streamtest.ConsoleOptions{}, false)
+	r := startHost(t)
 	r.driver.emit(Report{Kind: ReportTurnStart})
 	r.driver.emit(permissionReport("req-2"))
 	streamtest.WaitFor(t, "the open", func() bool { return len(r.console.Opened(consoleID)) == 1 })
@@ -437,7 +419,7 @@ func TestHostPermissionWebFirstWins(t *testing.T) {
 // The turn ends before an answer: the request expires, at the API and in
 // the terminal, and a late answer is ignored.
 func TestHostPermissionExpiresAtTurnEnd(t *testing.T) {
-	r := startHost(t, streamtest.ConsoleOptions{}, false)
+	r := startHost(t)
 	r.driver.emit(Report{Kind: ReportTurnStart})
 	r.driver.emit(permissionReport("req-3"))
 	r.driver.emit(Report{Kind: ReportTurnEnd, Reason: TurnInterrupted})
@@ -458,7 +440,7 @@ func TestHostPermissionExpiresAtTurnEnd(t *testing.T) {
 
 // A secret in the summary never leaves the host.
 func TestHostPermissionSummaryRedacted(t *testing.T) {
-	r := startHost(t, streamtest.ConsoleOptions{}, false)
+	r := startHost(t)
 	r.driver.emit(Report{Kind: ReportTurnStart})
 	secret := "sk-ant-api03-" + strings.Repeat("A", 90)
 	r.driver.emit(Report{Kind: ReportPermission, Permission: Permission{RequestID: "req-4", Tool: "Bash", Summary: "curl -H 'x-api-key: " + secret + "'"}})
@@ -506,7 +488,7 @@ func TestHostChannelRefusedForGood(t *testing.T) {
 			dir := streamtest.Checkout(t)
 			console, api := streamtest.NewConsole(t, streamtest.ConsoleOptions{})
 			console.RefuseChannel(status)
-			r := startHostOn(t, dir, console, api, false)
+			r := startHostOn(t, dir, console, api)
 			r.term.wait(t, "the refusal", func(m wireMsg) bool {
 				return m.Line != nil && strings.HasPrefix(m.Line.Text, "Web control is off: the server refused this session's channel")
 			})
@@ -525,7 +507,7 @@ func TestHostChannelRefusedForGood(t *testing.T) {
 // A turn the host didn't start (a background task's, or one Claude began
 // on its own) is a turn all the same: turn.start, then turn.end.
 func TestHostAcceptsATurnItDidNotStart(t *testing.T) {
-	r := startHost(t, streamtest.ConsoleOptions{}, false)
+	r := startHost(t)
 	r.driver.emit(Report{Kind: ReportTurnStart})
 	turn := r.term.wait(t, "the turn", func(m wireMsg) bool { return m.Turn != nil && m.Turn.Active }).Turn.ID
 	r.driver.emit(Report{Kind: ReportTurnEnd, Reason: TurnCompleted})
@@ -549,7 +531,7 @@ func TestHostChannelBusyIsRetried(t *testing.T) {
 	dir := streamtest.Checkout(t)
 	console, api := streamtest.NewConsole(t, streamtest.ConsoleOptions{})
 	console.RefuseChannel(http.StatusTooManyRequests)
-	r := startHostOn(t, dir, console, api, false)
+	r := startHostOn(t, dir, console, api)
 	r.term.wait(t, "the drop", func(m wireMsg) bool { return m.Line != nil && strings.Contains(m.Line.Text, "Reconnecting") })
 	console.RefuseChannel(0)
 	streamtest.WaitFor(t, "connected", func() bool { return console.Connected(consoleID) })
@@ -619,14 +601,14 @@ func TestHostEndsTheAgentWhenItsContextEnds(t *testing.T) {
 	t.Cleanup(client.Close)
 	ctx, cancel := context.WithCancel(t.Context())
 	h := newHost(ctx, ConsoleConfig{Project: project, Status: NewStatus(io.Discard, "Claude", "claude", ""), Agent: "Claude",
-		Program: "claude", SessionID: consoleID, Web: true, Driver: d, Machine: "devbox"}, client)
+		Program: "claude", SessionID: consoleID, Driver: d, Machine: "devbox"}, client)
 	if err := h.connect(); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.Start(ctx, consoleID, false, h.onReport); err != nil {
 		t.Fatal(err)
 	}
-	attachTerm(h) // its terminal.attached says the loop runs
+	newTerm(h) // its terminal.attached says the loop runs
 	done := make(chan error, 1)
 	go func() { done <- h.run() }()
 	streamtest.WaitFor(t, "the loop", func() bool { return slices.Contains(console.HostEvents(consoleID), "terminal.attached") })
@@ -661,7 +643,7 @@ func TestHostLoopNeverWaitsForTheDeliverer(t *testing.T) {
 	client := livestream.NewClient(livestream.Config{Credentials: newCredentials(Options{}, project.Repo)})
 	t.Cleanup(client.Close)
 	h := newHost(t.Context(), ConsoleConfig{Project: project, Status: NewStatus(io.Discard, "Claude", "claude", ""), Agent: "Claude",
-		Program: "claude", SessionID: consoleID, Web: true, Driver: newFakeDriver(), Machine: "devbox"}, client)
+		Program: "claude", SessionID: consoleID, Driver: newFakeDriver(), Machine: "devbox"}, client)
 	t.Cleanup(h.cancel)
 	console.HoldAcks(true)
 	t.Cleanup(func() { console.HoldAcks(false) })
@@ -688,14 +670,14 @@ func TestHostLoopNeverWaitsForTheDeliverer(t *testing.T) {
 }
 
 // A failure carries the values that mean something for it: the minimum
-// version only for a version failure (host_gone's had it).
+// version only for a version failure, never the agent's stderr.
 func TestHostFailureValues(t *testing.T) {
 	t.Parallel()
 	h := newHost(t.Context(), ConsoleConfig{Project: &Checkout{Repo: "/r"}, Status: NewStatus(io.Discard, "Claude", "claude", ""),
 		Agent: "Claude", Program: "claude", SessionID: consoleID, Machine: "devbox", MinVersion: "2.1.333"}, nil)
 	t.Cleanup(h.cancel)
-	if v := h.failure(Failure{Kind: FailHostGone}).Values(); v["minVersion"] != "" || v["machine"] != "devbox" {
-		t.Fatalf("host_gone values %v", v)
+	if v := h.failure(Failure{Kind: FailClaudeExited, LastErrorLine: "boom"}).Values(); v["minVersion"] != "" || v["machine"] != "devbox" || len(v) != 3 {
+		t.Fatalf("claude_exited values %v", v)
 	}
 	if v := h.failure(Failure{Kind: FailClaudeVersion, Version: "2.1.300"}).Values(); v["minVersion"] != "2.1.333" {
 		t.Fatalf("claude_version values %v", v)
@@ -705,7 +687,7 @@ func TestHostFailureValues(t *testing.T) {
 // The host reports the agent's mode, version and model (from its turns)
 // and its running subagents, in its state and on the status line.
 func TestHostReportsTheAgent(t *testing.T) {
-	r := startHost(t, streamtest.ConsoleOptions{}, false)
+	r := startHost(t)
 	r.driver.emit(Report{Kind: ReportTurnStart, Version: "2.1.333", PermissionMode: "auto", ModeLabel: "Auto mode", Model: "claude-haiku-5-5"})
 	r.driver.emit(Report{Kind: ReportSubagents, Subagents: []RunningSubagent{{ID: "t1", Description: "find the race", Type: "Explore", ToolUseID: "toolu_A"}}})
 	var st struct {
@@ -744,14 +726,14 @@ func TestHostReportsTheAgent(t *testing.T) {
 // the channel comes back.
 func TestHostForbiddenIsConfirmed(t *testing.T) {
 	t.Run("confirmed", func(t *testing.T) {
-		r := startHost(t, streamtest.ConsoleOptions{}, false)
+		r := startHost(t)
 		streamtest.WaitFor(t, "the channel", func() bool { return r.console.Connected(consoleID) })
 		r.console.RefuseState(http.StatusForbidden)
 		r.console.Forbid(consoleID)
 		r.term.wait(t, "web control off", func(m wireMsg) bool { return m.Status != nil && m.Status.WebControl == "off" })
 	})
 	t.Run("transient", func(t *testing.T) {
-		r := startHost(t, streamtest.ConsoleOptions{}, false)
+		r := startHost(t)
 		streamtest.WaitFor(t, "the channel", func() bool { return r.console.Connected(consoleID) })
 		r.console.RefuseState(http.StatusServiceUnavailable)
 		r.console.Forbid(consoleID)
@@ -764,12 +746,12 @@ func TestHostForbiddenIsConfirmed(t *testing.T) {
 	// The channel keeps being forbidden while host/state is allowed:
 	// the host reconnects with a growing wait, not in a tight loop.
 	t.Run("repeated", func(t *testing.T) {
-		r := startHost(t, streamtest.ConsoleOptions{}, false)
+		r := startHost(t)
 		streamtest.WaitFor(t, "the channel", func() bool { return r.console.Connected(consoleID) })
 		r.console.ForbidChannel(true)
 		r.console.Forbid(consoleID)
 		time.Sleep(2 * time.Second)
-		if n := r.console.Connects(consoleID); n > 8 {
+		if n := r.console.Connects(consoleID); n > 25 { // the tests' backoff: 1 ms doubling up to 200 ms
 			t.Fatalf("%d channel connects in 2s: the forbidden channel is retried in a tight loop", n)
 		}
 		r.console.ForbidChannel(false)
@@ -777,75 +759,170 @@ func TestHostForbiddenIsConfirmed(t *testing.T) {
 	})
 }
 
-// Claude never echoes a slash command as typed: a custom one comes back
-// as its expanded prompt, a local one as its reply. Either marks the
-// pending command read when Claude takes it in, in order; a prompt still
-// pending when its turn ends is read then.
-func TestHostSlashPromptsAreRead(t *testing.T) {
-	r := startHost(t, streamtest.ConsoleOptions{}, false)
+// A prompt written while a turn runs (a web one, a slash command Claude
+// never echoes) is read at that turn's end, before turn.end.
+func TestHostMidTurnPromptReadAtTurnEnd(t *testing.T) {
+	r := startHost(t)
 	streamtest.WaitFor(t, "the channel", func() bool { return r.console.Connected(consoleID) })
-	reads := func() []string {
-		var out []string
-		for _, b := range r.console.EventBodies(consoleID, "prompt.read") {
-			out = append(out, string(b))
-		}
-		return out
+	r.driver.emit(Report{Kind: ReportTurnStart, Version: "2.1.333"})
+	seq := r.console.WebPrompt(consoleID, "/cost")
+	streamtest.WaitFor(t, "/cost written", func() bool { p, _, _ := r.driver.got(); return len(p) == 1 })
+	r.driver.emit(Report{Kind: ReportTurnEnd, Reason: TurnCompleted})
+	streamtest.WaitFor(t, "turn.end", func() bool { return r.console.EventBody(consoleID, "turn.end") != nil })
+	got := r.console.HostEvents(consoleID)
+	if !slices.Equal(got[len(got)-2:], []string{"prompt.read", "turn.end"}) {
+		t.Fatalf("events %v: want prompt.read right before turn.end", got)
 	}
-	hello := r.console.WebPrompt(consoleID, "/hello")
-	streamtest.WaitFor(t, "/hello written", func() bool { p, _, _ := r.driver.got(); return len(p) == 1 })
-	r.driver.emit(Report{Kind: ReportTurnStart, Version: "2.1.333"})
-	r.driver.emit(Report{Kind: ReportRead, Text: "Say hello to the team"})
-	want := []string{fmt.Sprintf(`{"seq":%d}`, hello)}
-	streamtest.WaitFor(t, "/hello read before its turn ends", func() bool { return slices.Equal(reads(), want) })
-	r.driver.emit(Report{Kind: ReportTurnEnd, Reason: TurnCompleted})
+	if b := string(r.console.EventBody(consoleID, "prompt.read")); b != fmt.Sprintf(`{"seq":%d}`, seq) {
+		t.Fatalf("prompt.read %s", b)
+	}
+}
 
-	cost := r.console.WebPrompt(consoleID, "/cost")
-	streamtest.WaitFor(t, "/cost written", func() bool { p, _, _ := r.driver.got(); return len(p) == 2 })
-	r.driver.emit(Report{Kind: ReportTurnStart, Version: "2.1.333"})
-	r.driver.emit(Report{Kind: ReportOutput, Text: "Total cost: $0.00"})
-	want = append(want, fmt.Sprintf(`{"seq":%d}`, cost))
-	streamtest.WaitFor(t, "/cost read on its reply", func() bool { return slices.Equal(reads(), want) })
-	r.driver.emit(Report{Kind: ReportTurnEnd, Reason: TurnCompleted})
+// An expired login is a state the host retries on its retry policy until
+// it works: a transcript stream's 401 alone, with the channel still up,
+// recovers too, and the channel is left as it was.
+func TestHostLoginRetriedUntilItWorks(t *testing.T) {
+	r := startHost(t)
+	streamtest.WaitFor(t, "the channel", func() bool { return r.console.Connected(consoleID) })
+	r.console.SetUnauthorized(true)
+	r.h.post(evChannel{errTranscript401})
+	r.term.wait(t, "login expired", func(m wireMsg) bool { return m.Line != nil && strings.HasPrefix(m.Line.Text, "Entire login expired") })
+	r.console.SetUnauthorized(false)
+	r.term.wait(t, "login back", func(m wireMsg) bool {
+		return m.Line != nil && m.Line.Text == "Entire login works again; the web can see and control this session"
+	})
+	if n := r.console.Connects(consoleID); n != 1 {
+		t.Fatalf("%d channel connects: the channel, still up, must not be opened again", n)
+	}
+}
 
-	quiet := r.console.WebPrompt(consoleID, "/quiet")
-	streamtest.WaitFor(t, "/quiet written", func() bool { p, _, _ := r.driver.got(); return len(p) == 3 })
-	r.driver.emit(Report{Kind: ReportTurnStart, Version: "2.1.333"})
-	r.driver.emit(Report{Kind: ReportTurnEnd, Reason: TurnCompleted})
-	want = append(want, fmt.Sprintf(`{"seq":%d}`, quiet))
-	streamtest.WaitFor(t, "/quiet read at its turn's end, before turn.end", func() bool {
-		got := r.console.HostEvents(consoleID)
-		return slices.Equal(reads(), want) && slices.Equal(got[len(got)-2:], []string{"prompt.read", "turn.end"})
+// line is an agent message of one text line.
+func line(text string) Report {
+	return Report{Kind: ReportMessage, Message: Message{Role: "assistant", Parts: []Part{{Kind: partText, Text: text}}}}
+}
+
+// added waits until the host's message list numbered n entries.
+func (r *hostRig) added(t *testing.T, n int64) {
+	t.Helper()
+	streamtest.WaitFor(t, fmt.Sprintf("%d entries", n), func() bool {
+		r.h.msgs.mu.Lock()
+		defer r.h.msgs.mu.Unlock()
+		return r.h.msgs.next-1 >= n
 	})
 }
 
-// An unavailable command is a failure event for the page too, with just
-// the command.
-func TestHostCommandUnavailableIsSent(t *testing.T) {
-	r := startHost(t, streamtest.ConsoleOptions{}, false)
-	streamtest.WaitFor(t, "the channel", func() bool { return r.console.Connected(consoleID) })
-	r.console.WebPrompt(consoleID, "/help")
-	streamtest.WaitFor(t, "/help written", func() bool { p, _, _ := r.driver.got(); return len(p) == 1 })
-	r.driver.emit(Report{Kind: ReportTurnStart, Version: "2.1.333"})
-	r.driver.emit(Report{Kind: ReportOutput, Text: "/help isn't available in this environment.", Unavailable: true})
-	r.term.wait(t, "the terminal's failure", func(m wireMsg) bool {
-		return m.Line != nil && m.Line.Text == "/help isn't available here; run it in Claude directly"
-	})
-	want := `{"kind":"command_unavailable","values":{"command":"/help"}}`
-	streamtest.WaitFor(t, "the failure event", func() bool {
-		b := r.console.EventBodies(consoleID, "failure")
-		return len(b) == 1 && string(b[0]) == want
-	})
-	r.driver.emit(Report{Kind: ReportTurnEnd, Reason: TurnCompleted})
-	if strings.Contains(string(r.console.LastState(consoleID)), "command_unavailable") {
-		t.Fatal("an unavailable command became the session's last error")
+func (r *hostRig) entries() int64 {
+	r.h.msgs.mu.Lock()
+	defer r.h.msgs.mu.Unlock()
+	return r.h.msgs.next - 1
+}
+
+// A terminal that stops reading is never dropped and never holds the host
+// up: the session goes on, and once it reads again it gets the state and
+// the kept entries, up to the latest, and is still attached.
+func TestHostSlowTerminalCatchesUp(t *testing.T) {
+	r := startHost(t, keeping(5))
+	a, b := net.Pipe() // nobody reads b yet: the writer blocks on its first write
+	r.h.attach(a)
+	base := r.entries()
+	for i := range 30 {
+		r.driver.emit(line(fmt.Sprintf("line %d", i)))
+	}
+	r.added(t, base+30)
+	// The host went on meanwhile: the first terminal saw it all.
+	r.term.wait(t, "the last line on the first terminal", func(m wireMsg) bool { return m.Line != nil && m.Line.Text == "line 29" })
+	slow := &testTerm{conn: b}
+	go func() {
+		dec := json.NewDecoder(bufio.NewReader(b))
+		for {
+			var m wireMsg
+			if dec.Decode(&m) != nil {
+				return
+			}
+			slow.mu.Lock()
+			slow.msgs = append(slow.msgs, m)
+			slow.mu.Unlock()
+		}
+	}()
+	slow.wait(t, "the last line on the slow terminal", func(m wireMsg) bool { return m.Line != nil && m.Line.Text == "line 29" })
+	slow.mu.Lock()
+	states := 0
+	for _, m := range slow.msgs {
+		if m.Type == msgState {
+			states++
+		}
+	}
+	slow.mu.Unlock()
+	if states == 0 { // on attaching, and again if it fell behind before its first write
+		t.Fatalf("no state: %+v", slow.msgs)
+	}
+	// Still attached: what it types reaches the agent, and it sees it.
+	slow.send(t, wireMsg{Type: msgPrompt, Text: "still here"})
+	slow.wait(t, "its prompt", func(m wireMsg) bool { return m.Line != nil && m.Line.Text == "still here" })
+}
+
+// Two terminals both see a permission and its resolution; the first
+// answer wins, the other changes nothing.
+func TestHostTwoTerminalsSeeAPermission(t *testing.T) {
+	r := startHost(t)
+	other := newTerm(r.h)
+	r.driver.emit(Report{Kind: ReportTurnStart})
+	r.driver.emit(permissionReport("req-7"))
+	for _, tt := range []*testTerm{r.term, other} {
+		tt.wait(t, "the card", func(m wireMsg) bool {
+			return m.Permission != nil && m.Permission.RequestID == "req-7" && m.Permission.Outcome == ""
+		})
+	}
+	other.send(t, wireMsg{Type: msgAnswer, RequestID: "req-7", Allow: true})
+	streamtest.WaitFor(t, "the answer", func() bool { _, a, _ := r.driver.got(); return len(a) == 1 })
+	r.term.send(t, wireMsg{Type: msgAnswer, RequestID: "req-7", Reason: "too late"})
+	r.syncTerm(t)
+	if _, a, _ := r.driver.got(); len(a) != 1 || !a[0].Allow {
+		t.Fatalf("answers %+v, want the first, an allow", a)
+	}
+	for _, tt := range []*testTerm{r.term, other} {
+		tt.wait(t, "the resolution", func(m wireMsg) bool {
+			return m.Permission != nil && m.Permission.RequestID == "req-7" && m.Permission.Outcome == "Allowed in terminal"
+		})
+	}
+}
+
+// A terminal attaching after more entries than are kept gets the state
+// (the status, and a permission opened before the kept entries and still
+// open) and then the kept entries, up to the latest.
+func TestHostFreshTerminalAfterManyEntries(t *testing.T) {
+	r := startHost(t, keeping(5))
+	r.driver.emit(Report{Kind: ReportTurnStart})
+	r.driver.emit(permissionReport("req-9"))
+	for i := range 20 {
+		r.driver.emit(line(fmt.Sprintf("line %d", i)))
+	}
+	r.term.wait(t, "the last line", func(m wireMsg) bool { return m.Line != nil && m.Line.Text == "line 19" })
+	late := newTerm(r.h)
+	late.wait(t, "the last line", func(m wireMsg) bool { return m.Line != nil && m.Line.Text == "line 19" })
+	late.mu.Lock()
+	defer late.mu.Unlock()
+	first := late.msgs[0]
+	if first.Type != msgState || first.Status == nil || first.Status.Phase != phaseActive ||
+		len(first.Lines) != 1 || first.Lines[0].Permission.RequestID != "req-9" {
+		t.Fatalf("first message %+v, want the state with the open permission", first)
+	}
+	var shown []string
+	for _, m := range late.msgs[2:] { // after the state and its permission
+		if m.Line != nil {
+			shown = append(shown, m.Line.Text)
+		}
+	}
+	if len(shown) > 5 || shown[len(shown)-1] != "line 19" || slices.Contains(shown, "line 0") {
+		t.Fatalf("lines %q, want the kept ones, up to line 19", shown)
 	}
 }
 
 // Two terminals on one session: a prompt typed in one shows in the
 // other, and either answers a permission (the first answer wins).
 func TestHostTwoTerminalsSeeEachOther(t *testing.T) {
-	r := startHost(t, streamtest.ConsoleOptions{}, false)
-	b := attachTerm(r.h)
+	r := startHost(t)
+	b := newTerm(r.h)
 	streamtest.WaitFor(t, "two terminals", func() bool {
 		return strings.Count(strings.Join(r.console.HostEvents(consoleID), " "), "terminal.attached") == 2
 	})
@@ -864,8 +941,8 @@ func TestHostTwoTerminalsSeeEachOther(t *testing.T) {
 // A terminal that detaches leaves the session running: Claude isn't
 // ended, the control log says so, and web prompts are still written.
 func TestHostDetachKeepsRunning(t *testing.T) {
-	r := startHost(t, streamtest.ConsoleOptions{}, false)
-	r.term.wait(t, "the history", func(m wireMsg) bool { return m.Type == msgHistory && m.Ref == "claude:"+consoleID })
+	r := startHost(t)
+	r.term.wait(t, "the history", func(m wireMsg) bool { return m.Type == msgState && m.Ref == "claude:"+consoleID })
 	r.term.send(t, wireMsg{Type: msgDetach})
 	r.term.wait(t, "detached", func(m wireMsg) bool { return m.Type == msgDetached })
 	streamtest.WaitFor(t, "terminal.detached", func() bool { return slices.Contains(r.console.HostEvents(consoleID), "terminal.detached") })
@@ -887,13 +964,13 @@ func TestHostDetachKeepsRunning(t *testing.T) {
 // A terminal that attaches once the session ended (the host shutting
 // down) hears so at once: no hang.
 func TestHostAttachAfterTheEnd(t *testing.T) {
-	r := startHost(t, streamtest.ConsoleOptions{}, false)
+	r := startHost(t)
 	r.term.send(t, wireMsg{Type: msgPrompt, Text: "/exit"})
 	if err := <-r.done; err != nil {
 		t.Fatal(err)
 	}
 	r.done <- nil // for the cleanup
-	late := attachTerm(r.h)
+	late := newTerm(r.h)
 	late.wait(t, "the end", func(m wireMsg) bool { return m.Type == msgEnded })
 }
 
@@ -901,11 +978,11 @@ func TestHostAttachAfterTheEnd(t *testing.T) {
 // its attach decided the loop ran just before the loop ended and finish
 // turned the waiting terminals away.
 func TestHostAttachRacingTheEnd(t *testing.T) {
-	r := startHost(t, streamtest.ConsoleOptions{}, false)
+	r := startHost(t)
 	ended := make(chan struct{})
 	r.h.beforeAttach = func() { <-ended } // the attach found the loop running; it ends now
 	late := make(chan *testTerm, 1)
-	go func() { late <- attachTerm(r.h) }()
+	go func() { late <- newTerm(r.h) }()
 	r.term.send(t, wireMsg{Type: msgPrompt, Text: "/exit"})
 	if err := <-r.done; err != nil {
 		t.Fatal(err)
@@ -920,7 +997,7 @@ func TestHostAttachRacingTheEnd(t *testing.T) {
 // its writer, as the host's process exits right after it (and closes the
 // connection).
 func TestHostCloseTerminalsWaitsForTheEnd(t *testing.T) {
-	r := startHost(t, streamtest.ConsoleOptions{}, false)
+	r := startHost(t)
 	host, slow := net.Pipe() // slow isn't read until the session ended
 	t.Cleanup(func() { _ = slow.Close() })
 	r.h.attach(host)
@@ -953,53 +1030,23 @@ func TestHostCloseTerminalsWaitsForTheEnd(t *testing.T) {
 	}
 }
 
-// After /clear, every attached terminal is attached to the new session.
-func TestHostClearAttachesEveryTerminal(t *testing.T) {
-	const next = "9d1e8c70-2a4b-4f6e-8c0d-1e2f3a4b5c6d"
-	r := startHost(t, streamtest.ConsoleOptions{}, false)
-	attachTerm(r.h)
-	streamtest.WaitFor(t, "two terminals", func() bool {
-		return strings.Count(strings.Join(r.console.HostEvents(consoleID), " "), "terminal.attached") == 2
-	})
-	r.driver.emit(Report{Kind: ReportCleared, SessionID: next})
-	streamtest.WaitFor(t, "both attached to the new session", func() bool {
-		return strings.Count(strings.Join(r.console.HostEvents(next), " "), "terminal.attached") == 2
-	})
-}
-
 // A terminal that stops reading never holds its writer (nor its
-// connection): dropped for a full buffer, its connection closes at once;
-// closed by the host, its writer gives up on the queue after termFlush.
+// connection): ended by the host, its writer gives up after termFlush.
 func TestTermConnStuckTerminalIsReleased(t *testing.T) {
 	flush := termFlush
 	termFlush = 100 * time.Millisecond
 	t.Cleanup(func() { termFlush = flush })
-	stuck := func(t *testing.T, drop func(c *termConn)) {
-		t.Helper()
-		a, b := net.Pipe() // b is never read: the writer blocks on its first message
-		t.Cleanup(func() { _ = b.Close() })
-		c := newTermConn(a, 4)
-		done := make(chan struct{})
-		go func() { defer close(done); c.write() }()
-		drop(c)
-		select {
-		case <-done:
-		case <-time.After(5 * time.Second):
-			t.Fatal("the writer is still blocked on a terminal that stopped reading")
-		}
+	a, b := net.Pipe() // b is never read: the writer blocks on its first message
+	t.Cleanup(func() { _ = b.Close() })
+	l := newMsgList(10)
+	l.add(textEntry("x"))
+	c := newTermConn(a, wireMsg{})
+	done := make(chan struct{})
+	go func() { defer close(done); c.write(l) }()
+	c.end(&wireMsg{Type: msgEnded})
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the writer is still blocked on a terminal that stopped reading")
 	}
-	t.Run("buffer full", func(t *testing.T) {
-		stuck(t, func(c *termConn) {
-			for range 10 {
-				c.send(wireMsg{Type: msgStatus})
-			}
-		})
-	})
-	t.Run("closed", func(t *testing.T) {
-		stuck(t, func(c *termConn) {
-			c.send(wireMsg{Type: msgStatus})
-			c.send(wireMsg{Type: msgEnded})
-			c.close()
-		})
-	})
 }

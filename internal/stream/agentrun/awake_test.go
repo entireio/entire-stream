@@ -45,7 +45,7 @@ func inhibitorPID(t *testing.T, record string) (int, string) {
 
 // The host keeps the machine awake from a turn's start to its end.
 func TestHostKeepsAwakeDuringATurn(t *testing.T) {
-	r := startHost(t, streamtest.ConsoleOptions{}, false)
+	r := startHost(t)
 	record := fakeInhibitor(t)
 	r.driver.emit(Report{Kind: ReportTurnStart})
 	pid, _ := inhibitorPID(t, record)

@@ -3,23 +3,23 @@ package agentrun
 // The host-client protocol: JSON lines over the local connection (an
 // in-memory pipe in PR 1, the per-user socket in PR 2).
 //
-// Host → client: history (the conversation so far, then the pending
-// permission), message, permission, turn, status, commands.
+// Host → client: state (first, and after falling behind: the status and
+// the permissions still open from before the kept entries), then the
+// message list's entries: message, permission, turn, status.
 // Client → host: prompt, answer, interrupt, detach.
 
 // wireMsg is one line of either direction.
 type wireMsg struct {
 	Type string `json:"type"`
 	// host → client
-	Lines      []wireMsg       `json:"lines,omitempty"` // history: earlier messages and permissions, in order
+	Lines      []wireMsg       `json:"lines,omitempty"` // state: the open permissions from before the kept entries
 	Line       *Line           `json:"line,omitempty"`
 	Permission *PermissionView `json:"permission,omitempty"`
 	Turn       *TurnView       `json:"turn,omitempty"`
 	Status     *StatusView     `json:"status,omitempty"`
-	Commands   []SlashCommand  `json:"commands,omitempty"`
 	Code       int             `json:"code,omitempty"`    // ended: the agent's exit status when it failed
-	Ref        string          `json:"ref,omitempty"`     // history: the session's reference (claude:<id>), to reattach
-	Machine    string          `json:"machine,omitempty"` // history: the host's machine and checkout, for a host gone
+	Ref        string          `json:"ref,omitempty"`     // state: the session's reference (claude:<id>), to reattach
+	Machine    string          `json:"machine,omitempty"` // state: the host's machine and checkout, for a host gone
 	Path       string          `json:"path,omitempty"`
 	// client → host
 	Text      string `json:"text,omitempty"`
@@ -65,12 +65,11 @@ type StatusView struct {
 }
 
 const (
-	msgHistory    = "history"
+	msgState      = "state"
 	msgMessage    = "message"
 	msgPermission = "permission"
 	msgTurn       = "turn"
 	msgStatus     = "status"
-	msgCommands   = "commands"
 	msgPrompt     = "prompt"
 	msgAnswer     = "answer"
 	msgInterrupt  = "interrupt"

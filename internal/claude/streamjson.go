@@ -14,37 +14,29 @@ type OutputKind int
 
 const (
 	OutInit       OutputKind = iota + 1 // a turn starts: Init
-	OutCommands                         // command descriptions changed: Init.Commands
-	OutReplay                           // Claude took a prompt in: Text
 	OutMessage                          // an assistant or user message: Message
 	OutPermission                       // a can_use_tool request: Permission
 	OutTasks                            // the background tasks: Tasks
 	OutResult                           // the turn ended: Result
-	OutLocal                            // a local command's reply: Text, Unavailable
-	OutReset                            // /clear: the session continues as Text
+	OutLocal                            // a local command's reply (or Claude's "not available"): Text
 	OutSubagents                        // the subagents running now: Subagents
 )
 
 type Output struct {
-	Kind        OutputKind
-	Init        Init
-	Text        string
-	Unavailable bool
-	Message     Message
-	Permission  Permission
-	Tasks       []Task
-	Result      Result
-	Subagents   []Subagent
+	Kind       OutputKind
+	Init       Init
+	Text       string
+	Message    Message
+	Permission Permission
+	Tasks      []Task
+	Result     Result
+	Subagents  []Subagent
 }
 
 type Init struct {
 	Version, PermissionMode, SessionID string
-	Model                              string    // the turn's model
-	Commands                           []Command // without Hidden
-	Hidden                             []string  // terminal_slash_commands: need Claude's own UI
+	Model                              string // the turn's model
 }
-
-type Command struct{ Name, Description string }
 
 type Message struct {
 	Role     string // assistant, user
@@ -95,39 +87,27 @@ type Result struct {
 }
 
 // streamReader turns stdout lines into Outputs, remembering what later
-// lines refer to: subagents by task, command descriptions, the session.
+// lines refer to: subagents by task.
 type streamReader struct {
-	session      string
-	reset        bool
-	subagents    map[string]string // task_id → description
-	byToolUse    map[string]string // Agent tool_use_id → description
-	descriptions map[string]string // command → description
-	running      []Subagent        // the subagents running now, oldest first
-	hidden       []string
-	commands     []string
+	subagents map[string]string // task_id → description
+	byToolUse map[string]string // Agent tool_use_id → description
+	running   []Subagent        // the subagents running now, oldest first
 }
 
 type line struct {
-	Type           string   `json:"type"`
-	Subtype        string   `json:"subtype"`
-	SessionID      string   `json:"session_id"`
-	Version        string   `json:"claude_code_version"`
-	PermissionMode string   `json:"permissionMode"`
-	Model          string   `json:"model"`
-	SubagentType   string   `json:"subagent_type"`
-	Backgrounded   bool     `json:"is_backgrounded"`
-	SlashCommands  []string `json:"slash_commands"`
-	TerminalOnly   []string `json:"terminal_slash_commands"`
-	Commands       []struct {
-		Name        string `json:"name"`
-		Description string `json:"description"`
-	} `json:"commands"`
-	Message      *rawMessage     `json:"message"`
-	Parent       *string         `json:"parent_tool_use_id"`
-	AgentID      string          `json:"agent_id"`
-	IsReplay     bool            `json:"isReplay"`
-	LocalRun     json.RawMessage `json:"local_command_run"`
-	LocalOutcome *struct {
+	Type           string          `json:"type"`
+	Subtype        string          `json:"subtype"`
+	SessionID      string          `json:"session_id"`
+	Version        string          `json:"claude_code_version"`
+	PermissionMode string          `json:"permissionMode"`
+	Model          string          `json:"model"`
+	SubagentType   string          `json:"subagent_type"`
+	Backgrounded   bool            `json:"is_backgrounded"`
+	Message        *rawMessage     `json:"message"`
+	Parent         *string         `json:"parent_tool_use_id"`
+	AgentID        string          `json:"agent_id"`
+	LocalRun       json.RawMessage `json:"local_command_run"`
+	LocalOutcome   *struct {
 		Kind string `json:"kind"`
 	} `json:"local_command_outcome"`
 	TaskID      string `json:"task_id"`
@@ -164,33 +144,10 @@ func (r *streamReader) parse(data []byte) []Output {
 		return nil
 	}
 	var out []Output
-	// A session ID that couldn't name a session (a path, a device name)
-	// never becomes the one /clear continues as: the host names its state
-	// files after it.
-	if l.SessionID != "" && validSessionID(l.SessionID) == nil {
-		if r.reset && r.session != "" && l.SessionID != r.session {
-			out = append(out, Output{Kind: OutReset, Text: l.SessionID})
-			r.reset = false
-		}
-		if r.session == "" || !r.reset {
-			r.session = l.SessionID
-		}
-	}
 	switch {
-	case l.Type == "conversation_reset":
-		r.reset = true // the new ID comes with the next line's session_id
 	case l.Type == typeSystem && l.Subtype == "init":
-		r.commands, r.hidden = l.SlashCommands, l.TerminalOnly
 		out = append(out, Output{Kind: OutInit, Init: Init{Version: l.Version, PermissionMode: l.PermissionMode, Model: l.Model,
-			SessionID: l.SessionID, Commands: r.commandList(), Hidden: l.TerminalOnly}})
-	case l.Type == typeSystem && l.Subtype == "commands_changed":
-		if r.descriptions == nil {
-			r.descriptions = map[string]string{}
-		}
-		for _, c := range l.Commands {
-			r.descriptions[c.Name] = c.Description
-		}
-		out = append(out, Output{Kind: OutCommands, Init: Init{Commands: r.commandList()}})
+			SessionID: l.SessionID}})
 	case l.Type == typeSystem && l.Subtype == "task_started" && l.TaskType == "local_agent":
 		if r.subagents == nil {
 			r.subagents, r.byToolUse = map[string]string{}, map[string]string{}
@@ -223,11 +180,9 @@ func (r *streamReader) message(l line) []Output {
 	text := contentText(l.Message.Content)
 	switch {
 	case l.LocalOutcome != nil && l.LocalOutcome.Kind == "unavailable_headless":
-		return []Output{{Kind: OutLocal, Text: text, Unavailable: true}}
+		return []Output{{Kind: OutLocal, Text: text}}
 	case len(l.LocalRun) > 0 || l.Message.Model == "<synthetic>":
 		return []Output{{Kind: OutLocal, Text: strings.TrimSpace(stripTags(text))}}
-	case l.IsReplay:
-		return []Output{{Kind: OutReplay, Text: text}}
 	}
 	m := Message{Role: l.Message.Role, Blocks: blocks(l.Message.Content)}
 	if l.Parent != nil {
@@ -235,18 +190,6 @@ func (r *streamReader) message(l line) []Output {
 		m.Subagent = r.byToolUse[m.Parent]
 	}
 	return []Output{{Kind: OutMessage, Message: m}}
-}
-
-// commandList is the commands Claude offers, without those that need its
-// own UI, with the descriptions known so far.
-func (r *streamReader) commandList() []Command {
-	var out []Command
-	for _, c := range r.commands {
-		if !slices.Contains(r.hidden, c) {
-			out = append(out, Command{Name: c, Description: r.descriptions[c]})
-		}
-	}
-	return out
 }
 
 func result(subtype string, terminal *string) Result {

@@ -1271,7 +1271,8 @@ Edge cases, checks and tidying.
     transcript (a host that crashed between its ack and its write). Why: the
     host loses such a prompt rather than doubling it; the page should say
     so. Where: the page, from `prompt.sent` without a matching
-    `prompt.read`.
+    `prompt.read`. (`prompt.read` is coarse since v1: a turn's start or end
+    reads every prompt written, with no matching of Claude's echoes.)
 
 - **117. Token-by-token console replies.** _(Console)_ What: stream Claude's
     partial messages to the page. Why: the transcript, the only uploaded
@@ -1293,8 +1294,9 @@ Edge cases, checks and tidying.
 
 - **121. The terminal's status line and viewers.** _(Console)_ What: a
     right-aligned status line and `web: open` (who views) once the channel
-    carries viewers. Why: the terminal prints status as lines today. Where:
-    `agentrun/client.go`.
+    carries viewers. Why: the terminal prints status as lines today (v1's
+    minimal view: lines, the y/n prompt, the status line, the input).
+    Where: `agentrun/client.go`.
 
 - **122. Background shells outside Claude's process group.** _(Console)_
     What: stop shells Claude started with `setsid` at the session's end.
@@ -1304,13 +1306,6 @@ Edge cases, checks and tidying.
 - **123. The console as the default.** _(Console)_ What: make `--console`
     the default for `entire stream claude` once proven. Why: one way to run
     Claude. Where: `internal/stream/claude`.
-
-- **124. The console's login recovery when only the transcript's client
-    refused.** _(Console)_ What: a 401 on the transcript's stream (not the
-    channel) is shown as an expired login and recovered when the channel
-    next connects; a channel that never drops (it reconnects at least every
-    50 s) recovers it then. Why: the two clients share no state. Where:
-    `agentrun/console.go` (`following.restart`).
 
 - **125. Waiting for a session not open yet.** _(Console)_ What: a new
     session's control routes answer `404 no_live_session` until its first
@@ -1357,3 +1352,17 @@ Edge cases, checks and tidying.
     and uncommitted changes there, the agent's credentials and tool access,
     resuming from the transcript, sandboxing and cost, and what happens to
     the local copy. Its own spec, spike and plan.
+
+- **130. `/clear` in the console.** _(Console)_ What: follow Claude into
+    the session `/clear` starts (stream it, move the host and its channel,
+    log `session.cleared`). Why: v1 refuses `/clear` in the console ("exit
+    and start a new console"); following it was cut to keep the host to one
+    session. Where: `agentrun/host.go` (`writePrompt`), `internal/claude`'s
+    reader (`conversation_reset`), the old implementation in git history
+    (before the v1 cuts).
+
+- **131. The slash-command menu.** _(Console)_ What: the page's command
+    menu and the terminal's Tab completion, from Claude's command list.
+    Why: cut from v1 (typed commands go through as they are). Where:
+    `internal/claude`'s reader (`slash_commands`, `commands_changed`),
+    host/state, the page.

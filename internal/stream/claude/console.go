@@ -116,21 +116,16 @@ func skipsPermissions(args []string) bool {
 	return false
 }
 
-// resumedConsole is the session claude's arguments resume when it is a
-// console session of this checkout: resuming it runs the console again.
-func resumedConsole(ctx context.Context, args []string) (string, bool) {
+// runningHost is the session claude's arguments resume (claude:<id>)
+// when its host runs on this machine: entire stream claude:<id>
+// reattaches to it, from any folder. Any other --resume without --console
+// is the plain stream.
+func runningHost(args []string) (agentrun.HostEntry, bool) {
 	c := scanClaudeArgs(args)
 	if !c.hasResume || !uuidPattern.MatchString(c.resume) {
-		return "", false
+		return agentrun.HostEntry{}, false
 	}
-	if _, running := agentrun.FindHost(c.resume); running {
-		return c.resume, true // its host runs on this machine: from any folder
-	}
-	project, err := agentrun.ResolveCheckout(ctx, ".")
-	if err != nil {
-		return "", false // the passive command says why
-	}
-	return c.resume, agentrun.IsConsoleSession(project.Repo, c.resume)
+	return agentrun.FindHost(c.resume)
 }
 
 // checkClaude finds claude and refuses a missing or too old one with the
@@ -171,18 +166,6 @@ func runConsole(ctx context.Context, o claudeOptions, in io.Reader, out, errout 
 		return err
 	}
 	return console(ctx, o, id, false, in, out, errout)
-}
-
-// resumeConsole is entire stream claude:<id> (claude -- --resume <id>) for
-// a console session: it resumes in a new session host. (PR 2: attaches
-// to the session's running host first.)
-func resumeConsole(ctx context.Context, o claudeOptions, id string, in io.Reader, out, errout io.Writer) error {
-	rest := withoutResume(o.args)
-	if err := checkConsoleArgs(rest); err != nil {
-		return err
-	}
-	o.args = rest
-	return console(ctx, o, id, true, in, out, errout)
 }
 
 // console checks claude, starts the session's host (this command again,
@@ -234,9 +217,6 @@ func host(ctx context.Context, o claudeOptions, id string, resume bool, errout i
 	if err != nil {
 		return err
 	}
-	if resume && !o.noWeb && agentrun.SavedNoWeb(project.Repo, id) {
-		o.noWeb = true // it ran with --no-web: still view-only
-	}
 	status := agentrun.NewStatus(errout, "Claude", claudeBinName, "")
 	dir := agentrun.LaunchDir(project.Repo)
 	nudge := make(chan struct{}, 1)
@@ -248,17 +228,9 @@ func host(ctx context.Context, o claudeOptions, id string, resume bool, errout i
 	d := &consoleDriver{bin: bin, dir: dir, args: o.args, nudge: nudge, cfg: cfg}
 	return agentrun.RunConsole(ctx, agentrun.ConsoleConfig{
 		Options: o.Options, Project: project, Status: status, Agent: "Claude", Product: "Claude Code", Program: claudeBinName, AgentName: agentName,
-		SessionID: id, Resume: resume, Web: !o.noWeb, Driver: d, SkipsPermissions: skipsPermissions(o.args),
+		SessionID: id, Resume: resume, Driver: d, SkipsPermissions: skipsPermissions(o.args),
 		MinVersion: agent.MinConsoleVersion, Update: claudeUpdate, Install: claudeInstall, Out: errout, Handshake: os.Stdout,
-		Follow: func(ctx context.Context, id string, st *agentrun.LinkStarter, end <-chan struct{}) error {
-			session := session
-			if id != session.ID { // the session /clear continued in, in the same folder
-				next, err := agent.Expect(cfg, dir, id)
-				if err != nil {
-					return fmt.Errorf("the cleared Claude session's next: %w", err)
-				}
-				session = next
-			}
+		Follow: func(ctx context.Context, _ string, st *agentrun.LinkStarter, end <-chan struct{}) error {
 			if err := agent.Follow(ctx, cfg, session, st, end); err != nil {
 				return fmt.Errorf("follow Claude session %s: %w", session.ID, err)
 			}
@@ -358,25 +330,13 @@ func (d *consoleDriver) Exit() agentrun.AgentExit {
 
 // report maps the headless Claude's output to the console's terms.
 func report(o agent.Output) (agentrun.Report, bool) {
-	cmds := func(cs []agent.Command) []agentrun.SlashCommand {
-		out := make([]agentrun.SlashCommand, 0, len(cs))
-		for _, c := range cs {
-			out = append(out, agentrun.SlashCommand{Name: c.Name, Description: c.Description})
-		}
-		return out
-	}
 	switch o.Kind {
 	case agent.OutInit:
 		if !agent.VersionAtLeast(o.Init.Version, agent.MinConsoleVersion) {
 			return agentrun.Report{Kind: agentrun.ReportTooOld, Version: o.Init.Version}, true
 		}
 		return agentrun.Report{Kind: agentrun.ReportTurnStart, Version: o.Init.Version, PermissionMode: o.Init.PermissionMode,
-			ModeLabel: modeLabel(o.Init.PermissionMode), Model: o.Init.Model,
-			Commands: cmds(o.Init.Commands), Hidden: o.Init.Hidden}, true
-	case agent.OutCommands:
-		return agentrun.Report{Kind: agentrun.ReportCommands, Commands: cmds(o.Init.Commands)}, true
-	case agent.OutReplay:
-		return agentrun.Report{Kind: agentrun.ReportRead, Text: o.Text}, true
+			ModeLabel: modeLabel(o.Init.PermissionMode), Model: o.Init.Model}, true
 	case agent.OutMessage:
 		m := agentrun.Message{Role: o.Message.Role, Parent: o.Message.Parent, Subagent: o.Message.Subagent}
 		for _, b := range o.Message.Blocks {
@@ -400,15 +360,13 @@ func report(o agent.Output) (agentrun.Report, bool) {
 	case agent.OutResult:
 		return agentrun.Report{Kind: agentrun.ReportTurnEnd, Reason: agentrun.TurnReason(o.Result.Reason)}, true
 	case agent.OutLocal:
-		return agentrun.Report{Kind: agentrun.ReportOutput, Text: o.Text, Unavailable: o.Unavailable}, true
+		return agentrun.Report{Kind: agentrun.ReportOutput, Text: o.Text}, true
 	case agent.OutSubagents:
 		r := agentrun.Report{Kind: agentrun.ReportSubagents, Subagents: []agentrun.RunningSubagent{}}
 		for _, s := range o.Subagents {
 			r.Subagents = append(r.Subagents, agentrun.RunningSubagent{ID: s.ID, Description: s.Description, Type: s.Type, ToolUseID: s.ToolUseID, Background: s.Background})
 		}
 		return r, true
-	case agent.OutReset:
-		return agentrun.Report{Kind: agentrun.ReportCleared, SessionID: o.Text}, true
 	}
 	return agentrun.Report{}, false
 }

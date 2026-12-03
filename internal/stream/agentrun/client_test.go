@@ -74,7 +74,8 @@ func (r *clientRig) next(t *testing.T) wireMsg {
 func TestClientRendersTheSession(t *testing.T) {
 	r := runClient(t)
 	r.hostSends(t,
-		wireMsg{Type: msgHistory, Lines: []wireMsg{{Type: msgMessage, Line: &Line{Kind: "prompt", Text: "fix the flaky test in codex_test.go"}}}},
+		wireMsg{Type: msgState},
+		wireMsg{Type: msgMessage, Line: &Line{Kind: "prompt", Text: "fix the flaky test in codex_test.go"}},
 		wireMsg{Type: msgMessage, Line: &Line{Kind: "tool", Text: "Agent Explore: find the race"}},
 		wireMsg{Type: msgMessage, Line: &Line{Kind: "tool", Text: "Grep t.Parallel", Depth: 1}},
 		wireMsg{Type: msgMessage, Line: &Line{Kind: "text", Text: "The test races on …"}},
@@ -88,7 +89,7 @@ func TestClientRendersTheSession(t *testing.T) {
 		"  ⎿ ● Grep t.Parallel\n" +
 		"Claude: The test races on …\n" +
 		"› (web) also run vet  (sent · Claude reads it after the current step)\n" +
-		"⚠ Permission: Bash `git push` — [a]llow [d]eny   (also on entire.com)\n" +
+		"⚠ Permission: Bash `git push` — allow? [y/n]   (also on entire.com)\n" +
 		"✗ Claude stopped: boom\n  → Run entire stream claude:s1 in /r on m\n" +
 		"· active · web control: on\n"
 	waitOutput(t, r, want)
@@ -97,15 +98,15 @@ func TestClientRendersTheSession(t *testing.T) {
 func TestClientAnswersThePendingPermission(t *testing.T) {
 	r := runClient(t)
 	r.hostSends(t, wireMsg{Type: msgPermission, Permission: &PermissionView{RequestID: "r1", Tool: "Bash", Summary: "git push"}})
-	waitOutput(t, r, "⚠ Permission: Bash `git push` — [a]llow [d]eny\n") // the card is in: the client knows it waits
-	typeIn(t, r, "d not on main\n")
+	waitOutput(t, r, "⚠ Permission: Bash `git push` — allow? [y/n]\n") // the card is in: the client knows it waits
+	typeIn(t, r, "n not on main\n")
 	if m := r.next(t); m.Type != msgAnswer || m.RequestID != "r1" || m.Allow || m.Reason != "not on main" {
 		t.Fatalf("sent %+v", m)
 	}
 	r.hostSends(t, wireMsg{Type: msgPermission, Permission: &PermissionView{RequestID: "r1", Tool: "Bash", Summary: "git push", Outcome: "Denied in terminal"}})
-	waitOutput(t, r, "⚠ Permission: Bash `git push` — [a]llow [d]eny\n✗ Bash `git push`: Denied in terminal\n")
-	typeIn(t, r, "d\n") // no permission waits now: a prompt
-	if m := r.next(t); m.Type != msgPrompt || m.Text != "d" {
+	waitOutput(t, r, "⚠ Permission: Bash `git push` — allow? [y/n]\n✗ Bash `git push`: Denied in terminal\n")
+	typeIn(t, r, "n\n") // no permission waits now: a prompt
+	if m := r.next(t); m.Type != msgPrompt || m.Text != "n" {
 		t.Fatalf("sent %+v", m)
 	}
 }
@@ -128,7 +129,7 @@ func TestClientCtrlDDetaches(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := runClient(t)
-			r.hostSends(t, wireMsg{Type: msgHistory, Ref: "claude:s1"})
+			r.hostSends(t, wireMsg{Type: msgState, Ref: "claude:s1"})
 			detach(r)
 			if m := r.next(t); m.Type != msgDetach {
 				t.Fatalf("sent %+v, want detach", m)
@@ -141,20 +142,6 @@ func TestClientCtrlDDetaches(t *testing.T) {
 			r.done <- nil
 			waitOutput(t, r, "Detached. Session keeps running. Reattach: entire stream claude:s1\n")
 		})
-	}
-}
-
-func TestClientCompletesCommands(t *testing.T) {
-	t.Parallel()
-	c := &termClient{commands: []SlashCommand{{Name: "review"}, {Name: "release-notes"}, {Name: "greet"}}}
-	for _, tt := range []struct {
-		in, want string
-		ok       bool
-	}{{"/gr", "/greet ", true}, {"/rev", "/review ", true}, {"/re", "", false}, {"hello", "", false}} {
-		got, _, ok := c.complete(tt.in, len(tt.in), '\t')
-		if ok != tt.ok || got != tt.want {
-			t.Errorf("complete(%q) = %q, %v; want %q, %v", tt.in, got, ok, tt.want, tt.ok)
-		}
 	}
 }
 
@@ -230,7 +217,7 @@ func TestClientStatusLine(t *testing.T) {
 // terminal says so, with how to resume, on lines of their own.
 func TestClientHostGone(t *testing.T) {
 	r := runClient(t)
-	r.hostSends(t, wireMsg{Type: msgHistory, Ref: "claude:s1", Machine: "devbox", Path: "/r"})
+	r.hostSends(t, wireMsg{Type: msgState, Ref: "claude:s1", Machine: "devbox", Path: "/r"})
 	if err := r.host.Close(); err != nil {
 		t.Fatal(err)
 	}

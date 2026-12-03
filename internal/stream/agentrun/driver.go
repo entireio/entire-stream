@@ -32,34 +32,28 @@ type Historian interface {
 type ReportKind int
 
 const (
-	ReportTurnStart  ReportKind = iota + 1 // a turn started: Version, PermissionMode, Commands, Hidden
-	ReportCommands                         // the command list changed: Commands
-	ReportRead                             // the agent took a prompt in: Text
+	ReportTurnStart  ReportKind = iota + 1 // a turn started: Version, PermissionMode, ModeLabel, Model
 	ReportMessage                          // Message
 	ReportPermission                       // Permission
 	ReportTasks                            // the background tasks now: Tasks
 	ReportTurnEnd                          // Reason
-	ReportOutput                           // a local command's reply: Text, Unavailable
-	ReportCleared                          // the session continues as SessionID
+	ReportOutput                           // a local command's reply: Text
 	ReportTooOld                           // the agent's Version is below what the console needs: Version
 	ReportSubagents                        // the subagents running now: Subagents
 )
 
 // Report is one thing the agent did, in the console's terms.
 type Report struct {
-	Kind                               ReportKind
-	Text                               string
-	Unavailable                        bool
-	Version, PermissionMode, SessionID string
-	ModeLabel                          string // PermissionMode as the terminal shows it ("Auto mode")
-	Model                              string
-	Subagents                          []RunningSubagent
-	Commands                           []SlashCommand
-	Hidden                             []string // commands that need the agent's own UI
-	Message                            Message
-	Permission                         Permission
-	Tasks                              []BackgroundTask
-	Reason                             TurnReason
+	Kind                    ReportKind
+	Text                    string
+	Version, PermissionMode string
+	ModeLabel               string // PermissionMode as the terminal shows it ("Auto mode")
+	Model                   string
+	Subagents               []RunningSubagent
+	Message                 Message
+	Permission              Permission
+	Tasks                   []BackgroundTask
+	Reason                  TurnReason
 }
 
 // RunningSubagent is a subagent the agent runs; Background when it
@@ -77,12 +71,6 @@ const (
 	TurnInterrupted TurnReason = "interrupted"
 	TurnFailed      TurnReason = "failed"
 )
-
-// SlashCommand is one of the agent's slash commands, for completion.
-type SlashCommand struct {
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
-}
 
 // BackgroundTask is a task the agent runs in the background (host/state's
 // backgroundTasks: Command is what it runs, or its description).

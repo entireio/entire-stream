@@ -26,24 +26,14 @@ func TestFailureCatalogue(t *testing.T) {
 	}{
 		{with(FailClaudeExited, func(f *Failure) { f.LastErrorLine = "Error: API key revoked" }),
 			"Claude stopped: Error: API key revoked", "Run " + ref + " in /home/dev/widgets on devbox"},
-		{with(FailHostGone, nil), "Session ended unexpectedly on devbox", "Run " + ref + " in /home/dev/widgets"},
+		{with(FailClaudeExited, nil), "Claude stopped", "Run " + ref + " in /home/dev/widgets on devbox"},
 		{with(FailOffline, nil), "Offline · devbox: the session is paused there", "Wake the machine or check its connection; it reconnects by itself"},
-		{with(FailNetwork, nil), "Reconnecting to Entire… (your session keeps running here)", ""},
-		{with(FailNetwork, func(f *Failure) { f.Long = true }), "Reconnecting to Entire… (your session keeps running here)", "Check your connection; nothing is lost, it resumes where it left off"},
-		{with(FailPromptUndelivered, nil), "Not delivered", "Resend on entire.com"},
 		{with(FailLoginExpired, nil), "Entire login expired. Your session keeps running here, but the web can't see or control it", "Run entire login in any terminal; it resumes by itself"},
-		{with(FailOtherWindow, func(f *Failure) { f.Outcome = "Allowed in terminal" }), "Allowed in terminal", ""},
-		{with(FailOtherWindow, func(f *Failure) { f.Outcome = "Denied on web" }), "Denied on web", ""},
-		{with(FailPermissionExpired, nil), "Expired: the turn ended before an answer", "Claude will ask again if it still needs it"},
-		{with(FailHostConnected, nil), "This session is already running on devbox", "Run " + ref + " there to attach; entire stream list --live shows where"},
-		{with(FailHostConnected, func(f *Failure) { f.Stale = true }), "The previous host on devbox stopped; Entire will release the session within a minute. Try again shortly", ""},
+		{with(FailAlreadyRunning, nil), "This session is already running on devbox", "Run " + ref + " there to attach; entire stream list --live shows where"},
+		{with(FailAlreadyRunning, func(f *Failure) { f.Stale = true }), "The previous host on devbox stopped; Entire will release the session within a minute. Try again shortly", ""},
 		{with(FailClaudeVersion, func(f *Failure) { f.Version = "2.1.300" }), "Claude Code 2.1.300 found; the console needs ≥ 2.1.333", "Run claude update, then rerun entire stream claude --console"},
 		{with(FailClaudeVersion, nil), "Claude Code not found on PATH; the console needs ≥ 2.1.333", "Install it (curl -fsSL https://claude.ai/install.sh | bash), then rerun entire stream claude --console"},
 		{with(FailRepoNotOnboarded, nil), "This repo isn't on Entire yet", "Run entire repo mirror add /gh/acme/widgets, then check it with entire repo view --json (" + OnboardDocs + ")"},
-		{with(FailCommandUnavailable, func(f *Failure) { f.Command = "/config" }), "/config isn't available here; run it in Claude directly", ""},
-		{with(FailCommandUnavailable, func(f *Failure) { f.Command = "/resume" }), "/resume isn't available here; run " + ref + " instead", ""},
-		{with(FailWebControlOff, nil), "Web control is off for this session: view only", "Type in the terminal on devbox, or restart with entire stream claude --console (without --no-web)"},
-		{with(FailOldServer, nil), "This Entire server doesn't support web control yet; the web can watch but not type", ""},
 	} {
 		what, fix := tt.f.Message()
 		if what != tt.what || fix != tt.fix {
@@ -52,13 +42,14 @@ func TestFailureCatalogue(t *testing.T) {
 	}
 }
 
-// The control log gets the contract's value keys only, never an empty one.
+// The control log gets the contract's value keys only, never an empty one,
+// and never the agent's stderr.
 func TestFailureValues(t *testing.T) {
 	t.Parallel()
 	f := Failure{Kind: FailClaudeExited, Agent: "Claude", Program: "claude", Session: "s1", Path: "/r", Machine: "m",
-		MinVersion: "2.1.333", LastErrorLine: "boom", Outcome: "ignored"}
+		MinVersion: "2.1.333", LastErrorLine: "boom"}
 	got := f.Values()
-	want := map[string]string{"sessionId": "s1", "path": "/r", "machine": "m", "minVersion": "2.1.333", "lastErrorLine": "boom"}
+	want := map[string]string{"sessionId": "s1", "path": "/r", "machine": "m", "minVersion": "2.1.333"}
 	if len(got) != len(want) {
 		t.Fatalf("values %v, want %v", got, want)
 	}
@@ -66,9 +57,6 @@ func TestFailureValues(t *testing.T) {
 		if got[k] != v {
 			t.Fatalf("values %v, want %v", got, want)
 		}
-	}
-	if FailOldServer.Sent() || !FailClaudeExited.Sent() {
-		t.Fatal("old_server is local only; the catalogue's keys are sent")
 	}
 }
 

@@ -19,7 +19,7 @@ import (
 
 // termClient is a terminal attached to a host: it renders what the host
 // sends and sends what the person types. It holds no session state beyond
-// the pending permissions and the command list.
+// the pending permissions.
 type termClient struct {
 	agent    string
 	program  string // "claude": an *ExitCodeError names it
@@ -28,7 +28,6 @@ type termClient struct {
 	out      io.Writer // the terminal's output
 	mu       sync.Mutex
 	pending  []string // waiting permission requests, oldest first
-	commands []SlashCommand
 	status   string
 	line     *term.Terminal // nil without a terminal
 	sent     []string       // prompts sent, not yet echoed back by the host
@@ -102,7 +101,6 @@ func (c *termClient) run(_ context.Context) error {
 				io.Reader
 				io.Writer
 			}{watch, c.out}, "› ")
-			c.line.AutoCompleteCallback = c.complete
 		}
 	} else {
 		// Cooked mode: Ctrl-C is SIGINT.
@@ -243,10 +241,7 @@ func (c *termClient) closed() error {
 		if c.line != nil {
 			c.line.SetPrompt("") // the shell's prompt comes on a line of its own
 		}
-		program, session, _ := strings.Cut(ref, ":")
-		var b strings.Builder
-		PrintFailure(&b, Failure{Kind: FailHostGone, Program: program, Session: session, Machine: machine, Path: path})
-		c.print(b.String())
+		c.print("✗ Session ended unexpectedly on " + machine + "\n  → Run entire stream " + ref + " in " + path + "\n")
 		return &ExitCodeError{Code: 1, Agent: "entire stream"} // said: nothing more to print
 	case code != 0:
 		return &ExitCodeError{Code: code, Agent: c.program}
@@ -254,7 +249,8 @@ func (c *termClient) closed() error {
 	return nil
 }
 
-// answer reads text as an answer to the oldest waiting permission.
+// answer reads text as an answer to the oldest waiting permission: y
+// allows, n [reason] denies.
 func (c *termClient) answer(text string) (wireMsg, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -263,34 +259,12 @@ func (c *termClient) answer(text string) (wireMsg, bool) {
 	}
 	word, reason, _ := strings.Cut(strings.TrimSpace(text), " ")
 	switch strings.ToLower(word) {
-	case "a", "allow":
+	case "y", "yes":
 		return wireMsg{Type: msgAnswer, RequestID: c.pending[0], Allow: true}, true
-	case "d", "deny":
+	case "n", "no":
 		return wireMsg{Type: msgAnswer, RequestID: c.pending[0], Reason: strings.TrimSpace(reason)}, true
 	}
 	return wireMsg{}, false
-}
-
-// complete is Tab completion of a command the agent offers.
-func (c *termClient) complete(line string, _ int, key rune) (string, int, bool) {
-	if key != '\t' || !strings.HasPrefix(line, "/") || strings.Contains(line, " ") {
-		return "", 0, false
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	var match string
-	for _, cmd := range c.commands {
-		if strings.HasPrefix("/"+cmd.Name, line) {
-			if match != "" {
-				return "", 0, false // ambiguous
-			}
-			match = "/" + cmd.Name + " "
-		}
-	}
-	if match == "" {
-		return "", 0, false
-	}
-	return match, len(match), true
 }
 
 func (c *termClient) print(s string) {
@@ -303,12 +277,15 @@ func (c *termClient) print(s string) {
 
 func (c *termClient) render(m wireMsg) {
 	switch m.Type {
-	case msgHistory:
+	case msgState: // the session's reference, the open permissions it may not have, then the status
 		c.mu.Lock()
 		c.ref, c.machine, c.path = m.Ref, m.Machine, m.Path
 		c.mu.Unlock()
-		for _, h := range m.Lines {
-			c.render(h)
+		for _, p := range m.Lines {
+			c.render(p)
+		}
+		if m.Status != nil {
+			c.render(wireMsg{Type: msgStatus, Status: m.Status})
 		}
 	case msgMessage:
 		switch {
@@ -327,10 +304,6 @@ func (c *termClient) render(m wireMsg) {
 		c.ended, c.code = true, m.Code
 		c.mu.Unlock()
 		c.sessionEnded()
-	case msgCommands:
-		c.mu.Lock()
-		c.commands = m.Commands
-		c.mu.Unlock()
 	case msgStatus:
 		parts := []string{m.Status.Phase}
 		for _, part := range []string{m.Status.Mode, m.Status.Agent} {
@@ -390,6 +363,10 @@ func (c *termClient) format(l Line) string {
 func (c *termClient) permission(p PermissionView) {
 	c.mu.Lock()
 	if p.Outcome == "" {
+		if slices.Contains(c.pending, p.RequestID) { // shown already (a state after falling behind)
+			c.mu.Unlock()
+			return
+		}
 		c.pending = append(c.pending, p.RequestID)
 	} else {
 		for i, id := range c.pending {
@@ -420,5 +397,5 @@ func (c *termClient) permission(p PermissionView) {
 	if p.Web {
 		also = "   (also on entire.com)"
 	}
-	c.print("⚠ Permission" + who + ": " + p.Tool + " `" + p.Summary + "` — [a]llow [d]eny" + also + "\n")
+	c.print("⚠ Permission" + who + ": " + p.Tool + " `" + p.Summary + "` — allow? [y/n]" + also + "\n")
 }

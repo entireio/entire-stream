@@ -161,8 +161,8 @@ func TestConsolePermissionAnsweredInBothWindows(t *testing.T) {
 		c := startConsoleCmd(t, streamtest.ConsoleOptions{}, askScenario())
 		id := c.run.SessionID(t)
 		c.say(t, "push it")
-		c.waitOut(t, "⚠ Permission: Bash `git push` — [a]llow [d]eny   (also on entire.com)\n")
-		c.say(t, "a")
+		c.waitOut(t, "⚠ Permission: Bash `git push` — allow? [y/n]   (also on entire.com)\n")
+		c.say(t, "y")
 		c.waitOut(t, "✓ Bash `git push`: Allowed in terminal\n")
 		c.console.WebAnswer(id, "req-toolu_p", "deny", "")
 		c.waitOut(t, "Claude: done\n")
@@ -182,7 +182,7 @@ func TestConsolePermissionAnsweredInBothWindows(t *testing.T) {
 		streamtest.WaitFor(t, "opened", func() bool { return len(c.console.Opened(id)) == 1 })
 		c.console.WebAnswer(id, "req-toolu_p", "deny", "not on main")
 		c.waitOut(t, "✗ Bash `git push`: Denied on web\n")
-		c.say(t, "a") // too late: a prompt now, not an answer
+		c.say(t, "y") // too late: a prompt now, not an answer
 		if got := answerSent(t, c.run); !slices.Equal(got, []string{"deny"}) {
 			t.Fatalf("answers written %v, want one deny", got)
 		}
@@ -208,7 +208,7 @@ func TestConsoleAckBeforeWrite(t *testing.T) {
 	out := &streamtest.SyncBuffer{}
 	inR, inW := io.Pipe()
 	done := make(chan error, 1)
-	go func() { done <- Run(t.Context(), []string{"--", resumeOption, id}, inR, out, out) }() // claude:<id> of a console session
+	go func() { done <- Run(t.Context(), resumeInConsole(id), inR, out, out) }()
 	streamtest.WaitFor(t, "second written", func() bool { return slices.Contains(run.Prompts(t), "second") })
 	_ = inW.Close()
 	if err := <-done; err != nil {
@@ -219,38 +219,6 @@ func TestConsoleAckBeforeWrite(t *testing.T) {
 	}
 	if !slices.Equal(console.Acks(), []int64{2}) {
 		t.Fatalf("acks %v, want [2]", console.Acks())
-	}
-}
-
-func TestConsoleLateAckRefusedAndDropped(t *testing.T) {
-	c := startConsoleCmd(t, streamtest.ConsoleOptions{}, okTurn)
-	id := c.run.SessionID(t)
-	streamtest.WaitFor(t, "connected", func() bool { return c.console.Connected(id) })
-	c.console.WebPromptLate(id, "too late")
-	c.console.WebPrompt(id, "in time")
-	streamtest.WaitFor(t, "in time", func() bool { return slices.Contains(c.run.Prompts(t), "in time") })
-	if slices.Contains(c.run.Prompts(t), "too late") {
-		t.Fatal("an undelivered prompt was written")
-	}
-	if err := c.exit(t); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(streamtest.StatusLogs(t, c.repo), "came too late (the page offers Resend); dropped") {
-		t.Fatalf("log:\n%s", streamtest.StatusLogs(t, c.repo))
-	}
-}
-
-func TestConsoleOldServerFallsBackToStreaming(t *testing.T) {
-	c := startConsoleCmd(t, streamtest.ConsoleOptions{Old: true}, okTurn)
-	id := c.run.SessionID(t)
-	c.waitOut(t, "✗ This Entire server doesn't support web control yet; the web can watch but not type\n")
-	c.say(t, "hello")
-	c.waitOut(t, "Claude: ok\n")
-	if err := c.exit(t); err != nil {
-		t.Fatal(err)
-	}
-	if stored := c.console.Stored(id); len(stored) < 3 || stored[len(stored)-1] != streamtest.KindClose {
-		t.Fatalf("stored %v: it streams as today", stored)
 	}
 }
 
@@ -297,24 +265,6 @@ func TestConsoleNoPromptWrittenTwiceAcrossAReconnect(t *testing.T) {
 	if got := c.run.Prompts(t); !slices.Equal(got, []string{"one", "two"}) {
 		t.Fatalf("written %q", got)
 	}
-}
-
-func TestConsoleNoWebIsViewOnly(t *testing.T) {
-	c := startConsoleCmd(t, streamtest.ConsoleOptions{}, okTurn, "--no-web")
-	id := c.run.SessionID(t)
-	streamtest.WaitFor(t, "connected", func() bool { return c.console.Connected(id) })
-	c.console.WebPrompt(id, "from the web")
-	// The server's reconnect follows the prompt on the channel: once the
-	// host reconnected, it had the prompt, and a terminal prompt after it
-	// is handled after it.
-	c.console.Reconnect(id)
-	streamtest.WaitFor(t, "the reconnect", func() bool { return c.console.Connects(id) == 2 })
-	c.say(t, "from here")
-	c.waitOut(t, "Claude: ok\n")
-	if got := c.run.Prompts(t); !slices.Equal(got, []string{"from here"}) {
-		t.Fatalf("written %q", got)
-	}
-	c.waitOut(t, "web control: view-only")
 }
 
 // Each failure the terminal shows, with its fix and real values.
@@ -373,7 +323,7 @@ func TestConsoleFailureMessages(t *testing.T) {
 		streamtest.AppendTo(t, filepath.Join(run.Home, "projects", streamtest.ClaudeProjectDir(cwd), id+".jsonl"), streamtest.ClaudeLine(cwd, id, 1))
 		console.SetOtherHost(id, "01OTHERHOST", "laptop-2")
 		out := &streamtest.SyncBuffer{}
-		if err := Run(t.Context(), []string{"--console", "--", resumeOption, id}, strings.NewReader(""), out, out); err == nil {
+		if err := Run(t.Context(), resumeInConsole(id), strings.NewReader(""), out, out); err == nil {
 			t.Fatal("a second host started")
 		}
 		want := "✗ This session is already running on laptop-2\n  → Run entire stream claude:" + id + " there to attach; entire stream list --live shows where\n"
@@ -381,18 +331,16 @@ func TestConsoleFailureMessages(t *testing.T) {
 			t.Fatalf("output\n%s\nwant\n%s", out.String(), want)
 		}
 	})
+	// A command typed goes to Claude as it is; Claude's own reply says
+	// when it needs its own UI.
 	t.Run("command needs claude's own UI", func(t *testing.T) {
 		sc := okTurn
 		sc.Turns = map[string][]streamtest.FakeStep{"/help": {{Unavailable: "/help"}}, "*": {{Text: "ok"}}}
 		c := startConsoleCmd(t, streamtest.ConsoleOptions{}, sc)
-		c.say(t, "hello") // the first turn's init gives the hidden list
-		c.waitOut(t, "Claude: ok\n")
-		c.say(t, "/config")
-		c.waitOut(t, "✗ /config isn't available here; run it in Claude directly\n")
 		c.say(t, "/help")
-		c.waitOut(t, "✗ /help isn't available here; run it in Claude directly\n")
-		if slices.Contains(c.run.Prompts(t), "/config") {
-			t.Fatal("/config was sent to claude")
+		c.waitOut(t, "/help isn't available in this environment.\n")
+		if !slices.Contains(c.run.Prompts(t), "/help") {
+			t.Fatal("/help was not sent to claude")
 		}
 	})
 	t.Run("permission expired", func(t *testing.T) {
@@ -418,7 +366,7 @@ func TestConsoleFailureMessages(t *testing.T) {
 		streamtest.WaitFor(t, "connected", func() bool { return c.console.Connected(id) })
 		c.console.SetDown(true)
 		c.console.Drop(id)
-		c.waitOut(t, "✗ Reconnecting to Entire… (your session keeps running here)\n")
+		c.waitOut(t, "· Reconnecting to Entire… (your session keeps running here)\n")
 		c.console.SetDown(false)
 		c.waitOut(t, "· Reconnected to Entire\n")
 	})
@@ -456,47 +404,24 @@ func resolved(t *testing.T, dir string) string {
 	return r
 }
 
-func TestConsoleClearFollowsTheNewSession(t *testing.T) {
-	const next = "9d1e8c70-2a4b-4f6e-8c0d-1e2f3a4b5c6d"
-	sc := streamtest.ClaudeScenario{Turns: map[string][]streamtest.FakeStep{
-		"/clear": {{Reset: next}},
-		"*":      {{Text: "ok"}},
-	}}
-	c := startConsoleCmd(t, streamtest.ConsoleOptions{}, sc)
-	old := c.run.SessionID(t)
-	c.say(t, "hello")
-	c.waitOut(t, "Claude: ok\n")
+// /clear, typed in the terminal or on the web, is refused with one line;
+// Claude never gets it and the session keeps running.
+func TestConsoleClearRefused(t *testing.T) {
+	c := startConsoleCmd(t, streamtest.ConsoleOptions{}, okTurn)
+	id := c.run.SessionID(t)
+	streamtest.WaitFor(t, "connected", func() bool { return c.console.Connected(id) })
+	const refused = "· /clear isn't available in the console yet: exit and start a new console.\n"
 	c.say(t, "/clear")
-	c.waitOut(t, "· Cleared · continued in a new session ("+next+")\n")
-	c.say(t, "after the clear")
-	streamtest.WaitFor(t, "the reply after the clear", func() bool { return strings.Count(c.out.String(), "Claude: ok\n") == 2 })
-	streamtest.WaitFor(t, "the new session's channel", func() bool { return c.console.Connected(next) })
-	c.console.WebPrompt(next, "from the web")
-	streamtest.WaitFor(t, "the web prompt", func() bool { return slices.Contains(c.run.Prompts(t), "from the web") })
+	c.waitOut(t, refused)
+	c.console.WebPrompt(id, "/clear")
+	streamtest.WaitFor(t, "the web /clear refused", func() bool { return strings.Count(c.out.String(), refused) == 2 })
+	c.say(t, "still here")
+	c.waitOut(t, "Claude: ok\n")
+	if got := c.run.Prompts(t); !slices.Equal(got, []string{"still here"}) {
+		t.Fatalf("written %q: /clear must not reach Claude", got)
+	}
 	if err := c.exit(t); err != nil {
 		t.Fatal(err)
-	}
-	if s := c.console.Stored(old); len(s) == 0 || s[len(s)-1] != streamtest.KindClose {
-		t.Fatalf("old session %v: want closed", s)
-	}
-	if s := c.console.Stored(next); len(s) < 2 || s[0] != streamtest.KindOpen {
-		t.Fatalf("new session %v: want streamed", s)
-	}
-	if !slices.Contains(c.console.Events(old), "session.cleared") {
-		t.Fatalf("old session's events %v", c.console.Events(old))
-	}
-	if b := string(c.console.EventBody(old, "session.cleared")); b != `{"nextSessionId":"`+next+`"}` {
-		t.Fatalf("session.cleared %s", b)
-	}
-	// The new session: its terminal attached, no turn before its first
-	// prompt, and the same host online again (not a restart).
-	evs := c.console.HostEvents(next)
-	first, sent := slices.Index(evs, "turn.start"), slices.Index(evs, "prompt.sent")
-	if len(evs) == 0 || evs[0] != "terminal.attached" || sent < 0 || first < sent {
-		t.Fatalf("new session's events %v", evs)
-	}
-	if b := string(c.console.EventBody(next, "host.online")); strings.Contains(b, "restart") {
-		t.Fatalf("host.online %s: the same host goes on", b)
 	}
 }
 
@@ -520,41 +445,6 @@ func TestConsoleNothingLostBeforeTheSessionOpens(t *testing.T) {
 	}
 	if strings.Contains(streamtest.StatusLogs(t, c.repo), "refused") {
 		t.Fatalf("a call was dropped:\n%s", streamtest.StatusLogs(t, c.repo))
-	}
-}
-
-// A session run with --no-web stays view-only when it is resumed
-// (claude:<id>), though the flag isn't given again.
-func TestConsoleNoWebKeptOnResume(t *testing.T) {
-	c := startConsoleCmd(t, streamtest.ConsoleOptions{}, okTurn, "--no-web")
-	id := c.run.SessionID(t)
-	c.say(t, "hello")
-	c.waitOut(t, "Claude: ok\n")
-	if err := c.exit(t); err != nil {
-		t.Fatal(err)
-	}
-	out := &streamtest.SyncBuffer{}
-	inR, inW := io.Pipe()
-	done := make(chan error, 1)
-	go func() { done <- Run(t.Context(), []string{"--", resumeOption, id}, inR, out, out) }() // claude:<id>
-	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(out.String(), "web control: view-only"); time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("no view-only status:\n%s", out.String())
-		}
-	}
-	c.console.WebPrompt(id, "from the web")
-	if _, err := io.WriteString(inW, "from here\n"); err != nil {
-		t.Fatal(err)
-	}
-	streamtest.WaitFor(t, "the terminal's prompt", func() bool { return slices.Contains(c.run.Prompts(t), "from here") })
-	if err := inW.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	if slices.Contains(c.run.Prompts(t), "from the web") {
-		t.Fatal("a resumed --no-web session took a web prompt")
 	}
 }
 
@@ -598,7 +488,7 @@ func TestConsoleSubagentWhileItRuns(t *testing.T) {
 	c := startConsoleCmd(t, streamtest.ConsoleOptions{}, sc)
 	c.say(t, "explore")
 	c.waitOut(t, "● Agent find the race\n  ⎿ ● Bash go test ./...\n")
-	c.waitOut(t, "⚠ Permission (find the race): Bash `go test ./...` — [a]llow [d]eny")
+	c.waitOut(t, "⚠ Permission (find the race): Bash `go test ./...` — allow? [y/n]")
 	want := `[{"id":"task_1","description":"find the race","type":"general-purpose","toolUseId":"toolu_a"}]`
 	var st struct {
 		Subagents json.RawMessage `json:"subagents"`
@@ -606,13 +496,13 @@ func TestConsoleSubagentWhileItRuns(t *testing.T) {
 	streamtest.WaitFor(t, "the running subagent in host/state", func() bool {
 		return json.Unmarshal(c.console.LastState(c.run.SessionID(t)), &st) == nil && string(st.Subagents) == want
 	})
-	c.say(t, "a")
+	c.say(t, "y")
 	c.waitOut(t, "Claude: found it\n")
 }
 
-// Slash commands from the web are read when Claude takes them in, though
-// it never echoes them as typed: a custom one by its expansion, a local
-// one by its reply; an unavailable one is a failure event for the page.
+// Slash commands from the web go to Claude as typed, and Claude's own
+// reply is shown: a custom one's answer, a local one's output, and its
+// "not available" for one that needs its own UI. None is a failure.
 func TestConsoleWebSlashCommands(t *testing.T) {
 	sc := okTurn
 	sc.Expand = map[string]string{"/hello": "Say hello to the team"}
@@ -624,26 +514,20 @@ func TestConsoleWebSlashCommands(t *testing.T) {
 	c := startConsoleCmd(t, streamtest.ConsoleOptions{}, sc)
 	id := c.run.SessionID(t)
 	streamtest.WaitFor(t, "connected", func() bool { return c.console.Connected(id) })
-	var want []string
 	for _, p := range []struct{ prompt, out string }{
 		{"/hello", "Claude: hello team\n"},
 		{"/cost", "Total cost: $0.00"},
-		{"/help", "✗ /help isn't available here; run it in Claude directly\n"},
+		{"/help", "/help isn't available in this environment.\n"},
 	} {
-		want = append(want, fmt.Sprintf(`{"seq":%d}`, c.console.WebPrompt(id, p.prompt)))
+		c.console.WebPrompt(id, p.prompt)
 		c.waitOut(t, p.out)
 	}
-	streamtest.WaitFor(t, "every command read", func() bool {
-		var got []string
-		for _, b := range c.console.EventBodies(id, "prompt.read") {
-			got = append(got, string(b))
-		}
-		return slices.Equal(got, want)
-	})
-	streamtest.WaitFor(t, "the unavailable command's failure", func() bool {
-		b := c.console.EventBodies(id, "failure")
-		return len(b) == 1 && string(b[0]) == `{"kind":"command_unavailable","values":{"command":"/help"}}`
-	})
+	if got := c.run.Prompts(t); !slices.Equal(got, []string{"/hello", "/cost", "/help"}) {
+		t.Fatalf("written %q", got)
+	}
+	if b := c.console.EventBodies(id, "failure"); len(b) != 0 {
+		t.Fatalf("failures %q: a command's reply is no failure", b)
+	}
 }
 
 // The session host is a process of its own, not the command's: the
@@ -704,9 +588,9 @@ func TestConsoleReattachReplaysHistoryAndThePendingPermission(t *testing.T) {
 	go func() { done <- Run(t.Context(), []string{"--", resumeOption, id}, inR, out, out) }() // claude:<id>
 	streamtest.WaitFor(t, "the history", func() bool {
 		s := out.String()
-		return strings.Contains(s, "› push it\n") && strings.Contains(s, "⚠ Permission: Bash `git push` — [a]llow [d]eny")
+		return strings.Contains(s, "› push it\n") && strings.Contains(s, "⚠ Permission: Bash `git push` — allow? [y/n]")
 	})
-	if _, err := io.WriteString(inW, "a\n"); err != nil {
+	if _, err := io.WriteString(inW, "y\n"); err != nil {
 		t.Fatal(err)
 	}
 	streamtest.WaitFor(t, "allowed", func() bool { return strings.Contains(out.String(), "Allowed in terminal") })
@@ -718,8 +602,8 @@ func TestConsoleReattachReplaysHistoryAndThePendingPermission(t *testing.T) {
 	}
 }
 
-// A session resumed in a new host shows its conversation so far, from the
-// transcript.
+// A session resumed in a new host (--console -- --resume <id>) shows its
+// conversation so far, from the transcript.
 func TestConsoleResumedHostShowsTheConversation(t *testing.T) {
 	c := startConsoleCmd(t, streamtest.ConsoleOptions{}, okTurn)
 	id := c.run.SessionID(t)
@@ -732,7 +616,7 @@ func TestConsoleResumedHostShowsTheConversation(t *testing.T) {
 	out := &streamtest.SyncBuffer{}
 	inR, inW := io.Pipe()
 	done := make(chan error, 1)
-	go func() { done <- Run(t.Context(), []string{"--", resumeOption, id}, inR, out, out) }() // claude:<id>
+	go func() { done <- Run(t.Context(), resumeInConsole(id), inR, out, out) }()
 	streamtest.WaitFor(t, "the conversation", func() bool { return strings.Contains(out.String(), "› hello\nClaude: ok\n") })
 	if _, err := io.WriteString(inW, "/exit\n"); err != nil {
 		t.Fatal(err)
@@ -782,3 +666,6 @@ func TestConsoleHostEnvIsNotClaudes(t *testing.T) {
 		}
 	}
 }
+
+// resumeInConsole is entire stream claude --console -- --resume id.
+func resumeInConsole(id string) []string { return []string{"--console", "--", resumeOption, id} }

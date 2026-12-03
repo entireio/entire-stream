@@ -11,7 +11,6 @@ import (
 	"slices"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/entireio/entire-stream/internal/livestream"
 )
@@ -49,7 +48,7 @@ type fakeAcker struct {
 func (a *fakeAcker) Ack(_ context.Context, _ string, seq int64) error {
 	if a.refuse[seq] {
 		a.log = append(a.log, fmt.Sprintf("refused %d", seq))
-		return fmt.Errorf("ack: %w", livestream.ErrUndelivered)
+		return fmt.Errorf("ack: %w", &livestream.ReadError{StatusCode: 404, Code: "no_prompt"}) // refused for good
 	}
 	a.log = append(a.log, fmt.Sprintf("ack %d", seq))
 	return nil
@@ -105,7 +104,6 @@ func TestDeliverRetriesAFailedAck(t *testing.T) {
 	})
 	var written int
 	d := newDeliverer(repo, consoleID, a, func(int64, string) { written++ }, func(string) {})
-	d.retry = time.Millisecond
 	d.deliver(t.Context(), livestream.ConsoleCommand{Seq: 1, Text: "p"})
 	if calls != 3 || written != 1 {
 		t.Fatalf("acks %d writes %d, want 3 and 1", calls, written)

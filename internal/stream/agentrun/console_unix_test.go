@@ -11,8 +11,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/entireio/entire-stream/internal/stream/streamtest"
 )
 
 // SIGTERM or SIGHUP (the terminal closed) ends the session as /exit does:
@@ -20,7 +18,7 @@ import (
 func TestRunConsoleEndsOnSIGTERMAndSIGHUP(t *testing.T) {
 	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP} {
 		t.Run(sig.String(), func(t *testing.T) {
-			r := startConsole(t, streamtest.ConsoleOptions{}, nil)
+			r := startConsole(t, nil)
 			r.running(t)
 			if err := syscall.Kill(syscall.Getpid(), sig); err != nil {
 				t.Fatal(err)
