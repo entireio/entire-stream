@@ -12,19 +12,18 @@ import (
 type FailureKind string
 
 const (
-	FailClaudeExited       FailureKind = "claude_exited"
-	FailHostGone           FailureKind = "host_gone"
-	FailOffline            FailureKind = "offline" // the server's; the page shows it
-	FailNetwork            FailureKind = "network"
-	FailPromptUndelivered  FailureKind = "prompt_undelivered" // the page's
-	FailLoginExpired       FailureKind = "login_expired"
-	FailOtherWindow        FailureKind = "permission_other_window"
-	FailPermissionExpired  FailureKind = "permission_expired"
-	FailHostConnected      FailureKind = "host_connected"
-	FailClaudeVersion      FailureKind = "claude_version" // Version "" when claude is missing
-	FailRepoNotOnboarded   FailureKind = "repo_not_onboarded"
-	FailCommandUnavailable FailureKind = "command_unavailable"
-	FailWebControlOff      FailureKind = "web_control_off" // the page's (409 web_control_off)
+	FailClaudeExited      FailureKind = "claude_exited"
+	FailHostGone          FailureKind = "host_gone"
+	FailOffline           FailureKind = "offline" // the server's; the page shows it
+	FailNetwork           FailureKind = "network"
+	FailPromptUndelivered FailureKind = "prompt_undelivered" // the page's
+	FailLoginExpired      FailureKind = "login_expired"
+	FailOtherWindow       FailureKind = "permission_other_window"
+	FailPermissionExpired FailureKind = "permission_expired"
+	FailHostConnected     FailureKind = "host_connected"
+	FailClaudeVersion     FailureKind = "claude_version" // Version "" when claude is missing
+	FailRepoNotOnboarded  FailureKind = "repo_not_onboarded"
+	FailWebControlOff     FailureKind = "web_control_off" // the page's (409 web_control_off)
 )
 
 // keyMachine is the machine's key in failure values and control events.
@@ -83,11 +82,6 @@ func (f Failure) Message() (what, fix string) {
 		return f.Product + " " + f.Version + " found; the console needs ≥ " + f.MinVersion, "Run " + f.Update + ", then " + rerun
 	case FailRepoNotOnboarded:
 		return "This repo isn't on Entire yet", "Run " + f.Onboard + ", then check it with entire repo view --json (" + OnboardDocs + ")"
-	case FailCommandUnavailable:
-		if f.Command == "/resume" {
-			return "/resume isn't available here; run " + f.ref() + " instead", ""
-		}
-		return f.Command + " isn't available here; run it in " + f.Agent + " directly", ""
 	case FailWebControlOff:
 		return "Web control is off for this session: view only", "Type in the terminal on " + f.Machine + ", or restart with entire stream " + f.Program + " --console (without --no-web)"
 	}

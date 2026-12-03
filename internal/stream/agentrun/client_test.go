@@ -127,20 +127,6 @@ func TestClientEOFEnds(t *testing.T) {
 	}
 }
 
-func TestClientCompletesCommands(t *testing.T) {
-	t.Parallel()
-	c := &termClient{commands: []SlashCommand{{Name: "review"}, {Name: "release-notes"}, {Name: "greet"}}}
-	for _, tt := range []struct {
-		in, want string
-		ok       bool
-	}{{"/gr", "/greet ", true}, {"/rev", "/review ", true}, {"/re", "", false}, {"hello", "", false}} {
-		got, _, ok := c.complete(tt.in, len(tt.in), '\t')
-		if ok != tt.ok || got != tt.want {
-			t.Errorf("complete(%q) = %q, %v; want %q, %v", tt.in, got, ok, tt.want, tt.ok)
-		}
-	}
-}
-
 func waitOutput(t *testing.T, r *clientRig, want string) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)

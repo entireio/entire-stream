@@ -109,7 +109,7 @@ func TestHeadlessPromptAllowAndEnd(t *testing.T) {
 	if err := h.Send("push it"); err != nil {
 		t.Fatal(err)
 	}
-	if o := waitKind(t, outs, OutInit); o.Init.Version != streamtest.FakeClaudeVersion || len(o.Init.Commands) != 1 || o.Init.Commands[0].Name != "review" {
+	if o := waitKind(t, outs, OutInit); o.Init.Version != streamtest.FakeClaudeVersion {
 		t.Fatalf("init %+v", o.Init)
 	}
 	waitKind(t, outs, OutReplay)

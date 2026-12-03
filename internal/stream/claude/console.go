@@ -251,23 +251,13 @@ func (d *consoleDriver) Exit() agentrun.AgentExit {
 
 // report maps the headless Claude's output to the console's terms.
 func report(o agent.Output) (agentrun.Report, bool) {
-	cmds := func(cs []agent.Command) []agentrun.SlashCommand {
-		out := make([]agentrun.SlashCommand, 0, len(cs))
-		for _, c := range cs {
-			out = append(out, agentrun.SlashCommand{Name: c.Name, Description: c.Description})
-		}
-		return out
-	}
 	switch o.Kind {
 	case agent.OutInit:
 		if !agent.VersionAtLeast(o.Init.Version, agent.MinConsoleVersion) {
 			return agentrun.Report{Kind: agentrun.ReportTooOld, Version: o.Init.Version}, true
 		}
 		return agentrun.Report{Kind: agentrun.ReportTurnStart, Version: o.Init.Version, PermissionMode: o.Init.PermissionMode,
-			ModeLabel: modeLabel(o.Init.PermissionMode), Model: o.Init.Model,
-			Commands: cmds(o.Init.Commands), Hidden: o.Init.Hidden}, true
-	case agent.OutCommands:
-		return agentrun.Report{Kind: agentrun.ReportCommands, Commands: cmds(o.Init.Commands)}, true
+			ModeLabel: modeLabel(o.Init.PermissionMode), Model: o.Init.Model}, true
 	case agent.OutReplay:
 		return agentrun.Report{Kind: agentrun.ReportRead, Text: o.Text}, true
 	case agent.OutMessage:
@@ -293,7 +283,7 @@ func report(o agent.Output) (agentrun.Report, bool) {
 	case agent.OutResult:
 		return agentrun.Report{Kind: agentrun.ReportTurnEnd, Reason: agentrun.TurnReason(o.Result.Reason)}, true
 	case agent.OutLocal:
-		return agentrun.Report{Kind: agentrun.ReportOutput, Text: o.Text, Unavailable: o.Unavailable}, true
+		return agentrun.Report{Kind: agentrun.ReportOutput, Text: o.Text}, true
 	case agent.OutSubagents:
 		r := agentrun.Report{Kind: agentrun.ReportSubagents, Subagents: []agentrun.RunningSubagent{}}
 		for _, s := range o.Subagents {

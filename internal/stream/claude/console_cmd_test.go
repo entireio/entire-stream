@@ -348,18 +348,16 @@ func TestConsoleFailureMessages(t *testing.T) {
 			t.Fatalf("output\n%s\nwant\n%s", out.String(), want)
 		}
 	})
+	// A command typed goes to Claude as it is; Claude's own reply says
+	// when it needs its own UI.
 	t.Run("command needs claude's own UI", func(t *testing.T) {
 		sc := okTurn
 		sc.Turns = map[string][]streamtest.FakeStep{"/help": {{Unavailable: "/help"}}, "*": {{Text: "ok"}}}
 		c := startConsoleCmd(t, streamtest.ConsoleOptions{}, sc)
-		c.say(t, "hello") // the first turn's init gives the hidden list
-		c.waitOut(t, "Claude: ok\n")
-		c.say(t, "/config")
-		c.waitOut(t, "✗ /config isn't available here; run it in Claude directly\n")
 		c.say(t, "/help")
-		c.waitOut(t, "✗ /help isn't available here; run it in Claude directly\n")
-		if slices.Contains(c.run.Prompts(t), "/config") {
-			t.Fatal("/config was sent to claude")
+		c.waitOut(t, "/help isn't available in this environment.\n")
+		if !slices.Contains(c.run.Prompts(t), "/help") {
+			t.Fatal("/help was not sent to claude")
 		}
 	})
 	t.Run("permission expired", func(t *testing.T) {
@@ -519,9 +517,9 @@ func TestConsoleSubagentWhileItRuns(t *testing.T) {
 	c.waitOut(t, "Claude: found it\n")
 }
 
-// Slash commands from the web are read when Claude takes them in, though
-// it never echoes them as typed: a custom one by its expansion, a local
-// one by its reply; an unavailable one is a failure event for the page.
+// Slash commands from the web go to Claude as typed, and Claude's own
+// reply is shown: a custom one's answer, a local one's output, and its
+// "not available" for one that needs its own UI. None is a failure.
 func TestConsoleWebSlashCommands(t *testing.T) {
 	sc := okTurn
 	sc.Expand = map[string]string{"/hello": "Say hello to the team"}
@@ -533,24 +531,18 @@ func TestConsoleWebSlashCommands(t *testing.T) {
 	c := startConsoleCmd(t, streamtest.ConsoleOptions{}, sc)
 	id := c.run.SessionID(t)
 	streamtest.WaitFor(t, "connected", func() bool { return c.console.Connected(id) })
-	var want []string
 	for _, p := range []struct{ prompt, out string }{
 		{"/hello", "Claude: hello team\n"},
 		{"/cost", "Total cost: $0.00"},
-		{"/help", "✗ /help isn't available here; run it in Claude directly\n"},
+		{"/help", "/help isn't available in this environment.\n"},
 	} {
-		want = append(want, fmt.Sprintf(`{"seq":%d}`, c.console.WebPrompt(id, p.prompt)))
+		c.console.WebPrompt(id, p.prompt)
 		c.waitOut(t, p.out)
 	}
-	streamtest.WaitFor(t, "every command read", func() bool {
-		var got []string
-		for _, b := range c.console.EventBodies(id, "prompt.read") {
-			got = append(got, string(b))
-		}
-		return slices.Equal(got, want)
-	})
-	streamtest.WaitFor(t, "the unavailable command's failure", func() bool {
-		b := c.console.EventBodies(id, "failure")
-		return len(b) == 1 && string(b[0]) == `{"kind":"command_unavailable","values":{"command":"/help"}}`
-	})
+	if got := c.run.Prompts(t); !slices.Equal(got, []string{"/hello", "/cost", "/help"}) {
+		t.Fatalf("written %q", got)
+	}
+	if b := c.console.EventBodies(id, "failure"); len(b) != 0 {
+		t.Fatalf("failures %q: a command's reply is no failure", b)
+	}
 }

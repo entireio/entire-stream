@@ -39,8 +39,6 @@ func TestFailureCatalogue(t *testing.T) {
 		{with(FailClaudeVersion, func(f *Failure) { f.Version = "2.1.300" }), "Claude Code 2.1.300 found; the console needs ≥ 2.1.333", "Run claude update, then rerun entire stream claude --console"},
 		{with(FailClaudeVersion, nil), "Claude Code not found on PATH; the console needs ≥ 2.1.333", "Install it (curl -fsSL https://claude.ai/install.sh | bash), then rerun entire stream claude --console"},
 		{with(FailRepoNotOnboarded, nil), "This repo isn't on Entire yet", "Run entire repo mirror add /gh/acme/widgets, then check it with entire repo view --json (" + OnboardDocs + ")"},
-		{with(FailCommandUnavailable, func(f *Failure) { f.Command = "/config" }), "/config isn't available here; run it in Claude directly", ""},
-		{with(FailCommandUnavailable, func(f *Failure) { f.Command = "/resume" }), "/resume isn't available here; run " + ref + " instead", ""},
 		{with(FailWebControlOff, nil), "Web control is off for this session: view only", "Type in the terminal on devbox, or restart with entire stream claude --console (without --no-web)"},
 	} {
 		what, fix := tt.f.Message()

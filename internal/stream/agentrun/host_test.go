@@ -779,26 +779,3 @@ func TestHostSlashPromptsAreRead(t *testing.T) {
 		return slices.Equal(reads(), want) && slices.Equal(got[len(got)-2:], []string{"prompt.read", "turn.end"})
 	})
 }
-
-// An unavailable command is a failure event for the page too, with just
-// the command.
-func TestHostCommandUnavailableIsSent(t *testing.T) {
-	r := startHost(t)
-	streamtest.WaitFor(t, "the channel", func() bool { return r.console.Connected(consoleID) })
-	r.console.WebPrompt(consoleID, "/help")
-	streamtest.WaitFor(t, "/help written", func() bool { p, _, _ := r.driver.got(); return len(p) == 1 })
-	r.driver.emit(Report{Kind: ReportTurnStart, Version: "2.1.333"})
-	r.driver.emit(Report{Kind: ReportOutput, Text: "/help isn't available in this environment.", Unavailable: true})
-	r.term.wait(t, "the terminal's failure", func(m wireMsg) bool {
-		return m.Line != nil && m.Line.Text == "/help isn't available here; run it in Claude directly"
-	})
-	want := `{"kind":"command_unavailable","values":{"command":"/help"}}`
-	streamtest.WaitFor(t, "the failure event", func() bool {
-		b := r.console.EventBodies(consoleID, "failure")
-		return len(b) == 1 && string(b[0]) == want
-	})
-	r.driver.emit(Report{Kind: ReportTurnEnd, Reason: TurnCompleted})
-	if strings.Contains(string(r.console.LastState(consoleID)), "command_unavailable") {
-		t.Fatal("an unavailable command became the session's last error")
-	}
-}

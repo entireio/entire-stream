@@ -26,14 +26,13 @@ type Driver interface {
 type ReportKind int
 
 const (
-	ReportTurnStart  ReportKind = iota + 1 // a turn started: Version, PermissionMode, Commands, Hidden
-	ReportCommands                         // the command list changed: Commands
+	ReportTurnStart  ReportKind = iota + 1 // a turn started: Version, PermissionMode, ModeLabel, Model
 	ReportRead                             // the agent took a prompt in: Text
 	ReportMessage                          // Message
 	ReportPermission                       // Permission
 	ReportTasks                            // the background tasks now: Tasks
 	ReportTurnEnd                          // Reason
-	ReportOutput                           // a local command's reply: Text, Unavailable
+	ReportOutput                           // a local command's reply: Text
 	ReportTooOld                           // the agent's Version is below what the console needs: Version
 	ReportSubagents                        // the subagents running now: Subagents
 )
@@ -42,13 +41,10 @@ const (
 type Report struct {
 	Kind                    ReportKind
 	Text                    string
-	Unavailable             bool
 	Version, PermissionMode string
 	ModeLabel               string // PermissionMode as the terminal shows it ("Auto mode")
 	Model                   string
 	Subagents               []RunningSubagent
-	Commands                []SlashCommand
-	Hidden                  []string // commands that need the agent's own UI
 	Message                 Message
 	Permission              Permission
 	Tasks                   []BackgroundTask
@@ -70,12 +66,6 @@ const (
 	TurnInterrupted TurnReason = "interrupted"
 	TurnFailed      TurnReason = "failed"
 )
-
-// SlashCommand is one of the agent's slash commands, for completion.
-type SlashCommand struct {
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
-}
 
 // BackgroundTask is a task the agent runs in the background (host/state's
 // backgroundTasks: Command is what it runs, or its description).

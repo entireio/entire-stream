@@ -70,11 +70,10 @@ func (h *host) attach(conn net.Conn) {
 }
 
 // welcome gives a terminal the session so far: history (with any pending
-// permission), the commands and the status.
+// permission) and the status.
 func (h *host) welcome(c *termConn) {
 	h.terms[c] = true
 	c.send(wireMsg{Type: msgHistory, Lines: slices.Clone(h.history)})
-	c.send(wireMsg{Type: msgCommands, Commands: h.commands})
 	c.send(wireMsg{Type: msgStatus, Status: h.status()})
 	h.dirty()
 }

@@ -129,14 +129,6 @@ type BackgroundTask struct {
 	Command string `json:"command"`
 }
 
-// HostCommand is one entry of the autocomplete list; Available is false
-// for a command that needs the agent's own UI.
-type HostCommand struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Available   bool   `json:"available"`
-}
-
 // HostFailure is the last failure: a catalogue key and its values.
 type HostFailure struct {
 	Kind   string            `json:"kind"`
@@ -153,7 +145,6 @@ type HostState struct {
 	TerminalsAttached int               `json:"terminalsAttached"`
 	BackgroundTasks   []BackgroundTask  `json:"backgroundTasks"`
 	SubagentsRunning  int               `json:"subagentsRunning"`
-	Commands          []HostCommand     `json:"commands"`
 	LastError         *HostFailure      `json:"lastError"` // null clears it
 	Subagents         []RunningSubagent `json:"subagents"` // the agent's running subagents ([] for none)
 	// PermissionMode is the agent's mode, verbatim ("default", "auto", …);
@@ -184,9 +175,6 @@ type AgentInfo struct {
 func (c *Client) PostHostState(ctx context.Context, id string, s HostState) error {
 	if s.BackgroundTasks == nil {
 		s.BackgroundTasks = []BackgroundTask{}
-	}
-	if s.Commands == nil {
-		s.Commands = []HostCommand{}
 	}
 	if s.Subagents == nil {
 		s.Subagents = []RunningSubagent{}

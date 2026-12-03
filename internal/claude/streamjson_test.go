@@ -26,9 +26,7 @@ const spikeTurn = `{"type":"system","subtype":"hook_started","hook_id":"h1","ses
 func describe(o Output) string {
 	switch o.Kind {
 	case OutInit:
-		return fmt.Sprintf("init %s %s %v hidden %v", o.Init.Version, o.Init.PermissionMode, o.Init.Commands, o.Init.Hidden)
-	case OutCommands:
-		return fmt.Sprintf("commands %v", o.Init.Commands)
+		return fmt.Sprintf("init %s %s", o.Init.Version, o.Init.PermissionMode)
 	case OutReplay:
 		return "read " + o.Text
 	case OutMessage:
@@ -45,7 +43,7 @@ func describe(o Output) string {
 	case OutResult:
 		return "result " + o.Result.Reason
 	case OutLocal:
-		return fmt.Sprintf("local %q unavailable=%v", o.Text, o.Unavailable)
+		return fmt.Sprintf("local %q", o.Text)
 	case OutSubagents:
 		return fmt.Sprintf("subagents %d", len(o.Subagents))
 	}
@@ -67,8 +65,7 @@ func readAll(t *testing.T, lines string) []string {
 func TestStreamJSONTurn(t *testing.T) {
 	t.Parallel()
 	want := []string{
-		"init 2.1.333 default [{review } {greet } {compact }] hidden [doctor color]",
-		"commands [{review Review a PR} {greet } {compact }]",
+		"init 2.1.333 default",
 		"read run it in a subagent",
 		"assistant [tool_use:Agent] parent= sub=\"\"",
 		"subagents 1",
@@ -109,10 +106,10 @@ func TestStreamJSONLocalCommands(t *testing.T) {
 {"type":"user","message":{"role":"user","content":"<local-command-stdout>Compacted </local-command-stdout>"},"isReplay":true,"local_command_run":{"command":"compact"},"session_id":"S1"}
 {"type":"system","subtype":"background_tasks_changed","tasks":[],"session_id":"S1"}`
 	want := []string{
-		"init 2.1.333  [] hidden []",
-		`local "/help isn't available in this environment." unavailable=true`,
-		`local "Current model: Haiku 5.5" unavailable=false`,
-		`local "Compacted" unavailable=false`,
+		"init 2.1.333 ",
+		`local "/help isn't available in this environment."`,
+		`local "Current model: Haiku 5.5"`,
+		`local "Compacted"`,
 		"tasks 0",
 	}
 	if got := readAll(t, lines); strings.Join(got, "\n") != strings.Join(want, "\n") {

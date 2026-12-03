@@ -4,7 +4,7 @@ package agentrun
 // in-memory pipe in PR 1, the per-user socket in PR 2).
 //
 // Host → client: history (the conversation so far, then the pending
-// permission), message, permission, turn, status, commands.
+// permission), message, permission, turn, status.
 // Client → host: prompt, answer, interrupt, detach.
 
 // wireMsg is one line of either direction.
@@ -16,7 +16,6 @@ type wireMsg struct {
 	Permission *PermissionView `json:"permission,omitempty"`
 	Turn       *TurnView       `json:"turn,omitempty"`
 	Status     *StatusView     `json:"status,omitempty"`
-	Commands   []SlashCommand  `json:"commands,omitempty"`
 	// client → host
 	Text      string `json:"text,omitempty"`
 	RequestID string `json:"requestId,omitempty"`
@@ -66,7 +65,6 @@ const (
 	msgPermission = "permission"
 	msgTurn       = "turn"
 	msgStatus     = "status"
-	msgCommands   = "commands"
 	msgPrompt     = "prompt"
 	msgAnswer     = "answer"
 	msgInterrupt  = "interrupt"

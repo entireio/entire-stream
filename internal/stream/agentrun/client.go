@@ -19,18 +19,17 @@ import (
 
 // termClient is a terminal attached to a host: it renders what the host
 // sends and sends what the person types. It holds no session state beyond
-// the pending permissions and the command list.
+// the pending permissions.
 type termClient struct {
-	agent    string
-	conn     net.Conn
-	in       io.Reader // the terminal's input
-	out      io.Writer // the terminal's output
-	mu       sync.Mutex
-	pending  []string // waiting permission requests, oldest first
-	commands []SlashCommand
-	status   string
-	line     *term.Terminal // nil without a terminal
-	sent     []string       // prompts sent, not yet echoed back by the host
+	agent   string
+	conn    net.Conn
+	in      io.Reader // the terminal's input
+	out     io.Writer // the terminal's output
+	mu      sync.Mutex
+	pending []string // waiting permission requests, oldest first
+	status  string
+	line    *term.Terminal // nil without a terminal
+	sent    []string       // prompts sent, not yet echoed back by the host
 }
 
 // syncWriter serializes writes from the renderer and the line editor.
@@ -92,7 +91,6 @@ func (c *termClient) run(_ context.Context) error {
 				io.Reader
 				io.Writer
 			}{watch, c.out}, "› ")
-			c.line.AutoCompleteCallback = c.complete
 		}
 	} else {
 		// Cooked mode: Ctrl-C is SIGINT.
@@ -214,28 +212,6 @@ func (c *termClient) answer(text string) (wireMsg, bool) {
 	return wireMsg{}, false
 }
 
-// complete is Tab completion of a command the agent offers.
-func (c *termClient) complete(line string, _ int, key rune) (string, int, bool) {
-	if key != '\t' || !strings.HasPrefix(line, "/") || strings.Contains(line, " ") {
-		return "", 0, false
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	var match string
-	for _, cmd := range c.commands {
-		if strings.HasPrefix("/"+cmd.Name, line) {
-			if match != "" {
-				return "", 0, false // ambiguous
-			}
-			match = "/" + cmd.Name + " "
-		}
-	}
-	if match == "" {
-		return "", 0, false
-	}
-	return match, len(match), true
-}
-
 func (c *termClient) print(s string) {
 	if c.line != nil {
 		_, _ = c.line.Write([]byte(s)) //nolint:errcheck // a closed terminal ends the client
@@ -262,10 +238,6 @@ func (c *termClient) render(m wireMsg) {
 		}
 	case msgPermission:
 		c.permission(*m.Permission)
-	case msgCommands:
-		c.mu.Lock()
-		c.commands = m.Commands
-		c.mu.Unlock()
 	case msgStatus:
 		parts := []string{m.Status.Phase}
 		for _, part := range []string{m.Status.Mode, m.Status.Agent} {

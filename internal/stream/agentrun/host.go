@@ -129,8 +129,6 @@ type host struct {
 	permOrder   []string // the open requests, oldest first
 	tasks       []BackgroundTask
 	subagents   map[string]bool // Agent calls running
-	commands    []SlashCommand
-	hidden      []string
 	lastErr     *livestream.HostFailure
 	warnedSkip  bool
 	ending      bool
@@ -140,9 +138,8 @@ type host struct {
 	webIn       *promptQueue    // the current session's web prompts, to its deliverer
 	chanCtx     context.Context // the current session's channel and deliverer
 	chanCancel  context.CancelFunc
-	hostID      string          // this host process's ULID: host_id and host/state's hostId
-	after       string          // why the host comes online next: restart, wake, reconnect (host/state's after)
-	unavailable map[string]bool // commands that answered unavailable_headless
+	hostID      string // this host process's ULID: host_id and host/state's hostId
+	after       string // why the host comes online next: restart, wake, reconnect (host/state's after)
 	downSince   time.Time
 	warnedLong  bool
 	lastTick    time.Time
@@ -172,7 +169,7 @@ func newHost(parent context.Context, cfg ConsoleConfig, api *livestream.Client) 
 	}
 	h := &host{cfg: cfg, id: cfg.SessionID, ctx: ctx, cancel: cancel, ev: make(chan any, 256), hostID: hostID,
 		phase: phaseIdle, web: true, perms: map[string]*PermissionView{}, subagents: map[string]bool{}, terms: map[*termConn]bool{},
-		lastTick: time.Now(), unavailable: map[string]bool{}}
+		lastTick: time.Now()}
 	h.api.Store(api)
 	h.calls = newCallQueue(qctx, cfg.Status.Line)
 	return h
@@ -253,12 +250,10 @@ func (h *host) fromTerminal(_ *termConn, m wireMsg) {
 	switch m.Type {
 	case msgPrompt:
 		text := strings.TrimSpace(m.Text)
-		switch {
-		case text == "":
-		case text == "/exit":
+		switch text {
+		case "":
+		case "/exit":
 			h.end()
-		case h.isHidden(text):
-			h.fail(Failure{Kind: FailCommandUnavailable, Command: commandOf(text)}, false)
 		default:
 			h.writePrompt(text, 0)
 		}
@@ -347,7 +342,6 @@ func (h *host) writePrompt(text string, seq int64) {
 func (h *host) report(r Report) {
 	switch r.Kind {
 	case ReportTurnStart:
-		h.commands, h.hidden = r.Commands, r.Hidden
 		h.mode, h.modeLabel = r.PermissionMode, r.ModeLabel
 		if r.Version != "" {
 			h.version = r.Version
@@ -355,7 +349,6 @@ func (h *host) report(r Report) {
 		if r.Model != "" {
 			h.model = r.Model
 		}
-		h.broadcast(wireMsg{Type: msgCommands, Commands: h.commands})
 		if r.PermissionMode == "bypassPermissions" {
 			h.warnSkip()
 		}
@@ -370,9 +363,6 @@ func (h *host) report(r Report) {
 		}
 	case ReportSubagents:
 		h.running = r.Subagents
-	case ReportCommands:
-		h.commands = r.Commands
-		h.broadcast(wireMsg{Type: msgCommands, Commands: h.commands})
 	case ReportRead:
 		// A prompt comes back as written; a custom command as its
 		// expansion, which takes the oldest pending command.
@@ -391,12 +381,7 @@ func (h *host) report(r Report) {
 		h.tasks = r.Tasks
 	case ReportOutput:
 		h.readCommand() // a local command's reply: Claude took it in
-		if r.Unavailable {
-			h.unavailable[strings.TrimPrefix(commandOf(r.Text), "/")] = true // available: false from now on
-			h.fail(Failure{Kind: FailCommandUnavailable, Command: commandOf(r.Text)}, false)
-		} else {
-			h.broadcast(wireMsg{Type: msgMessage, Line: &Line{Kind: lineOutput, Text: r.Text}})
-		}
+		h.broadcast(wireMsg{Type: msgMessage, Line: &Line{Kind: lineOutput, Text: r.Text}})
 	case ReportTurnEnd:
 		h.turnEnded(r.Reason)
 	case ReportTooOld:
@@ -491,12 +476,7 @@ func (h *host) lines(m Message) []Line {
 	return out
 }
 
-func (h *host) isHidden(text string) bool {
-	return strings.HasPrefix(text, "/") && slices.Contains(h.hidden, strings.TrimPrefix(commandOf(text), "/"))
-}
-
-// commandOf is "/config" of "/config theme=dark" or of "/config isn't
-// available in this environment.".
+// commandOf is "/config" of "/config theme=dark".
 func commandOf(text string) string {
 	cmd, _, _ := strings.Cut(strings.TrimSpace(text), " ")
 	return cmd
@@ -536,8 +516,7 @@ func (h *host) notice(text string) {
 }
 
 // fail shows f to the terminals and, when logged, sends it to the
-// control log and the page's last error; an unavailable command goes to
-// the control log only.
+// control log and the page's last error.
 func (h *host) fail(f Failure, logged bool) {
 	f = h.failure(f)
 	what, fix := f.Message()
@@ -546,14 +525,11 @@ func (h *host) fail(f Failure, logged bool) {
 	}
 	h.broadcast(wireMsg{Type: msgMessage, Line: &Line{Kind: lineFailure, Text: what, Fix: fix}})
 	h.cfg.Status.Printf("console: %s: %s", f.Kind, what)
-	switch {
-	case logged:
+	if logged {
 		values := f.Values()
 		h.lastErr = &livestream.HostFailure{Kind: string(f.Kind), Values: values}
 		h.event("failure", map[string]any{"kind": f.Kind, "values": values})
 		h.dirty()
-	case f.Kind == FailCommandUnavailable: // the page shows it too; it is no error of the session's
-		h.event("failure", map[string]any{"kind": f.Kind, "values": map[string]string{"command": f.Command}})
 	}
 }
 
@@ -597,7 +573,7 @@ func (h *host) postState(phase string) {
 	}
 	st := livestream.HostState{HostID: h.hostID, Machine: h.cfg.Machine, Phase: phase, TurnID: turn, WebControl: h.web,
 		TerminalsAttached: len(h.terms), BackgroundTasks: []livestream.BackgroundTask{}, SubagentsRunning: max(len(h.subagents), len(h.running)), PermissionMode: h.mode,
-		Commands: []livestream.HostCommand{}, LastError: h.lastErr, After: h.after}
+		LastError: h.lastErr, After: h.after}
 	if h.version != "" || h.model != "" {
 		st.Agent = &livestream.AgentInfo{Name: h.cfg.AgentName, Version: h.version, Model: h.model}
 	}
@@ -606,12 +582,6 @@ func (h *host) postState(phase string) {
 	}
 	for _, t := range h.tasks {
 		st.BackgroundTasks = append(st.BackgroundTasks, livestream.BackgroundTask{ID: t.ID, Command: t.Command})
-	}
-	for _, c := range h.commands {
-		st.Commands = append(st.Commands, livestream.HostCommand{Name: c.Name, Description: c.Description, Available: !h.unavailable[c.Name]})
-	}
-	for _, name := range h.hidden { // need the agent's own UI: listed, greyed out
-		st.Commands = append(st.Commands, livestream.HostCommand{Name: name, Available: false})
 	}
 	h.after = "" // sent once: it is recorded on host.online
 	id := h.id
@@ -644,7 +614,7 @@ func (h *host) tick(now time.Time) {
 }
 
 // broadcast sends m to every terminal and keeps it for those that attach
-// later (status and commands are sent fresh on attach instead).
+// later (the status is sent fresh on attach instead).
 func (h *host) broadcast(m wireMsg) {
 	if m.Type == msgMessage || m.Type == msgPermission || m.Type == msgTurn {
 		h.history = append(h.history, m)
