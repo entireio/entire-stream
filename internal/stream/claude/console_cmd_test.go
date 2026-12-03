@@ -251,22 +251,8 @@ func TestConsoleCtrlCInterrupts(t *testing.T) {
 	}
 }
 
-func TestConsoleNoPromptWrittenTwiceAcrossAReconnect(t *testing.T) {
-	c := startConsoleCmd(t, streamtest.ConsoleOptions{}, okTurn)
-	id := c.run.SessionID(t)
-	streamtest.WaitFor(t, "connected", func() bool { return c.console.Connected(id) })
-	c.console.WebPrompt(id, "one")
-	c.wrote(t, 1)
-	c.console.Drop(id)
-	streamtest.WaitFor(t, "reconnected", func() bool { return c.console.Connects(id) == 2 && c.console.Connected(id) })
-	c.console.WebPrompt(id, "two")
-	c.wrote(t, 2) // a snapshot's prompt written again would come before "two"
-	if got := c.run.Prompts(t); !slices.Equal(got, []string{"one", "two"}) {
-		t.Fatalf("written %q", got)
-	}
-}
-
-// Each failure the terminal shows, with its fix and real values.
+// Claude's own failures as the terminal shows them, with their fix and
+// real values (agentrun's tests cover the console's own kinds).
 func TestConsoleFailureMessages(t *testing.T) {
 	t.Run("too old", func(t *testing.T) {
 		sc := okTurn
@@ -280,19 +266,6 @@ func TestConsoleFailureMessages(t *testing.T) {
 		c.waitOut(t, "✗ Claude Code 2.1.300 found; the console needs ≥ 2.1.333\n  → Run claude update, then rerun entire stream claude --console\n")
 		if len(c.run.Prompts(t)) != 0 {
 			t.Fatal("claude ran")
-		}
-	})
-	t.Run("missing", func(t *testing.T) {
-		dir := streamtest.Checkout(t)
-		_, api := streamtest.NewConsole(t, streamtest.ConsoleOptions{})
-		streamtest.LiveEnv(t, dir, "", api, t.TempDir()) // TestMain hid any real claude
-		out := &streamtest.SyncBuffer{}
-		if err := Run(t.Context(), []string{"--console"}, strings.NewReader(""), out, out); err == nil {
-			t.Fatal("no error without claude")
-		}
-		want := "✗ Claude Code not found on PATH; the console needs ≥ 2.1.333\n  → Install it (curl -fsSL https://claude.ai/install.sh | bash), then rerun entire stream claude --console\n"
-		if !strings.Contains(out.String(), want) {
-			t.Fatalf("output\n%s\nwant\n%s", out.String(), want)
 		}
 	})
 	t.Run("claude stopped", func(t *testing.T) {
@@ -312,62 +285,6 @@ func TestConsoleFailureMessages(t *testing.T) {
 		if !errors.As(err, &exit) || exit.Code != 1 {
 			t.Fatalf("exit %v, want claude's 1", err)
 		}
-	})
-	t.Run("second host", func(t *testing.T) {
-		const id = "3f2c9a10-5b7e-4c1d-9e8f-0a1b2c3d4e5f"
-		dir := streamtest.Checkout(t)
-		console, api := streamtest.NewConsole(t, streamtest.ConsoleOptions{})
-		run := streamtest.ConsoleClaude(t, dir, api, okTurn)
-		cwd := resolved(t, dir)
-		streamtest.AppendTo(t, filepath.Join(run.Home, "projects", streamtest.ClaudeProjectDir(cwd), id+".jsonl"), streamtest.ClaudeLine(cwd, id, 1))
-		console.SetOtherHost(id, "01OTHERHOST", "laptop-2")
-		out := &streamtest.SyncBuffer{}
-		if err := Run(t.Context(), []string{"--console", "--", resumeOption, id}, strings.NewReader(""), out, out); err == nil {
-			t.Fatal("a second host started")
-		}
-		want := "✗ This session is already running on laptop-2\n  → Run entire stream claude:" + id + " there to attach; entire stream list --live shows where\n"
-		if !strings.Contains(out.String(), want) {
-			t.Fatalf("output\n%s\nwant\n%s", out.String(), want)
-		}
-	})
-	// A command typed goes to Claude as it is; Claude's own reply says
-	// when it needs its own UI.
-	t.Run("command needs claude's own UI", func(t *testing.T) {
-		sc := okTurn
-		sc.Turns = map[string][]streamtest.FakeStep{"/help": {{Unavailable: "/help"}}, "*": {{Text: "ok"}}}
-		c := startConsoleCmd(t, streamtest.ConsoleOptions{}, sc)
-		c.say(t, "/help")
-		c.waitOut(t, "/help isn't available in this environment.\n")
-		if !slices.Contains(c.run.Prompts(t), "/help") {
-			t.Fatal("/help was not sent to claude")
-		}
-	})
-	t.Run("permission expired", func(t *testing.T) {
-		c := startConsoleCmd(t, streamtest.ConsoleOptions{}, askScenario())
-		c.say(t, "push it")
-		c.waitOut(t, "⚠ Permission")
-		c.say(t, "\x03")
-		c.waitOut(t, "Bash `git push`: Expired: the turn ended before an answer\n  → Claude will ask again if it still needs it\n")
-	})
-	t.Run("login expired", func(t *testing.T) {
-		c := startConsoleCmd(t, streamtest.ConsoleOptions{}, okTurn)
-		id := c.run.SessionID(t)
-		streamtest.WaitFor(t, "connected", func() bool { return c.console.Connected(id) })
-		c.console.SetUnauthorized(true)
-		c.console.Drop(id)
-		c.waitOut(t, "✗ Entire login expired. Your session keeps running here, but the web can't see or control it\n  → Run entire login in any terminal; it resumes by itself\n")
-		c.say(t, "still working?")
-		c.waitOut(t, "Claude: ok\n")
-	})
-	t.Run("network", func(t *testing.T) {
-		c := startConsoleCmd(t, streamtest.ConsoleOptions{}, okTurn)
-		id := c.run.SessionID(t)
-		streamtest.WaitFor(t, "connected", func() bool { return c.console.Connected(id) })
-		c.console.SetDown(true)
-		c.console.Drop(id)
-		c.waitOut(t, "· Reconnecting to Entire… (your session keeps running here)\n")
-		c.console.SetDown(false)
-		c.waitOut(t, "· Reconnected to Entire\n")
 	})
 }
 
