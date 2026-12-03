@@ -40,6 +40,10 @@ const piUsage = "entire stream pi [--context NAME] [-- pi-args...]"
 const piAbout = `Runs Pi in this terminal and streams the session to Entire while it runs.
 Arguments after -- go to Pi.
 
+Run by Pi itself (asked to stream its session), with nothing after it, it
+streams the session Pi runs it in, from its start, and returns with the
+link; the session closes when Pi quits.
+
 Examples:
   entire stream pi
   entire stream pi -- --session <session-id>

@@ -981,7 +981,33 @@ Missing features, gaps for less common options, and robustness.
     earlier stream stopped) may still write it, and resuming launches a second
     agent on the same transcript. The list's hint says so for now. Where:
     each agent's command package (a process check like Codex's
-    `otherCodex`), before launch.
+    `otherCodex`), before launch. The hint can now also say: ask that
+    agent to stream its session ("Run by the agent itself").
+
+- **116. An agent's own session on Windows, Cursor and Droid.** _(Commands)_
+    What: `entire stream <agent>` run by the agent itself (the spec's "Run
+    by the agent itself") on Windows, and for Cursor and Droid. Why: it
+    needs the agent's window, found by walking parent processes (`ps`) or
+    by folder (`ps`, `lsof`, /proc): unix only, so Windows refuses; Cursor
+    and Droid weren't checked for a session ID or marker in their commands'
+    environment. Where: `agentrun` (`AncestorPID`, `WindowPID`: toolhelp32
+    on Windows), `stream/cursor`, `stream/droid`.
+
+- **117. Which window, when two are open in one folder.** _(Commands)_
+    What: tell which Codex or OpenCode 2 window runs the session when two
+    are open in its folder, instead of refusing. Why: both run their
+    commands under a shared service (`codex app-server`, `opencode
+    serve`), so the command's parents don't lead to the window; asking the
+    service which client has the session open would (their local APIs,
+    undocumented, and Codex updates its service by itself). Where:
+    `stream/codex`, `stream/opencode` (`ownRun`).
+
+- **118. OpenCode 1's own session.** _(Commands)_ What: stream the session
+    OpenCode 1 runs `entire stream opencode` in. Why: OpenCode 1 sets
+    `OPENCODE=1` and `OPENCODE_PID` but no session ID (OpenCode 2 sets
+    `OPENCODE_SESSION_ID`), so it is refused with "update OpenCode, or quit
+    and resume"; the session busy running the command in its database
+    would tell it. Where: `stream/opencode` (`ownRun`), `opencode`.
 
 ## Low
 
@@ -1263,5 +1289,7 @@ Edge cases, checks and tidying.
     attach was removed: `entire stream` streams only sessions whose TTY it
     owns, so that TTY can later carry messages to the agent (a teammate's
     comment, a note that another live session edited the same file, item
-    83). Where: `stream/agentrun` (`Launch`), with a server channel
+    83). A session the agent itself asked to stream (the spec's "Run by
+    the agent itself") has no such terminal and stays without them.
+    Where: `stream/agentrun` (`Launch`), with a server channel
     to design in entire-api.

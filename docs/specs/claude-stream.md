@@ -1332,6 +1332,47 @@ argument without `:`, or one starting with `-`, is left as it is. The
 agent-args must not choose another session: the agent's last choice would
 win.
 
+### Run by the agent itself
+
+An agent asked to stream the session it runs in runs its own command,
+`entire stream <agent>` with no agent arguments, from its shell tool (the
+guide says so). Each agent sets a marker in its commands' environment,
+which turns that run into one for the agent's own session
+(`stream/<agent>/own.go`):
+
+| Agent | Marker | The session | The window, whose exit closes it |
+| --- | --- | --- | --- |
+| Claude Code | `CLAUDECODE=1` | `CLAUDE_CODE_SESSION_ID` (follows `/clear`) | the nearest ancestor running `claude` |
+| Codex | `CODEX_THREAD_ID` set | `CODEX_THREAD_ID` (follows `/new`) | the one Codex window working in the session's folder (`otherCodex`): Codex runs commands under its shared `codex app-server`, not the window |
+| Pi | `PI_CODING_AGENT=true` | the session whose last entry is a `bash` call of `entire stream pi`, not yet answered (`pi.Running`: Pi saves the call before running it) | the nearest ancestor running `pi` |
+| OpenCode 2 | `OPENCODE=1` | `OPENCODE_SESSION_ID` | the nearest ancestor running `opencode` but its server (`serve`), else the one working in the session's folder (`agentrun.WindowPID`): the server outlives the window that started it |
+
+Refused, with what to do instead (quit and resume): Codex inside its
+sandbox (`CODEX_SANDBOX` set; `CODEX_SANDBOX_NETWORK_DISABLED` stays set
+outside it), two windows of Codex or OpenCode 2 in the session's folder
+(nothing tells which runs it), OpenCode 1 (no session ID), a window not
+found, and Windows (no ancestor walk yet).
+
+`agentrun.StreamOwn` then: a session whose stream lock a running process
+holds (`StreamedBy`: launched by `entire stream`, or asked before) is said
+to be streaming already, exit 0. Otherwise it starts the same command
+again, detached (`Detach`: its own session, no terminal), with
+`ENTIRE_STREAM_OWN=<window pid>:<session id>`, `--context` if given, the
+agents' markers removed from its environment, and a pipe on fd 3. That
+background run (`FollowingOwn`, which unsets the variable and keeps the
+pipe from its children) locates the session, claims it and checks the
+credentials (`StartStreaming`), then writes `ok <live link line>` or
+`error <why>` to the pipe. The agent's command prints `Streaming this
+<Agent> session (<id>) to Entire: <link>` and `It closes when <program>
+quits.`, or returns the error; with no word in 30 s it kills the
+background run and fails. `FollowOwn` streams the session as a resume
+does (an open stream from its last ack, a closed one as a new stream with
+the whole transcript) and closes its `end` when the window exits (polled
+each second), so the session is wound up and closed as after a launch.
+SIGTERM or SIGINT stops it, the stream left open; SIGHUP is ignored. Its
+status goes to the session's log. Such a session can't carry downstream
+messages (follow-up 114): stream doesn't hold its terminal.
+
 ### `entire stream list`
 
 `claude.List` (and the other agents' `List`), a table under the header

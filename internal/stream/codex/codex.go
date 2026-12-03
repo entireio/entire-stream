@@ -49,6 +49,11 @@ session (the resume picker, resume by name, other subcommands, --remote,
 -C/--cd, --worktree, -h and -V aren't supported). A new session is found
 once Codex saves it, at the first prompt.
 
+Run by Codex itself (asked to stream its session; outside its sandbox),
+with nothing after it, it streams the session Codex runs it in, from its
+start, and returns with the link; the session closes when the Codex
+window in its folder quits.
+
 Examples:
   entire stream codex
   entire stream codex -- resume <session-id>

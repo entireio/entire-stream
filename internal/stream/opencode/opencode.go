@@ -51,6 +51,10 @@ sessions in its database, so each change is read with opencode's own export;
 the redacted messages are logged to
 .entire/tmp/opencode/<session-id>.redacted.jsonl.
 
+Run by OpenCode 2 itself (asked to stream its session), with nothing after
+it, it streams the session OpenCode runs it in, from its start, and returns
+with the link; the session closes when the OpenCode window quits.
+
 Examples:
   entire stream opencode
   entire stream opencode -- --session <session-id>
