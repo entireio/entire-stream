@@ -1143,10 +1143,16 @@ the wire shapes are entire-api's console plan's Appendix A. Built (PR 1):
   Claude's exit status.
 - **Retries.** Every call, reconnect and check the host repeats waits on
   one backoff: 250 ms doubling up to 30 s.
-- **Ending.** `/exit`, Ctrl-D (PR 1), or the page's end: a running turn is
+- **Ending.** `/exit`, Ctrl-D (PR 1), SIGTERM, SIGHUP or the page's end:
+  the writes before it reach Claude first (5 s at most), a running turn is
   interrupted and its result awaited, stdin closed, the process group
   stopped after 10 s; permissions expire, `terminal.detached`, the state
-  `ended`, the transcript's `session.close`.
+  `ended`, the transcript's `session.close`. Every step is bounded: the
+  host's loop never writes to Claude itself (one writer does, in order),
+  so a Claude that stopped reading its input can't hold it, and closing
+  stdin fails a write blocked on it. The end joins every goroutine the
+  host started (5 s at most; one still stuck is logged). Ctrl-C (SIGINT)
+  is taken as the terminal's interrupt from before Claude starts.
 - **The terminal.** The host keeps one ordered, numbered message list of
   what terminals show (lines, permissions opened and resolved, turns,
   status), its last 5000 entries plus the current state (the status and

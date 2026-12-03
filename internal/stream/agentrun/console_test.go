@@ -301,7 +301,7 @@ func TestFailedLoginRestartStillFinishes(t *testing.T) {
 		}}
 	h := newHost(t.Context(), cfg, s.Client)
 	defer h.cancel()
-	f := &following{c: cfg, h: h, s: s, id: consoleID}
+	f := &following{c: cfg, h: h, s: s, id: consoleID, g: &group{}}
 	f.start(t.Context())
 	f.cause = func() error { return livestream.ErrUnauthorized } // the client stopped at a 401
 	// The new live stream can't start: its context is already over.

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -194,4 +195,29 @@ func TestClientStatusLine(t *testing.T) {
 	r := runClient(t)
 	r.hostSends(t, wireMsg{Type: msgStatus, Status: &StatusView{Phase: "idle", Mode: "Auto mode", Agent: "Claude Code 2.1.333", WebControl: "on"}})
 	waitOutput(t, r, "· idle · Auto mode · Claude Code 2.1.333 · web control: on\n")
+}
+
+// The client forwards the SIGINTs the command took as interrupts, and its
+// forwarder ends with it.
+func TestClientJoinsItsInterrupts(t *testing.T) {
+	t.Parallel()
+	a, b := net.Pipe()
+	inR, inW := io.Pipe()
+	t.Cleanup(func() { _ = inW.Close() })
+	ints := make(chan os.Signal, 1)
+	c := &termClient{agent: "Claude", conn: a, in: inR, out: io.Discard, interrupts: ints}
+	done := make(chan error, 1)
+	go func() { done <- c.run(t.Context()) }()
+	ints <- os.Interrupt
+	var m wireMsg
+	if err := json.NewDecoder(b).Decode(&m); err != nil || m.Type != msgInterrupt {
+		t.Fatalf("sent %+v (%v), want an interrupt", m, err)
+	}
+	_ = b.Close() // the host ends the session
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if n := c.g.running(); n != 0 {
+		t.Fatalf("%d of the client's goroutines still run after it returned", n)
+	}
 }

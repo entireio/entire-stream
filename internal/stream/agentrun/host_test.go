@@ -31,6 +31,10 @@ type fakeDriver struct {
 	done       chan struct{}
 	exit       AgentExit
 	startErr   error
+	onStart    func() // runs as the agent starts
+	// blockPrompts: a prompt's write blocks until the agent ends (an
+	// agent that stopped reading its input), then fails.
+	blockPrompts bool
 }
 
 func newFakeDriver() *fakeDriver { return &fakeDriver{done: make(chan struct{})} }
@@ -40,6 +44,9 @@ func (d *fakeDriver) Start(_ context.Context, _ string, _ bool, on func(Report))
 	defer d.mu.Unlock()
 	if d.startErr != nil {
 		return d.startErr
+	}
+	if d.onStart != nil {
+		d.onStart()
 	}
 	d.on, d.starts = on, d.starts+1
 	select {
@@ -51,6 +58,12 @@ func (d *fakeDriver) Start(_ context.Context, _ string, _ bool, on func(Report))
 }
 func (d *fakeDriver) Prompt(text string) error {
 	d.mu.Lock()
+	if d.blockPrompts {
+		done := d.done
+		d.mu.Unlock()
+		<-done
+		return errors.New("write |1: file already closed")
+	}
 	defer d.mu.Unlock()
 	select {
 	case <-d.done:
@@ -463,7 +476,7 @@ func TestCallQueueRefusalsAreNotRetried(t *testing.T) {
 	t.Parallel()
 	var reports []string
 	var mu sync.Mutex
-	q := newCallQueue(t.Context(), func(s string) { mu.Lock(); reports = append(reports, s); mu.Unlock() })
+	q := newCallQueue(t.Context(), &group{}, func(s string) { mu.Lock(); reports = append(reports, s); mu.Unlock() })
 	calls := map[string]int{}
 	answer := map[string]int{"bad body": http.StatusUnprocessableEntity, "bad field": http.StatusBadRequest, "flaky": http.StatusServiceUnavailable}
 	for _, what := range []string{"bad body", "bad field", "flaky"} {
@@ -557,7 +570,7 @@ func TestHostChannelBusyIsRetried(t *testing.T) {
 // one's state).
 func TestCallQueueKeepsTheLatestState(t *testing.T) {
 	t.Parallel()
-	q := newCallQueue(t.Context(), func(string) {})
+	q := newCallQueue(t.Context(), &group{}, func(string) {})
 	var mu sync.Mutex
 	var sent []string
 	inFlight, release := make(chan struct{}), make(chan struct{})
@@ -919,5 +932,48 @@ func TestHostFreshTerminalAfterManyEntries(t *testing.T) {
 	}
 	if len(shown) > 5 || shown[len(shown)-1] != "line 19" || slices.Contains(shown, "line 0") {
 		t.Fatalf("lines %q, want the kept ones, up to line 19", shown)
+	}
+}
+
+// ended waits for the host to end by itself.
+func (r *hostRig) ended(t *testing.T) {
+	t.Helper()
+	select {
+	case err := <-r.done:
+		r.done <- err // for the cleanup
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the session did not end")
+	}
+}
+
+// An agent that stopped reading its input never holds the host: with a
+// prompt's write blocked, /exit still ends the session (the agent's end
+// fails the write).
+func TestHostEndsWhileAWriteBlocks(t *testing.T) {
+	writeWait = time.Millisecond
+	t.Cleanup(func() { writeWait = 5 * time.Second })
+	r := startHost(t, func(h *host) {
+		if d, ok := h.cfg.Driver.(*fakeDriver); ok {
+			d.blockPrompts = true
+		}
+	})
+	r.term.send(t, wireMsg{Type: msgPrompt, Text: "never read"})
+	r.term.send(t, wireMsg{Type: msgPrompt, Text: "/exit"})
+	r.ended(t)
+}
+
+// The host's end joins every goroutine it started: the call queue, the
+// channel, the deliverer, the agent's writer, each terminal's reader and
+// writer.
+func TestHostEndJoinsItsGoroutines(t *testing.T) {
+	r := startHost(t)
+	streamtest.WaitFor(t, "the channel", func() bool { return r.console.Connected(consoleID) })
+	r.term.send(t, wireMsg{Type: msgPrompt, Text: "/exit"})
+	r.ended(t)
+	if n := r.h.g.running(); n != 0 {
+		t.Fatalf("%d of the host's goroutines still run after its end", n)
 	}
 }

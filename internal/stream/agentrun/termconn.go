@@ -55,8 +55,8 @@ func (c *termConn) write(l *msgList) {
 // attach serves a terminal on conn.
 func (h *host) attach(conn net.Conn) {
 	c := &termConn{conn: conn, done: make(chan struct{}), flushed: make(chan struct{})}
-	go c.write(h.msgs)
-	go func() {
+	h.g.Go(func() { c.write(h.msgs) })
+	h.g.Go(func() {
 		dec := json.NewDecoder(conn)
 		for {
 			var m wireMsg
@@ -66,7 +66,7 @@ func (h *host) attach(conn net.Conn) {
 			}
 			h.post(evClient{c, m})
 		}
-	}()
+	})
 	h.post(evAttach{c})
 }
 

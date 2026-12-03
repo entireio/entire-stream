@@ -869,8 +869,13 @@ by `.github/workflows/release.yml` on a `v*` tag.
 own process (PR 2 moves it into a process of its own, for detach and
 reattach). `agentrun.RunConsole` streams the transcript as the passive
 command does and runs the host around the agent's `Driver`: one event loop
-owns the driver, the host channel, permissions, turns and the control log,
-so its state needs no locks. Web prompts are acknowledged before they are
+owns the host's state (the host channel's commands, permissions, turns, the
+control log), so its state needs no locks, and nothing on it blocks: calls
+to entire-api, writes to the agent (one writer goroutine, in order) and
+terminal writes are all off the loop, each handed over through a queue
+that never waits. Every goroutine the host starts runs in its `group`
+(`group.go`), which its end joins, bounded, so `/exit`, a signal or the
+agent's exit ends the session in a fixed time. Web prompts are acknowledged before they are
 written (`deliverer`: ack, save the seq in `.entire/tmp/console/<id>.json`,
 write), so a crash loses a prompt rather than doubling it. Calls to
 entire-api go through one ordered queue (`callQueue`: retried, a 4xx

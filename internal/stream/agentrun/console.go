@@ -79,11 +79,16 @@ func RunConsole(ctx context.Context, c ConsoleConfig) error {
 	}
 	// SIGTERM or SIGHUP (the terminal closed) ends the session as /exit
 	// does, so the agent, in a process group of its own, isn't left
-	// behind. Ctrl-C stays the terminal client's interrupt.
+	// behind. Ctrl-C (SIGINT, without a line editor) is the terminal's
+	// interrupt: taken from here on, so one during the agent's start
+	// interrupts rather than kills this process and orphans the agent.
 	signals := make(chan os.Signal, 4)
 	signal.Notify(signals, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(signals)
-	go func() {
+	interrupts := make(chan os.Signal, 1)
+	signal.Notify(interrupts, os.Interrupt)
+	defer signal.Stop(interrupts)
+	h.g.Go(func() {
 		for {
 			select {
 			case <-h.ctx.Done():
@@ -92,7 +97,9 @@ func RunConsole(ctx context.Context, c ConsoleConfig) error {
 				h.post(evSignal{sig})
 			}
 		}
-	}()
+	})
+	var g group // RunConsole's own goroutines: joined before it returns
+	defer g.wait(joinWait)
 	if err := c.Driver.Start(ctx, c.SessionID, c.Resume, h.onReport); err != nil {
 		// Nothing runs: not a crashed host for the next one.
 		if werr := updateConsoleState(c.Project.Repo, c.SessionID, func(st *consoleState) { st.Running = false }); werr != nil {
@@ -103,15 +110,15 @@ func RunConsole(ctx context.Context, c ConsoleConfig) error {
 	if c.SkipsPermissions {
 		h.warnSkip()
 	}
-	f := &following{c: c, h: h, s: s, id: c.SessionID}
+	f := &following{c: c, h: h, s: s, id: c.SessionID, g: &g}
 	f.start(ctx)
 	h.onLogin = func() { f.restart(ctx) }
 
 	local, remote := net.Pipe()
 	h.attach(local)
-	client := &termClient{agent: c.Agent, conn: remote, in: c.In, out: c.Out}
+	client := &termClient{agent: c.Agent, conn: remote, in: c.In, out: c.Out, interrupts: interrupts}
 	clientDone := make(chan error, 1)
-	go func() { clientDone <- client.run(ctx) }()
+	g.Go(func() { clientDone <- client.run(ctx) })
 
 	runErr := h.run()
 	f.finish()
@@ -152,15 +159,16 @@ type following struct {
 	end    chan struct{}
 	result chan error
 	cause  func() error // why the client stopped; nil reads the client's (tests set it)
+	g      *group       // its goroutines
 }
 
 func (f *following) start(ctx context.Context) {
 	fctx, stop := context.WithCancel(ctx)
 	f.stop, f.end, f.result = stop, make(chan struct{}), make(chan error, 1)
 	end, result, s, id := f.end, f.result, f.s, f.id
-	go func() { result <- f.c.Follow(fctx, id, s.Starter, end) }()
+	f.g.Go(func() { result <- f.c.Follow(fctx, id, s.Starter, end) })
 	// The transcript client's own 401 says the same as the channel's.
-	go func() {
+	f.g.Go(func() {
 		select {
 		case <-s.Client.Stopped():
 			if errors.Is(s.Client.Cause(), livestream.ErrUnauthorized) {
@@ -168,7 +176,7 @@ func (f *following) start(ctx context.Context) {
 			}
 		case <-fctx.Done():
 		}
-	}()
+	})
 }
 
 // restart starts the transcript streams again on a new client when the

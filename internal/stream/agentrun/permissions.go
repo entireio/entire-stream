@@ -33,10 +33,7 @@ func (h *host) resolve(id string, allow bool, reason, via string) {
 	if v == nil {
 		return // answered or expired already: the first answer won
 	}
-	if err := h.cfg.Driver.Answer(Answer{RequestID: id, Allow: allow, Reason: reason}); err != nil {
-		h.cfg.Status.Printf("console: cannot answer %s's permission request: %v", h.cfg.Program, err)
-		return
-	}
+	h.toAgent.push(agentOp{kind: opAnswer, answer: Answer{RequestID: id, Allow: allow, Reason: reason}})
 	decision, outcome := "deny", "Denied"
 	if allow {
 		decision, outcome = decisionAllow, "Allowed"
