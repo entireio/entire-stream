@@ -3,15 +3,16 @@ package agentrun
 // The host-client protocol: JSON lines over the local connection (an
 // in-memory pipe in PR 1, the per-user socket in PR 2).
 //
-// Host → client: history (the conversation so far, then the pending
-// permission), message, permission, turn, status.
+// Host → client: state (first, and after falling behind: the status and
+// the permissions still open from before the kept entries), then the
+// message list's entries: message, permission, turn, status.
 // Client → host: prompt, answer, interrupt, detach.
 
 // wireMsg is one line of either direction.
 type wireMsg struct {
 	Type string `json:"type"`
 	// host → client
-	Lines      []wireMsg       `json:"lines,omitempty"` // history: earlier messages and permissions, in order
+	Lines      []wireMsg       `json:"lines,omitempty"` // state: the open permissions from before the kept entries
 	Line       *Line           `json:"line,omitempty"`
 	Permission *PermissionView `json:"permission,omitempty"`
 	Turn       *TurnView       `json:"turn,omitempty"`
@@ -60,7 +61,7 @@ type StatusView struct {
 }
 
 const (
-	msgHistory    = "history"
+	msgState      = "state"
 	msgMessage    = "message"
 	msgPermission = "permission"
 	msgTurn       = "turn"

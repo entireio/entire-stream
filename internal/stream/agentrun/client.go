@@ -222,9 +222,12 @@ func (c *termClient) print(s string) {
 
 func (c *termClient) render(m wireMsg) {
 	switch m.Type {
-	case msgHistory:
-		for _, h := range m.Lines {
-			c.render(h)
+	case msgState: // the open permissions it may not have, then the status
+		for _, p := range m.Lines {
+			c.render(p)
+		}
+		if m.Status != nil {
+			c.render(wireMsg{Type: msgStatus, Status: m.Status})
 		}
 	case msgMessage:
 		switch {
@@ -297,6 +300,10 @@ func (c *termClient) format(l Line) string {
 func (c *termClient) permission(p PermissionView) {
 	c.mu.Lock()
 	if p.Outcome == "" {
+		if slices.Contains(c.pending, p.RequestID) { // shown already (a state after falling behind)
+			c.mu.Unlock()
+			return
+		}
 		c.pending = append(c.pending, p.RequestID)
 	} else {
 		for i, id := range c.pending {

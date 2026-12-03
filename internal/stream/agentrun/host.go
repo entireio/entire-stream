@@ -78,7 +78,6 @@ const (
 )
 
 const (
-	maxHistory  = 2000                                                                                              // lines kept for a terminal that attaches
 	asleepGap   = 45 * time.Second                                                                                  // a longer gap between ticks: the machine slept (host.online after: wake)
 	skipWarning = "Web control is on and permissions are skipped: anything typed on entire.com runs without asking" //nolint:gosec // a warning, not a credential
 )
@@ -128,7 +127,7 @@ type host struct {
 	warnedSkip  bool
 	ending      bool
 	terms       map[*termConn]bool
-	history     []wireMsg
+	msgs        *msgList // what the terminals show
 	calls       *callQueue
 	webIn       *promptQueue    // the current session's web prompts, to its deliverer
 	chanCtx     context.Context // the current session's channel and deliverer
@@ -164,7 +163,7 @@ func newHost(parent context.Context, cfg ConsoleConfig, api *livestream.Client) 
 		cfg.Out = io.Discard
 	}
 	h := &host{cfg: cfg, id: cfg.SessionID, ctx: ctx, cancel: cancel, ev: make(chan any, 256), hostID: hostID,
-		phase: phaseIdle, web: true, perms: map[string]*PermissionView{}, subagents: map[string]bool{}, terms: map[*termConn]bool{},
+		msgs: newMsgList(keepEntries), phase: phaseIdle, web: true, perms: map[string]*PermissionView{}, subagents: map[string]bool{}, terms: map[*termConn]bool{},
 		lastTick: time.Now()}
 	h.api.Store(api)
 	h.calls = newCallQueue(qctx, cfg.Status.Line)
@@ -216,6 +215,7 @@ func (h *host) handle(m any) (done bool) {
 	case evAttach:
 		h.welcome(m.c)
 	case evGone:
+		m.c.close()
 		delete(h.terms, m.c)
 		if len(h.terms) == 0 && !h.ending { // PR 1: the only terminal left
 			h.end()
@@ -320,7 +320,7 @@ func (h *host) writePrompt(text string, seq int64) {
 	}
 	if err := h.cfg.Driver.Prompt(text); err != nil {
 		what := "Not written to " + h.cfg.Agent + ": " + text
-		h.broadcast(wireMsg{Type: msgMessage, Line: &Line{Kind: lineFailure, Text: what}})
+		h.msgs.add(wireMsg{Type: msgMessage, Line: &Line{Kind: lineFailure, Text: what}})
 		h.cfg.Status.Printf("console: cannot write a prompt to %s: %v", h.cfg.Program, err)
 		return
 	}
@@ -334,7 +334,7 @@ func (h *host) writePrompt(text string, seq int64) {
 	if h.phase == phaseActive {
 		line.Note = fmt.Sprintf(midTurnNote, h.cfg.Agent)
 	}
-	h.broadcast(wireMsg{Type: msgMessage, Line: &line})
+	h.msgs.add(wireMsg{Type: msgMessage, Line: &line})
 }
 
 func (h *host) report(r Report) {
@@ -358,20 +358,20 @@ func (h *host) report(r Report) {
 			h.phase, h.turnID, h.interruptBy = phaseActive, id, ""
 			h.event("turn.start", map[string]string{"turnId": id})
 			h.readAll() // the prompts written before it: this turn takes them in
-			h.broadcast(wireMsg{Type: msgTurn, Turn: &TurnView{ID: id, Active: true}})
+			h.msgs.add(wireMsg{Type: msgTurn, Turn: &TurnView{ID: id, Active: true}})
 		}
 	case ReportSubagents:
 		h.running = r.Subagents
 	case ReportMessage:
 		for _, l := range h.lines(r.Message) {
-			h.broadcast(wireMsg{Type: msgMessage, Line: &l})
+			h.msgs.add(wireMsg{Type: msgMessage, Line: &l})
 		}
 	case ReportPermission:
 		h.permissionAsked(r.Permission)
 	case ReportTasks:
 		h.tasks = r.Tasks
 	case ReportOutput:
-		h.broadcast(wireMsg{Type: msgMessage, Line: &Line{Kind: lineOutput, Text: r.Text}})
+		h.msgs.add(wireMsg{Type: msgMessage, Line: &Line{Kind: lineOutput, Text: r.Text}})
 	case ReportTurnEnd:
 		h.turnEnded(r.Reason)
 	case ReportTooOld:
@@ -405,7 +405,7 @@ func (h *host) turnEnded(reason TurnReason) {
 			body["by"] = h.interruptBy
 		}
 		h.event("turn.end", body)
-		h.broadcast(wireMsg{Type: msgTurn, Turn: &TurnView{ID: h.turnID, Reason: reason}})
+		h.msgs.add(wireMsg{Type: msgTurn, Turn: &TurnView{ID: h.turnID, Reason: reason}})
 	}
 	h.phase, h.turnID, h.interruptBy = phaseIdle, "", ""
 	clear(h.subagents)
@@ -489,7 +489,7 @@ func (h *host) failure(f Failure) Failure {
 }
 
 func (h *host) notice(text string) {
-	h.broadcast(wireMsg{Type: msgMessage, Line: &Line{Kind: lineNotice, Text: text}})
+	h.msgs.add(wireMsg{Type: msgMessage, Line: &Line{Kind: lineNotice, Text: text}})
 }
 
 // fail shows f to the terminals and, when logged, sends it to the
@@ -500,7 +500,7 @@ func (h *host) fail(f Failure, logged bool) {
 	if what == "" {
 		return
 	}
-	h.broadcast(wireMsg{Type: msgMessage, Line: &Line{Kind: lineFailure, Text: what, Fix: fix}})
+	h.msgs.add(wireMsg{Type: msgMessage, Line: &Line{Kind: lineFailure, Text: what, Fix: fix}})
 	h.cfg.Status.Printf("console: %s: %s", f.Kind, what)
 	if logged {
 		values := f.Values()
@@ -538,7 +538,7 @@ func (h *host) flushState() {
 	}
 	h.stateDirty = false
 	h.postState(h.phase)
-	h.broadcast(wireMsg{Type: msgStatus, Status: h.status()})
+	h.msgs.add(wireMsg{Type: msgStatus, Status: h.status()})
 }
 
 // postState queues host/state (Appendix A.3), replacing a queued one.
@@ -588,20 +588,6 @@ func (h *host) tick(now time.Time) {
 		h.notice(reconnectingLong)
 	}
 	h.dirty() // the heartbeat
-}
-
-// broadcast sends m to every terminal and keeps it for those that attach
-// later (the status is sent fresh on attach instead).
-func (h *host) broadcast(m wireMsg) {
-	if m.Type == msgMessage || m.Type == msgPermission || m.Type == msgTurn {
-		h.history = append(h.history, m)
-		if len(h.history) > maxHistory {
-			h.history = slices.Delete(h.history, 0, len(h.history)-maxHistory)
-		}
-	}
-	for c := range h.terms {
-		c.send(m)
-	}
 }
 
 // connect claims the session for this host (its first host/state) and
@@ -957,9 +943,7 @@ func (h *host) finish() error {
 	h.event("terminal.detached", map[string]string{keyMachine: h.cfg.Machine})
 	h.postState("ended")
 	h.calls.drain(5 * time.Second)
-	for c := range h.terms {
-		c.close()
-	}
+	h.closeTerminals()
 	h.cancel()
 	return nil
 }

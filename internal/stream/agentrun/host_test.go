@@ -137,33 +137,20 @@ type hostRig struct {
 	done    chan error
 }
 
-// startHost runs a host for consoleID with one terminal attached.
-func startHost(t *testing.T) *hostRig {
+// startHost runs a host for consoleID with one terminal attached; opts
+// change the host before it runs.
+func startHost(t *testing.T, opts ...func(*host)) *hostRig {
 	t.Helper()
 	dir := streamtest.Checkout(t)
 	console, api := streamtest.NewConsole(t, streamtest.ConsoleOptions{})
-	return startHostOn(t, dir, console, api)
+	return startHostOn(t, dir, console, api, opts...)
 }
 
-// startHostOn runs startHost's host on checkout dir and console.
-func startHostOn(t *testing.T, dir string, console *streamtest.Console, api string) *hostRig {
-	t.Helper()
-	streamtest.LiveEnv(t, dir, "", api, t.TempDir())
-	project, err := ResolveCheckout(t.Context(), ".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	d := newFakeDriver()
-	client := livestream.NewClient(livestream.Config{Credentials: newCredentials(Options{}, project.Repo), MinBackoff: time.Millisecond, MaxBackoff: 20 * time.Millisecond})
-	t.Cleanup(client.Close)
-	h := newHost(t.Context(), ConsoleConfig{Project: project, Status: NewStatus(io.Discard, "Claude", "claude", ""),
-		Agent: "Claude", Product: "Claude Code", Program: "claude", AgentName: "claude-code", SessionID: consoleID, Driver: d, Machine: "devbox"}, client)
-	if err := h.connect(); err != nil {
-		t.Fatal(err)
-	}
-	if err := d.Start(t.Context(), consoleID, false, h.onReport); err != nil {
-		t.Fatal(err)
-	}
+// keeping makes a host's message list keep n entries.
+func keeping(n int) func(*host) { return func(h *host) { h.msgs = newMsgList(n) } }
+
+// newTerm attaches a terminal to h that records what it is sent.
+func newTerm(h *host) *testTerm {
 	a, b := net.Pipe()
 	term := &testTerm{conn: b}
 	go func() {
@@ -175,11 +162,37 @@ func startHostOn(t *testing.T, dir string, console *streamtest.Console, api stri
 			}
 			term.mu.Lock()
 			term.msgs = append(term.msgs, m)
-			term.msgs = append(term.msgs, m.Lines...) // a history's lines count as shown
+			term.msgs = append(term.msgs, m.Lines...) // a state's permissions count as shown
 			term.mu.Unlock()
 		}
 	}()
 	h.attach(a)
+	return term
+}
+
+// startHostOn runs startHost's host on checkout dir and console.
+func startHostOn(t *testing.T, dir string, console *streamtest.Console, api string, opts ...func(*host)) *hostRig {
+	t.Helper()
+	streamtest.LiveEnv(t, dir, "", api, t.TempDir())
+	project, err := ResolveCheckout(t.Context(), ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := newFakeDriver()
+	client := livestream.NewClient(livestream.Config{Credentials: newCredentials(Options{}, project.Repo), MinBackoff: time.Millisecond, MaxBackoff: 20 * time.Millisecond})
+	t.Cleanup(client.Close)
+	h := newHost(t.Context(), ConsoleConfig{Project: project, Status: NewStatus(io.Discard, "Claude", "claude", ""),
+		Agent: "Claude", Product: "Claude Code", Program: "claude", AgentName: "claude-code", SessionID: consoleID, Driver: d, Machine: "devbox"}, client)
+	for _, o := range opts {
+		o(h)
+	}
+	if err := h.connect(); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Start(t.Context(), consoleID, false, h.onReport); err != nil {
+		t.Fatal(err)
+	}
+	term := newTerm(h)
 	r := &hostRig{h: h, console: console, driver: d, term: term, done: make(chan error, 1)}
 	go func() { r.done <- h.run() }()
 	t.Cleanup(func() {
@@ -779,5 +792,127 @@ func TestHostLoginRetriedUntilItWorks(t *testing.T) {
 	})
 	if n := r.console.Connects(consoleID); n != 1 {
 		t.Fatalf("%d channel connects: the channel, still up, must not be opened again", n)
+	}
+}
+
+// line is an agent message of one text line.
+func line(text string) Report {
+	return Report{Kind: ReportMessage, Message: Message{Role: "assistant", Parts: []Part{{Kind: partText, Text: text}}}}
+}
+
+// added waits until the host's message list numbered n entries.
+func (r *hostRig) added(t *testing.T, n int64) {
+	t.Helper()
+	streamtest.WaitFor(t, fmt.Sprintf("%d entries", n), func() bool {
+		r.h.msgs.mu.Lock()
+		defer r.h.msgs.mu.Unlock()
+		return r.h.msgs.next-1 >= n
+	})
+}
+
+func (r *hostRig) entries() int64 {
+	r.h.msgs.mu.Lock()
+	defer r.h.msgs.mu.Unlock()
+	return r.h.msgs.next - 1
+}
+
+// A terminal that stops reading is never dropped and never holds the host
+// up: the session goes on, and once it reads again it gets the state and
+// the kept entries, up to the latest, and is still attached.
+func TestHostSlowTerminalCatchesUp(t *testing.T) {
+	r := startHost(t, keeping(5))
+	a, b := net.Pipe() // nobody reads b yet: the writer blocks on its first write
+	r.h.attach(a)
+	base := r.entries()
+	for i := range 30 {
+		r.driver.emit(line(fmt.Sprintf("line %d", i)))
+	}
+	r.added(t, base+30)
+	// The host went on meanwhile: the first terminal saw it all.
+	r.term.wait(t, "the last line on the first terminal", func(m wireMsg) bool { return m.Line != nil && m.Line.Text == "line 29" })
+	slow := &testTerm{conn: b}
+	go func() {
+		dec := json.NewDecoder(bufio.NewReader(b))
+		for {
+			var m wireMsg
+			if dec.Decode(&m) != nil {
+				return
+			}
+			slow.mu.Lock()
+			slow.msgs = append(slow.msgs, m)
+			slow.mu.Unlock()
+		}
+	}()
+	slow.wait(t, "the last line on the slow terminal", func(m wireMsg) bool { return m.Line != nil && m.Line.Text == "line 29" })
+	slow.mu.Lock()
+	states := 0
+	for _, m := range slow.msgs {
+		if m.Type == msgState {
+			states++
+		}
+	}
+	slow.mu.Unlock()
+	if states == 0 { // on attaching, and again if it fell behind before its first write
+		t.Fatalf("no state: %+v", slow.msgs)
+	}
+	// Still attached: what it types reaches the agent, and it sees it.
+	slow.send(t, wireMsg{Type: msgPrompt, Text: "still here"})
+	slow.wait(t, "its prompt", func(m wireMsg) bool { return m.Line != nil && m.Line.Text == "still here" })
+}
+
+// Two terminals both see a permission and its resolution; the first
+// answer wins, the other changes nothing.
+func TestHostTwoTerminalsSeeAPermission(t *testing.T) {
+	r := startHost(t)
+	other := newTerm(r.h)
+	r.driver.emit(Report{Kind: ReportTurnStart})
+	r.driver.emit(permissionReport("req-7"))
+	for _, tt := range []*testTerm{r.term, other} {
+		tt.wait(t, "the card", func(m wireMsg) bool {
+			return m.Permission != nil && m.Permission.RequestID == "req-7" && m.Permission.Outcome == ""
+		})
+	}
+	other.send(t, wireMsg{Type: msgAnswer, RequestID: "req-7", Allow: true})
+	streamtest.WaitFor(t, "the answer", func() bool { _, a, _ := r.driver.got(); return len(a) == 1 })
+	r.term.send(t, wireMsg{Type: msgAnswer, RequestID: "req-7", Reason: "too late"})
+	r.syncTerm(t)
+	if _, a, _ := r.driver.got(); len(a) != 1 || !a[0].Allow {
+		t.Fatalf("answers %+v, want the first, an allow", a)
+	}
+	for _, tt := range []*testTerm{r.term, other} {
+		tt.wait(t, "the resolution", func(m wireMsg) bool {
+			return m.Permission != nil && m.Permission.RequestID == "req-7" && m.Permission.Outcome == "Allowed in terminal"
+		})
+	}
+}
+
+// A terminal attaching after more entries than are kept gets the state
+// (the status, and a permission opened before the kept entries and still
+// open) and then the kept entries, up to the latest.
+func TestHostFreshTerminalAfterManyEntries(t *testing.T) {
+	r := startHost(t, keeping(5))
+	r.driver.emit(Report{Kind: ReportTurnStart})
+	r.driver.emit(permissionReport("req-9"))
+	for i := range 20 {
+		r.driver.emit(line(fmt.Sprintf("line %d", i)))
+	}
+	r.term.wait(t, "the last line", func(m wireMsg) bool { return m.Line != nil && m.Line.Text == "line 19" })
+	late := newTerm(r.h)
+	late.wait(t, "the last line", func(m wireMsg) bool { return m.Line != nil && m.Line.Text == "line 19" })
+	late.mu.Lock()
+	defer late.mu.Unlock()
+	first := late.msgs[0]
+	if first.Type != msgState || first.Status == nil || first.Status.Phase != phaseActive ||
+		len(first.Lines) != 1 || first.Lines[0].Permission.RequestID != "req-9" {
+		t.Fatalf("first message %+v, want the state with the open permission", first)
+	}
+	var shown []string
+	for _, m := range late.msgs[2:] { // after the state and its permission
+		if m.Line != nil {
+			shown = append(shown, m.Line.Text)
+		}
+	}
+	if len(shown) > 5 || shown[len(shown)-1] != "line 19" || slices.Contains(shown, "line 0") {
+		t.Fatalf("lines %q, want the kept ones, up to line 19", shown)
 	}
 }

@@ -12,7 +12,7 @@ func (h *host) permissionAsked(p Permission) {
 	v := &PermissionView{RequestID: p.RequestID, Tool: p.Tool, Summary: summary, Subagent: p.Subagent, Web: h.web}
 	h.perms[p.RequestID] = v
 	h.permOrder = append(h.permOrder, p.RequestID)
-	h.broadcast(wireMsg{Type: msgPermission, Permission: v})
+	h.msgs.add(wireMsg{Type: msgPermission, Permission: v})
 	open := livestream.PermissionOpen{Tool: p.Tool, Summary: summary, SummaryTruncated: truncated, SummaryRedacted: redacted}
 	if p.SubagentID != "" {
 		open.Subagent = &livestream.Subagent{ID: p.SubagentID, Description: p.Subagent}
@@ -57,7 +57,7 @@ func (h *host) closePermission(id, outcome, fix string, res livestream.Permissio
 	h.permOrder = slices.DeleteFunc(h.permOrder, func(x string) bool { return x == id })
 	closed := *v
 	closed.Outcome, closed.Fix = outcome, fix
-	h.broadcast(wireMsg{Type: msgPermission, Permission: &closed})
+	h.msgs.add(wireMsg{Type: msgPermission, Permission: &closed})
 	sid := h.id
 	h.calls.add("resolve permission", func(ctx context.Context) error {
 		_, err := h.client().ResolvePermission(ctx, sid, id, res) // a later resolve changes nothing server-side either

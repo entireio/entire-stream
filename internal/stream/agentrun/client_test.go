@@ -73,7 +73,8 @@ func (r *clientRig) next(t *testing.T) wireMsg {
 func TestClientRendersTheSession(t *testing.T) {
 	r := runClient(t)
 	r.hostSends(t,
-		wireMsg{Type: msgHistory, Lines: []wireMsg{{Type: msgMessage, Line: &Line{Kind: "prompt", Text: "fix the flaky test in codex_test.go"}}}},
+		wireMsg{Type: msgState},
+		wireMsg{Type: msgMessage, Line: &Line{Kind: "prompt", Text: "fix the flaky test in codex_test.go"}},
 		wireMsg{Type: msgMessage, Line: &Line{Kind: "tool", Text: "Agent Explore: find the race"}},
 		wireMsg{Type: msgMessage, Line: &Line{Kind: "tool", Text: "Grep t.Parallel", Depth: 1}},
 		wireMsg{Type: msgMessage, Line: &Line{Kind: "text", Text: "The test races on …"}},
