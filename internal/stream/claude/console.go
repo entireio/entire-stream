@@ -114,20 +114,6 @@ func skipsPermissions(args []string) bool {
 	return false
 }
 
-// resumedConsole is the session claude's arguments resume when it is a
-// console session of this checkout: resuming it runs the console again.
-func resumedConsole(ctx context.Context, args []string) (string, bool) {
-	c := scanClaudeArgs(args)
-	if !c.hasResume || !uuidPattern.MatchString(c.resume) {
-		return "", false
-	}
-	project, err := agentrun.ResolveCheckout(ctx, ".")
-	if err != nil {
-		return "", false // the passive command says why
-	}
-	return c.resume, agentrun.IsConsoleSession(project.Repo, c.resume)
-}
-
 // checkClaude finds claude and refuses a missing or too old one with the
 // catalogue's message (before anything starts).
 func checkClaude(ctx context.Context, errout io.Writer) (string, error) {
@@ -168,18 +154,6 @@ func runConsole(ctx context.Context, o claudeOptions, in io.Reader, out, errout 
 	return console(ctx, o, id, false, in, out, errout)
 }
 
-// resumeConsole is entire stream claude:<id> (claude -- --resume <id>) for
-// a console session: it resumes in a new session host. (PR 2: attaches
-// to the session's running host first.)
-func resumeConsole(ctx context.Context, o claudeOptions, id string, in io.Reader, out, errout io.Writer) error {
-	rest := withoutResume(o.args)
-	if err := checkConsoleArgs(rest); err != nil {
-		return err
-	}
-	o.args = rest
-	return console(ctx, o, id, true, in, out, errout)
-}
-
 func console(ctx context.Context, o claudeOptions, id string, resume bool, in io.Reader, out, errout io.Writer) error {
 	bin, err := checkClaude(ctx, errout)
 	if err != nil {
@@ -188,9 +162,6 @@ func console(ctx context.Context, o claudeOptions, id string, resume bool, in io
 	project, home, err := checkoutAndHome(ctx)
 	if err != nil {
 		return err
-	}
-	if resume && !o.noWeb && agentrun.SavedNoWeb(project.Repo, id) {
-		o.noWeb = true // it ran with --no-web: still view-only
 	}
 	status := agentrun.NewStatus(errout, "Claude", claudeBinName, "")
 	dir := agentrun.LaunchDir(project.Repo)
@@ -203,7 +174,7 @@ func console(ctx context.Context, o claudeOptions, id string, resume bool, in io
 	d := &consoleDriver{bin: bin, dir: dir, args: o.args, nudge: nudge}
 	return agentrun.RunConsole(ctx, agentrun.ConsoleConfig{
 		Options: o.Options, Project: project, Status: status, Agent: "Claude", Product: "Claude Code", Program: claudeBinName, AgentName: agentName,
-		SessionID: id, Resume: resume, Web: !o.noWeb, Driver: d, SkipsPermissions: skipsPermissions(o.args),
+		SessionID: id, Resume: resume, Driver: d, SkipsPermissions: skipsPermissions(o.args),
 		MinVersion: agent.MinConsoleVersion, Update: claudeUpdate, Install: claudeInstall, In: in, Out: out,
 		Follow: func(ctx context.Context, id string, st *agentrun.LinkStarter, end <-chan struct{}) error {
 			session := session

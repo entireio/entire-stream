@@ -13,20 +13,18 @@ func (h *host) permissionAsked(p Permission) {
 	h.perms[p.RequestID] = v
 	h.permOrder = append(h.permOrder, p.RequestID)
 	h.broadcast(wireMsg{Type: msgPermission, Permission: v})
-	if h.console {
-		open := livestream.PermissionOpen{Tool: p.Tool, Summary: summary, SummaryTruncated: truncated, SummaryRedacted: redacted}
-		if p.SubagentID != "" {
-			open.Subagent = &livestream.Subagent{ID: p.SubagentID, Description: p.Subagent}
-		}
-		id, req := h.id, p.RequestID
-		h.calls.add("open permission", func(ctx context.Context) error {
-			st, err := h.client().OpenPermission(ctx, id, req, open)
-			if err == nil && st.WebProposal != nil { // proposed before the open reached us (a retried open)
-				h.post(evWeb{id, livestream.ConsoleCommand{Kind: "permission.answer", RequestID: req, Decision: st.WebProposal.Decision, Reason: st.WebProposal.Reason}})
-			}
-			return err //nolint:wrapcheck // the queue reports it
-		})
+	open := livestream.PermissionOpen{Tool: p.Tool, Summary: summary, SummaryTruncated: truncated, SummaryRedacted: redacted}
+	if p.SubagentID != "" {
+		open.Subagent = &livestream.Subagent{ID: p.SubagentID, Description: p.Subagent}
 	}
+	id, req := h.id, p.RequestID
+	h.calls.add("open permission", func(ctx context.Context) error {
+		st, err := h.client().OpenPermission(ctx, id, req, open)
+		if err == nil && st.WebProposal != nil { // proposed before the open reached us (a retried open)
+			h.post(evWeb{id, livestream.ConsoleCommand{Kind: "permission.answer", RequestID: req, Decision: st.WebProposal.Decision, Reason: st.WebProposal.Reason}})
+		}
+		return err //nolint:wrapcheck // the queue reports it
+	})
 }
 
 // resolve applies the first answer to request id; later ones are ignored.
@@ -61,11 +59,9 @@ func (h *host) closePermission(id, outcome, fix string, res livestream.Permissio
 	closed := *v
 	closed.Outcome, closed.Fix = outcome, fix
 	h.broadcast(wireMsg{Type: msgPermission, Permission: &closed})
-	if h.console {
-		sid := h.id
-		h.calls.add("resolve permission", func(ctx context.Context) error {
-			_, err := h.client().ResolvePermission(ctx, sid, id, res) // a later resolve changes nothing server-side either
-			return err                                                //nolint:wrapcheck // the queue reports it
-		})
-	}
+	sid := h.id
+	h.calls.add("resolve permission", func(ctx context.Context) error {
+		_, err := h.client().ResolvePermission(ctx, sid, id, res) // a later resolve changes nothing server-side either
+		return err                                                //nolint:wrapcheck // the queue reports it
+	})
 }

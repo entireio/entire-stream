@@ -32,7 +32,7 @@ func Command(in io.Reader, out, errout io.Writer) *cobra.Command {
 	})
 }
 
-const claudeUsage = "entire stream claude [--context NAME] [--console [--no-web]] [-- claude-args...]"
+const claudeUsage = "entire stream claude [--context NAME] [--console] [-- claude-args...]"
 
 // claudeAbout describes `entire stream claude` in its -h.
 const claudeAbout = `Runs Claude in this terminal and streams the session to Entire while it
@@ -40,17 +40,16 @@ runs. Arguments after -- go to Claude.
 
 With --console, Claude runs headless under a session host instead: type,
 answer its permission requests and interrupt it from this terminal or from
-the session's page on entire.com (--no-web: the web only watches). Resuming
-a console session (entire stream claude:<session-id>) runs it in the
-console again.
+the session's page on entire.com. Resume a session in the console with
+--console -- --resume <session-id>.
 
 Examples:
   entire stream claude
   entire stream claude -- --resume <session-id>
   entire stream claude -- --continue
   entire stream claude --console
-  entire stream claude --console --no-web -- --model haiku
-  entire stream claude:<session-id>
+  entire stream claude --console -- --model haiku
+  entire stream claude --console -- --resume <session-id>
 
 Log: .entire/tmp/logs/claude-<session-id>.log
 `
@@ -64,7 +63,6 @@ type claudeOptions struct {
 	agentrun.Options
 
 	console bool // run Claude headless under a session host
-	noWeb   bool // with the console: the web only watches
 	args    []string
 }
 
@@ -73,7 +71,6 @@ func claudeFlags(o *claudeOptions, errout io.Writer) *flag.FlagSet {
 	flags := agentrun.NewFlagSet("entire stream claude", claudeUsage, claudeAbout, errout)
 	o.Define(flags) // agentrun.Options'
 	flags.BoolVar(&o.console, "console", false, "Run Claude headless under a session host: type, answer permissions and interrupt from this terminal or from the session's page on entire.com")
-	flags.BoolVar(&o.noWeb, "no-web", false, "With --console: the web only watches (no prompts, permission answers or interrupts from entire.com)")
 	return flags
 }
 
@@ -84,9 +81,6 @@ func parseClaudeFlags(args []string, errout io.Writer) (claudeOptions, error) {
 		return o, err //nolint:wrapcheck // flag printed it; ErrHelp must stay recognizable
 	}
 	o.args = flags.Args()
-	if o.noWeb && !o.console && !scanClaudeArgs(o.args).hasResume { // a console session resumed may take it
-		return o, errors.New("--no-web goes with --console")
-	}
 	return o, nil
 }
 
@@ -104,12 +98,6 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 	}
 	if o.console {
 		return runConsole(ctx, o, in, out, errout)
-	}
-	if id, ok := resumedConsole(ctx, o.args); ok {
-		return resumeConsole(ctx, o, id, in, out, errout)
-	}
-	if o.noWeb {
-		return errors.New("--no-web goes with --console")
 	}
 	claudeBin, err := exec.LookPath(claudeBinName)
 	if err != nil {

@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
-	"path/filepath"
 	"sync"
 	"time"
 
@@ -24,7 +23,6 @@ type consoleState struct {
 	PID     int    `json:"pid,omitempty"` // the host's
 	Machine string `json:"machine,omitempty"`
 	Running bool   `json:"running"`          // false once the host ended cleanly
-	NoWeb   bool   `json:"noWeb,omitempty"`  // run with --no-web: a resume keeps it
 	Socket  string `json:"socket,omitempty"` // PR 2: where its terminals connect
 }
 
@@ -158,18 +156,4 @@ func (d *deliverer) deliver(ctx context.Context, p livestream.ConsoleCommand) {
 	}
 	d.last = p.Seq
 	d.write(p.Seq, p.Text)
-}
-
-// SavedNoWeb is whether console session id of checkout repo ran with
-// --no-web: resuming it keeps the web view-only.
-func SavedNoWeb(repo, id string) bool {
-	st, err := readConsoleState(repo, id)
-	return err == nil && st.NoWeb
-}
-
-// IsConsoleSession is whether session id ran in the console in checkout
-// repo (its console state exists): resuming it runs the console again.
-func IsConsoleSession(repo, id string) bool {
-	info, err := os.Lstat(filepath.Join(repo, filepath.FromSlash(ConsoleDir), id+".json"))
-	return err == nil && info.Mode().IsRegular()
 }

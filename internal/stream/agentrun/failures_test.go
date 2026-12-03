@@ -42,7 +42,6 @@ func TestFailureCatalogue(t *testing.T) {
 		{with(FailCommandUnavailable, func(f *Failure) { f.Command = "/config" }), "/config isn't available here; run it in Claude directly", ""},
 		{with(FailCommandUnavailable, func(f *Failure) { f.Command = "/resume" }), "/resume isn't available here; run " + ref + " instead", ""},
 		{with(FailWebControlOff, nil), "Web control is off for this session: view only", "Type in the terminal on devbox, or restart with entire stream claude --console (without --no-web)"},
-		{with(FailOldServer, nil), "This Entire server doesn't support web control yet; the web can watch but not type", ""},
 	} {
 		what, fix := tt.f.Message()
 		if what != tt.what || fix != tt.fix {
@@ -65,9 +64,6 @@ func TestFailureValues(t *testing.T) {
 		if got[k] != v {
 			t.Fatalf("values %v, want %v", got, want)
 		}
-	}
-	if FailOldServer.Sent() || !FailClaudeExited.Sent() {
-		t.Fatal("old_server is local only; the catalogue's keys are sent")
 	}
 }
 

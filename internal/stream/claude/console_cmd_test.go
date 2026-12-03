@@ -207,7 +207,7 @@ func TestConsoleAckBeforeWrite(t *testing.T) {
 	out := &streamtest.SyncBuffer{}
 	inR, inW := io.Pipe()
 	done := make(chan error, 1)
-	go func() { done <- Run(t.Context(), []string{"--", resumeOption, id}, inR, out, out) }() // claude:<id> of a console session
+	go func() { done <- Run(t.Context(), []string{"--console", "--", resumeOption, id}, inR, out, out) }()
 	streamtest.WaitFor(t, "second written", func() bool { return slices.Contains(run.Prompts(t), "second") })
 	_ = inW.Close()
 	if err := <-done; err != nil {
@@ -236,20 +236,6 @@ func TestConsoleLateAckRefusedAndDropped(t *testing.T) {
 	}
 	if !strings.Contains(streamtest.StatusLogs(t, c.repo), "came too late (the page offers Resend); dropped") {
 		t.Fatalf("log:\n%s", streamtest.StatusLogs(t, c.repo))
-	}
-}
-
-func TestConsoleOldServerFallsBackToStreaming(t *testing.T) {
-	c := startConsoleCmd(t, streamtest.ConsoleOptions{Old: true}, okTurn)
-	id := c.run.SessionID(t)
-	c.waitOut(t, "✗ This Entire server doesn't support web control yet; the web can watch but not type\n")
-	c.say(t, "hello")
-	c.waitOut(t, "Claude: ok\n")
-	if err := c.exit(t); err != nil {
-		t.Fatal(err)
-	}
-	if stored := c.console.Stored(id); len(stored) < 3 || stored[len(stored)-1] != streamtest.KindClose {
-		t.Fatalf("stored %v: it streams as today", stored)
 	}
 }
 
@@ -296,24 +282,6 @@ func TestConsoleNoPromptWrittenTwiceAcrossAReconnect(t *testing.T) {
 	if got := c.run.Prompts(t); !slices.Equal(got, []string{"one", "two"}) {
 		t.Fatalf("written %q", got)
 	}
-}
-
-func TestConsoleNoWebIsViewOnly(t *testing.T) {
-	c := startConsoleCmd(t, streamtest.ConsoleOptions{}, okTurn, "--no-web")
-	id := c.run.SessionID(t)
-	streamtest.WaitFor(t, "connected", func() bool { return c.console.Connected(id) })
-	c.console.WebPrompt(id, "from the web")
-	// The server's reconnect follows the prompt on the channel: once the
-	// host reconnected, it had the prompt, and a terminal prompt after it
-	// is handled after it.
-	c.console.Reconnect(id)
-	streamtest.WaitFor(t, "the reconnect", func() bool { return c.console.Connects(id) == 2 })
-	c.say(t, "from here")
-	c.waitOut(t, "Claude: ok\n")
-	if got := c.run.Prompts(t); !slices.Equal(got, []string{"from here"}) {
-		t.Fatalf("written %q", got)
-	}
-	c.waitOut(t, "web control: view-only")
 }
 
 // Each failure the terminal shows, with its fix and real values.
@@ -519,41 +487,6 @@ func TestConsoleNothingLostBeforeTheSessionOpens(t *testing.T) {
 	}
 	if strings.Contains(streamtest.StatusLogs(t, c.repo), "refused") {
 		t.Fatalf("a call was dropped:\n%s", streamtest.StatusLogs(t, c.repo))
-	}
-}
-
-// A session run with --no-web stays view-only when it is resumed
-// (claude:<id>), though the flag isn't given again.
-func TestConsoleNoWebKeptOnResume(t *testing.T) {
-	c := startConsoleCmd(t, streamtest.ConsoleOptions{}, okTurn, "--no-web")
-	id := c.run.SessionID(t)
-	c.say(t, "hello")
-	c.waitOut(t, "Claude: ok\n")
-	if err := c.exit(t); err != nil {
-		t.Fatal(err)
-	}
-	out := &streamtest.SyncBuffer{}
-	inR, inW := io.Pipe()
-	done := make(chan error, 1)
-	go func() { done <- Run(t.Context(), []string{"--", resumeOption, id}, inR, out, out) }() // claude:<id>
-	for deadline := time.Now().Add(10 * time.Second); !strings.Contains(out.String(), "web control: view-only"); time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("no view-only status:\n%s", out.String())
-		}
-	}
-	c.console.WebPrompt(id, "from the web")
-	if _, err := io.WriteString(inW, "from here\n"); err != nil {
-		t.Fatal(err)
-	}
-	streamtest.WaitFor(t, "the terminal's prompt", func() bool { return slices.Contains(c.run.Prompts(t), "from here") })
-	if err := inW.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	if slices.Contains(c.run.Prompts(t), "from the web") {
-		t.Fatal("a resumed --no-web session took a web prompt")
 	}
 }
 

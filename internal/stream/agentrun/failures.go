@@ -25,11 +25,7 @@ const (
 	FailRepoNotOnboarded   FailureKind = "repo_not_onboarded"
 	FailCommandUnavailable FailureKind = "command_unavailable"
 	FailWebControlOff      FailureKind = "web_control_off" // the page's (409 web_control_off)
-	FailOldServer          FailureKind = "old_server"      // local only: never sent
 )
-
-// Sent reports whether k goes to the control log (an old server has none).
-func (k FailureKind) Sent() bool { return k != FailOldServer }
 
 // keyMachine is the machine's key in failure values and control events.
 const keyMachine = "machine"
@@ -94,8 +90,6 @@ func (f Failure) Message() (what, fix string) {
 		return f.Command + " isn't available here; run it in " + f.Agent + " directly", ""
 	case FailWebControlOff:
 		return "Web control is off for this session: view only", "Type in the terminal on " + f.Machine + ", or restart with entire stream " + f.Program + " --console (without --no-web)"
-	case FailOldServer:
-		return "This Entire server doesn't support web control yet; the web can watch but not type", ""
 	}
 	return "", ""
 }

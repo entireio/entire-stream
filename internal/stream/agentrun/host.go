@@ -26,8 +26,7 @@ type ConsoleConfig struct {
 	Agent, Product, Program string // "Claude", "Claude Code", "claude"
 	AgentName               string // the agent in host/state ("claude-code")
 	SessionID               string
-	Resume                  bool // continue SessionID (claude:<id>, a restart)
-	Web                     bool // web control; false with --no-web
+	Resume                  bool // continue SessionID (--resume <id>, a restart)
 	Driver                  Driver
 	// Follow streams session id's transcript until ctx ends or end is
 	// closed, as the agent's passive command does.
@@ -114,14 +113,13 @@ type written struct {
 }
 
 type host struct {
-	cfg     ConsoleConfig
-	api     atomic.Pointer[livestream.Client] // replaced after a login recovery (onLogin)
-	id      string
-	ctx     context.Context
-	cancel  context.CancelFunc
-	ev      chan any
-	console bool // the server has the console routes
-	web     bool // web control: console && cfg.Web
+	cfg    ConsoleConfig
+	api    atomic.Pointer[livestream.Client] // replaced after a login recovery (onLogin)
+	id     string
+	ctx    context.Context
+	cancel context.CancelFunc
+	ev     chan any
+	web    bool // web control: on, until the server refuses it
 
 	phase       string // active, idle, stopped
 	turnID      string
@@ -175,7 +173,7 @@ func newHost(parent context.Context, cfg ConsoleConfig, api *livestream.Client) 
 		cfg.Out = io.Discard
 	}
 	h := &host{cfg: cfg, id: cfg.SessionID, ctx: ctx, cancel: cancel, ev: make(chan any, 256), hostID: hostID,
-		phase: phaseIdle, perms: map[string]*PermissionView{}, subagents: map[string]bool{}, terms: map[*termConn]bool{},
+		phase: phaseIdle, web: true, perms: map[string]*PermissionView{}, subagents: map[string]bool{}, terms: map[*termConn]bool{},
 		lastTick: time.Now(), unavailable: map[string]bool{}}
 	h.api.Store(api)
 	h.calls = newCallQueue(qctx, cfg.Status.Line)
@@ -547,7 +545,7 @@ func (h *host) fail(f Failure, logged bool) {
 	h.broadcast(wireMsg{Type: msgMessage, Line: &Line{Kind: lineFailure, Text: what, Fix: fix}})
 	h.cfg.Status.Printf("console: %s: %s", f.Kind, what)
 	switch {
-	case logged && f.Kind.Sent():
+	case logged:
 		values := f.Values()
 		h.lastErr = &livestream.HostFailure{Kind: string(f.Kind), Values: values}
 		h.event("failure", map[string]any{"kind": f.Kind, "values": values})
@@ -557,11 +555,8 @@ func (h *host) fail(f Failure, logged bool) {
 	}
 }
 
-// event appends a control event (only with the console routes).
+// event appends a control event.
 func (h *host) event(kind string, body any) {
-	if !h.console {
-		return
-	}
 	key, err := livestream.NewID()
 	if err != nil {
 		h.cfg.Status.Printf("console: %s not logged: %v", kind, err)
@@ -583,7 +578,7 @@ func (h *host) dirty() { h.stateDirty = true }
 
 // flushState posts the state once per loop turn that changed it.
 func (h *host) flushState() {
-	if !h.stateDirty || !h.console {
+	if !h.stateDirty {
 		return
 	}
 	h.stateDirty = false
@@ -624,12 +619,7 @@ func (h *host) postState(phase string) {
 
 func (h *host) status() *StatusView {
 	web := "on"
-	switch {
-	case !h.console:
-		web = "unsupported"
-	case !h.cfg.Web:
-		web = "view-only"
-	case !h.web:
+	if !h.web {
 		web = "off" // the server stopped it
 	}
 	agent := ""
@@ -667,7 +657,7 @@ func (h *host) broadcast(m wireMsg) {
 
 // connect claims the session for this host (its first host/state) and
 // opens the host channel, so a refusal is known before the agent starts:
-// another host (an error), an entire-api without the console routes, a
+// another host or an entire-api without the console routes (errors), a
 // login that expired. A session not open yet (404 no_live_session: its
 // first transcript line opens it) has the routes; the channel waits for
 // it quietly. On a network failure it waits up to 10 s for the channel's
@@ -675,7 +665,7 @@ func (h *host) broadcast(m wireMsg) {
 func (h *host) connect() error {
 	h.serve()
 	err := h.client().PostHostState(h.ctx, h.id, livestream.HostState{HostID: h.hostID, Machine: h.cfg.Machine, Phase: phaseIdle,
-		WebControl: h.cfg.Web, After: h.after})
+		WebControl: true, After: h.after})
 	re, refused := errors.AsType[*livestream.ReadError](err)
 	switch {
 	case err == nil:
@@ -684,7 +674,7 @@ func (h *host) connect() error {
 		// The session opens with its first transcript line. The channel
 		// waits for a host/state to go first: the server learns the host
 		// (its machine) from that, not from the channel.
-		ctx, id, st := h.chanCtx, h.id, livestream.HostState{HostID: h.hostID, Machine: h.cfg.Machine, Phase: phaseIdle, WebControl: h.cfg.Web, After: h.after}
+		ctx, id, st := h.chanCtx, h.id, livestream.HostState{HostID: h.hostID, Machine: h.cfg.Machine, Phase: phaseIdle, WebControl: true, After: h.after}
 		go func() {
 			for h.client().PostHostState(ctx, id, st) != nil {
 				select {
@@ -697,7 +687,7 @@ func (h *host) connect() error {
 		}()
 		return h.connected(nil, false)
 	case refused && re.StatusCode == http.StatusNotFound && re.Code == "":
-		return h.connected(livestream.ErrConsoleUnsupported, false) // no console routes: no channel either
+		return fmt.Errorf("the console: %w", livestream.ErrConsoleUnsupported) // no console routes
 	case errors.Is(err, livestream.ErrUnauthorized):
 		h.openChannel(nil)
 		return h.connected(err, false)
@@ -836,16 +826,12 @@ func (h *host) openChannelFor(ctx context.Context, id string, first chan<- error
 func (h *host) connected(err error, open bool) error {
 	switch {
 	case err == nil:
-		h.console, h.web = true, h.cfg.Web
 		if open {
 			h.openChannel(nil)
 		}
 	case errors.Is(err, livestream.ErrConsoleUnsupported):
-		if h.cfg.Web {
-			h.fail(Failure{Kind: FailOldServer}, false)
-		}
+		return fmt.Errorf("the console: %w", err)
 	case errors.Is(err, livestream.ErrUnauthorized):
-		h.console, h.web = true, h.cfg.Web
 		h.loginExpired()
 	default:
 		if other, ok := errors.AsType[*livestream.HostConnectedError](err); ok {
@@ -853,7 +839,6 @@ func (h *host) connected(err error, open bool) error {
 			h.cfg.Status.Printf("console: session %s: %v", h.id, err)
 			return errRefusedPrinted // the message is out: nothing more to print
 		}
-		h.console, h.web = true, h.cfg.Web
 		if refusedForGood(err) {
 			h.channelRefused(err)
 		} // else the network: the channel retries
@@ -891,7 +876,7 @@ func (h *host) channelChanged(err error) {
 		h.cfg.Status.Printf("console: the host channel ended: %v", err)
 	case refusedForGood(err):
 		h.channelRefused(err)
-	case h.downSince.IsZero() && h.console:
+	case h.downSince.IsZero():
 		h.downSince = time.Now()
 		h.fail(Failure{Kind: FailNetwork}, false)
 	}
@@ -903,7 +888,7 @@ func (h *host) channelChanged(err error) {
 // network) is retried with backoff until one of those, or ctx ends.
 func (h *host) forbiddenConfirmed(ctx context.Context, id string) bool {
 	for wait := 250 * time.Millisecond; ; wait = min(wait*2, 30*time.Second) {
-		st := livestream.HostState{HostID: h.hostID, Machine: h.cfg.Machine, Phase: phaseIdle, WebControl: h.cfg.Web}
+		st := livestream.HostState{HostID: h.hostID, Machine: h.cfg.Machine, Phase: phaseIdle, WebControl: true}
 		if latest := h.latestState.Load(); latest != nil {
 			st = *latest
 		}
@@ -1003,9 +988,7 @@ func (h *host) finish() error {
 	}
 	h.phase = phaseStopped
 	h.event("terminal.detached", map[string]string{keyMachine: h.cfg.Machine})
-	if h.console {
-		h.postState("ended")
-	}
+	h.postState("ended")
 	h.calls.drain(5 * time.Second)
 	for c := range h.terms {
 		c.close()
@@ -1028,9 +1011,7 @@ func (h *host) cleared(next string) {
 	if h.phase == phaseActive {
 		h.turnEnded(TurnCompleted)
 	}
-	if h.console {
-		h.postState("ended") // the old session's last state
-	}
+	h.postState("ended") // the old session's last state
 	old := h.id
 	if h.switchTo != nil {
 		if err := h.switchTo(next); err != nil {
@@ -1040,7 +1021,7 @@ func (h *host) cleared(next string) {
 	h.id = next
 	h.written = nil
 	if err := updateConsoleState(h.cfg.Project.Repo, next, func(st *consoleState) {
-		st.PID, st.Machine, st.Running, st.NoWeb = os.Getpid(), h.cfg.Machine, true, !h.cfg.Web
+		st.PID, st.Machine, st.Running = os.Getpid(), h.cfg.Machine, true
 	}); err != nil {
 		h.cfg.Status.Printf("console: %v", err)
 	}
@@ -1049,11 +1030,9 @@ func (h *host) cleared(next string) {
 	}
 	h.cfg.Status.Printf("console: session %s cleared; continued as %s", old, next)
 	h.justCleared = true // Claude's init for the new session is no turn of the person's
-	if h.console {
-		h.serve()
-		h.after = afterReconnect // the same host goes on, under the new session
-		h.openChannel(nil)
-	}
+	h.serve()
+	h.after = afterReconnect // the same host goes on, under the new session
+	h.openChannel(nil)
 	h.event("terminal.attached", map[string]string{keyMachine: h.cfg.Machine}) // the new session's terminal
 	h.notice("Cleared · continued in a new session (" + next + ")")
 	h.dirty()

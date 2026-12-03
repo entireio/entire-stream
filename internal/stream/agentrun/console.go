@@ -72,7 +72,7 @@ func RunConsole(ctx context.Context, c ConsoleConfig) error {
 		h.after = afterRestart
 	}
 	if err := updateConsoleState(c.Project.Repo, c.SessionID, func(st *consoleState) {
-		st.PID, st.Machine, st.Running, st.NoWeb = os.Getpid(), c.Machine, true, !c.Web
+		st.PID, st.Machine, st.Running = os.Getpid(), c.Machine, true
 	}); err != nil {
 		return err
 	}

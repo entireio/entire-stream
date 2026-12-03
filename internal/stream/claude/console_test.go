@@ -96,14 +96,6 @@ func TestSkipsPermissions(t *testing.T) {
 	}
 }
 
-func TestNoWebNeedsConsole(t *testing.T) {
-	t.Parallel()
-	_, err := parseClaudeFlags([]string{"--no-web"}, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "--no-web goes with --console") {
-		t.Fatalf("%v", err)
-	}
-}
-
 // entire stream claude --console with no claude on PATH: the catalogue's
 // message, before anything starts.
 func TestConsoleWithoutClaude(t *testing.T) {
@@ -117,9 +109,9 @@ func TestConsoleWithoutClaude(t *testing.T) {
 	}
 }
 
-// Resuming a console session of this checkout (entire stream claude:<id>
-// expands to claude -- --resume <id>) runs the console again.
-func TestResumingAConsoleSessionRunsTheConsole(t *testing.T) {
+// --resume without --console is the plain stream, even for a session that
+// ran in the console.
+func TestResumeWithoutConsoleIsThePlainStream(t *testing.T) {
 	dir := streamtest.Checkout(t)
 	streamtest.LiveEnv(t, dir, "", "http://127.0.0.1:1", t.TempDir())
 	project, err := agentrun.ResolveCheckout(t.Context(), ".")
@@ -129,8 +121,8 @@ func TestResumingAConsoleSessionRunsTheConsole(t *testing.T) {
 	streamtest.AppendTo(t, filepath.Join(project.Repo, agentrun.ConsoleDir, consoleID+".json"), `{"lastSeq":0,"running":false}`)
 	var errout bytes.Buffer
 	err = Run(t.Context(), []string{"--", resumeOption, consoleID}, strings.NewReader(""), io.Discard, &errout)
-	if err == nil || !strings.Contains(errout.String(), "Claude Code not found on PATH; the console needs") {
-		t.Fatalf("Run = %v, printed\n%s\nwant the console's check", err, errout.String())
+	if err == nil || !strings.Contains(err.Error(), "find claude on PATH") || errout.Len() != 0 {
+		t.Fatalf("Run = %v, printed\n%s\nwant the plain stream's claude lookup", err, errout.String())
 	}
 }
 

@@ -32,10 +32,10 @@ type runConsoleRig struct {
 	done    chan error
 }
 
-func startConsole(t *testing.T, o streamtest.ConsoleOptions, mutate func(*ConsoleConfig)) *runConsoleRig {
+func startConsole(t *testing.T, mutate func(*ConsoleConfig)) *runConsoleRig {
 	t.Helper()
 	dir := streamtest.Checkout(t)
-	console, api := streamtest.NewConsole(t, o)
+	console, api := streamtest.NewConsole(t, streamtest.ConsoleOptions{})
 	streamtest.LiveEnv(t, dir, "", api, t.TempDir())
 	project, err := ResolveCheckout(t.Context(), ".")
 	if err != nil {
@@ -44,7 +44,7 @@ func startConsole(t *testing.T, o streamtest.ConsoleOptions, mutate func(*Consol
 	inR, inW := io.Pipe()
 	r := &runConsoleRig{console: console, driver: newFakeDriver(), repo: project.Repo, in: inW, out: &syncWriter{w: &bytes.Buffer{}}, done: make(chan error, 1)}
 	cfg := ConsoleConfig{Project: project, Status: NewStatus(r.out, "Claude", "claude", ""), Agent: "Claude", Product: "Claude Code",
-		Program: "claude", SessionID: consoleID, Web: true, Driver: r.driver, Machine: "devbox", MinVersion: "2.1.333",
+		Program: "claude", SessionID: consoleID, Driver: r.driver, Machine: "devbox", MinVersion: "2.1.333",
 		Update: "claude update", Install: "curl -fsSL https://claude.ai/install.sh | bash", In: inR, Out: r.out,
 		Follow: func(ctx context.Context, _ string, _ *LinkStarter, end <-chan struct{}) error {
 			select {
@@ -92,19 +92,21 @@ func (r *runConsoleRig) typeLine(t *testing.T, s string) {
 	}
 }
 
-func TestRunConsoleOldServerFallsBack(t *testing.T) {
-	r := startConsole(t, streamtest.ConsoleOptions{Old: true}, nil)
-	r.waitOut(t, "✗ This Entire server doesn't support web control yet; the web can watch but not type\n")
-	r.typeLine(t, "hello")
-	streamtest.WaitFor(t, "the prompt", func() bool { p, _, _ := r.driver.got(); return len(p) == 1 })
-}
-
-func TestRunConsoleNoWebSkipsTheOldServerMessage(t *testing.T) {
-	r := startConsole(t, streamtest.ConsoleOptions{Old: true}, func(c *ConsoleConfig) { c.Web = false })
-	r.typeLine(t, "hello")
-	streamtest.WaitFor(t, "the prompt", func() bool { p, _, _ := r.driver.got(); return len(p) == 1 })
-	if strings.Contains(r.out.String(), "web control yet") {
-		t.Fatalf("--no-web printed the old-server message:\n%s", r.out.String())
+// An entire-api without the console routes refuses the console before
+// the agent starts.
+func TestRunConsoleOldServerRefused(t *testing.T) {
+	dir := streamtest.Checkout(t)
+	_, api := streamtest.NewConsole(t, streamtest.ConsoleOptions{Old: true})
+	streamtest.LiveEnv(t, dir, "", api, t.TempDir())
+	project, err := ResolveCheckout(t.Context(), ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := newFakeDriver()
+	err = RunConsole(t.Context(), ConsoleConfig{Project: project, Status: NewStatus(io.Discard, "Claude", "claude", ""), Agent: "Claude",
+		Program: "claude", SessionID: consoleID, Driver: d, Machine: "devbox", In: strings.NewReader(""), Out: io.Discard})
+	if !errors.Is(err, livestream.ErrConsoleUnsupported) || d.startCount() != 0 {
+		t.Fatalf("RunConsole = %v (starts %d): want refused before the agent starts", err, d.startCount())
 	}
 }
 
@@ -120,7 +122,7 @@ func TestRunConsoleSecondHostRefused(t *testing.T) {
 	out := &syncWriter{w: &bytes.Buffer{}}
 	d := newFakeDriver()
 	err = RunConsole(t.Context(), ConsoleConfig{Project: project, Status: NewStatus(out, "Claude", "claude", ""), Agent: "Claude",
-		Program: "claude", SessionID: consoleID, Web: true, Driver: d, Machine: "devbox", In: strings.NewReader(""), Out: out})
+		Program: "claude", SessionID: consoleID, Driver: d, Machine: "devbox", In: strings.NewReader(""), Out: out})
 	// Refused with the catalogue's message only: an exit status, which
 	// entire stream doesn't print again.
 	if code, ok := errors.AsType[*ExitCodeError](err); !ok || code.Code != 1 || d.startCount() != 0 {
@@ -135,7 +137,7 @@ func TestRunConsoleSecondHostRefused(t *testing.T) {
 func TestRunConsoleLoginExpiredThenRecovers(t *testing.T) {
 	loginRetry = 50 * time.Millisecond
 	t.Cleanup(func() { loginRetry = 15 * time.Second })
-	r := startConsole(t, streamtest.ConsoleOptions{}, nil)
+	r := startConsole(t, nil)
 	streamtest.WaitFor(t, "connected", func() bool { return r.console.Connected(consoleID) })
 	r.console.SetUnauthorized(true)
 	r.console.Drop(consoleID)
@@ -151,7 +153,7 @@ func TestRunConsoleNetworkMessages(t *testing.T) {
 	networkLong = 100 * time.Millisecond
 	heartbeat = 20 * time.Millisecond
 	t.Cleanup(func() { networkLong, heartbeat = 2*time.Minute, 15*time.Second })
-	r := startConsole(t, streamtest.ConsoleOptions{}, nil)
+	r := startConsole(t, nil)
 	streamtest.WaitFor(t, "connected", func() bool { return r.console.Connected(consoleID) })
 	r.console.SetDown(true) // the model answers 503 on the channel
 	r.console.Drop(consoleID)
@@ -162,10 +164,10 @@ func TestRunConsoleNetworkMessages(t *testing.T) {
 }
 
 // An agent that fails is a failure, sent to the page, and the session
-// ends with its exit status, web control or not: it resumes with the
+// ends with its exit status: it resumes with the
 // command the failure names.
 func TestRunConsoleAgentCrashEnds(t *testing.T) {
-	r := startConsole(t, streamtest.ConsoleOptions{}, nil)
+	r := startConsole(t, nil)
 	r.running(t)
 	streamtest.WaitFor(t, "connected", func() bool { return r.console.Connected(consoleID) })
 	r.driver.crash(AgentExit{Code: 1, LastLine: "Error: API key revoked"})
@@ -191,25 +193,8 @@ func TestRunConsoleAgentCrashEnds(t *testing.T) {
 	}
 }
 
-// Without web control, an agent that fails ends the session with its
-// exit status.
-func TestRunConsoleAgentCrashWithoutTheWebEnds(t *testing.T) {
-	r := startConsole(t, streamtest.ConsoleOptions{}, func(c *ConsoleConfig) { c.Web = false })
-	r.running(t)
-	r.driver.crash(AgentExit{Code: 3, LastLine: "boom"})
-	select {
-	case err := <-r.done:
-		r.done <- err // for the cleanup
-		if code, ok := errors.AsType[*ExitCodeError](err); !ok || code.Code != 3 {
-			t.Fatalf("RunConsole = %v, want claude's exit status 3", err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the session did not end")
-	}
-}
-
 func TestRunConsoleWebEndEnds(t *testing.T) {
-	r := startConsole(t, streamtest.ConsoleOptions{}, nil)
+	r := startConsole(t, nil)
 	streamtest.WaitFor(t, "connected", func() bool { return r.console.Connected(consoleID) })
 	r.console.WebEnd(consoleID)
 	select {
@@ -233,7 +218,7 @@ func TestRunConsoleWebEndEnds(t *testing.T) {
 }
 
 func TestRunConsoleWarnsWhenPermissionsAreSkipped(t *testing.T) {
-	r := startConsole(t, streamtest.ConsoleOptions{}, func(c *ConsoleConfig) { c.SkipsPermissions = true })
+	r := startConsole(t, func(c *ConsoleConfig) { c.SkipsPermissions = true })
 	r.waitOut(t, "· Web control is on and permissions are skipped: anything typed on entire.com runs without asking\n")
 }
 
@@ -254,7 +239,7 @@ func TestRunConsoleNotOnboarded(t *testing.T) {
 	out := &syncWriter{w: &bytes.Buffer{}}
 	d := newFakeDriver()
 	err = RunConsole(t.Context(), ConsoleConfig{Project: project, Status: NewStatus(out, "Claude", "claude", ""), Agent: "Claude",
-		Program: "claude", SessionID: consoleID, Web: true, Driver: d, In: strings.NewReader(""), Out: out})
+		Program: "claude", SessionID: consoleID, Driver: d, In: strings.NewReader(""), Out: out})
 	if !errors.Is(err, entireapi.ErrRepoNotOnboarded) || d.startCount() != 0 {
 		t.Fatalf("RunConsole = %v (starts %d)", err, d.startCount())
 	}
@@ -333,7 +318,7 @@ func TestRunConsoleStartFailureIsNotRunning(t *testing.T) {
 	d := newFakeDriver()
 	d.startErr = errors.New("no such file")
 	err = RunConsole(t.Context(), ConsoleConfig{Project: project, Status: NewStatus(io.Discard, "Claude", "claude", ""), Agent: "Claude",
-		Program: "claude", SessionID: consoleID, Web: true, Driver: d, Machine: "devbox", In: strings.NewReader(""), Out: io.Discard})
+		Program: "claude", SessionID: consoleID, Driver: d, Machine: "devbox", In: strings.NewReader(""), Out: io.Discard})
 	if err == nil {
 		t.Fatal("no error")
 	}
