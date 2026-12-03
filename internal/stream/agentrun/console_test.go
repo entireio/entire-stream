@@ -134,8 +134,6 @@ func TestRunConsoleSecondHostRefused(t *testing.T) {
 }
 
 func TestRunConsoleLoginExpiredThenRecovers(t *testing.T) {
-	loginRetry = 50 * time.Millisecond
-	t.Cleanup(func() { loginRetry = 15 * time.Second })
 	r := startConsole(t, nil)
 	streamtest.WaitFor(t, "connected", func() bool { return r.console.Connected(consoleID) })
 	r.console.SetUnauthorized(true)

@@ -11,7 +11,6 @@ import (
 	"slices"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/entireio/entire-stream/internal/livestream"
 )
@@ -105,7 +104,6 @@ func TestDeliverRetriesAFailedAck(t *testing.T) {
 	})
 	var written int
 	d := newDeliverer(repo, consoleID, a, func(int64, string) { written++ }, func(string) {})
-	d.retry = time.Millisecond
 	d.deliver(t.Context(), livestream.ConsoleCommand{Seq: 1, Text: "p"})
 	if calls != 3 || written != 1 {
 		t.Fatalf("acks %d writes %d, want 3 and 1", calls, written)

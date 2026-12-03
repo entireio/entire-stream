@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"sync"
-	"time"
 
 	"github.com/entireio/entire-stream/internal/livestream"
 )
@@ -108,12 +107,11 @@ type deliverer struct {
 	report   func(string)
 	last     int64          // the saved seq
 	seen     map[int64]bool // seqs handled by this process
-	retry    time.Duration
 	loaded   bool
 }
 
 func newDeliverer(repo, id string, api acker, write func(int64, string), report func(string)) *deliverer {
-	return &deliverer{repo: repo, id: id, api: api, write: write, report: report, seen: map[int64]bool{}, retry: time.Second}
+	return &deliverer{repo: repo, id: id, api: api, write: write, report: report, seen: map[int64]bool{}}
 }
 
 func (d *deliverer) deliver(ctx context.Context, p livestream.ConsoleCommand) {
@@ -128,7 +126,8 @@ func (d *deliverer) deliver(ctx context.Context, p livestream.ConsoleCommand) {
 		return // written before (a snapshot after a reconnect or a restart)
 	}
 	d.seen[p.Seq] = true
-	for wait := d.retry; ; wait = min(wait*2, 30*time.Second) {
+	var retry backoff
+	for {
 		err := d.api.Ack(ctx, d.id, p.Seq)
 		if err == nil {
 			break
@@ -137,10 +136,8 @@ func (d *deliverer) deliver(ctx context.Context, p livestream.ConsoleCommand) {
 			d.report(fmt.Sprintf("console: web prompt %d refused (%v); dropped", p.Seq, err))
 			return
 		}
-		select {
-		case <-ctx.Done():
+		if !retry.wait(ctx) {
 			return
-		case <-time.After(wait):
 		}
 	}
 	if err := updateConsoleState(d.repo, d.id, func(st *consoleState) { st.LastSeq = p.Seq }); err != nil {

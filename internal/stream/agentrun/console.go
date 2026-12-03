@@ -134,6 +134,10 @@ func RunConsole(ctx context.Context, c ConsoleConfig) error {
 	return nil
 }
 
+// errTranscript401 is the transcript client's 401: the login expired,
+// though the host channel may still be up.
+var errTranscript401 = fmt.Errorf("the transcript stream: %w", livestream.ErrUnauthorized)
+
 // following is the session's transcript stream: Follow on the current
 // client, started again on a new client after the login came back.
 // Its methods run on the host's loop goroutine (the one RunConsole runs
@@ -159,7 +163,7 @@ func (f *following) start(ctx context.Context) {
 		select {
 		case <-s.Client.Stopped():
 			if errors.Is(s.Client.Cause(), livestream.ErrUnauthorized) {
-				f.h.post(evChannel{livestream.ErrUnauthorized})
+				f.h.post(evChannel{errTranscript401})
 			}
 		case <-fctx.Done():
 		}

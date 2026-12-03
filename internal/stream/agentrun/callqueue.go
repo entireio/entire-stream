@@ -73,7 +73,8 @@ func (q *callQueue) run(ctx context.Context) {
 		c := q.calls[0]
 		q.inFlight = c.id
 		q.mu.Unlock()
-		for wait := 250 * time.Millisecond; ; wait = min(wait*2, 30*time.Second) {
+		var retry backoff
+		for {
 			callCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 			err := c.call(callCtx)
 			cancel()
@@ -81,19 +82,13 @@ func (q *callQueue) run(ctx context.Context) {
 				break
 			}
 			re, refused := errors.AsType[*livestream.ReadError](err)
-			if refused && re.Code == codeNoLiveSession {
-				// The session opens with its first transcript line: retry
-				// soon, so nothing said before is lost.
-				wait = min(wait, notOpenRetry)
-			} else if _, other := errors.AsType[*livestream.HostConnectedError](err); other || errors.Is(err, livestream.ErrInvalidEvent) ||
-				(refused && re.StatusCode >= 400 && re.StatusCode < 500 && re.StatusCode != http.StatusRequestTimeout && re.StatusCode != http.StatusTooManyRequests) {
+			if _, other := errors.AsType[*livestream.HostConnectedError](err); other || errors.Is(err, livestream.ErrInvalidEvent) ||
+				(refused && re.Code != codeNoLiveSession && re.StatusCode >= 400 && re.StatusCode < 500 && re.StatusCode != http.StatusRequestTimeout && re.StatusCode != http.StatusTooManyRequests) {
 				q.report(fmt.Sprintf("console: %s refused: %v", c.what, err)) // retrying sends the same refusal
 				break
 			}
-			select {
-			case <-ctx.Done():
+			if !retry.wait(ctx) {
 				return
-			case <-time.After(wait):
 			}
 		}
 		q.mu.Lock()

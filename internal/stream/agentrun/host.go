@@ -64,16 +64,10 @@ const (
 
 // The host's timing; tests shorten them.
 var (
-	heartbeat   = 15 * time.Second // host/state's period
-	networkLong = 2 * time.Minute  // a drop this long gets the fix
-	loginRetry  = 15 * time.Second // the channel's retry after a 401
-
-	forbiddenRetry = 250 * time.Millisecond // the first wait after an unconfirmed forbidden; doubles, up to forbiddenMax
-	forbiddenMax   = 30 * time.Second
-	channelStable  = time.Minute // a channel open this long resets forbiddenRetry's doubling
-
-	notOpenRetry = 2 * time.Second  // the longest wait for a session to open (404 no_live_session)
-	endTimeout   = 30 * time.Second // the longest an agent's End may take when the host's context ended
+	heartbeat     = 15 * time.Second // host/state's period
+	networkLong   = 2 * time.Minute  // a drop this long gets the fix
+	channelStable = time.Minute      // a channel open this long starts its retries over
+	endTimeout    = 30 * time.Second // the longest an agent's End may take when the host's context ended
 )
 
 // What the terminal says while the host channel is down, and after
@@ -110,6 +104,7 @@ type (
 	evExited  struct{}
 	evSignal  struct{ sig os.Signal }
 	evEnded   struct{}
+	evLogin   struct{} // the login works again
 )
 
 type host struct {
@@ -145,7 +140,8 @@ type host struct {
 	lastTick    time.Time
 	stateDirty  bool
 	exitCode    int                                  // the agent's, once it failed: the command's exit status
-	loginOut    bool                                 // the login expired; shown once until it works again
+	loginOut    bool                                 // the login expired: retried (retryLogin) until it works again
+	channelOut  bool                                 // a 401 ended the host channel: the login's return opens it again
 	onLogin     func()                               // the login works again: RunConsole restarts the transcript streams if they stopped
 	latestState atomic.Pointer[livestream.HostState] // the last host/state queued, for the forbidden check
 	// The agent as its turns report it: its mode (raw and readable),
@@ -239,6 +235,8 @@ func (h *host) handle(m any) (done bool) {
 	case evSignal:
 		h.cfg.Status.Printf("console: %v: ending the session", m.sig)
 		h.end()
+	case evLogin:
+		h.loginBack()
 	case evEnded:
 		return true
 	}
@@ -626,11 +624,10 @@ func (h *host) connect() error {
 		// (its machine) from that, not from the channel.
 		ctx, id, st := h.chanCtx, h.id, livestream.HostState{HostID: h.hostID, Machine: h.cfg.Machine, Phase: phaseIdle, After: h.after}
 		go func() {
+			var retry backoff
 			for h.client().PostHostState(ctx, id, st) != nil {
-				select {
-				case <-ctx.Done():
+				if !retry.wait(ctx) {
 					return
-				case <-time.After(notOpenRetry):
 				}
 			}
 			h.openChannelFor(ctx, id, nil)
@@ -639,7 +636,7 @@ func (h *host) connect() error {
 	case refused && re.StatusCode == http.StatusNotFound && re.Code == "":
 		return fmt.Errorf("the console: %w", livestream.ErrConsoleUnsupported) // no console routes
 	case errors.Is(err, livestream.ErrUnauthorized):
-		h.openChannel(nil)
+		h.channelOut = true // opened once the login works again
 		return h.connected(err, false)
 	}
 	if _, other := errors.AsType[*livestream.HostConnectedError](err); other {
@@ -731,7 +728,7 @@ func (h *host) openChannelFor(ctx context.Context, id string, first chan<- error
 		}
 	}
 	go func() {
-		wait := forbiddenRetry
+		var retry backoff
 		for {
 			opened := time.Now()
 			err := h.client().HostChannel(ctx, id, h.hostID, func(cmd livestream.ConsoleCommand) { h.post(evWeb{id, cmd}) },
@@ -748,25 +745,15 @@ func (h *host) openChannelFor(ctx context.Context, id string, first chan<- error
 				// wait that grows while the channel keeps being refused
 				// (host/state allowed, the channel not: no tight loop).
 				if time.Since(opened) >= channelStable {
-					wait = forbiddenRetry
+					retry.reset()
 				}
-				select {
-				case <-ctx.Done():
+				if !retry.wait(ctx) {
 					return
-				case <-time.After(wait):
 				}
-				wait = min(wait*2, forbiddenMax)
 				continue
 			}
-			h.post(evChannel{err})
-			if !errors.Is(err, livestream.ErrUnauthorized) {
-				return
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(loginRetry):
-			}
+			h.post(evChannel{err}) // a 401 too: the login's retry opens it again
+			return
 		}
 	}()
 }
@@ -800,18 +787,13 @@ func (h *host) channelChanged(err error) {
 	other, replaced := errors.AsType[*livestream.HostConnectedError](err)
 	switch {
 	case err == nil:
-		if h.loginOut {
-			h.loginOut = false
-			h.notice("Entire login works again; the web can see and control this session")
-			if h.onLogin != nil {
-				h.onLogin()
-			}
-		} else if !h.downSince.IsZero() {
+		if !h.downSince.IsZero() {
 			h.notice("Reconnected to Entire")
 			h.after = afterReconnect
 		}
 		h.downSince, h.warnedLong = time.Time{}, false
 	case errors.Is(err, livestream.ErrUnauthorized):
+		h.channelOut = h.channelOut || !errors.Is(err, errTranscript401) // the channel's own 401 ended it
 		h.loginExpired()
 	case replaced: // another host took the session over
 		h.fail(Failure{Kind: FailAlreadyRunning, Machine: other.Machine}, false)
@@ -837,12 +819,9 @@ func (h *host) channelChanged(err error) {
 // says it was transient (false: reconnect); anything else (a 503, the
 // network) is retried with backoff until one of those, or ctx ends.
 func (h *host) forbiddenConfirmed(ctx context.Context, id string) bool {
-	for wait := 250 * time.Millisecond; ; wait = min(wait*2, 30*time.Second) {
-		st := livestream.HostState{HostID: h.hostID, Machine: h.cfg.Machine, Phase: phaseIdle}
-		if latest := h.latestState.Load(); latest != nil {
-			st = *latest
-		}
-		err := h.client().PostHostState(ctx, id, st)
+	var retry backoff
+	for {
+		err := h.client().PostHostState(ctx, id, h.lastState())
 		if err == nil {
 			return false
 		}
@@ -850,12 +829,18 @@ func (h *host) forbiddenConfirmed(ctx context.Context, id string) bool {
 			return true
 		}
 		h.cfg.Status.Printf("console: checking the channel's forbidden: %v", err)
-		select {
-		case <-ctx.Done():
+		if !retry.wait(ctx) {
 			return false
-		case <-time.After(wait):
 		}
 	}
+}
+
+// lastState is the last host/state queued, or an idle one before any.
+func (h *host) lastState() livestream.HostState {
+	if latest := h.latestState.Load(); latest != nil {
+		return *latest
+	}
+	return livestream.HostState{HostID: h.hostID, Machine: h.cfg.Machine, Phase: phaseIdle}
 }
 
 // refusedForGood is a 4xx on the host channel that retrying won't change
@@ -882,6 +867,38 @@ func (h *host) loginExpired() {
 	if !h.loginOut {
 		h.loginOut = true
 		h.fail(Failure{Kind: FailLoginExpired}, false) // the API can't take it: shown here only
+		go h.retryLogin(h.chanCtx, h.id)
+	}
+}
+
+// retryLogin tries host/state on the host's retry policy while the login
+// is expired, until it works (evLogin) or ctx ends.
+func (h *host) retryLogin(ctx context.Context, id string) {
+	var retry backoff
+	for retry.wait(ctx) {
+		err := h.client().PostHostState(ctx, id, h.lastState())
+		if err == nil {
+			h.post(evLogin{})
+			return
+		}
+		h.cfg.Status.Printf("console: the login: %v", err)
+	}
+}
+
+// loginBack: the login works again. The transcript streams restart if
+// they stopped, and the channel, which a 401 ended, opens again.
+func (h *host) loginBack() {
+	if !h.loginOut {
+		return
+	}
+	h.loginOut = false
+	h.notice("Entire login works again; the web can see and control this session")
+	if h.onLogin != nil {
+		h.onLogin()
+	}
+	if h.channelOut {
+		h.channelOut = false
+		h.openChannel(nil)
 	}
 }
 

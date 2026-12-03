@@ -737,7 +737,7 @@ func TestHostForbiddenIsConfirmed(t *testing.T) {
 		r.console.ForbidChannel(true)
 		r.console.Forbid(consoleID)
 		time.Sleep(2 * time.Second)
-		if n := r.console.Connects(consoleID); n > 8 {
+		if n := r.console.Connects(consoleID); n > 25 { // the tests' backoff: 1 ms doubling up to 200 ms
 			t.Fatalf("%d channel connects in 2s: the forbidden channel is retried in a tight loop", n)
 		}
 		r.console.ForbidChannel(false)
@@ -761,5 +761,23 @@ func TestHostMidTurnPromptReadAtTurnEnd(t *testing.T) {
 	}
 	if b := string(r.console.EventBody(consoleID, "prompt.read")); b != fmt.Sprintf(`{"seq":%d}`, seq) {
 		t.Fatalf("prompt.read %s", b)
+	}
+}
+
+// An expired login is a state the host retries on its retry policy until
+// it works: a transcript stream's 401 alone, with the channel still up,
+// recovers too, and the channel is left as it was.
+func TestHostLoginRetriedUntilItWorks(t *testing.T) {
+	r := startHost(t)
+	streamtest.WaitFor(t, "the channel", func() bool { return r.console.Connected(consoleID) })
+	r.console.SetUnauthorized(true)
+	r.h.post(evChannel{errTranscript401})
+	r.term.wait(t, "login expired", func(m wireMsg) bool { return m.Line != nil && strings.HasPrefix(m.Line.Text, "Entire login expired") })
+	r.console.SetUnauthorized(false)
+	r.term.wait(t, "login back", func(m wireMsg) bool {
+		return m.Line != nil && m.Line.Text == "Entire login works again; the web can see and control this session"
+	})
+	if n := r.console.Connects(consoleID); n != 1 {
+		t.Fatalf("%d channel connects: the channel, still up, must not be opened again", n)
 	}
 }
