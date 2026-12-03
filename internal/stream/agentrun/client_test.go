@@ -88,7 +88,7 @@ func TestClientRendersTheSession(t *testing.T) {
 		"  ⎿ ● Grep t.Parallel\n" +
 		"Claude: The test races on …\n" +
 		"› (web) also run vet  (sent · Claude reads it after the current step)\n" +
-		"⚠ Permission: Bash `git push` — [a]llow [d]eny   (also on entire.com)\n" +
+		"⚠ Permission: Bash `git push` — allow? [y/n]   (also on entire.com)\n" +
 		"✗ Claude stopped: boom\n  → Run entire stream claude:s1 in /r on m\n" +
 		"· active · web control: on\n"
 	waitOutput(t, r, want)
@@ -97,15 +97,15 @@ func TestClientRendersTheSession(t *testing.T) {
 func TestClientAnswersThePendingPermission(t *testing.T) {
 	r := runClient(t)
 	r.hostSends(t, wireMsg{Type: msgPermission, Permission: &PermissionView{RequestID: "r1", Tool: "Bash", Summary: "git push"}})
-	waitOutput(t, r, "⚠ Permission: Bash `git push` — [a]llow [d]eny\n") // the card is in: the client knows it waits
-	typeIn(t, r, "d not on main\n")
+	waitOutput(t, r, "⚠ Permission: Bash `git push` — allow? [y/n]\n") // the card is in: the client knows it waits
+	typeIn(t, r, "n not on main\n")
 	if m := r.next(t); m.Type != msgAnswer || m.RequestID != "r1" || m.Allow || m.Reason != "not on main" {
 		t.Fatalf("sent %+v", m)
 	}
 	r.hostSends(t, wireMsg{Type: msgPermission, Permission: &PermissionView{RequestID: "r1", Tool: "Bash", Summary: "git push", Outcome: "Denied in terminal"}})
-	waitOutput(t, r, "⚠ Permission: Bash `git push` — [a]llow [d]eny\n✗ Bash `git push`: Denied in terminal\n")
-	typeIn(t, r, "d\n") // no permission waits now: a prompt
-	if m := r.next(t); m.Type != msgPrompt || m.Text != "d" {
+	waitOutput(t, r, "⚠ Permission: Bash `git push` — allow? [y/n]\n✗ Bash `git push`: Denied in terminal\n")
+	typeIn(t, r, "n\n") // no permission waits now: a prompt
+	if m := r.next(t); m.Type != msgPrompt || m.Text != "n" {
 		t.Fatalf("sent %+v", m)
 	}
 }

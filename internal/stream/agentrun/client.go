@@ -195,7 +195,8 @@ func (c *termClient) sessionEnded() {
 	c.print("Session ended\n")
 }
 
-// answer reads text as an answer to the oldest waiting permission.
+// answer reads text as an answer to the oldest waiting permission: y
+// allows, n [reason] denies.
 func (c *termClient) answer(text string) (wireMsg, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -204,9 +205,9 @@ func (c *termClient) answer(text string) (wireMsg, bool) {
 	}
 	word, reason, _ := strings.Cut(strings.TrimSpace(text), " ")
 	switch strings.ToLower(word) {
-	case "a", "allow":
+	case "y", "yes":
 		return wireMsg{Type: msgAnswer, RequestID: c.pending[0], Allow: true}, true
-	case "d", "deny":
+	case "n", "no":
 		return wireMsg{Type: msgAnswer, RequestID: c.pending[0], Reason: strings.TrimSpace(reason)}, true
 	}
 	return wireMsg{}, false
@@ -334,5 +335,5 @@ func (c *termClient) permission(p PermissionView) {
 	if p.Web {
 		also = "   (also on entire.com)"
 	}
-	c.print("⚠ Permission" + who + ": " + p.Tool + " `" + p.Summary + "` — [a]llow [d]eny" + also + "\n")
+	c.print("⚠ Permission" + who + ": " + p.Tool + " `" + p.Summary + "` — allow? [y/n]" + also + "\n")
 }

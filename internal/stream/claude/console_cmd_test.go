@@ -160,8 +160,8 @@ func TestConsolePermissionAnsweredInBothWindows(t *testing.T) {
 		c := startConsoleCmd(t, streamtest.ConsoleOptions{}, askScenario())
 		id := c.run.SessionID(t)
 		c.say(t, "push it")
-		c.waitOut(t, "⚠ Permission: Bash `git push` — [a]llow [d]eny   (also on entire.com)\n")
-		c.say(t, "a")
+		c.waitOut(t, "⚠ Permission: Bash `git push` — allow? [y/n]   (also on entire.com)\n")
+		c.say(t, "y")
 		c.waitOut(t, "✓ Bash `git push`: Allowed in terminal\n")
 		c.console.WebAnswer(id, "req-toolu_p", "deny", "")
 		c.waitOut(t, "Claude: done\n")
@@ -181,7 +181,7 @@ func TestConsolePermissionAnsweredInBothWindows(t *testing.T) {
 		streamtest.WaitFor(t, "opened", func() bool { return len(c.console.Opened(id)) == 1 })
 		c.console.WebAnswer(id, "req-toolu_p", "deny", "not on main")
 		c.waitOut(t, "✗ Bash `git push`: Denied on web\n")
-		c.say(t, "a") // too late: a prompt now, not an answer
+		c.say(t, "y") // too late: a prompt now, not an answer
 		if got := answerSent(t, c.run); !slices.Equal(got, []string{"deny"}) {
 			t.Fatalf("answers written %v, want one deny", got)
 		}
@@ -487,7 +487,7 @@ func TestConsoleSubagentWhileItRuns(t *testing.T) {
 	c := startConsoleCmd(t, streamtest.ConsoleOptions{}, sc)
 	c.say(t, "explore")
 	c.waitOut(t, "● Agent find the race\n  ⎿ ● Bash go test ./...\n")
-	c.waitOut(t, "⚠ Permission (find the race): Bash `go test ./...` — [a]llow [d]eny")
+	c.waitOut(t, "⚠ Permission (find the race): Bash `go test ./...` — allow? [y/n]")
 	want := `[{"id":"task_1","description":"find the race","type":"general-purpose","toolUseId":"toolu_a"}]`
 	var st struct {
 		Subagents json.RawMessage `json:"subagents"`
@@ -495,7 +495,7 @@ func TestConsoleSubagentWhileItRuns(t *testing.T) {
 	streamtest.WaitFor(t, "the running subagent in host/state", func() bool {
 		return json.Unmarshal(c.console.LastState(c.run.SessionID(t)), &st) == nil && string(st.Subagents) == want
 	})
-	c.say(t, "a")
+	c.say(t, "y")
 	c.waitOut(t, "Claude: found it\n")
 }
 
