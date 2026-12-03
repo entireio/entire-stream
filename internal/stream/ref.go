@@ -26,7 +26,7 @@ func parseRef(ref string) (agent, id string, err error) {
 	case !ok:
 		return "", "", fmt.Errorf("%q names no agent: use claude:%s, pi:%s, droid:%s, cursor:%s, codex:%s or opencode:%s", ref, ref, ref, ref, ref, ref, ref)
 	case id == "":
-		return "", "", fmt.Errorf("missing the session ID: use %s:<session-id>", agent)
+		return "", "", fmt.Errorf("missing the session ID: use %s:<session-id> ('entire stream list' shows them)", agent)
 	}
 	if _, known := resumeArgs[agent]; !known {
 		return "", "", fmt.Errorf("unknown agent %q in %q: use claude:<session-id>, pi:<session-id>, droid:<session-id>, cursor:<session-id>, codex:<session-id> or opencode:<session-id>", agent, ref)

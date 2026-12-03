@@ -40,6 +40,7 @@ func TestParseRef(t *testing.T) {
 		{ref: "x:agent:a1", err: "entire stream claude:x"},
 		{ref: "claude:x:agent:a1", err: "entire stream claude:x"},
 		{ref: "pi:", err: "missing the session ID"},
+		{ref: "claude:", err: "use claude:<session-id> ('entire stream list' shows them)"}, // reattaching names the session
 	} {
 		agent, id, err := parseRef(tt.ref)
 		if tt.err != "" {

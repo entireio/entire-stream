@@ -1172,10 +1172,10 @@ the wire shapes are entire-api's console plan's Appendix A. Built (PR 1):
   the plain stream; `--console -- --resume <id>` resumes in a new host,
   which shows the conversation so far from the transcript. Many terminals
   may attach; every one sees every line, and the first answer wins.
-- **The picker.** `entire stream` with no arguments lists this machine's
-  running console sessions and, on a terminal, attaches to the one chosen;
-  with none, it shows its help. `list --live` adds them after the server's
-  table (`hosts` in `--json`).
+- **Reattaching names the session.** `entire stream claude:<id>` is the
+  only way to reattach (there is no picker); `entire stream list --live`
+  shows this machine's running console sessions after the server's table
+  (`hosts` in `--json`), and a reference without an ID says so.
 - **Sleep and cleanup.** While a turn runs the host blocks idle sleep
   (macOS `caffeinate -i -w <pid>`, Linux `systemd-inhibit`). Claude never
   outlives its host: Linux kills it with the host (`Pdeathsig`), Windows
@@ -1681,8 +1681,9 @@ Each package with fakes at its boundary:
   model of the console's host routes (`streamtest.NewConsole`), a fake
   driver for the host's own tests, and command tests that run `entire
   stream claude --console` against both, with the session host a real
-  process (the test binary's `TestConsoleHostHelper`): detach, reattach,
-  the picker, a host killed mid-turn; the manual end-to-end runs real
+  process (the test binary's `TestConsoleHostHelper`): detach, reattach
+  (several terminals, a slow one, one attaching late), a host killed
+  mid-turn; the manual end-to-end runs real
   Claude (haiku) against a local entire-api.
 
 - `livestream`: fake server (drops, duplicates, gaps, lower ack, `ack: 0`, every

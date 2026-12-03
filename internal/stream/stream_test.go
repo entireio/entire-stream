@@ -36,8 +36,7 @@ const agentHelpCmd = "agent-help"
 // it, its flags (--context, not on version; list's --live ones) and its
 // environment; none mentions hooks or the removed flags.
 func TestHelpDescribesTheCommands(t *testing.T) {
-	t.Setenv("TMPDIR", t.TempDir()) // no console session runs here: no picker
-	t.Setenv("XDG_RUNTIME_DIR", "")
+	t.Parallel()
 	run := func(args ...string) string {
 		var out, errout bytes.Buffer
 		if err := Run(t.Context(), args, strings.NewReader(""), &out, &errout); err != nil {

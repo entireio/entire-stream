@@ -9,7 +9,7 @@ streams.
   `entire stream codex`, `entire stream opencode`, `entire stream claude
   --console` (Claude driven headless under a session host, a process of
   its own: `/detach` or Ctrl-D leaves it running, `entire stream
-  claude:<id>` reattaches, `entire stream` alone picks one),
+  claude:<id>` reattaches),
   `entire stream <agent>:<id>` (a shortcut for the agent's resume),
   `entire stream list
   [--live]`, `entire stream agent-help`, `entire stream agent-guide`,
@@ -29,7 +29,7 @@ streams.
   share: checkout, state folder, launch, status and logs, and the console:
   the `Driver` interface, the session host and its process (the per-user
   socket folder, the host registry, the handshake), the host-client
-  protocol, the terminal client, the picker and the failure catalogue; it
+  protocol, the terminal client and the failure catalogue; it
   knows no
   agent), `internal/claude` (agent: finds and follows
   one session's transcript, and the headless Claude driver for `--console`:

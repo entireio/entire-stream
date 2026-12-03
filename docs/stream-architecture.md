@@ -880,7 +880,7 @@ retried after a pause; only a closed listener ends the loop. Until the terminal
 is attached, an interrupt (Ctrl-C, which the setsid'd host never gets), a
 closed terminal or a failed attach ends the host (`StartedHost`): a
 session nobody saw never runs on hidden. A registry of running
-hosts there (`Hosts`) serves reattach, the picker and `list --live`.
+hosts there (`Hosts`) serves reattach and `list --live`.
 Detaching leaves the host running; the agent never outlives it (Linux:
 `Pdeathsig` from a locked thread; Windows: a job object; macOS: stdin's
 EOF). While a turn runs the host blocks idle sleep (`caffeinate`,

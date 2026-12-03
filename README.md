@@ -182,7 +182,6 @@ followed by every command's help. `--context NAME` (or
 entire stream claude --console                      # Claude headless under a session host
 entire stream claude --console -- --resume <id>     # resume a session in the console
 entire stream claude:<id>                           # reattach to a running console session
-entire stream                                       # pick a running console session
 ```
 
 With `--console`, Claude Code (2.1.333 or newer) runs headless: type
