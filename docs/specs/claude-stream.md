@@ -1114,6 +1114,8 @@ the wire shapes are entire-api's console plan's Appendix A. Built (PR 1):
   with one line ("/clear isn't available in the console yet: exit and
   start a new console.") and never reaches Claude: the Claude command
   names it in the host's `Refuse` (a command and the line it answers).
+  A refused web prompt is acked and read (`prompt.read`), so the page
+  doesn't leave it waiting.
 - **Permissions.** Shown in every terminal; the first answer to reach the
   host is applied and resolved at entire-api with where it came from
   (`via`); a later answer changes nothing, and the resolution is shown

@@ -331,6 +331,9 @@ func (h *host) deliver(p livestream.ConsoleCommand) {
 func (h *host) writePrompt(text string, seq int64) {
 	if line, refused := h.cfg.Refuse[commandOf(text)]; refused {
 		h.notice(line)
+		if seq > 0 { // acked: read, so the page doesn't leave it waiting
+			h.event("prompt.read", map[string]int64{"seq": seq})
+		}
 		return
 	}
 	h.toAgent.push(agentOp{kind: opPrompt, text: text, seq: seq})

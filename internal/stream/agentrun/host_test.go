@@ -1071,3 +1071,20 @@ func TestHostAfterIsKeptUntilSent(t *testing.T) {
 	}
 	t.Fatalf("no host/state said after reconnect: %s", r.console.States(consoleID))
 }
+
+// A refused web command is read (prompt.read with its seq), so the page
+// doesn't leave it waiting; the web prompts sent just before it are
+// written as usual.
+func TestHostRefusedWebCommandIsRead(t *testing.T) {
+	r := startHost(t)
+	streamtest.WaitFor(t, "the channel", func() bool { return r.console.Connected(consoleID) })
+	r.console.WebPrompt(consoleID, "first")
+	seq := r.console.WebPrompt(consoleID, "/clear")
+	streamtest.WaitFor(t, "prompt.read", func() bool { return r.console.EventBody(consoleID, "prompt.read") != nil })
+	if b := string(r.console.EventBody(consoleID, "prompt.read")); b != fmt.Sprintf(`{"seq":%d}`, seq) {
+		t.Fatalf("prompt.read %s, want the refused command's seq %d", b, seq)
+	}
+	if p, _, _ := r.driver.got(); !slices.Equal(p, []string{"first"}) {
+		t.Fatalf("prompts %q", p)
+	}
+}
