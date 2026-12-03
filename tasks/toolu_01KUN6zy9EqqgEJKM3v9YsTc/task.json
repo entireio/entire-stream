@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01KUN6zy9EqqgEJKM3v9YsTc",
+  "agent_id": "ab91baeeaa06ef162",
+  "subagent_type": "general-purpose",
+  "task_description": "Stream docs, test audit, lastLine",
+  "token_usage": {
+    "input_tokens": 278,
+    "cache_creation_tokens": 910178,
+    "cache_read_tokens": 29558127,
+    "output_tokens": 76934,
+    "api_call_count": 136
+  },
+  "started_at": "2026-12-03T11:23:33.413478-08:00",
+  "completed_at": "2026-12-03T11:50:11.556753-08:00"
+}
