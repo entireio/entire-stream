@@ -1126,7 +1126,11 @@ the wire shapes are entire-api's console plan's Appendix A. Built (PR 1):
   Claude at once, also mid-turn (it reads them after the current step).
   A web prompt is acknowledged (`host/ack`) before it is written, its seq
   saved first: a host restarted after a crash skips every seq it saved,
-  and an ack refused for good (a 4xx) drops the prompt, logged. Slash
+  and an ack the server refuses for the prompt itself (409 cancelled, a
+  404 for a gone prompt or session, 400 or 422 invalid) drops it, logged.
+  An ack refused for the login (401, 403) puts the console in the
+  login-expired state and is retried until the login works; a session
+  not open yet (404 `no_live_session`), a 408 or a 429 is retried. Slash
   commands go to Claude as typed and Claude's own reply is shown, its
   "isn't available in this environment" included. `/clear` is refused
   with one line ("/clear isn't available in the console yet: exit and
