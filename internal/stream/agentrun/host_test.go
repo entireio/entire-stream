@@ -767,13 +767,23 @@ func TestHostForbiddenIsConfirmed(t *testing.T) {
 	// The channel keeps being forbidden while host/state is allowed:
 	// the host reconnects with a growing wait, not in a tight loop.
 	t.Run("repeated", func(t *testing.T) {
-		r := startHost(t)
+		var mu sync.Mutex
+		var waits []time.Duration
+		r := startHost(t, func(h *host) {
+			h.channelWait = func(d time.Duration) { mu.Lock(); waits = append(waits, d); mu.Unlock() }
+		})
 		streamtest.WaitFor(t, "the channel", func() bool { return r.console.Connected(consoleID) })
 		r.console.ForbidChannel(true)
 		r.console.Forbid(consoleID)
-		time.Sleep(2 * time.Second)
-		if n := r.console.Connects(consoleID); n > 25 { // the tests' backoff: 1 ms doubling up to 200 ms
-			t.Fatalf("%d channel connects in 2s: the forbidden channel is retried in a tight loop", n)
+		const n = 6
+		streamtest.WaitFor(t, "the channel's retries", func() bool { mu.Lock(); defer mu.Unlock(); return len(waits) >= n })
+		mu.Lock()
+		got := slices.Clone(waits[:n])
+		mu.Unlock()
+		for i, w := range got {
+			if want := min(retryFirst<<i, retryMax); w != want {
+				t.Fatalf("waits %v: the forbidden channel's retries don't grow (want %v at %d)", got, want, i)
+			}
 		}
 		r.console.ForbidChannel(false)
 		streamtest.WaitFor(t, "the channel back", func() bool { return r.console.Connected(consoleID) })

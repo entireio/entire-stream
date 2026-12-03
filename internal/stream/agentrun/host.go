@@ -154,6 +154,7 @@ type host struct {
 	channelOut  bool                                 // a 401 ended the host channel: the login's return opens it again
 	onLogin     func()                               // the login works again: RunConsole restarts the transcript streams if they stopped
 	latestState atomic.Pointer[livestream.HostState] // the last host/state queued, for the forbidden check
+	channelWait func(time.Duration)                  // each wait before the channel opens again (tests)
 	// The agent as its turns report it: its mode (raw and readable),
 	// version and model, and its running subagents.
 	mode, modeLabel, version, model string
@@ -759,7 +760,7 @@ func (h *host) openChannelFor(ctx context.Context, id string, first chan<- error
 		}
 	}
 	h.g.Go(func() {
-		var retry backoff
+		retry := backoff{observe: h.channelWait}
 		for {
 			opened := time.Now()
 			err := h.client().HostChannel(ctx, id, h.hostID, func(cmd livestream.ConsoleCommand) { h.post(evWeb{id, cmd}) },
