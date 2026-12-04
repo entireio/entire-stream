@@ -1288,7 +1288,7 @@ session host, and the terminal shows it.
    rules and the repo's settings (step 2): every agent-supplied text (the
    permission summaries, also cut to 16 KiB, their tool and asking
    subagent, the task commands, the subagent descriptions and types, the
-   permission mode, the agent's version and model, the last two redacted
+   permission mode, the agent's version and model, these three redacted
    once as reported), the failure values (the checkout's path, the
    machine; not the session ID) and the machine's name in
    `host/register`, before they go to entire-api (IDs are sent as they

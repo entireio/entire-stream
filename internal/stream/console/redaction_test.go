@@ -71,7 +71,7 @@ func TestHostRedactsWithTheRepoRules(t *testing.T) { //nolint:paralleltest // co
 	r := newHostRig(t, true)
 	r.h.cfg.Checkout = "/work/" + acmeSecret
 	r.drv.exit = Exit{Code: 2, LastLine: "Error: no access to " + acmeSecret}
-	r.do(evReport{Report{Kind: ReportTurnStart, Version: "2.1.3", Model: "model-" + acmeSecret}},
+	r.do(evReport{Report{Kind: ReportTurnStart, Version: "2.1.3", Model: "model-" + acmeSecret, PermissionMode: "mode-" + acmeSecret}},
 		evReport{Report{Kind: ReportTasks, Tasks: []Task{{ID: "b1", Command: "deploy " + acmeSecret}}}},
 		evReport{Report{Kind: ReportSubagents, Subagents: []Subagent{{ID: "a1", Description: "check " + acmeSecret, Type: "x"}}}},
 		evReport{Report{Kind: ReportPermission, Permission: Permission{RequestID: "r1", Tool: testTool, Summary: "deploy " + acmeSecret,
@@ -88,7 +88,7 @@ func TestHostRedactsWithTheRepoRules(t *testing.T) { //nolint:paralleltest // co
 		}
 	}
 	for _, want := range []string{`"summary":"deploy REDACTED"`, `"command":"deploy REDACTED"`, `"description":"check REDACTED"`,
-		`"path":"/work/REDACTED"`, `"model":"model-REDACTED"`} {
+		`"path":"/work/REDACTED"`, `"model":"model-REDACTED"`, `"permission_mode":"mode-REDACTED"`} {
 		if !strings.Contains(raw, want) {
 			t.Fatalf("no %s in what was sent:\n%s", want, raw)
 		}
@@ -149,6 +149,14 @@ func TestRedactionSettingsMerge(t *testing.T) { //nolint:paralleltest // configu
 	// The first configuration's PII and BETA rule are gone.
 	got, _ = redactText("ship " + acmeSecret + " and BETA-1234, call +1 415 555 0100")
 	if got != "ship REDACTED and BETA-1234, call +1 415 555 0100" {
+		t.Fatalf("redacted %q", got)
+	}
+	// A repo with no custom rules: the earlier ACME rule is gone too.
+	what, err = ConfigureRedaction(t.Context(), repoWith(t, nil), func(s string) { t.Errorf("logged %q", s) })
+	if err != nil || what != "secrets redacted (built-in rules; the repo's redaction settings add none)" {
+		t.Fatalf("applied %q, %v", what, err)
+	}
+	if got, _ = redactText("ship " + acmeSecret); got != "ship "+acmeSecret {
 		t.Fatalf("redacted %q", got)
 	}
 }
