@@ -1,0 +1,8 @@
+sure do thus, 
+
+<pasted_content id="d4c1">
+What I'd recommend: fix the process id reuse, then split this into stacked PRs, each small enough to review properly:
+- (a) the mechanism plus Claude only: ids from Claude itself, an ancestor window, no folder guessing;
+- (b) Codex and OpenCode 2;
+- (c) Pi, plus the wrong-agent and older-CLI refusals.
+</pasted_content id="d4c1">
