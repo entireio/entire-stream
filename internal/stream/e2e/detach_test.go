@@ -194,13 +194,19 @@ func TestPlainResumeDoesNotAttach(t *testing.T) {
 	if code := a.exit(); code != 0 {
 		t.Fatalf("detach: exit %d; printed:\n%s", code, a.out)
 	}
+	// Its input ends at once: were it to attach by mistake, the attached
+	// terminal would detach at that end (as a reattached one does) and
+	// exit 0, showing the session, rather than wait for the rig's timeout.
 	p := r.start("claude:" + id)
-	if code := p.exit(); code == 0 {
-		t.Fatalf("the plain resume of a session a host streams: exit 0; printed:\n%s", p.out)
+	if err := p.in.Close(); err != nil {
+		t.Fatal(err)
 	}
-	if out := p.out.String(); !strings.Contains(out, "session "+id+" is already being streamed") || strings.Contains(out, "answered") {
-		t.Fatalf("the plain resume attached, or didn't go the passive way; it printed:\n%s", out)
+	code := p.exit()
+	if out := p.out.String(); code == 0 || !strings.Contains(out, "session "+id+" is already being streamed") || strings.Contains(out, "answered") {
+		t.Fatalf("the plain resume (exit %d) attached, or didn't go the passive way; it printed:\n%s", code, out)
 	}
+	// and no second terminal ever attached (one that attached and detached
+	// at its input's end would count here)
 	attached := 0
 	for _, k := range r.kinds(id) {
 		if k == "terminal.attached" {
