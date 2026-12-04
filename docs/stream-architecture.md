@@ -53,6 +53,7 @@ protocol    │ livestream                                             │ ─�
 | Guide | `internal/agentguide`: the guide for coding agents and `init-agents`' writing of it to the repo's `AGENTS.md`, `CLAUDE.md` and `.entire/stream-guide.md`, and with `--pi` of the Pi extension that runs the check before Pi's edits (`.pi/extensions/entire-stream.ts`) | `localfs`, `yuin/goldmark` (CommonMark, to tell code blocks) | any agent's internals, the network |
 | Command | `internal/stream/claude`, `stream/pi`, `stream/droid`, `stream/cursor`, `stream/codex`, `stream/opencode`: one agent's command and its `list` | `stream/agentrun`, its own agent package, `spf13/cobra` | another agent |
 | Command | `internal/stream/agentrun`: what the agent commands share (checkout, state folder, launch, status and logs; the temporary self-update) | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` | any agent |
+| Command | `internal/stream/console`: the console (`--console`), the one exception to passive observation; so far its `Driver` seam | stdlib | any agent |
 | Agent | `internal/claude` | `sessionsource`, `trigger`, `cli/transcript` (adapter constructor only), `localfs` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings |
 | Agent | `internal/pi` | like `claude` | HTTP, git, seq/ack, event shapes |
 | Agent | `internal/droid` | like `claude` | HTTP, git, seq/ack, event shapes |
@@ -692,6 +693,25 @@ checkout). It never
 writes to OpenCode's files or settings, runs no git and has no HTTP. A
 session is ended only when `end` is closed, after a last export.
 
+### Console: `stream/console`
+
+**Does:** `entire stream claude --console`, the one exception to passive
+observation: the agent runs headless under a session host that drives it
+(prompts, permission answers, interrupts) and shows it on the terminals
+attached to the host. So far it is only its seam, `Driver`: what an
+agent's command implements over its agent package so the console can
+drive the agent without knowing which agent it is. `internal/claude`'s
+`Headless` (Claude with `-p`, stream-JSON both ways and
+`--permission-prompt-tool stdio`; bounded line reads, a bounded `End`) is
+what `internal/stream/claude` will adapt to it.
+
+**Interface:** `Driver` (`Start`, `Prompt`, `Interrupt`, `Answer`, `End`,
+`Done`, `Exit`) and its `Report`s (turn start with the version and
+permission mode, messages, permission requests, background tasks,
+subagents, turn end, a slash command's own reply).
+
+**Hides:** nothing yet; the host follows (see the spec's console section).
+
 ### Credentials and routing: `entireapi`
 
 **Does:** gets a bearer token and the repo's ID and cell URL from the `entire`
@@ -866,7 +886,7 @@ by `.github/workflows/release.yml` on a `v*` tag.
 | `subagent.spawned` for another agent | Its agent package sets `Transcript.Subagents`; its CLI adapter sets `result.agent.id` | Nothing in `sessionsource` |
 | New event kinds in general | Produced in `sessionsource`, sent unchanged by `livestream` | `livestream` only if the kind needs special handling (it shouldn't) |
 | Heartbeat | `livestream` (outside the seq space) | Needs the server's empty-batch support first |
-| Remote control (v2 commands: prompt, cancel, permissions) | A downstream path in `livestream` delivering commands to the agent layer through a new small interface | Agent packages that can drive their agent implement it; observe-only ones don't |
+| Remote control (the console: prompts, interrupts, permission answers) | `internal/stream/console`, driving the agent through `Driver`, which an agent's command implements over its agent package (Claude's: `internal/stream/claude` over `internal/claude`'s `Headless`); the host's calls to entire-api are `livestream`'s, beside the ingest | Another agent's console: its command implements `Driver`; observe-only agents don't. Web commands (trail B) arrive through the same host |
 | Another transport (WebSocket) | Inside `livestream` | Nothing above it |
 | Another backend or a local debug sink | A second implementation behind the same `Client` shape | Nothing above it |
 

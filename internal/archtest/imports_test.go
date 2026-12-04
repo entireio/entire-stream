@@ -95,6 +95,9 @@ var layers = []layer{
 		module + "/internal/localfs",
 		cobra,
 	}},
+	// The console (--console): the one exception to passive observation,
+	// driving an agent through the Driver its agent's command implements.
+	{pkg: module + "/internal/stream/console"},
 	// Each agent's command uses agentrun and its own agent package, never
 	// another agent's.
 	{pkg: module + "/internal/stream/claude", allowed: []string{
@@ -159,6 +162,7 @@ var final = []string{
 	module + "/internal/stream",
 	module + "/internal/agentguide",
 	module + "/internal/stream/agentrun",
+	module + "/internal/stream/console",
 	module + "/internal/stream/claude",
 	module + "/internal/stream/pi",
 	module + "/internal/stream/droid",

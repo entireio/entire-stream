@@ -115,9 +115,15 @@ jobs:
         shell: bash
         env:
           CURSOR_API_KEY: ${{ matrix.agent == 'cursor' && secrets.CURSOR_API_KEY || '' }}
+          # The headless Claude's contract tests need a model's reply: they
+          # skip without a key.
+          ANTHROPIC_API_KEY: ${{ matrix.agent == 'claude' && secrets.ANTHROPIC_API_KEY || '' }}
         run: |
           if [ "${{ matrix.agent }}" = cursor ] && [ -z "$CURSOR_API_KEY" ]; then
             echo "::warning::CURSOR_API_KEY is not set: the Cursor contract test skips"
+          fi
+          if [ "${{ matrix.agent }}" = claude ] && [ -z "$ANTHROPIC_API_KEY" ]; then
+            echo "::warning::ANTHROPIC_API_KEY is not set: the headless Claude contract tests skip"
           fi
           go test -tags agentcontract -run TestContract -count=1 -timeout 18m -v ./internal/${{ matrix.agent }}/
 

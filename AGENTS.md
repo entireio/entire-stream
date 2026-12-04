@@ -23,8 +23,11 @@ streams.
   command each: its flags, the reading of its arguments, its run and
   list), `internal/stream/agentrun` (what the agent commands
   share: checkout, state folder, launch, status and logs; it knows no
-  agent), `internal/claude` (agent: finds and follows
-  one session's transcript), `internal/pi` (agent: finds and follows a Pi
+  agent), `internal/stream/console` (`--console`: the agent headless
+  under a session host, driven through the `Driver` its agent's command
+  implements; it knows no agent), `internal/claude` (agent: finds and
+  follows one session's transcript, and runs Claude headless for the
+  console), `internal/pi` (agent: finds and follows a Pi
   session file), `internal/droid` (agent: finds and follows a Droid session
   file), `internal/cursor` (agent: finds and follows a Cursor CLI session's
   transcript), `internal/codex` (agent: finds and follows a Codex
@@ -82,13 +85,21 @@ stream state and the tests the spec lists are in scope.
   registries, or abstractions for hypothetical requirements. Add dependencies
   only when they simplify required work.
 - Preserve the essential behaviour: passive observation (nothing prompts or
-  controls the agent, nothing is written to its settings; the one exception
-  is `entire stream init-agents`, which, run by the user, writes the agents'
-  guide to the repo's instruction files, `AGENTS.md` and `CLAUDE.md`, never
+  controls the agent but the console, below; nothing is written to its
+  settings; the one exception to that is `entire stream init-agents`,
+  which, run by the user, writes the agents' guide to the repo's
+  instruction files, `AGENTS.md` and `CLAUDE.md`, never
   to an agent's settings, and with `--pi`, the user's explicit opt-in, Pi's
   project extension `.pi/extensions/entire-stream.ts`, which asks the user
   before Pi edits a file a teammate's live session edited), session isolation,
   no lost or duplicated events, and honest delivery status.
+- The console (`entire stream claude --console`, `internal/stream/console`)
+  is the one exception to passive observation: run by the user, it runs the
+  agent headless under a session host and drives it through the `Driver`
+  its agent's command implements (prompts, permission answers,
+  interrupts). It writes nothing to the agent's settings and never adds a
+  permission rule ("always allow"); the agent's own permission mode decides
+  what it asks. Everything else stays passive.
 - Test the uncertain behaviour and the real integration boundaries (fake
   `claude`, `pi`, `droid`, `cursor-agent`, `codex`, `opencode` and `entire`
   on `PATH`, an `httptest` model of entire-api, and runs against a local
