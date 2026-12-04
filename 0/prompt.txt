@@ -1,0 +1,27 @@
+can you run against entire-api prod
+
+---
+
+please open a trail
+
+---
+
+checks are failing
+
+---
+
+<task-notification>
+<task-id>bt819jue5</task-id>
+<tool-use-id>toolu_012Kd5rPqqhLD86HCVSMD3iM</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-soph--herdr-worktrees-entire-stream-soph-bump-cli-turn-anchors/d8f9e35c-481d-4a24-9d97-91ac6bfe7024/tasks/bt819jue5.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for the rerun to finish and show job results" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+merged
+
+---
+
+yes, fix the windows test on a new branch
