@@ -42,86 +42,78 @@ var ownReadyTimeout = 30 * time.Second
 // binary).
 var selfExe = os.Executable
 
-// agentMarkers are what the agents set in their shell commands' environment
-// to say who runs them. The background run doesn't get them: nothing it
-// starts (`entire`, git, opencode) is a command the agent runs.
-var agentMarkers = []string{
-	"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID",
-	"CODEX_THREAD_ID", "CODEX_SESSION_ID",
-	"OPENCODE", "OPENCODE_SESSION_ID", "OPENCODE_PID",
-	"PI_CODING_AGENT",
+// Marker is how an agent says it runs a command: the variable it sets in its
+// shell tool's environment (Env, to Value; any value when Value is ""). Name
+// is the agent's name, Command the `entire stream` command that streams its
+// sessions, Program the program it runs as. Each agent command declares its
+// own; the root hands them all to RefuseOtherAgent.
+type Marker struct {
+	Name, Command, Env, Value, Program string
 }
 
-// markedAgent is an agent whose marker says it runs a command.
-type markedAgent struct{ name, command, env, value, program string }
-
-// markedAgents are the agents whose marker says they run a command: name,
-// the `entire stream` command that streams their session, the marker and
-// its value ("" for any) and their program.
-var markedAgents = []markedAgent{
-	{"Claude Code", "claude", "CLAUDECODE", "1", "claude"},
-	{"Codex", "codex", "CODEX_THREAD_ID", "", "codex"},
-	{"OpenCode", "opencode", "OPENCODE", "1", "opencode"},
-	{"Pi", "pi", "PI_CODING_AGENT", "true", "pi"},
+// set reports whether m's variable says m's agent runs this.
+func (m Marker) set(getenv func(string) string) bool {
+	v := getenv(m.Env)
+	return v != "" && (m.Value == "" || v == m.Value)
 }
 
 // RefuseOtherAgent is the refusal of `entire stream <command>` with no agent
 // arguments run by an agent's shell tool when it would launch an agent
 // inside that tool instead of streaming the agent's session; nil when
-// command's own agent runs it (its own run takes it) or no agent does:
+// command's own agent runs it (its own run takes it), no agent does, or the
+// run is StreamOwn's background run:
 //   - another agent runs it (a model taking itself for the agent it was
 //     trained by: Claude in Pi runs `entire stream claude`): it names that
 //     agent's command;
 //   - an agent runs it but no marker arrived: Entire CLIs before cli#3284
 //     drop the agents' markers from a plugin's environment.
 //
-// The agent that runs it is the nearest ancestor running an agent's program
-// (Codex's and OpenCode's services count), so a marker left in a terminal's
-// environment (tmux started from an agent) doesn't count.
-func RefuseOtherAgent(ctx context.Context, command string, getenv func(string) string) error {
-	return refuseOtherAgent(command, getenv, func() int { return nearestAgent(ctx) })
+// The agent that runs it is the nearest ancestor running one of markers'
+// programs (Codex's and OpenCode's services count), so a marker left in a
+// terminal's environment (tmux started from an agent) doesn't count.
+func RefuseOtherAgent(ctx context.Context, command string, markers []Marker, getenv func(string) string) error {
+	if getenv(ownEnv) != "" {
+		return nil
+	}
+	return refuseOtherAgent(command, markers, getenv, func() int { return nearestAgent(ctx, markers) })
 }
 
-// refuseOtherAgent is RefuseOtherAgent with nearest, the index in
-// markedAgents of the agent above this process (-1: none), asked only when
-// needed: it walks the process tree.
-func refuseOtherAgent(command string, getenv func(string) string, nearest func() int) error {
-	marked := func(i int) bool {
-		v := getenv(markedAgents[i].env)
-		return v != "" && (markedAgents[i].value == "" || v == markedAgents[i].value)
-	}
-	anyMarked := false
-	for i, a := range markedAgents {
-		if a.command == command && marked(i) {
+// refuseOtherAgent is RefuseOtherAgent with nearest, the index in markers of
+// the agent above this process (-1: none), asked only when needed: it walks
+// the process tree.
+func refuseOtherAgent(command string, markers []Marker, getenv func(string) string, nearest func() int) error {
+	anySet := false
+	for _, m := range markers {
+		if m.Command == command && m.set(getenv) {
 			return nil
 		}
-		anyMarked = anyMarked || marked(i)
+		anySet = anySet || m.set(getenv)
 	}
 	cli := getenv(cliVersionEnv)
-	if !anyMarked && cli == "" {
+	if !anySet && cli == "" {
 		return nil // no agent says it runs this, and no CLI could have dropped it
 	}
 	i := nearest()
 	switch {
 	case i < 0:
 		return nil
-	case marked(i):
-		a := markedAgents[i]
-		return fmt.Errorf("`entire stream %s` is run by %s: to stream this %s session, run `entire stream %s`", command, a.name, a.name, a.command)
-	case !anyMarked:
-		a := markedAgents[i]
-		return fmt.Errorf("`entire stream %s` is run by %s, but this Entire CLI (%s) doesn't pass on which session: update the Entire CLI to stream it, or quit %s and resume the session streaming, `entire stream %s:<session id>` (`entire stream list` shows it)", command, a.name, cli, a.name, a.command)
+	case markers[i].set(getenv):
+		m := markers[i]
+		return fmt.Errorf("`entire stream %s` is run by %s: to stream this %s session, run `entire stream %s`", command, m.Name, m.Name, m.Command)
+	case !anySet:
+		m := markers[i]
+		return fmt.Errorf("`entire stream %s` is run by %s, but this Entire CLI (%s) doesn't pass on which session: update the Entire CLI to stream it, or quit %s and resume the session streaming, `entire stream %s:<session id>` (`entire stream list` shows it)", command, m.Name, cli, m.Name, m.Command)
 	}
 	return nil // its marker is missing while others' arrived: not that agent's tool
 }
 
-// nearestAgent is the index in markedAgents of the nearest ancestor's
-// agent, -1 when none runs one.
-func nearestAgent(ctx context.Context) int {
+// nearestAgent is the index in markers of the nearest ancestor's agent, -1
+// when none runs one.
+func nearestAgent(ctx context.Context, markers []Marker) int {
 	found := -1
 	AncestorPID(ctx, func(args string) bool {
-		for i, a := range markedAgents {
-			if RunsProgram(args, a.program) {
+		for i, m := range markers {
+			if RunsProgram(args, m.Program) {
 				found = i
 				return true
 			}
@@ -147,6 +139,7 @@ type OwnConfig struct {
 	Repo    string    // the checkout, where the background run runs
 	Out     io.Writer // what the agent reads
 	Env     []string  // more of the background run's environment, NAME=value
+	Unset   []string  // the agent's variables the background run doesn't get: nothing it starts is a command the agent runs
 }
 
 // StreamOwn hands c's session to a detached run of this command and reports
@@ -171,7 +164,7 @@ func StreamOwn(ctx context.Context, c OwnConfig) error {
 		return fmt.Errorf("the background stream's pipe: %w", err)
 	}
 	defer r.Close()
-	env := append(withoutAgentMarkers(os.Environ()), c.Env...)
+	env := append(without(os.Environ(), c.Unset), c.Env...)
 	env = append(env, fmt.Sprintf("%s=%d:%s", ownEnv, c.AgentPID, c.SessionID))
 	pid, err := Detach(ctx, exe, c.Args, c.Repo, env, []*os.File{w})
 	_ = w.Close() // the background run holds its own copy
@@ -223,11 +216,11 @@ func readLine(r *os.File, timeout time.Duration) (string, error) {
 	return strings.TrimSuffix(line, "\n"), nil
 }
 
-// withoutAgentMarkers is env without agentMarkers and ownEnv.
-func withoutAgentMarkers(env []string) []string {
+// without is env without the variables names and ownEnv.
+func without(env, names []string) []string {
 	return slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
 		name, _, _ := strings.Cut(kv, "=")
-		return name == ownEnv || slices.Contains(agentMarkers, name)
+		return name == ownEnv || slices.Contains(names, name)
 	})
 }
 
@@ -236,8 +229,8 @@ func withoutAgentMarkers(env []string) []string {
 // ownEnv and keeps the ready pipe from the processes this run starts, so
 // that neither reaches them.
 func FollowingOwn() (own Own, ok bool, err error) {
-	v, ok := os.LookupEnv(ownEnv)
-	if !ok {
+	v := os.Getenv(ownEnv)
+	if v == "" {
 		return Own{}, false, nil
 	}
 	_ = os.Unsetenv(ownEnv) // it can't fail for a valid name
@@ -250,6 +243,21 @@ func FollowingOwn() (own Own, ok bool, err error) {
 	return Own{SessionID: id, AgentPID: pid}, true, nil
 }
 
+// HandedOff runs run for the session StreamOwn handed to this run, and
+// reports whether there was one: a hand-off that can't be read goes back to
+// StreamOwn (OwnReady) and is returned.
+func HandedOff(run func(Own) error) (bool, error) {
+	own, ok, err := FollowingOwn()
+	if !ok {
+		return false, nil
+	}
+	if err != nil {
+		OwnReady("", err)
+		return true, err
+	}
+	return true, run(own)
+}
+
 var readyOnce sync.Once
 
 // OwnReady tells the run that started this one (StreamOwn) how the start
@@ -257,6 +265,9 @@ var readyOnce sync.Once
 // start. Call it only in a run FollowingOwn found a hand-off for.
 func OwnReady(link string, err error) {
 	readyOnce.Do(func() {
+		if !readyPipe() {
+			return // no StreamOwn to tell
+		}
 		f := os.NewFile(ownReadyFD, "ready")
 		if f == nil {
 			return

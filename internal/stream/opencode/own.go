@@ -24,6 +24,9 @@ const (
 	openCodeBinEnv = "ENTIRE_STREAM_OPENCODE_BIN"
 )
 
+// Marker is how OpenCode says it runs a command.
+var Marker = agentrun.Marker{Name: "OpenCode", Command: Name, Env: openCodeEnv, Value: "1", Program: openCodeBinName}
+
 // errNoOwn: not a run for the agent's own session.
 var errNoOwn = errors.New("not run by opencode for its own session")
 
@@ -31,17 +34,8 @@ var errNoOwn = errors.New("not run by opencode for its own session")
 // (OPENCODE=1, no opencode arguments) or when StreamOwn started it;
 // errNoOwn when it is neither.
 func ownRun(ctx context.Context, o openCodeOptions, out, errout io.Writer) error {
-	if own, ok, err := agentrun.FollowingOwn(); ok {
-		if err != nil {
-			agentrun.OwnReady("", err)
-			return err
-		}
-		return runOwn(ctx, o, own, errout)
-	}
-	if len(o.args) == 0 {
-		if err := agentrun.RefuseOtherAgent(ctx, Name, os.Getenv); err != nil {
-			return err
-		}
+	if ok, err := agentrun.HandedOff(func(own agentrun.Own) error { return runOwn(ctx, o, own, errout) }); ok {
+		return err
 	}
 	if os.Getenv(openCodeEnv) != "1" || len(o.args) > 0 {
 		return errNoOwn
@@ -66,7 +60,7 @@ func ownRun(ctx context.Context, o openCodeOptions, out, errout io.Writer) error
 	return agentrun.StreamOwn(ctx, agentrun.OwnConfig{
 		Own: agentrun.Own{SessionID: id, AgentPID: pid}, Agent: agent.AgentName, Program: openCodeBinName,
 		Args: append([]string{openCodeBinName}, o.Args()...),
-		Repo: project.Repo, Out: out, Env: []string{openCodeBinEnv + "=" + cfg.Bin},
+		Repo: project.Repo, Out: out, Unset: []string{openCodeEnv, openCodeIDEnv}, Env: []string{openCodeBinEnv + "=" + cfg.Bin},
 	})
 }
 
@@ -85,6 +79,20 @@ func ownOpenCode(ctx context.Context) string {
 		return "" // node or bun running opencode's script: the one on PATH
 	}
 	return exe
+}
+
+// handedOpenCode is the opencode ownRun handed the background run, when it
+// is one: an absolute path to an executable file named opencode, as
+// ownOpenCode finds; "" (the one on PATH) for anything else.
+func handedOpenCode(bin string) string {
+	if !filepath.IsAbs(bin) || strings.TrimSuffix(filepath.Base(bin), ".exe") != openCodeBinName {
+		return ""
+	}
+	info, err := os.Stat(bin) //nolint:gosec // an absolute path to opencode (checked above), only stat'd
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+		return ""
+	}
+	return bin
 }
 
 // openCodeWindow is the OpenCode window whose session this command runs
@@ -114,7 +122,7 @@ func runOwn(ctx context.Context, o openCodeOptions, own agentrun.Own, errout io.
 		agentrun.OwnReady("", err)
 		return err
 	}
-	bin := os.Getenv(openCodeBinEnv)
+	bin := handedOpenCode(os.Getenv(openCodeBinEnv))
 	_ = os.Unsetenv(openCodeBinEnv) // it can't fail for a valid name
 	project, cfg, status, err := openCodeSetup(ctx, bin, errout)
 	if err != nil {

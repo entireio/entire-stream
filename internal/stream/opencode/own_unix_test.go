@@ -208,3 +208,30 @@ func copyFile(t *testing.T, from, to string) {
 		t.Fatal(err)
 	}
 }
+
+// The background run takes the opencode handed to it only when it is one:
+// an absolute path to an executable named opencode.
+func TestHandedOpenCode(t *testing.T) {
+	dir := t.TempDir()
+	good := filepath.Join(dir, openCodeBinName)
+	notExec := filepath.Join(t.TempDir(), openCodeBinName)
+	other := filepath.Join(dir, "sh")
+	for path, mode := range map[string]os.FileMode{good: 0o700, notExec: 0o600, other: 0o700} {
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for bin, want := range map[string]string{
+		good:            good,
+		"":              "",
+		openCodeBinName: "", // relative
+		other:           "", // not opencode
+		notExec:         "", // not executable
+		dir:             "", // a folder
+		filepath.Join(dir, "missing", openCodeBinName): "",
+	} {
+		if got := handedOpenCode(bin); got != want {
+			t.Errorf("handedOpenCode(%q) = %q, want %q", bin, got, want)
+		}
+	}
+}

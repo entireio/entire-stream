@@ -18,6 +18,9 @@ const (
 	codexOwnUsage   = "or quit Codex and run `entire stream codex -- resume <session-id>`"
 )
 
+// Marker is how Codex says it runs a command.
+var Marker = agentrun.Marker{Name: "Codex", Command: Name, Env: codexThreadEnv, Program: codexBinName}
+
 // errNoOwn: not a run for the agent's own session.
 var errNoOwn = errors.New("not run by codex for its own session")
 
@@ -25,17 +28,8 @@ var errNoOwn = errors.New("not run by codex for its own session")
 // (CODEX_THREAD_ID set, no codex arguments) or when StreamOwn started it;
 // errNoOwn when it is neither.
 func ownRun(ctx context.Context, o codexOptions, out, errout io.Writer) error {
-	if own, ok, err := agentrun.FollowingOwn(); ok {
-		if err != nil {
-			agentrun.OwnReady("", err)
-			return err
-		}
-		return runOwn(ctx, o, own, errout)
-	}
-	if len(o.args) == 0 {
-		if err := agentrun.RefuseOtherAgent(ctx, Name, os.Getenv); err != nil {
-			return err
-		}
+	if ok, err := agentrun.HandedOff(func(own agentrun.Own) error { return runOwn(ctx, o, own, errout) }); ok {
+		return err
 	}
 	id := os.Getenv(codexThreadEnv)
 	if id == "" || len(o.args) > 0 {
@@ -66,7 +60,7 @@ func ownRun(ctx context.Context, o codexOptions, out, errout io.Writer) error {
 	return agentrun.StreamOwn(ctx, agentrun.OwnConfig{
 		Own: agentrun.Own{SessionID: id, AgentPID: pids[0]}, Agent: agent.AgentName, Program: codexBinName,
 		Args: append([]string{codexBinName}, o.Args()...),
-		Repo: project.Repo, Out: out,
+		Repo: project.Repo, Out: out, Unset: []string{codexThreadEnv, codexSandboxEnv},
 	})
 }
 

@@ -6,7 +6,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -59,16 +61,9 @@ type claudeWindow struct {
 
 func openClaudeWindow(t *testing.T, args ...string) *claudeWindow {
 	t.Helper()
-	return openWindow(t, claudeBinName, args...)
-}
-
-// openWindow is a window like openClaudeWindow's, of the agent program
-// name.
-func openWindow(t *testing.T, name string, args ...string) *claudeWindow {
-	t.Helper()
 	base := t.TempDir()
 	w := &claudeWindow{out: filepath.Join(base, "out"), code: filepath.Join(base, "code")}
-	script := streamtest.Script(t, name, `"$BIN" claude "$@" > '`+w.out+`' 2>&1
+	script := streamtest.Script(t, claudeBinName, `"$BIN" claude "$@" > '`+w.out+`' 2>&1
 echo $? > '`+w.code+`'
 exec sleep 600
 `)
@@ -197,37 +192,52 @@ for a in "$@"; do [ "$a" = token ] && { echo tok-SECRET-123; exit 0; }; done; ex
 	}
 }
 
-// Claude in Pi, taking itself for Claude Code, runs `entire stream claude`:
-// refused, naming Pi's command, and no claude is launched in Pi's tool.
-func TestClaudeRunByAnotherAgentIsRefused(t *testing.T) {
+// A SIGTERM stops the background run and leaves the stream open; asked
+// again, the session resumes on the same stream from its last ack, with
+// what was written meanwhile, and quitting Claude then closes it.
+func TestClaudeRunByClaudeResumesAfterASignal(t *testing.T) {
 	e := newOwnEnv(t)
-	t.Setenv(claudeCodeEnv, "")
-	t.Setenv(claudeIDEnv, "")
-	t.Setenv("PI_CODING_AGENT", "true")
-	w := openWindow(t, "pi")
-	out, code := w.result(t)
-	if code != "1" || !strings.Contains(out, "`entire stream claude` is run by Pi: to stream this Pi session, run `entire stream pi`") {
-		t.Fatalf("exit %s, printed %q", code, out)
+	first := openClaudeWindow(t)
+	if out, code := first.result(t); code != "0" {
+		t.Fatalf("first: exit %s, printed %q", code, out)
 	}
-	if ids := e.in.IDs(); len(ids) != 0 {
-		t.Fatalf("streamed %v", ids)
+	streamtest.WaitFor(t, "the transcript so far", func() bool { return len(e.in.Events(ownID)) >= 4 })
+	h, ok := agentrun.StreamedBy(e.dir, ownID)
+	if !ok {
+		t.Fatal("no background run holds the session")
 	}
-}
+	if err := syscall.Kill(h.PID, syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	streamtest.WaitFor(t, "the background run to stop", func() bool {
+		_, streamed := agentrun.StreamedBy(e.dir, ownID)
+		return !streamed
+	})
+	if got := e.in.Stored(ownID); got[len(got)-1] == streamtest.KindClose {
+		t.Fatalf("the signal closed the stream: %v", got)
+	}
+	before := len(e.in.Events(ownID))
+	streamtest.AppendTo(t, e.transcript, streamtest.ClaudeLine(e.dir, ownID, 4)) // written while nothing streams
 
-// Claude runs `entire stream claude` through an Entire CLI that drops its
-// markers (before cli#3284): refused, saying to update the CLI, and no
-// claude is launched in Claude's tool.
-func TestClaudeRunByClaudeThroughAnOlderCLIIsRefused(t *testing.T) {
-	e := newOwnEnv(t)
-	t.Setenv(claudeCodeEnv, "")
-	t.Setenv(claudeIDEnv, "")
-	t.Setenv("ENTIRE_CLI_VERSION", "0.13.6")
-	w := openClaudeWindow(t)
-	out, code := w.result(t)
-	if code != "1" || !strings.Contains(out, "this Entire CLI (0.13.6) doesn't pass on which session: update the Entire CLI") {
-		t.Fatalf("exit %s, printed %q", code, out)
+	again := openClaudeWindow(t)
+	if out, code := again.result(t); code != "0" || !strings.HasPrefix(out, "Streaming this Claude session ("+ownID+")") {
+		t.Fatalf("again: exit %s, printed %q", code, out)
 	}
-	if ids := e.in.IDs(); len(ids) != 0 {
-		t.Fatalf("streamed %v", ids)
+	streamtest.WaitFor(t, "the line written meanwhile", func() bool { return len(e.in.Events(ownID)) > before })
+	if ids := slices.Compact(e.in.StreamIDs(ownID)); len(ids) != 1 {
+		t.Fatalf("streams %v, want the one resumed", ids)
 	}
+	time.Sleep(500 * time.Millisecond)
+	if got := len(e.in.Events(ownID)) - before; got != 1 {
+		t.Fatalf("%d events after the resume, want the one line (none sent twice)", got)
+	}
+	logs := streamtest.StatusLogs(t, e.dir)
+	if !strings.Contains(logs, "signalled: stopped streaming, the stream stays open") {
+		t.Errorf("status log:\n%s", logs)
+	}
+	again.quit()
+	streamtest.WaitFor(t, "the session's close", func() bool {
+		got := e.in.Stored(ownID)
+		return len(got) > 0 && got[len(got)-1] == streamtest.KindClose
+	})
 }

@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -31,7 +30,7 @@ const ownHelperEnv = "ENTIRE_TEST_OWN_HELPER"
 func streamOwnWith(t *testing.T, mode string) (string, error) {
 	t.Helper()
 	t.Setenv(ownHelperEnv, mode)
-	t.Setenv("CLAUDECODE", "1") // an agent marker: the background run must not get it
+	t.Setenv(claudeEnv, "1") // an agent marker: the background run must not get it
 	old := selfExe
 	selfExe = func() (string, error) { return os.Args[0], nil }
 	t.Cleanup(func() { selfExe = old })
@@ -40,7 +39,7 @@ func streamOwnWith(t *testing.T, mode string) (string, error) {
 		Own:   Own{SessionID: "s1", AgentPID: os.Getpid()},
 		Agent: testAgent, Program: claudeProgram,
 		Args: []string{"-test.run=^TestOwnHelper$"},
-		Repo: t.TempDir(), Out: &out, Env: []string{"ENTIRE_TEST_OWN_EXTRA=x"},
+		Repo: t.TempDir(), Out: &out, Env: []string{"ENTIRE_TEST_OWN_EXTRA=x"}, Unset: []string{claudeEnv},
 	})
 	return out.String(), err
 }
@@ -56,7 +55,7 @@ func TestOwnHelper(t *testing.T) {
 		OwnReady("", fmt.Errorf("hand-off: %+v %v %w", own, ok, err))
 		return
 	}
-	if os.Getenv("CLAUDECODE") != "" || os.Getenv(ownEnv) != "" {
+	if os.Getenv(claudeEnv) != "" || os.Getenv(ownEnv) != "" {
 		OwnReady("", errors.New("the agent's marker or the hand-off reached the background run"))
 		return
 	}
@@ -137,9 +136,9 @@ func TestFollowingOwn(t *testing.T) {
 	}
 }
 
-func TestWithoutAgentMarkers(t *testing.T) {
-	got := withoutAgentMarkers([]string{"PATH=/bin", "CLAUDECODE=1", "CODEX_THREAD_ID=x", ownEnv + "=1:s", "OPENCODE_SESSION_ID=y", piMarker, "HOME=/h"})
-	if strings.Join(got, " ") != "PATH=/bin HOME=/h" {
+func TestWithout(t *testing.T) {
+	got := without([]string{"PATH=/bin", "CLAUDECODE=1", "CODEX_THREAD_ID=x", ownEnv + "=1:s", piMarker, "HOME=/h"}, []string{claudeEnv, "PI_CODING_AGENT"})
+	if strings.Join(got, " ") != "PATH=/bin CODEX_THREAD_ID=x HOME=/h" {
 		t.Fatalf("got %v", got)
 	}
 }
@@ -243,8 +242,22 @@ func TestStreamOwnSaysASessionIsAlreadyStreaming(t *testing.T) {
 	}
 }
 
-// piMarker is Pi's marker in the commands it runs.
-const piMarker = "PI_CODING_AGENT=true"
+// The markers and CLI version the tests set.
+const (
+	claudeEnv  = "CLAUDECODE"
+	piEnv      = "PI_CODING_AGENT"
+	piValue    = "true"
+	piMarker   = piEnv + "=" + piValue
+	oldCLI     = "0.13.6"
+	oldCLIEnvs = cliVersionEnv + "=" + oldCLI
+)
+
+// testMarkers are Claude Code's and Pi's markers, as their commands declare
+// them.
+var testMarkers = []Marker{
+	{Name: "Claude Code", Command: claudeProgram, Env: claudeEnv, Value: "1", Program: claudeProgram},
+	{Name: "Pi", Command: "pi", Env: piEnv, Value: piValue, Program: "pi"},
+}
 
 // refuseHelperEnv makes the test binary run RefuseOtherAgent for the
 // command and markers its value names ("<command> NAME=value...") and
@@ -282,7 +295,7 @@ func TestRefuseOtherAgentHelper(t *testing.T) {
 		name, value, _ := strings.Cut(kv, "=")
 		env[name] = value
 	}
-	if err := RefuseOtherAgent(context.Background(), words[0], func(name string) string { return env[name] }); err != nil {
+	if err := RefuseOtherAgent(context.Background(), words[0], testMarkers, func(name string) string { return env[name] }); err != nil {
 		fmt.Println(err)
 		return
 	}
@@ -303,7 +316,7 @@ func TestRefuseOtherAgent(t *testing.T) {
 		{"its own agent runs it", "pi", "pi", []string{piMarker}, "ok"},
 		{"its own marker wins", "pi", claudeProgram, []string{piMarker, "CLAUDECODE=1"}, "ok"},
 		{"no marker, not through the CLI", "pi", claudeProgram, nil, "ok"},
-		{"an older CLI dropped its marker", "pi", "pi", []string{"ENTIRE_CLI_VERSION=0.13.6"}, "`entire stream pi` is run by Pi, but this Entire CLI (0.13.6) doesn't pass on which session: update the Entire CLI to stream it, or quit Pi and resume the session streaming, `entire stream pi:<session id>` (`entire stream list` shows it)"},
+		{"an older CLI dropped its marker", "pi", "pi", []string{oldCLIEnvs}, "`entire stream pi` is run by Pi, but this Entire CLI (0.13.6) doesn't pass on which session: update the Entire CLI to stream it, or quit Pi and resume the session streaming, `entire stream pi:<session id>` (`entire stream list` shows it)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := refuseUnder(t, tc.parent, tc.command, tc.markers...); got != tc.want {
@@ -316,20 +329,54 @@ func TestRefuseOtherAgent(t *testing.T) {
 // Whoever is above: no agent, or one whose marker is missing while
 // another's arrived.
 func TestRefuseOtherAgentWithoutTheAgentAbove(t *testing.T) {
-	pi := slices.IndexFunc(markedAgents, func(a markedAgent) bool { return a.command == "pi" })
+	pi := 1 // testMarkers' Pi
 	for _, tc := range []struct {
 		name    string
 		nearest int
 		env     map[string]string
 	}{
-		{"a marker, no agent above", -1, map[string]string{"PI_CODING_AGENT": "true"}},
-		{"through the CLI, no agent above", -1, map[string]string{"ENTIRE_CLI_VERSION": "0.13.6"}},
-		{"the agent above has no marker, another has", pi, map[string]string{"CLAUDECODE": "1", "ENTIRE_CLI_VERSION": "0.13.6"}},
+		{"a marker, no agent above", -1, map[string]string{piEnv: "true"}},
+		{"through the CLI, no agent above", -1, map[string]string{cliVersionEnv: oldCLI}},
+		{"the agent above has no marker, another has", pi, map[string]string{claudeEnv: "1", cliVersionEnv: oldCLI}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := refuseOtherAgent("codex", func(name string) string { return tc.env[name] }, func() int { return tc.nearest }); err != nil {
+			if err := refuseOtherAgent("codex", testMarkers, func(name string) string { return tc.env[name] }, func() int { return tc.nearest }); err != nil {
 				t.Fatalf("refused: %v", err)
 			}
 		})
 	}
+}
+
+// StreamOwn's background run is never refused: it runs no agent.
+func TestRefuseOtherAgentLetsTheBackgroundRunBe(t *testing.T) {
+	env := map[string]string{ownEnv: "1:s1", piEnv: "true", cliVersionEnv: oldCLI}
+	if err := RefuseOtherAgent(t.Context(), claudeProgram, testMarkers, func(name string) string { return env[name] }); err != nil {
+		t.Fatalf("refused: %v", err)
+	}
+}
+
+// A process handed a malformed hand-off without StreamOwn's pipe (fd 3 is
+// then the Go runtime's own) reports the error and goes on: it never
+// writes to or closes that descriptor.
+func TestAMalformedHandOffLeavesTheRuntimeAlone(t *testing.T) {
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestMalformedHandOffHelper$")
+	cmd.Env = append(os.Environ(), ownEnv+"=junk", "ENTIRE_TEST_MALFORMED=1")
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "handed off: true, not <pid>:<session id>") || !strings.Contains(string(out), "still running") {
+		t.Fatalf("helper: %v\n%s", err, out)
+	}
+}
+
+func TestMalformedHandOffHelper(t *testing.T) {
+	if os.Getenv("ENTIRE_TEST_MALFORMED") != "1" {
+		t.Skip("run by TestAMalformedHandOffLeavesTheRuntimeAlone")
+	}
+	ok, err := HandedOff(func(Own) error { return nil })
+	msg := ""
+	if err != nil {
+		_, msg, _ = strings.Cut(err.Error(), ": ")
+	}
+	fmt.Printf("handed off: %v, %s\n", ok, msg)
+	time.Sleep(200 * time.Millisecond) // the runtime's poller still works
+	fmt.Println("still running")
 }

@@ -1353,8 +1353,11 @@ outside it), two windows of Codex or OpenCode 2 in the session's folder
 (nothing tells which runs it), OpenCode 1 (no session ID), a window not
 found, and Windows (no ancestor walk yet).
 
-Another agent's run of a command, with no agent arguments, is refused
-(`agentrun.RefuseOtherAgent`), naming that agent's command: a model takes
+Another agent's run of a command, with no agent arguments (none after
+`--`), is refused before the command runs: the root hands every agent's
+declared `Marker` (each agent command's own, `stream/<agent>/own.go`) to
+`agentrun.RefuseOtherAgent`, which knows no agent. It names that agent's
+command: a model takes
 itself for the agent it was trained by (Claude in Pi runs `entire stream
 claude`), and the command would launch that agent inside the other's shell
 tool. The agent that runs it is the nearest ancestor running an agent's
@@ -1394,8 +1397,17 @@ background run and fails. `FollowOwn` streams the session as a resume
 does (an open stream from its last ack, a closed one as a new stream with
 the whole transcript) and closes its `end` when the window exits (polled
 each second), so the session is wound up and closed as after a launch.
-SIGTERM or SIGINT stops it, the stream left open; SIGHUP is ignored. Its
-status goes to the session's log. Such a session can't carry downstream
+SIGTERM or SIGINT stops it, the stream left open; SIGHUP is ignored; asked
+again, the session resumes on that stream from its last ack. Its status
+goes to the session's log. The background run drops the agent's own
+markers (`OwnConfig.Unset`), and the hand-off pipe is used only when fd 3
+is open write-only: in any other process with `ENTIRE_STREAM_OWN` set, fd 3
+can be the Go runtime's poller (macOS reports its kqueue as a FIFO).
+
+Anything that can make the agent run a command can make it start such a
+stream (a prompt injection in a file the agent reads): the session goes to
+the user's own Entire, as a launch's does, and the agent's own permission
+prompt for shell commands is the check, as for any command it runs. Such a session can't carry downstream
 messages (follow-up 114): stream doesn't hold its terminal.
 
 ### `entire stream list`

@@ -1,6 +1,7 @@
 package pi
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -22,12 +23,15 @@ const answered = `{"type":"message","id":"r1","message":{"role":"toolResult","to
 // header, into cwd's folder of Pi's home, modified at mod.
 func writeRunningSession(t *testing.T, home, cwd, id string, mod time.Time, entries ...string) {
 	t.Helper()
-	folder := "--" + strings.ReplaceAll(strings.TrimPrefix(cwd, "/"), "/", "-") + "--"
-	file := filepath.Join(home, "sessions", folder, "2026-12-02T10-00-00-000Z_"+id+".jsonl")
+	file := filepath.Join(home, "sessions", folderName(cwd), "2026-12-02T10-00-00-000Z_"+id+".jsonl")
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	header := `{"type":"session","version":3,"id":"` + id + `","timestamp":"2026-12-02T10:00:00.000Z","cwd":"` + cwd + `"}`
+	quoted, err := json.Marshal(cwd) // Windows paths hold backslashes
+	if err != nil {
+		t.Fatal(err)
+	}
+	header := `{"type":"session","version":3,"id":"` + id + `","timestamp":"2026-12-02T10:00:00.000Z","cwd":` + string(quoted) + `}`
 	if err := os.WriteFile(file, []byte(header+"\n"+strings.Join(entries, "\n")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

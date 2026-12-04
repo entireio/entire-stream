@@ -20,6 +20,9 @@ const (
 	piOwnUsage = "quit Pi and run `entire stream pi -- --session <session-id>`"
 )
 
+// Marker is how Pi says it runs a command.
+var Marker = agentrun.Marker{Name: "Pi", Command: Name, Env: piAgentEnv, Value: "true", Program: piBinName}
+
 // errNoOwn: not a run for the agent's own session.
 var errNoOwn = errors.New("not run by pi for its own session")
 
@@ -27,17 +30,8 @@ var errNoOwn = errors.New("not run by pi for its own session")
 // (PI_CODING_AGENT=true, no pi arguments) or when StreamOwn started it;
 // errNoOwn when it is neither.
 func ownRun(ctx context.Context, o piOptions, out, errout io.Writer) error {
-	if own, ok, err := agentrun.FollowingOwn(); ok {
-		if err != nil {
-			agentrun.OwnReady("", err)
-			return err
-		}
-		return runOwn(ctx, o, own, errout)
-	}
-	if len(o.args) == 0 {
-		if err := agentrun.RefuseOtherAgent(ctx, Name, os.Getenv); err != nil {
-			return err
-		}
+	if ok, err := agentrun.HandedOff(func(own agentrun.Own) error { return runOwn(ctx, o, own, errout) }); ok {
+		return err
 	}
 	if os.Getenv(piAgentEnv) != "true" || len(o.args) > 0 {
 		return errNoOwn
@@ -59,7 +53,7 @@ func ownRun(ctx context.Context, o piOptions, out, errout io.Writer) error {
 	return agentrun.StreamOwn(ctx, agentrun.OwnConfig{
 		Own: agentrun.Own{SessionID: session.ID, AgentPID: pid}, Agent: agent.AgentName, Program: piBinName,
 		Args: append([]string{piBinName}, o.Args()...),
-		Repo: project.Repo, Out: out,
+		Repo: project.Repo, Out: out, Unset: []string{piAgentEnv},
 	})
 }
 

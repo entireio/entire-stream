@@ -45,7 +45,7 @@ func streamOwn(ctx context.Context, o claudeOptions, own agentrun.Own, out io.Wr
 	return agentrun.StreamOwn(ctx, agentrun.OwnConfig{
 		Own: own, Agent: "Claude", Program: claudeBinName,
 		Args: append([]string{Name}, o.Args()...),
-		Repo: project.Repo, Out: out,
+		Repo: project.Repo, Out: out, Unset: []string{claudeCodeEnv, claudeIDEnv},
 	})
 }
 
@@ -89,23 +89,17 @@ func runOwn(ctx context.Context, o claudeOptions, own agentrun.Own, errout io.Wr
 	return err
 }
 
+// Marker is how Claude Code says it runs a command.
+var Marker = agentrun.Marker{Name: "Claude Code", Command: Name, Env: claudeCodeEnv, Value: "1", Program: claudeBinName}
+
 // errNoOwn: not a run for the agent's own session.
 var errNoOwn = errors.New("not run by claude for its own session")
 
 // ownRun is the run Run makes when Claude runs it for its own session or
 // when StreamOwn started it; errNoOwn when it is neither.
 func ownRun(ctx context.Context, o claudeOptions, out, errout io.Writer) error {
-	if own, ok, err := agentrun.FollowingOwn(); ok {
-		if err != nil {
-			agentrun.OwnReady("", err)
-			return err
-		}
-		return runOwn(ctx, o, own, errout)
-	}
-	if len(o.args) == 0 {
-		if err := agentrun.RefuseOtherAgent(ctx, Name, os.Getenv); err != nil {
-			return err
-		}
+	if ok, err := agentrun.HandedOff(func(own agentrun.Own) error { return runOwn(ctx, o, own, errout) }); ok {
+		return err
 	}
 	own, ok, err := ownSession(ctx, o, os.Getenv)
 	if !ok {
