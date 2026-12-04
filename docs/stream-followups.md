@@ -1000,6 +1000,15 @@ Missing features, gaps for less common options, and robustness.
     --console`, Pi driven over its RPC mode. Why and where: as 116, in
     `internal/pi` and `internal/stream/pi`.
 
+- **119. Full takeover between machines.** _(Console)_ What: let a session
+    whose host runs on another machine be taken over from here (the old
+    host told to stop driving, Claude there ended or kept local). Why:
+    today the second machine is refused ("running on <machine>: reattach
+    there"), and a host replaced after a crash only stops reporting.
+    Where: entire-api (a takeover request the current host honours) and
+    `stream/console` (`run.go`'s registration, the host's refusal
+    handling).
+
 - **120. A resumed console's conversation so far.** _(Console)_ What: show
     a session resumed with `--console` its earlier messages, read from its
     transcript, before the new ones. Why: a reattached terminal gets the
@@ -1007,6 +1016,18 @@ Missing features, gaps for less common options, and robustness.
     with none, so the terminal begins empty. Where: `internal/claude` (the
     transcript's messages) and the `Driver` (an optional history), seeding
     the message list in `stream/console`.
+
+- **121. Keep-awake on Windows.** _(Console)_ What: keep a Windows machine
+    from idle-sleeping while a console turn runs
+    (`SetThreadExecutionState`). Why: macOS and Linux have it; Windows
+    sleeps mid-turn. Where: `stream/console` (`awake_windows.go`).
+
+- **122. A hung host holding its socket.** _(Console)_ What: when a host
+    of the session holds the socket's lock but doesn't answer within 2 s,
+    offer to stop it (its pid is in the registry) instead of refusing. Why:
+    a host stuck in a system call keeps its session unreachable until the
+    person finds and kills it. Where: `stream/console` (`run.go`,
+    `registry.go`).
 
 - **123. The headless contract tests' login in the nightly.** _(Console)_
     What: set `ANTHROPIC_API_KEY` for the Claude job of
@@ -1131,6 +1152,27 @@ Missing features, gaps for less common options, and robustness.
     What: bound the queue's events (and say what was dropped when
     entire-api is back). Why: a session running for hours offline grows
     the host's memory with every event. Where: `console/callqueue.go`.
+
+- **133. Two terminals starting the same session at once.** _(Console)_
+    What: when a second `--console` of a session gets `already_running`
+    naming this machine from its own host's registration (the first
+    terminal's host won the socket's lock a moment before), attach to that
+    host instead of refusing or, if the lock was still free, waiting as for
+    a crash. Why: the second command refuses a session that is running fine
+    here. Where: `stream/console` (`run.go`'s registration, `registry.go`).
+
+- **134. The takeover notice says "(crashed)" on a guess.** _(Console)_
+    What: reword "waiting for the previous host (crashed) to time out". Why:
+    the host is only known to hold no lock and still be online on entire-api
+    (killed, or its machine slept); the notice states a cause. Where:
+    `console/takeover.go` (`noticeTakeover`), the spec and the e2e test.
+
+- **135. A gap before the watcher on macOS.** _(Console)_ What: close the
+    window between the agent's `cmd.Start` and `startWatcher` on non-Linux
+    unix, where a host killed in between leaves the agent to its own end
+    (stdin's EOF, after its current turn). Why: Linux has Pdeathsig from the
+    start; macOS has only the watcher. Where: `console/agentproc_start_unix.go`
+    (start the watcher first, handing it the group once it exists).
 
 ## Low
 

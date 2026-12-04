@@ -23,6 +23,9 @@ type Listed struct {
 	// state tells: why the transcript lacks the session's last changes
 	// (OpenCode's "last export failed").
 	Lacks string
+	// Console: the session's console host runs on this machine, and its
+	// ref reattaches a terminal to it.
+	Console bool
 }
 
 // ReadSaved reads the saved stream of each session in the checkout's

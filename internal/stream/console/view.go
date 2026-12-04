@@ -57,6 +57,9 @@ type view struct {
 	// dropped: the line editor dropped a key typed on the line being read
 	// (input's goroutine only).
 	dropped bool
+	// detachAtEOF: the end of input that is no terminal detaches (a
+	// reattached terminal) instead of ending the session.
+	detachAtEOF bool
 }
 
 // noticeInputEnded is what a terminal says when its input (no terminal)
@@ -65,6 +68,9 @@ const noticeInputEnded = "Input ended: the session ends once no turn runs."
 
 // errHostGone is a host whose connection ended without saying why.
 var errHostGone = errors.New("the session's host went away")
+
+// errDetached is a terminal that detached: the session keeps running.
+var errDetached = errors.New("detached from the session")
 
 // run renders and reads until the host says the session ended; it
 // returns the agent's exit status then.
@@ -143,8 +149,11 @@ func (v *view) run() (int, error) {
 		if json.Unmarshal(data, &m) != nil {
 			continue
 		}
-		if m.Type == msgEnded {
+		switch m.Type {
+		case msgEnded:
 			return m.Code, nil
+		case msgDetached:
+			return 0, errDetached
 		}
 		v.render(m)
 	}
@@ -172,11 +181,9 @@ func (v *view) input(line *term.Terminal) {
 			if errors.Is(err, term.ErrPasteIndicator) { // a whole line pasted
 				err = nil
 			}
-			if errors.Is(err, io.EOF) { // Ctrl-D: the input goes on
-				v.mu.Lock()
-				v.print("- /exit ends the session")
-				v.mu.Unlock()
-				continue
+			if errors.Is(err, io.EOF) { // Ctrl-D: detach
+				v.send(wireMsg{Type: msgDetach})
+				return
 			}
 			dropped := v.dropped
 			v.dropped = false
@@ -197,8 +204,12 @@ func (v *view) input(line *term.Terminal) {
 		if err != nil && line == nil {
 			// The end of input that is no terminal (a pipe, a file,
 			// /dev/null): nobody can type here any more.
-			v.notice(noticeInputEnded)
-			v.send(wireMsg{Type: msgEndWhenIdle})
+			if v.detachAtEOF {
+				v.send(wireMsg{Type: msgDetach})
+			} else {
+				v.notice(noticeInputEnded)
+				v.send(wireMsg{Type: msgEndWhenIdle})
+			}
 			return
 		}
 		if err != nil {
@@ -211,7 +222,11 @@ func (v *view) input(line *term.Terminal) {
 // typed is a line the person typed: /detach, an answer, or a prompt. While
 // a permission is open here, a prompt waits: it is refused.
 func (v *view) typed(text string) {
-	if text == "" {
+	switch {
+	case text == "":
+		return
+	case strings.EqualFold(text, "/detach"):
+		v.send(wireMsg{Type: msgDetach})
 		return
 	}
 	if v.answer(text) {

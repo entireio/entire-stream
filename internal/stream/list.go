@@ -180,8 +180,13 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 	for _, l := range rows {
 		saved, ok := streams[l.ID]
 		streamer := streamerStopped
+		if l.Console { // its host streams it
+			streamer = streamerConsole
+		}
 		if root != nil {
-			if h, live := agentrun.LiveHolder(root, l.ID); live {
+			if h, live := agentrun.LiveHolder(root, l.ID); live && l.Console {
+				streamer = fmt.Sprintf("%s (pid %d)", streamerConsole, h.PID)
+			} else if live {
 				streamer = fmt.Sprintf("running (pid %d)", h.PID)
 			}
 		}
@@ -221,6 +226,9 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 	if o.unstreamed || slices.ContainsFunc(cells, func(c []string) bool { return c[3] == streamerStopped }) {
 		fmt.Fprintln(errout, "\n"+listHint)
 	}
+	if !o.unstreamed && slices.ContainsFunc(cells, func(c []string) bool { return strings.HasPrefix(c[3], streamerConsole) }) {
+		fmt.Fprintln(errout, consoleHint)
+	}
 	return nil
 }
 
@@ -229,6 +237,9 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 // the agent still has the session open (follow-up 115), so it says so.
 const listHint = "Start streaming one: entire stream <SESSION> (quit it in its agent first)"
 
+// consoleHint, after the list, is what a console session's ref does.
+const consoleHint = "Reattach to a console session (STREAMER console): entire stream <SESSION>"
+
 // changedAfter is, for a stream saved without its source position, how
 // much later than its state a transcript must be written to count as
 // changed since: the state is written when the stream stops (after the
@@ -236,8 +247,12 @@ const listHint = "Start streaming one: entire stream <SESSION> (quit it in its a
 // the agent's, not the stream's own.
 const changedAfter = 2 * time.Second
 
-// streamerStopped is the STREAMER of a session no run streams now.
-const streamerStopped = "stopped"
+// The STREAMER of a session no run streams now, and of one a console host
+// on this machine runs (then "console (pid N)" while its host streams it).
+const (
+	streamerStopped = "stopped"
+	streamerConsole = "console"
+)
 
 // transcriptStatus tells how much of the transcript (size bytes, last
 // written modified) the server lacks: "-" when size is unknown, "all

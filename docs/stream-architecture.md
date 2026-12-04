@@ -49,7 +49,7 @@ protocol    │ livestream                                             │ ─�
 
 | Layer | Package | Imports | Must not know |
 | --- | --- | --- | --- |
-| Command | `internal/stream` (binary `cmd/entire-stream`): the root command and `list`, `agent-guide` and `init-agents` | `agentguide`, `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) | any agent's internals |
+| Command | `internal/stream` (binary `cmd/entire-stream`): the root command and `list`, `agent-guide` and `init-agents` | `agentguide`, `stream/agentrun`, `stream/console` (a console host's watcher), the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) | any agent's internals |
 | Guide | `internal/agentguide`: the guide for coding agents and `init-agents`' writing of it to the repo's `AGENTS.md`, `CLAUDE.md` and `.entire/stream-guide.md`, and with `--pi` of the Pi extension that runs the check before Pi's edits (`.pi/extensions/entire-stream.ts`) | `localfs`, `yuin/goldmark` (CommonMark, to tell code blocks) | any agent's internals, the network |
 | Command | `internal/stream/claude`, `stream/pi`, `stream/droid`, `stream/cursor`, `stream/codex`, `stream/opencode`: one agent's command and its `list` | `stream/agentrun`, its own agent package, `spf13/cobra`; Claude's also `stream/console` (`--console`, its `Driver`) | another agent |
 | Command | `internal/stream/agentrun`: what the agent commands share (checkout, state folder, launch, status and logs; the temporary self-update) | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` | any agent |

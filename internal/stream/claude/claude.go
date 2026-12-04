@@ -15,6 +15,7 @@ import (
 
 	agent "github.com/entireio/entire-stream/internal/claude"
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
+	"github.com/entireio/entire-stream/internal/stream/console"
 	"github.com/spf13/cobra"
 )
 
@@ -100,6 +101,9 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 	}
 	if o.console {
 		return runConsole(ctx, o, args, in, out, errout)
+	}
+	if attached, err := reattach(ctx, o.args, in, out); attached || err != nil {
+		return err
 	}
 	claudeBin, err := exec.LookPath(claudeBinName)
 	if err != nil {
@@ -228,7 +232,8 @@ func List(repo string) ([]agentrun.Listed, error) {
 	}
 	rows := make([]agentrun.Listed, 0, len(sessions))
 	for _, l := range sessions {
-		rows = append(rows, agentrun.Listed{Ref: "claude:" + l.ID, ID: l.ID, Modified: l.Modified, Size: l.Size})
+		rows = append(rows, agentrun.Listed{Ref: "claude:" + l.ID, ID: l.ID, Modified: l.Modified, Size: l.Size,
+			Console: console.HostRunsHere(l.ID)})
 	}
 	return rows, nil
 }

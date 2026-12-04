@@ -50,11 +50,6 @@ type hostConfig struct {
 	// OnTurn, when set, is told a turn started (true) or ended (false):
 	// the keep-awake.
 	OnTurn func(active bool)
-	// EndWhenAlone ends the session when its last terminal leaves.
-	EndWhenAlone bool
-	// User is who the login is for, as far as known: a not_owner refusal
-	// names it.
-	User string
 }
 
 // The host's timing.
@@ -476,9 +471,6 @@ func (h *host) terminalsChanged(delta int) {
 	}
 	h.event(kind, map[string]string{})
 	h.dirty = true
-	if h.cfg.EndWhenAlone && h.terminals == 0 && delta < 0 {
-		h.end()
-	}
 }
 
 // refused is a call refused for good.

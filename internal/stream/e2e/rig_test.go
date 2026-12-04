@@ -1,3 +1,4 @@
+//nolint:goconst // the tests' literal inputs and outputs, as written
 package e2e
 
 import (
@@ -76,8 +77,9 @@ func (r *rig) start(args ...string) *run {
 			return
 		default:
 		}
-		// End it as a person would (SIGTERM: the command leaves its
-		// session, whose host ends Claude), then, if it doesn't, kill it.
+		// End it as a person would (SIGTERM: the command leaves; its
+		// session's host runs on, and the per-user folder's cleanup stops
+		// it), then, if it doesn't end, kill it.
 		_ = cmd.Process.Signal(syscall.SIGTERM) //nolint:errcheck // it may have just ended
 		select {
 		case err := <-x.done:

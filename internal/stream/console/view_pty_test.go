@@ -123,3 +123,21 @@ func TestViewLongLines(t *testing.T) {
 		}
 	}
 }
+
+// Ctrl-D on an empty line detaches, after a Ctrl-C too; on a line being
+// typed it deletes the key under the cursor.
+func TestViewCtrlDDetaches(t *testing.T) {
+	r, master := newPtyViewRig(t)
+	typeKeys(t, master, "\x03")
+	if m := r.next(); m.Type != msgInterrupt {
+		t.Fatalf("Ctrl-C sent %+v", m)
+	}
+	typeKeys(t, master, "ab\x02\x04\r") // Ctrl-B: left
+	if m := r.next(); m.Type != msgPrompt || m.Text != "a" {
+		t.Fatalf("Ctrl-D on a line, then Enter, sent %+v", m)
+	}
+	typeKeys(t, master, "\x04")
+	if m := r.next(); m.Type != msgDetach {
+		t.Fatalf("Ctrl-D on an empty line sent %+v", m)
+	}
+}

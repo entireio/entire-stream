@@ -3,6 +3,8 @@ package claude
 
 import (
 	"encoding/json"
+	"io"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -10,6 +12,7 @@ import (
 
 	agent "github.com/entireio/entire-stream/internal/claude"
 	"github.com/entireio/entire-stream/internal/stream/console"
+	"github.com/entireio/entire-stream/internal/stream/streamtest"
 )
 
 // The console takes a lone --resume <session-id> as the session and passes
@@ -102,5 +105,49 @@ func TestConsoleRefusedOnWindows(t *testing.T) {
 		if err := consoleSupported(goos); err != nil {
 			t.Fatalf("%s: %v", goos, err)
 		}
+	}
+}
+
+// Arguments beside a session whose console host runs here have nobody to go
+// to: refused with the way that works, not dropped or a second Claude.
+func TestRefuseExtraArgs(t *testing.T) {
+	t.Parallel()
+	const id = "11111111-2222-4333-8444-555555555555"
+	runs := func(string) bool { return true }
+	none := func(string) bool { return false }
+	if err := refuseExtraArgs(id, []string{"--model", "haiku"}, runs); err == nil ||
+		!strings.Contains(err.Error(), "entire stream claude:"+id+"` alone") {
+		t.Fatalf("a host runs here, extra args: %v", err)
+	}
+	for name, c := range map[string]struct {
+		resume string
+		rest   []string
+		runs   func(string) bool
+	}{
+		"no host here":     {id, []string{"--model", "haiku"}, none},
+		"the session only": {id, nil, runs},
+		"a new session":    {"", []string{"--model", "haiku"}, runs},
+	} {
+		if err := refuseExtraArgs(c.resume, c.rest, c.runs); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// A plain claude:<id> (no --console) looks for the session's console host
+// only by reading: no console folder appears.
+func TestPlainResumeCreatesNoConsoleFolder(t *testing.T) {
+	const id = "11111111-2222-4333-8444-555555555555"
+	dir := streamtest.Checkout(t)
+	run := t.TempDir()
+	for _, name := range []string{"TMPDIR", "TMP", "TEMP", "XDG_RUNTIME_DIR"} {
+		t.Setenv(name, run)
+	}
+	claudeEnv(t, dir, streamtest.Script(t, "claude", "exit 0\n"))
+	if err := Run(t.Context(), []string{"--", "--resume", id}, strings.NewReader(""), io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if made, err := filepath.Glob(filepath.Join(run, "entire-stream*")); err != nil || len(made) != 0 {
+		t.Fatalf("the plain resume made %q (%v)", made, err)
 	}
 }

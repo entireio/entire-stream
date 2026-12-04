@@ -24,6 +24,8 @@ var hostSignals = []os.Signal{os.Interrupt}
 var resizeSignals []os.Signal
 
 func runDir() (string, error)                    { return "", errNoWindows }
+func existingRunDir() (string, error)            { return "", errNoWindows }
+func socketHeld(string) bool                     { return false }
 func restrictSocket(string) error                { return errNoWindows }
 func peerIsThisUser(net.Conn) error              { return errNoWindows }
 func claimSocket(string) (func(), error)         { return nil, errNoWindows }
@@ -32,3 +34,7 @@ func terminateHost(*os.Process) error            { return errors.ErrUnsupported 
 func StartAgent(*exec.Cmd) (<-chan error, error) { return nil, errNoWindows }
 func StopAgent(p *os.Process) error              { return p.Kill() } //nolint:wrapcheck // the driver says what failed
 func KillAgent(p *os.Process) error              { return p.Kill() } //nolint:wrapcheck // as above
+
+func nobodyListens(error) bool { return false }
+func processRunning(int) bool  { return false }
+func runWatcher(string)        {}

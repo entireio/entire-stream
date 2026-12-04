@@ -83,6 +83,7 @@ type StartConfig struct {
 // session of its own, would run on hidden.
 type StartedHost struct {
 	program string
+	session string
 	socket  string
 	logPath string // the session's log, the host's stderr
 	cmd     *exec.Cmd
@@ -157,7 +158,7 @@ func StartHost(ctx context.Context, c StartConfig) (*StartedHost, *Failure, erro
 			}
 		}
 	}()
-	h := &StartedHost{program: c.Program, logPath: logPath, cmd: cmd, exited: exited, ctx: sigCtx, stop: stop}
+	h := &StartedHost{program: c.Program, session: c.SessionID, logPath: logPath, cmd: cmd, exited: exited, ctx: sigCtx, stop: stop}
 	timeout := time.NewTimer(hostStartWait)
 	defer timeout.Stop()
 	for {
@@ -217,16 +218,8 @@ func handshakeLine(s string, notices io.Writer) (socket string, f *Failure, end 
 func (h *StartedHost) Attach(in io.Reader, out io.Writer) error {
 	// From here Ctrl-C is the terminal's interrupt: taken before StartHost's
 	// handling stops, so none falls in between.
-	interrupts := make(chan os.Signal, 1)
-	signal.Notify(interrupts, os.Interrupt)
-	defer signal.Stop(interrupts)
-	// SIGTERM and SIGHUP (the terminal closed) end the attach, so the
-	// terminal is restored on the way out; the host sees the connection go.
-	terminated := make(chan os.Signal, 1)
-	if sigs := withoutInterrupt(hostSignals); len(sigs) > 0 { // Notify with none relays every signal
-		signal.Notify(terminated, sigs...)
-	}
-	defer signal.Stop(terminated)
+	sig, stopSignals := notifyTerminal()
+	defer stopSignals()
 	conn, err := dialHost(h.ctx, h.socket)
 	if err == nil && h.ctx.Err() != nil {
 		_ = conn.Close()
@@ -238,32 +231,80 @@ func (h *StartedHost) Attach(in io.Reader, out io.Writer) error {
 		return err
 	}
 	defer conn.Close()
+	ended, err := runView(h.program, h.session, conn, in, out, sig, false)
+	if ended { // Claude, the console and the stream end together
+		printDelivery(out, awaitHost(h.exited, sig.interrupts, hostFinishWait), h.logPath)
+	}
+	return err
+}
+
+// printDelivery says, once a session ended, what its host's log ends with
+// (its summary of what was streamed, all its lines), or that the host still
+// sends the session's last events.
+func printDelivery(out io.Writer, how finish, logPath string) {
+	if how == finishExited {
+		for _, line := range endSummary(logPath) {
+			fmt.Fprintln(out, printable(line)) // it can carry the agent's stderr line
+		}
+		return
+	}
+	fmt.Fprintf(out, "still sending the session's last events to Entire; see %s\n", logPath)
+}
+
+// terminalSignals are the signals a terminal's process takes: Ctrl-C
+// (interrupts, the view's to forward) and SIGTERM and SIGHUP (terminated:
+// the terminal closed).
+type terminalSignals struct {
+	interrupts chan os.Signal
+	terminated chan os.Signal
+}
+
+// notifyTerminal registers a terminal's signals; stop unregisters them.
+func notifyTerminal() (sig *terminalSignals, stop func()) {
+	sig = &terminalSignals{interrupts: make(chan os.Signal, 1), terminated: make(chan os.Signal, 1)}
+	signal.Notify(sig.interrupts, os.Interrupt)
+	// SIGTERM and SIGHUP end the attach, so the terminal is restored on the
+	// way out; the host sees the connection go.
+	if sigs := withoutInterrupt(hostSignals); len(sigs) > 0 { // Notify with none relays every signal
+		signal.Notify(sig.terminated, sigs...)
+	}
+	return sig, func() { signal.Stop(sig.interrupts); signal.Stop(sig.terminated) }
+}
+
+// runView runs a terminal on conn until the session ends (ended, and the
+// agent's exit status as an *agentrun.ExitCodeError when it failed), the
+// terminal detaches (nil: the session keeps running), its process is told
+// to end (an error naming the signal: the session keeps running) or the
+// host is gone (an error saying how to resume the session). A reattached
+// terminal whose input (no terminal) ends detaches; the first ends the
+// session.
+func runView(program, session string, conn net.Conn, in io.Reader, out io.Writer, sig *terminalSignals, reattached bool) (ended bool, err error) {
 	var killed atomic.Value // the signal that ended the attach
 	attached := make(chan struct{})
 	defer close(attached)
 	go func() {
 		select {
-		case sig := <-terminated:
-			killed.Store(sig.String())
+		case s := <-sig.terminated:
+			killed.Store(s.String())
 			_ = conn.Close() // it ends the view's read
 		case <-attached:
 		}
 	}()
-	code, err := (&view{conn: conn, in: in, out: out, interrupts: interrupts}).run()
-	if sig, ok := killed.Load().(string); ok {
-		return fmt.Errorf("the terminal was ended (%s); the session's host ends the session when its last terminal leaves", sig)
+	code, err := (&view{conn: conn, in: in, out: out, interrupts: sig.interrupts, detachAtEOF: reattached}).run()
+	if s, ok := killed.Load().(string); ok {
+		return false, fmt.Errorf("the terminal was ended (%s); the session keeps running, and `entire stream %s:%s` reattaches", s, program, session)
 	}
-	if err == nil { // the session ended: Claude, the console and the stream end together
-		if awaitHost(h.exited, interrupts, hostFinishWait) == finishExited {
-			// what the host's log ends with: its summary of what was streamed
-			if line := lastLine(h.logPath); line != noLog {
-				fmt.Fprintln(out, printable(line)) // it can carry the agent's stderr line
-			}
-		} else {
-			fmt.Fprintf(out, "still sending the session's last events to Entire; see %s\n", h.logPath)
-		}
+	if errors.Is(err, errDetached) {
+		fmt.Fprintf(out, "Detached: the session keeps running; `entire stream %s:%s` reattaches.\n", program, session)
+		return false, nil
 	}
-	return exitStatus(h.program, code, err)
+	if errors.Is(err, errHostGone) {
+		return false, fmt.Errorf("%w; resume it with `entire stream %s:%s --console`", err, program, session)
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, exitStatus(program, code, nil)
 }
 
 // How awaitHost ended.
@@ -438,6 +479,7 @@ func (hs *handshake) write(kind, text string, last bool) {
 
 func (hs *handshake) ready(socket string) { hs.write(hsReady, socket, true) }
 func (hs *handshake) fail(err error)      { hs.write(hsError, err.Error(), true) }
+func (hs *handshake) notice(text string)  { hs.write(hsNotice, text, false) }
 
 func (hs *handshake) refuse(f Failure) {
 	data, err := json.Marshal(f)

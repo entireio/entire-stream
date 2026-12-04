@@ -19,6 +19,7 @@ import (
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
 	"github.com/entireio/entire-stream/internal/stream/claude"
 	"github.com/entireio/entire-stream/internal/stream/codex"
+	"github.com/entireio/entire-stream/internal/stream/console"
 	"github.com/entireio/entire-stream/internal/stream/cursor"
 	"github.com/entireio/entire-stream/internal/stream/droid"
 	"github.com/entireio/entire-stream/internal/stream/opencode"
@@ -32,6 +33,9 @@ type ExitCodeError = agentrun.ExitCodeError
 
 // Run is the command's entry point, with injectable I/O for tests.
 func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer) error {
+	if console.RunWatcherIfAsked() { // a console host's watcher (no command line of its own)
+		return nil
+	}
 	args, err := expandRef(args)
 	if err != nil {
 		return err
@@ -46,7 +50,8 @@ const rootAbout = `Stream Claude Code, Pi, Droid, Cursor, Codex and OpenCode ses
 
 entire stream <agent>:<session-id> [flags] [-- agent-args…] resumes a session
 'entire stream list' shows and streams it, as the agent's command does:
-  claude:<id>  is  entire stream claude -- --resume <id>  (droid:, cursor: the same)
+  claude:<id>  is  entire stream claude -- --resume <id>  (droid:, cursor: the same;
+               a console session whose host runs here: reattaches to it)
   pi:<id>      is  entire stream pi -- --session <id>  (opencode: the same)
   codex:<id>   is  entire stream codex -- resume <id>`
 

@@ -3,9 +3,11 @@ package streamtest
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -109,6 +111,9 @@ type ClaudeScenario struct {
 	Version        string                `json:"version,omitempty"`
 	PermissionMode string                `json:"permission_mode,omitempty"`
 	Turns          map[string][]FakeStep `json:"turns"` // by prompt; "*" for any other
+	// Linger keeps the fake running once its stdin ended, as Claude
+	// finishing a tool would: only a signal ends it then.
+	Linger bool `json:"linger,omitempty"`
 }
 
 // FakeStep is one step of a turn.
@@ -210,6 +215,9 @@ func runFakeClaude(args []string) int {
 	go f.read()
 	for {
 		m, ok := f.next()
+		if !ok && f.sc.Linger {
+			time.Sleep(time.Hour) // until a signal ends it
+		}
 		if !ok {
 			return 0
 		}
@@ -425,6 +433,39 @@ func shortTempDir(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	t.Cleanup(func() {
+		stopHosts(dir)
+		_ = os.RemoveAll(dir)
+	})
 	return dir
+}
+
+// stopHosts kills the console hosts registered in the per-user folder in
+// dir (a test that failed may leave one running, detached); each host's
+// watcher, or job object, then stops its fake claude. An entry is a host's
+// only while its socket answers: a crashed host's entry stays, and its pid
+// may be another process's by now.
+func stopHosts(dir string) {
+	entries, err := filepath.Glob(filepath.Join(dir, "entire-stream*", "hosts", "*.json"))
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		data, err := os.ReadFile(e)
+		var h struct {
+			PID    int    `json:"pid"`
+			Socket string `json:"socket"`
+		}
+		if err != nil || json.Unmarshal(data, &h) != nil || h.PID <= 0 {
+			continue
+		}
+		conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(context.Background(), "unix", h.Socket)
+		if err != nil {
+			continue
+		}
+		_ = conn.Close()
+		if p, err := os.FindProcess(h.PID); err == nil {
+			_ = p.Kill() //nolint:errcheck // gone already is as good
+		}
+	}
 }

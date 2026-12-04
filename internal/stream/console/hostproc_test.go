@@ -135,3 +135,18 @@ func TestLastLineIsEscaped(t *testing.T) {
 		t.Fatalf("got %q, want %q", got, want)
 	}
 }
+
+// The delivery summary a terminal prints from the host's log is escaped:
+// the agent's stderr may be in it.
+func TestPrintDeliveryIsEscaped(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "run.log")
+	if err := os.WriteFile(path, []byte("older\nclaude: \u202eevil \u200b\x1b[2K\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	printDelivery(&out, finishExited, path)
+	if want := `claude: \u202eevil \u200b^[[2K` + "\n"; out.String() != want {
+		t.Fatalf("printed %q, want %q", out.String(), want)
+	}
+}

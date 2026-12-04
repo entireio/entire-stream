@@ -39,7 +39,9 @@ In:
 - `entire stream claude`: start the stream and run `claude` in the same
   terminal; `entire stream list`.
 - `entire stream claude --console`: Claude headless under a session host,
-  the one exception to passive observation ([below](#entire-stream-claude---console)).
+  the one exception to passive observation ([below](#entire-stream-claude---console));
+  a plain `entire stream claude:<id>` only looks, read-only, for that
+  session's console host to reattach to.
 - Each successful edit as a `files.edited` event (`sessionsource/6`), and
   `entire stream list --live [--touching [paths…]]`: the repo's live
   sessions, or those that edited given files ([below](#live-sessions-touching-files)).
@@ -1197,13 +1199,25 @@ session host, and the terminal shows it.
    piped line over 1 MiB, and the terminal says so; Ctrl-C keeps the
    line being typed. When input that is not a terminal (a pipe, a file,
    `/dev/null`) ends, a last line without its newline still goes as a
-   prompt, and the terminal says "Input ended: the session ends once no
-   turn runs." and asks its host to end once idle (`end_when_idle` on the
-   local socket): the host ends the session as `/exit` does once no turn
-   runs, none of the prompts sent while idle waits for its turn to start,
-   and no permission is open (one may still be answered from the page or
-   another terminal); at once when already idle. So piped prompts run to
-   their end, and no host is left running that nobody can type to. `/clear`, in any case, is refused ("/clear starts a
+   prompt, and the terminal that started the session says "Input ended:
+   the session ends once no turn runs." and asks its host to end once
+   idle (`end_when_idle` on the local socket): the host ends the session
+   as `/exit` does once no turn runs, no permission is open (one may
+   still be answered from the page or another terminal), and no prompt
+   waits for its turn (every prompt sent counts, mid-turn ones too, less
+   the turns started); at once when already idle. Prompts that start
+   fewer turns than sent (Claude merging queued prompts into one turn, a
+   local command that starts none) don't hold it for ever: once Claude
+   was quiet for 30 s with no turn running, counted from Claude's first
+   report after the last prompt, the session ends, saying so (follow-up
+   139: a per-prompt acknowledgement instead). There is no absolute bound:
+   a Claude that never reports leaves the terminal waiting (Ctrl-C has no
+   turn to stop; `entire stream claude:<id>` from another terminal, then
+   `/exit`, ends it). So piped
+   prompts run to their end, and no host is left running that nobody can
+   type to. It ends the session even with other terminals attached, on
+   purpose: the input of the terminal that started it ended. A reattached
+   terminal detaches instead. `/clear`, in any case, is refused ("/clear starts a
    new conversation, which the console doesn't follow yet: exit and start a
    new console."), and so are `/reset` and `/new`, as possible aliases of
    it; `/exit` (any case) ends Claude (an interrupt if a turn runs, stdin
@@ -1211,10 +1225,7 @@ session host, and the terminal shows it.
    bounded), the transcript stream and the host together, and the command
    exits with Claude's status once its host is gone. Ctrl-C stops the
    running turn only (once per turn), or says "Nothing to stop; /exit
-   ends the session". Until detach exists (the next commit), the host
-   ends the session when its last terminal leaves (a command killed
-   between the host's `ready` and its attach leaves the host running
-   until the next commit's watcher and registry).
+   ends the session".
 5. Reported to entire-api (wire: Appendix A of entire-api's console plan):
    `turn.start {turn_id, permission_mode}` and `turn.end {turn_id,
    reason, by?: "terminal"}`, `terminal.attached`/`terminal.detached`,
@@ -1244,6 +1255,63 @@ session host, and the terminal shows it.
    when there is no login at all (logged out; the network failing is
    neither), and "Entire login works again"
    after; the streams resume on the same stream with the same seqs.
+7. Detach and reattach. `/detach`, in any case (or Ctrl-D on an empty
+   line at a terminal) leaves the session running in its host: the terminal says
+   "Detached: the session keeps running; `entire stream claude:<id>`
+   reattaches." and exits 0.
+   The hosts of this user register in the per-user folder's `hosts/`
+   (session, socket, pid), and `entire stream claude:<id>`, with or
+   without `--console`, from any folder, attaches to the session's host
+   when it runs on this machine (an entry whose process is gone, or whose
+   socket's lock no host holds, a pid another process reused, is ignored,
+   and the session starts as usual). Without `--console` that
+   look, and `entire stream list`'s marking a session `console`, are the
+   console's reach into the passive stream, and they only read: it creates no folder and removes no entry (a crashed host's
+   entry stays until the session's next host replaces it). Several terminals may be
+   attached at once: each reads the one message list at its own pace,
+   from the state and the newest 5,000 entries; any of them answers a
+   permission, the first answer wins. A terminal that detaches as the
+   session ends is told it ended, not that it keeps running. When
+   `/exit` ends a session in a reattached terminal, that terminal, like
+   the first, waits for the host to exit (at most 30 s, or Ctrl-C) and
+   prints the summary its log ends with (every line after the run's
+   "streaming ended": what was streamed, and any problem with where the
+   details are), or "still sending the session's last events to Entire;
+   see <log>" (the registry entry carries the log's path). A terminal
+   whose host went without a word (it crashed) says "the session's host
+   went away; resume it with `entire stream claude:<id> --console`".
+   Arguments beside a session whose host runs here (`claude:<id>
+   --model x`, with or without `--console`) are refused: reattach with
+   `entire stream claude:<id>` alone.
+8. A host killed (no `End`): the watcher, this binary again beside Claude
+   in a session of its own, stops Claude's process group within about a
+   second (SIGTERM, then SIGKILL); on Linux Claude's Pdeathsig is the
+   backstop. The next `--console` of the session finds the socket's lock
+   free (one holding it that answers a 2 s probe is a live host: refused), and
+   when entire-api still has the dead host online on this machine
+   (`already_running` naming this machine, and the dead host left its
+   socket or registry entry here: a machine's name alone can be another
+   machine's, refused at once; a machine of the same name while a stale
+   entry of the session is here still costs up to the 60 s wait before
+   its refusal) it keeps registering, telling
+   the terminal "waiting for the previous host (crashed) to time out"
+   once (a host stopped during that wait leaves its entry: the next one
+   waits too), until entire-api marks it offline (45 s after its last post; bounded at
+   60 s and by the command's 90 s wait for the host, less 10 s), then
+   takes the session over. A host whose lock is held by one that doesn't
+   answer (a session that just ended, still sending its last calls)
+   retries the socket every 250 ms for up to 30 s, telling the terminal
+   "waiting for the session's previous host to finish", before it
+   refuses ("doesn't answer: stop that host, then try again"). A watcher
+   that can't start is said in the host's log. A host replaced on another machine
+   stops reporting and says so (item 3). Full takeover between machines
+   is follow-up 119.
+9. While a turn runs the host keeps the machine from idle-sleeping
+   (`caffeinate -i -w <host pid>` on macOS, `systemd-inhibit
+   --what=idle:sleep` on Linux; none yet on Windows, follow-up 121). An
+   inhibitor that exits by itself (no logind or polkit) is logged once,
+   with what it said, and not started again; it is never signalled
+   after it exited.
 
 ### The other agents' commands
 
@@ -1515,7 +1583,7 @@ size, then three facts from `.entire/tmp/streams/` and the transcript:
 
 | Column | Values | From |
 |---|---|---|
-| `STREAMER` | `running (pid N)` or `stopped` | whether a run holds the session's lock (`ReadHolder`) |
+| `STREAMER` | `running (pid N)` or `stopped`; for a Claude session whose console host runs on this machine, `console (pid N)` (`console` while its host doesn't hold the lock) | whether a run holds the session's lock (`ReadHolder`); the console's host registry, only read (`console.HostRunsHere`) |
 | `SENT/ACKED` | `<lastSeq>/<lastAck>`, e.g. `256/256`; `-` for a run that has saved nothing yet | the state file (an ack up to 15 s old while a run streams: an ack alone is saved every 15 s, or once 16 MiB of acked events wait) |
 | `TRANSCRIPT` | `all sent`, or `<size> out of date` (e.g. `1.2 MiB out of date`); `-` as above; for an OpenCode session whose last export failed (`.entire/tmp/opencode/<id>.export-failed`, there until an export works), `last export failed`, since its log lacks the session's last changes | the transcript's size past the state's `sourcePos`: what the server lacks (the agent went on after the stream stopped, or, while a run streams, what it hasn't had acked yet or acked within the last 15 s). A state without `sourcePos` (an earlier build) and nothing acked (`lastAck` 0) is the whole size out of date; with acks, it is `out of date`, the size not told, when the transcript was written more than 2 s after the state file |
 
@@ -1526,7 +1594,9 @@ resumed and a closed one as a new stream that sends the whole transcript.
 When a listed session is `stopped`, or with `--unstreamed` any is listed,
 stderr gets, after a blank line, `Start
 streaming one: entire stream <SESSION> (quit it in its agent first)`
-(below): the table stays the only output. A
+(below): the table stays the only output. When a listed session is a
+console's, stderr gets `Reattach to a console session (STREAMER console):
+entire stream <SESSION>` too, which attaches the terminal to its host. A
 session `running` can't be resumed (its run holds it), and whether the
 agent still has a `stopped` one open is not known (follow-up 115).
 Whether the stream was closed is not shown, nor whether the agent itself
@@ -1854,11 +1924,20 @@ that comes with the console's Windows support, in commit 5):
 | Ctrl-C stops the turn only; `(interrupted)` once per interrupted turn | `console.TestHostInterrupt`, `e2e.TestConsoleCtrlCStopsTheTurn` |
 | Refused before Claude starts: another machine's host, a server without the console routes | `e2e.TestConsoleRefusedWhileRunningElsewhere`, `e2e.TestConsoleNeedsTheConsoleRoutes` |
 | `/clear` refused in any case, `/reset` and `/new` too, `/exit` ends | `console.TestHostClearRefusedExitEnds`, `e2e.TestConsolePromptPermissionExit` |
-| Input at its end: from the start (`/dev/null`) the session ends at once; piped prompts (the last without its newline) run to their end first; the host ends once idle (no turn, none waiting to start, no open request); the command returns, no host or socket is left; the host's whole end summary | `e2e.TestConsoleInputAtItsEnd`, `TestConsolePipedPromptRunsToItsEnd`, `console.TestHostEndsWhenIdle`, `TestEndSummary` |
+| Input at its end: from the start (`/dev/null`) the session ends at once; piped prompts (the last without its newline) run to their end first; the host ends once idle (no turn, none waiting to start, no open request), or after 30 s quiet when fewer turns started than prompts sent, and a mid-turn prompt run as its own turn holds it; the command returns, no host or socket is left; the host's whole end summary | `e2e.TestConsoleInputAtItsEnd`, `TestConsolePipedPromptRunsToItsEnd`, `console.TestHostEndsWhenIdle*`, `TestEndSummary` |
 | The local socket: the folder 0700 (refused when open to others), the socket 0600, one host per session; a lookup creates no folder | `console.TestRunDirIsThisUsersOnly`, `TestListenOneHostPerSession`, `TestExistingRunDirCreatesNothing` |
 | The terminal: permissions numbered, never reused; a bare y/n answers the one open, with several it asks which and `y <n>` answers that one; a late answer (resolved here, elsewhere or by a state) is never a prompt, and a bare one after a resolution elsewhere never answers a request opened since, one after an answer here does; text is refused while one is open; slash commands go as typed, the status line on change, the exit status; the line editor's own prompt is not echoed again, another terminal's is | `console.TestViewAnswersByNumber`, `TestViewLateBareAnswerNeverApproves`, `TestViewPromptsStatusAndExit`, `TestViewSkipsItsOwnEcho`, `e2e.TestConsolePromptPermissionExit` |
 | The terminal's keys (a real pty): Ctrl-C interrupts only, busy or idle, and keeps the typed line; a paste of several lines is one prompt; a typed line that went past the editor's limit is refused, even edited back under it, a paste of any length goes whole; a piped over-long line is skipped with a notice | `console.TestViewCtrlCInterruptsOnly`, `TestViewPasteIsOnePrompt`, `TestViewLongLines`, `TestCtrlWatch`, `TestViewSkipsAnOverLongPipedLine` |
 | What the registration before Claude starts makes of each answer; someone else's session refused | `console.TestFirstRegister`, `e2e.TestConsoleRefusedOnSomeoneElsesSession` |
+| Detach, then reattach from another folder with the session so far; `list` marks the detached session a console's, its footer saying how to reattach; the delivery summary printed escaped | `e2e.TestConsoleDetachAndReattach`, `console.TestPrintDeliveryIsEscaped` |
+| Two terminals end to end, one answer recorded, the other's late answer refused, not a prompt | `e2e.TestConsoleTwoTerminals` |
+| Crash takeover: the watcher stops Claude; the next host waits for offline (said once), then takes over; this machine's name without a host of the session that left its socket or entry here is refused at once; the crashed host's terminal says how to resume | `console.TestTakeover*`, `TestClaim*`, `TestHostRanHere`, `TestLeaveRegistryKeepsTheTraceUntilTakenOver`, `TestHostGoneSaysHowToResume`, `e2e.TestConsoleCrashTakeover` |
+| A host whose process is gone is not reattached | `console.TestRegistryDropsAHostThatIsGone` |
+| A plain `claude:<id>` looks for a console host without creating a folder, and only a held lock makes an entry a host; a reattached terminal's input at its end detaches | `stream/claude.TestPlainResumeCreatesNoConsoleFolder`, `console.TestFindHostNeedsItsLockHeld`, `TestReattachedInputEndDetaches` |
+| `/detach` answered `detached`, the session goes on; Ctrl-D on an empty line detaches (after a Ctrl-C too); a held socket's probe | `console.TestDetach`, `TestViewCtrlDDetaches`, `TestAnswers` |
+| Keep-awake follows the turns, never blocking the loop; an inhibitor that exits is given up on | `console.TestKeepAwakeFollowsTheTurns`, `TestKeepAwakeGivesUpOnAnInhibitorThatExits` |
+| A reattached terminal's delivery summary; a replaced entry is kept; extra args refused | `e2e.TestConsoleDetachAndReattach`, `console.TestAwaitPID`, `TestPrintDelivery`, `TestUnregisterEntryKeepsAReplacement`, `claude.TestRefuseExtraArgs` |
+| A host that just ended, resumed at once: waits for its lock; takeover stops at the start limit; a detach racing the end | `console.TestListenWhenFreeWaitsForTheEndingHost`, `TestTakeoverStopsAtTheStartLimit`, `TestDetachRacingTheEndIsToldTheEnd` |
 
 Trail B's promises (bypass at launch, in settings and mid-session; claim
 then write; claim then the page loses control; failed write cancelled;

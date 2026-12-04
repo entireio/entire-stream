@@ -3,6 +3,7 @@
 package console
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"syscall"
@@ -18,6 +19,13 @@ func terminateHost(p *os.Process) error { return p.Signal(syscall.SIGTERM) } //n
 // hostSignals are the signals that end a host: SIGTERM and SIGHUP (it has
 // no terminal: someone sent them).
 var hostSignals = []os.Signal{syscall.SIGTERM, syscall.SIGHUP}
+
+// nobodyListens reports whether dialing a host's socket failed because
+// nothing is there: no socket file, a file that isn't a socket (macOS:
+// ENOTSOCK), or nothing listening on it.
+func nobodyListens(err error) bool {
+	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ENOTSOCK)
+}
 
 // resizeSignals tell a terminal's size changed.
 var resizeSignals = []os.Signal{syscall.SIGWINCH}

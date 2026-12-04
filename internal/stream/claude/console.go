@@ -149,9 +149,17 @@ func runConsole(ctx context.Context, o claudeOptions, raw []string, in io.Reader
 	if err := consoleSupported(runtime.GOOS); err != nil {
 		return err
 	}
-	resume, _, err := consoleArgs(o.args)
+	resume, rest, err := consoleArgs(o.args)
 	if err != nil {
 		return err
+	}
+	if err := refuseExtraArgs(resume, rest, console.HostRunsHere); err != nil {
+		return err
+	}
+	if resume != "" { // its host runs here: reattach, from any folder
+		if attached, err := console.Reattach(ctx, consoleNames, resume, in, out); attached {
+			return err
+		}
 	}
 	if _, f := checkClaude(ctx); f != nil {
 		console.PrintFailure(errout, *f, consoleNames)
@@ -178,6 +186,32 @@ func runConsole(ctx context.Context, o claudeOptions, raw []string, in io.Reader
 	}
 	fmt.Fprintln(out, console.StartNotice)
 	return started.Attach(in, out)
+}
+
+// refuseExtraArgs refuses arguments beside a session whose console host
+// runs here: a reattach has nobody to pass them to, and they would be
+// dropped, or start a second Claude on the session.
+func refuseExtraArgs(resume string, rest []string, runsHere func(string) bool) error {
+	if resume == "" || len(rest) == 0 || !runsHere(resume) {
+		return nil
+	}
+	return fmt.Errorf("session %s's console host runs here: reattach with `entire stream claude:%s` alone (not with %s)",
+		resume, resume, strings.Join(rest, " "))
+}
+
+// reattach is entire stream claude:<id> (or -- --resume <id>) without
+// --console: when the session's console host runs on this machine, this
+// terminal attaches to it; else (attached false) the plain stream resumes
+// it.
+func reattach(ctx context.Context, args []string, in io.Reader, out io.Writer) (attached bool, err error) {
+	resume, rest, err := consoleArgs(args) // a --resume <session-id>
+	if err != nil || resume == "" {
+		return false, nil //nolint:nilerr // anything else is the plain stream's to read
+	}
+	if err := refuseExtraArgs(resume, rest, console.HostRunsHere); err != nil {
+		return false, err
+	}
+	return console.Reattach(ctx, consoleNames, resume, in, out)
 }
 
 // runHost is the session host process of session id: it runs Claude
