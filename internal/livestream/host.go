@@ -1,0 +1,421 @@
+package livestream
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+// The console's host calls, beside the ingest (wire contract: Appendix A of
+// entire-api's console trail A plan; entire-api's docs/live-sessions.md):
+// a session's host registers, heartbeats, reports its state and appends
+// control events and permission requests. They use the client's
+// credentials, HTTP client and redirect rule (never followed), refresh the
+// token after a 401 and the target after a 409 wrong_cell once each, and
+// stop nothing: a failure is the caller's to retry (Retryable) or act on.
+// The ingest doesn't use them.
+
+// The host routes' error codes the console acts on.
+const (
+	CodeAlreadyRunning    = "already_running"
+	CodeHostSuperseded    = "host_superseded"
+	CodeHostNotRegistered = "host_not_registered"
+	CodeNoLiveSession     = "no_live_session"
+	CodeNotOwner          = "not_owner"
+	CodeNoPermission      = "no_permission"
+	// CodeTooManyPermissions refuses a new permission request while the
+	// session has 256 pending: final for that request.
+	CodeTooManyPermissions = "too_many_permissions"
+	// CodeControlLogFull refuses a control event or a new permission
+	// request: the session's control log is at its caps (50,000 events,
+	// 32 MiB), for good. Heartbeats and state still go.
+	CodeControlLogFull = "control_log_full"
+)
+
+// The host calls' bounds.
+const (
+	// MaxHostEvents is the most control events one PostHostEvents carries.
+	MaxHostEvents  = 100
+	maxHostAnswer  = 64 << 10
+	hostCallBudget = 15 * time.Second
+)
+
+// ErrConsoleUnsupported is a host route the server doesn't have (404
+// without a code, or 405): an entire-api from before the console.
+var ErrConsoleUnsupported = errors.New("this Entire server doesn't support the console yet")
+
+// errAnswerTooLarge is an answer over maxHostAnswer: sending again won't
+// shrink it.
+var errAnswerTooLarge = errors.New("an answer too large to read")
+
+// ErrTokenRefused is ProbeToken's answer to a 401.
+var ErrTokenRefused = errors.New("the server refused the token (401)")
+
+// HostError is a host call the server refused.
+type HostError struct {
+	StatusCode int
+	Code       string        // the server's error code; may be empty
+	Message    string        // the server's message, cut
+	Machine    string        // already_running: the machine the session runs on
+	RetryAfter time.Duration // a 429's or 503's Retry-After; 0 without one
+}
+
+func (e *HostError) Error() string {
+	what := fmt.Sprintf("server answered %d %s", e.StatusCode, http.StatusText(e.StatusCode))
+	if e.Code != "" {
+		what += " (" + e.Code + ")"
+	}
+	if e.Message != "" {
+		what += ": " + e.Message
+	}
+	return what
+}
+
+// Retryable reports whether a host call's failure may go away by itself:
+// the network, a timeout, a 401 (the login wait proves the next token), a
+// 408, a 409 wrong_cell, a 429 or a 5xx. A refusal retrying sends again
+// (any other 4xx), ErrConsoleUnsupported, and a cancelled context are not.
+func Retryable(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, ErrConsoleUnsupported) || errors.Is(err, errAnswerTooLarge) {
+		return false
+	}
+	he, ok := errors.AsType[*HostError](err)
+	if !ok {
+		return true // the network, a token or target lookup, a call's own timeout
+	}
+	switch {
+	case he.StatusCode == http.StatusUnauthorized, he.StatusCode == http.StatusRequestTimeout,
+		he.StatusCode == http.StatusTooManyRequests, he.StatusCode >= http.StatusInternalServerError:
+		return true
+	case he.StatusCode == http.StatusConflict && he.Code == codeWrongCell:
+		return true
+	}
+	return false
+}
+
+// RetryAfterOf is a failure's Retry-After, 0 when it has none.
+func RetryAfterOf(err error) time.Duration {
+	if he, ok := errors.AsType[*HostError](err); ok {
+		return he.RetryAfter
+	}
+	return 0
+}
+
+// RetryDelay is the delay before retry n (1-based) after a failure whose
+// Retry-After is after (0: none): the stream's own jittered backoff, so the
+// console's retries spread as the stream's do.
+func (c *Client) RetryDelay(n int, after time.Duration) time.Duration { return c.retryDelay(n, after) }
+
+// NewID is a new ULID of this process, sorting after every earlier one: a
+// console host's host_id and its turns' IDs.
+func NewID() (string, error) { return ulids.next(time.Now()) }
+
+// HostAgent is the agent a host runs.
+type HostAgent struct {
+	Name    string `json:"name"`
+	Version string `json:"version,omitempty"`
+	Model   string `json:"model,omitempty"`
+}
+
+// HostRegister is host/register's body.
+type HostRegister struct {
+	HostID  string     `json:"host_id"`
+	Machine string     `json:"machine"`
+	Agent   *HostAgent `json:"agent,omitempty"`
+}
+
+// HostRegistration is host/register's answer.
+type HostRegistration struct {
+	HostID string `json:"host_id"`
+	Web    bool   `json:"web"`
+}
+
+// HostSubagent is a running subagent in host/state.
+type HostSubagent struct {
+	ID          string `json:"id"`
+	Description string `json:"description"`
+	Type        string `json:"type"`
+	ToolUseID   string `json:"tool_use_id,omitempty"`
+}
+
+// HostTask is a background task in host/state.
+type HostTask struct {
+	ID      string `json:"id"`
+	Command string `json:"command"`
+}
+
+// HostFailure is a failure of the catalogue: host/state's last_error and a
+// failure event's body.
+type HostFailure struct {
+	Kind   string            `json:"kind"`
+	Values map[string]string `json:"values,omitempty"`
+}
+
+// HostState is host/state's body: the whole state, sent on every change.
+// TurnID nil is no turn (null); PermissionMode "" keeps the stored one;
+// LastError nil clears it (null); Agent nil keeps the stored one.
+type HostState struct {
+	HostID            string         `json:"host_id"`
+	Phase             string         `json:"phase"` // active, idle, ended
+	TurnID            *string        `json:"turn_id"`
+	PermissionMode    string         `json:"permission_mode,omitempty"`
+	TerminalsAttached int            `json:"terminals_attached"`
+	Subagents         []HostSubagent `json:"subagents"`
+	BackgroundTasks   []HostTask     `json:"background_tasks"`
+	LastError         *HostFailure   `json:"last_error"`
+	Agent             *HostAgent     `json:"agent,omitempty"`
+}
+
+// HostEvent is one control event a host appends; Key makes a retry add it
+// once.
+type HostEvent struct {
+	Key  string
+	Kind string // turn.start, turn.end, terminal.attached, terminal.detached, failure
+	Body json.RawMessage
+	At   time.Time
+}
+
+// MarshalJSON writes e as the server reads it, At in milliseconds.
+func (e HostEvent) MarshalJSON() ([]byte, error) {
+	data, err := json.Marshal(struct {
+		Key  string          `json:"key"`
+		Kind string          `json:"kind"`
+		Body json.RawMessage `json:"body"`
+		At   string          `json:"at"`
+	}{e.Key, e.Kind, e.Body, e.At.UTC().Format(tsLayout)})
+	if err != nil {
+		return nil, fmt.Errorf("control event %s: %w", e.Kind, err)
+	}
+	return data, nil
+}
+
+// PermissionSubagent names the subagent asking.
+type PermissionSubagent struct {
+	ID          string `json:"id"`
+	Description string `json:"description"`
+}
+
+// PermissionOpen opens a permission request (its summary redacted and cut
+// by the caller).
+type PermissionOpen struct {
+	Tool             string              `json:"tool"`
+	Summary          string              `json:"summary"`
+	SummaryTruncated bool                `json:"summary_truncated"`
+	SummaryRedacted  bool                `json:"summary_redacted"`
+	Subagent         *PermissionSubagent `json:"subagent,omitempty"`
+}
+
+// PermissionResolve is a request's end: Decision ("allow", "deny") with
+// Via ("terminal") and Reason, or Expired ("turn_end", "session_end").
+type PermissionResolve struct {
+	Decision string `json:"decision,omitempty"`
+	Via      string `json:"via,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+	Expired  string `json:"expired,omitempty"`
+}
+
+// RegisterHost makes r.HostID session sessionID's host. A server without
+// the console routes is ErrConsoleUnsupported; another host online is a
+// *HostError with CodeAlreadyRunning and its Machine.
+func (c *Client) RegisterHost(ctx context.Context, sessionID string, r HostRegister) (HostRegistration, error) {
+	var out HostRegistration
+	err := c.hostPost(ctx, sessionID, "register", r, &out)
+	if he, ok := errors.AsType[*HostError](err); ok &&
+		((he.StatusCode == http.StatusNotFound && he.Code == "") || he.StatusCode == http.StatusMethodNotAllowed) {
+		return out, fmt.Errorf("register the console's host: %w (%w)", ErrConsoleUnsupported, err)
+	}
+	return out, wrapHost("register the console's host", err)
+}
+
+// Heartbeat tells the server host hostID still runs session sessionID.
+func (c *Client) Heartbeat(ctx context.Context, sessionID, hostID string) error {
+	return wrapHost("heartbeat", c.hostPost(ctx, sessionID, "heartbeat", map[string]string{"host_id": hostID}, nil))
+}
+
+// PostHostState sends the host's whole state.
+func (c *Client) PostHostState(ctx context.Context, sessionID string, s HostState) error {
+	if s.Subagents == nil {
+		s.Subagents = []HostSubagent{}
+	}
+	if s.BackgroundTasks == nil {
+		s.BackgroundTasks = []HostTask{}
+	}
+	return wrapHost("host state", c.hostPost(ctx, sessionID, "state", s, nil))
+}
+
+// PostHostEvents appends evs (1 to MaxHostEvents) and returns their ids.
+func (c *Client) PostHostEvents(ctx context.Context, sessionID, hostID string, evs []HostEvent) ([]int64, error) {
+	if len(evs) == 0 || len(evs) > MaxHostEvents {
+		return nil, fmt.Errorf("control events: %d, want 1 to %d", len(evs), MaxHostEvents)
+	}
+	var out struct {
+		IDs []int64 `json:"ids"`
+	}
+	body := struct {
+		HostID string      `json:"host_id"`
+		Events []HostEvent `json:"events"`
+	}{hostID, evs}
+	err := c.hostPost(ctx, sessionID, "events", body, &out)
+	return out.IDs, wrapHost("control events", err)
+}
+
+// OpenPermission opens request requestID; opening it again changes
+// nothing. It returns the request's state.
+func (c *Client) OpenPermission(ctx context.Context, sessionID, hostID, requestID string, o PermissionOpen) (string, error) {
+	body := struct {
+		HostID    string         `json:"host_id"`
+		RequestID string         `json:"request_id"`
+		Open      PermissionOpen `json:"open"`
+	}{hostID, requestID, o}
+	return c.permission(ctx, sessionID, requestID, "open", body)
+}
+
+// ResolvePermission resolves request requestID; the first resolve wins and
+// the answer is the stored state.
+func (c *Client) ResolvePermission(ctx context.Context, sessionID, hostID, requestID string, r PermissionResolve) (string, error) {
+	body := struct {
+		HostID    string            `json:"host_id"`
+		RequestID string            `json:"request_id"`
+		Resolve   PermissionResolve `json:"resolve"`
+	}{hostID, requestID, r}
+	return c.permission(ctx, sessionID, requestID, "resolve", body)
+}
+
+func (c *Client) permission(ctx context.Context, sessionID, requestID, what string, body any) (string, error) {
+	var out struct {
+		State string `json:"state"`
+	}
+	err := c.hostPost(ctx, sessionID, "permissions", body, &out)
+	return out.State, wrapHost(what+" permission "+requestID, err)
+}
+
+// ProbeToken sends one heartbeat of hostID with token, as given (no
+// refresh), to learn whether the server takes it: nil for any answer but a
+// 401 (ErrTokenRefused), a 429 or a 5xx (a *HostError), or no answer.
+func (c *Client) ProbeToken(ctx context.Context, sessionID, hostID, token string) error {
+	apiURL, repoID, err := c.cfg.Credentials.Target(ctx)
+	if err != nil {
+		return fmt.Errorf("get repo target: %w", err)
+	}
+	payload, err := json.Marshal(map[string]string{"host_id": hostID})
+	if err != nil {
+		return fmt.Errorf("encode the probe: %w", err)
+	}
+	status, data, after, err := c.hostDo(ctx, apiURL, repoID, token, sessionID, "heartbeat", payload)
+	switch {
+	case err != nil:
+		return err
+	case status == http.StatusUnauthorized:
+		return ErrTokenRefused
+	case status == http.StatusTooManyRequests || status >= http.StatusInternalServerError:
+		return hostError(status, data, after)
+	}
+	return nil
+}
+
+// hostPost POSTs body to the host route of session sessionID and decodes a
+// 2xx answer into out (nil ignores it).
+func (c *Client) hostPost(ctx context.Context, sessionID, route string, body, out any) error {
+	creds := c.cfg.Credentials
+	if creds == nil {
+		return errors.New("no credentials")
+	}
+	payload, err := json.Marshal(body)
+	if err != nil {
+		return fmt.Errorf("encode request: %w", err)
+	}
+	refreshedToken, refreshedTarget := false, false
+	for {
+		token, err := creds.Token(ctx)
+		if err != nil {
+			return fmt.Errorf("get token: %w", err)
+		}
+		apiURL, repoID, err := creds.Target(ctx)
+		if err != nil {
+			return fmt.Errorf("get repo target: %w", err)
+		}
+		status, data, after, err := c.hostDo(ctx, apiURL, repoID, token, sessionID, route, payload)
+		if err != nil {
+			return err
+		}
+		switch {
+		case status >= 200 && status < 300:
+			if out == nil || len(bytes.TrimSpace(data)) == 0 {
+				return nil
+			}
+			if err := json.Unmarshal(data, out); err != nil {
+				return fmt.Errorf("an unreadable answer: %w", err)
+			}
+			return nil
+		case status == http.StatusUnauthorized && !refreshedToken:
+			refreshedToken = true
+			if err := creds.RefreshToken(ctx); err != nil {
+				return fmt.Errorf("refresh token after 401: %w", err)
+			}
+		case status == http.StatusConflict && parseResponse(status, data).code == codeWrongCell && !refreshedTarget:
+			refreshedTarget = true
+			if err := creds.RefreshTarget(ctx); err != nil {
+				return fmt.Errorf("refresh target after wrong_cell: %w", err)
+			}
+		default:
+			return hostError(status, data, after)
+		}
+	}
+}
+
+// hostDo sends one POST and returns its status, body (at most
+// maxHostAnswer bytes) and Retry-After.
+func (c *Client) hostDo(ctx context.Context, apiURL, repoID, token, sessionID, route string, payload []byte) (int, []byte, time.Duration, error) {
+	u := strings.TrimRight(apiURL, "/") + "/api/v0/repos/" + url.PathEscape(repoID) +
+		"/stream/sessions/" + url.PathEscape(sessionID) + "/host/" + route
+	ctx, cancel := context.WithTimeout(ctx, hostCallBudget)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(payload))
+	if err != nil {
+		return 0, nil, 0, fmt.Errorf("build request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	res, err := c.http.Do(req)
+	if err != nil {
+		return 0, nil, 0, fmt.Errorf("send request: %w", err)
+	}
+	defer res.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(res.Body, maxHostAnswer+1))
+	if err != nil {
+		return 0, nil, 0, fmt.Errorf("read answer (%d): %w", res.StatusCode, err)
+	}
+	if len(data) > maxHostAnswer {
+		return 0, nil, 0, fmt.Errorf("%w (%d): over %d bytes", errAnswerTooLarge, res.StatusCode, maxHostAnswer)
+	}
+	var after time.Duration
+	if res.StatusCode == http.StatusTooManyRequests || res.StatusCode == http.StatusServiceUnavailable {
+		after = parseRetryAfter(res.Header.Get("Retry-After"), time.Now())
+	}
+	return res.StatusCode, data, after, nil
+}
+
+// hostError is a refusal's *HostError: its code, message and machine.
+func hostError(status int, data []byte, after time.Duration) *HostError {
+	r := parseResponse(status, data)
+	var v struct {
+		Machine string `json:"machine"`
+	}
+	_ = json.Unmarshal(data, &v) //nolint:errcheck // an unreadable body names no machine
+	return &HostError{StatusCode: status, Code: r.code, Message: r.message, Machine: cutText(v.Machine, 256), RetryAfter: after}
+}
+
+func wrapHost(what string, err error) error {
+	if err != nil {
+		return fmt.Errorf("%s: %w", what, err)
+	}
+	return nil
+}

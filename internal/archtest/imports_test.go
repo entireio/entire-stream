@@ -97,7 +97,13 @@ var layers = []layer{
 	}},
 	// The console (--console): the one exception to passive observation,
 	// driving an agent through the Driver its agent's command implements.
-	{pkg: module + "/internal/stream/console"},
+	{pkg: module + "/internal/stream/console", allowed: []string{
+		module + "/internal/livestream",
+		// what the host reports (permission summaries, task commands,
+		// subagent descriptions) and the agent's last stderr line, redacted
+		// as the transcript is
+		"github.com/entireio/cli/redact",
+	}},
 	// Each agent's command uses agentrun and its own agent package, never
 	// another agent's.
 	{pkg: module + "/internal/stream/claude", allowed: []string{

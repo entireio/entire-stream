@@ -1,0 +1,270 @@
+package livestream_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/entireio/entire-stream/internal/livestream"
+)
+
+// hostModel answers the console's host routes from a script: each request
+// gets the next answer for its route (the last one repeats), and every
+// request is recorded.
+type hostModel struct {
+	mu       sync.Mutex
+	answers  map[string][]hostAnswer // by route
+	requests []hostRequest
+}
+
+type hostAnswer struct {
+	status int
+	body   string
+	header map[string]string
+}
+
+type hostRequest struct {
+	route, token, body string
+}
+
+func (m *hostModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	data, _ := io.ReadAll(r.Body) //nolint:errcheck // a test model
+	route := r.URL.Path[strings.LastIndex(r.URL.Path, "/host/")+len("/host/"):]
+	m.mu.Lock()
+	m.requests = append(m.requests, hostRequest{route, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), string(data)})
+	answers := m.answers[route]
+	a := hostAnswer{status: http.StatusNotFound}
+	if len(answers) > 0 {
+		a = answers[0]
+		if len(answers) > 1 {
+			m.answers[route] = answers[1:]
+		}
+	}
+	m.mu.Unlock()
+	for k, v := range a.header {
+		w.Header().Set(k, v)
+	}
+	w.WriteHeader(a.status)
+	writeString(w, a.body)
+}
+
+func (m *hostModel) sent() []hostRequest {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]hostRequest(nil), m.requests...)
+}
+
+func newHostModel(t *testing.T, answers map[string][]hostAnswer) (*hostModel, *fakeCreds, *livestream.Client) {
+	t.Helper()
+	m := &hostModel{answers: answers}
+	srv := httptest.NewServer(m)
+	t.Cleanup(srv.Close)
+	creds := &fakeCreds{token: goodToken, apiURL: srv.URL, repoID: testRepo}
+	c := livestream.NewClient(livestream.Config{Credentials: creds})
+	t.Cleanup(c.Close)
+	return m, creds, c
+}
+
+const hostA = "01JF0000000000000000000000"
+
+func TestRegisterHost(t *testing.T) {
+	t.Parallel()
+	m, _, c := newHostModel(t, map[string][]hostAnswer{"register": {{status: 200,
+		body: `{"$schema":"https://x/schemas/LiveHostRegisterOutputBody.json","host_id":"` + hostA + `","web":false}`}}})
+	got, err := c.RegisterHost(t.Context(), "s 1", livestream.HostRegister{HostID: hostA, Machine: "mbp",
+		Agent: &livestream.HostAgent{Name: "claude-code", Version: "2.1.3"}})
+	if err != nil || got.HostID != hostA || got.Web {
+		t.Fatalf("RegisterHost = %+v, %v", got, err)
+	}
+	req := m.sent()[0]
+	if want := `{"host_id":"` + hostA + `","machine":"mbp","agent":{"name":"claude-code","version":"2.1.3"}}`; req.body != want {
+		t.Fatalf("body %s\nwant %s", req.body, want)
+	}
+}
+
+func TestRegisterHostRefusals(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name        string
+		answer      hostAnswer
+		unsupported bool
+		code        string
+		machine     string
+	}{
+		{"another host online", hostAnswer{status: 409, body: `{"error":"running","code":"already_running","machine":"mini"}`}, false, livestream.CodeAlreadyRunning, "mini"},
+		{"no session yet", hostAnswer{status: 404, body: `{"error":"no session","code":"no_live_session"}`}, false, livestream.CodeNoLiveSession, ""},
+		{"a server without the console", hostAnswer{status: 404, body: `404 page not found`}, true, "", ""},
+		{"a route without POST", hostAnswer{status: 405}, true, "", ""},
+		{"someone else's session", hostAnswer{status: 403, body: `{"error":"not yours","code":"not_owner"}`}, false, livestream.CodeNotOwner, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, _, c := newHostModel(t, map[string][]hostAnswer{"register": {tc.answer}})
+			_, err := c.RegisterHost(t.Context(), "s1", livestream.HostRegister{HostID: hostA, Machine: "mbp"})
+			if got := errors.Is(err, livestream.ErrConsoleUnsupported); got != tc.unsupported {
+				t.Fatalf("unsupported = %v (%v)", got, err)
+			}
+			if tc.unsupported {
+				return
+			}
+			he, ok := errors.AsType[*livestream.HostError](err)
+			if !ok || he.Code != tc.code || he.Machine != tc.machine {
+				t.Fatalf("err = %v, want code %q machine %q", err, tc.code, tc.machine)
+			}
+		})
+	}
+}
+
+// A 401 refreshes the token once and tries again; a 409 wrong_cell the
+// target.
+func TestHostCallsRefreshOnce(t *testing.T) {
+	t.Parallel()
+	m, creds, c := newHostModel(t, map[string][]hostAnswer{"heartbeat": {{status: 401}, {status: 409, body: `{"error":"x","code":"wrong_cell"}`}, {status: 204}}})
+	creds.afterRefresh = "fresh"
+	if err := c.Heartbeat(t.Context(), "s1", hostA); err != nil {
+		t.Fatal(err)
+	}
+	sent := m.sent()
+	if len(sent) != 3 || sent[2].token != "fresh" || creds.tokenRefreshes != 1 || creds.targetRefresh != 1 {
+		t.Fatalf("sent %+v, token refreshes %d, target refreshes %d", sent, creds.tokenRefreshes, creds.targetRefresh)
+	}
+}
+
+// host/state always carries the turn (null when none), the terminals, the
+// lists ([] when empty) and the last error (null clears it).
+func TestPostHostStateBody(t *testing.T) {
+	t.Parallel()
+	m, _, c := newHostModel(t, map[string][]hostAnswer{"state": {{status: 204}}})
+	if err := c.PostHostState(t.Context(), "s1", livestream.HostState{HostID: hostA, Phase: "idle"}); err != nil {
+		t.Fatal(err)
+	}
+	want := `{"host_id":"` + hostA + `","phase":"idle","turn_id":null,"terminals_attached":0,"subagents":[],"background_tasks":[],"last_error":null}`
+	if got := m.sent()[0].body; got != want {
+		t.Fatalf("body %s\nwant %s", got, want)
+	}
+}
+
+func TestPostHostEvents(t *testing.T) {
+	t.Parallel()
+	m, _, c := newHostModel(t, map[string][]hostAnswer{"events": {{status: 200, body: `{"ids":[2,3]}`}}})
+	at := time.Date(2026, 12, 4, 10, 0, 0, 123456789, time.UTC)
+	ids, err := c.PostHostEvents(t.Context(), "s1", hostA, []livestream.HostEvent{
+		{Key: "e1", Kind: "turn.start", Body: json.RawMessage(`{"turn_id":"t1"}`), At: at},
+		{Key: "e2", Kind: "turn.end", Body: json.RawMessage(`{"turn_id":"t1","reason":"completed"}`), At: at},
+	})
+	if err != nil || fmt.Sprint(ids) != "[2 3]" {
+		t.Fatalf("ids %v, %v", ids, err)
+	}
+	want := `{"host_id":"` + hostA + `","events":[{"key":"e1","kind":"turn.start","body":{"turn_id":"t1"},"at":"2026-12-04T10:00:00.123Z"},` +
+		`{"key":"e2","kind":"turn.end","body":{"turn_id":"t1","reason":"completed"},"at":"2026-12-04T10:00:00.123Z"}]}`
+	if got := m.sent()[0].body; got != want {
+		t.Fatalf("body %s\nwant %s", got, want)
+	}
+	if _, err := c.PostHostEvents(t.Context(), "s1", hostA, make([]livestream.HostEvent, livestream.MaxHostEvents+1)); err == nil {
+		t.Fatal("over MaxHostEvents: no error")
+	}
+}
+
+func TestPermissions(t *testing.T) {
+	t.Parallel()
+	m, _, c := newHostModel(t, map[string][]hostAnswer{"permissions": {
+		{status: 200, body: `{"request_id":"r1","state":"pending"}`},
+		{status: 200, body: `{"request_id":"r1","state":"allowed"}`},
+	}})
+	st, err := c.OpenPermission(t.Context(), "s1", hostA, "r1", livestream.PermissionOpen{Tool: "Bash", Summary: "git push"})
+	if err != nil || st != "pending" {
+		t.Fatalf("open = %q, %v", st, err)
+	}
+	st, err = c.ResolvePermission(t.Context(), "s1", hostA, "r1", livestream.PermissionResolve{Decision: "allow", Via: "terminal"})
+	if err != nil || st != "allowed" {
+		t.Fatalf("resolve = %q, %v", st, err)
+	}
+	sent := m.sent()
+	if want := `{"host_id":"` + hostA + `","request_id":"r1","open":{"tool":"Bash","summary":"git push","summary_truncated":false,"summary_redacted":false}}`; sent[0].body != want {
+		t.Fatalf("open body %s", sent[0].body)
+	}
+	if want := `{"host_id":"` + hostA + `","request_id":"r1","resolve":{"decision":"allow","via":"terminal"}}`; sent[1].body != want {
+		t.Fatalf("resolve body %s", sent[1].body)
+	}
+}
+
+// ProbeToken sends the token it is given, never refreshes, and takes any
+// answer but a 401, a 429 or a 5xx as the server taking the token.
+func TestProbeToken(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		status   int
+		want     error
+		retrying bool
+	}{
+		{204, nil, false},
+		{400, nil, false}, // host_not_registered: the token is good
+		{409, nil, false},
+		{401, livestream.ErrTokenRefused, false},
+		{503, nil, true},
+	} {
+		t.Run(strconv.Itoa(tc.status), func(t *testing.T) {
+			t.Parallel()
+			m, creds, c := newHostModel(t, map[string][]hostAnswer{"heartbeat": {{status: tc.status}}})
+			err := c.ProbeToken(t.Context(), "s1", hostA, "candidate")
+			switch {
+			case tc.retrying:
+				if !livestream.Retryable(err) {
+					t.Fatalf("err = %v, want a retryable one", err)
+				}
+			case !errors.Is(err, tc.want) || (tc.want == nil && err != nil):
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+			if sent := m.sent(); len(sent) != 1 || sent[0].token != "candidate" || creds.tokenRefreshes != 0 {
+				t.Fatalf("sent %+v, refreshes %d", sent, creds.tokenRefreshes)
+			}
+		})
+	}
+}
+
+func TestRetryable(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		err  error
+		want bool
+	}{
+		{errors.New("send request: connection refused"), true},
+		{&livestream.HostError{StatusCode: 503}, true},
+		{&livestream.HostError{StatusCode: 429}, true},
+		{&livestream.HostError{StatusCode: 401}, true},
+		{&livestream.HostError{StatusCode: 409, Code: "wrong_cell"}, true},
+		{&livestream.HostError{StatusCode: 409, Code: livestream.CodeHostSuperseded}, false},
+		{&livestream.HostError{StatusCode: 403, Code: livestream.CodeNotOwner}, false},
+		{&livestream.HostError{StatusCode: 400, Code: "invalid_event"}, false},
+		{&livestream.HostError{StatusCode: 404, Code: livestream.CodeNoLiveSession}, false},
+		{fmt.Errorf("register: %w", livestream.ErrConsoleUnsupported), false},
+		{fmt.Errorf("heartbeat: %w", context.Canceled), false},
+	} {
+		if got := livestream.Retryable(tc.err); got != tc.want {
+			t.Errorf("Retryable(%v) = %v, want %v", tc.err, got, tc.want)
+		}
+	}
+	he := &livestream.HostError{StatusCode: 503, RetryAfter: 3 * time.Second}
+	if got := livestream.RetryAfterOf(fmt.Errorf("x: %w", he)); got != 3*time.Second {
+		t.Fatalf("RetryAfterOf = %v", got)
+	}
+}
+
+// An answer over the bound is an error retrying won't change.
+func TestOversizeAnswerIsNotRetried(t *testing.T) {
+	t.Parallel()
+	_, _, c := newHostModel(t, map[string][]hostAnswer{"state": {{status: 200, body: strings.Repeat("x", 70<<10)}}})
+	err := c.PostHostState(t.Context(), "s1", livestream.HostState{HostID: hostA, Phase: "ended"})
+	if err == nil || livestream.Retryable(err) {
+		t.Fatalf("err = %v, retryable %v", err, livestream.Retryable(err))
+	}
+}
