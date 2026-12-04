@@ -1,0 +1,19 @@
+<task-notification>
+<task-id>bqjfkju43</task-id>
+<tool-use-id>toolu_01VYDLVaknEqeAZqPq2kMg3i</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-peytonmontei-dev-entire-devenv-entireio-entire-stream-fixes/c9db753e-f936-4056-9afe-90a5e29a508a/tasks/bqjfkju43.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for stream PR CI and trail findings" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+you can push
+
+---
+
+have you tested this with live sessoins, starting one, then starting stream
+
+---
+
+i don't believe that is hte only reason we see very low confidence
