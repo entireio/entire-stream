@@ -42,8 +42,8 @@ func TestConsoleArgs(t *testing.T) {
 		{[]string{"-pc"}, "", nil, "-p:"}, // a cluster of short flags, as the first refused alone
 		{[]string{"-vc"}, "", nil, "-c:"},
 		{[]string{"-r" + id}, "", nil, "-r:"},
-		{[]string{"--resume", "../x"}, "", nil, `not a session id: "../x"`},
-		{[]string{"--resume=not-a-uuid\x1b"}, "", nil, `not a session id: "not-a-uuid\x1b"`},
+		{[]string{"--resume", "../x"}, "", nil, `--resume "../x" is not a session ID; resume a session in the console with entire stream claude:<session-id> --console`},
+		{[]string{"--resume=not-a-uuid\x1b"}, "", nil, `--resume "not-a-uuid\x1b" is not a session ID;`},
 	} {
 		resume, rest, err := consoleArgs(tc.args)
 		switch {

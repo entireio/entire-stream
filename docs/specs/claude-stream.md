@@ -1106,8 +1106,9 @@ session host, and the terminal shows it.
    is refused as `-p` is; claude's options aren't known, so another
    option's separate value that looks like a cluster, `--append-system-prompt
    -cx`, is refused too: give it as `--append-system-prompt=-cx`), and a
-   `--resume` whose value is not a session id ("not a session id:
-   <value>", quoted and escaped), checks `claude
+   `--resume` whose value is not a session id ("--resume <value> is not
+   a session ID", the value quoted and escaped, as without `--console`,
+   pointing at `entire stream claude:<session-id> --console`), checks `claude
    --version` against
    `claude.MinConsoleVersion` (`claude_version` otherwise), and starts the
    session's host: this binary again with the same arguments and

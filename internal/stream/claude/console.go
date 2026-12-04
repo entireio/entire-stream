@@ -50,7 +50,7 @@ var driverOptions = []string{"-p", "--print", "--input-format", "--output-format
 func consoleArgs(args []string) (resume string, rest []string, err error) {
 	c := scanClaudeArgs(args)
 	if c.resume != "" && !uuidPattern.MatchString(c.resume) {
-		return "", nil, fmt.Errorf("not a session id: %q", c.resume)
+		return "", nil, fmt.Errorf("--resume %q is not a session ID; resume a session in the console with entire stream claude:<session-id> --console ('entire stream list' shows them)", c.resume)
 	}
 	if c.hasResume && uuidPattern.MatchString(c.resume) && c.sessionID == "" && !c.hasFork && len(c.continues) == 0 && c.joinedResume == "" {
 		resume, args = c.resume, withoutResume(args)
