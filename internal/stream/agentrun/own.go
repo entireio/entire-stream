@@ -102,7 +102,7 @@ func StreamOwn(ctx context.Context, c OwnConfig) error {
 	if msg, ok := strings.CutPrefix(line, "error "); ok {
 		return errors.New(msg)
 	}
-	fmt.Fprintf(c.Out, "Streaming this %s session (%s) to Entire: %s\nIt closes when %s quits.\n", c.Agent, c.SessionID, strings.TrimPrefix(line, "ok "), c.Program)
+	fmt.Fprintf(c.Out, "Streaming this %s session (%s) to Entire: %s\nIt closes when %s quits. To stop streaming sooner: kill %d (asking again resumes it).\n", c.Agent, c.SessionID, strings.TrimPrefix(line, "ok "), c.Program, pid)
 	return nil
 }
 

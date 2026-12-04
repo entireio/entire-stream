@@ -43,6 +43,12 @@ func ownRun(ctx context.Context, o codexOptions, out, errout io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("the Codex session to stream: %w", err)
 	}
+	// Only a terminal codex's session has a window to follow: the desktop
+	// app's, an IDE extension's or codex exec's run through the same shared
+	// app-server, and a terminal codex in the folder isn't theirs.
+	if !session.Terminal() {
+		return fmt.Errorf("session %s isn't a terminal codex's (the desktop app, an IDE extension or codex exec started it): stream follows a terminal window's session only; %s", id, codexOwnUsage)
+	}
 	// Codex runs its commands under its shared app-server, not under its
 	// window: the window is the one codex working in the session's folder.
 	pids, err := otherCodex(session.Dir)
