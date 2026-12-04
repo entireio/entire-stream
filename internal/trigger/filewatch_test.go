@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 )
@@ -13,7 +15,12 @@ var testOptions = Options{Debounce: 60 * time.Millisecond, Quiet: 180 * time.Mil
 
 func newWatch(t *testing.T) *FileWatch {
 	t.Helper()
-	w, err := NewFileWatch(testOptions)
+	return newWatchWith(t, testOptions)
+}
+
+func newWatchWith(t *testing.T, opts Options) *FileWatch {
+	t.Helper()
+	w, err := NewFileWatch(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,6 +47,58 @@ func appendTo(path, data string) error {
 		err = cerr
 	}
 	return err
+}
+
+// writeSteadily calls write every period on its own goroutine until the test
+// ends, and waits for it before the test's folders are removed: call it after
+// t.TempDir, so that its cleanup runs first. It returns when each write was
+// done so far.
+func writeSteadily(t *testing.T, every time.Duration, write func(i int) error) func() []time.Time {
+	t.Helper()
+	var mu sync.Mutex
+	var times []time.Time
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			case <-time.After(every):
+				if err := write(i); err != nil {
+					t.Error(err)
+					return
+				}
+				mu.Lock()
+				times = append(times, time.Now())
+				mu.Unlock()
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		close(stop)
+		<-done
+	})
+	return func() []time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(times)
+	}
+}
+
+// longestPause is the longest time between from, the writes in between and
+// to.
+func longestPause(times []time.Time, from, to time.Time) time.Duration {
+	var longest time.Duration
+	last := from
+	for _, at := range append(times, to) {
+		if at.Before(from) || at.After(to) {
+			continue
+		}
+		longest = max(longest, at.Sub(last))
+		last = at
+	}
+	return longest
 }
 
 func mkdir(t *testing.T, path string) {
@@ -129,21 +188,7 @@ func TestSteadyWritesAreNotStarved(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(home, "s", "a.jsonl")
-	stop := make(chan struct{})
-	defer close(stop)
-	go func() {
-		for {
-			select {
-			case <-stop:
-				return
-			case <-time.After(15 * time.Millisecond):
-				if err := appendTo(path, "x\n"); err != nil {
-					t.Error(err)
-					return
-				}
-			}
-		}
-	}()
+	writeSteadily(t, 15*time.Millisecond, func(int) error { return appendTo(path, "x\n") })
 	start := time.Now()
 	for range 3 {
 		waitFor(t, w, f, "a.jsonl")
@@ -252,31 +297,21 @@ func TestSettleWhenQuiet(t *testing.T) {
 }
 
 // Writes after Settle push the settle back, at most to QuietMax, and every
-// Event due is received before Settled.
+// Event due is received before Settled. Quiet is longer than testOptions':
+// on CI's Windows runners the notifications of steady writes pause now and
+// then for 180ms or more, which ended the settle early; a settle that
+// ignored the writes would still end at Quiet, half of QuietMax.
 func TestSettlePushedBackAtMostToQuietMax(t *testing.T) {
 	t.Parallel()
+	opts := Options{Debounce: testOptions.Debounce, Quiet: 450 * time.Millisecond, QuietMax: 900 * time.Millisecond}
 	home := t.TempDir()
 	mkdir(t, filepath.Join(home, "s"))
-	w := newWatch(t)
+	w := newWatchWith(t, opts)
 	f := &Folder{Home: home, Path: []string{"s"}}
 	if err := w.Watch(f, func(name string) bool { return name == "a" }); err != nil {
 		t.Fatal(err)
 	}
-	stop := make(chan struct{})
-	defer close(stop)
-	go func() {
-		for {
-			select {
-			case <-stop:
-				return
-			case <-time.After(30 * time.Millisecond):
-				if err := appendTo(filepath.Join(home, "s", "a"), "x\n"); err != nil {
-					t.Error(err)
-					return
-				}
-			}
-		}
-	}()
+	writes := writeSteadily(t, 30*time.Millisecond, func(int) error { return appendTo(filepath.Join(home, "s", "a"), "x\n") })
 	time.Sleep(50 * time.Millisecond)
 	start := time.Now()
 	w.Settle()
@@ -294,9 +329,10 @@ func TestSettlePushedBackAtMostToQuietMax(t *testing.T) {
 		}
 		break
 	}
-	took := time.Since(start)
-	if took < testOptions.QuietMax-50*time.Millisecond || took > testOptions.QuietMax+500*time.Millisecond {
-		t.Fatalf("settled after %v under steady writes, want about %v", took, testOptions.QuietMax)
+	end := time.Now()
+	if took := end.Sub(start); took < opts.QuietMax-50*time.Millisecond || took > opts.QuietMax+500*time.Millisecond {
+		t.Fatalf("settled after %v under steady writes, want about %v (the writer's longest pause: %v)",
+			took, opts.QuietMax, longestPause(writes(), start, end))
 	}
 	if events == 0 {
 		t.Fatal("no Events while settling")
@@ -312,21 +348,7 @@ func TestSettleIgnoresUnmatchedFiles(t *testing.T) {
 	if err := w.Watch(&Folder{Home: home, Path: []string{"s"}}, func(name string) bool { return name == "mine" }); err != nil {
 		t.Fatal(err)
 	}
-	stop := make(chan struct{})
-	defer close(stop)
-	go func() {
-		for {
-			select {
-			case <-stop:
-				return
-			case <-time.After(30 * time.Millisecond):
-				if err := appendTo(filepath.Join(home, "s", "other"), "x\n"); err != nil {
-					t.Error(err)
-					return
-				}
-			}
-		}
-	}()
+	writeSteadily(t, 30*time.Millisecond, func(int) error { return appendTo(filepath.Join(home, "s", "other"), "x\n") })
 	time.Sleep(50 * time.Millisecond)
 	start := time.Now()
 	w.Settle()
@@ -385,21 +407,9 @@ func TestSettleBoundedUnderSteadyWritesAndASlowReader(t *testing.T) {
 	if err := w.Watch(&Folder{Home: home, Path: []string{"s"}}, nil); err != nil {
 		t.Fatal(err)
 	}
-	stop := make(chan struct{})
-	defer close(stop)
-	go func() {
-		for i := 0; ; i++ {
-			select {
-			case <-stop:
-				return
-			case <-time.After(2 * time.Millisecond):
-				if err := appendTo(filepath.Join(home, "s", fmt.Sprintf("f%d", i%20)), "x\n"); err != nil {
-					t.Error(err)
-					return
-				}
-			}
-		}
-	}()
+	writeSteadily(t, 2*time.Millisecond, func(i int) error {
+		return appendTo(filepath.Join(home, "s", fmt.Sprintf("f%d", i%20)), "x\n")
+	})
 	time.Sleep(50 * time.Millisecond)
 	start := time.Now()
 	w.Settle()
