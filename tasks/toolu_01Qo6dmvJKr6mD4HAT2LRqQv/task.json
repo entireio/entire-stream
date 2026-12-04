@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01Qo6dmvJKr6mD4HAT2LRqQv",
+  "agent_id": "aa2fdf361c8349cf0",
+  "task_description": "Spec review T3+T12 view",
+  "token_usage": {
+    "input_tokens": 12,
+    "cache_creation_tokens": 83380,
+    "cache_read_tokens": 442834,
+    "output_tokens": 8076,
+    "api_call_count": 6
+  },
+  "started_at": "2026-12-04T10:25:02.226353-08:00",
+  "completed_at": "2026-12-04T10:26:31.739894-08:00"
+}
