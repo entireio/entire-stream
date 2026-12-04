@@ -20,11 +20,22 @@ func runDirName(userSID string) string {
 	return "entire-stream-" + hex.EncodeToString(sum[:4])
 }
 
-// errAnotherUser is a security descriptor owned by someone else.
-var errAnotherUser = errors.New("another user")
+// errAnotherUser is a security descriptor owned by someone else: another
+// user, or a group (the Administrators group, which owns what an elevated
+// process makes without naming an owner).
+var errAnotherUser = errors.New("not this user's")
 
 // systemSID is SYSTEM's SID (WinLocalSystemSid).
 const systemSID = "S-1-5-18"
+
+// administratorsSID is the local Administrators group's SID
+// (BUILTIN\Administrators, WinBuiltinAdministratorsSid): the default owner
+// of what an elevated process makes. The console names its folder's and
+// socket's owner (this user) itself, so an elevated run's are this user's
+// too; a folder the Administrators group owns was made by another program,
+// elevated, and any administrator may have made it: it is refused, as
+// another user's is, saying who owns it.
+const administratorsSID = "S-1-5-32-544"
 
 // ownerOnlySDDL is a security descriptor owned by user (a SID), whose
 // protected DACL (P: no inherited entries) gives user and SYSTEM full
@@ -57,8 +68,11 @@ func ownerOnlyACL(owner, me string, protected bool, dacl []aclEntry) error {
 	if owner == "" {
 		return errors.New("no owner")
 	}
-	if owner != me {
-		return fmt.Errorf("%w (%s) owns it", errAnotherUser, owner)
+	switch {
+	case owner == administratorsSID:
+		return fmt.Errorf("%w: the Administrators group (%s) owns it (an elevated program made it)", errAnotherUser, owner)
+	case owner != me:
+		return fmt.Errorf("%w: another user (%s) owns it", errAnotherUser, owner)
 	}
 	if !protected {
 		return errors.New("its DACL inherits its parent's entries")

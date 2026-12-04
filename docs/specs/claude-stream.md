@@ -1339,8 +1339,11 @@ session host, and the terminal shows it.
     hash of the user's SID>` in the user's temp folder (one name for all
     would be the first user's, refused to every other on a shared temp),
     created with a protected DACL letting in only this user and SYSTEM
-    (refused if it is a link or junction, another user's, or open to
-    others), the socket gets the same DACL, a terminal is accepted only
+    and naming this user its owner, elevated or not (refused if it is a
+    link or junction, another user's, the Administrators group's, which
+    owns what an elevated program makes without naming an owner ("not
+    this user's: the Administrators group (S-1-5-32-544) owns it"), or
+    open to others), the socket gets the same owner and DACL, a terminal is accepted only
     when its process's token is this user's (`SIO_AF_UNIX_GETPEERPID`,
     then the token's SID; a peer whose token can't be read, as across
     integrity levels (an elevated terminal and a normal one), is refused),
@@ -1994,7 +1997,7 @@ run the built binary with a fake `claude` and `entire` on `PATH` against
 | Keep-awake follows the turns, never blocking the loop; an inhibitor that exits is given up on | `console.TestKeepAwakeFollowsTheTurns`, `TestKeepAwakeGivesUpOnAnInhibitorThatExits` |
 | A host's start pipe: closed before the attach ends it, after the attach's byte it doesn't; a start refused is retried with a fresh command | `console.TestWatchStartPipe`, `TestStartWithFallback`, `TestStartDetachedInAJobWithoutBreakaway` (Windows) |
 | Windows' decisions, on every platform: the folder's and socket's owner-only DACL, a folder name per user, the peer's process and user | `console.TestOwnerOnlyACL`, `TestRunDirNamePerUser`, `TestPeerChecks` |
-| Windows' calls, on Windows CI: the folder is protected and owner-only (a plain folder, an Everyone entry and a junction are refused), one claim of a socket's lock, a peer of this user accepted, nobody listening, a process that ended, the job's kill-on-close | `console.TestRunDirIsOwnerOnly`, `TestExistingRunDirCreatesNothing`, `TestRunDirRefusesAnOpenFolder`, `TestRunDirRefusesAJunction`, `TestClaimSocketTwice`, `TestPeerIsThisUser`, `TestNobodyListens`, `TestProcessRunning`, `TestJobLimitsKillOnClose`; the e2e tests |
+| Windows' calls, on Windows CI: the folder is protected and owner-only (a plain folder, an Everyone entry, the Administrators group as owner (elevated only) and a junction are refused), one claim of a socket's lock, a peer of this user accepted, nobody listening, a process that ended, the job's kill-on-close | `console.TestRunDirIsOwnerOnly`, `TestExistingRunDirCreatesNothing`, `TestRunDirRefusesAnOpenFolder`, `TestRunDirRefusesAnAdministratorsFolder`, `TestRunDirRefusesAJunction`, `TestClaimSocketTwice`, `TestPeerIsThisUser`, `TestNobodyListens`, `TestProcessRunning`, `TestJobLimitsKillOnClose`; the e2e tests |
 | A reattached terminal's delivery summary; extra args refused | `e2e.TestConsoleDetachAndReattach`, `console.TestAwaitPID`, `TestPrintDelivery`, `claude.TestRefuseExtraArgs` |
 | A host that just ended, resumed at once: waits for its lock; takeover stops at the start limit; a detach racing the end | `console.TestListenWhenFreeWaitsForTheEndingHost`, `TestTakeoverStopsAtTheStartLimit`, `TestDetachRacingTheEndIsToldTheEnd` |
 

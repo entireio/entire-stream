@@ -16,8 +16,14 @@ import (
 // user's temp folder, created with a protected DACL
 // (ownerOnlySDDL) that lets in only this user and SYSTEM; the sockets,
 // locks and registry entries made in it inherit that. One that is a link,
-// another user's, or open to anyone else is refused (TEMP may be a shared
-// folder someone else made it in first). Windows' AF_UNIX checks the
+// another user's (the Administrators group's included: see
+// administratorsSID), or open to anyone else is refused (TEMP may be a
+// shared folder someone else made it in first). An elevated run makes it
+// this user's too: its security descriptor names the owner. Of what the
+// console makes in it, only the socket's owner is checked, and
+// restrictSocket names it; the locks and registry entries, owned by the
+// Administrators group when an elevated host makes them, are reached
+// through the DACL they inherit, which lets this user in. Windows' AF_UNIX checks the
 // socket file's DACL on connect, as Unix checks its mode.
 func runDir() (string, error) { return openRunDir(true) }
 

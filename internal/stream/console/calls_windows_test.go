@@ -75,6 +75,12 @@ func TestRunDirRefusesAnOpenFolder(t *testing.T) {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	// This user's, whoever runs the test: os.Mkdir in an elevated process
+	// (CI's runner) makes the Administrators group the owner, which is
+	// refused first (TestRunDirRefusesAnAdministratorsFolder).
+	if err := windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION, me, nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := runDir(); err == nil || !strings.Contains(err.Error(), "inherits") {
 		t.Fatalf("a plain folder: %v, want it refused for inheriting", err)
 	}
@@ -100,6 +106,33 @@ func TestRunDirRefusesAnOpenFolder(t *testing.T) {
 	}
 	if _, err := runDir(); err == nil || !strings.Contains(err.Error(), "S-1-1-0") {
 		t.Fatalf("a folder Everyone may enter: %v, want it refused", err)
+	}
+}
+
+// A folder the Administrators group owns (an elevated program made it
+// without naming its owner), though owner-only otherwise, is refused,
+// saying so; runDir in an elevated process makes its own this user's
+// (TestRunDirIsOwnerOnly). Setting that owner needs an elevated process.
+func TestRunDirRefusesAnAdministratorsFolder(t *testing.T) {
+	base := shortRunDir(t)
+	me, err := currentUserSID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(base, runDirName(me.String()))
+	if err := createPrivateDir(dir, me); err != nil {
+		t.Fatal(err)
+	}
+	admins, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION, admins, nil, nil, nil); err != nil {
+		t.Skipf("can't make the Administrators group its owner (not elevated?): %v", err)
+	}
+	_, err = runDir()
+	if err == nil || !strings.Contains(err.Error(), "the Administrators group (S-1-5-32-544) owns it") {
+		t.Fatalf("a folder the Administrators group owns: %v, want it refused, naming that group", err)
 	}
 }
 
