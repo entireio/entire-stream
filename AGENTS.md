@@ -70,6 +70,12 @@ stream state and the tests the spec lists are in scope.
   architecture's table allows, and agent-specific code stays in its agent
   package. `internal/archtest` enforces the table and that every package of
   the module is classified (add a new one to its lists and here).
+- `internal/stream/console` is not an agent's command: it is the console
+  (`--console`), which knows no agent and which an agent's command may
+  build on by implementing its `Driver`. Today only Claude's command
+  (`internal/stream/claude`) imports it, for `--console`; that import is in
+  the architecture's table (the agent commands' row) and `internal/archtest`
+  enforces it. An agent's command still never imports another agent's.
 - A new agent is a new agent package next to `internal/claude`,
   `internal/pi`, `internal/droid`, `internal/cursor`, `internal/codex` and
   `internal/opencode`, and its command package, `internal/stream/<agent>`,

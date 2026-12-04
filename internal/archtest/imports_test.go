@@ -112,7 +112,10 @@ var layers = []layer{
 		"golang.org/x/sys/windows",
 	}},
 	// Each agent's command uses agentrun and its own agent package, never
-	// another agent's; Claude's also the console.
+	// another agent's; Claude's also the console (stream/console is no
+	// agent's command: it knows no agent, and an agent's command builds on
+	// it by implementing its Driver), as AGENTS.md and the architecture's
+	// table say.
 	{pkg: module + "/internal/stream/claude", allowed: []string{
 		module + "/internal/stream/agentrun",
 		module + "/internal/stream/console",
