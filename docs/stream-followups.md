@@ -1178,6 +1178,30 @@ Missing features, gaps for less common options, and robustness.
     transcript of the project). Where: `internal/trigger` (`filewatch.go`:
     on macOS, watch the folder alone, or FSEvents), `droid` (`follow.go`).
 
+- **145. PII custom patterns the redact package left out, counted.**
+    _(Console)_ What: ask the CLI's `redact` package for a count of the
+    PII custom patterns it took (an `ActivePIICustomPatterns()`, as
+    `ActiveCustomRules()` counts the custom rules), and use it in
+    `console.ConfigureRedaction`. Why: today the console tells a
+    `redaction.pii.custom_patterns` entry left out by counting the
+    warnings `ConfigurePII` logs (its only one, "skipping invalid custom
+    PII pattern"); a new warning there would refuse the console, and a
+    pattern dropped without a warning would let it start with fewer rules.
+    Where: the CLI's `redact` (`pii.go`), then
+    `internal/stream/console/redaction.go`.
+
+- **146. Machine names compared after redaction.** _(Console)_ What:
+    compare a session's host machine with this machine's by something
+    redaction can't change (or redact both sides with the rules of the
+    moment). Why: the console sends its machine's name redacted (the
+    repo's rules apply to it), and the crash takeover (`takeover.go`)
+    compares the `already_running` answer's machine with the one this
+    host registers: two machines whose names redact the same (a custom
+    rule matching both) take each other for this one, and a name whose
+    redaction changed between the crash and the resume (rules edited) is
+    taken for another machine's, refused instead of waited out. Where:
+    `internal/stream/console` (`takeover.go`, `run.go`).
+
 - **132. The call queue is unbounded during a long outage.** _(Console)_
     What: bound the queue's events (and say what was dropped when
     entire-api is back). Why: a session running for hours offline grows
