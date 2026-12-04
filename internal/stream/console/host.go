@@ -272,7 +272,7 @@ func (h *host) agent() *livestream.HostAgent {
 	if h.version == "" && h.model == "" {
 		return &livestream.HostAgent{Name: h.cfg.AgentName}
 	}
-	return &livestream.HostAgent{Name: h.cfg.AgentName, Version: redactCut(h.version, 128), Model: redactCut(h.model, 128)}
+	return &livestream.HostAgent{Name: h.cfg.AgentName, Version: h.version, Model: h.model} // redacted and cut as reported
 }
 
 func (h *host) startHeartbeat() {

@@ -100,8 +100,13 @@ func ConfigureRedaction(ctx context.Context, repo string, log func(string)) (str
 	if err := redact.ConfigureScanners(scanners); err != nil {
 		return fail(fmt.Errorf("the secret scanners of .entire/settings.json: %w", err))
 	}
+	// PII and the custom rules are always set, off or empty when the repo
+	// asks for none, so that the process has exactly the repo's rules,
+	// whatever an earlier call set.
 	pii := s.PII != nil && s.PII.Enabled != nil && *s.PII.Enabled
-	if pii {
+	if !pii {
+		redact.ConfigurePII(redact.PIIConfig{})
+	} else {
 		before := logger.n.Load()
 		redact.ConfigurePII(redact.PIIConfig{Enabled: true, Categories: map[redact.PIICategory]bool{
 			redact.PIIEmail:   on(s.PII.Email, true),
@@ -109,7 +114,12 @@ func ConfigureRedaction(ctx context.Context, repo string, log func(string)) (str
 			redact.PIIAddress: on(s.PII.Address, false),
 			redact.PIIIP:      on(s.PII.IP, true),
 		}, CustomPatterns: s.PII.CustomPatterns, Logger: slog.New(logger)})
-		if logger.n.Load() > before { // a custom pattern that doesn't compile is a warning, and left out
+		// ConfigurePII's only warning is the redact package's "skipping
+		// invalid custom PII pattern" (compilePIIPatterns), for a custom
+		// pattern it leaves out: a warning here is a rule not applied. The
+		// redact package has no count of the patterns it took
+		// (ActiveCustomRules is the custom rules' only): follow-up 145.
+		if logger.n.Load() > before {
 			return fail(errors.New("a pattern of redaction.pii.custom_patterns doesn't compile or matches the empty string"))
 		}
 	}
@@ -128,11 +138,9 @@ func ConfigureRedaction(ctx context.Context, repo string, log func(string)) (str
 	for _, p := range packs {
 		rules += len(p.Rules)
 	}
-	if rules > 0 {
-		redact.ConfigureCustomRules(redact.CustomRulesConfig{Inline: s.CustomRedactions, Packs: packs, Logger: slog.New(logger)})
-		if active := redact.ActiveCustomRules(); active < rules {
-			return fail(fmt.Errorf("%d of %d custom redaction rule(s) don't compile or match the empty string", rules-active, rules))
-		}
+	redact.ConfigureCustomRules(redact.CustomRulesConfig{Inline: s.CustomRedactions, Packs: packs, Logger: slog.New(logger)})
+	if active := redact.ActiveCustomRules(); active < rules {
+		return fail(fmt.Errorf("%d of %d custom redaction rule(s) don't compile or match the empty string", rules-active, rules))
 	}
 	return describeRedaction(rules, pii, scanners), nil
 }
@@ -212,15 +220,20 @@ func readRedaction(ctx context.Context, repo string, dir *os.Root, log func(stri
 	if ok {
 		s = &base
 	}
+	// A tracked local file is dropped before it is read, as the CLI drops
+	// it: whatever it holds is not this user's. git failing to answer
+	// leaves the file applied, as the CLI does: it is ignored only on
+	// proof that it is tracked.
+	if _, err := dir.Lstat(localSettingsName); errors.Is(err, fs.ErrNotExist) {
+		return s, nil
+	}
+	if tracked, err := agentrun.Tracked(ctx, repo, entireDir+"/"+localSettingsName); err == nil && len(tracked) > 0 {
+		log("console: ignoring .entire/settings.local.json: git tracks it (fix with: git rm --cached .entire/settings.local.json)")
+		return s, nil
+	}
 	local, ok, err := readBlock(dir, localSettingsName)
 	if err != nil || !ok {
 		return s, err
-	}
-	// git failing to answer leaves the file applied, as the CLI does: it
-	// is ignored only on proof that it is tracked.
-	if tracked, err := agentrun.Tracked(ctx, repo, entireDir+"/"+localSettingsName); err == nil && len(tracked) > 0 {
-		log("console: ignoring .entire/settings.local.json's redaction settings: git tracks it (fix with: git rm --cached .entire/settings.local.json)")
-		return s, nil
 	}
 	if local.Betterleaks != nil || local.Goredact != nil {
 		log("console: redaction scanner settings are ignored in .entire/settings.local.json; set them in .entire/settings.json")
@@ -263,6 +276,11 @@ func readBlock(dir *os.Root, name string) (s redactionSettings, ok bool, err err
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&s); err != nil {
+		if strings.Contains(err.Error(), "unknown field") {
+			// Settings written for a newer entire CLI than this plugin
+			// knows, or a typo: either way a rule this plugin can't apply.
+			return s, false, fmt.Errorf("parse .entire/%s's redaction: %w (if your entire CLI is newer than this plugin, run `entire plugin upgrade stream`; otherwise fix the key)", name, err)
+		}
 		return s, false, fmt.Errorf("parse .entire/%s's redaction: %w", name, err)
 	}
 	return s, true, nil

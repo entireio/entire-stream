@@ -1153,13 +1153,15 @@ session host, and the terminal shows it.
    `.entire/settings.json` only), PII (`redaction.pii`: `enabled`,
    `email`, `phone`, `address`, `ip`, `custom_patterns`), inline
    `redaction.custom_redactions`, `.entire/settings.local.json` merged over
-   them key by key (ignored whole when git tracks it; its scanner keys
-   ignored), and the rule packs in `.entire/redactors/`. The transcript
+   them key by key (ignored whole, unread, when git tracks it; its scanner
+   keys ignored), and the rule packs in `.entire/redactors/`. The transcript
    stream (in the same process) and everything the host reports are then
    redacted with the same rules, and its status line says which
    ("secrets redacted (built-in rules and the repo's redaction settings: 1
    custom rule)"). It fails closed: settings that can't be read or parsed
-   (bad JSON, a redaction key the CLI doesn't know, a symlinked `.entire`),
+   (bad JSON, a redaction key this plugin doesn't know, with the hint
+   to run `entire plugin upgrade stream` when the CLI is newer, else to
+   fix the key; a symlinked `.entire`),
    a rule or pattern that doesn't compile or matches the empty string, a
    pack that can't be loaded, or both scanners turned off refuse the
    session before anything is sent or Claude starts ("the repo's
@@ -1167,7 +1169,9 @@ session host, and the terminal shows it.
    with what to fix). Not applied: the OpenAI Privacy Filter (the CLI runs
    it only when it condenses or exports, not on its per-turn writes
    either) and the image keys (stored checkpoints'); a later change of the
-   settings is applied by the next host only (follow-up 1).
+   settings is applied by the next host only (follow-up 1). Each call sets
+   exactly the repo's rules: PII off and no custom rules when it asks
+   for none.
 3. The host's loop owns the session's state and never blocks: one writer
    to Claude, one ordered call queue to entire-api (`host/state` when
    what it carries changed, only the latest waiting, and again once back
@@ -1281,13 +1285,15 @@ session host, and the terminal shows it.
    entire-api's 4 KiB of JSON, its longest values cut at a UTF-8 boundary
    and marked `…`). The host redacts every text it reports with one
    function (`redactText`), as the transcript is, with the CLI's built-in
-   rules and the repo's settings (step 2): the permission summaries (also
-   cut to 16 KiB), their tool and asking subagent, the task commands, the
-   subagent descriptions and types, the failure values (the checkout's
-   path, the machine; not the session ID), the machine's name in
-   `host/register` and the agent's version and model, before they go to
-   entire-api (IDs and the permission mode, the agent's own identifiers,
-   are sent as they are; prompts reach entire-api only in the transcript;
+   rules and the repo's settings (step 2): every agent-supplied text (the
+   permission summaries, also cut to 16 KiB, their tool and asking
+   subagent, the task commands, the subagent descriptions and types, the
+   permission mode, the agent's version and model, the last two redacted
+   once as reported), the failure values (the checkout's path, the
+   machine; not the session ID) and the machine's name in
+   `host/register`, before they go to entire-api (IDs are sent as they
+   are, and the host's own words, such as `turn.end`'s `by: "terminal"`;
+   prompts reach entire-api only in the transcript;
    with the scanners degraded a text is sent as `REDACTED` whole), and the agent's
    last stderr line, which stays on the machine (the terminal's
    `claude_exited` and the session's log; Claude's stderr is never sent).

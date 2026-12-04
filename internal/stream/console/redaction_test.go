@@ -100,7 +100,9 @@ func TestHostRedactsWithTheRepoRules(t *testing.T) { //nolint:paralleltest // co
 
 // settings.local.json overrides settings.json key by key, as the CLI
 // merges them; its scanner keys are ignored, and a local file git tracks
-// is ignored whole.
+// is ignored whole, unread (a block that wouldn't parse included); a
+// second configuration sets exactly the repo's rules, none of the first's
+// left over.
 func TestRedactionSettingsMerge(t *testing.T) { //nolint:paralleltest // configures the process's redaction
 	resetRedaction(t)
 	repo := repoWith(t, map[string]string{
@@ -126,7 +128,12 @@ func TestRedactionSettingsMerge(t *testing.T) { //nolint:paralleltest // configu
 		t.Fatalf("redacted %q", got) // email off from settings.json, PII on from the local file
 	}
 
-	// Tracked, the local file is the team's: ignored.
+	// Tracked, the local file is the team's: ignored, even one whose
+	// block wouldn't parse.
+	local := filepath.Join(repo, ".entire", "settings.local.json")
+	if err := os.WriteFile(local, []byte(`{"redaction":{"custom_redaction":{"beta":"BETA-[0-9]{4}"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if out, err := exec.CommandContext(t.Context(), "git", "-C", repo, "add", ".entire/settings.local.json").CombinedOutput(); err != nil {
 		t.Fatalf("git add: %v %s", err, out)
 	}
@@ -138,6 +145,11 @@ func TestRedactionSettingsMerge(t *testing.T) { //nolint:paralleltest // configu
 	if what != "secrets redacted (built-in rules and the repo's redaction settings: 1 custom rule)" ||
 		len(logged) != 1 || !strings.Contains(logged[0], "git tracks it") {
 		t.Fatalf("applied %q, logged %q", what, logged)
+	}
+	// The first configuration's PII and BETA rule are gone.
+	got, _ = redactText("ship " + acmeSecret + " and BETA-1234, call +1 415 555 0100")
+	if got != "ship REDACTED and BETA-1234, call +1 415 555 0100" {
+		t.Fatalf("redacted %q", got)
 	}
 }
 
@@ -162,8 +174,9 @@ func TestRedactionSettingsRefused(t *testing.T) { //nolint:paralleltest // confi
 		files map[string]string
 		want  string
 	}{
-		"bad json":         {map[string]string{settingsFile: `{"redaction":`}, "parse .entire/settings.json"},
-		"unknown key":      {map[string]string{settingsFile: `{"redaction":{"custom_redaction":{}}}`}, `unknown field "custom_redaction"`},
+		"bad json": {map[string]string{settingsFile: `{"redaction":`}, "parse .entire/settings.json"},
+		"unknown key": {map[string]string{settingsFile: `{"redaction":{"custom_redaction":{}}}`},
+			"unknown field \"custom_redaction\" (if your entire CLI is newer than this plugin, run `entire plugin upgrade stream`; otherwise fix the key)"},
 		"rule won't build": {map[string]string{settingsFile: `{"redaction":{"custom_redactions":{"x":"("}}}`}, "1 of 1 custom redaction rule(s)"},
 		"rule matches ''":  {map[string]string{settingsFile: `{"redaction":{"custom_redactions":{"x":"a*"}}}`}, "1 of 1 custom redaction rule(s)"},
 		"no scanner": {map[string]string{settingsFile: `{"redaction":{"betterleaks":{"enabled":false}}}`},

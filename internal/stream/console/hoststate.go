@@ -19,7 +19,9 @@ func (h *host) report(r Report) {
 	switch r.Kind {
 	case ReportTurnStart:
 		h.waiting = max(h.waiting-1, 0)
-		h.mode, h.version, h.model = cutBytes(r.PermissionMode, 64), or(r.Version, h.version), or(r.Model, h.model)
+		// Agent-supplied text, redacted once here, as everything sent is.
+		h.mode = redactCut(r.PermissionMode, 64)
+		h.version, h.model = or(redactCut(r.Version, 128), h.version), or(redactCut(r.Model, 128), h.model)
 		if h.phase != phaseActive { // a turn the host didn't start (a background task's) counts too
 			h.turnStarted()
 		}
