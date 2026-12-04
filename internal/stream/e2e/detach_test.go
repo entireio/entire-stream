@@ -13,8 +13,8 @@ import (
 )
 
 // /detach leaves the session running in its host; `entire stream
-// claude:<id>` reattaches from any folder, with what the session showed so
-// far, and /exit there ends it.
+// claude:<id> --console` reattaches from any folder, with what the session
+// showed so far, and /exit there ends it.
 func TestConsoleDetachAndReattach(t *testing.T) {
 	r := newRig(t, streamtest.ClaudeScenario{Turns: map[string][]streamtest.FakeStep{"*": {{Text: "answered"}}}})
 	a := r.start("claude", "--console")
@@ -27,7 +27,7 @@ func TestConsoleDetachAndReattach(t *testing.T) {
 	if code := a.exit(); code != 0 {
 		t.Fatalf("detach: exit %d; printed:\n%s", code, a.out)
 	}
-	a.see("Detached: the session keeps running; `entire stream claude:" + id + "` reattaches.")
+	a.see("Detached: the session keeps running; `entire stream claude:" + id + " --console` reattaches.")
 	if _, _, online := r.model.Host(id); !online {
 		t.Fatal("the host went offline when its terminal detached")
 	}
@@ -37,11 +37,11 @@ func TestConsoleDetachAndReattach(t *testing.T) {
 		t.Fatalf("list: exit %d; printed:\n%s", code, l.out)
 	}
 	if out := l.out.String(); !strings.Contains(out, "claude:"+id) || !strings.Contains(out, "console (pid ") ||
-		!strings.Contains(out, "Reattach to a console session (STREAMER console): entire stream <SESSION>") {
+		!strings.Contains(out, "Reattach to a console session (STREAMER console): entire stream <SESSION> --console") {
 		t.Fatalf("list printed:\n%s", out)
 	}
 	t.Chdir(t.TempDir()) // reattaching works from any folder
-	b := r.start("claude:" + id)
+	b := r.start("claude:"+id, "--console")
 	b.see("answered") // the session so far
 	b.send("second")
 	streamtest.WaitFor(t, "the second prompt", func() bool { return strings.Count(b.out.String(), "answered") == 2 })
@@ -68,7 +68,7 @@ func TestConsoleTwoTerminals(t *testing.T) {
 	a.see("hi")
 	id := r.sessionID()
 	r.waitKind(id, "host.online")
-	b := r.start("claude:" + id)
+	b := r.start("claude:"+id, "--console")
 	streamtest.WaitFor(t, "two terminals", func() bool {
 		n := 0
 		for _, k := range r.kinds(id) {
@@ -176,4 +176,44 @@ func (r *rig) hostPID(id string) int {
 		return pid != 0
 	})
 	return pid
+}
+
+// A plain `entire stream claude:<id>` (no --console) never attaches to the
+// session's running console host: it is the passive stream, which resumes
+// the session with claude, and here is refused because the host streams
+// the session; `claude:<id> --console` then attaches.
+func TestPlainResumeDoesNotAttach(t *testing.T) {
+	r := newRig(t, streamtest.ClaudeScenario{Turns: map[string][]streamtest.FakeStep{"*": {{Text: "answered"}}}})
+	a := r.start("claude", "--console")
+	a.see(startNotice)
+	a.send("first")
+	a.see("answered")
+	id := r.sessionID()
+	r.waitKind(id, "host.online")
+	a.send("/detach")
+	if code := a.exit(); code != 0 {
+		t.Fatalf("detach: exit %d; printed:\n%s", code, a.out)
+	}
+	p := r.start("claude:" + id)
+	if code := p.exit(); code == 0 {
+		t.Fatalf("the plain resume of a session a host streams: exit 0; printed:\n%s", p.out)
+	}
+	if out := p.out.String(); !strings.Contains(out, "session "+id+" is already being streamed") || strings.Contains(out, "answered") {
+		t.Fatalf("the plain resume attached, or didn't go the passive way; it printed:\n%s", out)
+	}
+	attached := 0
+	for _, k := range r.kinds(id) {
+		if k == "terminal.attached" {
+			attached++
+		}
+	}
+	if attached != 1 {
+		t.Fatalf("%d terminals attached, want the first only", attached)
+	}
+	b := r.start("claude:"+id, "--console")
+	b.see("answered")
+	b.send("/exit")
+	if code := b.exit(); code != 0 {
+		t.Fatalf("exit %d; printed:\n%s", code, b.out)
+	}
 }

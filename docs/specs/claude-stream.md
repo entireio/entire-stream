@@ -40,8 +40,9 @@ In:
   terminal; `entire stream list`.
 - `entire stream claude --console`: Claude headless under a session host,
   the one exception to passive observation ([below](#entire-stream-claude---console));
-  a plain `entire stream claude:<id>` only looks, read-only, for that
-  session's console host to reattach to.
+  `entire stream claude:<id> --console` reattaches to that session's
+  console host. A plain `entire stream claude:<id>` (no `--console`) never
+  looks for a console host: it is the passive stream, as before the console.
 - Each successful edit as a `files.edited` event (`sessionsource/6`), and
   `entire stream list --live [--touching [paths…]]`: the repo's live
   sessions, or those that edited given files ([below](#live-sessions-touching-files)).
@@ -1106,7 +1107,7 @@ session host, and the terminal shows it.
    option's separate value that looks like a cluster, `--append-system-prompt
    -cx`, is refused too: give it as `--append-system-prompt=-cx`), and a
    `--resume` whose value is not a session id ("not a session id:
-   <value>", quoted and escaped, as without `--console`), checks `claude
+   <value>", quoted and escaped), checks `claude
    --version` against
    `claude.MinConsoleVersion` (`claude_version` otherwise), and starts the
    session's host: this binary again with the same arguments and
@@ -1131,7 +1132,7 @@ session host, and the terminal shows it.
    code, 405) fails with "--console needs a newer Entire server; stream
    without --console until it has one", another host online with
    `already_running` ("running on <machine>: reattach there with `entire
-   stream claude:<id>`"), someone else's session (`403 not_owner`) with
+   stream claude:<id> --console`"), someone else's session (`403 not_owner`) with
    `login_expired` ("Signed in to Entire as a different account: run
    `entire login` as yourself."; the account is never shown, nor sent),
    no push access to the repo (a 403 without that code) with "your
@@ -1227,7 +1228,7 @@ session host, and the terminal shows it.
    report after the last prompt, the session ends, saying so (follow-up
    139: a per-prompt acknowledgement instead). There is no absolute bound:
    a Claude that never reports leaves the terminal waiting (Ctrl-C has no
-   turn to stop; `entire stream claude:<id>` from another terminal, then
+   turn to stop; `entire stream claude:<id> --console` from another terminal, then
    `/exit`, ends it). So piped
    prompts run to their end, and no host is left running that nobody can
    type to. It ends the session even with other terminals attached, on
@@ -1272,17 +1273,21 @@ session host, and the terminal shows it.
    after; the streams resume on the same stream with the same seqs.
 7. Detach and reattach. `/detach`, in any case (or Ctrl-D on an empty
    line at a terminal) leaves the session running in its host: the terminal says
-   "Detached: the session keeps running; `entire stream claude:<id>`
-   reattaches." and exits 0.
+   "Detached: the session keeps running; `entire stream claude:<id>
+   --console` reattaches." and exits 0.
    The hosts of this user register in the per-user folder's `hosts/`
-   (session, socket, pid), and `entire stream claude:<id>`, with or
-   without `--console`, from any folder, attaches to the session's host
-   when it runs on this machine (an entry whose process is gone, or whose
-   socket's lock no host holds, a pid another process reused, is ignored,
-   and the session starts as usual). Without `--console` that
-   look, and `entire stream list`'s marking a session `console`, are the
-   console's reach into the passive stream, and they only read: it creates no folder and removes no entry (a crashed host's
-   entry stays until the session's next host replaces it). Several terminals may be
+   (session, socket, pid), and `entire stream claude:<id> --console`, from
+   any folder, attaches to the session's host when it runs on this machine
+   (an entry whose process is gone, or whose socket's lock no host holds,
+   a pid another process reused, is ignored, and a new host resumes the
+   session). A plain `entire stream claude:<id>` (no `--console`) never
+   looks for a host: it runs `claude --resume <id>` and streams it as it
+   did before the console (a session a host still runs is then refused by
+   the stream's lock on it, as any session another run streams).
+   `entire stream list`'s marking a session `console` is the console's one
+   reach into the passive commands, and it only reads: it creates no
+   folder and removes no entry (a crashed host's entry stays until the
+   session's next host replaces it). Several terminals may be
    attached at once: each reads the one message list at its own pace,
    from the state and the newest 5,000 entries; any of them answers a
    permission, the first answer wins. A terminal that detaches as the
@@ -1296,8 +1301,8 @@ session host, and the terminal shows it.
    whose host went without a word (it crashed) says "the session's host
    went away; resume it with `entire stream claude:<id> --console`".
    Arguments beside a session whose host runs here (`claude:<id>
-   --model x`, with or without `--console`) are refused: reattach with
-   `entire stream claude:<id>` alone.
+   --console --model x`) are refused: reattach with `entire stream
+   claude:<id> --console` alone.
 8. A host killed (no `End`): the watcher, this binary again beside Claude
    in a session of its own, stops Claude's process group within about a
    second (SIGTERM, then SIGKILL); on Linux Claude's Pdeathsig is the
@@ -1643,7 +1648,8 @@ stderr gets, after a blank line, `Start
 streaming one: entire stream <SESSION> (quit it in its agent first)`
 (below): the table stays the only output. When a listed session is a
 console's, stderr gets `Reattach to a console session (STREAMER console):
-entire stream <SESSION>` too, which attaches the terminal to its host. A
+entire stream <SESSION> --console` too, which attaches the terminal to its
+host (without `--console`, the ref is the plain stream's resume). A
 session `running` can't be resumed (its run holds it), and whether the
 agent still has a `stopped` one open is not known (follow-up 115).
 Whether the stream was closed is not shown, nor whether the agent itself
@@ -1979,7 +1985,7 @@ run the built binary with a fake `claude` and `entire` on `PATH` against
 | Two terminals end to end, one answer recorded, the other's late answer refused, not a prompt | `e2e.TestConsoleTwoTerminals` |
 | Crash takeover: the watcher stops Claude; the next host waits for offline (said once), then takes over; this machine's name without a host of the session that left its socket or entry here is refused at once; the crashed host's terminal says how to resume | `console.TestTakeover*`, `TestClaim*`, `TestHostRanHere`, `TestLeaveRegistryKeepsTheTraceUntilTakenOver`, `TestHostGoneSaysHowToResume`, `e2e.TestConsoleCrashTakeover` |
 | A host whose process is gone is not reattached, nor its entry removed | `console.TestRegistryIgnoresAHostThatIsGone` |
-| A plain `claude:<id>` looks for a console host without creating a folder, and only a held lock makes an entry a host; a reattached terminal's input at its end detaches | `stream/claude.TestPlainResumeCreatesNoConsoleFolder`, `console.TestFindHostNeedsItsLockHeld`, `TestReattachedInputEndDetaches` |
+| A plain `claude:<id>` never looks for a console host (no folder made) and doesn't attach to one that runs (the passive stream refuses the session the host streams; `--console` attaches), and only a held lock makes an entry a host; a reattached terminal's input at its end detaches | `stream/claude.TestPlainResumeCreatesNoConsoleFolder`, `e2e.TestPlainResumeDoesNotAttach`, `console.TestFindHostNeedsItsLockHeld`, `TestReattachedInputEndDetaches` |
 | `/detach` answered `detached`, the session goes on; Ctrl-D on an empty line detaches (after a Ctrl-C too); a held socket's probe | `console.TestDetach`, `TestViewCtrlDDetaches`, `TestAnswers` |
 | Keep-awake follows the turns, never blocking the loop; an inhibitor that exits is given up on | `console.TestKeepAwakeFollowsTheTurns`, `TestKeepAwakeGivesUpOnAnInhibitorThatExits` |
 | A host's start pipe: closed before the attach ends it, after the attach's byte it doesn't; a start refused is retried with a fresh command | `console.TestWatchStartPipe`, `TestStartWithFallback`, `TestStartDetachedInAJobWithoutBreakaway` (Windows) |

@@ -51,7 +51,7 @@ const rootAbout = `Stream Claude Code, Pi, Droid, Cursor, Codex and OpenCode ses
 entire stream <agent>:<session-id> [flags] [-- agent-args…] resumes a session
 'entire stream list' shows and streams it, as the agent's command does:
   claude:<id>  is  entire stream claude -- --resume <id>  (droid:, cursor: the same;
-               a console session whose host runs here: reattaches to it)
+               claude:<id> --console reattaches to a console session whose host runs here)
   pi:<id>      is  entire stream pi -- --session <id>  (opencode: the same)
   codex:<id>   is  entire stream codex -- resume <id>`
 

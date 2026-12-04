@@ -174,7 +174,7 @@ func TestConsoleRefusedWhileRunningElsewhere(t *testing.T) {
 	if code := x.exit(); code != 1 {
 		t.Fatalf("exit %d; printed:\n%s", code, x.out)
 	}
-	if want := "running on other-machine: reattach there with `entire stream claude:" + id + "`"; !strings.Contains(x.out.String(), want) {
+	if want := "running on other-machine: reattach there with `entire stream claude:" + id + " --console`"; !strings.Contains(x.out.String(), want) {
 		t.Fatalf("printed:\n%s\nwant %s", x.out, want)
 	}
 	if args := r.claude.Args(t); args != nil {

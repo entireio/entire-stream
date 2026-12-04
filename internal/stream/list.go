@@ -238,7 +238,7 @@ func runList(ctx context.Context, args []string, out, errout io.Writer) error {
 const listHint = "Start streaming one: entire stream <SESSION> (quit it in its agent first)"
 
 // consoleHint, after the list, is what a console session's ref does.
-const consoleHint = "Reattach to a console session (STREAMER console): entire stream <SESSION>"
+const consoleHint = "Reattach to a console session (STREAMER console): entire stream <SESSION> --console"
 
 // changedAfter is, for a stream saved without its source position, how
 // much later than its state a transcript must be written to count as

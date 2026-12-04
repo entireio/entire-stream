@@ -24,7 +24,7 @@ type Listed struct {
 	// (OpenCode's "last export failed").
 	Lacks string
 	// Console: the session's console host runs on this machine, and its
-	// ref reattaches a terminal to it.
+	// ref with --console reattaches a terminal to it.
 	Console bool
 }
 

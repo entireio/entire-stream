@@ -16,7 +16,7 @@ import (
 )
 
 // The registry of this user's running hosts, one file each in the per-user
-// folder's hosts/ (<socket's name>.json): what `entire stream <agent>:<id>`
+// folder's hosts/ (<socket's name>.json): what `entire stream <agent>:<id> --console`
 // reattaches to, from any folder.
 
 // hostEntry is a running host, as its registry file says.
@@ -137,7 +137,7 @@ func hostRanHere(session string) bool {
 }
 
 // HostRunsHere reports whether session's console host runs on this machine.
-// It creates and removes nothing: the plain stream's resume asks it too.
+// It creates and removes nothing: `entire stream list` asks it too.
 func HostRunsHere(session string) bool {
 	_, ok := findHost(session)
 	return ok

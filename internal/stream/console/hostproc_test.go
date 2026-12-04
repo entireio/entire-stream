@@ -115,7 +115,7 @@ func TestHandshakeIsEscaped(t *testing.T) {
 	}
 	var out strings.Builder
 	PrintFailure(&out, *f, claudeNames)
-	if want := "running on evil\\u202e^G: reattach there with `entire stream claude:`\n"; out.String() != want {
+	if want := "running on evil\\u202e^G: reattach there with `entire stream claude: --console`\n"; out.String() != want {
 		t.Fatalf("printed %q, want %q", out.String(), want)
 	}
 	if socket, f, end, err := handshakeLine(hsReady+"/run/s.sock", nil); socket != "/run/s.sock" || f != nil || !end || err != nil {

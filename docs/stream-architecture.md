@@ -705,7 +705,10 @@ entire-api's host routes for the session's page (read-only in trail A).
 **Interface:** `Driver` (`Start`, `Prompt`, `Interrupt`, `Answer`, `End`,
 `Done`, `Exit`) and its `Report`s, which an agent's command implements
 over its agent package (`internal/stream/claude` over `internal/claude`'s
-`Headless`); `IsHost`, `StartHost` (+ `StartedHost.Attach`), `RunHost`,
+`Headless`); `IsHost`, `StartHost` (+ `StartedHost.Attach`), `RunHost`, `Reattach`
+(`claude:<id> --console` when the session's host runs on this machine;
+only `--console` calls it, the plain stream never looks for a host),
+`HostRunsHere` (`list`'s STREAMER `console`, read only),
 `StartAgent`/`StopAgent`/`KillAgent` (the agent's process), `Failure` and
 `PrintFailure` (the catalogue's six kinds), `StartNotice`.
 

@@ -1004,8 +1004,8 @@ Missing features, gaps for less common options, and robustness.
     whose host runs on another machine be taken over from here (the old
     host told to stop driving, Claude there ended or kept local). Why:
     today the second machine is refused ("running on <machine>: reattach
-    there"), and a host replaced after a crash only stops reporting.
-    Where: entire-api (a takeover request the current host honours) and
+    there with `entire stream claude:<id> --console`"), and a host
+    replaced after a crash only stops reporting. Where: entire-api (a takeover request the current host honours) and
     `stream/console` (`run.go`'s registration, the host's refusal
     handling).
 

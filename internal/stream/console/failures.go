@@ -110,7 +110,7 @@ func (f Failure) reported() *livestream.HostFailure {
 // Message is what happened and the fix ("" when there is nothing more to
 // do), in n's names.
 func (f Failure) Message(n Names) (what, fix string) {
-	resume := "`entire stream " + n.Program + ":" + f.SessionID + "`"
+	reattach := "`entire stream " + n.Program + ":" + f.SessionID + " --console`"
 	switch f.Kind {
 	case FailClaudeExited:
 		what = n.Agent + " exited"
@@ -139,7 +139,7 @@ func (f Failure) Message(n Names) (what, fix string) {
 		if f.Superseded {
 			return "A newer host took this session over: " + n.Agent + " keeps running here, but Entire no longer shows it", ""
 		}
-		return "running on " + f.Machine + ": reattach there with " + resume, ""
+		return "running on " + f.Machine + ": reattach there with " + reattach, ""
 	}
 	return string(f.Kind), ""
 }

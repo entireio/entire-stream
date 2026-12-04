@@ -312,10 +312,10 @@ func runView(program, session string, conn net.Conn, in io.Reader, out io.Writer
 	}()
 	code, err := (&view{conn: conn, in: in, out: out, interrupts: sig.interrupts, detachAtEOF: reattached}).run()
 	if s, ok := killed.Load().(string); ok {
-		return false, fmt.Errorf("the terminal was ended (%s); the session keeps running, and `entire stream %s:%s` reattaches", s, program, session)
+		return false, fmt.Errorf("the terminal was ended (%s); the session keeps running, and `entire stream %s:%s --console` reattaches", s, program, session)
 	}
 	if errors.Is(err, errDetached) {
-		fmt.Fprintf(out, "Detached: the session keeps running; `entire stream %s:%s` reattaches.\n", program, session)
+		fmt.Fprintf(out, "Detached: the session keeps running; `entire stream %s:%s --console` reattaches.\n", program, session)
 		return false, nil
 	}
 	if errors.Is(err, errHostGone) {

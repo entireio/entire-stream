@@ -103,7 +103,7 @@ func TestRefuseExtraArgs(t *testing.T) {
 	runs := func(string) bool { return true }
 	none := func(string) bool { return false }
 	if err := refuseExtraArgs(id, []string{"--model", "haiku"}, runs); err == nil ||
-		!strings.Contains(err.Error(), "entire stream claude:"+id+"` alone") {
+		!strings.Contains(err.Error(), "entire stream claude:"+id+" --console` alone") {
 		t.Fatalf("a host runs here, extra args: %v", err)
 	}
 	for name, c := range map[string]struct {
@@ -121,8 +121,9 @@ func TestRefuseExtraArgs(t *testing.T) {
 	}
 }
 
-// A plain claude:<id> (no --console) looks for the session's console host
-// only by reading: no console folder appears.
+// A plain claude:<id> (no --console) never looks for a console host: no
+// console folder appears (e2e.TestPlainResumeDoesNotAttach: it doesn't
+// attach to a host that runs).
 func TestPlainResumeCreatesNoConsoleFolder(t *testing.T) {
 	const id = "11111111-2222-4333-8444-555555555555"
 	dir := streamtest.Checkout(t)
