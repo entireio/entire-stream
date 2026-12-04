@@ -88,7 +88,7 @@ func gitStderr(err error) string {
 func ResolveCheckout(ctx context.Context, cwd string) (*Checkout, error) {
 	repo, err := gitCmd(ctx, cwd, "rev-parse", "--show-toplevel")
 	if err != nil {
-		return nil, fmt.Errorf("run inside a git repository: %w", err)
+		return nil, fmt.Errorf("resolve checkout (run inside a git repository): %w", err)
 	}
 	root, err := gitPath(repo)
 	if err != nil {
