@@ -240,4 +240,8 @@ func TestClaudeRunByClaudeResumesAfterASignal(t *testing.T) {
 		got := e.in.Stored(ownID)
 		return len(got) > 0 && got[len(got)-1] == streamtest.KindClose
 	})
+	streamtest.WaitFor(t, "the background run to end", func() bool { // it writes the stream state to the end
+		_, streamed := agentrun.StreamedBy(e.dir, ownID)
+		return !streamed
+	})
 }

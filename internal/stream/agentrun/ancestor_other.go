@@ -24,3 +24,8 @@ func ProcessExe(context.Context, int) (string, error) {
 func ProcessArgs(context.Context, int) (string, error) {
 	return "", errors.New("reading a process's command line is unix only")
 }
+
+// ProcessDir has no folder here: it uses /proc or lsof (unix only).
+func ProcessDir(context.Context, int) (string, error) {
+	return "", errors.New("reading a process's folder is unix only")
+}

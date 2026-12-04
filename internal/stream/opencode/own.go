@@ -99,10 +99,15 @@ func handedOpenCode(bin string) string {
 // in: OpenCode runs its commands under its server (opencode serve), which
 // the window that started it runs, as its child, or which outlives the
 // window that started it. So the window is the nearest ancestor running
-// opencode but its server, else the one such process working in dir.
+// opencode but its server when it works in dir, else the one such process
+// working in dir.
 func openCodeWindow(ctx context.Context, dir string) (int, error) {
+	// The ancestor counts only when it works in dir: a shared server
+	// started by one window runs the commands of other windows' sessions.
 	if pid := agentrun.AncestorPID(ctx, isOpenCodeWindow); pid != 0 {
-		return pid, nil
+		if cwd, err := agentrun.ProcessDir(ctx, pid); err == nil && agentrun.Resolved(cwd) == agentrun.Resolved(dir) {
+			return pid, nil
+		}
 	}
 	return agentrun.WindowPID(ctx, isOpenCodeWindow, dir)
 }
