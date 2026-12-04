@@ -1357,10 +1357,18 @@ Another agent's run of a command, with no agent arguments, is refused
 (`agentrun.RefuseOtherAgent`), naming that agent's command: a model takes
 itself for the agent it was trained by (Claude in Pi runs `entire stream
 claude`), and the command would launch that agent inside the other's shell
-tool. An agent runs it when its marker is set and it is an ancestor (Codex's
-and OpenCode's services are), so a marker left in a terminal's environment
-(tmux started from an agent) doesn't count; the command's own marker wins.
-Every agent command checks, Droid's and Cursor's too.
+tool. The agent that runs it is the nearest ancestor running an agent's
+program (Codex's and OpenCode's services count), refused when its marker is
+set, so a marker left in a terminal's environment (tmux started from an
+agent) doesn't count; the command's own marker wins. Every agent command
+checks, Droid's and Cursor's too.
+
+Run through an Entire CLI that drops the agents' markers from a plugin's
+environment (before cli#3284, which forwards the seven names above), no
+marker arrives: with `ENTIRE_CLI_VERSION` set and an agent the nearest
+ancestor, the command is refused the same way, saying to update the CLI or
+to quit and resume the session streaming (`entire stream <agent>:<id>`),
+rather than launching the agent inside its own tool.
 
 OpenCode's runs use the opencode they run under (`ownOpenCode`: the
 executable of the nearest ancestor running opencode, its service or

@@ -204,7 +204,7 @@ func copyFile(t *testing.T, from, to string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(to, data, 0o700); err != nil { //nolint:gosec // an executable copy
+	if err := os.WriteFile(to, data, 0o700); err != nil {
 		t.Fatal(err)
 	}
 }

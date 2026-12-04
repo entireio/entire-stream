@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -137,7 +138,7 @@ func TestFollowingOwn(t *testing.T) {
 }
 
 func TestWithoutAgentMarkers(t *testing.T) {
-	got := withoutAgentMarkers([]string{"PATH=/bin", "CLAUDECODE=1", "CODEX_THREAD_ID=x", ownEnv + "=1:s", "OPENCODE_SESSION_ID=y", "PI_CODING_AGENT=true", "HOME=/h"})
+	got := withoutAgentMarkers([]string{"PATH=/bin", "CLAUDECODE=1", "CODEX_THREAD_ID=x", ownEnv + "=1:s", "OPENCODE_SESSION_ID=y", piMarker, "HOME=/h"})
 	if strings.Join(got, " ") != "PATH=/bin HOME=/h" {
 		t.Fatalf("got %v", got)
 	}
@@ -242,6 +243,9 @@ func TestStreamOwnSaysASessionIsAlreadyStreaming(t *testing.T) {
 	}
 }
 
+// piMarker is Pi's marker in the commands it runs.
+const piMarker = "PI_CODING_AGENT=true"
+
 // refuseHelperEnv makes the test binary run RefuseOtherAgent for the
 // command and markers its value names ("<command> NAME=value...") and
 // print the result (TestRefuseOtherAgentHelper).
@@ -255,7 +259,7 @@ func refuseUnder(t *testing.T, parent, command string, markers ...string) string
 	script := filepath.Join(t.TempDir(), parent)
 	// ": done" after it keeps the script alive as the helper's parent.
 	body := "#!/bin/sh\n\"" + os.Args[0] + "\" -test.run='^TestRefuseOtherAgentHelper$'\n: done\n"
-	if err := os.WriteFile(script, []byte(body), 0o700); err != nil { //nolint:gosec // a test script
+	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.CommandContext(t.Context(), script)
@@ -286,22 +290,45 @@ func TestRefuseOtherAgentHelper(t *testing.T) {
 }
 
 // Claude in Pi, taking itself for Claude Code, runs `entire stream claude`:
-// refused, naming Pi's command, rather than launching Claude inside Pi.
+// refused, naming Pi's command, rather than launching Claude inside Pi. The
+// agent is the nearest one above: the test runs under a parent named pi,
+// whatever runs the tests further up (an agent, often).
 func TestRefuseOtherAgent(t *testing.T) {
 	for _, tc := range []struct {
 		name, parent, command string
 		markers               []string
 		want                  string
 	}{
-		{"another agent runs it", "pi", "claude", []string{"PI_CODING_AGENT=true"}, "`entire stream claude` is run by Pi: to stream this Pi session, run `entire stream pi`"},
-		{"its own agent runs it", "pi", "pi", []string{"PI_CODING_AGENT=true"}, "ok"},
-		{"its own marker wins", "pi", "claude", []string{"PI_CODING_AGENT=true", "CLAUDECODE=1"}, "ok"},
-		{"a marker but not that agent above it", "notpi", "claude", []string{"PI_CODING_AGENT=true"}, "ok"},
-		{"no marker", "pi", "claude", nil, "ok"},
+		{"another agent runs it", "pi", claudeProgram, []string{piMarker}, "`entire stream claude` is run by Pi: to stream this Pi session, run `entire stream pi`"},
+		{"its own agent runs it", "pi", "pi", []string{piMarker}, "ok"},
+		{"its own marker wins", "pi", claudeProgram, []string{piMarker, "CLAUDECODE=1"}, "ok"},
+		{"no marker, not through the CLI", "pi", claudeProgram, nil, "ok"},
+		{"an older CLI dropped its marker", "pi", "pi", []string{"ENTIRE_CLI_VERSION=0.13.6"}, "`entire stream pi` is run by Pi, but this Entire CLI (0.13.6) doesn't pass on which session: update the Entire CLI to stream it, or quit Pi and resume the session streaming, `entire stream pi:<session id>` (`entire stream list` shows it)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := refuseUnder(t, tc.parent, tc.command, tc.markers...); got != tc.want {
 				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// Whoever is above: no agent, or one whose marker is missing while
+// another's arrived.
+func TestRefuseOtherAgentWithoutTheAgentAbove(t *testing.T) {
+	pi := slices.IndexFunc(markedAgents, func(a markedAgent) bool { return a.command == "pi" })
+	for _, tc := range []struct {
+		name    string
+		nearest int
+		env     map[string]string
+	}{
+		{"a marker, no agent above", -1, map[string]string{"PI_CODING_AGENT": "true"}},
+		{"through the CLI, no agent above", -1, map[string]string{"ENTIRE_CLI_VERSION": "0.13.6"}},
+		{"the agent above has no marker, another has", pi, map[string]string{"CLAUDECODE": "1", "ENTIRE_CLI_VERSION": "0.13.6"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := refuseOtherAgent("codex", func(name string) string { return tc.env[name] }, func() int { return tc.nearest }); err != nil {
+				t.Fatalf("refused: %v", err)
 			}
 		})
 	}

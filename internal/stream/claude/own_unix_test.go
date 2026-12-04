@@ -213,3 +213,21 @@ func TestClaudeRunByAnotherAgentIsRefused(t *testing.T) {
 		t.Fatalf("streamed %v", ids)
 	}
 }
+
+// Claude runs `entire stream claude` through an Entire CLI that drops its
+// markers (before cli#3284): refused, saying to update the CLI, and no
+// claude is launched in Claude's tool.
+func TestClaudeRunByClaudeThroughAnOlderCLIIsRefused(t *testing.T) {
+	e := newOwnEnv(t)
+	t.Setenv(claudeCodeEnv, "")
+	t.Setenv(claudeIDEnv, "")
+	t.Setenv("ENTIRE_CLI_VERSION", "0.13.6")
+	w := openClaudeWindow(t)
+	out, code := w.result(t)
+	if code != "1" || !strings.Contains(out, "this Entire CLI (0.13.6) doesn't pass on which session: update the Entire CLI") {
+		t.Fatalf("exit %s, printed %q", code, out)
+	}
+	if ids := e.in.IDs(); len(ids) != 0 {
+		t.Fatalf("streamed %v", ids)
+	}
+}
