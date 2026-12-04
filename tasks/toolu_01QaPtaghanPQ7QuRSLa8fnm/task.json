@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01QaPtaghanPQ7QuRSLa8fnm",
+  "agent_id": "a9621063f846ccdb6",
+  "subagent_type": "general-purpose",
+  "task_description": "Spec review W3",
+  "token_usage": {
+    "input_tokens": 10,
+    "cache_creation_tokens": 58235,
+    "cache_read_tokens": 233388,
+    "output_tokens": 1849,
+    "api_call_count": 4
+  },
+  "started_at": "2026-12-04T09:07:19.575728-08:00",
+  "completed_at": "2026-12-04T09:07:29.844199-08:00"
+}

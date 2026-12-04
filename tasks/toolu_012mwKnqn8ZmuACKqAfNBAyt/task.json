@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_012mwKnqn8ZmuACKqAfNBAyt",
+  "agent_id": "a41b3a8f9abc3afa2",
+  "subagent_type": "general-purpose",
+  "task_description": "Trail A review: tester-eyes QA",
+  "token_usage": {
+    "input_tokens": 270,
+    "cache_creation_tokens": 262279,
+    "cache_read_tokens": 25521181,
+    "output_tokens": 68758,
+    "api_call_count": 135
+  },
+  "started_at": "2026-12-03T23:11:50.845463-08:00",
+  "completed_at": "2026-12-03T23:35:36.257012-08:00"
+}

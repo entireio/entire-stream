@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01SQbjdCpsAhKUdGY3c5ehQo",
+  "agent_id": "a7aa43d18e8c98fda",
+  "subagent_type": "general-purpose",
+  "task_description": "Trail A review: adversarial security",
+  "token_usage": {
+    "input_tokens": 104,
+    "cache_creation_tokens": 283025,
+    "cache_read_tokens": 10766889,
+    "output_tokens": 45967,
+    "api_call_count": 52
+  },
+  "started_at": "2026-12-03T23:11:50.845886-08:00",
+  "completed_at": "2026-12-03T23:20:07.286562-08:00"
+}

@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01RpR7ZCBSsxBcM2uPAWNHfw",
+  "agent_id": "a309056315d5f0370",
+  "subagent_type": "general-purpose",
+  "task_description": "Spec review W2",
+  "token_usage": {
+    "input_tokens": 24,
+    "cache_creation_tokens": 71908,
+    "cache_read_tokens": 933167,
+    "output_tokens": 3596,
+    "api_call_count": 12
+  },
+  "started_at": "2026-12-04T09:14:17.093451-08:00",
+  "completed_at": "2026-12-04T09:14:55.840396-08:00"
+}

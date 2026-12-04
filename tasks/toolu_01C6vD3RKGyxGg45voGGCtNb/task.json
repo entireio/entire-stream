@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01C6vD3RKGyxGg45voGGCtNb",
+  "agent_id": "a82297c55e5ee51fa",
+  "subagent_type": "fork",
+  "task_description": "Review entire.io trail A",
+  "token_usage": {
+    "input_tokens": 66,
+    "cache_creation_tokens": 140214,
+    "cache_read_tokens": 3905722,
+    "output_tokens": 21186,
+    "api_call_count": 32
+  },
+  "started_at": "2026-12-03T23:12:09.805157-08:00",
+  "completed_at": "2026-12-03T23:15:16.371436-08:00"
+}

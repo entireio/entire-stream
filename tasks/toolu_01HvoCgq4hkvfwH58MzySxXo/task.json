@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01HvoCgq4hkvfwH58MzySxXo",
+  "agent_id": "ac05ba103f7897850",
+  "subagent_type": "general-purpose",
+  "task_description": "Fix trail A entire.io findings",
+  "token_usage": {
+    "input_tokens": 118,
+    "cache_creation_tokens": 353058,
+    "cache_read_tokens": 6222863,
+    "output_tokens": 25163,
+    "api_call_count": 50
+  },
+  "started_at": "2026-12-04T09:03:48.633938-08:00",
+  "completed_at": "2026-12-04T09:05:54.46155-08:00"
+}
