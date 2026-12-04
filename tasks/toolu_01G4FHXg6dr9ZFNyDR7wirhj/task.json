@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01G4FHXg6dr9ZFNyDR7wirhj",
+  "agent_id": "a72b6affc5152e6d1",
+  "subagent_type": "general-purpose",
+  "task_description": "Write trail A entire.io plan",
+  "token_usage": {
+    "input_tokens": 314,
+    "cache_creation_tokens": 441174,
+    "cache_read_tokens": 41711748,
+    "output_tokens": 178201,
+    "api_call_count": 140
+  },
+  "started_at": "2026-12-03T15:39:26.387211-08:00",
+  "completed_at": "2026-12-03T15:59:36.048181-08:00"
+}

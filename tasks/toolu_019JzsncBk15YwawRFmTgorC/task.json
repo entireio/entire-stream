@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_019JzsncBk15YwawRFmTgorC",
+  "agent_id": "a470f349332a890ac",
+  "subagent_type": "general-purpose",
+  "task_description": "Build trail A entire-api",
+  "token_usage": {
+    "input_tokens": 20,
+    "cache_creation_tokens": 76486,
+    "cache_read_tokens": 784798,
+    "output_tokens": 4839,
+    "api_call_count": 10
+  },
+  "started_at": "2026-12-03T19:29:31.536259-08:00",
+  "completed_at": "2026-12-03T19:30:19.268881-08:00"
+}

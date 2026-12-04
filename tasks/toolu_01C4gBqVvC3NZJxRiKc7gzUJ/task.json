@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01C4gBqVvC3NZJxRiKc7gzUJ",
+  "agent_id": "abdd16fb5ae4fbafb",
+  "subagent_type": "general-purpose",
+  "task_description": "Research how other tools remote-control agents",
+  "token_usage": {
+    "input_tokens": 26,
+    "cache_creation_tokens": 153484,
+    "cache_read_tokens": 1278411,
+    "output_tokens": 14575,
+    "api_call_count": 13
+  },
+  "started_at": "2026-12-03T12:52:49.39666-08:00",
+  "completed_at": "2026-12-03T12:56:18.912591-08:00"
+}

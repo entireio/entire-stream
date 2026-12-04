@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01PPQzH6GjyJA3rUYPgUnZjU",
+  "agent_id": "aeec9c3b811cc94be",
+  "subagent_type": "general-purpose",
+  "task_description": "Write trail A entire-stream plan",
+  "token_usage": {
+    "input_tokens": 586,
+    "cache_creation_tokens": 3173028,
+    "cache_read_tokens": 145042881,
+    "output_tokens": 434692,
+    "api_call_count": 286
+  },
+  "started_at": "2026-12-03T15:39:26.284971-08:00",
+  "completed_at": "2026-12-03T16:52:06.183417-08:00"
+}

@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_014BaLqGkUVBoBvzLAewm9s1",
+  "agent_id": "ad3198b166e9d7caf",
+  "subagent_type": "general-purpose",
+  "task_description": "Final single-pass plan review",
+  "token_usage": {
+    "input_tokens": 70,
+    "cache_creation_tokens": 156289,
+    "cache_read_tokens": 4645593,
+    "output_tokens": 25844,
+    "api_call_count": 35
+  },
+  "started_at": "2026-12-03T16:00:18.900423-08:00",
+  "completed_at": "2026-12-03T16:04:55.777665-08:00"
+}

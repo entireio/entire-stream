@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_012Rf7QqFwUKkKdkE7w36tY1",
+  "agent_id": "a555dc93ed95d9d2f",
+  "subagent_type": "general-purpose",
+  "task_description": "Review changed tasks 5.4, 6.x",
+  "token_usage": {
+    "input_tokens": 68,
+    "cache_creation_tokens": 114715,
+    "cache_read_tokens": 3590589,
+    "output_tokens": 21065,
+    "api_call_count": 34
+  },
+  "started_at": "2026-12-03T16:09:10.315829-08:00",
+  "completed_at": "2026-12-03T16:13:53.433493-08:00"
+}

@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01BxWoQSbnNyWdjFPnGeXgeQ",
+  "agent_id": "a45cb0de3bc017aca",
+  "subagent_type": "general-purpose",
+  "task_description": "Map existing streaming infra vs console",
+  "token_usage": {
+    "input_tokens": 76,
+    "cache_creation_tokens": 207279,
+    "cache_read_tokens": 5664582,
+    "output_tokens": 20075,
+    "api_call_count": 38
+  },
+  "started_at": "2026-12-03T12:52:49.396437-08:00",
+  "completed_at": "2026-12-03T12:56:13.28307-08:00"
+}

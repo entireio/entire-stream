@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01EA1FdcAwsH6uZ3BFti6M5z",
+  "agent_id": "a6386490e8bb36a50",
+  "subagent_type": "Plan",
+  "task_description": "Adversarial design review of redesign",
+  "token_usage": {
+    "input_tokens": 128,
+    "cache_creation_tokens": 597095,
+    "cache_read_tokens": 7611860,
+    "output_tokens": 62658,
+    "api_call_count": 63
+  },
+  "started_at": "2026-12-03T13:07:45.759277-08:00",
+  "completed_at": "2026-12-03T13:15:33.204295-08:00"
+}

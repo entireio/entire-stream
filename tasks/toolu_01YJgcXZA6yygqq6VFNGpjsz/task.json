@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01YJgcXZA6yygqq6VFNGpjsz",
+  "agent_id": "afae5b43989dfb1ef",
+  "subagent_type": "general-purpose",
+  "task_description": "Merge main into API and web branches",
+  "token_usage": {
+    "input_tokens": 102,
+    "cache_creation_tokens": 115281,
+    "cache_read_tokens": 4745987,
+    "output_tokens": 18141,
+    "api_call_count": 51
+  },
+  "started_at": "2026-12-03T12:21:41.250385-08:00",
+  "completed_at": "2026-12-03T12:31:04.870171-08:00"
+}

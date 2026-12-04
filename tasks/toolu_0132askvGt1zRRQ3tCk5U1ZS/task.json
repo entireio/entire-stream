@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_0132askvGt1zRRQ3tCk5U1ZS",
+  "agent_id": "a214294b6160e9b67",
+  "subagent_type": "general-purpose",
+  "task_description": "Fresh review chunks 1-2",
+  "token_usage": {
+    "input_tokens": 56,
+    "cache_creation_tokens": 143580,
+    "cache_read_tokens": 3654835,
+    "output_tokens": 25241,
+    "api_call_count": 28
+  },
+  "started_at": "2026-12-03T15:40:54.493593-08:00",
+  "completed_at": "2026-12-03T15:45:19.681473-08:00"
+}

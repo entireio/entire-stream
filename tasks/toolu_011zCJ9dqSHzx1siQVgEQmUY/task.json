@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_011zCJ9dqSHzx1siQVgEQmUY",
+  "agent_id": "acaa77e67028aa046",
+  "subagent_type": "general-purpose",
+  "task_description": "Review chunk 6 and appendix",
+  "token_usage": {
+    "input_tokens": 74,
+    "cache_creation_tokens": 184503,
+    "cache_read_tokens": 5642356,
+    "output_tokens": 39656,
+    "api_call_count": 37
+  },
+  "started_at": "2026-12-03T15:24:22.250672-08:00",
+  "completed_at": "2026-12-03T15:30:48.811719-08:00"
+}

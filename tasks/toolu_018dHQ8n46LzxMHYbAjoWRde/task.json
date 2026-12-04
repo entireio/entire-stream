@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_018dHQ8n46LzxMHYbAjoWRde",
+  "agent_id": "a369c2682d0414364",
+  "subagent_type": "general-purpose",
+  "task_description": "Build trail A entire-stream",
+  "token_usage": {
+    "input_tokens": 14,
+    "cache_creation_tokens": 70990,
+    "cache_read_tokens": 505139,
+    "output_tokens": 3485,
+    "api_call_count": 7
+  },
+  "started_at": "2026-12-03T19:30:05.282011-08:00",
+  "completed_at": "2026-12-03T19:30:41.03146-08:00"
+}

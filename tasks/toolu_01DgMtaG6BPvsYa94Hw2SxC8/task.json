@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01DgMtaG6BPvsYa94Hw2SxC8",
+  "agent_id": "aec3c9d0fc52f7f3b",
+  "subagent_type": "general-purpose",
+  "task_description": "Simulate trail monitors on the plan",
+  "token_usage": {
+    "input_tokens": 52,
+    "cache_creation_tokens": 563239,
+    "cache_read_tokens": 2466453,
+    "output_tokens": 47093,
+    "api_call_count": 26
+  },
+  "started_at": "2026-12-03T13:07:45.882103-08:00",
+  "completed_at": "2026-12-03T13:11:19.90137-08:00"
+}
