@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01M5FToLk2ZsqVQduAspcAvE",
+  "agent_id": "a444e59890fbd3d9a",
+  "subagent_type": "general-purpose",
+  "task_description": "Spec review of items 1,2,5",
+  "token_usage": {
+    "input_tokens": 52,
+    "cache_creation_tokens": 101549,
+    "cache_read_tokens": 2311133,
+    "output_tokens": 8344,
+    "api_call_count": 24
+  },
+  "started_at": "2026-12-04T14:40:14.426108-08:00",
+  "completed_at": "2026-12-04T14:41:19.836367-08:00"
+}
