@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01AJEvUCdrTr9jenexNDedmH",
+  "agent_id": "a92b4e6c1bd57c4a8",
+  "task_description": "Spec review T1+T2",
+  "token_usage": {
+    "input_tokens": 16,
+    "cache_creation_tokens": 93228,
+    "cache_read_tokens": 564168,
+    "output_tokens": 5487,
+    "api_call_count": 8
+  },
+  "started_at": "2026-12-04T09:45:54.40999-08:00",
+  "completed_at": "2026-12-04T09:46:42.709672-08:00"
+}

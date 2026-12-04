@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01PD1hqoNkipAQVyHZ8SC8Ts",
+  "agent_id": "a9bfa06ac67359b71",
+  "subagent_type": "superpowers:code-reviewer",
+  "task_description": "Code review T1+T2",
+  "token_usage": {
+    "input_tokens": 22,
+    "cache_creation_tokens": 88864,
+    "cache_read_tokens": 942764,
+    "output_tokens": 15425,
+    "api_call_count": 11
+  },
+  "started_at": "2026-12-04T09:46:58.411871-08:00",
+  "completed_at": "2026-12-04T09:50:43.680592-08:00"
+}
