@@ -534,7 +534,12 @@ session of the launch folder, which the command repeats in the summary.
   files, then its files, its continuations and, while codex runs, other
   new first files; each reaction to its debounced Events reads the
   session's files and calls `Changed` when they grew, other files of a
-  folder never read once the session is known. When codex exits, trigger's
+  folder never read once the session is known. Every second the
+  session's files' sizes are also looked at, and a change is reacted to
+  as an Event is: Codex keeps its rollout open while it runs, and on
+  Windows a write through a handle kept open notifies nothing until it is
+  closed, so without it the first prompt (and every later step) was only
+  read once codex exited. When codex exits, trigger's
   settle; a turn still running then (`turns`: a file of the session whose last
   mark is `task_started`, not `task_complete` or `turn_aborted`, which
   Codex 0.167's daemon finishes after its TUI exits) is drained: each tick
