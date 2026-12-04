@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01SDFGmsqgeNAz8VdHorhyeK",
+  "agent_id": "a6ec4b1c464efbf14",
+  "subagent_type": "superpowers:code-reviewer",
+  "task_description": "Code review contract batch",
+  "token_usage": {
+    "input_tokens": 62,
+    "cache_creation_tokens": 268413,
+    "cache_read_tokens": 3330372,
+    "output_tokens": 22498,
+    "api_call_count": 29
+  },
+  "started_at": "2026-12-04T13:16:08.896845-08:00",
+  "completed_at": "2026-12-04T13:20:00.238192-08:00"
+}

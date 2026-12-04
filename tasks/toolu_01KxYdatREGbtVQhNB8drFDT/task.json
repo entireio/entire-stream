@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01KxYdatREGbtVQhNB8drFDT",
+  "agent_id": "a5879b2488ed8afb0",
+  "task_description": "Spec review contract batch",
+  "token_usage": {
+    "input_tokens": 24,
+    "cache_creation_tokens": 129353,
+    "cache_read_tokens": 1178961,
+    "output_tokens": 9081,
+    "api_call_count": 12
+  },
+  "started_at": "2026-12-04T13:14:31.229325-08:00",
+  "completed_at": "2026-12-04T13:15:55.778051-08:00"
+}
