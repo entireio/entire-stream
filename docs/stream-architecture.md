@@ -724,7 +724,10 @@ message list (one numbered list, the newest 5,000 entries plus the open
 permissions and the status; a slow terminal lags and is never dropped),
 and the transcript follower. What the host reports to entire-api is
 redacted first, as the transcript is: permission summaries, task
-commands, subagent descriptions and the agent's last stderr line. The login wait: the stream client's
+commands, subagent descriptions and the agent's last stderr line. The login wait (the host's stream starts with
+`agentrun.StartConsoleStreaming`, the console's only: the passive commands'
+`StartStreaming` streams with the checkout's own credentials, as before the
+console): the stream client's
 credentials return from `RefreshToken` only once a probe with the new
 token succeeded (one shared wait; each caller's context still ends its
 own), so the ingest's 401 handling resumes the same streams. The per-user
@@ -759,7 +762,9 @@ its own, `internal/stream/<agent>` (`claude`, `pi`, `droid`, `cursor`,
 cobra subcommand, flags and `-h`, the reading of the agent's arguments
 (`args.go`), its run and `List`. They share
 `internal/stream/agentrun` (the checkout, the state folder, `StartStreaming`,
-`Launch`, `Status` and the logs), which knows no agent. The
+`Launch`, `Status` and the logs), which knows no agent;
+`StartConsoleStreaming`, the console's only, is `StartStreaming` with the
+console's login wait as the client's credentials. The
 root package, `internal/stream`, is the cobra root (it does nothing itself,
 so it lists the subcommands), `list`, which gathers every agent's
 sessions, and `version`. A new agent is a new package next to them, added

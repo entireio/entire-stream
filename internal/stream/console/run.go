@@ -136,8 +136,8 @@ func RunHost(ctx context.Context, c RunConfig) error {
 			}
 		},
 	}
-	s, err := agentrun.StartStreaming(ctx, c.Options, c.Project, c.SessionID, c.Status, "entire stream "+c.Program+" --console",
-		agentrun.WithCredentials(func(inner livestream.Credentials) livestream.Credentials { lw.inner = inner; return lw }))
+	s, err := agentrun.StartConsoleStreaming(ctx, c.Options, c.Project, c.SessionID, c.Status, "entire stream "+c.Program+" --console",
+		func(inner livestream.Credentials) livestream.Credentials { lw.inner = inner; return lw })
 	switch {
 	case errors.Is(err, entireapi.ErrRepoNotOnboarded):
 		return fail(Failure{Kind: FailRepoNotOnboarded})

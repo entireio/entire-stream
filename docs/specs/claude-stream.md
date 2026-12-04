@@ -1127,7 +1127,9 @@ session host, and the terminal shows it.
    `<temp>/entire-stream-<uid>`, 0700 and this user's, refused otherwise;
    the socket 0600, one host per session through its lock), starts the
    transcript stream as `entire stream claude` does, with the console's
-   login wait as its credentials, and registers with entire-api before
+   login wait as its credentials (`agentrun.StartConsoleStreaming`, the
+   console's only; the passive commands' `StartStreaming` is unchanged:
+   `agentrun.TestPassiveStreamRefreshesWithTheCheckoutsToken`), and registers with entire-api before
    Claude starts: a server without the console routes (404 without a
    code, 405) fails with "--console needs a newer Entire server; stream
    without --console until it has one", another host online with
@@ -1967,6 +1969,7 @@ run the built binary with a fake `claude` and `entire` on `PATH` against
 | `host/state` only when it changed, and again once back online, logged in or awake after a sleep; too many pending requests: answered here only; a full control log: no more events or requests, the state still goes; said once | `console.TestHostSendsTheStateOnlyWhenItChanges`, `TestHeartbeatRevivedAfterASleep`, `TestHostTooManyPermissions`, `TestHostControlLogFull`, `TestHostAgainstTheModel` |
 | `claude_exited` carries the checkout's path; `last_error` within 4 KiB | `console.TestHostAgentExitedSendsItsPath`, `TestHostLastErrorFitsFourKiB` |
 | Login wait then resume (same seqs); no login at all told from an expired one | `console.TestLoginWait*`, `TestHostTellsNoLoginFromExpired`, `e2e.TestConsoleLoginExpiryThenResume` |
+| The login wait is the console's only: a passive stream's 401 takes the checkout's new token at once, with no probe | `agentrun.TestPassiveStreamRefreshesWithTheCheckoutsToken` |
 | Secrets stay home: summaries and Claude's stderr redacted, stderr never sent | `console.TestSummarizeRedactsAndCuts`, `TestHostAgentExited` |
 | The six failures and their fixes | `console.TestFailureMessages`, `TestFailureValues` |
 | A refusal for good says plainly why in the console's own words, never the account: someone else's session (not sent either), no push access, a gone session, a server without the console | `console.TestHostRefusedForGood`, `TestFirstRegisterSaysPlainly`, `TestFailureValues`, `e2e.TestConsoleRefusedOnSomeoneElsesSession` |

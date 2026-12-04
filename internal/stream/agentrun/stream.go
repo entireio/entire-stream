@@ -51,17 +51,34 @@ type Streaming struct {
 // "entire stream claude"); a session another run streams fails with a
 // *SessionStreamedError, before the credentials are checked, its detail in
 // the session's log.
-func StartStreaming(ctx context.Context, o Options, project *Checkout, id string, status *Status, command string, opts ...StreamOption) (*Streaming, error) {
+func StartStreaming(ctx context.Context, o Options, project *Checkout, id string, status *Status, command string) (*Streaming, error) {
+	creds := newCredentials(o, project.Repo)
+	return startStreaming(ctx, project, id, status, command, creds, creds)
+}
+
+// StartConsoleStreaming is StartStreaming for the console only (`entire
+// stream claude --console`'s session host; no passive command calls it):
+// its client streams with wrap(the checkout's credentials), the console's
+// login wait, whose RefreshToken returns only a token the server took. The
+// checks before anything starts still use the checkout's own.
+func StartConsoleStreaming(ctx context.Context, o Options, project *Checkout, id string, status *Status, command string,
+	wrap func(livestream.Credentials) livestream.Credentials,
+) (*Streaming, error) {
+	creds := newCredentials(o, project.Repo)
+	return startStreaming(ctx, project, id, status, command, creds, wrap(creds))
+}
+
+// startStreaming is StartStreaming's work, its client streaming with
+// clientCreds: creds itself for every passive command, the console's login
+// wait over creds for StartConsoleStreaming.
+func startStreaming(ctx context.Context, project *Checkout, id string, status *Status, command string,
+	creds *entireapi.Resolver, clientCreds livestream.Credentials,
+) (*Streaming, error) {
 	if err := ensureStateDir(project.Repo); err != nil {
 		return nil, err
 	}
 	if err := project.ExcludeState(ctx); err != nil {
 		return nil, err
-	}
-	creds := newCredentials(o, project.Repo)
-	var clientCreds livestream.Credentials = creds
-	for _, opt := range opts {
-		clientCreds = opt(clientCreds)
 	}
 	client := livestream.NewClient(livestream.Config{
 		Credentials: clientCreds,
@@ -104,16 +121,6 @@ func StartStreaming(ctx context.Context, o Options, project *Checkout, id string
 		},
 	}
 	return &Streaming{Client: client, Starter: starter}, nil
-}
-
-// StreamOption changes what StartStreaming's client streams with.
-type StreamOption func(livestream.Credentials) livestream.Credentials
-
-// WithCredentials makes the client use wrap(the checkout's credentials): the
-// console's login wait (its RefreshToken returns only a token the server
-// took). The checks before anything starts still use the checkout's own.
-func WithCredentials(wrap func(livestream.Credentials) livestream.Credentials) StreamOption {
-	return wrap
 }
 
 // newCredentials is the token and target of checkout repo, for login
