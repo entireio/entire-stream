@@ -53,25 +53,31 @@ type Streaming struct {
 // the session's log.
 func StartStreaming(ctx context.Context, o Options, project *Checkout, id string, status *Status, command string) (*Streaming, error) {
 	creds := newCredentials(o, project.Repo)
-	return startStreaming(ctx, project, id, status, command, creds, creds)
+	return startStreaming(ctx, project, id, status, command, redactionNotApplied, creds, creds)
 }
+
+// redactionNotApplied is the passive commands' word on redaction in their
+// status line.
+const redactionNotApplied = "secrets redacted (built-in rules; the repo's redaction settings are not applied yet)"
 
 // StartConsoleStreaming is StartStreaming for the console only (`entire
 // stream claude --console`'s session host; no passive command calls it):
 // its client streams with wrap(the checkout's credentials), the console's
 // login wait, whose RefreshToken returns only a token the server took. The
-// checks before anything starts still use the checkout's own.
-func StartConsoleStreaming(ctx context.Context, o Options, project *Checkout, id string, status *Status, command string,
+// checks before anything starts still use the checkout's own. redaction is
+// the status line's word on redaction: the console applies the repo's
+// redaction settings itself (console.ConfigureRedaction).
+func StartConsoleStreaming(ctx context.Context, o Options, project *Checkout, id string, status *Status, command, redaction string,
 	wrap func(livestream.Credentials) livestream.Credentials,
 ) (*Streaming, error) {
 	creds := newCredentials(o, project.Repo)
-	return startStreaming(ctx, project, id, status, command, creds, wrap(creds))
+	return startStreaming(ctx, project, id, status, command, redaction, creds, wrap(creds))
 }
 
 // startStreaming is StartStreaming's work, its client streaming with
 // clientCreds: creds itself for every passive command, the console's login
 // wait over creds for StartConsoleStreaming.
-func startStreaming(ctx context.Context, project *Checkout, id string, status *Status, command string,
+func startStreaming(ctx context.Context, project *Checkout, id string, status *Status, command, redaction string,
 	creds *entireapi.Resolver, clientCreds livestream.Credentials,
 ) (*Streaming, error) {
 	if err := ensureStateDir(project.Repo); err != nil {
@@ -107,7 +113,7 @@ func startStreaming(ctx context.Context, project *Checkout, id string, status *S
 		return nil, err
 	}
 	if apiURL != "" {
-		status.Printf("streaming %s sessions of %s to %s (repo %s); secrets redacted (built-in rules; the repo's redaction settings are not applied yet)", status.agent, project.Repo, apiURL, repoID)
+		status.Printf("streaming %s sessions of %s to %s (repo %s); %s", status.agent, project.Repo, apiURL, repoID, redaction)
 	}
 	starter := &LinkStarter{
 		Starter: sessionsource.NewStarter(client, sessionsource.Options{

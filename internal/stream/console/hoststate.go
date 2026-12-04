@@ -80,7 +80,7 @@ func (h *host) permissionAsked(p Permission) {
 		return // reported twice, or with no id to answer by
 	}
 	summary, truncated, redacted := summarize(p.Summary)
-	tool := cutBytes(p.Tool, 256)
+	tool := redactCut(p.Tool, 256)
 	view := PermissionView{RequestID: p.RequestID, Tool: tool, Summary: summary, Subagent: p.Subagent}
 	asked := &openPermission{view: view}
 	h.perms[p.RequestID] = asked
@@ -138,7 +138,7 @@ func hostTasks(ts []Task) []livestream.HostTask {
 	out := []livestream.HostTask{}
 	total := 0
 	for _, t := range ts {
-		command, _ := redactLine(t.Command)
+		command, _ := redactText(t.Command)
 		cmd := []rune(command)
 		if len(cmd) > maxTaskCmd {
 			cmd = cmd[:maxTaskCmd]
@@ -166,7 +166,7 @@ func hostSubagents(ss []Subagent) []livestream.HostSubagent {
 			break
 		}
 		out = append(out, livestream.HostSubagent{ID: cutBytes(s.ID, maxIDBytes), Description: redactCut(s.Description, maxDescBytes),
-			Type: cutBytes(s.Type, maxTypeBytes), ToolUseID: cutBytes(s.ToolUseID, maxIDBytes)})
+			Type: redactCut(s.Type, maxTypeBytes), ToolUseID: cutBytes(s.ToolUseID, maxIDBytes)})
 	}
 	return out
 }
@@ -174,7 +174,7 @@ func hostSubagents(ss []Subagent) []livestream.HostSubagent {
 // redactCut is s redacted, then cut: a secret cut in half is no longer
 // recognised, so the order matters.
 func redactCut(s string, n int) string {
-	r, _ := redactLine(s)
+	r, _ := redactText(s)
 	return cutBytes(r, n)
 }
 

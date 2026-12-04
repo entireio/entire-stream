@@ -56,7 +56,7 @@ Deferred (tracked, not forgotten; the first four are in [the follow-ups](../stre
 
 | Item | Why deferred | How it comes back |
 | --- | --- | --- |
-| The repo's redaction settings | Built-in rules are applied (`sessionsource/5`, below); the CLI has no helper yet that loads a repo's config without its git strategy | A small exported CLI helper that loads a repo's redaction config, called before streaming (follow-up 1) |
+| The repo's redaction settings | Built-in rules are applied (`sessionsource/5`, below); the console (`--console`) applies the repo's settings too (its own loader, `console.ConfigureRedaction`, below); the passive commands don't: the CLI has no helper yet that loads a repo's config without its git strategy | A small exported CLI helper that loads a repo's redaction config, called before streaming (follow-up 1) |
 | `turn.start` / `turn.end` | Postponed: the CLI library's turn markers are not settled | New event kinds from the records, format version bump; events keep `turn` 0 until then |
 | Heartbeat (passive streams) | Server has no seq-less liveness signal for a stream (a console host has its own, `host/heartbeat`) | Empty-batch heartbeat proposed by the server side; open passive sessions silent > 1 h drop out of the session list until then (still reachable by ID) |
 | Image externalization | Images stream inline as base64 (see the size caps); they count toward the server's 32 MiB per session | The CLI's image externalization in its adapters (follow-up 7) |
@@ -274,7 +274,8 @@ credential key=value); a secret becomes `REDACTED`. A line is redacted alone,
 as checkpoints redact a transcript line by line, so the events equal those of
 the transcript redacted whole, and the folded records equal what a
 checkpoint stores. The repo's own settings (`.entire/settings.json` custom
-rules, PII) are not applied yet (follow-up 1). A redaction error (the
+rules, PII) are not applied yet by the passive commands (follow-up 1); a
+console session's are (below). A redaction error (the
 scanner degraded, a replacement that did not land) stops the stream with
 `live stream <id> stopped: … transcript line N: not sent, redaction failed:
 …`, reported in the run's status log and its summary; nothing of that line
@@ -1145,7 +1146,28 @@ session host, and the terminal shows it.
    session isn't on entire-api until its transcript stream opens it: the
    host's queue registers first, retrying `404 no_live_session` quietly
    (said after 2 minutes); once registered, that 404 means the session is
-   gone.
+   gone. Before any of it, the host applies the repo's redaction settings
+   (`console.ConfigureRedaction`), as the CLI's
+   `strategy.EnsureRedactionConfigured` does, to its process: the scanner
+   engines (`redaction.betterleaks`, `redaction.goredact`, from
+   `.entire/settings.json` only), PII (`redaction.pii`: `enabled`,
+   `email`, `phone`, `address`, `ip`, `custom_patterns`), inline
+   `redaction.custom_redactions`, `.entire/settings.local.json` merged over
+   them key by key (ignored whole when git tracks it; its scanner keys
+   ignored), and the rule packs in `.entire/redactors/`. The transcript
+   stream (in the same process) and everything the host reports are then
+   redacted with the same rules, and its status line says which
+   ("secrets redacted (built-in rules and the repo's redaction settings: 1
+   custom rule)"). It fails closed: settings that can't be read or parsed
+   (bad JSON, a redaction key the CLI doesn't know, a symlinked `.entire`),
+   a rule or pattern that doesn't compile or matches the empty string, a
+   pack that can't be loaded, or both scanners turned off refuse the
+   session before anything is sent or Claude starts ("the repo's
+   redaction settings can't be applied, so --console doesn't start …",
+   with what to fix). Not applied: the OpenAI Privacy Filter (the CLI runs
+   it only when it condenses or exports, not on its per-turn writes
+   either) and the image keys (stored checkpoints'); a later change of the
+   settings is applied by the next host only (follow-up 1).
 3. The host's loop owns the session's state and never blocks: one writer
    to Claude, one ordered call queue to entire-api (`host/state` when
    what it carries changed, only the latest waiting, and again once back
@@ -1257,10 +1279,16 @@ session host, and the terminal shows it.
    `session_end`), and the state (phase, turn, mode, terminals,
    subagents, background tasks, last error, agent; the last error within
    entire-api's 4 KiB of JSON, its longest values cut at a UTF-8 boundary
-   and marked `…`). The host redacts what
-   it reports with the CLI's built-in rules, as the transcript is: the
-   permission summaries (also cut to 16 KiB), the task commands and the
-   subagent descriptions, before they go to entire-api, and the agent's
+   and marked `…`). The host redacts every text it reports with one
+   function (`redactText`), as the transcript is, with the CLI's built-in
+   rules and the repo's settings (step 2): the permission summaries (also
+   cut to 16 KiB), their tool and asking subagent, the task commands, the
+   subagent descriptions and types, the failure values (the checkout's
+   path, the machine; not the session ID), the machine's name in
+   `host/register` and the agent's version and model, before they go to
+   entire-api (IDs and the permission mode, the agent's own identifiers,
+   are sent as they are; prompts reach entire-api only in the transcript;
+   with the scanners degraded a text is sent as `REDACTED` whole), and the agent's
    last stderr line, which stays on the machine (the terminal's
    `claude_exited` and the session's log; Claude's stderr is never sent).
 6. The login wait: livestream refreshes the token after a 401 and stops a
@@ -1793,7 +1821,8 @@ What a user meets (moved here from the README):
   goes through the CLI's checkpoint redaction (`redact.JSONLBytes`: known
   token shapes, entropy, URL passwords, connection strings, credential
   key=value) before it is sent. The repo's own redaction settings in
-  `.entire/settings.json` (custom rules, PII) are not applied yet. If the
+  `.entire/settings.json` (custom rules, PII) are not applied yet, but by
+  `--console`, which applies them and refuses to start when it can't. If the
   redaction scanner fails, the stream stops rather than send the line.
 - `/clear`, or `/resume` of another conversation inside a running Claude,
   switches to a new session ID that isn't followed; the first session's
@@ -1975,6 +2004,7 @@ run the built binary with a fake `claude` and `entire` on `PATH` against
 | Login wait then resume (same seqs); no login at all told from an expired one | `console.TestLoginWait*`, `TestHostTellsNoLoginFromExpired`, `e2e.TestConsoleLoginExpiryThenResume` |
 | The login wait is the console's only: a passive stream's 401 takes the checkout's new token at once, with no probe | `agentrun.TestPassiveStreamRefreshesWithTheCheckoutsToken` |
 | Secrets stay home: summaries and Claude's stderr redacted, stderr never sent | `console.TestSummarizeRedactsAndCuts`, `TestHostAgentExited` |
+| The repo's redaction settings: a custom rule redacts what the host sends (summary, subagent, task, failure values, model) and the same session's transcript events; settings.local.json merged key by key, its scanner keys ignored, ignored whole when tracked; none: built-ins, said so; settings that can't be applied refuse the console before anything is sent; degraded scanners send nothing of a text | `console.TestHostRedactsWithTheRepoRules`, `TestRedactionSettingsMerge`, `TestRedactionSettingsNone`, `TestRedactionSettingsRefused`, `TestRedactTextWhenScannersDegraded`, `e2e.TestConsoleRedactsWithTheRepoRules`, `e2e.TestConsoleRefusesBrokenRedactionSettings` |
 | The six failures and their fixes | `console.TestFailureMessages`, `TestFailureValues` |
 | A refusal for good says plainly why in the console's own words, never the account: someone else's session (not sent either), no push access, a gone session, a server without the console | `console.TestHostRefusedForGood`, `TestFirstRegisterSaysPlainly`, `TestFailureValues`, `e2e.TestConsoleRefusedOnSomeoneElsesSession` |
 | What a terminal prints of others' text shows control and format characters escaped: the view, the handshake's notices and errors, a failure's values, a log's last line | `console.TestViewPrintsNoControlCharacters`, `TestViewEscapesFormatCharacters`, `TestHandshakeIsEscaped`, `TestLastLineIsEscaped` |

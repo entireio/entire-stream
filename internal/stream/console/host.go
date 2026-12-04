@@ -265,14 +265,14 @@ func (h *host) queueRegister() {
 }
 
 func (h *host) registration() livestream.HostRegister {
-	return livestream.HostRegister{HostID: h.cfg.HostID, Machine: h.cfg.Machine, Agent: h.agent()}
+	return livestream.HostRegister{HostID: h.cfg.HostID, Machine: sentMachine(h.cfg.Machine), Agent: h.agent()}
 }
 
 func (h *host) agent() *livestream.HostAgent {
 	if h.version == "" && h.model == "" {
 		return &livestream.HostAgent{Name: h.cfg.AgentName}
 	}
-	return &livestream.HostAgent{Name: h.cfg.AgentName, Version: cutBytes(h.version, 128), Model: cutBytes(h.model, 128)}
+	return &livestream.HostAgent{Name: h.cfg.AgentName, Version: redactCut(h.version, 128), Model: redactCut(h.model, 128)}
 }
 
 func (h *host) startHeartbeat() {
@@ -552,7 +552,7 @@ func (h *host) exited() {
 		h.turnEnded(TurnFailed) // it died mid-turn
 	}
 	if !h.ending || (x.Code != 0 && !x.Stopped) {
-		detail, _ := redactLine(x.LastLine)
+		detail, _ := redactText(x.LastLine)
 		if detail == "" {
 			detail = fmt.Sprintf("exit status %d", x.Code)
 		}

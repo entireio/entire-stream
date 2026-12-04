@@ -76,6 +76,15 @@ func RunHost(ctx context.Context, c RunConfig) error {
 		what, _ := f.Message(c.Names)
 		return errors.New(what)
 	}
+	// The repo's redaction settings, before anything is sent: what the
+	// host reports and the transcript stream redact with them. Settings
+	// that can't be applied refuse the session rather than send with fewer
+	// rules.
+	redaction, err := ConfigureRedaction(ctx, c.Project.Repo, c.Status.Line)
+	if err != nil {
+		hs.fail(err)
+		return err
+	}
 	started := time.Now()
 	ranHere := hostRanHere(c.SessionID) // read before listen removes a stale socket
 	ln, socket, release, err := listen(ctx, c.SessionID)
@@ -136,7 +145,7 @@ func RunHost(ctx context.Context, c RunConfig) error {
 			}
 		},
 	}
-	s, err := agentrun.StartConsoleStreaming(ctx, c.Options, c.Project, c.SessionID, c.Status, "entire stream "+c.Program+" --console",
+	s, err := agentrun.StartConsoleStreaming(ctx, c.Options, c.Project, c.SessionID, c.Status, "entire stream "+c.Program+" --console", redaction,
 		func(inner livestream.Credentials) livestream.Credentials { lw.inner = inner; return lw })
 	switch {
 	case errors.Is(err, entireapi.ErrRepoNotOnboarded):
@@ -150,7 +159,7 @@ func RunHost(ctx context.Context, c RunConfig) error {
 	client = s.Client
 	defer client.Close()
 
-	reg := livestream.HostRegister{HostID: hostID, Machine: machine, Agent: &livestream.HostAgent{Name: c.AgentName}}
+	reg := livestream.HostRegister{HostID: hostID, Machine: sentMachine(machine), Agent: &livestream.HostAgent{Name: c.AgentName}}
 	registered, f, err := claimSession(ctx, client, realClock{}, func(n int) time.Duration { return client.RetryDelay(n, 0) },
 		started.Add(hostStartWait-startMargin), c.SessionID, reg, ranHere, hs.notice)
 	claimed = f == nil && err == nil
@@ -243,18 +252,29 @@ var (
 	errNoConsole = errors.New("--console needs a newer Entire server; stream without --console until it has one")
 )
 
-// machineName is this machine's name, as host/register's machine (at most
-// 256 characters).
+// machineName is this machine's name (at most 256 characters); what
+// entire-api gets of it is sentMachine's.
 func machineName() string {
 	name, err := os.Hostname()
 	if err != nil || name == "" {
 		return "this machine"
 	}
-	r := []rune(name)
-	if len(r) > 256 {
-		r = r[:256]
+	return cutRunes(name, 256)
+}
+
+// sentMachine is machine as host/register's machine: redacted, then at
+// most 256 characters.
+func sentMachine(machine string) string {
+	r, _ := redactText(machine)
+	return cutRunes(r, 256)
+}
+
+// cutRunes is s cut to at most n characters.
+func cutRunes(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
 	}
-	return string(r)
+	return s
 }
 
 // startPipeClosed is what ends a host whose start pipe closed before a

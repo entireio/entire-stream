@@ -17,8 +17,14 @@ Content the stream must not send, or a stream that silently sends nothing.
    (`sessionsource/5`): each complete line goes through
    `redact.JSONLBytes` before the adapter reads it, a redaction error stops
    the stream, and `stream-replay --check` compares with the redacted
-   transcript (see the spec's event sequence). Left: what the repo's
-   `.entire/settings.json` (and `settings.local.json`) and
+   transcript (see the spec's event sequence). The console (`--console`)
+   applies the repo's settings already, in its host's process only
+   (`internal/stream/console/redaction.go`, `ConfigureRedaction`: its own
+   reading of the few keys, not the CLI's settings package, which pulls in
+   go-git; fail closed), so its reports and its transcript stream redact
+   with them; the OpenAI Privacy Filter is left out there, as the CLI's
+   per-turn writes leave it out. Left: the passive commands apply none of
+   what the repo's `.entire/settings.json` (and `settings.local.json`) and
    `.entire/redactors/` choose: the scanner set (betterleaks, goredact), PII
    detection, inline `custom_redactions` and rule packs. Why: a team that
    added rules for its own secrets or turned on PII gets them in its
@@ -27,11 +33,19 @@ Content the stream must not send, or a stream that silently sends nothing.
    redaction config from a given checkout root and calls the `redact.Configure*`
    setters (today only `strategy.EnsureRedactionConfigured` does, and it
    pulls in the strategy package and go-git and reads the repo of the
-   current folder), called by the agent commands (`stream/agentrun`, `StartStreaming`) once before streaming; then decide
+   current folder), called by the agent commands (`stream/agentrun`, `StartStreaming`) once before streaming, and by the console in place of its own loader; then decide
    whether the stream format includes `redact.ConfigFingerprint()`, so that a
    change to the rules starts a new stream instead of resuming with events
    redacted under other rules (the format already restarts streams when the
-   CLI library changes). Until then betterleaks always runs, so
+   CLI library changes). That fingerprint matters for the console today: a
+   console session resumed by the passive `entire stream claude:<id>`
+   (built-in rules only), or by a console after the settings changed,
+   resumes its stream with events redacted under other rules, the
+   passive one without the repo's rules (the gap this item closes); the
+   format has no fingerprint because the stream's format comes from
+   `sessionsource` (`Transcript.FormatTag`), which the console can't set
+   without changing the passive path. Where: with the passive commands'
+   loader, the fingerprint in the format for every command at once. Until then, for the passive commands, betterleaks always runs, so
    `redact.ErrScannerDegraded` (goredact failing with betterleaks off) does
    not occur; a replacement that did not land
    (`redact.ErrRedactionIncomplete`) still stops a stream. Also: the CLI's redaction pulls in

@@ -2,6 +2,7 @@ package console
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -58,11 +59,15 @@ type Failure struct {
 // maxValueBytes bounds a failure value (the contract's 1,024 bytes).
 const maxValueBytes = 1024
 
-// Values are the failure's non-empty values under the contract's keys.
+// Values are the failure's non-empty values under the contract's keys,
+// redacted (all but the session's ID) as everything sent is (redactText).
 func (f Failure) Values() map[string]string {
 	v := map[string]string{}
 	for k, s := range map[string]string{"session_id": f.SessionID, "path": f.Path, "machine": f.Machine,
 		"version": f.Version, "min_version": f.MinVersion} {
+		if k != "session_id" {
+			s, _ = redactText(s)
+		}
 		if s != "" {
 			v[k] = cutBytes(s, maxValueBytes)
 		}
@@ -147,16 +152,30 @@ func (f Failure) Message(n Names) (what, fix string) {
 // maxSummaryBytes bounds a permission summary (the contract's 16 KiB).
 const maxSummaryBytes = 16 << 10
 
-// redactLine is s with secrets replaced (the CLI's built-in rules, as the
-// transcript stream redacts), and whether anything was.
-func redactLine(s string) (string, bool) {
+// redactText is s with secrets replaced, and whether anything was: the
+// one redaction of every text the host sends to entire-api (permission
+// summaries, task commands, subagent descriptions and types, failure
+// values, the machine's name, the agent's version and model) and of the
+// agent's last stderr line. It redacts as the session's transcript stream
+// does (redact.JSONLBytes, in the same process): the CLI's built-in rules
+// and the repo's redaction settings, once ConfigureRedaction applied them.
+// When the scanners degraded (goredact failing, with betterleaks turned
+// off: redact.ErrScannerDegraded, on which the transcript stream stops),
+// nothing of s is sent: the whole text is the placeholder.
+func redactText(s string) (string, bool) {
 	r := redact.String(s)
+	if _, err := redact.JSONLBytes(nil); errors.Is(err, redact.ErrScannerDegraded) && s != "" {
+		return redactedText, true
+	}
 	return r, r != s
 }
 
+// redactedText is the redact package's placeholder for a secret.
+const redactedText = "REDACTED"
+
 // summarize redacts and cuts a permission summary.
 func summarize(s string) (summary string, truncated, redacted bool) {
-	summary, redacted = redactLine(s)
+	summary, redacted = redactText(s)
 	if len(summary) > maxSummaryBytes {
 		summary, truncated = cutBytes(summary, maxSummaryBytes), true
 	}

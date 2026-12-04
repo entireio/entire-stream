@@ -102,9 +102,10 @@ var layers = []layer{
 		module + "/internal/livestream",
 		module + "/internal/entireapi",
 		module + "/internal/localfs",
+		// the repo's redaction settings, applied to the host's process, and
 		// what the host reports (permission summaries, task commands,
-		// subagent descriptions) and the agent's last stderr line, redacted
-		// as the transcript is
+		// subagent descriptions, failure values) and the agent's last
+		// stderr line, redacted with them as the transcript is
 		"github.com/entireio/cli/redact",
 		"golang.org/x/term", // the terminal's line editing
 		// the socket's peer user, the agent's job object
