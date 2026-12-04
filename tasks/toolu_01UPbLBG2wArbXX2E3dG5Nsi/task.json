@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01UPbLBG2wArbXX2E3dG5Nsi",
+  "agent_id": "ae40aedcddbd7e083",
+  "subagent_type": "superpowers:code-reviewer",
+  "task_description": "Code review T5-T7 batch",
+  "token_usage": {
+    "input_tokens": 104,
+    "cache_creation_tokens": 517172,
+    "cache_read_tokens": 6751085,
+    "output_tokens": 37826,
+    "api_call_count": 49
+  },
+  "started_at": "2026-12-04T11:55:46.890129-08:00",
+  "completed_at": "2026-12-04T12:03:55.933986-08:00"
+}

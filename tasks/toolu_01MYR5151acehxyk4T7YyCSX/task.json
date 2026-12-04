@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01MYR5151acehxyk4T7YyCSX",
+  "agent_id": "a345b6dd300df6905",
+  "task_description": "Spec review T5-T7 batch",
+  "token_usage": {
+    "input_tokens": 52,
+    "cache_creation_tokens": 250322,
+    "cache_read_tokens": 2181528,
+    "output_tokens": 14971,
+    "api_call_count": 22
+  },
+  "started_at": "2026-12-04T11:21:16.755575-08:00",
+  "completed_at": "2026-12-04T11:23:41.599955-08:00"
+}
