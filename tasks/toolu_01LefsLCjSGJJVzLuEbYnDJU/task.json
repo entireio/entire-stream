@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01LefsLCjSGJJVzLuEbYnDJU",
+  "agent_id": "a37a03dd191af852d",
+  "task_description": "Spec review follow-up changes",
+  "token_usage": {
+    "input_tokens": 44,
+    "cache_creation_tokens": 196156,
+    "cache_read_tokens": 1818945,
+    "output_tokens": 13847,
+    "api_call_count": 20
+  },
+  "started_at": "2026-12-03T20:25:26.81088-08:00",
+  "completed_at": "2026-12-03T20:26:49.501896-08:00"
+}

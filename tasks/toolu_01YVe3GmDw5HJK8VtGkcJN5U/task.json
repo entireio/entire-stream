@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01YVe3GmDw5HJK8VtGkcJN5U",
+  "agent_id": "a96fe0de8c8e02d47",
+  "subagent_type": "superpowers:code-reviewer",
+  "task_description": "Quality review follow-up changes",
+  "token_usage": {
+    "input_tokens": 66,
+    "cache_creation_tokens": 225286,
+    "cache_read_tokens": 3198775,
+    "output_tokens": 20782,
+    "api_call_count": 31
+  },
+  "started_at": "2026-12-03T20:30:39.395085-08:00",
+  "completed_at": "2026-12-03T20:33:24.062361-08:00"
+}

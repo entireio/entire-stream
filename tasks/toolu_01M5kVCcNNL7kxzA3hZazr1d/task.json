@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01M5kVCcNNL7kxzA3hZazr1d",
+  "agent_id": "a20ac0b6537406a58",
+  "subagent_type": "superpowers:code-reviewer",
+  "task_description": "Quality review commit 3",
+  "token_usage": {
+    "input_tokens": 24,
+    "cache_creation_tokens": 124289,
+    "cache_read_tokens": 1267209,
+    "output_tokens": 18049,
+    "api_call_count": 12
+  },
+  "started_at": "2026-12-03T21:33:54.281713-08:00",
+  "completed_at": "2026-12-03T21:36:57.985553-08:00"
+}
