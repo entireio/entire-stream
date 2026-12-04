@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01849LRfMJX9iZ8YbZaLd3j6",
+  "agent_id": "a71d210ecce87f133",
+  "subagent_type": "general-purpose",
+  "task_description": "Live end-to-end run of trail A",
+  "token_usage": {
+    "input_tokens": 468,
+    "cache_creation_tokens": 342057,
+    "cache_read_tokens": 51047899,
+    "output_tokens": 111242,
+    "api_call_count": 223
+  },
+  "started_at": "2026-12-04T14:10:56.227087-08:00",
+  "completed_at": "2026-12-04T15:13:40.372473-08:00"
+}
