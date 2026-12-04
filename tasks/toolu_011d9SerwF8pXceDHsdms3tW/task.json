@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_011d9SerwF8pXceDHsdms3tW",
+  "agent_id": "a0e28d8d5f00663b6",
+  "subagent_type": "general-purpose",
+  "task_description": "Spec review G3",
+  "token_usage": {
+    "input_tokens": 26,
+    "cache_creation_tokens": 119444,
+    "cache_read_tokens": 1187256,
+    "output_tokens": 7670,
+    "api_call_count": 13
+  },
+  "started_at": "2026-12-04T10:47:18.627047-08:00",
+  "completed_at": "2026-12-04T10:48:39.675703-08:00"
+}
