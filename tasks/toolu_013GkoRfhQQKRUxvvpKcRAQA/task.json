@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_013GkoRfhQQKRUxvvpKcRAQA",
+  "agent_id": "a5d87e9101d8ec0c3",
+  "subagent_type": "superpowers:code-reviewer",
+  "task_description": "Quality review G1",
+  "token_usage": {
+    "input_tokens": 36,
+    "cache_creation_tokens": 117745,
+    "cache_read_tokens": 1772313,
+    "output_tokens": 19741,
+    "api_call_count": 17
+  },
+  "started_at": "2026-12-04T09:56:28.569089-08:00",
+  "completed_at": "2026-12-04T09:59:35.215268-08:00"
+}
