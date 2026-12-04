@@ -1148,6 +1148,22 @@ Missing features, gaps for less common options, and robustness.
     reports' and the view's). Why: copies of the same small functions.
     Where: `stream/console`, `stream/agentrun`, `livestream`.
 
+- **144. A watched folder costs a descriptor per entry on macOS.**
+    _(Watching)_ What: watch a large session folder on macOS without
+    one open file per entry, or say clearly when the limit is the cause.
+    Why: fsnotify's kqueue backend opens every file of a watched folder
+    (and each new one), so a Droid session folder of more entries than
+    the open-file limit (about 10 000 on GitHub's macOS runners; the
+    limit Go raises to is the system's per-process maximum) fails the
+    watch with "too many open files" instead of streaming, and a folder
+    that grows past it while watched stops the follow with that error.
+    `droid.Follow` refuses a folder already past `maxFolderFiles` (16 384)
+    before watching it, as it would refuse it anyway; one between the
+    limit and the bound, or growing, is not covered. The same holds for
+    every agent's watched folders (Claude's project folder holds every
+    transcript of the project). Where: `internal/trigger` (`filewatch.go`:
+    on macOS, watch the folder alone, or FSEvents), `droid` (`follow.go`).
+
 - **132. The call queue is unbounded during a long outage.** _(Console)_
     What: bound the queue's events (and say what was dropped when
     entire-api is back). Why: a session running for hours offline grows
