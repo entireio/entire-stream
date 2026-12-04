@@ -254,6 +254,15 @@ or relinked between runs changes those events; follow-up 75):
    event per launch follows its `records` event, in record order (below).
    Then a `config` event when they name a new model, then one or more
    `files.edited` events when they complete successful edits (below).
+   Records are sent as the adapter returns them, whatever their op. Since
+   entireio/cli#3278 the Claude, Pi and Codex adapters also return `anchor`
+   records (`transcript.OpAnchor`, `{op: "anchor", id, sourceId, ts,
+   anchor: {session: "<agent>:<agent session id>", turn: "<turn id>"}}`)
+   for the turn anchor the entire CLI injects into each turn's context; they
+   survive the line's redaction unchanged. entire-api stores them with the
+   other records but makes no message of them: no snapshot message, no
+   position, not counted in `messageCount`. Only the agent packages' hooks
+   look into records, and they read tool calls, which anchors don't carry.
 3. Last: `session.close` `{reason: "ended"}`, only when Claude's `SessionEnd`
    arrives. Stopping or crashing the observer never closes the stream.
 
@@ -1997,7 +2006,10 @@ redacts them (`stream-replay --check`):
 2. Every snapshot message ID is a fold key (the record ID: the assistant's
    message ID, `@L<line>` for a user line) of a Convert line; no ID appears
    twice; and its `position` is that key's index in creation order, so order
-   and gaps are checked too. A Convert line may be missing only when the
+   and gaps are checked too. Anchor lines are Convert lines but no messages,
+   as entire-api folds with a CLI that knows no `anchor` op: a key only an
+   anchor record created (or that later records target) is left out of
+   creation order until a message record takes it. A Convert line may be missing only when the
    server renders it as nothing because it has no text and no tool calls (seen
    for a user line whose only text was a system reminder the adapter strips);
    any other missing line fails the check.
@@ -2006,8 +2018,8 @@ redacts them (`stream-replay --check`):
    equal the line's `tool_use` blocks in order: `id`, `name`, `input` (as JSON),
    and the result (`success` renders as type `text`, `error` as `error`, with
    the same output).
-4. `session.messageCount` equals the number of fold keys (it counts messages
-   created, rendered or not), and the session is `closed` with `ended`
+4. `session.messageCount` equals the number of fold keys in creation order
+   (it counts messages created, rendered or not; anchors are none), and the session is `closed` with `ended`
    (unless the session is expected to be open).
 
 ### Local runs against entire-api
@@ -2042,7 +2054,7 @@ For the viewer, `go run ./tools/live-session-fake --context localhost:8180 --api
 
 The CLI pin is also in [the follow-ups](../stream-followups.md).
 
-- `github.com/entireio/cli` is pinned to the nightly tag `v0.13.5-nightly.202611160626.76f1b5129`, its `main` at the merge of entireio/cli#2953 (`transcript.NewCodexRolloutAdapter` and `transcript.CodexItemRolloutDecider`, which `internal/codex` uses; it contains the Pi adapter (#2904), per-call usage and model on the Claude adapter's assistant records (#2858) and on the Codex and Pi converters' lines (#2859, #2862), the adapter export, `result.agent.id` and by-id tool results). Pin the first release tag that contains it (follow-up 16). `mise run lint:pins` fails if a pseudo-version pin is not on its repo's default branch.
+- `github.com/entireio/cli` is pinned to the nightly tag `v0.13.7-nightly.202612040616.f95c480b1`, the first with entireio/cli#3278 (turn anchors: `anchor` records from the Claude, Pi and Codex adapters and the compact transcript's `anchor` line). It contains #2953 (`transcript.NewCodexRolloutAdapter` and `transcript.CodexItemRolloutDecider`, which `internal/codex` uses), the Pi adapter (#2904), per-call usage and model on the Claude adapter's assistant records (#2858) and on the Codex and Pi converters' lines (#2859, #2862), the adapter export, `result.agent.id` and by-id tool results. Pin the first release tag that contains it (follow-up 16). `mise run lint:pins` fails if a pseudo-version pin is not on its repo's default branch.
 - The 32 MiB per-session server cap is a v0 guess; report real session sizes
   if they get close. Seen so far (phase 7): the end-to-end sessions'
   transcripts were 0.2-0.4 MiB, and the largest of 303 local Claude
