@@ -98,16 +98,22 @@ var layers = []layer{
 	// The console (--console): the one exception to passive observation,
 	// driving an agent through the Driver its agent's command implements.
 	{pkg: module + "/internal/stream/console", allowed: []string{
+		module + "/internal/stream/agentrun",
 		module + "/internal/livestream",
+		module + "/internal/entireapi",
+		module + "/internal/localfs",
 		// what the host reports (permission summaries, task commands,
 		// subagent descriptions) and the agent's last stderr line, redacted
 		// as the transcript is
 		"github.com/entireio/cli/redact",
+		"golang.org/x/term",     // the terminal's line editing
+		"golang.org/x/sys/unix", // the socket's peer user
 	}},
 	// Each agent's command uses agentrun and its own agent package, never
-	// another agent's.
+	// another agent's; Claude's also the console.
 	{pkg: module + "/internal/stream/claude", allowed: []string{
 		module + "/internal/stream/agentrun",
+		module + "/internal/stream/console",
 		module + "/internal/claude",
 		cobra,
 	}},
@@ -198,6 +204,7 @@ var shared = []string{
 	module + "/internal/archtest",
 	module + "/internal/agentcontract",
 	module + "/internal/stream/streamtest",
+	module + "/internal/stream/e2e",
 }
 
 // listed is the part of `go list -json` this test reads.

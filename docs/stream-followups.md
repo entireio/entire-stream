@@ -983,6 +983,155 @@ Missing features, gaps for less common options, and robustness.
     each agent's command package (a process check like Codex's
     `otherCodex`), before launch.
 
+- **116. A console for Codex.** _(Console)_ What: `entire stream codex
+    --console`, Codex driven headless (its app-server or `codex exec
+    --json` with approvals on stdin) under the same session host. Why: the
+    console drives only Claude; Codex is a stable-release agent. Where:
+    `internal/codex` (the headless process and its events) and
+    `internal/stream/codex` (a `console.Driver` over it), nothing in
+    `stream/console`.
+
+- **117. A console for OpenCode.** _(Console)_ What: `entire stream
+    opencode --console`, OpenCode driven through `opencode serve`'s HTTP
+    API. Why and where: as 116, in `internal/opencode` and
+    `internal/stream/opencode`.
+
+- **118. A console for Pi.** _(Console)_ What: `entire stream pi
+    --console`, Pi driven over its RPC mode. Why and where: as 116, in
+    `internal/pi` and `internal/stream/pi`.
+
+- **120. A resumed console's conversation so far.** _(Console)_ What: show
+    a session resumed with `--console` its earlier messages, read from its
+    transcript, before the new ones. Why: a reattached terminal gets the
+    host's kept entries, but a host started on a resumed session starts
+    with none, so the terminal begins empty. Where: `internal/claude` (the
+    transcript's messages) and the `Driver` (an optional history), seeding
+    the message list in `stream/console`.
+
+- **123. The headless contract tests' login in the nightly.** _(Console)_
+    What: set `ANTHROPIC_API_KEY` for the Claude job of
+    `agents-nightly.yml` (the workflow passes it when the secret exists).
+    Why: the headless contract tests need a model's reply and skip
+    without a login, so the nightly checks only Claude's version until the
+    secret is set. Where: the repository's secrets.
+
+- **124. The model of entire-api validates less than the server.**
+    _(Console)_ What: make `streamtest.Model` enforce the rest of
+    entire-api's schema (`host/state`'s lists, their caps and
+    `background_tasks`' 64 KiB, `turn_id`'s pattern, `machine`'s and the
+    agent's lengths, an open's `tool`) and its order of checks (the
+    schema's 422 before the session's 404 and 403; the model checks the
+    session first). It already has the event rules, the keys, the
+    first `turn.end`, `last_error`, the permission body's rules and the
+    caps. Why: the host's tests pass against a model that accepts what
+    the server would refuse. Where:
+    `internal/stream/streamtest/consolemodel.go` (`answer`, `checkBody`),
+    with fixtures from entire-api.
+
+- **140. A state sent again after the server ended its turn.**
+    _(Console)_ What: when entire-api settled a silent host offline mid-turn
+    (its `turn.end` `failed`) and the turn went on locally, the host's
+    state sent again on its return still says `active` with that
+    `turn_id`: have the page trust the log's `turn.end` for a turn id
+    that has one, or entire-api refuse to revive a turn it ended (or the
+    host start a new turn id on its return). Why: the page shows the
+    session working on a turn its log says failed. Where: entire.io's
+    console page or entire-api's `host/state`; `stream/console`
+    (`resendState`) for the host's side.
+
+- **125. A failed agent start after registration posts no `ended`.**
+    _(Console)_ What: when `Driver.Start` fails after the host registered,
+    post `host/state` with phase `ended` before the host returns. Why: the
+    session's page shows the host live until it times out offline. Where:
+    `console.RunHost`'s `Driver.Start` error path.
+
+- **126. The sockets' `.lock` files pile up.** _(Console)_ What: remove a
+    session's `<socket>.lock` when its host ends, and prune old ones.
+    Why: each console session leaves one in the per-user folder. Where:
+    `console/socketlock_unix.go` (`claimSocket`'s release).
+
+- **127. The handshake reader goroutine outlives `StartHost`'s failures.**
+    _(Console)_ What: stop the goroutine that reads the host's stdout
+    when `StartHost` returns an error or a timeout. Why: it waits for the
+    pipe's end, which only the host's exit brings. Where:
+    `console/hostproc.go` (`StartHost`).
+
+- **128. The host's stdout is closed, not redirected.** _(Console)_ What:
+    point the host's file descriptor 1 at the null device (`dup2`) once
+    the handshake ends, instead of closing it. Why: a descriptor 1 that
+    is closed is the first one the next `open` returns, so a stray
+    `fmt.Print` could write into a socket or log. Where: `console/run.go`
+    (`handshake`) and `hostproc_unix.go`.
+
+- **129. Refusals the host only logs.** _(Console)_ What: a registration
+    refused with 400, 413 or 422 is only logged and a refused heartbeat
+    stops the presence silently: say both on the terminals. Why: the page
+    shows the session offline with no word on the terminal. Where:
+    `console/host.go`, `console/heartbeat.go`.
+
+- **130. The message list's entries have no size cap.** _(Console)_ What:
+    cap an entry's text, and delete the oldest entries in one slice, not
+    one at a time. Why: a 16 MiB line is kept whole, up to 5,000 times,
+    and trimming is quadratic. Where: `console/msglist.go`.
+
+- **131. The host's loop never finishes if the agent can't end.**
+    _(Console)_ What: when `Driver.End` fails and the agent never exits,
+    end the loop after a bound (kill the agent's process, say so). Why:
+    `/exit` then hangs the host and the command. Where: `console/host.go`
+    (the end's `Driver.End` call).
+
+- **138. A paste that never ends.** _(Console)_ What: when a terminal
+    sends a bracketed paste's start marker and no end marker, end the
+    paste after a bound (a pause in the input, or Enter typed alone), or
+    let Ctrl-C end it. Why: until the end marker comes, the view's input
+    filter and the line editor take Enter, Ctrl-C and Ctrl-D as pasted
+    text, so the terminal can neither send, interrupt nor detach until the
+    view exits. Where: `console/view.go` (`ctrlWatch.filter`).
+
+- **139. A per-prompt acknowledgement for the end of piped input.**
+    _(Console)_ What: end a session whose terminal's input ended once
+    every prompt sent was taken by a turn, from an acknowledgement per
+    prompt (e.g. `--replay-user-messages`, once checked against real
+    Claude), instead of counting turn starts with a 30 s quiet bound; and
+    extend `internal/claude/contract_headless_test.go` to count the
+    init/result lines for back-to-back prompts, a prompt sent mid-turn
+    and `/cost`. Why: Claude may merge queued prompts into one turn, and
+    a local command may start none, so the count can be off and the end
+    then waits for the bound, or a mid-turn prompt run as a turn of its
+    own after a merged one may be cut short; and a background task's turn
+    start can use up a user prompt's count. Where: `internal/claude`
+    (headless output), `console/host.go` (`endIfIdle`).
+
+- **141. One request helper for the host's and the queries' calls.**
+    _(Console)_ What: merge `livestream/host.go`'s retry of a 401 and a
+    `wrong_cell` (`hostPost`/`hostDo`) with `query.go`'s get and read into
+    one helper, and fold `HostError` into the existing error types. Why:
+    the loop was copied; two copies of the token refresh and the cell
+    redirect can drift. Behaviour stays the same and the tests stay
+    green. Where: `livestream` (`host.go`, `query.go`).
+
+- **142. Dead code in the console's first cut.** _(Console)_ What: remove
+    what production doesn't use: `HostRegistration.Web` (return only the
+    error), `PostHostEvents`' batching, ids and `MaxHostEvents` if the
+    host never batches, `OpenPermission`/`ResolvePermission`'s unused
+    results, `CodeHostNotRegistered`, `CodeNoPermission`, `Headless.Err`,
+    the message list's attach and detach counts if unread, and
+    `exitStatus`'s always-nil error. Why: each is a second path to keep
+    in step with no caller. Where: `livestream/host.go`,
+    `internal/claude/headless.go`, `stream/console` (`msglist.go`,
+    `hostproc.go`).
+
+- **143. Small shared helpers.** _(Console)_ What: share
+    `processRunning` with `agentrun`, one `or` (first non-empty) helper,
+    and one set of UTF-8 cut helpers (the failure values', the host's
+    reports' and the view's). Why: copies of the same small functions.
+    Where: `stream/console`, `stream/agentrun`, `livestream`.
+
+- **132. The call queue is unbounded during a long outage.** _(Console)_
+    What: bound the queue's events (and say what was dropped when
+    entire-api is back). Why: a session running for hours offline grows
+    the host's memory with every event. Where: `console/callqueue.go`.
+
 ## Low
 
 Edge cases, checks and tidying.

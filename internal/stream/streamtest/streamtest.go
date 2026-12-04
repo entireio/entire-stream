@@ -247,45 +247,48 @@ func NewIngest(t *testing.T) (*Ingest, string) {
 	t.Helper()
 	in := &Ingest{kinds: map[string][]string{}, bodies: map[string][]json.RawMessage{}, streams: map[string][]string{}}
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /api/v0/repos/{repo}/stream/sessions/{session}/streams/{stream}/events", func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			Events []ingestEvent `json:"events"`
-		}
-		body, err := io.ReadAll(r.Body)
-		if err != nil || json.Unmarshal(body, &req) != nil {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		in.mu.Lock()
-		delay := in.closeDelay
-		in.mu.Unlock()
-		if delay > 0 && slices.ContainsFunc(req.Events, func(e ingestEvent) bool { return e.Kind == KindClose }) {
-			select {
-			case <-time.After(delay):
-			case <-r.Context().Done():
-				return // given up on: nothing stored
-			}
-		}
-		in.mu.Lock()
-		defer in.mu.Unlock()
-		in.requests = append(in.requests, body)
-		id, stream := r.PathValue("session"), r.PathValue("stream")
-		if streams := in.streams[id]; len(streams) == 0 || streams[len(streams)-1] != stream {
-			in.streams[id] = append(in.streams[id], stream)
-			in.kinds[id], in.bodies[id] = nil, nil
-		}
-		for _, e := range req.Events {
-			if e.Seq == len(in.kinds[id])+1 {
-				in.kinds[id] = append(in.kinds[id], e.Kind)
-				in.bodies[id] = append(in.bodies[id], e.Body)
-			}
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]int{"ack": len(in.kinds[id])}) //nolint:errcheck // the client retries
-	})
+	mux.HandleFunc("POST /api/v0/repos/{repo}/stream/sessions/{session}/streams/{stream}/events", in.serve)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return in, srv.URL
+}
+
+// serve stores a request's events in order and acks them.
+func (in *Ingest) serve(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Events []ingestEvent `json:"events"`
+	}
+	body, err := io.ReadAll(r.Body)
+	if err != nil || json.Unmarshal(body, &req) != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	in.mu.Lock()
+	delay := in.closeDelay
+	in.mu.Unlock()
+	if delay > 0 && slices.ContainsFunc(req.Events, func(e ingestEvent) bool { return e.Kind == KindClose }) {
+		select {
+		case <-time.After(delay):
+		case <-r.Context().Done():
+			return // given up on: nothing stored
+		}
+	}
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	in.requests = append(in.requests, body)
+	id, stream := r.PathValue("session"), r.PathValue("stream")
+	if streams := in.streams[id]; len(streams) == 0 || streams[len(streams)-1] != stream {
+		in.streams[id] = append(in.streams[id], stream)
+		in.kinds[id], in.bodies[id] = nil, nil
+	}
+	for _, e := range req.Events {
+		if e.Seq == len(in.kinds[id])+1 {
+			in.kinds[id] = append(in.kinds[id], e.Kind)
+			in.bodies[id] = append(in.bodies[id], e.Body)
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]int{"ack": len(in.kinds[id])}) //nolint:errcheck,errchkjson // the client retries
 }
 
 func (in *Ingest) Stored(id string) []string {

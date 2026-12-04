@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/entireio/entire-stream/internal/entireapi"
 	"github.com/entireio/entire-stream/internal/livestream"
 )
 
@@ -23,7 +24,7 @@ func (c *loginCreds) Token(context.Context) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.token == "" {
-		return "", errors.New("not logged in to Entire")
+		return "", fmt.Errorf("%w (exit status 1); run 'entire login', then start again", entireapi.ErrNotLoggedIn) // as entireapi says it
 	}
 	return c.token, nil
 }
@@ -75,8 +76,14 @@ func newLoginRig(t *testing.T, token string) *loginRig {
 			}
 			return nil
 		},
-		expired: func() { r.note("expired") },
-		back:    func() { r.note("back") },
+		expired: func(noLogin bool) {
+			if noLogin {
+				r.note("no login")
+			} else {
+				r.note("expired")
+			}
+		},
+		back: func() { r.note("back") },
 	}
 	return r
 }
@@ -121,6 +128,24 @@ func TestLoginWaitReturnsOnlyAProvenToken(t *testing.T) {
 	}
 	if probed, said := r.got(); probed != "[stale good]" || said != "[expired back]" {
 		t.Fatalf("probed %s, said %s (one shared wait: each token probed once)", probed, said)
+	}
+}
+
+// No login at all (logged out) is told apart from a token the server
+// refused, and the wait still returns once a login works.
+func TestLoginWaitTellsNoLogin(t *testing.T) {
+	t.Parallel()
+	r := newLoginRig(t, "")
+	done := make(chan error, 1)
+	go func() { done <- r.w.RefreshToken(t.Context()) }()
+	r.clock.WaitForWaiters(t, 1)
+	r.creds.set("good")
+	r.clock.Advance(time.Second)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if probed, said := r.got(); probed != "[good]" || said != "[no login back]" {
+		t.Fatalf("probed %s, said %s", probed, said)
 	}
 }
 

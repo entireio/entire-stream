@@ -85,7 +85,7 @@ func TestStatusLogRecordsTheWholeRun(t *testing.T) {
 		_, msg, _ := strings.Cut(l, " ") // drop the timestamp
 		got = append(got, msg)
 	}
-	want := []string{fmt.Sprintf("entire-stream %s (pid %d): %s", Version(), os.Getpid(), runStarted), started, "while claude runs", "after claude exited", "no Claude session was streamed", runEnded}
+	want := []string{fmt.Sprintf("entire-stream %s (pid %d): %s", Version(), os.Getpid(), RunStarted), started, "while claude runs", "after claude exited", "no Claude session was streamed", RunEnded}
 	if !slices.Equal(got, want) {
 		t.Errorf("log lines = %q, want %q", got, want)
 	}

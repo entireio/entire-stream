@@ -57,7 +57,7 @@ func TestChooseSession(t *testing.T) {
 		{args: []string{resumeOption}, refused: pickerRefusal},
 		{args: []string{"-r", printArg, promptX}, refused: pickerRefusal},
 		{args: []string{"--resume="}, refused: pickerRefusal},
-		{args: []string{resumeOption, "my old chat"}, refused: "not a session ID"},
+		{args: []string{resumeOption, "my old chat"}, refused: `not a session id: "my old chat"`},
 		{args: []string{forkOption, resumeOption, givenID}, refused: forkOption},
 		{args: []string{resumeOption, givenID, "-c"}, refused: "not both"},
 		{args: []string{"-r" + givenID}, refused: "two arguments"},
@@ -152,7 +152,7 @@ func TestClaudeRefusesAnUnknownSession(t *testing.T) {
 		args       []string
 	}{
 		{name: "picker", args: []string{resumeOption}, want: pickerRefusal},
-		{name: "picker search", args: []string{"-r", "old chat"}, want: "not a session ID"},
+		{name: "picker search", args: []string{"-r", "old chat"}, want: `not a session id: "old chat"`},
 		{name: "fork", args: []string{resumeOption, givenID, forkOption}, want: "--session-id <uuid>"},
 		{name: "continue nothing", args: []string{continueOption}, want: "no Claude session to continue"},
 		{name: "invalid session-id", args: []string{sessionIDOption, badID}, want: "not a UUID"},

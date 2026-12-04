@@ -51,9 +51,9 @@ protocol    │ livestream                                             │ ─�
 | --- | --- | --- | --- |
 | Command | `internal/stream` (binary `cmd/entire-stream`): the root command and `list`, `agent-guide` and `init-agents` | `agentguide`, `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) | any agent's internals |
 | Guide | `internal/agentguide`: the guide for coding agents and `init-agents`' writing of it to the repo's `AGENTS.md`, `CLAUDE.md` and `.entire/stream-guide.md`, and with `--pi` of the Pi extension that runs the check before Pi's edits (`.pi/extensions/entire-stream.ts`) | `localfs`, `yuin/goldmark` (CommonMark, to tell code blocks) | any agent's internals, the network |
-| Command | `internal/stream/claude`, `stream/pi`, `stream/droid`, `stream/cursor`, `stream/codex`, `stream/opencode`: one agent's command and its `list` | `stream/agentrun`, its own agent package, `spf13/cobra` | another agent |
+| Command | `internal/stream/claude`, `stream/pi`, `stream/droid`, `stream/cursor`, `stream/codex`, `stream/opencode`: one agent's command and its `list` | `stream/agentrun`, its own agent package, `spf13/cobra`; Claude's also `stream/console` (`--console`, its `Driver`) | another agent |
 | Command | `internal/stream/agentrun`: what the agent commands share (checkout, state folder, launch, status and logs; the temporary self-update) | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` | any agent |
-| Command | `internal/stream/console`: the console (`--console`), the one exception to passive observation: the `Driver` seam and the session host's core (its loop, message list, call queue, login wait, heartbeat) | `livestream`, `cli/redact` (what the host reports, redacted as the transcript is: permission summaries, task commands, subagent descriptions, and the agent's last stderr line) | any agent |
+| Command | `internal/stream/console`: the console (`--console`), the one exception to passive observation: the `Driver` seam, the session host (loop, message list, call queue, login wait, heartbeat), its process and handshake, the per-user socket and its peer check, the terminal's view | `stream/agentrun`, `livestream`, `entireapi`, `localfs`, `cli/redact` (what the host reports, redacted as the transcript is: permission summaries, task commands, subagent descriptions, and the agent's last stderr line), `x/term` (line editing), `x/sys/unix` (the peer's user) | any agent |
 | Agent | `internal/claude` | `sessionsource`, `trigger`, `cli/transcript` (adapter constructor only), `localfs` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings |
 | Agent | `internal/pi` | like `claude` | HTTP, git, seq/ack, event shapes |
 | Agent | `internal/droid` | like `claude` | HTTP, git, seq/ack, event shapes |
@@ -70,7 +70,7 @@ protocol    │ livestream                                             │ ─�
 
 `internal/archtest` checks each row. Every package of the module must be
 listed in it as final (the layers, `trigger` among them, `cmd/entire-stream`,
-`tools/stream-replay`, `tools/live-session-fake`) or shared (`localfs`, `agentcontract`, `stream/streamtest`, the test itself), so a new
+`tools/stream-replay`, `tools/live-session-fake`) or shared (`localfs`, `agentcontract`, `stream/streamtest`, `stream/e2e`, the test itself), so a new
 one is placed on purpose.
 
 ### Protocol: `livestream`
@@ -696,21 +696,42 @@ session is ended only when `end` is closed, after a last export.
 ### Console: `stream/console`
 
 **Does:** `entire stream claude --console`, the one exception to passive
-observation: the agent runs headless under a session host that drives it
-(prompts, permission answers, interrupts) and shows it on the terminals
-attached to the host. So far it is only its seam, `Driver`: what an
-agent's command implements over its agent package so the console can
-drive the agent without knowing which agent it is. `internal/claude`'s
-`Headless` (Claude with `-p`, stream-JSON both ways and
-`--permission-prompt-tool stdio`; bounded line reads, a bounded `End`) is
-what `internal/stream/claude` will adapt to it.
+observation: the agent runs headless under a session host, a process of
+its own (this binary again) that drives it (prompts, permission answers,
+interrupts), shows it on every terminal attached to its per-user socket,
+streams its transcript as the passive command does, and reports it to
+entire-api's host routes for the session's page (read-only in trail A).
 
 **Interface:** `Driver` (`Start`, `Prompt`, `Interrupt`, `Answer`, `End`,
-`Done`, `Exit`) and its `Report`s (turn start with the version and
-permission mode, messages, permission requests, background tasks,
-subagents, turn end, a slash command's own reply).
+`Done`, `Exit`) and its `Report`s, which an agent's command implements
+over its agent package (`internal/stream/claude` over `internal/claude`'s
+`Headless`); `IsHost`, `StartHost` (+ `StartedHost.Attach`), `RunHost`,
+`StartAgent`/`StopAgent`/`KillAgent` (the agent's process), `Failure` and
+`PrintFailure` (the catalogue's six kinds), `StartNotice`.
 
-**Hides:** nothing yet; the host follows (see the spec's console section).
+**Hides:** the host's loop, which owns all the session's state and never
+blocks: around it one agent writer, one ordered call queue to entire-api
+(register first, then state when it changed, events and permissions;
+retried with livestream's delay and classifier; a request over the
+session's pending cap is answered in the terminals only, and a full
+control log stops the events and requests, not the state or presence),
+the heartbeat (presence only, every
+15 s on its own goroutine), each terminal's reader and writer on the
+message list (one numbered list, the newest 5,000 entries plus the open
+permissions and the status; a slow terminal lags and is never dropped),
+and the transcript follower. What the host reports to entire-api is
+redacted first, as the transcript is: permission summaries, task
+commands, subagent descriptions and the agent's last stderr line. The login wait: the stream client's
+credentials return from `RefreshToken` only once a probe with the new
+token succeeded (one shared wait; each caller's context still ends its
+own), so the ingest's 401 handling resumes the same streams. The per-user
+folder (0700) and socket (0600) with the peer-user check, the handshake
+between the command and its host, and the six failures' wording.
+
+The host's calls are `livestream`'s, beside the ingest (`host.go`:
+`RegisterHost`, `Heartbeat`, `PostHostState`, `PostHostEvents`,
+`OpenPermission`, `ResolvePermission`, `ProbeToken`, `Retryable`,
+`RetryDelay`); the ingest's own code is unchanged.
 
 ### Credentials and routing: `entireapi`
 

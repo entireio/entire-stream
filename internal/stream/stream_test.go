@@ -20,7 +20,7 @@ import (
 
 // The agent commands' synopses, as their -h starts them.
 const (
-	claudeUsage   = "entire stream claude [--context NAME] [-- claude-args...]"
+	claudeUsage   = "entire stream claude [--context NAME] [--console] [-- claude-args...]"
 	piUsage       = "entire stream pi [--context NAME] [-- pi-args...]"
 	codexUsage    = "entire stream codex [--context NAME] [-- codex-args...]"
 	openCodeUsage = "entire stream opencode [--context NAME] [-- opencode-args...]"
@@ -61,7 +61,7 @@ func TestHelpDescribesTheCommands(t *testing.T) {
 		"-h":             {run("-h"), top, topFlags},
 		"help":           {run("help"), top, topFlags},
 		"help pi":        {run("help", "pi"), []string{piUsage, "Runs Pi in this terminal"}, streaming},
-		"claude -h":      {run("claude", "-h"), []string{claudeUsage, "-- --resume <session-id>", "-- --continue", "Log: .entire/tmp/logs/claude-"}, streaming},
+		"claude -h":      {run("claude", "-h"), []string{claudeUsage, "-- --resume <session-id>", "-- --continue", "claude:<session-id> --console", "/exit ends", "Ctrl-C stops the running", "/detach, or Ctrl-D on an empty line, detaches: the session keeps", "Ctrl-C (interrupt) and /detach or Ctrl-D (detach; the session keeps running)", "Log: .entire/tmp/logs/claude-"}, []string{"console", contextFlag}},
 		"pi -h":          {run("pi", "-h"), []string{piUsage, "--continue", logs}, streaming},
 		"codex -h":       {run("codex", "-h"), []string{codexUsage, "resume <session-id>", "resume --last", "saves in its home", logs}, streaming},
 		"opencode -h":    {run("opencode", "-h"), []string{openCodeUsage, "-- --session <session-id>", "-- --continue", ".entire/tmp/opencode/", "Log: .entire/tmp/logs/opencode-"}, streaming},

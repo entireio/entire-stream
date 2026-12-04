@@ -1,0 +1,244 @@
+package console
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/signal"
+	"sync/atomic"
+	"time"
+
+	"github.com/entireio/entire-stream/internal/entireapi"
+	"github.com/entireio/entire-stream/internal/livestream"
+	"github.com/entireio/entire-stream/internal/stream/agentrun"
+)
+
+// RunConfig is the session host process of one console session.
+type RunConfig struct {
+	Names
+
+	AgentName string // host/state's agent.name ("claude-code")
+	Options   agentrun.Options
+	Project   *agentrun.Checkout
+	SessionID string
+	Driver    Driver
+	// Follow streams the session's transcript, as the agent's passive
+	// command does, until ctx ends or end is closed.
+	Follow func(ctx context.Context, st *agentrun.LinkStarter, end <-chan struct{}) error
+	// Refuse are the typed commands the console refuses, with their line.
+	Refuse map[string]string
+	Status *agentrun.Status
+	// Handshake is the host's stdout: what StartHost reads.
+	Handshake io.WriteCloser
+}
+
+// firstRegisterWait bounds the registration before the agent starts.
+const firstRegisterWait = 20 * time.Second
+
+// RunHost is the session host: it listens on the session's socket,
+// streams the session, registers with entire-api (before the agent starts:
+// a server without the console, another host or someone else's login
+// refuses it there), starts the agent, says ready on its handshake, and
+// runs the session until it ends.
+func RunHost(ctx context.Context, c RunConfig) error {
+	// Taken first: a SIGTERM while the host starts must not kill it with
+	// the agent running unwatched.
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, hostSignals...)
+	defer signal.Stop(signals)
+	hs := &handshake{w: c.Handshake}
+	defer hs.fail(errors.New("the session host ended before it was ready"))
+	machine := machineName()
+	fail := func(f Failure) error {
+		f.SessionID = c.SessionID
+		hs.refuse(f)
+		what, _ := f.Message(c.Names)
+		return errors.New(what)
+	}
+	ln, socket, release, err := listen(ctx, c.SessionID)
+	if errors.Is(err, errSocketHeld) {
+		return fail(Failure{Kind: FailAlreadyRunning, Machine: machine})
+	}
+	if err != nil {
+		hs.fail(err)
+		return err
+	}
+	defer release()
+	defer ln.Close()
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	hostID, err := livestream.NewID()
+	if err != nil {
+		err = fmt.Errorf("the host's id: %w", err)
+		hs.fail(err)
+		return err
+	}
+	var client *livestream.Client
+	var running atomic.Pointer[host]
+	var expiredAtStart, noLoginAtStart atomic.Bool
+	lw := &loginWait{clock: realClock{}, ctx: ctx,
+		probe: func(ctx context.Context, token string) error {
+			return client.ProbeToken(ctx, c.SessionID, hostID, token)
+		},
+		delay: func(n int) time.Duration { return client.RetryDelay(n, 0) },
+		expired: func(noLogin bool) {
+			if h := running.Load(); h != nil {
+				h.post(evLogin{expired: true, noLogin: noLogin})
+			} else {
+				noLoginAtStart.Store(noLogin)
+				expiredAtStart.Store(true)
+			}
+		},
+		back: func() {
+			if h := running.Load(); h != nil {
+				h.post(evLogin{expired: false})
+			}
+		},
+	}
+	s, err := agentrun.StartStreaming(ctx, c.Options, c.Project, c.SessionID, c.Status, "entire stream "+c.Program+" --console",
+		agentrun.WithCredentials(func(inner livestream.Credentials) livestream.Credentials { lw.inner = inner; return lw }))
+	switch {
+	case errors.Is(err, entireapi.ErrRepoNotOnboarded):
+		return fail(Failure{Kind: FailRepoNotOnboarded})
+	case errors.Is(err, entireapi.ErrNotLoggedIn):
+		return fail(Failure{Kind: FailLoginExpired, NoLogin: true})
+	case err != nil:
+		hs.fail(err)
+		return err
+	}
+	client = s.Client
+	defer client.Close()
+
+	registered, f, err := firstRegister(ctx, client, c.SessionID, livestream.HostRegister{HostID: hostID, Machine: machine,
+		Agent: &livestream.HostAgent{Name: c.AgentName}})
+	switch {
+	case f != nil:
+		return fail(*f)
+	case err != nil && expiredAtStart.Load():
+		return fail(Failure{Kind: FailLoginExpired, NoLogin: noLoginAtStart.Load()})
+	case err != nil:
+		hs.fail(err)
+		return err
+	}
+
+	if err := endedBy(signals); err != nil { // before the agent starts
+		hs.fail(err)
+		return err
+	}
+	h := newHost(ctx, hostConfig{Names: c.Names, AgentName: c.AgentName, SessionID: c.SessionID, HostID: hostID, Machine: machine,
+		Driver: c.Driver, API: client, Clock: realClock{}, Delay: client.RetryDelay, Refuse: c.Refuse, Log: c.Status.Line,
+		Registered: registered, EndWhenAlone: true, User: accountOf(ctx, lw.inner)})
+	running.Store(h)
+	queueCtx, stopQueue := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopQueue()
+	if err := c.Driver.Start(h.onReport); err != nil {
+		err = fmt.Errorf("start %s: %w", c.Program, err)
+		hs.fail(err)
+		return err
+	}
+	h.start(queueCtx)
+	end := make(chan struct{})
+	followed := make(chan error, 1)
+	go func() { followed <- c.Follow(ctx, s.Starter, end) }()
+	go func() {
+		select {
+		case sig := <-signals:
+			h.post(evEnd{sig.String()})
+		case <-h.ctx.Done():
+		}
+	}()
+	go h.serve(ln)
+	hs.ready(socket)
+
+	h.run()
+	_ = ln.Close() // no terminal attaches to an ended session
+	close(end)     // the agent exited: the transcript's last lines, then its close
+	if err := <-followed; err != nil {
+		c.Status.Printf("console: %v", err)
+	}
+	if !h.calls.drain(drainBound) {
+		c.Status.Line("console: the session's last calls to Entire did not all go out")
+	}
+	client.Close()
+	c.Status.Summary(s.Starter.Started(), c.Project.Repo)
+	return nil
+}
+
+// firstRegister registers the host before the agent starts. registered is
+// false when the session isn't open on entire-api yet (a new session: its
+// transcript stream opens it), which the host's queue retries. A refusal
+// comes as f.
+func firstRegister(ctx context.Context, api hostAPI, sessionID string, r livestream.HostRegister) (registered bool, f *Failure, err error) {
+	ctx, cancel := context.WithTimeout(ctx, firstRegisterWait)
+	defer cancel()
+	_, err = api.RegisterHost(ctx, sessionID, r)
+	he, _ := errors.AsType[*livestream.HostError](err)
+	switch {
+	case err == nil:
+		return true, nil, nil
+	case he != nil && he.Code == livestream.CodeNoLiveSession:
+		return false, nil, nil
+	case he != nil && he.Code == livestream.CodeAlreadyRunning:
+		return false, &Failure{Kind: FailAlreadyRunning, Machine: or(he.Machine, "another machine")}, nil
+	case he != nil && he.Code == livestream.CodeNotOwner:
+		return false, &Failure{Kind: FailLoginExpired, NotOwner: true}, nil
+	case he != nil && he.StatusCode == http.StatusForbidden:
+		return false, nil, errNoPush
+	case errors.Is(err, livestream.ErrConsoleUnsupported):
+		return false, nil, errNoConsole
+	}
+	return false, nil, err
+}
+
+// What firstRegister says of a refusal that isn't a failure of the
+// catalogue: no push access to the repo (403 without not_owner), a server
+// without the console's routes.
+var (
+	errNoPush    = errors.New("your account can't push to this repo, so Entire refused this session: ask its owner for push access")
+	errNoConsole = errors.New("--console needs a newer Entire server; stream without --console until it has one")
+)
+
+// accountOf is the account the login is for, when the credentials can
+// tell ("" otherwise).
+func accountOf(ctx context.Context, creds livestream.Credentials) string {
+	a, ok := creds.(interface {
+		AccountID(ctx context.Context) (string, bool, error)
+	})
+	if !ok {
+		return ""
+	}
+	id, ok, err := a.AccountID(ctx)
+	if err != nil || !ok {
+		return ""
+	}
+	return id
+}
+
+// machineName is this machine's name, as host/register's machine (at most
+// 256 characters).
+func machineName() string {
+	name, err := os.Hostname()
+	if err != nil || name == "" {
+		return "this machine"
+	}
+	r := []rune(name)
+	if len(r) > 256 {
+		r = r[:256]
+	}
+	return string(r)
+}
+
+// endedBy is an error when a host signal came in (and takes it): the host
+// was told to end before the agent started.
+func endedBy(signals <-chan os.Signal) error {
+	select {
+	case sig := <-signals:
+		return fmt.Errorf("the session host was ended (%s) before it started the agent", sig)
+	default:
+		return nil
+	}
+}

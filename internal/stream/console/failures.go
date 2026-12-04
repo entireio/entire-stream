@@ -41,7 +41,6 @@ type Failure struct {
 	Machine    string      `json:"machine,omitempty"`
 	Version    string      `json:"version,omitempty"`
 	MinVersion string      `json:"min_version,omitempty"`
-	User       string      `json:"user,omitempty"`
 	// NoLogin is login_expired without a login at all (never logged in, or
 	// logged out), not one that expired.
 	NoLogin bool `json:"no_login,omitempty"`

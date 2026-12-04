@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/entireio/entire-stream/internal/entireapi"
 	"github.com/entireio/entire-stream/internal/livestream"
 )
 
@@ -26,10 +27,13 @@ type loginWait struct {
 	// delay is the wait before probe n (1-based): the stream's retry delay.
 	delay func(n int) time.Duration
 	clock clock
-	// expired and back tell the host the login stopped working and works
-	// again (from the wait's goroutine).
-	expired, back func()
-	ctx           context.Context // the wrapper's life: the shared wait's
+	// expired tells the host the login stopped working, noLogin when there
+	// is no login at all (never logged in, or logged out) rather than one
+	// the server refused; back that it works again (both from the wait's
+	// goroutine).
+	expired func(noLogin bool)
+	back    func()
+	ctx     context.Context // the wrapper's life: the shared wait's
 	// joined, when set (tests), runs as a caller joins the wait.
 	joined func()
 
@@ -106,7 +110,7 @@ func (w *loginWait) waitForLogin() error {
 		}
 		if login && !said {
 			said = true
-			w.expired()
+			w.expired(errors.Is(err, entireapi.ErrNotLoggedIn))
 		}
 		select {
 		case <-w.clock.After(w.delay(n)):
