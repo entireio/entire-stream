@@ -988,16 +988,30 @@ Missing features, gaps for less common options, and robustness.
 Edge cases, checks and tidying.
 
 - **16. Pin a CLI release tag.** _(Dependencies, release and cleanup)_ What: `go.mod` pins the
-    nightly tag `v0.13.5-nightly.202611160626.76f1b5129`, the CLI's `main`
-    at the merge of entireio/cli#2953 (the Codex rollout adapter and
-    `CodexItemRolloutDecider`; it includes #2904, the Pi adapter, and #2858,
-    #2859 and #2862, per-call usage and model on the Claude, Codex and Pi
-    records). Pin the first release that contains it. Why: a nightly names
+    nightly tag `v0.13.7-nightly.202612040616.f95c480b1`, the first with
+    entireio/cli#3278 (turn anchors: `anchor` records from the Claude, Pi
+    and Codex adapters; it includes #2953, the Codex rollout adapter and
+    `CodexItemRolloutDecider`, #2904, the Pi adapter, and #2858, #2859 and
+    #2862, per-call usage and model on the Claude, Codex and Pi records).
+    Pin the first release that contains it. Why: a nightly names
     a build of `main`, a release a tested one. A pseudo-version pin must
     stay on its repo's default branch: `mise run lint:pins` (run by `mise
     run lint` in CI) fails otherwise. Where: `go.mod` (the format string
     includes the CLI version, so streams restart once), checked with
     `stream-replay --check`.
+
+- **116. `stream-replay --check` once entire-api folds anchors.**
+    _(Dependencies, release and cleanup)_ What: change the check's anchor
+    rule when entire-api pins a CLI that knows the `anchor` op. Why: the
+    stream sends `anchor` records since the CLI bump to
+    `v0.13.7-nightly.202612040616.f95c480b1` (entireio/cli#3278), and
+    entire-api (change 1054) stores them without folding them, so the check
+    leaves anchor-only keys out of creation order and `messageCount`, as
+    the server does. A server that folds anchors gives them a position and
+    counts them (and may render them), and the check would then report a
+    mismatch on every anchored session. Where: `tools/stream-replay`
+    (`expect`, and the `httptest` model's ingest in `check_test.go`),
+    and the spec's "When a snapshot matches a transcript".
 
 - **62. Agent arguments read without the agents' option tables.** _(Command shape)_ What:
     watch for the cases the session options are misread in, now that each
