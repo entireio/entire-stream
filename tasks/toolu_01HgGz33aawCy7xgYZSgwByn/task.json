@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01HgGz33aawCy7xgYZSgwByn",
+  "agent_id": "a49d40b13fb4da700",
+  "subagent_type": "general-purpose",
+  "task_description": "Trail A web+api: fix findings",
+  "token_usage": {
+    "input_tokens": 140,
+    "cache_creation_tokens": 154579,
+    "cache_read_tokens": 8508145,
+    "output_tokens": 48847,
+    "api_call_count": 70
+  },
+  "started_at": "2026-12-04T14:12:03.460943-08:00",
+  "completed_at": "2026-12-04T14:35:25.221379-08:00"
+}
