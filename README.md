@@ -192,9 +192,21 @@ To resume the most recent session instead, pass the agent's own option after
 for Codex, `--resume --last` for Droid (`entire stream claude -- --continue`).
 
 Session pickers and options that move the agent's session files are refused
-before the agent starts. A session started without `entire stream` isn't
-streamed: quit it and resume it under `entire stream`. Each agent's details
-are in [the spec](docs/specs/claude-stream.md#the-other-agents-commands).
+before the agent starts. Each agent's details are in
+[the spec](docs/specs/claude-stream.md#the-other-agents-commands).
+
+### Streaming a session you already started
+
+Started Claude Code without `entire stream`? Ask it to stream the session
+("stream this session to Entire"), or run the command from its shell
+yourself (`!entire stream claude`). Claude runs `entire stream claude` with
+nothing after it, which streams the session you are in
+(`CLAUDE_CODE_SESSION_ID`), from its start, then live, and returns at once
+with the link; you keep working in the same session, and it closes when
+the `claude` it runs under exits. The other agents and Windows aren't
+supported yet. A session streamed this way can't receive messages from
+Entire later (stream doesn't hold its terminal). With the experimental
+guide (`init-agents`), Claude knows to do this when asked.
 
 ## What is sent and who sees it
 
@@ -207,7 +219,8 @@ are in [the spec](docs/specs/claude-stream.md#the-other-agents-commands).
 - **Who sees it**: people with write access to the repository see its live
   sessions; with read access you see only your own.
 
-Nothing is sent for an agent you start without `entire stream`.
+Nothing is sent for an agent you start without `entire stream`, unless you
+ask it to stream its session (above).
 
 ## Troubleshooting
 

@@ -981,7 +981,18 @@ Missing features, gaps for less common options, and robustness.
     earlier stream stopped) may still write it, and resuming launches a second
     agent on the same transcript. The list's hint says so for now. Where:
     each agent's command package (a process check like Codex's
-    `otherCodex`), before launch.
+    `otherCodex`), before launch. The hint can now also say: ask that
+    agent to stream its session ("Run by the agent itself").
+
+- **116. An agent's own session for the other agents and Windows.** _(Commands)_
+    What: `entire stream <agent>` run by the agent itself (the spec's "Run
+    by the agent itself") for Codex, OpenCode 2, Pi, Cursor and Droid, and
+    on Windows. Why: only Claude Code is done; the others say which
+    session runs a command differently (or not at all), and Codex and
+    OpenCode run commands under a shared service rather than their window;
+    finding the window walks parent processes (`ps`), unix only. Where:
+    `agentrun` (`AncestorPID`: toolhelp32 on Windows), each agent's
+    command package (`own.go`).
 
 ## Low
 
@@ -1263,5 +1274,7 @@ Edge cases, checks and tidying.
     attach was removed: `entire stream` streams only sessions whose TTY it
     owns, so that TTY can later carry messages to the agent (a teammate's
     comment, a note that another live session edited the same file, item
-    83). Where: `stream/agentrun` (`Launch`), with a server channel
+    83). A session the agent itself asked to stream (the spec's "Run by
+    the agent itself") has no such terminal and stays without them.
+    Where: `stream/agentrun` (`Launch`), with a server channel
     to design in entire-api.

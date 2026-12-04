@@ -1,0 +1,303 @@
+//go:build unix
+
+package agentrun
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// testAgent is the agent the tests stream.
+const testAgent = "Claude"
+
+// ownHelperEnv makes the test binary the background run StreamOwn starts,
+// doing what its value says (TestOwnHelper).
+const ownHelperEnv = "ENTIRE_TEST_OWN_HELPER"
+
+// streamOwnWith runs StreamOwn with the test binary as the background run
+// in mode, and returns what it printed and its error.
+func streamOwnWith(t *testing.T, mode string) (string, error) {
+	t.Helper()
+	t.Setenv(ownHelperEnv, mode)
+	t.Setenv(claudeEnv, "1") // an agent marker: the background run must not get it
+	old := selfExe
+	selfExe = func() (string, error) { return os.Args[0], nil }
+	t.Cleanup(func() { selfExe = old })
+	var out strings.Builder
+	err := StreamOwn(t.Context(), OwnConfig{
+		Own:   Own{SessionID: "s1", AgentPID: os.Getpid()},
+		Agent: testAgent, Program: claudeProgram,
+		Args: []string{"-test.run=^TestOwnHelper$"},
+		Repo: t.TempDir(), Out: &out, Env: []string{"ENTIRE_TEST_OWN_EXTRA=x"}, Unset: []string{claudeEnv},
+	})
+	return out.String(), err
+}
+
+// TestOwnHelper is the background run of streamOwnWith.
+func TestOwnHelper(t *testing.T) {
+	mode := os.Getenv(ownHelperEnv)
+	if mode == "" {
+		t.Skip("run by streamOwnWith")
+	}
+	own, ok, err := FollowingOwn()
+	if !ok || err != nil || own.SessionID != "s1" {
+		OwnReady("", fmt.Errorf("hand-off: %+v %v %w", own, ok, err))
+		return
+	}
+	if os.Getenv(claudeEnv) != "" || os.Getenv(ownEnv) != "" {
+		OwnReady("", errors.New("the agent's marker or the hand-off reached the background run"))
+		return
+	}
+	if os.Getenv("ENTIRE_TEST_OWN_EXTRA") != "x" {
+		OwnReady("", errors.New("OwnConfig.Env didn't reach the background run"))
+		return
+	}
+	switch mode {
+	case "ok":
+		OwnReady("live: session s1 at https://x/s", nil)
+	case "error":
+		OwnReady("", errors.New("session s1 is already being streamed by pid 7"))
+	case "hang":
+		time.Sleep(time.Second)
+		_ = os.WriteFile(os.Getenv("ENTIRE_TEST_OWN_MARK"), []byte("still ran"), 0o600) //nolint:errcheck // the test reads it
+	}
+}
+
+func TestStreamOwnReportsTheLink(t *testing.T) {
+	out, err := streamOwnWith(t, "ok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "Streaming this Claude session (s1) to Entire: live: session s1 at https://x/s\nIt closes when claude quits.\n"
+	if out != want {
+		t.Fatalf("printed %q, want %q", out, want)
+	}
+}
+
+func TestStreamOwnReturnsTheRefusal(t *testing.T) {
+	out, err := streamOwnWith(t, "error")
+	if err == nil || err.Error() != "session s1 is already being streamed by pid 7" || out != "" {
+		t.Fatalf("err = %v, printed %q", err, out)
+	}
+}
+
+func TestStreamOwnStopsABackgroundRunThatDoesntReport(t *testing.T) {
+	mark := filepath.Join(t.TempDir(), "mark")
+	t.Setenv("ENTIRE_TEST_OWN_MARK", mark)
+	old := ownReadyTimeout
+	ownReadyTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { ownReadyTimeout = old })
+	_, err := streamOwnWith(t, "hang")
+	if err == nil || !strings.Contains(err.Error(), "didn't start: no word from it") {
+		t.Fatalf("err = %v", err)
+	}
+	time.Sleep(1500 * time.Millisecond)
+	if _, err := os.Stat(mark); err == nil {
+		t.Fatal("the background run went on after the timeout")
+	}
+}
+
+func TestFollowingOwn(t *testing.T) {
+	for _, tc := range []struct {
+		value string
+		ok    bool
+		err   bool
+		want  Own
+	}{
+		{value: "42:s1", ok: true, want: Own{SessionID: "s1", AgentPID: 42}},
+		{value: "42:ses_a:b", ok: true, want: Own{SessionID: "ses_a:b", AgentPID: 42}},
+		{value: "0:s1", ok: true, err: true},
+		{value: "42:", ok: true, err: true},
+		{value: "junk", ok: true, err: true},
+	} {
+		t.Setenv(ownEnv, tc.value)
+		own, ok, err := FollowingOwn()
+		if ok != tc.ok || (err != nil) != tc.err || own != tc.want {
+			t.Errorf("%q: %+v %v %v", tc.value, own, ok, err)
+		}
+		if _, set := os.LookupEnv(ownEnv); set {
+			t.Errorf("%q: left %s set", tc.value, ownEnv)
+		}
+	}
+	_ = os.Unsetenv(ownEnv) // t.Setenv restores it
+	if _, ok, err := FollowingOwn(); ok || err != nil {
+		t.Fatalf("no hand-off: ok %v, err %v", ok, err)
+	}
+}
+
+func TestWithout(t *testing.T) {
+	got := without([]string{"PATH=/bin", claudeEnv + "=1", "CODEX_THREAD_ID=x", ownEnv + "=1:s", "HOME=/h"}, []string{claudeEnv})
+	if strings.Join(got, " ") != "PATH=/bin CODEX_THREAD_ID=x HOME=/h" {
+		t.Fatalf("got %v", got)
+	}
+}
+
+// followOwnUntil runs FollowOwn for agent pid running program with a follow
+// that waits for end or its context, and reports which ended it.
+func followOwnUntil(ctx context.Context, t *testing.T, pid int, program string) <-chan string {
+	t.Helper()
+	status := NewStatus(io.Discard, testAgent, program, "")
+	done := make(chan string, 1)
+	go func() {
+		_ = FollowOwn(ctx, Own{SessionID: "s1", AgentPID: pid}, status, filepath.Join(t.TempDir(), "s1.log"), func(ctx context.Context, end <-chan struct{}) error { //nolint:errcheck // the follow says
+			select {
+			case <-end:
+				done <- "end"
+			case <-ctx.Done():
+				done <- "ctx"
+			}
+			return nil
+		})
+	}()
+	return done
+}
+
+func TestFollowOwnEndsWhenTheAgentExits(t *testing.T) {
+	script := filepath.Join(t.TempDir(), claudeProgram)
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nsleep 30\n:\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	agent := exec.CommandContext(t.Context(), script)
+	if err := agent.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := followOwnUntil(t.Context(), t, agent.Process.Pid, claudeProgram)
+	select {
+	case got := <-done:
+		t.Fatalf("ended by %s while the agent runs", got)
+	case <-time.After(1500 * time.Millisecond):
+	}
+	_ = agent.Process.Kill() //nolint:errcheck // it runs
+	_ = agent.Wait()         //nolint:errcheck // killed: reaped, so it no longer reads as running
+	select {
+	case got := <-done:
+		if got != "end" {
+			t.Fatalf("ended by %s, want end", got)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the agent's exit didn't end the follow")
+	}
+}
+
+// A SIGTERM stops the background run at once, the stream left open (end
+// not closed). It runs in a helper process: the signal must not reach the
+// test binary.
+func TestFollowOwnStopsOnSIGTERM(t *testing.T) {
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestFollowOwnSignalHelper$")
+	cmd.Env = append(os.Environ(), "ENTIRE_TEST_FOLLOW_SIGNAL=1")
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	lines := bufio.NewScanner(stdout)
+	if !lines.Scan() || lines.Text() != "following" {
+		t.Fatalf("helper said %q", lines.Text())
+	}
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if !lines.Scan() || lines.Text() != "ended by ctx" {
+		t.Fatalf("helper said %q, want ended by ctx", lines.Text())
+	}
+	_ = cmd.Wait() //nolint:errcheck // its output was the check
+}
+
+func TestFollowOwnSignalHelper(t *testing.T) {
+	if os.Getenv("ENTIRE_TEST_FOLLOW_SIGNAL") != "1" {
+		t.Skip("run by TestFollowOwnStopsOnSIGTERM")
+	}
+	done := followOwnUntil(context.Background(), t, os.Getppid(), filepath.Base(os.Args[0])) // the test binary, the helper's parent
+	time.Sleep(200 * time.Millisecond)                                                       // FollowOwn's signal handler is in place
+	fmt.Println("following")
+	fmt.Println("ended by " + <-done)
+}
+
+func TestStreamOwnSaysASessionIsAlreadyStreaming(t *testing.T) {
+	repo := t.TempDir()
+	dir := filepath.Join(repo, StreamsDir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	holder := fmt.Sprintf(`{"pid":%d,"holder":"entire stream claude (from Claude)","since":"2026-12-02T00:00:00Z"}`, os.Getpid())
+	if err := os.WriteFile(filepath.Join(dir, "s1.lock"), []byte(holder), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if h, ok := StreamedBy(repo, "s1"); !ok || h.PID != os.Getpid() {
+		t.Fatalf("StreamedBy = %+v, %v", h, ok)
+	}
+	var out strings.Builder
+	err := StreamOwn(t.Context(), OwnConfig{Own: Own{SessionID: "s1", AgentPID: 1}, Agent: testAgent, Program: claudeProgram, Repo: repo, Out: &out})
+	if err != nil || !strings.HasPrefix(out.String(), "This Claude session (s1) is already streaming to Entire (entire stream claude (from Claude), pid "+strconv.Itoa(os.Getpid())) {
+		t.Fatalf("err = %v, printed %q", err, out.String())
+	}
+}
+
+// claudeEnv is Claude Code's marker, which the background run mustn't get.
+const claudeEnv = "CLAUDECODE"
+
+// A process handed a malformed hand-off without StreamOwn's pipe (fd 3 is
+// then the Go runtime's own) reports the error and goes on: it never
+// writes to or closes that descriptor.
+func TestAMalformedHandOffLeavesTheRuntimeAlone(t *testing.T) {
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestMalformedHandOffHelper$")
+	cmd.Env = append(os.Environ(), ownEnv+"=junk", "ENTIRE_TEST_MALFORMED=1")
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "handed off: true, not <pid>:<session id>") || !strings.Contains(string(out), "still running") {
+		t.Fatalf("helper: %v\n%s", err, out)
+	}
+}
+
+func TestMalformedHandOffHelper(t *testing.T) {
+	if os.Getenv("ENTIRE_TEST_MALFORMED") != "1" {
+		t.Skip("run by TestAMalformedHandOffLeavesTheRuntimeAlone")
+	}
+	ok, err := HandedOff(func(Own) error { return nil })
+	msg := ""
+	if err != nil {
+		_, msg, _ = strings.Cut(err.Error(), ": ")
+	}
+	fmt.Printf("handed off: %v, %s\n", ok, msg)
+	time.Sleep(200 * time.Millisecond) // the runtime's poller still works
+	fmt.Println("still running")
+}
+
+// The agent's pid given to another process (here the agent's script execs
+// sleep: same pid, another command line) ends the follow, as the agent's
+// exit does: a reused pid never keeps a stream open.
+func TestFollowOwnEndsWhenThePidRunsAnotherProgram(t *testing.T) {
+	agent := filepath.Join(t.TempDir(), claudeProgram)
+	if err := os.WriteFile(agent, []byte("#!/bin/sh\nsleep 1\nexec sleep 30\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), agent)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }) //nolint:errcheck // it may have exited
+	done := followOwnUntil(t.Context(), t, cmd.Process.Pid, claudeProgram)
+	select {
+	case got := <-done:
+		if got != "end" {
+			t.Fatalf("ended by %s, want end", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a pid running another command line didn't end the follow")
+	}
+	if !processRunning(cmd.Process.Pid) {
+		t.Fatal("the process exited: the test checked the exit, not the program")
+	}
+}

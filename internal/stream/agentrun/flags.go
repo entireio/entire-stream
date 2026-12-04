@@ -4,6 +4,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -36,4 +38,23 @@ type Options struct{ Context string }
 
 func (o *Options) Define(flags *flag.FlagSet) {
 	flags.StringVar(&o.Context, "context", "", "Entire login `NAME` (default: $ENTIRE_CONTEXT, then the active one)")
+}
+
+// Args are o as the flags that give it, for a run of the same command.
+func (o Options) Args() []string {
+	if o.Context == "" {
+		return nil
+	}
+	return []string{"--context", o.Context}
+}
+
+// RunsProgram reports whether command line args runs program name: its
+// first word's base name, or, under a shell or a script runtime (sh, bash,
+// node, bun), its second word's; ".exe" aside (npm's opencode.exe).
+func RunsProgram(args, name string) bool {
+	words := strings.Fields(args)
+	if len(words) > 1 && slices.Contains([]string{"sh", "bash", "zsh", "node", "bun"}, filepath.Base(words[0])) {
+		words = words[1:]
+	}
+	return len(words) > 0 && strings.TrimSuffix(filepath.Base(words[0]), ".exe") == name
 }

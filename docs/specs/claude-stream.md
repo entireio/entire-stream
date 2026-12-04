@@ -1332,6 +1332,59 @@ argument without `:`, or one starting with `-`, is left as it is. The
 agent-args must not choose another session: the agent's last choice would
 win.
 
+### Run by the agent itself
+
+An agent asked to stream the session it runs in runs its own command,
+`entire stream <agent>` with no agent arguments, from its shell tool (the
+guide says so). The agent sets a marker in its commands' environment,
+which turns that run into one for the agent's own session
+(`stream/<agent>/own.go`). Claude Code is the first:
+
+| Agent | Marker | The session | The window, whose exit closes it |
+| --- | --- | --- | --- |
+| Claude Code | `CLAUDECODE=1` | `CLAUDE_CODE_SESSION_ID` (follows `/clear`) | the nearest ancestor running `claude` |
+
+Refused, with what to do instead (quit and resume): no session ID, a
+window not found, and Windows (no ancestor walk yet).
+
+`agentrun.StreamOwn` then: a session whose stream lock a running process
+holds (`StreamedBy`: launched by `entire stream`, or asked before) is said
+to be streaming already, exit 0. Otherwise it starts the same command
+again, detached (`Detach`: its own session, no terminal), with
+`ENTIRE_STREAM_OWN=<window pid>:<session id>`, `--context` if given, the
+agent's markers removed from its environment (`OwnConfig.Unset`), and a
+pipe on fd 3. That background run (`HandedOff`, `FollowingOwn`, which
+unsets the variable and keeps the pipe from its children) locates the
+session, claims it and checks the credentials (`StartStreaming`), then
+writes `ok <live link line>` or `error <why>` to the pipe. The agent's
+command prints `Streaming this <Agent> session (<id>) to Entire: <link>`
+and `It closes when <program> quits.`, or returns the error; with no word
+in 30 s it kills the background run and fails.
+
+`FollowOwn` streams the session as a resume does (an open stream from its
+last ack, a closed one as a new stream with the whole transcript) and
+closes its `end` when the window exits or its command line changes (polled
+each second; the system may give an exited window's pid to another
+process), so the session is wound up and closed as after a launch. SIGTERM
+or SIGINT stops it, the stream left open; SIGHUP is ignored; asked again,
+the session resumes on that stream from its last ack. Its status goes to
+the session's log. The hand-off pipe is used only when fd 3 is open
+write-only: in any other process with `ENTIRE_STREAM_OWN` set, fd 3 can be
+the Go runtime's poller (macOS reports its kqueue as a FIFO), and an empty
+value is no hand-off.
+
+The Entire CLI filters a plugin's environment: CLIs before cli#3284 drop
+the agents' markers, so a run through them is a launch, not the agent's
+own run, until it forwards them (testers: `ENTIRE_PLUGIN_ENV` with the
+names).
+
+Anything that can make the agent run a command can make it start such a
+stream (a prompt injection in a file the agent reads): the session goes to
+the user's own Entire, as a launch's does, and the agent's own permission
+prompt for shell commands is the check, as for any command it runs. Such a
+session can't carry downstream messages (follow-up 114): stream doesn't
+hold its terminal.
+
 ### `entire stream list`
 
 `claude.List` (and the other agents' `List`), a table under the header
