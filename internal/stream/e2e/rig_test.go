@@ -1,4 +1,3 @@
-//nolint:goconst // the tests' literal inputs and outputs, as written
 package e2e
 
 import (
@@ -27,9 +26,6 @@ type rig struct {
 
 func newRig(t *testing.T, sc streamtest.ClaudeScenario) *rig {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("the console on Windows comes with its owner checks and job object")
-	}
 	r := &rig{t: t, repo: streamtest.Checkout(t)}
 	var api string
 	r.model, api = streamtest.NewModel(t, "token-1")
@@ -80,7 +76,11 @@ func (r *rig) start(args ...string) *run {
 		// End it as a person would (SIGTERM: the command leaves; its
 		// session's host runs on, and the per-user folder's cleanup stops
 		// it), then, if it doesn't end, kill it.
-		_ = cmd.Process.Signal(syscall.SIGTERM) //nolint:errcheck // it may have just ended
+		if runtime.GOOS == "windows" {
+			_ = cmd.Process.Kill() //nolint:errcheck // Windows can't signal it; it may have just ended
+		} else {
+			_ = cmd.Process.Signal(syscall.SIGTERM) //nolint:errcheck // it may have just ended
+		}
 		select {
 		case err := <-x.done:
 			x.done <- err

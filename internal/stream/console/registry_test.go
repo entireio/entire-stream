@@ -1,10 +1,7 @@
-//go:build unix
-
 package console
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -31,11 +28,8 @@ func TestRegistryIgnoresAHostThatIsGone(t *testing.T) {
 	if e, ok := findHost(testSession); !ok || e.PID != os.Getpid() {
 		t.Fatalf("findHost = %+v, %v", e, ok)
 	}
-	gone := exec.Command("true") //nolint:noctx // a process that ended
-	if err := gone.Run(); err != nil {
-		t.Fatal(err)
-	}
-	if err := registerHost(hostEntry{Session: testSession, Program: claudeNames.Program, Socket: socket, PID: gone.Process.Pid}); err != nil {
+	gone := exitedProcess(t)
+	if err := registerHost(hostEntry{Session: testSession, Program: claudeNames.Program, Socket: socket, PID: gone}); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := findHost(testSession); ok {
@@ -50,11 +44,8 @@ func TestRegistryIgnoresAHostThatIsGone(t *testing.T) {
 // first terminal does: until the process is gone, the person's Ctrl-C, or
 // the bound.
 func TestAwaitPID(t *testing.T) {
-	gone := exec.Command("true") //nolint:noctx // a process that ended
-	if err := gone.Run(); err != nil {
-		t.Fatal(err)
-	}
-	if got := awaitPID(gone.Process.Pid, nil, time.Minute, time.Millisecond); got != finishExited {
+	gone := exitedProcess(t)
+	if got := awaitPID(gone, nil, time.Minute, time.Millisecond); got != finishExited {
 		t.Fatalf("a process that is gone: %v, want exited", got)
 	}
 	interrupts := make(chan os.Signal, 1)

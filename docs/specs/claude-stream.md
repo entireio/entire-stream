@@ -1105,7 +1105,13 @@ session host, and the terminal shows it.
    stdout a handshake pipe, stderr the session's log. It waits for the
    handshake (`ready <socket>`, `failed <failure>`, `error <text>`,
    `notice <line>`), prints "This session's page on entire.com shows it
-   live. `/exit` ends it." once, and attaches the terminal.
+   live. `/exit` ends it." once, and attaches the terminal. The host's
+   stdin is a pipe from this command: closed before the terminal attached
+   (the command interrupted, killed after `ready`, or failing to attach), it
+   ends the host as SIGTERM would, so a session nobody saw is not left
+   running hidden and can't be reattached; once attached, the command
+   writes one byte and the pipe's closing, as the command leaves, is
+   ignored.
 2. The host (`console.RunHost`) takes the session's socket in the per-user
    folder (`$XDG_RUNTIME_DIR/entire-stream` on Linux when set, else
    `<temp>/entire-stream-<uid>`, 0700 and this user's, refused otherwise;
@@ -1312,6 +1318,38 @@ session host, and the terminal shows it.
    inhibitor that exits by itself (no logind or polkit) is logged once,
    with what it said, and not started again; it is never signalled
    after it exited.
+10. On Windows the per-user folder is `entire-stream-<8 hex digits of the
+    hash of the user's SID>` in the user's temp folder (one name for all
+    would be the first user's, refused to every other on a shared temp),
+    created with a protected DACL letting in only this user and SYSTEM
+    (refused if it is a link or junction, another user's, or open to
+    others), the socket gets the same DACL, a terminal is accepted only
+    when its process's token is this user's (`SIO_AF_UNIX_GETPEERPID`,
+    then the token's SID; a peer whose token can't be read, as across
+    integrity levels (an elevated terminal and a normal one), is refused),
+    and Claude runs in a job object that kills it, and what it started,
+    when its last handle closes: with the host. The host starts outside
+    the job its command may run in (`CREATE_BREAKAWAY_FROM_JOB`, without
+    it when the job refuses), and a process can't be asked to end there,
+    so the start pipe above is how the command ends a host before a
+    terminal attached. A job that forbids breakaway refuses the first
+    start (access denied): a fresh command starts without it. Windows doesn't follow
+    a terminal's resizes (follow-up 137). The checks' decisions are pure
+    functions (`access.go`) whose tests run on every platform; the Windows
+    calls that feed them are thin.
+
+The console adds two protocol timers: the heartbeat (`host/heartbeat`
+every 15 s; entire-api marks the host offline 45 s after its last post)
+and, with the web control of trail B, the command long-poll. Everything
+else is a local supervision bound: the 2 s probe of a socket's host; the
+socket retried every 250 ms for up to 30 s while a previous host finishes;
+the crash takeover's 60 s; the command's 90 s wait for its host's
+handshake (20 s for the first registration, 10 s margin) and 5 s for it
+to end, 30 s for a host to finish; the agent's `End` at most 30 s (the
+driver's 10 s end wait, 2 s drain, 30 s drain cap), the session's last
+calls 5 s; an ended input's quiet bound of 30 s; the watcher's 250 ms
+poll and 500 ms grace; 5 s for a leftover process group; the "no live
+session" notice after 2 min of registering.
 
 ### The other agents' commands
 
@@ -1896,8 +1934,7 @@ Each package with fakes at its boundary:
 Each promise of the console and the test that keeps it (deterministic
 package tests run on an injected clock with no sleeps; the end-to-end ones
 run the built binary with a fake `claude` and `entire` on `PATH` against
-`streamtest.Model`, on Linux and macOS CI; Windows doesn't run them yet:
-that comes with the console's Windows support, in commit 5):
+`streamtest.Model`, on Linux, macOS and Windows CI):
 
 | Promise | Test |
 | --- | --- |
@@ -1932,11 +1969,14 @@ that comes with the console's Windows support, in commit 5):
 | Detach, then reattach from another folder with the session so far; `list` marks the detached session a console's, its footer saying how to reattach; the delivery summary printed escaped | `e2e.TestConsoleDetachAndReattach`, `console.TestPrintDeliveryIsEscaped` |
 | Two terminals end to end, one answer recorded, the other's late answer refused, not a prompt | `e2e.TestConsoleTwoTerminals` |
 | Crash takeover: the watcher stops Claude; the next host waits for offline (said once), then takes over; this machine's name without a host of the session that left its socket or entry here is refused at once; the crashed host's terminal says how to resume | `console.TestTakeover*`, `TestClaim*`, `TestHostRanHere`, `TestLeaveRegistryKeepsTheTraceUntilTakenOver`, `TestHostGoneSaysHowToResume`, `e2e.TestConsoleCrashTakeover` |
-| A host whose process is gone is not reattached | `console.TestRegistryDropsAHostThatIsGone` |
+| A host whose process is gone is not reattached, nor its entry removed | `console.TestRegistryIgnoresAHostThatIsGone` |
 | A plain `claude:<id>` looks for a console host without creating a folder, and only a held lock makes an entry a host; a reattached terminal's input at its end detaches | `stream/claude.TestPlainResumeCreatesNoConsoleFolder`, `console.TestFindHostNeedsItsLockHeld`, `TestReattachedInputEndDetaches` |
 | `/detach` answered `detached`, the session goes on; Ctrl-D on an empty line detaches (after a Ctrl-C too); a held socket's probe | `console.TestDetach`, `TestViewCtrlDDetaches`, `TestAnswers` |
 | Keep-awake follows the turns, never blocking the loop; an inhibitor that exits is given up on | `console.TestKeepAwakeFollowsTheTurns`, `TestKeepAwakeGivesUpOnAnInhibitorThatExits` |
-| A reattached terminal's delivery summary; a replaced entry is kept; extra args refused | `e2e.TestConsoleDetachAndReattach`, `console.TestAwaitPID`, `TestPrintDelivery`, `TestUnregisterEntryKeepsAReplacement`, `claude.TestRefuseExtraArgs` |
+| A host's start pipe: closed before the attach ends it, after the attach's byte it doesn't; a start refused is retried with a fresh command | `console.TestWatchStartPipe`, `TestStartWithFallback`, `TestStartDetachedInAJobWithoutBreakaway` (Windows) |
+| Windows' decisions, on every platform: the folder's and socket's owner-only DACL, a folder name per user, the peer's process and user | `console.TestOwnerOnlyACL`, `TestRunDirNamePerUser`, `TestPeerChecks` |
+| Windows' calls, on Windows CI: the folder is protected and owner-only (a plain folder, an Everyone entry and a junction are refused), one claim of a socket's lock, a peer of this user accepted, nobody listening, a process that ended, the job's kill-on-close | `console.TestRunDirIsOwnerOnly`, `TestExistingRunDirCreatesNothing`, `TestRunDirRefusesAnOpenFolder`, `TestRunDirRefusesAJunction`, `TestClaimSocketTwice`, `TestPeerIsThisUser`, `TestNobodyListens`, `TestProcessRunning`, `TestJobLimitsKillOnClose`; the e2e tests |
+| A reattached terminal's delivery summary; extra args refused | `e2e.TestConsoleDetachAndReattach`, `console.TestAwaitPID`, `TestPrintDelivery`, `claude.TestRefuseExtraArgs` |
 | A host that just ended, resumed at once: waits for its lock; takeover stops at the start limit; a detach racing the end | `console.TestListenWhenFreeWaitsForTheEndingHost`, `TestTakeoverStopsAtTheStartLimit`, `TestDetachRacingTheEndIsToldTheEnd` |
 
 Trail B's promises (bypass at launch, in settings and mid-session; claim

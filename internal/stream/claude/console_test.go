@@ -95,19 +95,6 @@ func TestReport(t *testing.T) {
 	}
 }
 
-// --console is refused on Windows, before a host starts.
-func TestConsoleRefusedOnWindows(t *testing.T) {
-	t.Parallel()
-	if err := consoleSupported("windows"); err == nil || !strings.Contains(err.Error(), "Windows") {
-		t.Fatalf("windows: %v", err)
-	}
-	for _, goos := range []string{"linux", "darwin"} {
-		if err := consoleSupported(goos); err != nil {
-			t.Fatalf("%s: %v", goos, err)
-		}
-	}
-}
-
 // Arguments beside a session whose console host runs here have nobody to go
 // to: refused with the way that works, not dropped or a second Claude.
 func TestRefuseExtraArgs(t *testing.T) {

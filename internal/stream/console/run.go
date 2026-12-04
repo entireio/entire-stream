@@ -33,6 +33,9 @@ type RunConfig struct {
 	Status *agentrun.Status
 	// Handshake is the host's stdout: what StartHost reads.
 	Handshake io.WriteCloser
+	// StartPipe is the host's stdin, StartHost's pipe: its closing before a
+	// terminal attached ends the host (nil: nothing to watch).
+	StartPipe io.Reader
 }
 
 // How often a host retries the socket of a session whose previous host is
@@ -60,6 +63,9 @@ func RunHost(ctx context.Context, c RunConfig) error {
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, hostSignals...)
 	defer signal.Stop(signals)
+	if c.StartPipe != nil {
+		go watchStartPipe(c.StartPipe, signals)
+	}
 	hs := &handshake{w: c.Handshake}
 	logPath, _ := agentrun.RunLog(c.Project.Repo, c.Program, c.SessionID) //nolint:errcheck // only for the registry's entry; the host's stderr already goes there
 	defer hs.fail(errors.New("the session host ended before it was ready"))
@@ -249,6 +255,28 @@ func machineName() string {
 		r = r[:256]
 	}
 	return string(r)
+}
+
+// startPipeClosed is what ends a host whose start pipe closed before a
+// terminal attached, in place of a signal.
+type startPipeClosed struct{}
+
+func (startPipeClosed) String() string { return "the command that started the host went away" }
+func (startPipeClosed) Signal()        {}
+
+// watchStartPipe reads the host's start pipe: the byte StartedHost.attached
+// writes means a terminal attached, and the pipe's closing after it is the
+// command leaving; its closing without it (or failing) ends the host, as a
+// signal would, through signals.
+func watchStartPipe(r io.Reader, signals chan<- os.Signal) {
+	var b [1]byte
+	if n, _ := r.Read(b[:]); n == 1 && b[0] == attachedByte { //nolint:errcheck // an error is the pipe's end too
+		return
+	}
+	select {
+	case signals <- startPipeClosed{}:
+	default: // a signal is already waiting
+	}
 }
 
 // endedBy is an error when a host signal came in (and takes it): the host

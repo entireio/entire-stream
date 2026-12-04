@@ -3,12 +3,10 @@ package claude
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -146,9 +144,6 @@ func runConsole(ctx context.Context, o claudeOptions, raw []string, in io.Reader
 	if id, resume, ok := console.IsHost(); ok {
 		return runHost(ctx, o, id, resume)
 	}
-	if err := consoleSupported(runtime.GOOS); err != nil {
-		return err
-	}
 	resume, rest, err := consoleArgs(o.args)
 	if err != nil {
 		return err
@@ -240,7 +235,7 @@ func runHost(ctx context.Context, o claudeOptions, id string, resume bool) error
 	d := &consoleDriver{bin: bin, dir: dir, args: agent.HeadlessArgs(id, resume, rest)}
 	return console.RunHost(ctx, console.RunConfig{
 		Names: consoleNames, AgentName: agentName, Options: o.Options, Project: project, SessionID: id, Driver: d,
-		Refuse: refusedCommands, Status: status, Handshake: os.Stdout,
+		Refuse: refusedCommands, Status: status, Handshake: os.Stdout, StartPipe: os.Stdin,
 		Follow: func(ctx context.Context, st *agentrun.LinkStarter, end <-chan struct{}) error {
 			if err := agent.Follow(ctx, cfg, session, st, end); err != nil {
 				return fmt.Errorf("follow Claude session %s: %w", session.ID, err)
@@ -350,13 +345,4 @@ func report(o agent.Output) (console.Report, bool) {
 		return r, true
 	}
 	return console.Report{}, false
-}
-
-// consoleSupported is an error on a system the console doesn't run on yet:
-// Windows comes with its owner checks and job object, in a later release.
-func consoleSupported(goos string) error {
-	if goos == "windows" {
-		return errors.New("--console isn't available on Windows yet")
-	}
-	return nil
 }

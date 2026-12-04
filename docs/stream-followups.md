@@ -1174,6 +1174,19 @@ Missing features, gaps for less common options, and robustness.
     start; macOS has only the watcher. Where: `console/agentproc_start_unix.go`
     (start the watcher first, handing it the group once it exists).
 
+- **136. A gap before the agent joins its job on Windows.** _(Console)_ What:
+    start the agent suspended (`CREATE_SUSPENDED`), put it in the job,
+    then resume it. Why: between `CreateProcess` and
+    `AssignProcessToJobObject` a child the agent starts is not in the job,
+    and a host killed then leaves the agent. Where:
+    `console/agentproc_windows.go`.
+
+- **137. Windows doesn't follow a terminal's resizes.** _(Console)_ What:
+    tell the view when the console's size changes (a poll of
+    `term.GetSize`, as Windows has no SIGWINCH). Why: the line editor keeps
+    the width it started with. Where: `console/view.go`, `resizeSignals`
+    in `hostproc_windows.go`.
+
 ## Low
 
 Edge cases, checks and tidying.

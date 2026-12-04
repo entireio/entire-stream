@@ -106,8 +106,10 @@ var layers = []layer{
 		// subagent descriptions) and the agent's last stderr line, redacted
 		// as the transcript is
 		"github.com/entireio/cli/redact",
-		"golang.org/x/term",     // the terminal's line editing
-		"golang.org/x/sys/unix", // the socket's peer user
+		"golang.org/x/term", // the terminal's line editing
+		// the socket's peer user, the agent's job object
+		"golang.org/x/sys/unix",
+		"golang.org/x/sys/windows",
 	}},
 	// Each agent's command uses agentrun and its own agent package, never
 	// another agent's; Claude's also the console.

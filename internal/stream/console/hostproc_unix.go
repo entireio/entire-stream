@@ -9,9 +9,11 @@ import (
 	"syscall"
 )
 
-// detach starts cmd in a session of its own: no terminal's signals reach
-// it, and it outlives the command that started it.
-func detach(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} }
+// startDetached starts the command newCmd makes in a session of its own: no
+// terminal's signals reach it, and it outlives the command that started it.
+func startDetached(newCmd func() *exec.Cmd) (*exec.Cmd, error) {
+	return startWithFallback(newCmd, []*syscall.SysProcAttr{{Setsid: true}}, func(error) bool { return false })
+}
 
 // terminateHost asks process p to end (SIGTERM).
 func terminateHost(p *os.Process) error { return p.Signal(syscall.SIGTERM) } //nolint:wrapcheck // the caller kills it then

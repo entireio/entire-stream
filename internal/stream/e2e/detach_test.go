@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -108,15 +107,12 @@ func TestConsoleTwoTerminals(t *testing.T) {
 	}
 }
 
-// A host that crashed (killed): its watcher stops Claude, and the next
-// --console of the session waits for entire-api to mark the old host
-// offline, saying so, then takes the session over.
+// A host that crashed (killed): its watcher (Unix) or job object (Windows)
+// stops Claude, and the next --console of the session waits for entire-api
+// to mark the old host offline, saying so, then takes the session over.
 func TestConsoleCrashTakeover(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("killing a host: its job object, on Windows")
-	}
 	// Claude lingers once its stdin closed (it finishes a tool first): only
-	// the watcher ends it when the host dies.
+	// the watcher, or the job object, ends it when the host dies.
 	r := newRig(t, streamtest.ClaudeScenario{Linger: true, Turns: map[string][]streamtest.FakeStep{"*": {{Text: "ok"}}}})
 	a := r.start("claude", "--console")
 	a.see(startNotice)
@@ -133,7 +129,7 @@ func TestConsoleCrashTakeover(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.see("the session's host went away")
-	streamtest.WaitFor(t, "the watcher to stop claude", func() bool { return !running(claudePID) })
+	streamtest.WaitFor(t, "the watcher or job to stop claude", func() bool { return !running(claudePID) })
 
 	a.see("resume it with `entire stream claude:" + id + " --console`")
 	b := r.start("claude:"+id, "--console")

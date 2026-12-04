@@ -87,6 +87,7 @@ type StartedHost struct {
 	socket  string
 	logPath string // the session's log, the host's stderr
 	cmd     *exec.Cmd
+	start   *os.File // the host's stdin: closed ends it, until attachedByte was written
 	exited  <-chan struct{}
 	ctx     context.Context // StartHost's, ended by an interrupt too
 	stop    context.CancelFunc
@@ -121,12 +122,6 @@ func StartHost(ctx context.Context, c StartConfig) (*StartedHost, *Failure, erro
 	if err != nil {
 		return nil, nil, fmt.Errorf("find this program: %w", err)
 	}
-	cmd := exec.Command(self, c.Args...) //nolint:gosec,noctx // ourselves; it outlives this command on purpose
-	cmd.Env = append(cmd.Environ(), hostEnv+"="+c.SessionID)
-	if c.Resume {
-		cmd.Env = append(cmd.Env, hostResumeEnv+"=1")
-	}
-	detach(cmd)
 	// A plain pipe, not StdoutPipe: Wait, which runs as soon as the host
 	// started (to reap it whenever it ends), would close StdoutPipe's read
 	// end, maybe before the handshake was read.
@@ -134,11 +129,35 @@ func StartHost(ctx context.Context, c StartConfig) (*StartedHost, *Failure, erro
 	if err != nil {
 		return nil, nil, fmt.Errorf("the session host's handshake: %w", err)
 	}
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, outW, logFile
-	err = cmd.Start()
-	_ = outW.Close() // the host holds its own copy
+	// The host's stdin is a pipe only this command writes: closed before
+	// the terminal attached, it ends the host as a signal would (the one
+	// way to ask a Windows process to end; a killed command ends its host
+	// too, as nobody saw it).
+	inR, inW, err := os.Pipe()
 	if err != nil {
 		_ = out.Close()
+		_ = outW.Close()
+		return nil, nil, fmt.Errorf("the session host's stdin: %w", err)
+	}
+	defer func() {
+		if !started {
+			_ = inW.Close() // the host, if one started, ends
+		}
+	}()
+	cmd, err := startDetached(func() *exec.Cmd {
+		cmd := exec.Command(self, c.Args...) //nolint:gosec,noctx // ourselves; it outlives this command on purpose
+		cmd.Env = append(cmd.Environ(), hostEnv+"="+c.SessionID)
+		if c.Resume {
+			cmd.Env = append(cmd.Env, hostResumeEnv+"=1")
+		}
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, logFile
+		return cmd
+	})
+	_ = outW.Close() // the host holds its own copies
+	_ = inR.Close()
+	if err != nil {
+		_ = out.Close()
+		_ = inW.Close()
 		return nil, nil, fmt.Errorf("start the session host: %w", err)
 	}
 	exited := make(chan struct{})
@@ -158,7 +177,7 @@ func StartHost(ctx context.Context, c StartConfig) (*StartedHost, *Failure, erro
 			}
 		}
 	}()
-	h := &StartedHost{program: c.Program, session: c.SessionID, logPath: logPath, cmd: cmd, exited: exited, ctx: sigCtx, stop: stop}
+	h := &StartedHost{program: c.Program, session: c.SessionID, logPath: logPath, cmd: cmd, start: inW, exited: exited, ctx: sigCtx, stop: stop}
 	timeout := time.NewTimer(hostStartWait)
 	defer timeout.Stop()
 	for {
@@ -230,6 +249,7 @@ func (h *StartedHost) Attach(in io.Reader, out io.Writer) error {
 		h.end()
 		return err
 	}
+	h.attached()
 	defer conn.Close()
 	ended, err := runView(h.program, h.session, conn, in, out, sig, false)
 	if ended { // Claude, the console and the stream end together
@@ -337,15 +357,30 @@ func withoutInterrupt(sigs []os.Signal) []os.Signal {
 	return slices.DeleteFunc(slices.Clone(sigs), func(s os.Signal) bool { return s == os.Interrupt })
 }
 
-// end ends the host (SIGTERM: it ends the agent), and kills it if it hasn't
-// ended in hostEndWait. It returns once the host's process is gone.
+// attachedByte, written to the host's stdin, says a terminal attached: the
+// host no longer ends when the pipe closes.
+const attachedByte = 'a'
+
+// attached tells the host a terminal attached (the command may now leave).
+func (h *StartedHost) attached() {
+	if h.start != nil {
+		_, _ = h.start.Write([]byte{attachedByte}) //nolint:errcheck // a host that is gone needs no word
+		_ = h.start.Close()
+	}
+}
+
+// end ends the host: its stdin closed (it ends the agent and reports the
+// session's end, as on SIGTERM, which Unix gets too), and kills it if it
+// hasn't ended in hostEndWait. It returns once the host's process is gone.
 func (h *StartedHost) end() {
-	if err := terminateHost(h.cmd.Process); err == nil {
-		select {
-		case <-h.exited:
-			return
-		case <-time.After(hostEndWait):
-		}
+	if h.start != nil {
+		_ = h.start.Close() // before attached: the host ends
+	}
+	_ = terminateHost(h.cmd.Process) //nolint:errcheck // Windows: the closed stdin asks
+	select {
+	case <-h.exited:
+		return
+	case <-time.After(hostEndWait):
 	}
 	_ = h.cmd.Process.Kill() //nolint:errcheck // one that ended already is as good
 	<-h.exited
