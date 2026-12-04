@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_019xnowLr1KkQdPcJsBEWjKs",
+  "agent_id": "a054f5d80dc70228f",
+  "subagent_type": "pr-review-toolkit:code-reviewer",
+  "task_description": "Review console dock fixes",
+  "token_usage": {
+    "input_tokens": 22,
+    "cache_creation_tokens": 92062,
+    "cache_read_tokens": 968510,
+    "output_tokens": 15972,
+    "api_call_count": 11
+  },
+  "started_at": "2026-12-04T14:27:02.325484-08:00",
+  "completed_at": "2026-12-04T14:29:47.689361-08:00"
+}
