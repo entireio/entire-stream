@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01FH2XAaRp1LgMVaaubFgsWx",
+  "agent_id": "a28c3281a75b7ce10",
+  "task_description": "Spec review commit 2",
+  "token_usage": {
+    "input_tokens": 12,
+    "cache_creation_tokens": 82500,
+    "cache_read_tokens": 460650,
+    "output_tokens": 3270,
+    "api_call_count": 6
+  },
+  "started_at": "2026-12-03T19:39:25.648481-08:00",
+  "completed_at": "2026-12-03T19:39:58.51781-08:00"
+}
