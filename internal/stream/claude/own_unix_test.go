@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -103,7 +104,7 @@ func TestClaudeRunByClaudeStreamsItsOwnSession(t *testing.T) {
 	e := newOwnEnv(t)
 	w := openClaudeWindow(t)
 	out, code := w.result(t)
-	if code != "0" || !strings.HasPrefix(out, "Streaming this Claude session ("+ownID+") to Entire: live: session "+ownID+" at ") || !strings.HasSuffix(out, "It closes when claude quits.\n") {
+	if code != "0" || !strings.HasPrefix(out, "Streaming this Claude session ("+ownID+") to Entire: live: session "+ownID+" at ") || !strings.Contains(out, "It closes when claude quits. To stop streaming sooner: kill ") {
 		t.Fatalf("exit %s, printed %q", code, out)
 	}
 	streamtest.WaitFor(t, "the transcript so far", func() bool { return len(e.in.Events(ownID)) >= 4 }) // open + 3 lines
@@ -243,5 +244,69 @@ func TestClaudeRunByClaudeResumesAfterASignal(t *testing.T) {
 	streamtest.WaitFor(t, "the background run to end", func() bool { // it writes the stream state to the end
 		_, streamed := agentrun.StreamedBy(e.dir, ownID)
 		return !streamed
+	})
+}
+
+// openRecordedClaudeWindow is openClaudeWindow whose window runs the command
+// only once Claude's record of it (sessions/<pid>.json under home, body
+// record) is written, as a real Claude's is from its start.
+func openRecordedClaudeWindow(t *testing.T, home, record string) *claudeWindow {
+	t.Helper()
+	base := t.TempDir()
+	w := &claudeWindow{out: filepath.Join(base, "out"), code: filepath.Join(base, "code")}
+	recorded := filepath.Join(base, "recorded")
+	script := streamtest.Script(t, claudeBinName, `until [ -e '`+recorded+`' ]; do sleep 0.05; done
+"$BIN" claude > '`+w.out+`' 2>&1
+echo $? > '`+w.code+`'
+while :; do sleep 1; done
+`)
+	w.cmd = exec.CommandContext(t.Context(), script)
+	w.cmd.Env = append(os.Environ(), "BIN="+os.Args[0])
+	if err := w.cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(w.quit)
+	sessions := filepath.Join(home, "sessions")
+	if err := os.MkdirAll(sessions, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sessions, strconv.Itoa(w.cmd.Process.Pid)+".json"), []byte(record), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(recorded, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+// Claude's record of its window decides: the window must run the session
+// the command was given, and be one someone types into; with a matching
+// interactive record it streams as ever.
+func TestClaudeRunByClaudeChecksClaudesRecordOfItsWindow(t *testing.T) {
+	for _, tc := range []struct {
+		name, record, want string
+	}{
+		{"another session", `{"sessionId":"0d0d0d0d-0000-4000-8000-000000000000","kind":"interactive","entrypoint":"cli"}`, "runs session 0d0d0d0d-0000-4000-8000-000000000000, not " + ownID},
+		{"claude -p", `{"sessionId":"` + ownID + `","kind":"interactive","entrypoint":"sdk-cli"}`, "only a Claude Code session you are typing into can stream itself"},
+		{"a background agent", `{"sessionId":"` + ownID + `","kind":"bg","entrypoint":"cli"}`, "only a Claude Code session you are typing into can stream itself"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newOwnEnv(t)
+			out, code := openRecordedClaudeWindow(t, e.home, tc.record).result(t)
+			if code != "1" || !strings.Contains(out, tc.want) {
+				t.Fatalf("exit %s, printed %q", code, out)
+			}
+			if ids := e.in.IDs(); len(ids) != 0 {
+				t.Fatalf("streamed %v", ids)
+			}
+		})
+	}
+	t.Run("this session, typed into", func(t *testing.T) {
+		e := newOwnEnv(t)
+		out, code := openRecordedClaudeWindow(t, e.home, `{"sessionId":"`+ownID+`","kind":"interactive","entrypoint":"cli"}`).result(t)
+		if code != "0" || !strings.HasPrefix(out, "Streaming this Claude session ("+ownID+")") {
+			t.Fatalf("exit %s, printed %q", code, out)
+		}
+		streamtest.WaitFor(t, "the stream", func() bool { return len(e.in.Events(ownID)) >= 4 })
 	})
 }

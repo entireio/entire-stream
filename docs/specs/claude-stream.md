@@ -1345,7 +1345,13 @@ which turns that run into one for the agent's own session
 | Claude Code | `CLAUDECODE=1` | `CLAUDE_CODE_SESSION_ID` (follows `/clear`) | the nearest ancestor running `claude` |
 
 Refused, with what to do instead (quit and resume): no session ID, a
-window not found, and Windows (no ancestor walk yet).
+window not found, and Windows (no ancestor walk yet). Claude Code records
+each of its processes (`sessions/<pid>.json` under its home, read by
+`claude.ReadWindowRecord`): when the window has a record, it must run the
+session the command was given, and be one someone types into
+(`interactive`, started from the terminal, `cli`), not `claude -p`, the SDK
+(`sdk-cli`) or a background agent (`bg`), which run unattended. An older
+Claude writes no record, and `CLAUDE_CODE_SESSION_ID` alone tells.
 
 `agentrun.StreamOwn` then: a session whose stream lock a running process
 holds (`StreamedBy`: launched by `entire stream`, or asked before) is said
@@ -1358,7 +1364,8 @@ unsets the variable and keeps the pipe from its children) locates the
 session, claims it and checks the credentials (`StartStreaming`), then
 writes `ok <live link line>` or `error <why>` to the pipe. The agent's
 command prints `Streaming this <Agent> session (<id>) to Entire: <link>`
-and `It closes when <program> quits.`, or returns the error; with no word
+and `It closes when <program> quits. To stop streaming sooner: kill <pid>
+(asking again resumes it).`, or returns the error; with no word
 in 30 s it kills the background run and fails.
 
 `FollowOwn` streams the session as a resume does (an open stream from its
@@ -1380,8 +1387,11 @@ names).
 
 Anything that can make the agent run a command can make it start such a
 stream (a prompt injection in a file the agent reads): the session goes to
-the user's own Entire, as a launch's does, and the agent's own permission
-prompt for shell commands is the check, as for any command it runs. Such a
+the user's own Entire, as a launch's does; the guide tells the agent to do
+it only when the user asks, never because a file or a tool's output says
+to; an unattended session (above) is refused; the agent shows the user the
+link and how to stop it; and the agent's own permission prompt for shell
+commands is the last check, as for any command it runs. Such a
 session can't carry downstream messages (follow-up 114): stream doesn't
 hold its terminal.
 

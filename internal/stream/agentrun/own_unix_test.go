@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -79,9 +80,9 @@ func TestStreamOwnReportsTheLink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "Streaming this Claude session (s1) to Entire: live: session s1 at https://x/s\nIt closes when claude quits.\n"
-	if out != want {
-		t.Fatalf("printed %q, want %q", out, want)
+	want := regexp.MustCompile(`^Streaming this Claude session \(s1\) to Entire: live: session s1 at https://x/s\nIt closes when claude quits\. To stop streaming sooner: kill [0-9]+ \(asking again resumes it\)\.\n$`)
+	if !want.MatchString(out) {
+		t.Fatalf("printed %q, want %s", out, want)
 	}
 }
 
