@@ -197,16 +197,28 @@ before the agent starts. Each agent's details are in
 
 ### Streaming a session you already started
 
-Started Claude Code without `entire stream`? Ask it to stream the session
+Started your agent without `entire stream`? Ask it to stream the session
 ("stream this session to Entire"), or run the command from its shell
-yourself (`!entire stream claude`). Claude runs `entire stream claude` with
-nothing after it, which streams the session you are in
-(`CLAUDE_CODE_SESSION_ID`), from its start, then live, and returns at once
-with the link; you keep working in the same session, and it closes when
-the `claude` it runs under exits. The other agents and Windows aren't
-supported yet. A session streamed this way can't receive messages from
-Entire later (stream doesn't hold its terminal). With the experimental
-guide (`init-agents`), Claude knows to do this when asked.
+yourself (Claude Code: `!entire stream claude`). The agent runs
+`entire stream <agent>` with nothing after it, which streams the session
+you are in, from its start, then live, and returns at once with the link;
+you keep working in the same session, and it closes when you quit the
+agent.
+
+| Agent | How the session is found | Closed when |
+| --- | --- | --- |
+| Claude Code | `CLAUDE_CODE_SESSION_ID` | the `claude` it runs under exits |
+| Codex | `CODEX_THREAD_ID` (run outside the sandbox: it needs the network) | the Codex window in the session's folder exits |
+| OpenCode 2 | `OPENCODE_SESSION_ID` | the OpenCode window exits |
+
+Codex and OpenCode run their commands under a shared service, not the
+window, so with two of their windows open in the session's folder it can't
+tell which is yours and refuses: quit one, or quit and resume. OpenCode 1
+doesn't say which session runs a command (update OpenCode, or quit and
+resume); Pi, Cursor, Droid and Windows aren't supported yet. A session
+streamed this way can't receive messages from Entire later (stream doesn't
+hold its terminal). With the experimental guide (`init-agents`), agents
+know to do this when asked.
 
 ## What is sent and who sees it
 

@@ -4,12 +4,16 @@ package agentrun
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // ancestorMark is on the command line of the sh the ancestor test runs its
@@ -42,4 +46,67 @@ func TestAncestorPIDNoneMatches(t *testing.T) {
 	if got := AncestorPID(t.Context(), func(string) bool { return false }); got != 0 {
 		t.Fatalf("AncestorPID(none) = %d, want 0", got)
 	}
+}
+
+// fakeAgentName is the program name the window test's processes run as.
+const fakeAgentName = "fakeagent"
+
+// startFakeAgent runs the test binary as fakeAgentName (a link to it,
+// TestSleepHelper) in dir with extra arguments; it is killed and reaped
+// at cleanup (an unreaped zombie still reads as running).
+func startFakeAgent(t *testing.T, dir string, extra ...string) int {
+	t.Helper()
+	link := filepath.Join(t.TempDir(), fakeAgentName)
+	if err := os.Symlink(os.Args[0], link); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), link, append([]string{"-test.run=^TestSleepHelper$"}, extra...)...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "ENTIRE_TEST_SLEEP=1")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }) //nolint:errcheck // it may have exited
+	return cmd.Process.Pid
+}
+
+func TestSleepHelper(t *testing.T) {
+	if os.Getenv("ENTIRE_TEST_SLEEP") != "1" {
+		t.Skip("run by startFakeAgent")
+	}
+	time.Sleep(time.Minute)
+}
+
+func TestWindowPIDFindsTheAgentsWindowInAFolder(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	isAgent := func(args string) bool {
+		words := strings.Fields(args)
+		return len(words) > 0 && filepath.Base(words[0]) == fakeAgentName && !slices.Contains(words, "serve")
+	}
+	if _, err := WindowPID(t.Context(), isAgent, a); !errors.Is(err, ErrNoWindow) {
+		t.Fatalf("no window: err = %v, want ErrNoWindow", err)
+	}
+	inA := startFakeAgent(t, a)
+	startFakeAgent(t, b)
+	startFakeAgent(t, a, "serve") // the agent's service: not a window
+	waitForArgs(t, inA, fakeAgentName)
+	if pid, err := WindowPID(t.Context(), isAgent, a); err != nil || pid != inA {
+		t.Fatalf("WindowPID(a) = %d, %v; want %d", pid, err, inA)
+	}
+	waitForArgs(t, startFakeAgent(t, a), fakeAgentName)
+	if _, err := WindowPID(t.Context(), isAgent, a); !errors.Is(err, ErrSeveralWindows) {
+		t.Fatalf("two windows: err = %v, want ErrSeveralWindows", err)
+	}
+}
+
+// waitForArgs waits until ps shows pid running name (after its exec).
+func waitForArgs(t *testing.T, pid int, name string) {
+	t.Helper()
+	for range 100 {
+		if _, args, err := parentOf(t.Context(), pid); err == nil && strings.Contains(args, name) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("process %d never showed %s", pid, name)
 }
