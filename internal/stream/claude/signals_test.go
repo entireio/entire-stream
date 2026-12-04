@@ -49,11 +49,13 @@ func runAsync(t *testing.T, r streamtest.FakeRun, term *streamtest.SyncBuffer) <
 	return done
 }
 
-// A signal during the wind-down after claude exited stops it at once,
-// without waiting for the settle or the final flush: the stream stays open,
-// and claude's exit code is kept.
+// A SIGTERM or SIGHUP during the wind-down after claude exited stops it at
+// once, without waiting for the settle or the final flush, and so does a
+// second Ctrl-C (the first closes the session): the stream stays open, and
+// claude's exit code is kept.
 func TestSignalDuringWindDownStopsPromptly(t *testing.T) {
-	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
+	for _, sigs := range [][]syscall.Signal{{syscall.SIGINT, syscall.SIGINT}, {syscall.SIGTERM}, {syscall.SIGHUP}} {
+		sig := sigs[0]
 		t.Run(sig.String(), func(t *testing.T) {
 			catchSignals(t, sig)
 			dir := streamtest.Checkout(t)
@@ -68,13 +70,18 @@ exit 5
 			waitFile(t, exited)
 			wait := 200 * time.Millisecond // claude has exited: the wind-down runs
 			if sig == syscall.SIGINT {
-				wait += agentrun.InterruptGrace // sooner, it is taken for the Ctrl-C that quit claude
+				wait = agentrun.InterruptGrace + 100*time.Millisecond // sooner, it is taken for the Ctrl-C that quit claude
 			}
 			time.Sleep(wait)
-			sent := time.Now()
-			if err := syscall.Kill(os.Getpid(), sig); err != nil {
-				t.Fatal(err)
+			for i, sig := range sigs {
+				if i > 0 {
+					time.Sleep(agentrun.InterruptGrace + 300*time.Millisecond) // sooner, it is the first press doubled
+				}
+				if err := syscall.Kill(os.Getpid(), sig); err != nil {
+					t.Fatal(err)
+				}
 			}
+			sent := time.Now()
 			var err error
 			select {
 			case err = <-done:
@@ -89,7 +96,8 @@ exit 5
 				t.Errorf("err = %v, want claude's exit code 5", err)
 			}
 			// Left open, though claude exited: a problem, so the terminal hears of it.
-			if out := term.String(); !strings.HasPrefix(out, "session ") || !strings.Contains(out, ": open") || !strings.Contains(out, "\ndetails: ") {
+			// (After a Ctrl-C, the terminal first hears it winds the session up.)
+			if out := term.String(); !strings.Contains(out, "session ") || !strings.Contains(out, ": open") || !strings.Contains(out, "\ndetails: ") {
 				t.Errorf("summary does not report the stream open with events unacked:\n%s", out)
 			}
 		})
@@ -180,5 +188,46 @@ exit 0
 	}
 	if got := in.Stored(ids[0]); len(got) == 0 || got[len(got)-1] != streamtest.KindClose {
 		t.Fatalf("stored %v, want the session closed\n%s", got, term.String())
+	}
+}
+
+// One Ctrl-C after the grace, while the session's close is still on its
+// way (a slow server), lets the close finish: the session ends closed,
+// not open with nothing following it.
+func TestCtrlCDuringTheCloseLetsItFinish(t *testing.T) {
+	catchSignals(t, syscall.SIGINT)
+	dir := streamtest.Checkout(t)
+	in, api := streamtest.NewIngest(t)
+	in.DelayClose(3 * time.Second) // well within the final flush's 5 s
+	exited := filepath.Join(t.TempDir(), "exited")
+	r := streamtest.WritingClaude(t, dir, api, `printf '%s\n' "$LINE" > "$TRANSCRIPT"
+sleep 0.5
+touch '`+exited+`'
+exit 0
+`)
+	var term streamtest.SyncBuffer
+	done := runAsync(t, r, &term)
+	waitFile(t, exited)
+	time.Sleep(agentrun.InterruptGrace + 300*time.Millisecond) // the close is held back now
+	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("err = %v\n%s", err, term.String())
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("entire stream claude did not return")
+	}
+	ids := in.IDs()
+	if len(ids) != 1 {
+		t.Fatalf("sessions %v", ids)
+	}
+	if got := in.Stored(ids[0]); len(got) == 0 || got[len(got)-1] != streamtest.KindClose {
+		t.Fatalf("stored %v, want the session closed\n%s", got, term.String())
+	}
+	if out := term.String(); strings.Contains(out, ": open") {
+		t.Errorf("summary reports the session open:\n%s", out)
 	}
 }

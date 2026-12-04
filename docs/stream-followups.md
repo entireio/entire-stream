@@ -392,7 +392,14 @@ Missing features, gaps for less common options, and robustness.
 
 - **8. Heartbeat.** _(Protocol and content)_ What: a seq-less liveness signal for open sessions. Why:
    open sessions silent for more than 1 h drop out of the session list (still
-   reachable by ID). Where: entire-api first (the server side's empty-batch
+   reachable by ID), and a stream left open with nothing following it (a
+   second Ctrl-C, a SIGTERM or SIGHUP, a crash or `kill -9`) shows live on
+   entire.com until the server gives up on it: about 25 minutes for a Codex
+   session on 2026-12-01, when a Ctrl-C after `codex` quit still left it
+   open (now it ends the session). A Codex turn quiet for 5 minutes after
+   codex exited is still left open, not closed (nobody ended it): only a
+   heartbeat (or an "observer gone" state) can show such a session as not
+   followed without ending it. Where: entire-api first (the server side's empty-batch
    proposal), then `livestream`, outside the seq space.
 
 - **34. Pi migrates old session files while `follow` reads them.** _(Pi)_ What: don't
@@ -895,7 +902,7 @@ Missing features, gaps for less common options, and robustness.
     `ENTIRE_*`, `XDG_*`, … and what `ENTIRE_PLUGIN_ENV` names), so
     `CODEX_HOME`, `OPENAI_API_KEY`, `CODEX_*`, `EDITOR` and tools'
     variables don't reach codex, while a plain `codex` in the same shell
-    has them. The README says how to forward them. Where: entireio/cli
+    has them. The README and the spec ("Flags and environment") say how to forward them. Where: entireio/cli
     (`cmd/entire/cli/plugin_env.go`: an allowlist per plugin, or the whole
     environment for an agent wrapper).
 
@@ -1061,7 +1068,7 @@ Edge cases, checks and tidying.
     is passed through on the belief that it only merges runtime settings;
     if the dispatcher filters the variable out, `droid` and the observer
     still agree (neither sees it), but not with a `droid` run outside
-    `entire`. Where: `stream/droid` (`chooseDroidSession`, the README).
+    `entire`. Where: `stream/droid` (`chooseDroidSession`, the spec's "The other agents' commands").
 
 - **48. Droid's `btw` side sessions.** _(Droid)_ What: decide whether to stream the
     `btw` forks Droid keeps in `sessions/btw/`. Why: they are not in
@@ -1242,8 +1249,13 @@ Edge cases, checks and tidying.
     (the terminal sends it one too), and OpenCode's wind-down (the settle,
     a last export of 1 to 3 s on 1.19, the flush) can take longer, so a
     double Ctrl-C at quit can leave an OpenCode session open on the server,
-    shown live until it expires. Seen live on OpenCode 1.19.6. Where:
-    `agentrun` (`Launch`), or the plugin's minimum CLI version.
+    shown live until it expires. Seen live on OpenCode 1.19.6. Such a CLI
+    also prints "Failed to run plugin entire-stream: context canceled" and
+    exits 1 after a Ctrl-C that wound the session up cleanly (checked
+    2026-12-01 with a 2026-10-28 nightly: the session closed, the message
+    showed). cli#3211 is merged (2026-11-26); what is left is a CLI release
+    that contains it, then requiring it. Where: `agentrun` (`Launch`), or
+    the plugin's minimum CLI version.
 
 - **114. Downstream messages through the agent's TTY.** _(Command shape)_ What:
     deliver messages from entire-api to a streamed session through the

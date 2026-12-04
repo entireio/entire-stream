@@ -167,6 +167,10 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 		}
 	}
 	label := cmp.Or(session.ID, "(new)")
+	// A Ctrl-C once codex exited closes the session without waiting for
+	// a turn Codex runs on in the background.
+	quit := make(chan struct{})
+	cfg.Quit = quit
 	err = agentrun.Launch(ctx, agentrun.LaunchConfig{
 		Bin: codexBin, Args: codexArgs, Dir: dir, Env: env, In: in, Out: out, Errout: errout,
 		Program: codexBinName,
@@ -176,6 +180,7 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 			}
 			return nil
 		},
+		Quit:   quit,
 		Status: status, Log: logPath,
 	})
 	s.Client.Close() // its last reports go to stderr, before the summary

@@ -335,7 +335,9 @@ func TestFollowNewSessionAcrossMidnight(t *testing.T) {
 
 // Writes after codex exits push the end back (up to 5 s): a line saved
 // more than 750 ms after the exit is still streamed before the session
-// ends.
+// ends. The turn starts right after the exit, so the end's 750 ms settle,
+// which reads the file again, sees it running however late the runner
+// delivers file notifications (Windows' can come after the settle).
 func TestFollowEndWaitsForLateWrites(t *testing.T) {
 	t.Parallel()
 	cfg := rolloutConfig(t)
@@ -358,12 +360,17 @@ func TestFollowEndWaitsForLateWrites(t *testing.T) {
 		}
 	}
 	late := `{"timestamp":"t","type":"event_msg","payload":{"type":"task_complete","turn_id":"t8"}}` + "\n"
+	wrote := make(chan struct{})
 	go func() {
-		time.Sleep(500 * time.Millisecond)
+		defer close(wrote)
+		<-f.end // codex exited
 		appendTo(`{"timestamp":"t","type":"event_msg","payload":{"type":"task_started","turn_id":"t8"}}` + "\n")
-		time.Sleep(600 * time.Millisecond) // 1.1 s after the exit
+		time.Sleep(1100 * time.Millisecond) // 1.1 s after the exit
 		appendTo(late)
 	}()
+	// The writes end before the test does: a t.Error after it would panic,
+	// and the folder they write to goes with the test.
+	defer func() { <-wrote }()
 	if err := f.exit(t); err != nil {
 		t.Fatal(err)
 	}

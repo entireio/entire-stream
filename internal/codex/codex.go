@@ -43,6 +43,11 @@ type Config struct {
 	// stream waits for the session's files to grow before it stops, leaving
 	// the stream open. Zero means 5 minutes.
 	TurnIdle time.Duration
+	// Quit, closed once codex exited (a Ctrl-C then, agentrun's
+	// LaunchConfig.Quit: the user ends the session), closes the session now,
+	// without the rest of a turn Codex still runs (Notice says so). Nil
+	// never closes.
+	Quit <-chan struct{}
 	// FinalFlush bounds, once Follow's end is closed, sending what the ended
 	// session still has, session.close included. Zero means 5 s.
 	FinalFlush time.Duration
