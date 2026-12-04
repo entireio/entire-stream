@@ -137,7 +137,7 @@ func TestFollowingOwn(t *testing.T) {
 }
 
 func TestWithout(t *testing.T) {
-	got := without([]string{"PATH=/bin", claudeEnv + "=1", "CODEX_THREAD_ID=x", ownEnv + "=1:s", "HOME=/h"}, []string{claudeEnv})
+	got := without([]string{"PATH=/bin", "CLAUDECODE=1", "CODEX_THREAD_ID=x", ownEnv + "=1:s", piMarker, "HOME=/h"}, []string{claudeEnv, "PI_CODING_AGENT"})
 	if strings.Join(got, " ") != "PATH=/bin CODEX_THREAD_ID=x HOME=/h" {
 		t.Fatalf("got %v", got)
 	}
@@ -246,8 +246,118 @@ func TestStreamOwnSaysASessionIsAlreadyStreaming(t *testing.T) {
 	}
 }
 
-// claudeEnv is Claude Code's marker, which the background run mustn't get.
-const claudeEnv = "CLAUDECODE"
+// The markers and CLI version the tests set.
+const (
+	claudeEnv  = "CLAUDECODE"
+	piEnv      = "PI_CODING_AGENT"
+	piValue    = "true"
+	piMarker   = piEnv + "=" + piValue
+	oldCLI     = "0.13.6"
+	oldCLIEnvs = cliVersionEnv + "=" + oldCLI
+)
+
+// testMarkers are Claude Code's and Pi's markers, as their commands declare
+// them.
+var testMarkers = []Marker{
+	{Name: "Claude Code", Command: claudeProgram, Env: claudeEnv, Value: "1", Program: claudeProgram},
+	{Name: "Pi", Command: "pi", Env: piEnv, Value: piValue, Program: "pi"},
+}
+
+// refuseHelperEnv makes the test binary run RefuseOtherAgent for the
+// command and markers its value names ("<command> NAME=value...") and
+// print the result (TestRefuseOtherAgentHelper).
+const refuseHelperEnv = "ENTIRE_TEST_REFUSE"
+
+// refuseUnder runs RefuseOtherAgent for command with markers in a helper,
+// under a parent named parent (a script, as Pi's node script is), and
+// returns what it printed: "ok" or the refusal.
+func refuseUnder(t *testing.T, parent, command string, markers ...string) string {
+	t.Helper()
+	script := filepath.Join(t.TempDir(), parent)
+	// ": done" after it keeps the script alive as the helper's parent.
+	body := "#!/bin/sh\n\"" + os.Args[0] + "\" -test.run='^TestRefuseOtherAgentHelper$'\n: done\n"
+	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), script)
+	cmd.Env = append(os.Environ(), refuseHelperEnv+"="+strings.Join(append([]string{command}, markers...), " "))
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("helper: %v\n%s", err, out)
+	}
+	return strings.TrimSpace(strings.SplitN(string(out), "\n", 2)[0])
+}
+
+func TestRefuseOtherAgentHelper(t *testing.T) {
+	v := os.Getenv(refuseHelperEnv)
+	if v == "" {
+		t.Skip("run by refuseUnder")
+	}
+	words := strings.Fields(v)
+	env := map[string]string{}
+	for _, kv := range words[1:] {
+		name, value, _ := strings.Cut(kv, "=")
+		env[name] = value
+	}
+	if err := RefuseOtherAgent(context.Background(), words[0], testMarkers, func(name string) string { return env[name] }); err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Println("ok")
+}
+
+// Claude in Pi, taking itself for Claude Code, runs `entire stream claude`:
+// refused, naming Pi's command, rather than launching Claude inside Pi. The
+// agent is the nearest one above: the test runs under a parent named pi,
+// whatever runs the tests further up (an agent, often).
+func TestRefuseOtherAgent(t *testing.T) {
+	for _, tc := range []struct {
+		name, parent, command string
+		markers               []string
+		want                  string
+	}{
+		{"another agent runs it", "pi", claudeProgram, []string{piMarker}, "`entire stream claude` is run by Pi: to stream this Pi session, run `entire stream pi`"},
+		{"its own agent runs it", "pi", "pi", []string{piMarker}, "ok"},
+		{"its own marker wins", "pi", claudeProgram, []string{piMarker, "CLAUDECODE=1"}, "ok"},
+		{"no marker, not through the CLI", "pi", claudeProgram, nil, "ok"},
+		{"an older CLI dropped its marker", "pi", "pi", []string{oldCLIEnvs}, "`entire stream pi` is run by Pi, but this Entire CLI (0.13.6) doesn't pass on which session: update the Entire CLI to stream it, or quit Pi and resume the session streaming, `entire stream pi:<session id>` (`entire stream list` shows it)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := refuseUnder(t, tc.parent, tc.command, tc.markers...); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// Whoever is above: no agent, or one whose marker is missing while
+// another's arrived.
+func TestRefuseOtherAgentWithoutTheAgentAbove(t *testing.T) {
+	pi := 1 // testMarkers' Pi
+	for _, tc := range []struct {
+		name    string
+		nearest int
+		env     map[string]string
+	}{
+		{"a marker, no agent above", -1, map[string]string{piEnv: "true"}},
+		{"through the CLI, no agent above", -1, map[string]string{cliVersionEnv: oldCLI}},
+		{"the agent above has no marker, another has", pi, map[string]string{claudeEnv: "1", cliVersionEnv: oldCLI}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := refuseOtherAgent("codex", testMarkers, func(name string) string { return tc.env[name] }, func() int { return tc.nearest }); err != nil {
+				t.Fatalf("refused: %v", err)
+			}
+		})
+	}
+}
+
+// StreamOwn's background run is never refused: it runs no agent.
+func TestRefuseOtherAgentLetsTheBackgroundRunBe(t *testing.T) {
+	env := map[string]string{ownEnv: "1:s1", piEnv: "true", cliVersionEnv: oldCLI}
+	if err := RefuseOtherAgent(t.Context(), claudeProgram, testMarkers, func(name string) string { return env[name] }); err != nil {
+		t.Fatalf("refused: %v", err)
+	}
+}
 
 // A process handed a malformed hand-off without StreamOwn's pipe (fd 3 is
 // then the Go runtime's own) reports the error and goes on: it never

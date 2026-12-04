@@ -209,16 +209,17 @@ agent.
 | --- | --- | --- |
 | Claude Code | `CLAUDE_CODE_SESSION_ID` | the `claude` it runs under exits |
 | Codex | `CODEX_THREAD_ID` (run outside the sandbox: it needs the network) | the Codex window in the session's folder exits |
+| Pi | the session whose shell command is running | the `pi` it runs under exits |
 | OpenCode 2 | `OPENCODE_SESSION_ID` | the OpenCode window exits |
 
 Codex and OpenCode run their commands under a shared service, not the
 window, so with two of their windows open in the session's folder it can't
 tell which is yours and refuses: quit one, or quit and resume. OpenCode 1
 doesn't say which session runs a command (update OpenCode, or quit and
-resume); Pi, Cursor, Droid and Windows aren't supported yet. A session
-streamed this way can't receive messages from Entire later (stream doesn't
-hold its terminal). With the experimental guide (`init-agents`), agents
-know to do this when asked.
+resume); Cursor, Droid and Windows aren't supported yet. A session streamed
+this way can't receive messages from Entire later (stream doesn't hold its
+terminal). With the experimental guide (`init-agents`), agents know to do
+this when asked.
 
 ## What is sent and who sees it
 

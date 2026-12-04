@@ -1344,13 +1344,35 @@ which turns that run into one for the agent's own session
 | --- | --- | --- | --- |
 | Claude Code | `CLAUDECODE=1` | `CLAUDE_CODE_SESSION_ID` (follows `/clear`) | the nearest ancestor running `claude` |
 | Codex | `CODEX_THREAD_ID` set | `CODEX_THREAD_ID` (follows `/new`) | the one Codex window working in the session's folder (`otherCodex`): Codex runs commands under its shared `codex app-server`, not the window |
+| Pi | `PI_CODING_AGENT=true` | the session whose last entry is a `bash` call of `entire stream pi`, not yet answered (`pi.Running`: Pi saves the call before running it) | the nearest ancestor running `pi` |
 | OpenCode 2 | `OPENCODE=1` | `OPENCODE_SESSION_ID` | the nearest ancestor running `opencode` but its server (`serve`), else the one working in the session's folder (`agentrun.WindowPID`): the server outlives the window that started it |
 
 Refused, with what to do instead (quit and resume): no session ID, Codex
 inside its sandbox (`CODEX_SANDBOX` set; `CODEX_SANDBOX_NETWORK_DISABLED`
 stays set outside it), two windows of Codex or OpenCode 2 in the session's
-folder (nothing tells which runs it), OpenCode 1 (no session ID), a window
-not found, and Windows (no ancestor walk yet).
+folder (nothing tells which runs it), two Pi sessions running the command
+at once, OpenCode 1 (no session ID), a window not found, and Windows (no
+ancestor walk yet).
+
+Another agent's run of a command, with no agent arguments (none after
+`--`), is refused before the command runs, naming that agent's command: a
+model takes itself for the agent it was trained by (Claude in Pi runs
+`entire stream claude`), and the command would launch that agent inside
+the other's shell tool. The root hands every agent's declared `Marker`
+(each agent command's own, `stream/<agent>/own.go`) to
+`agentrun.RefuseOtherAgent`, which knows no agent. The agent that runs a
+command is the nearest ancestor running an agent's program (Codex's and
+OpenCode's services count), refused when its marker is set, so a marker
+left in a terminal's environment (tmux started from an agent) doesn't
+count; the command's own marker wins. Every agent command checks, Droid's
+and Cursor's too, and StreamOwn's background run is never refused.
+
+Run through an Entire CLI that drops the agents' markers from a plugin's
+environment (before cli#3284, which forwards them), no marker arrives:
+with `ENTIRE_CLI_VERSION` set and an agent the nearest ancestor, the
+command is refused the same way, saying to update the CLI or to quit and
+resume the session streaming (`entire stream <agent>:<id>`), rather than
+launching the agent inside its own tool.
 
 OpenCode's runs use the opencode they run under (`ownOpenCode`: the
 executable of the nearest ancestor running opencode, its service or
@@ -1386,11 +1408,6 @@ the session's log. The hand-off pipe is used only when fd 3 is open
 write-only: in any other process with `ENTIRE_STREAM_OWN` set, fd 3 can be
 the Go runtime's poller (macOS reports its kqueue as a FIFO), and an empty
 value is no hand-off.
-
-The Entire CLI filters a plugin's environment: CLIs before cli#3284 drop
-the agents' markers, so a run through them is a launch, not the agent's
-own run, until it forwards them (testers: `ENTIRE_PLUGIN_ENV` with the
-names).
 
 Anything that can make the agent run a command can make it start such a
 stream (a prompt injection in a file the agent reads): the session goes to

@@ -24,6 +24,9 @@ const (
 	openCodeBinEnv = "ENTIRE_STREAM_OPENCODE_BIN"
 )
 
+// Marker is how OpenCode says it runs a command.
+var Marker = agentrun.Marker{Name: "OpenCode", Command: Name, Env: openCodeEnv, Value: "1", Program: openCodeBinName}
+
 // errNoOwn: not a run for the agent's own session.
 var errNoOwn = errors.New("not run by opencode for its own session")
 

@@ -89,6 +89,9 @@ func runOwn(ctx context.Context, o claudeOptions, own agentrun.Own, errout io.Wr
 	return err
 }
 
+// Marker is how Claude Code says it runs a command.
+var Marker = agentrun.Marker{Name: "Claude Code", Command: Name, Env: claudeCodeEnv, Value: "1", Program: claudeBinName}
+
 // errNoOwn: not a run for the agent's own session.
 var errNoOwn = errors.New("not run by claude for its own session")
 

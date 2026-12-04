@@ -64,11 +64,10 @@ If the command can't run (entire stream not installed, not logged in, or a
 server that can't tell which files a session edited), say so once and carry
 on.
 
-If the user asks you to stream this session (put it live on Entire), and
-you are Claude Code, Codex or OpenCode, run entire stream with your own
-agent's name and nothing after it:
+If the user asks you to stream this session (put it live on Entire), run
+entire stream with your own agent's name and nothing after it:
 
-    entire stream claude      (or codex, opencode)
+    entire stream claude      (or codex, pi, opencode)
 
 It streams the session you are in, from its start, then live, and returns
 at once: give the user the link it prints. The session closes when the user
@@ -110,7 +109,7 @@ const block = beginMarker + "\n" +
 	"In a sandbox they fail (they need network and keychain): ask to run them\n" +
 	"outside it from the start, proposing the prefix `entire stream list --live`.\n" +
 	"Asked to stream this session to Entire: run `entire stream <your agent>`\n" +
-	"(claude, codex or opencode; nothing after it; Codex: outside the sandbox)\n" +
+	"(claude, codex, pi or opencode; nothing after it; Codex: outside the sandbox)\n" +
 	"and give the user the link it prints.\n" +
 	"The whole guide: " + GuideFile + "\n" +
 	"@" + GuideFile + "\n" +

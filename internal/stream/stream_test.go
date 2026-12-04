@@ -154,15 +154,16 @@ func TestAgentHelpHasEveryCommandsHelp(t *testing.T) {
 	}
 }
 
-// The commands that launch an agent, and only those, start
-// the self-update (temporary, see selfupdate), as on the old command.
+// The commands that launch an agent, and only those, start the self-update
+// (temporary, see selfupdate), as on the old command, after the check that
+// another agent doesn't run them (refuseOtherAgent): both in PreRunE.
 func TestSelfUpdateRunsBeforeTheAgentCommands(t *testing.T) {
 	t.Parallel()
 	root := newRootCmd(strings.NewReader(""), io.Discard, io.Discard)
 	want := []string{claude.Name, codex.Name, cursor.Name, droid.Name, opencode.Name, pi.Name}
 	var got []string
 	for _, cmd := range root.Commands() {
-		if cmd.PreRun != nil {
+		if cmd.PreRunE != nil {
 			got = append(got, cmd.Name())
 		}
 	}

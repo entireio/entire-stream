@@ -1,0 +1,120 @@
+//go:build unix
+
+package pi
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/entireio/entire-stream/internal/stream/agentrun"
+	"github.com/entireio/entire-stream/internal/stream/streamtest"
+)
+
+// piRunningCall is the entry Pi saves for its bash call running
+// `entire stream pi`, before it runs it.
+const piRunningCall = `{"type":"message","id":"a1","parentId":null,"timestamp":"2026-10-23T10:00:02.000Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"c1","name":"bash","arguments":{"command":"entire stream pi"}}]}}`
+
+// piWindow is a fake Pi (a script named pi) that runs `entire stream pi`
+// as its bash tool would, writes its output and exit code, then stays open
+// until killed.
+type piWindow struct {
+	cmd       *exec.Cmd
+	out, code string
+}
+
+func openPiWindow(t *testing.T) *piWindow {
+	t.Helper()
+	base := t.TempDir()
+	w := &piWindow{out: filepath.Join(base, "out"), code: filepath.Join(base, "code")}
+	script := streamtest.Script(t, piBinName, `"$BIN" pi > '`+w.out+`' 2>&1
+echo $? > '`+w.code+`'
+while :; do sleep 1; done # stays open as the agent's program (exec would make its pid another program's)
+`)
+	w.cmd = exec.CommandContext(t.Context(), script)
+	w.cmd.Env = append(os.Environ(), "BIN="+os.Args[0])
+	if err := w.cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(w.quit)
+	return w
+}
+
+func (w *piWindow) result(t *testing.T) (string, string) {
+	t.Helper()
+	streamtest.WaitFor(t, "the command Pi ran to return", func() bool {
+		_, err := os.Stat(w.code)
+		return err == nil
+	})
+	out, _ := os.ReadFile(w.out)   //nolint:errcheck // empty when missing
+	code, _ := os.ReadFile(w.code) //nolint:errcheck // as above
+	return string(out), strings.TrimSpace(string(code))
+}
+
+// quit closes the window: killed and reaped.
+func (w *piWindow) quit() {
+	_ = w.cmd.Process.Kill() //nolint:errcheck // it may have exited
+	_ = w.cmd.Wait()         //nolint:errcheck // killed
+}
+
+// ownPiEnv is a checkout whose Pi session is running `entire stream pi`
+// (its bash call saved, not answered), an ingest, and Pi's marker set.
+func ownPiEnv(t *testing.T) (repo, file string, in *streamtest.Ingest) {
+	t.Helper()
+	dir := streamtest.Checkout(t)
+	repo, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, api := streamtest.NewIngest(t)
+	streamtest.LiveEnv(t, dir, "", api, filepath.Join(t.TempDir(), "claude-home"))
+	home := filepath.Join(t.TempDir(), "pi-home")
+	t.Setenv(streamtest.PiHomeEnv, home)
+	t.Setenv(piSessionDirEnv, "")
+	file = streamtest.WritePiSession(t, home, repo)
+	streamtest.AppendTo(t, file, piRunningCall+"\n")
+	t.Setenv(mainEnv, "1")
+	t.Setenv(piAgentEnv, "true")
+	return repo, file, in
+}
+
+// Pi, asked to stream its session, runs `entire stream pi`: its session
+// (the one running that command) is streamed from its start, and quitting
+// Pi closes it.
+func TestPiRunByPiStreamsItsOwnSession(t *testing.T) {
+	repo, file, in := ownPiEnv(t)
+	w := openPiWindow(t)
+	out, code := w.result(t)
+	if code != "0" || !strings.HasPrefix(out, "Streaming this Pi session ("+streamtest.FakePiID+") to Entire: live: session "+streamtest.FakePiID) {
+		t.Fatalf("exit %s, printed %q", code, out)
+	}
+	streamtest.WaitFor(t, "the session so far", func() bool { return len(in.Events(streamtest.FakePiID)) >= 2 })
+	streamtest.AppendTo(t, file, `{"type":"message","id":"r1","parentId":"a1","timestamp":"2026-10-23T10:00:03.000Z","message":{"role":"toolResult","toolCallId":"c1","toolName":"bash","content":[{"type":"text","text":"streaming"}],"isError":false}}`+"\n")
+	before := len(in.Events(streamtest.FakePiID))
+	streamtest.WaitFor(t, "the entry written after", func() bool { return len(in.Events(streamtest.FakePiID)) > before })
+	w.quit()
+	streamtest.WaitFor(t, "the session's close", func() bool {
+		got := in.Stored(streamtest.FakePiID)
+		return len(got) > 0 && got[len(got)-1] == streamtest.KindClose
+	})
+	streamtest.WaitFor(t, "the background run to end", func() bool {
+		_, streamed := agentrun.StreamedBy(repo, streamtest.FakePiID)
+		return !streamed
+	})
+}
+
+// No session running the command (its call answered already): refused.
+func TestPiRunByPiWithNoSessionRunningIt(t *testing.T) {
+	_, file, in := ownPiEnv(t)
+	streamtest.AppendTo(t, file, `{"type":"message","id":"r1","message":{"role":"toolResult","toolCallId":"c1","content":[]}}`+"\n")
+	w := openPiWindow(t)
+	out, code := w.result(t)
+	if code != "1" || !strings.Contains(out, "the Pi session this runs in") {
+		t.Fatalf("exit %s, printed %q", code, out)
+	}
+	if ids := in.IDs(); len(ids) != 0 {
+		t.Fatalf("streamed %v", ids)
+	}
+}
