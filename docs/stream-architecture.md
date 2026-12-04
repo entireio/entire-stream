@@ -52,7 +52,7 @@ protocol    │ livestream                                             │ ─�
 | Command | `internal/stream` (binary `cmd/entire-stream`): the root command and `list`, `agent-guide` and `init-agents` | `agentguide`, `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) | any agent's internals |
 | Guide | `internal/agentguide`: the guide for coding agents and `init-agents`' writing of it to the repo's `AGENTS.md`, `CLAUDE.md` and `.entire/stream-guide.md`, and with `--pi` of the Pi extension that runs the check before Pi's edits (`.pi/extensions/entire-stream.ts`) | `localfs`, `yuin/goldmark` (CommonMark, to tell code blocks) | any agent's internals, the network |
 | Command | `internal/stream/claude`, `stream/pi`, `stream/droid`, `stream/cursor`, `stream/codex`, `stream/opencode`: one agent's command and its `list` | `stream/agentrun`, its own agent package, `spf13/cobra` | another agent |
-| Command | `internal/stream/agentrun`: what the agent commands share (checkout, state folder, launch, an agent's own session handed to a background run, status and logs; the temporary self-update) | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` | any agent |
+| Command | `internal/stream/agentrun`: what the agent commands share (checkout, state folder, launch, an agent's own session handed to a background run and its window found by its parents or its folder, status and logs; the temporary self-update) | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` | any agent |
 | Agent | `internal/claude` | `sessionsource`, `trigger`, `cli/transcript` (adapter constructor only), `localfs` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings |
 | Agent | `internal/pi` | like `claude` | HTTP, git, seq/ack, event shapes |
 | Agent | `internal/droid` | like `claude` | HTTP, git, seq/ack, event shapes |
@@ -724,7 +724,10 @@ streams a session whose agent it launches, on the terminal it passes down
 (one day to carry messages to the agent, follow-up 114), or, run by the
 agent itself, the agent's own session (`agentrun.StreamOwn` hands it to a
 detached run, `FollowOwn`, which closes it when the agent's window exits;
-the spec's "Run by the agent itself").
+the spec's "Run by the agent itself"). Codex and OpenCode run commands
+under a shared service, so their window is the one in the session's
+folder (`WindowPID`, `ProcessDir`); OpenCode's runs use the opencode they
+run under (`ProcessExe`).
 
 - `entire stream claude`: chooses the session from claude's arguments (a new
   `--session-id`, a given `--session-id` or `--resume <id>`, `--continue`

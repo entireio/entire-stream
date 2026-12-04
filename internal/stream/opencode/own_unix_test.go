@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
 	"github.com/entireio/entire-stream/internal/stream/streamtest"
@@ -43,13 +44,13 @@ while :; do sleep 1; done
 	return repo, o, in
 }
 
-// openWindow starts the fake OpenCode's window in repo; it is killed and
-// reaped at cleanup, or by the returned quit.
-func openWindow(t *testing.T, o streamtest.FakeOpenCode, repo string) (quit func()) {
+// openWindow starts the fake OpenCode's window in repo, with env; it is
+// killed and reaped at cleanup, or by the returned quit.
+func openWindow(t *testing.T, o streamtest.FakeOpenCode, repo string, env ...string) (quit func()) {
 	t.Helper()
 	cmd := exec.CommandContext(t.Context(), o.Bin)
 	cmd.Dir = repo
-	cmd.Env = append(os.Environ(), "BIN="+os.Args[0])
+	cmd.Env = append(append(os.Environ(), "BIN="+os.Args[0]), env...)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -234,4 +235,47 @@ func TestHandedOpenCode(t *testing.T) {
 			t.Errorf("handedOpenCode(%q) = %q, want %q", bin, got, want)
 		}
 	}
+}
+
+// A shared server started by window A runs the command of window B's
+// session (B working in the session's folder, A elsewhere): the window is
+// B, so quitting A leaves the stream open and quitting B closes it.
+func TestOpenCodeRunUnderAnotherWindowsServerFollowsItsOwnWindow(t *testing.T) {
+	result := filepath.Join(t.TempDir(), "result")
+	// A starts first and runs the command once B is up, so the session is
+	// B's, in repo (the fake's latest window registers it).
+	// The windows register one after the other (the fake's list isn't safe
+	// for two at once): A says when it has. The command changes folder in
+	// its own process only, as the server's shell does: A's stays A's.
+	listed := filepath.Join(t.TempDir(), "listed")
+	repo, o, in := ownOpenCodeEnv(t, `[ -n "$RUN_IN" ] && (touch '`+listed+`'; until grep -q up "$UP" 2>/dev/null; do sleep 0.1; done; sh -c 'cd "$RUN_IN" && exec "$BIN" opencode' > '`+result+`.out' 2>&1; echo $? > '`+result+`')`)
+	quitA := openWindow(t, o, t.TempDir(), "RUN_IN="+repo)
+	streamtest.WaitFor(t, "window A's registration", func() bool {
+		_, err := os.Stat(listed)
+		return err == nil
+	})
+	quitB := openWindow(t, o, repo)
+	streamtest.WaitFor(t, "the command to return", func() bool {
+		_, err := os.Stat(result)
+		return err == nil
+	})
+	if out, _ := os.ReadFile(result + ".out"); !strings.HasPrefix(string(out), "Streaming this OpenCode session") { //nolint:errcheck // empty when missing
+		t.Fatalf("printed %q", out)
+	}
+	id := streamtest.OpenCode2ID
+	streamtest.WaitFor(t, "the session so far", func() bool { return len(in.Events(id)) >= 2 })
+	quitA()
+	time.Sleep(2500 * time.Millisecond) // FollowOwn polls each second
+	if got := in.Stored(id); got[len(got)-1] == streamtest.KindClose {
+		t.Fatalf("quitting the other window closed the session: %v", got)
+	}
+	quitB()
+	streamtest.WaitFor(t, "the session's close", func() bool {
+		got := in.Stored(id)
+		return len(got) > 0 && got[len(got)-1] == streamtest.KindClose
+	})
+	streamtest.WaitFor(t, "the background run to end", func() bool {
+		_, streamed := agentrun.StreamedBy(repo, id)
+		return !streamed
+	})
 }
