@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.13.5-nightly.202611131617.95eabf579",
+  "checkpoint_id": "01M90F9G1CWFP5ZM3NDEP80NQZ",
+  "strategy": "manual-commit",
+  "branch": "soph/bump-cli-turn-anchors",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/stream-followups.md",
+    "internal/sessionsource/anchor_test.go",
+    "tools/stream-replay/check.go",
+    "tools/stream-replay/check_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/0/metadata.json",
+      "transcript": "/0/full.jsonl",
+      "compact_transcript": "/0/transcript.jsonl",
+      "content_hash": "/0/content_hash.txt",
+      "prompt": "/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 124,
+    "cache_creation_tokens": 179034,
+    "cache_read_tokens": 9554126,
+    "output_tokens": 37154,
+    "api_call_count": 62
+  },
+  "redaction": {
+    "replacements": 9,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 7,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
