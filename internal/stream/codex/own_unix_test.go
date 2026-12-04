@@ -18,9 +18,16 @@ import (
 // ownCodexID is the session the fake Codex window runs.
 const ownCodexID = "01a239cd-3d85-76c0-846c-dfa6f7fa7fc1"
 
-// ownCodexEnv is a checkout with Codex session ownCodexID saved in it, an
-// ingest, and Codex's markers set as in the commands Codex runs.
+// ownCodexEnv is ownCodexEnvOf a terminal codex's session.
 func ownCodexEnv(t *testing.T) (string, *streamtest.Ingest) {
+	t.Helper()
+	return ownCodexEnvOf(t, codexTUIMeta)
+}
+
+// ownCodexEnvOf is a checkout with Codex session ownCodexID saved in it,
+// started by origin (its originator and source), an ingest, and Codex's
+// markers set as in the commands Codex runs.
+func ownCodexEnvOf(t *testing.T, origin string) (string, *streamtest.Ingest) {
 	t.Helper()
 	dir := streamtest.Checkout(t)
 	repo, err := filepath.EvalSymlinks(dir)
@@ -35,7 +42,7 @@ func ownCodexEnv(t *testing.T) (string, *streamtest.Ingest) {
 		t.Fatal(err)
 	}
 	rollout := filepath.Join(days, "rollout-2030-01-02T03-04-05-"+ownCodexID+".jsonl")
-	meta := `{"timestamp":"2030-01-02T03:04:05.000Z","type":"session_meta","payload":{"id":"` + ownCodexID + `","cwd":"` + repo + `",` + codexTUIMeta + `}}` + "\n"
+	meta := `{"timestamp":"2030-01-02T03:04:05.000Z","type":"session_meta","payload":{"id":"` + ownCodexID + `","cwd":"` + repo + `",` + origin + `}}` + "\n"
 	if err := os.WriteFile(rollout, []byte(meta+rolloutTurn), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -124,6 +131,21 @@ func TestCodexRunByCodexForAnUnknownSession(t *testing.T) {
 	runningCodex(t, codexLink(t), repo)
 	out, err := runAsCodex(t, repo)
 	if err == nil || !strings.Contains(out, "the Codex session to stream") {
+		t.Fatalf("err = %v, printed %q", err, out)
+	}
+	if ids := in.IDs(); len(ids) != 0 {
+		t.Fatalf("streamed %v", ids)
+	}
+}
+
+// A session the IDE extension started runs through the same shared
+// app-server, so a terminal codex open in its folder isn't its window:
+// refused, rather than closed when that unrelated window quits.
+func TestCodexRunForAnIDESessionIsRefused(t *testing.T) {
+	repo, in := ownCodexEnvOf(t, `"originator":"codex_vscode","source":"vscode"`)
+	runningCodex(t, codexLink(t), repo)
+	out, err := runAsCodex(t, repo)
+	if err == nil || !strings.Contains(out, "isn't a terminal codex's") {
 		t.Fatalf("err = %v, printed %q", err, out)
 	}
 	if ids := in.IDs(); len(ids) != 0 {

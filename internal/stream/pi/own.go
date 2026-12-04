@@ -14,6 +14,8 @@ import (
 const (
 	// piAgentEnv is "true" in the commands Pi runs (Pi sets it for itself).
 	piAgentEnv = "PI_CODING_AGENT"
+	// piSessionEnv is the session newer Pi says runs the command.
+	piSessionEnv = "PI_SESSION_ID"
 	// ownCommand is what the bash call of Pi's that runs this command
 	// holds (Running).
 	ownCommand = "stream " + piBinName
@@ -40,21 +42,43 @@ func ownRun(ctx context.Context, o piOptions, out, errout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	// Pi doesn't say which session runs a command: the one whose bash call
-	// running it is saved, not yet answered, is.
-	session, err := agent.Running(cfg, ownCommand)
+	session, err := piOwnSession(cfg)
 	if err != nil {
-		return fmt.Errorf("the Pi session this runs in: %w: %s", err, piOwnUsage)
+		return err
 	}
 	pid := agentrun.AncestorPID(ctx, func(args string) bool { return agentrun.RunsProgram(args, piBinName) })
 	if pid == 0 {
 		return fmt.Errorf("can't find the pi process this command runs under: %s", piOwnUsage)
 	}
+	// The session must be the window's: Pi runs in the folder it was
+	// started in, the session's (a guess could be another Pi's in a
+	// sub-folder).
+	if cwd, err := agentrun.ProcessDir(ctx, pid); err == nil && agentrun.Resolved(cwd) != agentrun.Resolved(session.CWD) {
+		return fmt.Errorf("the Pi session found (%s) ran in %s, but the pi this command runs under works in %s: %s", session.ID, session.CWD, cwd, piOwnUsage)
+	}
 	return agentrun.StreamOwn(ctx, agentrun.OwnConfig{
 		Own: agentrun.Own{SessionID: session.ID, AgentPID: pid}, Agent: agent.AgentName, Program: piBinName,
 		Args: append([]string{piBinName}, o.Args()...),
-		Repo: project.Repo, Out: out, Unset: []string{piAgentEnv},
+		Repo: project.Repo, Out: out, Unset: []string{piAgentEnv, piSessionEnv},
 	})
+}
+
+// piOwnSession is the Pi session this command runs in: the one newer Pi
+// names (PI_SESSION_ID); else, as older Pi says none, the one whose bash
+// call running this command is saved, not yet answered (agent.Running).
+func piOwnSession(cfg agent.Config) (agent.Session, error) {
+	if id := os.Getenv(piSessionEnv); id != "" {
+		session, err := agent.Locate(cfg, id)
+		if err != nil {
+			return agent.Session{}, fmt.Errorf("the Pi session this runs in (%s): %w: %s", id, err, piOwnUsage)
+		}
+		return session, nil
+	}
+	session, err := agent.Running(cfg, ownCommand)
+	if err != nil {
+		return agent.Session{}, fmt.Errorf("the Pi session this runs in: %w: %s", err, piOwnUsage)
+	}
+	return session, nil
 }
 
 // runOwn is the background run ownRun starts: it streams Pi session

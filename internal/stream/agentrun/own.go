@@ -71,17 +71,21 @@ func (m Marker) set(getenv func(string) string) bool {
 // The agent that runs it is the nearest ancestor running one of markers'
 // programs (Codex's and OpenCode's services count), so a marker left in a
 // terminal's environment (tmux started from an agent) doesn't count.
-func RefuseOtherAgent(ctx context.Context, command string, markers []Marker, getenv func(string) string) error {
+//
+// typed is whether a person types the command (stdin a terminal): with no
+// marker set, it is a launch, and nothing is checked (no process walk), so a
+// typed launch is never refused.
+func RefuseOtherAgent(ctx context.Context, command string, markers []Marker, getenv func(string) string, typed bool) error {
 	if getenv(ownEnv) != "" {
 		return nil
 	}
-	return refuseOtherAgent(command, markers, getenv, func() int { return nearestAgent(ctx, markers) })
+	return refuseOtherAgent(command, markers, getenv, typed, func() int { return nearestAgent(ctx, markers) })
 }
 
 // refuseOtherAgent is RefuseOtherAgent with nearest, the index in markers of
 // the agent above this process (-1: none), asked only when needed: it walks
 // the process tree.
-func refuseOtherAgent(command string, markers []Marker, getenv func(string) string, nearest func() int) error {
+func refuseOtherAgent(command string, markers []Marker, getenv func(string) string, typed bool, nearest func() int) error {
 	anySet := false
 	for _, m := range markers {
 		if m.Command == command && m.set(getenv) {
@@ -90,8 +94,8 @@ func refuseOtherAgent(command string, markers []Marker, getenv func(string) stri
 		anySet = anySet || m.set(getenv)
 	}
 	cli := getenv(cliVersionEnv)
-	if !anySet && cli == "" {
-		return nil // no agent says it runs this, and no CLI could have dropped it
+	if !anySet && (cli == "" || typed) {
+		return nil // no agent says it runs this, and none could have: no CLI dropped it, or a person typed it
 	}
 	i := nearest()
 	switch {
@@ -183,7 +187,7 @@ func StreamOwn(ctx context.Context, c OwnConfig) error {
 	if msg, ok := strings.CutPrefix(line, "error "); ok {
 		return errors.New(msg)
 	}
-	fmt.Fprintf(c.Out, "Streaming this %s session (%s) to Entire: %s\nIt closes when %s quits.\n", c.Agent, c.SessionID, strings.TrimPrefix(line, "ok "), c.Program)
+	fmt.Fprintf(c.Out, "Streaming this %s session (%s) to Entire: %s\nIt closes when %s quits. To stop streaming sooner: kill %d (asking again resumes it).\n", c.Agent, c.SessionID, strings.TrimPrefix(line, "ok "), c.Program, pid)
 	return nil
 }
 

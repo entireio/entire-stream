@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -79,9 +80,9 @@ func TestStreamOwnReportsTheLink(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "Streaming this Claude session (s1) to Entire: live: session s1 at https://x/s\nIt closes when claude quits.\n"
-	if out != want {
-		t.Fatalf("printed %q, want %q", out, want)
+	want := regexp.MustCompile(`^Streaming this Claude session \(s1\) to Entire: live: session s1 at https://x/s\nIt closes when claude quits\. To stop streaming sooner: kill [0-9]+ \(asking again resumes it\)\.\n$`)
+	if !want.MatchString(out) {
+		t.Fatalf("printed %q, want %s", out, want)
 	}
 }
 
@@ -299,7 +300,7 @@ func TestRefuseOtherAgentHelper(t *testing.T) {
 		name, value, _ := strings.Cut(kv, "=")
 		env[name] = value
 	}
-	if err := RefuseOtherAgent(context.Background(), words[0], testMarkers, func(name string) string { return env[name] }); err != nil {
+	if err := RefuseOtherAgent(context.Background(), words[0], testMarkers, func(name string) string { return env[name] }, false); err != nil {
 		fmt.Println(err)
 		return
 	}
@@ -344,7 +345,7 @@ func TestRefuseOtherAgentWithoutTheAgentAbove(t *testing.T) {
 		{"the agent above has no marker, another has", pi, map[string]string{claudeEnv: "1", cliVersionEnv: oldCLI}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := refuseOtherAgent("codex", testMarkers, func(name string) string { return tc.env[name] }, func() int { return tc.nearest }); err != nil {
+			if err := refuseOtherAgent("codex", testMarkers, func(name string) string { return tc.env[name] }, false, func() int { return tc.nearest }); err != nil {
 				t.Fatalf("refused: %v", err)
 			}
 		})
@@ -354,7 +355,7 @@ func TestRefuseOtherAgentWithoutTheAgentAbove(t *testing.T) {
 // StreamOwn's background run is never refused: it runs no agent.
 func TestRefuseOtherAgentLetsTheBackgroundRunBe(t *testing.T) {
 	env := map[string]string{ownEnv: "1:s1", piEnv: "true", cliVersionEnv: oldCLI}
-	if err := RefuseOtherAgent(t.Context(), claudeProgram, testMarkers, func(name string) string { return env[name] }); err != nil {
+	if err := RefuseOtherAgent(t.Context(), claudeProgram, testMarkers, func(name string) string { return env[name] }, false); err != nil {
 		t.Fatalf("refused: %v", err)
 	}
 }
@@ -409,5 +410,24 @@ func TestFollowOwnEndsWhenThePidRunsAnotherProgram(t *testing.T) {
 	}
 	if !processRunning(cmd.Process.Pid) {
 		t.Fatal("the process exited: the test checked the exit, not the program")
+	}
+}
+
+// A command a person types (stdin a terminal) with no marker set is a
+// launch: never refused, and no process is walked for it, even through
+// the CLI with an agent above (a terminal started from one).
+func TestRefuseOtherAgentLetsATypedLaunchBe(t *testing.T) {
+	env := map[string]string{cliVersionEnv: oldCLI}
+	walked := false
+	err := refuseOtherAgent(claudeProgram, testMarkers, func(name string) string { return env[name] }, true, func() int { walked = true; return 1 })
+	if err != nil || walked {
+		t.Fatalf("err %v, walked %v", err, walked)
+	}
+	// The same run not typed (an agent's tool): checked.
+	if err := refuseOtherAgent(claudeProgram, testMarkers, func(name string) string { return env[name] }, false, func() int { return -1 }); err != nil {
+		t.Fatalf("err %v", err)
+	}
+	if err := refuseOtherAgent(claudeProgram, testMarkers, func(name string) string { return env[name] }, false, func() int { return 1 }); err == nil {
+		t.Fatal("an untyped run under Pi through an older CLI wasn't refused")
 	}
 }

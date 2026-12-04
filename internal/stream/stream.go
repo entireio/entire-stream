@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/entireio/cli/cmd/entire/cli/interactive"
 	"github.com/entireio/entire-stream/internal/agentguide"
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
 	"github.com/entireio/entire-stream/internal/stream/claude"
@@ -63,7 +64,7 @@ func refuseOtherAgent(cmd *cobra.Command, args []string) error {
 	if asksHelp(args) || slices.Contains(args, "--") {
 		return nil
 	}
-	return agentrun.RefuseOtherAgent(cmd.Context(), cmd.Name(), agentMarkers, os.Getenv)
+	return agentrun.RefuseOtherAgent(cmd.Context(), cmd.Name(), agentMarkers, os.Getenv, interactive.IsTerminalReader(cmd.InOrStdin()))
 }
 
 // The groups of entire stream's commands in its help.

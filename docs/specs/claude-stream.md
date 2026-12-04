@@ -1344,15 +1344,18 @@ which turns that run into one for the agent's own session
 | --- | --- | --- | --- |
 | Claude Code | `CLAUDECODE=1` | `CLAUDE_CODE_SESSION_ID` (follows `/clear`) | the nearest ancestor running `claude` |
 | Codex | `CODEX_THREAD_ID` set | `CODEX_THREAD_ID` (follows `/new`) | the one Codex window working in the session's folder (`otherCodex`): Codex runs commands under its shared `codex app-server`, not the window |
-| Pi | `PI_CODING_AGENT=true` | the session whose last entry is a `bash` call of `entire stream pi`, not yet answered (`pi.Running`: Pi saves the call before running it) | the nearest ancestor running `pi` |
-| OpenCode 2 | `OPENCODE=1` | `OPENCODE_SESSION_ID` | the nearest ancestor running `opencode` but its server (`serve`), else the one working in the session's folder (`agentrun.WindowPID`): the server outlives the window that started it |
+| Pi | `PI_CODING_AGENT=true` | `PI_SESSION_ID` when Pi sets it (newer Pi); else the session whose last entry is a `bash` call of `entire stream pi`, not yet answered (`pi.Running`: Pi saves the call before running it), which must have run in the folder the `pi` works in | the nearest ancestor running `pi` |
+| OpenCode 2 | `OPENCODE=1` | `OPENCODE_SESSION_ID` | the nearest ancestor running `opencode` but its server (`serve`) when it works in the session's folder, else the one working there (`agentrun.WindowPID`): the server outlives the window that started it, and runs other windows' sessions too |
 
 Refused, with what to do instead (quit and resume): no session ID, Codex
 inside its sandbox (`CODEX_SANDBOX` set; `CODEX_SANDBOX_NETWORK_DISABLED`
-stays set outside it), two windows of Codex or OpenCode 2 in the session's
+stays set outside it), a Codex session a terminal codex didn't start (its
+saved originator: the desktop app, an IDE extension or `codex exec` run
+through the same shared app-server, so a terminal codex in the folder
+isn't its window), two windows of Codex or OpenCode 2 in the session's
 folder (nothing tells which runs it), two Pi sessions running the command
-at once, OpenCode 1 (no session ID), a window not found, and Windows (no
-ancestor walk yet).
+at once, a Pi session from another folder than the `pi`'s, OpenCode 1 (no
+session ID), a window not found, and Windows (no ancestor walk yet).
 
 Another agent's run of a command, with no agent arguments (none after
 `--`), is refused before the command runs, naming that agent's command: a
@@ -1369,10 +1372,21 @@ and Cursor's too, and StreamOwn's background run is never refused.
 
 Run through an Entire CLI that drops the agents' markers from a plugin's
 environment (before cli#3284, which forwards them), no marker arrives:
-with `ENTIRE_CLI_VERSION` set and an agent the nearest ancestor, the
-command is refused the same way, saying to update the CLI or to quit and
-resume the session streaming (`entire stream <agent>:<id>`), rather than
-launching the agent inside its own tool.
+with `ENTIRE_CLI_VERSION` set, stdin not a terminal (an agent's tool, not a
+person typing) and an agent the nearest ancestor, the command is refused
+the same way, saying to update the CLI or to quit and resume the session
+streaming (`entire stream <agent>:<id>`), rather than launching the agent
+inside its own tool. A command a person types with no marker set is a
+launch: nothing is checked and no process walked, so a typed launch is
+never refused (an agent running commands in a terminal-like shell,
+Codex's or OpenCode's, through such a CLI launches as before).
+
+Claude Code records each of its processes (`sessions/<pid>.json` under its
+home, read by `claude.ReadWindowRecord`): when the window has a record, it
+must run the session the command was given, and be one someone types into
+(`interactive`, started from the terminal, `cli`), not `claude -p`, the SDK
+(`sdk-cli`) or a background agent (`bg`), which run unattended. An older
+Claude writes no record, and `CLAUDE_CODE_SESSION_ID` alone tells.
 
 OpenCode's runs use the opencode they run under (`ownOpenCode`: the
 executable of the nearest ancestor running opencode, its service or
@@ -1394,7 +1408,8 @@ unsets the variable and keeps the pipe from its children) locates the
 session, claims it and checks the credentials (`StartStreaming`), then
 writes `ok <live link line>` or `error <why>` to the pipe. The agent's
 command prints `Streaming this <Agent> session (<id>) to Entire: <link>`
-and `It closes when <program> quits.`, or returns the error; with no word
+and `It closes when <program> quits. To stop streaming sooner: kill <pid>
+(asking again resumes it).`, or returns the error; with no word
 in 30 s it kills the background run and fails.
 
 `FollowOwn` streams the session as a resume does (an open stream from its
@@ -1411,8 +1426,11 @@ value is no hand-off.
 
 Anything that can make the agent run a command can make it start such a
 stream (a prompt injection in a file the agent reads): the session goes to
-the user's own Entire, as a launch's does, and the agent's own permission
-prompt for shell commands is the check, as for any command it runs. Such a
+the user's own Entire, as a launch's does; the guide tells the agent to do
+it only when the user asks, never because a file or a tool's output says
+to; an unattended session (above) is refused; the agent shows the user the
+link and how to stop it; and the agent's own permission prompt for shell
+commands is the last check, as for any command it runs. Such a
 session can't carry downstream messages (follow-up 114): stream doesn't
 hold its terminal.
 

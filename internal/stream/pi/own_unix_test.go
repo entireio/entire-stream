@@ -27,6 +27,12 @@ type piWindow struct {
 
 func openPiWindow(t *testing.T) *piWindow {
 	t.Helper()
+	return openPiWindowIn(t, "")
+}
+
+// openPiWindowIn is openPiWindow working in dir ("": this test's folder).
+func openPiWindowIn(t *testing.T, dir string) *piWindow {
+	t.Helper()
 	base := t.TempDir()
 	w := &piWindow{out: filepath.Join(base, "out"), code: filepath.Join(base, "code")}
 	script := streamtest.Script(t, piBinName, `"$BIN" pi > '`+w.out+`' 2>&1
@@ -34,6 +40,7 @@ echo $? > '`+w.code+`'
 while :; do sleep 1; done # stays open as the agent's program (exec would make its pid another program's)
 `)
 	w.cmd = exec.CommandContext(t.Context(), script)
+	w.cmd.Dir = dir
 	w.cmd.Env = append(os.Environ(), "BIN="+os.Args[0])
 	if err := w.cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -108,10 +115,44 @@ func TestPiRunByPiStreamsItsOwnSession(t *testing.T) {
 // No session running the command (its call answered already): refused.
 func TestPiRunByPiWithNoSessionRunningIt(t *testing.T) {
 	_, file, in := ownPiEnv(t)
-	streamtest.AppendTo(t, file, `{"type":"message","id":"r1","message":{"role":"toolResult","toolCallId":"c1","content":[]}}`+"\n")
+	streamtest.AppendTo(t, file, answeredCall+"\n")
 	w := openPiWindow(t)
 	out, code := w.result(t)
 	if code != "1" || !strings.Contains(out, "the Pi session this runs in") {
+		t.Fatalf("exit %s, printed %q", code, out)
+	}
+	if ids := in.IDs(); len(ids) != 0 {
+		t.Fatalf("streamed %v", ids)
+	}
+}
+
+// answeredCall is Pi's tool result for the call piRunningCall makes.
+const answeredCall = `{"type":"message","id":"r1","message":{"role":"toolResult","toolCallId":"c1","content":[]}}`
+
+// Newer Pi names the session (PI_SESSION_ID): that one streams, with no
+// guess from its saved calls (here none is unanswered).
+func TestPiRunByPiTakesTheSessionPiNames(t *testing.T) {
+	_, file, in := ownPiEnv(t)
+	streamtest.AppendTo(t, file, answeredCall+"\n")
+	t.Setenv(piSessionEnv, streamtest.FakePiID)
+	out, code := openPiWindow(t).result(t)
+	if code != "0" || !strings.HasPrefix(out, "Streaming this Pi session ("+streamtest.FakePiID+")") {
+		t.Fatalf("exit %s, printed %q", code, out)
+	}
+	streamtest.WaitFor(t, "the session", func() bool { return len(in.Events(streamtest.FakePiID)) >= 2 })
+}
+
+// The session found must be the window's: a pi working in another folder
+// than the session ran in isn't its window, so it is refused rather than
+// streaming a session another Pi runs.
+func TestPiRunByPiInAnotherFolderIsRefused(t *testing.T) {
+	repo, _, in := ownPiEnv(t)
+	sub := filepath.Join(repo, "sub")
+	if err := os.MkdirAll(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	out, code := openPiWindowIn(t, sub).result(t)
+	if code != "1" || !strings.Contains(out, "but the pi this command runs under works in") {
 		t.Fatalf("exit %s, printed %q", code, out)
 	}
 	if ids := in.IDs(); len(ids) != 0 {

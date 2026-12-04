@@ -20,9 +20,10 @@ import (
 // Rollout is a Codex session's saved rollout file, found by LocateRollout:
 // what Follow streams.
 type Rollout struct {
-	ID   string
-	Path string // the rollout file, in a day folder of <CodexHome>/sessions
-	CWD  string // session_meta's cwd
+	ID       string
+	Path     string // the rollout file, in a day folder of <CodexHome>/sessions
+	CWD      string // session_meta's cwd
+	Terminal bool   // a terminal codex started it (rolloutMeta.terminal), not another client
 }
 
 var (
@@ -100,7 +101,7 @@ func LocateRollout(cfg Config, id string) (Rollout, error) {
 	case !inCheckout(cfg.Repo, meta.CWD):
 		return Rollout{}, fmt.Errorf("codex: %w: session %s ran in %q, outside %q", ErrOutsideCheckout, id, meta.CWD, cfg.Repo)
 	}
-	return Rollout{ID: id, Path: path, CWD: meta.CWD}, nil
+	return Rollout{ID: id, Path: path, CWD: meta.CWD, Terminal: meta.terminal()}, nil
 }
 
 // findRollout is the day folder (y/m/d, relative to the sessions folder)

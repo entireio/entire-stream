@@ -38,8 +38,11 @@ func ownSession(ctx context.Context, o claudeOptions, getenv func(string) string
 
 // streamOwn hands Claude's own session (ownSession) to a background run.
 func streamOwn(ctx context.Context, o claudeOptions, own agentrun.Own, out io.Writer) error {
-	project, _, err := checkoutAndHome(ctx)
+	project, home, err := checkoutAndHome(ctx)
 	if err != nil {
+		return err
+	}
+	if err := checkWindow(home, own); err != nil {
 		return err
 	}
 	return agentrun.StreamOwn(ctx, agentrun.OwnConfig{
@@ -47,6 +50,25 @@ func streamOwn(ctx context.Context, o claudeOptions, own agentrun.Own, out io.Wr
 		Args: append([]string{Name}, o.Args()...),
 		Repo: project.Repo, Out: out, Unset: []string{claudeCodeEnv, claudeIDEnv},
 	})
+}
+
+// checkWindow checks own against Claude Code's record of its window (an
+// older Claude writes none): the window must run that session, and be one
+// someone types into in a terminal, not `claude -p`, the SDK or a background
+// agent, which run unattended (a prompt injection there would stream the
+// session with no one to see it).
+func checkWindow(home string, own agentrun.Own) error {
+	rec, ok, err := agent.ReadWindowRecord(home, own.AgentPID)
+	if err != nil || !ok {
+		return nil //nolint:nilerr // no record to check against: CLAUDE_CODE_SESSION_ID alone tells
+	}
+	if rec.SessionID != "" && rec.SessionID != own.SessionID {
+		return fmt.Errorf("claude (pid %d) runs session %s, not %s, which this command was given: %s", own.AgentPID, rec.SessionID, own.SessionID, claudeOwnUsage)
+	}
+	if !rec.Interactive() {
+		return fmt.Errorf("only a Claude Code session you are typing into can stream itself; this one runs unattended (%s, %s): start it with `entire stream claude` instead", rec.Kind, rec.Entrypoint)
+	}
+	return nil
 }
 
 // runOwn is the background run streamOwn starts: it streams session
