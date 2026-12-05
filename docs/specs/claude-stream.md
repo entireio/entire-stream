@@ -1127,7 +1127,11 @@ session host, and the terminal shows it.
 2. The host (`console.RunHost`) takes the session's socket in the per-user
    folder (`$XDG_RUNTIME_DIR/entire-stream` on Linux when set, else
    `<temp>/entire-stream-<uid>`, 0700 and this user's, refused otherwise;
-   the socket 0600, one host per session through its lock), starts the
+   the socket 0600, one host per session through its lock; a socket path
+   past what the system binds, 103 bytes on macOS and 107 on Linux and
+   Windows, is refused before binding with "the console's socket path is
+   too long", the folder, and the variable to shorten: `TMPDIR` (Linux:
+   `XDG_RUNTIME_DIR` when set; Windows: `TMP`)), starts the
    transcript stream as `entire stream claude` does, with the console's
    login wait as its credentials (`agentrun.StartConsoleStreaming`, the
    console's only; the passive commands' `StartStreaming` is unchanged:

@@ -21,6 +21,9 @@ func listen(ctx context.Context, id string) (ln net.Listener, socket string, rel
 		return nil, "", nil, err
 	}
 	socket = socketPath(dir, id)
+	if err := checkSocketPath(socket); err != nil {
+		return nil, "", nil, err
+	}
 	unlock, err := claimSocket(socket)
 	if err != nil {
 		return nil, socket, nil, err

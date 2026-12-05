@@ -57,6 +57,10 @@ func openRunDir(create bool) (string, error) {
 	return dir, nil
 }
 
+// runDirFix is how to give runDir a shorter path: the variable that sets
+// the user's temp folder (os.TempDir reads TMP first).
+func runDirFix() string { return "set TMP to a shorter folder" }
+
 // createPrivateDir creates dir with ownerOnlySDDL's DACL from the start:
 // no moment open to others.
 func createPrivateDir(dir string, me *windows.SID) error {

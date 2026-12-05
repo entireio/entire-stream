@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"syscall"
 )
 
@@ -47,6 +48,15 @@ func openRunDir(create bool) (string, error) {
 		return "", fmt.Errorf("refusing %s: mode %o lets others in; remove it or chmod 700 it", dir, info.Mode().Perm())
 	}
 	return dir, nil
+}
+
+// runDirFix is how to give runDir a shorter path: the variable it is made
+// in.
+func runDirFix() string {
+	if runtime.GOOS == "linux" && os.Getenv("XDG_RUNTIME_DIR") != "" {
+		return "set XDG_RUNTIME_DIR to a shorter folder (as /run/user/" + strconv.Itoa(os.Getuid()) + ")"
+	}
+	return "set TMPDIR to a shorter folder (TMPDIR=/tmp)"
 }
 
 // restrictSocket makes the socket file this user's only (0600).
