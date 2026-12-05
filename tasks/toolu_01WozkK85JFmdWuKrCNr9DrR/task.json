@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01WozkK85JFmdWuKrCNr9DrR",
+  "agent_id": "a545a2cbb4e8b7129",
+  "subagent_type": "general-purpose",
+  "task_description": "Spec review batch 3",
+  "token_usage": {
+    "input_tokens": 66,
+    "cache_creation_tokens": 99814,
+    "cache_read_tokens": 3137022,
+    "output_tokens": 12638,
+    "api_call_count": 33
+  },
+  "started_at": "2026-12-04T18:03:24.121029-08:00",
+  "completed_at": "2026-12-04T18:05:37.714999-08:00"
+}
