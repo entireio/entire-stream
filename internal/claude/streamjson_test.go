@@ -78,3 +78,52 @@ func TestStreamReaderSubagents(t *testing.T) {
 		t.Fatalf("task_notification = %#v", done)
 	}
 }
+
+// /compact's turn may give earlier slash commands' replies again (the
+// compaction keeps them) before its own reply: those already shown are
+// said once. The SDK's compact_boundary line starts the compaction; until
+// the turn's result, a local reply already shown is held back, and said
+// only when it is the turn's last (/compact's own reply, as before). A
+// line with a uuid already given is a replay anywhere. Replies outside a
+// compaction are always said, the same text too.
+func TestStreamReaderSkipsLocalRepliesACompactionReplays(t *testing.T) {
+	t.Parallel()
+	local := func(uuid, command, text string) string {
+		return `{"type":"assistant","message":{"model":"<synthetic>","role":"assistant","content":[{"type":"text","text":"<local-command-stdout>` +
+			text + `</local-command-stdout>"}]},"local_command_run":{"command":"` + command + `"},"uuid":"` + uuid + `","session_id":"s1"}`
+	}
+	const (
+		initLine = `{"type":"system","subtype":"init","session_id":"s1"}`
+		done     = `{"type":"result","subtype":"success","terminal_reason":"completed"}`
+		boundary = `{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"manual","pre_tokens":1200},"session_id":"s1"}`
+	)
+	var r streamReader
+	said := func(lines ...string) []string {
+		var out []string
+		for _, l := range lines {
+			for _, o := range r.parse([]byte(l)) {
+				if o.Kind == OutLocal {
+					out = append(out, o.Text)
+				}
+			}
+		}
+		return out
+	}
+	check := func(what string, got []string, want ...string) {
+		t.Helper()
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s said %q, want %q", what, got, want)
+		}
+	}
+	check("/model sonnet", said(initLine, local("u1", "model", "Set model to Sonnet"), done), "Set model to Sonnet")
+	check("/model haiku", said(initLine, local("u2", "model", "Set model to Haiku"), done), "Set model to Haiku")
+	check("/compact", said(initLine, boundary,
+		local("u3", "model", "Set model to Sonnet"), // the compaction's copy, a new uuid
+		local("u2", "model", "Set model to Haiku"),  // the same line again
+		local("u4", "compact", "Compacted"), done), "Compacted")
+	check("/model sonnet again", said(initLine, local("u5", "model", "Set model to Sonnet"), done), "Set model to Sonnet")
+	check("/compact again", said(initLine, boundary,
+		local("u6", "model", "Set model to Sonnet"),
+		local("u7", "compact", "Compacted"), done), "Compacted")
+	check("a replayed line", said(local("u1", "model", "Set model to Sonnet")))
+}

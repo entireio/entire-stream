@@ -1214,7 +1214,11 @@ session host, and the terminal shows it.
    getting through, the terminals show `offline`, and "Back online with
    Entire" when one does.
 4. The terminal: Claude's text, its tool calls (one line each, a
-   subagent's indented), a slash command's own reply, permission prompts
+   subagent's indented), a slash command's own reply (once: a reply
+   Claude gives again, the same `uuid`, or in a compaction, from its
+   `compact_boundary` to the turn's result, a text already shown unless it
+   is the turn's last, as /compact's own reply, isn't shown again),
+   permission prompts
    (`? #<n> Allow <tool>: <summary> [y/n]`; the first answer wins,
    everyone sees the outcome, `#<n> <tool>: allowed`), notices, failures
    with their fix, `(interrupted)` after each turn that ended by an
@@ -2005,6 +2009,7 @@ run the built binary with a fake `claude` and `entire` on `PATH` against
 | Claude's command line is the driver's flags, the session, then the user's arguments; the options the driver owns are refused, in a cluster of short flags too; a `--resume` that is not a session id is refused as such | `claude.TestHeadlessArgs`, `stream/claude.TestConsoleArgs` |
 | Lines are bounded: Claude's stdout and stderr, a terminal's, the host's | `claude.TestReadLinesBounded`, `TestHeadlessOversizedLineIsDropped`, `console.TestReadLineIsBounded` |
 | Ending is bounded: interrupt, stdin closed, stop, kill | `claude.TestHeadlessEndInterruptsTheTurn`, `TestHeadlessEndStopsADeafClaude` |
+| A slash command's reply is shown once: /compact's replay of earlier replies (seen live: /model's) isn't shown again, its own reply is; the same text outside a compaction is | `claude.TestStreamReaderSkipsLocalRepliesACompactionReplays` |
 | Headless Claude: init and its mode, a permission round trip, an interrupt, the end (real Claude, nightly) | `claude.TestContractHeadless*` |
 | Host calls match the wire | `livestream.TestRegisterHost*`, `TestPostHostStateBody`, `TestPostHostEvents`, `TestPermissions`, `TestProbeToken`, `TestRetryable` |
 | The model answers as entire-api does: the wire fixtures (event keys compared as stored, a turn's first `turn.end` wins, `last_error`'s 4 KiB), a post refused on its body is no sign of life but one refused after its host's admission is, the pending and control log caps, the list's online console host for its owner only | `streamtest.TestModelAnswersTheWireFixtures`, `TestModelRefusedPostsAndTheHostsLife`, `TestModelTooManyPermissions`, `TestModelControlLogFull`, `TestModelListsOnlineConsoleHostsToTheOwnerOnly` |

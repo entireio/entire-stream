@@ -100,11 +100,26 @@ const (
 )
 
 // streamReader turns stdout lines into Outputs, remembering what later
-// lines refer to: subagents by task.
+// lines refer to: subagents by task, and the local replies already said.
 type streamReader struct {
 	subagents map[string]string // task_id → description
 	running   []Subagent        // the subagents running now, oldest first
+
+	// A compaction (/compact) may give earlier slash commands' replies
+	// again, which the terminal already showed (seen live: /model's after
+	// /model then /compact). Its compact_boundary line starts it: until the
+	// turn's result, a reply already said is held, and said only when it
+	// is the turn's last (/compact's own reply, said before). A uuid
+	// already given is a replay at any time.
+	localIDs   map[string]bool // the local replies' uuids
+	localTexts map[string]bool // the local replies' texts said
+	compacting bool
+	held       *Output
 }
+
+// maxRemembered bounds each of the local replies' sets: past it, a set
+// starts again (a replay then may show again).
+const maxRemembered = 4096
 
 type line struct {
 	Type           string          `json:"type"`
@@ -117,6 +132,7 @@ type line struct {
 	Backgrounded   bool            `json:"is_backgrounded"`
 	Message        *rawMessage     `json:"message"`
 	Parent         *string         `json:"parent_tool_use_id"`
+	UUID           string          `json:"uuid"`
 	LocalRun       json.RawMessage `json:"local_command_run"`
 	LocalOutcome   *struct {
 		Kind string `json:"kind"`
@@ -173,17 +189,56 @@ func (r *streamReader) parse(data []byte) []Output {
 			tasks = append(tasks, Task{ID: t.TaskID, Kind: t.TaskType, Description: t.Description})
 		}
 		return []Output{{Kind: OutTasks, Tasks: tasks}}
+	case l.Type == typeSystem && l.Subtype == "compact_boundary":
+		r.compacting = true
+		return nil
 	case l.Type == "result":
-		return []Output{{Kind: OutResult, Result: result(l.Subtype, l.TerminalReason)}}
+		out := []Output{{Kind: OutResult, Result: result(l.Subtype, l.TerminalReason)}}
+		if r.held != nil {
+			out = append([]Output{*r.held}, out...)
+		}
+		r.compacting, r.held = false, nil
+		return out
 	case l.Type == "control_request" && l.Request != nil && l.Request.Subtype == "can_use_tool":
 		q := l.Request
 		return []Output{{Kind: OutPermission, Permission: Permission{RequestID: l.RequestID, Tool: q.ToolName,
 			Summary: permissionSummary(q.Desc, q.Input), ToolUseID: q.ToolUseID, SubagentID: q.AgentID,
 			Subagent: r.subagents[q.AgentID], Input: q.Input}}}
 	case (l.Type == "assistant" || l.Type == roleUser) && l.Message != nil:
-		return []Output{r.message(l)}
+		o := r.message(l)
+		if o.Kind == OutLocal {
+			return r.local(l.UUID, o)
+		}
+		return []Output{o}
 	}
 	return nil
+}
+
+// local is a local reply as said: nothing for a replay (a uuid already
+// given, or in a compaction a text already said: held, see streamReader).
+func (r *streamReader) local(uuid string, o Output) []Output {
+	if uuid != "" {
+		if r.localIDs[uuid] {
+			return nil
+		}
+		r.localIDs = remember(r.localIDs, uuid)
+	}
+	if r.compacting && r.localTexts[o.Text] {
+		r.held = &o
+		return nil
+	}
+	r.held = nil
+	r.localTexts = remember(r.localTexts, o.Text)
+	return []Output{o}
+}
+
+// remember adds key to set, made or started again as needed.
+func remember(set map[string]bool, key string) map[string]bool {
+	if set == nil || len(set) >= maxRemembered {
+		set = map[string]bool{}
+	}
+	set[key] = true
+	return set
 }
 
 func (r *streamReader) message(l line) Output {
