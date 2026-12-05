@@ -42,7 +42,7 @@ func TestHostTurnWithAPermission(t *testing.T) {
 		"status active default Claude Code 2.1.3",
 		"permission r1 Bash \"git push --key REDACTED\" ",
 		"permission r1 Bash \"git push --key REDACTED\" allowed",
-		"notice: That request was already answered",
+		"notice: That request was already answered.",
 		"status idle default Claude Code 2.1.3")
 }
 

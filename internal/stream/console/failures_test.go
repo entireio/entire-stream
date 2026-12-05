@@ -30,7 +30,7 @@ func TestFailureMessages(t *testing.T) {
 		{Failure{Kind: FailClaudeVersion}, "Claude Code isn't on PATH", "Install Claude Code, then try again"},
 		{Failure{Kind: FailRepoNotOnboarded}, "This repo isn't on Entire yet", "Onboard it with 'entire repo mirror add /gh/OWNER/REPO', then try again"},
 		{Failure{Kind: FailAlreadyRunning, SessionID: testSession, Machine: "mini"},
-			"running on mini: reattach there with `entire stream claude:" + testSession + " --console`", ""},
+			"running on mini: reattach there with `entire stream claude:" + testSession + " --console`, or End it from the session's page", ""},
 		{Failure{Kind: FailAlreadyRunning, Superseded: true},
 			"A newer host took this session over: Claude keeps running here, but Entire no longer shows it", ""},
 	} {

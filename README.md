@@ -186,7 +186,10 @@ entire stream claude:<session-id> --console       # reattach, or resume it under
   names one of several); the first answer wins.
 - The session's page on entire.com shows it live, with its state (working,
   waiting on a permission, offline), permission requests and their answers,
-  subagents and background tasks. It only watches for now.
+  subagents and background tasks. While Claude asks for permissions
+  (default, acceptEdits, plan or auto mode), you can stop a turn, answer a
+  request or end the session from the page; in bypass the page watches
+  only, but can still end the session.
 - Unlike the other commands, it also applies your repository's redaction
   settings, and refuses to start when it can't.
 - Platforms: `--console` runs on macOS, Linux and Windows, and is refused

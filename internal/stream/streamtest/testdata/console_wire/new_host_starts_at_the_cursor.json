@@ -1,0 +1,29 @@
+{
+  "name": "new_host_starts_at_the_cursor",
+  "doc": "A new host's first poll has no after and starts at the stored cursor. What the old host was sent and never passed was closed (delivered: the old host holds it) when it was settled offline, so the new host never sees it. The old host's poll is 409 host_superseded.",
+  "steps": [
+    {"request": {"method": "POST", "path": "host/register", "body": {"host_id": "{{host_a}}", "machine": "mbp", "control": {"on": true}}},
+     "response": {"status": 200, "body": {"host_id": "{{host_a}}", "web": true}}},
+    {"request": {"method": "POST", "path": "console/end", "body": {}},
+     "response": {"status": 200, "body": {"seq": 1}}},
+    {"request": {"method": "GET", "path": "host/commands?host_id={{host_a}}&wait=0"},
+     "response": {"status": 200, "body": {"cursor": 1, "commands": [{"seq": 1, "kind": "end", "body": {}, "created_at": "{{timestamp}}"}]}}},
+    {"request": {"method": "GET", "path": "host/commands?host_id={{host_a}}&after=1&wait=0"},
+     "response": {"status": 200, "body": {"cursor": 1, "commands": []}}},
+    {"request": {"method": "POST", "path": "console/end", "body": {}},
+     "response": {"status": 200, "body": {"seq": 2}}},
+    {"request": {"method": "GET", "path": "host/commands?host_id={{host_a}}&after=1&wait=0"},
+     "response": {"status": 200, "body": {"cursor": 2, "commands": [{"seq": 2, "kind": "end", "body": {}, "created_at": "{{timestamp}}"}]}}},
+    {"advance_s": 46},
+    {"request": {"method": "POST", "path": "host/register", "body": {"host_id": "{{host_b}}", "machine": "mini", "control": {"on": true}}},
+     "response": {"status": 200, "body": {"host_id": "{{host_b}}", "web": true}}},
+    {"request": {"method": "GET", "path": "host/commands?host_id={{host_b}}&wait=0"},
+     "response": {"status": 200, "body": {"cursor": 1, "commands": []}}},
+    {"request": {"method": "GET", "path": "host/commands?host_id={{host_a}}&after=2&wait=0"},
+     "response": {"status": 409, "body": {"error": "{{string}}", "code": "host_superseded"}}},
+    {"request": {"method": "POST", "path": "console/end", "body": {}},
+     "response": {"status": 200, "body": {"seq": 3}}},
+    {"request": {"method": "GET", "path": "host/commands?host_id={{host_b}}&after=1&wait=0"},
+     "response": {"status": 200, "body": {"cursor": 3, "commands": [{"seq": 3, "kind": "end", "body": {}, "created_at": "{{timestamp}}"}]}}}
+  ]
+}
