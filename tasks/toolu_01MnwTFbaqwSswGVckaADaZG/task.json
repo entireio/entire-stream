@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01MnwTFbaqwSswGVckaADaZG",
+  "agent_id": "aecbee2b211ab6697",
+  "subagent_type": "general-purpose",
+  "task_description": "Trail A stream: End/exit stops new turns",
+  "token_usage": {
+    "input_tokens": 98,
+    "cache_creation_tokens": 292300,
+    "cache_read_tokens": 5560338,
+    "output_tokens": 38215,
+    "api_call_count": 47
+  },
+  "started_at": "2026-12-04T22:45:49.044313-08:00",
+  "completed_at": "2026-12-04T22:58:14.977498-08:00"
+}
