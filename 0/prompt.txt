@@ -1,0 +1,15 @@
+can you teste by just pulling cli 1913 branch
+
+---
+
+<task-notification>
+<task-id>bfp506lj8</task-id>
+<tool-use-id>toolu_01SrgbUQ62uMLbTPLe8KkYsE</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-peytonmontei-dev-entire-devenv-entireio-entire-stream-fixes/c9db753e-f936-4056-9afe-90a5e29a508a/tasks/bfp506lj8.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI, monitors and findings on the new commits" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+yes
