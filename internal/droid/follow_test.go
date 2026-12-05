@@ -300,14 +300,12 @@ func TestFollowRefusesTwoNewSessions(t *testing.T) {
 	}
 }
 
-// A folder already past maxFolderFiles when Follow starts (it grew past
-// the bound after Expect) can't be listed whole, so the new session's file
-// may be missing from the listing: Follow refuses it rather than waiting
-// with no word, and without watching it (a kqueue watch, macOS's, would
-// hold a descriptor per entry and may run out of them first, as on
-// GitHub's macOS runners: follow-up 144). A folder crossing the bound
-// while watched has no test (follow-up 144 says why).
-func TestFollowRefusesAFolderAlreadyPastTheBound(t *testing.T) {
+// A folder past maxFolderFiles can't be listed whole, so the new session's
+// file may be missing from the listing: Follow refuses it rather than
+// waiting with no word, and without watching it (a kqueue watch, macOS's,
+// would hold a descriptor per entry and may run out of them first, as on
+// GitHub's macOS runners: follow-up 144).
+func TestFollowRefusesAFolderGrownPastTheBound(t *testing.T) {
 	t.Parallel()
 	e := newFollowEnv(t)
 	s, err := Expect(e.cfg, e.repo)

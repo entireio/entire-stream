@@ -1171,21 +1171,9 @@ Missing features, gaps for less common options, and robustness.
     limit Go raises to is the system's per-process maximum) fails the
     watch with "too many open files" instead of streaming, and a folder
     that grows past it while watched stops the follow with that error.
-    `droid.Expect` already refuses a folder past `maxFolderFiles`
-    (16 384) at launch, so `droid.Follow`'s check, which refuses a folder
-    past the bound before watching it, fires only for a folder that
-    crossed the bound between `Expect` and `Follow`. Not covered: a folder
-    between the open-file limit and the bound, or growing while watched;
-    and a located or latest session (`Locate`, `Latest`: its file's name
-    known), whose folder is watched whole whatever its size, so a folder
-    larger than macOS's open-file limit still fails the watch with
-    EMFILE. A folder crossing the bound while watched (refused at
-    `Follow`'s next look, `discover`) has no test: a test growing one
-    past it on Linux failed about one run in ten, because a listing made
-    while files are still being created can miss some of them (the
-    directory's order is the file system's), so it counted 16 306 entries
-    of 16 386 and found the new session's file; the same can happen to a
-    real folder growing that fast, which then streams the session. The same holds for
+    `droid.Follow` refuses a folder already past `maxFolderFiles` (16 384)
+    before watching it, as it would refuse it anyway; one between the
+    limit and the bound, or growing, is not covered. The same holds for
     every agent's watched folders (Claude's project folder holds every
     transcript of the project). Where: `internal/trigger` (`filewatch.go`:
     on macOS, watch the folder alone, or FSEvents), `droid` (`follow.go`).

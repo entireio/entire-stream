@@ -357,13 +357,11 @@ reported once with why it isn't the session (and named at the end when
 none was), while one it couldn't read is read again on the folder's next
 write; waiting for a folder Droid
 hasn't created (a `trigger.FileWatch` on the session folder, matching every
-file until the session's is known, then only it; `Expect` already
-refuses a folder past `maxFolderFiles` entries at launch, and a folder
-that crossed the bound between `Expect` and `Follow` (whose new file
-can't be told from the others) is refused for good before it is watched,
-since a kqueue watch, macOS's, holds a descriptor for each of its
-entries; a located or latest session (its name known) in a folder past
-the open-file limit is still watched whole: follow-up 144), safe paths (as `pi`'s),
+file until the session's is known, then only it; a folder that already
+holds more than `maxFolderFiles` entries, whose new file can't be told
+from the others, is refused for good before it is watched, since a
+kqueue watch, macOS's, holds a descriptor for each of its entries:
+follow-up 144), safe paths (as `pi`'s),
 and which CLI adapter to build
 (`transcript.NewDroidAdapter`). Droid rewrites the header line in place, or
 renames a new copy over the file: its `Transcript` sets
