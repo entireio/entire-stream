@@ -48,7 +48,7 @@ func streamOwn(ctx context.Context, o claudeOptions, own agentrun.Own, out io.Wr
 	return agentrun.StreamOwn(ctx, agentrun.OwnConfig{
 		Own: own, Agent: "Claude", Program: claudeBinName,
 		Args: append([]string{Name}, o.Args()...),
-		Repo: project.Repo, Out: out, Unset: []string{claudeCodeEnv, claudeIDEnv},
+		Repo: project.Repo, Out: out, Keep: []string{claudeHomeEnv},
 	})
 }
 

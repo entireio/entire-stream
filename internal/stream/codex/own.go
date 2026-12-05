@@ -63,7 +63,7 @@ func ownRun(ctx context.Context, o codexOptions, out, errout io.Writer) error {
 	return agentrun.StreamOwn(ctx, agentrun.OwnConfig{
 		Own: agentrun.Own{SessionID: id, AgentPID: pids[0]}, Agent: agent.AgentName, Program: codexBinName,
 		Args: append([]string{codexBinName}, o.Args()...),
-		Repo: project.Repo, Out: out, Unset: []string{codexThreadEnv, codexSandboxEnv},
+		Repo: project.Repo, Out: out, Keep: []string{codexHomeEnv},
 	})
 }
 

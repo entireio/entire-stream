@@ -40,6 +40,7 @@ func newOwnEnv(t *testing.T) ownEnv {
 	// developer's own.
 	fake := streamtest.Script(t, claudeBinName, "echo fake claude launched\nexit 3\n")
 	streamtest.LiveEnv(t, dir, fake, api, home)
+	streamtest.OptIn(t, dir)
 	store := filepath.Join(home, "projects", streamtest.ClaudeProjectDir(repo))
 	if err := os.MkdirAll(store, 0o700); err != nil {
 		t.Fatal(err)
@@ -307,4 +308,20 @@ func TestClaudeRunByClaudeChecksClaudesRecordOfItsWindow(t *testing.T) {
 		}
 		streamtest.WaitFor(t, "the stream", func() bool { return len(e.in.Events(ownID)) >= 4 })
 	})
+}
+
+// In a checkout that didn't opt in (no agents' guide), Claude's ask to
+// stream its session is refused, and nothing streams.
+func TestClaudeRunByClaudeInACheckoutThatDidntOptIn(t *testing.T) {
+	e := newOwnEnv(t)
+	if err := os.Remove(filepath.Join(e.dir, agentrun.OptInFile)); err != nil {
+		t.Fatal(err)
+	}
+	out, code := openClaudeWindow(t).result(t)
+	if code != "1" || !strings.Contains(out, "only in a repository that opted in") {
+		t.Fatalf("exit %s, printed %q", code, out)
+	}
+	if ids := e.in.IDs(); len(ids) != 0 {
+		t.Fatalf("streamed %v", ids)
+	}
 }

@@ -138,7 +138,8 @@ entire stream init-agents
 It writes:
 
 - `.entire/stream-guide.md`: the guide for agents. Rerunning
-  `init-agents` replaces it.
+  `init-agents` replaces it. Its presence also lets agents stream their own
+  session when you ask ("Streaming a session you already started").
 - `AGENTS.md` and `CLAUDE.md`: a short block pointing to the guide, which
   Claude Code, Codex, OpenCode, Cursor, Droid and Pi read. Your text outside
   the block is kept.
@@ -197,18 +198,20 @@ before the agent starts. Each agent's details are in
 
 ### Streaming a session you already started
 
-Started your agent without `entire stream`? Ask it to stream the session
-("stream this session to Entire"), or run the command from its shell
-yourself (Claude Code: `!entire stream claude`). The agent runs
+Started your agent without `entire stream`? In a repository where you've
+run `entire stream init-agents` (that opts it in), ask it to stream the
+session ("stream this session to Entire"), or run the command from its
+shell yourself (Claude Code: `!entire stream claude`). The agent runs
 `entire stream <agent>` with nothing after it, which streams the session
-you are in, from its start, then live, and returns at once with the link;
-you keep working in the same session, and it closes when you quit the
-agent.
+you are in, from its start, then live, and returns at once with the link
+and how to stop it; you keep working in the same session, and it closes
+when you quit the agent. Elsewhere it is refused, so nothing an agent
+reads can start an upload where you haven't opted in.
 
 | Agent | How the session is found | Closed when |
 | --- | --- | --- |
-| Claude Code | `CLAUDE_CODE_SESSION_ID` | the `claude` it runs under exits |
-| Codex | `CODEX_THREAD_ID` (run outside the sandbox: it needs the network) | the Codex window in the session's folder exits |
+| Claude Code | `CLAUDE_CODE_SESSION_ID`; only an interactive session (not `claude -p` or a background agent) | the `claude` it runs under exits |
+| Codex | `CODEX_THREAD_ID`; only a terminal codex's session (approve running it outside the sandbox: it needs the network) | the Codex window in the session's folder exits |
 | OpenCode 2 | `OPENCODE_SESSION_ID` | the OpenCode window exits |
 
 Codex and OpenCode run their commands under a shared service, not the
@@ -217,8 +220,7 @@ tell which is yours and refuses: quit one, or quit and resume. OpenCode 1
 doesn't say which session runs a command (update OpenCode, or quit and
 resume); Pi, Cursor, Droid and Windows aren't supported yet. A session
 streamed this way can't receive messages from Entire later (stream doesn't
-hold its terminal). With the experimental guide (`init-agents`), agents
-know to do this when asked.
+hold its terminal).
 
 ## What is sent and who sees it
 
