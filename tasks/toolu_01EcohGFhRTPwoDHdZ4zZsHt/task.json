@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01EcohGFhRTPwoDHdZ4zZsHt",
+  "agent_id": "aa2751344d656dbba",
+  "subagent_type": "general-purpose",
+  "task_description": "Code quality review batch 2",
+  "token_usage": {
+    "input_tokens": 24,
+    "cache_creation_tokens": 81573,
+    "cache_read_tokens": 992346,
+    "output_tokens": 8780,
+    "api_call_count": 12
+  },
+  "started_at": "2026-12-04T17:21:26.084583-08:00",
+  "completed_at": "2026-12-04T17:23:20.952807-08:00"
+}
