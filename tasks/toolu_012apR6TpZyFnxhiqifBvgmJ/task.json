@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_012apR6TpZyFnxhiqifBvgmJ",
+  "agent_id": "aebe13dd6cf05f126",
+  "task_description": "Quality review final fold",
+  "token_usage": {
+    "input_tokens": 20,
+    "cache_creation_tokens": 71063,
+    "cache_read_tokens": 766861,
+    "output_tokens": 5591,
+    "api_call_count": 10
+  },
+  "started_at": "2026-12-04T22:19:17.716454-08:00",
+  "completed_at": "2026-12-04T22:20:21.90758-08:00"
+}

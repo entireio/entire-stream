@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01JWAedFHDSA7kQJNGs552TK",
+  "agent_id": "aa512414c32f458e7",
+  "subagent_type": "general-purpose",
+  "task_description": "B1 review: adversarial security/timing",
+  "token_usage": {
+    "input_tokens": 112,
+    "cache_creation_tokens": 207685,
+    "cache_read_tokens": 9925206,
+    "output_tokens": 48280,
+    "api_call_count": 56
+  },
+  "started_at": "2026-12-04T22:21:14.312107-08:00",
+  "completed_at": "2026-12-04T22:30:58.633028-08:00"
+}

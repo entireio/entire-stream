@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01TXhk8GNrtxjPe4FaHYnTwD",
+  "agent_id": "ae091871a05cd2842",
+  "subagent_type": "general-purpose",
+  "task_description": "B1 web: review fixes",
+  "token_usage": {
+    "input_tokens": 84,
+    "cache_creation_tokens": 134607,
+    "cache_read_tokens": 5122220,
+    "output_tokens": 28766,
+    "api_call_count": 42
+  },
+  "started_at": "2026-12-04T22:45:49.073756-08:00",
+  "completed_at": "2026-12-04T22:52:47.647926-08:00"
+}
