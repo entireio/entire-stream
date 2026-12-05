@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -58,8 +59,29 @@ type OwnConfig struct {
 	Repo    string    // the checkout, where the background run runs
 	Out     io.Writer // what the agent reads
 	Env     []string  // more of the background run's environment, NAME=value
-	Unset   []string  // the agent's variables the background run doesn't get: nothing it starts is a command the agent runs
+	Keep    []string  // the variables of this environment the background run keeps besides ownEnvNames: the agent's home (CLAUDE_CONFIG_DIR)
 }
+
+// OptInFile is what makes a checkout one whose agents may stream their own
+// session: the guide `entire stream init-agents` writes (agentguide's
+// GuideFile), which tells them how. Elsewhere an agent's ask is refused, so
+// a prompt injection can't start an upload in a repository whose owner
+// never opted in.
+const OptInFile = ".entire/stream-guide.md"
+
+// ownEnvNames and ownEnvPrefixes are the variables the background run gets
+// (and OwnConfig.Keep): what it and what it starts (entire, git, the
+// agent's CLI) need. Nothing else of the agent's environment reaches it,
+// the agent's markers (it runs no command of the agent's) and credentials
+// among them.
+var (
+	ownEnvNames = []string{
+		"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TZ", "LANG", "LANGUAGE",
+		"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy",
+		"SSH_AUTH_SOCK",
+	}
+	ownEnvPrefixes = []string{"ENTIRE_", "LC_", "XDG_"}
+)
 
 // StreamOwn hands c's session to a detached run of this command and reports
 // to c.Out once that run has claimed the session and checked the
@@ -69,6 +91,9 @@ type OwnConfig struct {
 func StreamOwn(ctx context.Context, c OwnConfig) error {
 	if runtime.GOOS == "windows" {
 		return fmt.Errorf("streaming the %s session it runs in isn't supported on Windows yet: quit %s and run `entire stream %s:%s`", c.Agent, c.Program, c.Program, c.SessionID)
+	}
+	if _, err := os.Stat(filepath.Join(c.Repo, OptInFile)); err != nil {
+		return fmt.Errorf("%s streams its own session only in a repository that opted in: run `entire stream init-agents` here (it writes the agents' guide, %s), then ask again; or quit %s and run `entire stream %s:%s`", c.Agent, OptInFile, c.Program, c.Program, c.SessionID)
 	}
 	if h, ok := StreamedBy(c.Repo, c.SessionID); ok {
 		fmt.Fprintf(c.Out, "This %s session (%s) is already streaming to Entire (%s, pid %d).\n", c.Agent, c.SessionID, h.Command, h.PID)
@@ -83,7 +108,7 @@ func StreamOwn(ctx context.Context, c OwnConfig) error {
 		return fmt.Errorf("the background stream's pipe: %w", err)
 	}
 	defer r.Close()
-	env := append(without(os.Environ(), c.Unset), c.Env...)
+	env := append(ownEnvOf(os.Environ(), c.Keep), c.Env...)
 	env = append(env, fmt.Sprintf("%s=%d:%s", ownEnv, c.AgentPID, c.SessionID))
 	pid, err := Detach(ctx, exe, c.Args, c.Repo, env, []*os.File{w})
 	_ = w.Close() // the background run holds its own copy
@@ -135,11 +160,23 @@ func readLine(r *os.File, timeout time.Duration) (string, error) {
 	return strings.TrimSuffix(line, "\n"), nil
 }
 
-// without is env without the variables names and ownEnv.
-func without(env, names []string) []string {
+// ownEnvOf is the background run's environment from env: ownEnvNames,
+// ownEnvPrefixes and keep, without ownEnv.
+func ownEnvOf(env, keep []string) []string {
 	return slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
 		name, _, _ := strings.Cut(kv, "=")
-		return name == ownEnv || slices.Contains(names, name)
+		if name == ownEnv {
+			return true
+		}
+		if slices.Contains(ownEnvNames, name) || slices.Contains(keep, name) {
+			return false
+		}
+		for _, p := range ownEnvPrefixes {
+			if strings.HasPrefix(name, p) {
+				return false
+			}
+		}
+		return true
 	})
 }
 

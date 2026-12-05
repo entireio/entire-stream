@@ -31,7 +31,9 @@ const ownHelperEnv = "ENTIRE_TEST_OWN_HELPER"
 func streamOwnWith(t *testing.T, mode string) (string, error) {
 	t.Helper()
 	t.Setenv(ownHelperEnv, mode)
-	t.Setenv(claudeEnv, "1") // an agent marker: the background run must not get it
+	t.Setenv(claudeEnv, "1")                    // an agent marker: the background run must not get it
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "secret") // nor a credential
+	t.Setenv("TEST_AGENT_HOME", "/agent-home")  // which the agent keeps
 	old := selfExe
 	selfExe = func() (string, error) { return os.Args[0], nil }
 	t.Cleanup(func() { selfExe = old })
@@ -40,9 +42,23 @@ func streamOwnWith(t *testing.T, mode string) (string, error) {
 		Own:   Own{SessionID: "s1", AgentPID: os.Getpid()},
 		Agent: testAgent, Program: claudeProgram,
 		Args: []string{"-test.run=^TestOwnHelper$"},
-		Repo: t.TempDir(), Out: &out, Env: []string{"ENTIRE_TEST_OWN_EXTRA=x"}, Unset: []string{claudeEnv},
+		Repo: optedIn(t), Out: &out, Env: []string{"ENTIRE_TEST_OWN_EXTRA=x"}, Keep: []string{"TEST_AGENT_HOME"},
 	})
 	return out.String(), err
+}
+
+// optedIn is a checkout whose agents may stream their own session: it has
+// OptInFile.
+func optedIn(t *testing.T) string {
+	t.Helper()
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, filepath.Dir(OptInFile)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, OptInFile), []byte("guide"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return repo
 }
 
 // TestOwnHelper is the background run of streamOwnWith.
@@ -56,8 +72,12 @@ func TestOwnHelper(t *testing.T) {
 		OwnReady("", fmt.Errorf("hand-off: %+v %v %w", own, ok, err))
 		return
 	}
-	if os.Getenv(claudeEnv) != "" || os.Getenv(ownEnv) != "" {
-		OwnReady("", errors.New("the agent's marker or the hand-off reached the background run"))
+	if os.Getenv(claudeEnv) != "" || os.Getenv(ownEnv) != "" || os.Getenv("AWS_SECRET_ACCESS_KEY") != "" {
+		OwnReady("", errors.New("the agent's marker, the hand-off or a credential reached the background run"))
+		return
+	}
+	if os.Getenv("TEST_AGENT_HOME") != "/agent-home" || os.Getenv("PATH") == "" || os.Getenv("HOME") == "" {
+		OwnReady("", errors.New("the background run lacks what it keeps: the agent's home, PATH or HOME"))
 		return
 	}
 	if os.Getenv("ENTIRE_TEST_OWN_EXTRA") != "x" {
@@ -137,10 +157,20 @@ func TestFollowingOwn(t *testing.T) {
 	}
 }
 
-func TestWithout(t *testing.T) {
-	got := without([]string{"PATH=/bin", claudeEnv + "=1", "CODEX_THREAD_ID=x", ownEnv + "=1:s", "HOME=/h"}, []string{claudeEnv})
-	if strings.Join(got, " ") != "PATH=/bin CODEX_THREAD_ID=x HOME=/h" {
-		t.Fatalf("got %v", got)
+func TestOwnEnvOf(t *testing.T) {
+	got := ownEnvOf([]string{"PATH=/bin", claudeEnv + "=1", "AWS_SECRET_ACCESS_KEY=s", "GITHUB_TOKEN=t", ownEnv + "=1:s", "HOME=/h", "ENTIRE_STREAM_API=a", "LC_ALL=C", "XDG_DATA_HOME=/d", "CLAUDE_CONFIG_DIR=/c", "HTTPS_PROXY=p"}, []string{"CLAUDE_CONFIG_DIR"})
+	if want := "PATH=/bin HOME=/h ENTIRE_STREAM_API=a LC_ALL=C XDG_DATA_HOME=/d CLAUDE_CONFIG_DIR=/c HTTPS_PROXY=p"; strings.Join(got, " ") != want {
+		t.Fatalf("got %v, want %s", got, want)
+	}
+}
+
+// In a checkout that didn't opt in (no agents' guide), an agent's ask to
+// stream its session is refused before anything starts.
+func TestStreamOwnRefusesACheckoutThatDidntOptIn(t *testing.T) {
+	var out strings.Builder
+	err := StreamOwn(t.Context(), OwnConfig{Own: Own{SessionID: "s1", AgentPID: 1}, Agent: testAgent, Program: claudeProgram, Repo: t.TempDir(), Out: &out})
+	if err == nil || !strings.Contains(err.Error(), "only in a repository that opted in: run `entire stream init-agents` here") || out.Len() != 0 {
+		t.Fatalf("err = %v, printed %q", err, out.String())
 	}
 }
 
@@ -228,7 +258,7 @@ func TestFollowOwnSignalHelper(t *testing.T) {
 }
 
 func TestStreamOwnSaysASessionIsAlreadyStreaming(t *testing.T) {
-	repo := t.TempDir()
+	repo := optedIn(t)
 	dir := filepath.Join(repo, StreamsDir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)

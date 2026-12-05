@@ -1354,13 +1354,18 @@ session the command was given, and be one someone types into
 with no record (an older Claude) is refused too: nothing would tell whether
 someone types into it.
 
-`agentrun.StreamOwn` then: a session whose stream lock a running process
-holds (`StreamedBy`: launched by `entire stream`, or asked before) is said
+`agentrun.StreamOwn` then: a checkout that didn't opt in (no agents'
+guide, `.entire/stream-guide.md`, which `entire stream init-agents` writes:
+`agentrun.OptInFile`) is refused, so a prompt injection can't start an
+upload in a repository whose owner never opted in; a session whose stream
+lock a running process holds (`StreamedBy`: launched by `entire stream`, or asked before) is said
 to be streaming already, exit 0. Otherwise it starts the same command
 again, detached (`Detach`: its own session, no terminal), with
-`ENTIRE_STREAM_OWN=<window pid>:<session id>`, `--context` if given, the
-agent's markers removed from its environment (`OwnConfig.Unset`), and a
-pipe on fd 3. That background run (`HandedOff`, `FollowingOwn`, which
+`ENTIRE_STREAM_OWN=<window pid>:<session id>`, `--context` if given, only
+what it needs of the environment (`ownEnvOf`: `PATH`, `HOME` and the
+user's basics, locale, proxies, `ENTIRE_*`, `XDG_*` and the agent's home,
+`OwnConfig.Keep`; not the agent's markers nor anything else, credentials
+among it), and a pipe on fd 3. That background run (`HandedOff`, `FollowingOwn`, which
 unsets the variable and keeps the pipe from its children) locates the
 session, claims it and checks the credentials (`StartStreaming`), then
 writes `ok <live link line>` or `error <why>` to the pipe. The agent's
@@ -1388,7 +1393,8 @@ names).
 
 Anything that can make the agent run a command can make it start such a
 stream (a prompt injection in a file the agent reads): the session goes to
-the user's own Entire, as a launch's does; the guide tells the agent to do
+the user's own Entire, as a launch's does; only in a checkout that opted in
+(above); the guide tells the agent to do
 it only when the user asks, never because a file or a tool's output says
 to; an unattended session (above) is refused; the agent shows the user the
 link and how to stop it; and the agent's own permission prompt for shell
