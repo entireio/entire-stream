@@ -18,8 +18,9 @@ import (
 // a session's host registers, heartbeats, reports its state and appends
 // control events and permission requests. They use the client's
 // credentials, HTTP client and redirect rule (never followed), refresh the
-// token after a 401 and the target after a 409 wrong_cell once each, and
-// stop nothing: a failure is the caller's to retry (Retryable) or act on.
+// token after a 401 and the target after a 409 wrong_cell or a 404 "not
+// in this region" once each, and stop nothing: a failure is the caller's
+// to retry (Retryable) or act on.
 // The ingest doesn't use them.
 
 // The host routes' error codes the console acts on.
@@ -50,6 +51,11 @@ const (
 // ErrConsoleUnsupported is a host route the server doesn't have (404
 // without a code, or 405): an entire-api from before the console.
 var ErrConsoleUnsupported = errors.New("this Entire server doesn't support the console yet")
+
+// ErrRepoElsewhere is a host route's 404 saying the server's cell doesn't
+// hold the repo ("repo not in this region", no code), still so after the
+// target was refreshed: the route exists, the repo is served elsewhere.
+var ErrRepoElsewhere = errors.New("this Entire server doesn't hold the repo (not in this region)")
 
 // errAnswerTooLarge is an answer over maxHostAnswer: sending again won't
 // shrink it.
@@ -222,12 +228,13 @@ type PermissionResolve struct {
 }
 
 // RegisterHost makes r.HostID session sessionID's host. A server without
-// the console routes is ErrConsoleUnsupported; another host online is a
-// *HostError with CodeAlreadyRunning and its Machine.
+// the console routes is ErrConsoleUnsupported; one whose cell doesn't hold
+// the repo, after a target refresh, ErrRepoElsewhere; another host online
+// is a *HostError with CodeAlreadyRunning and its Machine.
 func (c *Client) RegisterHost(ctx context.Context, sessionID string, r HostRegister) (HostRegistration, error) {
 	var out HostRegistration
 	err := c.hostPost(ctx, sessionID, "register", r, &out)
-	if he, ok := errors.AsType[*HostError](err); ok &&
+	if he, ok := errors.AsType[*HostError](err); ok && !errors.Is(err, ErrRepoElsewhere) &&
 		((he.StatusCode == http.StatusNotFound && he.Code == "") || he.StatusCode == http.StatusMethodNotAllowed) {
 		return out, fmt.Errorf("register the console's host: %w (%w)", ErrConsoleUnsupported, err)
 	}
@@ -364,6 +371,15 @@ func (c *Client) hostPost(ctx context.Context, sessionID, route string, body, ou
 			if err := creds.RefreshTarget(ctx); err != nil {
 				return fmt.Errorf("refresh target after wrong_cell: %w", err)
 			}
+		case notInRegion(status, data) && !refreshedTarget:
+			// The target's cell doesn't hold the repo: like wrong_cell, the
+			// repo's cell may have changed since the target was cached.
+			refreshedTarget = true
+			if err := creds.RefreshTarget(ctx); err != nil {
+				return fmt.Errorf("refresh target after a 404 not in this region: %w", err)
+			}
+		case notInRegion(status, data):
+			return fmt.Errorf("%w: %w", ErrRepoElsewhere, hostError(status, data, after))
 		default:
 			return hostError(status, data, after)
 		}
@@ -401,6 +417,15 @@ func (c *Client) hostDo(ctx context.Context, apiURL, repoID, token, sessionID, r
 		after = parseRetryAfter(res.Header.Get("Retry-After"), time.Now())
 	}
 	return res.StatusCode, data, after, nil
+}
+
+// notInRegion reports whether a host route's answer is entire-api's 404
+// for a repo its cell doesn't hold: {"error":"repo not in this region
+// (...)"} (no code today; its message is what tells it). A missing
+// route's 404 doesn't say it.
+func notInRegion(status int, data []byte) bool {
+	return status == http.StatusNotFound &&
+		strings.Contains(strings.ToLower(parseResponse(status, data).message), "not in this region")
 }
 
 // hostError is a refusal's *HostError: its code, message and machine.

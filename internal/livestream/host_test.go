@@ -74,11 +74,14 @@ func newHostModel(t *testing.T, answers map[string][]hostAnswer) (*hostModel, *f
 	return m, creds, c
 }
 
-const hostA = "01JF0000000000000000000000"
+const (
+	hostA         = "01JF0000000000000000000000"
+	routeRegister = "register"
+)
 
 func TestRegisterHost(t *testing.T) {
 	t.Parallel()
-	m, _, c := newHostModel(t, map[string][]hostAnswer{"register": {{status: 200,
+	m, _, c := newHostModel(t, map[string][]hostAnswer{routeRegister: {{status: 200,
 		body: `{"$schema":"https://x/schemas/LiveHostRegisterOutputBody.json","host_id":"` + hostA + `","web":false}`}}})
 	got, err := c.RegisterHost(t.Context(), "s 1", livestream.HostRegister{HostID: hostA, Machine: "mbp",
 		Agent: &livestream.HostAgent{Name: "claude-code", Version: "2.1.3"}})
@@ -108,7 +111,7 @@ func TestRegisterHostRefusals(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			_, _, c := newHostModel(t, map[string][]hostAnswer{"register": {tc.answer}})
+			_, _, c := newHostModel(t, map[string][]hostAnswer{routeRegister: {tc.answer}})
 			_, err := c.RegisterHost(t.Context(), "s1", livestream.HostRegister{HostID: hostA, Machine: "mbp"})
 			if got := errors.Is(err, livestream.ErrConsoleUnsupported); got != tc.unsupported {
 				t.Fatalf("unsupported = %v (%v)", got, err)
@@ -119,6 +122,49 @@ func TestRegisterHostRefusals(t *testing.T) {
 			he, ok := errors.AsType[*livestream.HostError](err)
 			if !ok || he.Code != tc.code || he.Machine != tc.machine {
 				t.Fatalf("err = %v, want code %q machine %q", err, tc.code, tc.machine)
+			}
+		})
+	}
+}
+
+// entire-api's 404 for a repo its cell doesn't hold (no code, only its
+// message says it) is no missing route: the host refreshes the target once
+// and registers there; if the refreshed target's cell doesn't hold it
+// either, the answer is ErrRepoElsewhere, not ErrConsoleUnsupported.
+func TestRegisterHostNotInRegion(t *testing.T) {
+	t.Parallel()
+	const elsewhere = `{"error":"repo not in this region (locate it via /me's jurisdiction)"}`
+	ok := `{"host_id":"` + hostA + `","web":false}`
+	reg := livestream.HostRegister{HostID: hostA, Machine: "mini"}
+	register := func(a hostAnswer) map[string][]hostAnswer { return map[string][]hostAnswer{routeRegister: {a}} }
+	t.Run("the refreshed target holds it", func(t *testing.T) {
+		t.Parallel()
+		m, creds, c := newHostModel(t, register(hostAnswer{status: 404, body: elsewhere}))
+		right := &hostModel{answers: register(hostAnswer{status: 200, body: ok})}
+		srv := httptest.NewServer(right)
+		t.Cleanup(srv.Close)
+		creds.freshAPIURL = srv.URL
+		got, err := c.RegisterHost(t.Context(), "s1", reg)
+		if err != nil || got.HostID != hostA {
+			t.Fatalf("RegisterHost = %+v, %v", got, err)
+		}
+		if len(m.sent()) != 1 || len(right.sent()) != 1 || creds.targetRefresh != 1 {
+			t.Fatalf("sent %d here, %d to the refreshed target; target refreshes %d", len(m.sent()), len(right.sent()), creds.targetRefresh)
+		}
+	})
+	for _, body := range []string{elsewhere, `{"error":"Repo Not In This Region"}`} {
+		t.Run("still elsewhere: "+body, func(t *testing.T) {
+			t.Parallel()
+			m, creds, c := newHostModel(t, register(hostAnswer{status: 404, body: body}))
+			_, err := c.RegisterHost(t.Context(), "s1", reg)
+			if !errors.Is(err, livestream.ErrRepoElsewhere) || errors.Is(err, livestream.ErrConsoleUnsupported) {
+				t.Fatalf("err = %v, want ErrRepoElsewhere only", err)
+			}
+			if livestream.Retryable(err) {
+				t.Fatalf("%v is retryable", err)
+			}
+			if len(m.sent()) != 2 || creds.targetRefresh != 1 {
+				t.Fatalf("sent %d, target refreshes %d", len(m.sent()), creds.targetRefresh)
 			}
 		})
 	}

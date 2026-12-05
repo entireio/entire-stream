@@ -741,7 +741,11 @@ between the command and its host, and the six failures' wording.
 The host's calls are `livestream`'s, beside the ingest (`host.go`:
 `RegisterHost`, `Heartbeat`, `PostHostState`, `PostHostEvents`,
 `OpenPermission`, `ResolvePermission`, `ProbeToken`, `Retryable`,
-`RetryDelay`); the ingest's own code is unchanged.
+`RetryDelay`); the ingest's own code is unchanged. They refresh the
+target once on a `409 wrong_cell` and on entire-api's codeless 404 "repo
+not in this region" (`ErrRepoElsewhere` when it stands), which
+`RegisterHost` never takes for a server without the console
+(`ErrConsoleUnsupported`: a missing route only).
 
 ### Credentials and routing: `entireapi`
 

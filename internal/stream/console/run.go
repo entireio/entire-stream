@@ -238,15 +238,30 @@ func firstRegister(ctx context.Context, api hostAPI, sessionID string, r livestr
 		return false, &Failure{Kind: FailLoginExpired, NotOwner: true}, nil
 	case he != nil && he.StatusCode == http.StatusForbidden:
 		return false, nil, errNoPush
+	case errors.Is(err, livestream.ErrRepoElsewhere):
+		return false, nil, otherRegion(os.Getenv(agentrun.APIEnv) != "")
 	case errors.Is(err, livestream.ErrConsoleUnsupported):
 		return false, nil, errNoConsole
 	}
 	return false, nil, err
 }
 
+// otherRegion is what firstRegister says when the server's cell doesn't
+// hold the repo, still after the target was asked of `entire repo view`
+// again: the fix is the target's, ENTIRE_STREAM_API's when it is set
+// (override), the entire CLI's otherwise.
+func otherRegion(override bool) error {
+	const what = "this repository is served from another Entire region, not by the Entire server --console reached"
+	if override {
+		return errors.New(what + ": " + agentrun.APIEnv + " is set; unset it, or set it to the repo's region, then try again")
+	}
+	return errors.New(what + ": update the entire CLI so that `entire repo view --json` names the repo's region, then try again")
+}
+
 // What firstRegister says of a refusal that isn't a failure of the
 // catalogue: no push access to the repo (403 without not_owner), a server
-// without the console's routes.
+// without the console's routes (a missing route: 404 without a code that
+// isn't "not in this region", or 405).
 var (
 	errNoPush    = errors.New("your account can't push to this repo, so Entire refused this session: ask its owner for push access")
 	errNoConsole = errors.New("--console needs a newer Entire server; stream without --console until it has one")

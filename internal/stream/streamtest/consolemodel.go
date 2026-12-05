@@ -34,6 +34,9 @@ type Model struct {
 	// NoConsole makes it a server from before the console: the host routes
 	// are 404 without a code.
 	noConsole bool
+	// elsewhere is how many host calls to come answer as a cell that
+	// doesn't hold the repo (negative: all of them).
+	elsewhere int
 	calls     []ModelCall
 	limits    ModelLimits
 }
@@ -140,6 +143,15 @@ func (m *Model) NoConsole() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.noConsole = true
+}
+
+// Elsewhere makes the next n host calls (n < 0: all) answer as an
+// entire-api cell that doesn't hold the repo: 404 with entire-api's
+// "repo not in this region" error and no code.
+func (m *Model) Elsewhere(n int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.elsewhere = n
 }
 
 // Advance moves the model's clock.
@@ -496,6 +508,10 @@ func invalidEvent(i int) map[string]any {
 func (m *Model) answer(r *http.Request, route string, data []byte) (int, any) {
 	if m.noConsole {
 		return http.StatusNotFound, nil
+	}
+	if m.elsewhere != 0 {
+		m.elsewhere = max(m.elsewhere-1, -1)
+		return http.StatusNotFound, map[string]any{"error": "repo not in this region (locate it via /me's jurisdiction)"}
 	}
 	p, ok := m.principal(r)
 	switch {

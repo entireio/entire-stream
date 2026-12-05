@@ -1219,6 +1219,17 @@ Missing features, gaps for less common options, and robustness.
     or kind, and its model in `streamtest/consolemodel.go`), entire.io's
     viewer, then `console/hoststate.go` and `host.go`.
 
+- **148. A code for entire-api's "repo not in this region" 404.**
+    _(Console, Stream)_ What: have entire-api give its 404 for a repo its
+    cell doesn't hold a code (as `wrong_cell`), match that code in
+    `livestream` instead of the message, and treat it in the ingest as
+    the host calls do (refresh the target once, then a clear final
+    error). Why: today only the message ("repo not in this region (…)")
+    tells it from a missing route, and only the console's host calls
+    refresh on it; the passive stream's ingest still stops with the
+    server's 404. Where: entire-api (the error's code), `livestream`
+    (`host.go`'s `notInRegion`, `stream.go`'s `send`).
+
 - **133. Two terminals starting the same session at once.** _(Console)_
     What: when a second `--console` of a session gets `already_running`
     naming this machine from its own host's registration (the first

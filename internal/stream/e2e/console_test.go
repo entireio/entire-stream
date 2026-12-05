@@ -199,6 +199,54 @@ func TestConsoleNeedsTheConsoleRoutes(t *testing.T) {
 	}
 }
 
+// A cell that doesn't hold the repo answers 404 "repo not in this region"
+// without a code. That is no older server: the host asks for the target
+// again and registers there (here the same model, now holding the repo).
+func TestConsoleRegistersAfterARegion404(t *testing.T) {
+	r := newRig(t, streamtest.ClaudeScenario{Turns: map[string][]streamtest.FakeStep{"hello": {{Text: "hi there"}}}})
+	r.model.Elsewhere(1)
+	x := r.start("claude", "--console")
+	x.see(startNotice)
+	x.send("hello")
+	x.see("hi there")
+	x.send("/exit")
+	if code := x.exit(); code != 0 {
+		t.Fatalf("exit %d; printed:\n%s", code, x.out)
+	}
+	var registers []int
+	for _, c := range r.model.Calls() {
+		if c.Route == "register" {
+			registers = append(registers, c.Status)
+		}
+	}
+	if len(registers) < 2 || registers[0] != 404 || registers[len(registers)-1] != 200 { // 404s between: no_live_session, until the stream opens it
+		t.Fatalf("register answers %v", registers)
+	}
+	if strings.Contains(x.out.String(), "newer Entire server") || strings.Contains(x.out.String(), "another Entire region") {
+		t.Fatalf("printed:\n%s", x.out)
+	}
+}
+
+// A repo its target's cell still doesn't hold, after the target was asked
+// again, is said as such, with the fix, before Claude starts: not as a
+// server without the console.
+func TestConsoleSaysTheRepoIsInAnotherRegion(t *testing.T) {
+	r := newRig(t, streamtest.ClaudeScenario{})
+	r.model.Elsewhere(-1)
+	x := r.start("claude", "--console")
+	if code := x.exit(); code == 0 {
+		t.Fatalf("exit 0; printed:\n%s", x.out)
+	}
+	out := x.out.String()
+	if !strings.Contains(out, "this repository is served from another Entire region") ||
+		!strings.Contains(out, "ENTIRE_STREAM_API is set; unset it, or set it to the repo's region") || strings.Contains(out, "newer Entire server") {
+		t.Fatalf("printed:\n%s", out)
+	}
+	if args := r.claude.Args(t); args != nil {
+		t.Fatalf("claude ran: %q", args)
+	}
+}
+
 // prompts are the prompts the fake claude read, in order.
 func prompts(r *rig) []string {
 	var out []string

@@ -27,6 +27,7 @@ func TestFirstRegister(t *testing.T) {
 		{"another host, machine unsaid", &livestream.HostError{StatusCode: 409, Code: livestream.CodeAlreadyRunning}, false, FailAlreadyRunning, "another machine", false},
 		{"someone else's session", &livestream.HostError{StatusCode: 403, Code: livestream.CodeNotOwner}, false, FailLoginExpired, "", false},
 		{"no console routes", livestream.ErrConsoleUnsupported, false, "", "", true},
+		{"the repo in another region", livestream.ErrRepoElsewhere, false, "", "", true},
 		{"anything else", errors.New("send request: connection refused"), false, "", "", true},
 	} {
 		api := &fakeAPI{err: map[string]error{testRegister: tc.err}}
@@ -66,5 +67,16 @@ func TestFirstRegisterSaysPlainly(t *testing.T) {
 	if _, err := register(fmt.Errorf("register the console's host: %w (server answered 404)", livestream.ErrConsoleUnsupported)); err == nil ||
 		err.Error() != "--console needs a newer Entire server; stream without --console until it has one" {
 		t.Errorf("no console routes: %v", err)
+	}
+	if _, err := register(fmt.Errorf("register the console's host: %w: server answered 404", livestream.ErrRepoElsewhere)); err == nil ||
+		!strings.HasPrefix(err.Error(), "this repository is served from another Entire region") || errors.Is(err, errNoConsole) {
+		t.Errorf("the repo in another region: %v", err)
+	}
+	if got := otherRegion(false).Error(); got != "this repository is served from another Entire region, not by the Entire server --console reached: "+
+		"update the entire CLI so that `entire repo view --json` names the repo's region, then try again" {
+		t.Errorf("another region: %q", got)
+	}
+	if got := otherRegion(true).Error(); !strings.HasSuffix(got, ": ENTIRE_STREAM_API is set; unset it, or set it to the repo's region, then try again") {
+		t.Errorf("another region, ENTIRE_STREAM_API set: %q", got)
 	}
 }
