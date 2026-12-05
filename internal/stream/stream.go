@@ -12,9 +12,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 
+	"github.com/entireio/cli/cmd/entire/cli/interactive"
 	"github.com/entireio/entire-stream/internal/agentguide"
 	"github.com/entireio/entire-stream/internal/stream/agentrun"
 	"github.com/entireio/entire-stream/internal/stream/claude"
@@ -49,6 +51,21 @@ entire stream <agent>:<session-id> [flags] [-- agent-args…] resumes a session
   claude:<id>  is  entire stream claude -- --resume <id>  (droid:, cursor: the same)
   pi:<id>      is  entire stream pi -- --session <id>  (opencode: the same)
   codex:<id>   is  entire stream codex -- resume <id>`
+
+// agentMarkers are how the agents that say so mark the commands their shell
+// tools run.
+var agentMarkers = []agentrun.Marker{claude.Marker, codex.Marker, opencode.Marker, pi.Marker}
+
+// refuseOtherAgent refuses an agent command with no agent arguments (none
+// after --) that another agent's shell tool runs, or an agent's whose marker
+// an older Entire CLI dropped: it would launch an agent inside that tool
+// (agentrun.RefuseOtherAgent).
+func refuseOtherAgent(cmd *cobra.Command, args []string) error {
+	if asksHelp(args) || slices.Contains(args, "--") {
+		return nil
+	}
+	return agentrun.RefuseOtherAgent(cmd.Context(), cmd.Name(), agentMarkers, os.Getenv, interactive.IsTerminalReader(cmd.InOrStdin()))
+}
 
 // The groups of entire stream's commands in its help.
 const (
@@ -95,7 +112,13 @@ func newRootCmd(in io.Reader, out, errout io.Writer) *cobra.Command {
 		opencode.Command(in, out, errout),
 	} {
 		cmd.GroupID = agentsGroup
-		cmd.PreRun = selfUpdate
+		cmd.PreRunE = func(cmd *cobra.Command, args []string) error {
+			if err := refuseOtherAgent(cmd, args); err != nil {
+				return err
+			}
+			selfUpdate(cmd, args)
+			return nil
+		}
 		root.AddCommand(cmd)
 	}
 	for _, cmd := range []*cobra.Command{

@@ -984,15 +984,14 @@ Missing features, gaps for less common options, and robustness.
     `otherCodex`), before launch. The hint can now also say: ask that
     agent to stream its session ("Run by the agent itself").
 
-- **116. An agent's own session for Pi, Cursor, Droid and Windows.** _(Commands)_
+- **116. An agent's own session on Windows, Cursor and Droid.** _(Commands)_
     What: `entire stream <agent>` run by the agent itself (the spec's "Run
-    by the agent itself") for Pi, Cursor and Droid, and on Windows. Why:
-    Claude Code, Codex and OpenCode 2 are done; Pi doesn't say which
-    session runs a command, Cursor and Droid weren't checked for a session
-    ID or marker, and finding the window walks parent processes (`ps`) or
-    matches by folder (`ps`, `lsof`, /proc), unix only. Where: `agentrun`
-    (`AncestorPID`, `WindowPID`: toolhelp32 on Windows), `stream/pi`,
-    `stream/cursor`, `stream/droid`.
+    by the agent itself") on Windows, and for Cursor and Droid. Why: it
+    needs the agent's window, found by walking parent processes (`ps`) or
+    by folder (`ps`, `lsof`, /proc): unix only, so Windows refuses; Cursor
+    and Droid weren't checked for a session ID or marker in their commands'
+    environment. Where: `agentrun` (`AncestorPID`, `WindowPID`: toolhelp32
+    on Windows), `stream/cursor`, `stream/droid`.
 
 - **117. Which window, when two are open in one folder.** _(Commands)_
     What: tell which Codex or OpenCode 2 window runs the session when two
@@ -1023,6 +1022,13 @@ Missing features, gaps for less common options, and robustness.
     (`opencode-cli`) isn't taken for an OpenCode window or service either,
     so its sessions can't be streamed from inside it yet. Where:
     `stream/opencode` (`findOpenCode`, `isOpenCodeWindow`, `ownOpenCode`).
+
+- **120. Pi's own session by PI_SESSION_ID, live.** _(Commands)_ What:
+    run `entire stream pi`, asked of a Pi that sets `PI_SESSION_ID`, live.
+    Why: the command takes that session when Pi names it (else it guesses
+    from the unanswered `bash` call, `pi.Running`), tested with a fake Pi;
+    the Pi installed here (0.7x) doesn't set it, so that path hasn't run
+    against a real Pi. Where: `stream/pi` (`piOwnSession`).
 
 ## Low
 

@@ -18,6 +18,9 @@ const (
 	codexOwnUsage   = "or quit Codex and run `entire stream codex -- resume <session-id>`"
 )
 
+// Marker is how Codex says it runs a command.
+var Marker = agentrun.Marker{Name: "Codex", Command: Name, Env: codexThreadEnv, Program: codexBinName}
+
 // errNoOwn: not a run for the agent's own session.
 var errNoOwn = errors.New("not run by codex for its own session")
 

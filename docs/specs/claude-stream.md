@@ -1344,6 +1344,7 @@ which turns that run into one for the agent's own session
 | --- | --- | --- | --- |
 | Claude Code | `CLAUDECODE=1` | `CLAUDE_CODE_SESSION_ID` (follows `/clear`) | the nearest ancestor running `claude` |
 | Codex | `CODEX_THREAD_ID` set | `CODEX_THREAD_ID` (follows `/new`) | the one Codex window working in the session's folder (`otherCodex`): Codex runs commands under its shared `codex app-server`, not the window |
+| Pi | `PI_CODING_AGENT=true` | `PI_SESSION_ID` when Pi sets it (newer Pi); else the session whose last entry is a `bash` call of `entire stream pi`, not yet answered (`pi.Running`: Pi saves the call before running it), which must have run in the folder the `pi` works in | the nearest ancestor running `pi` |
 | OpenCode 2 | `OPENCODE=1` | `OPENCODE_SESSION_ID` | the nearest ancestor running `opencode` but its server (`serve`) when it works in the session's folder, else the one working there (`agentrun.WindowPID`): the server outlives the window that started it, and runs other windows' sessions too |
 
 Refused, with what to do instead (quit and resume): no session ID, Codex
@@ -1352,8 +1353,33 @@ stays set outside it), a Codex session a terminal codex didn't start (its
 saved originator: the desktop app, an IDE extension or `codex exec` run
 through the same shared app-server, so a terminal codex in the folder
 isn't its window), two windows of Codex or OpenCode 2 in the session's
-folder (nothing tells which runs it), OpenCode 1 (no session ID), a window
-not found, and Windows (no ancestor walk yet).
+folder (nothing tells which runs it), two Pi sessions running the command
+at once, a Pi session from another folder than the `pi`'s, OpenCode 1 (no
+session ID), a window not found, and Windows (no ancestor walk yet).
+
+Another agent's run of a command, with no agent arguments (none after
+`--`), is refused before the command runs, naming that agent's command: a
+model takes itself for the agent it was trained by (Claude in Pi runs
+`entire stream claude`), and the command would launch that agent inside
+the other's shell tool. The root hands every agent's declared `Marker`
+(each agent command's own, `stream/<agent>/own.go`) to
+`agentrun.RefuseOtherAgent`, which knows no agent. The agent that runs a
+command is the nearest ancestor running an agent's program (Codex's and
+OpenCode's services count), refused when its marker is set, so a marker
+left in a terminal's environment (tmux started from an agent) doesn't
+count; the command's own marker wins. Every agent command checks, Droid's
+and Cursor's too, and StreamOwn's background run is never refused.
+
+Run through an Entire CLI that drops the agents' markers from a plugin's
+environment (before cli#3284, which forwards them), no marker arrives:
+with `ENTIRE_CLI_VERSION` set, stdin not a terminal (an agent's tool, not a
+person typing) and an agent the nearest ancestor, the command is refused
+the same way, saying to update the CLI or to quit and resume the session
+streaming (`entire stream <agent>:<id>`), rather than launching the agent
+inside its own tool. A command a person types with no marker set is a
+launch: nothing is checked and no process walked, so a typed launch is
+never refused (an agent running commands in a terminal-like shell,
+Codex's or OpenCode's, through such a CLI launches as before).
 
 Claude Code records each of its processes (`sessions/<pid>.json` under its
 home, read by `claude.ReadWindowRecord`): when the window has a record, it
@@ -1406,11 +1432,6 @@ the session's log. The hand-off pipe is used only when fd 3 is open
 write-only: in any other process with `ENTIRE_STREAM_OWN` set, fd 3 can be
 the Go runtime's poller (macOS reports its kqueue as a FIFO), and an empty
 value is no hand-off.
-
-The Entire CLI filters a plugin's environment: CLIs before cli#3284 drop
-the agents' markers, so a run through them is a launch, not the agent's
-own run, until it forwards them (testers: `ENTIRE_PLUGIN_ENV` with the
-names).
 
 Anything that can make the agent run a command can make it start such a
 stream (a prompt injection in a file the agent reads): the session goes to

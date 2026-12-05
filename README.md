@@ -216,13 +216,14 @@ haven't opted in.
 | --- | --- | --- |
 | Claude Code | `CLAUDE_CODE_SESSION_ID`; only an interactive session (not `claude -p` or a background agent) | the `claude` it runs under exits |
 | Codex | `CODEX_THREAD_ID`; only a terminal codex's session (approve running it outside the sandbox: it needs the network) | the Codex window in the session's folder exits |
+| Pi | `PI_SESSION_ID`, else the session whose shell command is running, in the folder `pi` works in | the `pi` it runs under exits |
 | OpenCode 2 | `OPENCODE_SESSION_ID` | the OpenCode window exits |
 
 Codex and OpenCode run their commands under a shared service, not the
 window, so with two of their windows open in the session's folder it can't
 tell which is yours and refuses: quit one, or quit and resume. OpenCode 1
 doesn't say which session runs a command (update OpenCode, or quit and
-resume); Pi, Cursor, Droid and Windows aren't supported yet. A session
+resume); Cursor, Droid and Windows aren't supported yet. A session
 streamed this way can't receive messages from Entire later (stream doesn't
 hold its terminal).
 

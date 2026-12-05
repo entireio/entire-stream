@@ -727,7 +727,11 @@ detached run, `FollowOwn`, which closes it when the agent's window exits;
 the spec's "Run by the agent itself"). Codex and OpenCode run commands
 under a shared service, so their window is the one in the session's
 folder (`WindowPID`, `ProcessDir`); OpenCode's runs use the opencode they
-run under (`ProcessExe`).
+run under (`ProcessExe`). Before any agent command with no agent
+arguments, the root hands every agent's declared `agentrun.Marker` to
+`agentrun.RefuseOtherAgent`, which refuses another agent's run (and an
+agent's whose marker an older Entire CLI dropped) rather than launch an
+agent inside that agent's tool.
 
 - `entire stream claude`: chooses the session from claude's arguments (a new
   `--session-id`, a given `--session-id` or `--resume <id>`, `--continue`

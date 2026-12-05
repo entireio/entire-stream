@@ -42,6 +42,91 @@ var ownReadyTimeout = 30 * time.Second
 // binary).
 var selfExe = os.Executable
 
+// Marker is how an agent says it runs a command: the variable it sets in its
+// shell tool's environment (Env, to Value; any value when Value is ""). Name
+// is the agent's name, Command the `entire stream` command that streams its
+// sessions, Program the program it runs as. Each agent command declares its
+// own; the root hands them all to RefuseOtherAgent.
+type Marker struct {
+	Name, Command, Env, Value, Program string
+}
+
+// set reports whether m's variable says m's agent runs this.
+func (m Marker) set(getenv func(string) string) bool {
+	v := getenv(m.Env)
+	return v != "" && (m.Value == "" || v == m.Value)
+}
+
+// RefuseOtherAgent is the refusal of `entire stream <command>` with no agent
+// arguments run by an agent's shell tool when it would launch an agent
+// inside that tool instead of streaming the agent's session; nil when
+// command's own agent runs it (its own run takes it), no agent does, or the
+// run is StreamOwn's background run:
+//   - another agent runs it (a model taking itself for the agent it was
+//     trained by: Claude in Pi runs `entire stream claude`): it names that
+//     agent's command;
+//   - an agent runs it but no marker arrived: Entire CLIs before cli#3284
+//     drop the agents' markers from a plugin's environment.
+//
+// The agent that runs it is the nearest ancestor running one of markers'
+// programs (Codex's and OpenCode's services count), so a marker left in a
+// terminal's environment (tmux started from an agent) doesn't count.
+//
+// typed is whether a person types the command (stdin a terminal): with no
+// marker set, it is a launch, and nothing is checked (no process walk), so a
+// typed launch is never refused.
+func RefuseOtherAgent(ctx context.Context, command string, markers []Marker, getenv func(string) string, typed bool) error {
+	if getenv(ownEnv) != "" {
+		return nil
+	}
+	return refuseOtherAgent(command, markers, getenv, typed, func() int { return nearestAgent(ctx, markers) })
+}
+
+// refuseOtherAgent is RefuseOtherAgent with nearest, the index in markers of
+// the agent above this process (-1: none), asked only when needed: it walks
+// the process tree.
+func refuseOtherAgent(command string, markers []Marker, getenv func(string) string, typed bool, nearest func() int) error {
+	anySet := false
+	for _, m := range markers {
+		if m.Command == command && m.set(getenv) {
+			return nil
+		}
+		anySet = anySet || m.set(getenv)
+	}
+	cli := getenv(cliVersionEnv)
+	if !anySet && (cli == "" || typed) {
+		return nil // no agent says it runs this, and none could have: no CLI dropped it, or a person typed it
+	}
+	i := nearest()
+	switch {
+	case i < 0:
+		return nil
+	case markers[i].set(getenv):
+		m := markers[i]
+		return fmt.Errorf("`entire stream %s` is run by %s: to stream this %s session, run `entire stream %s`", command, m.Name, m.Name, m.Command)
+	case !anySet:
+		m := markers[i]
+		return fmt.Errorf("`entire stream %s` is run by %s, but this Entire CLI (%s) doesn't pass on which session: update the Entire CLI to stream it, or quit %s and resume the session streaming, `entire stream %s:<session id>` (`entire stream list` shows it)", command, m.Name, cli, m.Name, m.Command)
+	}
+	return nil // its marker is missing while others' arrived: not that agent's tool
+}
+
+// nearestAgent is the index in markers of the nearest ancestor's agent, -1
+// when none runs one.
+func nearestAgent(ctx context.Context, markers []Marker) int {
+	found := -1
+	AncestorPID(ctx, func(args string) bool {
+		for i, m := range markers {
+			if RunsProgram(args, m.Program) {
+				found = i
+				return true
+			}
+		}
+		return false
+	})
+	return found
+}
+
 // Own is the agent session a command run by the agent itself streams.
 type Own struct {
 	SessionID string
