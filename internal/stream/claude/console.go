@@ -115,20 +115,20 @@ func withoutResume(args []string) []string {
 	return out
 }
 
-// checkClaude finds claude and refuses a missing or too old one with the
-// catalogue's claude_version (before anything starts).
-func checkClaude(ctx context.Context) (string, *console.Failure) {
-	f := &console.Failure{Kind: console.FailClaudeVersion, MinVersion: agent.MinConsoleVersion}
+// checkClaude finds claude and its version, and refuses a missing or too
+// old one with the catalogue's claude_version (before anything starts).
+func checkClaude(ctx context.Context) (bin, version string, f *console.Failure) {
+	f = &console.Failure{Kind: console.FailClaudeVersion, MinVersion: agent.MinConsoleVersion}
 	bin, err := exec.LookPath(claudeBinName)
 	if err != nil {
-		return "", f // Version "": not on PATH
+		return "", "", f // Version "": not on PATH
 	}
 	v, err := agent.Version(ctx, bin)
 	if err != nil || !agent.VersionAtLeast(v, agent.MinConsoleVersion) {
 		f.Version = or(v, "(unknown version)")
-		return "", f
+		return "", "", f
 	}
-	return bin, nil
+	return bin, v, nil
 }
 
 func or(s, fallback string) string {
@@ -159,7 +159,7 @@ func runConsole(ctx context.Context, o claudeOptions, raw []string, in io.Reader
 			return err
 		}
 	}
-	if _, f := checkClaude(ctx); f != nil {
+	if _, _, f := checkClaude(ctx); f != nil {
 		console.PrintFailure(errout, *f, consoleNames)
 		return &agentrun.ExitCodeError{Code: 1, Agent: "entire stream"}
 	}
@@ -205,7 +205,7 @@ func runHost(ctx context.Context, o claudeOptions, id string, resume bool) error
 	if err != nil {
 		return err
 	}
-	bin, f := checkClaude(ctx)
+	bin, version, f := checkClaude(ctx)
 	if f != nil {
 		what, _ := f.Message(consoleNames)
 		return fmt.Errorf("%s", what)
@@ -223,7 +223,7 @@ func runHost(ctx context.Context, o claudeOptions, id string, resume bool) error
 	}
 	d := &consoleDriver{bin: bin, dir: dir, args: agent.HeadlessArgs(id, resume, rest)}
 	return console.RunHost(ctx, console.RunConfig{
-		Names: consoleNames, AgentName: agentName, Options: o.Options, Project: project, SessionID: id, Driver: d,
+		Names: consoleNames, AgentName: agentName, AgentVersion: version, Options: o.Options, Project: project, SessionID: id, Driver: d,
 		Refuse: refusedCommands, Status: status, Handshake: os.Stdout, StartPipe: os.Stdin,
 		Follow: func(ctx context.Context, st *agentrun.LinkStarter, end <-chan struct{}) error {
 			if err := agent.Follow(ctx, cfg, session, st, end); err != nil {

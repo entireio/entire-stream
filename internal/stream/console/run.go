@@ -21,10 +21,14 @@ type RunConfig struct {
 	Names
 
 	AgentName string // host/state's agent.name ("claude-code")
-	Options   agentrun.Options
-	Project   *agentrun.Checkout
-	SessionID string
-	Driver    Driver
+	// AgentVersion is the agent's version as the command found it (claude
+	// --version): the status line's and host/state's until a turn reports
+	// one.
+	AgentVersion string
+	Options      agentrun.Options
+	Project      *agentrun.Checkout
+	SessionID    string
+	Driver       Driver
 	// Follow streams the session's transcript, as the agent's passive
 	// command does, until ctx ends or end is closed.
 	Follow func(ctx context.Context, st *agentrun.LinkStarter, end <-chan struct{}) error
@@ -159,7 +163,7 @@ func RunHost(ctx context.Context, c RunConfig) error {
 	client = s.Client
 	defer client.Close()
 
-	reg := livestream.HostRegister{HostID: hostID, Machine: sentMachine(machine), Agent: &livestream.HostAgent{Name: c.AgentName}}
+	reg := livestream.HostRegister{HostID: hostID, Machine: sentMachine(machine), Agent: &livestream.HostAgent{Name: c.AgentName, Version: redactCut(c.AgentVersion, 128)}}
 	registered, f, err := claimSession(ctx, client, realClock{}, func(n int) time.Duration { return client.RetryDelay(n, 0) },
 		started.Add(hostStartWait-startMargin), c.SessionID, reg, ranHere, hs.notice)
 	claimed = f == nil && err == nil
@@ -179,7 +183,7 @@ func RunHost(ctx context.Context, c RunConfig) error {
 	}
 	awake := newKeepAwake(c.Agent, c.Status.Line)
 	defer awake.close()
-	h := newHost(ctx, hostConfig{Names: c.Names, AgentName: c.AgentName, SessionID: c.SessionID, HostID: hostID, Machine: machine,
+	h := newHost(ctx, hostConfig{Names: c.Names, AgentName: c.AgentName, AgentVersion: c.AgentVersion, SessionID: c.SessionID, HostID: hostID, Machine: machine,
 		Driver: c.Driver, API: client, Clock: realClock{}, Delay: client.RetryDelay, Refuse: c.Refuse, Log: c.Status.Line,
 		Registered: registered, OnTurn: awake.set, Checkout: c.Project.Repo})
 	running.Store(h)

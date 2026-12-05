@@ -28,11 +28,12 @@ func TestConsolePromptPermissionExit(t *testing.T) {
 	}})
 	x := r.start("claude", "--console", "--", "--model", "haiku")
 	x.see(startNotice)
+	x.see("[idle | Claude Code 2.1.3]") // before a turn: the version claude --version gave
 	x.send("list files")
 	x.see("? #1 Allow Bash: ls [y/n]")
 	x.send("y")
 	x.see("listed")
-	x.see("[idle | default | Claude Code 2.1.3]") // the status line, as the turn reported it
+	x.see("[idle | Ask | Claude Code 2.1.3]") // the status line, as the turn reported it, its mode as the page names it
 	id := r.sessionID()
 	r.waitKind(id, "turn.end")
 	x.send("/clear")

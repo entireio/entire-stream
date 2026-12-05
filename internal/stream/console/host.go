@@ -28,13 +28,15 @@ type hostConfig struct {
 	Names
 
 	AgentName string // host/state's agent.name ("claude-code")
-	SessionID string
-	Checkout  string // the session's checkout: claude_exited's path, where it resumes
-	HostID    string // this host process's ULID
-	Machine   string
-	Driver    Driver
-	API       hostAPI
-	Clock     clock
+	// AgentVersion is the agent's version before a turn reports one.
+	AgentVersion string
+	SessionID    string
+	Checkout     string // the session's checkout: claude_exited's path, where it resumes
+	HostID       string // this host process's ULID
+	Machine      string
+	Driver       Driver
+	API          hostAPI
+	Clock        clock
 	// Delay is the wait before retry n of a call (livestream's RetryDelay).
 	Delay func(n int, after time.Duration) time.Duration
 	// Refuse are the typed commands the console refuses ("/clear"), in
@@ -187,7 +189,8 @@ func newHost(parent context.Context, cfg hostConfig) *host {
 		cfg.Log = func(string) {}
 	}
 	h := &host{cfg: cfg, ctx: ctx, cancel: cancel, ev: make(chan any, 64), msgs: newMsgList(keepEntries),
-		toAgent: newFifo[agentOp](), phase: phaseIdle, perms: map[string]*openPermission{}, dirty: true}
+		toAgent: newFifo[agentOp](), phase: phaseIdle, perms: map[string]*openPermission{}, dirty: true,
+		version: redactCut(cfg.AgentVersion, 128)}
 	h.calls = newCallQueue(cfg.Clock, cfg.Delay, h.retryable, livestream.RetryAfterOf,
 		func(what string, err error) {
 			if isCode(err, livestream.CodeControlLogFull) {

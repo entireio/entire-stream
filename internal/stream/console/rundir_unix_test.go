@@ -51,8 +51,9 @@ func TestListenSaysTheSocketPathIsTooLong(t *testing.T) {
 		if err := os.Mkdir(deep, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		t.Setenv("TMPDIR", deep)
-		t.Setenv("XDG_RUNTIME_DIR", deep)
+		for _, name := range strings.Fields("TMPDIR XDG_RUNTIME_DIR") {
+			t.Setenv(name, deep)
+		}
 		ln, socket, release, err := listen(t.Context(), testSession)
 		if over == 0 {
 			if err != nil {
@@ -62,9 +63,9 @@ func TestListenSaysTheSocketPathIsTooLong(t *testing.T) {
 			_ = ln.Close()
 			continue
 		}
-		variable := "TMPDIR"
+		fix := "set TMPDIR to a shorter folder"
 		if runtime.GOOS == "linux" {
-			variable = "XDG_RUNTIME_DIR"
+			fix = "set XDG_RUNTIME_DIR to a shorter folder"
 		}
 		dir, _ := runDir() //nolint:errcheck // made above
 		if err == nil {
@@ -72,7 +73,7 @@ func TestListenSaysTheSocketPathIsTooLong(t *testing.T) {
 			_ = ln.Close()
 			t.Fatal("a socket path past the limit was taken")
 		}
-		for _, want := range []string{"socket path is too long", dir, "set " + variable + " to a shorter folder"} {
+		for _, want := range []string{"socket path is too long", dir, fix} {
 			if !strings.Contains(err.Error(), want) {
 				t.Fatalf("%v\ndoesn't say %q", err, want)
 			}

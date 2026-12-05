@@ -1235,7 +1235,12 @@ session host, and the terminal shows it.
    everyone sees the outcome, `#<n> <tool>: allowed`), notices, failures
    with their fix, `(interrupted)` after each turn that ended by an
    interrupt, and a status line on change (`[phase | mode | Claude Code
-   <version>]`). What a terminal prints that the agent, a tool, the server
+   <version>]`: the mode as the session's page names it, Ask, Accept
+   edits, Plan, Auto mode or Bypass for `default`, `acceptEdits`, `plan`,
+   `auto` and `bypassPermissions`, another as Claude says it; the version
+   from the start, as `claude --version` gave it, until a turn reports
+   one: `[idle | Claude Code 2.1.337]` before the first turn, and
+   host/register and host/state carry it too). What a terminal prints that the agent, a tool, the server
    or a log made up (Claude's text and tool lines, summaries, notices,
    failures and their values, the handshake's notices and errors, a log's
    last lines) has its control characters (C0, DEL, C1) and Unicode
@@ -2047,7 +2052,7 @@ run the built binary with a fake `claude` and `entire` on `PATH` against
 | `/clear` refused in any case, `/reset` and `/new` too, `/exit` ends | `console.TestHostClearRefusedExitEnds`, `e2e.TestConsolePromptPermissionExit` |
 | Input at its end: from the start (`/dev/null`) the session ends at once; piped prompts (the last without its newline) run to their end first; the host ends once idle (no turn, none waiting to start, no open request), or after 30 s quiet when fewer turns started than prompts sent, and a mid-turn prompt run as its own turn holds it; the command returns, no host or socket is left; the host's whole end summary | `e2e.TestConsoleInputAtItsEnd`, `TestConsolePipedPromptRunsToItsEnd`, `console.TestHostEndsWhenIdle*`, `TestEndSummary` |
 | The local socket: the folder 0700 (refused when open to others), the socket 0600, one host per session; a lookup creates no folder | `console.TestRunDirIsThisUsersOnly`, `TestListenOneHostPerSession`, `TestExistingRunDirCreatesNothing` |
-| The terminal: permissions numbered, never reused; a bare y/n answers the one open, with several it asks which and `y <n>` answers that one; a late answer (resolved here, elsewhere or by a state) is never a prompt, and a bare one after a resolution elsewhere never answers a request opened since, one after an answer here does; text is refused while one is open; slash commands go as typed, the status line on change, the exit status; the line editor's own prompt is not echoed again, another terminal's is | `console.TestViewAnswersByNumber`, `TestViewLateBareAnswerNeverApproves`, `TestViewPromptsStatusAndExit`, `TestViewSkipsItsOwnEcho`, `e2e.TestConsolePromptPermissionExit` |
+| The terminal: permissions numbered, never reused; a bare y/n answers the one open, with several it asks which and `y <n>` answers that one; a late answer (resolved here, elsewhere or by a state) is never a prompt, and a bare one after a resolution elsewhere never answers a request opened since, one after an answer here does; text is refused while one is open; slash commands go as typed, the status line on change, the exit status; the line editor's own prompt is not echoed again, another terminal's is | `console.TestViewAnswersByNumber`, `TestViewLateBareAnswerNeverApproves`, `TestViewPromptsStatusAndExit`, `TestViewStatusNamesModesAsThePage`, `TestHostStatusNamesTheVersionBeforeTheFirstTurn`, `TestViewSkipsItsOwnEcho`, `e2e.TestConsolePromptPermissionExit` |
 | The terminal's keys (a real pty): Ctrl-C interrupts only, busy or idle, and keeps the typed line; a paste of several lines is one prompt; a typed line that went past the editor's limit is refused, even edited back under it, a paste of any length goes whole; a piped over-long line is skipped with a notice | `console.TestViewCtrlCInterruptsOnly`, `TestViewPasteIsOnePrompt`, `TestViewLongLines`, `TestCtrlWatch`, `TestViewSkipsAnOverLongPipedLine` |
 | What the registration before Claude starts makes of each answer; someone else's session refused | `console.TestFirstRegister`, `e2e.TestConsoleRefusedOnSomeoneElsesSession` |
 | Detach, then reattach from another folder with the session so far; `list` marks the detached session a console's, its footer saying how to reattach; the delivery summary printed escaped | `e2e.TestConsoleDetachAndReattach`, `console.TestPrintDeliveryIsEscaped` |

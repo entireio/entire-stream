@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/entireio/entire-stream/internal/livestream"
@@ -43,6 +44,22 @@ func TestHostTurnWithAPermission(t *testing.T) {
 		"permission r1 Bash \"git push --key REDACTED\" allowed",
 		"notice: That request was already answered",
 		"status idle default Claude Code 2.1.3")
+}
+
+// The status line names the agent's version from the start, as the
+// command found it, before any turn reports one; a turn's report replaces
+// it.
+func TestHostStatusNamesTheVersionBeforeTheFirstTurn(t *testing.T) {
+	t.Parallel()
+	h := newHost(t.Context(), hostConfig{Names: claudeNames, AgentName: testAgentName, AgentVersion: "2.1.337",
+		SessionID: testSession, HostID: testHostID, Driver: newFakeDriver(), API: &fakeAPI{err: map[string]error{}},
+		Clock: newFakeClock(), Delay: func(int, time.Duration) time.Duration { return time.Second }, Registered: true})
+	r := &hostRig{h: h}
+	_, r.mark, _ = h.msgs.read(fresh, nil)
+	h.flushState()
+	check(t, "before a turn", r.shown(), "status idle  Claude Code 2.1.337")
+	r.do(evReport{Report{Kind: ReportTurnStart, Version: "2.1.338", PermissionMode: "plan"}})
+	check(t, "a turn's", r.shown(), "status active plan Claude Code 2.1.338")
 }
 
 func contains(ss []string, s string) bool {

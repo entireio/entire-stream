@@ -150,7 +150,7 @@ func perm(id, outcome string) wireMsg {
 func TestViewPromptsStatusAndExit(t *testing.T) {
 	t.Parallel()
 	r := newViewRig(t)
-	r.say(wireMsg{Type: msgState, Status: &StatusView{Phase: "active", Mode: testMode, Agent: "Claude Code 2.1.3"}}, "[active | default | Claude Code 2.1.3]")
+	r.say(wireMsg{Type: msgState, Status: &StatusView{Phase: "active", Mode: testMode, Agent: "Claude Code 2.1.3"}}, "[active | Ask | Claude Code 2.1.3]")
 	r.say(perm("r1", ""), "? #1 Allow Bash: ls r1 [y/n]")
 	if m := r.typeLine("y"); m.Type != msgAnswer || m.RequestID != "r1" || !m.Allow {
 		t.Fatalf("y with one open sent %+v", m)
@@ -167,6 +167,18 @@ func TestViewPromptsStatusAndExit(t *testing.T) {
 	r.say(wireMsg{Type: msgEnded, Code: 3}, "")
 	if code := <-r.code; code != 3 {
 		t.Fatalf("exit status %d", code)
+	}
+}
+
+// The status line names the permission modes as the session's page does;
+// a mode it doesn't know shows as the agent says it.
+func TestViewStatusNamesModesAsThePage(t *testing.T) {
+	t.Parallel()
+	r := newViewRig(t)
+	for mode, want := range map[string]string{"default": "Ask", "acceptEdits": "Accept edits", "plan": "Plan",
+		"auto": "Auto mode", "bypassPermissions": "Bypass", "dontAsk": "dontAsk"} {
+		r.say(wireMsg{Type: msgStatus, Status: &StatusView{Phase: phaseIdle, Mode: mode, Agent: "Claude Code 2.1.3"}},
+			"[idle | "+want+" | Claude Code 2.1.3]")
 	}
 }
 

@@ -519,12 +519,30 @@ func (v *view) showStatus(s StatusView) {
 	}
 	v.status = s
 	parts := []string{printable(s.Phase)}
-	for _, p := range []string{s.Mode, s.Agent} {
+	for _, p := range []string{modeLabel(s.Mode), s.Agent} {
 		if p != "" {
 			parts = append(parts, printable(p))
 		}
 	}
 	v.print("[" + strings.Join(parts, " | ") + "]")
+}
+
+// modeLabels are the permission modes as the session's page names them;
+// another mode shows as the agent says it.
+var modeLabels = map[string]string{
+	"default":     "Ask",
+	"acceptEdits": "Accept edits",
+	"plan":        "Plan",
+	"auto":        "Auto mode",
+	modeBypass:    "Bypass",
+}
+
+// modeLabel is mode as the status line shows it.
+func modeLabel(mode string) string {
+	if l, ok := modeLabels[mode]; ok {
+		return l
+	}
+	return mode
 }
 
 // ctrlWatch is the line editor's input in raw mode. It takes Ctrl-C out
