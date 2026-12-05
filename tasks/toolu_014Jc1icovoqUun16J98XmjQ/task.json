@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_014Jc1icovoqUun16J98XmjQ",
+  "agent_id": "aac037155293e0eac",
+  "subagent_type": "general-purpose",
+  "task_description": "Final review of redaction fixes",
+  "token_usage": {
+    "input_tokens": 38,
+    "cache_creation_tokens": 85975,
+    "cache_read_tokens": 1666151,
+    "output_tokens": 8082,
+    "api_call_count": 19
+  },
+  "started_at": "2026-12-04T15:29:13.450574-08:00",
+  "completed_at": "2026-12-04T15:30:42.506253-08:00"
+}

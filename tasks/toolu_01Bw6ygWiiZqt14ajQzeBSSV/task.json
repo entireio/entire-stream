@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01Bw6ygWiiZqt14ajQzeBSSV",
+  "agent_id": "a188a45a4ac9a584e",
+  "subagent_type": "general-purpose",
+  "task_description": "Write README --console section",
+  "token_usage": {
+    "input_tokens": 22,
+    "cache_creation_tokens": 79433,
+    "cache_read_tokens": 894852,
+    "output_tokens": 6291,
+    "api_call_count": 11
+  },
+  "started_at": "2026-12-04T15:13:34.640098-08:00",
+  "completed_at": "2026-12-04T15:14:51.286161-08:00"
+}
