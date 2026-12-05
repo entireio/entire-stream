@@ -60,7 +60,7 @@ func ownRun(ctx context.Context, o openCodeOptions, out, errout io.Writer) error
 	return agentrun.StreamOwn(ctx, agentrun.OwnConfig{
 		Own: agentrun.Own{SessionID: id, AgentPID: pid}, Agent: agent.AgentName, Program: openCodeBinName,
 		Args: append([]string{openCodeBinName}, o.Args()...),
-		Repo: project.Repo, Out: out, Unset: []string{openCodeEnv, openCodeIDEnv}, Env: []string{openCodeBinEnv + "=" + cfg.Bin},
+		Repo: project.Repo, Out: out, Env: []string{openCodeBinEnv + "=" + cfg.Bin},
 	})
 }
 

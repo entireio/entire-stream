@@ -59,7 +59,7 @@ func ownRun(ctx context.Context, o piOptions, out, errout io.Writer) error {
 	return agentrun.StreamOwn(ctx, agentrun.OwnConfig{
 		Own: agentrun.Own{SessionID: session.ID, AgentPID: pid}, Agent: agent.AgentName, Program: piBinName,
 		Args: append([]string{piBinName}, o.Args()...),
-		Repo: project.Repo, Out: out, Unset: []string{piAgentEnv, piSessionEnv},
+		Repo: project.Repo, Out: out, Keep: []string{piHomeEnv, piSessionDirEnv},
 	})
 }
 

@@ -77,6 +77,7 @@ func ownPiEnv(t *testing.T) (repo, file string, in *streamtest.Ingest) {
 	}
 	in, api := streamtest.NewIngest(t)
 	streamtest.LiveEnv(t, dir, "", api, filepath.Join(t.TempDir(), "claude-home"))
+	streamtest.OptIn(t, dir)
 	home := filepath.Join(t.TempDir(), "pi-home")
 	t.Setenv(streamtest.PiHomeEnv, home)
 	t.Setenv(piSessionDirEnv, "")

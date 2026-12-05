@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/entireio/entire-stream/internal/agentguide"
+	"github.com/entireio/entire-stream/internal/stream/agentrun"
 )
 
 // agent-guide prints the guide and writes nothing.
@@ -114,5 +115,13 @@ func TestInitAgentsKeepsALinkCheckedOutAsAFile(t *testing.T) {
 	}
 	if !strings.Contains(gitIn("status", "--porcelain", "--", "AGENTS.md"), "AGENTS.md") {
 		t.Errorf("AGENTS.md didn't get the block: init-agents printed %q", out.String())
+	}
+}
+
+// Agents may stream their own session where the guide is (agentrun's
+// OptInFile): the file init-agents writes (agentguide's GuideFile).
+func TestOptInFileIsTheGuide(t *testing.T) {
+	if agentrun.OptInFile != agentguide.GuideFile {
+		t.Fatalf("agentrun.OptInFile = %q, agentguide.GuideFile = %q", agentrun.OptInFile, agentguide.GuideFile)
 	}
 }

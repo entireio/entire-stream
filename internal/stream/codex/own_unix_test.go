@@ -38,6 +38,7 @@ func ownCodexEnvOf(t *testing.T, origin string) (string, *streamtest.Ingest) {
 	in, api := streamtest.NewIngest(t)
 	home := filepath.Join(t.TempDir(), "home")
 	streamtest.LiveEnv(t, dir, "", api, home)
+	streamtest.OptIn(t, dir)
 	days := filepath.Join(home, "codex-home", "sessions", "2030", "01", "02")
 	if err := os.MkdirAll(days, 0o700); err != nil {
 		t.Fatal(err)

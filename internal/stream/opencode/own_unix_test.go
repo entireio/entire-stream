@@ -39,6 +39,7 @@ echo up >> "$UP"
 while :; do sleep 1; done
 `)
 	liveEnv(t, dir, o, api)
+	streamtest.OptIn(t, dir)
 	t.Setenv(mainEnv, "1")
 	t.Setenv(openCodeEnv, "1")
 	t.Setenv(openCodeIDEnv, streamtest.OpenCode2ID)
