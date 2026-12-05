@@ -1482,8 +1482,11 @@ session host, and the terminal shows it.
     with `unknown_mode` for any mode but `default`, `acceptEdits`, `plan`
     and `auto`; on for those. Each change of the poll's working sends the
     state again. The terminals say "This session can also be controlled
-    from its page on entire.com." once, at the first `200` (until then
-    only the start notice, which says the page shows the session). In auto or
+    from its page on entire.com." once, the first time control is on (the
+    poll works and a turn reported a mode the page acts in); until then
+    only the start notice, which says the page shows the session. In
+    bypass or an unknown mode it isn't said (the page can only End there),
+    nor while the page waits for the first turn's mode. In auto or
     acceptEdits the page (entire.com's) may act, and says so next to its
     input box. The ingest path has zero diff: livestream's changes are
     host calls only. (`console.webControl`.)
@@ -2161,7 +2164,7 @@ run the built binary with a fake `claude` and `entire` on `PATH` against
 | A host's start pipe: closed before the attach ends it, after the attach's byte it doesn't; a start refused is retried with a fresh command | `console.TestWatchStartPipe`, `TestStartWithFallback`, `TestStartDetachedInAJobWithoutBreakaway` (Windows) |
 | `--console` is refused, naming the system, where the host can't check who connects to its socket: no claude, host or socket starts; on those systems the peer check refuses everyone | `claude.TestConsoleRefusedWithoutPeerCheck`, `console.TestSupportedOn`, `console.TestNoPeerCheckRefusesTheConsole` (built for the other Unix systems only; `GOOS=freebsd go vet ./...` compiles it) |
 | Windows' decisions, on every platform: the folder's and socket's owner-only DACL, a folder name per user, the peer's process and user | `console.TestOwnerOnlyACL`, `TestRunDirNamePerUser`, `TestPeerChecks` |
-| Web control: an allowlist of modes (default, acceptEdits, plan, auto), waiting for the first turn's mode, bypass and unknown modes watch-only at launch (arguments or settings: the same turn report) and mid-session; not_supported, whatever the mode, until a poll works and again from a failed poll until the next works; the terminals told once, at the first | `console.TestWebControl`, `TestHostReportsWebControl`, `TestPollerFailures`, `e2e.TestConsoleWebControlFollowsTheMode`, `e2e.TestConsoleBypassAtLaunchWatchesOnly` |
+| Web control: an allowlist of modes (default, acceptEdits, plan, auto), waiting for the first turn's mode, bypass and unknown modes watch-only at launch (arguments or settings: the same turn report) and mid-session; not_supported, whatever the mode, until a poll works and again from a failed poll until the next works; the terminals told once, the first time control is on (never in bypass, an unknown mode or before the first turn's mode) | `console.TestWebControl`, `TestHostReportsWebControl`, `TestHostSaysWebControlOnlyWhenOn`, `TestPollerFailures`, `e2e.TestConsoleWebControlFollowsTheMode`, `e2e.TestConsoleBypassAtLaunchWatchesOnly` |
 | `control` on the wire; the model keeps it as entire-api does | `livestream.TestHostControlOnTheWire`, `streamtest.TestModelKeepsControl` |
 | The long-poll: cursor, pacing, failures, a server without it, a region 404 | `livestream.TestPollCommands`, `TestPollCommandsRefusals`, `console.TestPollerFollowsTheCursor`, `TestPollerFailures`, `TestHostControlOnOncePolled`, `TestHostEndStopsThePoller` |
 | The page's Stop, Allow/Deny and End: once each, the first answer wins, not applied without control, End in watch-only, a decision after a Stop of its turn left to expire | `console.TestPageCommandsHandledOnce`, `TestHostTakesThePageCommands`, `TestHostFirstAnswerWins`, `TestHostPageCommandsWithoutControl`, `TestHostPageDecisionAfterItsStop` |

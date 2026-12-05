@@ -166,8 +166,8 @@ type host struct {
 	// turned: a turn has reported (its mode, or none); polling: the host's
 	// poll of the page's commands works now (its last poll had a 200: the
 	// page may act only then); controlSaid: the terminals were told the
-	// page can control the session (once, at the first 200). turned and
-	// polling feed webControl.
+	// page can control the session (once, the first time webControl is on).
+	// turned and polling feed webControl.
 	turned, polling, controlSaid bool
 	perms                        map[string]*openPermission
 	permOrder                    []string
@@ -302,6 +302,17 @@ func (h *host) registration() livestream.HostRegister {
 	return livestream.HostRegister{HostID: h.cfg.HostID, Machine: sentMachine(h.cfg.Machine), Agent: h.agent(), Control: h.control()}
 }
 
+// sayControl tells the terminals the page can control the session, once,
+// the first time it can: polling works and the mode lets the page act
+// (webControl on). Before that (waiting for the mode), in bypass or in a
+// mode the page doesn't act in, the page can only End: nothing is said.
+func (h *host) sayControl() {
+	if !h.controlSaid && h.control().On {
+		h.controlSaid = true
+		h.notice(noticeWebControl)
+	}
+}
+
 // control is whether the page may control the session now (webControl).
 func (h *host) control() *livestream.HostControl {
 	c := webControl(h.polling, h.mode, h.turned)
@@ -402,10 +413,7 @@ func (h *host) handle(m any) {
 		h.writeFailed(m.op, m.err)
 	case evPolling:
 		h.polling, h.dirty = m.working, true // the page may act only while it works (webControl)
-		if m.working && !h.controlSaid {
-			h.controlSaid = true
-			h.notice(noticeWebControl)
-		}
+		h.sayControl()
 	case evCommands:
 		h.commands(m.after, m.hasAfter, m.c)
 	}

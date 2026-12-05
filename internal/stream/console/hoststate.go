@@ -41,6 +41,7 @@ func (h *host) report(r Report) {
 		h.msgs.add(wireMsg{Type: msgLine, Line: &Line{Kind: lineOutput, Text: r.Text}})
 	}
 	h.dirty = true
+	h.sayControl() // a turn's mode may have turned control on
 }
 
 func (h *host) turnStarted() {

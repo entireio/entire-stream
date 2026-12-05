@@ -31,7 +31,7 @@ func TestWebControl(t *testing.T) {
 		{true, "plan", true, on},
 		{true, "auto", true, on},
 		{true, modeBypass, true, off(livestream.ControlBypass)},
-		{true, "dontAsk", true, off(livestream.ControlUnknownMode)},
+		{true, testOddMode, true, off(livestream.ControlUnknownMode)},
 		{true, "Default", true, off(livestream.ControlUnknownMode)}, // exact names only
 	} {
 		if got := webControl(tc.polling, tc.mode, tc.turned); got != tc.want {

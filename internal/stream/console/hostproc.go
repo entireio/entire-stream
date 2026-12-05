@@ -53,8 +53,9 @@ const (
 )
 
 // StartNotice is what the terminal says once, when the console starts; the
-// host says the page can also control the session once its poll of the
-// page's commands works (noticeWebControl).
+// host says the page can also control the session the first time it can:
+// its poll of the page's commands works and the mode lets the page act
+// (noticeWebControl).
 const StartNotice = "This session's page on entire.com shows it live. `/exit` ends it."
 
 // IsHost reports whether this process is a console host, its session and

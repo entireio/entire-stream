@@ -46,8 +46,10 @@ Trail A (`entire stream claude --console`, the page read-only):
 Trail B1 (control from the page; with entire.io's B1 page):
 
 - [ ] Default mode: the page shows control once the first turn reported
-      its mode; Stop on the page stops the running turn, the terminal
-      shows the page stopped it and `(interrupted)`.
+      its mode, and the terminal says "This session can also be controlled
+      from its page on entire.com." then, once (not at the start); Stop on
+      the page stops the running turn, the terminal shows the page stopped
+      it and `(interrupted)`.
 - [ ] A permission request: Allow on the page answers it (the terminal
       shows it answered on the page); y in the terminal first, then Allow
       on the page: the terminal's answer stands.
@@ -55,7 +57,8 @@ Trail B1 (control from the page; with entire.io's B1 page):
       controls; plan too.
 - [ ] Bypass at launch (`--dangerously-skip-permissions`), from settings,
       and switched mid-session: the page goes watch-only at the turn that
-      reports it; End still works.
+      reports it; End still works. At launch the terminal never says the
+      page can control the session.
 - [ ] End on the page ends the session as `/exit` does; Claude exits.
 - [ ] `/exit` while the page is open: the host exits at once (no 20 s
       wait for the poll).
