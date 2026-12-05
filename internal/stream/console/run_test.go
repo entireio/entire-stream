@@ -69,14 +69,28 @@ func TestFirstRegisterSaysPlainly(t *testing.T) {
 		t.Errorf("no console routes: %v", err)
 	}
 	if _, err := register(fmt.Errorf("register the console's host: %w: server answered 404", livestream.ErrRepoElsewhere)); err == nil ||
-		!strings.HasPrefix(err.Error(), "this repository is served from another Entire region") || errors.Is(err, errNoConsole) {
+		!strings.HasPrefix(err.Error(), "This repository is served from another Entire region") || errors.Is(err, errNoConsole) {
 		t.Errorf("the repo in another region: %v", err)
 	}
-	if got := otherRegion(false).Error(); got != "this repository is served from another Entire region, not by the Entire server --console reached: "+
-		"update the entire CLI so that `entire repo view --json` names the repo's region, then try again" {
-		t.Errorf("another region: %q", got)
-	}
-	if got := otherRegion(true).Error(); !strings.HasSuffix(got, ": ENTIRE_STREAM_API is set; unset it, or set it to the repo's region, then try again") {
-		t.Errorf("another region, ENTIRE_STREAM_API set: %q", got)
+}
+
+// The repo in another region: the fix names the overrides set, else the
+// login's context and the entire CLI.
+func TestOtherRegionSaysTheFix(t *testing.T) {
+	t.Parallel()
+	const what = "This repository is served from another Entire region, not by the Entire server --console reached: "
+	for _, tc := range []struct {
+		api, repoID bool
+		want        string
+	}{
+		{false, false, what + "check that your Entire login is for the repo's region (`entire login`; `--context NAME` or ENTIRE_CONTEXT picks the login), " +
+			"and update the entire CLI so that `entire repo view --json` names the repo's region, then try again"},
+		{true, false, what + "ENTIRE_STREAM_API is set: unset it, or set it to the repo's region, then try again"},
+		{false, true, what + "ENTIRE_STREAM_REPO_ID is set: unset it, or set it to this repo's ID, then try again"},
+		{true, true, what + "ENTIRE_STREAM_API and ENTIRE_STREAM_REPO_ID are set: unset them, or set them to the repo's region and ID, then try again"},
+	} {
+		if got := otherRegion(tc.api, tc.repoID).Error(); got != tc.want {
+			t.Errorf("api %v, repo ID %v: %q\nwant %q", tc.api, tc.repoID, got, tc.want)
+		}
 	}
 }

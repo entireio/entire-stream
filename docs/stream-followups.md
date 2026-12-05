@@ -1227,8 +1227,12 @@ Missing features, gaps for less common options, and robustness.
     error). Why: today only the message ("repo not in this region (…)")
     tells it from a missing route, and only the console's host calls
     refresh on it; the passive stream's ingest still stops with the
-    server's 404. Where: entire-api (the error's code), `livestream`
-    (`host.go`'s `notInRegion`, `stream.go`'s `send`).
+    server's 404. Also not done: finding the repo's cell from the login's
+    `/me` jurisdiction, as the error suggests, when `entire repo view`
+    still names the wrong one (today the console only says so, with the
+    fix). Where: entire-api (the error's code), `livestream`
+    (`host.go`'s `notInRegion`, `stream.go`'s `send`), `entireapi`
+    (`Resolver.Target`, or the entire CLI's `repo view`).
 
 - **149. Pin what /compact gives on stdout.** _(Console)_ What: extend
     `internal/claude/contract_headless_test.go` (nightly, real Claude) to

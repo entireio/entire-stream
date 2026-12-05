@@ -87,7 +87,9 @@ func (e *HostError) Error() string {
 // Retryable reports whether a host call's failure may go away by itself:
 // the network, a timeout, a 401 (the login wait proves the next token), a
 // 408, a 409 wrong_cell, a 429 or a 5xx. A refusal retrying sends again
-// (any other 4xx), ErrConsoleUnsupported, and a cancelled context are not.
+// (any other 4xx), ErrConsoleUnsupported, ErrRepoElsewhere (a 404 "not in
+// this region" still standing after the call's target refresh), and a
+// cancelled context are not.
 func Retryable(err error) bool {
 	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, ErrConsoleUnsupported) || errors.Is(err, errAnswerTooLarge) {
 		return false
@@ -421,11 +423,11 @@ func (c *Client) hostDo(ctx context.Context, apiURL, repoID, token, sessionID, r
 
 // notInRegion reports whether a host route's answer is entire-api's 404
 // for a repo its cell doesn't hold: {"error":"repo not in this region
-// (...)"} (no code today; its message is what tells it). A missing
-// route's 404 doesn't say it.
+// (...)"}, without a code: its message is what tells it (any case). A
+// coded 404 is another refusal, and a missing route's 404 doesn't say it.
 func notInRegion(status int, data []byte) bool {
-	return status == http.StatusNotFound &&
-		strings.Contains(strings.ToLower(parseResponse(status, data).message), "not in this region")
+	r := parseResponse(status, data)
+	return status == http.StatusNotFound && r.code == "" && strings.Contains(strings.ToLower(r.message), "not in this region")
 }
 
 // hostError is a refusal's *HostError: its code, message and machine.

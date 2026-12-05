@@ -152,6 +152,18 @@ func TestRegisterHostNotInRegion(t *testing.T) {
 			t.Fatalf("sent %d here, %d to the refreshed target; target refreshes %d", len(m.sent()), len(right.sent()), creds.targetRefresh)
 		}
 	})
+	t.Run("a coded 404 isn't it", func(t *testing.T) {
+		t.Parallel()
+		m, creds, c := newHostModel(t, register(hostAnswer{status: 404, body: `{"error":"repo not in this region","code":"some_new_code"}`}))
+		_, err := c.RegisterHost(t.Context(), "s1", reg)
+		he, ok := errors.AsType[*livestream.HostError](err)
+		if errors.Is(err, livestream.ErrRepoElsewhere) || errors.Is(err, livestream.ErrConsoleUnsupported) || !ok || he.Code != "some_new_code" {
+			t.Fatalf("err = %v, want the server's refusal as such", err)
+		}
+		if len(m.sent()) != 1 || creds.targetRefresh != 0 {
+			t.Fatalf("sent %d, target refreshes %d", len(m.sent()), creds.targetRefresh)
+		}
+	})
 	for _, body := range []string{elsewhere, `{"error":"Repo Not In This Region"}`} {
 		t.Run("still elsewhere: "+body, func(t *testing.T) {
 			t.Parallel()

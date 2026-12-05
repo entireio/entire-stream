@@ -743,7 +743,8 @@ The host's calls are `livestream`'s, beside the ingest (`host.go`:
 `OpenPermission`, `ResolvePermission`, `ProbeToken`, `Retryable`,
 `RetryDelay`); the ingest's own code is unchanged. They refresh the
 target once on a `409 wrong_cell` and on entire-api's codeless 404 "repo
-not in this region" (`ErrRepoElsewhere` when it stands), which
+not in this region" without a code (`ErrRepoElsewhere` when it stands,
+not retryable), which
 `RegisterHost` never takes for a server without the console
 (`ErrConsoleUnsupported`: a missing route only).
 

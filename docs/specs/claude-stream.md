@@ -1135,14 +1135,17 @@ session host, and the terminal shows it.
    Claude starts: a server without the console routes (404 without a
    code, 405) fails with "--console needs a newer Entire server; stream
    without --console until it has one"; a cell that doesn't hold the repo
-   (entire-api's 404 `{"error":"repo not in this region (…)"}`, no code,
-   told by its message, any case) is no older server: as for `409
-   wrong_cell`, the host calls refresh the target once and try again,
-   and a register still answered so fails with "This repository is served
-   from another Entire region, not by the Entire server --console
-   reached", then the fix: unset `ENTIRE_STREAM_API` or set it to the
-   repo's region when it is set, else update the entire CLI so that
-   `entire repo view --json` names the repo's region; another host online with
+   (entire-api's 404 `{"error":"repo not in this region (…)"}` without a
+   code, told by its message, any case; a coded 404 is another refusal)
+   is no older server: as for `409 wrong_cell`, the host calls refresh
+   the target once and try again, and a register still answered so fails
+   with "This repository is served from another Entire region, not by the
+   Entire server --console reached: " and the fix: with
+   `ENTIRE_STREAM_API` or `ENTIRE_STREAM_REPO_ID` set, unset or correct
+   the one(s) set; else check that the Entire login is for the repo's
+   region (`entire login`; `--context NAME` or `ENTIRE_CONTEXT` picks it)
+   and update the entire CLI so that `entire repo view --json` names the
+   repo's region; another host online with
    `already_running` ("running on <machine>: reattach there with `entire
    stream claude:<id> --console`"), someone else's session (`403 not_owner`) with
    `login_expired` ("Signed in to Entire as a different account: run
@@ -2031,7 +2034,7 @@ run the built binary with a fake `claude` and `entire` on `PATH` against
 | Start, prompt, permission y, /exit end to end; the transcript stream opens and closes | `e2e.TestConsolePromptPermissionExit` |
 | Ctrl-C stops the turn only; `(interrupted)` once per interrupted turn | `console.TestHostInterrupt`, `e2e.TestConsoleCtrlCStopsTheTurn` |
 | Refused before Claude starts: another machine's host, a server without the console routes | `e2e.TestConsoleRefusedWhileRunningElsewhere`, `e2e.TestConsoleNeedsTheConsoleRoutes` |
-| A register's 404 "repo not in this region" (no code) refreshes the target once and registers there; still so, it says the repo is in another region with the fix, never "needs a newer Entire server"; a missing route still does | `livestream.TestRegisterHostNotInRegion`, `TestRegisterHostRefusals`, `console.TestFirstRegister`, `TestFirstRegisterSaysPlainly`, `e2e.TestConsoleRegistersAfterARegion404`, `e2e.TestConsoleSaysTheRepoIsInAnotherRegion`, `e2e.TestConsoleNeedsTheConsoleRoutes` |
+| A register's 404 "repo not in this region" (no code; a coded one is another refusal) refreshes the target once and registers there; still so, it says the repo is in another region with the fix, never "needs a newer Entire server"; a missing route still does | `livestream.TestRegisterHostNotInRegion`, `TestRegisterHostRefusals`, `console.TestFirstRegister`, `TestFirstRegisterSaysPlainly`, `TestOtherRegionSaysTheFix`, `e2e.TestConsoleRetriesARegion404sRegisterOnce`, `e2e.TestConsoleSaysTheRepoIsInAnotherRegion`, `e2e.TestConsoleNeedsTheConsoleRoutes` |
 | `/clear` refused in any case, `/reset` and `/new` too, `/exit` ends | `console.TestHostClearRefusedExitEnds`, `e2e.TestConsolePromptPermissionExit` |
 | Input at its end: from the start (`/dev/null`) the session ends at once; piped prompts (the last without its newline) run to their end first; the host ends once idle (no turn, none waiting to start, no open request), or after 30 s quiet when fewer turns started than prompts sent, and a mid-turn prompt run as its own turn holds it; the command returns, no host or socket is left; the host's whole end summary | `e2e.TestConsoleInputAtItsEnd`, `TestConsolePipedPromptRunsToItsEnd`, `console.TestHostEndsWhenIdle*`, `TestEndSummary` |
 | The local socket: the folder 0700 (refused when open to others), the socket 0600, one host per session; a lookup creates no folder | `console.TestRunDirIsThisUsersOnly`, `TestListenOneHostPerSession`, `TestExistingRunDirCreatesNothing` |

@@ -239,7 +239,7 @@ func firstRegister(ctx context.Context, api hostAPI, sessionID string, r livestr
 	case he != nil && he.StatusCode == http.StatusForbidden:
 		return false, nil, errNoPush
 	case errors.Is(err, livestream.ErrRepoElsewhere):
-		return false, nil, otherRegion(os.Getenv(agentrun.APIEnv) != "")
+		return false, nil, otherRegion(os.Getenv(agentrun.APIEnv) != "", os.Getenv(agentrun.RepoIDEnv) != "")
 	case errors.Is(err, livestream.ErrConsoleUnsupported):
 		return false, nil, errNoConsole
 	}
@@ -248,14 +248,25 @@ func firstRegister(ctx context.Context, api hostAPI, sessionID string, r livestr
 
 // otherRegion is what firstRegister says when the server's cell doesn't
 // hold the repo, still after the target was asked of `entire repo view`
-// again: the fix is the target's, ENTIRE_STREAM_API's when it is set
-// (override), the entire CLI's otherwise.
-func otherRegion(override bool) error {
-	const what = "this repository is served from another Entire region, not by the Entire server --console reached"
-	if override {
-		return errors.New(what + ": " + agentrun.APIEnv + " is set; unset it, or set it to the repo's region, then try again")
+// again: the fix is the target's. With a local-development override set
+// (ENTIRE_STREAM_API, ENTIRE_STREAM_REPO_ID), the override's; otherwise
+// the login's (its context picks the region) and the entire CLI's (its
+// `repo view` names the cell).
+func otherRegion(api, repoID bool) error {
+	const what = "This repository is served from another Entire region, not by the Entire server --console reached: "
+	var fix string
+	switch {
+	case api && repoID:
+		fix = agentrun.APIEnv + " and " + agentrun.RepoIDEnv + " are set: unset them, or set them to the repo's region and ID"
+	case api:
+		fix = agentrun.APIEnv + " is set: unset it, or set it to the repo's region"
+	case repoID:
+		fix = agentrun.RepoIDEnv + " is set: unset it, or set it to this repo's ID"
+	default:
+		fix = "check that your Entire login is for the repo's region (`entire login`; `--context NAME` or ENTIRE_CONTEXT picks the login), " +
+			"and update the entire CLI so that `entire repo view --json` names the repo's region"
 	}
-	return errors.New(what + ": update the entire CLI so that `entire repo view --json` names the repo's region, then try again")
+	return errors.New(what + fix + ", then try again") // capitalized: printed as is, a sentence
 }
 
 // What firstRegister says of a refusal that isn't a failure of the

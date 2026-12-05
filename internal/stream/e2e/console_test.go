@@ -200,9 +200,12 @@ func TestConsoleNeedsTheConsoleRoutes(t *testing.T) {
 }
 
 // A cell that doesn't hold the repo answers 404 "repo not in this region"
-// without a code. That is no older server: the host asks for the target
-// again and registers there (here the same model, now holding the repo).
-func TestConsoleRegistersAfterARegion404(t *testing.T) {
+// without a code. That is no older server: the host retries its register
+// once (after refreshing the target, which the rig's ENTIRE_STREAM_API and
+// ENTIRE_STREAM_REPO_ID make a no-op: the same model answers, now holding
+// the repo; livestream.TestRegisterHostNotInRegion covers the move to
+// another target) and the session runs.
+func TestConsoleRetriesARegion404sRegisterOnce(t *testing.T) {
 	r := newRig(t, streamtest.ClaudeScenario{Turns: map[string][]streamtest.FakeStep{"hello": {{Text: "hi there"}}}})
 	r.model.Elsewhere(1)
 	x := r.start("claude", "--console")
@@ -238,8 +241,8 @@ func TestConsoleSaysTheRepoIsInAnotherRegion(t *testing.T) {
 		t.Fatalf("exit 0; printed:\n%s", x.out)
 	}
 	out := x.out.String()
-	if !strings.Contains(out, "this repository is served from another Entire region") ||
-		!strings.Contains(out, "ENTIRE_STREAM_API is set; unset it, or set it to the repo's region") || strings.Contains(out, "newer Entire server") {
+	if !strings.Contains(out, "This repository is served from another Entire region") ||
+		!strings.Contains(out, "ENTIRE_STREAM_API and ENTIRE_STREAM_REPO_ID are set: unset them") || strings.Contains(out, "newer Entire server") {
 		t.Fatalf("printed:\n%s", out)
 	}
 	if args := r.claude.Args(t); args != nil {
