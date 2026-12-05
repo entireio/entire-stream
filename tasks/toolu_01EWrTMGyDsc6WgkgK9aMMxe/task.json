@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01EWrTMGyDsc6WgkgK9aMMxe",
+  "agent_id": "a8d0aadb70c675f59",
+  "subagent_type": "pr-review-toolkit:code-reviewer",
+  "task_description": "Review B1 API commit 6 (spec+quality)",
+  "token_usage": {
+    "input_tokens": 38,
+    "cache_creation_tokens": 116473,
+    "cache_read_tokens": 1987738,
+    "output_tokens": 14808,
+    "api_call_count": 19
+  },
+  "started_at": "2026-12-04T22:09:03.844386-08:00",
+  "completed_at": "2026-12-04T22:11:29.904557-08:00"
+}

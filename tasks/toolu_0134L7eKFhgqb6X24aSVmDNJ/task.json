@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_0134L7eKFhgqb6X24aSVmDNJ",
+  "agent_id": "a56f7b9b41b7e306d",
+  "task_description": "Spec re-review Chunk 5 docs",
+  "token_usage": {
+    "input_tokens": 10,
+    "cache_creation_tokens": 89925,
+    "cache_read_tokens": 311126,
+    "output_tokens": 2428,
+    "api_call_count": 5
+  },
+  "started_at": "2026-12-04T22:05:41.496642-08:00",
+  "completed_at": "2026-12-04T22:06:02.932859-08:00"
+}
