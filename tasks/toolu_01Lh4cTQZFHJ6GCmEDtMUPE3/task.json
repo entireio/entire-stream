@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01Lh4cTQZFHJ6GCmEDtMUPE3",
+  "agent_id": "a489f3072bf91742a",
+  "subagent_type": "general-purpose",
+  "task_description": "Trail B monitor simulation",
+  "token_usage": {
+    "input_tokens": 62,
+    "cache_creation_tokens": 196719,
+    "cache_read_tokens": 4922084,
+    "output_tokens": 30314,
+    "api_call_count": 31
+  },
+  "started_at": "2026-12-04T19:32:08.888018-08:00",
+  "completed_at": "2026-12-04T19:37:23.194756-08:00"
+}

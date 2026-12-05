@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01U3gBLDiiMXFCFugVSKHfAL",
+  "agent_id": "a70c842107c9c3dca",
+  "subagent_type": "general-purpose",
+  "task_description": "Trail A stream: refuse console without peer check",
+  "token_usage": {
+    "input_tokens": 76,
+    "cache_creation_tokens": 202730,
+    "cache_read_tokens": 3162990,
+    "output_tokens": 14444,
+    "api_call_count": 35
+  },
+  "started_at": "2026-12-04T19:20:25.828696-08:00",
+  "completed_at": "2026-12-04T19:28:48.855856-08:00"
+}

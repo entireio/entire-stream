@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01DkvAPPjVnYXgyRtaGf4cdx",
+  "agent_id": "a432da48b0b3ebb6b",
+  "subagent_type": "general-purpose",
+  "task_description": "Build B1 entire-stream",
+  "token_usage": {
+    "input_tokens": 20,
+    "cache_creation_tokens": 71860,
+    "cache_read_tokens": 670519,
+    "output_tokens": 3380,
+    "api_call_count": 9
+  },
+  "started_at": "2026-12-04T20:48:59.713142-08:00",
+  "completed_at": "2026-12-04T20:52:37.384342-08:00"
+}

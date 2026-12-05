@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01GvFYrxfEYQYz2QkgojXjk4",
+  "agent_id": "a3931d8c478ab7baa",
+  "subagent_type": "fork",
+  "task_description": "Fork: write stream B1+B2 plans",
+  "token_usage": {
+    "input_tokens": 702,
+    "cache_creation_tokens": 4821164,
+    "cache_read_tokens": 151972939,
+    "output_tokens": 660337,
+    "api_call_count": 332
+  },
+  "started_at": "2026-12-04T19:51:06.606439-08:00",
+  "completed_at": "2026-12-04T20:09:29.503567-08:00"
+}

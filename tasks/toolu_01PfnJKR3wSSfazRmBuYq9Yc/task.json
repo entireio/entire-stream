@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01PfnJKR3wSSfazRmBuYq9Yc",
+  "agent_id": "a6c18126e08fc7156",
+  "subagent_type": "general-purpose",
+  "task_description": "Review API B2 plan",
+  "token_usage": {
+    "input_tokens": 100,
+    "cache_creation_tokens": 254223,
+    "cache_read_tokens": 10269310,
+    "output_tokens": 58482,
+    "api_call_count": 50
+  },
+  "started_at": "2026-12-04T20:11:22.863717-08:00",
+  "completed_at": "2026-12-04T20:20:43.821974-08:00"
+}

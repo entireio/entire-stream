@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01JdmfWLYYo14c6yg8rXJ9nt",
+  "agent_id": "ab947600990237d7a",
+  "subagent_type": "general-purpose",
+  "task_description": "Review stream B2 plan",
+  "token_usage": {
+    "input_tokens": 80,
+    "cache_creation_tokens": 206961,
+    "cache_read_tokens": 6313872,
+    "output_tokens": 46756,
+    "api_call_count": 40
+  },
+  "started_at": "2026-12-04T20:11:22.841255-08:00",
+  "completed_at": "2026-12-04T20:18:58.066948-08:00"
+}

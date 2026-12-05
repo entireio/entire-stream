@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_015dUdV9fKG5YM3bBJ5zCGDg",
+  "agent_id": "aad04a8e0c365ed2b",
+  "subagent_type": "general-purpose",
+  "task_description": "Review unclaimed-only cancellation changes",
+  "token_usage": {
+    "input_tokens": 72,
+    "cache_creation_tokens": 173094,
+    "cache_read_tokens": 5088606,
+    "output_tokens": 21241,
+    "api_call_count": 36
+  },
+  "started_at": "2026-12-04T19:23:03.48984-08:00",
+  "completed_at": "2026-12-04T19:30:54.236145-08:00"
+}
