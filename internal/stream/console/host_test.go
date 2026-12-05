@@ -23,6 +23,7 @@ const (
 	testExit      = "/exit"
 	testRegister  = "register" // the fake API's register calls
 	testMode      = "default"
+	testOddMode   = "dontAsk" // a mode the page doesn't act in
 	testTool      = "Bash"
 )
 
@@ -68,7 +69,7 @@ func (d *fakeDriver) End(context.Context) error {
 type fakeAPI struct {
 	mu    sync.Mutex
 	calls []string
-	raw   []string         // the JSON of every state and permission open sent
+	raw   []string         // the JSON of every registration, state and permission open sent
 	err   map[string]error // by call kind: register, heartbeat, state, events, open, resolve
 }
 
@@ -80,6 +81,7 @@ func (a *fakeAPI) record(kind, line string) error {
 }
 
 func (a *fakeAPI) RegisterHost(_ context.Context, _ string, r livestream.HostRegister) (livestream.HostRegistration, error) {
+	a.keep(r)
 	return livestream.HostRegistration{HostID: r.HostID}, a.record(testRegister, "register "+r.Machine)
 }
 
@@ -111,6 +113,11 @@ func (a *fakeAPI) OpenPermission(_ context.Context, _, _, id string, o livestrea
 
 func (a *fakeAPI) ResolvePermission(_ context.Context, _, _, id string, r livestream.PermissionResolve) (string, error) {
 	return "", a.record("resolve", fmt.Sprintf("resolve %s %s%s %s", id, r.Decision, r.Expired, r.Via))
+}
+
+func (a *fakeAPI) PollCommands(ctx context.Context, _, _ string, _ int64, _ bool, _ time.Duration) (livestream.HostCommands, error) {
+	<-ctx.Done() // the rig never registers through evRegistered: no poller runs against this
+	return livestream.HostCommands{}, ctx.Err()
 }
 
 // keep records v's JSON, whole, for tests of what leaves the machine.
@@ -297,9 +304,9 @@ func TestHostRefusedForGood(t *testing.T) {
 		{"someone else's session", &livestream.HostError{StatusCode: 403, Code: livestream.CodeNotOwner, Message: "not yours"},
 			"failure: Signed in to Entire as a different account: run `entire login` as yourself."},
 		{"no push access", &livestream.HostError{StatusCode: 403, Message: "forbidden"},
-			"notice: Entire refused this session's host: your account can't push to this repo; ask its owner for push access. Claude keeps running here, but Entire no longer shows it"},
+			"notice: Entire refused this session's host: your account can't push to this repo; ask its owner for push access. Claude keeps running here, but Entire no longer shows it."},
 		{"the session is gone", &livestream.HostError{StatusCode: 404, Code: livestream.CodeNoLiveSession, Message: "no such session"},
-			"notice: Entire no longer has this session: Claude keeps running here, but Entire no longer shows it. For a session Entire shows, /exit and start a new one with `entire stream claude --console`"},
+			"notice: Entire no longer has this session: Claude keeps running here, but Entire no longer shows it. For a session Entire shows, /exit and start a new one with `entire stream claude --console`."},
 	} {
 		r := newHostRig(t, true)
 		r.do(evRefused{"state", tc.err})
@@ -319,7 +326,7 @@ func TestHostTellsNoLoginFromExpired(t *testing.T) {
 	r := newHostRig(t, true)
 	r.do(evLogin{expired: true}, evLogin{expired: false}, evLogin{expired: true, noLogin: true})
 	got := r.shown()
-	for _, want := range []string{"failure: login expired: run `entire login`", "notice: Entire login works again",
+	for _, want := range []string{"failure: login expired: run `entire login`", "notice: Entire login works again.",
 		"failure: not logged in to Entire: run `entire login`"} {
 		if !contains(got, want) {
 			t.Fatalf("shown %q, want %q", got, want)
@@ -439,6 +446,18 @@ func TestHostQuietStartsNoHeartbeat(t *testing.T) {
 	if r.h.stopBeat != nil {
 		t.Fatal("a heartbeat started after the host went quiet")
 	}
+}
+
+// A registration accepted after the session began to end starts neither
+// the heartbeat nor the poller.
+func TestHostEndingStartsNoHeartbeat(t *testing.T) {
+	t.Parallel()
+	r := newHostRig(t, true)
+	r.do(evInput{wireMsg{Type: msgPrompt, Text: testExit}}, evRegistered{})
+	if r.h.stopBeat != nil || r.h.stopPoll != nil {
+		t.Fatal("a heartbeat or poller started while the session ends")
+	}
+	<-r.drv.Done()
 }
 
 // A terminal's ended input ends the session once it is idle: after the
@@ -606,7 +625,7 @@ func TestHostTellsTheEventsDroppedInAnOutage(t *testing.T) {
 	if len(sent) != maxQueuedEvents+2 || sent[0] != "open r1 "+testTool+` "ls" redacted=false` || sent[1] != "terminal.attached {}" {
 		t.Fatalf("sent %d calls, starting %q", len(sent), sent[:3])
 	}
-	check(t, "shown", r.shown(), "notice: Entire couldn't take this session's activity for a long while: 1 of its oldest events (turns, terminals, failures) were dropped; its page misses them")
+	check(t, "shown", r.shown(), "notice: Entire couldn't take this session's activity for a long while: 1 of its oldest events (turns, terminals, failures) were dropped; its page misses them.")
 	if !contains(r.log, "console: 1 control events dropped while entire-api didn't take them") {
 		t.Fatalf("log %q", r.log)
 	}
@@ -636,4 +655,133 @@ func TestHostTellsNoDropsOnceTheLogIsFull(t *testing.T) {
 	if !contains(r.log, "console: 2 control events dropped while entire-api didn't take them") {
 		t.Fatalf("log %q", r.log)
 	}
+}
+
+// lastControl is the control of the last state (or registration) the fake
+// API kept.
+func (a *fakeAPI) lastControl(t *testing.T) string {
+	t.Helper()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for i := len(a.raw) - 1; i >= 0; i-- {
+		var v struct {
+			Control *livestream.HostControl `json:"control"`
+		}
+		if json.Unmarshal([]byte(a.raw[i]), &v) == nil && v.Control != nil {
+			data, _ := json.Marshal(v.Control) //nolint:errcheck,errchkjson // the host's own type
+			return string(data)
+		}
+	}
+	t.Fatal("no control sent")
+	return ""
+}
+
+// The host registers as not_supported (no poll has worked yet) and stays
+// so whatever the mode, bypass included (the page's End would reach
+// nothing), until a poll has a 200; then each turn's mode sets the control
+// it reports (a mode that asks on, bypass watch-only), mid-session too.
+// Once polling stops working (an older replica answering without
+// host/commands) control is not_supported again, and on at the next 200.
+// The terminals hear that the page can control the session once, the first
+// time control is on.
+func TestHostReportsWebControl(t *testing.T) {
+	t.Parallel()
+	r := newHostRig(t, false)
+	want := func(what, ctl string) {
+		t.Helper()
+		r.send(t)
+		if got := r.api.lastControl(t); got != ctl {
+			t.Fatalf("%s: %s, want %s", what, got, ctl)
+		}
+	}
+	notSupported := `{"on":false,"reason":"not_supported"}`
+	want("registration", notSupported)
+	r.do(evReport{Report{Kind: ReportTurnStart, PermissionMode: modeBypass}})
+	want("bypass before a poll worked", notSupported)
+	r.do(evReport{Report{Kind: ReportTurnEnd, Reason: TurnCompleted}}, evReport{Report{Kind: ReportTurnStart, PermissionMode: testMode}})
+	want("default before a poll worked", notSupported)
+	if shown := r.shown(); slices.Contains(shown, "notice: "+noticeWebControl) {
+		t.Fatalf("control said before a poll worked: %q", shown)
+	}
+	r.do(evPolling{true})
+	want("the first 200", `{"on":true}`)
+	r.do(evPolling{false})
+	want("polling stopped working", notSupported)
+	r.do(evPolling{true})
+	want("a 200 again", `{"on":true}`)
+	r.do(evReport{Report{Kind: ReportTurnEnd, Reason: TurnCompleted}}, evReport{Report{Kind: ReportTurnStart, PermissionMode: modeBypass}})
+	want("bypass mid-session", `{"on":false,"reason":"bypass"}`)
+	n := 0
+	for _, l := range r.shown() {
+		if l == "notice: "+noticeWebControl {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("the page's control said %d times, want once", n)
+	}
+}
+
+// The terminals say the page can control the session only once it can:
+// polling works and the mode lets the page act. A poll's 200 before any
+// turn reported a mode, or in bypass or a mode the page doesn't act in,
+// says nothing (the page can only End there); the first turn in a mode the
+// page acts in says it, once.
+func TestHostSaysWebControlOnlyWhenOn(t *testing.T) {
+	t.Parallel()
+	r := newHostRig(t, false)
+	n := 0
+	said := func() int { // all told so far (shown reads on from its last read)
+		for _, l := range r.shown() {
+			if l == "notice: "+noticeWebControl {
+				n++
+			}
+		}
+		return n
+	}
+	r.do(evPolling{true})
+	if n := said(); n != 0 {
+		t.Fatalf("said %d times while waiting for the mode", n)
+	}
+	r.do(evReport{Report{Kind: ReportTurnStart, PermissionMode: modeBypass}})
+	r.do(evPolling{false}, evPolling{true})
+	if n := said(); n != 0 {
+		t.Fatalf("said %d times in bypass", n)
+	}
+	r.do(evReport{Report{Kind: ReportTurnEnd, Reason: TurnCompleted}}, evReport{Report{Kind: ReportTurnStart, PermissionMode: testOddMode}})
+	if n := said(); n != 0 {
+		t.Fatalf("said %d times in an unknown mode", n)
+	}
+	r.do(evReport{Report{Kind: ReportTurnEnd, Reason: TurnCompleted}}, evReport{Report{Kind: ReportTurnStart, PermissionMode: testMode}})
+	if n := said(); n != 1 {
+		t.Fatalf("said %d times once control was on, want once", n)
+	}
+	r.do(evPolling{false}, evPolling{true}, evReport{Report{Kind: ReportTurnEnd, Reason: TurnCompleted}},
+		evReport{Report{Kind: ReportTurnStart, PermissionMode: modeBypass}}, evReport{Report{Kind: ReportTurnEnd, Reason: TurnCompleted}},
+		evReport{Report{Kind: ReportTurnStart, PermissionMode: testMode}})
+	if n := said(); n != 1 {
+		t.Fatalf("said %d times, want once", n)
+	}
+}
+
+// Ending the session stops the poller at once: nothing the page sends is
+// taken while the agent ends.
+func TestHostEndStopsThePoller(t *testing.T) {
+	t.Parallel()
+	r := newHostRig(t, true)
+	stopped := false
+	r.h.stopPoll = func() { stopped = true }
+	r.do(evPolling{working: true}, evReport{Report{Kind: ReportTurnStart, PermissionMode: testMode}})
+	r.send(t)
+	r.do(evInput{wireMsg{Type: msgPrompt, Text: testExit}})
+	if !stopped {
+		t.Fatal("the poller still runs while the session ends")
+	}
+	// The page can't act once the poller stopped: nothing it sends now
+	// would be taken.
+	r.send(t)
+	if got, want := r.api.lastControl(t), `{"on":false,"reason":"not_supported"}`; got != want {
+		t.Fatalf("control while ending: %s, want %s", got, want)
+	}
+	<-r.drv.Done()
 }

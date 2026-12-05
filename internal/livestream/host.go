@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -38,6 +39,9 @@ const (
 	// request: the session's control log is at its caps (50,000 events,
 	// 32 MiB), for good. Heartbeats and state still go.
 	CodeControlLogFull = "control_log_full"
+	// CodeInvalidCursor refuses a poll's after (below the stored cursor, or
+	// beyond what was sent to this host): poll again without it.
+	CodeInvalidCursor = "invalid_cursor"
 )
 
 // The host calls' bounds.
@@ -46,7 +50,12 @@ const (
 	MaxHostEvents  = 100
 	maxHostAnswer  = 64 << 10
 	hostCallBudget = 15 * time.Second
+	// maxCommandsAnswer bounds host/commands' answer: 100 commands.
+	maxCommandsAnswer = 1 << 20
 )
+
+// hostIDField names the host's id in a heartbeat's body and a poll's query.
+const hostIDField = "host_id"
 
 // ErrConsoleUnsupported is a host route the server doesn't have (404
 // without a code, or 405): an entire-api from before the console.
@@ -57,8 +66,8 @@ var ErrConsoleUnsupported = errors.New("this Entire server doesn't support the c
 // target was refreshed: the route exists, the repo is served elsewhere.
 var ErrRepoElsewhere = errors.New("this Entire server doesn't hold the repo (not in this region)")
 
-// errAnswerTooLarge is an answer over maxHostAnswer: sending again won't
-// shrink it.
+// errAnswerTooLarge is an answer over the call's limit (maxHostAnswer,
+// maxCommandsAnswer): sending again won't shrink it.
 var errAnswerTooLarge = errors.New("an answer too large to read")
 
 // ErrTokenRefused is ProbeToken's answer to a 401.
@@ -134,9 +143,10 @@ type HostAgent struct {
 
 // HostRegister is host/register's body.
 type HostRegister struct {
-	HostID  string     `json:"host_id"`
-	Machine string     `json:"machine"`
-	Agent   *HostAgent `json:"agent,omitempty"`
+	HostID  string       `json:"host_id"`
+	Machine string       `json:"machine"`
+	Agent   *HostAgent   `json:"agent,omitempty"`
+	Control *HostControl `json:"control,omitempty"`
 }
 
 // HostRegistration is host/register's answer.
@@ -144,6 +154,23 @@ type HostRegistration struct {
 	HostID string `json:"host_id"`
 	Web    bool   `json:"web"`
 }
+
+// HostControl is whether the session's page may control the session (Stop,
+// Allow/Deny, End and, from trail B2, prompts): On, or why not. Sent on
+// host/register and host/state (entire-api's Appendix B1); an older server
+// ignores it.
+type HostControl struct {
+	On     bool   `json:"on"`
+	Reason string `json:"reason,omitempty"` // a Control* reason; "" when On
+}
+
+// Why the page may not control the session.
+const (
+	ControlBypass         = "bypass"           // the agent runs without asking
+	ControlWaitingForMode = "waiting_for_mode" // no turn has reported a mode yet
+	ControlUnknownMode    = "unknown_mode"     // a mode the page doesn't act in
+	ControlNotSupported   = "not_supported"    // the host can't take the page's commands (yet)
+)
 
 // HostSubagent is a running subagent in host/state.
 type HostSubagent struct {
@@ -168,7 +195,8 @@ type HostFailure struct {
 
 // HostState is host/state's body: the whole state, sent on every change.
 // TurnID nil is no turn (null); PermissionMode "" keeps the stored one;
-// LastError nil clears it (null); Agent nil keeps the stored one.
+// LastError nil clears it (null); Agent nil keeps the stored one; Control
+// nil keeps the stored one (a trail-B host always sends it).
 type HostState struct {
 	HostID            string         `json:"host_id"`
 	Phase             string         `json:"phase"` // active, idle, ended
@@ -179,6 +207,7 @@ type HostState struct {
 	BackgroundTasks   []HostTask     `json:"background_tasks"`
 	LastError         *HostFailure   `json:"last_error"`
 	Agent             *HostAgent     `json:"agent,omitempty"`
+	Control           *HostControl   `json:"control,omitempty"`
 }
 
 // HostEvent is one control event a host appends; Key makes a retry add it
@@ -229,6 +258,28 @@ type PermissionResolve struct {
 	Expired  string `json:"expired,omitempty"`
 }
 
+// A page command's kind (host/commands).
+const (
+	CommandDecision = "decision" // {request_id, decision}
+	CommandStop     = "stop"     // {turn_id}
+	CommandEnd      = "end"      // {}
+)
+
+// HostCommand is one command the session's page sent.
+type HostCommand struct {
+	Seq  int64           `json:"seq"`
+	Kind string          `json:"kind"`
+	Body json.RawMessage `json:"body"`
+}
+
+// HostCommands is host/commands' answer: the waiting commands after the
+// poll's after (each repeated until the cursor passes it), and Cursor, the
+// next poll's after.
+type HostCommands struct {
+	Cursor   int64         `json:"cursor"`
+	Commands []HostCommand `json:"commands"`
+}
+
 // RegisterHost makes r.HostID session sessionID's host. A server without
 // the console routes is ErrConsoleUnsupported; one whose cell doesn't hold
 // the repo, after a target refresh, ErrRepoElsewhere; another host online
@@ -245,7 +296,7 @@ func (c *Client) RegisterHost(ctx context.Context, sessionID string, r HostRegis
 
 // Heartbeat tells the server host hostID still runs session sessionID.
 func (c *Client) Heartbeat(ctx context.Context, sessionID, hostID string) error {
-	return wrapHost("heartbeat", c.hostPost(ctx, sessionID, "heartbeat", map[string]string{"host_id": hostID}, nil))
+	return wrapHost("heartbeat", c.hostPost(ctx, sessionID, "heartbeat", map[string]string{hostIDField: hostID}, nil))
 }
 
 // PostHostState sends the host's whole state.
@@ -297,6 +348,27 @@ func (c *Client) ResolvePermission(ctx context.Context, sessionID, hostID, reque
 	return c.permission(ctx, sessionID, requestID, "resolve", body)
 }
 
+// PollCommands long-polls session sessionID's page commands for host
+// hostID: after the last answer's Cursor (hasAfter false on the host's
+// first poll: the server starts at its stored cursor), waiting up to wait
+// (whole seconds, at most 20). Its budget is wait plus the host calls'
+// own. A server without host/commands (404 without a code, or 405) is
+// ErrConsoleUnsupported; a cell that doesn't hold the repo, after the
+// target's refresh, ErrRepoElsewhere, which is not that.
+func (c *Client) PollCommands(ctx context.Context, sessionID, hostID string, after int64, hasAfter bool, wait time.Duration) (HostCommands, error) {
+	q := url.Values{hostIDField: {hostID}, "wait": {strconv.Itoa(int(wait / time.Second))}}
+	if hasAfter {
+		q.Set("after", strconv.FormatInt(after, 10))
+	}
+	var out HostCommands
+	err := c.hostGet(ctx, sessionID, "commands?"+q.Encode(), wait+hostCallBudget, maxCommandsAnswer, &out)
+	if he, ok := errors.AsType[*HostError](err); ok && !errors.Is(err, ErrRepoElsewhere) &&
+		((he.StatusCode == http.StatusNotFound && he.Code == "") || he.StatusCode == http.StatusMethodNotAllowed) {
+		return out, fmt.Errorf("poll the console's commands: %w (%w)", ErrConsoleUnsupported, err)
+	}
+	return out, wrapHost("poll the console's commands", err)
+}
+
 func (c *Client) permission(ctx context.Context, sessionID, requestID, what string, body any) (string, error) {
 	var out struct {
 		State string `json:"state"`
@@ -313,11 +385,12 @@ func (c *Client) ProbeToken(ctx context.Context, sessionID, hostID, token string
 	if err != nil {
 		return fmt.Errorf("get repo target: %w", err)
 	}
-	payload, err := json.Marshal(map[string]string{"host_id": hostID})
+	payload, err := json.Marshal(map[string]string{hostIDField: hostID})
 	if err != nil {
 		return fmt.Errorf("encode the probe: %w", err)
 	}
-	status, data, after, err := c.hostDo(ctx, apiURL, repoID, token, sessionID, "heartbeat", payload)
+	status, data, after, err := c.hostDo(ctx, apiURL, repoID, token, sessionID,
+		hostCallSpec{http.MethodPost, "heartbeat", payload, hostCallBudget, maxHostAnswer})
 	switch {
 	case err != nil:
 		return err
@@ -329,16 +402,41 @@ func (c *Client) ProbeToken(ctx context.Context, sessionID, hostID, token string
 	return nil
 }
 
+// hostCallSpec is one host call's request: its method and route (the
+// route may carry a query), its body (nil: none), its time budget and the
+// most answer it reads.
+type hostCallSpec struct {
+	method, route string
+	payload       []byte
+	budget        time.Duration
+	limit         int
+}
+
 // hostPost POSTs body to the host route of session sessionID and decodes a
 // 2xx answer into out (nil ignores it).
 func (c *Client) hostPost(ctx context.Context, sessionID, route string, body, out any) error {
-	creds := c.cfg.Credentials
-	if creds == nil {
-		return errors.New("no credentials")
-	}
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return fmt.Errorf("encode request: %w", err)
+	}
+	return c.hostSend(ctx, sessionID, hostCallSpec{http.MethodPost, route, payload, hostCallBudget, maxHostAnswer}, out)
+}
+
+// hostGet GETs the host route of session sessionID (route with its query)
+// within budget, reading at most limit bytes, and decodes a 2xx answer into
+// out: the same refreshes and refusals as hostPost.
+func (c *Client) hostGet(ctx context.Context, sessionID, route string, budget time.Duration, limit int, out any) error {
+	return c.hostSend(ctx, sessionID, hostCallSpec{http.MethodGet, route, nil, budget, limit}, out)
+}
+
+// hostSend sends one host call and decodes a 2xx answer into out (nil
+// ignores it). A 401 refreshes the token, a 409 wrong_cell or a 404 "not in
+// this region" the target, once each; a second "not in this region" is
+// ErrRepoElsewhere.
+func (c *Client) hostSend(ctx context.Context, sessionID string, spec hostCallSpec, out any) error {
+	creds := c.cfg.Credentials
+	if creds == nil {
+		return errors.New("no credentials")
 	}
 	refreshedToken, refreshedTarget := false, false
 	for {
@@ -350,7 +448,7 @@ func (c *Client) hostPost(ctx context.Context, sessionID, route string, body, ou
 		if err != nil {
 			return fmt.Errorf("get repo target: %w", err)
 		}
-		status, data, after, err := c.hostDo(ctx, apiURL, repoID, token, sessionID, route, payload)
+		status, data, after, err := c.hostDo(ctx, apiURL, repoID, token, sessionID, spec)
 		if err != nil {
 			return err
 		}
@@ -388,31 +486,37 @@ func (c *Client) hostPost(ctx context.Context, sessionID, route string, body, ou
 	}
 }
 
-// hostDo sends one POST and returns its status, body (at most
-// maxHostAnswer bytes) and Retry-After.
-func (c *Client) hostDo(ctx context.Context, apiURL, repoID, token, sessionID, route string, payload []byte) (int, []byte, time.Duration, error) {
+// hostDo sends one host call and returns its status, body (at most
+// spec.limit bytes) and Retry-After.
+func (c *Client) hostDo(ctx context.Context, apiURL, repoID, token, sessionID string, spec hostCallSpec) (int, []byte, time.Duration, error) {
 	u := strings.TrimRight(apiURL, "/") + "/api/v0/repos/" + url.PathEscape(repoID) +
-		"/stream/sessions/" + url.PathEscape(sessionID) + "/host/" + route
-	ctx, cancel := context.WithTimeout(ctx, hostCallBudget)
+		"/stream/sessions/" + url.PathEscape(sessionID) + "/host/" + spec.route
+	ctx, cancel := context.WithTimeout(ctx, spec.budget)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(payload))
+	var body io.Reader
+	if spec.payload != nil {
+		body = bytes.NewReader(spec.payload)
+	}
+	req, err := http.NewRequestWithContext(ctx, spec.method, u, body)
 	if err != nil {
 		return 0, nil, 0, fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
+	if spec.payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	req.Header.Set("Accept", "application/json")
 	res, err := c.http.Do(req)
 	if err != nil {
 		return 0, nil, 0, fmt.Errorf("send request: %w", err)
 	}
 	defer res.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(res.Body, maxHostAnswer+1))
+	data, err := io.ReadAll(io.LimitReader(res.Body, int64(spec.limit)+1))
 	if err != nil {
 		return 0, nil, 0, fmt.Errorf("read answer (%d): %w", res.StatusCode, err)
 	}
-	if len(data) > maxHostAnswer {
-		return 0, nil, 0, fmt.Errorf("%w (%d): over %d bytes", errAnswerTooLarge, res.StatusCode, maxHostAnswer)
+	if len(data) > spec.limit {
+		return 0, nil, 0, fmt.Errorf("%w (%d): over %d bytes", errAnswerTooLarge, res.StatusCode, spec.limit)
 	}
 	var after time.Duration
 	if res.StatusCode == http.StatusTooManyRequests || res.StatusCode == http.StatusServiceUnavailable {

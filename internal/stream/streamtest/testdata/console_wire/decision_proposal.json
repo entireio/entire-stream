@@ -1,0 +1,28 @@
+{
+  "name": "decision_proposal",
+  "doc": "Allow/Deny from the page is a proposal the host's poll lists while the request is pending; the host resolves via web when it applies it. A request already answered answers its state and queues nothing. When the terminal answers first, the proposal is never listed.",
+  "steps": [
+    {"request": {"method": "POST", "path": "host/register", "body": {"host_id": "{{host_a}}", "machine": "mbp", "control": {"on": true}}},
+     "response": {"status": 200, "body": {"host_id": "{{host_a}}", "web": true}}},
+    {"request": {"method": "POST", "path": "host/permissions", "body": {"host_id": "{{host_a}}", "request_id": "r1", "open": {"tool": "Bash", "summary": "git push"}}},
+     "response": {"status": 200, "body": {"request_id": "r1", "state": "pending"}}},
+    {"request": {"method": "POST", "path": "console/permissions/r1", "body": {"decision": "allow"}},
+     "response": {"status": 200, "body": {"request_id": "r1", "seq": 1, "state": "pending"}}},
+    {"request": {"method": "GET", "path": "host/commands?host_id={{host_a}}&wait=0"},
+     "response": {"status": 200, "body": {"cursor": 1, "commands": [{"seq": 1, "kind": "decision", "body": {"request_id": "r1", "decision": "allow"}, "created_at": "{{timestamp}}"}]}}},
+    {"request": {"method": "POST", "path": "host/permissions", "body": {"host_id": "{{host_a}}", "request_id": "r1", "resolve": {"decision": "allow", "via": "web"}}},
+     "response": {"status": 200, "body": {"request_id": "r1", "state": "allowed"}}},
+    {"request": {"method": "POST", "path": "console/permissions/r1", "body": {"decision": "deny"}},
+     "response": {"status": 200, "body": {"request_id": "r1", "seq": null, "state": "allowed"}}},
+    {"request": {"method": "POST", "path": "host/permissions", "body": {"host_id": "{{host_a}}", "request_id": "r2", "open": {"tool": "Bash", "summary": "rm -rf build"}}},
+     "response": {"status": 200, "body": {"request_id": "r2", "state": "pending"}}},
+    {"request": {"method": "POST", "path": "console/permissions/r2", "body": {"decision": "allow"}},
+     "response": {"status": 200, "body": {"request_id": "r2", "seq": 2, "state": "pending"}}},
+    {"request": {"method": "POST", "path": "host/permissions", "body": {"host_id": "{{host_a}}", "request_id": "r2", "resolve": {"decision": "deny", "via": "terminal"}}},
+     "response": {"status": 200, "body": {"request_id": "r2", "state": "denied"}}},
+    {"request": {"method": "GET", "path": "host/commands?host_id={{host_a}}&after=1&wait=0"},
+     "response": {"status": 200, "body": {"cursor": 1, "commands": []}}},
+    {"request": {"method": "POST", "path": "console/permissions/r9", "body": {"decision": "deny"}},
+     "response": {"status": 404, "body": {"error": "{{string}}", "code": "no_permission"}}}
+  ]
+}

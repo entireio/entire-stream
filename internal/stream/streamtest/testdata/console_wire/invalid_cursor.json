@@ -1,0 +1,22 @@
+{
+  "name": "invalid_cursor",
+  "doc": "after outside the stored cursor to what was sent to this host is 400 invalid_cursor: beyond what was sent, and below the stored cursor once a poll passed it; a first poll (no after) starts at the stored cursor.",
+  "steps": [
+    {"request": {"method": "POST", "path": "host/register", "body": {"host_id": "{{host_a}}", "machine": "mbp", "control": {"on": true}}},
+     "response": {"status": 200, "body": {"host_id": "{{host_a}}", "web": true}}},
+    {"request": {"method": "GET", "path": "host/commands?host_id={{host_a}}&after=1&wait=0"},
+     "response": {"status": 400, "body": {"error": "{{string}}", "code": "invalid_cursor"}}},
+    {"request": {"method": "GET", "path": "host/commands?host_id={{host_a}}&wait=0"},
+     "response": {"status": 200, "body": {"cursor": 0, "commands": []}}},
+    {"request": {"method": "POST", "path": "console/end", "body": {}},
+     "response": {"status": 200, "body": {"seq": 1}}},
+    {"request": {"method": "GET", "path": "host/commands?host_id={{host_a}}&wait=0"},
+     "response": {"status": 200, "body": {"cursor": 1, "commands": [{"seq": 1, "kind": "end", "body": {}, "created_at": "{{timestamp}}"}]}}},
+    {"request": {"method": "GET", "path": "host/commands?host_id={{host_a}}&after=1&wait=0"},
+     "response": {"status": 200, "body": {"cursor": 1, "commands": []}}},
+    {"request": {"method": "GET", "path": "host/commands?host_id={{host_a}}&after=0&wait=0"},
+     "response": {"status": 400, "body": {"error": "{{string}}", "code": "invalid_cursor"}}},
+    {"request": {"method": "GET", "path": "host/commands?host_id={{host_a}}&wait=0"},
+     "response": {"status": 200, "body": {"cursor": 1, "commands": []}}}
+  ]
+}

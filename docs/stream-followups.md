@@ -1298,6 +1298,15 @@ Missing features, gaps for less common options, and robustness.
     the width it started with. Where: `console/view.go`, `resizeSignals`
     in `hostproc_windows.go`.
 
+- **151. Prompts from the session's page (trail B2).** _(Console)_ What:
+    let the session's page send prompts to a console session. Why: trail
+    B1's page can stop a turn, answer a permission request and end the
+    session, but not prompt. Where: the console spec's web control
+    (`docs/specs/claude-stream.md`, `entire stream claude --console`, item
+    11), `internal/stream/console/commands.go` (a prompt command beside
+    Stop, Allow/Deny and End) and entire-api's `host/commands` route and
+    the page's console routes.
+
 ## Low
 
 Edge cases, checks and tidying.

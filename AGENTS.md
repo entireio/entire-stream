@@ -108,9 +108,11 @@ stream state and the tests the spec lists are in scope.
   is the one exception to passive observation: run by the user, it runs the
   agent headless under a session host and drives it through the `Driver`
   its agent's command implements (prompts, permission answers,
-  interrupts). It writes nothing to the agent's settings and never adds a
-  permission rule ("always allow"); the agent's own permission mode decides
-  what it asks. Everything else stays passive.
+  interrupts) and takes the session page's commands through entire-api
+  (web control): Stop and Allow/Deny while the agent runs in a mode that
+  asks, End in watch-only too. It writes nothing to the agent's settings
+  and never adds a permission rule ("always allow"); the agent's own
+  permission mode decides what it asks. Everything else stays passive.
 - Test the uncertain behaviour and the real integration boundaries (fake
   `claude`, `pi`, `droid`, `cursor-agent`, `codex`, `opencode` and `entire`
   on `PATH`, an `httptest` model of entire-api, and runs against a local

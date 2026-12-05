@@ -1,6 +1,7 @@
 package console
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -63,33 +64,51 @@ func TestEndedBy(t *testing.T) {
 
 // The host's end summary is every line after its run's end in the log (a
 // problem and where the details are, too), not only the log's last line;
-// without that line, the last line; without a log, nothing.
+// its part's last line when its run never ended; and only ever its own
+// run's lines (its "(pid N): streaming started" starts them): nothing
+// without a log or without its start, so a stale line of an earlier run
+// (one refused, or a crashed host's) is never shown as this run's.
 func TestEndSummary(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "run.log")
-	if got := endSummary(path); got != nil {
+	write := func(log string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(log), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	started := func(pid int) string {
+		return fmt.Sprintf("2026-12-05T10:00:00Z entire-stream dev (pid %d): %s\n", pid, agentrun.RunStarted)
+	}
+	ended := "2026-12-05T10:00:09Z " + agentrun.RunEnded + "\n"
+	if got := endSummary(path, 7); got != nil {
 		t.Fatalf("no log: %q", got)
 	}
-	if err := os.WriteFile(path, []byte("earlier run\nlast\n"), 0o600); err != nil {
-		t.Fatal(err)
+	// an earlier refused run's part, then nothing of this run (pid 7)
+	refused := started(5) + "2026-12-05T10:00:00Z not streaming: already streamed\n" + ended + "Error: session x is already being streamed\n"
+	write(refused)
+	if got := endSummary(path, 7); got != nil {
+		t.Fatalf("no run of its own: %q", got)
 	}
-	if got := endSummary(path); !slices.Equal(got, []string{"last"}) {
-		t.Fatalf("no run's end: %q", got)
-	}
-	log := "earlier run\n2026-12-05T10:00:00Z streamed claude:x: 3 events\n2026-12-05T10:00:00Z " + agentrun.RunEnded + "\n" +
+	this := started(7) + "2026-12-05T10:00:01Z streamed claude:x: 3 events\n" + ended +
 		"session x: open, 2 of 3 events acked (the next run sends the rest)\ndetails: " + path + "\n"
-	if err := os.WriteFile(path, []byte(log), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if got, want := endSummary(path), []string{"session x: open, 2 of 3 events acked (the next run sends the rest)", "details: " + path}; !slices.Equal(got, want) {
+	write(refused + this)
+	if got, want := endSummary(path, 7), []string{"session x: open, 2 of 3 events acked (the next run sends the rest)", "details: " + path}; !slices.Equal(got, want) {
 		t.Fatalf("got %q, want %q", got, want)
 	}
-	// a later run that started and never ended (it crashed): its last line
-	log += "2026-12-05T10:01:00Z entire-stream dev (pid 7): " + agentrun.RunStarted + "\n2026-12-05T10:01:01Z crashed here\n"
-	if err := os.WriteFile(path, []byte(log), 0o600); err != nil {
-		t.Fatal(err)
+	// a later run's lines don't end this run's summary
+	write(refused + this + started(9) + "2026-12-05T10:01:01Z later\n")
+	if got, want := endSummary(path, 7), []string{"session x: open, 2 of 3 events acked (the next run sends the rest)", "details: " + path}; !slices.Equal(got, want) {
+		t.Fatalf("with a later run: got %q, want %q", got, want)
 	}
-	if got := endSummary(path); !slices.Equal(got, []string{"2026-12-05T10:01:01Z crashed here"}) {
+	// an end with nothing after it: nothing to say
+	write(refused + started(7) + ended)
+	if got := endSummary(path, 7); got != nil {
+		t.Fatalf("an empty summary: %q", got)
+	}
+	// this run started and never ended (it crashed): its last line
+	write(refused + started(7) + "2026-12-05T10:01:01Z crashed here\n")
+	if got := endSummary(path, 7); !slices.Equal(got, []string{"2026-12-05T10:01:01Z crashed here"}) {
 		t.Fatalf("a run that never ended: %q", got)
 	}
 }
@@ -115,7 +134,7 @@ func TestHandshakeIsEscaped(t *testing.T) {
 	}
 	var out strings.Builder
 	PrintFailure(&out, *f, claudeNames)
-	if want := "running on evil\\u202e^G: reattach there with `entire stream claude: --console`\n"; out.String() != want {
+	if want := "running on evil\\u202e^G: reattach there with `entire stream claude: --console`, or End it from the session's page\n"; out.String() != want {
 		t.Fatalf("printed %q, want %q", out.String(), want)
 	}
 	if socket, f, end, err := handshakeLine(hsReady+"/run/s.sock", nil); socket != "/run/s.sock" || f != nil || !end || err != nil {
@@ -141,11 +160,12 @@ func TestLastLineIsEscaped(t *testing.T) {
 func TestPrintDeliveryIsEscaped(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "run.log")
-	if err := os.WriteFile(path, []byte("older\nclaude: \u202eevil \u200b\x1b[2K\n"), 0o600); err != nil {
+	log := "older\n2026-12-05T10:00:00Z entire-stream dev (pid 7): " + agentrun.RunStarted + "\nclaude: \u202eevil \u200b\x1b[2K\n"
+	if err := os.WriteFile(path, []byte(log), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var out strings.Builder
-	printDelivery(&out, finishExited, path)
+	printDelivery(&out, finishExited, path, 7)
 	if want := `claude: \u202eevil \u200b^[[2K` + "\n"; out.String() != want {
 		t.Fatalf("printed %q, want %q", out.String(), want)
 	}

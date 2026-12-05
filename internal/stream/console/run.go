@@ -163,7 +163,9 @@ func RunHost(ctx context.Context, c RunConfig) error {
 	client = s.Client
 	defer client.Close()
 
-	reg := livestream.HostRegister{HostID: hostID, Machine: sentMachine(machine), Agent: &livestream.HostAgent{Name: c.AgentName, Version: redactCut(c.AgentVersion, 128)}}
+	ctl := webControl(false, "", false) // no poll yet: not_supported
+	reg := livestream.HostRegister{HostID: hostID, Machine: sentMachine(machine),
+		Agent: &livestream.HostAgent{Name: c.AgentName, Version: redactCut(c.AgentVersion, 128)}, Control: &ctl}
 	registered, f, err := claimSession(ctx, client, realClock{}, func(n int) time.Duration { return client.RetryDelay(n, 0) },
 		started.Add(hostStartWait-startMargin), c.SessionID, reg, ranHere, hs.notice)
 	claimed = f == nil && err == nil

@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/entireio/entire-stream/internal/stream/agentrun"
 )
 
 // The registry finds a running host and ignores one whose process is gone,
@@ -63,16 +65,16 @@ func TestAwaitPID(t *testing.T) {
 func TestPrintDelivery(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "run.log")
-	if err := os.WriteFile(path, []byte("older\nstreamed claude:x: 3 events\n"), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte("older\nx (pid 7): "+agentrun.RunStarted+"\nstreamed claude:x: 3 events\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	var out strings.Builder
-	printDelivery(&out, finishExited, path)
+	printDelivery(&out, finishExited, path, 7)
 	if out.String() != "streamed claude:x: 3 events\n" {
 		t.Fatalf("exited: %q", out.String())
 	}
 	out.Reset()
-	printDelivery(&out, finishTimedOut, path)
+	printDelivery(&out, finishTimedOut, path, 7)
 	if want := "still sending the session's last events to Entire; see " + path + "\n"; out.String() != want {
 		t.Fatalf("timed out: %q", out.String())
 	}

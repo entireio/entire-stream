@@ -164,7 +164,7 @@ func Reattach(ctx context.Context, n Names, session string, in io.Reader, out io
 	defer stop()
 	ended, err := runView(n.Program, session, conn, in, out, sig, true)
 	if ended && e.Log != "" { // the host finishes streaming as the session ends
-		printDelivery(out, awaitPID(e.PID, sig.interrupts, hostFinishWait, pidPoll), e.Log)
+		printDelivery(out, awaitPID(e.PID, sig.interrupts, hostFinishWait, pidPoll), e.Log, e.PID)
 	}
 	return true, err
 }

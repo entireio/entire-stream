@@ -144,7 +144,7 @@ func (f Failure) Message(n Names) (what, fix string) {
 		if f.Superseded {
 			return "A newer host took this session over: " + n.Agent + " keeps running here, but Entire no longer shows it", ""
 		}
-		return "running on " + f.Machine + ": reattach there with " + reattach, ""
+		return "running on " + f.Machine + ": reattach there with " + reattach + ", or End it from the session's page", ""
 	}
 	return string(f.Kind), ""
 }

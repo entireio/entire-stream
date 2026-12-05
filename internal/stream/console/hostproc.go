@@ -52,7 +52,10 @@ const (
 	hsNotice = "notice " // a line for the terminal while it waits
 )
 
-// StartNotice is what the terminal says once, when the console starts.
+// StartNotice is what the terminal says once, when the console starts; the
+// host says the page can also control the session the first time it can:
+// its poll of the page's commands works and the mode lets the page act
+// (noticeWebControl).
 const StartNotice = "This session's page on entire.com shows it live. `/exit` ends it."
 
 // IsHost reports whether this process is a console host, its session and
@@ -253,17 +256,17 @@ func (h *StartedHost) Attach(in io.Reader, out io.Writer) error {
 	defer conn.Close()
 	ended, err := runView(h.program, h.session, conn, in, out, sig, false)
 	if ended { // Claude, the console and the stream end together
-		printDelivery(out, awaitHost(h.exited, sig.interrupts, hostFinishWait), h.logPath)
+		printDelivery(out, awaitHost(h.exited, sig.interrupts, hostFinishWait), h.logPath, h.cmd.Process.Pid)
 	}
 	return err
 }
 
-// printDelivery says, once a session ended, what its host's log ends with
-// (its summary of what was streamed, all its lines), or that the host still
-// sends the session's last events.
-func printDelivery(out io.Writer, how finish, logPath string) {
+// printDelivery says, once a session ended, what its host (pid) wrote at
+// the end of its run's part of the log (its summary of what was streamed,
+// all its lines), or that the host still sends the session's last events.
+func printDelivery(out io.Writer, how finish, logPath string, pid int) {
 	if how == finishExited {
-		for _, line := range endSummary(logPath) {
+		for _, line := range endSummary(logPath, pid) {
 			fmt.Fprintln(out, printable(line)) // it can carry the agent's stderr line
 		}
 		return
@@ -424,18 +427,20 @@ func openLog(path string) (*os.File, error) {
 	return localfs.OpenAppend(root, filepath.Base(path)) //nolint:wrapcheck // as above
 }
 
-// logTail is how much of a log's end lastLine reads; noLog is its answer
-// without one.
+// logTail is how much of a log's end lastLine reads, logWhole how much
+// endSummary reads (more than a log grows to before it moves aside:
+// agentrun's maxLogBytes); noLog is lastLine's answer without one.
 const (
-	logTail = 8 << 10
-	noLog   = "no log"
+	logTail  = 8 << 10
+	logWhole = 2 << 20
+	noLog    = "no log"
 )
 
 // lastLine is the last non-empty line of the log at path, cut to 500
 // bytes and escaped (the agent's stderr may end it): why a host ended
 // before its handshake.
 func lastLine(path string) string {
-	text, ok := logTailText(path)
+	text, ok := logTailText(path, logTail)
 	if !ok {
 		return noLog
 	}
@@ -443,9 +448,9 @@ func lastLine(path string) string {
 	return printable(cutBytes(text[strings.LastIndexByte(text, '\n')+1:], 500))
 }
 
-// logTailText is the last logTail bytes of the log at path (ok false when
-// it can't be read).
-func logTailText(path string) (text string, ok bool) {
+// logTailText is the last n bytes of the log at path (ok false when it
+// can't be read).
+func logTailText(path string, n int64) (text string, ok bool) {
 	root, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
 		return "", false
@@ -460,7 +465,7 @@ func logTailText(path string) (text string, ok bool) {
 	if err != nil {
 		return "", false
 	}
-	from := max(st.Size()-logTail, 0)
+	from := max(st.Size()-n, 0)
 	data, err := io.ReadAll(io.NewSectionReader(f, from, st.Size()-from))
 	if err != nil {
 		return "", false
@@ -468,20 +473,33 @@ func logTailText(path string) (text string, ok bool) {
 	return string(data), true
 }
 
-// endSummary is the host's summary at the end of the log at path: the lines
-// after its run's last stamped line (agentrun.RunEnded), each cut to 500
-// bytes; the log's last line when there is no such line, or a run started
-// after it (it never ended), none without a log.
-func endSummary(path string) []string {
-	text, ok := logTailText(path)
+// endSummary is what host pid wrote at the end of its run's part of the
+// log at path, the part its stamped "(pid <pid>): streaming started" line
+// (agentrun.RunStarted) starts and the next run's start ends: the lines
+// after its stamped end (agentrun.RunEnded), its summary, each cut to 500
+// bytes; the part's last line when it has no end (it crashed). Nothing
+// without a log or without the run's start in it: an earlier run's lines
+// (a refused run's, a crashed host's) are never this run's summary.
+func endSummary(path string, pid int) []string {
+	text, ok := logTailText(path, logWhole)
 	if !ok {
 		return nil
 	}
-	text = strings.TrimSpace(text)
-	summary := text[strings.LastIndexByte(text, '\n')+1:]
-	end := strings.LastIndex(text, agentrun.RunEnded+"\n")
-	if end >= 0 && strings.LastIndex(text, agentrun.RunStarted) < end {
-		summary = text[end+len(agentrun.RunEnded)+1:]
+	start := strings.LastIndex(text, fmt.Sprintf("(pid %d): %s\n", pid, agentrun.RunStarted))
+	if start < 0 {
+		return nil
+	}
+	part := text[start:]
+	part = part[strings.IndexByte(part, '\n')+1:]
+	if next := strings.Index(part, " "+agentrun.RunStarted+"\n"); next >= 0 { // a later run's start: its line's beginning
+		part = part[:strings.LastIndexByte(part[:next], '\n')+1]
+	}
+	part = strings.TrimSpace(part)
+	summary := part[strings.LastIndexByte(part, '\n')+1:]
+	if end := strings.LastIndex(part, " "+agentrun.RunEnded+"\n"); end >= 0 {
+		summary = part[end+len(agentrun.RunEnded)+2:]
+	} else if strings.HasSuffix(part, " "+agentrun.RunEnded) {
+		summary = ""
 	}
 	var lines []string
 	for l := range strings.SplitSeq(summary, "\n") {

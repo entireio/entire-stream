@@ -700,7 +700,9 @@ observation: the agent runs headless under a session host, a process of
 its own (this binary again) that drives it (prompts, permission answers,
 interrupts), shows it on every terminal attached to its per-user socket,
 streams its transcript as the passive command does, and reports it to
-entire-api's host routes for the session's page (read-only in trail A).
+entire-api's host routes for the session's page (which, in a mode that
+asks, can stop a turn, answer a request and end the session: web
+control).
 
 **Interface:** `Driver` (`Start`, `Prompt`, `Interrupt`, `Answer`, `End`,
 `Done`, `Exit`) and its `Report`s, which an agent's command implements
@@ -723,8 +725,12 @@ permissions never dropped, the newest 1,000 control events, the oldest
 past that dropped and counted, and the terminals told the count once a
 call goes through again),
 the heartbeat (presence only, every
-15 s on its own goroutine), each terminal's reader and writer on the
-message list (one numbered list, the newest 5,000 entries plus the open
+15 s on its own goroutine), the command poller (web control: a long-poll
+of `host/commands` on its own goroutine, beside the heartbeat, handing
+each answer to the loop, which decides, and each change of whether its
+polls work; the gate `webControl` is a pure function of whether polling
+works now and the reported mode), each
+terminal's reader and writer on the message list (one numbered list, the newest 5,000 entries plus the open
 permissions and the status; a slow terminal lags and is never dropped),
 and the transcript follower. What the host reports to entire-api is
 redacted first, as the transcript is: permission summaries, task
@@ -740,7 +746,8 @@ between the command and its host, and the six failures' wording.
 
 The host's calls are `livestream`'s, beside the ingest (`host.go`:
 `RegisterHost`, `Heartbeat`, `PostHostState`, `PostHostEvents`,
-`OpenPermission`, `ResolvePermission`, `ProbeToken`, `Retryable`,
+`OpenPermission`, `ResolvePermission`, `PollCommands` (a GET through
+the same refresh loop as the POSTs), `ProbeToken`, `Retryable`,
 `RetryDelay`); the ingest's own code is unchanged. They refresh the
 target once on a `409 wrong_cell` and on entire-api's codeless 404 "repo
 not in this region" without a code (`ErrRepoElsewhere` when it stands,

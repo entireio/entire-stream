@@ -1024,7 +1024,10 @@ and a log sent as feedback names its build, and end with `streaming
 ended`; between them, the lines written before `claude` started
 (kept until the log opens; a resumed session's stream may start then),
 every line while it runs, and the lines after it exited, the summary
-last, each line timestamped. A new Pi, Droid, Codex or OpenCode session has
+last, each line timestamped. A console host opens its log as it starts
+streaming (it knows its session's ID), not once the transcript's stream
+starts, so even a host whose stream never started writes its start and
+end there. A new Pi, Droid, Codex or OpenCode session has
 no ID until the agent writes its file (OpenCode: until it lists the
 session): its lines are kept (the first 256) until its stream
 starts, which opens its log; one that never starts, or an ID that is not a
@@ -1091,7 +1094,9 @@ that sends the whole transcript.
 ### `entire stream claude --console`
 
 The console (trail A of `docs/superpowers/specs/2026-12-04-console-v1-redesign.md`,
-local only: the session's page watches, read-only) is the one exception to
+local only: the session's page watches; with trail B1 the page may also
+act on the session while the host reports control on (item 11); prompts
+from the page, trail B2, are not built yet) is the one exception to
 passive observation. Claude runs headless (`claude -p --input-format
 stream-json --output-format stream-json --verbose --permission-prompt-tool
 stdio`, then `--session-id <uuid>` or `--resume <id>`, then the arguments
@@ -1157,7 +1162,7 @@ session host, and the terminal shows it.
    and update the entire CLI so that `entire repo view --json` names the
    repo's region; another host online with
    `already_running` ("running on <machine>: reattach there with `entire
-   stream claude:<id> --console`"), someone else's session (`403 not_owner`) with
+   stream claude:<id> --console`, or End it from the session's page"), someone else's session (`403 not_owner`) with
    `login_expired` ("Signed in to Entire as a different account: run
    `entire login` as yourself."; the account is never shown, nor sent),
    no push access to the repo (a 403 without that code) with "your
@@ -1404,7 +1409,9 @@ session host, and the terminal shows it.
    the first, waits for the host to exit (at most 30 s, or Ctrl-C) and
    prints the summary its log ends with (every line after the run's
    "streaming ended": what was streamed, and any problem with where the
-   details are), or "still sending the session's last events to Entire;
+   details are; only the host's own run's lines, the part its
+   `(pid <pid>): streaming started` line starts, so an earlier run's
+   last line is never shown as this one's), or "still sending the session's last events to Entire;
    see <log>" (the registry entry carries the log's path). A terminal
    whose host went without a word (it crashed) says "the session's host
    went away; resume it with `entire stream claude:<id> --console`".
@@ -1462,6 +1469,48 @@ session host, and the terminal shows it.
     a terminal's resizes (follow-up 137). The checks' decisions are pure
     functions (`access.go`) whose tests run on every platform; the Windows
     calls that feed them are thin.
+11. Web control (trail B1). The host tells entire-api whether the
+    session's page may control the session (`control` on `host/register`
+    and every `host/state`): off with `not_supported` whenever the host's
+    poll of the page's commands isn't working (before its first `200`, and
+    from a failed poll until the next `200`), whatever the mode, so the
+    page's End too is refused for a host that wouldn't take it. While the
+    poll works: off with `waiting_for_mode` until a turn
+    reports Claude's permission mode (Claude reports none before its first
+    turn); off with `bypass` for `bypassPermissions` (from the arguments,
+    the settings, or a change mid-session: the turn's report says so); off
+    with `unknown_mode` for any mode but `default`, `acceptEdits`, `plan`
+    and `auto`; on for those. Each change of the poll's working sends the
+    state again. The terminals say "This session can also be controlled
+    from its page on entire.com." once, the first time control is on (the
+    poll works and a turn reported a mode the page acts in); until then
+    only the start notice, which says the page shows the session. In
+    bypass or an unknown mode it isn't said (the page can only End there),
+    nor while the page waits for the first turn's mode. In auto or
+    acceptEdits the page (entire.com's) may act, and says so next to its
+    input box. The ingest path has zero diff: livestream's changes are
+    host calls only. (`console.webControl`.)
+    The host long-polls `GET host/commands` beside its heartbeat once
+    registered. Its first poll has no `after` and `wait=0`, since its
+    `200` turns control on. Later polls send the last answer's `cursor`
+    with `wait=20`. An empty answer that came back in under a second is
+    followed by a second's pause; a failure, by a poll with `wait=0`.
+    The host takes the page's commands once each, in seq order. Stop
+    ends the running turn, at most once per turn (`turn.end.by: web`).
+    Allow/Deny answers a request still open here; the first answer wins
+    (`via: web`), and it is never a rule. A decision that comes once the
+    running turn is stopping (the page's Stop queued before it, or
+    Ctrl-C) is not applied: the request expires with the turn
+    (`expired: turn_end`), as the Stop asked. Stop and Allow/Deny act only
+    while control is on. End acts as `/exit` does, in watch-only too.
+    The poller stops only when the host stops reporting and when the
+    session ends; every other failure is polled again. An answer without
+    `host/commands` (404 without a code, or 405: a server from before web
+    control, or an older replica during a rolling deploy) leaves the page
+    watch-only (`not_supported`), said once in the status log only, and
+    is polled again no sooner than 30 s. A "repo not in this
+    region" 404 refreshes the target as the host's POSTs do.
+    (`console/commands.go`, `livestream.PollCommands`.)
 
 Who can reach a host: its socket's folder and the socket are this
 user's only, and a terminal is accepted only when its process runs as
@@ -2100,7 +2149,7 @@ run the built binary with a fake `claude` and `entire` on `PATH` against
 | Refused before Claude starts: another machine's host, a server without the console routes | `e2e.TestConsoleRefusedWhileRunningElsewhere`, `e2e.TestConsoleNeedsTheConsoleRoutes` |
 | A register's 404 "repo not in this region" (no code; a coded one is another refusal) refreshes the target once and registers there; still so, it says the repo is in another region with the fix, never "needs a newer Entire server"; a missing route still does | `livestream.TestRegisterHostNotInRegion`, `TestRegisterHostRefusals`, `console.TestFirstRegister`, `TestFirstRegisterSaysPlainly`, `TestOtherRegionSaysTheFix`, `e2e.TestConsoleRetriesARegion404sRegisterOnce`, `e2e.TestConsoleSaysTheRepoIsInAnotherRegion`, `e2e.TestConsoleNeedsTheConsoleRoutes` |
 | `/clear` refused in any case, `/reset` and `/new` too, `/exit` ends | `console.TestHostClearRefusedExitEnds`, `e2e.TestConsolePromptPermissionExit` |
-| Input at its end: from the start (`/dev/null`) the session ends at once; piped prompts (the last without its newline) run to their end first; the host ends once idle (no turn, none waiting to start, no open request), or after 30 s quiet when fewer turns started than prompts sent, and a mid-turn prompt run as its own turn holds it; the command returns, no host or socket is left; the host's whole end summary | `e2e.TestConsoleInputAtItsEnd`, `TestConsolePipedPromptRunsToItsEnd`, `console.TestHostEndsWhenIdle*`, `TestEndSummary` |
+| Input at its end: from the start (`/dev/null`) the session ends at once; piped prompts (the last without its newline) run to their end first; the host ends once idle (no turn, none waiting to start, no open request), or after 30 s quiet when fewer turns started than prompts sent, and a mid-turn prompt run as its own turn holds it; the command returns, no host or socket is left; the host's whole end summary, its own run's only (never an earlier run's last line) | `e2e.TestConsoleInputAtItsEnd`, `TestConsolePipedPromptRunsToItsEnd`, `console.TestHostEndsWhenIdle*`, `TestEndSummary` |
 | The local socket: the folder 0700 (refused when open to others), the socket 0600, one host per session; a lookup creates no folder; a socket path too long to bind is refused, naming its folder and the variable to shorten | `console.TestRunDirIsThisUsersOnly`, `TestListenOneHostPerSession`, `TestExistingRunDirCreatesNothing`, `TestListenSaysTheSocketPathIsTooLong` |
 | The terminal: permissions numbered, never reused; a bare y/n answers the one open, with several it asks which and `y <n>` answers that one; a late answer (resolved here, elsewhere or by a state) is never a prompt, and a bare one after a resolution elsewhere never answers a request opened since, one after an answer here does; text is refused while one is open; a summary of several lines (ExitPlanMode's plan) printed above a one-line prompt, bounded; slash commands go as typed, the status line on change, the exit status; the line editor's own prompt is not echoed again, another terminal's is | `console.TestViewAnswersByNumber`, `TestViewLateBareAnswerNeverApproves`, `TestViewPromptsStatusAndExit`, `TestViewStatusNamesModesAsThePage`, `TestHostStatusNamesTheVersionBeforeTheFirstTurn`, `TestViewSkipsItsOwnEcho`, `TestViewShowsAPastedPromptAsTyped`, `TestViewEndsOnACleanLine`, `TestViewFailureFixEndsTheSentence`, `TestViewShowsAMultiLineSummaryAbovePrompt`, `claude.TestStreamReaderParse` (ExitPlanMode's whole plan), `TestToolSummaryOfAPlan`, `e2e.TestConsolePromptPermissionExit` |
 | The terminal's keys (a real pty): Ctrl-C interrupts only, busy or idle, and keeps the typed line; a paste of several lines is one prompt; a typed line that went past the editor's limit is refused, even edited back under it, a paste of any length goes whole; a piped over-long line is skipped with a notice | `console.TestViewCtrlCInterruptsOnly`, `TestViewPasteIsOnePrompt`, `TestViewLongLines`, `TestCtrlWatch`, `TestViewSkipsAnOverLongPipedLine` |
@@ -2115,14 +2164,25 @@ run the built binary with a fake `claude` and `entire` on `PATH` against
 | A host's start pipe: closed before the attach ends it, after the attach's byte it doesn't; a start refused is retried with a fresh command | `console.TestWatchStartPipe`, `TestStartWithFallback`, `TestStartDetachedInAJobWithoutBreakaway` (Windows) |
 | `--console` is refused, naming the system, where the host can't check who connects to its socket: no claude, host or socket starts; on those systems the peer check refuses everyone | `claude.TestConsoleRefusedWithoutPeerCheck`, `console.TestSupportedOn`, `console.TestNoPeerCheckRefusesTheConsole` (built for the other Unix systems only; `GOOS=freebsd go vet ./...` compiles it) |
 | Windows' decisions, on every platform: the folder's and socket's owner-only DACL, a folder name per user, the peer's process and user | `console.TestOwnerOnlyACL`, `TestRunDirNamePerUser`, `TestPeerChecks` |
+| Web control: an allowlist of modes (default, acceptEdits, plan, auto), waiting for the first turn's mode, bypass and unknown modes watch-only at launch (arguments or settings: the same turn report) and mid-session; not_supported, whatever the mode, until a poll works and again from a failed poll until the next works; the terminals told once, the first time control is on (never in bypass, an unknown mode or before the first turn's mode) | `console.TestWebControl`, `TestHostReportsWebControl`, `TestHostSaysWebControlOnlyWhenOn`, `TestPollerFailures`, `e2e.TestConsoleWebControlFollowsTheMode`, `e2e.TestConsoleBypassAtLaunchWatchesOnly` |
+| `control` on the wire; the model keeps it as entire-api does | `livestream.TestHostControlOnTheWire`, `streamtest.TestModelKeepsControl` |
+| The long-poll: cursor, pacing, failures, a server without it, a region 404 | `livestream.TestPollCommands`, `TestPollCommandsRefusals`, `console.TestPollerFollowsTheCursor`, `TestPollerFailures`, `TestHostControlOnOncePolled`, `TestHostEndStopsThePoller` |
+| The page's Stop, Allow/Deny and End: once each, the first answer wins, not applied without control, End in watch-only, a decision after a Stop of its turn left to expire | `console.TestPageCommandsHandledOnce`, `TestHostTakesThePageCommands`, `TestHostFirstAnswerWins`, `TestHostPageCommandsWithoutControl`, `TestHostPageDecisionAfterItsStop` |
+| The model answers B1 as entire-api: the fixtures, a parked poll woken by a write | `streamtest.TestModelAnswersTheWireFixtures`, `TestModelPollWakesOnAPageWrite`, `TestModelCommandKnobs` |
+| B1 through the built binary | `e2e.TestConsolePageStopsTheTurn`, `TestConsolePageAnswersAPermission`, `TestConsolePageEndsInWatchOnly`, `TestConsoleExitWithAParkedPoll`, `TestConsoleWithoutHostCommands` |
 | Windows' calls, on Windows CI: the folder is protected and owner-only (a plain folder, an Everyone entry, the Administrators group as owner (elevated only) and a junction are refused), one claim of a socket's lock, a peer of this user accepted, nobody listening, a process that ended, the job's kill-on-close | `console.TestRunDirIsOwnerOnly`, `TestExistingRunDirCreatesNothing`, `TestRunDirRefusesAnOpenFolder`, `TestRunDirRefusesAnAdministratorsFolder`, `TestRunDirRefusesAJunction`, `TestClaimSocketTwice`, `TestPeerIsThisUser`, `TestNobodyListens`, `TestProcessRunning`, `TestJobLimitsKillOnClose`; the e2e tests |
 | A reattached terminal's delivery summary; extra args refused | `e2e.TestConsoleDetachAndReattach`, `console.TestAwaitPID`, `TestPrintDelivery`, `claude.TestRefuseExtraArgs` |
 | A host that just ended, resumed at once: waits for its lock; takeover stops at the start limit; a detach racing the end | `console.TestListenWhenFreeWaitsForTheEndingHost`, `TestTakeoverStopsAtTheStartLimit`, `TestDetachRacingTheEndIsToldTheEnd` |
 
-Trail B's promises (bypass at launch, in settings and mid-session; claim
-then write; claim then the page loses control; failed write cancelled;
-Stop before a turn; the host never applies "always allow" from the web)
-come with trail B.
+Trail B1's promises are in the rows above: bypass at launch, in settings
+and mid-session (the web control row), and the page's Stop, Allow/Deny
+and End (the B1 rows). The host never applies "always allow" from the
+web: a page decision is the driver's `Answer`, which carries no rule
+(`console.TestHostTakesThePageCommands`), and Claude's allow is the
+tool's input back, without `updatedPermissions`
+(`claude.TestHeadlessPromptAndAnswers`). Trail B2's (claim then write;
+claim then the page loses control; a failed write cancelled; Stop before
+a turn) come with prompts from the page (follow-up 151).
 
 ### When a snapshot matches a transcript
 
