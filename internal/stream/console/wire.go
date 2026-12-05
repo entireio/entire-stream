@@ -2,9 +2,9 @@ package console
 
 // The terminal protocol: JSON lines over the host's socket.
 //
-// Host → terminal: state first (the status and the permissions still open
-// from before the kept entries; again after falling behind), then the
-// message list's entries (line, permission, status), and last ended (the
+// Host → terminal: state first (the status, the permissions still open
+// from before the kept entries and how many entries it replays; again
+// after falling behind), then the message list's entries (line, permission, status), and last ended (the
 // session ended: Code) or detached (this terminal left).
 // Terminal → host: prompt, answer, interrupt, detach, end_when_idle (its
 // input, no terminal, ended: end the session once no turn runs).
@@ -17,7 +17,11 @@ type wireMsg struct {
 	Permission *PermissionView `json:"permission,omitempty"`
 	Status     *StatusView     `json:"status,omitempty"`
 	Lines      []wireMsg       `json:"lines,omitempty"` // state: the permissions open from before the kept entries
-	Code       int             `json:"code,omitempty"`  // ended: the agent's exit status when it failed
+	// Replayed (state): how many of the messages that follow are the kept
+	// entries, history from before this read; the rest is live. A
+	// resolution in the history makes no answer late.
+	Replayed int `json:"replayed,omitempty"`
+	Code     int `json:"code,omitempty"` // ended: the agent's exit status when it failed
 	// terminal → host
 	Text      string `json:"text,omitempty"`
 	RequestID string `json:"request_id,omitempty"`

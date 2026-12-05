@@ -48,6 +48,11 @@ type view struct {
 	// answered here, whose resolution doesn't make a later y/n late.
 	late     bool
 	answered map[string]bool
+	// replaying counts down the history a state said follows it (the
+	// kept entries, from before this terminal attached or caught up):
+	// a resolution there was nobody's answer typed here, and makes
+	// nothing late.
+	replaying int
 	// editor: a line editor already shows each line typed; sent are the
 	// prompts sent from it whose echo from the host is still to come, and
 	// not printed again.
@@ -140,6 +145,7 @@ func (v *view) run() (int, error) {
 	for {
 		data, err := readLine(br, maxHostLine)
 		if errors.Is(err, errLineTooLong) {
+			v.skipped()
 			continue
 		}
 		if err != nil {
@@ -147,6 +153,7 @@ func (v *view) run() (int, error) {
 		}
 		var m wireMsg
 		if json.Unmarshal(data, &m) != nil {
+			v.skipped()
 			continue
 		}
 		switch m.Type {
@@ -324,10 +331,18 @@ func (v *view) answer(text string) bool {
 }
 
 // resolved is the end of open permission id here: it makes the next bare
-// y/n late unless it was answered here.
+// y/n late unless it was answered here, or is history replayed.
 func (v *view) resolved(id string) {
-	v.late = v.late || !v.answered[id]
+	v.late = v.late || (!v.answered[id] && v.replaying == 0)
 	delete(v.answered, id)
+}
+
+// skipped is a host's message the view couldn't read: one of the history
+// replayed, if any is left.
+func (v *view) skipped() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.replaying = max(v.replaying-1, 0)
 }
 
 // parseAnswer reads an answer: y, yes, n, no, alone (n 0) or with a
@@ -375,6 +390,9 @@ func (v *view) which() string {
 func (v *view) render(m wireMsg) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	if m.Type != msgState && v.replaying > 0 {
+		defer func() { v.replaying-- }() // after it is shown, as history
+	}
 	switch m.Type {
 	case msgState: // the open permissions are the state's, from now on
 		open := map[string]bool{}
@@ -395,6 +413,7 @@ func (v *view) render(m wireMsg) {
 		for _, p := range m.Lines {
 			v.showPermission(p.Permission)
 		}
+		v.replaying = m.Replayed // the history follows
 	case msgLine:
 		v.showLine(m.Line)
 	case msgPermission:

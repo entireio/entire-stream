@@ -143,6 +143,7 @@ func (l *msgList) read(mark int64, done <-chan struct{}) (out []wireMsg, next in
 					out = append(out, m)
 				}
 			}
+			out[0].Replayed = len(out) - 1
 			mark = l.next - 1
 			l.mu.Unlock()
 			return out, mark, true
