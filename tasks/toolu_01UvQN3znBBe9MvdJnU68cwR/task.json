@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01UvQN3znBBe9MvdJnU68cwR",
+  "agent_id": "aeae7e2b571f2e08f",
+  "task_description": "Spec re-review Task 4.1",
+  "token_usage": {
+    "input_tokens": 42,
+    "cache_creation_tokens": 123744,
+    "cache_read_tokens": 2288067,
+    "output_tokens": 13419,
+    "api_call_count": 21
+  },
+  "started_at": "2026-12-04T21:31:33.590113-08:00",
+  "completed_at": "2026-12-04T21:34:00.047555-08:00"
+}
