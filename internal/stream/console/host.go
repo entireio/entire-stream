@@ -86,6 +86,7 @@ const (
 	noticeTooManyAsks   = "Entire already holds too many permission requests waiting for this session: answer %s here; the session's page won't show it"
 	noticeLogFull       = "This session's activity on Entire is full: its page no longer shows turns, terminals or permission requests (it still shows the session online, and %s keeps running here)"
 	noticeNoPush        = "Entire refused this session's host: your account can't push to this repo; ask its owner for push access. %s keeps running here, but Entire no longer shows it"
+	noticeDropped       = "Entire was unreachable for a long while: %d of this session's oldest activity events (turns, terminals) were dropped; its page misses them"
 	noticeSessionGone   = "Entire no longer has this session: %s keeps running here, but Entire no longer shows it. For a session Entire shows, /exit and start a new one with `entire stream %s --console`"
 	modeBypass          = "bypassPermissions"
 )
@@ -193,6 +194,10 @@ func newHost(parent context.Context, cfg hostConfig) *host {
 				h.logFull.Store(true) // before the next call goes
 			}
 			h.post(evRefused{what, err})
+		},
+		func(n int) {
+			h.cfg.Log(fmt.Sprintf("console: %d control events dropped while entire-api was unreachable", n))
+			h.post(evNotice{fmt.Sprintf(noticeDropped, n)})
 		})
 	h.registered.Store(cfg.Registered)
 	return h

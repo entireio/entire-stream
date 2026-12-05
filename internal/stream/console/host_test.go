@@ -576,3 +576,38 @@ func TestHostEndsWhenIdleAfterAMidTurnPrompt(t *testing.T) {
 	}
 	<-r.drv.Done()
 }
+
+// A long outage: the host's events past the queue's bound are dropped
+// (the open permission is kept), and once entire-api takes a call again
+// the terminals and the log are told how many, once.
+func TestHostTellsTheEventsDroppedInAnOutage(t *testing.T) {
+	t.Parallel()
+	r := newHostRig(t, true)
+	r.do(evReport{Report{Kind: ReportTurnStart}},
+		evReport{Report{Kind: ReportPermission, Permission: Permission{RequestID: "r1", Tool: testTool, Summary: "ls"}}})
+	for range maxQueuedEvents / 2 {
+		r.do(evTerminals{1}, evTerminals{-1}) // an event each, entire-api unreachable: nothing goes out
+	}
+	r.shown()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { r.h.calls.run(ctx); close(done) }() // entire-api is back
+	defer func() { cancel(); <-done }()
+	if !r.h.calls.drain(time.Minute) {
+		t.Fatal("not drained")
+	}
+	r.do(<-r.h.ev)
+	select {
+	case m := <-r.h.ev:
+		t.Fatalf("told again: %#v", m)
+	default:
+	}
+	sent := r.send(t)
+	if len(sent) != maxQueuedEvents+2 || sent[0] != "open r1 "+testTool+` "ls" redacted=false` || sent[1] != "terminal.attached {}" {
+		t.Fatalf("sent %d calls, starting %q", len(sent), sent[:3])
+	}
+	check(t, "shown", r.shown(), "notice: Entire was unreachable for a long while: 1 of this session's oldest activity events (turns, terminals) were dropped; its page misses them")
+	if !contains(r.log, "console: 1 control events dropped while entire-api was unreachable") {
+		t.Fatalf("log %q", r.log)
+	}
+}

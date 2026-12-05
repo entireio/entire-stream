@@ -1207,11 +1207,6 @@ Missing features, gaps for less common options, and robustness.
     taken for another machine's, refused instead of waited out. Where:
     `internal/stream/console` (`takeover.go`, `run.go`).
 
-- **132. The call queue is unbounded during a long outage.** _(Console)_
-    What: bound the queue's events (and say what was dropped when
-    entire-api is back). Why: a session running for hours offline grows
-    the host's memory with every event. Where: `console/callqueue.go`.
-
 - **133. Two terminals starting the same session at once.** _(Console)_
     What: when a second `--console` of a session gets `already_running`
     naming this machine from its own host's registration (the first

@@ -717,7 +717,11 @@ blocks: around it one agent writer, one ordered call queue to entire-api
 (register first, then state when it changed, events and permissions;
 retried with livestream's delay and classifier; a request over the
 session's pending cap is answered in the terminals only, and a full
-control log stops the events and requests, not the state or presence),
+control log stops the events and requests, not the state or presence;
+bounded in a long outage: the latest state only, register and
+permissions never dropped, the newest 1,000 control events, the oldest
+past that dropped and counted, and the terminals told the count once a
+call goes through again),
 the heartbeat (presence only, every
 15 s on its own goroutine), each terminal's reader and writer on the
 message list (one numbered list, the newest 5,000 entries plus the open

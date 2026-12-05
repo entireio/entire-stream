@@ -187,7 +187,8 @@ func or(s, fallback string) string {
 	return s
 }
 
-// event appends a control event, in order with the host's other calls.
+// event appends a control event, in order with the host's other calls (the
+// first dropped in a long outage: callQueue.addEvent).
 func (h *host) event(kind string, body any) {
 	data, err := json.Marshal(body)
 	if err != nil {
@@ -195,7 +196,10 @@ func (h *host) event(kind string, body any) {
 	}
 	h.nEvent++
 	ev := livestream.HostEvent{Key: fmt.Sprintf("e%d", h.nEvent), Kind: kind, Body: data, At: h.cfg.Clock.Now()}
-	h.callAPI(kind, func(ctx context.Context) error {
+	if h.quiet {
+		return
+	}
+	h.calls.addEvent(kind, func(ctx context.Context) error {
 		if h.logFull.Load() {
 			return nil // the session's control log is full: dropped
 		}

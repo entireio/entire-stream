@@ -24,6 +24,7 @@ type queueRig struct {
 	sent  []string
 	waits []string
 	final []string
+	drops []int
 	ctx   context.Context
 }
 
@@ -48,6 +49,11 @@ func newQueueRig(t *testing.T) *queueRig {
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			r.final = append(r.final, what+": "+err.Error())
+		},
+		func(n int) {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			r.drops = append(r.drops, n)
 		})
 	ctx, cancel := context.WithCancel(t.Context())
 	r.ctx = ctx
@@ -155,5 +161,59 @@ func TestCallQueueDrainIsBounded(t *testing.T) {
 	r.clock.Advance(5 * time.Second)
 	if <-drained {
 		t.Fatal("drained with a call hanging")
+	}
+}
+
+// In a long outage the waiting events are bounded: past maxQueuedEvents
+// the oldest waiting is dropped (the one in flight is not), register,
+// permissions and the latest state are kept, the rest goes out in order
+// once entire-api is back, and the drop is told once, with its count.
+func TestCallQueueBoundsEventsInAnOutage(t *testing.T) {
+	t.Parallel()
+	r := newQueueRig(t)
+	r.q.addEvent("e0", r.call("e0", errRetry)) // in flight, failing: the outage
+	r.clock.WaitForWaiters(t, 1)
+	r.q.add("register", r.call("register"))
+	const over = 5
+	for i := 1; i <= maxQueuedEvents+over; i++ {
+		if i == 3 {
+			r.q.add("permission r1", r.call("permission r1"))
+			r.q.replaceState(r.call("state"))
+		}
+		what := fmt.Sprintf("e%d", i)
+		r.q.addEvent(what, r.call(what))
+	}
+	r.q.mu.Lock()
+	events := 0
+	for _, c := range r.q.calls {
+		if c.event {
+			events++
+		}
+	}
+	waiting, dropped := len(r.q.calls), r.q.nDropped
+	r.q.mu.Unlock()
+	if events != maxQueuedEvents+1 || waiting != maxQueuedEvents+4 || dropped != over {
+		t.Fatalf("waiting %d calls, %d events (one in flight), %d dropped", waiting, events, dropped)
+	}
+	r.clock.Advance(3 * time.Second)
+	if !r.q.drain(time.Minute) {
+		t.Fatal("not drained")
+	}
+	r.q.addEvent("after", r.call("after")) // nothing more dropped: nothing more said
+	if !r.q.drain(time.Minute) {
+		t.Fatal("not drained")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	want := []string{"e0", "e0", "register", "permission r1", "state"}
+	for i := over + 1; i <= maxQueuedEvents+over; i++ {
+		want = append(want, fmt.Sprintf("e%d", i))
+	}
+	want = append(want, "after")
+	if fmt.Sprint(r.sent) != fmt.Sprint(want) {
+		t.Fatalf("sent %d calls, starting %v", len(r.sent), r.sent[:min(len(r.sent), 8)])
+	}
+	if fmt.Sprint(r.drops) != fmt.Sprint([]int{over}) {
+		t.Fatalf("told drops %v, want [%d] once", r.drops, over)
 	}
 }

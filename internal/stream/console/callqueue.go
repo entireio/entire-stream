@@ -10,7 +10,15 @@ import (
 // callQueue sends the host's calls to entire-api in order (register, then
 // state, events and permissions as they happen), each retried until it
 // succeeds or is refused for good; replaceState keeps only the latest
-// state. It never blocks the host's loop: add and replaceState only queue.
+// state. It never blocks the host's loop: add, addEvent and replaceState
+// only queue.
+//
+// During a long outage the queue is bounded by kind: the state is one call
+// at most (replaceState), register and the permission calls are never
+// dropped (few, and answering depends on them), and the control events
+// keep the newest maxQueuedEvents: past that the oldest waiting event is
+// dropped and counted, and once a call goes through again dropped is told
+// how many, once.
 type callQueue struct {
 	clock clock
 	// delay is the wait before retry n of a call (its Retry-After, or 0):
@@ -22,31 +30,56 @@ type callQueue struct {
 	after func(err error) time.Duration
 	// refused gets a call refused for good (from the queue's goroutine).
 	refused func(what string, err error)
+	// dropped gets the number of events dropped since the last call that
+	// went through, after the next one does (from the queue's goroutine).
+	dropped func(n int)
 
 	mu       sync.Mutex
 	calls    []queuedCall
 	next     uint64 // the next call's id
 	inFlight uint64 // the id of the call being sent, 0 when none
+	nDropped int    // events dropped since a call last went through
 	stopped  bool
 	wake     chan struct{}
 	idle     chan struct{} // closed while no call waits, then replaced
 }
 
 type queuedCall struct {
-	id   uint64
-	what string
-	call func(context.Context) error
+	id    uint64
+	what  string
+	call  func(context.Context) error
+	event bool // a control event: dropped first in a long outage
 }
+
+// maxQueuedEvents bounds the control events waiting (the one in flight
+// aside). A session makes a few per turn (turn.start, turn.end) and per
+// terminal attached or detached, so 1,000 hold hours of a busy session
+// offline, in some 100 KB; past that the page's history of the outage is
+// already partial and the newest events matter most (the state, sent
+// apart, says where the session is). Dropping the oldest keeps the rest in
+// order and the newest context.
+const maxQueuedEvents = 1000
 
 func newCallQueue(c clock, delay func(int, time.Duration) time.Duration, retry func(error) bool,
-	after func(error) time.Duration, refused func(string, error)) *callQueue {
+	after func(error) time.Duration, refused func(string, error), dropped func(int)) *callQueue {
 	idle := make(chan struct{})
 	close(idle)
-	return &callQueue{clock: c, delay: delay, retry: retry, after: after, refused: refused, wake: make(chan struct{}, 1), idle: idle}
+	return &callQueue{clock: c, delay: delay, retry: retry, after: after, refused: refused, dropped: dropped,
+		wake: make(chan struct{}, 1), idle: idle}
 }
 
-// add queues call, named what.
+// add queues call, named what; it is never dropped but by stop.
 func (q *callQueue) add(what string, call func(context.Context) error) {
+	q.push(queuedCall{what: what, call: call})
+}
+
+// addEvent queues call, a control event named what: past maxQueuedEvents
+// waiting, the oldest waiting is dropped and counted.
+func (q *callQueue) addEvent(what string, call func(context.Context) error) {
+	q.push(queuedCall{what: what, call: call, event: true})
+}
+
+func (q *callQueue) push(c queuedCall) {
 	q.mu.Lock()
 	if q.stopped {
 		q.mu.Unlock()
@@ -57,12 +90,34 @@ func (q *callQueue) add(what string, call func(context.Context) error) {
 		q.idle = make(chan struct{})
 	default:
 	}
+	if c.event {
+		q.dropOldestEvent()
+	}
 	q.next++
-	q.calls = append(q.calls, queuedCall{q.next, what, call})
+	c.id = q.next
+	q.calls = append(q.calls, c)
 	q.mu.Unlock()
 	select {
 	case q.wake <- struct{}{}:
 	default:
+	}
+}
+
+// dropOldestEvent drops the oldest waiting event when maxQueuedEvents
+// wait, making room for one more. Called with mu held.
+func (q *callQueue) dropOldestEvent() {
+	waiting, oldest := 0, -1
+	for i, c := range q.calls {
+		if c.event && c.id != q.inFlight {
+			waiting++
+			if oldest < 0 {
+				oldest = i
+			}
+		}
+	}
+	if waiting >= maxQueuedEvents {
+		q.calls = slices.Delete(q.calls, oldest, oldest+1)
+		q.nDropped++
 	}
 }
 
@@ -115,9 +170,11 @@ func (q *callQueue) run(ctx context.Context) {
 		c := q.calls[0]
 		q.inFlight = c.id
 		q.mu.Unlock()
+		sent := false // entire-api took it: it is reachable again
 		for n := 1; ; n++ {
 			err := c.call(ctx)
 			if err == nil || ctx.Err() != nil {
+				sent = err == nil
 				break
 			}
 			if !q.retry(err) {
@@ -128,6 +185,15 @@ func (q *callQueue) run(ctx context.Context) {
 			case <-ctx.Done():
 				return
 			case <-q.clock.After(q.delay(n, q.after(err))):
+			}
+		}
+		if sent {
+			q.mu.Lock()
+			dropped := q.nDropped
+			q.nDropped = 0
+			q.mu.Unlock()
+			if dropped > 0 && q.dropped != nil {
+				q.dropped(dropped) // unlocked (it may wait for the host's loop), before the call leaves: drain sees it said
 			}
 		}
 		q.mu.Lock()
