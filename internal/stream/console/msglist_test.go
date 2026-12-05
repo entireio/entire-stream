@@ -60,6 +60,9 @@ func TestMsgListSlowTerminalCatchesUp(t *testing.T) {
 	if got := fmt.Sprint(texts(out[1:])); got != "[7 8 9 10 11]" {
 		t.Fatalf("catch-up entries %s", got)
 	}
+	if out[0].Replayed != len(out)-1 {
+		t.Fatalf("the state says %d entries of history follow, want %d", out[0].Replayed, len(out)-1)
+	}
 	l.add(textMsg("12"))
 	if out, _, _ := l.read(mark, nil); fmt.Sprint(texts(out)) != "[12]" {
 		t.Fatalf("after catching up %v", texts(out))
@@ -132,5 +135,29 @@ func TestMsgListStatusOnlyOnChange(t *testing.T) {
 	l.add(wireMsg{Type: msgStatus, Status: &st})
 	if l.next != 2 {
 		t.Fatalf("%d entries, want 1", l.next-1)
+	}
+}
+
+// A reader that fell behind gets, in the state, every permission it saw
+// open and still open (it saw it at or before its bookmark, and only a
+// bookmark before the kept entries catches up), and each entry after the
+// state counted as history: the open permission it never saw, its
+// statuses left out.
+func TestMsgListCatchUpCountsTheHistory(t *testing.T) {
+	t.Parallel()
+	l := newMsgList(3)
+	l.add(wireMsg{Type: msgPermission, Permission: &PermissionView{RequestID: "seen", Tool: "Bash"}})
+	_, mark, _ := l.read(fresh, nil)
+	for i := range 4 {
+		l.add(textMsg(strconv.Itoa(i)))
+	}
+	l.add(wireMsg{Type: msgPermission, Permission: &PermissionView{RequestID: "unseen", Tool: "Bash"}})
+	l.add(wireMsg{Type: msgStatus, Status: &StatusView{Phase: phaseIdle}})
+	out, _, _ := l.read(mark, nil)
+	if len(out[0].Lines) != 1 || out[0].Lines[0].Permission.RequestID != "seen" {
+		t.Fatalf("the state lists %v, want the one seen", texts(out[0].Lines))
+	}
+	if got := fmt.Sprint(texts(out[1:])); got != "[3 perm:unseen:]" || out[0].Replayed != 2 {
+		t.Fatalf("history %s, counted %d", got, out[0].Replayed)
 	}
 }

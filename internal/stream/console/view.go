@@ -413,7 +413,10 @@ func (v *view) render(m wireMsg) {
 		for _, p := range m.Lines {
 			v.showPermission(p.Permission)
 		}
-		v.replaying = m.Replayed // the history follows
+		// The history follows. Set after the sweep above, not before: the
+		// permissions it ends were shown here live, and their resolution
+		// (while this terminal lagged) makes the next bare y/n late.
+		v.replaying = m.Replayed
 	case msgLine:
 		v.showLine(m.Line)
 	case msgPermission:

@@ -4,8 +4,9 @@ package console
 //
 // Host → terminal: state first (the status, the permissions still open
 // from before the kept entries and how many entries it replays; again
-// after falling behind), then the message list's entries (line, permission, status), and last ended (the
-// session ended: Code) or detached (this terminal left).
+// after falling behind), then the message list's entries (line,
+// permission, status), and last ended (the session ended: Code) or
+// detached (this terminal left).
 // Terminal → host: prompt, answer, interrupt, detach, end_when_idle (its
 // input, no terminal, ended: end the session once no turn runs).
 
