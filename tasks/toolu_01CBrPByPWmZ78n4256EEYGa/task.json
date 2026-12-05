@@ -1,0 +1,14 @@
+{
+  "tool_use_id": "toolu_01CBrPByPWmZ78n4256EEYGa",
+  "agent_id": "af341a11ad319a2ac",
+  "task_description": "Spec review Task 4.1",
+  "token_usage": {
+    "input_tokens": 36,
+    "cache_creation_tokens": 120961,
+    "cache_read_tokens": 1950567,
+    "output_tokens": 13405,
+    "api_call_count": 18
+  },
+  "started_at": "2026-12-04T21:24:33.441097-08:00",
+  "completed_at": "2026-12-04T21:26:56.680315-08:00"
+}
