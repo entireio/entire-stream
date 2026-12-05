@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -147,12 +146,38 @@ type OwnConfig struct {
 	Keep    []string  // the variables of this environment the background run keeps besides ownEnvNames: the agent's home (CLAUDE_CONFIG_DIR)
 }
 
-// OptInFile is what makes a checkout one whose agents may stream their own
-// session: the guide `entire stream init-agents` writes (agentguide's
-// GuideFile), which tells them how. Elsewhere an agent's ask is refused, so
-// a prompt injection can't start an upload in a repository whose owner
-// never opted in.
-const OptInFile = ".entire/stream-guide.md"
+// OptInKey is the git config key, in a clone's own config (.git/config:
+// no commit or clone carries it), that lets its agents stream their own
+// session; `entire stream init-agents` sets it (OptIn). Elsewhere an agent's
+// ask is refused, so a prompt injection can't start an upload in a clone
+// whose user never opted in, whatever the repository's files say.
+const OptInKey = "entire-stream.ownsession"
+
+// gitTrue is git's true, as `git config --type=bool` prints it.
+const gitTrue = "true"
+
+// OptedIn reports whether the clone at repo opted in (OptInKey true in its
+// own git config).
+func OptedIn(ctx context.Context, repo string) bool {
+	out, err := gitCmd(ctx, repo, "config", "--local", "--type=bool", "--get", OptInKey)
+	return err == nil && strings.TrimSpace(string(out)) == gitTrue
+}
+
+// OptIn records (on) or takes back the clone at repo's opt-in, in its own
+// git config, and reports whether that changed it.
+func OptIn(ctx context.Context, repo string, on bool) (bool, error) {
+	if OptedIn(ctx, repo) == on {
+		return false, nil
+	}
+	args := []string{"config", "--local", OptInKey, gitTrue}
+	if !on {
+		args = []string{"config", "--local", "--unset-all", OptInKey}
+	}
+	if _, err := gitCmd(ctx, repo, args...); err != nil {
+		return false, fmt.Errorf("record the opt-in in git config: %w", err)
+	}
+	return true, nil
+}
 
 // ownEnvNames and ownEnvPrefixes are the variables the background run gets
 // (and OwnConfig.Keep): what it and what it starts (entire, git, the
@@ -177,8 +202,8 @@ func StreamOwn(ctx context.Context, c OwnConfig) error {
 	if runtime.GOOS == "windows" {
 		return fmt.Errorf("streaming the %s session it runs in isn't supported on Windows yet: quit %s and run `entire stream %s:%s`", c.Agent, c.Program, c.Program, c.SessionID)
 	}
-	if _, err := os.Stat(filepath.Join(c.Repo, OptInFile)); err != nil {
-		return fmt.Errorf("%s streams its own session only in a repository that opted in: run `entire stream init-agents` here (it writes the agents' guide, %s), then ask again; or quit %s and run `entire stream %s:%s`", c.Agent, OptInFile, c.Program, c.Program, c.SessionID)
+	if !OptedIn(ctx, c.Repo) {
+		return fmt.Errorf("%s streams its own session only in a clone you opted in: run `entire stream init-agents` here (it records that in this clone's own git config, %s, which no commit carries), then ask again; or quit %s and run `entire stream %s:%s`", c.Agent, OptInKey, c.Program, c.Program, c.SessionID)
 	}
 	if h, ok := StreamedBy(c.Repo, c.SessionID); ok {
 		fmt.Fprintf(c.Out, "This %s session (%s) is already streaming to Entire (%s, pid %d).\n", c.Agent, c.SessionID, h.Command, h.PID)
