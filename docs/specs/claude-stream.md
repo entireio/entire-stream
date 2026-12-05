@@ -1279,9 +1279,12 @@ session host, and the terminal shows it.
    line editor shows a paste, live and in the history a reattached
    terminal is shown), but not again at the terminal whose line editor
    shows it as typed. As a terminal's view ends (detached, the session
-   ended, the host gone), the line editor's `> ` and a line left typed on
-   its row are cleared, so what the command prints then starts on a clean
-   line. At a terminal, bracketed paste is on: a paste of several
+   ended, the host gone), the line editor's `> ` and a line left typed,
+   every row of it (one wider than the terminal, the cursor anywhere in
+   it), are cleared, under the view's lock, so what the command prints
+   then starts on a clean line (best effort: a key typed after the view
+   ended is still echoed by the editor, whose reads end with the
+   process). At a terminal, bracketed paste is on: a paste of several
    lines stays on the line being typed (each break shown as ⏎) and Enter
    sends it as one prompt; a typed line that went past the line editor's
    4,096 characters (it drops the keys past them) is not sent, nor is a

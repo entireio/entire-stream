@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -143,62 +144,137 @@ func TestViewCtrlDDetaches(t *testing.T) {
 	}
 }
 
-// As the view ends (detached here), the editor's "> " and a line left
-// typed go: what the command prints next starts on a clean line, at its
-// first column.
+// As the view ends (detached here), the editor's "> " and the line left
+// typed go, every row of it, even one wider than the terminal with the
+// cursor moved back to its first row: what the command prints next
+// starts on a clean line, at its first column.
 func TestViewEndsOnACleanLine(t *testing.T) {
-	r, master := newPtyViewRig(t)
-	typeKeys(t, master, "half typed")
-	r.out.waitFor(t, "half typed")
-	r.say(wireMsg{Type: msgDetached}, "")
-	<-r.done
-	if line, col := lastScreenLine(r.out.String()); line != "" || col != 0 {
-		t.Fatalf("the view ended with %q on the cursor's line, at column %d", line, col)
+	for _, tc := range []struct {
+		name, typed, moves string
+		pos                int // the cursor's place in the line once the keys were handled
+	}{
+		{"one row", "half typed", "", 10},
+		{"wider than the terminal, the cursor back on its first row", strings.Repeat("x", 200), strings.Repeat("\x1b[D", 150), 50},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, master := newPtyViewRig(t)
+			typeKeys(t, master, tc.typed+tc.moves)
+			deadline := time.Now().Add(10 * time.Second)
+			for {
+				s, row, col := screenOf(r.out.String(), ptyWidth)
+				at := s.col + tc.pos
+				if strings.Contains(strings.Join(s.lines, ""), tc.typed) && row == s.row+at/ptyWidth && col == at%ptyWidth {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("the keys never reached the screen: %q", r.out.String())
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			r.say(wireMsg{Type: msgDetached}, "")
+			<-r.done
+			s, row, col := screenOf(r.out.String(), ptyWidth)
+			if col != 0 {
+				t.Fatalf("the cursor ended at column %d", col)
+			}
+			for i, l := range s.lines {
+				if i >= row && l != "" || strings.Contains(l, "x") || strings.Contains(l, "half") {
+					t.Fatalf("row %d still shows %q (the cursor on row %d): %q", i, l, row, s.lines)
+				}
+			}
+		})
 	}
 }
 
-// lastScreenLine is what a terminal shows on its cursor's line after out,
-// and the cursor's column: carriage returns, erase-line, cursor left and
-// right are applied; other escapes are ignored.
-func lastScreenLine(out string) (string, int) {
-	if i := strings.LastIndex(out, "\n"); i >= 0 {
-		out = out[i+1:]
+// ptyWidth is newPtyViewRig's terminal width.
+const ptyWidth = 80
+
+// screen is what a terminal of a width shows after an output.
+type screen struct {
+	lines    []string
+	row, col int // where the last "> " prompt's line starts
+}
+
+// screenOf plays out on a terminal width wide, with no scrolling: it
+// applies printable characters (wrapping at the width as xterm does),
+// carriage return, line feed, cursor up, down, left and right, erase in
+// line and below, and save and restore the cursor; other escapes are
+// ignored. It returns the screen, and the cursor's row and column; the
+// screen's own row and col are where its last "> " prompt starts.
+func screenOf(out string, width int) (s screen, row, col int) {
+	var grid [][]rune
+	put := func(r rune) {
+		for len(grid) <= row {
+			grid = append(grid, nil)
+		}
+		for len(grid[row]) <= col {
+			grid[row] = append(grid[row], ' ')
+		}
+		grid[row][col] = r
 	}
-	var screen []rune
-	col := 0
+	pending := false // the cursor past the last column: the next character wraps
+	savedRow, savedCol := 0, 0
+	s.row, s.col = -1, -1
 	for i := 0; i < len(out); i++ {
 		c := out[i]
 		switch {
 		case c == '\r':
-			col = 0
+			col, pending = 0, false
+		case c == '\n':
+			row, pending = row+1, false
+		case c == 0x1b && i+1 < len(out) && out[i+1] == '7':
+			savedRow, savedCol, i = row, col, i+1
+		case c == 0x1b && i+1 < len(out) && out[i+1] == '8':
+			row, col, pending, i = savedRow, savedCol, false, i+1
 		case c == 0x1b && i+1 < len(out) && out[i+1] == '[':
 			j := i + 2
 			for j < len(out) && (out[j] < 0x40 || out[j] > 0x7e) {
 				j++
 			}
 			if j == len(out) {
-				return string(screen), col
+				i = j
+				break
 			}
 			n, err := strconv.Atoi(out[i+2 : j])
-			if err != nil {
+			if err != nil || n == 0 {
 				n = 1
 			}
+			pending = false
 			switch out[j] {
-			case 'K':
-				screen = screen[:min(col, len(screen))]
+			case 'A':
+				row = max(row-n, 0)
+			case 'B':
+				row += n
+			case 'C':
+				col = min(col+n, width-1)
 			case 'D':
 				col = max(col-n, 0)
-			case 'C':
-				col += n
+			case 'K':
+				if row < len(grid) {
+					grid[row] = grid[row][:min(col, len(grid[row]))]
+				}
+			case 'J':
+				if row < len(grid) {
+					grid[row] = grid[row][:min(col, len(grid[row]))]
+					grid = grid[:row+1]
+				}
 			}
 			i = j
-		default:
-			for len(screen) <= col {
-				screen = append(screen, ' ')
+		case c >= 0x20:
+			if pending {
+				row, col, pending = row+1, 0, false
 			}
-			screen[col] = rune(c)
-			col++
+			if c == '>' && i+1 < len(out) && out[i+1] == ' ' {
+				s.row, s.col = row, col+2
+			}
+			put(rune(c))
+			if col++; col == width {
+				col, pending = width-1, true
+			}
 		}
 	}
-	return strings.TrimRight(string(screen), " "), col
+	for _, l := range grid {
+		s.lines = append(s.lines, strings.TrimRight(string(l), " "))
+	}
+	return s, row, col
 }

@@ -95,7 +95,7 @@ func (v *view) run() (int, error) {
 			line.SetBracketedPasteMode(true)
 			line.AutoCompleteCallback = v.watchLimit
 			defer line.SetBracketedPasteMode(false)
-			defer endEditor(line, v.out)
+			defer v.endEditor(line)
 			v.w, v.eol = line, "\r\n"
 			v.editor = true
 			// The editor wraps its lines at the terminal's size, kept up on
@@ -168,16 +168,31 @@ func (v *view) run() (int, error) {
 	}
 }
 
-// endEditor takes the editor's "> " prompt, and a line left typed on its
-// row, off the screen as the view ends: what the command prints then
+// endEditor takes the editor's "> " prompt and the line left typed, all
+// its rows, off the screen as the view ends: what the command prints then
 // (Detached: …, the host gone, the session's end) starts on a clean line.
 // The prompt goes first, under the editor's lock: one it draws later (its
-// next ReadLine) is empty.
-func endEditor(line *term.Terminal, out io.Writer) {
+// next ReadLine) is empty. Then the editor's own Write clears its rows up
+// to the edited line's first, wherever the cursor is in it, and marks that
+// spot (DECSC) before it redraws the line; back there (DECRC), erasing to
+// the screen's end takes every row of it. All under the view's lock, as
+// the view's other writes. Best effort: a key typed after the view ended
+// is still echoed by the editor, whose reads end only with the process.
+func (v *view) endEditor(line *term.Terminal) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
 	line.SetPrompt("")
-	_, _ = line.Write(nil)                 //nolint:errcheck // best effort: clears the prompt's rows, redraws the line typed
-	_, _ = io.WriteString(out, "\r\x1b[K") //nolint:errcheck // as above: the line typed off its row
+	_, _ = line.Write([]byte(saveCursor))                  //nolint:errcheck // best effort, as above
+	_, _ = io.WriteString(v.out, restoreCursor+eraseBelow) //nolint:errcheck // as above
 }
+
+// The escapes endEditor writes: save and restore the cursor (DECSC, DECRC),
+// erase from the cursor to the screen's end (ED).
+const (
+	saveCursor    = "\x1b7"
+	restoreCursor = "\x1b8"
+	eraseBelow    = "\x1b[J"
+)
 
 func (v *view) send(m wireMsg) {
 	v.sendMu.Lock()
