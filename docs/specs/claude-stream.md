@@ -1231,7 +1231,10 @@ session host, and the terminal shows it.
    the next output (the turn's result at the latest, whatever its
    reason), or when Claude's output ends; `<synthetic>`
    notices and automatic compactions are untouched), permission prompts
-   (`? #<n> Allow <tool>: <summary> [y/n]`; the first answer wins,
+   (`? #<n> Allow <tool>: <summary> [y/n]`, the summary the command,
+   file, pattern or URL, or for ExitPlanMode the plan's first line and how
+   many more (`Plan: add hello.txt (2 more lines)`), never its JSON, and
+   the same on the page; the first answer wins,
    everyone sees the outcome, `#<n> <tool>: allowed`), notices, failures
    with their fix (a sentence of its own, ending with a period: "Can't
    reach Entire; the session keeps running here. It reconnects by itself;

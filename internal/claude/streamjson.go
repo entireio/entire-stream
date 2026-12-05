@@ -5,6 +5,7 @@ import (
 	"hash/fnv"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -366,8 +367,8 @@ func blocks(raw json.RawMessage) []Block {
 }
 
 // permissionSummary is the one line a permission prompt shows: the
-// command, the file, the pattern or the URL, else the description, else the
-// input itself.
+// command, the file, the pattern or the URL, else the plan's first line
+// (ExitPlanMode's), else the description, else the input itself.
 func permissionSummary(description string, input json.RawMessage) string {
 	var in map[string]any
 	if json.Unmarshal(input, &in) != nil {
@@ -378,10 +379,42 @@ func permissionSummary(description string, input json.RawMessage) string {
 			return s
 		}
 	}
+	if plan, ok := in["plan"].(string); ok {
+		if s := planSummary(plan); s != "" {
+			return s
+		}
+	}
 	if description != "" {
 		return description
 	}
 	return string(input)
+}
+
+// planSummary is a plan's first line that says something, without its
+// Markdown heading marks, and how many lines more there are ("": an empty
+// plan).
+func planSummary(plan string) string {
+	var lines []string
+	for l := range strings.Lines(plan) {
+		if l = strings.TrimSpace(l); l != "" {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	first := strings.TrimSpace(strings.TrimLeft(lines[0], "#"))
+	if first == "" {
+		first = lines[0]
+	}
+	switch more := len(lines) - 1; more {
+	case 0:
+		return first
+	case 1:
+		return first + " (1 more line)"
+	default:
+		return first + " (" + strconv.Itoa(more) + " more lines)"
+	}
 }
 
 // ToolSummary is a tool call's one line, as permissionSummary.
