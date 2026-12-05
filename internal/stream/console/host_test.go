@@ -23,6 +23,7 @@ const (
 	testExit      = "/exit"
 	testRegister  = "register" // the fake API's register calls
 	testMode      = "default"
+	testOddMode   = "dontAsk" // a mode the page doesn't act in
 	testTool      = "Bash"
 )
 
@@ -681,8 +682,8 @@ func (a *fakeAPI) lastControl(t *testing.T) string {
 // it reports (a mode that asks on, bypass watch-only), mid-session too.
 // Once polling stops working (an older replica answering without
 // host/commands) control is not_supported again, and on at the next 200.
-// The terminals hear that the page can control the session once, at the
-// first 200.
+// The terminals hear that the page can control the session once, the first
+// time control is on.
 func TestHostReportsWebControl(t *testing.T) {
 	t.Parallel()
 	r := newHostRig(t, false)
@@ -718,6 +719,48 @@ func TestHostReportsWebControl(t *testing.T) {
 	}
 	if n != 1 {
 		t.Fatalf("the page's control said %d times, want once", n)
+	}
+}
+
+// The terminals say the page can control the session only once it can:
+// polling works and the mode lets the page act. A poll's 200 before any
+// turn reported a mode, or in bypass or a mode the page doesn't act in,
+// says nothing (the page can only End there); the first turn in a mode the
+// page acts in says it, once.
+func TestHostSaysWebControlOnlyWhenOn(t *testing.T) {
+	t.Parallel()
+	r := newHostRig(t, false)
+	n := 0
+	said := func() int { // all told so far (shown reads on from its last read)
+		for _, l := range r.shown() {
+			if l == "notice: "+noticeWebControl {
+				n++
+			}
+		}
+		return n
+	}
+	r.do(evPolling{true})
+	if n := said(); n != 0 {
+		t.Fatalf("said %d times while waiting for the mode", n)
+	}
+	r.do(evReport{Report{Kind: ReportTurnStart, PermissionMode: modeBypass}})
+	r.do(evPolling{false}, evPolling{true})
+	if n := said(); n != 0 {
+		t.Fatalf("said %d times in bypass", n)
+	}
+	r.do(evReport{Report{Kind: ReportTurnEnd, Reason: TurnCompleted}}, evReport{Report{Kind: ReportTurnStart, PermissionMode: testOddMode}})
+	if n := said(); n != 0 {
+		t.Fatalf("said %d times in an unknown mode", n)
+	}
+	r.do(evReport{Report{Kind: ReportTurnEnd, Reason: TurnCompleted}}, evReport{Report{Kind: ReportTurnStart, PermissionMode: testMode}})
+	if n := said(); n != 1 {
+		t.Fatalf("said %d times once control was on, want once", n)
+	}
+	r.do(evPolling{false}, evPolling{true}, evReport{Report{Kind: ReportTurnEnd, Reason: TurnCompleted}},
+		evReport{Report{Kind: ReportTurnStart, PermissionMode: modeBypass}}, evReport{Report{Kind: ReportTurnEnd, Reason: TurnCompleted}},
+		evReport{Report{Kind: ReportTurnStart, PermissionMode: testMode}})
+	if n := said(); n != 1 {
+		t.Fatalf("said %d times, want once", n)
 	}
 }
 

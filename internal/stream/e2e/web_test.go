@@ -13,7 +13,8 @@ import (
 )
 
 // webControlNotice is what the terminals say once the page can control
-// the session (its first poll worked).
+// the session (the first time control is on: its poll works and the mode
+// lets the page act).
 const webControlNotice = "- This session can also be controlled from its page on entire.com."
 
 // waitControl waits for session id's control: off with reason, or on for
@@ -56,13 +57,14 @@ func TestConsoleWebControlFollowsTheMode(t *testing.T) {
 	x.send("odd")
 	r.waitControl(id, "unknown_mode")
 	x.send("/exit")
-	if code := x.exit(); code != 0 {
-		t.Fatalf("exit %d; printed:\n%s", code, x.out)
+	if code := x.exit(); code != 0 || strings.Contains(x.out.String(), webControlNotice) {
+		t.Fatalf("exit %d (the page never could control it, so no notice); printed:\n%s", code, x.out)
 	}
 }
 
 // Launched with --dangerously-skip-permissions, Claude starts and runs; the
-// page waits for a mode, then watches only once the turn reports bypass.
+// page waits for a mode, then watches only once the turn reports bypass;
+// the terminal never says the page can control the session.
 func TestConsoleBypassAtLaunchWatchesOnly(t *testing.T) {
 	r := newRig(t, streamtest.ClaudeScenario{PermissionMode: "bypassPermissions", Turns: map[string][]streamtest.FakeStep{"*": {{Text: "done"}}}})
 	x := r.start("claude", "--console", "--", "--dangerously-skip-permissions")
@@ -73,8 +75,8 @@ func TestConsoleBypassAtLaunchWatchesOnly(t *testing.T) {
 	x.see("done")
 	r.waitControl(id, "bypass")
 	x.send("/exit")
-	if code := x.exit(); code != 0 {
-		t.Fatalf("exit %d; printed:\n%s", code, x.out)
+	if code := x.exit(); code != 0 || strings.Contains(x.out.String(), webControlNotice) {
+		t.Fatalf("exit %d (in bypass the page can only End: no notice); printed:\n%s", code, x.out)
 	}
 }
 
