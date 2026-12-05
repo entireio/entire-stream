@@ -38,6 +38,10 @@ const claudeUsage = "entire stream claude [--context NAME] [-- claude-args...]"
 const claudeAbout = `Runs Claude in this terminal and streams the session to Entire while it
 runs. Arguments after -- go to Claude.
 
+Run by Claude itself (asked to stream its session), with nothing after it,
+it streams the session Claude runs it in, from its start, and returns with
+the link; the session closes when Claude quits.
+
 Examples:
   entire stream claude
   entire stream claude -- --resume <session-id>
@@ -85,6 +89,9 @@ func Run(ctx context.Context, args []string, in io.Reader, out, errout io.Writer
 	}
 	if err != nil {
 		return fmt.Errorf("parse stream claude flags: %w", err)
+	}
+	if err := ownRun(ctx, o, out, errout); !errors.Is(err, errNoOwn) {
+		return err
 	}
 	claudeBin, err := exec.LookPath(claudeBinName)
 	if err != nil {

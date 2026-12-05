@@ -104,6 +104,14 @@ func LiveEnv(t *testing.T, dir, fakeClaude, api, home string) {
 	t.Setenv(CodexHomeEnv, filepath.Join(home, "codex-home"))   // nor Codex's
 	t.Setenv(xdgDataHomeEnv, filepath.Join(home, "data-home"))  // nor OpenCode's
 	CursorEnv(t)                                                // never the developer's Cursor folders
+	// Not run by an agent, even when the tests are (an agent's command for
+	// its own session takes another path): the agents' markers are cleared.
+	// Nor through the Entire CLI: with its version set and an agent above
+	// the tests (they run in one), a launch reads as that agent's run whose
+	// marker an older CLI dropped.
+	for _, name := range []string{"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PID", "CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_SANDBOX", "OPENCODE", "OPENCODE_SESSION_ID", "OPENCODE_PID", "PI_CODING_AGENT", "ENTIRE_CLI_VERSION"} {
+		t.Setenv(name, "")
+	}
 	t.Setenv(apiEnv, api)
 	t.Setenv(repoIDEnv, repoID)
 	t.Chdir(dir)
@@ -407,3 +415,13 @@ func HoldSession(t *testing.T, dir, id, holder string) int {
 const KindRecords = "records"
 
 const cursorCmd = "cursor"
+
+// OptIn makes checkout dir one whose agents may stream their own session:
+// it sets the opt-in in its own git config (agentrun.OptInKey), as
+// `entire stream init-agents` does.
+func OptIn(t *testing.T, dir string) {
+	t.Helper()
+	if out, err := exec.CommandContext(t.Context(), "git", "-C", dir, "config", "--local", "entire-stream.ownsession", "true").CombinedOutput(); err != nil {
+		t.Fatalf("opt in: %v\n%s", err, out)
+	}
+}

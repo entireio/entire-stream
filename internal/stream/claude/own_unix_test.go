@@ -1,0 +1,327 @@
+//go:build unix
+
+package claude
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/entireio/entire-stream/internal/stream/agentrun"
+	"github.com/entireio/entire-stream/internal/stream/streamtest"
+)
+
+// ownID is the session the fake Claude runs.
+const ownID = "6c1f3a52-0d4e-4c8b-9a21-5b7e2f9d3c10"
+
+// ownEnv is a checkout with a Claude transcript of ownID (lines 1 to 3)
+// and an ingest: what a Claude asked to stream its session runs in.
+type ownEnv struct {
+	dir, home, transcript string
+	in                    *streamtest.Ingest
+}
+
+func newOwnEnv(t *testing.T) ownEnv {
+	t.Helper()
+	dir := streamtest.Checkout(t)
+	repo, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, api := streamtest.NewIngest(t)
+	home := filepath.Join(t.TempDir(), "claude-home")
+	// A run that wrongly launches claude launches this one, never the
+	// developer's own.
+	fake := streamtest.Script(t, claudeBinName, "echo fake claude launched\nexit 3\n")
+	streamtest.LiveEnv(t, dir, fake, api, home)
+	streamtest.OptIn(t, dir)
+	store := filepath.Join(home, "projects", streamtest.ClaudeProjectDir(repo))
+	if err := os.MkdirAll(store, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	e := ownEnv{dir: repo, home: home, transcript: filepath.Join(store, ownID+".jsonl"), in: in}
+	streamtest.AppendTo(t, e.transcript, streamtest.ClaudeLine(repo, ownID, 1), streamtest.ClaudeLine(repo, ownID, 2), streamtest.ClaudeLine(repo, ownID, 3))
+	t.Setenv(mainEnv, "1")
+	t.Setenv(claudeCodeEnv, "1")
+	t.Setenv(claudeIDEnv, ownID)
+	return e
+}
+
+// claudeWindow is a fake Claude window (a script named claude) that runs
+// `entire stream claude args...` as Claude's shell tool would, writes its
+// output and exit code to out and code, then stays open until killed.
+type claudeWindow struct {
+	cmd       *exec.Cmd
+	out, code string
+}
+
+func openClaudeWindow(t *testing.T, args ...string) *claudeWindow {
+	t.Helper()
+	return openWindowRecorded(t, interactiveRecord(ownID), args...)
+}
+
+// interactiveRecord is Claude's record of a window someone types into,
+// running session id.
+func interactiveRecord(id string) string {
+	return `{"sessionId":"` + id + `","kind":"interactive","entrypoint":"cli"}`
+}
+
+// openWindowRecorded is a fake Claude window whose record (sessions/<pid>.json
+// under Claude's home, body record; "" for none) is written before it runs
+// `entire stream claude args...`, as a real Claude's is from its start.
+func openWindowRecorded(t *testing.T, record string, args ...string) *claudeWindow {
+	t.Helper()
+	base := t.TempDir()
+	w := &claudeWindow{out: filepath.Join(base, "out"), code: filepath.Join(base, "code")}
+	recorded := filepath.Join(base, "recorded")
+	script := streamtest.Script(t, claudeBinName, `until [ -e '`+recorded+`' ]; do sleep 0.05; done
+"$BIN" claude "$@" > '`+w.out+`' 2>&1
+echo $? > '`+w.code+`'
+while :; do sleep 1; done # stays open as the agent's program (exec would make its pid another program's)
+`)
+	w.cmd = exec.CommandContext(t.Context(), script, args...)
+	w.cmd.Env = append(os.Environ(), "BIN="+os.Args[0])
+	if err := w.cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(w.quit)
+	if record != "" {
+		sessions := filepath.Join(os.Getenv(streamtest.ClaudeHomeEnv), "sessions")
+		if err := os.MkdirAll(sessions, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(sessions, strconv.Itoa(w.cmd.Process.Pid)+".json"), []byte(record), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(recorded, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+// result waits for the command the window ran and returns its output and
+// exit code.
+func (w *claudeWindow) result(t *testing.T) (string, string) {
+	t.Helper()
+	streamtest.WaitFor(t, "the command Claude ran to return", func() bool {
+		_, err := os.Stat(w.code)
+		return err == nil
+	})
+	out, _ := os.ReadFile(w.out)   //nolint:errcheck // empty when missing
+	code, _ := os.ReadFile(w.code) //nolint:errcheck // as above
+	return string(out), strings.TrimSpace(string(code))
+}
+
+// quit closes the window: killed and reaped (an unreaped process still
+// reads as running).
+func (w *claudeWindow) quit() {
+	_ = w.cmd.Process.Kill() //nolint:errcheck // it may have exited
+	_ = w.cmd.Wait()         //nolint:errcheck // killed
+}
+
+// Claude, asked to stream its session, runs `entire stream claude`: the
+// command returns at once with the link, the session's transcript so far
+// is streamed, then what follows, and quitting Claude closes it.
+func TestClaudeRunByClaudeStreamsItsOwnSession(t *testing.T) {
+	e := newOwnEnv(t)
+	w := openClaudeWindow(t)
+	out, code := w.result(t)
+	if code != "0" || !strings.HasPrefix(out, "Streaming this Claude session ("+ownID+") to Entire: live: session "+ownID+" at ") || !strings.Contains(out, "It closes when claude quits. To stop streaming sooner: kill ") {
+		t.Fatalf("exit %s, printed %q", code, out)
+	}
+	streamtest.WaitFor(t, "the transcript so far", func() bool { return len(e.in.Events(ownID)) >= 4 }) // open + 3 lines
+	streamtest.AppendTo(t, e.transcript, streamtest.ClaudeLine(e.dir, ownID, 4))
+	streamtest.WaitFor(t, "the line written after", func() bool { return len(e.in.Events(ownID)) >= 5 })
+	if got := e.in.Stored(ownID); got[0] != streamtest.KindOpen || got[len(got)-1] == streamtest.KindClose {
+		t.Fatalf("stored %v before Claude quit", got)
+	}
+	w.quit()
+	streamtest.WaitFor(t, "the session's close", func() bool {
+		got := e.in.Stored(ownID)
+		return len(got) > 0 && got[len(got)-1] == streamtest.KindClose
+	})
+	streamtest.WaitFor(t, "the background run to end", func() bool {
+		_, streamed := agentrun.StreamedBy(e.dir, ownID)
+		return !streamed
+	})
+	logs := streamtest.StatusLogs(t, e.dir)
+	if !strings.Contains(logs, "which asked; it closes when that process exits") || !strings.Contains(logs, "exited: closing the session") {
+		t.Errorf("status log:\n%s", logs)
+	}
+}
+
+// Asked again while the session streams, it says so and starts nothing.
+func TestClaudeRunByClaudeTwiceSaysItIsStreaming(t *testing.T) {
+	e := newOwnEnv(t)
+	w := openClaudeWindow(t)
+	if out, code := w.result(t); code != "0" {
+		t.Fatalf("first: exit %s, printed %q", code, out)
+	}
+	again := openClaudeWindow(t)
+	out, code := again.result(t)
+	if code != "0" || !strings.HasPrefix(out, "This Claude session ("+ownID+") is already streaming to Entire (entire stream claude (asked by Claude), pid ") {
+		t.Fatalf("second: exit %s, printed %q", code, out)
+	}
+	time.Sleep(500 * time.Millisecond)
+	if ids := e.in.StreamIDs(ownID); len(ids) != 1 {
+		t.Fatalf("streams %v, want one", ids)
+	}
+}
+
+// With claude arguments, `entire stream claude` run by Claude launches
+// claude as ever (not the session it runs in).
+func TestClaudeRunByClaudeWithArgumentsLaunches(t *testing.T) {
+	newOwnEnv(t)
+	o, err := parseClaudeFlags([]string{"--", "-p", "hi"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := ownSession(t.Context(), o, os.Getenv); ok || err != nil {
+		t.Fatal("a run with claude arguments was taken for Claude's own session")
+	}
+}
+
+// Without the session's ID, it refuses, naming what is missing.
+func TestClaudeRunByClaudeWithoutSessionID(t *testing.T) {
+	e := newOwnEnv(t)
+	t.Setenv(claudeIDEnv, "")
+	w := openClaudeWindow(t)
+	out, code := w.result(t)
+	if code != "1" || !strings.Contains(out, claudeIDEnv) {
+		t.Fatalf("exit %s, printed %q", code, out)
+	}
+	if ids := e.in.IDs(); len(ids) != 0 {
+		t.Fatalf("streamed %v", ids)
+	}
+}
+
+// --context reaches the background run: the entire it asks for the token
+// is given that login.
+func TestClaudeRunByClaudeKeepsItsContext(t *testing.T) {
+	e := newOwnEnv(t)
+	asked := filepath.Join(t.TempDir(), "asked")
+	entire := streamtest.Script(t, "entire", `echo "$*" >> '`+asked+`'
+for a in "$@"; do [ "$a" = token ] && { echo tok-SECRET-123; exit 0; }; done; exit 2
+`)
+	t.Setenv("PATH", filepath.Dir(entire)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	w := openClaudeWindow(t, "--context", "work")
+	if out, code := w.result(t); code != "0" {
+		t.Fatalf("exit %s, printed %q", code, out)
+	}
+	streamtest.WaitFor(t, "the stream", func() bool { return len(e.in.Events(ownID)) >= 4 })
+	got, err := os.ReadFile(asked)
+	if err != nil || !strings.Contains(string(got), "--context work") {
+		t.Fatalf("entire was asked %q (%v), want --context work", got, err)
+	}
+}
+
+// A SIGTERM stops the background run and leaves the stream open; asked
+// again, the session resumes on the same stream from its last ack, with
+// what was written meanwhile, and quitting Claude then closes it.
+func TestClaudeRunByClaudeResumesAfterASignal(t *testing.T) {
+	e := newOwnEnv(t)
+	first := openClaudeWindow(t)
+	if out, code := first.result(t); code != "0" {
+		t.Fatalf("first: exit %s, printed %q", code, out)
+	}
+	streamtest.WaitFor(t, "the transcript so far", func() bool { return len(e.in.Events(ownID)) >= 4 })
+	h, ok := agentrun.StreamedBy(e.dir, ownID)
+	if !ok {
+		t.Fatal("no background run holds the session")
+	}
+	if err := syscall.Kill(h.PID, syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	streamtest.WaitFor(t, "the background run to stop", func() bool {
+		_, streamed := agentrun.StreamedBy(e.dir, ownID)
+		return !streamed
+	})
+	if got := e.in.Stored(ownID); got[len(got)-1] == streamtest.KindClose {
+		t.Fatalf("the signal closed the stream: %v", got)
+	}
+	before := len(e.in.Events(ownID))
+	streamtest.AppendTo(t, e.transcript, streamtest.ClaudeLine(e.dir, ownID, 4)) // written while nothing streams
+
+	again := openClaudeWindow(t)
+	if out, code := again.result(t); code != "0" || !strings.HasPrefix(out, "Streaming this Claude session ("+ownID+")") {
+		t.Fatalf("again: exit %s, printed %q", code, out)
+	}
+	streamtest.WaitFor(t, "the line written meanwhile", func() bool { return len(e.in.Events(ownID)) > before })
+	if ids := slices.Compact(e.in.StreamIDs(ownID)); len(ids) != 1 {
+		t.Fatalf("streams %v, want the one resumed", ids)
+	}
+	time.Sleep(500 * time.Millisecond)
+	if got := len(e.in.Events(ownID)) - before; got != 1 {
+		t.Fatalf("%d events after the resume, want the one line (none sent twice): %v\nlast: %s", got, e.in.Stored(ownID), e.in.Events(ownID)[len(e.in.Events(ownID))-1])
+	}
+	logs := streamtest.StatusLogs(t, e.dir)
+	if !strings.Contains(logs, "signalled: stopped streaming, the stream stays open") {
+		t.Errorf("status log:\n%s", logs)
+	}
+	again.quit()
+	streamtest.WaitFor(t, "the session's close", func() bool {
+		got := e.in.Stored(ownID)
+		return len(got) > 0 && got[len(got)-1] == streamtest.KindClose
+	})
+	streamtest.WaitFor(t, "the background run to end", func() bool { // it writes the stream state to the end
+		_, streamed := agentrun.StreamedBy(e.dir, ownID)
+		return !streamed
+	})
+}
+
+// Claude's record of its window decides: there must be one (Claude Code
+// writes it from its start), the window must run the session the command
+// was given, and be one someone types into; with a matching interactive
+// record it streams as ever.
+func TestClaudeRunByClaudeChecksClaudesRecordOfItsWindow(t *testing.T) {
+	for _, tc := range []struct {
+		name, record, want string
+	}{
+		{"no record", "", "doesn't record which session claude (pid "},
+		{"another session", interactiveRecord("0d0d0d0d-0000-4000-8000-000000000000"), "runs session 0d0d0d0d-0000-4000-8000-000000000000, not " + ownID},
+		{"claude -p", `{"sessionId":"` + ownID + `","kind":"interactive","entrypoint":"sdk-cli"}`, "only a Claude Code session you are typing into can stream itself"},
+		{"a background agent", `{"sessionId":"` + ownID + `","kind":"bg","entrypoint":"cli"}`, "only a Claude Code session you are typing into can stream itself"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newOwnEnv(t)
+			out, code := openWindowRecorded(t, tc.record).result(t)
+			if code != "1" || !strings.Contains(out, tc.want) {
+				t.Fatalf("exit %s, printed %q", code, out)
+			}
+			if ids := e.in.IDs(); len(ids) != 0 {
+				t.Fatalf("streamed %v", ids)
+			}
+		})
+	}
+	t.Run("this session, typed into", func(t *testing.T) {
+		e := newOwnEnv(t)
+		out, code := openWindowRecorded(t, interactiveRecord(ownID)).result(t)
+		if code != "0" || !strings.HasPrefix(out, "Streaming this Claude session ("+ownID+")") {
+			t.Fatalf("exit %s, printed %q", code, out)
+		}
+		streamtest.WaitFor(t, "the stream", func() bool { return len(e.in.Events(ownID)) >= 4 })
+	})
+}
+
+// In a clone that didn't opt in, Claude's ask to stream its session is
+// refused, and nothing streams.
+func TestClaudeRunByClaudeInACloneThatDidntOptIn(t *testing.T) {
+	e := newOwnEnv(t)
+	if out, err := exec.CommandContext(t.Context(), "git", "-C", e.dir, "config", "--local", "--unset", agentrun.OptInKey).CombinedOutput(); err != nil {
+		t.Fatalf("unset: %v\n%s", err, out)
+	}
+	out, code := openClaudeWindow(t).result(t)
+	if code != "1" || !strings.Contains(out, "only in a clone you opted in") {
+		t.Fatalf("exit %s, printed %q", code, out)
+	}
+	if ids := e.in.IDs(); len(ids) != 0 {
+		t.Fatalf("streamed %v", ids)
+	}
+}

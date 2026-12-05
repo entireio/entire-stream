@@ -100,7 +100,16 @@ func runInitAgents(ctx context.Context, args []string, out, errout io.Writer) er
 	if err != nil {
 		return fmt.Errorf("%s: %w", initAgentsCmd, err)
 	}
-	if len(changes) == 0 {
+	// The opt-in that lets agents stream their own session is this clone's,
+	// in its own git config, never in a file a repository could carry.
+	optChanged, err := agentrun.OptIn(ctx, checkout.Repo, !*remove)
+	if err != nil {
+		return fmt.Errorf("%s: %w", initAgentsCmd, err)
+	}
+	if optChanged {
+		fmt.Fprintf(out, "%s %s in this clone's git config: agents %s stream their own session here\n", map[bool]string{false: "set", true: "unset"}[*remove], agentrun.OptInKey, map[bool]string{false: "may", true: "may no longer"}[*remove])
+	}
+	if len(changes) == 0 && !optChanged {
 		fmt.Fprintln(out, "nothing to change: the guide is already", map[bool]string{false: "in place", true: "out"}[*remove])
 	}
 	return nil

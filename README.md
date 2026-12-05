@@ -139,6 +139,10 @@ It writes:
 
 - `.entire/stream-guide.md`: the guide for agents. Rerunning
   `init-agents` replaces it.
+- `entire-stream.ownsession` in this clone's own git config (`.git/config`):
+  lets agents stream their own session when you ask ("Streaming a session
+  you already started"). Each clone opts in by itself; `--remove` takes it
+  back.
 - `AGENTS.md` and `CLAUDE.md`: a short block pointing to the guide, which
   Claude Code, Codex, OpenCode, Cursor, Droid and Pi read. Your text outside
   the block is kept.
@@ -192,9 +196,25 @@ To resume the most recent session instead, pass the agent's own option after
 for Codex, `--resume --last` for Droid (`entire stream claude -- --continue`).
 
 Session pickers and options that move the agent's session files are refused
-before the agent starts. A session started without `entire stream` isn't
-streamed: quit it and resume it under `entire stream`. Each agent's details
-are in [the spec](docs/specs/claude-stream.md#the-other-agents-commands).
+before the agent starts. Each agent's details are in
+[the spec](docs/specs/claude-stream.md#the-other-agents-commands).
+
+### Streaming a session you already started
+
+Started Claude Code without `entire stream`? In a clone where you've run
+`entire stream init-agents` (that opts it in, in its own git config, which
+no commit or clone carries), ask Claude to stream the
+session ("stream this session to Entire"), or run the command from its
+shell yourself (`!entire stream claude`). Claude runs `entire stream
+claude` with nothing after it, which streams the session you are in
+(`CLAUDE_CODE_SESSION_ID`), from its start, then live, and returns at once
+with the link and how to stop it; you keep working in the same session,
+and it closes when the `claude` it runs under exits. Elsewhere it is
+refused, so nothing an agent reads, and no file a repository ships, can
+start an upload where you haven't opted in. Only an interactive Claude session streams itself (not `claude
+-p` or a background agent). The other agents and Windows aren't supported
+yet. A session streamed this way can't receive messages from Entire later
+(stream doesn't hold its terminal).
 
 ## What is sent and who sees it
 
@@ -207,7 +227,8 @@ are in [the spec](docs/specs/claude-stream.md#the-other-agents-commands).
 - **Who sees it**: people with write access to the repository see its live
   sessions; with read access you see only your own.
 
-Nothing is sent for an agent you start without `entire stream`.
+Nothing is sent for an agent you start without `entire stream`, unless you
+ask it to stream its session (above).
 
 ## Troubleshooting
 
