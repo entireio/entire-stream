@@ -1385,8 +1385,9 @@ Claude Code records each of its processes (`sessions/<pid>.json` under its
 home, read by `claude.ReadWindowRecord`): when the window has a record, it
 must run the session the command was given, and be one someone types into
 (`interactive`, started from the terminal, `cli`), not `claude -p`, the SDK
-(`sdk-cli`) or a background agent (`bg`), which run unattended. An older
-Claude writes no record, and `CLAUDE_CODE_SESSION_ID` alone tells.
+(`sdk-cli`) or a background agent (`bg`), which run unattended. A window
+with no record (an older Claude) is refused too: nothing would tell whether
+someone types into it.
 
 OpenCode's runs use the opencode they run under (`ownOpenCode`: the
 executable of the nearest ancestor running opencode, its service or
