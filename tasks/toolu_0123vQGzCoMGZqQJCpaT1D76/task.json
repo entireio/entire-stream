@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_0123vQGzCoMGZqQJCpaT1D76",
+  "agent_id": "a4e23d361405b6250",
+  "subagent_type": "general-purpose",
+  "task_description": "Re-review compact dedupe",
+  "token_usage": {
+    "input_tokens": 20,
+    "cache_creation_tokens": 81805,
+    "cache_read_tokens": 818706,
+    "output_tokens": 7508,
+    "api_call_count": 10
+  },
+  "started_at": "2026-12-04T17:35:10.736401-08:00",
+  "completed_at": "2026-12-04T17:37:54.15528-08:00"
+}
