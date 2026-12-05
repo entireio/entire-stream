@@ -15,7 +15,8 @@ import (
 //
 // During a long outage the queue is bounded by kind: the state is one call
 // at most (replaceState), register and the permission calls are never
-// dropped (few, and answering depends on them), and the control events
+// dropped (answering depends on them; they are not bounded, but grow only
+// with the requests asked, at a person's pace), and the control events
 // keep the newest maxQueuedEvents: past that the oldest waiting event is
 // dropped and counted, and once a call goes through again dropped is told
 // how many, once.
@@ -31,7 +32,10 @@ type callQueue struct {
 	// refused gets a call refused for good (from the queue's goroutine).
 	refused func(what string, err error)
 	// dropped gets the number of events dropped since the last call that
-	// went through, after the next one does (from the queue's goroutine).
+	// went through, after the next call returns nil (from the queue's
+	// goroutine). The queue is strictly ordered, so that call is the one
+	// that waited longest: entire-api takes the host's calls again, and
+	// the events kept go out right after it.
 	dropped func(n int)
 
 	mu       sync.Mutex
@@ -57,7 +61,11 @@ type queuedCall struct {
 // offline, in some 100 KB; past that the page's history of the outage is
 // already partial and the newest events matter most (the state, sent
 // apart, says where the session is). Dropping the oldest keeps the rest in
-// order and the newest context.
+// order and the newest context. It can leave a turn.end or
+// terminal.detached without its start: entire-api takes each event on its
+// own (its model here, streamtest's consolemodel.go, pairs nothing: a
+// turn.end is keyed by its turn id, the first wins), and the state, not
+// the events, says whether a turn runs and how many terminals attach.
 const maxQueuedEvents = 1000
 
 func newCallQueue(c clock, delay func(int, time.Duration) time.Duration, retry func(error) bool,

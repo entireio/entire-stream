@@ -1207,6 +1207,18 @@ Missing features, gaps for less common options, and robustness.
     taken for another machine's, refused instead of waited out. Where:
     `internal/stream/console` (`takeover.go`, `run.go`).
 
+- **147. The page isn't told the events a long outage dropped.**
+    _(Console)_ What: tell the session's page that the host dropped
+    control events, and how many: a `host/state` field (the count since
+    the session started, sent with the latest state, which is never
+    dropped) or an event kind the viewer renders that the queue never
+    drops. Why: past the call queue's 1,000 waiting events the oldest are
+    dropped (`callqueue.go`); the terminals are told once entire-api takes
+    a call again, but the page shows the outage's history with silent
+    gaps (a turn.end without its turn.start). Where: entire-api (the field
+    or kind, and its model in `streamtest/consolemodel.go`), entire.io's
+    viewer, then `console/hoststate.go` and `host.go`.
+
 - **133. Two terminals starting the same session at once.** _(Console)_
     What: when a second `--console` of a session gets `already_running`
     naming this machine from its own host's registration (the first

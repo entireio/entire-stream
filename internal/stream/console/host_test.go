@@ -606,8 +606,34 @@ func TestHostTellsTheEventsDroppedInAnOutage(t *testing.T) {
 	if len(sent) != maxQueuedEvents+2 || sent[0] != "open r1 "+testTool+` "ls" redacted=false` || sent[1] != "terminal.attached {}" {
 		t.Fatalf("sent %d calls, starting %q", len(sent), sent[:3])
 	}
-	check(t, "shown", r.shown(), "notice: Entire was unreachable for a long while: 1 of this session's oldest activity events (turns, terminals) were dropped; its page misses them")
-	if !contains(r.log, "console: 1 control events dropped while entire-api was unreachable") {
+	check(t, "shown", r.shown(), "notice: Entire couldn't take this session's activity for a long while: 1 of its oldest events (turns, terminals, failures) were dropped; its page misses them")
+	if !contains(r.log, "console: 1 control events dropped while entire-api didn't take them") {
+		t.Fatalf("log %q", r.log)
+	}
+}
+
+// With the session's control log full, the events dropped in an outage
+// are logged but not told: the terminals already heard the log is full.
+func TestHostTellsNoDropsOnceTheLogIsFull(t *testing.T) {
+	t.Parallel()
+	r := newHostRig(t, true)
+	for range maxQueuedEvents/2 + 1 {
+		r.do(evTerminals{1}, evTerminals{-1})
+	}
+	r.h.logFull.Store(true)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { r.h.calls.run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	if !r.h.calls.drain(time.Minute) {
+		t.Fatal("not drained")
+	}
+	select {
+	case m := <-r.h.ev:
+		t.Fatalf("told %#v", m)
+	default:
+	}
+	if !contains(r.log, "console: 2 control events dropped while entire-api didn't take them") {
 		t.Fatalf("log %q", r.log)
 	}
 }
