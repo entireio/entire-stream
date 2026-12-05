@@ -52,15 +52,19 @@ func streamOwn(ctx context.Context, o claudeOptions, own agentrun.Own, out io.Wr
 	})
 }
 
-// checkWindow checks own against Claude Code's record of its window (an
-// older Claude writes none): the window must run that session, and be one
-// someone types into in a terminal, not `claude -p`, the SDK or a background
-// agent, which run unattended (a prompt injection there would stream the
-// session with no one to see it).
+// checkWindow checks own against Claude Code's record of its window: there
+// must be one (Claude Code writes it from its start; an older one writes
+// none, and then nothing tells whether the session is attended), the window
+// must run that session, and be one someone types into in a terminal, not
+// `claude -p`, the SDK or a background agent, which run unattended (a prompt
+// injection there would stream the session with no one to see it).
 func checkWindow(home string, own agentrun.Own) error {
 	rec, ok, err := agent.ReadWindowRecord(home, own.AgentPID)
-	if err != nil || !ok {
-		return nil //nolint:nilerr // no record to check against: CLAUDE_CODE_SESSION_ID alone tells
+	if err != nil {
+		return fmt.Errorf("the record of Claude's window: %w: %s", err, claudeOwnUsage)
+	}
+	if !ok {
+		return fmt.Errorf("this Claude Code doesn't record which session claude (pid %d) runs, nor whether someone types into it: %s", own.AgentPID, claudeOwnUsage)
 	}
 	if rec.SessionID != "" && rec.SessionID != own.SessionID {
 		return fmt.Errorf("claude (pid %d) runs session %s, not %s, which this command was given: %s", own.AgentPID, rec.SessionID, own.SessionID, claudeOwnUsage)
