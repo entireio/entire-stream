@@ -24,6 +24,9 @@ Trail A (`entire stream claude --console`, the page read-only):
       Two at once (subagents): `y 2` answers the second.
 - [ ] Ctrl-C mid-tool stops the turn only, and the terminal shows
       `(interrupted)`.
+- [ ] A long tool (`ping -c 120 127.0.0.1`), y, Ctrl-C (or the page's
+      Stop), then `/exit` (or End): a clean end, exit 0, no "Claude
+      exited" and no resume hint.
 - [ ] `/detach`, then `entire stream claude:<id> --console` from another
       folder; two terminals at once. A plain `entire stream claude:<id>`
       (no `--console`) doesn't attach: it is refused as already streamed.

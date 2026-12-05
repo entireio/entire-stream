@@ -91,11 +91,16 @@ func TestConsolePromptPermissionExit(t *testing.T) {
 	})
 }
 
-// Ctrl-C stops the running turn only: the session goes on.
-func TestConsoleCtrlCStopsTheTurn(t *testing.T) {
+func skipWithoutSIGINT(t *testing.T) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("no SIGINT to send a process on Windows")
 	}
+}
+
+// Ctrl-C stops the running turn only: the session goes on.
+func TestConsoleCtrlCStopsTheTurn(t *testing.T) {
+	skipWithoutSIGINT(t)
 	r := newRig(t, streamtest.ClaudeScenario{Turns: map[string][]streamtest.FakeStep{
 		"wait": {{Tool: "Bash", Input: "sleep 60", Block: true}},
 		"*":    {{Text: "still here"}},
@@ -122,6 +127,32 @@ func TestConsoleCtrlCStopsTheTurn(t *testing.T) {
 			}
 			break
 		}
+	}
+}
+
+// Ctrl-C stops a long tool's turn, then /exit: Claude (2.1.337) exits 1 at
+// its input's end after an interrupted turn. The host ended it, so the
+// session ends cleanly: exit 0, no "Claude exited", no resume hint.
+func TestConsoleExitAfterCtrlCIsClean(t *testing.T) {
+	skipWithoutSIGINT(t)
+	r := newRig(t, streamtest.ClaudeScenario{SoreAfterInterrupt: true, Turns: map[string][]streamtest.FakeStep{
+		"wait": {{Tool: "Bash", Input: "ping -c 120 127.0.0.1", Block: true}},
+	}})
+	x := r.start("claude", "--console")
+	x.see(startNotice)
+	x.send("wait")
+	x.see("* Bash ping -c 120 127.0.0.1")
+	if err := x.cmd.Process.Signal(os.Interrupt); err != nil {
+		t.Fatal(err)
+	}
+	id := r.sessionID()
+	r.waitKind(id, "turn.end")
+	x.send("/exit")
+	if code := x.exit(); code != 0 || strings.Contains(x.out.String(), "Claude exited") || strings.Contains(x.out.String(), "Resume it") {
+		t.Fatalf("exit %d; printed:\n%s", code, x.out)
+	}
+	if slices.Contains(r.kinds(id), "failure") {
+		t.Fatalf("control log %v has a failure", r.kinds(id))
 	}
 }
 

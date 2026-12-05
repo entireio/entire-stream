@@ -303,7 +303,7 @@ func (d *consoleDriver) Answer(a console.Answer) error {
 
 func (d *consoleDriver) Exit() console.Exit {
 	h := d.headless()
-	return console.Exit{Code: h.ExitCode(), LastLine: h.LastStderr(), Stopped: h.Stopped()}
+	return console.Exit{Code: h.ExitCode(), LastLine: h.LastStderr(), Stopped: h.Stopped() || h.Ended()}
 }
 
 // report maps the headless Claude's output to the console's terms.

@@ -109,8 +109,9 @@ type Task struct{ ID, Command string }
 type Subagent struct{ ID, Description, Type, ToolUseID string }
 
 // Exit is how the agent exited: its code and its last stderr line (raw: the
-// host redacts it); Stopped when the driver stopped it (an end it didn't
-// follow), so its code is the driver's doing.
+// host redacts it); Stopped when the driver stopped or ended it (an end it
+// didn't follow, or any exit once End began), so its code is the driver's
+// doing: an exit the host caused by ending is never a crash.
 type Exit struct {
 	Code     int
 	LastLine string

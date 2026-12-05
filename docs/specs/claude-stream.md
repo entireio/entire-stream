@@ -1335,7 +1335,11 @@ session host, and the terminal shows it.
    prompt sent counts as held, less the turns started, so a Claude that
    merged prompts into one turn is stopped rather than left to exit by
    itself; a turn that starts anyway once ending began is stopped at its
-   start. The page's End is the same end. Ctrl-C stops the
+   start. The page's End is the same end. An exit once ending began is
+   the end's doing, never `claude_exited`, whatever its status (Claude
+   2.1.337 exits 1 at its input's end after an interrupted turn): the
+   session ends cleanly and the command exits 0; an exit before the end
+   began stays a crash. Ctrl-C stops the
    running turn only (once per turn), or says "Nothing to stop; /exit
    ends the session".
 5. Reported to entire-api (wire: Appendix A of entire-api's console plan):
@@ -2092,6 +2096,7 @@ run the built binary with a fake `claude` and `entire` on `PATH` against
 | Registers first; a session not yet open is retried quietly | `console.TestHostRegistersFirst` |
 | Start, prompt, permission y, /exit end to end; the transcript stream opens and closes | `e2e.TestConsolePromptPermissionExit` |
 | Ctrl-C stops the turn only; `(interrupted)` once per interrupted turn | `console.TestHostInterrupt`, `e2e.TestConsoleCtrlCStopsTheTurn` |
+| An exit once ending began is never a crash (Claude exits 1 after an interrupted turn): `/exit` after Ctrl-C ends cleanly, exit 0, no resume hint; an exit before the end stays Claude's | `claude.TestHeadlessEndAfterAnInterruptIsOurs`, `TestHeadlessExitKeepsTheLastStderrLine`, `e2e.TestConsoleExitAfterCtrlCIsClean` |
 | Refused before Claude starts: another machine's host, a server without the console routes | `e2e.TestConsoleRefusedWhileRunningElsewhere`, `e2e.TestConsoleNeedsTheConsoleRoutes` |
 | A register's 404 "repo not in this region" (no code; a coded one is another refusal) refreshes the target once and registers there; still so, it says the repo is in another region with the fix, never "needs a newer Entire server"; a missing route still does | `livestream.TestRegisterHostNotInRegion`, `TestRegisterHostRefusals`, `console.TestFirstRegister`, `TestFirstRegisterSaysPlainly`, `TestOtherRegionSaysTheFix`, `e2e.TestConsoleRetriesARegion404sRegisterOnce`, `e2e.TestConsoleSaysTheRepoIsInAnotherRegion`, `e2e.TestConsoleNeedsTheConsoleRoutes` |
 | `/clear` refused in any case, `/reset` and `/new` too, `/exit` ends | `console.TestHostClearRefusedExitEnds`, `e2e.TestConsolePromptPermissionExit` |
