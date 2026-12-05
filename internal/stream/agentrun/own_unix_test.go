@@ -47,16 +47,15 @@ func streamOwnWith(t *testing.T, mode string) (string, error) {
 	return out.String(), err
 }
 
-// optedIn is a checkout whose agents may stream their own session: it has
-// OptInFile.
+// optedIn is a clone whose agents may stream their own session: OptInKey
+// set in its own git config.
 func optedIn(t *testing.T) string {
 	t.Helper()
 	repo := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(repo, filepath.Dir(OptInFile)), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(repo, OptInFile), []byte("guide"), 0o600); err != nil {
-		t.Fatal(err)
+	for _, args := range [][]string{{"init", "-q"}, {"config", "--local", OptInKey, "true"}} {
+		if out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
 	}
 	return repo
 }
@@ -164,13 +163,42 @@ func TestOwnEnvOf(t *testing.T) {
 	}
 }
 
-// In a checkout that didn't opt in (no agents' guide), an agent's ask to
-// stream its session is refused before anything starts.
-func TestStreamOwnRefusesACheckoutThatDidntOptIn(t *testing.T) {
+// In a clone that didn't opt in, an agent's ask to stream its session is
+// refused before anything starts, even when the repository ships the
+// agents' guide (a file anyone's commit can add): the opt-in is the clone's
+// own git config only.
+func TestStreamOwnRefusesACloneThatDidntOptIn(t *testing.T) {
+	repo := optedIn(t)
+	if out, err := exec.CommandContext(t.Context(), "git", "-C", repo, "config", "--local", "--unset", OptInKey).CombinedOutput(); err != nil {
+		t.Fatalf("unset: %v\n%s", err, out)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, ".entire"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".entire", "stream-guide.md"), []byte("guide"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	var out strings.Builder
-	err := StreamOwn(t.Context(), OwnConfig{Own: Own{SessionID: "s1", AgentPID: 1}, Agent: testAgent, Program: claudeProgram, Repo: t.TempDir(), Out: &out})
-	if err == nil || !strings.Contains(err.Error(), "only in a repository that opted in: run `entire stream init-agents` here") || out.Len() != 0 {
+	err := StreamOwn(t.Context(), OwnConfig{Own: Own{SessionID: "s1", AgentPID: 1}, Agent: testAgent, Program: claudeProgram, Repo: repo, Out: &out})
+	if err == nil || !strings.Contains(err.Error(), "only in a clone you opted in: run `entire stream init-agents` here") || out.Len() != 0 {
 		t.Fatalf("err = %v, printed %q", err, out.String())
+	}
+}
+
+func TestOptIn(t *testing.T) {
+	repo := optedIn(t)
+	ctx := t.Context()
+	if changed, err := OptIn(ctx, repo, true); changed || err != nil || !OptedIn(ctx, repo) {
+		t.Fatalf("opting in again: changed %v, err %v", changed, err)
+	}
+	if changed, err := OptIn(ctx, repo, false); !changed || err != nil || OptedIn(ctx, repo) {
+		t.Fatalf("taking it back: changed %v, err %v, opted in %v", changed, err, OptedIn(ctx, repo))
+	}
+	if changed, err := OptIn(ctx, repo, false); changed || err != nil {
+		t.Fatalf("taking it back again: changed %v, err %v", changed, err)
+	}
+	if OptedIn(ctx, t.TempDir()) {
+		t.Fatal("a folder that isn't a clone is opted in")
 	}
 }
 

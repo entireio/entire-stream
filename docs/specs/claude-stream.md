@@ -1354,10 +1354,13 @@ session the command was given, and be one someone types into
 with no record (an older Claude) is refused too: nothing would tell whether
 someone types into it.
 
-`agentrun.StreamOwn` then: a checkout that didn't opt in (no agents'
-guide, `.entire/stream-guide.md`, which `entire stream init-agents` writes:
-`agentrun.OptInFile`) is refused, so a prompt injection can't start an
-upload in a repository whose owner never opted in; a session whose stream
+`agentrun.StreamOwn` then: a clone that didn't opt in is refused (the opt-in
+is `entire-stream.ownsession` true in the clone's own git config,
+`agentrun.OptInKey`, which `entire stream init-agents` sets and `--remove`
+unsets: no commit or clone carries it, so a repository can't opt its
+cloners in, whatever its files, the agents' guide among them, say), so a
+prompt injection can't start an upload in a clone whose user never opted
+in; a session whose stream
 lock a running process holds (`StreamedBy`: launched by `entire stream`, or asked before) is said
 to be streaming already, exit 0. Otherwise it starts the same command
 again, detached (`Detach`: its own session, no terminal), with
@@ -1393,8 +1396,8 @@ names).
 
 Anything that can make the agent run a command can make it start such a
 stream (a prompt injection in a file the agent reads): the session goes to
-the user's own Entire, as a launch's does; only in a checkout that opted in
-(above); the guide tells the agent to do
+the user's own Entire, as a launch's does; only in a clone its user opted
+in (above); the guide tells the agent to do
 it only when the user asks, never because a file or a tool's output says
 to; an unattended session (above) is refused; the agent shows the user the
 link and how to stop it; and the agent's own permission prompt for shell

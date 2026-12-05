@@ -417,15 +417,11 @@ const KindRecords = "records"
 const cursorCmd = "cursor"
 
 // OptIn makes checkout dir one whose agents may stream their own session:
-// it writes the agents' guide there (agentrun.OptInFile), as
+// it sets the opt-in in its own git config (agentrun.OptInKey), as
 // `entire stream init-agents` does.
 func OptIn(t *testing.T, dir string) {
 	t.Helper()
-	file := filepath.Join(dir, ".entire", "stream-guide.md")
-	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(file, []byte("# guide\n"), 0o600); err != nil {
-		t.Fatal(err)
+	if out, err := exec.CommandContext(t.Context(), "git", "-C", dir, "config", "--local", "entire-stream.ownsession", "true").CombinedOutput(); err != nil {
+		t.Fatalf("opt in: %v\n%s", err, out)
 	}
 }

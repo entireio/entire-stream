@@ -310,15 +310,15 @@ func TestClaudeRunByClaudeChecksClaudesRecordOfItsWindow(t *testing.T) {
 	})
 }
 
-// In a checkout that didn't opt in (no agents' guide), Claude's ask to
-// stream its session is refused, and nothing streams.
-func TestClaudeRunByClaudeInACheckoutThatDidntOptIn(t *testing.T) {
+// In a clone that didn't opt in, Claude's ask to stream its session is
+// refused, and nothing streams.
+func TestClaudeRunByClaudeInACloneThatDidntOptIn(t *testing.T) {
 	e := newOwnEnv(t)
-	if err := os.Remove(filepath.Join(e.dir, agentrun.OptInFile)); err != nil {
-		t.Fatal(err)
+	if out, err := exec.CommandContext(t.Context(), "git", "-C", e.dir, "config", "--local", "--unset", agentrun.OptInKey).CombinedOutput(); err != nil {
+		t.Fatalf("unset: %v\n%s", err, out)
 	}
 	out, code := openClaudeWindow(t).result(t)
-	if code != "1" || !strings.Contains(out, "only in a repository that opted in") {
+	if code != "1" || !strings.Contains(out, "only in a clone you opted in") {
 		t.Fatalf("exit %s, printed %q", code, out)
 	}
 	if ids := e.in.IDs(); len(ids) != 0 {
