@@ -138,8 +138,11 @@ entire stream init-agents
 It writes:
 
 - `.entire/stream-guide.md`: the guide for agents. Rerunning
-  `init-agents` replaces it. Its presence also lets agents stream their own
-  session when you ask ("Streaming a session you already started").
+  `init-agents` replaces it.
+- `entire-stream.ownsession` in this clone's own git config (`.git/config`):
+  lets agents stream their own session when you ask ("Streaming a session
+  you already started"). Each clone opts in by itself; `--remove` takes it
+  back.
 - `AGENTS.md` and `CLAUDE.md`: a short block pointing to the guide, which
   Claude Code, Codex, OpenCode, Cursor, Droid and Pi read. Your text outside
   the block is kept.
@@ -198,15 +201,16 @@ before the agent starts. Each agent's details are in
 
 ### Streaming a session you already started
 
-Started your agent without `entire stream`? In a repository where you've
-run `entire stream init-agents` (that opts it in), ask it to stream the
-session ("stream this session to Entire"), or run the command from its
+Started your agent without `entire stream`? In a clone where you've run
+`entire stream init-agents` (that opts it in, in its own git config, which
+no commit or clone carries), ask it to stream the session ("stream this session to Entire"), or run the command from its
 shell yourself (Claude Code: `!entire stream claude`). The agent runs
 `entire stream <agent>` with nothing after it, which streams the session
 you are in, from its start, then live, and returns at once with the link
 and how to stop it; you keep working in the same session, and it closes
 when you quit the agent. Elsewhere it is refused, so nothing an agent
-reads can start an upload where you haven't opted in.
+reads, and no file a repository ships, can start an upload where you
+haven't opted in.
 
 | Agent | How the session is found | Closed when |
 | --- | --- | --- |

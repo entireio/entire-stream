@@ -2,6 +2,8 @@ package stream
 
 import (
 	"bytes"
+	"github.com/entireio/entire-stream/internal/stream/streamtest"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,7 +46,7 @@ func TestInitAgentsInACheckout(t *testing.T) {
 		}
 		return out.String()
 	}
-	if got, want := run(initAgentsCmd), "created .entire/stream-guide.md\ncreated AGENTS.md\ncreated CLAUDE.md\n"; got != want {
+	if got, want := run(initAgentsCmd), "created .entire/stream-guide.md\ncreated AGENTS.md\ncreated CLAUDE.md\nset "+agentrun.OptInKey+" in this clone's git config: agents may stream their own session here\n"; got != want {
 		t.Errorf("init-agents printed %q, want %q", got, want)
 	}
 	for _, name := range []string{"AGENTS.md", "CLAUDE.md", agentguide.GuideFile} {
@@ -118,10 +120,35 @@ func TestInitAgentsKeepsALinkCheckedOutAsAFile(t *testing.T) {
 	}
 }
 
-// Agents may stream their own session where the guide is (agentrun's
-// OptInFile): the file init-agents writes (agentguide's GuideFile).
-func TestOptInFileIsTheGuide(t *testing.T) {
-	if agentrun.OptInFile != agentguide.GuideFile {
-		t.Fatalf("agentrun.OptInFile = %q, agentguide.GuideFile = %q", agentrun.OptInFile, agentguide.GuideFile)
+// init-agents records the opt-in that lets agents stream their own session
+// in the clone's own git config (no commit carries it); run again it
+// changes nothing; --remove takes it back.
+func TestInitAgentsRecordsTheOptInInTheClonesGitConfig(t *testing.T) {
+	dir := streamtest.Checkout(t)
+	t.Chdir(dir)
+	ctx := t.Context()
+	if agentrun.OptedIn(ctx, dir) {
+		t.Fatal("a fresh clone is opted in")
+	}
+	var out strings.Builder
+	if err := runInitAgents(ctx, nil, &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if !agentrun.OptedIn(ctx, dir) || !strings.Contains(out.String(), "set "+agentrun.OptInKey+" in this clone's git config") {
+		t.Fatalf("not opted in after init-agents; printed:\n%s", out.String())
+	}
+	out.Reset()
+	if err := runInitAgents(ctx, nil, &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "nothing to change") {
+		t.Fatalf("again, printed:\n%s", out.String())
+	}
+	out.Reset()
+	if err := runInitAgents(ctx, []string{"--remove"}, &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if agentrun.OptedIn(ctx, dir) || !strings.Contains(out.String(), "unset "+agentrun.OptInKey) {
+		t.Fatalf("still opted in after --remove; printed:\n%s", out.String())
 	}
 }
