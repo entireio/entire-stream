@@ -52,7 +52,7 @@ func streamOwnWith(t *testing.T, mode string) (string, error) {
 func optedIn(t *testing.T) string {
 	t.Helper()
 	repo := t.TempDir()
-	for _, args := range [][]string{{"init", "-q"}, {"config", "--local", OptInKey, "true"}} {
+	for _, args := range [][]string{{"init", "-q"}, {"config", "--local", OptInKey, gitTrue}} {
 		if out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", repo}, args...)...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
@@ -309,7 +309,7 @@ func TestStreamOwnSaysASessionIsAlreadyStreaming(t *testing.T) {
 const (
 	claudeEnv  = "CLAUDECODE"
 	piEnv      = "PI_CODING_AGENT"
-	piValue    = "true"
+	piValue    = gitTrue
 	piMarker   = piEnv + "=" + piValue
 	oldCLI     = "0.13.6"
 	oldCLIEnvs = cliVersionEnv + "=" + oldCLI
