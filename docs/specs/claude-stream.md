@@ -1222,8 +1222,10 @@ session host, and the terminal shows it.
    again, and one repeating a reply already shown is held until the turn
    shows what it is: in a `/compact` turn (a reply whose command is
    `compact`, shown at once, or a `compact_boundary` whose trigger is
-   `manual`) the repeats of other commands are dropped; otherwise they are
-   shown at the turn's result, or when Claude's output ends; `<synthetic>`
+   `manual`; the command's first word, any leading `/` dropped) the
+   repeats of other commands are dropped; otherwise they are shown before
+   the next output (the turn's result at the latest, whatever its
+   reason), or when Claude's output ends; `<synthetic>`
    notices and automatic compactions are untouched), permission prompts
    (`? #<n> Allow <tool>: <summary> [y/n]`; the first answer wins,
    everyone sees the outcome, `#<n> <tool>: allowed`), notices, failures
@@ -2015,7 +2017,7 @@ run the built binary with a fake `claude` and `entire` on `PATH` against
 | Claude's command line is the driver's flags, the session, then the user's arguments; the options the driver owns are refused, in a cluster of short flags too; a `--resume` that is not a session id is refused as such | `claude.TestHeadlessArgs`, `stream/claude.TestConsoleArgs` |
 | Lines are bounded: Claude's stdout and stderr, a terminal's, the host's | `claude.TestReadLinesBounded`, `TestHeadlessOversizedLineIsDropped`, `console.TestReadLineIsBounded` |
 | Ending is bounded: interrupt, stdin closed, stop, kill | `claude.TestHeadlessEndInterruptsTheTurn`, `TestHeadlessEndStopsADeafClaude` |
-| A slash command's reply is shown once: /compact's repeat of earlier replies (seen live: /model's) isn't shown again, in any order around its own reply (shown at once) and its boundary; the same reply outside a /compact turn, an automatic compaction's, a `<synthetic>` notice, and a held reply when the output ends are shown | `claude.TestStreamReaderSaysLocalRepliesOnce` |
+| A slash command's reply is shown once: /compact's repeat of earlier replies (seen live: /model's) isn't shown again, in any order around its own reply (shown at once) and its boundary; the same reply outside a /compact turn, an automatic compaction's, a `<synthetic>` notice, and a held reply (before the next output, in order, or when the output ends) are shown; /compact with arguments or a leading slash counts | `claude.TestStreamReaderSaysLocalRepliesOnce`, `TestHeadlessSaysAHeldReplyAtTheEnd` |
 | Headless Claude: init and its mode, a permission round trip, an interrupt, the end (real Claude, nightly) | `claude.TestContractHeadless*` |
 | Host calls match the wire | `livestream.TestRegisterHost*`, `TestPostHostStateBody`, `TestPostHostEvents`, `TestPermissions`, `TestProbeToken`, `TestRetryable` |
 | The model answers as entire-api does: the wire fixtures (event keys compared as stored, a turn's first `turn.end` wins, `last_error`'s 4 KiB), a post refused on its body is no sign of life but one refused after its host's admission is, the pending and control log caps, the list's online console host for its owner only | `streamtest.TestModelAnswersTheWireFixtures`, `TestModelRefusedPostsAndTheHostsLife`, `TestModelTooManyPermissions`, `TestModelControlLogFull`, `TestModelListsOnlineConsoleHostsToTheOwnerOnly` |

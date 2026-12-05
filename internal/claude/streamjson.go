@@ -114,7 +114,8 @@ type streamReader struct {
 	// it is. In a /compact turn (its own reply's command is compact, or a
 	// manual compact_boundary) the held and later repeats of other commands
 	// are dropped and its own reply said at once; otherwise the held are
-	// said at the turn's result, or when the output ends (flush).
+	// said before the next output (the turn's result at the latest), or
+	// when the output ends (flush).
 	localIDs   map[string]bool // the replies' uuids
 	localTexts map[uint64]bool // the replies' texts said, as 64-bit hashes
 	compacting bool            // this turn is a /compact
@@ -173,7 +174,16 @@ type rawMessage struct {
 }
 
 // parse reads one stdout line; unknown or unreadable lines give nothing.
+// Replies held as repeats are said before anything else the line says, so
+// output keeps its order.
 func (r *streamReader) parse(data []byte) []Output {
+	if out := r.parseLine(data); len(out) > 0 {
+		return append(r.flush(), out...)
+	}
+	return nil
+}
+
+func (r *streamReader) parseLine(data []byte) []Output {
 	var l line
 	if json.Unmarshal(data, &l) != nil {
 		return nil
@@ -203,9 +213,8 @@ func (r *streamReader) parse(data []byte) []Output {
 		}
 		return nil
 	case l.Type == "result":
-		out := append(r.flush(), Output{Kind: OutResult, Result: result(l.Subtype, l.TerminalReason)})
 		r.compacting = false
-		return out
+		return []Output{{Kind: OutResult, Result: result(l.Subtype, l.TerminalReason)}}
 	case l.Type == "control_request" && l.Request != nil && l.Request.Subtype == "can_use_tool":
 		q := l.Request
 		return []Output{{Kind: OutPermission, Permission: Permission{RequestID: l.RequestID, Tool: q.ToolName,
@@ -252,13 +261,15 @@ func (r *streamReader) flush() []Output {
 	return out
 }
 
-// localCommand is local_command_run's command, "" when it names none.
+// localCommand is local_command_run's command name: its first word, a
+// leading "/" dropped ("/compact focus on X" is compact); "" when none.
 func localCommand(raw json.RawMessage) string {
 	var v struct {
 		Command string `json:"command"`
 	}
 	_ = json.Unmarshal(raw, &v) //nolint:errcheck // an unreadable one names no command
-	return strings.TrimPrefix(v.Command, "/")
+	first, _, _ := strings.Cut(strings.TrimSpace(v.Command), " ")
+	return strings.TrimPrefix(first, "/")
 }
 
 // textHash is a reply's text as remembered.

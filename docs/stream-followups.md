@@ -1246,9 +1246,23 @@ Missing features, gaps for less common options, and robustness.
     `compact_boundary` (its `trigger`) and `uuid`, not from a captured
     line. It doesn't depend on their order, but it assumes the repeats
     carry `local_command_run` naming their own command (not `compact`);
-    and a repeated reply outside a /compact turn waits for the turn's
-    result. Where: `internal/claude` (`streamjson.go`, the contract
+    a repeated reply outside a /compact turn waits for the next output
+    (the turn's result at the latest); and a genuine reply of another
+    command queued inside a /compact turn that repeats an earlier one
+    (the same /model again, typed while /compact runs) is dropped with the
+    replays. Where: `internal/claude` (`streamjson.go`, the contract
     test).
+
+- **150. OpenCode's failed-export retry test times out under load.**
+    _(Stream, tests)_ What: make `TestFollowRetriesAFailedExport` (each
+    OpenCode version) wait on the retry with a bound that holds under the
+    full suite's `-race` load, or drive the retry from the trigger
+    directly instead of a file notification of `o.touch`. Why: it timed out
+    once in `mise run check` on peyton/console-v1 ("timed out waiting for
+    the retry", 1.18.33, 10 s bound) and passed on rerun; `internal/opencode`
+    is the same as main's there and the trigger's code too, so the flake
+    is the test's, not the console's. Where: `internal/opencode`
+    (`follow_test.go`: `waitFor`, the retry step).
 
 - **133. Two terminals starting the same session at once.** _(Console)_
     What: when a second `--console` of a session gets `already_running`

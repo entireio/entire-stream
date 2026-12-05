@@ -76,6 +76,14 @@ func runHeadlessHelper(mode string) int {
 		}
 		return 0
 	}
+	if mode == "repeat" { // a reply, the same again, then gone before the turn's result
+		for _, uuid := range []string{"u1", "u2"} {
+			emit(map[string]any{"type": "assistant", "uuid": uuid, "local_command_run": map[string]any{"command": "model"},
+				"message": map[string]any{"model": "<synthetic>", "role": "assistant", "content": []any{
+					map[string]any{"type": "text", "text": "<local-command-stdout>Set model to Sonnet</local-command-stdout>"}}}})
+		}
+		return 0
+	}
 	if mode == "fail" {
 		fmt.Fprintln(os.Stderr, "starting")
 		fmt.Fprintln(os.Stderr, "Error: not logged in")
@@ -276,6 +284,18 @@ func TestReadLinesBounded(t *testing.T) {
 	want := []got{{strings.Repeat("x", 10), true}, {"ok", false}, {"tail", false}}
 	if !slices.Equal(lines, want) {
 		t.Fatalf("lines = %+v, want %+v", lines, want)
+	}
+}
+
+// A reply held as a repeat is still said when Claude's output ends before
+// the turn's result.
+func TestHeadlessSaysAHeldReplyAtTheEnd(t *testing.T) {
+	h, o := startHelper(t, "repeat", HeadlessConfig{})
+	<-h.Done()
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if want := []OutputKind{OutLocal, OutLocal}; !slices.Equal(o.seen, want) {
+		t.Fatalf("outputs %v, want %v", o.seen, want)
 	}
 }
 
