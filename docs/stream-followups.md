@@ -1164,19 +1164,24 @@ Missing features, gaps for less common options, and robustness.
 
 - **144. A watched folder costs a descriptor per entry on macOS.**
     _(Watching)_ What: watch a large session folder on macOS without
-    one open file per entry, or say clearly when the limit is the cause.
-    Why: fsnotify's kqueue backend opens every file of a watched folder
-    (and each new one), so a Droid session folder of more entries than
-    the open-file limit (about 10 000 on GitHub's macOS runners; the
-    limit Go raises to is the system's per-process maximum) fails the
-    watch with "too many open files" instead of streaming, and a folder
-    that grows past it while watched stops the follow with that error.
-    `droid.Follow` refuses a folder already past `maxFolderFiles` (16 384)
-    before watching it, as it would refuse it anyway; one between the
-    limit and the bound, or growing, is not covered. The same holds for
-    every agent's watched folders (Claude's project folder holds every
-    transcript of the project). Where: `internal/trigger` (`filewatch.go`:
-    on macOS, watch the folder alone, or FSEvents), `droid` (`follow.go`).
+    one open file per entry, or refuse it with a clear message before
+    watching. Why: fsnotify's kqueue backend opens every file of a
+    watched folder (and each new one), so a Droid session folder of
+    more entries than the open-file limit (about 10 240 on GitHub's
+    macOS runners) fails the watch with "too many open files" instead
+    of streaming, and a folder that grows past it while watched stops
+    the follow with that error. `droid`'s
+    `TestFollowRefusesAFolderGrownPastTheBound` (16 385 entries) fails
+    on macOS for this reason (it reproduces on any machine under
+    `ulimit -n 8192`); CI does not run Droid's tests on macOS, only the
+    console's packages there. A fix was tried on the console branch
+    (refuse a folder past `maxFolderFiles` before watching) and taken
+    out so that branch leaves passive Droid code alone. The same holds
+    for every agent's watched folders (Claude's project folder holds
+    every transcript of the project). Where: `internal/trigger`
+    (`filewatch.go`: on macOS, watch the folder alone, or FSEvents),
+    `internal/droid` (`follow.go`), `.github/workflows/ci.yml`
+    (`test-macos`: widen to `./...` once fixed).
 
 - **145. PII custom patterns the redact package left out, counted.**
     _(Console)_ What: ask the CLI's `redact` package for a count of the

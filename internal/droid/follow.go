@@ -53,19 +53,6 @@ func Follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-
 	if cfg.FinalFlush <= 0 {
 		cfg.FinalFlush = defaultFinalFlush
 	}
-	f := &follower{ctx: ctx, cfg: cfg, starter: sessions, s: s, reported: map[string]bool{}, ignored: map[string]string{}, unread: map[string]string{}}
-	defer f.stop()
-	if s.name == "" && f.overBound() {
-		// Refused for good, as discover would at its first look, and not
-		// watched: a watch on macOS (kqueue) holds a descriptor for each
-		// entry of the folder, and would run out of them first.
-		select {
-		case <-ctx.Done():
-		case <-end:
-			f.finish()
-		}
-		return nil
-	}
 	watch, err := trigger.NewFileWatch(trigger.Options{})
 	if err != nil {
 		return fmt.Errorf("droid: %w", err)
@@ -76,6 +63,8 @@ func Follow(ctx context.Context, cfg Config, s Session, sessions Starter, end <-
 	if err := watch.Watch(folder, s.match()); err != nil {
 		return fmt.Errorf("droid: watch the session folder: %w", err)
 	}
+	f := &follower{ctx: ctx, cfg: cfg, starter: sessions, s: s, reported: map[string]bool{}, ignored: map[string]string{}, unread: map[string]string{}}
+	defer f.stop()
 	known := s.name != ""
 	narrow := func() error {
 		if known || f.s.name == "" {
@@ -183,25 +172,6 @@ func (f *follower) wake(name string) {
 	}
 }
 
-// overBound refuses the folder for good (refuseOverBound) when it already
-// holds more than maxFolderFiles entries.
-func (f *follower) overBound() bool {
-	entries, err := f.s.store.readDir()
-	if err != nil || len(entries) <= maxFolderFiles {
-		return false // a folder that can't be listed yet is discover's to report
-	}
-	f.refuseOverBound()
-	return true
-}
-
-// refuseOverBound refuses, for good, a folder grown past maxFolderFiles:
-// its listing is cut, so the new session's file can't be told from the
-// others.
-func (f *follower) refuseOverBound() {
-	f.ambiguous = true
-	f.refuse(fmt.Sprintf(": %s has more than %d entries, so the new session's file can't be found in it.", f.s.store.dir, maxFolderFiles))
-}
-
 // discover looks for a new session's file among the folder's new files and
 // sets s's name and File when exactly one is it; two or more are refused
 // for good. Each other new file is reported once with why it isn't.
@@ -219,7 +189,9 @@ func (f *follower) discover() bool {
 		return false
 	}
 	if len(entries) > maxFolderFiles {
-		f.refuseOverBound() // the listing is cut: the new session's file may not be in it
+		// The listing is cut: the new session's file may not be in it.
+		f.ambiguous = true
+		f.refuse(fmt.Sprintf(": %s has more than %d entries, so the new session's file can't be found in it.", st.dir, maxFolderFiles))
 		return false
 	}
 	root, err := st.openRoot()

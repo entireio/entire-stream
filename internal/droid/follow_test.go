@@ -300,11 +300,9 @@ func TestFollowRefusesTwoNewSessions(t *testing.T) {
 	}
 }
 
-// A folder past maxFolderFiles can't be listed whole, so the new session's
-// file may be missing from the listing: Follow refuses it rather than
-// waiting with no word, and without watching it (a kqueue watch, macOS's,
-// would hold a descriptor per entry and may run out of them first, as on
-// GitHub's macOS runners: follow-up 144).
+// A folder that grows past maxFolderFiles while Follow waits can't be
+// listed whole, so the new session's file may be missing from the listing:
+// Follow refuses it rather than waiting with no word.
 func TestFollowRefusesAFolderGrownPastTheBound(t *testing.T) {
 	t.Parallel()
 	e := newFollowEnv(t)
