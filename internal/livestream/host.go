@@ -134,9 +134,10 @@ type HostAgent struct {
 
 // HostRegister is host/register's body.
 type HostRegister struct {
-	HostID  string     `json:"host_id"`
-	Machine string     `json:"machine"`
-	Agent   *HostAgent `json:"agent,omitempty"`
+	HostID  string       `json:"host_id"`
+	Machine string       `json:"machine"`
+	Agent   *HostAgent   `json:"agent,omitempty"`
+	Control *HostControl `json:"control,omitempty"`
 }
 
 // HostRegistration is host/register's answer.
@@ -144,6 +145,23 @@ type HostRegistration struct {
 	HostID string `json:"host_id"`
 	Web    bool   `json:"web"`
 }
+
+// HostControl is whether the session's page may control the session (Stop,
+// Allow/Deny, End and, from trail B2, prompts): On, or why not. Sent on
+// host/register and host/state (entire-api's Appendix B1); an older server
+// ignores it.
+type HostControl struct {
+	On     bool   `json:"on"`
+	Reason string `json:"reason,omitempty"` // a Control* reason; "" when On
+}
+
+// Why the page may not control the session.
+const (
+	ControlBypass         = "bypass"           // the agent runs without asking
+	ControlWaitingForMode = "waiting_for_mode" // no turn has reported a mode yet
+	ControlUnknownMode    = "unknown_mode"     // a mode the page doesn't act in
+	ControlNotSupported   = "not_supported"    // the host can't take the page's commands (yet)
+)
 
 // HostSubagent is a running subagent in host/state.
 type HostSubagent struct {
@@ -168,7 +186,8 @@ type HostFailure struct {
 
 // HostState is host/state's body: the whole state, sent on every change.
 // TurnID nil is no turn (null); PermissionMode "" keeps the stored one;
-// LastError nil clears it (null); Agent nil keeps the stored one.
+// LastError nil clears it (null); Agent nil keeps the stored one; Control
+// nil keeps the stored one (a trail-B host always sends it).
 type HostState struct {
 	HostID            string         `json:"host_id"`
 	Phase             string         `json:"phase"` // active, idle, ended
@@ -179,6 +198,7 @@ type HostState struct {
 	BackgroundTasks   []HostTask     `json:"background_tasks"`
 	LastError         *HostFailure   `json:"last_error"`
 	Agent             *HostAgent     `json:"agent,omitempty"`
+	Control           *HostControl   `json:"control,omitempty"`
 }
 
 // HostEvent is one control event a host appends; Key makes a retry add it

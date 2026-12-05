@@ -1,3 +1,4 @@
+//nolint:goconst // the routes' and bodies' literal values, as sent
 package livestream_test
 
 import (
@@ -324,5 +325,29 @@ func TestOversizeAnswerIsNotRetried(t *testing.T) {
 	err := c.PostHostState(t.Context(), "s1", livestream.HostState{HostID: hostA, Phase: "ended"})
 	if err == nil || livestream.Retryable(err) {
 		t.Fatalf("err = %v, retryable %v", err, livestream.Retryable(err))
+	}
+}
+
+// control goes on host/register and on every host/state: on, or off with
+// its reason.
+func TestHostControlOnTheWire(t *testing.T) {
+	t.Parallel()
+	m, _, c := newHostModel(t, map[string][]hostAnswer{
+		"register": {{status: http.StatusOK, body: `{"host_id":"` + hostA + `","web":false}`}},
+		"state":    {{status: http.StatusNoContent}},
+	})
+	off := &livestream.HostControl{Reason: livestream.ControlWaitingForMode}
+	if _, err := c.RegisterHost(t.Context(), "s1", livestream.HostRegister{HostID: hostA, Machine: "mbp", Control: off}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.PostHostState(t.Context(), "s1", livestream.HostState{HostID: hostA, Phase: "idle", Control: &livestream.HostControl{On: true}}); err != nil {
+		t.Fatal(err)
+	}
+	sent := m.sent()
+	if !strings.Contains(sent[0].body, `"control":{"on":false,"reason":"waiting_for_mode"}`) {
+		t.Fatalf("register %s", sent[0].body)
+	}
+	if !strings.Contains(sent[1].body, `"control":{"on":true}`) {
+		t.Fatalf("state %s", sent[1].body)
 	}
 }

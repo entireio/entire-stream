@@ -247,3 +247,52 @@ func step(t *testing.T, s string) wireStep {
 	}
 	return x
 }
+
+// The model keeps a host's control as entire-api does: register answers it
+// as web; state changes it; absent keeps it; on with a reason, or off
+// without one, is 400 invalid_body; a reason outside the enum 422; a host
+// that never sent it is not_supported.
+func TestModelKeepsControl(t *testing.T) {
+	t.Parallel()
+	m, url := NewModel(t, "owner-token")
+	m.OpenSession(modelSessionID, Owner)
+	host := mintULID(t, m.now)
+	post := func(route, body string) (int, string) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, url+"/api/v0/repos/"+repoID+"/stream/sessions/"+modelSessionID+"/host/"+route, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer owner-token")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		data, _ := io.ReadAll(res.Body) //nolint:errcheck // compared below
+		return res.StatusCode, string(data)
+	}
+	if status, body := post("register", `{"host_id":"`+host+`","machine":"mbp"}`); status != http.StatusOK || !strings.Contains(body, `"web":false`) {
+		t.Fatalf("register: %d %s", status, body)
+	}
+	if on, reason := m.Control(modelSessionID); on || reason != "not_supported" {
+		t.Fatalf("never reported: %v %q", on, reason)
+	}
+	post("state", `{"host_id":"`+host+`","phase":"idle","control":{"on":false,"reason":"unknown_mode"}}`)
+	if on, reason := m.Control(modelSessionID); on || reason != "unknown_mode" {
+		t.Fatalf("unknown_mode: %v %q", on, reason)
+	}
+	post("state", `{"host_id":"`+host+`","phase":"idle","control":{"on":true}}`)
+	post("state", `{"host_id":"`+host+`","phase":"idle"}`)
+	if on, _ := m.Control(modelSessionID); !on {
+		t.Fatal("absent control must keep it")
+	}
+	for bad, status := range map[string]int{`{"on":true,"reason":"bypass"}`: 400, `{"on":false}`: 400, `{"on":false,"reason":"sleepy"}`: 422} {
+		if got, body := post("state", `{"host_id":"`+host+`","phase":"idle","control":`+bad+`}`); got != status {
+			t.Fatalf("control %s: %d %s, want %d", bad, got, body, status)
+		}
+	}
+	if status, body := post("register", `{"host_id":"`+host+`","machine":"mbp"}`); status != http.StatusOK || !strings.Contains(body, `"web":true`) {
+		t.Fatalf("register retry: %d %s", status, body)
+	}
+}

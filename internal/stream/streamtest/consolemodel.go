@@ -88,6 +88,8 @@ type modelHost struct {
 	ended       bool
 	phase       string
 	turn        string
+	web         bool   // the page may control the session
+	webReason   string // why not; "" never reported
 }
 
 type modelPerm struct {
@@ -463,6 +465,10 @@ type hostBody struct {
 		Reason   string `json:"reason"`
 		Expired  string `json:"expired"`
 	} `json:"resolve"`
+	Control *struct {
+		On     bool   `json:"on"`
+		Reason string `json:"reason"`
+	} `json:"control"`
 }
 
 func (m *Model) host(w http.ResponseWriter, r *http.Request) {
@@ -563,6 +569,10 @@ func (m *Model) answer(r *http.Request, route string, data []byte) (int, any) {
 // checkBody is a route's checks of its body: the schema's (422) and its
 // own (400); for host/events, the bodies as stored.
 func checkBody(route string, b *hostBody) ([]json.RawMessage, int, any) {
+	if c := b.Control; c != nil && (route == "register" || route == "state") &&
+		c.Reason != "" && !slices.Contains([]string{"bypass", "waiting_for_mode", "unknown_mode", "not_supported"}, c.Reason) {
+		return nil, http.StatusUnprocessableEntity, refusal("")
+	}
 	switch route {
 	case "state":
 		if !slices.Contains([]string{"active", "idle", "ended"}, b.Phase) {
@@ -608,6 +618,10 @@ func checkBody(route string, b *hostBody) ([]json.RawMessage, int, any) {
 			(res.Expired != "" && (res.Via != "" || res.Reason != ""))):
 			return nil, http.StatusBadRequest, refusal("invalid_body")
 		}
+	}
+	// the handler's own check, after the schema's (422) ones
+	if c := b.Control; c != nil && (route == "register" || route == "state") && c.On == (c.Reason != "") {
+		return nil, http.StatusBadRequest, refusal("invalid_body")
 	}
 	return nil, 0, nil
 }
@@ -704,7 +718,31 @@ func (m *Model) register(s *modelSession, b hostBody) (int, any) {
 		s.current = &modelHost{id: b.HostID, machine: b.Machine, seen: m.now, phase: "idle"}
 		m.append(s, "host.online", body)
 	}
-	return http.StatusOK, map[string]any{"$schema": "https://model/schemas/LiveHostRegisterOutputBody.json", "host_id": b.HostID, "web": false}
+	m.control(s.current, b)
+	return http.StatusOK, map[string]any{"$schema": "https://model/schemas/LiveHostRegisterOutputBody.json", "host_id": b.HostID, "web": s.current.web}
+}
+
+// control records a host's control report (nil keeps it).
+func (m *Model) control(h *modelHost, b hostBody) {
+	if b.Control != nil {
+		h.web, h.webReason = b.Control.On, b.Control.Reason
+	}
+}
+
+// Control returns whether session id's page may control it, and why not
+// (not_supported for a host that never reported control).
+func (m *Model) Control(id string) (on bool, reason string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := m.sessions[id]
+	if s == nil || s.current == nil {
+		return false, ""
+	}
+	h := s.current
+	if !h.web && h.webReason == "" {
+		return false, "not_supported"
+	}
+	return h.web, h.webReason
 }
 
 func (m *Model) state(s *modelSession, h *modelHost, b hostBody, data []byte) (int, any) {
@@ -713,6 +751,7 @@ func (m *Model) state(s *modelSession, h *modelHost, b hostBody, data []byte) (i
 	if b.TurnID != nil && !h.ended {
 		h.turn = *b.TurnID
 	}
+	m.control(h, b)
 	s.state = data
 	return http.StatusNoContent, nil
 }

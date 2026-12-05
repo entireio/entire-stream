@@ -175,6 +175,7 @@ func TestViewPromptsStatusAndExit(t *testing.T) {
 func TestViewStatusNamesModesAsThePage(t *testing.T) {
 	t.Parallel()
 	r := newViewRig(t)
+	//nolint:goconst // the modes' names, as Claude reports them
 	for mode, want := range map[string]string{"default": "Ask", "acceptEdits": "Accept edits", "plan": "Plan",
 		"auto": "Auto mode", "bypassPermissions": "Bypass", "dontAsk": "dontAsk"} {
 		r.say(wireMsg{Type: msgStatus, Status: &StatusView{Phase: phaseIdle, Mode: mode, Agent: "Claude Code 2.1.3"}},

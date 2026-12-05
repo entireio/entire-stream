@@ -49,6 +49,7 @@ func (h *host) turnStarted() {
 		id = fmt.Sprintf("t%d", h.cfg.Clock.Now().UnixNano())
 	}
 	h.phase, h.turnID, h.interruptBy = phaseActive, id, ""
+	h.turned = true // the report just before set the mode, or none
 	body := map[string]string{"turn_id": id}
 	if h.mode != "" {
 		body["permission_mode"] = h.mode
@@ -252,7 +253,7 @@ func (h *host) flushState() {
 	}
 	st := livestream.HostState{HostID: h.cfg.HostID, Phase: h.phase, PermissionMode: h.mode, TerminalsAttached: max(h.terminals, 0),
 		Subagents: append([]livestream.HostSubagent{}, h.subagents...), BackgroundTasks: append([]livestream.HostTask{}, h.tasks...),
-		LastError: h.lastErr, Agent: h.agent()}
+		LastError: h.lastErr, Agent: h.agent(), Control: h.control()}
 	if h.turnID != "" {
 		id := h.turnID
 		st.TurnID = &id
