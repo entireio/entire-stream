@@ -1,0 +1,16 @@
+{
+  "name": "heartbeat",
+  "doc": "A heartbeat before registering is a client bug (400 host_not_registered); the current host's heartbeat is 204, also after a sleep past 45 s (the host comes back online).",
+  "steps": [
+    {"request": {"method": "POST", "path": "host/heartbeat", "body": {"host_id": "{{host_a}}"}},
+     "response": {"status": 400, "body": {"error": "{{string}}", "code": "host_not_registered"}}},
+    {"request": {"method": "POST", "path": "host/register", "body": {"host_id": "{{host_a}}", "machine": "mbp"}},
+     "response": {"status": 200, "body": {"host_id": "{{host_a}}", "web": false}}},
+    {"advance_s": 15},
+    {"request": {"method": "POST", "path": "host/heartbeat", "body": {"host_id": "{{host_a}}"}},
+     "response": {"status": 204}},
+    {"advance_s": 120},
+    {"request": {"method": "POST", "path": "host/heartbeat", "body": {"host_id": "{{host_a}}"}},
+     "response": {"status": 204}}
+  ]
+}

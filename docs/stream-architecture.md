@@ -49,10 +49,11 @@ protocol    │ livestream                                             │ ─�
 
 | Layer | Package | Imports | Must not know |
 | --- | --- | --- | --- |
-| Command | `internal/stream` (binary `cmd/entire-stream`): the root command and `list`, `agent-guide` and `init-agents` | `agentguide`, `stream/agentrun`, the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) | any agent's internals |
+| Command | `internal/stream` (binary `cmd/entire-stream`): the root command and `list`, `agent-guide` and `init-agents` | `agentguide`, `stream/agentrun`, `stream/console` (a console host's watcher), the agent commands, `livestream`, `spf13/cobra`, `charmbracelet/lipgloss` and the CLI's `interactive` and `palette` (`list`'s table) | any agent's internals |
 | Guide | `internal/agentguide`: the guide for coding agents and `init-agents`' writing of it to the repo's `AGENTS.md`, `CLAUDE.md` and `.entire/stream-guide.md`, and with `--pi` of the Pi extension that runs the check before Pi's edits (`.pi/extensions/entire-stream.ts`) | `localfs`, `yuin/goldmark` (CommonMark, to tell code blocks) | any agent's internals, the network |
-| Command | `internal/stream/claude`, `stream/pi`, `stream/droid`, `stream/cursor`, `stream/codex`, `stream/opencode`: one agent's command and its `list` | `stream/agentrun`, its own agent package, `spf13/cobra` | another agent |
+| Command | `internal/stream/claude`, `stream/pi`, `stream/droid`, `stream/cursor`, `stream/codex`, `stream/opencode`: one agent's command and its `list` | `stream/agentrun`, its own agent package, `spf13/cobra`; Claude's also `stream/console` (`--console`, its `Driver`: the console knows no agent and is no agent's command, so this is not one agent's command importing another's) | another agent |
 | Command | `internal/stream/agentrun`: what the agent commands share (checkout, state folder, launch, status and logs; the temporary self-update) | `sessionsource`, `livestream`, `entireapi`, `selfupdate`, `localfs`, `spf13/cobra` | any agent |
+| Command | `internal/stream/console`: the console (`--console`), the one exception to passive observation: the `Driver` seam, the session host (loop, message list, call queue, login wait, heartbeat), its process and handshake, the per-user socket and its peer check, the terminal's view | `stream/agentrun`, `livestream`, `entireapi`, `localfs`, `cli/redact` (the repo's redaction settings applied to the host's process, `ConfigureRedaction`, and what the host reports redacted with them as the transcript is: permission summaries, task commands, subagent descriptions, failure values, and the agent's last stderr line), `x/term` (line editing), `x/sys/unix` and `x/sys/windows` (the peer's user, the Windows owner checks and job object) | any agent |
 | Agent | `internal/claude` | `sessionsource`, `trigger`, `cli/transcript` (adapter constructor only), `localfs` (no `net/http`) | HTTP, git, seq/ack, event shapes, Claude's settings |
 | Agent | `internal/pi` | like `claude` | HTTP, git, seq/ack, event shapes |
 | Agent | `internal/droid` | like `claude` | HTTP, git, seq/ack, event shapes |
@@ -69,7 +70,7 @@ protocol    │ livestream                                             │ ─�
 
 `internal/archtest` checks each row. Every package of the module must be
 listed in it as final (the layers, `trigger` among them, `cmd/entire-stream`,
-`tools/stream-replay`, `tools/live-session-fake`) or shared (`localfs`, `agentcontract`, `stream/streamtest`, the test itself), so a new
+`tools/stream-replay`, `tools/live-session-fake`) or shared (`localfs`, `agentcontract`, `stream/streamtest`, `stream/e2e`, the test itself), so a new
 one is placed on purpose.
 
 ### Protocol: `livestream`
@@ -692,6 +693,61 @@ checkout). It never
 writes to OpenCode's files or settings, runs no git and has no HTTP. A
 session is ended only when `end` is closed, after a last export.
 
+### Console: `stream/console`
+
+**Does:** `entire stream claude --console`, the one exception to passive
+observation: the agent runs headless under a session host, a process of
+its own (this binary again) that drives it (prompts, permission answers,
+interrupts), shows it on every terminal attached to its per-user socket,
+streams its transcript as the passive command does, and reports it to
+entire-api's host routes for the session's page (read-only in trail A).
+
+**Interface:** `Driver` (`Start`, `Prompt`, `Interrupt`, `Answer`, `End`,
+`Done`, `Exit`) and its `Report`s, which an agent's command implements
+over its agent package (`internal/stream/claude` over `internal/claude`'s
+`Headless`); `IsHost`, `StartHost` (+ `StartedHost.Attach`), `RunHost`, `Reattach`
+(`claude:<id> --console` when the session's host runs on this machine;
+only `--console` calls it, the plain stream never looks for a host),
+`HostRunsHere` (`list`'s STREAMER `console`, read only),
+`StartAgent`/`StopAgent`/`KillAgent` (the agent's process), `Failure` and
+`PrintFailure` (the catalogue's six kinds), `StartNotice`.
+
+**Hides:** the host's loop, which owns all the session's state and never
+blocks: around it one agent writer, one ordered call queue to entire-api
+(register first, then state when it changed, events and permissions;
+retried with livestream's delay and classifier; a request over the
+session's pending cap is answered in the terminals only, and a full
+control log stops the events and requests, not the state or presence;
+bounded in a long outage: the latest state only, register and
+permissions never dropped, the newest 1,000 control events, the oldest
+past that dropped and counted, and the terminals told the count once a
+call goes through again),
+the heartbeat (presence only, every
+15 s on its own goroutine), each terminal's reader and writer on the
+message list (one numbered list, the newest 5,000 entries plus the open
+permissions and the status; a slow terminal lags and is never dropped),
+and the transcript follower. What the host reports to entire-api is
+redacted first, as the transcript is: permission summaries, task
+commands, subagent descriptions and the agent's last stderr line. The login wait (the host's stream starts with
+`agentrun.StartConsoleStreaming`, the console's only: the passive commands'
+`StartStreaming` streams with the checkout's own credentials, as before the
+console): the stream client's
+credentials return from `RefreshToken` only once a probe with the new
+token succeeded (one shared wait; each caller's context still ends its
+own), so the ingest's 401 handling resumes the same streams. The per-user
+folder (0700) and socket (0600) with the peer-user check, the handshake
+between the command and its host, and the six failures' wording.
+
+The host's calls are `livestream`'s, beside the ingest (`host.go`:
+`RegisterHost`, `Heartbeat`, `PostHostState`, `PostHostEvents`,
+`OpenPermission`, `ResolvePermission`, `ProbeToken`, `Retryable`,
+`RetryDelay`); the ingest's own code is unchanged. They refresh the
+target once on a `409 wrong_cell` and on entire-api's codeless 404 "repo
+not in this region" without a code (`ErrRepoElsewhere` when it stands,
+not retryable), which
+`RegisterHost` never takes for a server without the console
+(`ErrConsoleUnsupported`: a missing route only).
+
 ### Credentials and routing: `entireapi`
 
 **Does:** gets a bearer token and the repo's ID and cell URL from the `entire`
@@ -715,7 +771,9 @@ its own, `internal/stream/<agent>` (`claude`, `pi`, `droid`, `cursor`,
 cobra subcommand, flags and `-h`, the reading of the agent's arguments
 (`args.go`), its run and `List`. They share
 `internal/stream/agentrun` (the checkout, the state folder, `StartStreaming`,
-`Launch`, `Status` and the logs), which knows no agent. The
+`Launch`, `Status` and the logs), which knows no agent;
+`StartConsoleStreaming`, the console's only, is `StartStreaming` with the
+console's login wait as the client's credentials. The
 root package, `internal/stream`, is the cobra root (it does nothing itself,
 so it lists the subcommands), `list`, which gathers every agent's
 sessions, and `version`. A new agent is a new package next to them, added
@@ -860,13 +918,13 @@ by `.github/workflows/release.yml` on a `v*` tag.
 | A new agent with no transcript file (a database, as OpenCode's) | An agent package that writes its own append-only, redacted log from the agent's export, and an adapter for that log (`internal/opencode`) | Nothing in `sessionsource` or `livestream` |
 | A new agent whose content comes from a server instead of a file (as Codex's app-server would, for word-by-word text: follow-up 84) | An agent package that writes what it receives to a log of its own and hands the log over as the transcript | Nothing; the log is a transcript like any other |
 | An agent driven over ACP | An agent package whose trigger is the ACP connection instead of file watching (a sibling of `FileWatch` in `trigger` if more than one agent needs it) | Nothing; it calls the same `Changed` / `Ended` |
-| The repo's redaction settings (custom rules, PII) | A CLI helper that loads a repo's redaction config, called by the agent commands (`internal/stream`) before streaming; `sessionsource` keeps calling `redact.JSONLBytes` | Format bump, or the config's fingerprint in the format |
+| The repo's redaction settings (custom rules, PII) for the passive commands (the console applies them already: `console.ConfigureRedaction`) | A CLI helper that loads a repo's redaction config, called by the agent commands (`internal/stream`) before streaming, replacing the console's own loader; `sessionsource` keeps calling `redact.JSONLBytes` | Format bump, or the config's fingerprint in the format |
 | Turn lifecycle (`turn.start`, `turn.end`) | Markers from the CLI adapter, turned into events in `sessionsource` | Format version bump; agent packages unchanged |
 | `files.edited` for another agent (Droid, Cursor) | Its agent package sets `Transcript.Edits` (`Tools`, or `ToolPaths` as Codex does) | Nothing in `sessionsource` or `livestream` |
 | `subagent.spawned` for another agent | Its agent package sets `Transcript.Subagents`; its CLI adapter sets `result.agent.id` | Nothing in `sessionsource` |
 | New event kinds in general | Produced in `sessionsource`, sent unchanged by `livestream` | `livestream` only if the kind needs special handling (it shouldn't) |
 | Heartbeat | `livestream` (outside the seq space) | Needs the server's empty-batch support first |
-| Remote control (v2 commands: prompt, cancel, permissions) | A downstream path in `livestream` delivering commands to the agent layer through a new small interface | Agent packages that can drive their agent implement it; observe-only ones don't |
+| Remote control (the console: prompts, interrupts, permission answers) | `internal/stream/console`, driving the agent through `Driver`, which an agent's command implements over its agent package (Claude's: `internal/stream/claude` over `internal/claude`'s `Headless`); the host's calls to entire-api are `livestream`'s, beside the ingest | Another agent's console: its command implements `Driver`; observe-only agents don't. Web commands (trail B) arrive through the same host |
 | Another transport (WebSocket) | Inside `livestream` | Nothing above it |
 | Another backend or a local debug sink | A second implementation behind the same `Client` shape | Nothing above it |
 

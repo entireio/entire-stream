@@ -1,0 +1,639 @@
+package console
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/entireio/entire-stream/internal/livestream"
+)
+
+// The tests' host id and machine.
+const (
+	testHostID    = "01JF0000000000000000000000"
+	testMachine   = "mbp"
+	testOther     = "mini" // another machine
+	testAgentName = "claude-code"
+	testExit      = "/exit"
+	testRegister  = "register" // the fake API's register calls
+	testMode      = "default"
+	testTool      = "Bash"
+)
+
+// fakeDriver records what the host writes to the agent.
+type fakeDriver struct {
+	mu      sync.Mutex
+	done    chan struct{}
+	exit    Exit
+	ended   bool
+	prompts chan string // each prompt written, when set
+}
+
+func newFakeDriver() *fakeDriver { return &fakeDriver{done: make(chan struct{})} }
+
+func (d *fakeDriver) Start(func(Report)) error { return nil }
+
+func (d *fakeDriver) Prompt(text string) error {
+	if d.prompts != nil {
+		d.prompts <- text
+	}
+	return nil
+}
+
+func (d *fakeDriver) Interrupt() error { return nil }
+
+func (d *fakeDriver) Answer(Answer) error { return nil }
+
+func (d *fakeDriver) Done() <-chan struct{} { return d.done }
+
+func (d *fakeDriver) Exit() Exit { d.mu.Lock(); defer d.mu.Unlock(); return d.exit }
+
+func (d *fakeDriver) End(context.Context) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.ended {
+		d.ended = true
+		close(d.done)
+	}
+	return nil
+}
+
+// fakeAPI records the host's calls, one line each, and answers from err.
+type fakeAPI struct {
+	mu    sync.Mutex
+	calls []string
+	raw   []string         // the JSON of every state and permission open sent
+	err   map[string]error // by call kind: register, heartbeat, state, events, open, resolve
+}
+
+func (a *fakeAPI) record(kind, line string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.calls = append(a.calls, line)
+	return a.err[kind]
+}
+
+func (a *fakeAPI) RegisterHost(_ context.Context, _ string, r livestream.HostRegister) (livestream.HostRegistration, error) {
+	return livestream.HostRegistration{HostID: r.HostID}, a.record(testRegister, "register "+r.Machine)
+}
+
+func (a *fakeAPI) Heartbeat(context.Context, string, string) error {
+	return a.record("heartbeat", "heartbeat")
+}
+
+func (a *fakeAPI) PostHostState(_ context.Context, _ string, s livestream.HostState) error {
+	a.keep(s)
+	turn := "-"
+	if s.TurnID != nil {
+		turn = "turn"
+	}
+	return a.record("state", fmt.Sprintf("state %s %s mode=%s terminals=%d", s.Phase, turn, s.PermissionMode, s.TerminalsAttached))
+}
+
+func (a *fakeAPI) PostHostEvents(_ context.Context, _, _ string, evs []livestream.HostEvent) ([]int64, error) {
+	var body map[string]any
+	_ = json.Unmarshal(evs[0].Body, &body) //nolint:errcheck // the host's own JSON
+	delete(body, "turn_id")                // a fresh ULID
+	data, _ := json.Marshal(body)          //nolint:errcheck,errchkjson // as above
+	return []int64{1}, a.record("events", evs[0].Kind+" "+string(data))
+}
+
+func (a *fakeAPI) OpenPermission(_ context.Context, _, _, id string, o livestream.PermissionOpen) (string, error) {
+	a.keep(o)
+	return "pending", a.record("open", fmt.Sprintf("open %s %s %q redacted=%v", id, o.Tool, o.Summary, o.SummaryRedacted))
+}
+
+func (a *fakeAPI) ResolvePermission(_ context.Context, _, _, id string, r livestream.PermissionResolve) (string, error) {
+	return "", a.record("resolve", fmt.Sprintf("resolve %s %s%s %s", id, r.Decision, r.Expired, r.Via))
+}
+
+// keep records v's JSON, whole, for tests of what leaves the machine.
+func (a *fakeAPI) keep(v any) {
+	data, _ := json.Marshal(v) //nolint:errcheck,errchkjson // the host's own types
+	a.mu.Lock()
+	a.raw = append(a.raw, string(data))
+	a.mu.Unlock()
+}
+
+// hostRig is a host whose loop the test drives by hand: it handles events
+// and sends the queued calls itself, in order (no goroutines).
+type hostRig struct {
+	h     *host
+	api   *fakeAPI
+	drv   *fakeDriver
+	clock *fakeClock
+	log   []string
+	mark  int64 // the test's own terminal's bookmark
+}
+
+func newHostRig(t *testing.T, registered bool) *hostRig {
+	t.Helper()
+	r := &hostRig{api: &fakeAPI{err: map[string]error{}}, drv: newFakeDriver(), clock: newFakeClock()}
+	r.h = newHost(t.Context(), hostConfig{Names: claudeNames, AgentName: testAgentName, SessionID: testSession,
+		HostID: testHostID, Machine: testMachine, Driver: r.drv, API: r.api, Clock: r.clock,
+		Delay: func(int, time.Duration) time.Duration { return time.Second }, Registered: registered,
+		Refuse: map[string]string{"/clear": "/clear isn't available in the console yet: exit and start a new console."},
+		Log:    func(s string) { r.log = append(r.log, s) }})
+	if !registered {
+		r.h.queueRegister()
+	}
+	_, r.mark, _ = r.h.msgs.read(fresh, nil)
+	return r
+}
+
+// do handles events as the loop does, then the state flush.
+func (r *hostRig) do(evs ...any) {
+	for _, e := range evs {
+		r.h.handle(e)
+		r.h.flushState()
+	}
+}
+
+// send sends every queued call in order, once, and returns the API's
+// record of them; a failure is classified as the queue would.
+func (r *hostRig) send(t *testing.T) []string {
+	t.Helper()
+	q := r.h.calls
+	for {
+		q.mu.Lock()
+		if len(q.calls) == 0 {
+			q.mu.Unlock()
+			break
+		}
+		c := q.calls[0]
+		q.calls = q.calls[1:]
+		q.mu.Unlock()
+		if err := c.call(t.Context()); err != nil && !q.retry(err) {
+			q.refused(c.what, err)
+		}
+	}
+	r.api.mu.Lock()
+	defer r.api.mu.Unlock()
+	out := r.api.calls
+	r.api.calls = nil
+	return out
+}
+
+// shown is what a terminal attached from the start was shown since the
+// last call, one string each.
+func (r *hostRig) shown() []string {
+	out, mark, _ := r.h.msgs.read(r.mark, nil)
+	r.mark = mark
+	var s []string
+	for _, m := range out {
+		switch {
+		case m.Line != nil:
+			s = append(s, m.Line.Kind+": "+m.Line.Text+strings.TrimSuffix(" ("+m.Line.Fix+")", " ()"))
+		case m.Permission != nil:
+			s = append(s, fmt.Sprintf("permission %s %s %q %s", m.Permission.RequestID, m.Permission.Tool, m.Permission.Summary, m.Permission.Outcome))
+		case m.Status != nil:
+			s = append(s, fmt.Sprintf("status %s %s %s", m.Status.Phase, m.Status.Mode, m.Status.Agent))
+		}
+	}
+	return s
+}
+
+func (r *hostRig) ops() []string {
+	r.h.toAgent.mu.Lock()
+	defer r.h.toAgent.mu.Unlock()
+	var s []string
+	for _, op := range r.h.toAgent.items {
+		s = append(s, fmt.Sprintf("%s %s %s %v", op.kind, op.text, op.answer.RequestID, op.answer.Allow))
+	}
+	return s
+}
+
+func check(t *testing.T, what string, got []string, want ...string) {
+	t.Helper()
+	if fmt.Sprintf("%q", got) != fmt.Sprintf("%q", want) {
+		t.Fatalf("%s:\n got %q\nwant %q", what, got, want)
+	}
+}
+
+// Ctrl-C stops the running turn once; with no turn it says so. The
+// terminals show each interrupted turn's end, once, and no other turn's.
+func TestHostInterrupt(t *testing.T) {
+	t.Parallel()
+	r := newHostRig(t, true)
+	r.do(evInput{wireMsg{Type: msgInterrupt}},
+		evReport{Report{Kind: ReportTurnStart}},
+		evInput{wireMsg{Type: msgInterrupt}},
+		evInput{wireMsg{Type: msgInterrupt}},
+		evReport{Report{Kind: ReportTurnEnd, Reason: TurnInterrupted}})
+	check(t, "to the agent", r.ops(), "interrupt   false")
+	sent := r.send(t)
+	if last := sent[len(sent)-2]; last != `turn.end {"by":"terminal","reason":"interrupted"}` {
+		t.Fatalf("turn end %s", last)
+	}
+	got := r.shown()
+	interrupted := 0
+	for _, s := range got {
+		if s == "notice: (interrupted)" {
+			interrupted++
+		}
+	}
+	if got[0] != "notice: "+noticeNothingToStop || interrupted != 1 {
+		t.Fatalf("shown %q", got)
+	}
+	r.do(evReport{Report{Kind: ReportTurnStart}}, evReport{Report{Kind: ReportTurnEnd, Reason: TurnCompleted}},
+		evReport{Report{Kind: ReportTurnEnd, Reason: TurnInterrupted}}) // no turn runs: no line
+	if got := r.shown(); slices.Contains(got, "notice: (interrupted)") {
+		t.Fatalf("shown %q", got)
+	}
+}
+
+// /clear is refused with its line, in any case, and never reaches the
+// agent; /exit, in any case, ends the session through the driver.
+func TestHostClearRefusedExitEnds(t *testing.T) {
+	t.Parallel()
+	r := newHostRig(t, true)
+	r.do(evInput{wireMsg{Type: msgPrompt, Text: "/CLEAR now"}}, evInput{wireMsg{Type: msgPrompt, Text: "/Exit"}})
+	if ops := r.ops(); len(ops) != 0 {
+		t.Fatalf("to the agent: %q", ops)
+	}
+	<-r.drv.Done() // End ran
+	r.do(evExited{})
+	if !r.h.finished || r.h.exitCode != 0 {
+		t.Fatalf("finished %v, exit %d", r.h.finished, r.h.exitCode)
+	}
+	if got := r.shown(); got[0] != "notice: /clear isn't available in the console yet: exit and start a new console." {
+		t.Fatalf("shown %q", got)
+	}
+}
+
+// A host another took over stops reporting: what waited is dropped,
+// nothing more is queued, the terminals say why, and the agent goes on.
+func TestHostSupersededStopsReporting(t *testing.T) {
+	t.Parallel()
+	r := newHostRig(t, true)
+	r.do(evReport{Report{Kind: ReportTurnStart}})
+	r.do(evRefused{"heartbeat", &livestream.HostError{StatusCode: 409, Code: livestream.CodeHostSuperseded}})
+	r.do(evReport{Report{Kind: ReportTurnEnd, Reason: TurnCompleted}})
+	if sent := r.send(t); len(sent) != 0 {
+		t.Fatalf("reported after being replaced: %q", sent)
+	}
+	got := r.shown()
+	if want := "failure: A newer host took this session over: Claude keeps running here, but Entire no longer shows it"; !contains(got, want) {
+		t.Fatalf("shown %q", got)
+	}
+}
+
+// A refusal for good after the host registered: it stops reporting and
+// the terminals say plainly why, naming no account and quoting no server
+// text.
+func TestHostRefusedForGood(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		err  *livestream.HostError
+		want string
+	}{
+		{"someone else's session", &livestream.HostError{StatusCode: 403, Code: livestream.CodeNotOwner, Message: "not yours"},
+			"failure: Signed in to Entire as a different account: run `entire login` as yourself."},
+		{"no push access", &livestream.HostError{StatusCode: 403, Message: "forbidden"},
+			"notice: Entire refused this session's host: your account can't push to this repo; ask its owner for push access. Claude keeps running here, but Entire no longer shows it"},
+		{"the session is gone", &livestream.HostError{StatusCode: 404, Code: livestream.CodeNoLiveSession, Message: "no such session"},
+			"notice: Entire no longer has this session: Claude keeps running here, but Entire no longer shows it. For a session Entire shows, /exit and start a new one with `entire stream claude --console`"},
+	} {
+		r := newHostRig(t, true)
+		r.do(evRefused{"state", tc.err})
+		if !r.h.quiet {
+			t.Errorf("%s: still reporting", tc.name)
+		}
+		if got := r.shown(); !contains(got, tc.want) {
+			t.Errorf("%s: shown %q\nwant %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// The login stops working mid-session: the terminals tell an expired
+// login from none at all.
+func TestHostTellsNoLoginFromExpired(t *testing.T) {
+	t.Parallel()
+	r := newHostRig(t, true)
+	r.do(evLogin{expired: true}, evLogin{expired: false}, evLogin{expired: true, noLogin: true})
+	got := r.shown()
+	for _, want := range []string{"failure: login expired: run `entire login`", "notice: Entire login works again",
+		"failure: not logged in to Entire: run `entire login`"} {
+		if !contains(got, want) {
+			t.Fatalf("shown %q, want %q", got, want)
+		}
+	}
+}
+
+// A host registers first; until the session opens, no_live_session is
+// retried quietly, and once registered it is the session gone.
+func TestHostRegistersFirst(t *testing.T) {
+	t.Parallel()
+	r := newHostRig(t, false)
+	noSession := &livestream.HostError{StatusCode: 404, Code: livestream.CodeNoLiveSession}
+	r.api.err[testRegister] = noSession
+	r.do(evReport{Report{Kind: ReportTurnStart}})
+	q := r.h.calls
+	if c := q.calls[0]; c.what != testRegister || c.call(t.Context()) == nil || !q.retry(noSession) {
+		t.Fatalf("first call %s: not retried quietly", c.what)
+	}
+	r.api.err[testRegister] = nil
+	if err := q.calls[0].call(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !r.h.registered.Load() || q.retry(noSession) {
+		t.Fatal("registered: a missing session is still retried")
+	}
+	if m := <-r.h.ev; m != (evRegistered{}) {
+		t.Fatalf("loop got %#v", m)
+	}
+}
+
+// The loop with its goroutines: a prompt reaches the agent through its
+// writer, entire-api gets the turn through the queue, /exit ends the agent
+// and the loop returns its exit status.
+func TestHostRunsTheSession(t *testing.T) {
+	t.Parallel()
+	api, drv := &fakeAPI{err: map[string]error{}}, newFakeDriver()
+	drv.prompts = make(chan string, 1)
+	h := newHost(t.Context(), hostConfig{Names: claudeNames, AgentName: testAgentName, SessionID: testSession,
+		HostID: testHostID, Machine: testMachine, Driver: drv, API: api, Clock: realClock{},
+		Delay: func(int, time.Duration) time.Duration { return time.Second }, Registered: true})
+	h.start(t.Context())
+	exit := make(chan int, 1)
+	go func() { exit <- h.run() }()
+	h.post(evInput{wireMsg{Type: msgPrompt, Text: "hello"}})
+	if got := <-drv.prompts; got != "hello" {
+		t.Fatalf("prompt %q", got)
+	}
+	h.onReport(Report{Kind: ReportTurnStart, PermissionMode: testMode})
+	h.onReport(Report{Kind: ReportTurnEnd, Reason: TurnCompleted})
+	h.post(evInput{wireMsg{Type: msgPrompt, Text: testExit}})
+	if code := <-exit; code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if !h.calls.drain(10 * time.Second) {
+		t.Fatal("the last calls did not go out")
+	}
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	if got := strings.Join(api.calls, "\n"); !strings.Contains(got, "turn.end") || !strings.HasSuffix(got, "state ended - mode=default terminals=0") {
+		t.Fatalf("to entire-api:\n%s", got)
+	}
+}
+
+// A register retried on the queue's goroutine while the loop takes the
+// agent's reports: nothing the loop writes is read there (run with -race).
+func TestHostRegistersWhileTurnsReport(t *testing.T) {
+	t.Parallel()
+	api, drv := &fakeAPI{err: map[string]error{testRegister: &livestream.HostError{StatusCode: 503}}}, newFakeDriver()
+	clock := newFakeClock()
+	h := newHost(t.Context(), hostConfig{Names: claudeNames, AgentName: testAgentName, SessionID: testSession,
+		HostID: testHostID, Machine: testMachine, Driver: drv, API: api, Clock: clock,
+		Delay: func(int, time.Duration) time.Duration { return time.Second }})
+	h.start(t.Context()) // registers first: the session isn't marked registered
+	exit := make(chan int, 1)
+	go func() { exit <- h.run() }()
+	for i := range 20 {
+		h.onReport(Report{Kind: ReportTurnStart, Version: fmt.Sprintf("2.1.%d", i), Model: "opus"})
+		h.onReport(Report{Kind: ReportTurnEnd, Reason: TurnCompleted})
+		clock.Advance(time.Second) // the register's retries
+	}
+	h.post(evInput{wireMsg{Type: msgPrompt, Text: testExit}})
+	<-exit
+}
+
+// A claude that crashed while /exit was handled keeps its exit status: the
+// terminals hear the code and entire-api gets claude_exited.
+func TestHostCrashDuringExit(t *testing.T) {
+	t.Parallel()
+	r := newHostRig(t, true)
+	r.drv.exit = Exit{Code: 3, LastLine: "boom"}
+	_ = r.drv.End(t.Context()) //nolint:errcheck // the fake
+	r.do(evInput{wireMsg{Type: msgPrompt, Text: testExit}})
+	if !r.h.finished || r.h.exitCode != 3 || r.h.msgs.lastMsg().Code != 3 {
+		t.Fatalf("finished %v, exit %d, ended %+v", r.h.finished, r.h.exitCode, r.h.msgs.lastMsg())
+	}
+	if sent := strings.Join(r.send(t), "\n"); !strings.Contains(sent, `failure {"kind":"claude_exited"`) {
+		t.Fatalf("to entire-api:\n%s", sent)
+	}
+}
+
+// A failed Ctrl-C write doesn't leave the turn unstoppable.
+func TestHostFailedInterruptCanBeRepeated(t *testing.T) {
+	t.Parallel()
+	r := newHostRig(t, true)
+	r.do(evReport{Report{Kind: ReportTurnStart}}, evInput{wireMsg{Type: msgInterrupt}},
+		evWriteFailed{agentOp{kind: opInterrupt}, errors.New("broken pipe")},
+		evInput{wireMsg{Type: msgInterrupt}})
+	check(t, "to the agent", r.ops(), "interrupt   false", "interrupt   false")
+}
+
+// A registration accepted after the host stopped reporting starts no heartbeat.
+func TestHostQuietStartsNoHeartbeat(t *testing.T) {
+	t.Parallel()
+	r := newHostRig(t, true)
+	r.do(evRefused{"heartbeat", &livestream.HostError{StatusCode: 409, Code: livestream.CodeHostSuperseded}}, evRegistered{})
+	if r.h.stopBeat != nil {
+		t.Fatal("a heartbeat started after the host went quiet")
+	}
+}
+
+// A terminal's ended input ends the session once it is idle: after the
+// turn its last prompt starts (sent, not yet started, then running, a
+// permission open in it), once an open request is answered, at once when
+// nothing runs.
+func TestHostEndsWhenIdle(t *testing.T) {
+	t.Parallel()
+	r := newHostRig(t, true)
+	p := Permission{RequestID: "r1", Tool: testTool, Summary: "ls"}
+	for _, step := range []any{
+		evInput{wireMsg{Type: msgPrompt, Text: "x"}},
+		evInput{wireMsg{Type: msgEndWhenIdle}}, // x's turn is still to start
+		evReport{Report{Kind: ReportTurnStart}},
+		evReport{Report{Kind: ReportPermission, Permission: p}},
+		evInput{wireMsg{Type: msgAnswer, RequestID: "r1", Allow: true}},
+	} {
+		if r.do(step); r.h.ending {
+			t.Fatalf("ending after %#v", step)
+		}
+	}
+	r.do(evReport{Report{Kind: ReportTurnEnd, Reason: TurnCompleted}})
+	if !r.h.ending {
+		t.Fatal("idle, but not ending")
+	}
+	<-r.drv.Done() // End ran
+
+	asked := newHostRig(t, true) // a request open outside a turn (a background task's)
+	asked.do(evReport{Report{Kind: ReportPermission, Permission: p}}, evInput{wireMsg{Type: msgEndWhenIdle}})
+	if asked.h.ending {
+		t.Fatal("ending with a request open")
+	}
+	asked.do(evInput{wireMsg{Type: msgAnswer, RequestID: "r1", Allow: false}})
+	if !asked.h.ending {
+		t.Fatal("the request answered, but not ending")
+	}
+	<-asked.drv.Done()
+
+	idle := newHostRig(t, true)
+	idle.do(evInput{wireMsg{Type: msgEndWhenIdle}})
+	if !idle.h.ending {
+		t.Fatal("nothing runs, but not ending at once")
+	}
+	<-idle.drv.Done()
+}
+
+// quietUntilEnd advances r's clock past the quiet bound once n waits are
+// armed, and takes the host's events until it ends.
+func quietUntilEnd(t *testing.T, r *hostRig, n int) {
+	t.Helper()
+	r.clock.WaitForWaiters(t, n)
+	r.clock.Advance(endQuietBound)
+	for !r.h.ending {
+		r.do(<-r.h.ev)
+	}
+	<-r.drv.Done()
+}
+
+// Prompts that start fewer turns than sent (Claude merged two into one, or
+// a local command started none) don't hold the end for ever: once the
+// agent was quiet for the bound, the session ends, saying why.
+func TestHostEndsWhenIdleAfterQuiet(t *testing.T) {
+	t.Parallel()
+	merged := newHostRig(t, true)
+	merged.do(evInput{wireMsg{Type: msgPrompt, Text: "a"}}, evInput{wireMsg{Type: msgPrompt, Text: "b"}},
+		evInput{wireMsg{Type: msgEndWhenIdle}}, evReport{Report{Kind: ReportTurnStart}},
+		evReport{Report{Kind: ReportTurnEnd, Reason: TurnCompleted}})
+	if merged.h.ending {
+		t.Fatal("ending as the turn ended, before the quiet bound")
+	}
+	quietUntilEnd(t, merged, 1) // armed once Claude reported since the prompts
+	if got := merged.shown(); !contains(got, "notice: "+fmt.Sprintf(noticeQuietEnd, "Claude", endQuietBound)) {
+		t.Fatalf("shown %q", got)
+	}
+
+	local := newHostRig(t, true)
+	local.do(evInput{wireMsg{Type: msgPrompt, Text: "/context"}}, evInput{wireMsg{Type: msgEndWhenIdle}},
+		evReport{Report{Kind: ReportOutput, Text: "Total cost: $0"}})
+	if local.h.ending {
+		t.Fatal("ending before the quiet bound")
+	}
+	quietUntilEnd(t, local, 1)
+}
+
+// The quiet bound counts from Claude's first report after the last prompt:
+// a slow start (MCP servers, a long resume) reports nothing for a while and
+// isn't quiet, and a prompt sent after the bound was armed (or fired) starts
+// it again.
+func TestHostEndsWhenIdleNotBeforeClaudeReports(t *testing.T) {
+	t.Parallel()
+	r := newHostRig(t, true)
+	r.do(evInput{wireMsg{Type: msgPrompt, Text: "do X"}}, evInput{wireMsg{Type: msgEndWhenIdle}})
+	r.clock.Advance(2 * endQuietBound)
+	if r.h.ending || len(r.h.ev) != 0 {
+		t.Fatalf("ending %v, %d events, before Claude reported anything", r.h.ending, len(r.h.ev))
+	}
+	r.do(evReport{Report{Kind: ReportTurnStart}}, evReport{Report{Kind: ReportTurnEnd, Reason: TurnCompleted}})
+	if !r.h.ending {
+		t.Fatal("the prompt's turn ended, but not ending")
+	}
+	<-r.drv.Done()
+
+	late := newHostRig(t, true) // two prompts, one turn: the bound armed, then another terminal's prompt
+	late.do(evInput{wireMsg{Type: msgPrompt, Text: "a"}}, evInput{wireMsg{Type: msgPrompt, Text: "b"}},
+		evInput{wireMsg{Type: msgEndWhenIdle}}, evReport{Report{Kind: ReportTurnStart}},
+		evReport{Report{Kind: ReportTurnEnd, Reason: TurnCompleted}})
+	late.clock.WaitForWaiters(t, 1)
+	late.clock.Advance(endQuietBound)
+	late.do(evInput{wireMsg{Type: msgPrompt, Text: "c"}}, <-late.h.ev) // c before the bound's event
+	if late.h.ending {
+		t.Fatal("a prompt sent as the bound passed was cut")
+	}
+}
+
+// A prompt sent mid-turn that Claude runs as a turn of its own, after the
+// first, holds the end until that turn ended.
+func TestHostEndsWhenIdleAfterAMidTurnPrompt(t *testing.T) {
+	t.Parallel()
+	r := newHostRig(t, true)
+	for _, step := range []any{
+		evInput{wireMsg{Type: msgPrompt, Text: "a"}},
+		evInput{wireMsg{Type: msgEndWhenIdle}},
+		evReport{Report{Kind: ReportTurnStart}},
+		evInput{wireMsg{Type: msgPrompt, Text: "b"}}, // mid-turn
+		evReport{Report{Kind: ReportTurnEnd, Reason: TurnCompleted}},
+		evReport{Report{Kind: ReportTurnStart}}, // b's own turn
+	} {
+		if r.do(step); r.h.ending {
+			t.Fatalf("ending after %#v", step)
+		}
+	}
+	r.do(evReport{Report{Kind: ReportTurnEnd, Reason: TurnCompleted}})
+	if !r.h.ending {
+		t.Fatal("b's turn ended, but not ending")
+	}
+	<-r.drv.Done()
+}
+
+// A long outage: the host's events past the queue's bound are dropped
+// (the open permission is kept), and once entire-api takes a call again
+// the terminals and the log are told how many, once.
+func TestHostTellsTheEventsDroppedInAnOutage(t *testing.T) {
+	t.Parallel()
+	r := newHostRig(t, true)
+	r.do(evReport{Report{Kind: ReportTurnStart}},
+		evReport{Report{Kind: ReportPermission, Permission: Permission{RequestID: "r1", Tool: testTool, Summary: "ls"}}})
+	for range maxQueuedEvents / 2 {
+		r.do(evTerminals{1}, evTerminals{-1}) // an event each, entire-api unreachable: nothing goes out
+	}
+	r.shown()
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { r.h.calls.run(ctx); close(done) }() // entire-api is back
+	defer func() { cancel(); <-done }()
+	if !r.h.calls.drain(time.Minute) {
+		t.Fatal("not drained")
+	}
+	r.do(<-r.h.ev)
+	select {
+	case m := <-r.h.ev:
+		t.Fatalf("told again: %#v", m)
+	default:
+	}
+	sent := r.send(t)
+	if len(sent) != maxQueuedEvents+2 || sent[0] != "open r1 "+testTool+` "ls" redacted=false` || sent[1] != "terminal.attached {}" {
+		t.Fatalf("sent %d calls, starting %q", len(sent), sent[:3])
+	}
+	check(t, "shown", r.shown(), "notice: Entire couldn't take this session's activity for a long while: 1 of its oldest events (turns, terminals, failures) were dropped; its page misses them")
+	if !contains(r.log, "console: 1 control events dropped while entire-api didn't take them") {
+		t.Fatalf("log %q", r.log)
+	}
+}
+
+// With the session's control log full, the events dropped in an outage
+// are logged but not told: the terminals already heard the log is full.
+func TestHostTellsNoDropsOnceTheLogIsFull(t *testing.T) {
+	t.Parallel()
+	r := newHostRig(t, true)
+	for range maxQueuedEvents/2 + 1 {
+		r.do(evTerminals{1}, evTerminals{-1})
+	}
+	r.h.logFull.Store(true)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { r.h.calls.run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	if !r.h.calls.drain(time.Minute) {
+		t.Fatal("not drained")
+	}
+	select {
+	case m := <-r.h.ev:
+		t.Fatalf("told %#v", m)
+	default:
+	}
+	if !contains(r.log, "console: 2 control events dropped while entire-api didn't take them") {
+		t.Fatalf("log %q", r.log)
+	}
+}

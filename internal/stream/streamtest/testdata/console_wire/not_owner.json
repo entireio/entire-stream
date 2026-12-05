@@ -1,0 +1,18 @@
+{
+  "name": "not_owner",
+  "doc": "Only the session's owner may use its console: a teammate with push gets 403 not_owner; a caller without push, the repo gate's 403 (no code).",
+  "steps": [
+    {"as": "teammate", "request": {"method": "POST", "path": "host/register", "body": {"host_id": "{{host_a}}", "machine": "mbp"}},
+     "response": {"status": 403, "body": {"error": "{{string}}", "code": "not_owner"}}},
+    {"as": "teammate", "request": {"method": "POST", "path": "host/heartbeat", "body": {"host_id": "{{host_a}}"}},
+     "response": {"status": 403, "body": {"error": "{{string}}", "code": "not_owner"}}},
+    {"as": "no_push", "request": {"method": "POST", "path": "host/register", "body": {"host_id": "{{host_a}}", "machine": "mbp"}},
+     "response": {"status": 403, "body": {"error": "{{string}}"}}},
+    {"as": "teammate", "request": {"method": "POST", "path": "host/state", "body": {"host_id": "{{host_a}}", "phase": "idle"}},
+     "response": {"status": 403, "body": {"error": "{{string}}", "code": "not_owner"}}},
+    {"as": "teammate", "request": {"method": "POST", "path": "host/events", "body": {"host_id": "{{host_a}}", "events": [{"key": "k", "kind": "terminal.attached", "body": {}}]}},
+     "response": {"status": 403, "body": {"error": "{{string}}", "code": "not_owner"}}},
+    {"as": "teammate", "request": {"method": "POST", "path": "host/permissions", "body": {"host_id": "{{host_a}}", "request_id": "r1", "open": {"tool": "Bash", "summary": "ls"}}},
+     "response": {"status": 403, "body": {"error": "{{string}}", "code": "not_owner"}}}
+  ]
+}

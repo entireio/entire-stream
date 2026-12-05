@@ -117,7 +117,7 @@ func (s *Status) toLog(path string) error {
 	if !s.first.IsZero() {
 		at = s.first
 	}
-	s.writeLog(stampedAt(at, fmt.Sprintf("entire-stream %s (pid %d): %s", Version(), os.Getpid(), runStarted)))
+	s.writeLog(stampedAt(at, fmt.Sprintf("entire-stream %s (pid %d): %s", Version(), os.Getpid(), RunStarted)))
 	for _, l := range s.early {
 		s.writeLog(l)
 	}
@@ -125,11 +125,11 @@ func (s *Status) toLog(path string) error {
 	return nil
 }
 
-// endLog ends this run's part of the log (runEnded) and the log: later
+// endLog ends this run's part of the log (RunEnded) and the log: later
 // lines are dropped. s.mu is held.
 func (s *Status) endLog() {
 	if s.log != nil {
-		s.writeLog(stamped(runEnded))
+		s.writeLog(stamped(RunEnded))
 	}
 	s.closeLog()
 	s.ended = true

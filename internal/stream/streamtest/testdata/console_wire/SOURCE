@@ -1,0 +1,3 @@
+entire-api 8d8cb2f2ca5034b29d4d85d89abdca88bacd6d87
+internal/httpapi/testdata/console_wire/, copied byte for byte.
+Change a fixture in entire-api first, then copy it here again.

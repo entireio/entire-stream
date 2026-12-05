@@ -1,0 +1,13 @@
+{
+  "name": "register_refused_while_online",
+  "doc": "While the current host is online (a post within 45 s), another host id is refused with already_running and the holder's machine, whichever way the hosts' clocks are skewed.",
+  "steps": [
+    {"request": {"method": "POST", "path": "host/register", "body": {"host_id": "{{host_c}}", "machine": "mbp"}},
+     "response": {"status": 200, "body": {"host_id": "{{host_c}}", "web": false}}},
+    {"advance_s": 44},
+    {"request": {"method": "POST", "path": "host/register", "body": {"host_id": "{{host_a}}", "machine": "mini"}},
+     "response": {"status": 409, "body": {"error": "{{string}}", "code": "already_running", "machine": "mbp"}}},
+    {"request": {"method": "POST", "path": "host/register", "body": {"host_id": "{{host_b}}", "machine": "mini"}},
+     "response": {"status": 409, "body": {"error": "{{string}}", "code": "already_running", "machine": "mbp"}}}
+  ]
+}

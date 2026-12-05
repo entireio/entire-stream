@@ -23,8 +23,11 @@ streams.
   command each: its flags, the reading of its arguments, its run and
   list), `internal/stream/agentrun` (what the agent commands
   share: checkout, state folder, launch, status and logs; it knows no
-  agent), `internal/claude` (agent: finds and follows
-  one session's transcript), `internal/pi` (agent: finds and follows a Pi
+  agent), `internal/stream/console` (`--console`: the agent headless
+  under a session host, driven through the `Driver` its agent's command
+  implements; it knows no agent), `internal/claude` (agent: finds and
+  follows one session's transcript, and runs Claude headless for the
+  console), `internal/pi` (agent: finds and follows a Pi
   session file), `internal/droid` (agent: finds and follows a Droid session
   file), `internal/cursor` (agent: finds and follows a Cursor CLI session's
   transcript), `internal/codex` (agent: finds and follows a Codex
@@ -45,7 +48,12 @@ streams.
 - `internal/localfs`: rooted file helpers, with no live stream behaviour.
 - `internal/stream/streamtest`: test support for `internal/stream`'s
   packages (fake agents and `entire` on `PATH`, an `httptest` ingest, log
-  checks); only tests import it.
+  checks, the console's `httptest` model of entire-api replaying entire-api's
+  wire fixtures, and Go fakes of `claude` and `entire`); only tests import it.
+- `internal/stream/e2e`: end-to-end tests that build `entire stream` and run
+  it as a person would, with the fakes on `PATH` and the model of
+  entire-api (Linux and macOS CI; Windows with the console's Windows
+  support). No code of its own.
 - `internal/agentcontract`: helpers for the agent contract tests (build tag
   `agentcontract`, `mise run test:agents`, nightly in CI), which check that
   the real agents still write their sessions where the agent packages look
@@ -62,6 +70,12 @@ stream state and the tests the spec lists are in scope.
   architecture's table allows, and agent-specific code stays in its agent
   package. `internal/archtest` enforces the table and that every package of
   the module is classified (add a new one to its lists and here).
+- `internal/stream/console` is not an agent's command: it is the console
+  (`--console`), which knows no agent and which an agent's command may
+  build on by implementing its `Driver`. Today only Claude's command
+  (`internal/stream/claude`) imports it, for `--console`; that import is in
+  the architecture's table (the agent commands' row) and `internal/archtest`
+  enforces it. An agent's command still never imports another agent's.
 - A new agent is a new agent package next to `internal/claude`,
   `internal/pi`, `internal/droid`, `internal/cursor`, `internal/codex` and
   `internal/opencode`, and its command package, `internal/stream/<agent>`,
@@ -82,13 +96,21 @@ stream state and the tests the spec lists are in scope.
   registries, or abstractions for hypothetical requirements. Add dependencies
   only when they simplify required work.
 - Preserve the essential behaviour: passive observation (nothing prompts or
-  controls the agent, nothing is written to its settings; the one exception
-  is `entire stream init-agents`, which, run by the user, writes the agents'
-  guide to the repo's instruction files, `AGENTS.md` and `CLAUDE.md`, never
+  controls the agent but the console, below; nothing is written to its
+  settings; the one exception to that is `entire stream init-agents`,
+  which, run by the user, writes the agents' guide to the repo's
+  instruction files, `AGENTS.md` and `CLAUDE.md`, never
   to an agent's settings, and with `--pi`, the user's explicit opt-in, Pi's
   project extension `.pi/extensions/entire-stream.ts`, which asks the user
   before Pi edits a file a teammate's live session edited), session isolation,
   no lost or duplicated events, and honest delivery status.
+- The console (`entire stream claude --console`, `internal/stream/console`)
+  is the one exception to passive observation: run by the user, it runs the
+  agent headless under a session host and drives it through the `Driver`
+  its agent's command implements (prompts, permission answers,
+  interrupts). It writes nothing to the agent's settings and never adds a
+  permission rule ("always allow"); the agent's own permission mode decides
+  what it asks. Everything else stays passive.
 - Test the uncertain behaviour and the real integration boundaries (fake
   `claude`, `pi`, `droid`, `cursor-agent`, `codex`, `opencode` and `entire`
   on `PATH`, an `httptest` model of entire-api, and runs against a local
