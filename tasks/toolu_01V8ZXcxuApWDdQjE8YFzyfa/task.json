@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01V8ZXcxuApWDdQjE8YFzyfa",
+  "agent_id": "a7a82256872b13db9",
+  "subagent_type": "general-purpose",
+  "task_description": "B1 stream: review fixes",
+  "token_usage": {
+    "input_tokens": 182,
+    "cache_creation_tokens": 222772,
+    "cache_read_tokens": 15909785,
+    "output_tokens": 57127,
+    "api_call_count": 90
+  },
+  "started_at": "2026-12-04T23:16:33.89921-08:00",
+  "completed_at": "2026-12-04T23:32:10.657094-08:00"
+}
