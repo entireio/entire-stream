@@ -205,7 +205,17 @@ func TestViewFailureFixEndsTheSentence(t *testing.T) {
 	what, fix := Failure{Kind: FailOffline}.Message(claudeNames)
 	r.say(wireMsg{Type: msgLine, Line: &Line{Kind: lineFailure, Text: what, Fix: fix}},
 		"! Can't reach Entire; the session keeps running here. It reconnects by itself; check your connection.\n")
-	r.say(wireMsg{Type: msgLine, Line: &Line{Kind: lineFailure, Text: "done", Fix: "Already said."}}, "! done. Already said.\n")
+	for _, tc := range []struct{ what, fix, want string }{
+		{"done", "Already said.", "! done. Already said.\n"},
+		{"Ended.", "Start again", "! Ended. Start again.\n"}, // one period between, not two
+		{"no login", "Run `entire login`", "! no login. Run `entire login`.\n"},
+		{"old", `Say "update."`, "! old. Say \"update.\"\n"},
+		{"old", "Update (see the notes.)", "! old. Update (see the notes.)\n"},
+		{"down", "See https://status.entire.io/x", "! down. See https://status.entire.io/x\n"},
+		{"held", "Remove /tmp/entire-stream-501/x.lock", "! held. Remove /tmp/entire-stream-501/x.lock\n"},
+	} {
+		r.say(wireMsg{Type: msgLine, Line: &Line{Kind: lineFailure, Text: tc.what, Fix: tc.fix}}, tc.want)
+	}
 	var printed strings.Builder
 	PrintFailure(&printed, Failure{Kind: FailOffline}, claudeNames)
 	if got, want := printed.String(), "Can't reach Entire; the session keeps running here. It reconnects by itself; check your connection.\n"; got != want {

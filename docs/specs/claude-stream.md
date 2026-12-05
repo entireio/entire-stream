@@ -1243,7 +1243,10 @@ session host, and the terminal shows it.
    everyone sees the outcome, `#<n> <tool>: allowed`), notices, failures
    with their fix (a sentence of its own, ending with a period: "Can't
    reach Entire; the session keeps running here. It reconnects by itself;
-   check your connection."), `(interrupted)` after each turn that ended by an
+   check your connection."; one period between them, none added after a
+   fix that ends a sentence already, before a closing quote, bracket or
+   backtick too, or that ends with a URL or a path, which it would break
+   when copied), `(interrupted)` after each turn that ended by an
    interrupt, and a status line on change (`[phase | mode | Claude Code
    <version>]`: the mode as the session's page names it, Ask, Accept
    edits, Plan, Auto mode or Bypass for `default`, `acceptEdits`, `plan`,

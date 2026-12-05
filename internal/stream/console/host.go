@@ -279,9 +279,6 @@ func (h *host) registration() livestream.HostRegister {
 }
 
 func (h *host) agent() *livestream.HostAgent {
-	if h.version == "" && h.model == "" {
-		return &livestream.HostAgent{Name: h.cfg.AgentName}
-	}
 	return &livestream.HostAgent{Name: h.cfg.AgentName, Version: h.version, Model: h.model} // redacted and cut as reported
 }
 

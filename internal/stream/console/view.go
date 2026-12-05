@@ -512,15 +512,32 @@ func asTyped(prompt string) string {
 }
 
 // withFix is a failure and its fix ("": none) as the terminal says them:
-// the fix a sentence of its own, ending with a period.
+// the fix a sentence of its own, ending with a period (endSentence).
 func withFix(what, fix string) string {
 	if fix == "" {
 		return what
 	}
-	if !strings.HasSuffix(fix, ".") && !strings.HasSuffix(fix, "!") && !strings.HasSuffix(fix, "?") {
-		fix += "."
+	return strings.TrimSuffix(what, ".") + ". " + endSentence(fix)
+}
+
+// endSentence is s ending with a period, unless it ends one already
+// (before a closing quote, bracket or backtick too) or ends with a URL or
+// a path, which a period would break when copied.
+func endSentence(s string) string {
+	if strings.HasSuffix(strings.TrimRight(s, "\"')]`”’"), ".") ||
+		strings.HasSuffix(s, "!") || strings.HasSuffix(s, "?") {
+		return s
 	}
-	return what + ". " + fix
+	last := s[strings.LastIndexAny(s, " \t")+1:]
+	for _, p := range []string{"/", "~/", "./", "../"} {
+		if strings.HasPrefix(last, p) {
+			return s
+		}
+	}
+	if strings.Contains(last, "://") {
+		return s
+	}
+	return s + "."
 }
 
 func (v *view) showPermission(p *PermissionView) {
