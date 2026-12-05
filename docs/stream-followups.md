@@ -984,15 +984,45 @@ Missing features, gaps for less common options, and robustness.
     `otherCodex`), before launch. The hint can now also say: ask that
     agent to stream its session ("Run by the agent itself").
 
-- **116. An agent's own session for the other agents and Windows.** _(Commands)_
+- **116. An agent's own session for Pi, Cursor, Droid and Windows.** _(Commands)_
     What: `entire stream <agent>` run by the agent itself (the spec's "Run
-    by the agent itself") for Codex, OpenCode 2, Pi, Cursor and Droid, and
-    on Windows. Why: only Claude Code is done; the others say which
-    session runs a command differently (or not at all), and Codex and
-    OpenCode run commands under a shared service rather than their window;
-    finding the window walks parent processes (`ps`), unix only. Where:
-    `agentrun` (`AncestorPID`: toolhelp32 on Windows), each agent's
-    command package (`own.go`).
+    by the agent itself") for Pi, Cursor and Droid, and on Windows. Why:
+    Claude Code, Codex and OpenCode 2 are done; Pi doesn't say which
+    session runs a command, Cursor and Droid weren't checked for a session
+    ID or marker, and finding the window walks parent processes (`ps`) or
+    matches by folder (`ps`, `lsof`, /proc), unix only. Where: `agentrun`
+    (`AncestorPID`, `WindowPID`: toolhelp32 on Windows), `stream/pi`,
+    `stream/cursor`, `stream/droid`.
+
+- **117. Which window, when two are open in one folder.** _(Commands)_
+    What: tell which Codex or OpenCode 2 window runs the session when two
+    are open in its folder, instead of refusing. Why: both run their
+    commands under a shared service (`codex app-server`, `opencode
+    serve`), so the command's parents don't lead to the window; asking the
+    service which client has the session open would (their local APIs,
+    undocumented, and Codex updates its service by itself). Where:
+    `stream/codex`, `stream/opencode` (`ownRun`).
+
+- **118. OpenCode 1's own session.** _(Commands)_ What: stream the session
+    OpenCode 1 runs `entire stream opencode` in. Why: OpenCode 1 sets
+    `OPENCODE=1` and `OPENCODE_PID` but no session ID (OpenCode 2 sets
+    `OPENCODE_SESSION_ID`), so it is refused with "update OpenCode, or quit
+    and resume"; the session busy running the command in its database
+    would tell it. Where: `stream/opencode` (`ownRun`), `opencode`.
+
+- **119. OpenCode installs off PATH for launch, resume and list.** _(Commands)_
+    What: find OpenCode's installs as the CLI's cli/1906 does (the one on
+    PATH, then `~/.opencode/bin/opencode` and the macOS desktop app's
+    `OpenCode.app/Contents/Resources/opencode-cli`), and retry another
+    install, newest first, when one fails with a schema error (`no such
+    column`). Why: OpenCode 1 and 2 share one database that OpenCode 2
+    changes in place, so an OpenCode 1 on PATH can't list or export after
+    OpenCode 2 ran; a run by OpenCode itself already uses the opencode it
+    runs under (spec, "Run by the agent itself"), but launching, resuming
+    and `entire stream list` use PATH's. The desktop app's CLI
+    (`opencode-cli`) isn't taken for an OpenCode window or service either,
+    so its sessions can't be streamed from inside it yet. Where:
+    `stream/opencode` (`findOpenCode`, `isOpenCodeWindow`, `ownOpenCode`).
 
 ## Low
 

@@ -102,6 +102,11 @@ type Session struct {
 	launched time.Time       // Expect: when; the day folders looked in start at its day
 }
 
+// Terminal reports whether a terminal codex started a resumed session (its
+// saved originator), not the desktop app, an IDE extension or codex exec,
+// which run it with no terminal window.
+func (s Session) Terminal() bool { return s.rollout.Terminal }
+
 // NotStreaming starts every Report line that means Follow refused a
 // session's rollout, could not tell which new rollout is the session, or
 // leaves another session of the folder unstreamed, and no other: the

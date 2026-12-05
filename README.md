@@ -201,20 +201,30 @@ before the agent starts. Each agent's details are in
 
 ### Streaming a session you already started
 
-Started Claude Code without `entire stream`? In a clone where you've run
+Started your agent without `entire stream`? In a clone where you've run
 `entire stream init-agents` (that opts it in, in its own git config, which
-no commit or clone carries), ask Claude to stream the
-session ("stream this session to Entire"), or run the command from its
-shell yourself (`!entire stream claude`). Claude runs `entire stream
-claude` with nothing after it, which streams the session you are in
-(`CLAUDE_CODE_SESSION_ID`), from its start, then live, and returns at once
-with the link and how to stop it; you keep working in the same session,
-and it closes when the `claude` it runs under exits. Elsewhere it is
-refused, so nothing an agent reads, and no file a repository ships, can
-start an upload where you haven't opted in. Only an interactive Claude session streams itself (not `claude
--p` or a background agent). The other agents and Windows aren't supported
-yet. A session streamed this way can't receive messages from Entire later
-(stream doesn't hold its terminal).
+no commit or clone carries), ask it to stream the session ("stream this session to Entire"), or run the command from its
+shell yourself (Claude Code: `!entire stream claude`). The agent runs
+`entire stream <agent>` with nothing after it, which streams the session
+you are in, from its start, then live, and returns at once with the link
+and how to stop it; you keep working in the same session, and it closes
+when you quit the agent. Elsewhere it is refused, so nothing an agent
+reads, and no file a repository ships, can start an upload where you
+haven't opted in.
+
+| Agent | How the session is found | Closed when |
+| --- | --- | --- |
+| Claude Code | `CLAUDE_CODE_SESSION_ID`; only an interactive session (not `claude -p` or a background agent) | the `claude` it runs under exits |
+| Codex | `CODEX_THREAD_ID`; only a terminal codex's session (approve running it outside the sandbox: it needs the network) | the Codex window in the session's folder exits |
+| OpenCode 2 | `OPENCODE_SESSION_ID` | the OpenCode window exits |
+
+Codex and OpenCode run their commands under a shared service, not the
+window, so with two of their windows open in the session's folder it can't
+tell which is yours and refuses: quit one, or quit and resume. OpenCode 1
+doesn't say which session runs a command (update OpenCode, or quit and
+resume); Pi, Cursor, Droid and Windows aren't supported yet. A session
+streamed this way can't receive messages from Entire later (stream doesn't
+hold its terminal).
 
 ## What is sent and who sees it
 

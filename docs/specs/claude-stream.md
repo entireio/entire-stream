@@ -1338,21 +1338,39 @@ An agent asked to stream the session it runs in runs its own command,
 `entire stream <agent>` with no agent arguments, from its shell tool (the
 guide says so). The agent sets a marker in its commands' environment,
 which turns that run into one for the agent's own session
-(`stream/<agent>/own.go`). Claude Code is the first:
+(`stream/<agent>/own.go`):
 
 | Agent | Marker | The session | The window, whose exit closes it |
 | --- | --- | --- | --- |
 | Claude Code | `CLAUDECODE=1` | `CLAUDE_CODE_SESSION_ID` (follows `/clear`) | the nearest ancestor running `claude` |
+| Codex | `CODEX_THREAD_ID` set | `CODEX_THREAD_ID` (follows `/new`) | the one Codex window working in the session's folder (`otherCodex`): Codex runs commands under its shared `codex app-server`, not the window |
+| OpenCode 2 | `OPENCODE=1` | `OPENCODE_SESSION_ID` | the nearest ancestor running `opencode` but its server (`serve`) when it works in the session's folder, else the one working there (`agentrun.WindowPID`): the server outlives the window that started it, and runs other windows' sessions too |
 
-Refused, with what to do instead (quit and resume): no session ID, a
-window not found, and Windows (no ancestor walk yet). Claude Code records
-each of its processes (`sessions/<pid>.json` under its home, read by
-`claude.ReadWindowRecord`): when the window has a record, it must run the
-session the command was given, and be one someone types into
+Refused, with what to do instead (quit and resume): no session ID, Codex
+inside its sandbox (`CODEX_SANDBOX` set; `CODEX_SANDBOX_NETWORK_DISABLED`
+stays set outside it), a Codex session a terminal codex didn't start (its
+saved originator: the desktop app, an IDE extension or `codex exec` run
+through the same shared app-server, so a terminal codex in the folder
+isn't its window), two windows of Codex or OpenCode 2 in the session's
+folder (nothing tells which runs it), OpenCode 1 (no session ID), a window
+not found, and Windows (no ancestor walk yet).
+
+Claude Code records each of its processes (`sessions/<pid>.json` under its
+home, read by `claude.ReadWindowRecord`): when the window has a record, it
+must run the session the command was given, and be one someone types into
 (`interactive`, started from the terminal, `cli`), not `claude -p`, the SDK
 (`sdk-cli`) or a background agent (`bg`), which run unattended. A window
 with no record (an older Claude) is refused too: nothing would tell whether
 someone types into it.
+
+OpenCode's runs use the opencode they run under (`ownOpenCode`: the
+executable of the nearest ancestor running opencode, its service or
+window), handed to the background run in `ENTIRE_STREAM_OPENCODE_BIN` and
+taken there only when it is an absolute path to an executable named
+opencode, not the one on PATH: OpenCode 2 installed off PATH (its desktop
+app, npm under another prefix) with an OpenCode 1 on PATH fails to read the
+database OpenCode 2 changed. With none (node or bun running opencode's
+script), the one on PATH.
 
 `agentrun.StreamOwn` then: a clone that didn't opt in is refused (the opt-in
 is `entire-stream.ownsession` true in the clone's own git config,
