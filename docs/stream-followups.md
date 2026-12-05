@@ -1023,13 +1023,12 @@ Missing features, gaps for less common options, and robustness.
     so its sessions can't be streamed from inside it yet. Where:
     `stream/opencode` (`findOpenCode`, `isOpenCodeWindow`, `ownOpenCode`).
 
-- **120. Pi's own session by PI_SESSION_ID.** _(Commands)_ What: when Pi
-    sets `PI_SESSION_ID` (and `PI_SESSION_FILE`) in the commands it runs,
-    take that session for `entire stream pi` run by Pi, before
-    `pi.Running`'s search for the unanswered `bash` call. Why: newer Pi
-    publishes the session ID (the CLI keys on it, and cli#3284 forwards it
-    to plugins); Pi 0.7x installed here doesn't, so the search stays as the
-    fallback, and it isn't verified live. Where: `stream/pi` (`ownRun`).
+- **120. Pi's own session by PI_SESSION_ID, live.** _(Commands)_ What:
+    run `entire stream pi`, asked of a Pi that sets `PI_SESSION_ID`, live.
+    Why: the command takes that session when Pi names it (else it guesses
+    from the unanswered `bash` call, `pi.Running`), tested with a fake Pi;
+    the Pi installed here (0.7x) doesn't set it, so that path hasn't run
+    against a real Pi. Where: `stream/pi` (`piOwnSession`).
 
 ## Low
 
