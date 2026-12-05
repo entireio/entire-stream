@@ -1233,7 +1233,9 @@ session host, and the terminal shows it.
    notices and automatic compactions are untouched), permission prompts
    (`? #<n> Allow <tool>: <summary> [y/n]`; the first answer wins,
    everyone sees the outcome, `#<n> <tool>: allowed`), notices, failures
-   with their fix, `(interrupted)` after each turn that ended by an
+   with their fix (a sentence of its own, ending with a period: "Can't
+   reach Entire; the session keeps running here. It reconnects by itself;
+   check your connection."), `(interrupted)` after each turn that ended by an
    interrupt, and a status line on change (`[phase | mode | Claude Code
    <version>]`: the mode as the session's page names it, Ask, Accept
    edits, Plan, Auto mode or Bypass for `default`, `acceptEdits`, `plan`,
@@ -1265,8 +1267,13 @@ session host, and the terminal shows it.
    ("Answer y or n first."); Ctrl-C still stops the turn. Anything else
    typed is a prompt, written to Claude at once
    (mid-turn it joins the running turn) and shown on every terminal as
-   `> <prompt>`, but not again at the terminal whose line editor shows it
-   as typed. At a terminal, bracketed paste is on: a paste of several
+   `> <prompt>` (a prompt of several lines with each break as ⏎, as the
+   line editor shows a paste, live and in the history a reattached
+   terminal is shown), but not again at the terminal whose line editor
+   shows it as typed. As a terminal's view ends (detached, the session
+   ended, the host gone), the line editor's `> ` and a line left typed on
+   its row are cleared, so what the command prints then starts on a clean
+   line. At a terminal, bracketed paste is on: a paste of several
    lines stays on the line being typed (each break shown as ⏎) and Enter
    sends it as one prompt; a typed line that went past the line editor's
    4,096 characters (it drops the keys past them) is not sent, nor is a
@@ -2052,7 +2059,7 @@ run the built binary with a fake `claude` and `entire` on `PATH` against
 | `/clear` refused in any case, `/reset` and `/new` too, `/exit` ends | `console.TestHostClearRefusedExitEnds`, `e2e.TestConsolePromptPermissionExit` |
 | Input at its end: from the start (`/dev/null`) the session ends at once; piped prompts (the last without its newline) run to their end first; the host ends once idle (no turn, none waiting to start, no open request), or after 30 s quiet when fewer turns started than prompts sent, and a mid-turn prompt run as its own turn holds it; the command returns, no host or socket is left; the host's whole end summary | `e2e.TestConsoleInputAtItsEnd`, `TestConsolePipedPromptRunsToItsEnd`, `console.TestHostEndsWhenIdle*`, `TestEndSummary` |
 | The local socket: the folder 0700 (refused when open to others), the socket 0600, one host per session; a lookup creates no folder | `console.TestRunDirIsThisUsersOnly`, `TestListenOneHostPerSession`, `TestExistingRunDirCreatesNothing` |
-| The terminal: permissions numbered, never reused; a bare y/n answers the one open, with several it asks which and `y <n>` answers that one; a late answer (resolved here, elsewhere or by a state) is never a prompt, and a bare one after a resolution elsewhere never answers a request opened since, one after an answer here does; text is refused while one is open; slash commands go as typed, the status line on change, the exit status; the line editor's own prompt is not echoed again, another terminal's is | `console.TestViewAnswersByNumber`, `TestViewLateBareAnswerNeverApproves`, `TestViewPromptsStatusAndExit`, `TestViewStatusNamesModesAsThePage`, `TestHostStatusNamesTheVersionBeforeTheFirstTurn`, `TestViewSkipsItsOwnEcho`, `e2e.TestConsolePromptPermissionExit` |
+| The terminal: permissions numbered, never reused; a bare y/n answers the one open, with several it asks which and `y <n>` answers that one; a late answer (resolved here, elsewhere or by a state) is never a prompt, and a bare one after a resolution elsewhere never answers a request opened since, one after an answer here does; text is refused while one is open; slash commands go as typed, the status line on change, the exit status; the line editor's own prompt is not echoed again, another terminal's is | `console.TestViewAnswersByNumber`, `TestViewLateBareAnswerNeverApproves`, `TestViewPromptsStatusAndExit`, `TestViewStatusNamesModesAsThePage`, `TestHostStatusNamesTheVersionBeforeTheFirstTurn`, `TestViewSkipsItsOwnEcho`, `TestViewShowsAPastedPromptAsTyped`, `TestViewEndsOnACleanLine`, `TestViewFailureFixEndsTheSentence`, `e2e.TestConsolePromptPermissionExit` |
 | The terminal's keys (a real pty): Ctrl-C interrupts only, busy or idle, and keeps the typed line; a paste of several lines is one prompt; a typed line that went past the editor's limit is refused, even edited back under it, a paste of any length goes whole; a piped over-long line is skipped with a notice | `console.TestViewCtrlCInterruptsOnly`, `TestViewPasteIsOnePrompt`, `TestViewLongLines`, `TestCtrlWatch`, `TestViewSkipsAnOverLongPipedLine` |
 | What the registration before Claude starts makes of each answer; someone else's session refused | `console.TestFirstRegister`, `e2e.TestConsoleRefusedOnSomeoneElsesSession` |
 | Detach, then reattach from another folder with the session so far; `list` marks the detached session a console's, its footer saying how to reattach; the delivery summary printed escaped | `e2e.TestConsoleDetachAndReattach`, `console.TestPrintDeliveryIsEscaped` |

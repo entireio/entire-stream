@@ -94,6 +94,7 @@ func (v *view) run() (int, error) {
 			line.SetBracketedPasteMode(true)
 			line.AutoCompleteCallback = v.watchLimit
 			defer line.SetBracketedPasteMode(false)
+			defer endEditor(line, v.out)
 			v.w, v.eol = line, "\r\n"
 			v.editor = true
 			// The editor wraps its lines at the terminal's size, kept up on
@@ -164,6 +165,17 @@ func (v *view) run() (int, error) {
 		}
 		v.render(m)
 	}
+}
+
+// endEditor takes the editor's "> " prompt, and a line left typed on its
+// row, off the screen as the view ends: what the command prints then
+// (Detached: …, the host gone, the session's end) starts on a clean line.
+// The prompt goes first, under the editor's lock: one it draws later (its
+// next ReadLine) is empty.
+func endEditor(line *term.Terminal, out io.Writer) {
+	line.SetPrompt("")
+	_, _ = line.Write(nil)                 //nolint:errcheck // best effort: clears the prompt's rows, redraws the line typed
+	_, _ = io.WriteString(out, "\r\x1b[K") //nolint:errcheck // as above: the line typed off its row
 }
 
 func (v *view) send(m wireMsg) {
@@ -463,22 +475,36 @@ func (v *view) showLine(l *Line) {
 			v.sent = slices.Delete(v.sent, i, i+1)
 			return
 		}
-		v.print("> " + printable(l.Text))
+		v.print("> " + printable(asTyped(l.Text)))
 	case lineTool:
 		v.print(indent + "* " + printable(l.Text))
 	case lineNotice:
 		v.print("- " + printable(l.Text))
 	case lineFailure:
-		s := "! " + printable(l.Text)
-		if l.Fix != "" {
-			s += ". " + printable(l.Fix)
-		}
-		v.print(s)
+		v.print("! " + printable(withFix(l.Text, l.Fix)))
 	default:
 		for _, t := range strings.Split(l.Text, "\n") {
 			v.print(indent + printableText(t))
 		}
 	}
+}
+
+// asTyped is a prompt as the line editor shows it while typed: each line
+// break of a paste as pasteBreak (⏎), not an escaped \n.
+func asTyped(prompt string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(prompt, "\r\n", "\n"), "\n", pasteBreak)
+}
+
+// withFix is a failure and its fix ("": none) as the terminal says them:
+// the fix a sentence of its own, ending with a period.
+func withFix(what, fix string) string {
+	if fix == "" {
+		return what
+	}
+	if !strings.HasSuffix(fix, ".") && !strings.HasSuffix(fix, "!") && !strings.HasSuffix(fix, "?") {
+		fix += "."
+	}
+	return what + ". " + fix
 }
 
 func (v *view) showPermission(p *PermissionView) {

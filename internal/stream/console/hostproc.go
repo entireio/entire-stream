@@ -528,9 +528,5 @@ func (hs *handshake) refuse(f Failure) {
 // PrintFailure prints f as the terminal shows a failure, its values (the
 // server's machine name, the agent's version and stderr) escaped.
 func PrintFailure(w io.Writer, f Failure, n Names) {
-	what, fix := f.Message(n)
-	if fix != "" {
-		what += ". " + fix
-	}
-	fmt.Fprintln(w, printable(what))
+	fmt.Fprintln(w, printable(withFix(f.Message(n))))
 }

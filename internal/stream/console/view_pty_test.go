@@ -5,6 +5,7 @@ package console
 import (
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -140,4 +141,64 @@ func TestViewCtrlDDetaches(t *testing.T) {
 	if m := r.next(); m.Type != msgDetach {
 		t.Fatalf("Ctrl-D on an empty line sent %+v", m)
 	}
+}
+
+// As the view ends (detached here), the editor's "> " and a line left
+// typed go: what the command prints next starts on a clean line, at its
+// first column.
+func TestViewEndsOnACleanLine(t *testing.T) {
+	r, master := newPtyViewRig(t)
+	typeKeys(t, master, "half typed")
+	r.out.waitFor(t, "half typed")
+	r.say(wireMsg{Type: msgDetached}, "")
+	<-r.done
+	if line, col := lastScreenLine(r.out.String()); line != "" || col != 0 {
+		t.Fatalf("the view ended with %q on the cursor's line, at column %d", line, col)
+	}
+}
+
+// lastScreenLine is what a terminal shows on its cursor's line after out,
+// and the cursor's column: carriage returns, erase-line, cursor left and
+// right are applied; other escapes are ignored.
+func lastScreenLine(out string) (string, int) {
+	if i := strings.LastIndex(out, "\n"); i >= 0 {
+		out = out[i+1:]
+	}
+	var screen []rune
+	col := 0
+	for i := 0; i < len(out); i++ {
+		c := out[i]
+		switch {
+		case c == '\r':
+			col = 0
+		case c == 0x1b && i+1 < len(out) && out[i+1] == '[':
+			j := i + 2
+			for j < len(out) && (out[j] < 0x40 || out[j] > 0x7e) {
+				j++
+			}
+			if j == len(out) {
+				return string(screen), col
+			}
+			n, err := strconv.Atoi(out[i+2 : j])
+			if err != nil {
+				n = 1
+			}
+			switch out[j] {
+			case 'K':
+				screen = screen[:min(col, len(screen))]
+			case 'D':
+				col = max(col-n, 0)
+			case 'C':
+				col += n
+			}
+			i = j
+		default:
+			for len(screen) <= col {
+				screen = append(screen, ' ')
+			}
+			screen[col] = rune(c)
+			col++
+		}
+	}
+	return strings.TrimRight(string(screen), " "), col
 }
